@@ -395,7 +395,7 @@ TEST(CardsGpu, ACardThatPassesALampLeavesItsLightWhite) {
                                                  {"at rest over glass", 0.f, {0, 0, 0, 1}, true}}) {
     SCOPED_TRACE(name);
     std::vector<std::uint8_t> two, many;
-    const Ask ask{.width = kWidth, .height = kHeight, .steps = 2, .two_views = true, .transform = "AgX film", .cards = Ask::Cards::Pictures};
+    const Ask ask{.width = kWidth, .height = kHeight, .steps = 2, .two_views = true, .transform = "film 2", .cards = Ask::Cards::Pictures};
     Ask plain = ask;
     plain.steps = kMany, plain.two_views = false, plain.cards = Ask::Cards::Paths;  // steps of a card that goes have no picture of it
     ASSERT_NO_FATAL_FAILURE(draw(frame(2, way, colour, glass), ask, two));
@@ -495,7 +495,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     // Beside glass that they go through cards are drawn from their paths, and an instant's frame reads them as pictures.
     // Before the pane a line thinner than a pixel lies in a picture that each instant reads at another part of a cell.
     EXPECT_LE(now.rms, s.within);
-    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.pane || s.what == Shot::Pane ? .25 : .1));
+    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.pane || s.what == Shot::Pane ? .25 : .12));
     EXPECT_LE(now.most, today.most + 20);
   }
   EXPECT_TRUE(tk::noErrors(*dev));

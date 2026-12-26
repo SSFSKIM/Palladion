@@ -29,7 +29,7 @@ float3 shownAbout<let glass : bool>(ViewRef r, float2 at) {
 
 // A way through a view. Its mean along that line is a fixed weight for each texel about it: along the line's longer side a
 // column of texels has exactly the weight that the cubic filter has when it goes along the line (integral()); across, the
-// column is read between two texels, where the line passes it. A way that shrinks goes over into the pixel itself, so nothing
+// column is read where the line passes it. A way that shrinks goes over into the pixel itself, so nothing
 // changes over between a short one and none.
 struct Way {
     bool steep;  // its columns are rows
@@ -57,7 +57,7 @@ struct Way {
         return int3(clamp(steep ? to.yx : to, int2(0), int2(g.p->size) - 1), 0);
     }
 };
-// What such a way shows, each column by the hardware's filter. `whole`: the finished picture, as lightAlong has it.
+// What such a way shows, each column by the same filter (Column). `whole`: the finished picture, as lightAlong has it.
 float3 shownAlong<let whole : bool>(ViewRef r, float2 from, float2 to) {
     const Way way = Way(from, to);
     const DescriptorHandle<SamplerState> between = ((Filter*)(g.overlays + kOverlays))->between;
@@ -66,9 +66,12 @@ float3 shownAlong<let whole : bool>(ViewRef r, float2 from, float2 to) {
     const float2 texel = 1.0 / float2(room), edge = float2(g.p->size - 1u);  // the textures may have more than the view, which nobody wrote
     Sum sum = Sum();
     for (int k = way.first; k <= way.last; ++k) {
-        const float place = way.across(k);
-        const float2 on = (clamp(way.steep ? float2(place, float(k)) : float2(float(k), place), float2(0.0), edge) + 0.5) * texel;
-        sum.add(way.weight(k), true, (whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0)).xyz);
+        const Column over = Column(way.across(k));
+        const float w = way.weight(k);
+        [loop] for (uint i = 0; i < over.reads; ++i) {
+            const float2 to = float2(float(k), over.places[i]), on = (clamp(way.steep ? to.yx : to, float2(0.0), edge) + 0.5) * texel;
+            sum.add(w * over.weights[i], i == 0u, (whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0)).xyz);
+        }
     }
     return sum.mean();
 }
@@ -260,7 +263,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k * kOverlays / overlays(), out, extent.x) != raw);
         if (varies) {
             if (!again) list(g.varied, xy);
-            else shadeOver<kind, true>(tile, xy);
+            else shadeOver<kind, true, ONE_READ>(tile, xy);
             return;
         }
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
@@ -322,7 +325,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     leave(out, closeShown(sum, ov));
 }
 // The same where the overlay is another one at another step, as the other form's shadeOver.
-void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
+void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, uint2 xy) {  // `places`: of shutter.slang's, nothing here
     const uint2 out = xy - g.p->margin;
     const uint width = g.p->size.x - 2u * g.p->margin, steps = kOverlays, half = steps / 2u;
     const float2 at = float2(xy) + 0.5;

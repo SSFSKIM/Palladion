@@ -77,8 +77,7 @@ requirements and never relaxes a plan.
     only the loop can draw (a gradient, a group that shows as one, a blend mode) has its
     `render` and `keys` by the loop as well. `present`: the
     present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
-    are the loop's too, while `encode` is refused there: these three are the present renderer's
-    where the variable isn't `loop`. So the
+    are the loop's too: these two are the present renderer's where the variable isn't `loop`. So the
     render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
     The loop keeps no frame cache. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
@@ -256,6 +255,8 @@ requirements and never relaxes a plan.
   - The hosted check `premerge (linux)` runs the role's premerge on parallel runners, its lanes
     (`ci_lanes` in `ci/hosts.toml`), and its last job passes only when the lanes together ran all
     of it (`tools/gate ci-verify`). A new premerge job on `linux` joins the lane without `jobs`.
+    A landing's pull request keeps what its runs compile, on both hosted platforms and also when a run fails or is
+    superseded, so its next run compiles only what changed; its branch is known by its name, `c1/<nn>-landing`.
     Rerun one lane locally with `tools/gate run premerge --host linux --as linux --skip-consumers
     --no-remote --lane <lane> [--shard K/N]`. `unit` and `unit-sanitize` run there in shards:
     their ctest goes through `tools/lib/shard.py` and their pytest takes `--shard`, which run the

@@ -45,7 +45,7 @@ static const uint kFocus = 0u, kAlong = 4u, kUnderPanes = 4u, kLists = 8u;  // t
 static const uint kSmall = 64u;
 static const float kSmallMost = 2.5, kWayMost = 4.0;  // px, of disc and of way, at the end of Lens's `small`
 static const float kPi = 3.14159265358979;
-static const float3 kLuminance = float3(0.2126, 0.7152, 0.0722);
+static const float3 kLuminance = float3(0.2627, 0.6780, 0.0593);  // of light, as light_colour.slang has it
 
 struct Lens {
     uint2 size, picture;    // px: of the view, its margin and all, and of the picture in its middle

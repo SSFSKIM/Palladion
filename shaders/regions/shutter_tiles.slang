@@ -14,6 +14,7 @@
 //
 // POSED: one view in the middle of the shutter (view3d/poses.slang). A list is then of the things that a tile shows or that come to
 // it (things.slang), the nearest first, each with a depth from which it is searched, and there is one for each tile and layer.
+import palladion.gpu.push;
 #include "shutter_push.slang"
 #ifdef POSED
 #include "things.slang"
@@ -72,20 +73,20 @@ struct NeedPush {
     TileList* own;
     TileList* lists;
     uint* kinds;
-    uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
-    uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
+    [MayBeNull] uint* second;    // the tiles of the second view that are wanted: a draw's four words, a dispatch's, the tiles (x | y << 16); null: there is none
+    [MayBeNull] uint* finished;  // the tiles that ALONG_GLASS ones read, tile_list.slang's with one class; null: nobody asks
 };
 struct KindsPush {
     Params* p;
     TileList* own;
     TileList* lists;
     uint* kinds;
-    uint* queue;           // tile_list.slang's; null: another node lists them
-    OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
-    uint* cards;           // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
+    [MayBeNull] uint* queue;  // tile_list.slang's; null: another node lists them
+    [MayBeNull] OverlayRef* overlays;  // `moments` of them; null: not known yet, and a tile is listed as one that has something
+    [MayBeNull] uint* cards;  // each tile's word of the cards that are read as pictures (view3d/moment_cards.slang's CardWord); null: there are none
     uint moments;
 };
-struct FilePush { Params* p; uint* kinds; uint* queue; OverlayRef* overlays; uint moments; };
+struct FilePush { Params* p; uint* kinds; uint* queue; [MayBeNull] OverlayRef* overlays; uint moments; };
 [[vk::push_constant]] ConstantBuffer<SweepPush> forSweep;
 [[vk::push_constant]] ConstantBuffer<ClearPush> forClear;
 [[vk::push_constant]] ConstantBuffer<AgainPush> forAgain;
@@ -431,6 +432,11 @@ struct Meeting : IVisit {
     }
     [mutating] void beyond() { met.out = true; }
 };
+struct Sheet : IVisit {  // POSED: whether the view shows something transparent there
+    bool some;
+    [mutating] void at(uint2 tile) { some = some || (forNeed.own[2u * countOf(forNeed.p) + tile.y * forNeed.p->tiles.x + tile.x].n >> 31u) != 0u; }
+    [mutating] void beyond() {}
+};
 struct Opening : IVisit {  // POSED: of the layer behind the view's nearest surfaces
     [mutating] void at(uint2 tile) {
         const uint t = tile.y * forNeed.p->tiles.x + tile.x;
@@ -501,6 +507,14 @@ void csNeed(uint3 id : SV_DispatchThreadID) {
         }
     }
 #ifdef POSED
+    // A solid thing may hide a pane in all of a tile, and leave it free at another moment: what then comes to be seen there is read
+    // from places of the view that have the pane.
+    if ((enough & (kOne | kHeld)) == 0u && layers == 1u && (forNeed.p->flags & LAYERED) != 0u) {
+        Sheet sheet = { false };
+        const Things all = forNeed.lists[slotOf(forNeed.p, 0, 0, 1, tile)];
+        for (uint m = 0; m < min(all.n & 0xffu, kMost) && !sheet.some; ++m) along(forNeed.p, time, tile, unpacked(all.v[m]), (all.n & kCurved << m) != 0u ? 8.0 : 2.0, sheet);
+        if (sheet.some) InterlockedOr(forNeed.kinds[tile], kSees);
+    }
     // Past an edge in a tile where things pass each other shows what the view has behind its nearest surfaces, at any place of
     // the view that some moment may read.
     if ((enough & (kOne | kHeld)) == 0u && forNeed.second != nullptr) {

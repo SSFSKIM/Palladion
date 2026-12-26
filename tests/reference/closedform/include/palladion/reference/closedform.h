@@ -30,7 +30,7 @@
 //    end to end under it. `ACES 2.1` is dec(view(L * exposure)) through OpenColorIO's CPU
 //    processor (float32; built-in config cg-config-v5.0.0_aces-v2.1_ocio-v2.6, display
 //    `sRGB - Display`, view `ACES 2.0 - SDR 100 nits (Rec.709)`, input `Linear Rec.709
-//    (sRGB)`). `AgX` is the same through the config K6 writes, cpp/render/frame/colour/agx.ocio
+//    (sRGB)`). `film 2` is film2() below. `AgX` is the same through the config K6 writes, cpp/render/frame/colour/agx.ocio
 //    (display `sRGB - Display`, view `AgX`). Another name is refused until it is added to tone_map().
 //  - Output transform `sRGB`: enc/dec are the piecewise sRGB functions; the expected 8-bit
 //    code is 255 * enc(clamp(display-linear, 0, 1)) rounded half up, and the tolerance counts
@@ -193,6 +193,9 @@ double exposure_scale(double ev100);
 using ToneMap = std::function<Rgb(const Rgb&)>;
 /// The tone map of a view transform at an exposure (header); throws for an unknown name.
 ToneMap tone_map(const std::string& view_transform, float exposure_ev100);
+/// The look film, version 2, as its page defines it (docs/doperpowers/specs/2026-12-25-c4-film-look.md): of light over Rec. 2020's
+/// primaries, exposed, on a display of `peak` times white; `p3`: whose picture may use Display P3's primaries.
+Rgb film2(const Rgb& light, double peak, bool p3);
 /// Whether tone_map() knows the name.
 bool known_view_transform(const std::string& view_transform);
 

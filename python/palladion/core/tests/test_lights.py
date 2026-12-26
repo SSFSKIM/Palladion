@@ -65,6 +65,37 @@ def test_each_kind_is_written_with_what_it_states():
     assert not d.Automatic()
 
 
+def test_a_ball_holds_its_size_its_cone_and_what_it_stands_in():
+    glass, floor = surface(key="glass"), surface()
+    lamp = Light(kind="ball", radius=0.05, cone=1.2, softness=0.3, stands_in=glass)
+    lamp.power = 400
+    s = Scene()
+    s.add(floor, glass, lamp)
+    c = package(s).Composition()
+    n, = (n for n in map(c.Nodes, range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light)
+    t = fb.Light()
+    t.Init(n.Kind().Bytes, n.Kind().Pos)
+    assert t.Kind() == fb.LightKind.Ball and c.Nodes(t.StandsIn()).Key() == b"glass"
+    got = constants(n)
+    assert [got[k] for k in (fb.PropertyId.LampRadius, fb.PropertyId.ConeAngle, fb.PropertyId.ConeSoftness, fb.PropertyId.Power)] == [
+        (0.05,), (1.2,), (0.3,), (400,)]
+    (plain, n), = written(surface(), Light(kind="ball"))
+    assert plain.StandsIn() == 0xFFFFFFFF and not constants(n).keys() & {fb.PropertyId.LampRadius, fb.PropertyId.ConeAngle}
+
+
+def test_a_ball_aimed_at_a_point_gives_it_the_light_asked_for():
+    lamp = Light(kind="ball", radius=0.1, cone=0.5)
+    lamp.translation = (0, 0, 3)
+    lamp.aim((0, 4, 0), illuminance=20)
+    (_, n), = written(surface(), lamp)
+    assert constants(n)[fb.PropertyId.Power] == pytest.approx((20 * 4 * math.pi * 25,))
+
+
+def test_a_lamp_that_stands_in_what_the_scene_has_not_is_refused():
+    with pytest.raises(DiagnosticError, match="what a lamp stands in"):
+        written(surface(), Light(kind="ball", stands_in=surface()))
+
+
 def test_a_lamp_casts_where_it_says_so_and_else_as_the_default_has_it(monkeypatch):
     casts = lambda **kw: written(surface(), Light(**kw))[0][0].CastsShadows()
     for kind in dict(kind="directional"), dict(kind="rectangle", size=(1, 1)), dict(kind="sky"), dict(kind="environment"):
@@ -86,13 +117,13 @@ def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monk
 
 
 @pytest.mark.parametrize("kw, what", [
-    (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill'"),
+    (dict(kind="lamp"), "'directional', 'environment', 'rectangle', 'sky', 'fill', 'ball'"), (dict(radius=1), "of a ball light"),
     (dict(kind="rectangle"), "size="), (dict(kind="rectangle", size=(1, 0)), "above 0"),
     (dict(kind="rectangle", size=3), "size="), (dict(size=(1, 1)), "of a rectangle light"),
     (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
     (dict(kind="fill", angular_size=0.1), "of a directional light"), (dict(horizon=(1, 1, 1)), "of a sky light"),
     (dict(kind="environment", ground=(1, 1, 1)), "of a sky light"),
-    (dict(kind="fill", casts_shadows=True), "of a directional or rectangle or sky or environment light")])
+    (dict(kind="fill", casts_shadows=True), "of a directional or rectangle or sky or environment or ball light")])
 def test_a_light_of_no_such_kind_or_with_anothers_member_is_refused(kw, what):
     with pytest.raises((TypeError, ValueError), match=what):
         Light(**kw)
@@ -304,7 +335,7 @@ def test_copies_count_once_for_each_row_that_shows_them():
     table.sample({"shown": np.ones(1000)})
     table.formula("green", X.where(table.row() < 500, 1.0, 0.0))
     small, large = surface(), surface()
-    small.base_color, large.base_color = (1, 0, 0), (0, table.read("green"), 0)
+    small.base_color, large.base_color = (1, 0, 0), (0, table.cell("green"), 0)
     field = Copies(table, small, Group(large), size="size", which="which", shown="shown")
     ((t, _),) = written(table, field, Light(kind="fill"))
     c = t.MeanColor()  # of 500 small ones, and of 500 four times as large, half of them green
@@ -422,3 +453,63 @@ def test_a_scene_states_its_look():
     with pytest.raises(ValueError, match="'film', 'vivid', 'soft'"):
         Scene(look="noir")
     assert tuple(lighting.LOOKS) == LOOKS
+
+
+def things(t) -> tuple | None:
+    """What a Things says: the nodes of its two lists."""
+    if t is None:
+        return None
+    return tuple([] if n == 0 else list(ids) for n, ids in ((t.OnlyLength(), t.OnlyAsNumpy()), (t.ButLength(), t.ButAsNumpy())))
+
+
+def test_a_lamp_is_for_some_things_alone():
+    """Its lists are of nodes by their place, a node with all below it; nothing stated writes nothing."""
+    her, wall = Group(surface()), surface()
+    lamps = [Light(only=her), Light(exclude=[wall, wall]), Light(only=her, casts_shadows="all"),
+             Light(kind="ball", only=[her, wall], casts_shadows=[wall]), Light(casts_shadows=True), Light(only=her, casts_shadows=False)]
+    s = Scene()
+    s.add(her, wall, *lamps)
+    c = package(s).Composition()
+    nodes = [c.Nodes(i) for i in range(c.NodesLength())]
+    surfaces = [i for i, n in enumerate(nodes) if n.KindType() == fb.NodeKind.Surface]
+    group, last = surfaces[0] - 1, surfaces[-1]
+    got = []
+    for n in nodes:
+        if n.KindType() == fb.NodeKind.Light:
+            t = fb.Light()
+            t.Init(n.Kind().Bytes, n.Kind().Pos)
+            got.append((things(t.Lights()), things(t.Casts()), t.CastsShadows()))
+    assert got[-6:] == [(([group], []), None, Light(only=her).casts_shadows), (([], [last]), None, Light().casts_shadows),
+                        (([group], []), ([], []), True), (([group, last], []), ([last], []), True), (None, None, True), (([group], []), None, False)]
+
+
+@pytest.mark.parametrize("make, says", [
+    (lambda: Light(only=[]), "lists nothing"), (lambda: Light(casts_shadows=[]), "lists nothing"),
+    (lambda: Light(only="her"), "lists nodes, not str"), (lambda: Light(casts_shadows="some"), "True, False, \"all\""),
+    (lambda: Light(kind="sky", only=Group()), "only is of a directional or rectangle or ball light"),
+    (lambda: Light(kind="fill", exclude=Group()), "exclude is of a"), (lambda: Light(kind="sky", casts_shadows=[Group()]), "a list for casts_shadows is of a")])
+def test_what_a_lamp_can_be_for(make, says):
+    with pytest.raises((ValueError, TypeError)) as e:
+        make()
+    assert says in str(e.value)
+
+
+def test_a_lamps_things_have_to_be_in_the_scene():
+    with pytest.raises(Exception, match="what a lamp lights"):
+        written(surface(), Light(only=Group()))
+
+
+def test_a_copy_of_a_group_has_its_lamp_for_the_copys_own_things():
+    thing, other = surface(), surface()
+    group = Group(thing, Light(only=[thing, other], casts_shadows=[thing]))
+    made = group.copy()
+    assert made.children[1].only == (made.children[0], other) and made.children[1].casters == (made.children[0],)
+
+
+def test_a_word_that_nothing_draws_yet_is_refused_by_name():
+    ball, sun = Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]), Light()
+    for node, word in ((ball, "coat"), (ball, "lights_others"), (sun, "specular")):
+        with pytest.raises(TypeError, match=f"{word}: nothing draws this yet"):
+            setattr(node, word, 1)
+        with pytest.raises(TypeError):
+            type(node)(**{word: 1})

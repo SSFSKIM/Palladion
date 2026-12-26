@@ -23,7 +23,7 @@ namespace {
 using kit::Scene;
 using palladion::schema::RadiometricDomain;
 
-constexpr const char* kView = "AgX film";
+constexpr const char* kView = "film 2";
 constexpr std::uint32_t kCell = 10, kCells = 16;  // a card's cells are 10 x 10 pixels, 16 a side
 constexpr std::uint32_t W = 2 * kCells * kCell, H = 180;
 

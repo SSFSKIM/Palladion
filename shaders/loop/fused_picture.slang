@@ -94,7 +94,7 @@ struct ComposedWide : IPicture {
     float3 valueAt(uint2 xy) { return float3(0); }  // no conversion to 10 bits asks for it
     float3 encodedAt(uint2 xy) { return outputValue(output, composedAt(xy)); }
 };
-#if defined(FUSED_SHADED) || !defined(FUSED_RASTER)
+#if defined(FUSED_SHADED) || defined(FUSED_SQUARES)
 // Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
 // does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
 // what the conversion takes of the picture, valueAt for 8 bits or encodedAt for 10, and then packs the blocks.
@@ -130,7 +130,7 @@ ShadedPicture shadedSquare<let AS : int>(uint2 group, uint2 at) {
 }
 #endif
 
-#ifndef FUSED_RASTER
+#ifdef FUSED_SQUARES
 // The same over a stored view, whose pixels at the scene's edges take the look more than once (square_places.slang).
 #include "../regions/square_places.slang"
 struct StoredSquare<let AS : int> : ISquare {

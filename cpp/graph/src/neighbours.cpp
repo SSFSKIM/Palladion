@@ -1,0 +1,83 @@
+#include "palladion/graph/neighbours.h"
+
+#include <algorithm>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace palladion::graph {
+
+namespace {
+std::optional<std::uint32_t> record_of(const Graph& g) {
+  for (std::uint32_t i = 0; i < g.nodes().size(); ++i)
+    if (g.nodes()[i].frame == 0 && g.nodes()[i].place == kRecordPlace) return i;
+  return std::nullopt;
+}
+Params with_set(const Node& record, std::uint32_t set) {
+  Params out = record.params;
+  const auto& declared = record.kind->params;
+  const auto at = std::ranges::find(declared, "set", &ParamDecl::name);
+  if (at == declared.end()) throw std::invalid_argument("a record with no parameter 'set'");
+  out[std::size_t(at - declared.begin())] = Value::u32(set);
+  return out;
+}
+}  // namespace
+
+bool has_record(const Graph& g) { return record_of(g).has_value(); }
+
+BuildResult beside(const Graph& g, const RegistrySnapshot& registry, std::span<const Neighbour> beside) {
+  const std::optional<std::uint32_t> at = record_of(g);
+  if (!at) throw std::invalid_argument("a frame that has no record reads none of the frames beside it");
+  const Node& record = g.nodes()[*at];
+  GraphBuilder b(registry);
+  std::vector<NodeRef> added;
+  bool read = false;
+  std::vector<Input> same, other;  // of this frame's content, but its own record; of others'
+  for (const Node& n : g.nodes()) {
+    if (n.frame || n.context) throw std::invalid_argument("a frame's own graph holds a node of another");
+    std::vector<std::vector<Input>> inputs = n.inputs;
+    std::optional<std::pair<std::size_t, std::size_t>> own;  // the port, and the element, that reads the record
+    std::optional<std::size_t> others;
+    for (std::size_t p = 0; p < inputs.size(); ++p) {
+      if (n.kind->inputs[p].other_frames) others = p;
+      for (std::size_t e = 0; e < inputs[p].size(); ++e) {
+        Input& in = inputs[p][e];
+        if (in.from != Input::From::Node) continue;
+        if (in.node.index == *at && n.kind->inputs[p].list) own = {p, e};
+        in.node = added[in.node.index];
+      }
+    }
+    if (own && others) {
+      if (!read) {  // for the first of them: all read the same
+        read = true;
+        std::map<ir::Hash, std::uint32_t> had{{record.hash, 1}};
+        for (const Neighbour& f : beside) {
+          const std::optional<std::uint32_t> theirs = f.graph ? record_of(*f.graph) : std::nullopt;
+          const Node& content = theirs ? f.graph->nodes()[*theirs] : record;
+          const std::uint32_t set = had[content.hash]++;
+          if (content.hash != record.hash) {
+            other.push_back(Input::frame(f.offset, kRecordPlace, b.graft(*f.graph, kRecordPlace, f.offset, 0, with_set(content, set))));
+            continue;
+          }
+          std::vector<std::vector<Input>> reads = record.inputs;
+          for (auto& port : reads)
+            for (Input& in : port)
+              if (in.from == Input::From::Node) in.node = added[in.node.index];
+          same.push_back(Input::of(b.add(record.kind->id, with_set(record, set), std::move(reads))));
+        }
+      }
+      auto& port = inputs[own->first];
+      port.insert(port.begin() + std::ptrdiff_t(own->second) + 1, same.begin(), same.end());
+      inputs[*others] = other;
+    }
+    added.push_back(b.add(n.kind->id, n.params, std::move(inputs), n.place));
+  }
+  if (!read) throw std::invalid_argument("nothing that reads a frame's record reads other frames");
+  b.picture(added[g.picture_index()]);
+  for (const Root& r : g.roots()) b.root(r.kind, added[r.node]);
+  return b.build();
+}
+
+}  // namespace palladion::graph

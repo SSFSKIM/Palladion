@@ -326,6 +326,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (p.kind == schema::NodeKind::Surface) o.parts3.nodes.push_back(i);
     if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
+    if (p.kind == schema::NodeKind::Cutter) o.cutters.push_back(i);
+    if (p.body_with != eval::kNone && !std::ranges::binary_search(o.joints, p.body_with)) o.joints.insert(std::ranges::upper_bound(o.joints, p.body_with), p.body_with);
     if (p.kind == schema::NodeKind::Density) o.densities.push_back(i);
   }
   const std::span<const char> varying = o.varies->nodes_varying();

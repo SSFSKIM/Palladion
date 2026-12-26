@@ -45,7 +45,7 @@ struct Push {
   U row0 = 0, rows = 0;
 };
 static_assert(sizeof(Push) == loop::shaders::push::finish_light::gPush::size);
-constexpr U kHasOverlay = 2, kGlass = 4, kGlassMoves = 8, kAbove = 16, kGlassDisplay = 32, kLookShift = 8;  // finish_light.slang's
+constexpr U kHasOverlay = 2, kGlass = 4, kGlassMoves = 8, kAbove = 16, kGlassDisplay = 32, kPosed = 64, kLookShift = 8;  // finish_light.slang's
 constexpr std::uint64_t kSumWords = 10;
 
 constexpr U groups(std::uint64_t n, U size) { return U((n + size - 1) / size); }
@@ -168,6 +168,7 @@ Implementation implementation(bool two) {
           p.flags |= kGlassMoves | (shutter_step::display_glass(c.frame) ? kGlassDisplay : 0);
           p.range = shutter_step::depth_range(c.frame, q.step);
         }
+        if (scene::scene3_steps(*f.description) == 3) p.flags |= kPosed;  // one view in the middle: `motions[0]` is empty, and nothing's distance grows
         p.near = handle();
         p.away = e->address(c.uses[use++][0]);
         p.drawn = U(f.producers.shutter->motions[0].size());

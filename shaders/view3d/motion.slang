@@ -2,6 +2,7 @@
 // it the nearest sample's motion on the screen over the view's part of the shutter and its depth, which tells which of two
 // surfaces is nearer. Every triangle of a draw moves as the draw does, so a place's motion follows from its depth and its
 // draw, and the raster interpolates nothing for it; of a draw that changes its shape, shape.slang has drawn it. A group is a tile, whose distinct motions it lists.
+import palladion.gpu.push;
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
@@ -36,11 +37,11 @@ struct MotionPush {
     BumpCounter* queues;  // of those lists, for the view's own kernels (resolve_store.slang, tail.slang)
     uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
 #ifdef POSED
-    Ways* ways;       // of what bends, where something does
+    [MayBeNull] Ways* ways;  // of what bends, where something does
 #else
     uint target;      // its width and, 16 bits up, its height
     float range;      // draw_code.slang's
-    uint* tiles;      // the tiles that the view is drawn in, x | y << 16, or null: all of them
+    [MayBeNull] uint* tiles;  // the tiles that the view is drawn in, x | y << 16, or null: all of them
 #endif
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;

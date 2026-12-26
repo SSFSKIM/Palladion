@@ -35,6 +35,15 @@ constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOve
 constexpr bool steps_fit(U n) { return n == 2 || n == 3 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
 inline constexpr Address kRefsEnd = kOverlays * kOverlayRef + 16;  // after the views': the overlays, then the filter between texels
+// shape.slang's.
+struct ShapePush {
+  Address ends, now, from, to, indices;
+  float scale, code;
+  U cull, under;
+  float ahead;
+  U none = 0;
+  Address nearest = 0, given = 0;
+};
 struct Params {
   U width, height, tiles_across, tiles_down;
   float apart, tolerance;
@@ -43,9 +52,10 @@ struct Params {
   float range[2];
   float depth[4];
   float time[2][4];
+  float apart_on_screen, slow, unused[2];
 };
 inline constexpr U kLayered = 1, kFollows = 2;  // Params' flags
-static_assert(sizeof(Params) == 112);
+static_assert(sizeof(Params) == 128);
 struct Push {
   Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
   U flags = 0, which = 0;
@@ -257,5 +267,5 @@ void register_shutter_glass(graph::Registry&);
 void register_shutter_motion(graph::Registry&, const ShutterOptions&);
 // engine.shutter.lookup's members (shutter_lookup.cpp), or with `bits` their forms that end in an encoder's samples (codes_step.h).
 graph::Executable lookup_executable(bool shapes, bool middle, const ShutterOptions&, std::uint32_t bits = 0);
-const char* lookup_id(bool shapes, bool middle);
+const char* lookup_id(bool shapes, bool middle, bool one);  // `one`: of kOneViewGiven
 }  // namespace palladion::render::view3d

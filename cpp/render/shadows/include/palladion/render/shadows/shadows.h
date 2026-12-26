@@ -6,6 +6,9 @@
 //                        each pixel, averaged over the pixel and over the moments the view shows. A frame with more has more
 //                        of these nodes. Lamps' colours and amounts are not in it: one that dims asks nothing again.
 //
+//   engine.placed_light  the same for places that are no pixel's (LightPlace), at sixteen bits: the light of a brush mark as a
+//                        whole, at the mark's own place.
+//
 // What casts: scene-referred surfaces with casts_shadows, translucent ones by what they take. Ink neither casts nor
 // receives. What stands in this way of a lamp is in the graph only where a lamp and a surface cast (casts), so any other
 // frame has nothing of it.
@@ -18,6 +21,7 @@
 // the order of threads. The records of `rest` lie where the surfaces' own do, which is any order; read them by the index.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -36,7 +40,7 @@ inline constexpr char kLampSharesKind[] = "engine.lamp_shares";
 /// first view's where it stood there, and only one that finds none asks rays.
 inline constexpr char kLampSharesFromFirst[] = "engine.lamp_shares.from_first";
 /// The product's form, and what its reader takes of it, are view3d/lit.h's.
-using view3d::casting_lamps, view3d::kLampSharesForm, view3d::kMostNodes, view3d::kNodeLamps;
+using view3d::casting_lamps, view3d::kLampChangesForm, view3d::kLampSharesForm, view3d::kMostNodes, view3d::kNodeLamps;
 
 /// Whether a frame is drawn with shadows, which is a matter of its lamps alone: one has casts_shadows, and a surface is
 /// there to be lit. Whether anything is in its light does not count, or the picture would change as the first thing comes.
@@ -54,29 +58,68 @@ struct Rays {
 inline constexpr Rays kRays[] = {{2, 16}, {4, 16}, {4, 32}};
 std::string group_of(const Rays&);  // "shared_rays.2.16"
 
-/// A frame's rays::Scenes as nodes of its graph; at least one of the two.
+/// The rays::Scenes of one of these nodes as nodes of the graph; neither where nothing is in its lamps' way.
 struct CastScenes {
   std::optional<graph::NodeRef> opaque, translucent;
   std::optional<graph::NodeRef> copies;  // of a frame with copies: the view's engine.copies, which says where each one stands
 };
 CastScenes add_scenes(graph::GraphBuilder&, const rays::Scenes&);
+/// What stands in the way of each of a frame's nodes (view3d::share_nodes): of lamps with the same things in their way it
+/// is one scene, by the same pointers. One node's at least in a frame that casts(), and all may be empty.
+std::vector<rays::Scenes> scenes_of(const std::shared_ptr<const scene::FrameDescription>&, std::uint32_t steps, const rays::Casters::Choice&);
 
 /// Adds the nodes of a frame that casts(), for the view at 3D step `step`, as that step has everything; or, `whole`, the mean
 /// over the shutter, of the surfaces that the view shows: each of a surface's rays is of one of kMoments moments, and at that
 /// moment the lamp, the surface and what is in its way are where they were then. So a shadow that passes over a floor is
 /// drawn out on it, and what a moving thing carries with it stays sharp there. A surface whose shape changes stays as the
 /// view has it.
-/// In order, kNodeLamps casting lamps each: engine.lit3d's list.
+/// By view3d::share_nodes, as `scenes` are: engine.lit3d's list.
 /// `opacity`: the most of any of these surfaces, where they are what is translucent (0 to 1): a thin veil asks fewer rays.
 /// Throws std::invalid_argument where that cannot be drawn: of a single step, where a shutter has more than kMoments.
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces,
-                                       const CastScenes& scenes, std::uint32_t step, bool whole, float opacity = 1);
+                                       std::span<const CastScenes> scenes, std::uint32_t step, bool whole, float opacity = 1);
 
 /// For a second view at `step` whose first, at `from`, has these surfaces and add_shares' `shares` of them, asked `whole`.
 /// Both views have the same size, and both products hold the same things: what is seen through as add_shares has it.
 std::vector<graph::NodeRef> add_shares_from_first(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::uint32_t step,
                                                   graph::NodeRef first, std::span<const graph::NodeRef> shares, std::uint32_t from,
-                                                  const CastScenes& scenes, float opacity = 1);
+                                                  std::span<const CastScenes> scenes, float opacity = 1);
+
+/// The least and the greatest share of each lamp within the shutter, for the surfaces that answer light by colours of their own
+/// (scene::answers_light), and for how much of it a share goes from the one to the other, in view3d::kLampChangesForm. A colour that steps
+/// over the light is then the mean of what it is at each, where the colour of the mean light would be one that was never there.
+inline constexpr char kLampChanges[] = "engine.lamp_changes";
+/// The nodes of a view of a blurred frame, one for each of its add_shares', asked `whole`; none where no such surface is or nothing moves.
+std::vector<graph::NodeRef> add_changes(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares,
+                                        std::span<const CastScenes> scenes, std::uint32_t step);
+
+/// A place that is told its light, in kLightPlacesForm: LightPlacesHead and then `count` of these, by whoever has the places
+/// (shaders/shadows/placed.slang).
+struct LightPlace {
+  float at[3];           // in the frame's space, whose origin is Scene3::origin, at the step of the view
+  std::uint32_t normal;  // unit, octahedral, 16 bits a side (surfaces.slang's `octahedral`)
+  float clear;           // metres along the normal, on the lamp's side, from where its rays start: what is nearer shades nothing
+  std::uint32_t whose;   // what it moves with over the shutter: 0 nothing; 1 + a draw; kPlaceOfCopy | a copy, as engine.copies counts
+  std::uint32_t pad[2];
+};
+static_assert(sizeof(LightPlace) == 32);
+struct LightPlacesHead {
+  std::uint32_t groups[3];  // of 64 places, a dispatch's arguments: {(count + 63) / 64, 1, 1}
+  std::uint32_t count, pad[4];
+};
+static_assert(sizeof(LightPlacesHead) == 32);
+inline constexpr std::uint32_t kPlaceOfCopy = 1u << 30;
+inline constexpr char kLightPlacesForm[] = "light_places.v1";
+inline constexpr char kPlacedLight[] = "engine.placed_light", kPlacedLightForm[] = "placed_light.v1";
+
+/// Adds the nodes that say how much of each lamp arrives at a product's places, in the same order and number as add_shares', for a
+/// frame that casts(): two words a place, 16 bits a lamp of the node, 65535 for all of its light. As seen from the lamp's side: a
+/// place whose normal looks away from the lamp's middle is asked by the other. `step` and `whole` as add_shares has them, but the
+/// place moves with what it is `whose`. Which lamps are for that thing is not asked here: its reader knows (Scene3::draw_lamps). `expected`: how many places there may be, or a guess; a frame with more is drawn again.
+///
+/// Every place asks the same points of a lamp, whatever its number: the light of one hangs on nothing but itself and what casts.
+std::vector<graph::NodeRef> add_placed_light(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef places,
+                                             std::span<const CastScenes> scenes, std::uint32_t step, bool whole, std::uint32_t expected);
 
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

@@ -457,11 +457,17 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     }
     case schema::PropertyId::Power: {
       const schema::Light* l = n.kind_as_Light();
-      return !l || l->kind() != schema::LightKind::Rectangle;
+      return !l || (l->kind() != schema::LightKind::Rectangle && l->kind() != schema::LightKind::Ball);
     }
     case schema::PropertyId::Illuminance: {
       const schema::Light* l = n.kind_as_Light();
-      return l && l->kind() == schema::LightKind::Rectangle;
+      return l && (l->kind() == schema::LightKind::Rectangle || l->kind() == schema::LightKind::Ball);
+    }
+    case schema::PropertyId::LampRadius:
+    case schema::PropertyId::ConeAngle:
+    case schema::PropertyId::ConeSoftness: {
+      const schema::Light* l = n.kind_as_Light();
+      return !l || l->kind() != schema::LightKind::Ball;
     }
     case schema::PropertyId::HorizonColor:
     case schema::PropertyId::GroundColor: {
@@ -473,7 +479,7 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     case schema::PropertyId::ShaderElement: return kind != schema::NodeKind::ShaderValue;
     case schema::PropertyId::ShaderReach: return kind != schema::NodeKind::Shader;
-    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField && kind != schema::NodeKind::Footage;
+    case schema::PropertyId::SampleTime: return kind != schema::NodeKind::SampledField && kind != schema::NodeKind::Table && kind != schema::NodeKind::Footage;
     case schema::PropertyId::FieldOffset:
     case schema::PropertyId::FieldSoftness: return kind != schema::NodeKind::FieldPaint;
     case schema::PropertyId::FieldWeight: return kind != schema::NodeKind::FieldSet;
@@ -502,6 +508,10 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::TintLights:
     case schema::PropertyId::FilmGrain:
     case schema::PropertyId::Exposure: return kind != schema::NodeKind::FrameFinish;
+    case schema::PropertyId::CutColor: {
+      const schema::Surface* s = n.kind_as_Surface();
+      return !s || !s->body();
+    }
     default: return false;
   }
 }
@@ -542,12 +552,17 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): color_by_share", " is a surface's that is coloured by value", "");
       continue;
     }
-    if (id == P::Power || id == P::Illuminance || id == P::HorizonColor || id == P::GroundColor) {
+    if (id == P::Power || id == P::Illuminance || id == P::HorizonColor || id == P::GroundColor || id == P::LampRadius || id == P::ConeAngle || id == P::ConeSoftness) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::Power         ? " is a Rectangle light's strength, in lumens"
-             : id == P::Illuminance ? " is not a Rectangle light's strength; its Power is, in lumens"
-                                    : " is a Sky's",
+             id == P::Power         ? " is a Rectangle or a Ball light's strength, in lumens"
+             : id == P::Illuminance ? " is not a Rectangle or a Ball light's strength; its Power is, in lumens"
+             : id == P::HorizonColor || id == P::GroundColor ? " is a Sky's"
+                                                             : " is a Ball light's",
              "");
+      continue;
+    }
+    if (id == P::CutColor) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): cut_color", " is of a surface that bounds a body", "");
       continue;
     }
     if (id == P::BlurSigma) {
@@ -584,7 +599,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
     if (id == P::ShaderElement || id == P::ShaderReach || id == P::SampleTime) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a SampledField's or a Footage's", "");
+             id == P::ShaderElement ? " is what a ShaderValue gives a shader's field" : id == P::ShaderReach ? " is a Shader's" : " is a Table's, a SampledField's or a Footage's", "");
       continue;
     }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
@@ -1171,19 +1186,15 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           if (const schema::Constant* c = p->id() == P::Brightness ? p->value_as_Constant() : nullptr;
               c && c->values() && c->values()->size() == 1 && c->values()->Get(0) > 1)
             refuse(ir::code("LAYER_INVALID"), i, name(i) + " has a brightness above 1 in a scene without a finish, and stands in no world; there what is flat has no light above white");
-    // Where a layer lies among the others is said by its depth, and what one shows is drawn apart from the frame.
+    // What a layer holds is painted by itself. How two layers stand to one another each frame says (frame_layers.cpp).
     if (const auto* by = n.order_by())
       for (const schema::OrderBy* e : *by) {
         if (e->node() >= count) continue;  // check_orders'
-        const std::uint32_t o = e->node();
-        const std::string why = layer_in[i] >= 0       ? (layer_in[i] == i ? "it has" : name(std::uint32_t(layer_in[i])) + " in it has") + std::string(" entries of its own")
-                                : has(o)               ? "that one has entries of its own"
-                                : layer[i] != layer[o] ? "the two do not lie in one layer"
-                                                       : "";
-        if (why.empty()) continue;
+        const auto holder = [&](std::uint32_t at) { return parent(at) >= 0 ? layer[std::size_t(parent(at))] : -1; };
+        if (holder(i) == holder(e->node())) continue;
         refuse(ir::code("LAYER_UNSUPPORTED"), i,
-               name(i) + " is ordered by " + name(o) + ", and " + why +
-                   "; a node with entries is painted by its distance, and what it holds by itself. Order nodes that lie in the same one");
+               name(i) + " is ordered by " + name(e->node()) + ", and the two do not lie in one layer; what a layer holds is painted by itself. "
+                                                               "Order nodes that lie in the same one");
         break;
       }
     if (const schema::SoftPicture* soft = n.kind_as_SoftPicture(); soft && soft->source() < count && layer_in[soft->source()] >= 0)
@@ -1420,11 +1431,94 @@ bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (m.uv_set() > (s->source_as_MeshResource() ? 1 : 0)) invalid(what + "lies by a set of coordinates the surface does not have");
       if (m.kind() == M::Color && s->color_by()) invalid(what + "stands beside a colour by value, which is the surface's colour");
     }
-    const bool cuts = last == std::int32_t(M::Cut);
+    const bool cuts = s->maps() && std::any_of(s->maps()->begin(), s->maps()->end(), [](const schema::SurfaceMap* m) { return m->kind() == M::Cut; });
     if (cuts ? !(s->cut() > 0 && s->cut() <= 1) : s->cut() != 0)
       invalid(cuts ? " is cut out where an opacity is below " + shortest(s->cut()) + ", which is not over 0 and at most 1"
                   : std::string(" has a cut and no Cut image"));
   }
+  return ok;
+}
+
+/// Who is cut by what (package.fbs Cutter, Node.cut_by).
+bool check_cuts(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using K = schema::NodeKind;
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  if (!nodes) return true;
+  bool ok = true;
+  const auto refuse = [&](std::uint32_t i, const std::string& what, const ir::DiagnosticCode& code) {
+    Context ctx;
+    ctx.node = i;
+    locate(d.add(code, "node " + std::to_string(i) + " (" + schema::EnumNameNodeKind(nodes->Get(i)->kind_type()) + ")" + what), pkg, ctx);
+    ok = false;
+  };
+  std::vector<std::vector<std::uint32_t>> cuts(nodes->size());  // that act on each, ascending
+  std::vector<char> copied(nodes->size(), 0);  // it lies below a Copies
+  for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (const schema::Cutter* c = n.kind_as_Cutter(); c && c->shape() > schema::CutterShape::MAX)
+      refuse(i, " has a shape that is none of the four", ir::code("CUT_INVALID"));
+    if (const schema::Surface* s = n.kind_as_Surface(); s && s->body_with() != kNone) {
+      const std::uint32_t first = s->body_with();
+      const schema::Surface* f = first < i ? nodes->Get(first)->kind_as_Surface() : nullptr;
+      if (!f || !f->body() || f->body_with() != kNone || s->body())
+        refuse(i, " bounds a body with node " + std::to_string(first) + ", which is no earlier Surface with a body of its own", ir::code("CUT_INVALID"));
+    }
+    std::vector<std::uint32_t>& by = cuts[i];
+    if (n.parent() >= 0 && std::uint32_t(n.parent()) < i) by = cuts[std::uint32_t(n.parent())];
+    for (std::uint32_t k = 0; n.cut_by() && k < n.cut_by()->size(); ++k) {
+      const std::uint32_t c = n.cut_by()->Get(k);
+      if (c >= nodes->size() || nodes->Get(c)->kind_type() != K::Cutter)
+        refuse(i, " is cut by node " + std::to_string(c) + ", which is no Cutter", ir::code("CUT_INVALID"));
+      else if (std::ranges::find(*n.cut_by(), c) != n.cut_by()->begin() + k)
+        refuse(i, " names the Cutter " + std::to_string(c) + " twice", ir::code("CUT_INVALID"));
+      else if (!std::ranges::binary_search(by, c))
+        by.insert(std::ranges::upper_bound(by, c), c);
+    }
+    copied[i] = n.kind_as_Copies() || (n.parent() >= 0 && std::uint32_t(n.parent()) < i && copied[std::uint32_t(n.parent())]);
+    if (const schema::Surface* s = n.kind_as_Surface(); s && s->body_with() != kNone && s->body_with() < i && cuts[s->body_with()] != by)
+      refuse(i, " bounds a body with node " + std::to_string(s->body_with()) + ", which other Cutters act on", ir::code("CUT_INVALID"));
+    if (by.empty()) continue;
+    const K kind = n.kind_type();
+    if (kind == K::Surface && by.size() > 4)
+      refuse(i, " is cut by " + std::to_string(by.size()) + " Cutters; four can act on one surface", ir::code("CUT_UNSUPPORTED"));
+    if (kind == K::Surface && copied[i]) refuse(i, " is copied for the rows of a table below a node that is cut, and copies can't be cut yet", ir::code("CUT_UNSUPPORTED"));
+    if (kind == K::Path2D || kind == K::Text || kind == K::Equation || kind == K::Glyph || kind == K::VolumeField)
+      refuse(i, std::string(" is ") + (kind == K::VolumeField ? "a density" : "drawn in 2D") + " below a node that is cut, and only solids can be cut yet",
+             ir::code("CUT_UNSUPPORTED"));
+  }
+  return ok;
+}
+
+/// What a package of this schema can state of its 3D light and nothing draws or measures yet. Whoever draws one takes it out of here.
+bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using P = schema::PropertyId;
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  bool ok = true;
+  const auto refuse = [&](std::uint32_t i, const std::string& what) {
+    Context ctx;
+    ctx.node = i;
+    locate(d.add(ir::code("NOT_DRAWN_YET"), "node " + std::to_string(i) + what), pkg, ctx);
+    ok = false;
+  };
+  const auto later = [](P id) { return id >= P::LightSpecular && id <= P::SheenRoughness; };
+  const auto states = [&](std::uint32_t i, P id) { refuse(i, " states " + std::string(property_info(id)->name) + ", which nothing draws yet"); };
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    if (const auto* props = nodes->Get(i)->properties())
+      for (const schema::Property* p : *props)
+        if (later(p->id())) states(i, p->id());
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    if (!s) continue;
+    for (std::uint32_t k = 0; s->maps() && k < s->maps()->size(); ++k)
+      if (const auto kind = s->maps()->Get(k)->kind(); kind > schema::SurfaceMapKind::Cut && kind <= schema::SurfaceMapKind::MAX)
+        refuse(i, " has a " + std::string(schema::EnumNameSurfaceMapKind(kind)) + " image, which nothing draws yet");
+    if (s->strand() || s->scale_tilt() != 0.035) refuse(i, " is a strand of hair, which nothing draws yet");
+    if (s->lights_others() != 1) refuse(i, " throws more or less light than it shows (lights_others), and nothing measures yet what it gives others");
+  }
+  if (const auto* tracks = comp ? comp->tracks() : nullptr)
+    for (const schema::Track* t : *tracks)
+      if (nodes && t->node() < nodes->size() && t->clips() && t->clips()->size() && later(t->property())) states(t->node(), t->property());
+  if (pkg.baked() && pkg.baked()->sent_light()) d.add(ir::code("PACKAGE_INVALID"), "it says what its surfaces send on of its light (baked.sent_light), which nothing reads yet"), ok = false;
   return ok;
 }
 
@@ -3098,6 +3192,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_places(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_maps(pkg, diagnostics) && members;
+  members = check_cuts(pkg, diagnostics) && members;
+  members = check_not_drawn_yet(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;
   members = check_finish(pkg, diagnostics) && members;

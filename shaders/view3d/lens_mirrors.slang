@@ -44,11 +44,13 @@ struct Mirrors {
 };
 [[vk::push_constant]] ConstantBuffer<Mirrors> g;
 
-float brightness(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+float brightness(float3 c) { return lightLuminance(c); }
 struct Mirrored { float3 light; float near; uint gives; };  // `gives`: the lamps that give some of it
-struct Arrives { float share[9]; float3 about; Opens opens; bool some; };  // of each lamp, and of the sky: what the surface has of them wherever it is seen from
-Arrives arrivesAt(Lit* lit, Scattering s, ArrivesAt arriving) {
+struct Arrives { float share[9]; float3 about; Opens opens; bool some; uint2 lamps; PixelOn pixel; };  // of each lamp, and of the sky: what the surface has of them wherever it is seen from
+Arrives arrivesAt(Lit* lit, Scattering s, ArrivesAt arriving, uint draw) {
     Arrives o = {};
+    o.lamps = lampsFor(lit, draw);
+    o.pixel = pixelOn(lit, s.position, arriving.at.flat);
     for (uint k = 0; k < min(lit->lamps, 9u); ++k) o.share[k] = arriving.share(k);
     if ((lit->kinds & 1u << kLampSky) != 0u) {
         const Round all = arriving.around(lit, s.normal.z);
@@ -77,13 +79,13 @@ Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives, uint la
     }
     float near = 0.0;
     for (uint k = 0; k < lit->lamps; ++k) {
-        if ((lamps_ >> min(k, 31u) & 1u) == 0u) continue;
-        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
+        if ((lamps_ >> min(k, 31u) & 1u) == 0u || !hasLamp(arrives.lamps, k)) continue;
+        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], arrives.pixel);
         if (one.cosine <= 0.0) continue;
         const float3 light = one.mirroredPart() * arrives.share[min(k, 8u)];
         o.light += light;
         if (brightness(light) > 1e-4) o.gives |= 1u << min(k, 31u);
-        if (lamps[k].kind == kLampRectangle) near += brightness(light) / max(length(lamps[k].at - s.position), 1e-6);
+        if (lamps[k].kind == kLampRectangle || lamps[k].kind == kLampSphere) near += brightness(light) / max(length(lamps[k].at - s.position), 1e-6);
     }
     o.near = near / max(brightness(o.light), 1e-9);
     return o;
@@ -187,8 +189,8 @@ bool shines(int2 p, out Shines o, out Seen_ v) {
         turns[e] = length(reflect(-toEye, normal) - reflect(-s.toEye, s.normal)) > kNarrow * wide;
     }
     if (sees <= kNarrow && !any(turns) && g.frame->things == 0u) return false;
-    const ArrivesAt arriving = { lit->shares, f, p, leans };
-    const Arrives arrives = arrivesAt(lit, s, arriving);
+    const ArrivesAt arriving = { lit, f, p, leans };
+    const Arrives arrives = arrivesAt(lit, s, arriving, draw);
     const Mirrored shows = mirroredBy(lit, s, open, arrives);
     const float bright = brightness(shows.light), much = saturate(d.base.a);  // of glass, what its layer has
     if (bright < 1e-5) return false;

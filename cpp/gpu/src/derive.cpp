@@ -371,6 +371,18 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
     out.push_back(c);
 }
 
+void lowerQueueHead(std::vector<Command>& out, size_t from, Api api, Mutation mutation) {
+    const Barrier::Kind kind = api == Api::Vulkan ? Barrier::Pipeline : Barrier::Consumer;
+    const bool dropped = mutation == Mutation::QueueMemory;
+    const auto own = [&](const Command& c) { return c.kind == Command::Barrier && c.barrier.kind == kind && !c.barrier.full; };
+    if (!dropped) out.erase(std::remove_if(out.begin() + std::ptrdiff_t(from), out.end(), own), out.end());
+    size_t at = from;
+    while (at < out.size() && out[at].kind == Command::BeginEncoder) ++at;
+    Command c = barrierCommand(kind, dropped ? Dep{} : kFullDep);
+    c.barrier.queue = true;
+    out.insert(out.begin() + std::ptrdiff_t(at), c);
+}
+
 void lowerList(std::vector<Command>& out, const PassGraph& g, const Derivation& d, uint32_t list, SyncMode mode,
                Mutation mutation, const std::vector<Seed>& seeds) {
     const ListDecl& l = g.lists[list];

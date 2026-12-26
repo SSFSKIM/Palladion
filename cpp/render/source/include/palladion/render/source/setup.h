@@ -30,7 +30,7 @@ struct Parts {
   // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
-  bool middle = false;  // and its ShutterOptions::middle
+  bool middle = false;  // blur from one view in the middle of the shutter wherever a frame has one (view3d::ShutterOptions::middle)
   // And those that one with TodayRoots::lit asks for (Vulkan alone). A source of a registry that has them draws a frame
   // with a lamp that casts through them by itself (PackageSource).
   bool lit = true;
@@ -93,10 +93,11 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
 std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
                                                        gpu::Device&, const graph::Pipelines* base = nullptr,
                                                        std::uint32_t threads = 0);
-// The same set at once, made beside the frames, each of which waits for its own (graph::Pipelines::begin).
+// The same set at once, made beside the frames, each of which waits for its own; what none asks for, while `idle` says so
+// (graph::Pipelines::begin).
 std::shared_ptr<const graph::Pipelines> begin_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
                                                         gpu::Device&, const graph::Pipelines* base = nullptr,
-                                                        std::uint32_t threads = 0);
+                                                        std::uint32_t threads = 0, std::function<bool()> idle = {});
 
 // Whose frames these are. The registry's content is the shader pack, without a scene's kernels (make_registry's): a
 // surface's node holds its formula, and the engine's build the generator. The colour code has no hash of its own yet, so the

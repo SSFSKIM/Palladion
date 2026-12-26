@@ -187,7 +187,13 @@ void csName(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
                 const uint faces = t.front ? kFront : kBack;
                 if (hasSides(n.chunk) && (fromOf(id) & faces) != 0u) {
                     const uint3 three = beside(id, n);
-                    [ForceUnroll] for (uint s = 0; s < 3; ++s) if (passes(sideAt(t.plane, s), touch)) name(three[s], faces);
+                    uint last = 0u;
+                    [ForceUnroll] for (uint s = 0; s < 3; ++s) {
+                        if (!passes(sideAt(t.plane, s), touch)) continue;
+                        if (three[s] == id) last |= kPlaneLast << s;
+                        else name(three[s], faces);
+                    }
+                    if (last != 0u && first != ~0u) planes()[b.at].flags = t.plane.flags | last;
                 }
             }
             keep(k, b);

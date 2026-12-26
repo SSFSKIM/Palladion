@@ -1,5 +1,5 @@
 // The payloads of palladiond's jobs (C1 FD14, contract Y8 extended): those src/jobs.cpp registers,
-// build, render, sheet, keys, lint, dump, blobs, pick, encode and frame; storyboard; and `solve` and
+// build, render, sheet, keys, lint, dump, blobs, pick and frame; storyboard; and `solve` and
 // `session.build`, which register themselves from src/solve.cpp and src/session_build.cpp (C3,
 // on leave: `solve` touches no device, renderer or frame state).
 //
@@ -42,6 +42,12 @@ table RenderSettings {
   // The video's output (palladion/ir/output_transform.h: "sRGB", "Rec.709", "Display P3", "PQ"); empty is sRGB. The others
   // are for the chunk jobs' hardware sink alone, in samples of 10 bits, by the frame loop; every other job refuses them.
   output_transform: string;
+  // Where the edges of things that move in 3D are developed place by place (preset.fbs, MovingPlaces: "resting", "full",
+  // "none"); empty is the preset's.
+  moving_places: string;
+  // How the edges of solids are drawn where a frame is sharp (palladion/ir/look.h: "samples", "areas", "every"). When this is
+  // empty, pictures have "areas", those of a master preset "every", and videos "samples". Vulkan's frame loop alone knows them.
+  edges: string;
 }
 
 // A package by its file. `hash` as BuildReply.package_hash reports it.
@@ -155,6 +161,7 @@ table SheetPart {
   // In place of `package`, `package_hash` and `frames`: cells that are each made of two pictures of these packages.
   packages: [PackageRef];
   mixed: [MixedFrame];
+  new_row: bool;        // its first cell begins a row: what is left of the one before stays empty
 }
 table SheetRequest {
   jobs_schema: string;
@@ -343,58 +350,6 @@ table MeterReply {
   job_seconds: double;
 }
 
-// encode: frames of a built package (every frame when `frames` is empty) to a video file at
-// `out`, which appears by rename once the stream is closed (C1 FD12, contract Y11). `sink`:
-// "hardware" (the default) is HEVC in MP4 through the platform's encoder, zero-copy from the
-// final target (VideoToolbox on Metal, NVENC through CUDA on Vulkan); "readback" reads each frame
-// back as RGBA8 and encodes it losslessly (FFV1 in Matroska, bgra), bit for bit; "nv12" writes
-// the GPU conversion's NV12 frames themselves, concatenated, the sources a decoded stream is
-// judged against (FD15's decode-and-compare). The stream's
-// rate is the package's frame rate. A frame served from the frame cache reaches the sink through
-// an upload; with `cache_write` set, each rendered frame is also read back for its entry, beside
-// the encoder's path, so every rendered frame takes the zero-copy path unless `cache_write` is
-// set (`cache` alone only reads). `<out>.json` lists each frame's
-// render key and source. Replay::No: an encoder's bytes are not fixed by the request.
-table EncodeRequest {
-  jobs_schema: string;
-  package: string;
-  package_hash: string;
-  settings: RenderSettings;
-  out: string;
-  sink: string;        // "hardware" when empty, "readback" or "nv12"
-  frames: [long];
-  cache: bool = true;
-  // Also write an entry for each frame rendered (off: an encode reads the cache but writes it
-  // only on request, until a cold write costs little more than no cache; C1's ruling on K9.c's
-  // cost table).
-  cache_write: bool = false;
-}
-table EncodeReply {
-  outcome: Outcome;
-  out: string;
-  sink: string;
-  frames: ulong;
-  rendered: ulong;
-  reused: ulong;
-  cached: ulong;
-  width: uint;
-  height: uint;
-  rate_num: uint;
-  rate_den: uint;
-  bitstream_bytes: ulong;      // encoded bytes the hardware sink wrote
-  sink_cpu_frame_bytes: ulong; // frame bytes the sink read on the CPU (0 on the hardware path)
-  frame_bytes_read_on_cpu: ulong;  // media's process-wide counter over this job (media/sink.h)
-  host_barriers: ulong;        // the device's SyncCounters::hostBarriers over this job (Vulkan)
-  readbacks: ulong;            // frames the job read back for the frame cache
-  render_epoch: string;
-  preset_key: string;
-  device: string;
-  typeset_calls: ulong;
-  backend_errors: uint;
-  job_seconds: double;   // the whole job in the daemon
-  cache_readback_bytes: ulong;  // frame bytes read back on the CPU to write cache entries (0 with no cache)
-}
-
 // frame: one frame, by its index on the package's frame grid (an anchor is resolved by keys,
 // never here), as a PNG (8-bit, sRGB-encoded; RGB when every pixel is opaque, else RGBA) at `out`,
 // by atomic rename: what C6 conditions a provider call on. Replay::Yes. The reply's render key is
@@ -505,7 +460,30 @@ table StoryboardReply {
   job_seconds: double;
 }
 
-// A video in chunks (C7): what `palladion master` asks for in place of `encode`.
+// motion: how fast the picture moves from a frame to the next, and its fastest part (lint/motion.h), between two frames of
+// the scene. Reply only.
+table MotionRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  first_frame: long = 0;
+  last_frame: long = -1;   // the scene's last; the first again: that one frame's speed
+}
+table MotionPart {
+  name: string;
+  where: string;           // "scene.py:88", or empty
+}
+table MotionReply {
+  outcome: Outcome;
+  frames: [long];          // each step's frame; the four lists are as long as each other
+  picture: [float];        // widths of the picture a second; NaN where nothing is seen at the places looked at
+  part: [float];           // the fastest part's
+  which: [int];            // of `parts`; -1: none moves
+  parts: [MotionPart];
+  job_seconds: double;
+}
+
+// A video, in chunks (C7): what `palladion master` asks for.
 //
 // chunk_plan: where the package's video is cut and what each chunk is called (media/chunks.h),
 // with what every frame shows (a digest). It draws nothing. Replay::Yes.
@@ -513,8 +491,8 @@ table ChunkSpec {
   first: long;
   count: long;
   key: string;           // 64 hex digits (media::chunkKey)
-  package: uint;         // an encode request's: whose frames these are, by its `packages`
-  // An encode request's too, where each of the chunk's frames is made of two pictures: `count` of them, by its `packages`.
+  package: uint;         // chunk_encode's: whose frames these are, by its `packages`
+  // chunk_encode's too, where each of the chunk's frames is made of two pictures: `count` of them, by its `packages`.
   // `first` and `package` are not read then.
   mixed: [MixedFrame];
 }
@@ -523,11 +501,13 @@ table ChunkPlanRequest {
   package: string;
   package_hash: string;
   settings: RenderSettings;
-  sink: string;          // "hardware" when empty (HEVC), or "readback" (FFV1, lossless)
+  // "hardware" when empty: HEVC by the platform's encoder (VideoToolbox, NVENC), from the final target with no copy on the
+  // CPU. Or "readback": each frame read back as RGBA8 and written as FFV1, lossless, bit for bit.
+  sink: string;
   // Who draws ($PALLADION_FRAME_PATH): "loop", the frame loop, or "present", the present renderer. Empty: the daemon's
   // choice (ipc/frame_path.h), which takes the present one where the loop refuses, or for cache_write.
   renderer: string;
-  cache_write: bool = false;  // the encode request's
+  cache_write: bool = false;  // chunk_encode's
   // The frames planned, [first, end), as a video of their own: a shot of a film may be cut. 0 and 0: all.
   first: long;
   end: long;
@@ -606,7 +586,9 @@ table ChunkEncodeRequest {
   chunks: [ChunkSpec];
   out: string;
   store: string;         // <cache root>/chunks, or empty: neither looked in nor written
-  cache: bool = true;    // the frame cache, as in EncodeRequest
+  // The frame cache, which the present renderer alone has. A frame found there is uploaded for the sink; with cache_write
+  // each frame drawn is read back for its entry, beside the encoder's path, so only without it is every one zero-copy.
+  cache: bool = true;
   cache_write: bool = false;
   renderer: string;      // as in the plan's request
   // Where not empty, in place of `package` and `package_hash`: all at one rate, each fitting the settings' size.
@@ -634,9 +616,11 @@ table ChunkEncodeReply {
   reused: ulong;
   cached: ulong;
   bitstream_bytes: ulong;
-  frame_bytes_read_on_cpu: ulong;
+  frame_bytes_read_on_cpu: ulong;  // by the sink: 0 of the hardware one, which takes the frames on the GPU
+  // The present renderer's on Vulkan: work that the CPU was made to see. A frame with 3D has some for its counters, so of a
+  // zero-copy video it is 0 where all frames are flat. 0 of the loop, which does not count them.
   host_barriers: ulong;
-  readbacks: ulong;
+  readbacks: ulong;        // frames read back for the frame cache, and their bytes
   cache_readback_bytes: ulong;
   typeset_calls: ulong;
   backend_errors: uint;

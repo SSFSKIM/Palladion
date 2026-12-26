@@ -91,6 +91,8 @@ struct Roots {
   std::unordered_map<std::uint64_t, bool> tracked;
   /// node -> the expressions of its geometry.
   std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> geometry;
+  /// A Copies -> the tables its rows are worked out from.
+  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> tables;
 
   static std::uint64_t key(std::uint32_t node, S::PropertyId p) { return std::uint64_t(node) * kProps + std::uint32_t(p); }
 
@@ -120,7 +122,8 @@ struct Roots {
       }
       if (n.kind_as_Copies()) {  // its rows
         if (!graph) graph = from_schema(comp.expr());
-        g = row_sources(comp, *graph, i).outputs;
+        RowSources from = row_sources(comp, *graph, i);
+        g = std::move(from.outputs), tables[i] = std::move(from.tables);
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }
@@ -757,11 +760,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (const S::Track* tr : *tracks)
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
-          external = st->source() != S::StepSource::Traced;
+          external = st->source() != S::StepSource::Traced && st->source() != S::StepSource::Planned;
+  bool rows = false;  // copies, which come after where the tables of their rows stand, which may be later nodes
+  for (std::uint32_t i = 0; i < count && !rows; ++i) rows = comp->nodes()->Get(i)->kind_as_Copies() != nullptr;
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
   for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
   if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && ordered.empty() &&
-      !external && !stands) {  // node by node, as without reads
+      !external && !rows && !stands) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -916,6 +921,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
     if (!unplaced(i)) waits_for(geometry(i), transform(i));
     for (S::PropertyId p : kGeometryProps) waits_for(geometry(i), prop(i, p));
+    if (const auto t = roots.tables.find(i); t != roots.tables.end())
+      for (const std::uint32_t table : t->second) waits_for(geometry(i), prop(table, S::PropertyId::SampleTime));
     // A Glyph's outline is its chosen item's: an unplaced one's waits for its Choice itself.
     // So is a redraw slot's: its Choice selects the alternate drawn.
     if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
@@ -1219,7 +1226,7 @@ constexpr std::uint32_t kUnseen = 0xFFFFFFFFu, kStart = 0xFFFFFFFEu;
 // the frame, so it reads NaN when its node is masked, which it is when an ancestor above
 // the frame reaches an unbaked value: here a read's target brings all its ancestors,
 // whatever its frame, and a node its placing values' targets in any frame.
-NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from) const {
+NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from, std::span<const std::uint32_t> placed) const {
   // Breadth first from every node of `from` at once, each node's first visitor kept.
   Chains out;
   out.by_.assign(parent_.size(), kUnseen);
@@ -1230,6 +1237,10 @@ NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from) const {
     queue.push_back(x);
   };
   for (std::uint32_t n : from) visit(n, kStart);
+  if (!place_.empty())
+    for (std::uint32_t n : placed)
+      for (std::int32_t m = std::int32_t(n); m >= 0; m = parent_[std::uint32_t(m)])
+        for (const ReadTarget& x : place_[std::uint32_t(m)]) visit(x.node, kStart);
   for (std::size_t k = 0; k < queue.size(); ++k) {
     const std::uint32_t m = queue[k];
     if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]), m);

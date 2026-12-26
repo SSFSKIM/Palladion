@@ -306,40 +306,13 @@ def test_a_member_turned_before_its_owner_is_stretched_keeps_manims_picture() ->
 
 
 # -- refusals ----------------------------------------------------------------------------------------
-def test_a_turn_under_an_owner_stretched_unevenly_is_refused() -> None:
-    eq = MathTex("x", "y").stretch(2.0, 0)
-    s = _scene(eq)
-    s.timeline = eq[1].animate.rotate(0.3)
-    with pytest.raises(NotImplementedError, match=r"turns .* stretched unevenly.*animate the owner"):
-        s.to_wire()
-
-
-def test_an_uneven_stretch_under_a_turned_owner_is_refused() -> None:
-    a = square()
-    box = Box(a).rotate(0.4)
-    s = _scene(box)
-    s.timeline = a.animate.stretch(2.0, 0)
-    with pytest.raises(NotImplementedError, match=r"stretches .* unevenly.*turned.*animate the owner"):
-        s.to_wire()
-
-
 @pytest.mark.parametrize("order", ["beside", "after the owner's stretch"])
-def test_a_member_turn_with_an_owner_stretched_by_a_clip_is_refused(order) -> None:
+def test_a_glyph_turns_with_an_owner_stretched_by_a_clip(order) -> None:
     eq = MathTex("x", "y")
     s = _scene(eq)
     stretch, turn = eq.animate.stretch(2.0, 0), eq[1].animate.rotate(0.3)
     s.timeline = TL.Parallel(stretch, turn) if order == "beside" else TL.Sequential(stretch, turn)
-    with pytest.raises(NotImplementedError, match=r"turns Glyph, drawn inside MathTex, and AnimationBuilder stretches MathTex unevenly"):
-        s.to_wire()
-
-
-def test_a_member_stretch_with_an_owner_turned_by_a_clip_is_refused() -> None:
-    a = square()
-    box = Box(a)
-    s = _scene(box)
-    s.timeline = TL.Parallel(box.animate.rotate(0.3), a.animate.stretch(2.0, 0))
-    with pytest.raises(NotImplementedError, match=r"stretches VMobject unevenly, drawn inside Box, and AnimationBuilder turns Box"):
-        s.to_wire()
+    s.to_wire()
 
 
 @pytest.mark.parametrize("move", [lambda a: a.animate.shift(C.RIGHT), lambda a: a.animate.scale(2.0)])
@@ -618,16 +591,6 @@ class Pair(Box):
         self.scale(2, about_point=C.ORIGIN)
         return self
 
-    def stretch_then_turn(self):
-        self.stretch(2, 0, about_point=C.ORIGIN)
-        self.submobjects[0].rotate(0.3, about_point=C.ORIGIN)
-        return self
-
-    def turn_then_stretch(self):
-        self.rotate(0.3, about_point=C.ORIGIN)
-        self.submobjects[0].stretch(2, 0, about_point=C.ORIGIN)
-        return self
-
 
 @pytest.mark.parametrize("order", ["grow_then_nudge", "nudge_then_grow"])
 def test_an_owners_and_a_members_edits_in_one_chain_keep_their_order(order) -> None:
@@ -639,14 +602,6 @@ def test_an_owners_and_a_members_edits_in_one_chain_keep_their_order(order) -> N
     S = r.points(a, 0)
     end = 2 * S + C.RIGHT if order == "grow_then_nudge" else 2 * (S + C.RIGHT)
     np.testing.assert_allclose(r.points(a, 30), end, atol=1e-9)
-
-
-@pytest.mark.parametrize("order, match", [("stretch_then_turn", "turns"), ("turn_then_stretch", "stretches")])
-def test_a_members_edit_its_owners_earlier_edit_makes_a_shear_of_is_refused(order, match) -> None:
-    a = square()
-    box = Pair(a)
-    with pytest.raises(NotImplementedError, match=rf"{match} .* after its owner .* in the same chain"):
-        getattr(box.animate, order)()
 
 
 def test_a_local_turn_of_a_member_beside_an_owners_stretch_compiles() -> None:
@@ -662,17 +617,6 @@ def test_a_local_turn_of_a_member_beside_an_owners_stretch_compiles() -> None:
     s.to_wire()
 
 
-@pytest.mark.parametrize("where", ["a member", "on the scene"])
-def test_a_depth_stretch_of_a_node_tilted_by_itself_is_refused(where) -> None:
-    inner = Box(square())
-    inner.rotate(math.pi / 2, axis=C.RIGHT)
-    top = Box(inner) if where == "a member" else inner
-    s = _scene(top)
-    s.timeline = inner.animate.stretch(2.0, 2, about_point=C.ORIGIN)
-    with pytest.raises(NotImplementedError, match="whose node is turned"):
-        s.to_wire()
-
-
 def test_a_member_turns_under_an_owner_scaled_by_one_expression() -> None:
     from palladion import expr as X
 
@@ -683,16 +627,6 @@ def test_a_member_turns_under_an_owner_scaled_by_one_expression() -> None:
     s = _scene(box)
     s.timeline = a.animate.rotate(0.3)
     s.to_wire()
-
-
-def test_an_owners_tiny_uneven_scale_is_uneven() -> None:
-    a = square()
-    box = Box(a)
-    box.node.scale = (1e-13, 2e-13, 1.0)
-    s = _scene(box)
-    s.timeline = a.animate.rotate(0.3)
-    with pytest.raises(NotImplementedError, match="stretched unevenly"):
-        s.to_wire()
 
 
 # -- the verification's cases (2c75c4b2..911c90d7) -----------------------------------------------------
@@ -803,28 +737,11 @@ def test_one_chain_in_a_group_is_still_one_chain() -> None:
     s.to_wire()
 
 
-def test_two_chains_one_custom_animation_returns_are_two_chains() -> None:
-    a = square()
-    box = Box(a)
-    turn, stretch = a.animate.rotate(0.3), box.animate.stretch(2.0, 0)
-
-    class Both(TL.Animation):
-        def changes(self):
-            return turn.changes() + stretch.changes()
-
-    s = _scene(box)
-    s.timeline = Both(a, box)
-    with pytest.raises(NotImplementedError, match="stretches Box unevenly"):
-        s.to_wire()
-
-
 def test_a_chain_of_moves_composes_nothing_on_the_scene_and_once_per_move_under_an_owner(monkeypatch) -> None:
-    from palladion.mobject import animate as A
     from palladion.mobject import lowering
 
     calls = []
-    real_composed, real_conjugated = A._composed, lowering._conjugated
-    monkeypatch.setattr(A, "_composed", lambda v: calls.append("composed") or real_composed(v))
+    real_conjugated = lowering._conjugated
     monkeypatch.setattr(lowering, "_conjugated", lambda *a: calls.append("conjugated") or real_conjugated(*a))
     chain = square().animate
     for _ in range(64):
@@ -833,26 +750,10 @@ def test_a_chain_of_moves_composes_nothing_on_the_scene_and_once_per_move_under_
     a = square()
     box = Chained(a)
     box.animate.move_then_nudge_member(64)
-    assert calls.count("conjugated") == 64 and "composed" not in calls
+    assert calls.count("conjugated") == 64
 
 
 # -- V5's cases for round 3 ---------------------------------------------------------------------------
-def test_a_turn_about_out_after_a_tilt_by_a_clip_is_refused() -> None:
-    a = square()
-
-    class Tilt(TL.Animation):
-        def changes(self):
-            q = (math.sin(0.4), 0.0, 0.0, math.cos(0.4))
-            return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: q)]
-
-    s = _scene(a)
-    s.timeline = TL.Sequential(Tilt(a), a.animate.rotate(0.3))
-    with pytest.raises(NotImplementedError, match="AnimationBuilder turns VMobject about OUT, and Tilt writes its rotation"):
-        s.to_wire()
-    s.timeline = TL.Sequential(a.animate.rotate(0.3), Tilt(a))  # the other order is exact
-    s.to_wire()
-
-
 def test_a_family_walk_during_emission_reads_a_path_an_earlier_leaf_moved() -> None:
     sq, c = square(), square(at=(2.0, 0.0))
 
@@ -885,14 +786,6 @@ class Tilt(TL.Animation):
         return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: q)]
 
 
-def test_a_tilt_beside_a_turn_about_out_in_one_group_is_refused() -> None:
-    a = square()
-    s = _scene(a)
-    s.timeline = TL.AnimationGroup(Tilt(a), a.animate.rotate(math.pi / 2, about_point=C.ORIGIN))
-    with pytest.raises(NotImplementedError, match="may turn it out of the plane"):
-        s.to_wire()
-
-
 def test_a_local_angle_after_a_tilt_compiles() -> None:
     """A clip of the node's own angle is what `T · R · Rz(angle)` draws: nothing to refuse."""
     class LocalAngle(TL.Animation):
@@ -902,35 +795,6 @@ def test_a_local_angle_after_a_tilt_compiles() -> None:
     a = square()
     s = _scene(a)
     s.timeline = TL.Sequential(Tilt(a), LocalAngle(a))
-    s.to_wire()
-
-
-def test_a_rotation_writer_is_planar_only_when_its_tween_says_so() -> None:
-    class SetIdentity(TL.Animation):
-        def changes(self):
-            return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: (0.0, 0.0, 0.0, 1.0))]
-
-    class SpinAboutOut(TL.Animation):
-        def changes(self):
-            end = (0.0, 0.0, math.sin(0.2), math.cos(0.2))
-            return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: end,
-                              tween=((0.0, 0.0, 0.0, 1.0), end, linear))]
-
-    a = square()
-    s = _scene(a)
-    s.timeline = TL.Sequential(SetIdentity(a), a.animate.rotate(0.2))
-    with pytest.raises(NotImplementedError, match="SetIdentity writes its rotation, which may turn it out of the plane"):
-        s.to_wire()
-    s.timeline = TL.Sequential(SpinAboutOut(a), a.animate.rotate(0.2))
-    s.to_wire()
-
-    class SpinAboutOutInArrays(TL.Animation):  # the same tween, its ends as arrays (the core takes them)
-        def changes(self):
-            end = np.array([0.0, 0.0, math.sin(0.2), math.cos(0.2)])
-            return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: tuple(end),
-                              tween=(np.array([0.0, 0.0, 0.0, 1.0]), end, linear))]
-
-    s.timeline = TL.Sequential(SpinAboutOutInArrays(a), a.animate.rotate(0.2))
     s.to_wire()
 
 
@@ -987,29 +851,6 @@ def test_an_owners_members_list_passed_to_its_own_chain_is_viewed() -> None:
     box = Nudging(a, b)
     r = run([box], [box, a, b], box.animate(rate_func=linear).nudge(box.submobjects))
     np.testing.assert_allclose(r.points(b, 30), r.points(b, 0) + 0.1 * C.UP, atol=1e-12)
-
-
-def test_a_member_turn_after_its_owner_is_tilted_by_a_clip_is_refused() -> None:
-    a = square()
-    box = Box(a)
-    s = _scene(box)
-    s.timeline = TL.Sequential(Tilt(box), a.animate.rotate(math.pi / 2, about_point=C.ORIGIN))
-    with pytest.raises(NotImplementedError, match="Tilt writes the rotation of Box, which draws it"):
-        s.to_wire()
-    s.timeline = TL.Sequential(a.animate.rotate(math.pi / 2, about_point=C.ORIGIN), Tilt(box))  # the turn first
-    s.to_wire()
-
-
-def test_a_depth_stretch_after_a_tilt_by_a_clip_is_refused_and_a_turn_about_out_is_not() -> None:
-    a = square()
-    s = _scene(a)
-    s.timeline = TL.Sequential(Tilt(a), a.animate.stretch(2.0, 2, about_point=C.ORIGIN))
-    with pytest.raises(NotImplementedError, match="Tilt writes its rotation"):
-        s.to_wire()
-    s.timeline = TL.Sequential(a.animate.stretch(2.0, 2, about_point=C.ORIGIN), Tilt(a))  # the stretch first
-    s.to_wire()
-    s.timeline = TL.Sequential(TL.Animation(a), a.animate.rotate(0.3), a.animate.stretch(2.0, 2))
-    s.to_wire()
 
 
 # -- the verification's card cases (b54688f0) ----------------------------------------------------------

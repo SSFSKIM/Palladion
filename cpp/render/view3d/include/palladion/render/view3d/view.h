@@ -148,6 +148,8 @@ struct FrameData final {
   std::uint32_t card_id(std::uint32_t card) const { return ((set->ids.chunks + card) << set->ids.bits) + 1; }
   // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
   void put_images(std::span<std::byte> records) const;
+  /// The sampler that mixes the four texels round a place, and stops at the edge.
+  std::uint64_t smooth() const { return store_->sampler({}); }
   // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
   void put_ray_images(std::uint32_t draw, std::byte* to) const;
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
@@ -166,7 +168,7 @@ struct FrameData final {
             const std::function<std::shared_ptr<const Residence>(const scene::Scene3&, std::uint32_t steps3d)>&, const loop::ResidentStore&,
             std::shared_ptr<const CardPictures> = nullptr);
   ChunkRange range(int from, int to) const { return {set->parts[from], set->parts[to] - set->parts[from]}; }
-  const loop::ResidentStore* store_;  // of the images' samplers
+  const loop::ResidentStore* store_;  // of the samplers
   std::vector<std::pair<std::uint32_t, abi::ImageHead>> heads_;  // by entry
   struct Image {
     std::uint32_t entry, place, bits;

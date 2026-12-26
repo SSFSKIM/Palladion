@@ -112,9 +112,12 @@ enum Flag : U {
 };
 constexpr U kViewShift = 8, kStepShift = 16;
 constexpr U run_stride(bool single) { return single ? 32 : 64; }
-// In a slot of their own, the sums of each run's other three places. They are written and read only where a pixel's samples differ,
-// so without a view there are none.
+// The sums of each run's other three places. They are written and read only where a pixel's samples differ, so without a view
+// there are none. In a slot of their own, for two are larger together than Vulkan gives in one at 8K. On Metal behind the runs, in
+// their slot (`apart`): the kernels are told how far they lie from the runs, and there two buffers' addresses may be too far
+// apart for that.
 constexpr U kRestStride = 3 * 32;
+constexpr bool apart(const PlanContext& pc) { return pc.device_class != gpu::DeviceClass::AppleTile; }
 struct Push {
   Address runs, tables, tiles, samples, overlay, overlay_tiles, ids;
   U extent, records, flags, lo, hi, rest;
@@ -181,7 +184,18 @@ OverlayAddress overlay_of(const RecordContext& c, const gpu::PassEncoder& e, U e
   return {pixels, c.names(at(OverlayTiles)) ? c.address(e, at(OverlayTiles), {.may_be_missing = !pixels}) : 0};
 }
 Address rest_bytes(const CompositeFrame& f) { return f.run_bytes() / run_stride(f.single_run()) * kRestStride; }
-// compose_common.slang's `rest`: how far it is from `runs` to there, in units that both slots begin at.
+Address rest_behind(const CompositeFrame& f) { return (f.run_bytes() + 255) / 256 * 256; }
+// The one or two slots of them.
+void run_slots(std::vector<Address>& slots, const CompositeFrame& f, bool view, bool apart) {
+  const Address rest = view ? rest_bytes(f) : kRestStride;
+  if (apart) slots.push_back(f.run_bytes()), slots.push_back(rest);
+  else slots.push_back(rest_behind(f) + rest);
+}
+Address rest_address(const RecordContext& c, const gpu::PassEncoder& e, Address runs, U slot) {
+  if (c.names(SlotRef::own(slot))) return c.address(e, SlotRef::own(slot));
+  return runs + rest_behind(*static_cast<const CompositeFrame*>(c.frame));
+}
+// compose_common.slang's `rest`: how far it is from `runs` to there, in units that both begin at.
 U rest_from(Address runs, Address rest) {
   const std::int64_t by = std::int64_t(rest - runs) / 256;
   if ((rest - runs) % 256 || by != std::int32_t(by)) throw std::runtime_error("the composite's two stores lie too far apart");
@@ -197,7 +211,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   Fragment f;
   f.cpu = true;
   f.slots = {composite_step::tables(), {"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
-  if (pc.shutter_steps > 1) f.slots.push_back({"runs"}), f.slots.push_back({"runs' other places"});
+  if (pc.shutter_steps > 1) f.slots.push_back({"runs"});
+  if (pc.shutter_steps > 1 && apart(pc)) f.slots.push_back({"runs' other places"});
   for (U k = 0; k < pc.shutter_steps; ++k) {
     PassTemplate pass;
     pass.name = "compose." + std::to_string(k);
@@ -210,7 +225,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     overlay_uses(pass.uses, node, node.inputs[1].size() == 1 ? 0 : k);
     const bool last = k + 1 == pc.shutter_steps;
     if (pc.shutter_steps > 1)
-      for (U slot : {Runs, Rest}) add(SlotRef::own(slot), !k ? Write : last ? Read : ReadWrite);
+      for (U slot = Runs; slot < f.slots.size(); ++slot) add(SlotRef::own(slot), !k ? Write : last ? Read : ReadWrite);
     if (last) add(SlotRef::output(), Write);
     // Fold.Matrix (7aba48366, motion findings): full 64-byte runs at
     // 1080p and 4K averaged up to 898 ps/texel/step on the mini, 656
@@ -269,7 +284,7 @@ Sizes sizes_for(U views, std::size_t passes, const SizeContext& c) {
   s.slots = {view ? composite_step::table_bytes(*frame) : 16,
              std::max<Address>(4, frame->tiles().size_bytes())};
   if (views > 1) s.slots.push_back(views * sizeof(StepRef));
-  if (frame->steps() > views) s.slots.push_back(frame->run_bytes()), s.slots.push_back(view ? rest_bytes(*frame) : kRestStride);
+  if (frame->steps() > views) run_slots(s.slots, *frame, view, c.fragment.slots.size() == s.slots.size() + 2);
   if (c.slot_bytes_limit) {
     // Until actual producer capacities reach sizing, reserve for the worst case
     // (every pixel an edge) only when a Y10 is present. Refuse a split before admission.
@@ -365,7 +380,7 @@ void record(RecordContext& c) {
     p.overlay_tiles = ink.tiles;
   }
   Address rest = 0;
-  if (f.steps() > 1) p.runs = c.address(*e, SlotRef::own(Runs)), rest = c.address(*e, SlotRef::own(Rest)), p.rest = rest_from(p.runs, rest);
+  if (f.steps() > 1) p.runs = c.address(*e, SlotRef::own(Runs)), rest = rest_address(c, *e, p.runs, Rest), p.rest = rest_from(p.runs, rest);
   if (last) p.picture = c.handle(*e, SlotRef::output());
   if (c.names(SlotRef::output(Port::Ids))) {
     p.flags |= Ids;
@@ -409,7 +424,8 @@ Fragment views_plan(U views, std::span<const NodeShape> nodes, const PlanContext
   Fragment f;
   f.cpu = true;
   f.slots = {{"colour", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"steps"}};
-  if (steps > views) f.slots.push_back({"runs"}), f.slots.push_back({"runs' other places"});
+  if (steps > views) f.slots.push_back({"runs"});
+  if (steps > views && apart(pc)) f.slots.push_back({"runs' other places"});
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
   const auto fixed = Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull);
   for (U k = 0; k < steps; k += views) {
@@ -435,7 +451,7 @@ Fragment views_plan(U views, std::span<const NodeShape> nodes, const PlanContext
     pass.name = "compose." + std::to_string(k);
     for (U slot : {ViewsTables, ViewsTiles, ViewsSteps}) add(pass, SlotRef::own(slot));
     if (steps > views)
-      for (U slot : {ViewsRuns, ViewsRest}) add(pass, SlotRef::own(slot), !k ? Write : last ? Read : ReadWrite);
+      for (U slot = ViewsRuns; slot < f.slots.size(); ++slot) add(pass, SlotRef::own(slot), !k ? Write : last ? Read : ReadWrite);
     if (last) add(pass, SlotRef::output(), Write);
     if (!k && node.ids) {
       add(pass, SlotRef::input(0, 0, 0, Port::Ids));
@@ -491,7 +507,7 @@ void views_record(U views, RecordContext& c) {
   p.tables = own(ViewsTables);
   p.tiles = own(ViewsTiles);
   p.steps = own(ViewsSteps);
-  if (f.steps() > views) p.runs = own(ViewsRuns), p.rest = rest_from(p.runs, own(ViewsRest));
+  if (f.steps() > views) p.runs = own(ViewsRuns), p.rest = rest_from(p.runs, rest_address(c, *e, p.runs, ViewsRest));
   if (last) p.picture = c.handle(*e, SlotRef::output());
   p.width = c.width;
   p.height = c.height;
@@ -601,7 +617,9 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
     : width_(s.output_width), height_(s.output_height), steps_(s.shutter_steps), view_(0) {
   if (!width_ || !height_ || !steps_ || s.samples_3d != 4 || Address(width_) * height_ > UINT32_MAX)
     throw std::invalid_argument("motion composite requires a nonempty 4x raster and exposure");
-  const std::string_view shown = ir::shown_by(s.view_transform, d.view ? d.view->look : schema::Look::Film);
+  std::string shown(ir::shown_by(s.view_transform, d.view ? d.view->look : schema::Look::Film));
+  // A view that isn't a look has no picture of light on PQ; a frame without light may still name one.
+  if (s.output_transform == ir::name(ir::OutputTransform::Pq) && ir::shows_on_pq(shown)) shown += ir::kOnPq;
   if (shown == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (shown == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
@@ -620,7 +638,7 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
       return card.domain == schema::RadiometricDomain::SceneReferred && card.content && !card.content->draws.empty();
     };
     if (d.scene3->lights_air() || std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
-      throw std::invalid_argument("unknown view transform: " + std::string(shown));
+      throw std::invalid_argument("unknown view transform: " + shown);
   }
   // With a held screen overlay every pixel has exactly one run, even with
   // camera motion. This changes storage, not the number or order of adds.
@@ -709,8 +727,12 @@ void add_package_picture(graph::Registry& r) {
   c.format = gpu::Format::RGBA16Float;
   c.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
   std::string error;
+  graph::Form world{kWorldPicture, {c}, "roundHalf"};
+  world.together = true;
   if (!r.form(kPackagePicture) && !r.add_form({kPackagePicture, {c}, "roundHalf"}, &error)) throw std::logic_error(error);
+  if (!r.form(kWorldPicture) && !r.add_form(std::move(world), &error)) throw std::logic_error(error);
 }
+std::vector<std::string> picture_forms() { return {kPicture, kPackagePicture, kWorldPicture}; }
 
 void register_composite(graph::Registry& r, ViewReads views) {
   using namespace graph;

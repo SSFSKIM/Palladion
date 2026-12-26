@@ -9,6 +9,7 @@ import palladion.gpu.bump;
 #include "shade.slang"
 uint shownLook() { return 1u; }
 float exposureOfLook() { return 1.0; }
+float peakOfLook() { return 1.0; }
 float ocioTableAt(uint i) { return 0.0; }
 #include "finished.slang"
 #include "edges.slang"
@@ -16,14 +17,18 @@ float ocioTableAt(uint i) { return 0.0; }
 
 static const float kTie = 0.02;   // and what is nearer to each other than this share of one is in front as the raster has it
 static const float kSame = 1e-5;  // nearer than this share of its depth it is in one plane, where the later drawn is in front
+static const uint kMany = 64u;     // a pixel with more triangles than this stays as the samples have it
 static const uint kFew = 4u;       // fewer places than this of what a sample sees, which has a quarter of them mostly, are no measure of it where a triangle is missing
 static const uint kNone = ~0u;    // the draw of what lies behind all
 
-// Whether a side beyond which a triangle is missing passes through the pixel.
-bool endsHere(EdgePlane t, float3 here) {
-    return ((t.flags & (kPlaneOpen << 1u)) != 0u && dot(t.a, here) + min(t.a.x, 0.0) + min(t.a.y, 0.0) < 0.0) ||
-           ((t.flags & (kPlaneOpen << 2u)) != 0u && dot(t.b, here) + min(t.b.x, 0.0) + min(t.b.y, 0.0) < 0.0) ||
-           ((t.flags & kPlaneOpen) != 0u && dot(t.c, here) + min(t.c.x, 0.0) + min(t.c.y, 0.0) < 0.0);
+// Of the sides beyond which a triangle is missing, or that are its mesh's end, those that pass through the pixel, as EdgePlane::flags has them.
+uint endsHere(EdgePlane t, float3 here) {
+    uint sides = 0u;
+    if ((t.flags & (kPlaneOpen | kPlaneLast) * 7u) == 0u) return 0u;
+    if (dot(t.a, here) + min(t.a.x, 0.0) + min(t.a.y, 0.0) < 0.0) sides |= 2u;
+    if (dot(t.b, here) + min(t.b.x, 0.0) + min(t.b.y, 0.0) < 0.0) sides |= 4u;
+    if (dot(t.c, here) + min(t.c.x, 0.0) + min(t.c.y, 0.0) < 0.0) sides |= 1u;
+    return t.flags & (kPlaneOpen | kPlaneLast) * sides;
 }
 
 // One of a pixel's surfaces. A thread holds all of them at once, so what they take decides how many threads a card runs.
@@ -34,9 +39,8 @@ struct Slot {
     float3 z;
 };
 static const uint kSlots = 5u;
-static const uint kMany = 64u;  // triangles that touch a pixel: one with more stays as the samples have it
-uint wayOf(EdgePlane t, uint most, uint which) { return octahedral(fromOctahedral(t.flat, 14), 10) | (most - 1u) << 20u | which << 26u; }
-float3 facing(Slot s) { return fromOctahedral(s.way & 0xfffffu, 10); }
+uint wayOf(uint flat, uint most, uint which) { return octahedral(fromOctahedral(flat, 14), 10) | (most - 1u) << 20u | which << 26u; }
+float3 facing(uint way) { return fromOctahedral(way & 0xfffffu, 10); }
 uint mostOf(Slot s) { return (s.way >> 20u & 63u) + 1u; }
 
 // What the pixel's own samples see: the draw, kNone for nothing opaque.
@@ -56,91 +60,113 @@ uint shown(Own own, uint first, uint second, uint2 both) {
     return out;
 }
 
-// The pixel's surfaces; false for a pixel that is left as it is. Where there are more of them than have room, one more is
-// taken for the same as another of its draw, or as the least.
-// `beside`: the places where a triangle shows beside which one is missing; `ends`: whether there is one in the pixel, seen or not.
-bool surfaces(int2 p, EdgePixel t, Own own, out Slot e[kSlots], out uint2 beside, out bool ends) {
-    beside = 0u, ends = false;
-    [ForceUnroll] for (uint j = 0; j < kSlots; ++j) e[j].places = 0u, e[j].id = 0u, e[j].draw = kNone, e[j].way = 0u, e[j].z = 0.0;
-    const uint many = countOf(t);
-    if (many > kMany) return false;
-    const uint2 at = uint2(p) & 7u;
-    const float3 here = float3(float2(at), 1.0), middle = float3(float2(at) + 0.5, 1.0);
-    uint used = 0u;  // the slots from this on are empty, and those before it that have no draw
-    for (uint k = 0; k < many; ++k) {
-        const EdgePlane plane = planes()[g.triangles[t.first + k]];
-        uint2 m = covered(plane, here);
-        const bool end = endsHere(plane, here);
-        ends = ends || end;
-        if (all(m == 0u)) continue;
-        const float3 way = fromOctahedral(plane.flat, 14);
-        const float zm = dot(plane.z, middle), side = sideOf(zm);
-        const uint most = count2(m);
-        uint same = kSlots, free = used;
-        [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
-            if (j >= used || e[j].draw == kNone) {
-                free = min(free, j);
-                continue;
-            }
-            if (same == kSlots && e[j].draw == plane.draw && dot(facing(e[j]), way) > kKey && abs(dot(e[j].z, middle) - zm) < kReach * side) { same = j; continue; }
-            const uint2 both = e[j].places & m;
-            if (all(both == 0u)) continue;
-            const float3 d = plane.z - e[j].z;
-            const float d0 = dot(d, here), low = d0 + min(d.x, 0.0) + min(d.y, 0.0), high = d0 + max(d.x, 0.0) + max(d.y, 0.0);
-            uint2 nearer;
-            uint by = 0u;
-            if (max(abs(low), abs(high)) < kTie * side && e[j].draw != plane.draw) by = shown(own, plane.draw, e[j].draw, both);
-            if (by == 1u || by == 2u) nearer = by == 1u ? ~0u : 0u;
-            else if (max(abs(low), abs(high)) < kSame * zm) nearer = plane.id > e[j].id ? ~0u : 0u;
-            else if (low > 0.0) nearer = ~0u;
-            else if (high < 0.0) nearer = 0u;
-            else {
-                const bool later = plane.id > e[j].id;  // so that the two are told apart alike whichever came first
-                nearer = halfPlane(later ? d.x : -d.x, later ? d.y : -d.y, later ? d0 : -d0) ^ (later ? 0u : ~0u);
-            }
-            m &= ~(both & ~nearer), e[j].places &= ~(both & nearer);
-            if (all(e[j].places == 0u)) free = min(free, j), e[j].draw = kNone;
+// What a triangle has of a pixel, by itself.
+struct Piece {
+    uint2 places;
+    uint id, draw, flat;  // EdgePlane's
+    uint ends;            // endsHere's
+    uint which;           // of the pixel's triangles
+    float3 z;
+};
+// A pixel's surfaces, from its triangles one after another.
+struct Laid {
+    Slot e[kSlots];
+    uint used;      // the slots from this on are empty, and those before it that have no draw
+    uint2 beside;   // the places of triangles beside which one is missing, or that are their mesh's last
+    uint ends;      // endsHere's of all, seen or not, and how many are a mesh's last by 256
+};
+Laid nothingLaid() {
+    Laid a;
+    [ForceUnroll] for (uint j = 0; j < kSlots; ++j) a.e[j].places = 0u, a.e[j].id = 0u, a.e[j].draw = kNone, a.e[j].way = 0u, a.e[j].z = 0.0;
+    a.used = 0u, a.beside = 0u, a.ends = 0u;
+    return a;
+}
+// Lays one more triangle to them. Where there are more surfaces than have room, one more is taken for the same as another of its draw, or as
+// the least.
+void add(inout Laid a, Piece t, uint2 at, Own own) {
+    uint2 m = t.places;
+    a.ends |= t.ends;
+    if (all(m == 0u)) return;
+    if (t.ends >= kPlaneLast) a.ends += 256u;
+    const float3 here = float3(float2(at), 1.0), middle = float3(float2(at) + 0.5, 1.0), way = fromOctahedral(t.flat, 14);
+    const float zm = dot(t.z, middle), side = sideOf(zm);
+    const uint most = count2(m);
+    uint same = kSlots, free = a.used;
+    [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+        if (j >= a.used || a.e[j].draw == kNone) {
+            free = min(free, j);
+            continue;
         }
-        if (all(m == 0u)) continue;
-        uint to = same != kSlots ? same : free;
-        if (to == kSlots) {
-            uint least = ~0u;
-            [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
-                const uint its = count2(e[j].places) + (e[j].draw == plane.draw ? 0u : 64u);
-                if (its < least) least = its, to = j;
-            }
-            same = to;
+        if (same == kSlots && a.e[j].draw == t.draw && dot(facing(a.e[j].way), way) > kKey && abs(dot(a.e[j].z, middle) - zm) < kReach * side) { same = j; continue; }
+        const uint2 both = a.e[j].places & m;
+        if (all(both == 0u)) continue;
+        const float3 d = t.z - a.e[j].z;
+        const float d0 = dot(d, here), low = d0 + min(d.x, 0.0) + min(d.y, 0.0), high = d0 + max(d.x, 0.0) + max(d.y, 0.0);
+        uint2 nearer;
+        uint by = 0u;
+        if (max(abs(low), abs(high)) < kTie * side && a.e[j].draw != t.draw) by = shown(own, t.draw, a.e[j].draw, both);
+        if (by == 1u || by == 2u) nearer = by == 1u ? ~0u : 0u;
+        else if (max(abs(low), abs(high)) < kSame * zm) nearer = t.id > a.e[j].id ? ~0u : 0u;
+        else if (low > 0.0) nearer = ~0u;
+        else if (high < 0.0) nearer = 0u;
+        else {
+            const bool later = t.id > a.e[j].id;  // so that the two are told apart alike whichever came first
+            nearer = halfPlane(later ? d.x : -d.x, later ? d.y : -d.y, later ? d0 : -d0) ^ (later ? 0u : ~0u);
         }
-        used = max(used, to + 1u);
-        beside = end ? beside | m : beside & ~m;
-        [ForceUnroll] for (uint j = 0; j < kSlots; ++j)
-            if (j == to) {
-                e[j].places |= m;
-                if (same == kSlots || most > mostOf(e[j])) e[j].id = plane.id, e[j].draw = plane.draw, e[j].z = plane.z, e[j].way = wayOf(plane, most, k);
-            }
+        m &= ~(both & ~nearer), a.e[j].places &= ~(both & nearer);
+        if (all(a.e[j].places == 0u)) free = min(free, j), a.e[j].draw = kNone;
     }
-    return true;
+    if (all(m == 0u)) return;
+    uint to = same != kSlots ? same : free;
+    if (to == kSlots) {
+        uint least = ~0u;
+        [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+            const uint its = count2(a.e[j].places) + (a.e[j].draw == t.draw ? 0u : 64u);
+            if (its < least) least = its, to = j;
+        }
+        same = to;
+    }
+    a.used = max(a.used, to + 1u);
+    a.beside = t.ends != 0u ? a.beside | m : a.beside & ~m;
+    [ForceUnroll] for (uint j = 0; j < kSlots; ++j)
+        if (j == to) {
+            a.e[j].places |= m;
+            if (same == kSlots || most > mostOf(a.e[j])) a.e[j].id = t.id, a.e[j].draw = t.draw, a.e[j].z = t.z, a.e[j].way = wayOf(t.flat, most, t.which);
+        }
 }
 
 // Whether something is missing from the pixel's surfaces, so that they are no measure: a triangle that nobody named, whose
-// places something has that lies behind it; or all of what a sample sees, so little of it is named.
-bool lacks(int2 p, Own own, Slot e[kSlots], uint2 behind, uint2 beside, bool ends) {
+// places something has that lies behind it; or most of what the samples see, so little of it is named. A mesh's end is mostly a thing's, with
+// what is behind it beside it. But a thing may be made of many pieces, some of which no sample sees: then the samples see far more of it than
+// is named.
+static const uint kMore = 14u;
+static const uint kPieces = 3u;  // so many last triangles in one pixel are pieces of a thing, and not its end
+bool lacks(int2 p, Own own, Slot e[kSlots], uint by, uint2 behind, uint2 beside, uint ends) {
     bool missing = false;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         uint its = 0u;
         [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (e[j].draw == own.draw[s]) its += count2(e[j].places);
-        missing = missing || (own.draw[s] != kNone && its < (ends ? kFew : 1u));
+        missing = missing || (own.draw[s] != kNone && its < ((ends & kPlaneOpen * 7u) != 0u ? kFew : 1u));
     }
     if (missing) return true;
+    if (ends == 0u) return false;
     const float3 middle = float3(float2(uint2(p) & 7u) + 0.5, 1.0);
-    float farthest = any(behind != 0u) ? -1e9 : 1e9, open = -1e9;
+    float farthest = any(behind != 0u) ? -1e9 : 1e9, open = -1e9, last = 1e9;
     [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
         if (all(e[j].places == 0u)) continue;
         const float z = dot(e[j].z, middle);
         farthest = min(farthest, z);
-        if (any((beside & e[j].places) != 0u)) open = max(open, z);
+        if (any((beside & e[j].places) != 0u)) open = max(open, z), last = min(last, z);
     }
-    return farthest < open;
+    if ((ends & kPlaneOpen * 7u) != 0u) return farthest < open;
+    if ((ends >> 8u) < kPieces || !(farthest < last)) return false;
+    uint near = 0u, seen = 0u;
+    [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+        if (all(e[j].places == 0u) || dot(e[j].z, middle) < last) continue;
+        near += count2(e[j].places);
+        seen |= by >> (4u * j) & 15u;
+    }
+    return 16u * countbits(seen) >= near + kMore;
 }
 
 // Of a surface that no sample of the pixel sees, the light of the nearest sample round it that does: one of the same draw, on
@@ -149,7 +175,6 @@ bool lacks(int2 p, Own own, Slot e[kSlots], uint2 behind, uint2 beside, bool end
 // near from the face beside it.
 static const float kLeans = 0.2;  // off that plane by at most this share of the way there: a side of the thing that leans away is another surface
 static const float kFaces = 0.95;
-static const int kFar = 2;        // pixels: hub_gear's bevels gain 1.5% more with twice this, and nothing else does
 // The normal of a triangle's own plane, as EdgePlane::flat.
 float3 flatOf(uint id) {
     const Numbered n = numbered(id);
@@ -159,43 +184,18 @@ float3 flatOf(uint id) {
     const float3 flat = placeOf(n.chunk).normal(cross(p[1] - p[0], p[2] - p[0]));
     return flat / max(length(flat), 1e-30);
 }
-// For one that is shaded anew (`thin`) it is who tells what of the lamps arrives there, whichever way it faces.
-bool lent(int2 p, uint2 places, uint id, uint draw, float3 z, float3 way, bool thin, out int2 from, out uint whom) {
-    const float2 middle = middleOf(places) - 0.5;
-    const int2 corner = p & ~7;
-    float best = 1e9, other = 1e9;
-    int2 others = p;
-    uint whose = 4u, last = 0u;
-    from = p, whom = 4u;
-    bool faces = false;
-    for (int ring = 1; ring <= kFar && whom == 4u; ++ring) {
-        if (ring > 1 && draw == kNone) break;
-        for (int k = 0; k < 8 * ring; ++k) {
-            const int side = k / (2 * ring), along = k % (2 * ring) - ring;
-            const int2 q = p + (side == 0 ? int2(along, -ring) : side == 1 ? int2(ring, along) : side == 2 ? int2(-along, ring) : int2(-ring, -along));
-            if (!has(q)) continue;
-            uint its[4];
-            seenAt(q, its);
-            [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-                const float2 at = float2(q - p) + kEdgeSamples[s] - 0.5;
-                const float far = distance(at, middle);
-                if (far >= best || (its[s] == 0u) != (draw == kNone)) continue;
-                bool same = true;
-                if (its[s] != 0u && its[s] != id) {
-                    if (its[s] == last && !faces && (ring > 1 || far >= other)) continue;
-                    const float there = loadMS(g.depth, q, int(s));
-                    if (abs(dot(z, float3(float2(p - corner) + 0.5 + at, 1.0)) - there) > kLeans * far * sideOf(there) || drawOf(g.shaded, its[s]) != draw) continue;
-                    if (its[s] != last) last = its[s], faces = thin || dot(flatOf(last), way) > kFaces;
-                    same = faces;
-                }
-                if (same) best = far, whom = s, from = q;
-                else if (ring == 1 && far < other) other = far, whose = s, others = q;
-            }
-        }
-    }
-    if (whom == 4u) whom = whose, from = others;
-    return whom != 4u;
-}
+// A surface of a pixel's that no sample of it sees.
+struct Borrow {
+    uint2 places;
+    uint id, draw, way;  // Slot's
+    float3 z;
+    uint at;     // the pixel's
+    uint share;  // where the surface's share is, and
+    uint to;     // where its light goes, both from the shares' first
+    uint anew;   // which of the open pixels it is, 24 bits; which of its samples see the surface: none, but of one that is shaded anew; and whether it is
+    bool shaded() { return anew >> 28u != 0u; }
+    uint own() { return anew >> 24u & 15u; }
+};
 // Whether a surface is narrower than a pixel, or nearly, as a thing's bevel is that lies far off. A sample meets such a one at one height, or
 // passes it by, and where it bends it shows another light at another height: along an edge the samples would show a dotted line. So it is
 // shaded anew, at its own places (edges_shade.slang). How wide it is: across the strip of triangles that this one is of, which goes over the
@@ -213,9 +213,43 @@ bool narrow(EdgePixel t, Slot e, float3 at) {
     const uint3 next = beside(e.id, its).yzx;  // across the side that lies over against each corner
     const uint first = size.x >= size.y && size.x >= size.z ? 0u : size.y >= size.z ? 1u : 2u;
     const uint a = (first + 1u) % 3u, b = (first + 2u) % 3u, second = size[a] >= size[b] ? a : b;
-    const float3 way = facing(e);
+    const float3 way = facing(e.way);
     const float one = next[first] == e.id ? -1.0 : dot(flatOf(next[first]), way), two = next[second] == e.id ? -1.0 : dot(flatOf(next[second]), way);
     return size[one <= two ? first : second] >= 1.0;
+}
+// The pixels round one, first the nearest eight and then sixteen.
+int2 ringed(uint k) {
+    const int ring = k < 8u ? 1 : 2, n = int(k < 8u ? k : k - 8u), side = n / (2 * ring), along = n % (2 * ring) - ring;
+    return side == 0 ? int2(along, -ring) : side == 1 ? int2(ring, along) : side == 2 ? int2(-along, ring) : int2(-ring, -along);
+}
+// The nearest sample of pixel `k` round `p` that could lend a surface its light: of those that face its way, and of the others; ~0 for none.
+// The distance, by 2^20, then the pixel and the sample. For one that is shaded anew it is who tells what of the lamps arrives there, whichever way
+// it faces.
+uint2 lenders(int2 p, Borrow b, uint k) {
+    uint2 best = ~0u;
+    const int2 q = p + ringed(k);
+    if (!has(q)) return best;
+    const float2 middle = middleOf(b.places) - 0.5;
+    const float3 way = facing(b.way);
+    uint its[4], last = 0u;
+    bool faces = false;
+    seenAt(q, its);
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const float2 at = float2(q - p) + kEdgeSamples[s] - 0.5;
+        const float far = distance(at, middle);
+        const uint key = uint(far * 1048576.0) << 7u | k << 2u | s;
+        if (key >= best.x || (its[s] == 0u) != (b.draw == kNone)) continue;
+        bool same = true;
+        if (its[s] != 0u && its[s] != b.id) {
+            const float there = loadMS(g.depth, q, int(s));
+            if (abs(dot(b.z, float3(float2(p & 7) + 0.5 + at, 1.0)) - there) > kLeans * far * sideOf(there) || drawOf(g.shaded, its[s]) != b.draw) continue;
+            if (its[s] != last) last = its[s], faces = b.shaded() || dot(flatOf(last), way) > kFaces;
+            same = faces;
+        }
+        if (same) best.x = key;
+        else if (k < 8u) best.y = min(best.y, key);
+    }
+    return best;
 }
 
 // Of one that no sample near sees either, what triangleColour (shade.slang) makes of it in the middle of its places: for a
@@ -265,67 +299,67 @@ uint seen(Own own, Slot e[kSlots], uint2 behind) {
 // How many shares a group's pixels have, and where they lie: one addition for all of them.
 groupshared uint groupShares;
 groupshared uint groupFirst;
-// The surfaces of the group's pixels that no sample of theirs sees, or that are shaded anew, so many at a time: each thread looks for one's light. Few pixels
-// have several, most have none, and by itself a thread with three would keep the others waiting.
+// What takes long of a surface that no sample sees, or that is shaded anew, is to look at the samples round it. Few pixels have such surfaces and some have several, so
+// a group's threads share them all out, so many at a time.
 static const uint kRound = 64u;
-struct Borrows {
-    Slot its;
-    uint pixel;  // which of the open ones
-    uint at;     // where it is in the view, 14 bits each, and which of its samples see the surface: none, but of one that is shaded anew
-    uint share;  // where the surface's share is, and
-    uint to;     // where its light goes, both from the shares' first
-    uint anew;
-};
-groupshared Borrows groupBorrows[kRound];
-groupshared uint groupBorrowed;
+groupshared Borrow groupBorrows[kRound];
+groupshared uint groupBorrowed, groupLenders[3u * kRound];  // of each: facing it among the nearest eight pixels, further out, and others
+
+Piece pieceOf(uint first, uint which, uint2 at) {
+    const EdgePlane plane = planes()[g.triangles[first + which]];
+    const float3 here = float3(float2(at), 1.0);
+    const Piece t = { covered(plane, here), plane.id, plane.draw, plane.flat, endsHere(plane, here), which, plane.z };
+    return t;
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0u) groupShares = 0u, groupBorrowed = 0u;
-    GroupMemoryBarrierWithGroupSync();
     const uint n = 64u * (gid.y * kEdgeRow + gid.x) + lane;
     const bool some = n < min(g.pixels->count, g.frame->pixels);
-    Slot e[kSlots];
+    GroupMemoryBarrierWithGroupSync();
+    EdgePixel t = {};
+    int2 p = 0;
+    uint many = 0u;
+    Own own = {};
+    Laid a = nothingLaid();
+    if (some) {
+        t = openPixels()[n], many = countOf(t) > kMany ? 0u : countOf(t);
+        p = int2(t.at & 0xffffu, t.at >> 16u);
+        own = ownOf(p);
+    }
+    for (uint k = 0; k < many; ++k) add(a, pieceOf(t.first, k, uint2(p) & 7u), uint2(p) & 7u, own);
     uint2 behind = 0u;
     uint count = 0u, more = 0u, by = 0u, thin = 0u;  // `thin`: which are shaded anew
-    int2 p = 0;
-    EdgePixel t = {};
-    if (some) {
-        t = openPixels()[n];
-        p = int2(t.at & 0xffffu, t.at >> 16u);
-        const Own own = ownOf(p);
-        uint2 beside;
-        bool ends;
-        if (surfaces(p, t, own, e, beside, ends)) {
-            // What none covers is the background's, if a sample round the pixel sees that; else a crack, and the largest's.
-            uint2 none = ~0u;
-            uint big = 0u, best = 0u;
-            [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
-                none &= ~e[j].places;
-                const uint has = count2(e[j].places);
-                if (has > best) best = has, big = j;
-            }
-            if ((t.count & kEdgeSky) != 0u) behind = none;
-            else [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == big) e[j].places |= none;
-            by = seen(own, e, behind);
-            const bool lack = lacks(p, own, e, behind, beside, ends);
-            [loop] for (uint j = 0; j < (lack ? 0u : kSlots); ++j) {
-                Slot its = e[0];
-                [ForceUnroll] for (uint i = 1; i < kSlots; ++i) if (i == j) its = e[i];
-                if (any(its.places != 0u) && its.id != 0u && narrow(t, its, float3(float2(uint2(p) & 7u) + middleOf(its.places), 1.0))) thin |= 1u << j;
-            }
-            // What a sample beside a narrow one's shows may be a light of both: engine.surfaces takes the two for one where their normals agree.
-            const uint first = thin;
-            [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if ((first >> j & 1u) == 0u && (by >> (4u * j) & 15u) != 0u)
-                [ForceUnroll] for (uint i = 0; i < kSlots; ++i) if ((first >> i & 1u) != 0u && (by >> (4u * i) & 15u) != 0u && e[i].draw == e[j].draw) thin |= 1u << j;
-            [ForceUnroll] for (uint j = 0; j <= kSlots; ++j) {
-                const uint2 places = j < kSlots ? e[min(j, kSlots - 1u)].places : behind;
-                if (any(places != 0u)) ++count, more += (by >> (4u * j) & 15u) == 0u || (thin >> j & 1u) != 0u ? 1u : 0u;
-            }
-            if (lack) count = 0u, more = 0u;
-            if (count == 1u && thin == 0u && (by >> (4u * (any(behind != 0u) ? kSlots : big)) & 15u) == 15u) count = 0u;  // as it is already
+    if (many != 0u) {
+        // What none covers is the background's, if a sample round the pixel sees that; else a crack, and the largest's.
+        uint2 none = ~0u;
+        uint big = 0u, best = 0u;
+        [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+            none &= ~a.e[j].places;
+            const uint has = count2(a.e[j].places);
+            if (has > best) best = has, big = j;
         }
+        if ((t.count & kEdgeSky) != 0u) behind = none;
+        else [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == big) a.e[j].places |= none;
+        by = seen(own, a.e, behind);
+        const bool lack = lacks(p, own, a.e, by, behind, a.beside, a.ends);
+        [loop] for (uint j = 0; j < (lack ? 0u : kSlots); ++j) {
+            Slot its = a.e[0];
+            [ForceUnroll] for (uint i = 1; i < kSlots; ++i) if (i == j) its = a.e[i];
+            if (any(its.places != 0u) && its.id != 0u && narrow(t, its, float3(float2(uint2(p) & 7u) + middleOf(its.places), 1.0))) thin |= 1u << j;
+        }
+        // What a sample beside a narrow one's shows may be a light of both: engine.surfaces takes the two for one where their normals agree.
+        const uint first = thin;
+        [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if ((first >> j & 1u) == 0u && (by >> (4u * j) & 15u) != 0u)
+            [ForceUnroll] for (uint i = 0; i < kSlots; ++i) if ((first >> i & 1u) != 0u && (by >> (4u * i) & 15u) != 0u && a.e[i].draw == a.e[j].draw) thin |= 1u << j;
+        [ForceUnroll] for (uint j = 0; j <= kSlots; ++j) {
+            const uint2 places = j < kSlots ? a.e[min(j, kSlots - 1u)].places : behind;
+            if (any(places != 0u)) ++count, more += (by >> (4u * j) & 15u) == 0u || (thin >> j & 1u) != 0u ? 1u : 0u;
+        }
+        if (lack) count = 0u, more = 0u;
+        if (count == 1u && thin == 0u && (by >> (4u * (any(behind != 0u) ? kSlots : big)) & 15u) == 15u) count = 0u;  // as it is already
     }
     uint before = 0u;
     if (count != 0u) InterlockedAdd(groupShares, count + more, before);
@@ -345,47 +379,66 @@ void csAreas(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (count != 0u) {
         uint k = 0u, lends = 0u;
         [ForceUnroll] for (uint j = 0; j <= kSlots; ++j) {
-            const uint2 places = j < kSlots ? e[min(j, kSlots - 1u)].places : behind;
+            const uint2 places = j < kSlots ? a.e[min(j, kSlots - 1u)].places : behind;
             if (all(places == 0u)) continue;
             const uint its = (thin >> j & 1u) != 0u ? 0u : by >> (4u * j) & 15u;
-            const uint draw = j < kSlots ? e[min(j, kSlots - 1u)].draw + 1u : 0u;
+            const uint draw = j < kSlots ? a.e[min(j, kSlots - 1u)].draw + 1u : 0u;
             float depth = 0.0;
-            if (g.frame->lens() && j < kSlots) depth = dot(e[min(j, kSlots - 1u)].z, float3(float2(uint2(p) & 7u) + middleOf(places), 1.0));
+            if (g.frame->lens() && j < kSlots) depth = dot(a.e[min(j, kSlots - 1u)].z, float3(float2(uint2(p) & 7u) + middleOf(places), 1.0));
             shares[at + k] = shareOf(places, its, lends, draw, depth);
             if (its == 0u) borrows |= 1u << j, where |= k << (3u * j), ++lends;
             ++k;
         }
     }
-    uint mine = 0u;
-    if (borrows != 0u) InterlockedAdd(groupBorrowed, countbits(borrows), mine);
+    uint firstLent = 0u;
+    if (borrows != 0u) InterlockedAdd(groupBorrowed, countbits(borrows), firstLent);
     GroupMemoryBarrierWithGroupSync();
     const uint borrowed = groupBorrowed;
     [loop] for (uint round = 0u; round < borrowed; round += kRound) {
-        uint k = 0u;
-        for (uint left = borrows; left != 0u; left &= left - 1u, ++k) {
-            const uint to = mine + k - round, of = firstbitlow(left);
+        uint nth = 0u;
+        for (uint left = borrows; left != 0u; left &= left - 1u, ++nth) {
+            const uint to = firstLent + nth - round, of = firstbitlow(left);
             if (to >= kRound) continue;
             Slot its = {behind, 0u, kNone, 0u, 0.0};
-            [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == of) its = e[j];
-            groupBorrows[to] = {its, n, uint(p.x) | uint(p.y) << 14u | (by >> (4u * of) & 15u) << 28u, at + (where >> (3u * of) & 7u), at + count + k, thin >> of & 1u};
+            [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j == of) its = a.e[j];
+            groupBorrows[to] = {its.places, its.id, its.draw, its.way, its.z, uint(p.x) | uint(p.y) << 16u, at + (where >> (3u * of) & 7u), at + count + nth, min(n, 0xffffffu) | (by >> (4u * of) & 15u) << 24u | (thin >> of & 1u) << 28u};
         }
+        [ForceUnroll] for (uint k = 0; k < 3; ++k) groupLenders[3u * lane + k] = ~0u;
         GroupMemoryBarrierWithGroupSync();
-        if (round + lane < borrowed) {
-            const Borrows b = groupBorrows[lane];
-            const int2 q = int2(b.at & 0x3fffu, b.at >> 14u & 0x3fffu);
-            const uint own = b.at >> 28u;
-            int2 from = q;
-            uint whom = firstbitlow(own | 16u) & 3u;
-            uint4 words = 0u;
-            bool known = own != 0u || lent(q, b.its.places, b.its.id, b.its.draw, b.its.z, facing(b.its), b.anew != 0u, from, whom);
-            if (known) words = storedWords(from, whom);
-            else whom = 0u, from = q, known = shadedThere(q, b.its.places, b.its.id, words);
-            if (known) *(uint4*)(shares + b.to) = words;
-            else shares[b.share].places = 0u;  // nobody knows its light: the others have its places
-            if (known && b.anew != 0u && b.pixel < kEdgeAnewPixels) {
-                const uint2 off = uint2(from - q + 2);
-                anewOf(g.open)[listed(g.open, 1u, 64u)] = { b.pixel | off.x << 24u | off.y << 27u | whom << 30u, b.share, b.to, b.its.id };  // it has room for as many as there are shares
+        const uint now = min(borrowed - round, kRound);
+        // The eight pixels round each, and then those further out for surfaces that none of the eight sees facing their way.
+        [ForceUnroll] for (uint ring = 0u; ring < 2u; ++ring) {
+            const uint each = 8u + 8u * ring;
+            for (uint i = lane; i < now * each; i += 64u) {
+                const uint of = i / each;
+                const Borrow b = groupBorrows[of];
+                if (b.own() != 0u) continue;
+                if (ring != 0u && (b.draw == kNone || groupLenders[3u * of] != ~0u)) continue;
+                const uint2 its = lenders(int2(b.at & 0xffffu, b.at >> 16u), b, 8u * ring + i % each);
+                if (its.x != ~0u) InterlockedMin(groupLenders[3u * of + ring], its.x);
+                if (its.y != ~0u) InterlockedMin(groupLenders[3u * of + 2u], its.y);
             }
+            GroupMemoryBarrierWithGroupSync();
+        }
+        if (lane < now) {
+            const Borrow b = groupBorrows[lane];
+            const int2 q = int2(b.at & 0xffffu, b.at >> 16u);
+            uint whom = ~0u;
+            [ForceUnroll] for (uint k = 0; k < 3; ++k) if (whom == ~0u) whom = groupLenders[3u * lane + k];
+            uint4 words;
+            bool known = whom != ~0u || b.own() != 0u;
+            int2 from = q;
+            if (b.own() != 0u) whom = firstbitlow(b.own());
+            else if (known) from += ringed(whom >> 2u & 31u), whom &= 3u;
+            if (known) words = storedWords(from, whom);
+            else whom = 0u, known = shadedThere(q, b.places, b.id, words);
+            if (known) *(uint4*)(shares + b.to) = words;
+            const uint pixel = b.anew & 0xffffffu;
+            if (known && b.shaded() && pixel < kEdgeAnewPixels) {
+                const uint2 off = uint2(from - q + 2);
+                anewOf(g.open)[listed(g.open, 1u, 64u)] = { pixel | off.x << 24u | off.y << 27u | whom << 30u, b.share, b.to, b.id };  // it has room for as many as there are shares
+            }
+            if (!known) shares[b.share].places = 0u;  // nobody knows its light: the others have its places
         }
         GroupMemoryBarrierWithGroupSync();
     }

@@ -129,6 +129,8 @@ def _drawn(of) -> bool:
     parts = drawn(vars(of).get("_real", of))
     for m in parts:
         n = m.node
+        if n.in_space:
+            return False
         while n is not None:
             if n.embedding in (planar, curve):
                 return False
@@ -190,6 +192,7 @@ class Camera(FrameCamera, Mobject):
                  fov=2 * math.atan(4 / 20), *, at=None, roll=None, turn=None, focus=None, aperture=None, lens_shift=None,
                  near: float = 0.1, far: float = 1000.0, key: str | None = None, **of_the_picture):
         Mobject.__init__(self, CameraNode(key=key, type_name="Camera"))
+        self.node._palladion_camera = self
         self._lens = {}  # what is said of the lens: its trackers, by name
         self._finish = finish.Said()
         self._came = None  # how far it has come at each moment, for a focus given as a distance (`_coming`)
@@ -402,8 +405,15 @@ class Camera(FrameCamera, Mobject):
 
     def _plane(self) -> float:
         """How far ahead of the camera the frame lies, on whose plane its units are true and what is flat stands."""
+        from palladion.core.lighting import _Unknown
+
         height = current_theme().frame_y_radius * 2 if self._scene is None else self._scene.core.frame_size[1]
-        ahead = 0.5 * float(height) / math.tan(0.5 * _at_start(self._values["fov"].base))
+        try:
+            angle = _at_start(self._values["fov"].base)
+        except _Unknown as why:
+            _refuse("camera.fov: how far ahead of the camera the frame lies goes by the fov that the film starts with, which is known here "
+                    f"only as it plays. {str(why) or 'Give it a value that is known at 0 s'}")
+        ahead = 0.5 * float(height) / math.tan(0.5 * angle)
         return 20.0 if math.isclose(ahead, 20.0, rel_tol=1e-9) else ahead
 
     def _trackers(self) -> list[ValueTracker]:
@@ -674,6 +684,13 @@ class Camera(FrameCamera, Mobject):
         self._to_go = tuple(map(add, had, by))  # which way that is is known when the scene is handed over
         return self
 
+    def _before(self, at) -> list:
+        """The place `at` of the camera, with the way it is told to travel before the first frame."""
+        if self._to_go is None:
+            return list(at)
+        way = _going(_axes(*(_at_start(t.base) for t in self._turning())), self._to_go)
+        return [_at_start(add(float(a), b)) for a, b in zip(at, way, strict=True)]
+
     def orbit(self, azimuth=0.0, elevation=0.0) -> Camera:
         """Further round what it looks at, and higher, by these angles."""
         if self._played("orbit", azimuth, elevation):
@@ -713,9 +730,15 @@ class Camera(FrameCamera, Mobject):
             if layers and self._plane() != 20.0 and "focus_distance" not in self.node.stated_properties():
                 self.node.focus_distance = self._plane()
         if self._to_go is not None:
-            angles = [_at_start(t.base) for t in self._turning()]
-            if self._leans is not None:
-                angles[2:] = [_at_start(self._leans.base) + (angles[2] if len(angles) > 2 else 0.0)]
+            from palladion.core.lighting import _Unknown
+
+            try:
+                angles = [_at_start(t.base) for t in self._turning()]
+                if self._leans is not None:
+                    angles[2:] = [_at_start(self._leans.base) + (angles[2] if len(angles) > 2 else 0.0)]
+            except _Unknown as why:
+                _refuse("camera.travel(...) before the first play goes the way the camera looks as the film starts, which is known here only as "
+                        f"it plays. {str(why) or 'Give the angles as numbers'}")
             starts = self._starts(angles)
             if self._stands is not None:
                 self._stands = tuple(add(p, L.sub(b, a)) for p, a, b in zip(
@@ -1066,6 +1089,35 @@ class Camera(FrameCamera, Mobject):
 
         words.always.next_to(self._sight(p, edge), np.array([*side, 0.0]), buff=buff)
         return words
+
+    def labels(self, names, *, around=None, within=None, beside: bool = False, on: bool = False, hidden_opacity: float = 0.0,
+               font_size: float | None = None, color=None, gap: float = .14, buff: float = .35, edge: bool = True,
+               key: str | None = None):
+        """Names on things in space, which stand clear of one another and of the thing, move calmly while the camera and the
+        things move, and go while their part is hidden:
+
+            names = scene.camera.labels({heart["aorta"]: "Aorta", heart["apex"]: "Apex"})
+            scene.play(P.FadeIn(names))                     # one after another; or names["Aorta"], as the voice comes to it
+            scene.play(heart.animate.rotate(200 * P.DEGREES, axis=P.OUT), run_time=8)
+
+        `names` is `{part: words}`, or a list of such pairs. A part is a thing of the scene, or a part of one, whose leader the
+        build ends on a point of it that is seen; a point of a thing, `skull.point_at((x, y, z))`; a point of the world, which
+        may follow what moves; a place that says itself when it is seen; or several of these in a tuple, for a leader to each.
+        Words are text, or any flat object. The first ones have the first choice where there isn't room for all.
+
+        They stand in two columns left and right of `around` (what is named, whole, unless it is given), each about level with
+        its part; where that has no room, or with `beside=True`, each stands beside its part; with `on=True` on it, with no
+        leader. `within` is the area they stay in, `gap` the least room between two, `buff` that between a column and the thing.
+        A name whose part is hidden goes, and comes back with it; with `hidden_opacity=.35` it stays, that faint.
+        `names["Aorta"].seen` is a value, 1 while the part is seen and 0 while it is hidden. `edge=False` leaves out the dark
+        (behind dark words, light) edge that keeps them readable on the thing.
+
+        All of a shot is planned when the scene is built: of an edit of the camera's way comes a new plan, in which a name may
+        stand elsewhere. Of two calls the later one's names keep clear of the earlier one's."""
+        from .labels import FONT_SIZE, Labels
+
+        return Labels(self, names, around=around, within=within, beside=beside, on=on, hidden_opacity=hidden_opacity,
+                      font_size=FONT_SIZE if font_size is None else font_size, color=color, gap=gap, buff=buff, edge=edge, key=key)
 
 
 def _all(it) -> list:

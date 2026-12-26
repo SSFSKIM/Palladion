@@ -25,6 +25,7 @@
 #include <cmath>
 
 #include <palladion/ir/snapshot.h>
+#include "palladion/ir/light_colour.h"
 #include "palladion/reference/closedform_kit.h"
 
 namespace palladion::reference::closedform {
@@ -129,6 +130,7 @@ Built edges(const std::vector<Step2D3D>& steps, const Rgb& background) {
   for (std::uint32_t y = 0; y < H; ++y)
     for (std::uint32_t x = 0; x < W; ++x) {
       std::vector<Step> pixel;
+      std::vector<kit::Over> over;  // the first step's, by which a pixel has its id
       for (const Step2D3D& st : steps) {
         Step r;
         for (const Point& p : kSample) {
@@ -140,13 +142,13 @@ Built edges(const std::vector<Step2D3D>& steps, const Rgb& background) {
             std::vector<bool> inside;
             for (const Point& p : kSample) inside.push_back(contains(l.at, {x + p[0], y + p[1]}));
             r.overlay = kit::solid_overlay(l.color, 1, f, inside);
+            if (&st == &steps[0]) over.push_back({l.entity, inside});
           }
         pixel.push_back(std::move(r));
       }
       b.expect.linear.push_back(resolve(pixel, tm));
-      const Point first{x + kSample[0][0], y + kSample[0][1]};
-      const Shape *label = at(steps[0].labels, first), *lit = at(steps[0].lit, first);
-      b.expect.entity.push_back(label ? label->entity : lit ? lit->entity : 0);
+      const Shape* lit = at(steps[0].lit, {x + kSample[0][0], y + kSample[0][1]});
+      b.expect.entity.push_back(kit::pixel_entity(over, lit ? lit->entity : 0));
     }
   return b;
 }
@@ -270,7 +272,8 @@ Built white_furnace() {
   const Ball balls[] = {{80, 45, 1, 0}, {240, 45, 0.3f, 0}, {80, 135, 0.6f, 1}, {240, 135, 0.05f, 1}};
   Scene s(W, H, 1);
   const Rgb shown = tm_of(s)(environment);
-  s.snapshot().tier1->sky = palladion::ir::even_sky({float(environment[0]), float(environment[1]), float(environment[2])});
+  const Rgb light = palladion::ir::to_light(environment);  // a snapshot's lamps and skies are light, its materials colours
+  s.snapshot().tier1->sky = palladion::ir::even_sky({float(light[0]), float(light[1]), float(light[2])});
   s.snapshot().view->background =
       std::make_unique<S::Vec3f>(float(srgb_encode(shown[0])), float(srgb_encode(shown[1])), float(srgb_encode(shown[2])));
   std::uint32_t entity = 0;

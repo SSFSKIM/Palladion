@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -48,15 +49,6 @@ struct FinishPush {
   Address near, ow, s, sharp_ow, sharp_s;
 };
 static_assert(sizeof(FinishPush) == shaders::push::view_motion::finish::size);
-// shape.slang's.
-struct ShapePush {
-  Address ends, now, from, to, indices;
-  float scale, code;
-  U cull, under;
-  float ahead;
-  U none = 0;
-  Address nearest = 0, given = 0;
-};
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
 struct ShapeCopiesPush {
   Address ends, chunks, meshes, now, from, to;
@@ -127,6 +119,10 @@ Member member_of(ShutterOptions with, bool glass, bool middle, U bits = 0) {
 }
 const char* id_of(const Member& m) {
   return m.middle ? (m.glass ? kShutterMiddle : "shutter.middle.opaque") : m.glass ? "shutter.lookup" : "shutter.lookup.opaque";
+}
+// The group's members: of kOneView's those with two views too, for the frames that one view doesn't draw.
+const char* id_of(const Member& m, bool one) {
+  return one && !m.middle ? m.glass ? "shutter.middle.two" : "shutter.middle.two.opaque" : id_of(m);
 }
 // After those the pixels that are drawn once more: where the steps' overlays differ, or a pixel's places.
 U varied_slot(const Member& m) { return m.glass ? glass_of(m.with.under).end() : glass_of(m.with.under).base; }
@@ -1273,18 +1269,21 @@ bool display_cards(const void* frame) {
   return false;
 }
 }  // namespace
+namespace {
+// Whose colour is shown as it is: of a painted surface, too, whose draw sends light.
+bool shown_as_it_is(const scene::Draw3& d) { return d.domain == schema::RadiometricDomain::DisplayReferred || (d.shader && d.shader->point == schema::ShaderPoint::PaintedSurface); }
+}  // namespace
 Lights lights_of(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
   const auto lit = [](const auto& c) { return c.domain == schema::RadiometricDomain::SceneReferred; };
   if (std::ranges::none_of(s.runs, [](const auto& placed) { return placed.run->lit; }) && std::ranges::none_of(s.cards, lit)) return Lights::Shown;
-  const bool display = std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->display; }) || display_cards(frame);
+  const bool display = std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->display || (placed.run->shaded && std::ranges::any_of(placed.run->draws, shown_as_it_is)); }) || display_cards(frame);
   return display ? Lights::Two : Lights::Lit;
 }
 bool display_glass(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
-  const auto display = [](const auto& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; };
   return display_cards(frame) || std::ranges::any_of(s.runs, [&](const auto& placed) {
-    return placed.run->display && std::ranges::any_of(placed.run->draws, [&](const scene::Draw3& d) { return d.translucent && display(d); });
+    return (placed.run->display || placed.run->shaded) && std::ranges::any_of(placed.run->draws, [&](const scene::Draw3& d) { return d.translucent && shown_as_it_is(d); });
   });
 }
 bool changes(const scene::Draw3& d) {
@@ -1315,11 +1314,18 @@ float range_of(const scene::CameraStep& c) {
   return c.near > 0 ? std::clamp((c.far - c.near) / c.near, 1.f, 1e4f) : 1e4f;
 }
 float depth_range(const void* frame, U step) { return view3d::depth_range(*regions::FrameContext::from(frame).description->view, step); }
+// How far a pixel's light may lie apart for one look to be its picture (alike.slang's apartOnScreen), where nothing moves far: in films'
+// frames a look at each place then differs by 8 codes of 8 bits or more in under 1 % of the pixels, and no eye tells the two apart in motion.
+constexpr float kApartOnScreen = 1;
+// And how far that is, px over the shutter: where an edge goes farther a pixel's places have seen nearly the same light.
+constexpr float kSlow = 2;
 Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions& with) {
   const auto& f = regions::FrameContext::from(frame);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
   const bool middle = steps == 3;
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, middle ? 8u : 4u, middle ? 1 : kViews, with.follows || middle ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}};
+  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, middle ? 8u : 4u, middle ? 1 : kViews, with.follows || middle ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, {}};
+  if (f.settings.moving_places == schema::MovingPlaces::full) p.slow = std::numeric_limits<float>::max();
+  if (f.settings.moving_places == schema::MovingPlaces::none) p.slow = 0;
   const auto& eye = camera_of(frame, part(0, steps).step);
   if (eye.projection == schema::Projection::Perspective) p.far = eye.near / (eye.far - eye.near);  // prepare.cpp's projection
   for (U v = 0; v < kViews; ++v) {
@@ -1352,7 +1358,10 @@ Address motion_bytes(const ShutterData& s, U view) {
 void put_motions(const ShutterData& s, U view, std::array<U, 2> extent, std::span<std::byte> to) {
   const auto &motions = s.motions[view];
   auto ends = s.ends[view];
-  for (DrawEnds& m : ends) widen(m.clip, s.view->width, s.view->height, extent, s.margin);
+  for (DrawEnds& m : ends) {
+    widen(m.clip, s.view->width, s.view->height, extent, s.margin);
+    m.extent = extent[0] | extent[1] << 16;
+  }
   if (!s.poses.draws.empty()) {
     const Posed head{U(rows_in(s)), U(ends_in(s, view)), tolerance(s.view->height), U(s.poses.draws.size()), s.view->width + 2 * s.margin, s.view->height + 2 * s.margin, range_of(s.view->source->view->steps.at(1 % s.view->source->view->steps.size())), extent[1] << 16 | extent[0]};
     std::memcpy(to.data(), &head, sizeof head);
@@ -1534,8 +1543,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
     }
   }
   for (const auto& c : v.list->copied)  // where they stand the GPU alone knows
-    unknown |= changes(f.source->scene3->draw(c.draw)) || !still(motions[0][c.draw]) || !still(motions[1][c.draw]);
-  longest += lens_reach(*f.source->view, f.height);  // engine.lens
+    unknown |= changes(f.source->scene3->draw(c.draw)) || (views == 1 ? poses.draws[c.draw].count != 0 : !still(motions[0][c.draw]) || !still(motions[1][c.draw]));
   // Two px more, for the reads between pixels.
   margin = std::min(widest, tiles(U(std::min(longest + 2, 65535.))) * kTile);
   if (unknown) margin = std::max(margin, usual_margin(f.height));
@@ -1582,13 +1590,13 @@ void register_shutter(Registry& r, const ShutterOptions& with) {
   ensure_surface_forms(r), regions::add_package_picture(r);
   // Two members, the first for the frames without a transparent surface, a card or a surface that changes its shape
   // (graph::Executable::fits).
-  for (const bool middle : {false, true}) for (const bool glass : {false, true}) {
-    if (middle && !with.middle) break;
+  for (const bool one : {false, true}) for (const bool middle : {false, true}) for (const bool glass : {false, true}) {
+    if ((one && !with.middle) || (middle && !one)) break;
     const Member member = member_of(with, glass, middle);
     Implementation i;
     i.kind = kShutter;
-    i.id = id_of(member);
-    i.group = "shutter.lookup";
+    i.id = id_of(member, one);
+    i.group = one ? kOneView : kTwoViews;
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
@@ -1601,22 +1609,19 @@ void register_shutter(Registry& r, const ShutterOptions& with) {
     i.exec = executable(member);
     require(r.add_implementation(std::move(i), &error));
   }
-  require(r.prefer(kShutter, gpu::DeviceClass::VulkanCore, {"shutter.lookup"}, &error));
+  require(r.prefer(kShutter, gpu::DeviceClass::VulkanCore, {with.middle ? kOneView : kTwoViews}, &error));
 }
 
 std::vector<FusedForm> shutter_codes(const Registry& r, const ShutterOptions& with) {
   std::vector<FusedForm> out;
   for (const U bits : codes_step::kBits) {
-    for (const bool middle : {false, true}) for (const bool glass : {false, true}) {
-      if (middle && !with.middle) break;
-      const Member member = member_of(with, glass, middle, bits);
-      out.push_back(codes_step::form(kShutter, "shutter.lookup", id_of(member), bits, executable(member)));
+    for (const bool one : {false, true}) for (const bool middle : {false, true}) for (const bool other : {false, true}) {
+      if ((one && !with.middle) || (middle && !one)) break;
+      const Member member = member_of(with, other, middle, bits);
+      out.push_back(codes_step::form(kShutter, one ? kOneView : kTwoViews, id_of(member, one), bits, executable(member)));
+      if (r.kind(kShutterLookup))
+        out.push_back(codes_step::form(kShutterLookup, one ? kOneViewGiven : kTwoViewsGiven, lookup_id(other, middle, one), bits, lookup_executable(other, middle, with, bits)));
     }
-    if (r.kind(kShutterLookup))
-      for (const bool middle : {false, true}) for (const bool shapes : {false, true}) {
-        if (middle && !with.middle) break;
-        out.push_back(codes_step::form(kShutterLookup, "shutter.given", lookup_id(shapes, middle), bits, lookup_executable(shapes, middle, with, bits)));
-      }
   }
   return out;
 }

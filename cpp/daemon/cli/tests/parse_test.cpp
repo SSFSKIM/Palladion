@@ -12,6 +12,7 @@
 #include "args.h"
 #include "json.h"
 #include "palladion/daemon/cli/film.h"
+#include "said.h"
 
 namespace args = palladion::daemon::cli::args;
 namespace json = palladion::daemon::cli::json;
@@ -19,6 +20,22 @@ using palladion::daemon::cli::looks_like_film;
 using palladion::daemon::cli::parse_film;
 
 namespace {
+
+TEST(CliSaid, OneCauseIsSaidOnceAtTheFirstOnesLine) {
+  const auto curve = [](int node, int line, const std::string& message = "reaches expression node 79, a sampled function") {
+    return "{\"code\": \"EXPR\", \"severity\": \"error\", \"message\": \"Curve3D (node " + std::to_string(node) + "): " + message +
+           "\", \"fix\": \"Trace it.\", \"file\": \"shot.py\", \"line\": " + std::to_string(line) + "}";
+  };
+  using palladion::daemon::cli::lines_of;
+  const std::string first = "shot.py:4: error EXPR: Curve3D (node 56): reaches expression node 79, a sampled function (Trace it.)";
+  EXPECT_EQ(lines_of({curve(56, 4)}), std::vector<std::string>{first});
+  EXPECT_EQ(lines_of({curve(56, 4), curve(60, 4), curve(61, 4)}), std::vector<std::string>{first + " [2 others like it from the same line]"});
+  EXPECT_EQ(lines_of({curve(56, 4), curve(60, 9), curve(61, 9)}), std::vector<std::string>{first + " [2 others like it, at shot.py:9]"});
+  EXPECT_EQ(lines_of({curve(56, 4), curve(1, 5), curve(2, 6), curve(3, 7), curve(3, 8), curve(3, 9), curve(3, 10)}),
+            std::vector<std::string>{first + " [6 others like it, at shot.py:5, shot.py:6, shot.py:7, shot.py:8 and 2 more lines]"});
+  // Another message is another cause, and what is no JSON stands as it is.
+  EXPECT_EQ(lines_of({curve(56, 4), curve(56, 4, "reaches node 7x"), curve(56, 4, "is 3 wide"), curve(57, 4, "is 4 wide"), "{"}).size(), 5u);
+}
 
 TEST(CliArgs, WholeTakesTheWholeToken) {
   EXPECT_EQ(args::whole("0"), 0);

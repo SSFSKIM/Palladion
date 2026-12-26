@@ -150,6 +150,18 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
     held->strength = 800.0f;
     panel->values.push_back(std::move(held));
     s.tier1->lamps.push_back(std::move(panel));
+    auto ball = std::make_unique<S::LampT>();
+    ball->kind = S::LightKind::Ball, ball->casts_shadows = true;
+    auto spot = std::make_unique<S::LampValueT>();
+    spot->direction = std::make_unique<S::Vec3f>(0.0f, 0.6f, 0.8f);
+    spot->at = std::make_unique<S::Vec3f>(0.5f, -1.0f, 2.0f);
+    spot->color = std::make_unique<S::Vec3f>(1.0f, 0.5f, 0.25f);
+    spot->strength = 400.0f, spot->radius = 0.0625f, spot->angle = 1.25f, spot->softness = 0.375f;
+    ball->values.push_back(std::move(spot));
+    ball->stands_in = {0};
+    s.tier1->lamps.push_back(std::move(ball));
+    for (const auto& l : s.tier1->lamps) l->casts_shadows = true;
+    s.tier1->draw_lamps = {S::DrawLamps(5, 6), S::DrawLamps(3, 7)};  // of the first draw, and of the card
     s.tier1->sky->values = {S::SkyValue({0.125f, 0.25f, 0.5f}, {0.5f, 0.5f, 0.625f}, {0.0625f, 0.03125f, 0.015625f}),
                             S::SkyValue({0.25f, 0.25f, 0.5f}, {0.5f, 0.5f, 0.625f}, {0.0625f, 0.03125f, 0.015625f})};
     s.tier1->sky->steps = {0, 1};
@@ -169,6 +181,7 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
   mesh->translucent = true;
   mesh->domain = S::RadiometricDomain::SceneReferred;
   mesh->double_sided = true;
+  if (!usual_light) mesh->casts_shadows = true, mesh->lamps = 1;
   s.tier1->draws.push_back(std::move(mesh));
 
   auto kernel = std::make_unique<S::Tier1DrawT>();
@@ -201,7 +214,8 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
   auto card = std::make_unique<S::InWorldCardT>();
   card->entity = 13;
   card->plane = {translation(0, 4), translation(0.75f, 4)};
-  card->domain = S::RadiometricDomain::DisplayReferred;
+  card->domain = usual_light ? S::RadiometricDomain::DisplayReferred : S::RadiometricDomain::SceneReferred;
+  if (!usual_light) card->lamps = 2;
   card->draws.push_back(fill(65, 0.5f, false, 14));  // a card's draw carries no scene map
   card->draws.push_back(stroke(0.25f, false, 15));
   s.tier1->cards.push_back(std::move(card));
@@ -376,7 +390,10 @@ std::set<std::string> reachable_fields() {
 
 bool names_a_light(const std::string& field) {
   static const std::set<std::string> fields = {"palladion.schema.Lamp.kind", "palladion.schema.Lamp.steps",
-                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps"};
+                                               "palladion.schema.LampValue.radius", "palladion.schema.LampValue.angle",
+                                               "palladion.schema.LampValue.softness",
+                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps",
+                                               "palladion.schema.Tier1Draw.lamps", "palladion.schema.InWorldCard.lamps"};
   return fields.count(field) != 0;
 }
 
@@ -419,7 +436,7 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
       if (!at.path.starts_with(under)) continue;
       std::vector<std::uint8_t> changed = bytes;
       changed[at.offset] ^= 0x01;
-      // A light of another kind has other fields, and a step names a value that is there: such a change is refused.
+      // A light of another kind has other fields (a sun no radius), and a step names a value that is there: such a change is refused.
       if (ir::Diagnostics why; names_a_light(at.field) && !describe_snapshot(changed, why)) continue;
       const auto d = describe(changed);
       ASSERT_TRUE(d) << at.path;

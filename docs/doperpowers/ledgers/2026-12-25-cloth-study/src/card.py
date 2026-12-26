@@ -11,7 +11,7 @@ class Buffer:
     def __init__(s, card, id, size, dtype, shape): s.card, s.id, s.size, s.dtype, s.shape = card, id, size, np.dtype(dtype), shape; s.at = card.vk.vk_address(id)
     def free(s): s.card.vk.vk_free(s.id)
     def put(s, a, first=0):
-        a = np.ascontiguousarray(a, s.dtype); s.card.vk.vk_copy(s.id, a.ctypes.data, first * (s.size // s.shape[0]), a.nbytes, 1); return s
+        a = np.ascontiguousarray(a, s.dtype); assert first * (s.size // s.shape[0]) + a.nbytes <= s.size, f'{a.nbytes} bytes into {s.size}'; s.card.vk.vk_copy(s.id, a.ctypes.data, first * (s.size // s.shape[0]), a.nbytes, 1); return s
     def get(s, n=None):
         n = s.shape[0] if n is None else n; a = np.empty((n, *s.shape[1:]), s.dtype)
         if n: s.card.vk.vk_copy(s.id, a.ctypes.data, 0, a.nbytes, 0)

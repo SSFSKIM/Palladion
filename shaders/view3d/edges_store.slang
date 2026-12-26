@@ -20,6 +20,7 @@ struct EdgesStore {
 [[vk::push_constant]] ConstantBuffer<EdgesStore> g;
 uint shownLook() { return g.frame->look; }
 float exposureOfLook() { return g.frame->exposure; }
+float peakOfLook() { return g.frame->peak; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 
@@ -32,12 +33,12 @@ struct Mix {
     uint sent;     // whether one of them keeps a C of its own
     [mutating] void add(Parts v, float share) {
         gather(mean, v, share), shown += share * placePicture(v, 1.0);
-        if (abs(v.s.w - v.ow.w * luminanceOf(v.s.rgb)) > 0.0) sent = 1u;
+        if (abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0) sent = 1u;
     }
     uint4 words() {
         Parts p = mean;
         p.s.rgb = roundHalf3(p.s.rgb);
-        if (sent == 0u) p.s.w = p.ow.w * luminanceOf(p.s.rgb);
+        if (sent == 0u) p.s.w = p.ow.w * lightLuminance(p.s.rgb);
         p.ow.rgb += shown - placePicture(p, 1.0);
         const float4 ow = roundHalf4(p.ow);
         return uint4(packHalf2(ow.r, ow.g), packHalf2(ow.b, ow.w), packHalf2(p.s.r, p.s.g), packHalf2(p.s.b, sent != 0u ? p.s.w : 0.0));
