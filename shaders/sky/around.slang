@@ -570,7 +570,7 @@ bool fromCell(uint j, Corners all, float3 flat, float tolerance, out FromKey o) 
         const KeyPatch v = at[k];
         if (v.flat == 0u) return false;
         // Where the view shows another thing the light of this one isn't known; and one a pixel behind another is another.
-        if ((v.flat >> bit & 1u) == 0u || abs(all.plane - v.at) * tolerance > .5 || dot(fromOctahedral(v.flat, 8), flat) < .97) continue;
+        if ((v.flat >> bit & 1u) == 0u || abs(all.plane - v.at) * tolerance > g.frame->fine || dot(fromOctahedral(v.flat, 8), flat) < .97) continue;
         patchAt(v, px - float2(low * kCell) - .5 * float(kCell - 1u), o.light, o.opens);
         o.found = 1.0, o.even = true;
         return true;
@@ -830,7 +830,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
             const float4 v = aroundOf(knotsOf().knot(low + on).xy);
             least = min(least, v), most = max(most, v);
         }
-        if (any(most - least > (even ? g.frame->fine : .04))) InterlockedOr(groupFine, 1u << at);
+        if (!even && any(most - least > .04)) InterlockedOr(groupFine, 1u << at);
         const Between o = { float3(m.ahead, m.x, m.y), m.at, m.tolerance, flat ? one.y : 0u };
         groupBetween[at] = o;
     }
