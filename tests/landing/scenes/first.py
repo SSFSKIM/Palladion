@@ -81,7 +81,8 @@ def clip() -> Path:
     global kept
     kept = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)
     out = Path(kept.name) / "clip.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=2", "-pix_fmt", "yuv420p", out], check=True)
+    # One thread: on another number of cores the encoder writes other bytes, and the pictures of two runs would differ.
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=2", "-pix_fmt", "yuv420p", "-threads", "1", out], check=True)
     return out
 
 

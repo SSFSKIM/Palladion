@@ -275,7 +275,8 @@ def by_area(args: list[str], log: Path | None) -> tuple[list[dict], bool]:
     tests = tests_of(args)
     out = areas.left_out(tests, preset_of(args))
     for why in sorted(set(out.values())):
-        say(f"leaves out {sum(x == why for x in out.values())} tests: {why}", log)
+        n = sum(x == why for x in out.values())
+        say(f"leaves out {n} test{'s' if n > 1 else ''}: {why}", log)
     record([{"test": t, "why": why} for t, why in out.items()])
     return [t for t in tests if t["name"] not in out], bool(out)
 

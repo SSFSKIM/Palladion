@@ -3985,11 +3985,13 @@ TEST(Threading, TheFirstRefusalInOrderIsTheOneNamedWhateverEndsFirst) {
   ASSERT_GT(order.size(), 4u);
   for (const std::size_t at : {1, 3})
     ASSERT_EQ(std::ranges::count(order, order[at].second, [](const auto& o) { return o.second; }), 1) << order[at].second;
-  RefusingDevice device(w.td->device(), order[1].second, order[3].second);
   std::string e;
+  CountingDevice all(w.td->device());  // the fused forms' too, which `order` has not
+  ASSERT_TRUE(Pipelines::warm(*w.snapshot(), all, nullptr, &e, 4)) << e;
+  RefusingDevice device(w.td->device(), order[1].second, order[3].second);
   EXPECT_FALSE(Pipelines::warm(*w.snapshot(), device, nullptr, &e, 4));
   EXPECT_NE(e.find("'" + order[1].first + "'"), std::string::npos) << e;
-  EXPECT_LE(device.created, order.size() - 2);
+  EXPECT_LE(device.created, all.created - 2);  // how many the other threads make before they hear of it is the host's affair
   RefusingDevice throwing(w.td->device(), order[1].second, order[3].second);
   throwing.throws = true;
   EXPECT_THROW(Pipelines::warm(*w.snapshot(), throwing, nullptr, &e, 4), std::runtime_error);

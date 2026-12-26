@@ -243,7 +243,12 @@ requirements and never relaxes a plan.
   machine where they passed within 14 days when nothing they read has changed since: sources, headers, commands,
   compiler, system (`tools/lib/unchanged.py`). The run says how many, since which commit, and what changed when it
   runs them; `summary.json`'s `tests_left_out` lists them, and a posted status counts them. `--all-tests` runs
-  them. The hosted checks run every test every time.
+  them. The hosted Linux checks run every test every time.
+- A few parts of the gate go by what the run's head changes against where it left `origin/main`
+  (`ci/areas.toml`): the exact renderer's own tests run where its files changed, and only their check of the
+  schema and of SDK packages where the format, the evaluator or the SDK did; `scene-values` takes its
+  workloads whole where the frame's values may have changed, else a part (`scene-values-full` by name: whole).
+  What a run left out it says, as above. On `main` itself, or where the change can't be told, all of it runs.
 - A job that passed and whose artifacts could not be copied back is `unfetched`, not failed.
   The run exits non-zero, and a consumer of those artifacts on another host is skipped. The
   host's commit status counts the job as passed on that commit and names it in the

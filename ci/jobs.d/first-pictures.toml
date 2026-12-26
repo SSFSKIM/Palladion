@@ -7,7 +7,7 @@ name = "first-pictures"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = '''
-export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SHADER_DISK_CACHE_SIZE=8589934592
+export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SHADER_DISK_CACHE_SIZE=17179869184
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH"
 python3 tests/landing/first.py --out "$PALLADION_ARTIFACTS"'''
 groups = ["premerge", "precheck", "first"]
