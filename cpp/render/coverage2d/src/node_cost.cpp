@@ -16,7 +16,7 @@ std::span<const CostRow> cost_rows() {
     Cost c;  // in picoseconds
     c.fixed = Cost::Fs::fs(fixed * 1'000);
     c.unit = Cost::Fs::fs(tile * 1'000);
-    c.dispatches = 9;
+    c.dispatches = kComposeDispatches;
     for (const auto& [name, ps] : counts) c.counts.push_back({name, Cost::Fs::fs(ps * 1'000)});
     return c;
   };

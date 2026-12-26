@@ -63,7 +63,7 @@ constexpr Region kRegions[] = {
     {"subtree_box(StepScene)", "cpp/eval/src/reads.cpp",
      "std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const StepScene& scene", "", &kVaries},
     {"run_geometry", "cpp/eval/src/scene.cpp", "void SceneEvaluator::Impl::run_geometry(", "", &kMemo},
-    {"run_step's geometry case", "cpp/eval/src/scene.cpp", "void SceneEvaluator::Impl::run_step(",
+    {"run_step's geometry case", "cpp/eval/src/scene.cpp", "void SceneEvaluator::Impl::run_step_at(",
      "case EvalStep::Kind::Geometry:", &kMemo},
     {"warp", "cpp/eval/src/captures.cpp", "std::shared_ptr<const EvaluatedPath> warp(", "", &kMemo},
 };

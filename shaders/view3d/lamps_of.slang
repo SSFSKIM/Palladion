@@ -5,7 +5,7 @@
 #include "light/lamps.slang"
 #include "shadows/arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
-#if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH)
+#if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH) || defined(VIEW_PAINTED)
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #endif
@@ -63,7 +63,12 @@ struct FrontLit {
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
+// VIEW_SUNS: a kernel of a frame without a rectangle, which then reads no table and keeps few enough registers for more pixels at once.
+#ifdef VIEW_SUNS
+static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun;
+#else
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle;
+#endif
 
 interface IArriving {
     float share(uint lamp);
@@ -107,7 +112,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, float open, A
 #endif
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
     Lobe lobe = lobeOf(s);
-    if (round || lampsNeedShape(lit->kinds)) {
+    if (round || lampsNeedShape(lit->kinds & kLitLamps)) {
         const LobeTableAt table = { (uint4*)(around + (round ? 1 : 0)) };
         shapeLobe(lobe, s, table);
     }
