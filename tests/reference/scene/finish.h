@@ -128,8 +128,10 @@ struct Screens {
   Shoulder shoulder;
   std::function<Vec(const Vec&)> bright;  // what a screen of 100 times white shows of light over sRGB's primaries, by the scene's look
 };
-/// The picture on an output, up to what is fixed to the frame. `solids`: of a frame that has any.
-Finished finished(const Unfinished& frame, const Finish& finish, int threads, const Screens* solids = nullptr, const Output& output = {});
+/// What an author's own effects make of a whole frame, one after another: light over sRGB's primaries, three numbers a pixel, held to nothing.
+using Effects = std::function<std::vector<float>(const std::vector<float>&)>;
+/// The picture on an output, up to what is fixed to the frame. `solids`: of a frame that has any. `effects` come after the tints.
+Finished finished(const Unfinished& frame, const Finish& finish, int threads, const Screens* solids = nullptr, const Output& output = {}, const Effects& effects = {});
 
 /// What is fixed to the frame at an instant, by its mean over a pixel: sRGB-encoded, premultiplied.
 struct Fixed {

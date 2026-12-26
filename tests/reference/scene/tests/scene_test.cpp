@@ -10,6 +10,7 @@
 #include <random>
 #include <set>
 
+#include "effects.h"
 #include "frame.h"
 #include "world.h"
 
@@ -2184,6 +2185,53 @@ struct Paints : IPaintedSurface {
 std::string shader_module() {
   std::ifstream file(PALLADION_PACKAGE_MODULE);
   return {std::istreambuf_iterator<char>(file), {}};
+}
+
+TEST(ExactScene, WhatAnEffectMakesOfAFrame) {
+  using Kind = Code::Kind;
+  using Type = Code::Field::Type;
+  const std::string module = shader_module(), import = "import palladion.shader;\n";
+  Pixels frame{.width = 5, .height = 3, .rgba = {}};
+  for (unsigned y = 0; y < 3; ++y)
+    for (unsigned x = 0; x < 5; ++x) frame.rgba.insert(frame.rgba.end(), {float(x) + 10 * float(y), -0.5f, 3.25f, 1.0f});
+  const auto red = [](const Pixels& p, unsigned x, unsigned y, unsigned k = 0) { return double(p.rgba[(std::size_t(y) * p.width + x) * 4 + k]); };
+  // From its own colour: its place in the frame's units, y up, a pixel's side, and its alpha is what it answers.
+  const Code own(module, {{"e.slang", import + "struct Own : IFrameEffect { struct Params { float a; }; static float4 eval(Params p, FramePoint at, float4 colour, uint seed) "
+                                              "{ return float4(at.position, colour.r * p.a + at.step, colour.a * 0.25 + float(at.extent.x)); } };"}}, "Own", {{Type::Float, "a", 1, 1}}, Kind::Frame);
+  const Pixels at = own.over({{2}, {}, {}, {}}, 1, frame, 6, 0, 2);
+  EXPECT_FLOAT_EQ(red(at, 0, 0, 0), -4); EXPECT_FLOAT_EQ(red(at, 0, 0, 1), 2); EXPECT_FLOAT_EQ(red(at, 4, 2, 1), -2);
+  EXPECT_FLOAT_EQ(red(at, 3, 1, 2), 28); EXPECT_FLOAT_EQ(red(at, 3, 1, 3), 5.25);
+  // From those round it: no farther than its reach, and then no farther than the frame.
+  const Code round(module, {{"e.slang", import + "struct Round : IFrameFilter { struct Params { int far; }; static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed) "
+                                                "{ return float4(frame.load(int2(p.far, 0)).r, frame.load(int2(0, -p.far)).r, frame.load(int2(0)).gb); } };"}}, "Round", {{Type::Int, "far", 1, 1}}, Kind::FrameFilter);
+  const Pixels near = round.over({{3}, {}, {}, {}}, 1, frame, 6, 2, 2);
+  EXPECT_EQ(red(near, 0, 1), 12); EXPECT_EQ(red(near, 4, 1), 14); EXPECT_EQ(red(near, 1, 2, 1), 1); EXPECT_EQ(red(near, 1, 0, 1), 1); EXPECT_EQ(red(near, 2, 2, 2), -0.5); EXPECT_EQ(red(near, 2, 2, 3), 3.25);
+  // In several passes: the first is given the frame itself, each the one before, and all the frame; the last colour goes out as it is.
+  const std::string several = import + "struct Adds : IFramePasses, IPassSize { struct Params { float a; Sampler way; }; static int passes(Params p, int2 extent, float step) { return extent.x + int(step); } "
+      "static int2 size(Params p, Pass pass, int2 extent) { return pass.first ? int2(1, 1) : extent; } "
+      "static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) "
+      "{ if (pass.first) return float4(before.load(int2(9, 9)).r, float2(at.pixel), at.step); const float4 v = before.sample(p.way, at.uv); "
+      "return pass.last ? float4(v.r, frame.load(at.pixel).r, frame.sample(p.way, float2(0.2, 0.5)).r, v.a) : float4(v.r + p.a, v.gba); } };";
+  const Pixels added = Code(module, {{"e.slang", several}}, "Adds", {{Type::Float, "a", 1, 1}, {Type::Sampler, "way", 1, 1}}, Kind::FramePasses).over({{0.5}, {}, {{}}, {}}, 1, frame, 6, 0, 2);
+  // Five pixels wide and 2 units a pixel's side: seven passes, of which five add. Between the first two pixels of the middle row.
+  EXPECT_FLOAT_EQ(red(added, 3, 1), 24 + 2.5); EXPECT_EQ(red(added, 3, 1, 1), 13); EXPECT_FLOAT_EQ(red(added, 3, 1, 2), 10.5); EXPECT_EQ(red(added, 0, 0, 3), 6);
+  // What is too large to be handed on is held, and what is no number stays none.
+  const Pixels large = Code(module, {{"e.slang", import + "struct Large : IFrameEffect { struct Params { float a; }; static float4 eval(Params p, FramePoint at, float4 colour, uint seed) "
+                                                         "{ return float4(colour.r * 1e5, colour.g * 1e6, sqrt(colour.g), colour.a); } };"}}, "Large", {{Type::Float, "a", 1, 1}}, Kind::Frame).over({{0}, {}, {}, {}}, 1, frame, 6, 0, 1);
+  EXPECT_EQ(red(large, 0, 0), 0); EXPECT_EQ(red(large, 1, 0), 65504); EXPECT_EQ(red(large, 1, 0, 1), -65504); EXPECT_TRUE(std::isnan(red(large, 1, 0, 2)));
+  // How far a filter reads.
+  EXPECT_EQ(pixels_of_reach(0.3, false, 0.1f), 3); EXPECT_EQ(pixels_of_reach(0.31, false, 0.1), 4); EXPECT_EQ(pixels_of_reach(2.5, true, 0.1), 3); EXPECT_EQ(pixels_of_reach(-1, true, 1), 0); EXPECT_EQ(pixels_of_reach(1e9, true, 1), 16384);
+}
+
+TEST(ExactScene, APaintByAShader) {
+  using Type = Code::Field::Type;
+  const std::string text = "import palladion.shader;\nstruct Hatch : IPaint { struct Params { [Color] float4 ink; float gap; }; static const uint reads = 0; static float4 eval(Params p, PaintPoint at, uint seed) "
+                           "{ return float4(at.position / p.gap, at.box.x, p.ink.a) + float4(0, 0, resolved(p.gap, at.step) - 1.0, float(seed)); } };";
+  const Code code(shader_module(), {{"p.slang", text}}, "Hatch", {{Type::Float, "ink", 4, 1}, {Type::Float, "gap", 1, 1}}, Code::Kind::Paint);
+  const auto paint = code.painter({{0, 0, 0, 0.25, 4}, {}, {}, {}}, 0);
+  const auto v = paint->at({.at = {1, 2}, .at_x = {1e-3, 0}, .at_y = {0, -1e-3}, .box = {0.75, 0.5}, .box_x = {1e-4, 0}, .box_y = {0, -1e-4}});
+  EXPECT_EQ(v, (std::array{0.25, 0.5, 0.75, 0.25}));
+  EXPECT_EQ(paint->at({.at = {9, -2}, .at_x = {1e-3, 0}, .at_y = {0, -1e-3}, .box = {2, 0}, .box_x = {}, .box_y = {}}), (std::array{1.0, 0.0, 1.0, 0.25}));  // held to 0 to 1
 }
 
 TEST(ExactScene, ATextureThatAShaderMakes) {
