@@ -787,6 +787,10 @@ struct Between {
 };
 groupshared Between groupBetween[4];
 groupshared uint groupApart[2], groupFine, groupMany, groupFirst;
+// How far off a plane, times its tolerance, another place of the same surface may lie, which has turned by so much since: what
+// stands a little lower or higher than what is about it, as a kerb between a road and its verge, is another surface, though it is
+// thinner than the knots are apart and all of them agree.
+float nearIn(float turned) { return .25 + 2.5 * turned; }
 // Whether the four knots about a pixel are its own surface's. `is`: what they are to be, or 0: all are alike.
 bool betweenOwn(uint2 id, uint2 lane, uint2 first, uint is) {
     const uint2 low = lane / kApart, part = lane - low * kApart;
@@ -797,7 +801,8 @@ bool betweenOwn(uint2 id, uint2 lane, uint2 first, uint is) {
         if (any(on > part)) continue;  // it counts for nothing there
         const uint2 k = groupKnot[at.y * 3u + at.x];
         if (k.y == 0u || (is != 0u && (k.y >> 28 & 3u) != is)) return false;
-        if (abs(along(m, float2(id - part + on * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > 1.0 || dot(fromOctahedral(k.y, 14), m.flat) < .98) return false;
+        const float3 flat = fromOctahedral(k.y, 14);
+        if (abs(along(m, float2(id - part + on * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance > nearIn(length(flat - m.flat)) || dot(flat, m.flat) < .98) return false;
     }
     return true;
 }
@@ -826,7 +831,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 continue;
             }
             even = even && (k.y >> 28 & kKnotEven) != 0u;
-            flat = flat && (k.y ^ one.y) << 2 == 0u && abs(along(m, float2((low + on) * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance < .5;
+            flat = flat && (k.y ^ one.y) << 2 == 0u && abs(along(m, float2((low + on) * kApart) + .5, asfloat(k.x)) - m.at) * m.tolerance < nearIn(0.0);
             const float4 v = aroundOf(knotsOf().knot(low + on).xy);
             least = min(least, v), most = max(most, v);
         }
@@ -856,7 +861,7 @@ void csApart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                 const float2 px = float2(p) + .5;
                 const float aside = of.plane.y * px.x + of.plane.z * px.y, depth = asfloat(first.x);
                 const float there = g.frame->camera.perspective != 0.0 ? depth * (of.plane.x + aside) : depth * of.plane.x + aside;
-                between = of.flat != 0u && (of.flat ^ first.y) << 4 == 0u && (is == 0u || (of.flat >> 28 & 3u) == is) && abs(there - of.at) * of.tolerance < .5;
+                between = of.flat != 0u && (of.flat ^ first.y) << 4 == 0u && (is == 0u || (of.flat >> 28 & 3u) == is) && abs(there - of.at) * of.tolerance < nearIn(0.0);
                 if (!between) between = betweenOwn(id.xy, lane.xy, first, is);
             }
             if (between) {
@@ -1609,6 +1614,9 @@ void csKeep(uint3 id : SV_DispatchThreadID) { settle(id.xy + uint2(0u, 8u * g.pa
 // What a patch may leave out of the light, of its most in the cell: so much at a pixel, and so much by the mean square; and of
 // where the surface is open, of which a pixel's rays tell more roughly. What is left out so is grain for the most part, and a
 // patch then nearer to what is there than its pixels are.
+// Of a strip that is narrower than a cell, a patch of a few pixels says too little: read again between them it is wrong by all of
+// the light where that ends at the strip's side (the groove round classroom's window frame).
+static const uint kPixelsAtLeast = 8u;
 static const float kAtOne = .08, kAtAll = .02, kOpenAtOne = .3, kOpenAtAll = .1, kLeast = .0005;
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -1653,6 +1661,7 @@ void csCells(uint3 id : SV_DispatchThreadID) {
             xs += float3(1.0, at), xx += float3(at.x * at.x, at.y * at.y, at.x * at.y);
         }
         free &= ~its;
+        if (countbits(its) < kPixelsAtLeast) continue;
         const float each = 1.0 / xs.x;
         const float2 mean = xs.yz * each;
         const float3 about = xx - xs.x * float3(mean.x * mean.x, mean.y * mean.y, mean.x * mean.y);
