@@ -387,7 +387,8 @@ class ShaderMaterial(_Shader):
     The surface keeps its shape and its shadow, and is opaque.
 
     An IPaintedSurface in its place answers the light itself: it is told how much arrives at each point, and says what the
-    picture shows there. `lamps=` names those that it is told of apart, one `P.Lamp` far away or a panel, or a list of up to four:
+    picture shows there. `lamps=` names those that it is told of apart, one `P.Lamp` far away or a panel, or a core `Light` that is
+    a sun, a rectangle or a ball, or a list of up to four:
 
         sun = P.Lamp(direction=(-.8, -.5, .6))
         wall = P.ShaderMaterial("bay.slang", "Wall", lamps=sun, shade="#463e73")
@@ -423,7 +424,7 @@ def _followed(cls: str, lamp):
     if isinstance(lamp, Lamp):
         if lamp._kind == "near":
             raise TypeError(f"{cls}: this lamp lights drawings alone. A material is told {these}")
-    elif not isinstance(node, Light) or node.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle):
+    elif not isinstance(node, Light) or node.light_kind not in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball):
         raise TypeError(f"{cls}: a material is told {these}; not of " + (
             "a light from all round" if isinstance(node, Light) else type(lamp).__name__))
     told_of()

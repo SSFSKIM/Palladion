@@ -7,6 +7,7 @@
 //   csFusedWords   engine.out.nv12 at any other even width: every texel is composed twice or more.
 //   csShadedBlocks, csShadedBlocks10, csShadedBlocksWide  the linear planes where the kernel shades too (FUSED_SHADED). The bytes that go to
 //                  memory of the host keep the wide groups, whose neighbouring words it takes together.
+//   csSquareBlocks, csSquareBlocks10  the linear planes over a stored view, in the same squares.
 // csFusedRgba32 and csFusedBlocks32 are the first two for Vulkan, in groups 32 threads wide (kFusedWideGroup).
 import palladion.gpu.push;
 struct FusedBytesPush {
@@ -129,7 +130,7 @@ void csFusedWords(uint3 t : SV_DispatchThreadID) {
     nv12Word(picture, source(), videoRows(), g.bytes, e.x, e.y, low(g.chunk) + t.y, t.x);
 }
 
-#ifdef FUSED_SHADED
+#if defined(FUSED_SHADED) || !defined(FUSED_RASTER)
 // The block of a thread of a group, once the group has its square: 4x2 texels, in the chunk's own row pairs.
 bool blockOf(uint2 group, uint lane, out uint2 t) {
     t = uint2(SQUARE / 4u * group.x + lane % (SQUARE / 4u), SQUARE / 2u * group.y + lane / (SQUARE / 4u));
@@ -137,16 +138,13 @@ bool blockOf(uint2 group, uint lane, out uint2 t) {
 }
 // Its cell: a chunk starts at a multiple of SQUARE rows (its cut's finest chunk).
 uint squareOf(uint2 group) { return (low(g.chunk) / (SQUARE / 2u) + group.y) * ((even().x + SQUARE - 1u) / SQUARE) + group.x; }
-[shader("compute")]
-[numthreads(SQUARE, SQUARE, 1)]
-void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    const ShadedPicture picture = shadedSquare<EIGHT_BITS>(gid.xy, at.xy);
+void shadedBlocks(ShadedPicture picture, uint2 group, uint lane) {
     uint2 t, part = uint2(0u);
-    if (blockOf(gid.xy, lane, t)) {
+    if (blockOf(group, lane, t)) {
         const uint pair = low(g.chunk) + t.y;
         part = cellPart(uint2(t.x, pair), nv12Block(picture, source(), videoRows(), g.bytes, stride(), even().y * stride(), pair, t.x));
     }
-    closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(gid.xy));
+    closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(group));
 }
 void shadedBlocks10(ShadedPicture picture, uint2 group, uint lane) {
     const VideoRows rows = videoRows(512.0);
@@ -165,6 +163,23 @@ void shadedBlocks10(ShadedPicture picture, uint2 group, uint lane) {
     }
     closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(group));
 }
+#ifndef FUSED_RASTER
+[shader("compute")]
+[numthreads(SQUARE, SQUARE, 1)]
+void csSquareBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+    shadedBlocks(storedSquare<EIGHT_BITS>(gid.xy, at.xy, lane), gid.xy, lane);
+}
+[shader("compute")]
+[numthreads(SQUARE, SQUARE, 1)]
+void csSquareBlocks10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+    shadedBlocks10(storedSquare<TEN_BITS>(gid.xy, at.xy, lane), gid.xy, lane);
+}
+#else
+[shader("compute")]
+[numthreads(SQUARE, SQUARE, 1)]
+void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+    shadedBlocks(shadedSquare<EIGHT_BITS>(gid.xy, at.xy), gid.xy, lane);
+}
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
 void csShadedBlocks10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
@@ -176,4 +191,5 @@ void csShadedBlocks10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint 
 void csShadedBlocksWide(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     shadedBlocks10(shadedSquare<WIDE_OUTPUT>(gid.xy, at.xy), gid.xy, lane);
 }
+#endif
 #endif

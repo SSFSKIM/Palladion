@@ -87,7 +87,8 @@ enum PropertyId : ushort {
                       // LinearGradient's first end (its radius is not read), a RadialGradient's focal circle
   GradientTo = 34,    // 3: the same of coordinate 1: the second end, or the end circle
   ColorByShare = 35,  // 1: of a Surface with a ColorBy, how much of its colour is that and not BaseColor. Base 1
-  Power = 36,         // 1: lumens of a Rectangle light, all of it whatever its size, both sides' together if it has two
+  Power = 36,         // 1: lumens of a Rectangle light, all of it whatever its size, both sides' together if it has two; and
+                      // of a Ball, all that it would give without a cone
   HorizonColor = 37,  // 3: linear, a Sky's at the horizon
   GroundColor = 38,   // 3: linear, a Sky's from below it
   LayerOpacity = 39,  // 1: fades the picture of what the node and its subtree draw, as one, where Opacity fades every
@@ -143,7 +144,25 @@ enum PropertyId : ushort {
   TintLights = 71,    // 3: added to the light part. Base 0
   FilmGrain = 72,     // 1: the film's grain, its deviation in encoded values. Base 0
   Exposure = 73,      // 1: stops, by which all light is multiplied. Base 0
-  ScaleRange = 74,    // 2: of a ColorScale, the numbers of its first and its last colour. Base (0, 1)
+  LampRadius = 74,    // 1: of a Ball, in metres. 0 is a point. Below 0 counts as 0
+  ConeAngle = 75,     // 1: of a Ball, the whole opening, rim to rim, of the cone that its light is held to, in radians, from 0,
+                      // no light, to 2 pi, every way, and held to these. Base 2 pi
+  ConeSoftness = 76,  // 1: of a Ball, the share of that opening over which the light falls off to the rim, held to [0, 1]
+  // Of every Light; below 0 counts as 0, and they may go past 1. Base 1
+  LightSpecular = 77, // 1: multiplies what surfaces mirror of it: a lamp's glint, a sky's image
+  LightDiffuse = 78,  // 1: multiplies what surfaces scatter of it evenly
+  // Of a Surface.
+  Specular = 79,      // 1: multiplies the white gloss that what is no metal has, from every side; what isn't mirrored is
+                      // scattered. Below 0 counts as 0; past 1 it is what the surface mirrors straight on that grows. Base 1
+  Coat = 80,          // 1: how much of it lies under a clear coat of index 1.5, held to [0, 1]. Base 0
+  CoatRoughness = 81, // 1: that coat's, held to [0, 1]. Base 0
+  Anisotropy = 82,    // 1: how far its gloss is drawn out one way, as brushed metal's, held to [0, 1]: its width along that way goes
+                      // from what Roughness says to the widest by the square of this. Base 0
+  AnisotropyTurn = 83, // 1: that way, in radians from the tangent (MeshData.tangents; of a ParametricSurface the way in which it
+                      // moves with u) towards the way across it. Base 0
+  Sheen = 84,         // 3: the soft bright rim that fibres standing off it give, as velvet's, a linear colour held to [0, 1]. Base 0
+  SheenRoughness = 85, // 1: how wide that is, held to [0, 1]. Base 0.3
+  ScaleRange = 86,    // 2: of a ColorScale, the numbers of its first and its last colour. Base (0, 1)
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -933,7 +952,7 @@ table Shader {
   width:uint (id: 6);
   height:uint (id: 7);
   reach_unit:ReachUnit (id: 8);  // ShaderReach's
-  /// Of a PaintedSurface the Light nodes, each a Directional or a Rectangle one, of which it is told apart; as many as its type
+  /// Of a PaintedSurface the Light nodes, each a Directional, a Rectangle or a Ball, of which it is told apart; as many as its type
   /// says. Else none.
   lamps:[uint] (id: 9);
 }
@@ -1215,8 +1234,11 @@ table SurfaceLines {
 /// blue, Emission multiplies Emission; all three are at 1 where the image alone should count. Color and Emission are
 /// colours; the others hold numbers. Normal leans the normal: 2 rgb - 1, along the tangent, across it (MeshData.tangents)
 /// and along the normal. Occlusion holds, in its red, the share of the light from all sides that arrives. Cut is an
-/// opacity, its alpha: the surface is there where that is at least Surface.cut.
-enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 }
+/// opacity, its alpha: the surface is there where that is at least Surface.cut. Specular multiplies Specular by its alpha.
+/// Coat multiplies Coat by its red and CoatRoughness by its green, and CoatNormal leans the coat's normal as Normal the
+/// surface's own. Anisotropy multiplies Anisotropy by its blue, and its red and green, 2 rg - 1, are the way of it, turned by
+/// AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha.
+enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10 }
 
 /// An image on a surface: a paint in the plane of the surface's own coordinates, (u, v) with v upwards, so an ImagePaint
 /// whose place is not stated lies upright over (0, 0) to (1, 1). A ParametricSurface has u and v from 0 to 1 over its
@@ -1225,7 +1247,7 @@ table SurfaceMap {
   kind:SurfaceMapKind (id: 0);
   paint:PaintUse (id: 1);
   uv_set:ubyte (id: 2);         // of a mesh: 0 for uvs, 1 for uvs2
-  strength:double = 1 (id: 3);  // of Normal, how far it leans; of Occlusion, how much of it counts. Else 1
+  strength:double = 1 (id: 3);  // of Normal and CoatNormal, how far it leans; of Occlusion, how much of it counts. Else 1
   alpha:bool (id: 4);           // of Color: its alpha is the surface's, times Opacity; else it is not read
 }
 
@@ -1244,6 +1266,14 @@ table Surface {
   /// colour that a Fill sees. Not on display-referred
   /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
   shader:uint = 4294967295 (id: 8);
+  /// What it throws over what it shows: its Emission, seen as it is stated, times this in the light that others get of it, matte
+  /// and by rough mirrors (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "What a thing shows and what it throws").
+  /// 0: it is only seen to shine. Finite and not below 0.
+  lights_others:double = 1 (id: 9);
+  /// It is hair or a fibre: its u, the way of its tangents, runs along it from the root, and light goes round and through it. Its glints lean from the
+  /// mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
+  strand:bool (id: 10);
+  scale_tilt:double = 0.035 (id: 11);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
@@ -1302,6 +1332,7 @@ table Camera {
 /// A small bright spot of a sky's picture that a lamp stands for: a direction in the node's own space, and half its angle
 /// in radians, above 0 and at most 10 degrees, and the luminance to which what is brighter in it is scaled down.
 struct SkyCap { direction:Vec3; half_angle:double; level:double; }
+
 /// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
 /// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
 /// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
@@ -1319,6 +1350,13 @@ table FrameFinish {
   over:[uint] (id: 0);
 }
 
+/// Some of a composition's things: nodes by their index, each with all that is below it. Those of `only`, or where that is
+/// absent all there are, but for those of `but`. Neither is empty where it is present.
+table Things {
+  only:[uint] (id: 0);
+  but:[uint] (id: 1);
+}
+
 /// A field of another kind than the light's holds its default.
 table Light {
   kind:LightKind (id: 0);
@@ -1327,7 +1365,7 @@ table Light {
   width:double (id: 2);                 // Rectangle: metres
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
-  /// Directional, Rectangle: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
+  /// Directional, Rectangle, Ball: what it lights has shadows. Environment, Sky: what stands in its way darkens it, as it does
   /// in any case beside a Fill, which holds true.
   casts_shadows:bool = true (id: 5);
   /// Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
@@ -1353,6 +1391,14 @@ table Light {
   /// scaled, as a colour, to the lesser of its luminance and the cap's `level`. What the camera sees, straight through glass
   /// too, is the picture whole.
   caps:[SkyCap] (id: 13);
+  /// Ball: a node, by its index, that the lamp stands in, as in its bulb or its shade. The surfaces of it and of all that is
+  /// below it are not in the way of this lamp's light. Nobody's: 0xFFFFFFFF.
+  stands_in:uint = 4294967295 (id: 14);
+  /// Directional, Rectangle, Ball: what its light reaches, the matte part and the mirrored. Absent: everything.
+  lights:Things (id: 15);
+  /// The same: what stands in the way of its light, of what casts shadows at all. Absent: what `lights` says, so what the
+  /// lamp doesn't light throws no shadow of it either. Without members: everything. What it `stands_in` never does.
+  casts:Things (id: 16);
 }
 
 /// What lies in the air of a 3D scene and has no surface: light, which adds its LightColor to whatever is seen through it, or
@@ -2377,6 +2423,31 @@ table LayoutTravel {
 /// the surface's area, over the frames that show it, has a lower number and 3% a higher one.
 struct ColorRange { node:uint; low:double; high:double; }
 
+/// Of which light a column of SentLight.numbers says what comes back from things.
+enum SentLightOf : ubyte {
+  Lamp = 0,      // a Directional's for each lux, a Rectangle's or a Ball's for each lumen
+  Overhead = 1,  // of what the Sky or the Environments have there together
+  Horizon = 2,
+  Ground = 3,
+  Glow = 4,      // of what shines by itself, but for each Shine, as it does at the moment
+  Even = 5,      // of light that comes evenly from far off: here with what of it arrives straight
+  Shine = 6,     // of one Surface whose Emission changes, for each unit of that
+}
+struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; else 0
+
+/// What the scene's surfaces send on of its light, over every bounce, measured by the build from what the camera sees
+/// (cpp/eval sent_light.h). A surface at x that faces n gets from each light, times that light, in each colour
+///   sum over the places k of w_k (a + b . n),   w_k = v_k / sum v,   v_k = p_k / (1 + p_k |x - place_k|^2)^4,   p_k = 1 / (12 reach_k^2)
+/// with (a, b) the four numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly between.
+table SentLight {
+  places:[Vec3] (id: 0);         // in the world, at most 64
+  reaches:[float] (id: 1);       // of each, above 0
+  lights:[SentLightKey] (id: 2);
+  frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second
+  numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a and b
+  near:double = 1.2 (id: 5);     // above 0: what stands nearer to a surface than this keeps some of it off
+}
+
 /// What a field of a shader's Params holds.
 /// Field1 to Field3: numbers on a grid of as many axes, `size` to a place.
 enum ShaderFieldType : ubyte { Float = 0, Int = 1, Uint = 2, Bool = 3, Texture = 4, TextureUint = 5, Sampler = 6, Field1 = 7, Field2 = 8, Field3 = 9 }
@@ -2447,6 +2518,7 @@ table Baked {
   color_ranges:[ColorRange] (id: 8);     // by node, unique
   shaders:[BakedShader] (id: 9);
   shader_build:ShaderBuild (id: 10);     // present where `shaders` is
+  sent_light:SentLight (id: 11);         // present where a light of the scene asks for it (an automatic Fill; a Sky or an Environment that casts)
 }
 
 table BuildInfo {
