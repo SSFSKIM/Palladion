@@ -20,13 +20,14 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Form as FormNode
-from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, StopList
+from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, Group, ImagePaint, PaintUse, Path, SoftPicture, StopList
 from palladion.core.nodes import Flex, Grid, Morph
 from palladion.core.scene import SceneInvalid
-from palladion.expr import Expr, call_site
+from palladion.expr import Expr, call_site, lift
 from palladion.geometry.arc import Dot
 from palladion.mobject.effects import _number, _one_color
 from palladion.mobject.handle import Mobject
+from palladion.mobject.layer import Layer
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, is_expr
 from palladion.paint import node as _paint
@@ -35,7 +36,7 @@ from palladion.rig.sheet import Lying, _keeper, _top, at_rest, bring, cuts, lyin
 
 from . import form as F
 
-__all__ = ["Lamp", "Palette", "Form", "Ball", "Capsule", "Dent"]
+__all__ = ["Lamp", "Palette", "Form", "Ball", "Capsule", "Dent", "Flat", "Hollow"]
 
 # The key lamp's borders: where each lies in how far a place is turned to the lamp, how wide it is, how strong the lamp must
 # be for it (LightGain, cut), and how much it covers.
@@ -53,10 +54,15 @@ _TEARS = .45  # by how much more of a mark's number counts where borders are tor
 SHADOW_REACH, SHADOW_SOFT, SHADOW_LIFT, SHADOW_SPREAD = 3.0, .025, 1 / 24, .25
 #: How high over what it lies on a part reaches, in its own swell's; the middle of the least of it at this share of its radius.
 SHADOW_STANDS, SHADOW_LIES = 1.2, .2
+#: How wide the edge is of what a lamp shines through, in how thick its shapes are; and how blurred the rim of a hollow at its floor, a
+#: Gaussian's width as a share of the depth.
+SCREEN_SOFT, RIM_SOFT = .12, .12
 #: How much of what lights the shade is left where none of the lamps' light reaches: into a hollow it comes from every side.
 HOLLOW = .4
 # Of an image of marks: as many pixels as the brush's size is long, but no more than a frame of 4K shows of it, and some even so.
 _PIXELS, _HAIRS, _LINES, _LEAST = 1400, 1024, 2160, 16
+# A level form is a ball so large, in the drawing's lengths, that is squashed to this height: over ten of them it is level to a millionth.
+_FAR, _LEVEL = 1000.0, .1
 
 
 class Lamp(Dot):
@@ -65,9 +71,14 @@ class Lamp(Dot):
     (`fox.set_light(lamp)`); draw the flame yourself.
 
     It is moved, coloured and faded as a dot is. `front`, `strength` and `reach` are trackers:
-    `lamp.front.animate.set_value(.5)`. At `reach` from it its light is half as strong; None: as strong everywhere."""
+    `lamp.front.animate.set_value(.5)`. At `reach` from it its light is half as strong; None: as strong everywhere.
 
-    def __init__(self, at=None, *, direction=None, front=1.5, color=F.LAMP, strength=1.0, reach=None, key: str | None = None):
+    `through=panes`: it lights only where the panes are, as through a window, and `behind=leaves`: only where they aren't. Either
+    is drawn where that light or shade is to fall on the picture as the film begins, isn't seen itself, and moves and turns as any
+    object does; the lamp's own moves carry the light over what it falls on. It stands `away` before the picture: half of the way to a
+    near lamp, and for a far one as far as it is wide. `soft` is how wide its edge is blurred."""
+
+    def __init__(self, at=None, *, direction=None, front=1.5, color=F.LAMP, strength=1.0, reach=None, through=None, behind=None, away=None, soft=None, key: str | None = None):
         if (at is None) == (direction is None):
             raise ValueError("a lamp is at a place, `P.Lamp(candle, front=1.5)`, or shines from a direction, "
                              "`P.Lamp(direction=(-.8, .5, .3))`: say one of the two")
@@ -92,6 +103,37 @@ class Lamp(Dot):
             lamp.translation, lamp.reach = (0.0, 0.0, self.front.value), self.reach.value
         lamp.gain = self.strength.value * self.node.read("opacity") * self.node.read("visible") * self.node.read("stroke_opacity")
         self.node.add(lamp, self.strength.node, *(() if self.far else (self.front.node, self.reach.node)))
+        self._screens = tuple(_Screen(what, word, away, soft) for word, what in (("through", through), ("behind", behind)) if what is not None)
+        if not self._screens and (away is not None or soft is not None):
+            raise ValueError("away= and soft= are said of what a lamp shines `through=` or `behind=`")
+        if self.far and self._screens and not is_expr(z) and z <= 0:
+            raise ValueError("what a lamp shines through stands before the picture: say a direction from there, its third number above 0")
+
+    @property
+    def through(self):
+        """What it shines through, or None."""
+        return next((s._submobjects[0] for s in self._screens if s.word == "through"), None)
+
+    @property
+    def behind(self):
+        """What it shines past, or None."""
+        return next((s._submobjects[0] for s in self._screens if s.word == "behind"), None)
+
+
+class _Screen(Layer):
+    """What stands before a lamp: drawn for its picture alone, which takes that lamp from all that it lights."""
+
+    def __init__(self, what, word: str, away, soft):
+        if not isinstance(what, Mobject):
+            raise TypeError(f"a lamp shines {word} something drawn, not {what!r}")
+        if what.node is not None and what.node.parent is not None or isinstance(what, Place):
+            raise ValueError(f"{word}={what!r}: it belongs to the lamp and is not seen, and this is on the scene or in a group already: "
+                             f"give the lamp a copy, `{word}=shape.copy()`")
+        super().__init__(what)
+        self.node.group_part = fb.Part.Source
+        self.word = word
+        self.away = None if away is None else _number("how far away it stands", away)
+        self.soft = None if soft is None else _number("how soft its edge is", soft)
 
 
 @dataclass(frozen=True)
@@ -173,8 +215,11 @@ class Form:
         out.melt, out.pieces = self.melt, tuple(replace(p, **{k: new(v) for k, v in vars(p).items()}) for p in self.pieces)
         return out
 
-    def _on(self, node, place) -> FormNode:
-        """It on a shape, whose own coordinates `place` takes to the scene's."""
+    #: Whether what has it throws a shadow on what lies under it.
+    _throws = True
+
+    def _on(self, node, place, body: Body, k: int) -> FormNode:
+        """It on a shape, the k-th of `body`, whose own coordinates `place` takes to the scene's."""
         inner = _paint._inverse(place)
         size = abs(inner[0] * inner[3] - inner[1] * inner[2]) ** .5
         marks, of, pieces = [], {}, []
@@ -205,6 +250,42 @@ class Form:
         out = FormNode(pieces, marks)
         out.melt = self.melt * size
         return out
+
+
+class Flat(Form):
+    """The form of a wall, a floor, a sheet of paper: level, `height` over the picture, or behind it where that is below 0. Without it
+    a rectangle swells as a cushion does."""
+
+    _throws = False
+
+    def __init__(self, height=0.0):
+        self.pieces, self.melt, self.height = (), 0.0, _number("how high a flat form lies", height, None)
+
+    def _under(self, memo: dict) -> Flat:
+        return self
+
+    def _on(self, node, place, body: Body, k: int) -> FormNode:
+        inner = _paint._inverse(place)
+        size = _size_of(inner)
+        return FormNode([FormPiece("capsule", (0, 0), flat=_LEVEL / _FAR)], [(inner[4], inner[5], self.height * size - _LEVEL * size, _FAR * size)])
+
+
+class Hollow(Form):
+    """The form of an opening, a mouth, a niche, a pot from above: what has it goes in there, `depth` deep at its deepest, with a round
+    floor. Less light reaches it the deeper it is for its width, as `set_light(share=)` says it by hand."""
+
+    _throws = False
+
+    def __init__(self, depth):
+        self.pieces, self.melt, self.depth = (), 0.0, _number("how deep a hollow is", depth)
+        if is_expr(self.depth):
+            raise NotImplementedError("a hollow's depth doesn't change yet: give it a number, and have how much light reaches it change, `set_light(share=...)`")
+
+    def _under(self, memo: dict) -> Hollow:
+        return self
+
+    def _on(self, node, place, body: Body, k: int) -> FormNode:
+        return _swelled(body.sunk(k, k, self.depth), _paint._inverse(place))
 
 
 # -- light on an object ----------------------------------------------------------------------------------------------------
@@ -320,8 +401,9 @@ def lit(h, lamps: tuple, form, palette, shade, more, edge, grain, brush, torn, s
                 ValueTracker(_number("how much of the light a shadow takes", shadow)), tuple(_one_color("the shade", shade)))
     grain, brush, torn = (float(_number(what, v)) for what, v in (("a light's grain", grain), ("its brush", brush), ("how torn its borders are", torn)))
     objects, others = _objects(h, shapes, casts)
-    bodies = _as_drawn(shapes, objects)
-    if odd := next((p for body in bodies for p in body.placed if not p.lines and said[id(p.node)][0] is None), None):
+    level = {id(m.node) for m in shapes if isinstance(said[id(m.node)][0], Flat)}  # a wall is no part of the body that stands before it
+    bodies = [body for some in ([m for m in shapes if id(m.node) not in level], *([m] for m in shapes if id(m.node) in level)) if some for body in _as_drawn(some, objects)]
+    if odd := next((p for body in bodies for p in body.placed if not p.lines and (said[id(p.node)][0] is None or isinstance(said[id(p.node)][0], Hollow))), None):
         raise NotImplementedError(f"{_paint._named(odd.node)} has no fixed outline to swell into a form: say its form, `set_light(lamp, form=P.Form(...))`")
     light_bodies(bodies, said, out, grain, brush, torn, others)
     return out
@@ -341,13 +423,16 @@ def reached(h, share) -> None:
             _refuse(h, "light")
         raise NotImplementedError(f"{h!r} has no shapes, and light is on shapes: a text or an image has none yet")
     for m in shapes:
-        own, whole = m.node.__dict__.get("light_share", (1.0, 1.0))
+        own, whole = m.node.__dict__.get("light_share", (None, 1.0))
         m.node.light_share = (share, whole) if m is h and len(shapes) == 1 else (own, share)
 
 
 def _share_of(node):
     """How much of the light reaches a shape; None where all of it does."""
-    own, whole = node.__dict__.get("light_share", (1.0, 1.0))
+    own, whole = node.__dict__.get("light_share", (None, 1.0))
+    if own is None:
+        lit = node.__dict__.get("lit")
+        own = 1.0 if lit is None or lit.sunk is None else lit.body.open(lit.k, *lit.sunk)
     share = own * whole
     return share if is_expr(share) or share != 1 else None
 
@@ -528,6 +613,30 @@ class Body:
             self.owns[k] = own, *_numbers(z)
         return self.owns[k]
 
+    def sunk(self, k: int, j: int, depth: float) -> tuple:
+        """The k-th shape's heights in a hollow that the j-th is, `depth` deep: the floor's, and for another than that one its own swell on it."""
+        if (key := (k, j, depth)) not in self.owns:
+            (grid, _, up), (over, _, own) = self.up(k), self.up(j)
+            x, y = grid.middles()
+            z = -depth / F.DEPTH * over.seen(np.maximum(own, -3 * over.cell), x[None, :], y[:, None]) / max(own.max(), 1e-9)
+            if k != j:
+                z = z + F.share(up.max(), own.max()) * np.maximum(up, -3 * grid.cell)
+            self.owns[key] = grid, *_numbers(z)
+        return self.owns[key]
+
+    def open(self, k: int, j: int, depth: float) -> float:
+        """How much of the light from all round comes in to the k-th shape's middle, in a hollow that the j-th is: what the opening is of all
+        that a place there looks out on, each way counting by how steeply it comes down."""
+        grid, z, low, high = self.sunk(k, j, depth)
+        (over, inside, _), up = self.up(j), self.up(k)[2]
+        row, col = np.unravel_index(up.argmax(), up.shape)
+        deep = -F.DEPTH * (low + z[row, col] * (high - low) / 65535)
+        if deep < 2 * over.cell:
+            return 1.0
+        (x, y), (us, vs) = over.middles(), grid.middles()
+        away = (x[None, :] - us[col]) ** 2 + (y[:, None] - vs[row]) ** 2
+        return min(float((inside * deep ** 2 / (deep ** 2 + away) ** 2).sum()) * over.cell ** 2 / math.pi, 1.0)
+
     @functools.cached_property
     def ground(self) -> tuple:
         """The heights of what is seen of it, on which lies what stands before it."""
@@ -665,7 +774,8 @@ class Lit:
     follow from its own or `palette`'s, `grain`, `brush` and `torn` those of its `stuff` with what was said of them. `place` took its
     own coordinates to the drawing's when it was lit, and `verbs` and `points` were its outline then, None for one that a figure
     bent, which nothing edits. `figure`: the same for all that was lit at once, and another for that of a copy; `others`: what else
-    throws its shadow on it, its node and how it lies. What is there for its shadow alone has a body and a place."""
+    throws its shadow on it, its node and how it lies. What is there for its shadow alone has a body and a place. `sunk`: the hollow that
+    it is or lies in, by which shape of the body that is, and how deep."""
 
     body: Body
     k: int
@@ -682,6 +792,7 @@ class Lit:
     torn: float = 0.0
     figure: object = None
     others: tuple = ()
+    sunk: tuple | None = None
 
     def under(self, memo: dict) -> Lit:
         """It on a copy that `memo` made: lit by the lamps copied with it, and by the same ones where they weren't."""
@@ -737,9 +848,26 @@ def light_bodies(bodies: list[Body], said: dict, light: Light, grain: float, bru
     _ANY = True
     figure, others = object(), tuple((on.body.nodes[on.k], on) for on in others)
     for body in bodies:
+        sunk = _sunk(body, [said[id(p.node)][0] for p in body.placed])
         for k, (node, place, *_) in enumerate(body.placed):
             form, palette, stuff = said[id(node)]
-            node.lit = Lit(body, k, place, *_outline(node), form, palette, stuff, light.lamps, light, stuff.grain * grain, stuff.brush * brush, min(stuff.torn * torn, 1.0), figure, others)
+            node.lit = Lit(body, k, place, *_outline(node), form, palette, stuff, light.lamps, light, stuff.grain * grain, stuff.brush * brush, min(stuff.torn * torn, 1.0), figure, others, sunk.get(k))
+
+
+def _sunk(body: Body, forms: list) -> dict:
+    """Which shapes of a body are a hollow, by the form said of them, or lie in one: wholly, drawn after it, and with no form said."""
+    out: dict = {}
+    for k, form in enumerate(forms):
+        if isinstance(form, Hollow):
+            out[k] = k, form.depth
+        elif form is None and out and body.filled[k] and body.lines[k]:
+            for j in reversed([j for j in out if out[j][0] == j]):
+                (grid, inside, _), over = body.up(k), body.up(j)[0]
+                x, y = np.meshgrid(*grid.middles())
+                if over.seen(body.up(j)[1].astype(float), x[inside], y[inside]).mean() >= .97:
+                    out[k] = out[j]
+                    break
+    return out
 
 
 def _swelled(swell: tuple, inner: tuple) -> FormNode:
@@ -775,7 +903,10 @@ def _made(node) -> None:
     lit = node.lit
     (body, k), place = lit.body.part(lit.k), lit.now(node)
     inner = _paint._inverse(place)
-    form = lit.form._on(node, place) if lit.form is not None else _swelled(body.own(k), inner)
+    if lit.form is not None:
+        form = lit.form._on(node, place, body, k)
+    else:
+        form = _swelled(body.own(k) if lit.sunk is None or body is not lit.body else body.sunk(k, *lit.sunk), inner)
     strokes, reach = None, 0.0
     node.add(form)
     if (lit.brush > 0 or lit.grain > 0) and body.drawn:
@@ -863,6 +994,12 @@ def place(core, compiler) -> None:
     for lamp in {id(lamp): lamp for n in lit for lamp in n.lit.lamps}.values():
         if lamp.node.parent is None and id(lamp.node) not in comes:  # what holds one is not shown for it (`settle`)
             core.root.add(lamp.node)
+        for screen in lamp._screens:
+            if screen.node.parent is None or screen.node.parent is core.root:
+                if screen.node.parent is core.root:  # a play of what is in it brought it
+                    core.root.children.remove(screen.node)
+                    screen.node.parent = None
+                core.root.add(Group(screen.node, type_name="Screen"))
     core.enroll(*compiler.outside())  # what the lamps follow
 
 
@@ -921,6 +1058,7 @@ def settle(core, nets: dict) -> None:
         node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
     nodes = [n for n in nodes if id(n) in lit and n.fill_paint is not None and isinstance(n.fill_paint.node, FormPaint)]
     _cast(core, nodes)
+    _let_through(core, nodes)
     _share(nodes)
     if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
         warnings.warn(f"set_light: {', '.join(sorted(bare))} never has a fill, and light is on what is filled: give it `fill_opacity=1`",
@@ -1016,7 +1154,7 @@ def _cast(core, nodes: list) -> None:
             most = SHADOW_REACH * max((t.thick for t in others), default=0)
             if others := [t for t in others if t.goes is not goes or _near(box, t.box, (most / t.thick + 1) * t.beside)]:
                 paint, reach = node.fill_paint.node, SHADOW_REACH * max(t.thick for t in others) / body.scale * size
-                paint.casters = tuple(t.caster(lies=body.thing is not None or t.of[0] != id(body)) for t in others)
+                paint.casters = tuple(t.caster(lies=not isinstance(on.form, Flat) and (body.thing is not None or t.of[0] != id(body))) for t in others)
                 paint.shadow = reach, reach * SHADOW_SOFT, reach * SHADOW_LIFT, SHADOW_SPREAD
                 if on.form is None and any(c.lies for c in paint.casters):
                     node.add(ground := _swelled(body.ground, inner))
@@ -1026,11 +1164,91 @@ def _cast(core, nodes: list) -> None:
                 near = {id(lamp._lamp) for lamp in on.lamps if not lamp.far}
                 for light in (c for c in paint.children if isinstance(c, FormLight) and id(c.lamp) in near):
                     light.shadowed = on.said.shadow.value
-            ways = [] if not body.drawn else body.limbs(tuple(order[id(body)]))[k] if body.thing is None else body.limb if stands[body][1] is node else []
+            ways = [] if not body.drawn or on.form is not None and not on.form._throws else body.limbs(tuple(order[id(body)]))[k] if body.thing is None else body.limb if stands[body][1] is node else []
             if (thick := _thickest(ways) * body.scale) > (0 if body.thing is None else least):
                 all_of = body.lines[k] if body.thing is None else [line for lines, _ in body.outlines for line in lines]
                 thrown.append(_Thrown(of, functools.partial(_caster, core, node, on, ways, made.setdefault((id(body), id(node)), {})), thick,
                                       goes, _box(all_of, m), _thickest(ways) * _size_of(m), body.turns))
+
+
+def _let_through(core, nodes: list) -> None:
+    """Has what stands before a lamp take its light from all that it lights, and the rim of a hollow take it from what is in that."""
+    screens: dict = {}
+    rims: dict = {}
+    by_place = {(id(n.lit.figure), id(n.lit.body), n.lit.k): n for n in nodes}
+    for node in nodes:
+        lit, casters = node.lit, []
+        for lamp in lit.lamps:
+            if id(lamp) not in screens:
+                screens[id(lamp)] = [_stood(lamp, screen) for screen in lamp._screens]
+            casters += screens[id(lamp)]
+        if lit.sunk is not None and (rim := by_place.get((id(lit.figure), id(lit.body), lit.sunk[0]))) is not None:
+            if id(rim) not in rims:
+                rims[id(rim)] = _rim(rim, lit.sunk[1] * _size_of(_paint._inverse(rim.lit.now(rim))))
+            if (picture := rims[id(rim)]) is not None:
+                casters += [FormCaster(picture.source, picture=picture, lamp=lamp._lamp, inverse=True) for lamp in lit.lamps]
+        if casters:
+            paint = node.fill_paint.node
+            paint.casters = (*paint.casters, *casters)
+
+
+def _rim(node, depth: float) -> SoftPicture | None:
+    """The outline of a hollow, blurred as far as the light from its rim spreads by the time it is down."""
+    from palladion.rig import joined
+
+    up = node.parent
+    outline = joined.flat(up, [node])
+    if outline is None:
+        return None
+    up.add(picture := SoftPicture(outline, tinted=True))
+    m = _paint._base(node, "scale")
+    size = 1.0 if any(isinstance(v, Expr) for v in m) else abs(float(m[0]) * float(m[1])) ** .5
+    picture.blur_sigma = (RIM_SOFT * depth * size,) * 2
+    return picture
+
+
+def _stood(lamp, screen: _Screen) -> FormCaster:
+    """What takes the light of a lamp for a screen of it, which is put where it throws on the picture, as the film begins, just what is drawn."""
+    from palladion.rig.reads import as_it_begins
+
+    hold = screen.node.parent
+    points = screen.get_all_points()[:, :2]
+    points = np.array([[as_it_begins(v) if isinstance(v, Expr) else float(v) for v in p] for p in points])
+    wide = np.ptp(points, 0) if len(points) else np.ones(2)
+    x, y, z = (float(as_it_begins(lift(lamp._lamp.read_world(k)))) for k in (12, 13, 14))
+    if z <= 0:
+        raise SceneInvalid("what a lamp shines through stands between it and the picture, and as the film begins this one isn't before the picture", lamp.node.site)
+    if lamp.far:
+        away, small = float(max(wide)) if screen.away is None else screen.away, 1.0
+        hold.translation = (x / z * away, y / z * away, 0.0)
+    else:
+        away = z / 2 if screen.away is None else screen.away
+        if not is_expr(away) and away >= z:
+            raise SceneInvalid(f"what a lamp shines through stands between it and the picture: away={away:g} is not less than the lamp's front={z:g}", lamp.node.site)
+        small = 1 - away / z
+        hold.translation, hold.scale = (x * (1 - small), y * (1 - small), 0.0), (small, small)
+    hold.add(picture := SoftPicture(screen.node, tinted=True))
+    soft = SCREEN_SOFT * _thick(points, screen) if screen.soft is None else screen.soft
+    picture.blur_sigma = (soft / 2, soft / 2)
+    return FormCaster(screen.node, picture=picture, height=away / small, lamp=lamp._lamp, inverse=screen.word == "through")
+
+
+def _thick(points: np.ndarray, screen: _Screen) -> float:
+    """How thick the shapes of a screen are, the most of them: twice their area by how long they are round."""
+    sizes = []
+    for m in _shapes(screen):
+        node = m.node
+        if isinstance(node, Path) and not isinstance(node.points, tuple):
+            for p in F.flattened(node.verbs, node.points):
+                q = np.vstack([p, p[:1]]) @ np.reshape(_paint._scene_from_local(node, placed=False)[:4], (2, 2))
+                x, y = q[:, 0], q[:, 1]
+                round_ = np.hypot(*np.diff(q, axis=0).T).sum()
+                sizes.append((abs(float(x[:-1] @ y[1:] - x[1:] @ y[:-1])) / 2, 4 * abs(float(x[:-1] @ y[1:] - x[1:] @ y[:-1])) / 2 / max(round_, 1e-9)))
+    if not sizes:
+        return float(min(np.ptp(points, 0))) / 4 if len(points) else 0.0
+    area, thick = np.array(sizes).T
+    order = np.argsort(thick)
+    return float(thick[order][np.searchsorted(np.cumsum(area[order]), area.sum() / 2)])
 
 
 class _Thrown(NamedTuple):
