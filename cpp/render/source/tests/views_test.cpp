@@ -498,7 +498,7 @@ TEST_P(Views, InALayerInTheWorldItIsWhatWouldStandThere) {
   }
 }
 
-// On a surface that shines with it, seen straight on: across the whole frame its scene's own picture, and smaller what that is as
+// On a surface whose colours are the screen's own, seen straight on: across the whole frame its scene's own picture, and smaller what that is as
 // a picture of the size.
 TEST_P(Views, OnASurfaceItIsItsPicture) {
   const Workers own = alone();
@@ -518,7 +518,7 @@ TEST_P(Views, OnASurfaceItIsItsPicture) {
     p.base(view, P::SampleTime, constant({0}));
     const double y = scale * kAway * std::tan(kFov / 2), x = y * kW / kH;
     flatbuffers::FlatBufferBuilder fb;
-    const std::vector<double> places{-x, -y, 0, x, -y, 0, x, y, 0, -x, y, 0}, normals{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, uvs{0, 1, 1, 1, 1, 0, 0, 0};
+    const std::vector<double> places{-x, -y, 0, x, -y, 0, x, y, 0, -x, y, 0}, normals{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, uvs{0, 0, 1, 0, 1, 1, 0, 1};
     const std::vector<std::uint32_t> at{0, 1, 2, 0, 2, 3};
     fb.Finish(schema::CreateMeshDataDirect(fb, &places, &normals, &uvs, &at));
     schema::MeshResourceT m;
@@ -526,10 +526,10 @@ TEST_P(Views, OnASurfaceItIsItsPicture) {
     const U n = p.mesh(0);
     schema::SurfaceT& surface = *p.pkg->composition->nodes[n]->kind.AsSurface();
     surface.source.Set(std::move(m));
-    p.base(n, P::BaseColor, constant({0, 0, 0}));
-    p.base(n, P::Emission, constant({1, 1, 1}));
+    p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::DisplayReferred;
+    p.base(n, P::BaseColor, constant({1, 1, 1}));
     auto map = std::make_unique<schema::SurfaceMapT>();
-    map->kind = schema::SurfaceMapKind::Emission;
+    map->kind = schema::SurfaceMapKind::Color;
     map->paint = std::make_unique<schema::PaintUseT>();
     map->paint->node = p.video_paint(view);
     surface.maps.push_back(std::move(map));
