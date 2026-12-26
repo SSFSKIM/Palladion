@@ -847,21 +847,18 @@ class Face(Acting):
 
     def _comes_to(self, part: str, views: int) -> tuple:
         """Where a feature comes to in each of its shapes, its lids up and down, with the head straight and turned: what is drawn on the head itself is
-        moved by there, and a ring round the feature. An iris is seen in its eye alone."""
+        moved by there, and a ring round the feature."""
         from scipy.spatial import ConvexHull
 
-        f, how = self.features, self._on_skin
-        way, more = self._ways[how][0], np.zeros((2 * views, 2))
-        ways = [p.draws for p in f.pieces if p.part == part and isinstance(p.draws, Alike)]
-        open_: dict = {}  # its shapes by how far the chin goes for them
-        for says in ({}, *({(part, ("drawing", n)): MOST} for n in f.drawings[part][1:])):
-            open_.setdefault(tuple(float(fold(v)) for v in self._jaw(0.0, says)), []).append(says)
-        out = []
+        how, more, opens, out = self._on_skin, np.zeros((2 * views, 2)), {}, []
+        for says, places in self.features.comes_to(part, MOST):  # by how far the chin goes for them
+            opens.setdefault(tuple(float(fold(v)) for v in self._jaw(0.0, says)), []).append(places)
+        way, opens = self._ways[how][0], {jaw: np.unique(np.concatenate(them), axis=0) for jaw, them in opens.items()}
         for turned in ((0.0, 0.0, 0.0), *POSES):
-            for jaw, them in open_.items():
+            for jaw, places in opens.items():
                 pose, turn = self._pose(how, turned, jaw)
-                at = [f.values(says, look=(0.0, up), blink=shut, turn=turn, m=np)[part] for says in them for up, shut in (((0, 0), (1, 0), (-1, 0), (0, 1)) if part.endswith("eye") else ((0, 0),))]
-                points = np.concatenate([d.points(v) for d in ways for v in at])
+                rows, middle = self.form.frame(turn, np)
+                points = places @ np.array(rows[:2], float).T + np.array(middle, float)
                 out.append((np.concatenate([way.moved(*pose), more]), points[ConvexHull(points).vertices]))
         return tuple(out)
 
