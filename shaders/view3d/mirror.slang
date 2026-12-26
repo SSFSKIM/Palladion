@@ -19,11 +19,16 @@
 //
 //   csFind   a place asks each record it is given, this frame's and those of the frames beside it, for what mirrors the same there
 //   csOver   five times: a place's mean with those of its surface about it, 1 to 16 places apart
-//   csSpread Each pixel's surfaces have theirs of the places about them. One that finds none there is listed, and a mirror's, whose
-//   csOwn    pixels send rays of their own,
-//   csJoin   and have what those have heard, held to what stands about them
+//   csSpread each pixel's surfaces have theirs of the places about them. One that finds none there is listed, and a mirror's
+//   csSee    Of those each pixel sends rays of its own, from the same places in it as every other: what it mirrors, a few things of one side
+//            each (Piece) by how much of it they are, is as clean as what is seen straight
+//   csLight  and each such thing is lit for it
+//   csEven   What lights them is evened out among the pixels that mirror the same thing, from pass to pass from further off
+//   csBlend  A pixel has its things together,
+//   csMix    and as far as its lobe is wide what those about it have
+//   csShow   Which is what it shows
 //
-// All but the last three go by places, one in so many pixels (`grid`): what a lobe wider than a mirror's shows changes little from pixel to pixel.
+// The first go by places, one in so many pixels (`grid`): what a lobe wider than a mirror's shows changes little from pixel to pixel.
 //
 // What a ray meets is lit as the view has it where the node is given that and the view shows the place, and by rays of its own
 // elsewhere. A pixel's rays are the same wherever the camera stands still. Each has a moment of the shutter to itself.
@@ -83,7 +88,7 @@ struct MirrorFrame {
     uint sets;         // of a frame of many lamps: a byte a lamp, 1 + whose of `casters` is in its way, or 0; and `stands` has two words a draw
     uint throws;       // a float a draw: so many times what is seen of its own light it lights others; 0: each does as it is seen
     uint grid;         // one place in so many pixels, along and down, has rays, a record and a part in the filter: `pixelOf`
-    uint mine;         // rays of its own that a view's surface has which the places say nothing of: a mirror's, an edge's
+    uint mine;         // rays of its own that a view's surface has which the places say nothing of: a mirror's, an edge's; 8 at most
     uint probes;       // of each of a mirror's, for what it meets: probesOf
     uint evens;        // passes of csEven
     float same;        // csEven takes for the same what differs by no more than so much of itself,
@@ -92,7 +97,9 @@ struct MirrorFrame {
     uint tires;        // from this step on what things mirror of one another is followed by chance, as much of it as they mirror; 0: always
     uint pools;        // the first passes of csEven, in which how much one may be off by is that of all about it: few rays that all have missed what
                        // is bright don't say that there is such a thing
-    uint none[3];
+    uint often;        // how often each thing that those meet is lit
+    uint pieces;       // room for the things
+    uint mixes;        // passes of csMix
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -129,12 +136,13 @@ struct Mirror {
     uint* own;           // the list's dispatch, and the counts below; then the surfaces, two words each: the pixel, and which of
                          // its surfaces with, from the 8th bit on, the how manieth time it is, and from the 16th on of how many
     Ray* rays;           // by pixel, `first` each
-    Ray* more;           // of the list, `own` each; and in a view then an Apart for each surface in it, and twice what those have heard, a Kept each
+    Ray* more;           // of the list, `own` each; in a view instead `pieces` Pieces, twice as many Says, and for each
+                         // surface in the list an Apart and twice what it shows, two words of halves
     uint64_t table;      // MirrorTable
     Kept* kept;          // by pixel, and again: csOver reads one of the two and writes the other
     Side* sides;         // by pixel
     uint* tiles;         // a dispatch of those that ask, and from kTilesHead on which they are
-    uint pass;           // csOver's, and csEven's
+    uint pass;           // csOver's, csEven's and csMix's
 };
 // What a pixel's first surface has heard, a mean over its lobe and how sure it is.
 struct Kept {
@@ -169,6 +177,20 @@ struct Apart {
     uint normal;  // octahedral, 16 bits an axis
     uint draw;    // 1 more than its number
     float width;  // the lobe's
+    uint first;   // of its Pieces; and from the 28th bit on how many
+    uint open;    // halves: how much of the sky comes past those; and one over how far off they stand
+};
+// A thing that it mirrors, one side of it.
+struct Piece {
+    uint of;      // which of the list mirrors it
+    uint what;    // whose it is (met.slang's nameOf)
+    uint normal;  // 16 bits an axis
+    uint ray;     // the pixel's ray, and which of what that has crossed, that stands for it, 4 bits each; from the 16th on a half: its part of all that the pixel mirrors
+    uint tint;    // its own colour, a shared exponent's: what lights it changes less from pixel to pixel than a picture on it
+};
+struct Says {
+    uint light;   // what a Piece sends, over its tint
+    uint off;     // halves: what the grey of that may be off by, and how many times it was lit
 };
 // What one ray of a surface that asks has brought, for that surface and those about it.
 struct Ray {
@@ -190,8 +212,8 @@ LobeTableAt lobes() {
     return o;
 }
 
-static const uint kOwnHead = 16u;  // words
-static const uint kCount = 4u, kRest = 5u, kGiven = 6u, kAsked = 8u;
+static const uint kOwnHead = 32u;  // words
+static const uint kCount = 4u, kRest = 5u, kGiven = 6u, kAsked = 8u, kLit = 16u, kPieces = 19u, kPiecesGiven = 20u;  // kLit: csLight's dispatch
 
 uint2 size() { return uint2(camera()->width, camera()->height); }
 // What is mirrored in a lobe that is not a mirror's changes little from one pixel to the next: a place in the middle of so many pixels
@@ -591,7 +613,8 @@ struct Stop {  // a thing met, for what it mirrors
     float shines, mirrors;  // how much of that is followed by rays; and how often it was asked for, and not the matte part
     float width;            // the lobe's that what comes next is seen in
 };
-float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u) {
+float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u, out float3 tint) {
+    tint = 1.0;
     const GlintLight c = *(GlintLight*)sky(), seen = *glints();
     float3 light = 0.0, part = h.before;
     const float first = max(share.r, max(share.g, share.b));
@@ -605,6 +628,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             Stop o = fork;
             if (n == 0u || step != 1u) {
                 const Met m = metAt(h, from, way, h.far * width);
+                if (n == 0u && step == 1u) tint = max(m.shown ? m.colour : m.s.diffuse + m.s.f0, .02);
                 Lobe lobe = lobeOf(m.s);
                 shapeLobe(lobe, m.s, lobes());
                 light += part * m.s.emitted * thrown(h.draw, width);
@@ -753,9 +777,9 @@ void hear(inout Heard o, GlintLight c, float3 way, float far, float3 share, floa
 // The `i`th ray of a surface of pixel `p`.
 Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     Ray o = (Ray)0;
-    // The first rays are one row, by pixels; the further ones another, 64 of a pixel's after another, or in a view as many as it has.
+    // The first rays are one row, by pixels; the further ones another, 64 of a pixel's after another.
     const uint turn = spreadBits(p.x) | spreadBits(p.y) << 1, first = g.frame->first;
-    const uint at = i < first ? turn * first + i : turn * (g.frame->records != 0u ? g.frame->mine : 64u) + i - first;
+    const uint at = i < first ? turn * first + i : turn * 64u + i - first;
     Numbers u = { at, seedOf(g.frame->set, 2u * g.frame->turn + (i < first ? 0u : 1u)), 0u };
     const uint moment = v.moves ? g.frame->alone : momentOf(at * 5u + g.frame->turn);
     float3 way, share, sent = 0.0;
@@ -770,7 +794,23 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
     // met as near as that is asked for from the pixel's own place.
     if (hit.far * hit.far < dot(aside, aside)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
-    if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u);
+#ifdef GLASS
+    if (hit.before < 1.0) {  // a see-through thing on the way sends light of its own: one of them all is lit, by how much of it is seen
+        Crossed all[kCrossed];
+        const Hit last = hit;
+        const uint count = crossedOn(table()->scene, g.frame->reach, from, way, moment, v.s.width, ~0u, hit, all);
+        float sum = 0.0;
+        for (uint k = 0u; k < count; ++k) sum += all[k].gives;
+        float pick = u.next().x * sum;
+        uint which = 0u;
+        while (which + 1u < count && pick >= all[which].gives) pick -= all[which++].gives;
+        hit = last;
+        crossedOn(table()->scene, g.frame->reach, from, way, moment, v.s.width, which, hit, all);
+        hit.before = sum;
+    }
+#endif
+    float3 tint;
+    if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u, tint);
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
     return o;
@@ -812,7 +852,7 @@ uint2 tileAt(uint3 group, uint3 thread) {
     return uint2(word & 0xffffu, word >> 16) * 8u + thread.xy;
 }
 void begin(uint2 p) {
-    if (all(p == 0u)) g.own[1] = g.own[2] = 1u, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
+    if (all(p == 0u)) g.own[1] = g.own[2] = g.own[kLit + 1u] = g.own[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
 }
 void askedIn(uint2 group) {
     InterlockedAdd(g.own[kAsked], groupAsked);
@@ -1040,98 +1080,254 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
     o.open = packHalf2((unpackHalf2(had.open).x * n + unpackHalf2(own.open).x * h.weight) * all, 0.0);
     g.kept[here] = o;
 }
-// A view's surfaces with rays of their own, a mirror's pixels and those for which no place stands. What such a one has heard by its few
-// rays is taken together with what those about it have, from pass to pass from further off: as far as they mirror the same way within the
-// lobe, and beyond that where what they show differs by no more than either may be off by, so that what is sharp in a mirror stays so and
-// one that alone has met something bright gives it to those about it.
-Apart* aparts() { return (Apart*)(g.more + g.frame->list); }
-Kept* heardApart(uint pass) { return (Kept*)(aparts() + g.frame->list / g.frame->mine) + (pass & 1u) * (g.frame->list / g.frame->mine); }
+// A view's surfaces with rays of their own, a mirror's pixels and those for which no place stands.
+static const uint kMost = 4u;  // Pieces of one; what more it meets counts with the last
+uint piecesOf(Apart a) { return a.first >> 28; }
+uint firstOf(Apart a) { return a.first & 0xfffffffu; }
+Piece* pieces() { return (Piece*)g.more; }
+Says* says(uint pass) { return (Says*)(pieces() + g.frame->pieces) + (pass & 1u) * g.frame->pieces; }
+Apart* aparts() { return (Apart*)(says(0u) + 2u * g.frame->pieces); }
+uint2* shows(uint pass) { return (uint2*)(aparts() + g.frame->list) + (pass & 1u) * g.frame->list; }
+bool sameSide(uint what, float3 normal, uint its, float3 theirs) { return what == its && dot(normal, theirs) > .9; }
+float greyOf(float3 v) { return dot(v, float3(1.0 / 3.0)); }
+
+// Where in a pixel its rays begin, in 16ths of it: the same places in each, so that an edge that a mirror shows is as even as they are.
+static const int2 kPlaces[8] = { int2(1, -3), int2(-1, 3), int2(5, 1), int2(-3, -5), int2(-5, 5), int2(-7, -1), int2(3, 7), int2(7, -7) };
+struct Sent {
+    float3 from, way, share;
+    uint moment;
+    Hit hit;
+};
+uint turnOf(uint2 p) { return spreadBits(p.x) | spreadBits(p.y) << 1; }
+// A surface's `k`th ray, and what it crosses, of which `hit` is the `which`th.
+bool sendOwn(Asking v, Mirrors m, uint2 p, uint k, uint which, out Sent o, out Crossed all[kCrossed], out uint count, inout Numbers u) {
+    o = (Sent)0, count = 0u;
+    for (uint i = 0u; i < kCrossed; ++i) all[i] = (Crossed)0;
+    const uint at = turnOf(p) * g.frame->mine + k;
+    u.i = at, u.seed = seedOf(g.frame->set, 1u), u.pair = 0u;
+    o.moment = v.moves ? g.frame->alone : momentOf(at * 5u);
+    float density;
+    if (!wayOf(m, v.s, u.next(), o.way, o.share, density)) return false;
+    const float2 place = float2(kPlaces[k & 7u]) / 16.0;
+    const float3 aside = v.across * place.x + v.down * place.y;
+    o.from = v.at + aside;
+    o.hit = hitOf(o.from, o.way, o.moment, v.s.width);
+    if (o.hit.far * o.hit.far < dot(aside, aside)) o.from = v.at, o.hit = hitOf(o.from, o.way, o.moment, v.s.width);
+    count = crossedOn(table()->scene, g.frame->reach, o.from, o.way, o.moment, v.s.width, which, o.hit, all);
+    return true;
+}
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csHear(uint3 id : SV_DispatchThreadID) {
+void csSee(uint3 id : SV_DispatchThreadID) {
     uint2 p;
     Surface f;
     uint time, times;
-    const uint from = id.x * g.frame->mine;
-    if (!listedAt(from, p, f, time, times)) return;
+    if (!listedAt(id.x, p, f, time, times)) return;
     const Asking v = askingOf(p, f);
     const Mirrors m = mirrorsOf(v.s, v.flat);
-    const GlintLight c = *glints();
-    Heard h = (Heard)0;
-    for (uint i = from; i < min(from + g.frame->mine, g.frame->list); ++i) {
-        const Ray r = g.more[i];
-        if (!alone(v.s.width)) take(h, v, m, c, r, v.s.position, 1.0);
-        else if (r.density > 0.0) hear(h, c, fromOctahedral(r.way, 16), unpackHalf2(r.far).x, 1.0, unpackHalf2(r.far).y, fromSharedExponent(r.sent), 1.0);
+    uint count = 0u, what[kMost], ray[kMost];
+    float3 normal[kMost];
+    float share[kMost], sent = 0.0, open = 0.0, close = 0.0, whole = 0.0;
+    for (uint k = 0u; k < kMost; ++k) what[k] = ray[k] = 0u, normal[k] = 0.0, share[k] = 0.0;
+    for (uint k = 0u; k < g.frame->mine; ++k) {
+        Sent o;
+        Crossed all[kCrossed];
+        uint crossed;
+        Numbers u = (Numbers)0;
+        if (!sendOwn(v, m, p, k, ~0u, o, all, crossed, u)) continue;
+        sent += 1.0, open += o.hit.through;
+        for (uint i = 0u; i < crossed; ++i) {
+            const float gives = all[i].gives;
+            if (gives < 1e-3) continue;
+            close += gives / max(all[i].far, 1e-3), whole += gives;
+            uint to = 0u;
+            while (to < count && !sameSide(what[to], normal[to], all[i].what, all[i].normal)) ++to;
+            if (to == count && count < kMost) what[count] = all[i].what, normal[count] = all[i].normal, ++count;
+            to = min(to, kMost - 1u);
+            share[to] += gives;
+            // One of its rays stands for each, by chance.
+            if (u.next().x * share[to] < gives) ray[to] = k | i << 4;
+        }
     }
-    Apart o;
-    o.depth = f.depth, o.normal = octahedral(v.s.normal, 16), o.draw = drawOf(SHADED, f.triangle) + 1u, o.width = v.s.width;
-    aparts()[id.x] = o;
-    Kept k = keptOf(h, 1.0);
-    const float2 off = unpackHalf2(k.off);
-    if (off.y > 1.0) k.off = packHalf2(off.x * sqrt(off.y / (off.y - 1.0)), off.y);
-    heardApart(0u)[id.x] = k;
+    Apart a;
+    a.depth = f.depth, a.normal = octahedral(v.s.normal, 16), a.draw = drawOf(SHADED, f.triangle) + 1u, a.width = v.s.width;
+    a.open = packHalf2(sent > 0.0 ? open / sent : 1.0, close / max(whole, 1e-6));
+    uint first = 0u;
+    if (count != 0u) {
+        InterlockedAdd(g.own[kPieces], count, first);
+        InterlockedMax(g.own[kLit], (min(first + count, g.frame->pieces) + 63u) / 64u);
+        if (first + count > g.frame->pieces) first = 0u, count = 0u;  // the frame is drawn again
+    }
+    a.first = first | count << 28;
+    aparts()[id.x] = a;
+    for (uint k = 0u; k < count; ++k) {
+        Piece s;
+        s.of = id.x, s.what = what[k], s.normal = octahedral(normal[k], 16), s.ray = ray[k] | f32tof16(share[k] / sent) << 16, s.tint = 0u;
+        pieces()[first + k] = s;
+    }
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csLight(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= min(g.own[kPieces], g.frame->pieces)) return;
+    const Piece s = pieces()[id.x];
+    uint2 p;
+    Surface f;
+    uint time, times;
+    if (!listedAt(s.of, p, f, time, times)) return;
+    const Asking v = askingOf(p, f);
+    const Mirrors m = mirrorsOf(v.s, v.flat);
+    Sent o;
+    Crossed all[kCrossed];
+    uint crossed;
+    Numbers u = (Numbers)0;
+    float3 tint = 1.0, light = 0.0;
+    float squares = 0.0;
+    const float share = f16tof32(s.ray >> 16), n = float(g.frame->often);
+    if (sendOwn(v, m, p, s.ray & 15u, s.ray >> 4 & 15u, o, all, crossed, u) && g.frame->steps != 0u && o.hit.far < 1e6)
+        for (uint i = 0u; i < g.frame->often; ++i) {
+            u.i = turnOf(p) * g.frame->often + i, u.seed = seedOf(g.frame->set, 2u + (id.x - firstOf(aparts()[s.of]))), u.pair = 0u;
+            const float3 sends = sentBy(o.hit, o.from, o.way, v.s.width, o.share * share, o.moment, u, tint);
+            const float grey = greyOf(sends / tint);
+            light += sends, squares += grey * grey;
+        }
+    const float mean = greyOf(light / tint) / n;
+    pieces()[id.x].tint = sharedExponent(tint);
+    Says told;
+    told.light = sharedExponent(light / (n * tint)), told.off = packHalf2(n > 1.0 ? sqrt(max(squares / n - mean * mean, 0.0) / (n - 1.0)) : 0.0, n);
+    says(0u)[id.x] = told;
 }
 // Which of the list's a pixel is by its first surface, or ~0.
 uint apartAt(int2 q) {
     if (any(q < 0) || any(q >= int2(size()))) return ~0u;
-    const uint where = listed()[uint(q.y) * size().x + uint(q.x)];
-    return where == 0u ? ~0u : (where - 1u) / g.frame->mine;
+    return listed()[uint(q.y) * size().x + uint(q.x)] - 1u;
 }
+bool besideOf(uint i, out uint2 p) {
+    p = 0u;
+    if (i >= min(g.own[kCount], g.frame->list)) return false;
+    const uint word = g.own[kOwnHead + 2u * i];
+    p = uint2(word & 0xffffu, word >> 16);
+    return true;
+}
+static const float kSpread[3] = { .375, .25, .0625 };
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csEven(uint3 id : SV_DispatchThreadID) {
-    const uint at = id.x * g.frame->mine;
-    if (g.pass >= g.frame->evens || at >= min(g.own[kCount], g.frame->list)) return;
-    const uint word = g.own[kOwnHead + 2u * at];
-    const int2 p = int2(word & 0xffffu, word >> 16);
+    uint2 pixel;
+    if (g.pass >= g.frame->evens || !besideOf(id.x, pixel)) return;
+    const int2 p = int2(pixel);
     const Apart own = aparts()[id.x];
-    Kept* from = heardApart(g.pass);
-    const Kept mid = from[id.x];
-    Kept o = mid;
+    const uint count = piecesOf(own), first = firstOf(own);
+    if (count == 0u) return;
+    Says* from = says(g.pass);
     const int step = 1 << g.pass;
     const SurfaceCamera v = *camera();
     const float3 normal = fromOctahedral(own.normal, 16), place = placeOf(v, p, own.depth);
-    // What it may be off by, of those about it: two rays that both have missed what is bright do not know. Where each has a single one, by
-    // how much those differ.
-    const bool single = g.pass == 0u && g.frame->mine == 1u;
-    float errors = 0.0, light = 0.0, near = 0.0, seen = 0.0;
+    uint what[kMost];
+    float3 side[kMost], light[kMost];
+    float grey[kMost], off[kMost], sum[kMost], squares[kMost], some[kMost], apart[kMost], together[kMost];
+    for (uint c = 0u; c < kMost; ++c) {
+        what[c] = 0u, side[c] = light[c] = 0.0, grey[c] = off[c] = sum[c] = squares[c] = some[c] = apart[c] = together[c] = 0.0;
+        if (c >= count) continue;
+        const Piece s = pieces()[first + c];
+        what[c] = s.what, side[c] = fromOctahedral(s.normal, 16);
+    }
+    // What each may be off by, of those about it: where each is lit once, by how much they differ.
+    const bool single = g.pass == 0u && g.frame->often == 1u;
     for (int i = 0; i < 9; ++i) {
         const uint j = i == 4 ? id.x : apartAt(p + (int2(i % 3, i / 3) - 1) * step);
         if (j == ~0u) continue;
-        const Apart s = aparts()[j];
-        const float3 lean = fromOctahedral(s.normal, 16) - normal;
-        const float2 off = unpackHalf2(from[j].off);
-        if (s.draw != own.draw || off.y <= 0.0 || dot(lean, lean) > .25) continue;
-        const float its = unpackHalf2(from[j].other.y).y;
-        errors += single ? its * its : off.x * off.x, light += its, near += unpackHalf2(from[j].near).x, seen += 1.0;
+        const Apart a = aparts()[j];
+        const float3 lean = fromOctahedral(a.normal, 16) - normal;
+        if (a.draw != own.draw || dot(lean, lean) > .25) continue;
+        for (uint n = firstOf(a), end = n + piecesOf(a); n < end; ++n) {
+            const Piece s = pieces()[n];
+            const float3 its = fromOctahedral(s.normal, 16);
+            const Says told = from[n];
+            const float grey_ = greyOf(fromSharedExponent(told.light)), e = unpackHalf2(told.off).x;
+            for (uint c = 0u; c < count; ++c)
+                if (sameSide(what[c], side[c], s.what, its)) sum[c] += grey_, squares[c] += single ? grey_ * grey_ : e * e, some[c] += 1.0;
+        }
     }
-    const float grey = g.pass == 0u || unpackHalf2(mid.off).y <= 0.0 ? light / max(seen, 1.0) : unpackHalf2(mid.other.y).y;
-    near /= max(seen, 1.0);
-    if (single) errors = max(errors - light * light / max(seen, 1.0), 0.0) * seen / max(seen - 1.0, 1.0);
-    const float chance = g.frame->chance, least = g.frame->same * grey, unsure = chance * chance * errors / max(seen, 1.0) + least * least + 1e-12;
-    const float lobe = g.frame->turns * own.width, pixel = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel;
-    float4 other = 0.0;
-    float2 close = 0.0;
-    float open = 0.0, sum = 0.0, squares = 0.0, off2 = 0.0, together = 0.0;
-    static const float spread[3] = { .375, .25, .0625 };
+    for (uint c = 0u; c < count; ++c) {
+        const float mean = sum[c] / max(some[c], 1.0);
+        off[c] = single ? max(squares[c] - mean * sum[c], 0.0) / max(some[c] - 1.0, 1.0) : squares[c] / max(some[c], 1.0);
+        grey[c] = g.pass == 0u ? mean : greyOf(fromSharedExponent(from[first + c].light));
+        sum[c] = squares[c] = 0.0;
+    }
+    const float near = unpackHalf2(own.open).y, lobe = g.frame->turns * own.width, wide = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel, chance = g.frame->chance * g.frame->chance;
     for (int i = 0; i < 25; ++i) {
         const int2 by = int2(i % 5, i / 5) - 2;
         const uint j = i == 12 ? id.x : apartAt(p + by * step);
         if (j == ~0u) continue;
-        const Apart s = aparts()[j];
-        if (s.draw != own.draw) continue;
-        const Kept k = from[j];
-        float2 off = unpackHalf2(k.off);
-        if (single) off.x = sqrt(errors / max(seen, 1.0));
-        const float3 way = placeOf(v, p + by * step, s.depth) - place, lean = fromOctahedral(s.normal, 16) - normal;
-        const float turned = 4.0 * dot(lean, lean) + dot(way, way) * near * near, d = unpackHalf2(k.other.y).y - grey;
-        const float unlike = i == 12 ? 0.0 : min(turned / (lobe * lobe + 1e-12), max(d * d / (unsure + (single ? 0.0 : chance * chance * off.x * off.x)), turned / (g.frame->leans * g.frame->leans)));
-        const float w = off.y * spread[abs(by.x)] * spread[abs(by.y)] * exp(-abs(dot(way, normal)) / (pixel * (1.0 + float(step))) - unlike);
-        if (w < 1e-5) continue;
-        other += w * fromHalves(k.other), open += w * unpackHalf2(k.open).x, close += w * unpackHalf2(k.near), sum += w, squares += w * w / off.y, off2 += w * w * off.x * off.x, together += w * off.x * off.x;
+        const Apart a = aparts()[j];
+        if (a.draw != own.draw) continue;
+        const float3 way = placeOf(v, p + by * step, a.depth) - place, lean = fromOctahedral(a.normal, 16) - normal;
+        const float turned = 4.0 * dot(lean, lean) + dot(way, way) * near * near;
+        const float base = kSpread[abs(by.x)] * kSpread[abs(by.y)] * exp(-abs(dot(way, normal)) / (wide * (1.0 + float(step))));
+        if (base < 1e-4) continue;
+        for (uint n = firstOf(a), end = n + piecesOf(a); n < end; ++n) {
+            const Piece s = pieces()[n];
+            const float3 its = fromOctahedral(s.normal, 16);
+            const Says told = from[n];
+            const float3 sends = fromSharedExponent(told.light);
+            const float2 e = unpackHalf2(told.off);
+            const float grey_ = greyOf(sends);
+            for (uint c = 0u; c < count; ++c) {
+                if (!sameSide(what[c], side[c], s.what, its)) continue;
+                const float d = grey_ - grey[c], least = g.frame->same * grey[c], unsure = chance * (off[c] + (single ? 0.0 : e.x * e.x)) + least * least + 1e-12;
+                const float unlike = n == first + c ? 0.0 : min(turned / (lobe * lobe + 1e-12), max(d * d / unsure, turned / (g.frame->leans * g.frame->leans)));
+                const float w = base * e.y * exp(-unlike), error = single ? off[c] : e.x * e.x;
+                light[c] += w * sends, sum[c] += w, squares[c] += w * w / e.y, apart[c] += w * w * error, together[c] += w * error;
+            }
+        }
     }
-    if (sum > 0.0) o.other = halves(other / sum), o.open = packHalf2(open / sum, 0.0), o.near = packHalf2(close.x / sum, close.y / sum), o.off = packHalf2(g.pass < g.frame->pools ? sqrt(together / sum) : sqrt(off2) / sum, sum * sum / squares);
-    heardApart(g.pass + 1u)[id.x] = o;
+    for (uint c = 0u; c < count; ++c) {
+        Says o = from[first + c];
+        if (sum[c] > 0.0) o.light = sharedExponent(light[c] / sum[c]), o.off = packHalf2(g.pass < g.frame->pools ? sqrt(together[c] / sum[c]) : sqrt(apart[c]) / sum[c], sum[c] * sum[c] / squares[c]);
+        says(g.pass + 1u)[first + c] = o;
+    }
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csBlend(uint3 id : SV_DispatchThreadID) {
+    uint2 p;
+    if (!besideOf(id.x, p)) return;
+    const Apart own = aparts()[id.x];
+    const float open = unpackHalf2(own.open).x;
+    float3 light = -(1.0 - open) * glints()->fill.rgb;
+    for (uint k = firstOf(own), end = k + piecesOf(own); k < end; ++k) {
+        const Piece s = pieces()[k];
+        light += f16tof32(s.ray >> 16) * fromSharedExponent(s.tint) * fromSharedExponent(says(g.frame->evens)[k].light);
+    }
+    shows(0u)[id.x] = halves(float4(light, open));
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csMix(uint3 id : SV_DispatchThreadID) {
+    uint2 pixel;
+    if (g.pass >= g.frame->mixes || !besideOf(id.x, pixel)) return;
+    const int2 p = int2(pixel);
+    const Apart own = aparts()[id.x];
+    const int step = 1 << g.pass;
+    const SurfaceCamera v = *camera();
+    const float3 normal = fromOctahedral(own.normal, 16), place = placeOf(v, p, own.depth);
+    const float near = unpackHalf2(own.open).y, lobe = g.frame->turns * own.width, wide = v.perspective != 0.0 ? v.pixel * own.depth : v.pixel;
+    float4 all = 0.0;
+    float sum = 0.0;
+    for (int i = 0; i < 25; ++i) {
+        const int2 by = int2(i % 5, i / 5) - 2;
+        const uint j = i == 12 ? id.x : apartAt(p + by * step);
+        if (j == ~0u) continue;
+        const Apart a = aparts()[j];
+        if (a.draw != own.draw) continue;
+        const float3 way = placeOf(v, p + by * step, a.depth) - place, lean = fromOctahedral(a.normal, 16) - normal;
+        const float turned = 4.0 * dot(lean, lean) + dot(way, way) * near * near;
+        const float w = kSpread[abs(by.x)] * kSpread[abs(by.y)] * exp(-abs(dot(way, normal)) / (wide * (1.0 + float(step))) - turned / (lobe * lobe + 1e-12));
+        if (w < 1e-4) continue;
+        all += w * fromHalves(shows(g.pass)[j]), sum += w;
+    }
+    shows(g.pass + 1u)[id.x] = sum > 0.0 ? halves(all / sum) : shows(g.pass)[id.x];
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -1139,13 +1335,12 @@ void csShow(uint3 id : SV_DispatchThreadID) {
     uint2 p;
     Surface f;
     uint time, times;
-    if (!listedAt(id.x * g.frame->mine, p, f, time, times)) return;
+    if (!listedAt(id.x, p, f, time, times)) return;
     const Asking v = askingOf(p, f);
-    const Kept k = heardApart(g.frame->evens)[id.x];
-    float4 bright = unpackHalf2(k.off).y > 0.0 ? brightOf(k) : float4(0.0, 0.0, 0.0, 1.0);
+    float4 bright = fromHalves(shows(g.frame->mixes)[id.x]);
     if (!alone(v.s.width)) bright = amidst(p, f, bright);
     keep(p, f.index, float4(otherOf(bright, closedSky(v)), v.weight));
-    if (f.index == kFirstSurface) table()->near.Store(int2(p), unpackHalf2(k.near).y);
+    if (f.index == kFirstSurface) table()->near.Store(int2(p), unpackHalf2(aparts()[id.x].open).y);
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -1397,7 +1592,7 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 continue;
             }
             if (alone(v.s.width)) {
-                const uint where = list(p, k, g.frame->mine);
+                const uint where = list(p, k, 1u);
                 if (k == 0u) listed()[p.y * size().x + p.x] = where;
                 continue;
             }
@@ -1454,7 +1649,7 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             }
             if (!serves) {
                 if (g.frame->own != 0u) {
-                    const uint where = list(p, k, g.frame->mine);
+                    const uint where = list(p, k, 1u);
                     if (k == 0u) listed()[p.y * size().x + p.x] = where;
                 }
                 else {
