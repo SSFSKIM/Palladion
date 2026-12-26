@@ -30,13 +30,14 @@ from glbs import normals_of, read, smoothed  # noqa: E402
 EVEN = "Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, sharp everywhere."
 HOLD = "exactly the same position, outline, pose, size and framing: nothing moves, nothing is added"
 SHEET = (
-    "The first picture is a sheet with {n} views of one computer model of {what}, seen from the front, from both sides, from behind and from above. Make each view a real photograph of the same single subject, in exactly the same place "
-    "on the sheet, with " + HOLD + ". The surface gets its real fine detail as in the second picture, of the same fineness and colours in all views. Seen from behind there is no face and no eye. " + EVEN + " No text, no lines."
+    "The first picture is a sheet with {n} views of one computer model of {what}, turned a little from view to view. Make each view a real photograph of the same single subject, in exactly the same place "
+    "on the sheet, with " + HOLD + ". The surface gets its real fine detail as in the second picture, of the same fineness and colours in all views. A view that shows no face in the model shows none in the photograph. " + EVEN + " No text, no lines."
 )
 SIDE = (
     "The first picture shows {what}{place}; a part of it is a real photograph and the rest is a blurred computer model. Make all of it one real photograph with " + HOLD + ". The sharp part stays as it is; the blurred part gets the "
-    "real fine detail, colours and pattern of the sharp part beside it, just as fine. The second picture shows the same subject from about the same side: take its look from there and not its position. " + EVEN
+    "real fine detail, colours and pattern of the sharp part beside it, just as fine. {model}" + EVEN
 )
+MODEL = "The second picture shows the same subject from about the same side: take its look from there and not its position. "
 NEAR = (
     "The first picture is a close view of a part of {what}, not quite sharp. Make it a real macro photograph of the same part with " + HOLD + ", with the finest real detail of its surface, as sharp as a very good lens shows it. "
     "The colours and the pattern stay. " + EVEN
@@ -169,18 +170,21 @@ class Painter:
         judge = lambda cut: float(np.mean([agree(cut[c], outline[c]) for c in cells]))  # noqa: E731
         same, new, cut = self.best(SHEET.format(n=len(sides), what=self.what), self.put(page, "sheet"), [model], None, outline, *page.size, "sheet", good, seeds, judge)
         new.save(self.folder / "sheet.png")
-        self.say(f"sheet, outlines {same:.3f}")
-        self.model, self.sides = [new.crop((c[1].start, c[0].start, c[1].stop, c[0].stop)) for c in cells], sides
+        held = [agree(cut[c], outline[c]) for c in cells]
+        self.say(f"sheet, outlines {same:.3f}:", *(f"{h:.2f}" for h in held))
+        # A view that has turned on the sheet would mislead: only those that stayed are models.
+        self.model = [(s, new.crop((c[1].start, c[0].start, c[1].stop, c[0].stop))) for s, c, h in zip(sides, cells, held) if h > .88]
 
     def side(self, k, side, good=.95, seeds=3):
         camera = onto.camera(self.thing.points, *side)
         view, there, known = self.thing.drawn(camera, self.now, self.high, sure=self.sure)
         mask = self.open(there, known) if k else None
         way = lambda s: np.array([np.cos(np.radians(s[1])) * np.cos(np.radians(s[0])), np.cos(np.radians(s[1])) * np.sin(np.radians(s[0])), np.sin(np.radians(s[1]))])  # noqa: E731
-        near = max(range(len(self.sides)), key=lambda i: way(self.sides[i]) @ way(side))
+        near = max(self.model, key=lambda m: way(m[0]) @ way(side), default=None)
+        models = [self.put(near[1], "model")] if near and way(near[0]) @ way(side) > .6 else [f"{self.name}-first.png"] if way((0, 8)) @ way(side) > .3 else []
         place = " from behind, without a face or an eye" if abs(side[0]) > 110 else " from above" if side[1] > 40 else ""
-        text = SIDE.format(what=self.what, place=place)
-        same, new, cut = self.best(text, self.put(view, "now"), [self.put(self.model[near], "model")], mask, there, self.high, self.high, f"side{k}", good, seeds)
+        text = SIDE.format(what=self.what, place=place, model=MODEL if models else "")
+        same, new, cut = self.best(text, self.put(view, "now"), models, mask, there, self.high, self.high, f"side{k}", good, seeds)
         picture(view).save(self.folder / f"{k}-was.png"), new.save(self.folder / f"{k}.png")
         self.laid(camera, new, cut, there, f"side {side[0]:.0f}:{side[1]:.0f}, outline {same:.3f}", f"{k}-colour", good=same)
 
