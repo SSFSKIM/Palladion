@@ -936,7 +936,7 @@ class Scene:
         `P.Source`, or a list of them. `model`: what computed it, `valid_for` the range in which that is good and `outside`
         where this film leaves that range. `value` and its `unit`; `checked`, the check that was made and its figure.
         `changed`: what the film alters on purpose, and by how much, one or a list. `about` is what shows it: something of
-        the scene, a list, or `rows["depth"]`. One thing may stand on two grounds, its place computed and its look staged:
+        the scene, a list, or a column of rows or of a field, `rows["depth"]`. One thing may stand on two grounds, its place computed and its look staged:
         two claims about it.
 
         The storyboard lists the claims, a measured or a computed one without a source or a model first. Nothing drawn
