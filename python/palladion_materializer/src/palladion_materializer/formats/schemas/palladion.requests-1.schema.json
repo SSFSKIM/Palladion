@@ -1,5 +1,16 @@
 {
   "$defs": {
+    "asked": {
+      "additionalProperties": false,
+      "description": "Which chain wrote this request, and the hash of all that the author said that reaches it.",
+      "properties": {
+        "version": {"minimum": 1, "type": "integer"},
+        "way": {"$ref": "#/$defs/name"},
+        "words": {"$ref": "#/$defs/blob_id"}
+      },
+      "required": ["way", "version", "words"],
+      "type": "object"
+    },
     "asset_id": {
       "description": "Stable asset id; also a path in the lock directory, a CLI argument and a remote key. No segment ends in .json.",
       "maxLength": 200,
@@ -20,14 +31,100 @@
       },
       "type": "array"
     },
-    "generation_request": {
+    "form": {
       "additionalProperties": false,
-      "if": {
-        "properties": {
-          "kind": {"const": "video"}
+      "description": "What the author states of a thing before it exists, in metres and the engine's axes. Layout reads extent.",
+      "properties": {
+        "card": {"$ref": "#/$defs/name"},
+        "exact": {
+          "enum": ["x", "y", "z"]
+        },
+        "extent": {
+          "items": {"$ref": "#/$defs/number"},
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "front": {"const": "-y"},
+        "limits": {
+          "additionalProperties": false,
+          "properties": {
+            "picture": {"minimum": 1, "type": "integer"},
+            "triangles": {"minimum": 1, "type": "integer"}
+          },
+          "required": ["triangles", "picture"],
+          "type": "object"
+        },
+        "origin": {"minLength": 1, "type": "string"},
+        "parts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "box": {
+                "items": {
+                  "items": {"$ref": "#/$defs/number"},
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "name": {"pattern": "^[^/#\\x00-\\x1f]+(?![\\s\\S])", "type": "string"},
+              "of": {"minLength": 1, "type": "string"}
+            },
+            "required": ["name"],
+            "type": "object"
+          },
+          "type": "array"
         }
       },
+      "required": ["extent", "exact", "origin", "front", "parts", "limits"],
+      "type": "object"
+    },
+    "generation_request": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": ["image", "video"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "spec": {
+                "required": ["prompt"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {"const": "video"}
+            }
+          },
+          "then": {
+            "properties": {
+              "spec": {
+                "properties": {
+                  "duration_s": {"maximum": 30, "minimum": 2, "type": "integer"}
+                },
+                "required": ["duration_s"]
+              }
+            }
+          }
+        }
+      ],
       "properties": {
+        "approve": {
+          "enum": ["by-name", "on-delivery"]
+        },
+        "asked": {"$ref": "#/$defs/asked"},
         "attempt_cap": {
           "additionalProperties": false,
           "properties": {
@@ -37,9 +134,10 @@
           "type": "object"
         },
         "conditioning": {"$ref": "#/$defs/conditioning"},
+        "for": {"$ref": "#/$defs/asset_id", "description": "The thing that this is a step of: made or bought only while that has no entry."},
         "id": {"$ref": "#/$defs/asset_id"},
         "kind": {
-          "enum": ["image", "video"]
+          "enum": ["image", "video", "mesh", "skeleton", "texture"]
         },
         "origin": {"$ref": "#/$defs/origin"},
         "renditions": {
@@ -56,27 +154,17 @@
             {
               "properties": {
                 "prompt": {"minLength": 1, "type": "string"}
-              },
-              "required": ["prompt"]
+              }
             }
           ]
         },
+        "takes": {"description": "How many candidates to choose from.", "maximum": 16, "minimum": 1, "type": "integer"},
         "tier": {
           "description": "The tier the script wants bound now.",
           "enum": ["draft", "final"]
         }
       },
       "required": ["id", "kind", "tier", "spec"],
-      "then": {
-        "properties": {
-          "spec": {
-            "properties": {
-              "duration_s": {"maximum": 30, "minimum": 2, "type": "integer"}
-            },
-            "required": ["duration_s"]
-          }
-        }
-      },
       "type": "object"
     },
     "json": {
@@ -92,7 +180,38 @@
         }
       ]
     },
+    "made_request": {
+      "additionalProperties": false,
+      "properties": {
+        "approve": {
+          "enum": ["by-name", "on-delivery"]
+        },
+        "asked": {"$ref": "#/$defs/asked"},
+        "for": {"$ref": "#/$defs/asset_id", "description": "The thing that this is a step of: made or bought only while that has no entry."},
+        "form": {"$ref": "#/$defs/form"},
+        "id": {"$ref": "#/$defs/asset_id"},
+        "inputs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "role": {"$ref": "#/$defs/name"},
+              "source": {"$ref": "#/$defs/source"}
+            },
+            "required": ["role", "source"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "kind": {"const": "made"},
+        "origin": {"$ref": "#/$defs/origin"},
+        "recipe": {"$ref": "#/$defs/recipe"},
+        "takes": {"description": "How many candidates to choose from.", "maximum": 16, "minimum": 1, "type": "integer"}
+      },
+      "required": ["id", "kind", "recipe", "inputs"],
+      "type": "object"
+    },
     "name": {"description": "One lowercase path segment (project, scene).", "maxLength": 200, "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])", "type": "string"},
+    "number": {"description": "A decimal string in its shortest form: 0.55, never .55 or 0.550.", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]*[1-9])?(?![\\s\\S])", "type": "string"},
     "origin": {
       "additionalProperties": false,
       "properties": {
@@ -106,14 +225,28 @@
       "additionalProperties": {"$ref": "#/$defs/scalar"},
       "type": "object"
     },
+    "recipe": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "parameters": {
+          "additionalProperties": {"$ref": "#/$defs/json"},
+          "type": "object"
+        },
+        "version": {"minimum": 1, "type": "integer"}
+      },
+      "required": ["name", "version", "parameters"],
+      "type": "object"
+    },
     "request": {
       "oneOf": [
         {"$ref": "#/$defs/speech_request"},
-        {"$ref": "#/$defs/generation_request"}
+        {"$ref": "#/$defs/generation_request"},
+        {"$ref": "#/$defs/made_request"}
       ]
     },
     "role": {
-      "enum": ["first_frame", "last_frame", "reference", "reference_video"]
+      "enum": ["first_frame", "last_frame", "reference", "reference_video", "base", "view_front", "view_left", "view_back", "view_right", "mesh"]
     },
     "scalar": {
       "type": ["string", "integer", "boolean", "null"]
@@ -146,7 +279,8 @@
           "additionalProperties": false,
           "properties": {
             "id": {"$ref": "#/$defs/asset_id"},
-            "kind": {"const": "asset"}
+            "kind": {"const": "asset"},
+            "scope": {"const": "project", "description": "Bound in the lock of the project's own assets."}
           },
           "required": ["kind", "id"],
           "type": "object"
@@ -200,13 +334,28 @@
   "additionalProperties": false,
   "description": "What a scene declares: one manifest per build, written by the builder, not committed. Every value is a constant. Shape: C6-D6. JSON floats never appear: fractional values are decimal strings. A JSON Schema 'integer' also admits 1.0; the library's reader rejects any float literal. This schema is structural: a document it refuses, the library refuses too. Per-model capability checks are the library's alone, since its model table is extended at run time: the spec fields and renditions a model takes, and conditioning combinations per model (CONDITIONING_UNSUPPORTED). The library also checks unique ids and asset sources naming a request of the right kind without cycles.",
   "properties": {
+    "declared": {
+      "additionalProperties": false,
+      "description": "Of the project's own assets: the hash of the declaring script, and the scene that read it.",
+      "properties": {
+        "by": {"$ref": "#/$defs/name"},
+        "script": {"$ref": "#/$defs/blob_id"}
+      },
+      "required": ["script", "by"],
+      "type": "object"
+    },
     "format": {"const": "palladion.requests/1"},
     "project": {"$ref": "#/$defs/name"},
     "requests": {
       "items": {"$ref": "#/$defs/request"},
       "type": "array"
     },
-    "scene": {"$ref": "#/$defs/name"}
+    "scene": {"$ref": "#/$defs/name"},
+    "uses": {
+      "description": "Of a scene: the assets of the project that it shows.",
+      "items": {"$ref": "#/$defs/asset_id"},
+      "type": "array"
+    }
   },
   "required": ["format", "project", "scene", "requests"],
   "title": "Palladion request manifest (palladion.requests/1)",

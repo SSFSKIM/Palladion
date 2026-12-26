@@ -1,7 +1,7 @@
 """The deterministic mock provider: one more adapter, with its provider's state on disk.
 
 Provider ``mock``, models ``recoverable/<kind>`` and ``unrecoverable/<kind>`` for
-``speech``, ``image`` and ``video``:
+``speech``, ``image``, ``video``, ``mesh``, ``skeleton`` and ``texture``:
 
 - ``recoverable/*`` behaves like OpenRouter video behind the relay: asynchronous (a
   job id first), and a lost reply is found again by the client request id.
@@ -45,15 +45,19 @@ from ..formats.capabilities import (
     IMAGE_ALLOWED,
     IMAGE_RENDITIONS,
     SPEECH_ALLOWED,
+    SOLID_KINDS,
     SPEECH_RENDITIONS,
     VIDEO_ALLOWED,
     VIDEO_RENDITIONS,
+    VIEW_ROLES,
     ModelCapabilities,
     output_size,
 )
 from ..formats.speech import pcm_to_wav, speech_media, words_from_alignment
 from ..ingest import probe_image, probe_video
+from ..recipes.measure import measure
 from ..pngio import pattern
+from ..standins import Box, boxes_glb
 from .base import (
     Ambiguous,
     RECOVERY_CLIENT_ID,
@@ -78,13 +82,20 @@ SAMPLE_RATE = 24000
 _CAPS = {
     "speech": ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED),
     "image": ModelCapabilities(
-        kind="image", max_inputs={"reference": 16}, renditions=IMAGE_RENDITIONS, allowed_renditions=IMAGE_ALLOWED
+        kind="image", max_inputs={"reference": 16, "base": 1}, renditions=IMAGE_RENDITIONS, allowed_renditions=IMAGE_ALLOWED
     ),
     "video": ModelCapabilities(
         kind="video",
         max_inputs={"first_frame": 1, "last_frame": 1, "reference": 2, "reference_video": 1},
         renditions=VIDEO_RENDITIONS,
         allowed_renditions=VIDEO_ALLOWED,
+    ),
+    "mesh": ModelCapabilities(
+        kind="mesh", max_inputs={"reference": 4, **dict.fromkeys(VIEW_ROLES, 1)}, renditions=IMAGE_RENDITIONS, as_is=True
+    ),
+    "skeleton": ModelCapabilities(kind="skeleton", max_inputs={"mesh": 1}, renditions=IMAGE_RENDITIONS, as_is=True),
+    "texture": ModelCapabilities(
+        kind="texture", max_inputs={"mesh": 1, "reference": 4, **dict.fromkeys(VIEW_ROLES, 1)}, renditions=IMAGE_RENDITIONS, as_is=True
     ),
 }
 
@@ -120,6 +131,8 @@ def _price(call: Call) -> Cost:
         return Cost(str(len(call.spec["text"])), "credits")
     if call.kind == "image":
         return Cost("0.01" if call.tier == "draft" else "0.04", "USD")
+    if call.kind in SOLID_KINDS:
+        return Cost("0.10" if call.tier == "draft" else "0.30", "USD")
     per_s = Decimal("0.05") if call.tier == "draft" else Decimal("0.12")
     return Cost(str(per_s * call.spec["duration_s"]), "USD")
 
@@ -260,6 +273,17 @@ class MockAdapter:
             )
         if call.kind == "image":
             return Delivery(media=probe_image(data), cost=cost, provider_ids=ids, data=data)
+        if call.kind in SOLID_KINDS:
+            with tempfile.TemporaryDirectory(prefix="mock-mesh-") as d:
+                (at := Path(d) / "m.glb").write_bytes(data)
+                media = measure(at)
+            if call.spec.get("several"):  # some services give the pictures beside the mesh
+                paint = {"name": "colour", "means": "the surface's colour", "colour_space": "srgb"}
+                return Delivery(media=media, cost=cost, provider_ids=ids, main="mock.glb", files=(
+                    ({"path": "mock.glb", "role": "model", "media_type": "model/gltf-binary"}, data),
+                    ({"path": "maps/colour.png", "role": "map", "media_type": "image/png", "map": paint},
+                     pattern(32, 32, self._seed(call)))))
+            return Delivery(media=media, cost=cost, provider_ids=ids, data=data)
         tmp = Path(tempfile.mkdtemp(prefix="mock-video-")) / "v.mp4"
         try:
             tmp.write_bytes(data)
@@ -302,6 +326,9 @@ class MockAdapter:
                 "character_end_times_seconds": [float(SECONDS_PER_CHAR * (i + 1)) for i in range(n)],
             }
             return pcm, {"alignment": alignment}
+        if call.kind in SOLID_KINDS:  # a box of its own for each call
+            x, y, z = (1 + b / 256 for b in seed[:3])
+            return boxes_glb([Box(call.spec.get("part", "mock"), (0, 0, 0), (x, y, z), tuple(b / 255 for b in seed[3:6]))]), {}
         caps = _CAPS[call.kind]
         w, h = output_size(caps, call.spec, call.rendition)
         if call.kind == "image":

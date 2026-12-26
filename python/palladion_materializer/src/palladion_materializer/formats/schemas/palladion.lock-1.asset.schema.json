@@ -1,5 +1,16 @@
 {
   "$defs": {
+    "asked": {
+      "additionalProperties": false,
+      "description": "Which chain wrote this request, and the hash of all that the author said that reaches it.",
+      "properties": {
+        "version": {"minimum": 1, "type": "integer"},
+        "way": {"$ref": "#/$defs/name"},
+        "words": {"$ref": "#/$defs/blob_id"}
+      },
+      "required": ["way", "version", "words"],
+      "type": "object"
+    },
     "asset_id": {
       "description": "Stable asset id; also a path in the lock directory, a CLI argument and a remote key. No segment ends in .json.",
       "maxLength": 200,
@@ -8,6 +19,178 @@
       "type": "string"
     },
     "blob_id": {"pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])", "type": "string"},
+    "called": {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": ["mesh", "skeleton", "texture"]
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "go_ahead": {"type": "null"},
+            "kind": {"const": "speech"},
+            "media": {"$ref": "#/$defs/speech_media"},
+            "request": {
+              "properties": {
+                "conditioning": {"maxItems": 0}
+              }
+            },
+            "tier": {"const": "final"}
+          },
+          "propertyNames": {
+            "enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media", "approval", "go_ahead", "provenance", "speech"]
+          },
+          "required": ["speech"]
+        },
+        {
+          "if": {
+            "properties": {
+              "tier": {"const": "final"}
+            },
+            "required": ["tier"]
+          },
+          "properties": {
+            "kind": {
+              "enum": ["image", "video", "mesh", "skeleton", "texture"]
+            }
+          },
+          "propertyNames": {
+            "enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media", "approval", "go_ahead", "provenance", "conditioning", "accepted", "asked"]
+          },
+          "required": ["conditioning"],
+          "then": {
+            "description": "A final-tier image or video carries the go-ahead it was generated under (the library also checks it names provenance.generated_request_hash).",
+            "properties": {
+              "go_ahead": {"type": "object"}
+            }
+          }
+        }
+      ],
+      "properties": {
+        "accepted": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {"$ref": "#/$defs/utc_time"},
+              "by": {"minLength": 1, "type": "string"},
+              "from_request_hash": {"$ref": "#/$defs/blob_id"}
+            },
+            "required": ["by", "at", "from_request_hash"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "approval": {
+          "additionalProperties": false,
+          "properties": {
+            "at": {"$ref": "#/$defs/utc_time"},
+            "blob": {"$ref": "#/$defs/blob_id"},
+            "by": {"minLength": 1, "type": "string"}
+          },
+          "required": ["by", "at", "blob"],
+          "type": "object"
+        },
+        "asked": {"$ref": "#/$defs/asked"},
+        "blob": {"$ref": "#/$defs/blob_id"},
+        "conditioning": {
+          "items": {"$ref": "#/$defs/pin"},
+          "type": "array"
+        },
+        "go_ahead": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "additionalProperties": false,
+              "properties": {
+                "at": {"$ref": "#/$defs/utc_time"},
+                "by": {"minLength": 1, "type": "string"},
+                "request_hash": {"$ref": "#/$defs/blob_id"}
+              },
+              "required": ["by", "at", "request_hash"],
+              "type": "object"
+            }
+          ]
+        },
+        "kind": {
+          "enum": ["speech", "image", "video", "mesh", "skeleton", "texture"]
+        },
+        "media": {
+          "additionalProperties": {"$ref": "#/$defs/json"},
+          "type": "object"
+        },
+        "provenance": {"$ref": "#/$defs/provenance"},
+        "rendition": {"$ref": "#/$defs/params"},
+        "request": {"$ref": "#/$defs/identity"},
+        "request_hash": {"$ref": "#/$defs/blob_id"},
+        "size": {"minimum": 0, "type": "integer"},
+        "speech": {"$ref": "#/$defs/speech"},
+        "tier": {
+          "enum": ["draft", "final"]
+        }
+      },
+      "required": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media", "approval", "go_ahead", "provenance"],
+      "then": {
+        "properties": {
+          "media": {"$ref": "#/$defs/solid_media"}
+        }
+      },
+      "type": "object"
+    },
+    "form": {
+      "additionalProperties": false,
+      "description": "What the author states of a thing before it exists, in metres and the engine's axes. Layout reads extent.",
+      "properties": {
+        "card": {"$ref": "#/$defs/name"},
+        "exact": {
+          "enum": ["x", "y", "z"]
+        },
+        "extent": {
+          "items": {"$ref": "#/$defs/number"},
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "front": {"const": "-y"},
+        "limits": {
+          "additionalProperties": false,
+          "properties": {
+            "picture": {"minimum": 1, "type": "integer"},
+            "triangles": {"minimum": 1, "type": "integer"}
+          },
+          "required": ["triangles", "picture"],
+          "type": "object"
+        },
+        "origin": {"minLength": 1, "type": "string"},
+        "parts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "box": {
+                "items": {
+                  "items": {"$ref": "#/$defs/number"},
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "name": {"pattern": "^[^/#\\x00-\\x1f]+(?![\\s\\S])", "type": "string"},
+              "of": {"minLength": 1, "type": "string"}
+            },
+            "required": ["name"],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["extent", "exact", "origin", "front", "parts", "limits"],
+      "type": "object"
+    },
     "identity": {
       "additionalProperties": false,
       "description": "The request identity object, verbatim; request_hash is sha256 of its canonical JSON.",
@@ -25,7 +208,7 @@
           "type": "array"
         },
         "kind": {
-          "enum": ["speech", "image", "video"]
+          "enum": ["speech", "image", "video", "mesh", "skeleton", "texture"]
         },
         "spec": {
           "additionalProperties": {"$ref": "#/$defs/json"},
@@ -49,7 +232,170 @@
         }
       ]
     },
+    "machine": {
+      "additionalProperties": false,
+      "description": "A machine that was rented for it; the cost is seconds x per_hour / 3600.",
+      "properties": {
+        "per_hour": {"pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(?![\\s\\S])", "type": "string"},
+        "seconds": {"pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(?![\\s\\S])", "type": "string"},
+        "unit": {"minLength": 1, "type": "string"}
+      },
+      "required": ["seconds", "per_hour", "unit"],
+      "type": "object"
+    },
+    "made": {
+      "additionalProperties": false,
+      "description": "What a recipe did here to things that were bought or brought. The library also checks that key is the hash of the recipe, the form and the inputs' roles and blobs.",
+      "properties": {
+        "accepted": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {"$ref": "#/$defs/utc_time"},
+              "by": {"minLength": 1, "type": "string"},
+              "form": {
+                "oneOf": [
+                  {"type": "null"},
+                  {"$ref": "#/$defs/form"}
+                ]
+              },
+              "inputs": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "blob": {"$ref": "#/$defs/blob_id"},
+                    "frame": {"type": "object"},
+                    "height": {"minimum": 1, "type": "integer"},
+                    "id": {
+                      "oneOf": [
+                        {"type": "null"},
+                        {"$ref": "#/$defs/asset_id"}
+                      ]
+                    },
+                    "index": {"minimum": 0, "type": "integer"},
+                    "key": {"minLength": 1, "type": "string"},
+                    "kind": {"$ref": "#/$defs/source_kind"},
+                    "role": {"$ref": "#/$defs/name"},
+                    "width": {"minimum": 1, "type": "integer"}
+                  },
+                  "required": ["role", "kind", "id", "key", "blob"],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recipe": {"$ref": "#/$defs/recipe"}
+            },
+            "required": ["by", "at", "recipe", "form", "inputs"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "approval": {
+          "additionalProperties": false,
+          "properties": {
+            "at": {"$ref": "#/$defs/utc_time"},
+            "blob": {"$ref": "#/$defs/blob_id"},
+            "by": {"minLength": 1, "type": "string"}
+          },
+          "required": ["by", "at", "blob"],
+          "type": "object"
+        },
+        "asked": {"$ref": "#/$defs/asked"},
+        "blob": {"$ref": "#/$defs/blob_id"},
+        "form": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/form"}
+          ]
+        },
+        "inputs": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "blob": {"$ref": "#/$defs/blob_id"},
+              "frame": {"type": "object"},
+              "height": {"minimum": 1, "type": "integer"},
+              "id": {
+                "oneOf": [
+                  {"type": "null"},
+                  {"$ref": "#/$defs/asset_id"}
+                ]
+              },
+              "index": {"minimum": 0, "type": "integer"},
+              "key": {"minLength": 1, "type": "string"},
+              "kind": {"$ref": "#/$defs/source_kind"},
+              "role": {"$ref": "#/$defs/name"},
+              "width": {"minimum": 1, "type": "integer"}
+            },
+            "required": ["role", "kind", "id", "key", "blob"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "key": {"$ref": "#/$defs/blob_id"},
+        "kind": {"const": "made"},
+        "media": {
+          "else": {
+            "properties": {
+              "container": {"minLength": 1, "type": "string"},
+              "gives": {"const": "picture"},
+              "height": {"minimum": 1, "type": "integer"},
+              "width": {"minimum": 1, "type": "integer"}
+            },
+            "required": ["container", "width", "height"]
+          },
+          "if": {
+            "properties": {
+              "gives": {"const": "solid"}
+            }
+          },
+          "required": ["gives"],
+          "then": {"$ref": "#/$defs/solid_media"},
+          "type": "object"
+        },
+        "provenance": {
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {"minimum": 1, "type": "integer"},
+            "client_request_id": {"pattern": "^pldn-[0-9a-f]{32}(?![\\s\\S])", "type": "string"},
+            "cost": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {"pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(?![\\s\\S])", "type": "string"},
+                "unit": {"minLength": 1, "type": "string"}
+              },
+              "required": ["amount", "unit"],
+              "type": "object"
+            },
+            "machine": {
+              "oneOf": [
+                {"type": "null"},
+                {"$ref": "#/$defs/machine"}
+              ]
+            },
+            "made_at": {"$ref": "#/$defs/utc_time"},
+            "tools": {
+              "additionalProperties": {"minLength": 1, "type": "string"},
+              "type": "object"
+            }
+          },
+          "required": ["attempt", "client_request_id", "made_at", "tools", "machine", "cost"],
+          "type": "object"
+        },
+        "recipe": {"$ref": "#/$defs/recipe"},
+        "sheet": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/blob_id"}
+          ]
+        },
+        "size": {"minimum": 0, "type": "integer"}
+      },
+      "required": ["kind", "recipe", "form", "inputs", "key", "blob", "size", "media", "sheet", "approval", "provenance"],
+      "type": "object"
+    },
     "name": {"description": "One lowercase path segment (project, scene).", "maxLength": 200, "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])", "type": "string"},
+    "number": {"description": "A decimal string in its shortest form: 0.55, never .55 or 0.550.", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]*[1-9])?(?![\\s\\S])", "type": "string"},
     "params": {
       "additionalProperties": {"$ref": "#/$defs/scalar"},
       "type": "object"
@@ -76,6 +422,7 @@
           "type": ["string", "null"]
         },
         "attempt": {"minimum": 1, "type": "integer"},
+        "attempts": {"description": "How many there had been at this tier when this one was picked, where it wasn't the last.", "minimum": 1, "type": "integer"},
         "client_request_id": {
           "oneOf": [
             {"type": "null"},
@@ -99,6 +446,7 @@
         "delivered_at": {"$ref": "#/$defs/utc_time"},
         "generated_rendition": {"$ref": "#/$defs/params"},
         "generated_request_hash": {"$ref": "#/$defs/blob_id"},
+        "machine": {"$ref": "#/$defs/machine"},
         "provider": {"minLength": 1, "type": "string"},
         "provider_ids": {
           "additionalProperties": {"minLength": 1, "type": "string"},
@@ -108,11 +456,105 @@
       "required": ["provider", "account", "attempt", "client_request_id", "provider_ids", "cost", "delivered_at", "generated_request_hash", "generated_rendition"],
       "type": "object"
     },
+    "recipe": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "parameters": {
+          "additionalProperties": {"$ref": "#/$defs/json"},
+          "type": "object"
+        },
+        "version": {"minimum": 1, "type": "integer"}
+      },
+      "required": ["name", "version", "parameters"],
+      "type": "object"
+    },
     "role": {
-      "enum": ["first_frame", "last_frame", "reference", "reference_video"]
+      "enum": ["first_frame", "last_frame", "reference", "reference_video", "base", "view_front", "view_left", "view_back", "view_right", "mesh"]
     },
     "scalar": {
       "type": ["string", "integer", "boolean", "null"]
+    },
+    "solid_media": {
+      "additionalProperties": false,
+      "description": "Measured on arrival, in metres and the engine's axes; null where the file couldn't be read, and why in unread.",
+      "properties": {
+        "container": {"minLength": 1, "type": "string"},
+        "extent": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "items": {"$ref": "#/$defs/number"},
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          ]
+        },
+        "gives": {"const": "solid"},
+        "joints": {
+          "oneOf": [
+            {"type": "null"},
+            {"minimum": 0, "type": "integer"}
+          ]
+        },
+        "parts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "closed": {
+                "type": ["boolean", "null"]
+              },
+              "crosses_itself": {
+                "type": ["boolean", "null"]
+              },
+              "name": {"minLength": 1, "type": "string"},
+              "triangles": {"minimum": 0, "type": "integer"}
+            },
+            "required": ["name", "triangles", "closed", "crosses_itself"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "pictures": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "colour_space": {"minLength": 1, "type": "string"},
+              "height": {"minimum": 1, "type": "integer"},
+              "name": {"minLength": 1, "type": "string"},
+              "per_metre": {
+                "oneOf": [
+                  {"type": "null"},
+                  {"minimum": 0, "type": "integer"}
+                ]
+              },
+              "width": {"minimum": 1, "type": "integer"}
+            },
+            "required": ["name", "width", "height", "colour_space", "per_metre"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "shapes": {
+          "items": {"minLength": 1, "type": "string"},
+          "type": "array"
+        },
+        "triangles": {
+          "oneOf": [
+            {"type": "null"},
+            {"minimum": 0, "type": "integer"}
+          ]
+        },
+        "unread": {
+          "oneOf": [
+            {"type": "null"},
+            {"minLength": 1, "type": "string"}
+          ]
+        }
+      },
+      "required": ["container", "gives", "extent", "triangles", "parts", "pictures", "joints", "shapes", "unread"],
+      "type": "object"
     },
     "source_kind": {
       "enum": ["render", "blob", "asset"]
@@ -179,110 +621,14 @@
   "$id": "urn:palladion:schema:palladion.lock/1:asset",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "One entry per asset id; the id is the path under assets/. Honoured only if approval.blob == blob and the blob is in the store and matches (LOCK_BLOB_MISSING, LOCK_BLOB_MISMATCH). Shape: C6-D7. JSON floats never appear: fractional values are decimal strings. A JSON Schema 'integer' also admits 1.0; the library's reader rejects any float literal. The library also checks request_hash against request, words against the whitespace-delimited tokens of request.spec.text, and conditioning pins against request.conditioning.",
-  "oneOf": [
-    {
-      "properties": {
-        "go_ahead": {"type": "null"},
-        "kind": {"const": "speech"},
-        "media": {"$ref": "#/$defs/speech_media"},
-        "request": {
-          "properties": {
-            "conditioning": {"maxItems": 0}
-          }
-        },
-        "tier": {"const": "final"}
-      },
-      "propertyNames": {
-        "enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media", "approval", "go_ahead", "provenance", "speech"]
-      },
-      "required": ["speech"]
+  "else": {"$ref": "#/$defs/called"},
+  "if": {
+    "properties": {
+      "kind": {"const": "made"}
     },
-    {
-      "if": {
-        "properties": {
-          "tier": {"const": "final"}
-        },
-        "required": ["tier"]
-      },
-      "properties": {
-        "kind": {
-          "enum": ["image", "video"]
-        }
-      },
-      "propertyNames": {
-        "enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media", "approval", "go_ahead", "provenance", "conditioning", "accepted"]
-      },
-      "required": ["conditioning"],
-      "then": {
-        "description": "A final-tier image or video carries the go-ahead it was generated under (the library also checks it names provenance.generated_request_hash).",
-        "properties": {
-          "go_ahead": {"type": "object"}
-        }
-      }
-    }
-  ],
-  "properties": {
-    "accepted": {
-      "items": {
-        "additionalProperties": false,
-        "properties": {
-          "at": {"$ref": "#/$defs/utc_time"},
-          "by": {"minLength": 1, "type": "string"},
-          "from_request_hash": {"$ref": "#/$defs/blob_id"}
-        },
-        "required": ["by", "at", "from_request_hash"],
-        "type": "object"
-      },
-      "type": "array"
-    },
-    "approval": {
-      "additionalProperties": false,
-      "properties": {
-        "at": {"$ref": "#/$defs/utc_time"},
-        "blob": {"$ref": "#/$defs/blob_id"},
-        "by": {"minLength": 1, "type": "string"}
-      },
-      "required": ["by", "at", "blob"],
-      "type": "object"
-    },
-    "blob": {"$ref": "#/$defs/blob_id"},
-    "conditioning": {
-      "items": {"$ref": "#/$defs/pin"},
-      "type": "array"
-    },
-    "go_ahead": {
-      "oneOf": [
-        {"type": "null"},
-        {
-          "additionalProperties": false,
-          "properties": {
-            "at": {"$ref": "#/$defs/utc_time"},
-            "by": {"minLength": 1, "type": "string"},
-            "request_hash": {"$ref": "#/$defs/blob_id"}
-          },
-          "required": ["by", "at", "request_hash"],
-          "type": "object"
-        }
-      ]
-    },
-    "kind": {
-      "enum": ["speech", "image", "video"]
-    },
-    "media": {
-      "additionalProperties": {"$ref": "#/$defs/json"},
-      "type": "object"
-    },
-    "provenance": {"$ref": "#/$defs/provenance"},
-    "rendition": {"$ref": "#/$defs/params"},
-    "request": {"$ref": "#/$defs/identity"},
-    "request_hash": {"$ref": "#/$defs/blob_id"},
-    "size": {"minimum": 0, "type": "integer"},
-    "speech": {"$ref": "#/$defs/speech"},
-    "tier": {
-      "enum": ["draft", "final"]
-    }
+    "required": ["kind"],
+    "type": "object"
   },
-  "required": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media", "approval", "go_ahead", "provenance"],
-  "title": "Palladion lock entry (palladion.lock/1, assets/<id>.json)",
-  "type": "object"
+  "then": {"$ref": "#/$defs/made"},
+  "title": "Palladion lock entry (palladion.lock/1, assets/<id>.json)"
 }

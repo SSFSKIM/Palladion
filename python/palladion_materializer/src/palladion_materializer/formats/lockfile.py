@@ -18,7 +18,7 @@ import stat
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Mapping, Protocol
 
 from ..codes import (
     APPROVAL_HASH_MISMATCH,
@@ -28,6 +28,7 @@ from ..codes import (
 )
 from ..durable import fsync_dir, make_dirs, write_atomic, write_new
 from . import capabilities as caps
+from . import files, made
 from ._check import CLIENT_ID_RE, Checker
 from .jsonio import JsonFormatError, canonical_bytes, dump_bytes, dumps, loads
 from .manifest import KINDS, SOURCE_KINDS, TIERS, identity_hash, sha256_id
@@ -49,6 +50,7 @@ _PROVENANCE_KEYS = (
     "delivered_at", "generated_request_hash", "generated_rendition",
 )
 _IMPORT_KEYS = ("blob", "size", "media_type", "by", "at", "source_name")
+_LICENCE_KEYS = ("name", "text", "from")
 _TEX_FILE_RE = re.compile(r"[0-9a-f]{64}\.json")
 
 
@@ -112,6 +114,8 @@ def _media(ck: Checker, entry: dict) -> None:
             raise ck.fail("$.media.frame_rate", "expected [numerator, denominator]")
         ck.integer(fr[0], "$.media.frame_rate[0]", lo=1)
         ck.integer(fr[1], "$.media.frame_rate[1]", lo=1)
+    elif kind in caps.SOLID_KINDS:
+        made.check_solid_media(ck, media)
     else:
         ck.string(media.get("container"), "$.media.container")
         for key in ("width", "height"):
@@ -152,7 +156,8 @@ def _conditioning(ck: Checker, entry: dict) -> None:
         raise ck.fail("$.conditioning", f"{len(pins)} pins for {len(wanted)} conditioning inputs of the request")
     for i, (pin, want) in enumerate(zip(pins, wanted, strict=True)):
         w = f"$.conditioning[{i}]"
-        image = want["role"] in caps.IMAGE_ROLES
+        # A picture that went as it was (to a mesh, a skeleton, a texture) has no size of its own here.
+        image = want["role"] in caps.IMAGE_ROLES and (entry["kind"] not in caps.SOLID_KINDS or want["kind"] == "render")
         ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()),
                optional=("frame", "index") if want["kind"] == "render" else ())
         if (pin["role"], pin["kind"]) != (want["role"], want["kind"]):
@@ -180,10 +185,14 @@ def validate_entry(entry: Any, *, file: str | None = None) -> dict:
     _no_floats(ck, entry)
     ck.open_obj(entry, "$")
     kind = ck.enum(entry.get("kind"), "$.kind", KINDS)
+    if kind == made.KIND:
+        return made.check_entry(ck, entry, _record)
     if kind == "speech":
         ck.obj(entry, "$", required=_ENTRY_REQUIRED + ("speech",))
     else:
-        ck.obj(entry, "$", required=_ENTRY_REQUIRED + ("conditioning",), optional=("accepted",))
+        ck.obj(entry, "$", required=_ENTRY_REQUIRED + ("conditioning",), optional=("accepted", "asked"))
+        if "asked" in entry:
+            made.check_asked(ck, entry["asked"], "$.asked")
 
     tier = ck.enum(entry["tier"], "$.tier", TIERS)
     if kind == "speech" and tier != "final":
@@ -222,7 +231,11 @@ def validate_entry(entry: Any, *, file: str | None = None) -> dict:
             raise ck.fail("$.go_ahead", "speech needs no go-ahead")
         _record(ck, entry["go_ahead"], "$.go_ahead", "request_hash")
 
-    prov = ck.obj(entry["provenance"], "$.provenance", required=_PROVENANCE_KEYS)
+    prov = ck.obj(entry["provenance"], "$.provenance", required=_PROVENANCE_KEYS, optional=("machine", "attempts"))
+    if "attempts" in prov:  # how many there had been at this tier when this one was picked, where it wasn't the last
+        ck.integer(prov["attempts"], "$.provenance.attempts", lo=prov["attempt"])
+    if "machine" in prov:
+        made.check_machine(ck, prov["machine"], "$.provenance.machine")
     ck.string(prov["provider"], "$.provenance.provider")
     ck.opt_string(prov["account"], "$.provenance.account")
     ck.integer(prov["attempt"], "$.provenance.attempt", lo=1)
@@ -264,7 +277,12 @@ def _pin_against_provenance(ck: Checker, entry: dict) -> None:
 def validate_import(entry: Any, *, file: str | None = None) -> dict:
     ck = Checker(LOCK_INVALID, file)
     _no_floats(ck, entry)
-    ck.obj(entry, "$", required=_IMPORT_KEYS)
+    ck.obj(entry, "$", required=_IMPORT_KEYS, optional=("licence",))
+    if "licence" in entry:
+        lic = ck.obj(entry["licence"], "$.licence", required=_LICENCE_KEYS)
+        ck.string(lic["name"], "$.licence.name")
+        ck.blob_id(lic["text"], "$.licence.text")
+        ck.string(lic["from"], "$.licence.from")
     ck.blob_id(entry["blob"], "$.blob")
     ck.integer(entry["size"], "$.size", lo=0)
     ck.string(entry["media_type"], "$.media_type")
@@ -282,14 +300,33 @@ def honour_entry(entry: dict, store: _Store, *, digest: bool = False) -> Path:
     """The path of the entry's blob if the entry is honoured (C6-D7).
 
     Honoured means: the approval names this blob, and the blob is in the local store
-    with the recorded size (and, with ``digest``, hashes to its id). Otherwise
-    ``LOCK_BLOB_MISMATCH`` or ``LOCK_BLOB_MISSING``.
+    with the recorded size (and, with ``digest``, hashes to its id). Of an entry whose
+    blob is a list of files, each file too. Otherwise ``LOCK_BLOB_MISMATCH`` or ``LOCK_BLOB_MISSING``.
     """
     if entry["approval"]["blob"] != entry["blob"]:
         raise MaterializerError(
             LOCK_BLOB_MISMATCH, f"approval names {entry['approval']['blob']}, entry binds {entry['blob']}"
         )
-    return store.check(entry["blob"], size=entry["size"], digest=digest)
+    path = store.check(entry["blob"], size=entry["size"], digest=digest)
+    if files.is_list(entry["media"]):
+        for row in files.read_files(entry["blob"], store)["files"]:
+            store.check(row["blob"], size=row["size"], digest=digest)
+    return path
+
+
+def named_blobs(entry: Mapping[str, Any]) -> set[str]:
+    """Every blob an asset entry names itself: its own, and what it was made from, so that it can be made again
+    (alignment, inputs, sheet). The files of a list are ``files.whole``'s."""
+    ids = {entry["blob"]}
+    if entry["kind"] == "speech":
+        ids.add(entry["speech"]["alignment_blob"])
+    elif entry["kind"] == made.KIND:
+        ids.update(i["blob"] for i in entry["inputs"])
+        if entry["sheet"] is not None:
+            ids.add(entry["sheet"])
+    else:
+        ids.update(pin["blob"] for pin in entry["conditioning"])
+    return ids
 
 
 # --- the directory ------------------------------------------------------------------

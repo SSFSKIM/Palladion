@@ -13,6 +13,9 @@ def default_adapters(config: Config, store: BlobStore, remote: Any) -> list[Adap
     from .mock import MockAdapter
 
     out: list[Adapter] = [MockAdapter(store, account_label=config.account_label("mock") or "mock:local")]
+    from .recipes import Recipes
+
+    out.append(Recipes(store, config.home))
     key = config.key_file("openrouter")
     if key is not None:
         from ..relay import Relay

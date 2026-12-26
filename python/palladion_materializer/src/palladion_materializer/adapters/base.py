@@ -71,6 +71,8 @@ class Input:
     height: int | None = None
     frame: Mapping[str, Any] | None = None  # a render source's descriptor, as the request gave it
     index: int | None = None  # the frame index the daemon resolved it to, when it said
+    id: str | None = None  # an asset source's id
+    whole: str | None = None  # the list of files the asset is, when it is several and ``sent`` is its main one
 
     def as_json(self) -> dict:
         out = {"role": self.role, "kind": self.kind, "key": self.key, "blob": self.blob, "sent": self.sent}
@@ -80,12 +82,16 @@ class Input:
             out["frame"] = dict(self.frame)
         if self.index is not None:
             out["index"] = self.index
+        if self.id is not None:
+            out["id"] = self.id
+        if self.whole is not None:
+            out["whole"] = self.whole
         return out
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "Input":
         return cls(d["role"], d["kind"], d["key"], d["blob"], d["sent"], d.get("width"), d.get("height"),
-                   d.get("frame"), d.get("index"))
+                   d.get("frame"), d.get("index"), d.get("id"), d.get("whole"))
 
 
 @dataclass(frozen=True)
@@ -150,6 +156,7 @@ class Ready:
 class Failed:
     reason: str
     provider_ids: Mapping[str, str] = field(default_factory=dict)
+    cost: Cost | None = None  # what the failure cost all the same (a machine's seconds)
 
 
 @dataclass(frozen=True)
@@ -180,6 +187,13 @@ class Delivery:
     # ``alignment_blob`` (the core adds it after storing the alignment).
     alignment: bytes | None = None
     speech: Mapping[str, Any] | None = None
+    # A result of several files: each its row of the list (``formats.files``, without blob and size) and its bytes or
+    # path, and the path of the main one. One file alone is the blob itself.
+    files: tuple[tuple[Mapping[str, Any], bytes | Path], ...] = ()
+    main: str | None = None
+    sheet: Path | None = None  # what shows the result to whoever approves it; outside its identity
+    tools: Mapping[str, str] | None = None  # a recipe's tools and their versions
+    machine: Mapping[str, str] | None = None  # {"seconds", "per_hour", "unit"} of a machine that was rented for it
 
 
 class NotCreated(Exception):

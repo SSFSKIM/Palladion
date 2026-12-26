@@ -1,0 +1,155 @@
+{
+  "$defs": {
+    "asked": {
+      "additionalProperties": false,
+      "description": "Which chain wrote this request, and the hash of all that the author said that reaches it.",
+      "properties": {
+        "version": {"minimum": 1, "type": "integer"},
+        "way": {"$ref": "#/$defs/name"},
+        "words": {"$ref": "#/$defs/blob_id"}
+      },
+      "required": ["way", "version", "words"],
+      "type": "object"
+    },
+    "asset_id": {
+      "description": "Stable asset id; also a path in the lock directory, a CLI argument and a remote key. No segment ends in .json.",
+      "maxLength": 200,
+      "not": {"pattern": "\\.json(?:/|(?![\\s\\S]))"},
+      "pattern": "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*(?![\\s\\S])",
+      "type": "string"
+    },
+    "blob_id": {"pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])", "type": "string"},
+    "form": {
+      "additionalProperties": false,
+      "description": "What the author states of a thing before it exists, in metres and the engine's axes. Layout reads extent.",
+      "properties": {
+        "card": {"$ref": "#/$defs/name"},
+        "exact": {
+          "enum": ["x", "y", "z"]
+        },
+        "extent": {
+          "items": {"$ref": "#/$defs/number"},
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "front": {"const": "-y"},
+        "limits": {
+          "additionalProperties": false,
+          "properties": {
+            "picture": {"minimum": 1, "type": "integer"},
+            "triangles": {"minimum": 1, "type": "integer"}
+          },
+          "required": ["triangles", "picture"],
+          "type": "object"
+        },
+        "origin": {"minLength": 1, "type": "string"},
+        "parts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "box": {
+                "items": {
+                  "items": {"$ref": "#/$defs/number"},
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "name": {"pattern": "^[^/#\\x00-\\x1f]+(?![\\s\\S])", "type": "string"},
+              "of": {"minLength": 1, "type": "string"}
+            },
+            "required": ["name"],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["extent", "exact", "origin", "front", "parts", "limits"],
+      "type": "object"
+    },
+    "json": {
+      "anyOf": [
+        {"$ref": "#/$defs/scalar"},
+        {
+          "items": {"$ref": "#/$defs/json"},
+          "type": "array"
+        },
+        {
+          "additionalProperties": {"$ref": "#/$defs/json"},
+          "type": "object"
+        }
+      ]
+    },
+    "name": {"description": "One lowercase path segment (project, scene).", "maxLength": 200, "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])", "type": "string"},
+    "number": {"description": "A decimal string in its shortest form: 0.55, never .55 or 0.550.", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]*[1-9])?(?![\\s\\S])", "type": "string"},
+    "params": {
+      "additionalProperties": {"$ref": "#/$defs/scalar"},
+      "type": "object"
+    },
+    "recipe": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "parameters": {
+          "additionalProperties": {"$ref": "#/$defs/json"},
+          "type": "object"
+        },
+        "version": {"minimum": 1, "type": "integer"}
+      },
+      "required": ["name", "version", "parameters"],
+      "type": "object"
+    },
+    "role": {
+      "enum": ["first_frame", "last_frame", "reference", "reference_video", "base", "view_front", "view_left", "view_back", "view_right", "mesh"]
+    },
+    "scalar": {
+      "type": ["string", "integer", "boolean", "null"]
+    },
+    "source_kind": {
+      "enum": ["render", "blob", "asset"]
+    },
+    "utc_time": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z(?![\\s\\S])", "type": "string"}
+  },
+  "$id": "urn:palladion:schema:palladion.files/1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The blob of an entry whose result is several files (media.container is files), in canonical JSON. The library also checks that the rows are in the order of their paths, that no two paths are one by letter case, and that main is one of them.",
+  "properties": {
+    "files": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "blob": {"$ref": "#/$defs/blob_id"},
+          "map": {
+            "additionalProperties": false,
+            "properties": {
+              "colour_space": {"minLength": 1, "type": "string"},
+              "means": {"minLength": 1, "type": "string"},
+              "name": {"minLength": 1, "type": "string"},
+              "part": {"minLength": 1, "type": "string"}
+            },
+            "required": ["name", "means", "colour_space"],
+            "type": "object"
+          },
+          "media_type": {"minLength": 1, "type": "string"},
+          "path": {"maxLength": 400, "minLength": 1, "type": "string"},
+          "role": {"$ref": "#/$defs/name"},
+          "size": {"minimum": 0, "type": "integer"}
+        },
+        "required": ["blob", "media_type", "path", "role", "size"],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "format": {"const": "palladion.files/1"},
+    "main": {"minLength": 1, "type": "string"}
+  },
+  "required": ["format", "main", "files"],
+  "title": "Palladion list of files (palladion.files/1)",
+  "type": "object"
+}

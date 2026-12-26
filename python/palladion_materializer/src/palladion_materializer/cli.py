@@ -25,7 +25,8 @@ from .config import ConfigError, _remote_from_url
 from .core import RETRYABLE, Materializer, Outcome, UsageError
 from .ledger import LedgerSchemaError
 from .formats.lockfile import lock_dir_for
-from .formats.manifest import load_manifest
+from .formats.manifest import KINDS, load_manifest
+from .formats.files import is_list, read_files
 
 
 def _lock_dir(args: argparse.Namespace, manifest: Mapping[str, Any] | None = None) -> Path:
@@ -67,8 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("materialize", help="make what the manifest needs")
     _scene_args(s, manifest=True)
     s.add_argument("ids", nargs="*")
-    s.add_argument("--kind", action="append", choices=("speech", "image", "video"))
+    s.add_argument("--kind", action="append", choices=KINDS)
     s.add_argument("--regenerate", action="store_true", help="a new take of each named asset, under the cap")
+    s.add_argument("--renew", action="store_true", help="take again what is stale under each named thing, and what a newer "
+                   "recipe makes; purchases under go-ahead and cap")
     s = sub.add_parser("go-ahead", help="allow a final-tier generation of an asset's current request")
     _scene_args(s, manifest=True)
     s.add_argument("asset")
@@ -218,7 +221,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
     if args.cmd == "materialize":
         manifest = load_manifest(args.manifest, m.capabilities)
         rep = m.materialize(manifest, _lock_dir(args, manifest),
-                            ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate)
+                            ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate, renew=args.renew)
         return _outcomes(args, rep.outcomes, rep.walked)
     if args.cmd == "go-ahead":
         rec = m.go_ahead(load_manifest(args.manifest, m.capabilities), args.asset, args.by)
@@ -230,7 +233,13 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
             rows = [r for r in m.candidates() if r.blob == blob]
             if not rows:
                 raise UsageError(f"no candidate has blob {blob}")
-            shutil.copyfile(m.store.get(blob), dest)
+            if is_list(rows[0].media):  # several files: a folder of them
+                for r in read_files(blob, m.store)["files"]:
+                    at = Path(dest) / r["path"]
+                    at.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(m.store.get(r["blob"]), at)
+            else:
+                shutil.copyfile(m.store.get(blob), dest)
             _out(args, {"blob": blob, "path": dest}, dest)
             return 0
         rows = m.candidates(args.project, args.scene_name)

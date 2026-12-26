@@ -18,7 +18,9 @@ from typing import Any, Callable, Mapping, Protocol
 from .adapters.base import Input
 from .blobstore.local import BlobStore
 from .formats import capabilities as caps
+from .formats import files, made
 from .formats.lockfile import LockDirectory, honour_entry
+from .formats.recipes import DEFAULT as RECIPES
 from .perceptual import load_rgb, visibly_unchanged
 
 
@@ -33,6 +35,18 @@ class FrameSource(Protocol):
 
     def frame_row(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> Mapping[str, Any]: ...
     def render_png(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> bytes: ...
+
+
+ON_DELIVERY = "policy:on-delivery"  # who approves a step that is bound as it comes
+
+
+def inputs_of(request: Mapping[str, Any]) -> list[dict]:
+    """A request's inputs in order, each with what it takes (``want``) where its recipe says it, not its role."""
+    items = made.sources(request)
+    if request["kind"] != made.KIND:
+        return items
+    takes = RECIPES[request["recipe"]["name"]].inputs if request["recipe"]["name"] in RECIPES else {}
+    return [{**i, "want": takes[i["role"]][0]} if i["role"] in takes else i for i in items]
 
 
 class ConditioningUnavailable(Exception):
@@ -69,7 +83,7 @@ def _fit(arr, size: tuple[int, int], exact: bool):
 
 
 def final_size(model_caps: caps.ModelCapabilities, request: Mapping[str, Any]) -> tuple[int, int]:
-    return caps.output_size(model_caps, request["spec"], caps.effective_rendition(model_caps, request, "final"))
+    return caps.output_size(model_caps, made.call_spec(request), caps.effective_rendition(model_caps, request, "final"))
 
 
 class Conditioner:
@@ -83,6 +97,7 @@ class Conditioner:
         self.store = store
         self.frame_source = frame_source
         self.ledger = ledger
+        self.project_lock: LockDirectory | None = None  # where a source with ``scope: project`` is bound
         self.fetch = fetch  # hydrates a blob from the remote on demand (a fresh clone has none locally)
 
     def _local(self, blob_id: str):
@@ -95,17 +110,40 @@ class Conditioner:
             raise ConditioningUnavailable("a render source needs a frame source (C1's daemon), and none is configured")
         return self.frame_source
 
-    def _bound_blob(self, asset: str, lock: LockDirectory, kind: str) -> str:
-        entry = lock.read_asset(asset)
+    def bound_entry(self, asset: str, lock: LockDirectory) -> dict:
+        """The honoured entry of an asset source, every file of it here."""
+        entry = lock.read_asset(asset) if lock.header_path.is_file() else None
         if entry is None:
             raise ConditioningUnavailable(f"conditioning asset {asset} is not bound yet", waiting_on=asset)
-        if entry["kind"] != kind:  # the id's request is rejected (LOCK_KIND_MISMATCH): its old blob is not its output
-            raise ConditioningUnavailable(
-                f"conditioning asset {asset} is locked as {entry['kind']}, not {kind}", waiting_on=asset
-            )
-        self._local(entry["blob"])
+        self._bring(entry)
         honour_entry(entry, self.store)
-        return entry["blob"]
+        return entry
+
+    def _bring(self, entry: Mapping[str, Any]) -> None:
+        self._local(entry["blob"])
+        for blob in files.whole(entry["blob"], entry["media"], self.store):
+            self._local(blob)
+
+    def _bound(self, src: Mapping[str, Any], lock: LockDirectory, want: str | None) -> dict:
+        """The entry that an asset source names now, which gives what its role takes (``made.gives``)."""
+        asset = src["id"]
+        if src.get("scope") == "project":
+            if self.project_lock is None:
+                raise ConditioningUnavailable(f"{asset} is the project's, and palladion.json names no script of its assets",
+                                              waiting_on=asset)
+            lock = self.project_lock
+        entry = self.bound_entry(asset, lock)
+        if src.get("scope") == "project" and entry["approval"]["by"] == ON_DELIVERY:
+            raise ConditioningUnavailable(f"{asset} is a step of another asset of the project, approved by nobody by name",
+                                          waiting_on=asset)
+        given = made.gives(entry["kind"], entry["media"])
+        if want is not None and given != want:  # the id's request is rejected
+            raise ConditioningUnavailable(f"conditioning asset {asset} is locked as {entry['kind']}, which gives "
+                                          f"{given} where {want} is needed", waiting_on=asset)
+        return entry
+
+    def _bound_blob(self, asset: str, lock: LockDirectory, kind: str) -> str:
+        return self._bound({"id": asset}, lock, caps.GIVES[kind])["blob"]
 
     def frame_row(self, item: Mapping[str, Any], size: tuple[int, int]) -> Mapping[str, Any]:
         """A render source's row (``FrameSource.frame_row``)."""
@@ -117,7 +155,7 @@ class Conditioner:
             return self.frame_row(item, size)["render_key"]
         if src["kind"] == "blob":
             return src["blob"]
-        return self._bound_blob(src["id"], lock, "video" if item["role"] == "reference_video" else "image")
+        return self._bound(src, lock, item.get("want") or caps.role_takes(item["role"]))["blob"]
 
     def _pixels(self, item: Mapping[str, Any], key: str, size: tuple[int, int], exact: bool):
         if item["source"]["kind"] == "render":
@@ -134,7 +172,7 @@ class Conditioner:
         """
         size = final_size(model_caps, request)
         pins = []
-        for item in request.get("conditioning", []):
+        for item in inputs_of(request):
             role, kind = item["role"], item["source"]["kind"]
             record = {}  # a render pin's record of its frame (C6-D7): the descriptor as given, the index
             if kind == "render":
@@ -145,6 +183,11 @@ class Conditioner:
                     record["index"] = row["index"]
             else:
                 key = self.current_key(item, None, lock)
+            if model_caps.as_is and kind != "render":  # the file as it is
+                if persist:
+                    self._local(key)
+                pins.append({"role": role, "kind": kind, "key": key, "blob": key})
+                continue
             if role == "reference_video":  # sent as is: it must be here to be sent (a fresh host hydrates it)
                 if persist:
                     self._local(key)
@@ -179,25 +222,35 @@ class Conditioner:
             pins.append({"role": role, "kind": kind, "key": key, "blob": blob, "width": w, "height": h, **record})
         return pins
 
-    def sent(self, pins: list[dict], request: Mapping[str, Any], model_caps: caps.ModelCapabilities, tier: str) -> list[Input]:
+    def sent(self, pins: list[dict], request: Mapping[str, Any], model_caps: caps.ModelCapabilities, tier: str,
+             lock: LockDirectory) -> list[Input]:
         """What goes to the provider: the frozen frames at the final tier, scaled copies for a draft."""
         out = []
         rendition = caps.effective_rendition(model_caps, request, tier)
-        size = caps.output_size(model_caps, request["spec"], rendition)
-        for pin in pins:
+        size = caps.output_size(model_caps, made.call_spec(request), rendition)
+        for pin, item in zip(pins, made.sources(request), strict=True):
+            asset = item["source"].get("id")
+            if model_caps.as_is and pin["kind"] != "render":
+                whole, main = None, pin["blob"]
+                if asset is not None:
+                    media = self._bound(item["source"], lock, None)["media"]
+                    main = files.main_file(pin["blob"], media, self.store)
+                    whole = pin["blob"] if main != pin["blob"] else None
+                out.append(Input(pin["role"], pin["kind"], pin["key"], pin["blob"], main, id=asset, whole=whole))
+                continue
             sent = pin["blob"]
             if tier != "final" and "width" in pin and (pin["width"], pin["height"]) != size:
                 exact = pin["role"] in caps.FRAME_ROLES
                 sent = self.store.put_bytes(encode_png(_fit(load_rgb(self._local(pin["blob"])), size, exact)))
             out.append(Input(pin["role"], pin["kind"], pin["key"], pin["blob"], sent, pin.get("width"), pin.get("height"),
-                             pin.get("frame"), pin.get("index")))
+                             pin.get("frame"), pin.get("index"), asset))
         return out
 
     def input_fresh(
         self, request: Mapping[str, Any], lock: LockDirectory, *, remember: bool = True
     ) -> Callable[[int, Mapping[str, Any]], bool]:
         """``input_fresh(i, pin)`` for ``formats.status.binding_status`` (C6-D10 steps 2 and 3)."""
-        items = request.get("conditioning", [])
+        items = inputs_of(request)
 
         def fresh(i: int, pin: Mapping[str, Any]) -> bool:
             item = items[i]
@@ -205,7 +258,7 @@ class Conditioner:
             key = self.current_key(item, size if item["source"]["kind"] == "render" else None, lock)
             if key == pin["key"]:
                 return True
-            if pin["role"] == "reference_video":
+            if not caps.is_pixels(pin):  # a film, a mesh, a picture that went as it was: another file is another input
                 return False
             if self.ledger is not None and self.ledger.equivalent(pin["blob"], key):
                 return True

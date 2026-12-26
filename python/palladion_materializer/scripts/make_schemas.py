@@ -14,7 +14,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from palladion_materializer.formats import _check
+from palladion_materializer.formats import _check, capabilities, form, manifest
 from palladion_materializer.formats.jsonio import dump_bytes
 
 OUT = Path(__file__).resolve().parent.parent / "src/palladion_materializer/formats/schemas"
@@ -48,11 +48,39 @@ common = {
         {"type": "array", "items": {"$ref": "#/$defs/json"}},
         {"type": "object", "additionalProperties": {"$ref": "#/$defs/json"}},
     ]},
-    "role": {"enum": ["first_frame", "last_frame", "reference", "reference_video"]},
+    "role": {"enum": list(capabilities.ROLES)},
     "source_kind": {"enum": ["render", "blob", "asset"]},
-    "tiers_of": None,
+    "number": {"type": "string", "pattern": pattern(form._ONE_FORM),
+               "description": "A decimal string in its shortest form: 0.55, never .55 or 0.550."},
+    "asked": {"type": "object", "additionalProperties": False, "required": ["way", "version", "words"],
+              "description": "Which chain wrote this request, and the hash of all that the author said that reaches it.",
+              "properties": {"way": {"$ref": "#/$defs/name"}, "version": {"type": "integer", "minimum": 1},
+                             "words": {"$ref": "#/$defs/blob_id"}}},
 }
-del common["tiers_of"]
+TRIPLE = {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/$defs/number"}}
+LINE = {"type": "string", "minLength": 1}
+COUNT = {"type": "integer", "minimum": 0}
+common["recipe"] = {"type": "object", "additionalProperties": False, "required": ["name", "version", "parameters"],
+                    "properties": {"name": {"$ref": "#/$defs/name"}, "version": {"type": "integer", "minimum": 1},
+                                   "parameters": {"type": "object", "additionalProperties": {"$ref": "#/$defs/json"}}}}
+common["form"] = {
+    "type": "object", "additionalProperties": False, "required": ["extent", "exact", "origin", "front", "parts", "limits"],
+    "description": "What the author states of a thing before it exists, in metres and the engine's axes. Layout reads extent.",
+    "properties": {
+        "extent": TRIPLE, "exact": {"enum": list(form.AXES)}, "origin": LINE, "front": {"const": form.FRONT},
+        "card": {"$ref": "#/$defs/name"},
+        "parts": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["name"],
+            "properties": {"name": {"type": "string", "pattern": r"^[^/#\x00-\x1f]+(?![\s\S])"}, "of": LINE,
+                           "box": {"type": "array", "minItems": 2, "maxItems": 2, "items": TRIPLE}}}},
+        "limits": {"type": "object", "additionalProperties": False, "required": list(form.LIMITS),
+                   "properties": {k: {"type": "integer", "minimum": 1} for k in form.LIMITS}}}}
+CHAIN = {
+    "for": {"$ref": "#/$defs/asset_id", "description": "The thing that this is a step of: made or bought only while that has no entry."},
+    "approve": {"enum": list(manifest.APPROVE)},
+    "asked": {"$ref": "#/$defs/asked"},
+    "takes": {"type": "integer", "minimum": 1, "maximum": manifest.MOST_TAKES, "description": "How many candidates to choose from."},
+}
 
 
 def tiers(schema):
@@ -83,6 +111,11 @@ requests = schema(
          "project": {"$ref": "#/$defs/name"},
          "scene": {"$ref": "#/$defs/name"},
          "requests": {"type": "array", "items": {"$ref": "#/$defs/request"}},
+         "uses": {"type": "array", "items": {"$ref": "#/$defs/asset_id"},
+                  "description": "Of a scene: the assets of the project that it shows."},
+         "declared": {"type": "object", "additionalProperties": False, "required": ["script", "by"],
+                      "description": "Of the project's own assets: the hash of the declaring script, and the scene that read it.",
+                      "properties": {"script": {"$ref": "#/$defs/blob_id"}, "by": {"$ref": "#/$defs/name"}}},
      }},
     {
         "origin": {"type": "object", "additionalProperties": False, "required": ["file", "line"],
@@ -96,7 +129,8 @@ requests = schema(
             {"type": "object", "additionalProperties": False, "required": ["kind", "blob"],
              "properties": {"kind": {"const": "blob"}, "blob": {"$ref": "#/$defs/blob_id"}}},
             {"type": "object", "additionalProperties": False, "required": ["kind", "id"],
-             "properties": {"kind": {"const": "asset"}, "id": {"$ref": "#/$defs/asset_id"}}},
+             "properties": {"kind": {"const": "asset"}, "id": {"$ref": "#/$defs/asset_id"},
+                            "scope": {"const": "project", "description": "Bound in the lock of the project's own assets."}}},
         ]},
         "conditioning": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["role", "source"],
@@ -128,20 +162,34 @@ requests = schema(
             "type": "object", "additionalProperties": False, "required": ["id", "kind", "tier", "spec"],
             "properties": {
                 "id": {"$ref": "#/$defs/asset_id"},
-                "kind": {"enum": ["image", "video"]},
+                "kind": {"enum": ["image", "video", *capabilities.SOLID_KINDS]},
                 "tier": {"enum": ["draft", "final"], "description": "The tier the script wants bound now."},
                 "origin": {"$ref": "#/$defs/origin"},
                 "attempt_cap": tiers({"type": "integer", "minimum": 1}),
                 "renditions": tiers({"$ref": "#/$defs/params"}),
                 "conditioning": {"$ref": "#/$defs/conditioning"},
                 "spec": {"allOf": [{"$ref": "#/$defs/spec_base"},
-                                   {"required": ["prompt"], "properties": {"prompt": {"type": "string", "minLength": 1}}}]},
+                                   {"properties": {"prompt": {"type": "string", "minLength": 1}}}]},
+                **CHAIN,
             },
-            "if": {"properties": {"kind": {"const": "video"}}},
-            "then": {"properties": {"spec": {"required": ["duration_s"], "properties": {
-                "duration_s": {"type": "integer", "minimum": 2, "maximum": 30}}}}},
+            "allOf": [
+                {"if": {"properties": {"kind": {"enum": ["image", "video"]}}}, "then": {"properties": {"spec": {"required": ["prompt"]}}}},
+                {"if": {"properties": {"kind": {"const": "video"}}},
+                 "then": {"properties": {"spec": {"required": ["duration_s"], "properties": {
+                     "duration_s": {"type": "integer", "minimum": 2, "maximum": 30}}}}}}],
         },
-        "request": {"oneOf": [{"$ref": "#/$defs/speech_request"}, {"$ref": "#/$defs/generation_request"}]},
+        "made_request": {
+            "type": "object", "additionalProperties": False, "required": ["id", "kind", "recipe", "inputs"],
+            "properties": {
+                "id": {"$ref": "#/$defs/asset_id"}, "kind": {"const": "made"}, "origin": {"$ref": "#/$defs/origin"},
+                "recipe": {"$ref": "#/$defs/recipe"}, "form": {"$ref": "#/$defs/form"},
+                "inputs": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": False, "required": ["role", "source"],
+                    "properties": {"role": {"$ref": "#/$defs/name"}, "source": {"$ref": "#/$defs/source"}}}},
+                **CHAIN,
+            }},
+        "request": {"oneOf": [{"$ref": "#/$defs/speech_request"}, {"$ref": "#/$defs/generation_request"},
+                              {"$ref": "#/$defs/made_request"}]},
     },
 )
 
@@ -159,6 +207,66 @@ record = lambda binds: {"type": "object", "additionalProperties": False, "requir
                         "properties": {"by": {"type": "string", "minLength": 1}, "at": {"$ref": "#/$defs/utc_time"},
                                        binds: {"$ref": "#/$defs/blob_id"}}}
 
+_NULL = {"type": "null"}
+_OUTCOME = {"type": ["boolean", "null"]}
+_PIN = {"type": "object", "additionalProperties": False, "required": ["role", "kind", "id", "key", "blob"],
+        "properties": {"role": {"$ref": "#/$defs/name"}, "kind": {"$ref": "#/$defs/source_kind"},
+                       "id": {"oneOf": [_NULL, {"$ref": "#/$defs/asset_id"}]}, "key": LINE, "blob": {"$ref": "#/$defs/blob_id"},
+                       "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1},
+                       "frame": {"type": "object"}, "index": COUNT}}
+_FORM = {"oneOf": [_NULL, {"$ref": "#/$defs/form"}]}
+MADE = {
+    "machine": {"type": "object", "additionalProperties": False, "required": ["seconds", "per_hour", "unit"],
+                "description": "A machine that was rented for it; the cost is seconds x per_hour / 3600.",
+                "properties": {"seconds": {"type": "string", "pattern": pattern(_check.DECIMAL_RE)},
+                               "per_hour": {"type": "string", "pattern": pattern(_check.DECIMAL_RE)}, "unit": LINE}},
+    "solid_media": {
+        "type": "object", "additionalProperties": False,
+        "required": ["container", "gives", "extent", "triangles", "parts", "pictures", "joints", "shapes", "unread"],
+        "description": "Measured on arrival, in metres and the engine's axes; null where the file couldn't be read, and why in unread.",
+        "properties": {
+            "container": LINE, "gives": {"const": "solid"}, "extent": {"oneOf": [_NULL, TRIPLE]},
+            "triangles": {"oneOf": [_NULL, COUNT]}, "joints": {"oneOf": [_NULL, COUNT]}, "unread": {"oneOf": [_NULL, LINE]},
+            "shapes": {"type": "array", "items": LINE},
+            "parts": {"type": "array", "items": {
+                "type": "object", "additionalProperties": False, "required": ["name", "triangles", "closed", "crosses_itself"],
+                "properties": {"name": LINE, "triangles": COUNT, "closed": _OUTCOME, "crosses_itself": _OUTCOME}}},
+            "pictures": {"type": "array", "items": {
+                "type": "object", "additionalProperties": False, "required": ["name", "width", "height", "colour_space", "per_metre"],
+                "properties": {"name": LINE, "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1},
+                               "colour_space": LINE, "per_metre": {"oneOf": [_NULL, COUNT]}}}}}},
+    "made": {
+        "type": "object", "additionalProperties": False,
+        "required": ["kind", "recipe", "form", "inputs", "key", "blob", "size", "media", "sheet", "approval", "provenance"],
+        "description": "What a recipe did here to things that were bought or brought. The library also checks that key is the "
+                       "hash of the recipe, the form and the inputs' roles and blobs.",
+        "properties": {
+            "kind": {"const": "made"}, "recipe": {"$ref": "#/$defs/recipe"}, "form": _FORM,
+            "inputs": {"type": "array", "items": _PIN}, "key": {"$ref": "#/$defs/blob_id"},
+            "blob": {"$ref": "#/$defs/blob_id"}, "size": COUNT,
+            "media": {"type": "object", "required": ["gives"], "if": {"properties": {"gives": {"const": "solid"}}},
+                      "then": {"$ref": "#/$defs/solid_media"}, "else": {
+                          "required": ["container", "width", "height"], "properties": {
+                              "gives": {"const": "picture"}, "container": LINE,
+                              "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}}},
+            "sheet": {"oneOf": [_NULL, {"$ref": "#/$defs/blob_id"}]}, "approval": record("blob"), "asked": {"$ref": "#/$defs/asked"},
+            "accepted": {"type": "array", "items": {
+                "type": "object", "additionalProperties": False, "required": ["by", "at", "recipe", "form", "inputs"],
+                "properties": {"by": LINE, "at": {"$ref": "#/$defs/utc_time"}, "recipe": {"$ref": "#/$defs/recipe"}, "form": _FORM,
+                               "inputs": {"type": "array", "items": _PIN}}}},
+            "provenance": {
+                "type": "object", "additionalProperties": False,
+                "required": ["attempt", "client_request_id", "made_at", "tools", "machine", "cost"],
+                "properties": {
+                    "attempt": {"type": "integer", "minimum": 1},
+                    "client_request_id": {"type": "string", "pattern": pattern(_check.CLIENT_ID_RE)},
+                    "made_at": {"$ref": "#/$defs/utc_time"}, "tools": {"type": "object", "additionalProperties": LINE},
+                    "machine": {"oneOf": [_NULL, {"$ref": "#/$defs/machine"}]},
+                    "cost": {"type": "object", "additionalProperties": False, "required": ["amount", "unit"],
+                             "properties": {"amount": {"type": "string", "pattern": pattern(_check.DECIMAL_RE)}, "unit": LINE}}}},
+        }},
+}
+
 asset = schema(
     "urn:palladion:schema:palladion.lock/1:asset",
     "Palladion lock entry (palladion.lock/1, assets/<id>.json)",
@@ -166,11 +274,13 @@ asset = schema(
     "and the blob is in the store and matches (LOCK_BLOB_MISSING, LOCK_BLOB_MISMATCH). Shape: C6-D7. "
     + NOFLOAT + " The library also checks request_hash against request, words against the "
     "whitespace-delimited tokens of request.spec.text, and conditioning pins against request.conditioning.",
-    {"type": "object",
+    {"if": {"type": "object", "required": ["kind"], "properties": {"kind": {"const": "made"}}},
+     "then": {"$ref": "#/$defs/made"}, "else": {"$ref": "#/$defs/called"}},
+    {"called": {"type": "object",
      "required": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media",
                   "approval", "go_ahead", "provenance"],
      "properties": {
-         "kind": {"enum": ["speech", "image", "video"]},
+         "kind": {"enum": list(manifest.CALLED)},
          "tier": {"enum": ["draft", "final"]},
          "rendition": {"$ref": "#/$defs/params"},
          "request_hash": {"$ref": "#/$defs/blob_id"},
@@ -184,6 +294,7 @@ asset = schema(
          "speech": {"$ref": "#/$defs/speech"},
          "conditioning": {"type": "array", "items": {"$ref": "#/$defs/pin"}},
          "accepted": {"type": "array", "items": record("from_request_hash")},
+         "asked": {"$ref": "#/$defs/asked"},
      },
      "oneOf": [
          {"properties": {"kind": {"const": "speech"}, "tier": {"const": "final"}, "go_ahead": {"type": "null"},
@@ -192,20 +303,22 @@ asset = schema(
           "required": ["speech"],
           "propertyNames": {"enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size",
                                      "media", "approval", "go_ahead", "provenance", "speech"]}},
-         {"properties": {"kind": {"enum": ["image", "video"]}},
+         {"properties": {"kind": {"enum": ["image", "video", *capabilities.SOLID_KINDS]}},
           "required": ["conditioning"],
           "if": {"properties": {"tier": {"const": "final"}}, "required": ["tier"]},
           "then": {"properties": {"go_ahead": {"type": "object"}},
                    "description": "A final-tier image or video carries the go-ahead it was generated under "
                                   "(the library also checks it names provenance.generated_request_hash)."},
           "propertyNames": {"enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size",
-                                     "media", "approval", "go_ahead", "provenance", "conditioning", "accepted"]}},
-     ]},
-    {
+                                     "media", "approval", "go_ahead", "provenance", "conditioning", "accepted", "asked"]}},
+     ],
+     "if": {"properties": {"kind": {"enum": list(capabilities.SOLID_KINDS)}}},
+     "then": {"properties": {"media": {"$ref": "#/$defs/solid_media"}}}},
+     **MADE,
         "identity": {"type": "object", "additionalProperties": False, "required": ["kind", "spec", "conditioning"],
                      "description": "The request identity object, verbatim; request_hash is sha256 of its canonical JSON.",
                      "properties": {
-                         "kind": {"enum": ["speech", "image", "video"]},
+                         "kind": {"enum": list(manifest.CALLED)},
                          "spec": {"type": "object", "required": ["provider", "model"],
                                   "additionalProperties": {"$ref": "#/$defs/json"}},
                          "conditioning": {"type": "array", "items": {
@@ -267,6 +380,9 @@ asset = schema(
                            "delivered_at": {"$ref": "#/$defs/utc_time"},
                            "generated_request_hash": {"$ref": "#/$defs/blob_id"},
                            "generated_rendition": {"$ref": "#/$defs/params"},
+                           "attempts": {"type": "integer", "minimum": 1, "description": "How many there had been at this "
+                                        "tier when this one was picked, where it wasn't the last."},
+                           "machine": {"$ref": "#/$defs/machine"},
                        }},
     },
 )
@@ -279,7 +395,9 @@ imp = schema(
      "required": ["blob", "size", "media_type", "by", "at", "source_name"],
      "properties": {"blob": {"$ref": "#/$defs/blob_id"}, "size": {"type": "integer", "minimum": 0},
                     "media_type": {"type": "string", "minLength": 1}, "by": {"type": "string", "minLength": 1},
-                    "at": {"$ref": "#/$defs/utc_time"}, "source_name": {"type": "string", "minLength": 1}}},
+                    "at": {"$ref": "#/$defs/utc_time"}, "source_name": {"type": "string", "minLength": 1},
+                    "licence": {"type": "object", "additionalProperties": False, "required": ["name", "text", "from"],
+                                "properties": {"name": LINE, "text": {"$ref": "#/$defs/blob_id"}, "from": LINE}}}},
     {},
 )
 
@@ -328,7 +446,23 @@ tex = schema(
     },
 )
 
+files = schema(
+    "urn:palladion:schema:palladion.files/1",
+    "Palladion list of files (palladion.files/1)",
+    "The blob of an entry whose result is several files (media.container is files), in canonical JSON. The library also "
+    "checks that the rows are in the order of their paths, that no two paths are one by letter case, and that main is one of them.",
+    {"type": "object", "additionalProperties": False, "required": ["format", "main", "files"],
+     "properties": {"format": {"const": "palladion.files/1"}, "main": LINE, "files": {"type": "array", "minItems": 1, "items": {
+         "type": "object", "additionalProperties": False, "required": ["blob", "media_type", "path", "role", "size"],
+         "properties": {"blob": {"$ref": "#/$defs/blob_id"}, "media_type": LINE, "path": {"type": "string", "minLength": 1, "maxLength": 400},
+                        "role": {"$ref": "#/$defs/name"}, "size": COUNT,
+                        "map": {"type": "object", "additionalProperties": False, "required": ["name", "means", "colour_space"],
+                                "properties": {"name": LINE, "means": LINE, "colour_space": LINE, "part": LINE}}}}}}},
+    {},
+)
+
 FILES = {
+    "palladion.files-1.schema.json": files,
     "palladion.requests-1.schema.json": requests,
     "palladion.lock-1.lock.schema.json": lock_header,
     "palladion.lock-1.asset.schema.json": asset,

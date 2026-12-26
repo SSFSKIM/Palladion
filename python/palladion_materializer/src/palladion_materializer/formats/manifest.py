@@ -12,9 +12,15 @@ from ..durable import write_atomic
 from . import capabilities as caps
 from ._check import Checker
 from .jsonio import JsonFormatError, canonical_bytes, dump_bytes, dumps, loads
+from . import made
+from .recipes import DEFAULT as RECIPES
+from .recipes import RecipeSpec
 
 FORMAT = "palladion.requests/1"
-KINDS = ("speech", "image", "video")
+CALLED = ("speech", "image", "video", *caps.SOLID_KINDS)  # one provider call each
+KINDS = (*CALLED, "made")
+APPROVE = ("by-name", "on-delivery")
+MOST_TAKES = 16
 TIERS = ("draft", "final")
 SOURCE_KINDS = ("render", "blob", "asset")
 TIMESTAMP_MODES = ("provider", "forced_alignment")
@@ -24,6 +30,7 @@ ModelKey = tuple[str, str]
 
 _REQUEST_KEYS = ("id", "kind", "spec")
 _REQUEST_OPTIONAL = ("tier", "origin", "attempt_cap", "renditions", "conditioning")
+_CHAIN = ("for", "approve", "asked", "takes")  # what a request says of its place in a chain; outside identity
 
 
 def sha256_id(data: bytes) -> str:
@@ -34,8 +41,11 @@ def request_identity(request: Mapping[str, Any]) -> dict:
     """``{"kind", "spec", "conditioning": [{"role", "kind"} …]}`` of a manifest request.
 
     Tier, renditions, attempt cap, origin and the content of conditioning sources are
-    outside identity (C6-D6).
+    outside identity (C6-D6), and so is a request's place in a chain. A made one's is its recipe,
+    form and inputs.
     """
+    if request["kind"] == made.KIND:
+        return made.identity(request)
     return {
         "kind": request["kind"],
         "spec": request["spec"],
@@ -61,6 +71,22 @@ def submission_hash(request_hash: str, tier: str, rendition: Mapping[str, Any], 
     )
 
 
+def _check_source(ck: Checker, src: Any, w: str) -> None:
+    ck.open_obj(src, w)
+    skind = ck.enum(src.get("kind"), f"{w}.kind", SOURCE_KINDS)
+    if skind == "render":
+        ck.obj(src, w, required=("kind", "frame"))
+        ck.open_obj(src["frame"], f"{w}.frame")
+    elif skind == "blob":
+        ck.obj(src, w, required=("kind", "blob"))
+        ck.blob_id(src["blob"], f"{w}.blob")
+    else:
+        ck.obj(src, w, required=("kind", "id"), optional=("scope",))
+        ck.asset_id(src["id"], f"{w}.id")
+        if "scope" in src:
+            ck.enum(src["scope"], f"{w}.scope", ("project",))
+
+
 def _check_conditioning(
     ck: Checker,
     where: str,
@@ -74,17 +100,7 @@ def _check_conditioning(
         w = f"{where}[{j}]"
         ck.obj(item, w, required=("role", "source"))
         role = ck.enum(item["role"], f"{w}.role", caps.ROLES)
-        src = ck.open_obj(item["source"], f"{w}.source")
-        skind = ck.enum(src.get("kind"), f"{w}.source.kind", SOURCE_KINDS)
-        if skind == "render":
-            ck.obj(src, f"{w}.source", required=("kind", "frame"))
-            ck.open_obj(src["frame"], f"{w}.source.frame")
-        elif skind == "blob":
-            ck.obj(src, f"{w}.source", required=("kind", "blob"))
-            ck.blob_id(src["blob"], f"{w}.source.blob")
-        else:
-            ck.obj(src, f"{w}.source", required=("kind", "id"))
-            ck.asset_id(src["id"], f"{w}.source.id")
+        _check_source(ck, item["source"], f"{w}.source")
         roles.append(role)
 
     unsupported = Checker(CONDITIONING_UNSUPPORTED, ck.file)
@@ -104,6 +120,8 @@ def _check_conditioning(
     for j, item in enumerate(cond):
         if item["role"] == "reference_video" and item["source"]["kind"] == "render":
             raise unsupported.fail(f"{where}[{j}]", "a reference_video needs a video (blob or asset), not a rendered frame")
+        if item["role"] == "mesh" and item["source"]["kind"] == "render":
+            raise unsupported.fail(f"{where}[{j}]", "a mesh is a blob or an asset, not a rendered frame")
 
 
 def _check_spec_fields(ck: Checker, where: str, spec: Mapping[str, Any], model_caps: caps.ModelCapabilities) -> None:
@@ -152,6 +170,7 @@ def validate_manifest(
     capabilities: Mapping[ModelKey, caps.ModelCapabilities] = caps.DEFAULT,
     *,
     file: str | None = None,
+    recipes: Mapping[str, RecipeSpec] = RECIPES,
 ) -> dict:
     """Check a manifest against ``palladion.requests/1``; returns it unchanged.
 
@@ -163,12 +182,18 @@ def validate_manifest(
         dumps(doc)
     except JsonFormatError as e:
         raise ck.fail(e.where, e.message) from None
-    ck.obj(doc, "$", required=("format", "project", "scene", "requests"))
+    ck.obj(doc, "$", required=("format", "project", "scene", "requests"), optional=("uses", "declared"))
+    for i, rid in enumerate(ck.lst(doc.get("uses", []), "$.uses")):  # of a scene: the project's assets that it shows
+        ck.asset_id(rid, f"$.uses[{i}]")
+    if "declared" in doc:  # of the project: the declaring script, by its bytes, and the scene that read it
+        ck.obj(doc["declared"], "$.declared", required=("script", "by"))
+        ck.blob_id(doc["declared"]["script"], "$.declared.script")
+        ck.segment(doc["declared"]["by"], "$.declared.by")
     if doc["format"] != FORMAT:
         raise ck.fail("$.format", f"expected {FORMAT!r}, got {doc['format']!r}")
     ck.segment(doc["project"], "$.project")
     ck.segment(doc["scene"], "$.scene")
-    _check_requests(ck, doc["requests"], capabilities, file)
+    _check_requests(ck, doc["requests"], capabilities, file, recipes)
     return doc
 
 
@@ -177,6 +202,7 @@ def validate_requests(
     capabilities: Mapping[ModelKey, caps.ModelCapabilities] = caps.DEFAULT,
     *,
     file: str | None = None,
+    recipes: Mapping[str, RecipeSpec] = RECIPES,
 ) -> list:
     """Check a bare list of requests as ``validate_manifest`` checks a manifest's; returns it unchanged.
 
@@ -190,24 +216,31 @@ def validate_requests(
         dumps(requests)
     except JsonFormatError as e:
         raise ck.fail("$.requests" + e.where[1:], e.message) from None
-    _check_requests(ck, requests, capabilities, file)
+    _check_requests(ck, requests, capabilities, file, recipes)
     return requests
 
 
 def _check_requests(
-    ck: Checker, requests: Any, capabilities: Mapping[ModelKey, caps.ModelCapabilities], file: str | None
+    ck: Checker, requests: Any, capabilities: Mapping[ModelKey, caps.ModelCapabilities], file: str | None,
+    recipes: Mapping[str, RecipeSpec],
 ) -> None:
     requests = ck.lst(requests, "$.requests")
 
     kinds_by_id: dict[str, str] = {}
+    given_by_id: dict[str, str] = {}  # what each gives: a picture, a film, a solid, speech
     for i, r in enumerate(requests):
         w = f"$.requests[{i}]"
-        ck.obj(r, w, required=_REQUEST_KEYS, optional=_REQUEST_OPTIONAL)
+        if isinstance(r, dict) and r.get("kind") == made.KIND:
+            ck.obj(r, w, required=("id", "kind", "recipe", "inputs"), optional=("form", "origin", *_CHAIN))
+        else:
+            ck.obj(r, w, required=_REQUEST_KEYS, optional=_REQUEST_OPTIONAL if isinstance(r, dict) and r.get("kind") == "speech"
+                   else (*_REQUEST_OPTIONAL, *_CHAIN))
         rid = ck.asset_id(r["id"], f"{w}.id")
         if rid in kinds_by_id:
             raise ck.fail(f"{w}.id", f"duplicate request id {rid!r}")
         kind = ck.enum(r["kind"], f"{w}.kind", KINDS)
         kinds_by_id[rid] = kind
+        given_by_id[rid] = (made.check_request(ck, r, w, recipes).gives if kind == made.KIND else caps.GIVES[kind])
 
     deps: dict[str, list[str]] = {}
     for i, r in enumerate(requests):
@@ -217,6 +250,11 @@ def _check_requests(
             ck.obj(r["origin"], f"{w}.origin", required=("file", "line"))
             ck.string(r["origin"]["file"], f"{w}.origin.file")
             ck.integer(r["origin"]["line"], f"{w}.origin.line", lo=1)
+        _check_chain(ck, r, w)
+        if kind == made.KIND:
+            takes = recipes[r["recipe"]["name"]].inputs
+            deps[r["id"]] = _check_inputs(ck, r["inputs"], f"{w}.inputs", given_by_id, lambda role: takes[role][0], file)
+            continue
 
         if kind == "speech":
             for key in ("tier", "renditions"):
@@ -257,7 +295,13 @@ def _check_requests(
                     f"{model!r} word timestamps are not usable; request \"timestamps\": \"forced_alignment\"",
                 )
         else:
-            ck.string(spec.get("prompt"), f"{w}.spec.prompt")
+            cond = ck.lst(r.get("conditioning", []), f"{w}.conditioning")
+            if kind not in caps.SOLID_KINDS or "prompt" in spec:
+                ck.string(spec.get("prompt"), f"{w}.spec.prompt")
+            elif not [c for c in cond if isinstance(c, dict) and c.get("role") != "mesh"] and kind != "skeleton":
+                raise ck.fail(f"{w}.spec.prompt", f"a {kind} is made from words or pictures: give a prompt or an input")
+            if kind in ("skeleton", "texture") and [c.get("role") for c in cond if isinstance(c, dict)].count("mesh") != 1:
+                raise ck.fail(f"{w}.conditioning", f"a {kind} is made for one mesh: give it as the input of that role")
             if kind == "video":
                 lo, hi = VIDEO_DURATION_S
                 ck.integer(spec.get("duration_s"), f"{w}.spec.duration_s", lo=lo, hi=hi)
@@ -284,23 +328,70 @@ def _check_requests(
         cond = ck.lst(r.get("conditioning", []), f"{w}.conditioning")
         _check_conditioning(ck, f"{w}.conditioning", kind, (provider, model), cond, model_caps)
 
-        deps[r["id"]] = []
-        for j, item in enumerate(cond):
-            src = item["source"]
-            if src["kind"] != "asset":
-                continue
-            sw = f"{w}.conditioning[{j}].source.id"
-            target = src["id"]
-            if target not in kinds_by_id:
-                raise ck.fail(sw, f"no request {target!r} in this manifest")
-            want = "video" if item["role"] == "reference_video" else "image"
-            if kinds_by_id[target] != want:
-                raise Checker(CONDITIONING_UNSUPPORTED, file).fail(
-                    sw, f"{item['role']} needs an asset of kind {want}; {target!r} is {kinds_by_id[target]}"
-                )
-            deps[r["id"]].append(target)
+        deps[r["id"]] = _check_inputs(ck, cond, f"{w}.conditioning", given_by_id, caps.role_takes, file)
 
     _check_acyclic(ck, deps)
+    _check_steps(ck, requests, deps)
+
+
+def _check_inputs(ck: Checker, items: list, where: str, given: Mapping[str, str], takes: Any, file: str | None) -> list[str]:
+    """The ids of this manifest that a request's inputs name, each checked to be there and to give what its role takes.
+    An asset of the project (``scope``) is in another manifest: its lock is read when the input is needed."""
+    out = []
+    for j, item in enumerate(items):
+        src = item["source"]
+        _check_source(ck, src, f"{where}[{j}].source")
+        if src["kind"] != "asset" or "scope" in src:
+            continue
+        w, target = f"{where}[{j}].source.id", src["id"]
+        if target not in given:
+            raise ck.fail(w, f"no request {target!r} in this manifest")
+        want = takes(item["role"])
+        if given[target] != want:
+            word = {"film": "a video", "picture": "an image", "solid": "a mesh", "speech": "speech"}
+            raise Checker(CONDITIONING_UNSUPPORTED, file).fail(
+                w, f"{item['role']} needs {word[want]}, and {target!r} gives {word[given[target]]}")
+        out.append(target)
+    return out
+
+
+def _check_chain(ck: Checker, r: Mapping[str, Any], w: str) -> None:
+    """What a request says of its place in a chain: whose step it is, how it is approved, how many takes, who asked."""
+    if "asked" in r:
+        made.check_asked(ck, r["asked"], f"{w}.asked")
+    if "for" in r:
+        ck.asset_id(r["for"], f"{w}.for")
+    if "approve" in r and ck.enum(r["approve"], f"{w}.approve", APPROVE) == "on-delivery" and "for" not in r:
+        raise ck.fail(f"{w}.approve", "only a step of a thing (`for`) is bound on delivery; what a film shows is approved by name")
+    if "takes" in r:
+        ck.integer(r["takes"], f"{w}.takes", lo=1, hi=MOST_TAKES)
+        if r["takes"] > 1 and (r["kind"] == made.KIND or r.get("approve") == "on-delivery"):
+            raise ck.fail(f"{w}.takes", "several takes are for a person to choose from: not of a made step, nor of one bound on delivery")
+
+
+def _check_steps(ck: Checker, requests: list, deps: Mapping[str, list[str]]) -> None:
+    """A step (`for`) lies under its thing, which is a made request and no step itself."""
+    by_id = {r["id"]: r for r in requests}
+    for i, r in enumerate(requests):
+        if "for" not in r:
+            continue
+        w, thing = f"$.requests[{i}].for", by_id.get(r["for"])
+        if thing is None or thing["kind"] != made.KIND or "for" in thing:
+            raise ck.fail(w, f"{r['for']!r} is no made request of this manifest that is a thing of its own")
+        if r["id"] not in under(thing["id"], deps):
+            raise ck.fail(w, f"{r['id']!r} is no input of {r['for']!r}, nor of one of its steps")
+
+
+def under(thing: str, deps: Mapping[str, list[str]]) -> set[str]:
+    """Every request that ``thing`` is made from, through all its steps."""
+    seen: set[str] = set()
+    todo = list(deps.get(thing, ()))
+    while todo:
+        x = todo.pop()
+        if x not in seen:
+            seen.add(x)
+            todo.extend(deps.get(x, ()))
+    return seen
 
 
 def _check_acyclic(ck: Checker, deps: dict[str, list[str]]) -> None:

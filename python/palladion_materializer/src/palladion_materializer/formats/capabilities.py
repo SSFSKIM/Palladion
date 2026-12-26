@@ -12,10 +12,24 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Mapping
 
-ROLES = ("first_frame", "last_frame", "reference", "reference_video")
+VIEW_ROLES = ("view_front", "view_left", "view_back", "view_right")
+ROLES = ("first_frame", "last_frame", "reference", "reference_video", "base", *VIEW_ROLES, "mesh")
 FRAME_ROLES = frozenset({"first_frame", "last_frame"})
-REFERENCE_ROLES = frozenset({"reference", "reference_video"})
-IMAGE_ROLES = frozenset({"first_frame", "last_frame", "reference"})
+REFERENCE_ROLES = frozenset({"reference", "reference_video", "base"})
+IMAGE_ROLES = frozenset({"first_frame", "last_frame", "reference", "base", *VIEW_ROLES})
+
+# What a request of each kind gives (a made one what its recipe does), and what an input's role takes.
+SOLID_KINDS = ("mesh", "skeleton", "texture")
+GIVES = {"image": "picture", "video": "film", "speech": "speech", **dict.fromkeys(SOLID_KINDS, "solid")}
+
+
+def role_takes(role: str) -> str:
+    return {"reference_video": "film", "mesh": "solid"}.get(role, "picture")
+
+
+def is_pixels(pin: Mapping[str, Any]) -> bool:
+    """Whether a frozen input is a PNG at a size of its own, whose pixels may be compared; else it is a file as it came."""
+    return "width" in pin
 
 
 @dataclass(frozen=True)
@@ -43,6 +57,10 @@ class ModelCapabilities:
     # on a request that silently drops part of what the manifest asks for. ``None``: no
     # check (the mock).
     spec_fields: Mapping[str, str] | None = None
+    # Whether files go to it as they are, never scaled or written anew (a mesh, a picture whose transparency counts).
+    # A frame of the scene is then drawn at ``input_size``.
+    as_is: bool = False
+    input_size: tuple[int, int] = (1024, 1024)
 
 
 SPEECH_RENDITIONS = MappingProxyType({"final": MappingProxyType({"output_format": "pcm_24000"})})
@@ -77,7 +95,7 @@ SPEECH_FIELDS = MappingProxyType({**_BASE_FIELDS, "voice": "string", "text": "st
 _SPEECH = ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED,
                             spec_fields=SPEECH_FIELDS)
 _GPT_IMAGE = ModelCapabilities(
-    kind="image", max_inputs={"reference": 16}, renditions=IMAGE_RENDITIONS, allowed_renditions=IMAGE_ALLOWED,
+    kind="image", max_inputs={"reference": 16, "base": 1}, renditions=IMAGE_RENDITIONS, allowed_renditions=IMAGE_ALLOWED,
     spec_fields=IMAGE_FIELDS,
 )
 
@@ -124,5 +142,7 @@ def output_size(model_caps: ModelCapabilities, spec: Mapping[str, Any], renditio
     if isinstance(res, str) and res.endswith("p") and res[:-1].isdigit():
         h = int(res[:-1])
         return (_even(h * aw / ah), h) if aw >= ah else (h, _even(h * ah / aw))
+    if model_caps.as_is:
+        return model_caps.input_size
     long = model_caps.image_long_side
     return (long, _even(long * ah / aw)) if aw >= ah else (_even(long * aw / ah), long)

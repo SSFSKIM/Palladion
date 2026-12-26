@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS attempts (
   max_processing_s INTEGER,        -- how long an unknown outcome keeps its concurrency slot
   not_created INTEGER NOT NULL DEFAULT 0,  -- FAILED on proof nothing was created: no take (rule 4)
   entry BLOB,                      -- the entry bytes recorded when LOCKED (adoption reads them)
-  created_at TEXT NOT NULL, submitted_at TEXT, updated_at TEXT NOT NULL
+  created_at TEXT NOT NULL, submitted_at TEXT, updated_at TEXT NOT NULL,
+  extra TEXT                       -- a chain's words on it, tools, machine, sheet (an older ledger gains the column on open)
 );
 CREATE INDEX IF NOT EXISTS attempts_asset ON attempts (project, scene, asset, tier, state);
 CREATE INDEX IF NOT EXISTS attempts_state ON attempts (state);
@@ -123,9 +124,15 @@ CREATE TABLE IF NOT EXISTS scene_locks (
   project TEXT NOT NULL, scene TEXT NOT NULL, lock_dir TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (project, scene)
 );
+CREATE TABLE IF NOT EXISTS declared (
+  -- what each asset of a project was declared as, by the bytes of the declaring script and the scene that read it:
+  -- one script that says two things to two scenes would buy one asset twice
+  project TEXT NOT NULL, scene TEXT NOT NULL, script TEXT NOT NULL, asset TEXT NOT NULL,
+  request_hash TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY (project, scene, script, asset)
+);
 """
 
-_JSON_COLUMNS = ("identity", "call", "go_ahead", "provider_ids", "media", "speech", "approval", "rejection", "resolution")
+_JSON_COLUMNS = ("identity", "call", "go_ahead", "provider_ids", "media", "speech", "approval", "rejection", "resolution", "extra")
 PENDING, DONE, BLOCKED, REPLACED = "pending", "done", "blocked", "replaced"
 
 
@@ -278,6 +285,8 @@ class Reservation:
     max_in_flight: int | None
     regenerate: bool = False
     max_processing_s: int | None = None
+    takes: int = 1  # how many candidates there are to be to choose from
+    extra: Mapping[str, Any] | None = None
 
 
 class Ledger:
@@ -305,6 +314,8 @@ class Ledger:
                     self._check_schema()
                     for stmt in filter(None, (s.strip() for s in _SCHEMA.split(";"))):
                         self.db.execute(stmt)
+                    if "extra" not in {c[1] for c in self.db.execute("PRAGMA table_info(attempts)")}:
+                        self.db.execute("ALTER TABLE attempts ADD COLUMN extra TEXT")
                     self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             except LedgerSchemaError:
                 self.db.close()
@@ -365,7 +376,7 @@ class Ledger:
     def _row(r: sqlite3.Row | None) -> Row | None:
         if r is None:
             return None
-        d = dict(r)
+        d = {"extra": None, **dict(r)}  # a ledger opened to be read may lack the column
         for c in _JSON_COLUMNS:
             if d.get(c) is not None:
                 d[c] = json.loads(d[c])
@@ -611,7 +622,7 @@ class Ledger:
                         "project=? AND scene=? AND asset=? AND submission_hash=? AND state=?",
                         (*key, r.submission_hash, state),
                     )
-                    if rows:
+                    if rows and (state == LOCKED or len(rows) >= r.takes):
                         return outcome(rows[-1])
             # Rule 4, as a high-water mark shared by every checkout of the ledger: the
             # greatest ordinal any attempt that counts carries (it reached SUBMITTING and
@@ -658,19 +669,39 @@ class Ledger:
             cur = db.execute(
                 """INSERT INTO attempts (client_request_id, project, scene, asset, tier, kind, provider, model,
                    account, account_label, period, request_hash, submission_hash, identity, call, ordinal, state, owner,
-                   lock_dir, lock_base, go_ahead, estimate_amount, estimate_unit, max_processing_s, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   lock_dir, lock_base, go_ahead, estimate_amount, estimate_unit, max_processing_s, created_at, updated_at, extra)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (client_id, *key, r.tier, r.kind, r.provider, r.model, r.account, r.account_label, period_of(at),
                  r.request_hash, r.submission_hash, jdump(r.identity), jdump(call), count + 1, RESERVED,
                  self.owner.token, r.lock_dir, r.lock_base, jdump(go_ahead) if go_ahead else None,
-                 r.estimate[0], r.estimate[1], r.max_processing_s, at, at),
+                 r.estimate[0], r.estimate[1], r.max_processing_s, at, at, jdump(r.extra) if r.extra else None),
             )
             self._event(db, cur.lastrowid, None, RESERVED)
             faults.point(f"{RESERVED}:before-commit")
         faults.point(f"{RESERVED}:after-commit")
         return New(self.get(cur.lastrowid))
 
+    def highest(self, row: Row) -> int:
+        """The highest ordinal among the attempts of a row's asset and tier that count, its own included."""
+        top = self.db.execute(
+            "SELECT MAX(ordinal) FROM attempts WHERE project=? AND scene=? AND asset=? AND tier=? AND submitted_at IS NOT NULL"
+            " AND NOT (state = ? AND not_created = 1)", (row.project, row.scene, row.asset, row.tier, FAILED)).fetchone()[0]
+        return max(top or 0, row.ordinal)
+
     # --- records --------------------------------------------------------------------
+
+    def declare(self, project: str, scene: str, script: str, by: str, requests: Mapping[str, str]) -> dict[str, str]:
+        """Records what the project's script, by its bytes, declares when ``by`` reads it; returns the assets that it
+        declared otherwise to another scene, each with that scene."""
+        with self.tx() as db:
+            other = {}
+            for asset, rhash in requests.items():
+                db.execute("INSERT OR IGNORE INTO declared VALUES (?,?,?,?,?,?)", (project, scene, script, asset, rhash, by))
+                was, who = db.execute("SELECT request_hash, by FROM declared WHERE project=? AND scene=? AND script=? AND asset=?",
+                                      (project, scene, script, asset)).fetchone()
+                if was != rhash:
+                    other[asset] = who
+            return other
 
     def add_go_ahead(self, project: str, scene: str, asset: str, request_hash: str, rendition: Mapping[str, Any], by: str) -> dict:
         at = now()
@@ -723,7 +754,7 @@ class Ledger:
                 {"provider": row.provider, "account": row.account, "period": row.period, "states": {}, "settled": {}, "reserved": {}},
             )
             g["states"][row.state] = g["states"].get(row.state, 0) + 1
-            if row.cost_amount is not None and row.state not in (FAILED, ABANDONED):
+            if row.cost_amount is not None and row.state != ABANDONED:
                 g["settled"][row.cost_unit] = str(Decimal(g["settled"].get(row.cost_unit, "0")) + Decimal(row.cost_amount))
             elif row.state in (SUBMITTING, SUBMITTED, UNKNOWN):
                 g["reserved"][row.estimate_unit] = str(Decimal(g["reserved"].get(row.estimate_unit, "0")) + Decimal(row.estimate_amount))

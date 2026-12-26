@@ -103,6 +103,7 @@ class Build:
     report: dict
     package: Path | None = None  # <out>/<stem>.pldn after a status 0
     output: str = ""  # the end of the script's standard error
+    project_manifest: dict | None = None  # project-requests.json: all that the project's own script declares
     manifest_id: str | None = None  # sha256_id of requests.json's bytes as read (``manifest``'s)
 
     @property
@@ -147,7 +148,7 @@ class ScriptBuilder:
     def build(self) -> Build:
         self.builds += 1
         self.out.mkdir(parents=True, exist_ok=True)
-        for name in ("report.json", "requests.json"):  # what is read is this build's alone
+        for name in ("report.json", "requests.json", "project-requests.json"):  # what is read is this build's alone
             (self.out / name).unlink(missing_ok=True)
         one = ["--scene", self.scene] if self.scene is not None else []
         proc = subprocess.run([self.python, str(self.script), "--build", "--out", str(self.out), *one, *self.args],
@@ -157,9 +158,10 @@ class ScriptBuilder:
             report = json.loads((self.out / "report.json").read_text())
         except FileNotFoundError:
             report = {}
-        manifest = manifest_id = None
+        manifest = manifest_id = project = None
         if proc.returncode in (EXIT_OK, EXIT_UNBOUND):
             manifest, manifest_id = _read_manifest(self.out / "requests.json")
+            project, _ = _read_manifest(self.out / "project-requests.json")
             if self.scene is not None and manifest:
                 mine = self.script.with_name(f"{self.script.stem}.{self.scene}.lock")
                 its = (report.get("requests") or {}).get("lock_dir")
@@ -173,7 +175,7 @@ class ScriptBuilder:
         package = Path(built[-1]["package"]) if proc.returncode == EXIT_OK and built else None
         if package is not None and not package.is_file():  # reported, then moved or removed: not a package
             package = None
-        return Build(proc.returncode, manifest, report, package, _tail(proc.stderr), manifest_id)
+        return Build(proc.returncode, manifest, report, package, _tail(proc.stderr), project, manifest_id)
 
 
 @dataclass(frozen=True)

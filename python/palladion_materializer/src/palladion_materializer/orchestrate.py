@@ -34,16 +34,74 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from .blobstore.remote import RemoteError
-from .codes import MaterializerError
+from .codes import ASSET_SCOPE_CONFLICT, PROJECT_MISMATCH, MaterializerError
 from .conditioning import FrameSource
-from .core import RETRYABLE, Materializer, Outcome, bindings
+from .core import RETRYABLE, Materializer, Outcome, Report, bindings, depends_on
 from .engine import EXIT_OK, EXIT_UNBOUND, Build
 from .formats.drift import SpeechDrift, speech_requests
 from .formats.lockfile import LockDirectory
-from .formats.manifest import validate_manifest
+from .formats.manifest import KINDS, request_hash, under, validate_manifest
+from .formats.lockfile import lock_dir_for
+from .formats.project import assets_script, project_of_directory
 
 # Outcomes of the speech step after which the request is bound in this checkout.
 _BOUND = frozenset({"locked", "adopted"})
+_DONE = _BOUND | {"candidate"}  # and of generation: nothing is left but to choose
+
+
+@dataclass
+class _Shared:
+    """The project's own assets, as one scene's build uses them: what the project's script declares, all of it, and
+    the ids that this scene shows."""
+
+    manifest: dict
+    scene: dict
+    uses: list[str]
+    lock_dir: Path
+    materializer: Materializer
+
+    @classmethod
+    def of(cls, b: Build, m: Materializer, lock_dir: str | os.PathLike[str]) -> "_Shared | None":
+        if b.project_manifest is None or b.manifest is None:
+            return None
+        manifest = validate_manifest(b.project_manifest, m.capabilities)
+        own = assets_script(project_of_directory(Path(os.path.realpath(lock_dir)).parent).root)
+        if own is None or own.stem != manifest["scene"]:
+            raise MaterializerError(PROJECT_MISMATCH, f"the build declares assets of the project in {manifest['scene']}.py, and "
+                                    f"palladion.json names {own.name if own else 'no script of its assets'}")
+        return cls(manifest, b.manifest, list(b.manifest.get("uses", ())), lock_dir_for(own), m)
+
+    def check(self) -> None:
+        """Before anything is spent in either scope: no id is both's, and the script says the same to every scene."""
+        ids = {r["id"] for r in self.manifest["requests"]}
+        if both := sorted(ids & {r["id"] for r in self.scene["requests"]}):
+            raise MaterializerError(ASSET_SCOPE_CONFLICT, f"{', '.join(both)}: declared by {self.manifest['scene']}.py for the "
+                                    f"project and by scene {self.scene['scene']}; give the scene's another id", ids=tuple(both))
+        if lost := sorted(set(self.uses) - ids):
+            raise MaterializerError(PROJECT_MISMATCH, f"{', '.join(lost)}: used, and not declared by {self.manifest['scene']}.py",
+                                    ids=tuple(lost))
+        if (d := self.manifest.get("declared")) is not None:
+            other = self.materializer.ledger.declare(self.manifest["project"], self.manifest["scene"], d["script"], d["by"],
+                                                     {r["id"]: request_hash(r) for r in self.manifest["requests"]})
+            if other:
+                rid, who = next(iter(sorted(other.items())))
+                raise MaterializerError(PROJECT_MISMATCH, f"{self.manifest['scene']}.py declares {rid} otherwise in scene {d['by']} than "
+                                        f"in scene {who}: an asset of the project is the same in every scene, so nothing in it may "
+                                        "depend on the scene that reads it", ids=tuple(sorted(other)))
+
+    def needed(self) -> set[str]:
+        """What this scene uses and all that it is made from."""
+        deps = depends_on(self.manifest)
+        return {x for i in self.uses for x in (i, *under(i, deps))}
+
+    def speech(self) -> dict[str, str]:
+        needed = self.needed()
+        return {i: h for i, h in speech_requests(self.manifest).items() if i in needed}
+
+    def materialize(self, kinds: list[str]) -> Report:
+        needed = self.needed()  # a step is named by its thing alone, so that one which stands costs nothing
+        ids = [r["id"] for r in self.manifest["requests"] if r["id"] in needed and "for" not in r]
+        return self.materializer.materialize(self.manifest, self.lock_dir, ids=ids, kinds=kinds) if ids else Report()
 
 
 class Builder(Protocol):
@@ -144,6 +202,10 @@ def run(
         b = builder.build()
         try:
             current = speech_requests(validate_manifest(b.manifest, materializer.capabilities)) if b.manifest else {}
+            shared = _Shared.of(b, materializer, lock_dir)
+            if shared is not None:
+                shared.check()
+                current.update(shared.speech())
         except MaterializerError as e:  # an asset ring (CONDITIONING_CYCLE), a manifest the formats refuse
             log.code = e.code
             return log.stop(f"{e.code}: {e.message}", list(e.ids))
@@ -176,7 +238,10 @@ def run(
                             "lock directory or blob store than the materializer writes", stuck)
         if not b.unbound:
             return log.stop(f"build {len(log.builds)} exited with the unbound status naming no request")
-        rep = materializer.materialize(b.manifest, lock_dir, kinds=["speech"])
+        rep = shared.materialize(["speech"]) if shared is not None else Report()
+        its = materializer.materialize(b.manifest, lock_dir, kinds=["speech"])
+        rep.outcomes += its.outcomes
+        rep.walked += its.walked
         log.step("speech", outcomes=[o.as_json() for o in rep.outcomes], walked=[o.as_json() for o in rep.walked])
         open_ = [o for o in rep.outcomes if o.outcome not in _BOUND]
         if open_:
@@ -197,25 +262,34 @@ def run(
         log.unused.append(item)
         log.step("unused", **item)
 
-    generation = [r for r in (b.manifest or {}).get("requests", []) if r["kind"] in ("image", "video")]
+    calls = [k for k in KINDS if k != "speech"]
+    if shared is not None:  # the project's assets first: a scene's own may be made from them
+        rep = shared.materialize(calls)
+        log.step("generation", scope="project", outcomes=[o.as_json() for o in rep.outcomes], walked=[o.as_json() for o in rep.walked])
+        waiting = [o for o in rep.outcomes if o.code or o.outcome not in _DONE]
+        if waiting:
+            return log.stop("the project's assets are not done", [o.asset for o in waiting], waiting)
+    generation = [r for r in (b.manifest or {}).get("requests", []) if r["kind"] in calls]
     if generation:
         # A frame source of this build's package alone: a new one for every run's last build.
         if frames is not None:
             materializer.conditioner.frame_source = frames(b.package) if b.package is not None else None
         try:
-            rep = materializer.materialize(b.manifest, lock_dir, kinds=["image", "video"], bound_before=lock_before)
+            rep = materializer.materialize(b.manifest, lock_dir, kinds=calls, bound_before=lock_before)
         except MaterializerError as e:  # CONDITIONING_CYCLE, a project check: refused before anything is spent
             log.code = e.code
             return log.stop(f"{e.code}: {e.message}", list(e.ids))
         log.step("generation", outcomes=[o.as_json() for o in rep.outcomes], walked=[o.as_json() for o in rep.walked])
         _unused_videos(log, b, lock, materializer, rep.outcomes)
-        waiting = [o for o in rep.outcomes if o.code or o.outcome not in ("locked", "adopted", "candidate")]
+        waiting = [o for o in rep.outcomes if o.code or o.outcome not in _DONE]
         if waiting:
             return log.stop("generation is not done", [o.asset for o in waiting], waiting)
     # A clone builds from the lock: the remote holds what it names (C6-D7). No lock names nothing.
     if materializer.remote is not None and lock.header_path.is_file():
         try:
             pushed = materializer.lock_push(lock_dir)
+            if shared is not None and LockDirectory(shared.lock_dir).header_path.is_file():
+                pushed = sorted({*pushed, *materializer.lock_push(shared.lock_dir)})
         except MaterializerError as e:  # LOCK_BLOB_MISSING: a blob in neither the store nor the remote
             log.code = e.code
             return log.stop(f"{e.code}: {e.message}", list(e.ids))
