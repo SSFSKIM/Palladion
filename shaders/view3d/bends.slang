@@ -114,7 +114,8 @@ bool onLine(uint2 t) {
     if (close != 0u) return true;
     [ForceUnroll] for (uint r = 0u; r < 9u; ++r) {
         uint other = 0u;
-        [ForceUnroll] for (uint n = max(r, 1u) - 1u; n <= min(r + 1u, 8u); ++n) other |= reversebits(rows[8u - n]) >> 23;
+        [ForceUnroll] for (uint n = 0u; n < 3u; ++n)
+            if (r + n >= 1u && r + n <= 9u) other |= reversebits(rows[9u - r - n]) >> 23;
         if ((rows[r] & (other | other << 1 | other >> 1)) != 0u) return true;
     }
     return false;
