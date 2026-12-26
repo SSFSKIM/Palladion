@@ -603,6 +603,8 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> card_roots;
   std::shared_ptr<const std::vector<detail::StillTimes>> card_times;  // when what each shows changes, in its own space
   std::vector<std::uint32_t> lights;
+  std::vector<std::uint32_t> cutters;
+  std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
   /// The Footage nodes, each with what is made again where its picture is another: by draw_slot and picture_slot, all that
   /// a step which follows it writes. A frame shows the picture of its opening at every step, and what is kept of a

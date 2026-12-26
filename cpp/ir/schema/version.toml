@@ -72,5 +72,8 @@
 #     In the finish a veil of light and darker corners: Glare and Vignette, and a snapshot's; a point of light:
 #     DensityKind.Point.
 #     And where the edges of what moves in 3D are developed place by place: PresetSettings.moving_places (preset.fbs).
-version = 70
-fingerprint = "cf365e60fab163a650d466375ab09f7942e13a3577057667b54c8e9df76de635"
+# 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
+#     high and detail.
+# 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
+version = 72
+fingerprint = "7a13f6282fe83a0bd6ac3561fc35fdfd99548bd8c87ce27ee5d937e380970c40"

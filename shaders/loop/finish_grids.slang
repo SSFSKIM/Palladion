@@ -2,6 +2,7 @@
 // coarse grid is read from a finer one. They are two modules because Metal gives every kernel of a module all of its memory of a group.
 #pragma once
 import palladion.graph.forms;
+import palladion.gpu.push;
 
 static const int PAD = 2;
 static const uint REACH = 12u;

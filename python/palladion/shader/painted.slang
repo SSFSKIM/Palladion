@@ -47,7 +47,13 @@ void follow(float3 base, float3 lamp, float3 shade, out float3 c[4]) {
 Answer painted(Look p, MaterialPoint at, Arriving light, Amount lit, float3 lamp) {
     Amount s = p.fill + (1.0 - p.fill) * lit - 1.4 * p.fill * (1.0 - light.open);
     if (p.grain > 0.0) s = s + p.grain * (0.9 * grainOf(at, 0.035) + 0.35 * grainOf(at, 0.012));
-    if (p.count > 1u) {
+    float edges[3] = { p.edges[0], p.edges[1], p.edges[2] };
+    uint count = p.count;
+    if (at.insideGiven) {  // of a cut face: in place of its own colours what follows from the one that is stated
+        if (count > 1u) edges = { 0.22, 0.36, 0.84 };
+        count = 0u;
+    }
+    if (count > 1u) {
         float3 c = p.colors[0];
         for (uint k = 1u; k < kMost; ++k)
             if (k < p.count) c = mixed(c, p.colors[k], step(s, p.edges[k - 1u], p.softness));
@@ -55,9 +61,9 @@ Answer painted(Look p, MaterialPoint at, Arriving light, Amount lit, float3 lamp
     }
     float3 of[4];
     const float top = max(lamp.r, max(lamp.g, lamp.b));
-    follow(p.count == 1u ? p.colors[0] : at.base, top > 0.0 ? max(lamp / top, 0.0) : float3(1.0), p.shade, of);
+    follow(count == 1u ? p.colors[0] : at.base, top > 0.0 ? max(lamp / top, 0.0) : float3(1.0), p.shade, of);
     float3 c = of[0] * lerp(0.66, 1.0, smoothstep(0.15, 0.9, light.open.value));  // the shade deepens where things close it in
-    for (uint k = 1u; k < 4u; ++k) c = mixed(c, of[k], step(s, p.edges[k - 1u], p.softness));
+    for (uint k = 1u; k < 4u; ++k) c = mixed(c, of[k], step(s, edges[k - 1u], p.softness));
     return shown(c);
 }
 
