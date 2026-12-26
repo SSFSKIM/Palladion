@@ -26,11 +26,13 @@ Surface throughSurface(ThroughEntry e, uint index) {
     return s;
 }
 #ifdef PAINTED_POINTS
-// What arrives at it: as much as at its pixel's nearest of its class, where it is on that; and else all.
+// What arrives at it: as much as at its pixel's nearest of its class, where it is on that; and else all. At a place that it states,
+// as much as there, on whatever it is: of that surface's lamps the class's own say where their shares are, as the view's have none.
 Arriving throughArriving<let Longer : bool>(int2 p, Surface s, MaterialPoint at, LitSpot spot, uint uses, uint named, uint* to, uint lamps, inout Varied varied, inout bool fits) {
     Lit* lit = litOf(SHADED);
     const Chunk chunk = chunkOf(SHADED, s.triangle);
     const uint glass = (chunk.looks & kFlagGlass) != 0u ? 1u : 0u;
+    if ((lit->kinds & kFrontLit << glass) != 0u) spot.told = litOfFront(lit, glass);
     Surface found;
     const TrianglesOf whose = {};
     if ((lit->kinds & kFrontLit << glass) != 0u && frontSurface(frontOf(lit)->surfaces[glass], lit->camera, whose, p, chunk.draw, s.samples, at.position, found))

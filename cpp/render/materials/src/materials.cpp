@@ -259,10 +259,11 @@ U widest(const FrameData& d) {
   return words;
 }
 
+constexpr Bytes kMostStated = shadows::placed::kMostPlaces - 64;
 // Of places that shaders state: a guess at first, some hundred pixels to a mark.
 Bytes stated_room(const SizeContext& c) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min<Bytes>((std::max<Bytes>(c.learned[3].value_or(std::max<Bytes>(pixels / 64, 4096)), 1) + 63) / 64 * 64, shadows::placed::kMostPlaces - 64);
+  return std::min<Bytes>((std::max<Bytes>(c.learned[3].value_or(std::max<Bytes>(pixels / 64, 4096)), 1) + 63) / 64 * 64, kMostStated);
 }
 
 Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
@@ -346,6 +347,8 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   const U stated = places_of(node);
   const Bytes places = stated ? stated_room(c) : 0;
   if (stated) s.slots.push_back(places_bytes(places));
+  if (stated && c.slot_bytes_limit && s.slots.back() > c.slot_bytes_limit)
+    s.error = "painted surfaces' shaders state " + std::to_string(places) + " places at which they are lit (ILitAtPlace), more than a buffer of this machine holds; state one for a mark and not one for each pixel";
   if (stated & view3d::PlacesInShadow) {
     const auto& description = *d.view().source;
     const Bytes groups = shadows::placed::groups(*description.scene3);
@@ -821,6 +824,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   gpu::BumpCounterWords fragments;
   std::memcpy(&fragments, told.data() + sizeof pool / sizeof(U), sizeof fragments);
   if (fragments.capacity) judged(2, fragments.overflowed(gpu::BumpForm::Guarded), fragments.demand(gpu::BumpForm::Guarded));
+  // Of the most there can be: nothing more to learn, and in the author's words.
+  if (last[PlacesRoom] >= kMostStated && last[PlacesNeeded] > last[PlacesRoom]) j.exceeded("places at which painted surfaces' shaders say they are lit (ILitAtPlace)", last[PlacesRoom], last[PlacesNeeded]);
   if (last[PlacesRoom]) judged(3, last[PlacesNeeded] > last[PlacesRoom], last[PlacesNeeded]);
   if (last[FurtherRoom]) judged(last[PlacesRoom] ? 4 : 3, last[FurtherNeeded] > last[FurtherRoom], last[FurtherNeeded]);
   if (last[RestNeeded]) j.overflowed(2, last[RestNeeded]);  // what it did need where it had the room, nobody counts
