@@ -124,20 +124,28 @@ engine.composite                                           ← world2d on a port
 
 **Over the shutter:** the average over the whole open interval, with no gap that shows, no change of sharpness at a tile's edge, and none in time when a movement starts slowly. The layers are laid on one another at each moment and the results are averaged, as the root's rule on coverage and backdrop asks. Averaged each alone first, two pieces of scenery that meet at an edge and move together would let the background through along it, up to a quarter of its light. So all smeared layers in a pixel share the same parts of the interval; inside a part each may be averaged alone. *Advisory:* one count of reads for a layer in a frame, two at least once anything moves, about two a pixel of its fastest movement in view for short streaks and one for long ones, at the middles of equal parts; for streaks longer than about 32 pixels, reads stretched along the movement and not across it.
 
-**Known miss: fast turns and strongly bent paths** (2026-12-26). A tile of 16 × 16 pixels reads one straight grid along its own movement, so where the path bends or turns inside the tile, streaks break at the tiles' edges and thin lines are read beside where they run. It is seen in motion on lettering that turns quickly. Measured in a CPU model of the laying against the average of many exact instants, on a lettered card at 640 × 384, shutter 180 degrees, in codes of 255:
+**What it is off by, and the known miss: fast turns and strongly bent paths** (2026-12-26). Each half of the open shutter is read as one straight line, so where a path bends inside a half, streaks stand beside where they run, and break where one tile of 16 × 16 pixels meets the next. Smaller tiles don't help: at 8 and 4 pixels the errors below stay as large.
+
+A camera that travels gives straight paths. The engine's frames at 1080p, shutter 180 degrees, against every pixel by itself at 128 instants, on a lettered sheet with hatching and hairlines at three distances (codes of 255: mean, 99.9th percentile, most):
+
+| The camera | mean | 99.9 % | most | seen at true size |
+|---|---|---|---|---|
+| pans, eased, 3.5 units in 2 s | .05 to .06 | 1.3 to 3.1 | 8 | nothing |
+| dollies slowly, eased, 3 units in 3 s | .13 to .14 | 6.7 to 8.3 | 48 | nothing |
+| dollies and pans at once, near its fastest | .17 to .18 | 17 to 18 | 51 | ink that lies along the movement is a little too dark in places, only beside the exact picture |
+
+Turns and bends, in a CPU model of the laying on a lettered card at 640 × 384, against the average of many exact instants:
 
 | Movement during the open shutter | mean | 99.9 % | most |
 |---|---|---|---|
-| pan of 40 pixels, straight | .53 | 6.4 | 12 |
-| dolly of 1 % | .66 | 29 | 61 |
 | hand-held, 12 pixels, bent by half a pixel | 1.5 | 21 | 33 |
-| eased pan of 45 pixels, bent by .6 | 1.0 | 23 | 35 |
+| pan of 45 pixels, bent sideways by .6 | 1.0 | 23 | 35 |
 | turn of 6 degrees | 1.1 | 17 | 50 |
 | close pass, 40 % nearer, 250 pixels | 3.3 | 49 | 63 |
 | turn of 20 degrees | 5.5 | 65 | 94 |
 | arc of 80 pixels, strongly bent | 9.3 | 76 | 103 |
 
-The straight pan is at the bar of 2 and 6; the others miss it at the 99.9th percentile. The form that replaces it reads along each pixel's own path.
+Slow dollies and what lies along a movement miss the bar of 6 at the 99.9th percentile by a little, turns and arcs by much. The form that replaces it reads along each pixel's own path.
 
 ![A lettered card that turns by 20 degrees while the shutter is open: exact, as laid today, and the difference](../ledgers/c4-world-layers/turning-card.png)
 
