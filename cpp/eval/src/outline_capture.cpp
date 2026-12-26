@@ -370,19 +370,23 @@ void SceneEvaluator::Impl::make_outline(std::uint32_t k) const {
       });
     for (std::size_t i = 0; i < t.ends(); ++i) t.check_finite(i);
     if (t.ends() == 1) memo.ends[1] = memo.ends[0];
+    const Affine& w = memo.way;
+    const double det = w[0] * w[3] - w[1] * w[2];
+    // The scene's origin in the drawing node's coordinates, far from their own where the node turned or grew about a middle
+    // far out, as that of a graph with a pole is.
+    std::array<double, 2> origin{(w[2] * w[5] - w[3] * w[4]) / det, (w[1] * w[4] - w[0] * w[5]) / det};
+    if (!std::isfinite(origin[0]) || !std::isfinite(origin[1])) origin = {};
     curve::Aligned pair;
     try {
       const auto rule = t.o.capture->rule() == S::MorphRule::Topology ? curve::MorphRule::Topology : curve::MorphRule::Manim;
       pair = curve::align(memo.ends[0].points, memo.ends[1].points, rule, memo.ends[0].pieces, memo.ends[1].pieces,
-                          memo.ends[0].widths, memo.ends[1].widths);
+                          memo.ends[0].widths, memo.ends[1].widths, origin);
     } catch (const std::invalid_argument& error) {
       t.refuse(outline_name(t.comp, t.o) + "'s two ends do not pair (" + error.what() + ")");
     }
     const std::uint32_t rows = std::uint32_t(pair.source.size() / 2), columns = t.o.capture->turned() ? 8 : 4;
     memo.matrix.resize(std::size_t(rows) * columns);
     // A quarter turn counterclockwise in the scene, in the drawing node's coordinates: inverse(W) J W.
-    const Affine& w = memo.way;
-    const double det = w[0] * w[3] - w[1] * w[2];
     if (columns == 8 && (det == 0 || !std::isfinite(det)))
       t.refuse(outline_name(t.comp, t.o) + " goes along an arc, which has no place in the coordinates of a node that is "
                                            "flattened at its start (its transform in the plane has no inverse there)");

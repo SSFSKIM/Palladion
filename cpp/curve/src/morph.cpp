@@ -27,6 +27,7 @@ using Points = std::vector<double>;  // x, y interleaved
 bool close(double a, double b) { return std::fabs(a - b) <= 1e-6 + 1e-5 * std::fabs(b); }
 // VMobject.consider_points_equals(a, b) on points whose z is zero.
 bool points_equal(const double* a, const double* b) { return close(a[0], b[0]) && close(a[1], b[1]); }
+using About = std::array<double, 2>;  // where how far out a point lies is measured from
 
 struct Range {
   std::size_t begin = 0, end = 0;  // in curves
@@ -49,8 +50,9 @@ struct Drawn {
   bool null = false;  // a point in place of a shape, or of a subpath
   std::vector<std::size_t> first;  // each curve's first piece, and past the last one's end
   bool cut = false;                // some curve is more than one piece
+  About about{};
 
-  Drawn(std::span<const double> p, std::span<const std::uint32_t> pieces, const char* what) : points(p) {
+  Drawn(std::span<const double> p, std::span<const std::uint32_t> pieces, const char* what, About about) : points(p), about(about) {
     const std::size_t n = p.size() / 8;
     first.push_back(0);
     if (pieces.empty())
@@ -61,8 +63,13 @@ struct Drawn {
     }
     bool fits = first.back() == n && std::find(pieces.begin(), pieces.end(), 0u) == pieces.end();
     for (std::size_t k = 0; fits && k < size(); ++k)
-      for (std::size_t j = first[k] + 1; j < first[k + 1]; ++j) fits = points_equal(&p[8 * j - 2], &p[8 * j]);
+      for (std::size_t j = first[k] + 1; j < first[k + 1]; ++j) fits = same(&p[8 * j - 2], &p[8 * j]);
     if (!fits) throw std::invalid_argument(std::string("morph: the ") + what + "'s pieces do not add up to its curves");
+  }
+  /// points_equal, about `about`.
+  bool same(const double* a, const double* b) const {
+    const double p[2] = {a[0] - about[0], a[1] - about[1]}, q[2] = {b[0] - about[0], b[1] - about[1]};
+    return points_equal(p, q);
   }
   std::size_t size() const { return first.size() - 1; }
   const double* start(std::size_t k) const { return &points[8 * first[k]]; }
@@ -76,7 +83,7 @@ std::vector<Range> subpaths_of(const Drawn& p) {
   std::vector<Range> out;
   std::size_t begin = 0;
   for (std::size_t k = 1; k < p.size(); ++k) {
-    if (!points_equal(p.end(k - 1), p.start(k))) {
+    if (!p.same(p.end(k - 1), p.start(k))) {
       out.push_back({begin, k});
       begin = k;
     }
@@ -98,7 +105,9 @@ Range without_end(const Drawn& p, Range r, Same same) {
   return r;
 }
 // Manim's (its issue 1959), by its tolerance for equal points.
-Range without_useless_end(const Drawn& p, Range r) { return without_end(p, r, points_equal); }
+Range without_useless_end(const Drawn& p, Range r) {
+  return without_end(p, r, [&](const double* a, const double* b) { return p.same(a, b); });
+}
 
 // Part `at` of the `divisions` equal ones of a cubic, by manim.utils.bezier.subdivide_bezier: its subdivision matrix
 // (integers over divisions cubed) times the points.
@@ -162,7 +171,7 @@ void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& p
   bool closed = true;
   for (int s = 0; s < 2; ++s) {
     const Part &first = parts[s].front(), &last = parts[s].back();
-    closed = closed && points_equal(shape[s]->start(first.curve), shape[s]->end(last.curve));
+    closed = closed && shape[s]->same(shape[s]->start(first.curve), shape[s]->end(last.curve));
   }
   out.verbs.push_back(std::uint8_t(Verb::Move));
   for (std::size_t k = 0; k < parts[0].size(); ++k) {
@@ -210,7 +219,7 @@ Aligned align_manim(const Drawn& source, const Drawn& target, Origins& from) {
   }
   // A shape with no points becomes one null curve at its centre, which for no points is the origin.
   const std::array<double, 8> origin{};
-  Drawn nothing(origin, {}, "null curve");
+  Drawn nothing(origin, {}, "null curve", {});
   nothing.null = true;
   for (const Drawn*& side : shape)
     if (side->size() == 0) side = &nothing;
@@ -228,7 +237,7 @@ Aligned align_manim(const Drawn& source, const Drawn& target, Origins& from) {
       }
       const double* at = shape[s]->end(shape[s]->size() - 1);
       for (std::size_t j = 0; j < 8; ++j) last[j] = at[j % 2];
-      pair[s] = &null.emplace(last, std::span<const std::uint32_t>{}, "null curve");
+      pair[s] = &null.emplace(last, std::span<const std::uint32_t>{}, "null curve", shape[s]->about);
       null->null = true;
       r[s] = {0, 1};
     }
@@ -463,7 +472,7 @@ Shape shape_of(const Drawn& p) {
     // start it was given, which may differ within the tolerance. Turned round, that start would
     // become an end and be drawn.
     for (std::size_t k = 8; k + 8 <= c.pts.size(); k += 8) c.pts[k] = c.pts[k - 2], c.pts[k + 1] = c.pts[k - 1];
-    c.closed = points_equal(&c.pts[0], &c.pts[c.pts.size() - 2]);
+    c.closed = p.same(&c.pts[0], &c.pts[c.pts.size() - 2]);
     measure(c);
     s.box.add(c.box);
     if (c.closed) s.closed_area = s.closed_area + c.area;
@@ -1076,14 +1085,14 @@ int orientation(const double* a, const double* b, const double* c) {
 
 Aligned align(std::span<const double> source, std::span<const double> target, MorphRule rule,
               std::span<const std::uint32_t> source_pieces, std::span<const std::uint32_t> target_pieces,
-              std::span<const double> source_widths, std::span<const double> target_widths) {
+              std::span<const double> source_widths, std::span<const double> target_widths, std::array<double, 2> about) {
   require_layout(source, "source");
   require_layout(target, "target");
   const std::span<const double> points[2] = {source, target}, widths[2] = {source_widths, target_widths};
   for (std::size_t side = 0; side < 2; ++side)
     if (const std::size_t n = (side ? target : source).size() / 2; !widths[side].empty() && widths[side].size() != n)
       throw std::invalid_argument("morph: " + std::to_string(widths[side].size()) + " widths for " + std::to_string(n) + " points");
-  const Drawn a(source, source_pieces, "source"), b(target, target_pieces, "target");
+  const Drawn a(source, source_pieces, "source", about), b(target, target_pieces, "target", about);
   Aligned out;
   Origins from;
   switch (rule) {

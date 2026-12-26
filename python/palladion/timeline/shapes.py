@@ -468,10 +468,6 @@ class Shapes:
                 raise SceneInvalid("a shape with light on it does not turn into another yet, for its form would have to: fade "
                                    "from one to the other, `P.FadeOut(a)` and `P.FadeIn(b)`, or take the light off, "
                                    "`a.set_light(None)`", shape.item.site)
-            if (bare := next((n for n in leaves if getattr(n, "widths", None) is not None), None)) is not None:
-                raise NotImplementedError(f"{who}: {_name(bare)} has a stroke whose width changes along it, which does not turn "
-                                          "into another shape yet: give it an even stroke, or fade from one to the other, "
-                                          "`P.FadeTransform(a, b)`")
             if pair.own and not shape.by._repaints:
                 continue
             for n in (pair.node, *(pair.leaves if len(pair.leaves) == 1 else ())):

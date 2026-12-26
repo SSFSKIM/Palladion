@@ -8,6 +8,8 @@ import pytest
 
 import palladion as P
 from palladion.core.scene import SceneInvalid
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
@@ -405,3 +407,39 @@ def test_a_placement_without_time_after_a_moved_replacement_is_by_where_it_stand
     k = last(ev)
     (of,), (at,) = boxes(ev, k, new), boxes(ev, k, b)
     assert np.allclose([(at[0] + at[2]) / 2, at[1]], [(of[0] + of[2]) / 2, of[3] + .25], atol=1e-6)
+
+
+# -- in a time of its own, and a stroke's widths -----------------------------------------------------
+@pytest.mark.parametrize("ends", ((0., 1.), (1., 0.)))
+def test_a_change_goes_by_the_time_of_the_layer_that_holds_it(film, ends) -> None:
+    def scene(time=None):
+        s, a = P.Scene(fps=10), sq(-2., key="a").rotate(.4)
+        s.add(P.Layer(a, time=time) if time is not None else a)
+        s.play(P.Transform(a, ci(1., 1.)), P.Rotate(a, 1.), run_time=1.)
+        s.wait(1.)
+        return s, a
+
+    plain, a = scene()
+    want = film(plain)
+    held, b = scene(ends[0] + (ends[1] - ends[0]) * P.time() / 2)
+    got = film(held)
+    for k in range(0, 21, 4):
+        at = round(10 * (ends[0] + (ends[1] - ends[0]) * k / 20))
+        (_, p, _), = ink(want, at, a)
+        (_, q, _), = ink(got, k, b)
+        assert np.allclose(p, q, atol=1e-9), (k, at)
+
+
+def test_a_strokes_widths_go_with_its_points_into_an_even_stroke(film, release, tmp_path) -> None:
+    (tmp_path / "art.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path id="line" fill="none" stroke="#000" '
+        'stroke-width="4" data-widths="0 1 .5" d="M10 10L50 60L90 10"/></svg>')
+    s, a = P.Scene(fps=10), P.SVGMobject(tmp_path / "art.svg", height=2)
+    s.add(a)
+    s.play(P.Transform(a["line"], P.Polygon(P.LEFT, P.UP, P.RIGHT)), run_time=1.)
+    ev = film(s)
+    read = container.read(ev.package.read_bytes())
+    bake = fb.ScenePackage.GetRootAs(read.ir, 0).Baked().Outlines(0)
+    data = next(x for x in read.resources[bake.Verbs().Index()] if isinstance(x, (bytes, bytearray, memoryview)) and len(x) > 40)
+    verbs = fb.PathVerbs.GetRootAs(data, 0)
+    assert np.allclose(verbs.WidthsAsNumpy()[::3], [0., .5, 1., .5]) and np.allclose(verbs.WidthsToAsNumpy(), 1.)

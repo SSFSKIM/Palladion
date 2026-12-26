@@ -19,6 +19,7 @@
 //
 // Everything is IEEE float64 arithmetic and square roots, without contraction (root I3).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -66,9 +67,13 @@ struct Aligned {
 // `source_widths`, `target_widths`: the stroke's width at each of a side's points, as a share of the stroke's (package.fbs
 // PathVerbs.widths), or nothing where it is even, which is 1 at each. They pair nothing: what cuts a curve cuts its widths
 // by the same weights, and what comes out of a point, or goes into one, keeps the widths it has where it is a shape.
+//
+// `about`: how far out points lie, by which the tolerance grows, is measured from there: where the scene's origin is in the
+// coordinates the sides are given in, which may be those of something far out itself.
 Aligned align(std::span<const double> source, std::span<const double> target, MorphRule rule,
               std::span<const std::uint32_t> source_pieces = {}, std::span<const std::uint32_t> target_pieces = {},
-              std::span<const double> source_widths = {}, std::span<const double> target_widths = {});
+              std::span<const double> source_widths = {}, std::span<const double> target_widths = {},
+              std::array<double, 2> about = {});
 
 // Manim's layout of a path drawn under aligned verbs (a mixture of the two sides, C3 AD15): a
 // curve per Cubic, from the pen, a Move setting the pen and a Close dropped. It is the inverse of

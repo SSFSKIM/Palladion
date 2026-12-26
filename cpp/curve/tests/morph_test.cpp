@@ -570,6 +570,26 @@ const std::vector<std::uint8_t> kTwoLines = {0, 3, 0, 3}, kThreeLines = {0, 3, 0
 }  // namespace
 
 // The verbs of Manim's rule: a contour per pair of subpaths, closed when both sides are.
+TEST(Morph, WhatIsOnePointGoesByHowFarOutItLiesInTheScene) {
+  // Two small squares beside one another are two contours, wherever the origin of the coordinates that say them is.
+  const std::vector<double> two = joined({square_points(0, 0, .1), square_points(.3, 0, .1)}), one = square_points(3, 0, 2);
+  const auto off = [](std::vector<double> p) {
+    for (std::size_t i = 0; i < p.size(); ++i) p[i] += i % 2 ? 6e4 : -5e4;
+    return p;
+  };
+  for (const MorphRule rule : {MorphRule::Manim, MorphRule::Topology}) {
+    const Aligned here = align(one, two, rule), there = align(off(one), off(two), rule, {}, {}, {}, {}, {-5e4, 6e4});
+    EXPECT_EQ(here.verbs, there.verbs);
+    const std::vector<double> source = off(here.source), target = off(here.target);
+    ASSERT_EQ(target.size(), there.target.size());
+    for (std::size_t i = 0; i < target.size(); ++i) {
+      EXPECT_NEAR(target[i], there.target[i], 1e-9);
+      EXPECT_NEAR(source[i], there.source[i], 1e-9);
+    }
+  }
+  EXPECT_NE(align(one, two, MorphRule::Manim).verbs, align(off(one), off(two), MorphRule::Manim).verbs);
+}
+
 TEST(Morph, ManimRuleVerbs) {
   const auto square = square_points(0, 0, 1);
   const std::vector<std::uint8_t> closed = {0, 3, 3, 3, 3, 4};
