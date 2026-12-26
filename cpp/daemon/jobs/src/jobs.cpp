@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <map>
 #include <random>
 #include <memory>
@@ -1499,13 +1500,50 @@ JobReply keys_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ lint and dump
 
+/// What lint finds in a package, worked out once for all that ask: one command can want both its findings and the storyboard,
+/// which lists them, and asks for the two at once.
+std::shared_ptr<const ir::Diagnostics> findings_of(const dl::PackageFrames& pkg) {
+  using Found = std::shared_ptr<const ir::Diagnostics>;
+  struct Kept {
+    ir::Hash package;
+    std::shared_future<Found> found;
+  };
+  static std::mutex m;
+  static std::vector<Kept> kept;  // the last asked first
+  const ir::Hash package = pkg.container().package_hash;
+  std::promise<Found> mine;
+  std::shared_future<Found> theirs;
+  {
+    const std::lock_guard lock(m);
+    if (const auto it = std::ranges::find(kept, package, &Kept::package); it != kept.end()) theirs = it->found;
+    else {
+      kept.insert(kept.begin(), {package, mine.get_future().share()});
+      if (kept.size() > 8) kept.pop_back();
+    }
+  }
+  if (theirs.valid()) return theirs.get();
+  try {
+    auto found = std::make_shared<ir::Diagnostics>();
+    lint::lint(pkg.container(), pkg.evaluator(), *found);
+    mine.set_value(found);
+    return found;
+  } catch (...) {  // for whoever waits; the next one tries again
+    {
+      const std::lock_guard lock(m);
+      std::erase_if(kept, [&](const Kept& k) { return k.package == package; });
+    }
+    mine.set_exception(std::current_exception());
+    throw;
+  }
+}
+
 JobReply lint_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::LintRequest& r = request<W::LintRequest>(q);
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
-  if (pkg) lint::lint(pkg->container(), pkg->evaluator(), d);
+  if (pkg) d.add(*findings_of(*pkg));
   std::uint32_t errors = 0, warnings = 0;
   for (const ir::Diagnostic& x : d.items()) (x.severity() == ir::Severity::Error ? errors : warnings) += 1;
   const auto oc = outcome(fbb, pkg && errors == 0, d);
@@ -1529,7 +1567,7 @@ JobReply storyboard_job(const JobRequest& q) {
     require_frames(*pkg, "storyboard");
     out = resolve(q, r.out(), "storyboard");
     if (!(r.every() >= 0 && std::isfinite(r.every()))) throw std::invalid_argument("storyboard: `every` is not a number of seconds");
-    board = lint::storyboard(pkg->container(), pkg->evaluator(), r.every());
+    board = lint::storyboard(pkg->container(), pkg->evaluator(), r.every(), [&] { return findings_of(*pkg); });
     write_in_order(q, out, bytes_of(board.markdown));
   }
   const auto oc = outcome(fbb, pkg != nullptr, d);

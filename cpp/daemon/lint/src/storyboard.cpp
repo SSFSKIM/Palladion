@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <future>
 #include <limits>
 #include <map>
 #include <optional>
@@ -406,10 +407,16 @@ std::vector<Action> sounds(const S::ScenePackage& pkg, const eval::SceneEvaluato
 
 }  // namespace
 
-Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every) {
+Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every, const Findings& findings) {
   Storyboard out;
   const S::ScenePackage& pkg = *package.package();
   if (!pkg.composition() || !pkg.composition()->nodes()) return out;
+  std::future<std::shared_ptr<const ir::Diagnostics>> linted = std::async(std::launch::async, [&] {
+    if (findings) return findings();
+    auto found = std::make_shared<ir::Diagnostics>();
+    lint(package, evaluator, *found);
+    return std::shared_ptr<const ir::Diagnostics>(found);
+  });
   const Elements e(*pkg.composition());
   const eval::FrameGrid& grid = evaluator.grid();
   auto seconds = [&](std::int64_t frame) { return eval::FrameGrid::seconds(grid.frame_start(frame)); };
@@ -496,11 +503,10 @@ Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& 
 
   md += claims_listed(e, *pkg.composition(), drawn, speech);
 
-  ir::Diagnostics found;
-  lint(package, evaluator, found);
+  const std::shared_ptr<const ir::Diagnostics> found = linted.get();
   md += "\n## Findings\n\n";
-  if (found.items().empty()) md += "None.\n";
-  for (const ir::Diagnostic& d : found.items()) {
+  if (found->items().empty()) md += "None.\n";
+  for (const ir::Diagnostic& d : found->items()) {
     std::string cells;
     if (d.time_start && d.time_end)
       for (std::size_t k = 0; k < out.frames.size(); ++k)

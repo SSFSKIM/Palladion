@@ -43,6 +43,7 @@ struct Diagnostic {
 class Diagnostics {
  public:
   Diagnostic& add(const DiagnosticCode& c, std::string message);
+  void add(const Diagnostics& others) { items_.insert(items_.end(), others.items_.begin(), others.items_.end()); }
   bool has_errors() const;
   const std::vector<Diagnostic>& items() const { return items_; }
   bool contains(std::string_view code) const;
