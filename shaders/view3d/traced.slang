@@ -328,7 +328,7 @@ float3 lookedAt(Met m, Ways ways, Guide guide, Lamp* lamps, LobeTableAt table, P
     const float3 to = one.at - m.from;
     const float far = length(to);
     const float3 way = to / far;
-    Hit h = { 1.0, 1.0, 1.0, far, there.draw, there.triangle, there.corner, there.placed, there.instance };
+    Hit h = { 1.0, 1.0, 1.0, far, there.draw, there.triangle, there.corner, float3x4(there.placed[0], there.placed[1], there.placed[2]), there.instance };
     Met y = metAt(h, m.from, way, 0.0);
     const float falls = dot(y.flat, lamp.at), leaving = -dot(y.flat, way);
     if (y.shown || !(falls > 0.0) || !(leaving > 0.0)) return 0.0;
@@ -530,7 +530,7 @@ void csFall(uint3 id : SV_DispatchThreadID) {
                 const Lobe lobe = lobeOf(m.s, table);
                 o.at = from - lamp.at * h.far, o.normal = packedNormal(m.flat), o.over = 1.0 / thick;
                 o.look = uint(saturate(lightLuminance(lobe.matte)) * 254.0 + 1.0) | uint(saturate(lightLuminance(m.s.f0)) * 254.0 + 1.0) << 8u | uint(saturate(m.s.width) * 65535.0) << 16u;
-                there = { h.draw, h.triangle, h.corner, h.placed, h.instance, 0u };
+                there.placed[0] = h.placed[0], there.placed[1] = h.placed[1], there.placed[2] = h.placed[2], there.draw = h.draw, there.triangle = h.triangle, there.corner = h.corner, there.instance = h.instance;
             }
         }
     }

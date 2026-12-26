@@ -21,10 +21,10 @@ struct LitPlace {               // a place that a ray found, as much of it as sa
     uint pad[2];
 };
 struct LitHit {            // and all of it
+    float4 placed[3];      // by rows
     uint draw, triangle;
     float2 corner;
-    float3x4 placed;
-    uint instance, pad;
+    uint instance, pad[3];
 };
 struct Beam {
     uint name;             // 0: none

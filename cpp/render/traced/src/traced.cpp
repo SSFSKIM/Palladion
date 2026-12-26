@@ -45,7 +45,7 @@ constexpr U kCells = 1 << 17, kCellRows = 512;  // traced_learned.slang's
 #endif
 constexpr A kHeard = 12 * WAYS_ACROSS * WAYS_ACROSS, kCell = 2 * WAYS_ACROSS * (WAYS_ACROSS + 1) + 8;
 constexpr U kBeams = 1 << 15, kLit = 1 << 19;  // traced_lit.slang's
-constexpr A kBeam = 8, kFalls = 4, kPlaceLit = 32 + 72, kLearned = kCells * (kHeard + kCell) + kBeams * (kBeam + kFalls);
+constexpr A kBeam = 8, kFalls = 4, kPlaceLit = 32 + 80, kLearned = kCells * (kHeard + kCell) + kBeams * (kBeam + kFalls);
 constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 16384;  // traced_state.slang's
 enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, RecallBeams, Fall, Paths, Measure, Round, Level, Learn, LearnBeams };
 
