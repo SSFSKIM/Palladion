@@ -179,6 +179,7 @@ struct SubmittedSegment {
   JobId job = 0;
   std::uint32_t pos = 0, unit = 0, round = 0, segment = 0;
   bool producer = false;  // its unit is made for one product; else it is the frame's own, which may publish some too
+  bool ahead = false;     // of what makes products ahead of the frame at `pos` (StreamSpec::makesFor), and no picture
   std::shared_ptr<gpu::Recording> recording;
   std::vector<std::uint32_t> readbacks;  // the judged readback slots this segment writes
 };
@@ -237,7 +238,8 @@ struct EngineOptions {
   std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
   // Tests only: true refuses that unit's preparation before it asks its frame for anything.
   std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
-  // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
+  // Tests only: told of each instance made, on the thread that made it, before the core hears of it. One with
+  // graph::Instance::only makes products ahead of the frame at `pos`.
   std::function<void(JobId, std::uint32_t pos, bool retry, const graph::Instance&)> onInstance;
   // Tests and measurements only: changes a frame's context before its first instance is made of it, such as to have each
   // of its dispatches timed (graph::InstanceContext::time_each_dispatch).

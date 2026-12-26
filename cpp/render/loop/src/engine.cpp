@@ -2986,6 +2986,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   std::uint64_t estimate = 0;
   bool missing = false;  // its description is gone
   bool makes = false;    // products ahead of a frame, and no picture
+  std::uint32_t of = e.pos;  // ... its position
   // The ring surface the attempt took as a candidate, read before the engine's state (the core's lock comes first).
   std::int32_t surface = -1;
   Core::Turn turn;  // whose data it is made from
@@ -3062,7 +3063,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         for (const auto& [key, product] : picks.ahead)
           if (std::ranges::binary_search(a.makes, key)) ctx.only.push_back(product);
       }
-      makes = !a.makes.empty();
+      makes = !a.makes.empty(), of = std::get<2>(a.frame);
       estimate = jobs_.at(a.job)->job.estimateNs;
       // Fresh resolution follows the prior lease's answer and has no
       // admitted frames. Its old reads must end BEFORE asking for a new
@@ -3214,7 +3215,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
   for (const auto& [id, demand] : made.instance->demands) fixed.learn(id, demand);
   auto inst = std::make_shared<const graph::Instance>(std::move(*made.instance));
   if (inst->pipelines && !inst->pipelines->complete()) unmade = {inst->pipelines, graph::unmade(*inst, dev_)};
-  if (options_.onInstance) options_.onInstance(e.job, e.pos, retry, *inst);
+  if (options_.onInstance) options_.onInstance(e.job, of, retry, *inst);
   for (const graph::ProductAnswer& a : inst->answers)
     if (a.left_out) handBack.unread.push_back(resolver->key(a.key));
   std::uint64_t gpuNs = 0;
@@ -3710,7 +3711,7 @@ void Engine::doSubmit(const Effect& e) {
       const graph::Unit& u = t->inst->units[en.unit];
       for (std::uint32_t g = 0; g < rec->segments(); ++g) {
         refs.push_back({rec, g});
-        SubmittedSegment ss{en.att, t->job, t->pos, en.unit, en.round, g, u.kind == graph::Unit::Kind::Producer, rec, {}};
+        SubmittedSegment ss{en.att, t->job, std::get<2>(atts_.at(en.att)->frame), en.unit, en.round, g, u.kind == graph::Unit::Kind::Producer, t->inst->only.has_value(), rec, {}};
         for (const graph::JudgedSegment& j : u.judged)
           if (j.segment == g) ss.readbacks.insert(ss.readbacks.end(), j.readbacks.begin(), j.readbacks.end());
         info.push_back(std::move(ss));
