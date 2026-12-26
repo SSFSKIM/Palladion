@@ -124,64 +124,75 @@ void AroundTimes::cut(const OpenedScene::Impl& o, std::int64_t frames) {
   }
 }
 
-void AroundTimes::place_keys(const OpenedScene::Impl& o) {
-  for (Stretch& s : stretches_) s.keys = {s.first};
+namespace {
+double turned(const CameraPath::Camera& a, const CameraPath::Camera& b) { return std::min(dot(a.back, b.back), dot(a.up, b.up)); }
+double wider(const CameraPath::Camera& a, const CameraPath::Camera& b) { return a.lens > 0 && b.lens > 0 ? std::max(a.lens / b.lens, b.lens / a.lens) : 1.0; }
+}  // namespace
+
+CameraPath::CameraPath(const OpenedScene::Impl& o) : o_(o), scene_(o.resident) {
   if (o.e->camera < 0) return;
   const std::uint32_t node = std::uint32_t(o.e->camera);
-  const std::vector<std::uint32_t> steps = o.varies->placing(node);
-  camera_steps_ = steps.size();
-  if (steps.empty()) return;
+  steps_ = o.varies->placing(node);
+  if (steps_.empty()) return;
+  perspective_ = o.e->nodes[node].projection == S::Projection::Perspective;
+  scene_.waited = false;  // of the rest it holds another instant
+  for (const std::uint32_t s : steps_) reads_.insert(reads_.end(), o.e->order[s].reads.begin(), o.e->order[s].reads.end());
+  for (const std::uint32_t i : o.parts3.nodes)
+    if (const eval::Bounds& b = world_bounds(NodeRef{o.resident.nodes[i], i}, Reader::W9); !b.empty()) boxes_.push_back(b);
+}
 
-  const eval::FrameGrid& grid = o.evaluator->grid();
-  const bool perspective = o.e->nodes[node].projection == S::Projection::Perspective;
-  EvaluatedScene scene = o.resident;
-  scene.waited = false;  // of the rest it holds another instant
-  const Scene view(scene);
-  std::vector<std::uint32_t> reads;
-  for (const std::uint32_t s : steps) reads.insert(reads.end(), o.e->order[s].reads.begin(), o.e->order[s].reads.end());
-  const auto camera = [&](std::int64_t frame) {
-    const std::int64_t t = grid.frame_start(frame);
-    o.e->stand_at(scene, t);
-    for (const std::uint32_t r : reads)
-      if (r < scene.has_read.size()) scene.has_read[r] = 0;
-    scene.in_frame.clear();
-    for (const std::uint32_t s : steps) o.e->run_step(view, s, t, {});
-    const eval::EvaluatedNode& n = scene.nodes[node];
-    const eval::Mat4& m = world(NodeRef{n, node}, Reader::W9);
-    Camera c;
-    const auto axis = [&](int k) {
-      const D3 v{m[4 * k], m[4 * k + 1], m[4 * k + 2]};
-      const double l = length(v);
-      return l > 0 ? D3{v[0] / l, v[1] / l, v[2] / l} : v;
-    };
-    c.at = {m[12], m[13], m[14]};
-    c.right = axis(0), c.up = axis(1), c.back = axis(2);
-    c.lens = perspective ? std::tan(n[P::VerticalFov][0] / 2) : n[P::OrthoHeight][0];
-    return c;
+CameraPath::Camera CameraPath::at(std::int64_t frame) {
+  const std::uint32_t node = std::uint32_t(o_.e->camera);
+  const std::int64_t t = o_.evaluator->grid().frame_start(frame);
+  o_.e->stand_at(scene_, t);
+  for (const std::uint32_t r : reads_)
+    if (r < scene_.has_read.size()) scene_.has_read[r] = 0;
+  scene_.in_frame.clear();
+  const Scene view(scene_);
+  for (const std::uint32_t s : steps_) o_.e->run_step(view, s, t, {});
+  const eval::EvaluatedNode& n = scene_.nodes[node];
+  const eval::Mat4& m = world(NodeRef{n, node}, Reader::W9);
+  Camera c;
+  const auto axis = [&](int k) {
+    const D3 v{m[4 * k], m[4 * k + 1], m[4 * k + 2]};
+    const double l = length(v);
+    return l > 0 ? D3{v[0] / l, v[1] / l, v[2] / l} : v;
   };
-  std::vector<eval::Bounds> boxes;
-  for (const std::uint32_t i : surfaces_)
-    if (const eval::Bounds& b = world_bounds(NodeRef{o.resident.nodes[i], i}, Reader::W9); !b.empty()) boxes.push_back(b);
+  c.at = {m[12], m[13], m[14]};
+  c.right = axis(0), c.up = axis(1), c.back = axis(2);
+  c.lens = perspective_ ? std::tan(n[P::VerticalFov][0] / 2) : n[P::OrthoHeight][0];
+  return c;
+}
 
-  const double turn = std::cos(rules_.turn * std::numbers::pi / 180), jump = std::cos(rules_.turn / 2 * std::numbers::pi / 180);
-  const auto turned = [](const Camera& a, const Camera& b) { return std::min(dot(a.back, b.back), dot(a.up, b.up)); };
-  const auto wider = [](const Camera& a, const Camera& b) { return a.lens > 0 && b.lens > 0 ? std::max(a.lens / b.lens, b.lens / a.lens) : 1.0; };
+double CameraPath::far(const Camera& c) const { return std::max(distance(boxes_, c.at), 1e-9); }
+
+bool CameraPath::jumps(const Camera& a, const Camera& b, double far, const AroundRules& rules) {
+  return length(minus(a.at, b.at)) > rules.jump * far || turned(a, b) < std::cos(rules.turn / 2 * std::numbers::pi / 180) || wider(a, b) > rules.lens;
+}
+
+void AroundTimes::place_keys(const OpenedScene::Impl& o) {
+  for (Stretch& s : stretches_) s.keys = {s.first};
+  CameraPath path(o);
+  camera_steps_ = path.steps();
+  if (!path.goes()) return;
+  using Camera = CameraPath::Camera;
+  const double turn = std::cos(rules_.turn * std::numbers::pi / 180);
   std::vector<Camera> at;
   for (Stretch& s : stretches_) {
     if (!s.any) continue;
     at.clear();
-    for (std::int64_t f = s.first; f < s.end; ++f) at.push_back(camera(f));
+    for (std::int64_t f = s.first; f < s.end; ++f) at.push_back(path.at(f));
     const auto of = [&](std::int64_t f) -> const Camera& { return at[std::size_t(f - s.first)]; };
     const auto goes = [&](std::int64_t f) { return f >= s.first && f + 1 < s.end && !(of(f) == of(f + 1)); };
     const bool last = &s == &stretches_.back();
     std::int64_t key = s.first, last_cut = s.first - rules_.least;
-    double far = std::max(distance(boxes, of(key).at), 1e-9);
+    double far = path.far(of(key));
     bool held = true;  // the last key view stays, however near the next is
     const auto put = [&](std::int64_t f, bool stays) {
       if (f == key) return void(held = held || stays);
       if (stays && !held && f - key < rules_.least) s.keys.pop_back();
       s.keys.push_back(key = f), held = stays;
-      far = std::max(distance(boxes, of(f).at), 1e-9);
+      far = path.far(of(f));
     };
     const auto rests = [&](std::int64_t f) {  // from f on, for as long as is worth a key view, or for good
       std::int64_t to = f;
@@ -191,7 +202,7 @@ void AroundTimes::place_keys(const OpenedScene::Impl& o) {
     for (std::int64_t f = s.first; f < s.end; ++f) {
       if (goes(f) && f + 1 - last_cut >= rules_.least) {
         const Camera &a = of(f), &b = of(f + 1);
-        if (length(minus(a.at, b.at)) > rules_.jump * far || turned(a, b) < jump || wider(a, b) > rules_.lens) {
+        if (CameraPath::jumps(a, b, far, rules_)) {
           put(f, true), put(f + 1, true);
           last_cut = f + 1;
           continue;

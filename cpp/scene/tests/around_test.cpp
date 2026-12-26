@@ -9,6 +9,7 @@
 #include "corpus.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/cutting.h"
+#include "palladion/scene/light_keys.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -120,6 +121,34 @@ TEST(SceneAround, KeyViewsStandWhereTheCameraIs) {
     EXPECT_GT(moving, before) << far;
     before = moving;
   }
+}
+
+// The key frames of its light (light_keys.h) stand anew where a thing starts and stops, and on both sides of what happens at once.
+TEST(SceneLightKeys, TheyFollowWhatTheSceneDoes) {
+  Room s;
+  const auto n = s.thing(-3, 0, 1), lamp = s.light();
+  s.slide(n, 60, 60, {-3, 0, 1}, {3, 0, 1});
+  s.slide(s.eye, 200, 0, {0, 0, 10}, {9, 0, 10});
+  s.tween(lamp, P::Visible, s.span(250, 0), constant({1}), constant({0}));
+  const auto o = s.open(300);
+  ASSERT_TRUE(o);
+  const LightKeys k = LightKeys::of_scene(*o);
+  EXPECT_EQ(k.coarsest(), (std::vector<std::int64_t>{0, 75, 91, 107, 120, 200, 250}));
+  for (const auto& [frame, key] : {std::pair{59, 0}, {199, 120}, {249, 200}, {299, 250}}) {
+    const LightKeysOf of = k.of(frame);
+    EXPECT_EQ(of.levels, 1u) << frame;
+    EXPECT_EQ(of.at[0], (LightKeysOf::Pair{key, key, 0})) << frame;
+  }
+}
+
+// Another colour, or another picture over the 3D, is no movement: its light is that of a rest.
+TEST(SceneLightKeys, AnotherColourIsARest) {
+  Room s;
+  s.tween(s.floor, P::BaseColor, s.span(20, 60), constant({1, 0, 0}), constant({0, 0, 1}));
+  s.tween(s.light(), P::Illuminance, s.span(20, 60), constant({1}), constant({9}));
+  const auto o = s.open(100);
+  ASSERT_TRUE(o);
+  EXPECT_EQ(LightKeys::of_scene(*o).coarsest(), (std::vector<std::int64_t>{0}));
 }
 
 // What moves for a while is still before and after: the key views of the rests hold it, those of its move do not, and a
