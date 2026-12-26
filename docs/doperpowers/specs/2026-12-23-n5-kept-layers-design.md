@@ -211,7 +211,7 @@ The preset decides, and nothing of the job.
 | preset | layers | why |
 |---|---|---|
 | `master-1080p` | on | a video is up to 2.5 times as fast. One that keeps nothing is as fast as before, or 1 to 2% slower after one that did. The daemon holds 2 to 6 GiB more until it rests; a still of it goes through `engine.parts2d` and has the film's bytes |
-| `master-4k` | off | a video is slower (6.1 s for 5.0) and takes 6 to 8 GB. On when the frame loop makes parts ahead of the frames, or under a bound on what a frame may make with which no shot is slower |
+| `master-4k` | on | the same: `painted` 2.7 s for 3.7, a pan over 24 painted layers 8.3 for 16.6 ("Many layers, and 4K"). The daemon holds up to 3 GiB more |
 | `preview` | off | a picture drawn without layers takes 7 to 10 ms for 19 to 24, an engine's first at 4K 25 for 125, and it is the exact drawing. Its difference from the film, 5 codes in 0.08% of the pixels, is none that an author sees |
 
 **The rows that decide** (2026-12-25, f7e8816d68): delivered files at 1080p on an L4, five runs each, 13 threads and a window of 16 as the daemon has them, layers off to on. Seconds are the median and the range. `pan` is fourteen drawn layers with three walking figures between them, `painted` twelve layers of washes and forms with soft edges and grain.
