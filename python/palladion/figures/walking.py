@@ -69,6 +69,14 @@ SETTLES = 1.6
 ROOM, APART = .45, 1.15
 #: And how far before the middle of its seat one stands who is to sit on it.
 BEFORE = .46
+#: How much further off it stops than that and turns, in legs, so that no knee is in the seat: with its back to it, it comes back the rest of the way as it turns.
+CLEAR = .24
+#: How far a head goes round to look back at the seat, in radians, and how far it looks down there.
+LOOKS_BACK = 1.05, .32
+#: How many times its gait's stride a step may be, in a walk of one gait, and how long the one that arrives is against the others.
+EVEN, ARRIVES = 1.06, .80
+#: While one rises a walk may begin: as this much of it is on the seat at most, and by how many seconds later none.
+RISES = .5, .45
 #: So near its seat, in legs, one who has its back to it goes there backward.
 NEAR = 1.3
 
@@ -264,12 +272,12 @@ def _blurred(v, wide):
 
 class Way:
     """A walk of a figure `F`, in its own space as it stands at the start. `path`: the way, or None for a turn on the spot. `by`: how far along it, below 0 backward.
-    `ends`: how far to its left it is turned at last. `how`: its gaits, one after the other. `ground`: the height at a place, in its own space.
+    `ends`: how far to its left it is turned at last. `seat`: whether it turns its back to a seat there. `how`: its gaits, one after the other. `ground`: the height at a place, in its own space.
 
     `rows`: what the body and its place are at each of `seconds`, by their names in `Figure.said`."""
 
-    def __init__(self, F, path: Path | None, by: float, how: list, *, ends: float | None = None, first: str | None = None, ground=None):
-        self.F = F
+    def __init__(self, F, path: Path | None, by: float, how: list, *, ends: float | None = None, first: str | None = None, ground=None, seat: bool = False):
+        self.F, self.seat = F, seat
         legs = F.legs
         self.side, self.pairs = from_the_side(F, legs)
         self.path = path if path is not None else Path([(0, 0), (0, -1.0)])
@@ -293,20 +301,22 @@ class Way:
         n0, n1 = 0 if abs(begins) <= SETS_OUT else on_spot(begins), on_spot(more)
         if by:
             limbs = G.Limbs(self.side)
-            gaits = acting.by_step(how, limbs.leg, sole, abs(by))
+            clear = CLEAR * self.leg * min(1.0, abs(more) / 2) if self.seat and n1 and by > 3 * CLEAR * self.leg else 0.0
+            gaits = acting.by_step(how, limbs.leg, sole, abs(by) - clear)
             short = 0.0 if n0 else ASIDE * abs(math.sin(begins))  # a first step to the side is a short one, or it stands astride
             if len(gaits) == 1:
-                strides = abs(by) / (gaits[0].stride * limbs.leg)
+                strides = (abs(by) - clear) / (gaits[0].stride * limbs.leg)
                 many = max(1, round(strides), math.ceil(strides / G.LONGEST - 1e-9))
-                gaits = gaits * (many if many == 1 else max(many, math.ceil(strides / G.LONGEST + short - 1e-9)))  # the others are no longer than a leg steps for it
+                gaits = gaits * (many if many == 1 else max(many, math.ceil(strides / EVEN + short + (1 - ARRIVES) - 1e-9)))  # none is a lunge
             strides = np.array([g.stride for g in gaits], float)
             if len(strides) > 1:
                 strides[0] *= 1 - short
+                strides[-1] *= ARRIVES
             share = np.cumsum(strides)
-            falls = by * share / share[-1]
+            falls = (by - clear) * share / share[-1]
         else:
-            gaits, falls, n1 = [], np.zeros(0), max(n1, 1)
-        falls = np.r_[np.zeros(n0), falls, np.full(n1, by)]
+            gaits, falls, n1, clear = [], np.zeros(0), max(n1, 1), 0.0
+        falls = np.r_[np.zeros(n0), falls, by - clear * (1 - np.arange(1, n1 + 1) / max(n1, 1))]
         turns = [begins * k / (n0 + .6) for k in range(1, n0 + 1)] + [float(self.path.turn(s)) if by > 0 else 0.0 for s in falls[n0:len(falls) - n1]]
         if not n0 and by and len(turns) > 1 and abs(begins) > .5 * ALONG:  # it goes into its way over two steps
             turns[0] -= .4 * begins
@@ -367,6 +377,9 @@ class Way:
                 rest = leg.end[:2]
                 at, yaw, along, off_ground, own = np.repeat(rest[None], len(q), 0), 0 * q, 0 * q, 0 * q, 0 * q
                 stood, was, higher = rest, 0.0, 0.0
+                if len(self.feet[leg.name]) > 1:  # how it was set as it stood is the walk's from its first step to its last
+                    (first, there, *_), (leaves, comes, *_) = self.feet[leg.name][0], self.feet[leg.name][-1]
+                    out[leg.name, "own"] = G._smooth((q - first) / (there - first)) - G._smooth((q - leaves) / (comes - leaves))
                 for k_, (off, on, a, b, to, narrow) in enumerate(self.feet[leg.name]):
                     put = self.path.place(b) + _round(np.array(to), rest * (narrow, 1.0))
                     beside = float(self.ground(*put) - self.ground(*self.path.place(b))) if ground is not None and k_ < len(self.feet[leg.name]) - 1 else 0.0  # standing it is level
@@ -428,6 +441,15 @@ class Way:
         chest = chest[0] + ahead, *chest[1:]
         out |= {("hips", k): v for k, v in zip(("turn", "nod", "tilt"), hips)} | {("chest", k): v for k, v in zip(("turn", "nod", "tilt"), chest)}
         out |= {("head", "turn"): .8 * np.clip(_blurred(early(.8) - turn, .15 * a_step), -.8, .8) - ahead - .85 * late(hips[0] + chest[0] - ahead, .14), ("head", "nod"): head + bobs + .5 * BOWED * late(on, .12), ("head", "tilt"): -.7 * late(hips[2] + chest[2], .14)}
+        if self.seat and two:  # back over the shoulder to where it is to sit, as it turns, and down
+            end, goes = self.path.place(self.path.long), float(self.path.turn(self.path.long))
+            to = end + BEFORE * self.leg * _ahead(np.array(goes)) - place
+            round_ = np.unwrap(np.arctan2(to[:, 0], -to[:, 1]) - turn)
+            round_ += _wrapped(round_[0]) - round_[0]
+            looks = G._smooth((q - part.steps + 2.4) / 1.2) * G._smooth((part.closed + .25 - q) / .9)
+            on_it = LOOKS_BACK[0] * np.tanh(round_ / LOOKS_BACK[0])
+            out["head", "turn"] = out["head", "turn"] + looks * (on_it - out["head", "turn"])
+            out["head", "nod"] = out["head", "nod"] - looks * LOOKS_BACK[1]
         settle = up[-1] * G._smooth((q - part.closed) / (part.end - part.closed)) + up[0] * (1 - G._smooth(q / .5))
         out |= {("hips", "x"): aside, ("hips", "y"): -ON * self.leg * on, ("hips", "z"): up - settle, ("place", "x"): place[:, 0], ("place", "y"): place[:, 1], ("place", "z"): high, ("place", "turn"): turn,
                 ("held", ""): G._smooth(q / .2) * G._smooth((part.end - q) / .5)}
@@ -438,6 +460,7 @@ class Way:
         at = np.interp(self.times - ready, t, q)
         sooner = np.interp(self.times - ready * G._smooth(self.times / (2.5 * READY)), t, q)  # the weight goes over before the first foot leaves
         self.q, self.steps = at, part.steps
+        self.there = float(np.interp(part.closed, q, t)) + ready
         self.rows = {n: np.interp(sooner if n in (("hips", "x"), ("hips", "y"), ("chest", "nod"), ("hips", "tilt"), ("chest", "tilt"), ("head", "tilt")) else at, q, v) for n, v in out.items() if np.ptp(v) > 1e-9 or abs(v[0]) > 1e-9}
         for n, v in self.rows.items():  # it stands at last as it stood
             if n[0] != "place":
@@ -534,11 +557,16 @@ class Walk(Animation):
                 by = path.long
         ends = self._facing(g["facing"], own, at) if not away else math.atan2(-d[0], d[1])
         ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / size
-        way = Way(F, path, by or 0.0, self._how, ends=ends, first=g["first"], ground=ground)
+        way = Way(F, path, by or 0.0, self._how, ends=ends, first=g["first"], ground=ground, seat=away)
         (p, turn), c = way.far, None
         c = np.array([[math.cos(turn), -math.sin(turn), 0], [math.sin(turn), math.cos(turn), 0], [0, 0, 1.0]])
         # What the script or the compile finds out, and no edit of a walk that is played.
-        self.__dict__.update(_way=way, stood=(A, b), after=(A @ c, A @ p + b), seconds=way.seconds, steps=way.steps)
+        self.__dict__.update(_way=way, stood=(A, b), after=(A @ c, A @ p + b), seconds=way.seconds, steps=way.steps, _down=way.there)
+
+    @property
+    def there(self) -> float:
+        """At what second of it its last foot is down: from then on it may sit, in the same play."""
+        return self._down * (1.0 if self._made is not None or self.length[0] != "fixed" else self.length[1] / self.seconds)
 
     def _bend(self) -> float:
         """How wide a bend a body on four legs makes: wide enough that no foot is left far beside it while it stands."""
@@ -563,7 +591,9 @@ class Walk(Animation):
             may = self is state._play or type(state._play) in (Parallel, Sequential) and any(x is self for x in state._play.items)
             if may and self._made is not None and self.length == self._made and self._until is None:  # it is as long as its steps take from there
                 self.__dict__.update(length=(length := ("fixed", self.seconds)), _made=length)
-        if any(v > .02 for (part, w), v in self._figure._starts([]).items() if part == "hips" and isinstance(w, tuple) and w[0] == "on"):
+        sits = [c for c, v in self._figure._starts([]).items() if c[0] == "hips" and isinstance(c[1], tuple) and c[1][0] == "on" and v > .02]
+        beside = state._play.items if type(state._play) in (Parallel, Sequential) else ()
+        if any(not any(isinstance(x, acting.Act) and x is not self and c in getattr(x, "_ways", ()) for x in beside) for c in sits):  # what rises in the same play is looked at once it is timed (`_check`)
             raise ValueError(SITS.format(self._figure))
         self.__dict__["_known"] = True
 
@@ -614,12 +644,15 @@ class Walk(Animation):
             if c[0] != "hips" or not (isinstance(c[1], tuple) and c[1][0] == "on"):
                 continue
             held = compiler.held(value.node, "value", at=self)
-            sits = held is not None and held[0] > .02
+            sits, room = held is not None and held[0] > .02, RISES[1] * (ends - begins) / self.seconds
             for act in compiler.writers(value.node, "value"):
                 if isinstance(act, acting.Act) and c in act._ways:
                     a, b = compiler.solved_frame(act, "start"), compiler.solved_frame(act, "end")
+                    if b < begins or a >= stops:
+                        continue
                     t = np.linspace(max(a, begins), min(b, stops), 40)
-                    sits |= max(a, begins) < min(b, stops) and max(float(act._ways[c](act._second((x - a) / max(b - a, 1)))) for x in t) > .05
+                    over = max(float(act._ways[c](act._second((x - a) / max(b - a, 1)))) - RISES[0] * max(1.0 - (x - begins) / room, 0.0) for x in t) > .05
+                    sits = over or sits and a > begins  # one that rises already is up as it goes
             if sits:
                 raise ValueError(SITS.format(f))
 

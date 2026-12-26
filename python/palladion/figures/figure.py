@@ -15,8 +15,9 @@ import numpy
 from palladion import expr as X
 from palladion.rig import looks
 from palladion.rig.pose import Pose, Way, act
+from palladion.rig.spring import Spring
 
-from . import draft, files, limbs, sheet, walking
+from . import draft, files, limbs, sheet, standing, walking
 from . import turns as T
 from .card import Card, add
 from .tape import np
@@ -39,18 +40,28 @@ SINKS, COMES_UP, BOWS_FIRST = .11, .5, .22
 TURNS, LEVEL = 1.3, .8
 #: How far it nods down and up at most for a look; and from how far round to its back it gives up more and more to look there, and where it does wholly: as it
 #: walks, and as it stands and all of it can come round.
-NODS_TO, BEHIND, BEHIND_IT = (.85, .8), (1.75, 2.6), (2.95, 3.14)
+NODS_TO, BEHIND, BEHIND_IT = (.85, .8), (1.40, 2.90), (2.95, 3.14)
 #: A look that begins from this far aside on has a side: it goes round that way, on past its back until there, and back the other way until there. One without gives up
 #: what comes by its back between these, since the other way round is as near there.
 HAS_A_SIDE, ON_ROUND, BACK_ROUND, EITHER_WAY = 2.4, (3.5, .38), (1.8, .4), (2.45, .6)
 #: What of a turn that is more than a head's own the trunk takes: from what angle on, in radians, and by how much of each further one, the chest, and the hips of one
 #: that stands with its feet free to turn on their balls.
-COMES = (.85, .20), (1.0, .55)
+COMES = (.85, .18), (.92, .68)
 #: How the feet go with hips that turn: from what angle on and how much of it, the foot behind, which turns on its ball, and the one that it turns to; and how far the heel comes up.
 PIVOTS, HEEL = ((.10, .85), (.35, .55)), .75
-#: From how far round, in radians, and over how much more, the foot behind steps round the other one instead; how much of the hips' turn it goes round by, and that other
-#: one turns by; how high it is lifted for each radian and how far the weight goes over the other meanwhile.
-STEPS, ROUND, STEP_UP, OVER_IT = (.22, .20), (.80, .60), .28, 1.3
+#: From how far round, in radians, and over how much more, it takes two steps instead: the foot that it turns to is lifted and set down that way first, then the one behind
+#: comes round it. How much of the hips' turn each goes by at last, the one behind first; how much of the way between the feet the point that they go round is away from the first.
+STEPS, ROUND, TURN_ABOUT = (.22, .20), (.92, .86), .22
+#: What share of a turn each of the two steps takes, how much sooner than its middle the first one is, and what share the weight takes to go to the other foot for it and back.
+ONE_STEP, FIRST_STEP, ONE_OVER = .42, .21, .58
+#: How high a foot is lifted for that at most, in legs, how far its tip hangs, in radians, how far the hips go over the foot that stays and how far down.
+STEP_UP, TIP_HANGS, OVER_IT, DOWN_FOR_IT = .095, .38, .66, .022
+#: How an arm that hangs comes after its body, and a limb of a figure's own.
+ARM_SWINGS = Spring(.95, .32, limit=.6, inertia=1.8)
+#: How much further a head comes round, as a share of its share, to a thing that it goes on looking at, and in how many seconds: at first a look is the eyes'.
+STAYS_ON, STAYS_IN = .5, 1.4
+#: How much shorter than it hangs an arm is that is held in, and where the hand goes then: forward and out, in arms.
+HELD_IN = .19, .13, .035
 #: What the body does for a hand that is to be further away than its arm is long: from how many lengths of the arm on, how much it leans for each length of the trunk
 #: that it lacks ahead and below, how far at most, in radians, how much of that the hips take, how far the hips go down and how far they go over the feet or back, in lengths of a leg.
 BEYOND, LEANS, LEANS_MOST, BY_HIPS, SQUATS, OVER_FEET = 1.08, (.80, .72), 1.45, .52, .76, .20
@@ -161,12 +172,12 @@ class Figure:
         return self.stands
 
     # -- from words to the rig -----------------------------------------------------------
-    def said(self, values: Mapping, n: int, looks: bool = True, goes: bool = True, settled: dict | None = None) -> dict:
+    def said(self, values: Mapping, n: int, looks: bool = True, goes: bool = True, settled: dict | None = None, hung: dict | None = None) -> dict:
         """What the rig's own controls are told: `values` a number or an array for each control of a pose, over how the figure stands. Those that
         an act adds: how much of the eyes' way and of the head's each thing looked at has, `("gaze", ("eyes", goal))` and `("gaze", ("head",
         goal, share))`, and of the trunk's, `("gaze", ("body", goal, share))`; the lids that fall by it, `("gaze", "down")`; unrest, `("gaze", ("sway", i))` and `("gaze", ("dart", i))`; and where what
         moves is, `("place", (goal, i))`; and what a walk does with its body, `("walk", (part, "turn"))` (`walking.py`). Without `looks` the eyes stay in the head as they are; without what `goes` with its hands, the body does.
-        `settled`: is given how what hangs from it lies by itself (`_hangs`)."""
+        `settled`: is given how what hangs from it lies by itself (`_hangs`), and `hung` how its arms and own limbs do of which nothing is said."""
         c, out = self.card, {}
         values = {**self.stands._says, **values}
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
@@ -190,22 +201,21 @@ class Figure:
         if ("gaze", ("hips sway", 0)) in values:
             rests = full(values["gaze", ("hips sway", 0)]) * (1.0 - steps.get(("held", ""), 0.0)) * (1.0 - (np.clip(sits, 0.0, 1.0) if sits is not None else 0.0))
         if at_face is not None:
-            rests = rests - LEANS_TO[3] * at_face[1] * (1.0 - steps.get(("held", ""), 0.0)) * (1.0 - (np.clip(sits, 0.0, 1.0) if sits is not None else 0.0))
+            to_it = LEANS_TO[3] * at_face[1] * (1.0 - steps.get(("held", ""), 0.0)) * (1.0 - (np.clip(sits, 0.0, 1.0) if sits is not None else 0.0))
+            rests = rests * (1.0 - np.minimum(np.abs(at_face[1]), 1.0)) - to_it
         for part in ("hips", "chest", "neck"):
             if part in c.body:
                 by = np.stack([get(part, "x"), -get(part, "y"), get(part, "z")], 1)
                 if part == "hips" and steps:
                     by = by + np.stack([step("hips", k) + 0.0 * by[:, 0] for k in "xyz"], 1)
-                if part == "hips" and np.ndim(rests):
-                    by = by + np.stack([RESTS[0] * self._leg * rests, 0.0 * rests, -RESTS[1] * self._leg * rests * rests], 1)
-                sway = [(rests * RESTS[2 + (part == "chest")] if w == "tilt" and part != "neck" else 0.0) + (get("gaze", ("chest sway", k)) if part == "chest" else 0.0) + step(part, w) - (bows * BOWS[part == "hips"] + (sinks * SINKS + (LEANS_TO[2] * at_face[0] if at_face is not None else 0.0) if part == "chest" else 0.0) if w == "nod" and part != "neck" else 0.0) for k, w in enumerate(("turn", "nod", "tilt"))]
+                sway = [(rests * RESTS[3] if w == "tilt" and part == "chest" else 0.0) + (get("gaze", ("chest sway", k)) if part == "chest" else 0.0) + step(part, w) - (bows * BOWS[part == "hips"] + (sinks * SINKS + (LEANS_TO[2] * at_face[0] if at_face is not None else 0.0) if part == "chest" else 0.0) if w == "nod" and part != "neck" else 0.0) for k, w in enumerate(("turn", "nod", "tilt"))]
                 self._joint(out, part, *(get(part, k) + s for k, s in zip(("turn", "nod", "tilt"), sway)), by + seat if part == "hips" and sits is not None else by, n)
-        looks, seen, came = looks and self.sees, {}, 0.0
+        looks, seen, came, hips = looks and self.sees, {}, 0.0, None
+        stands = (1.0 - steps.get(("held", ""), 0.0)) * (1.0 - (np.clip(sits, 0.0, 1.0) if sits is not None else 0.0))
         if looks:
-            stands = (1.0 - steps.get(("held", ""), 0.0)) * (1.0 - (np.clip(sits, 0.0, 1.0) if sits is not None else 0.0))
             seen, came, hips = self._comes_round(out, np.stack([get("head", k) + step("head", k) for k in ("turn", "nod")], 1), values, n, stands, goes)
-            if hips:
-                steps = self._steps_round(out, hips, stands * get("hips", "turn"), values, steps)
+        if hips or np.ndim(rests):
+            steps = self._steps_round(out, hips or [], stands * get("hips", "turn"), values, steps, rests)
         for s in ("left", "right"):
             up, fore = get(f"{s} shoulder", "up"), get(f"{s} shoulder", "forward")
             if "shoulder" in c.body and (up.any() or fore.any()):
@@ -235,9 +245,9 @@ class Figure:
             add(out, c.face.get(name, ()), v if np.ndim(v) else full(v), n)
         self._hangs(out, values, n, settled)
         if "hand" in c.body or "foot" in c.body:
-            self._limbs(out, values, n, sits, steps)
+            self._limbs(out, values, n, sits, steps, hung)
         if self.chains:
-            self._others(out, values, n, steps)
+            self._others(out, values, n, steps, hung)
         self._fingers(out, values, n, steps)
         self._as_turns(out)
         return {k: v for k, v in out.items() if not k.startswith("_")}
@@ -531,7 +541,7 @@ class Figure:
         by = np.array([.17 * x, -.10, -.97])
         return by / np.linalg.norm(by) * 1.10
 
-    def _limbs(self, out, values, n, sits=None, steps={}):
+    def _limbs(self, out, values, n, sits=None, steps={}, hung=None):
         """Puts hands and feet where poses have them. `sits`: how much of it does; then feet that nothing is said of stand before it. `steps`: what a walk
         says: of feet, over where they stand, and of hands, as far as they hang."""
         S = self.rig(out, n)
@@ -542,6 +552,8 @@ class Figure:
             bone, top = self.card.side(self.card.body[kind], side), self.card.side(self.card.body["arm" if kind == "hand" else "leg"], side)
             goals = [(w[1], v) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "on"]
             walks = {k: v for (part, k), v in steps.items() if part == limb}
+            if hung is not None and limb in self.swinging:
+                hung[f"{limb}, 0"] = np.concatenate([S.matrix(top)[:, :3, 3], T.unit(self._hangs_by(S, 1 if side == "left" else -1))], 1)
             if not goals and (kind == "hand" or sits is None and not walks):
                 continue
             total = sum((np.asarray(v, float) for _, v in goals), 0.0 * np.ones(n))
@@ -574,6 +586,8 @@ class Figure:
                 p = self.where(g, S, values) + by
                 if walks and kind == "foot" and (g is goals[-1][0] or self._stands_on(g)):
                     p = p + np.stack([walks.get(k, 0.0) + 0.0 * by[:, 0] for k in "xyz"], 1)
+                if kind == "hand" and g.at == f"{side} side":
+                    p = p + self._hangs_easy(side, p - shoulder, S, values, n)
                 if walks and kind == "hand" and g.at == f"{side} side":
                     way, lower, much = walking.swung(self, side, *(walks.get(k, 0.0) + 0.0 * by[:, 0] for k in ("arm", "elbow")), n)
                     p, swings = p + way, (share * much, lower)
@@ -712,6 +726,44 @@ class Figure:
             way = _else(np.einsum("nij,nj->ni", about, way), usual) if hand is None else elbow
             self._bends(out, S, [top, self.card.side(low, side), bone], to, R, way, np.array([0, 1. if kind == "hand" else -1., 0]), n)
 
+    def _hangs_easy(self, side, d, S, values, n):
+        """What a hand that hangs `d` from its shoulder does over that: it is held in a little, more or less from one time to the next, and comes after a body that turns, on a
+        spring of its own (`stage.Figure._swung`)."""
+        by = 0.0 * d
+        if ("gaze", ("stands", side, "easy")) in values:
+            easy = np.broadcast_to(np.asarray(values["gaze", ("stands", side, "easy")], float), (n,))[:, None]
+            long, x = float(np.linalg.norm(self._hanging(1.0))), 1.0 if side == "left" else -1.0
+            arm = np.linalg.norm(d, axis=1, keepdims=True) / long
+            B = S.matrix(self.card.body["chest"])[:, :3, :3] @ self.rig.bones[self.card.body["chest"]]["rest"][:3, :3].T
+            by = easy * (-HELD_IN[0] * d + arm * (B @ np.array([HELD_IN[2] * x, -HELD_IN[1], 0.0])))
+        thrown = self._thrown(f"{side} hand", d + by, values, n)
+        return by if thrown is None else by + np.einsum("nij,nj->ni", thrown, d + by) - d - by
+
+    def _thrown(self, name, way, values, n):
+        """How far a limb that nothing is said of is turned behind the body that has it, as `("hangs", (its name, 0, axis))` says; None if nothing does. `way`: how it goes."""
+        if ("hangs", (name, 0, 0)) not in values:
+            return None
+        aside = np.stack([np.broadcast_to(np.asarray(values["hangs", (name, 0, k)], float), (n,)) for k in range(3)], 1)
+        return _rolled(np.cross(T.unit(way), aside))
+
+    @functools.cached_property
+    def swinging(self) -> dict:
+        """What of it comes after the body on a spring, by its name: of how many bones, how long it is, and on which spring: what its card has hanging from it, arms, and limbs of its
+        own that it doesn't stand on."""
+        out, B = {}, self.rig.bones
+        for name, of in self.card.hangs.items():
+            joints = [B[b]["rest"] for b in of["bones"]]
+            last = numpy.asarray(of["to"], float) - joints[-1][:3, 3] if "to" in of else B[of["bones"][-1]]["length"]
+            out[name] = len(joints), float(sum(numpy.linalg.norm(b[:3, 3] - a[:3, 3]) for a, b in zip(joints, joints[1:])) + numpy.linalg.norm(last)), self.card.swings[name]
+        if {"arm", "chest"} <= set(self.card.body):
+            for hand in self._controls.hands:
+                a, b = (numpy.asarray(B[self.card.side(self.card.body[k], hand.split(" ")[0])]["rest"], float)[:3, 3] for k in ("arm", "hand"))
+                out[hand] = 1, float(numpy.linalg.norm(b - a)), ARM_SWINGS
+        for name, chain in self.chains.items():
+            if not chain.limb.stands and name not in out:
+                out[name] = 1, float(chain.long), ARM_SWINGS
+        return out
+
     def _at_ease(self, shoulder, wrist_at, F, told, usual, side):
         """How a hand is held, and where its elbow goes out to, so that the wrist bends as a wrist does. The elbow goes round to where the lower arm comes
         in as the fingers go on, as far as a pose doesn't say where it is; and of what is still more than some 65 degrees a third is left."""
@@ -744,16 +796,26 @@ class Figure:
         over = ramp * ramp + np.maximum(a - 1.4, 0.0)
         return _rolled(-(.65 * over / a)[:, None] * bend) @ F, way
 
-    def _others(self, out, values, n, steps={}):
+    def _others(self, out, values, n, steps={}, hung=None):
         """Puts the limbs that only this figure has (`limbs.py`) where poses have them."""
         S, B, placed = self.rig(out, n), self.rig.bones, set()
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
         for name, chain in self.chains.items():
             limb = chain.limb
             goals = [(w[1], full(v)) for (at, w), v in values.items() if at == name and isinstance(w, tuple) and w[0] == "on"]
+            first, last = limb.bones[0], limb.bones[-1]
+            if name in self.swinging and (hung is not None or ("hangs", (name, 0, 0)) in values):  # as far as nothing is said of it, it comes after the body
+                S = self.rig(out, n) if limbs.above(first, B) & placed else S
+                top, above = S.matrix(first)[:, :3, 3], B[first]["parent"]
+                way = T.unit(self._goes(S, last, chain.end) - top)
+                if hung is not None:
+                    hung[f"{name}, 0"] = np.concatenate([top, way], 1)
+                if (thrown := self._thrown(name, way, values, n)) is not None:
+                    A = S.matrix(above)[:, :3, :3] @ B[above]["rest"][:3, :3].T if above else np.repeat(np.eye(3)[None], n, 0)
+                    self._turn(out, first, np.swapaxes(A, 1, 2) @ thrown @ A)
+                    placed |= {first}
             if not goals and not limb.stands:
                 continue
-            first, last = limb.bones[0], limb.bones[-1]
             if limbs.above(first, B) & placed:  # it hangs from another that has been put somewhere
                 S = self.rig(out, n)
             placed |= set(limb.bones)
@@ -968,6 +1030,12 @@ class Figure:
         """How much of the head, or of the trunk, is on each thing looked at, by the thing and how much of the way there it goes."""
         return {w[1:]: v for (name, w), v in values.items() if name == "gaze" and isinstance(w, tuple) and w[0] == which}
 
+    @staticmethod
+    def _stays_on(values, goal, share):
+        """The share of a look that the head has by now: the longer it looks at a thing, the more."""
+        held = values.get(("gaze", ("stays", goal)))
+        return share if held is None else np.minimum(share * (1.0 + STAYS_ON * np.clip(held, 0.0, 1.0)), max(share, 1.0))
+
     def _asks(self, S, goal, values, stands):
         """How far aside and up what is looked at lies from where the chest looks, and how much of that it gives up, since it is behind its back."""
         a, b = toward(np.einsum("nji,nj->ni", self.middle(S)[1], self.way_to(goal, S, values)))
@@ -1008,7 +1076,7 @@ class Figure:
             held = np.maximum(held, np.clip(on, 0.0, 1.0))
         turns_, rows = "foot" in self.card.body and "hips" in self.card.body, []
         for (g, share), w in (body or goals or {(None, 0.0): 1.0}).items():
-            wish = head[:, 0] if g is None else self._turns_there(head[:, 0], share, seen[g][0], seen[g][2], self.reach[0])
+            wish = head[:, 0] if g is None else self._turns_there(head[:, 0], self._stays_on(values, g, share), seen[g][0], seen[g][2], self.reach[0])
             far, way = np.abs(wish), wish / np.sqrt(wish * wish + .01)
             near, hips = np.minimum(far, TURNS), COMES[1][1] * _past(far, COMES[1][0])
             chest = way * (.22 * near * near / (near + .35) + (1 - .4 * held) * COMES[0][1] * _past(far, COMES[0][0]) + .3 * (1 - stands) * hips)
@@ -1030,46 +1098,75 @@ class Figure:
         """How much of each foot is on the ground where it stands, and may turn there and lift its heel, by its leg's side: not one that a pose has put on something."""
         return {leg.side: 1.0 - np.clip(sum((np.asarray(v, float) for (name, w), v in values.items() if name == leg.name and isinstance(w, tuple) and w[0] == "on" and not self._stands_on(w[1])), 0.0 * np.ones(n)), 0.0, 1.0) for leg in legs}
 
-    def _steps_round(self, out, ways, posed, values, steps):
-        """The feet of one whose hips turn as it stands, for looks of which there is so much each and for which the hips go so far (`ways`), and as they are `posed`. A little
-        way round, the foot behind turns on its ball and its heel comes up; further round it steps about the other one, which has the weight meanwhile, and the hips
-        go with it. As steps on top of those of a walk."""
-        legs = [leg for leg in self.legs if leg.name in self._controls.feet]
+    def _steps_round(self, out, ways, posed, values, steps, rests=0.0):
+        """The feet of one who stands, and the hips over them: how far each leg carries (`rests`, 1 on the left one) and where the other foot is set meanwhile (`standing.py`); and
+        as its hips turn, for looks of which there is so much each and for which they go so far (`ways`), and as they are `posed`. A little way round, the foot behind turns on its
+        ball and its heel comes up. Further round it takes two steps, one after the other: the foot that it turns to first, and each with the weight over the other one. As steps on
+        top of those of a walk."""
+        legs, n = [leg for leg in self.legs if leg.name in self._controls.feet], len(posed)
+        rests = rests * np.ones(n)
+        lean = lambda by: np.stack([RESTS[0] * self._leg * by, 0.0 * by, -RESTS[1] * self._leg * by * by], 1)  # noqa: E731
+        tilts = lambda by: [self._turn(out, bone, turned(0.0 * by, 0.0 * by, by * RESTS[2] * share)) for bone, share in self.card.shares.get("hips", ())]  # noqa: E731
         if len(legs) != 2:
+            tilts(rests)
+            self._shift(out, self.card.body["hips"], lean(rests))
             return steps
-        out_, n = dict(steps), len(posed)
-        free = self._feet_free(values, legs, n)
+        out_, free = dict(steps), self._feet_free(values, legs, n)
         both, ends = free[0] * free[1], {leg.side: np.array([leg.end[0], leg.end[1], 0.0]) for leg in legs}
         middle, rows = (ends[0] + ends[1]) / 2, []
+        ways = [(np.clip(np.broadcast_to(np.asarray(w, float), (n,)), 0.0, 1.0), h) for w, h in ways]
+        all_, turned_ = sum((w * h for w, h in ways), 0.0 * posed), sum((w for w, _ in ways), 0.0 * posed)
         for w, h in ways:
-            u = np.clip((np.broadcast_to(np.asarray(w, float), (n,)) - .12) / .76, 0.0, 1.0)
+            u = np.clip((w - .12) / .76, 0.0, 1.0)
             left = .5 + .5 * h / np.sqrt(h * h + 1e-4)  # as far as it turns to its left, that is the foot it turns to
             q = np.clip((np.abs(h) - STEPS[0]) / STEPS[1], 0.0, 1.0)
             q = q * q * (3 - 2 * q) * both
             about = left[:, None] * ends[0] + (1 - left)[:, None] * ends[1]
-            rows.append((u * u * (3 - 2 * u), h, left, q, about, T.about(2, ROUND[0] * q * h)))
+            about = about + TURN_ABOUT * (2 * middle - 2 * about)
+            more = h - (all_ - w * h) / np.maximum(turned_ - w, .02)  # which way it turns as this look comes, seen from what else there is
+            rows.append((u * u * (3 - 2 * u), h, left, q, about, T.about(2, ROUND[0] * q * h), w, more / np.sqrt(more * more + .01)))
         goes = lambda p, about, R: about + np.einsum("nij,nj->ni", R, p - about) - p  # noqa: E731
-        up, over = {}, 0.0
+
+        def shares(side, long):
+            """How much of each look a foot has gone, in a step that is `long` a part of the turn: sooner the foot that is on the side it turns to."""
+            sign = 1.0 if side == 0 else -1.0
+            v = [np.clip((w - .5 + FIRST_STEP * sign * way) / long + .5, 0.0, 1.0) for *_, w, way in rows]
+            v = [x * x * (3 - 2 * x) + 1e-3 * row[6] for x, row in zip(v, rows)]
+            all_ = sum(v)
+            return [x / np.maximum(all_, 1e-6) for x in v]
+
+        up, over, at, turns = {}, {}, {}, {}
         for leg in legs:
-            place, turn, round_ = 0.0, 0.0, []
-            for u, h, left, q, about, R in rows:
-                behind = left if leg.side else 1.0 - left
-                place = place + (u * behind)[:, None] * goes(ends[leg.side], about, R)
-                turn = turn + u * q * h * (behind * ROUND[0] + (1.0 - behind) * ROUND[1])
-                round_.append((u, behind * q * h * ROUND[0]))
-            mean = sum(u * v for u, v in round_)
-            up[leg.side] = sum(u * np.abs(v - mean) for u, v in round_)  # on its way: none as it stands, here or there
-            to = sum(u * (h + posed) * (1.0 - q) for u, h, _, q, _, _ in rows) * (-1.0 if leg.side == 0 else 1.0)  # past 0, it is the foot behind
+            side, behind = leg.side, [row[2] if leg.side else 1.0 - row[2] for row in rows]
+            far = [q * h * (b * ROUND[0] + (1.0 - b) * ROUND[1]) for (_, h, _, q, *_), b in zip(rows, behind)]
+            v, wide = shares(side, ONE_STEP), shares(side, ONE_OVER)
+            at[side] = sum((x[:, None] * goes(ends[side], about, R) for x, (_, _, _, _, about, R, _, _) in zip(v, rows)), np.zeros((n, 3)))
+            turns[side] = sum((x * f for x, f in zip(v, far)), 0.0 * posed)
+            on_way = lambda v, far=far: sum((x * np.abs(f - sum(y * g for y, g in zip(v, far))) for x, f in zip(v, far)), 0.0 * posed)  # noqa: E731  none as it stands, here or there
+            up[side], over[side] = np.tanh(2.5 * on_way(v)), np.tanh(5.0 * on_way(wide))
+        turning = 1.0 - (1.0 - over[0]) * (1.0 - over[1])
+        for leg in legs:
+            side = leg.side
+            to = sum((u * (h + posed) * (1.0 - q) for u, h, _, q, *_ in rows), 0.0 * posed) * (-1.0 if side == 0 else 1.0)  # past 0, it is the foot behind
             behind, before = (much * _past(np.maximum(sign * to, 0.0), begins) for sign, (begins, much) in zip((1.0, -1.0), PIVOTS))
-            on_ball, high = free[leg.side] * (behind + before) * (-1.0 if leg.side == 0 else 1.0) * to / np.sqrt(to * to + 1e-4), free[leg.side] * HEEL * np.tanh(behind)
+            on_ball, high = free[side] * (behind + before) * (-1.0 if side == 0 else 1.0) * to / np.sqrt(to * to + 1e-4), free[side] * HEEL * np.tanh(behind)
             ball = np.array([0.0, -leg.ball, leg.low - float(leg.end[2])])
-            at = place + ball - np.einsum("nij,j->ni", turned(on_ball + turn, -high, 0.0 * high), ball) + np.einsum("nij,j->ni", turned(turn, 0.0 * high, 0.0 * high), ball) - ball
-            lift = STEP_UP * self._leg * up[leg.side]
-            for k, v in {**dict(zip("xyz", (at[:, 0], at[:, 1], at[:, 2] + lift))), "turn": turn + on_ball, "nod": -high - 1.1 * up[leg.side], "toes": high}.items():
+            turn, z, nod = turns[side], STEP_UP * self._leg * up[side], -TIP_HANGS * up[side]
+            if ("gaze", ("stands", SIDES[side], "x")) in values:  # where it is set as the other leg carries: in the hips' own directions, and by the walk's steps as long as it walks
+                own = free[side] * (1.0 - steps.get((leg.name, "own"), 0.0))
+                x, y, out_turn, lift = (own * np.broadcast_to(np.asarray(values["gaze", ("stands", SIDES[side], k)], float), (n,)) for k in standing.FEET)
+                at[side] = at[side] + self._leg * np.einsum("nij,nj->ni", T.about(2, turn), np.stack([x, y, 0.0 * x], 1))
+                turn, z, nod = turn + out_turn, z + self._leg * lift * (1.0 - turning), nod - 5.0 * lift * (1.0 - turning)
+            p = at[side] + ball - np.einsum("nij,j->ni", turned(on_ball + turn, -high, 0.0 * high), ball) + np.einsum("nij,j->ni", turned(turn, 0.0 * high, 0.0 * high), ball) - ball
+            for k, v in {**dict(zip("xyz", (p[:, 0], p[:, 1], p[:, 2] + z))), "turn": turn + on_ball, "nod": -high + nod, "toes": high}.items():
                 out_[leg.name, k] = steps.get((leg.name, k), 0.0) + v
-            over = over + (OVER_IT * up[leg.side])[:, None] * (ends[1 - leg.side] - middle)
-        hips = sum(u[:, None] * goes(np.repeat(middle[None], n, 0), about, R) for u, _, _, _, about, R in rows)
-        self._shift(out, self.card.body["hips"], hips + over - self._leg * np.stack([0.0 * posed, 0.0 * posed, .085 * (up[0] + up[1])], 1))
+        hips = sum((u[:, None] * goes(np.repeat(middle[None], n, 0), about, R) for u, _, _, _, about, R, _, _ in rows), np.zeros((n, 3)))
+        apart = ends[0] + at[0] - ends[1] - at[1]
+        hips = hips + (OVER_IT / 2 * (over[1] - over[0]))[:, None] * apart * np.array([1.0, 1.0, 0.0])
+        rests = rests * (1.0 - turning)
+        tilts(rests)
+        hips = hips + np.einsum("nij,nj->ni", T.about(2, all_), lean(rests))
+        self._shift(out, self.card.body["hips"], hips - (DOWN_FOR_IT * self._leg * turning)[:, None] * np.array([0.0, 0.0, 1.0]))
         return out_
 
     def _follows(self, out, head, values, n, seen, came):
@@ -1083,6 +1180,7 @@ class Figure:
                 a, b, _ = self._asks(S, g, values, 1.0)
                 off = a - asks + came
                 a = asks - came + np.arctan2(np.sin(off), np.cos(off))  # the same way round as the trunk went
+                share = self._stays_on(values, g, share)
                 a = self._turns_there(head[:, 0], share, a, there, self.reach[0])
                 more = there * (_within(b, *NODS_TO) - head[:, 1])
                 b = head[:, 1] + share * more + (1 - share) * _over(more, self.reach[2], self.reach[1])
@@ -1150,7 +1248,8 @@ class Figure:
                     loose = sum((np.asarray(values[c], float) for k in ("relaxed", "open", "flat") if (c := (hand, ("drawing", k))) in values), 0.0) * np.ones(n)
                     for i, k in enumerate(_FOUR):
                         if k in how:
-                            how[k] = how[k] + (np.clip(loose, 0.0, 1.0) * np.asarray(values["gaze", ("finger unrest", side, i)], float))[:, None] * np.asarray(HANDS["fist"][k])
+                            more = np.asarray(values["gaze", ("finger unrest", side, i)], float) + np.asarray(values.get(("gaze", ("stands", side, "closes")), 0.0), float) * (.8 + .15 * i)
+                            how[k] = how[k] + (np.clip(loose, 0.0, 1.0) * more)[:, None] * np.asarray(HANDS["fist"][k])
                 for bone, R in self.hand(side).turns(how):
                     self._turn(out, bone, R)
 
@@ -1629,8 +1728,10 @@ class Gazes:
     """When an act's looks happen, `[(seconds, (goal, share of the head, whether it blinks)), ...]`, and what they come to for `Figure.said`. `was`: of things that it
     has looked at before, which way round (`sides`) and whether it still does as they begin."""
 
-    def __init__(self, looks_, was: Mapping = {}):
+    def __init__(self, looks_, was: Mapping = {}, stays: float = 0.0):
         self.looks, self.timed, self.was = looks_, [None] * len(looks_), was
+        #: How far the head has come round already, by its looking there for a while, to what it looks at as they begin.
+        self.stays = stays
         #: Which way round it goes to what lies behind its back, 1 to its left, -1 to its right.
         self.sides = [0.0] * len(looks_)
 
@@ -1702,6 +1803,15 @@ class Gazes:
                     continue
                 at = ("gaze", ("eyes", g) if which == "eyes" else (which, g, share))
                 out[at] = out.get(at, 0.0) + w
+            if which == "head":
+                held, last = 0.0, None
+                for (_, (g, share, _)), L, w in zip(self.looks, self.timed, way):
+                    if g is None or share is None:
+                        continue
+                    since = 1.0 - (1.0 - self.stays) * (1.0 - looks.smooth(t / STAYS_IN)) if L is None else looks.smooth((t - L.ends) / STAYS_IN)
+                    held, last = np.maximum(held, since) if g == last else since, g  # it looks there anew
+                    at = ("gaze", ("stays", g))
+                    out[at] = out.get(at, 0.0) + w * held
         for g, rows in self.rounds().items():
             side = 0.0 * t + rows[0][1]
             for s, v in rows[1:]:
@@ -1726,11 +1836,8 @@ def breathes(t, seed):
 
 def sways(t, seed):
     """How far a held head turns, nods and tilts: it drifts, now and then it settles another way, and it stays upright over a weight that goes to the other leg."""
-    return [a * looks.sway(t, seed + k, f) + b * settles(t - late, seed + at, g) for k, (a, f, b, at, g, late) in enumerate(((.012, 1.0, .026, 67, .8, 0.0), (.009, 1.2, .014, 71, .9, 0.0), (.010, .8, -.034, 61, WEIGHT_GOES, .22)))]
-
-
-#: How often the weight goes to the other leg, as `looks.sway` has it: every five seconds or so.
-WEIGHT_GOES = .42
+    turn, nod = (a * looks.sway(t, seed + k, f) + b * settles(t, seed + at, g) for k, (a, f, b, at, g) in enumerate(((.012, 1.0, .036, 67, .8), (.009, 1.2, .020, 71, .9))))
+    return [turn, nod, .010 * looks.sway(t, seed + 2, .8) - .034 * standing.stands(t - .22, seed, ["weight"])["weight"]]
 
 
 def settles(t, seed, slow):
@@ -1738,6 +1845,7 @@ def settles(t, seed, slow):
     return np.tanh(2.6 * looks.sway(t, seed, slow))
 
 
+SIDES = standing.SIDES
 _FOUR = ("index", "middle", "ring", "pinky")
 
 
@@ -1749,10 +1857,19 @@ def shifts(t, figure):
         for k in range(4):
             lifts = np.minimum(np.maximum(looks.sway(t - .07 * (k if i else 3 - k), seed + 43 + i, 1.1) - .42, 0.0) / .3, 1.0)
             hands["gaze", ("finger unrest", h.split(" ")[0], k)] = .035 * looks.sway(t, seed + 47 + 5 * i + k, .6) - .13 * lifts * lifts
+    how = standing.stands(t, seed)
     if {"leg", "foot", "hips"} <= set(figure.card.body):
-        hands["gaze", ("hips sway", 0)] = settles(t, seed + 61, WEIGHT_GOES)
-    return hands | {("gaze", ("chest sway", k)): a * looks.sway(t, seed + 11 + k, f) + b * settles(t - .1, seed + at, g) for k, (a, f, b, at, g) in enumerate(((.010, .5, .014, 67, .8), (.007, .6, .010, 73, .6), (.009, .4, .0, 61, WEIGHT_GOES)))} | {
+        hands["gaze", ("hips sway", 0)] = how["weight"] * (.95 + .05 * looks.sway(t, seed + 61, .8))
+        hands |= {("gaze", ("stands", s, k)): how[s, k] for s in SIDES for k in standing.FEET}
+    if figure._controls.hands:
+        hands |= {("gaze", ("stands", s, k)): how[s, k] for s in SIDES for k in standing.HANDS}
+    return hands | {("gaze", ("chest sway", k)): a * looks.sway(t, seed + 11 + k, f) + b * settles(t - .1, seed + at, g) for k, (a, f, b, at, g) in enumerate(((.010, .5, .014, 67, .8), (.007, .6, .010, 73, .6), (.009, .4, .0, 61, 1.0)))} | {
         ("face", ("number", n)): a * looks.sway(t, seed + 17 + k, .7) for k, (n, a) in enumerate((("browInnerLiftLeft", .10), ("browInnerLiftRight", .08), ("browOuterUpLeft", .06), ("mouthPressLeft", .07), ("eyeSquintLeft", .06), ("eyeSquintRight", .05))) if not figure._controls.lacks(n)}
+
+
+def calmed(unrest) -> list:
+    """What of it gives way as somebody listens hard: not how it stands."""
+    return [c for c in unrest if c[1][0] not in ("stands", "hips sway")]
 
 
 #: What of a mouth's shape is how open it is, which is the sounds' while it speaks.
@@ -2019,7 +2136,7 @@ class Acting:
             values |= {("gaze", ("dart", i)): self.alive * v for i, v in enumerate(darting(self._darts, t))}
             values |= {("gaze", ("wide", g)): g.wide for _, (g, _, _) in self.gaze.looks if g is not None and g.wide}
         for at, line in self.lines:
-            speaks(values, line.at(t - at), [("gaze", ("sway", k)) for k in range(3)] + list(shifts(t, self.figure)) if self.alive else (), self.figure._controls.shapes["mouth"])
+            speaks(values, line.at(t - at), [("gaze", ("sway", k)) for k in range(3)] + calmed(shifts(t, self.figure)) if self.alive else (), self.figure._controls.shapes["mouth"])
         return values
 
     def said(self, t):

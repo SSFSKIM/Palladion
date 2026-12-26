@@ -20,7 +20,7 @@ class Case:
 
     def __init__(self, file):  # noqa: F811
         self.s = P.Scene(fps=24)
-        self.it = P.Figure(file, alive=0)
+        self.it = P.Figure(file, alive=0, loose=False)  # an arm that swings on after its last pose is another matter
         dot = P.Sphere(radius=.02).move_to((.6, -1.2, 1.5))
         self.a = {"right hand": {"at": (-.2, -.3, 1.3), "with": "wrist"}, "gaze": {"at": dot, "head": .6, "blink": False}, "chest": {"nod": .1}}
         self.b = {"right hand": {"at": "right side"}, "gaze": {"at": (-1, -2, 1.2), "head": .6, "blink": False}, "chest": {"nod": 0}}

@@ -164,10 +164,39 @@ def test_it_may_not_sit_while_it_walks_but_as_it_has_come(file):  # noqa: F811
                 s.to_wire()
 
 
+def test_it_sits_down_out_of_its_turn_and_rises_into_a_step(file, pld_ir, tmp_path):  # noqa: F811
+    """`walk.there` is when its last foot is down; a walk may begin in the last part of a rise. It turns clear of the seat, looks back at it, and no foot slides."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    stool = P.Cylinder(radius=.18, height=.05).move_to((0, -2, .42))
+    s.add(girl, stool)
+    walk = P.Walk(girl, to=stool, facing="away")
+    rows, leg = walk._way.rows, girl.plain.legs[0].long
+    assert walk.seconds - 1 < walk.there < walk.seconds and np.abs(rows["head", "turn"]).max() > .8 and rows["head", "nod"].min() < -.2
+    half = np.argmin(np.abs(np.abs(rows["place", "turn"]) - math.pi / 2))
+    assert np.hypot(rows.get(("place", "x"), 0 * walk._way.times)[half], rows["place", "y"][half] + 2) > (W.BEFORE + .06) * leg
+    s.play(walk, P.Act(girl, {(walk.there, walk.there + .9): {"hips": {"at": stool}}}))
+    rise = P.Act(girl, {(.1, 1.0): {"hips": {"at": None}}})
+    s.play(rise, P.Walk(girl, by=1.2).at(rise.start + .75))
+    girl["left foot"], girl["right foot"]
+    r = values(s, tmp_path, pld_ir)
+    for side in ("left", "right"):
+        at = np.array([[float.fromhex(v) for v in x[f"at {side} foot"]["world"][12:15]] for x in r])
+        slides = np.linalg.norm(np.diff(at[:, :2], axis=0), axis=1)[np.abs(np.diff(at[:, 2])) < 1e-4]
+        assert slides.max() < .02
+
+
+def test_the_steps_to_a_thing_are_even_and_the_last_is_shorter(file):  # noqa: F811
+    for far in (1.3, 1.7, 2.2, 2.9):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s.add(girl)
+        steps = np.diff(P.Walk(girl, to=(0, -far))._way.walk.parts[-1].falls)
+        assert np.ptp(steps[:-1]) < 1e-9 and steps[-1] < .85 * steps[0] and steps.max() < 1.1 * W.G.USUAL.stride * girl.plain.legs[0].long
+
+
 def test_a_walk_later_in_the_film_changes_no_pose_before_it(file, pld_ir, tmp_path):  # noqa: F811
     got = []
     for walks in (False, True):
-        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False)
         s.add(girl)
         girl["right hand"]
         s.play(P.Act(girl, {.5: {"right hand": {"at": "right side", "by": (-.15, -.1, .1)}}}))

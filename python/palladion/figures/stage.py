@@ -33,7 +33,7 @@ from palladion.timeline.stepped import Stepped
 
 from . import grasp, holding, lamps, record
 from . import turns as T
-from .figure import OVERLAP, WITHIN, Gazes, breathes, darting, darts, not_wide, shifts, speaks, spoken, sways, turned, went
+from .figure import OVERLAP, WITHIN, Gazes, breathes, calmed, darting, darts, not_wide, shifts, speaks, spoken, sways, turned, went
 from .figure import Figure as Plain
 from .words import Follows, Goal, look_anew
 
@@ -209,19 +209,19 @@ class Figure(Posable, SpaceHandle):
         self._lines = {}  # what spoken lines have of it, by whether it hears them, the track and the channel's name (`rig.speech`)
         self._tracks = {False: 0, True: 0}  # how many lines it says and hears
         self._steps, self._walks = {}, []  # what its walks say of its body, by its name, and they (`walking.py`)
-        self.loose = {n: F.card.swings[n] for n in F.card.hangs} | self._springs(loose)
-        self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(len(F.card.hangs[n]["bones"])) for k in range(4)}
+        self.loose = {n: how for n, (_, _, how) in F.swinging.items()} | self._springs(loose)
+        self._swings = {(n, i, k): self._own(ValueTracker(0.0)) for n, how in self.loose.items() if how is not None for i in range(F.swinging[n][0]) for k in range(4)}
         if "glint" in F.card.eyes:  # at hand when the scene is compiled
             for part in ("head", *(F.card.side(F.card.eyes["glint"][0], s) for s in ("left", "right"))):
                 self._part(part)
 
     def _springs(self, loose) -> dict:
         """What a script says of what hangs from it."""
-        hangs = self.plain.card.hangs
+        hangs = self.plain.swinging
         if loose is None or loose is False:
             return {} if loose is None else dict.fromkeys(hangs)
         if isinstance(loose, Spring):
-            loose = dict.fromkeys(hangs, loose)
+            loose = dict.fromkeys(self.plain.card.hangs, loose)
         if not isinstance(loose, dict):
             raise TypeError(f"loose: a P.Spring for each of what hangs, {{'ponytail': P.Spring(1.2, .2)}}, one P.Spring for all, or False to hold it still, not {loose!r}")
         for n, how in loose.items():
@@ -488,7 +488,7 @@ class Figure(Posable, SpaceHandle):
         head, share = next((w[1][1:] for w in now_at if w[1][0] == "head"), (first, 0.0))
         seen.sort(key=lambda g: g[0])
         began = [(0.0, (first, share, True))] if head == first else [(0.0, (head, share, True)), (0.0, (first, None, True))]  # its eyes left what its head is still turned to
-        gazes = Gazes(seen if seen and seen[0][0] <= 0 and seen[0][1][1] is not None else [*began, *seen], self._looks_round(start))
+        gazes = Gazes(seen if seen and seen[0][0] <= 0 and seen[0][1][1] is not None else [*began, *seen], self._looks_round(start), min(max(start.get(("gaze", ("stays", head)), 0.0), 0.0), 1.0))
         t = np.array([max(s, 0.0) for s, _ in gazes.looks])
         values = {w: np.broadcast_to(v, t.shape) for w, v in start.items() if w[0] != "gaze"} | {w: way(t) for w, way in ways.items()}
         values, over = self._numbered(values, [g for _, (g, _, _) in gazes.looks])
@@ -863,7 +863,9 @@ class Figure(Posable, SpaceHandle):
         """And of what hangs from it (`_swung`), as if it had hung there for long."""
         values = {c: v for c, v in self._starts([]).items() if c[0] != "holds"}
         _looks_ahead(values)
-        self.plain.said(self._numbered(values)[0], 1, settled=(lies := {}))
+        values = self._numbered(values)[0]
+        self.plain.said(dict(values), 1, settled=(lies := {}))
+        self.plain.said(values, 1, goes=False, hung=lies)
         return np.concatenate([v[0] for v in lies.values()] + [np.zeros(12)])
 
     def _numbers_now(self, part: int) -> np.ndarray:
@@ -918,11 +920,9 @@ class Figure(Posable, SpaceHandle):
         ways, size = [m[3 * k:3 * k + 3] for k in range(3)], _length(m[:3])
         first, out, at = 13 * len(self._parts), {}, 0
         reads = lambda i: read(ReadTarget(self.rig, "rig_number", P.Translation, first + i, False))  # noqa: E731
-        for name, of in self.plain.card.hangs.items():
-            how, joints = self.loose[name], [self.plain.rig.bones[b]["rest"] for b in of["bones"]]
-            last = np.asarray(of["to"], float) - joints[-1][:3, 3] if "to" in of else self.plain.rig.bones[of["bones"][-1]]["length"]
-            long = .5 * float(sum(np.linalg.norm(b[:3, 3] - a[:3, 3]) for a, b in zip(joints, joints[1:])) + np.linalg.norm(last))
-            for i in range(len(of["bones"])):
+        for name, (many, long, _) in self.plain.swinging.items():
+            how, long = self.loose[name], .5 * long
+            for i in range(many):
                 if how is not None:
                     beat = how.frequency * how.slower ** i
                     limit = 1.2 if how.limit is None else how.limit
@@ -965,7 +965,7 @@ class Figure(Posable, SpaceHandle):
             size = float(np.linalg.norm(self._stands_at()[0][:, 0]))
             told |= {("gaze", ("wide", w[1])): w[1].wide / size for n, w in [*told] if n == "gaze" and isinstance(w, tuple) and w[0] == "eyes" and isinstance(w[1], Goal) and w[1].wide}
             told |= {("gaze", ("sway", k)): alive * v for k, v in enumerate(sways(t, F.seed))} | {("gaze", ("dart", k)): alive * v for k, v in enumerate(own[1:])}
-            own = [("gaze", ("sway", 0)), ("gaze", ("sway", 1)), ("gaze", ("sway", 2)), *shifts(t, F)]
+            own = [("gaze", ("sway", 0)), ("gaze", ("sway", 1)), ("gaze", ("sway", 2)), *calmed(shifts(t, F))]
         else:
             own = ()
         for line in lines:
@@ -988,8 +988,15 @@ class Figure(Posable, SpaceHandle):
 
         def make():
             at_rest = {c: self._at_rest(c) if c[0] not in ("place", "hangs", "walk") else 0.0 for c in order}
-            lies = {}
-            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, lambda k: F.rig(F.said({c: k[called[c]] for c in order}, 1, settled=lies), 1), self.meshes, parts, more=lies, still={w: lambda k, goes=w is not True: F.rig(F.said({c: k[called[c]] for c in order}, 1, looks=False, goes=goes), 1) for w in ("looks", True)})
+            lies, body = {}, [c for c in order if c[0] != "hangs" or c[1][0] in F.card.hangs]
+
+            def state(k):
+                S = F.rig(F.said({c: k[called[c]] for c in order}, 1, settled=lies), 1)
+                if len(body) < len(order):  # what an arm comes after is the body before that goes for any hand: the thing that it is for may be in the other one
+                    F.said({c: k[called[c]] for c in body}, 1, goes=False, hung=lies)
+                return S
+
+            R = record.Recording(F, {called[c]: at_rest[c] for c in order}, state, self.meshes, parts, more=lies, still={w: lambda k, goes=w is not True: F.rig(F.said({c: k[called[c]] for c in body}, 1, looks=False, goes=goes), 1) for w in ("looks", True)})
             fields, readings = R.fields()
             return record.program_bytes(fields), fields["inputs"], readings, R.leans
 

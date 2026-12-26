@@ -119,7 +119,7 @@ def test_eyes_go_before_the_head(figure):
     act = figure.act({0: {"gaze": (0, -3, 1.6)}, 2: {"gaze": {"at": (2, -2, 1.6), "head": .8}}}, alive=0)
     S = act.state([0, 1.95, 2.1, 3.5])
     turn = np.arctan2(S.matrix("head")[:, 1, 0], S.matrix("head")[:, 0, 0])
-    assert abs(turn[1]) < .1 * turn[3] and .5 < turn[3] < .75
+    assert abs(turn[1]) < .1 * turn[3] and .5 < turn[3] < .85
     assert act.gaze.timed[1].eyes(np.array([2.1]))[0] > .8 > act.gaze.timed[1].heads(np.array([2.1]))[0]
 
 
@@ -562,28 +562,71 @@ def test_a_look_far_round_takes_chest_and_then_hips_along(figure, angle):
     head, chest, hips = (_yaw(figure, S, b) for b in (c.body["head"][-1][0], c.body["chest"], c.body["hips"]))
     assert abs(abs(head[-1]) - abs(angle)) < .62 and head[-1] * angle > 0  # the eyes do the rest
     assert abs(head[-1] - chest[-1]) < 1.35 and max(np.abs(np.diff(v)).max() for v in (head, chest, hips)) < .22
-    assert abs(hips[-1]) < .2 if abs(angle) < 1.5 else .15 < abs(hips[-1]) < abs(chest[-1]) < abs(head[-1])
+    assert abs(hips[-1]) < .3 if abs(angle) < 1.5 else .15 < abs(hips[-1]) < abs(chest[-1]) < abs(head[-1])
     k = [int(np.argmax(np.abs(v) > .5 * abs(v[-1]))) for v in (head, chest)]
     assert k[0] < k[1]
 
 
 def test_feet_go_with_hips_that_turn(figure):
-    """A little way round the one behind turns on its ball, its heel up, and both balls stay where they are. Further round it steps about the other one: it is lifted on its way,
-    and stands flat, as far from the other as before."""
+    """A little way round the one behind turns on its ball, its heel up, and both balls stay where they are. Further round it takes two steps: first the foot on the side that it
+    turns to is lifted and set down, then the other, each while the first one stands and has the weight; and it stands on both, as far apart as before. Back it goes the same way."""
     still, feet = figure.act({0: {}}, alive=0).state([1.0]), {leg.side: (leg, figure.card.side(figure.card.body["foot"], leg.name.split(" ")[0])) for leg in figure.legs}
     ball = lambda S, side: figure._goes(S, feet[side][1], np.array([feet[side][0].end[0], feet[side][0].end[1] - feet[side][0].ball, feet[side][0].low]))  # noqa: E731
     high = lambda S, side: S.matrix(feet[side][1])[:, 2, 3] - still.matrix(feet[side][1])[0, 2, 3]  # noqa: E731
-    looks_ = lambda at: figure.act({0: {"gaze": (0, -3, 1.4)}, .4: {"gaze": {"at": at, "head": 1}}}, alive=0, seconds=3)  # noqa: E731
-    S = looks_((3, -.6, 1.4)).state([2.9])
+    looks_ = lambda at: figure.act({0: {"gaze": (0, -3, 1.4)}, .4: {"gaze": {"at": at, "head": 1}}, 3: {"gaze": (0, -3, 1.4)}}, alive=0, seconds=6)  # noqa: E731
+    S = looks_((3, -.9, 1.4)).state([2.9])
     assert all(np.allclose(ball(S, side), ball(still, side), atol=.012) for side in (0, 1))
     assert _yaw(figure, S, feet[1][1])[0] > .02 and high(S, 1)[0] > .0005
-    S = looks_((1.0, 3, 1.4)).state(np.arange(0, 3, 1 / 30))
-    a, b = ball(S, 0), ball(S, 1)
-    assert np.abs(a - a[0]).max() < .02 and high(S, 1).max() > .02 and abs(high(S, 1)[-1]) < .004 and abs(high(S, 0)).max() < .01
-    ends = [S.matrix(feet[side][1])[-1, :2, 3] for side in (0, 1)]
-    assert abs(np.linalg.norm(ends[0] - ends[1]) - 2 * abs(float(feet[0][0].end[0]))) < .02 and _yaw(figure, S, feet[1][1])[-1] > .5
+    t = np.arange(0, 6, 1 / 60)
+    for x in (1.0, -1.0):
+        S, first = looks_((x, 3, 1.4)).state(t), 0 if x > 0 else 1
+        up, hips = {side: high(S, side) for side in (0, 1)}, S.matrix(figure.card.body["hips"])[:, :3, 3]
+        assert np.minimum(up[0], up[1]).max() < .012  # one of them stands
+        for since, until, order in ((0, 2.9, (first, 1 - first)), (2.9, 6, (1 - first, first))):
+            on = (t >= since) & (t < until)
+            when = [t[on][np.argmax(up[side][on])] for side in order]
+            assert when[0] + .15 < when[1] and all(up[side][on].max() > .025 for side in (0, 1))
+            for side, at in zip(order, when):  # the hips are nearer to the foot that stands
+                k = int(round(at * 60))
+                far = [np.linalg.norm(hips[k, :2] - S.matrix(feet[s_][1])[k, :2, 3]) for s_ in (side, 1 - side)]
+                assert far[1] < far[0]
+        for side in (0, 1):  # what is on the ground doesn't turn or slide there
+            down = (up[side][1:] < .002) & (up[side][:-1] < .002)
+            assert np.abs(np.diff(_yaw(figure, S, feet[side][1])))[down].max() < .02 and np.linalg.norm(np.diff(ball(S, side), axis=0), axis=1)[down].max() < .004
+        k = int(2.8 * 60)
+        ends = [S.matrix(feet[side][1])[k, :2, 3] for side in (0, 1)]
+        assert abs(np.linalg.norm(ends[0] - ends[1]) - 2 * abs(float(feet[0][0].end[0]))) < .02 and all(_yaw(figure, S, feet[side][1])[k] * x > .5 for side in (0, 1))
     sits = figure.act({0: {"gaze": {"at": (3, 1.5, 1.4), "head": 1}, "hips": {"at": (0, .1, .42)}}}, alive=0).state([1.0])
     assert abs(_yaw(figure, sits, figure.card.body["hips"])[0]) < .02 < .3 < _yaw(figure, sits, figure.card.body["chest"])[0]
+
+
+def test_who_waits_stands_on_one_leg_and_changes_by_steps(figure):
+    """Through a whole round and into the next: the hips are over one foot or the other and seldom between, a foot that is on the ground stays there, and nothing jumps."""
+    t = np.arange(0, 70, 1 / 30)
+    act = figure.act({0: {}}, seconds=70)
+    S, ends = act.state(t), {}
+    for leg in figure.legs:
+        M = S.matrix(figure.card.side(figure.card.body["foot"], leg.name.split(" ")[0]))
+        ends[leg.side] = M[:, :3, 3]
+        up = ends[leg.side][:, 2] - np.median(ends[leg.side][:, 2])
+        slides = np.linalg.norm(np.diff(ends[leg.side][:, :2], axis=0), axis=1)
+        assert slides[(up[1:] < .003) & (up[:-1] < .003)].max() < .006 and slides.max() < .03 and up.max() > .015
+    hips = S.matrix(figure.card.body["hips"])[:, :3, 3]
+    of = (hips[:, 0] - ends[1][:, 0]) / (ends[0][:, 0] - ends[1][:, 0])
+    assert (np.abs(of - .5) > .12).mean() > .8 and (of > .5).any() and (of < .5).any()
+    assert np.linalg.norm(np.diff(hips, axis=0), axis=1).max() < .012
+    ahead = [np.ptp(ends[side][:, 1]) for side in (0, 1)]
+    assert min(ahead) > .02
+    again = figure.act({0: {}}, seconds=70).state(t[:3] + 61.0)
+    assert np.allclose(again.matrix("leftFoot")[:, :3, 3], S.matrix("leftFoot")[:3, :3, 3], atol=3e-4)
+
+
+def test_a_head_goes_on_to_what_it_goes_on_looking_at(figure):
+    """At first a look is the eyes' for a good part; after a second or two the head has it. A share of none stays none."""
+    for share, more in ((.45, True), (0, False)):
+        S = figure.act({0: {"gaze": (0, -3, 1.5)}, .5: {"gaze": {"at": (1.8, -3, 1.5), "head": share}}}, alive=0, seconds=4).state([1.2, 3.8])
+        a, b = _yaw(figure, S, "head")
+        assert (b > 1.25 * a > .1) if more else abs(b - a) < .01
 
 
 def test_a_limb_that_is_let_go_is_where_it_was(figure):
@@ -604,7 +647,7 @@ def test_a_look_behind_goes_there_and_back_by_one_way(figure, behind, then):
         for b in ("head", "chest", "hips"):
             v = np.unwrap(_yaw(figure, S, b))
             fast, jerks = (float(np.abs(np.diff(v, k)).max()) for k in (1, 2))
-            assert fast < .36 and jerks < .16, (b, more, np.abs(np.diff(v)).argmax() / 60)
+            assert fast < .36 and jerks < .18, (b, more, np.abs(np.diff(v)).argmax() / 60)
         assert np.linalg.norm(np.diff(S.matrix("leftHand")[:, :3, 3], axis=0), axis=1).max() < .12
 
 

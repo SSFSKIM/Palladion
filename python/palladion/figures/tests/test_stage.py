@@ -316,6 +316,25 @@ def world(rows, name) -> np.ndarray:
     return np.array([[float.fromhex(v) for v in r[name]["world"]] for r in rows]).reshape(-1, 4, 4)
 
 
+def test_an_arm_that_hangs_comes_after_a_body_that_turns(file, pld_ir, tmp_path):  # noqa: F811
+    """It sets out later than the shoulders, goes past where it hangs and comes to rest there; one whose hand is on something stays with that, and `loose=False` holds them still."""
+    got = {}
+    for loose in (None, False):
+        s, girl = P.Scene(fps=60), P.Figure(file, alive=0, loose=loose)
+        s.add(girl)
+        girl["left hand"], girl["right hand"]
+        s.play(P.Act(girl, {(.2, .7): {"chest": {"turn": .9}}, .15: {"right hand": {"at": (-.2, -.4, 1.1)}}}))
+        s.wait(2.5)
+        (to := tmp_path / str(loose)).mkdir()
+        r = values(s, to, pld_ir)
+        got[loose] = {h: np.array([[float.fromhex(v) for v in x[f"at {h} hand"]["world"][12:15]] for x in r]) for h in ("left", "right")}
+    off = got[None]["left"] - got[False]["left"]
+    way = got[False]["left"][-1] - got[False]["left"][0]
+    along = off @ way / np.linalg.norm(way)
+    assert along.min() < -.03 and along[np.argmin(along):].max() > .008 and np.abs(off[-1]).max() < 5e-3
+    assert np.allclose(got[None]["right"][60:], got[False]["right"][60:], atol=1e-4)
+
+
 def test_what_is_taken_on_its_way_or_by_one_who_turns_never_jumps(file, pld_ir, tmp_path):  # noqa: F811
     s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
     boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((-.2, -1.15, 0))
