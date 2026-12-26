@@ -649,7 +649,7 @@ std::vector<std::uint8_t> on_a_floor() {
 }
 
 TEST(JobsGpu, APickFindsWhatLiesOnAPlaneAndWhatStandsOnIt) {
-  if (!have_device()) GTEST_SKIP();
+  if (!have_loop_device()) GTEST_SKIP();
   Daemon daemon;
   const fs::path pkg = daemon.dir / "scene.pldn";
   const std::string hash = write_package(pkg, on_a_floor());
