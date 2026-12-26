@@ -111,3 +111,23 @@ So the batches halve the grass and cost everybody else, and the picture is *not*
 ## To repeat it
 
 Branch `scratch/soft-copies`, `spikes/soft-copies/`: `cases.py` makes the scenes, `truths.sh` and `big.sh` count the exact pictures, `soft.slang` is the form, `go.sh` draws and judges, `timed.sh` times it, `engine_today.py`, `engine_build.sh` and `engine_time.sh` do the same scenes with today's engine. `b-k4-g1-core` is the form with the shutter open, `s-core-xAREA=1` with it closed, `b-k1-g1-xLOW=4` the coarse layer.
+
+## In the engine: what whole frames are held to (2026-12-26)
+
+Branch `c12/soft-copies`, `cpp/render/view3d/tests/shutter_crowd_gpu_test.cpp`. The copies are the 53rd's: on this date they are not good enough to be the default.
+
+**The reference** is 64 steps drawn three times as fine and averaged over each pixel, for every case and for both sides. A pixel is the mean over its area once (root `I4`). A step's picture is already filtered over a pixel, so steps that also look from other places in the pixel average twice, and their mean is too soft. The fine picture does it once, but for its own filter of a third of a pixel.
+
+This reference was chosen after the first one, 64 such jittered steps, had put the copies behind eight plain steps in 16 of 16 cases (`still` 6.1 against 3.1, `moving` 4.6 against 2.7). The reason above holds without that result, but the order of events belongs beside the numbers.
+
+**The bar:** no further from it than eight plain steps are in the same case, over the whole frame. The limit is measured in the test and never set from what the copies reach.
+
+Root of the mean square in steps of 255, 256x144, L40S, copies on one view / eight steps:
+
+- no further: still 2.5/3.4, still light 2.1/3.1, still behind glass 2.5/3.4, over things at rest 1.7/2.2, light 3.8/3.9, light with glass 4.6/4.6
+- further, by the view's own fault (a turning cube uncovers what one view has not seen; where the view is right without copies, they are nearer than eight steps): moving 3.2/2.6, glass 3.9/2.9, cards 3.2/2.7, a solid panel through the crowd 3.0/2.7, a clear one 2.8/2.4, both kinds of light 4.3/3.5, a turning camera 2.2/1.8
+- further, by the copies' own fault: coarse 1.7/0.4, overlays 2.3/1.7, overlays with glass 2.7/1.9
+
+**What is wrong with the coarse case.** Off the view's faults it is 1.58 against 0.20. With no copy in the coarse layer 1.38; with all copies facing the camera 0.98; with both 0.50. So the larger part is copies that lean through one another: they are laid by the distance of their middles, and only those over half opaque are parted where they cross, which these soft ones never are. The smaller part is the coarse layer, which hides its copies by where solids stand in the middle of the shutter and not by their motion. Neither the size of its cells nor how it is read between them was tested by itself. The last 0.50 is not explained.
+
+**Not known yet:** why the painted bay comes out 0.9 of a step brighter than by eight steps (2.3 in the water), what the overlay cases do wrong, and any time in the engine.
