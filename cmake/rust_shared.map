@@ -1,0 +1,2 @@
+/* What a Rust crate's shared library exports: its C interface (pld_rust_staticlib). */
+{ global: pld_*; local: *; };

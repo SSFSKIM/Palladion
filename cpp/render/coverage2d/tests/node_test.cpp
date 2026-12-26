@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <thread>
 
+#include "../../view3d/tests/store.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
 #include "node_fixture.h"
@@ -468,10 +470,78 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
   EXPECT_EQ(found({below, shade, over, one, over}, {{.first = 1, .last = 4, .opacity = .5f}}), (Found{{1}, {3}, 2}));
   EXPECT_EQ(found({over, one, shade, one, over}, {{.first = 1, .last = 4, .clipped = true}}), (Found{{0}, {4}, 1}));
   // Past the most runs the lowest are one.
-  EXPECT_EQ(found({one, over, one, over, one, over, one, over, one, over, one, over}), (Found{{0, 1, 2, 3}, {5, 1, 1, 1}, 4}));
+  std::vector<scene::Draw2> many;
+  for (uint32_t i = 0; i < kMostRuns + 2; ++i) many.push_back(one), many.push_back(over);
+  Found lowest;
+  for (uint32_t i = 0; i < kMostRuns; ++i) lowest.under.push_back(i), lowest.draws.push_back(i ? 1 : 5);
+  lowest.layers = kMostRuns;
+  EXPECT_EQ(found(many), lowest);
 }
 
 // Of layers that would take more than a frame's share of memory the largest are drawn in the frame, whoever drew before.
+// Frames that are begun at once name the same new parts: one of them lays each out, and the others take what it found.
+TEST(CoverageNode, FramesBegunTogetherLayAPartOutOnce) {
+  using coverage2d::testing::KeptScenes;
+  KeptScenes make(9);
+  const auto content = make.content(300, 30, true, false);
+  const Frame f = KeptScenes::frame({KeptScenes::layer(content, KeptScenes::even(1, 0, false, .4, 0), 1, 1)}, 640, 400);
+  const auto store = std::make_shared<LayerStore>();
+  std::vector<FrameReads> reads(8);
+  {
+    std::vector<std::jthread> frames;
+    for (FrameReads& r : reads) frames.emplace_back([&] { r = read_layers(*f, 640, 400, coverage2d::testing::scene_images, store); });
+  }
+  ASSERT_TRUE(reads[0].layers);
+  EXPECT_GT(reads[0].layers->parts(), 0u);
+  EXPECT_EQ(store->laid_out(), reads[0].layers->parts());
+}
+
+// What paints a new part's draws lies in resident memory once, for all its parts and for the frames that may make them: not for one that is made again long after.
+TEST(CoverageNode, ThePartsOfALayerReadTheirPicturesFromResidentMemory) {
+  using coverage2d::testing::KeptScenes;
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  view3d::TestStore residents(*dev);
+  const auto spot = scene::make_picture_content({square(200, {1, 0, 0, 1, 0, 0}, {1, .5f, .2f, 1}, 0)});
+  scene::Draw2 blurred = square(1500, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 0);
+  scene::paint_with(blurred, scene::make_soft_picture(spot, {9., 9.}, schema::Interpolation::Encoded, true), {1, 0, 0, 1, 0, 0}, scene::Vec4{.2f, .3f, .4f, 1}, 1, false);
+  const Frame f = KeptScenes::frame({KeptScenes::layer(scene::make_picture_content({blurred}), KeptScenes::even(1, 0, false, .4, 0), 1, 1)}, 3000, 400);
+  const auto store = std::make_shared<LayerStore>();
+  std::shared_ptr<const LayerData> before;  // the frame begun last
+  for (uint32_t frame = 0; frame <= LayerStore::kBegun; ++frame) {
+    const FrameReads reads = read_layers(*f, 3000, 400, coverage2d::testing::scene_images, store);
+    ASSERT_TRUE(reads.layers);
+    std::vector<LayerName> names = reads.layers->steps.at(0).laid.names;
+    for (const StepLayers& r : reads.layers->read) names.insert(names.end(), r.names.begin(), r.names.end());
+    ASSERT_GT(names.size(), 1u);
+    const LayerResidents lie{residents, uint64_t(1) << 30, names};
+    const auto data = LayerData::make(reads.layers->contents, store, nullptr, nullptr, {&reads.data, 1}, &lie);
+    const bool young = frame < LayerStore::kBegun;
+    ASSERT_EQ(data->residents() != nullptr, young) << frame;
+    before = data;
+    if (frame && young) continue;  // it reads what another made
+    size_t read = 0;
+    for (const LayerName& n : names) {
+      const LayerInput* in = data->build(n, coverage2d::testing::scene_images);
+      ASSERT_TRUE(in && in->upload) << in->upload.refusal;
+      const PaintTable& t = in->upload.paints;
+      read += t.sources.size();
+      for (const auto& s : t.sources) EXPECT_EQ(s.resident.has_value(), young);
+      EXPECT_EQ(t.own_words == 0, young || t.sources.empty());
+    }
+    EXPECT_GT(read, young ? data->residents()->size() : 0);
+  }
+  // They hold the package, so none outlives the frames.
+  before = nullptr;
+  std::vector<LayerName> names;
+  {
+    const FrameReads reads = read_layers(*f, 3000, 400, coverage2d::testing::scene_images, store);
+    names = reads.layers->steps.at(0).laid.names;
+    for (const LayerName& n : names) ASSERT_TRUE(reads.data->build(n, coverage2d::testing::scene_images));  // made again
+    EXPECT_TRUE(std::ranges::any_of(names, [&](const LayerName& n) { return !store->begun(n).empty(); }));
+  }
+  EXPECT_TRUE(std::ranges::all_of(names, [&](const LayerName& n) { return store->begun(n).empty(); }));
+}
+
 TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   coverage2d::testing::KeptScenes make(7);
   const std::array contents{make.content(400, 3, true, false), make.content(60, 3, true, false)};

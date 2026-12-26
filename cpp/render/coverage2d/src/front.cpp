@@ -736,7 +736,9 @@ void record(RecordContext& c, const Options& o) {
   if (s.kernel == PicturePlaces) {
     std::vector<PlacesOf> places;
     for (const Drawing& d : all) places.push_back({&d.upload.paints, d.at[Draws] + d.upload.places_at(), d.at[Places]});
-    return record_places(c, places, c.pipelines[PicturePlaces], !all[0].layer);
+    const auto& ctx = regions::FrameContext::from(c.frame);
+    const loop::ResidentSet* lie = !all[0].layer ? frame_data(ctx).residents().get() : c.nodes.front()->kind->id == kLayerKind ? layers(ctx).residents().get() : nullptr;
+    return record_places(c, places, c.pipelines[PicturePlaces], lie);
   }
   gpu::PassEncoder* e = c.open();
   if (!e) return;

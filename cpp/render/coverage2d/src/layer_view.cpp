@@ -380,7 +380,7 @@ void open_windows(std::vector<std::vector<Seen>>& all, std::vector<std::pair<Lay
     }
 }
 
-// Of a step's draws those that are read, by draw.
+// Of a step's draws those that are read, by draw; nothing at all for a step that shows no kept picture.
 std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
                               const std::shared_ptr<LayerCells>& cells, std::span<const ir::Hash> drawn, float unit) {
   const bool fine = unit > 0 || fine_frame(width, height);  // a layer's own picture may be of any size, in any frame
@@ -388,7 +388,6 @@ std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step,
   std::vector<Seen> out;
   const scene::OverlayStep& s = *frame.overlay.at(step);
   if (s.over_scene) return out;
-  out.resize(s.draws.size());
   if (!(unit > 0)) unit = float(width) / frame.view->frame_size[0];
   for (size_t i = 0; i < s.draws.size(); ++i) {
     const scene::Draw2* d = s.draws[i];
@@ -397,6 +396,7 @@ std::vector<Seen> seen_layers(const scene::FrameDescription& frame, size_t step,
     const auto& content = use.soft->content;
     if (std::ranges::find(drawn, content->hash) != drawn.end()) continue;
     const Affine2d m = after(to_pixels(*d, s.header, unit, width, height), use.place);  // the content's space, y up, to pixels
+    if (out.empty()) out.resize(s.draws.size());
     if (cells->box(*content, resources)) out[i] = seen_content(content, m, double(use.kept) * double(unit), fine, width, height, resources, cells);
   }
   return out;
@@ -423,13 +423,14 @@ std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const sce
 
 std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
                                                 const std::shared_ptr<LayerCells>& cells, bool cut, std::span<const ir::Hash> anew, bool windows, float unit) {
-  auto out = std::make_shared<FrameLayers>();
-  auto drawn = std::make_shared<scene::FrameDescription>(frame);
-  drawn->overlay.clear();
-  bool any = false;
+  if (frame.keeps_none) return nullptr;
   std::vector<std::vector<Seen>> all;
   for (size_t k = 0; k < frame.overlay.size(); ++k)
     all.push_back(frame.overlay[k] ? seen_layers(frame, k, width, height, resources, cells, anew, unit) : std::vector<Seen>{});
+  if (std::ranges::none_of(all, [](const auto& step) { return std::ranges::any_of(step, [](const Seen& s) { return s.view != nullptr; }); })) return nullptr;
+  auto out = std::make_shared<FrameLayers>();
+  auto drawn = std::make_shared<scene::FrameDescription>(frame);
+  drawn->overlay.clear();
   if (windows) open_windows(all, out->windows);
   for (size_t k = 0; k < frame.overlay.size(); ++k) {
     const auto& step = frame.overlay[k];
@@ -437,7 +438,6 @@ std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& f
     of.first = uint32_t(drawn->overlay.size());
     auto& seen = all[k];
     if (std::ranges::any_of(seen, [](const Seen& s) { return s.view != nullptr; })) {
-      any = true;
       for (size_t i = 0; i < seen.size(); ++i)
         if (const scene::Draw2& d = *step->draws[i]; !seen[i].names.empty())
           if (std::ranges::none_of(out->contents, [&](const auto& have) { return have->hash == d.picture->soft->content->hash; })) out->contents.push_back(d.picture->soft->content);
@@ -447,7 +447,6 @@ std::shared_ptr<const FrameLayers> frame_layers(const scene::FrameDescription& f
     }
     of.runs = uint32_t(drawn->overlay.size()) - of.first;
   }
-  if (!any) return nullptr;
   out->drawn = std::move(drawn);
   return out;
 }
