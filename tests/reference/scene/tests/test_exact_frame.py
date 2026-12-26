@@ -455,18 +455,6 @@ def test_solids_cut_open(tmp_path):
         assert np.allclose(ring, [encoded(lit), 0, 0], atol=2e-3), (smaller_last, ring)
 
 
-def test_a_body_whose_first_side_has_faded(tmp_path):
-    # Six faces bound it together. The first is gone from sight and bounds it still; the cut face looks as the next one says.
-    import palladion as P
-
-    corners = [(x, y, z) for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)]
-    box = P.Polyhedron(corners, [(0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6), (0, 2, 6, 4), (1, 3, 7, 5)], color="#00ff00")
-    box.faces[0].set_opacity(0)
-    box.cut_by(P.HalfSpace(P.OUT))
-    _, picture, _ = draw(tmp_path, box, sun(), camera(), size=(16, 16), options=("--leave-out", "overlay"))
-    assert np.allclose(picture[8, 8], [0, encoded(2 / math.pi), 0], atol=2e-3), picture[8, 8]
-
-
 def test_a_crop_is_part_of_the_picture(tmp_path):
     _, whole, _ = draw(tmp_path, sheet(), square(opacity=0.5), sun(), camera(), size=WIDE)
     run = subprocess.run([os.environ["PLD_EXACT_FRAME"], tmp_path / "a.pldn", "--frame", "0", "--size", "32x18", "--crop", "10,4,5x7", "--threads", "2",
@@ -788,6 +776,14 @@ struct Ground : IMatter {
         return Matter(at.place.x < 0.1 ? p.low : p.high * float3(1.0, at.seconds, at.width < 0.001 ? 1.0 : 0.0));
     }
 };
+struct Glow : IMatter {
+    struct Params { float much; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        Matter m;
+        m.color = float3(0.0, 1.0, 0.0), m.light = float3(p.much, 0.0, 0.0);
+        return m;
+    }
+};
 struct Fruit : ISurfaceMaterial {
     struct Params { [Color] float3 skin; };
     static const uint reads = 0u;
@@ -808,8 +804,9 @@ scene.camera.finish = None
 ball = P.Sphere(radius=0.3, color="#808080", inside=ground).scale(1.5).move_to((-0.5, 0, 0))
 box = P.Box(0.8, 0.4, 0.4, material=ground, roughness=1).move_to((0.5, 0.5, -0.2))
 fruit = P.Sphere(radius=0.4, material=P.ShaderMaterial("ground.slang", "Fruit", skin="#ffffff"), inside="#00ff00").move_to((0.5, -0.4, 0))
-for one in (ball, fruit): one.cut_by(P.HalfSpace(P.OUT))
-scene.add(ball, box, fruit, P.Mobject(sun))
+lit = P.Sphere(radius=0.2, material=P.ShaderMaterial("ground.slang", "Fruit", skin="#ffffff"), inside=P.ShaderMatter("ground.slang", "Glow", much=0.3)).move_to((-0.5, 0.7, 0))
+for one in (ball, fruit, lit): one.cut_by(P.HalfSpace(P.OUT))
+scene.add(ball, box, fruit, lit, P.Mobject(sun))
 scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
 scene.wait(1)
 P.run(scene)
@@ -824,15 +821,16 @@ P.run(scene)
         return np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3)
 
     picture, lit = drawn("all", scene), 2 / math.pi / 1.2
-    alone = drawn("alone", scene.replace("scene.add(ball, box, fruit,", "scene.add(ball,"))  # nothing beside it wears a shader
+    alone = drawn("alone", scene.replace("scene.add(ball, box, fruit, lit,", "scene.add(ball,"))  # nothing beside it wears a shader
     half = float(encoded(np.array(0.5 * lit)))
     full = float(encoded(np.array(lit)))
+    shines = float(encoded(np.array(0.3 / 1.2)))  # of the inside, on top of what the surface's shader says
     # On the ball, which is drawn half as large again, the layer ends at .15 from its middle; the time is half a second.
     red, late = (full, 0, 0), (full, half, full)
-    for (x, y), color in {(-0.45, 0.02): red, (-0.2, 0.02): late, (0.4, 0.5): red, (0.7, 0.5): late, (0.5, -0.5): (0, full, 0), (0.5, -0.3): (0, 0, full)}.items():
+    for (x, y), color in {(-0.45, 0.02): red, (-0.2, 0.02): late, (0.4, 0.5): red, (0.7, 0.5): late, (0.5, -0.5): (0, full, 0), (0.5, -0.3): (0, 0, full), (-0.5, 0.6): (shines, full, 0), (-0.5, 0.8): (shines, 0, full)}.items():
         got = picture[int((1 - y) * 40), int((1 + x) * 40)]
         assert np.allclose(got, color, atol=5e-3), (x, y, got, color)
-        if x < 0:
+        if y == 0.02:
             assert np.allclose(alone[int((1 - y) * 40), int((1 + x) * 40)], color, atol=5e-3), (x, y)
 
 

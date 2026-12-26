@@ -1142,10 +1142,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
               } catch (const Refused& e) {
                 not_drawn(e.what());
               }
-            } else if (light) {
-              body.cut_emission = *light;
-              if (body.written && body.looks_at_base && largest(*light) > 0) not_drawn("inside that shines, below a shader of the surface that looks at its colour");
-            }
+            } else if (light) body.cut_emission = body.inside_light = *light;
             if (!drawn) break;
           }
           body_of[leader] = int(world.bodies.size());

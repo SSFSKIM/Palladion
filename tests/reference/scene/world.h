@@ -127,6 +127,7 @@ struct Body {
   std::vector<std::uint32_t> cut_by;  // of World::cutters
   bool solid = false;                 // it bounds what lies where it winds around more than zero times: where it is cut a face is left
   Vec cut_color, cut_emission;        // of these faces, linear
+  Vec inside_light;                   // where it is stated what the inside sends, and not by `matter`: it lies on what a shader worn there sends
   bool cut_stated = false;            // `cut_color` is stated, and not what its skin makes of it
   std::shared_ptr<const Written> matter;  // or its faces look as this says, a Matter asked with `cut_color`
   int with = -1;                      // of World::bodies: the first of several that bound one body only together, a solid; their faces look as it says

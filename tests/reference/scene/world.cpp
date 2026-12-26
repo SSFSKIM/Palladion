@@ -1636,9 +1636,8 @@ Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v
     if (t.inside_given) t.base = body.cut_color;
     if (body.matter && wears(body, hit)) {
       const Answered inside = body.matter->at(t);
-      if (largest(inside.light) > 0) throw std::runtime_error(body.name + ": an inside that shines, below a shader of the surface that looks at its colour");
-      t.base = inside.base;
-    }
+      t.base = inside.base, t.below = inside.light;
+    } else t.below = body.inside_light;
     return t;
   }
   const auto& corner = shape.triangles[hit.triangle->index];
@@ -1722,7 +1721,12 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
       s.color = light(body.matter ? told(body, hit, o, v, eye).base : body.cut_color), s.white = 0, s.roughness = 1;
       s.own.emplace(1.0, *widths_);
       made_of(s, s.g, v, 0);
-    } else s.white = body.specular, made_of(s, body.written->at(told(body, hit, o, v, eye)), s.g, v);
+    } else {
+      const Told t = told(body, hit, o, v, eye);
+      Answered a = body.written->at(t);
+      a.light += {std::max(t.below.x, 0.0), std::max(t.below.y, 0.0), std::max(t.below.z, 0.0)};
+      s.white = body.specular, made_of(s, a, s.g, v);
+    }
     return s;
   }
   const auto& corner = shape.triangles[hit.triangle->index];
@@ -2106,6 +2110,7 @@ Shown Stage::painted(const Meeting& m, const Vec& v, const Eye& eye) const {
   const double side = dot(o.g, v) < 0 ? -1 : 1;
   const Vec n = o.n * side, g = o.g * side;
   const Told t = told(body, m, o, v, eye);
+  if (largest(t.below) > 0) throw std::runtime_error(body.name + ": an inside that shines, below a painted surface");
   // The surface with what it is made of beside its paint, for the highlight; and the side away from the eye.
   Spot front;
   front.eye = eye, front.body = m.body, front.g = g, front.at = o.p + g * (1e-9 * (1 + largest(o.p))), front.place = o.place;
