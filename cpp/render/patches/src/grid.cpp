@@ -12,6 +12,8 @@ using eval::Misses;
 using eval::MissTile;
 namespace {
 constexpr int W = Bounds::kWidths;
+constexpr double kFadesFlat = .6;  // Rule::fades without perspective, in the frame's half diagonals: about the same for a usual lens
+constexpr std::size_t kMostTiles = 200'000;  // of a table, which is far more than Rule::most patches need
 double dot(const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 V3 less(const V3& a, const V3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
 double length(const V3& a) { return std::sqrt(dot(a, a)); }
@@ -116,6 +118,10 @@ class Maker {
         out_.tiles[at[i]].parts = U(out_.tiles.size());
         for (U k = 0; k < 4; ++k) parts.push_back({2 * tiles[i].a + (k & 1), 2 * tiles[i].b + (k >> 1)}), places.push_back(U(out_.tiles.size())), out_.tiles.emplace_back();
       }
+      if (out_.tiles.size() > kMostTiles) {
+        asked_ = 4 * std::size_t(rule_.most);
+        return {};
+      }
       if (!parts.empty()) level(j + 1, parts);
       for (std::size_t i = 0; i < parts.size(); ++i) corners(j + 1, parts[i], out_.tiles[places[i]]);
       tiles = std::move(parts), at = std::move(places);
@@ -193,10 +199,7 @@ class Maker {
     std::vector<double> all(m_.outputs() * uv.size() / 2);
     m_.places(now_, uv, all);
     std::vector<V3> at(uv.size() / 2);
-    for (std::size_t i = 0; i < at.size(); ++i) {
-      const double* const p = &all[i * m_.outputs()];
-      for (std::size_t k = 0; k < 3; ++k) at[i][k] = stand_[k] * p[0] + stand_[3 + k] * p[1] + stand_[6 + k] * p[2] + stand_[9 + k];
-    }
+    for (std::size_t i = 0; i < at.size(); ++i) at[i] = stood(&all[i * m_.outputs()]);
 
     // The tiles round each point: what they miss, the nearest four at once, and those a tile further off by the grade.
     const int ring = j ? 2 : 1;
@@ -219,6 +222,8 @@ class Maker {
     if (j) bounds_.of(j, wanted, curves_);
     const std::vector<Bounds::Tile>& curves = j ? curves_ : bounds_.first();
 
+    lengths(j, points, beside, at, of, ring, curves);
+
     const double number = numbers_ > 0 ? std::log2(rule_.number * numbers_) : 0;
     const double widest4 = 2 - double(bounds_.q + j);  // the logarithm of the widest edge that the curves know, of four tiles
     std::vector<double> width(points.size());  // the widest cell, in bases
@@ -228,7 +233,7 @@ class Maker {
       double side[2] = {INFINITY, INFINITY}, size = 0;
       for (std::size_t k = 0; k < 4; ++k) {
         if (beside[i][k + 1] == kNo) continue;
-        const double l = length(less(at[beside[i][k + 1]], at[beside[i][0]]));
+        const double l = lengths_[4 * i + k];
         if (!std::isfinite(l)) continue;
         size = std::max(size, l), side[k / 2] = std::min(side[k / 2], l);
       }
@@ -236,10 +241,15 @@ class Maker {
         if (!std::isfinite(s)) s = 0;
       const double small = std::min(size, std::max(side[0], side[1]));  // without a jump beside it, or a wall would count as width
       const double from = length(way), far = std::isfinite(from) ? std::max(from, 1e-6) : 1e30;
-      double grown = 1;
+      double grown = 1, over = far;  // and how far the place is from where the picture is made, beside which a tile is wide
       if (eye_.perspective && rule_.outside > 0) {
         const double angle = std::acos(std::clamp(dot(way, eye_.ahead) / far, -1., 1.)) - eye_.corner - std::min(size / far, 1.);
         grown = std::exp2(rule_.outside * std::clamp(angle / rule_.fades, 0., 1.));
+      } else if (!eye_.perspective && rule_.outside > 0 && eye_.corner > 0) {
+        // The same beside a frame that is as large at every distance; and as distance would make it, for as far as it goes.
+        const double along = dot(way, eye_.ahead), aside = std::sqrt(std::max(far * far - along * along, 0.)), past = (aside - size) / eye_.corner - 1;
+        over = aside + eye_.corner;
+        grown = std::exp2(rule_.outside * std::clamp(past / kFadesFlat, 0., 1.)) * std::max(1., past / kFadesFlat);
       }
       const double pixel = eye_.pixel * (eye_.perspective ? far : 1) * grown;
       const double tolerance = rule_.tolerance * pixel, least = smallest_ * pixel / std::max(small, 1e-30) * w;
@@ -256,7 +266,7 @@ class Maker {
           h = std::min(h, std::exp2(cell) + (near ? 0 : rule_.grade * w)), narrow = near ? cell : std::log2(h);
         }
       width[i] = std::max(h, least);
-      wide[i] = eye_.perspective && j < rule_.deepest && kUnit - bounds_.q - j > 2 ? float(std::clamp(size / (rule_.tile * far) - 1, 0., 1.)) : 0;
+      wide[i] = (eye_.perspective || eye_.corner > 0) && j < rule_.deepest && kUnit - bounds_.q - j > 2 ? float(std::clamp(size / (rule_.tile * over) - 1, 0., 1.)) : 0;
     }
     if (j == 0) graded(width, w);
     for (std::size_t i = 0; i < points.size(); ++i) {
@@ -265,6 +275,71 @@ class Maker {
       const float busy = may ? float(std::clamp(l + 4 - double(bounds_.q + j) - std::log2(rule_.busy), 0., 1.)) : 0;
       out_.points.push_back({l, std::max(wide[i], busy)});
     }
+  }
+
+  // How long the ways are from each point to the four beside it: lengths_. One is as long as it is straight, as a rule. But a
+  // formula may go round once or more on the way and come back to where it began, and what it can miss there says so: it is as
+  // much as the way is long. Then places on the way are asked for how fast it goes. The fastest stretch doesn't
+  // count, which may hold a jump. They are uneven, so that no wave fits them all.
+  void lengths(U j, const std::vector<At>& points, const std::vector<std::array<U, 5>>& beside, const std::vector<V3>& at, const std::vector<U>& of, int ring, const std::vector<Bounds::Tile>& curves) {
+    constexpr std::array on{0., .05, .13, .24, .38, .55, .76, 1.};
+    constexpr std::size_t kInner = on.size() - 2;
+    const Range& r = bounds_.range;
+    const double w = std::ldexp(1., -int(bounds_.q + j));
+    struct Asked {
+      std::size_t to;
+      U first;
+      double part;
+      bool back;
+    };
+    std::unordered_map<std::uint64_t, U> ways;
+    std::vector<Asked> asked;
+    std::vector<double> uv;
+    lengths_.assign(4 * points.size(), INFINITY);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      float most = -INFINITY;  // of an edge as long as a tile, in the tiles that touch the point
+      for (int k = 0; k < 4 * ring * ring; ++k) {
+        const int x = k % (2 * ring) - ring, y = k / (2 * ring) - ring;
+        const U t = of[i * std::size_t(4 * ring * ring) + std::size_t(k)];
+        if (t != ~0u && x >= -1 && x <= 0 && y >= -1 && y <= 0) most = std::max(most, curves[t].off[2]);
+      }
+      for (std::size_t k = 0; k < 4; ++k) {
+        if (beside[i][k + 1] == ~0u) continue;
+        const double l = lengths_[4 * i + k] = length(less(at[beside[i][k + 1]], at[beside[i][0]]));
+        const double part = std::clamp(std::exp2(double(most)) * scale_ / l - 1, 0., 1.);
+        if (!std::isfinite(l) || !(part > 0)) continue;
+        const U way = U(k / 2);
+        At from = points[i];
+        U& x = way ? from.b : from.a;
+        if (!(k & 1)) x = (x ? x : way ? down(j) : across(j)) - 1;  // before the first there is the last, or beside is nobody
+        const auto [it, fresh] = ways.try_emplace(key(2 * from.a + way, from.b), U(uv.size() / 2));
+        if (fresh)
+          for (std::size_t n = 1; n <= kInner; ++n)
+            uv.push_back(std::lerp(r.domain[0], r.domain[1], w * (from.a + (way ? 0 : on[n])) / r.bases[0])), uv.push_back(std::lerp(r.domain[2], r.domain[3], w * (from.b + (way ? on[n] : 0)) / r.bases[1]));
+        asked.push_back({4 * i + k, it->second, part, !(k & 1)});
+      }
+    }
+    if (asked.empty()) return;
+    std::vector<double> all(m_.outputs() * uv.size() / 2);
+    m_.places(now_, uv, all);
+    for (const Asked& a : asked) {
+      V3 last = at[beside[a.to / 4][a.back ? a.to % 4 + 1 : 0]];
+      double first = 0, second = 0;
+      for (std::size_t n = 1; n < on.size(); ++n) {
+        const V3 to = n <= kInner ? stood(&all[(a.first + n - 1) * m_.outputs()]) : at[beside[a.to / 4][a.back ? 0 : a.to % 4 + 1]];
+        const double speed = length(less(to, last)) / (on[n] - on[n - 1]);
+        if (speed > first) second = first, first = speed;
+        else if (speed > second) second = speed;
+        last = to;
+      }
+      double& l = lengths_[a.to];
+      if (second > l && std::isfinite(second)) l = std::lerp(l, second, a.part);
+    }
+  }
+  V3 stood(const double* p) const {
+    V3 at;
+    for (std::size_t k = 0; k < 3; ++k) at[k] = stand_[k] * p[0] + stand_[3 + k] * p[1] + stand_[6 + k] * p[2] + stand_[9 + k];
+    return at;
   }
 
   // The widest cell, in bases, that misses no more than 2^x, as its logarithm: between two widths by even steps.
@@ -393,6 +468,7 @@ class Maker {
   std::unordered_map<std::uint64_t, U> names_;  // of a table's points, their entries
   std::vector<Bounds::Tile> curves_;
   std::vector<float> most_;
+  std::vector<double> lengths_;  // four a point, as `beside` has them
 };
 }  // namespace
 

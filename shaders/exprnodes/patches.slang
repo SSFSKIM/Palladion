@@ -168,11 +168,34 @@ float2 shareAt(Unit u, uint i) {
     return float2(asfloat(at[0]), asfloat(at[1]));
 }
 bool finite(float x) { return !isnan(x) && !isinf(x); }
-// Whether a patch's point lies on a side of it that is an end of the range and hardly longer than a point, beside the patch.
-bool atPole(uint a, uint first, uint2 at, float2 share) {
+// Whether a patch's point lies on a side of it that is an end of the range and hardly longer than a point, beside the patch: 1
+// where that side goes along u, 2 along v, and 0.
+uint atPole(uint a, uint first, uint2 at, float2 share) {
     const float3 P = positionAt(a, first + at.y * kSide + at.x);
     const float2 past = length2(positionAt(a, first + at.y * kSide + (at.x < 8u ? 16u : 0u)) - P, positionAt(a, first + (at.y < 8u ? 16u : 0u) * kSide + at.x) - P);
-    return ((share.y == 0.0 || share.y == 1.0) && past.x < 1e-3 * past.y) || ((share.x == 0.0 || share.x == 1.0) && past.y < 1e-3 * past.x);
+    if ((share.y == 0.0 || share.y == 1.0) && past.x < 1e-3 * past.y) return 1u;
+    return (share.x == 0.0 || share.x == 1.0) && past.y < 1e-3 * past.x ? 2u : 0u;
+}
+// The normal of the patch's cells round a pole, times their size: of all of them, since the side's points are one. A cell alone may
+// be a sliver whose points have slid together. So may a whole row, which then lies at the pole itself: the first counts that doesn't.
+float3 roundPole(Unit u, uint first, uint2 at, bool along_u) {
+    const uint a = u.record[kJobOutA], f = u.record[kJobOutF], step = along_u ? 1u : kSide, over = along_u ? kSide : 1u;
+    const bool end = (along_u ? at.y : at.x) >= 8u;
+    const float2 here = shareAt(u, first + (end ? 16u * over : 0u)), past = shareAt(u, first + (end ? 0u : 16u * over));
+    const float whole = along_u ? abs(past.y - here.y) : abs(past.x - here.x);
+    uint row = 1u;
+    for (; row < 16u; row *= 2u) {
+        const float2 there = shareAt(u, first + (end ? 16u - row : row) * over);
+        if ((along_u ? abs(there.y - here.y) : abs(there.x - here.x)) * 32.0 >= whole) break;
+    }
+    const float3 P = positionAt(a, first + at.y * kSide + at.x);
+    const uint line = first + (end ? 16u - row : row) * over;
+    float3 sum = 0.0;
+    for (uint k = 0u; k < 16u; ++k) {
+        const uint p = line + k * step, q = p + step;
+        if (((gPush.outw[f + p] | gPush.outw[f + q]) & kFlagPosition) == 0u) sum += cross(positionAt(a, p) - P, positionAt(a, q) - P);
+    }
+    return end == along_u ? sum : -sum;
 }
 float2 length2(float3 a, float3 b) { return float2(length(a), length(b)); }
 
@@ -195,12 +218,13 @@ void exprFixupPatches(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
     const uint first = s.patch * kPoints;
     const bool fallback = (flags & kFlagNormalFallback) != 0u;
     const float2 share = shareAt(u, i);
-    if (!s.other && (fallback || atPole(a, first, s.at, share))) {
+    const uint pole = s.other ? 0u : atPole(a, first, s.at, share);
+    if (!s.other && (fallback || pole != 0u)) {
         const float3 P = positionAt(a, i);
-        float3 sum = 0.0;
+        float3 sum = pole != 0u ? roundPole(u, first, s.at, pole == 1u) : float3(0.0);
         // The eight beside it in the patch, counter-clockwise.
         static const int2 kRing[8] = { int2(1, 0), int2(1, 1), int2(0, 1), int2(-1, 1), int2(-1, 0), int2(-1, -1), int2(0, -1), int2(1, -1) };
-        for (uint k = 0u; k < 8u; ++k) {
+        for (uint k = 0u; k < 8u && pole == 0u; ++k) {
             const int2 p = int2(s.at) + kRing[k], q = int2(s.at) + kRing[(k + 1u) & 7u];
             if (any(p < 0) || any(q < 0) || any(p >= int(kSide)) || any(q >= int(kSide))) continue;
             const uint jp = first + uint(p.y) * kSide + uint(p.x), jq = first + uint(q.y) * kSide + uint(q.x);
@@ -244,7 +268,8 @@ void exprFlagsPatches(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
     out_[f] = flags;
     const Grid g = { gPush.job + u.record[kPatches] };
     const Sample s = sampleOf(g, i);
-    if (!s.other || (flags & kFlagPosition) != 0u) return;
+    // A number that a colour follows has no shares: at a range's two ends it is what the formula says there.
+    if (!s.other || (flags & kFlagPosition) != 0u || u.record[kJobPlaces] == 0u) return;
     // The corner of both ends is the first edge's.
     uint* patch = g.words + kHead + 3u * s.patch;
     if (s.way == 1u && s.at.x == 16u && g.closed.x && patch[1] + 1u == g.bases.x << patch[0]) return;

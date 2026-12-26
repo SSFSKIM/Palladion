@@ -148,8 +148,8 @@ TEST(Chooser, AFramesTrianglesFollowFromItAlone) {
   const Shape storm = shape("storm"), sheet = shape("sheet");
   std::vector<std::shared_ptr<const scene::FrameDescription>> frames;
   for (int f = 0; f < 30; ++f) frames.push_back(all.frame({all.draw(storm, 3 + f / 24.), all.draw(sheet, f / 29.)}, storm.flight(f / 29.)));
+  // At first from the threads, so that what frames share is made while others ask for it.
   std::vector<ir::Hash> forward;
-  for (const auto& f : frames) forward.push_back(by_the_picture(f, all.find, {270})->digest);
   for (int round = 0; round < 3; ++round) {
     std::vector<int> order(frames.size());
     std::iota(order.begin(), order.end(), 0);
@@ -161,6 +161,8 @@ TEST(Chooser, AFramesTrianglesFollowFromItAlone) {
         for (std::size_t i = std::size_t(t); i < order.size(); i += 4) again[std::size_t(order[i])] = by_the_picture(frames[std::size_t(order[i])], all.find, {270})->digest;
       });
     for (auto& t : threads) t.join();
+    if (!round)
+      for (const auto& f : frames) forward.push_back(by_the_picture(f, all.find, {270})->digest);
     EXPECT_EQ(again, forward);
   }
   EXPECT_NE(forward[0], forward[1]);

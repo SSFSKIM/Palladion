@@ -196,8 +196,9 @@ Off off(const Made& m, const Grid& g, double time, const eval::Eye& eye, std::si
         double by = 0, far = 0, along = 0;
         for (std::size_t y = 0; y < 3; ++y) by += (d[y].v - flat[y]) * n[y], far += std::pow(flat[y] - eye.at[y], 2), along += (flat[y] - eye.at[y]) * eye.ahead[y];
         far = std::sqrt(far);
-        if (!(l > 0) || !std::isfinite(by) || std::acos(along / far) > eye.corner) continue;
-        all.push_back(std::fabs(by) / l / (far * eye.pixel)), ++out.seen;
+        const bool outside = eye.perspective ? std::acos(along / far) > eye.corner : std::sqrt(std::max(far * far - along * along, 0.)) > eye.corner;
+        if (!(l > 0) || !std::isfinite(by) || outside) continue;
+        all.push_back(std::fabs(by) / l / ((eye.perspective ? far : 1) * eye.pixel)), ++out.seen;
       }
     }
   }
@@ -225,9 +226,66 @@ TEST(Grid, TheTrialsErrorsAndCounts) {
         const Off o = off(m, g, s.time, eye, std::max<std::size_t>(1, g.patches.size() / 100));
         printf("%-12s %-5g %-5g | %8zu %6zu | %6.2f %6.2f | %6zu %6zu | %6.1f %6.1f\n", s.name.c_str(), height, smallest, o.triangles, g.patches.size(), o.most, o.most_999, g.tiles.size(), g.points.size(),
                std::chrono::duration<double, std::milli>(t1 - t0).count(), std::chrono::duration<double, std::milli>(t2 - t1).count());
+        // A quarter over what the ledger has, by the smallest cell: of 99.9% of the places, how far off, and millions of triangles.
+        struct Most {
+          double off, triangles;
+        };
+        const std::map<std::string, std::pair<Most, Most>> most{{"storm", {{1.65, .87}, {.72, 3.3}}},     {"wind", {{.88, .84}, {.4, 3.3}}},         {"ripple", {{1, .5}, {.5, .65}}},
+                                                                {"ripple-wide", {{1, .6}, {.6, .8}}}, {"crease", {{2.6, .13}, {1.25, .24}}},     {"sphere", {{.3, .09}, {.3, .09}}},
+                                                                {"torus", {{.3, .17}, {.3, .17}}},    {"sheet", {{.57, .17}, {.3, .17}}},         {"jump", {{76, .4}, {57, 1.3}}},
+                                                                {"plane", {{.001, .001}, {.001, .001}}}};
+        const Most limit = smallest == 8 ? most.at(s.name).first : most.at(s.name).second;
+        EXPECT_LE(o.most_999, limit.off) << s.name;
+        EXPECT_LE(double(o.triangles), 1e6 * limit.triangles * (height > 1080 && s.name != "sphere" && s.name != "torus" && s.name != "plane" ? 4 : 1)) << s.name;
         if (s.name == "sphere" || s.name == "torus") EXPECT_LT(o.most, .3) << s.name;
-        if (s.name == "plane") EXPECT_EQ(g.patches.size(), 1u);
       }
+  }
+}
+
+/// A band wound into a coil of so many turns.
+Shape coil(int turns) {
+  Shape s;
+  s.name = "coil of " + std::to_string(turns);
+  using E = eval::Builder::E;
+  const E a = s.graph.param(0), v = s.graph.param(1);
+  s.outputs = {(cos(a) * 1.0).id, (sin(a) * 1.0).id, (a * (.15 / (2 * 3.14159265358979)) + v * .1).id};
+  s.u1 = 2 * 3.14159265358979 * turns, s.bases_u = 32;
+  return s;
+}
+// Where the formula goes round once or a few times between two points of the table, they lie together, and what is between them
+// isn't short for that.
+TEST(Grid, ManyTurnsAreNotTakenForAShortWay) {
+  for (const int turns : {20, 50, 64, 100, 128, 300}) {
+    const Shape s = coil(turns);
+    const Made m(s);
+    const double long_ = .15 * turns;
+    const eval::Eye eye = eye_of({{0, -std::max(1.6 * long_, 8.), long_ / 2}, {0, 0, long_ / 2}, 38}, 1080);
+    const Off o = off(m, m.grid(0, eye), 0, eye, 1);
+    printf("%s: %zu triangles, off by %.2f at most\n", s.name.c_str(), o.triangles, o.most);
+    EXPECT_LT(o.most, .5) << s.name;
+    EXPECT_LT(o.triangles, 6'000'000u) << s.name;
+  }
+}
+
+// A view without perspective of a small part of a large surface has its triangles there.
+TEST(Grid, AViewWithoutPerspectiveOfASmallPart) {
+  Shape s;
+  using E = eval::Builder::E;
+  const E x = s.graph.param(0), y = s.graph.param(1);
+  s.outputs = {x.id, y.id, (sin(x * 12.6) * sin(y * 12.6) * .1).id};
+  s.u0 = s.v0 = -100, s.u1 = s.v1 = 100, s.bases_u = s.bases_v = 4;
+  const Made m(s);
+  for (const double high : {200., 20., 1., .05}) {
+    eval::Eye eye;
+    eye.at = {3.3, -20, 20}, eye.ahead = {0, std::sqrt(.5), -std::sqrt(.5)}, eye.perspective = false;
+    eye.pixel = high / 1080, eye.corner = high / 2 * std::hypot(1, 16 / 9.);
+    const Grid g = m.grid(0, eye);
+    const Off o = off(m, g, 0, eye, std::max<std::size_t>(1, high < 10 ? 1 : g.patches.size() / 100));
+    printf("%g units high: %zu patches, %zu tiles, off by %.2f at most, 99.9%% %.2f\n", high, g.patches.size(), g.tiles.size(), o.most, o.most_999);
+    EXPECT_GT(o.seen, 100u);
+    if (high < 10) EXPECT_LT(o.most_999, .6) << high;
+    EXPECT_LT(g.smallest, 8) << high;
+    EXPECT_LT(g.tiles.size(), 200'000u) << high;
   }
 }
 

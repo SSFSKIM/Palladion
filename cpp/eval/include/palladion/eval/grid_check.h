@@ -14,7 +14,7 @@ struct Eye {
   std::array<double, 3> at{};
   std::array<double, 3> ahead{0, 1, 0};  // of length 1
   double pixel = 0;                      // how high a pixel is at a distance of 1; without perspective, anywhere
-  double corner = 0;                     // the angle from the middle of the picture to its corner; without perspective, unread
+  double corner = 0;                     // from the middle of the picture to its corner: the angle, or without perspective how far in the scene
   bool perspective = true;
 };
 /// A surface in its place: x, y and z of each column of what turns and scales it, then where its origin goes.

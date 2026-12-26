@@ -126,7 +126,7 @@ eval::Eye eye_of(const scene::View& view, double height) {
     const double t = std::tan(double(c.vertical_fov) / 2);
     e.pixel = 2 * t / height, e.corner = std::atan(t * std::hypot(1., aspect));
   } else {
-    e.pixel = c.ortho_height / height;
+    e.pixel = c.ortho_height / height, e.corner = double(c.ortho_height) / 2 * std::hypot(1., aspect);
   }
   return e;
 }

@@ -162,6 +162,7 @@ struct Misses::Steps {
   std::vector<Line> lines;
   std::vector<Step> steps;
   std::vector<Name> outputs;
+  std::vector<std::shared_ptr<const void>> samples;  // what the contexts point into, which its Programs may not outlive
   U rows = 0;
   std::size_t fixed() const { return given.size(); }
 };
@@ -177,6 +178,7 @@ struct MissNodes {
   };
   std::vector<Node> nodes;
   std::vector<U> outputs;
+  std::vector<std::shared_ptr<const void>> samples;
   bool too_long = false;
 };
 
@@ -186,6 +188,8 @@ class MissReader {
   explicit MissReader(MissNodes& to) : to_(to) {}
   bool read(const Program& p) {
     p_ = &p;
+    for (const auto& t : p.tables_) to_.samples.push_back(t);
+    for (const auto& f : p.fields_) to_.samples.push_back(f);
     main_.assign(p.nodes_.size(), kNone);
     results_.assign(p.loops_, {});
     Frame f{&main_, 0, nullptr};
@@ -291,6 +295,7 @@ std::optional<Misses> Misses::compile(std::span<const Program* const> chain, std
   }
   const std::vector<MissNodes::Node>& all = flat.nodes;
   auto s = std::make_unique<Steps>();
+  s->samples = std::move(flat.samples);
   // What the outputs reach, with what a length and a sin(x) / x need in place of their parts.
   struct Whole {
     std::vector<U> of, squared, plain;  // Length: its parts; constants under the root, squared or as they are

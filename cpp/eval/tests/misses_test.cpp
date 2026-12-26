@@ -410,5 +410,24 @@ TEST(Misses, WhatATableOfTheTrialsSizeTakes) {
   }
 }
 
+// It keeps the samples that a formula reads, however long the program lives that it was made of.
+TEST(Misses, ItsSamplesAreItsOwn) {
+  std::optional<Misses> m;
+  std::weak_ptr<const SampledTable> samples;
+  {
+    Any any(3);
+    samples = any.table;
+    const E u = any.b.param(0), v = any.b.param(1), z = any.b.sampled(any.table, 0, u);
+    std::string error;
+    const std::uint32_t outputs[] = {u.id, v.id, z.id};
+    const auto p = Program::compile(any.b.graph, outputs, 2, error);
+    ASSERT_TRUE(p) << error;
+    const Program* chain[] = {&*p};
+    m = Misses::compile(chain, error);
+    ASSERT_TRUE(m) << error;
+  }
+  EXPECT_FALSE(samples.expired());
+}
+
 }  // namespace
 }  // namespace palladion::eval

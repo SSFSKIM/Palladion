@@ -311,6 +311,19 @@ TEST_F(Patches, TheNumberOfItsColour) {
   std::size_t wrong = 0;
   for (U i = 0; i < d.draw.kernel.patches->count * kPoints; ++i) wrong += c.bits(i)[2] != n.bits(i)[0];
   EXPECT_EQ(wrong, 0u);
+
+  // Where the range closes the place at one end is the other's, and the number is not: it may be the range's own.
+  Shape round = shape("torus");
+  round.outputs.push_back(round.graph.param(0).id);
+  const Asked closed{&round, {0}, 270};
+  const Drawn t = drawn(closed, Evaluator::Kernel, {}, {}, 3);
+  const Corners s{t.words(), t.layout, 0}, own{t.number(), t.layout, 0};
+  std::size_t ends = 0;
+  for (U i = 0; i < t.draw.kernel.patches->count * kPoints; ++i) {
+    EXPECT_NEAR(own.vec(i, 0)[0], std::lerp(round.u0, round.u1, double(s.share(i)[0])), 1e-5);
+    ends += s.share(i)[0] == 1;
+  }
+  EXPECT_GT(ends, 50u);
 }
 
 // At a sphere's poles the formula has no normal: the ones there point outwards as the mesh's do.
@@ -325,7 +338,8 @@ TEST_F(Patches, APoleHasTheMeshesNormal) {
     undetermined += (c.flags(i) & 8) != 0;
     poles += (c.flags(i) & 1) != 0;
     const double r = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
-    wrong += std::fabs(p[0] * n[0] + p[1] * n[1] + p[2] * n[2]) < .98 * r;
+    // A pole's own triangles lean by a cell at most; elsewhere it is the formula's.
+    wrong += p[0] * n[0] + p[1] * n[1] + p[2] * n[2] < .995 * r;
   }
   EXPECT_GT(poles, 0u);
   EXPECT_EQ(undetermined, 0u);

@@ -56,7 +56,7 @@ struct Rule {
   double outside = 4;      // out of the picture everything grows to 2^4 times, over
   double fades = .35;      // so many radians
   U deepest = 14;          // tables in each other
-  U most = 28'000;         // patches, some fourteen million triangles: with more the smallest cell grows
+  U most = 28'000;         // patches of one surface, some fourteen million triangles: with more the smallest cell grows
 };
 
 /// The bounds of a formula's edges over the tiles of its range (eval/misses.h), each worked out once. For several frames where
