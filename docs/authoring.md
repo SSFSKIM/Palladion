@@ -1166,6 +1166,9 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | number an axis in π, in degrees, in percent or in a unit | `numbers=(P.multiples_of(P.PI, r"\pi"), True)`, `P.multiples_of(P.DEGREES, "°")`, `P.multiples_of(.01, "%")`, `P.multiples_of(1, "cm")`; on a `LiveRange` too |
 | go through values at given seconds or words | `view.distance = P.stops({0: 3, 5: 90, 8: 80}, ratio=True)`: [above](#values-that-change) |
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
+| let one colour mean one number all through | `heat = P.ColorScale("inferno", (0, 40))`: `color=heat(x.value)`, `heat(r.warmth)` in a copy, `palette=heat` on a surface; `heat.animate.set(range=(0, 60))` takes all of them along. Of names: `P.ColorScale({"ill": P.RED, "well": P.BLUE})` |
+| give light its true colour | `P.color_of(temperature=1900)` in kelvin, `wavelength=532` in nanometres, or `spectrum=values, wavelengths=(380, 780)`: for a lamp, an `emission=` or a shape |
+| let chance decide in a formula | `X.random(4, r.number)`, from 0 to 1, the same whenever it is asked |
 | read a list at a moving index | `X.sampled(X.SampledTable(0, len(ys) - 1, ys), i.value)`, straight between entries |
 | a motion worked out before, a value a frame | `body.rotate(X.sampled(X.SampledTable(0, T, angles), X.time()), axis=P.RIGHT, about_point=pivot)`, over the seconds 0 to `T`; `.shift` takes three such values |
 | read numbers on a grid: a map's heights, a plate's heat | `relief = P.Field(heights, y=(-90, 90), x=(-180, 180), wrap="x")`, the axes in the array's order, `smooth=False` for classes; `relief(x, y)` takes numbers, arrays and changing values. Over time: `gas = P.Field.from_samples(24, dict(heat=t, velocity=v), y=..., x=...)`, moments first, `gas["heat"](x, y)`. It draws nothing itself: [a map and its section](../examples/relief/scene.py) |
