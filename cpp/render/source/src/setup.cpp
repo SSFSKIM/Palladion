@@ -84,7 +84,8 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
                                                                             : view3d::ViewStorage::Stored,
                           view3d::CountLinks::Granted, view3d::TileResolve::PerFrame, cards,
                           parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
-  if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
+  // A Mac's device that was not opened for rays draws the lamps without their shadows, by engine.view3d.
+  if (parts.lit && (parts.rays || cls == gpu::DeviceClass::VulkanCore)) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
@@ -176,6 +177,13 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
     for (const std::string& n : graph::builtin_preset_names()) known += " " + n;
     throw std::runtime_error("no built-in preset \"" + std::string(name) + "\" (built-in:" + known + ")");
   }
+  if (name == "preview" && device.deviceClass() == gpu::DeviceClass::AppleTile)
+    for (auto& line : preset->class_preferences)
+      for (const auto& [node, group] : {std::pair<std::string_view, std::string>{sky::kKeyLight, sky::group_of(sky::kQuickKeyQuality)},
+                                        {sky::kSkyNow, sky::group_of(sky::kQuickNowQuality)},
+                                        {sky::kSkyLight, sky::group_of(sky::kQuickQuality)},
+                                        {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)}})
+        if (line->node == node) line->implementations = {group};
   if (change) change(*preset);
   loop::choose_output(*preset);
   std::string why;

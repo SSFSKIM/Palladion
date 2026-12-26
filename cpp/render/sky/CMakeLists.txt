@@ -3,7 +3,7 @@ pld_library(pld_render_sky SOURCES src/frame.cpp src/node.cpp
   PUBLIC_DEPS pld_graph pld_scene pld_view3d pld_render_rays DEPS pld_sky_shaders pld_render_context pld_render_shadows pld_exprnodes)
 # A package's frames with it, or with the exact light beside: run by hand (tests/frames_main.cpp).
 add_executable(pld-sky-frames tests/frames_main.cpp)
-set(_frames pld_render_sky pld_sky_check_shaders pld_package_source pld_loop_engine pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks
+set(_frames pld_render_sky pld_render_shadows pld_sky_check_shaders pld_package_source pld_loop_engine pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks
   pld_view3d_raster_outputs pld_view3d)
 target_link_libraries(pld-sky-frames PRIVATE ${_frames})
 set_target_properties(pld-sky-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

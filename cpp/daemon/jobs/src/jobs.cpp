@@ -380,16 +380,10 @@ void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
                                                     " could not be written (each is only a later miss): " + s.store_error);
 }
 
-#ifdef __APPLE__
-constexpr const char* kNoShadows = "shadows are not drawn on a Mac yet";
-#else
-constexpr const char* kNoShadows = "this device traces no rays";
-#endif
-
 void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
   if (f.casts.empty() || (by_the_loop && loop_traces_rays(q.roots.cache))) return;
   d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.casts + ", which these pictures do not show: " +
-                                                (by_the_loop ? kNoShadows : "the present renderer drew them"));
+                                                (by_the_loop ? "this device traces no rays" : "the present renderer drew them"));
 }
 
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
