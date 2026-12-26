@@ -10,7 +10,9 @@
 #include <utility>
 
 #include "palladion/eval/scene.h"
+#include "palladion/eval/view_scene.h"
 #include "palladion/graph/preset.h"
+#include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/frame_data.h"
@@ -46,7 +48,7 @@ namespace palladion::render::source {
 
 // Whether a frame shows light that a look takes to the screen.
 static bool shows_light(const scene::FrameDescription& d) {
-  return d.scene3 && (std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->lit; }) ||
+  return d.scene3 && (d.scene3->lights_air() || std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->lit; }) ||
                       std::ranges::any_of(d.scene3->cards, [](const scene::Card& c) {
                         return c.domain == schema::RadiometricDomain::SceneReferred;
                       }));
@@ -335,6 +337,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       maker_(std::move(registry), std::move(preset), std::move(store), std::move(roots), bounds, std::move(kept),
              std::move(plans), std::move(flat), whose, std::move(in_steps)) {
   if (!workers_) throw std::invalid_argument("package source requires an opened scene");
+  maker_.tell_white(*workers_->scene);
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
   const std::int64_t duration = workers_->scene->duration();
   if (positions == Positions::Runs && !keys.empty() && !maker_.roots().ids) {
@@ -400,6 +403,24 @@ void InSteps::tell(ir::Diagnostics& d) {
                                          " drawn now as " + std::to_string(of.steps) + " separate pictures over the open shutter: " + why);
   }
   why_.clear();
+  for (const auto& [at, node] : white_) {
+    const auto& [shot, file, line, id] = at;
+    ir::Diagnostic& x = d.add(ir::code("VIEW_ENDS_AT_WHITE"), (shot.empty() ? "" : shot + ", ") + node + ": in a PQ video this view goes up to white and in sRGB's colours, and no further, as on an sRGB screen; its scene may hold more light than that");
+    x.file = file, x.line = line, x.node_id = id;
+  }
+  white_.clear();
+}
+
+void InSteps::white(const scene::OpenedScene& scene) { white(scene, shot_); }
+void InSteps::white(const scene::OpenedScene& scene, const std::string& shot) {
+  if (of_) return of_->white(scene, shot);
+  const schema::ScenePackage& pkg = *scene.container().package();
+  const std::lock_guard l(mutex_);
+  for (const std::uint32_t i : eval::views_past_white(pkg)) {
+    const schema::Node& n = *pkg.composition()->nodes()->Get(i);
+    const schema::Provenance* from = n.provenance();
+    white_.emplace(std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>{shot, from && from->file() ? from->file()->str() : "", from ? from->line() : 0, n.id()}, "node " + std::to_string(i));
+  }
 }
 
 FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
@@ -423,6 +444,10 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
   }
 }
 
+void FrameMaker::tell_white(const scene::OpenedScene& scene) const {
+  if (in_steps_ && ir::output_transform_of(settings().output_transform) == ir::OutputTransform::Pq) in_steps_->white(scene);
+}
+
 // Of the same frames at another size, kept, since the sizes that views are shown at are few; or many, while they grow, and
 // then the oldest go.
 std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::uint32_t height, std::size_t nth) const {
@@ -434,6 +459,9 @@ std::shared_ptr<const FrameMaker> FrameMaker::sized(std::uint32_t width, std::ui
     if (!of) return nullptr;
     auto out = std::make_shared<graph::ResolvedPreset>(*of);
     out->table.settings->output_width = width, out->table.settings->output_height = height;
+    // As an sRGB screen shows it, whatever the film is for: it lies in the frame as a picture, and the frame's own output
+    // takes it from there (InSteps::white tells what that leaves out).
+    out->table.settings->output_transform = ir::name(ir::OutputTransform::Srgb);
     return out;
   };
   auto made = std::make_shared<FrameMaker>(registry_, as(preset_), store_, roots_, bounds_, OverlayStores{outlines_, paths_, soft_, layers_}, plans_, as(flat_), whose_);
@@ -492,7 +520,9 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
-  if (*output == ir::OutputTransform::Pq && shows_light(*description)) return no_output(std::string(ir::kNoPqSceneLight));
+  if (*output == ir::OutputTransform::Pq && shows_light(*description) &&
+      !ir::shows_on_pq(ir::shown_by(preset_->table.settings->view_transform, description->view->look)))
+    return no_output(std::string(ir::kNoPqSceneLight));
   // One preset for all of them: a flat one beside one in 3D is through the shutter too, as in a passage (film.cpp).
   if (flat_ && !has_3d(*description) && std::ranges::all_of(views, [](const auto& v) { return v->preset != nullptr; })) result->preset = flat_;
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
@@ -521,8 +551,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const bool effects = !description->effects.empty() && !roots.ids_alone;  // nor any frame filter
   // Of all the scenes for rays, so that they cut what stands together in the same way and share its structures.
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
-  rays::Scenes casters;
-  std::optional<shadows::CastScenes> scenes;
+  std::vector<rays::Scenes> casters;  // of each node of the lamps' shares
+  std::vector<shadows::CastScenes> scenes;
   std::optional<graph::NodeRef> copied;  // of the frame's copies, once the graph has their node
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
   // and the job says so (the daemon's tell_shadows).
@@ -545,14 +575,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       rays::Casters::Choice choice;
       choice.bytes = mesh_bytes;
       choice.between = two;  // each view asks at every moment; one of a step's own asks at that
-      casters = rays::Scenes::of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
+      casters = shadows::scenes_of(description, std::uint32_t(scene::scene3_steps(*description)), choice);
+      if (std::ranges::none_of(casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) casters.clear();
     }
-    if (casters.opaque || casters.translucent)
+    if (!casters.empty())
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
                           const graph::TodayRoots::FirstView* first) {
-        if (!scenes) scenes = shadows::add_scenes(b, casters), scenes->copies = copied;
-        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, *scenes, opacity);
-        return shadows::add_shares(b, *description, surfaces, *scenes, step, whole, opacity);
+        if (scenes.empty())
+          for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
+        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, scenes, opacity);
+        return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
       };
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
@@ -718,11 +750,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (casters.opaque || casters.translucent)
-      data.rays = std::make_shared<const rays::FrameData>(casters.all(), data.view->residents(), [&](std::uint32_t draw) {
+    if (!casters.empty()) {
+      std::vector<std::shared_ptr<const rays::Casters>> all;
+      for (const rays::Scenes& s : casters)
+        for (const auto& c : s.all())
+          if (std::ranges::find(all, c) == all.end()) all.push_back(c);
+      data.rays = std::make_shared<const rays::FrameData>(std::move(all), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
+    }
     if (worn || effects)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});

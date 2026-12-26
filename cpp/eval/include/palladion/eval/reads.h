@@ -349,11 +349,16 @@ inline std::vector<std::uint32_t> spaces_of(const schema::Composition& comp) {
   }
   return out;
 }
-/// The Camera node a frame is seen by, the one that Composition.camera names or the first, or -1.
+/// The Camera node a frame is seen by, the one that Composition.camera names or the first that stands in no Space, or -1.
 inline std::int32_t scene_camera(const schema::Composition& comp) {
   if (comp.camera() != 0xFFFFFFFFu) return comp.nodes() && comp.camera() < comp.nodes()->size() ? std::int32_t(comp.camera()) : -1;
   for (std::uint32_t i = 0; comp.nodes() && i < comp.nodes()->size(); ++i)
-    if (comp.nodes()->Get(i)->kind_type() == schema::NodeKind::Camera) return std::int32_t(i);
+    if (comp.nodes()->Get(i)->kind_type() == schema::NodeKind::Camera) {
+      std::int32_t m = std::int32_t(i);
+      for (; m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
+        if (const schema::Group* g = comp.nodes()->Get(std::uint32_t(m))->kind_as_Group(); g && g->space()) break;
+      if (m < 0) return std::int32_t(i);
+    }
   return -1;
 }
 /// What something is seen by: a Camera and the group whose transform is its in the frame, 0xFFFFFFFF where there is none, and

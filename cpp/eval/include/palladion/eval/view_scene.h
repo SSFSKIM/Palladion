@@ -31,4 +31,9 @@ std::optional<std::vector<std::uint8_t>> view_scene(const schema::ScenePackage& 
 /// through others.
 std::vector<std::uint32_t> views_shown(const schema::Composition& comp, std::optional<std::uint32_t> of);
 
+/// The Footage nodes whose views may hold light above white: 3D light, layers in the world, or flat drawings that shine under
+/// the scene's finish. `package`: one that passes check_views. For a video that goes brighter than its white (PQ), since a
+/// view is a picture that ends there.
+std::vector<std::uint32_t> views_past_white(const schema::ScenePackage& package);
+
 }  // namespace palladion::eval

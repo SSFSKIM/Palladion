@@ -457,12 +457,21 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     }
     case schema::PropertyId::Power: {
       const schema::Light* l = n.kind_as_Light();
-      return !l || l->kind() != schema::LightKind::Rectangle;
+      return !l || (l->kind() != schema::LightKind::Rectangle && l->kind() != schema::LightKind::Ball);
     }
     case schema::PropertyId::Illuminance: {
       const schema::Light* l = n.kind_as_Light();
-      return l && l->kind() == schema::LightKind::Rectangle;
+      return l && (l->kind() == schema::LightKind::Rectangle || l->kind() == schema::LightKind::Ball);
     }
+    case schema::PropertyId::LampRadius:
+    case schema::PropertyId::ConeAngle:
+    case schema::PropertyId::ConeSoftness: {
+      const schema::Light* l = n.kind_as_Light();
+      return !l || l->kind() != schema::LightKind::Ball;
+    }
+    case schema::PropertyId::LightSpecular:
+    case schema::PropertyId::LightDiffuse: return kind != schema::NodeKind::Light;
+    case schema::PropertyId::Specular: return kind != schema::NodeKind::Surface;
     case schema::PropertyId::HorizonColor:
     case schema::PropertyId::GroundColor: {
       const schema::Light* l = n.kind_as_Light();
@@ -542,12 +551,17 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): color_by_share", " is a surface's that is coloured by value", "");
       continue;
     }
-    if (id == P::Power || id == P::Illuminance || id == P::HorizonColor || id == P::GroundColor) {
+    if (id == P::Power || id == P::Illuminance || id == P::HorizonColor || id == P::GroundColor || id == P::LampRadius || id == P::ConeAngle || id == P::ConeSoftness) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
-             id == P::Power         ? " is a Rectangle light's strength, in lumens"
-             : id == P::Illuminance ? " is not a Rectangle light's strength; its Power is, in lumens"
-                                    : " is a Sky's",
+             id == P::Power         ? " is a Rectangle or a Ball light's strength, in lumens"
+             : id == P::Illuminance ? " is not a Rectangle or a Ball light's strength; its Power is, in lumens"
+             : id == P::HorizonColor || id == P::GroundColor ? " is a Sky's"
+                                                             : " is a Ball light's",
              "");
+      continue;
+    }
+    if (id == P::LightSpecular || id == P::LightDiffuse || id == P::Specular) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id == P::Specular ? " is a Surface's" : " is a Light's", "");
       continue;
     }
     if (id == P::BlurSigma) {
@@ -1167,7 +1181,7 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("LAYER_UNSUPPORTED"), i,
              name(i) + " has a brightness and " + (card[i] ? "lies on an in-world card" : "holds 3D content, " + name(std::uint32_t(solid_in[i]))) +
                  "; a brightness acts on what is drawn in 2D on the screen. Light 3D content, or change its emission");
-    if (brightness[i] && !world[i] && comp->finish() == schema::CompositionT{}.finish)
+    if (brightness[i] && !world[i] && comp->finish() == schema::CompositionT{}.finish && !comp->laid_for())  // a view's scene has none, and shows it as white
       if (const auto* props = n.properties())
         for (const schema::Property* p : *props)
           if (const schema::Constant* c = p->id() == P::Brightness ? p->value_as_Constant() : nullptr;
@@ -1422,11 +1436,44 @@ bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (m.uv_set() > (s->source_as_MeshResource() ? 1 : 0)) invalid(what + "lies by a set of coordinates the surface does not have");
       if (m.kind() == M::Color && s->color_by()) invalid(what + "stands beside a colour by value, which is the surface's colour");
     }
-    const bool cuts = last == std::int32_t(M::Cut);
+    const bool cuts = s->maps() && std::any_of(s->maps()->begin(), s->maps()->end(), [](const schema::SurfaceMap* m) { return m->kind() == M::Cut; });
     if (cuts ? !(s->cut() > 0 && s->cut() <= 1) : s->cut() != 0)
       invalid(cuts ? " is cut out where an opacity is below " + shortest(s->cut()) + ", which is not over 0 and at most 1"
                   : std::string(" has a cut and no Cut image"));
   }
+  return ok;
+}
+
+/// What a package of this schema can state of its 3D light and nothing draws or measures yet. Whoever draws one takes it out of here.
+bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using P = schema::PropertyId;
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  bool ok = true;
+  const auto refuse = [&](std::uint32_t i, const std::string& what) {
+    Context ctx;
+    ctx.node = i;
+    locate(d.add(ir::code("NOT_DRAWN_YET"), "node " + std::to_string(i) + what), pkg, ctx);
+    ok = false;
+  };
+  const auto later = [](P id) { return id >= P::Coat && id <= P::SheenRoughness; };
+  const auto states = [&](std::uint32_t i, P id) { refuse(i, " states " + std::string(property_info(id)->name) + ", which nothing draws yet"); };
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    if (const auto* props = nodes->Get(i)->properties())
+      for (const schema::Property* p : *props)
+        if (later(p->id())) states(i, p->id());
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    if (!s) continue;
+    for (std::uint32_t k = 0; s->maps() && k < s->maps()->size(); ++k)
+      if (const auto kind = s->maps()->Get(k)->kind(); kind > schema::SurfaceMapKind::Specular && kind <= schema::SurfaceMapKind::MAX)
+        refuse(i, " has a " + std::string(schema::EnumNameSurfaceMapKind(kind)) + " image, which nothing draws yet");
+    if (s->strand() || s->scale_tilt() != 0.035) refuse(i, " is a strand of hair, which nothing draws yet");
+    if (s->lights_others() != 1) refuse(i, " throws more or less light than it shows (lights_others), and nothing measures yet what it gives others");
+  }
+  if (const auto* tracks = comp ? comp->tracks() : nullptr)
+    for (const schema::Track* t : *tracks)
+      if (nodes && t->node() < nodes->size() && t->clips() && t->clips()->size() && later(t->property())) states(t->node(), t->property());
+  if (pkg.baked() && pkg.baked()->sent_light()) d.add(ir::code("PACKAGE_INVALID"), "it says what its surfaces send on of its light (baked.sent_light), which nothing reads yet"), ok = false;
   return ok;
 }
 
@@ -3100,6 +3147,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_places(pkg, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_maps(pkg, diagnostics) && members;
+  members = check_not_drawn_yet(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;
   members = check_finish(pkg, diagnostics) && members;

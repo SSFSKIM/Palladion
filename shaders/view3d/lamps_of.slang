@@ -3,13 +3,14 @@
 #pragma once
 #include "surfaces.slang"
 #include "light/lamps.slang"
+#include "light/reach.slang"
 #include "shadows/arrives.slang"
 // VIEW_AROUND: a kernel of a frame with light from all round, which is apart so that another frame's pays nothing for it.
 #if defined(VIEW_AROUND) || defined(VIEW_LIT_THROUGH) || defined(VIEW_PAINTED)
 #define VIEW_ALL_ROUND
 #include "sky/parts.slang"
 #endif
-struct AroundLight { float4 overhead, horizon, ground, fill, lean; };  // the last: ir::FillValue's
+#include "around_light.slang"
 
 // Where a view's Rounds are (sky/parts.slang).
 struct LitRound {
@@ -27,7 +28,8 @@ struct Lit {
     Surfaces surfaces;
     LampShares shares;
     LitRound around;        // how much of the light from all round arrives
-    uint materialRoom, pad0;  // records of the next
+    uint materialRoom;      // records of the next
+    uint reach;             // bytes from `camera` to the table of which lamps light what (light/reach.slang); 0: every one all
     uint4* materialRest;    // the records of the surfaces that wear a package's material, by Surface::index and by the pixel
     DescriptorHandle<Texture2D<uint4>> materialFirst;
 };
@@ -63,12 +65,39 @@ struct FrontLit {
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof(FrontLit))); }
-// VIEW_SUNS: a kernel of a frame without a rectangle, which then reads no table and keeps few enough registers for more pixels at once.
+// How much of a lamp arrives at surface `at` of pixel `p`; 1 of one that does not cast.
+bool castsShares(Lit* lit, uint lamp) { return lampPlace(lit->shares.where[lamp >> 2], lamp) != 0u; }
+float shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
+    const uint place = lampPlace(lit->shares.where[lamp >> 2], lamp);
+    if (place == 0u || !at.lit) return 1.0;
+    return lampArrives(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place, p, at);
+}
+// Which lamps are for a thing, a draw's number (light/reach.slang): asked by hasLamp.
+uint2 lampsFor(Lit* lit, uint thing) {
+    return lit->reach != 0u ? lampsThatLight((uint*)(uint64_t(lit->camera) + uint64_t(lit->reach)), thing) : uint2(~0u);
+}
+// VIEW_SUNS: a kernel of a frame of suns alone, which then reads no table and keeps few enough registers for more pixels at once.
 #ifdef VIEW_SUNS
 static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun;
 #else
-static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle;
+static const uint kLitLamps = 1u << kLampDirectional | 1u << kLampSun | 1u << kLampRectangle | 1u << kLampSphere;
 #endif
+static const uint kConeLit = 1u << 7;   // of Lit::kinds: some ball is held to a cone
+static const uint kApart = 1u << 10;    // of Lit::kinds: what surfaces mirror of the light from all round is another AroundLight, after the table
+static const uint kLobeTableBytes = 16384u;  // lamps.h
+// A pixel's two sides on a surface's plane, where a lamp asks for them; at grazing views 1 / .06 of the pixel at most.
+PixelOn pixelOn(Lit* lit, float3 at, float3 flat) {
+    if ((lit->kinds & kConeLit) == 0u) return pointOn();
+    const SurfaceCamera c = *lit->camera;
+    const float3 axis = cross(c.across, c.down);  // depth is counted along it
+    const float scale = c.perspective != 0.0 ? dot(at - c.origin, axis) / dot(c.ahead, axis) : 1.0;
+    const float3 way = c.perspective != 0.0 ? at - c.origin : c.ahead;
+    const float over = dot(way, flat), into = 1.0 / (abs(over) > .06 * length(way) ? over : over < 0.0 ? -.06 * length(way) : .06 * length(way));
+    PixelOn o;
+    o.across = c.across * scale, o.down = c.down * scale;
+    o.across -= way * (dot(o.across, flat) * into), o.down -= way * (dot(o.down, flat) * into);
+    return o;
+}
 
 interface IArriving {
     float share(uint lamp);
@@ -86,22 +115,28 @@ struct AllArrives : IArriving {
 #ifdef VIEW_ALL_ROUND
 // The sky and the fill, of which what `round` says arrives: of the mirrored part of the sky as much as its lobe finds open. Where
 // the shaded normal is not the one that this is told about, the eye is put where that one would mirror it alike.
-float3 allRound(AroundLight* c, Scattering s, Lobe lobe, Round round) {
+// `apart`: what of them is mirrored is another light, `glints`.
+float3 allRound(AroundLight* c, bool apart, AroundLight* glints, Scattering s, Lobe lobe, Round round) {
+    AroundLight seen = *c;
+    if (apart) seen = *glints;
     const float4 part = round.part;
     const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
-    const float3 mirrored = skyLight(s, lobe, c->overhead.rgb, c->horizon.rgb, c->ground.rgb).mirrored;
-    const float3 fill = c->fill.rgb * max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
+    const float3 mirrored = skyLight(s, lobe, seen.overhead.rgb, seen.horizon.rgb, seen.ground.rgb).mirrored;
+    const float leans = max(1.0 + dot(c->lean.xyz, s.normal), 0.0);
+    const float3 fill = c->fill.rgb * leans;
+    const float3 both = apart ? bothParts(lobe.matte * fill, withBounces(lobe.reflected, lobe.bounces) * (seen.fill.rgb * leans)) : evenLight(s, lobe, fill).total();
     float3 open = 1.0;
     if (round.opens.a.x < .997 * kAllOpen) {
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
-        open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b);
+        open = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b, s.f90);
     }
-    return lobe.matte * even + mirrored * open + evenLight(s, lobe, fill).total() * part.w;
+    return lobe.matte * even + mirrored * open + both * part.w;
 }
 #endif
 
 // What a surface sends: its own light, that of all sides, of which its images let `open` in, and each lamp's as it arrives.
-float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, float open, A arriving) {
+// `flat`: the plane that the pixel lies on. `thing`: whose surface it is, a draw's number.
+float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, float open, uint thing, A arriving) {
     Lamp* lamps = (Lamp*)(lit->camera + 1);
 #ifdef VIEW_AROUND
     const bool round = true;
@@ -112,17 +147,22 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 env, float open, A
 #endif
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
     Lobe lobe = lobeOf(s);
+    uint4* shapes = (uint4*)(around + (round ? 1 : 0));
     if (round || lampsNeedShape(lit->kinds & kLitLamps)) {
-        const LobeTableAt table = { (uint4*)(around + (round ? 1 : 0)) };
+        const LobeTableAt table = { shapes };
         shapeLobe(lobe, s, table);
     }
     float3 light = s.emitted;
 #ifdef VIEW_ALL_ROUND
-    if (round) light += allRound(around, s, lobe, arriving.around(lit, s.normal.z)) * open;
+    AroundLight* glints = (AroundLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
+    if (round) light += allRound(around, (lit->kinds & kApart) != 0u, glints, s, lobe, arriving.around(lit, s.normal.z)) * open;
 #endif
     if (!round) light += evenLight(s, lobe, env * open).total();
+    const PixelOn pixel = pixelOn(lit, s.position, flat);
+    const uint2 mine = lampsFor(lit, thing);
     for (uint k = 0; k < lit->lamps; ++k) {
-        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k]);
+        if (!hasLamp(mine, k)) continue;
+        const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], pixel);
         if (one.cosine > 0.0) light += one.total() * arriving.share(k);
     }
     return light;

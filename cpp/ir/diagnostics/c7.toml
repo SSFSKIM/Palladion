@@ -20,6 +20,11 @@ severity = "error"
 summary = "A view (what a camera sees, as a picture) is not one that can be shown: it names something that is not in the scene or is of the wrong kind, a frame that is not an empty group beside the scene's view group, a size that is none, or it would show itself. The message names the node and what is wrong."
 fix = "Give the view a camera of the scene, or a frame of its own beside the scene's, and leave out of it what shows it."
 
+[VIEW_ENDS_AT_WHITE]
+severity = "warning"
+summary = "In a video for an HDR screen (PQ), a view is a picture that ends at white and at sRGB's colours, as on an ordinary screen, and what it sees may be brighter or more colourful than that. The scene around it goes further."
+fix = "Nothing, where the view may look so. Else show the scene itself there: for a moment of its own, as a shot of the film."
+
 [VIEW_UNSUPPORTED]
 severity = "error"
 summary = "A view asks for something the engine does not draw yet. The message names what."

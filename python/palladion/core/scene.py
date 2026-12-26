@@ -1324,6 +1324,10 @@ class _Emitter:
             return fb.NodeKind.Density, fb.DensityEnd(b)
         if isinstance(n, N.Light):
             surfaces, picture, caps = self.s._fill_reads(n), None, None
+            if n.stands_in is not None and id(n.stands_in) not in self.node_index:
+                raise SceneInvalid(self._absent("what a lamp stands in", n.stands_in), n.site)
+            lights = self.things(n, "what a lamp lights", n.only, n.exclude) if n.only or n.exclude else None
+            casts = self.things(n, "what throws a lamp's shadows", n.casters, None) if n.casters is not None else None
             if n.picture is not None:
                 picture = self._images.get(id(n.picture))
                 if picture is None:
@@ -1348,6 +1352,12 @@ class _Emitter:
                 fb.LightAddTwoSided(b, True)
             if not n.casts_shadows:
                 fb.LightAddCastsShadows(b, False)
+            if n.stands_in is not None:
+                fb.LightAddStandsIn(b, self.node_index[id(n.stands_in)])
+            if lights is not None:
+                fb.LightAddLights(b, lights)
+            if casts is not None:
+                fb.LightAddCasts(b, casts)
             if surfaces is not None:
                 fb.LightAddAutomatic(b, True)
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
@@ -1391,6 +1401,20 @@ class _Emitter:
         if space is not None:
             fb.GroupAddSpace(b, space)
         return fb.NodeKind.Group, fb.GroupEnd(b)
+
+    def things(self, n: N.Light, what: str, *lists) -> int:
+        """Of nodes by `only` and by `but`, each None or empty where it has none."""
+        for m in (m for nodes in lists for m in nodes or ()):
+            if id(m) not in self.node_index:
+                raise SceneInvalid(self._absent(what, m), n.site)
+        only, but = (self.b.CreateNumpyVector(np.asarray([self.node_index[id(m)] for m in nodes], dtype=np.uint32)) if nodes else None
+                     for nodes in lists)
+        fb.ThingsStart(self.b)
+        if only is not None:
+            fb.ThingsAddOnly(self.b, only)
+        if but is not None:
+            fb.ThingsAddBut(self.b, but)
+        return fb.ThingsEnd(self.b)
 
     def color_by(self, n: N.Surface) -> int:
         b, c = self.b, n.color_by

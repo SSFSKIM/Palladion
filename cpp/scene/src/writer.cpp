@@ -3303,9 +3303,8 @@ void Writer::tier1_opening(const Scene& s0) {
   // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
   boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
-    const S::LightKind kind = prep(i).light;
-    return kind != S::LightKind::Directional && kind != S::LightKind::Rectangle;
-  });
+    return !ir::is_lamp(prep(i).light) || prep(i).stands_in >= 0;
+  }) || !e_.lamp_reach.sort.empty();
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
@@ -3482,9 +3481,18 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (t.develops()) t.air_look = e_.look;
   if (shows_light(t)) {
     if (sky3_.empty()) light = light_->done();
+    if (eval::FrameReach reach(e_, light.lamps); reach.asks()) {
+      t.each_draw([&](std::uint32_t k, const Draw3& d) { reach.add(drawn_[k].node, d.domain == S::RadiometricDomain::SceneReferred, d.casts_shadows); });
+      for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
+      reach.done();
+      t.draw_lamps = std::move(reach.rows), t.lamps_of = std::move(reach.of);
+    }
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
       t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
+      if (p.stands_in >= 0 && p.casts_shadows)
+        for (std::uint32_t k = 0; k < drawn_.size(); ++k)
+          if (eval::is_under(e_.nodes, drawn_[k].node, p.stands_in)) t.lamps.back().stands_in.push_back(k);
       if (o_.shaders)
         if (const auto named = o_.shaders->lamps.find(l.node); named != o_.shaders->lamps.end()) t.lamps.back().named = named->second;
     }
@@ -3526,6 +3534,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   d.material.base_color = {f32(base[0]), f32(base[1]), f32(base[2]), alpha};
   d.material.metalness = f32(n[P::Metalness][0]);
   d.material.roughness = f32(n[P::Roughness][0]);
+  d.material.specular = f32(std::max(n[P::Specular][0], 0.0));
   d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
@@ -3558,6 +3567,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
     d.material.metalness = 0;
     d.material.roughness = 0;
+    d.material.specular = 1;
     d.material.emission = {0, 0, 0};
   }
   d.double_sided = p.double_sided;

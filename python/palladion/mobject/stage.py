@@ -98,6 +98,11 @@ class Stage(Owner):
             camera.frame = _NoFrame()
             Owner.add(self, camera)
 
+    def _cameras(self) -> list:
+        from palladion.three_d.camera import Camera
+
+        return [m for m in self._submobjects if isinstance(m, Camera)]
+
     def _deep(self) -> bool:
         """Whether something on it is seen by a camera."""
         from palladion.timeline.view import in_world

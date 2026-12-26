@@ -1135,7 +1135,7 @@ class Scene:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
-        inset.settle(self)
+        views = inset.settle(self, layers)
         if (sky := self.__dict__.get("sky")) is not None:
             from palladion.three_d.sky import Sky
 
@@ -1174,7 +1174,7 @@ class Scene:
             stand_apart(handles, self._timeline_items())
             for m in handles:
                 if (seen := getattr(m, "_seen_by", None)) is not None:  # words that face the camera
-                    seen(camera if camera is not None and camera._posed else None)
+                    seen(inset.faced(m, views, camera if camera is not None and camera._posed else None))
             from .lens import prepare_items
 
             prepare_items(self._timeline_items())

@@ -51,15 +51,17 @@ int over(int n, int by) { return (n + by - 1) / by; }
 
 constexpr double kTint[3] = {1.0, 0.22, 0.04};
 
+// What is left of light that is `over` above white, where a screen has `room` there.
+double bent(double over, double room) { return over / std::pow(1 + std::pow(over / room, 4), 0.25); }
 // Light above white on a screen whose brightest is `peak` times white.
 Rgb3 shown(Rgb3 light, double peak) {
   const double most = std::max({light[0], light[1], light[2]}), over = most - 1, room = peak - 1;
   if (over <= 0) return light;
-  const double top = room > 0 ? 1 + room * (1 - 1 / (1 + over / room)) : 1, share = 0.5 * std::exp(-over / 3);
+  const double top = room > 0 ? 1 + bent(over, room) : 1, share = 0.5 * std::exp(-over / 3);
   for (double& x : light) {
     const double r = std::max(x, 0.0) / most;
     double each = std::max(x, 0.0) + 0.035 * over * std::exp(-over / 40);
-    if (each > 1) each = room > 0 ? 1 + room * (1 - 1 / (1 + (each - 1) / room)) : 1;
+    if (each > 1) each = room > 0 ? 1 + bent(each - 1, room) : 1;
     const double held = top * (1 - (1 - r) * std::exp(-0.35 * (most / top - 1)));  // its colour, paler the brighter it is
     x = (1 - share) * each + share * held;
   }

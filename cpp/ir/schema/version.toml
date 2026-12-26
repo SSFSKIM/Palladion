@@ -62,10 +62,14 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68: a video file as a phone writes it: ClipFile.turned, ClipFile.uneven. A stretch of a sound, and a video's own:
+# 68: 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+#     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
+#     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
+#     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
+# 69: a video file as a phone writes it: ClipFile.turned, ClipFile.uneven. A stretch of a sound, and a video's own:
 #     SoundClip.from, duration, levels (SoundLevel) and with_picture.
-# 69: a view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
+# 70: a view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
 #     Seen read, Composition.camera and laid_for (Eye).
-# 70: a place beside the scene that only views show: Group.space (Space).
-version = 70
+# 71: a place beside the scene that only views show: Group.space (Space).
+version = 71
 fingerprint = "ad83ed3ec7c03b2cde3d940b6661f97e62401d255423faf6af5d15fcc63ebbad"

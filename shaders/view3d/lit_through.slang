@@ -8,7 +8,9 @@
 static int2 sPixel;
 static uint sDraw = kNoDraw;
 static uint sSamples = 0u;
-void shadingAt(int2 p, uint draw, uint samples) { sPixel = p, sDraw = draw, sSamples = samples; }
+static uint sThing = 0u;  // whose fragment it is, a card's too
+void shadingAt(int2 p, uint draw, uint samples) { sPixel = p, sDraw = sThing = draw, sSamples = samples; }
+void shadingCard(uint card) { sThing = card; }
 
 struct TrianglesOf : IDrawOf {
     Shaded* shaded;
@@ -20,7 +22,11 @@ struct FrontArrives : IArriving {
     Surface at;
     bool found;
     bool leans;  // an image leans the surface from its normal
-    float share(uint lamp) { return found ? lampArrives(front->shares[side], sPixel, at, lamp) : 1.0; }
+    float share(uint lamp) {
+        const uint place = found ? lampPlace(front->shares[side].where[lamp >> 2], lamp) : 0u;
+        if (place == 0u || !at.lit) return 1.0;
+        return lampArrives(front->shares[side].part[(place - 1u) / 3u], front->shares[side].room, place, sPixel, at);
+    }
     Round around(Lit* lit, float up) {
         if (!found) return allArrives(up);
         return roundIn(front->around[side], sPixel, at, leans, up);
@@ -30,7 +36,7 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
     if (front == (d.meta.y != 0u)) n = -n;
     const float3 toEye = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
-    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye);
+    const Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, world, n, toEye, specularOf(d));
     Lit* lit = litOf(gScene.shaded);
     FrontArrives arriving = {};
     arriving.side = (d.meta.x & kFlagGlass) != 0u ? 1u : 0u;
@@ -40,6 +46,6 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
         const TrianglesOf whose = { gScene.shaded };
         arriving.found = frontSurface(arriving.front->surfaces[arriving.side], lit->camera, whose, sPixel, sDraw, sSamples, world, arriving.at);
     }
-    return litLight(lit, s, gScene.step.env.rgb, 1.0 - d.params.z, arriving);
+    return litLight(lit, s, n, gScene.step.env.rgb, 1.0 - d.params.z, sThing, arriving);
 }
 #define sceneRadiance litRadiance

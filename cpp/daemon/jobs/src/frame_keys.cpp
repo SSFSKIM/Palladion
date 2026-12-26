@@ -311,24 +311,6 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
   return out;
 }
 
-// By the nodes alone: a Surface or a Density that states no other domain is in light, and so are a plane in the world that states
-// it and a sky's picture that the camera sees.
-bool light_of(const schema::ScenePackage& p) {
-  const auto* nodes = p.composition() ? p.composition()->nodes() : nullptr;
-  if (!nodes) return false;
-  using enum schema::RadiometricDomain;
-  std::vector<schema::RadiometricDomain> domain;  // through the parents, which come first
-  for (const schema::Node* n : *nodes) {
-    if (const auto* l = n->kind_as_Light(); l && l->picture() && !l->unseen()) return true;
-    const bool inherits = n->domain() == Inherit && n->parent() >= 0 && std::size_t(n->parent()) < domain.size();
-    domain.push_back(inherits ? domain[std::size_t(n->parent())] : n->domain());
-    if (n->kind_type() == schema::NodeKind::Surface || n->kind_type() == schema::NodeKind::Density ? domain.back() != DisplayReferred
-                                                    : n->embedding() == schema::Embedding::PlanarInWorld && domain.back() == SceneReferred)
-      return true;
-  }
-  return false;
-}
-
 }  // namespace
 
 std::string loop_only(const schema::ScenePackage& package) {
@@ -338,7 +320,8 @@ std::string loop_only(const schema::ScenePackage& package) {
     return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + does +
            ", which only the frame loop draws";
   };
-  const std::string shines = " has a brightness", fades = " fades what it holds as one picture";
+  const auto finish = [](schema::PropertyId id) { return id == schema::PropertyId::LightSpecular || id == schema::PropertyId::LightDiffuse || id == schema::PropertyId::Specular; };
+  const std::string parts = " states its gloss by itself", shines = " has a brightness", fades = " fades what it holds as one picture";
   const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
     const auto* c = p.value_as_Constant();
     return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1;
@@ -349,6 +332,8 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
     if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
     if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Rectangle) return it(i, " is a rectangle that shines");
+    if (const auto* l = n.kind_as_Light(); l && l->kind() == schema::LightKind::Ball) return it(i, " is a lamp at a place");
+    if (const auto* l = n.kind_as_Light(); l && (l->lights() || l->casts())) return it(i, " is a lamp for some things and not for others");
     if (const auto* l = n.kind_as_Light(); l && l->picture()) return it(i, " is a sky with a picture");
     if (n.kind_as_Path2D() && eval::uses_paint(n))
       return it(i, " is painted by a gradient or a picture");
@@ -363,6 +348,7 @@ std::string loop_only(const schema::ScenePackage& package) {
       for (const schema::Property* p : *n.properties()) {
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
         if (p->id() == schema::PropertyId::Brightness && !is_one(*p)) return it(i, shines);
+        if (finish(p->id()) && !is_one(*p)) return it(i, parts);
       }
     if (n.world() && n.world()->size()) return it(i, " stands before the camera in a way of its own");
   }
@@ -373,6 +359,7 @@ std::string loop_only(const schema::ScenePackage& package) {
       if (t->node() < nodes->size()) {
         if (t->property() == schema::PropertyId::LayerOpacity) return it(t->node(), fades);
         if (t->property() == schema::PropertyId::Brightness) return it(t->node(), shines);
+        if (finish(t->property())) return it(t->node(), parts);
       }
   return {};
 }
@@ -395,7 +382,7 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     const schema::Node& n = *nodes->Get(i);
     const schema::Light* l = n.kind_as_Light();
     if (!l) continue;
-    const bool sun = l->kind() == schema::LightKind::Directional, lamps = sun || l->kind() == schema::LightKind::Rectangle;
+    const bool sun = l->kind() == schema::LightKind::Directional, lamps = ir::is_lamp(l->kind());
     const char* what = !lamps ? (fill || l->casts_shadows() ? " is light from all round, darker where things stand in its way" : nullptr)
                        : caster && l->casts_shadows() ? " is a lamp that casts shadows"
                        : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
@@ -462,9 +449,7 @@ bool sooner_by_present([[maybe_unused]] const schema::ScenePackage& package) {
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
-                   rate_of(package),      beats_of(scene),
-                   light_of(scene),       loop_only(scene),
-                   lamp_that_casts(scene), /*sooner_by_present=*/{},
+                   rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), /*sooner_by_present=*/{},
                    package.evaluator().draws_3d()};
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";

@@ -131,18 +131,20 @@ static bool may_change(const S::Composition& comp) {
 
 bool may_pass_white(const S::Composition& comp) { return named(comp) && comp.effects() && comp.effects()->size() && may_change(comp); }
 
+bool shines(const S::Node& n) {
+  if (n.blend() == S::BlendMode::Plus) return true;
+  if (const auto* props = n.properties())
+    for (const S::Property* x : *props)
+      if (x->id() == P::Brightness) {
+        const S::Constant* c = x->value_as_Constant();
+        if (!c || !c->values() || std::ranges::any_of(*c->values(), [](double v) { return v > 1; })) return true;
+      }
+  return false;
+}
+
 bool may_shine(const S::Composition& comp) {
   if (!named(comp) || !may_change(comp)) return false;
-  if (const auto* nodes = comp.nodes())
-    for (const S::Node* n : *nodes) {
-      if (n->blend() == S::BlendMode::Plus) return true;
-      if (const auto* props = n->properties())
-        for (const S::Property* x : *props)
-          if (x->id() == P::Brightness) {
-            const S::Constant* c = x->value_as_Constant();
-            if (!c || !c->values() || std::ranges::any_of(*c->values(), [](double v) { return v > 1; })) return true;
-          }
-    }
+  if (const auto* nodes = comp.nodes(); nodes && std::ranges::any_of(*nodes, [](const S::Node* n) { return shines(*n); })) return true;
   const auto* tracks = comp.tracks();
   return tracks && std::ranges::any_of(*tracks, [](const S::Track* t) { return t->property() == P::Brightness; });
 }

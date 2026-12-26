@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "palladion/eval/finish.h"
 #include "palladion/eval/reads.h"
 #include "palladion/ir/container.h"
 
@@ -184,14 +185,9 @@ class Hiding {
   void node(std::uint32_t i) {
     const S::Node& n = t_.node(i);
     if (n.part() != S::Part::Content || is_definition(n.kind_type()) || !all_[i]) return;
-    if (const S::Group* g = n.kind_as_Group(); g && g->space()) {  // hidden as it is
+    if (const S::Group* g = n.kind_as_Group(); g && g->space()) {  // hidden as it is, but for the one that is seen
       if (!any_[i]) return;
-      to_.nodes[i]->properties.clear();
-      auto& space = to_.nodes[i]->kind.AsGroup()->space;
-      if (space->background) to_.background = std::make_unique<S::Vec3>(*space->background), to_.background_of = kNone;
-      space = nullptr;
-    }
-    if (!any_[i] && !held_[i]) return still(i, {P::Visible});
+    } else if (!any_[i] && !held_[i]) return still(i, {P::Visible});
     if (draws(n) && !seen_[i]) {
       if (flat(n.kind_type())) {
         still(i, {P::FillOpacity, P::StrokeOpacity});
@@ -282,7 +278,7 @@ bool check_spaces(const Tree& t, ir::Diagnostics& d) {
     if (t.space[i] == kNone) continue;
     const S::Node& n = t.node(i);
     if (n.world()) fail(i, "it lies in a Space and stands at a distance before the camera, which is told by the scene's own; give it its place in the Space");
-    if (n.kind_as_FrameFinish() || i == t.comp.view_group()) fail(i, "it lies in a Space, and belongs to the scene's own picture");
+    if (n.kind_as_FrameFinish() || i == t.comp.view_group() || i == t.comp.camera()) fail(i, "it lies in a Space, and belongs to the scene's own picture");
     const S::Group* g = n.kind_as_Group();
     if (!g || !g->space()) continue;
     if (t.space[i] != i) {
@@ -452,7 +448,11 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
     to.nodes.back()->kind.Set(S::GroupT{});
     to.nodes.back()->parent = to.nodes[group]->parent;
   }
-  if (room != kNone) {
+  if (room != kNone) {  // it is an ordinary group there, with its background, whatever is seen in it
+    to.nodes[room]->properties.clear();
+    auto& space = to.nodes[room]->kind.AsGroup()->space;
+    if (space->background) to.background = std::make_unique<S::Vec3>(*space->background), to.background_of = kNone;
+    space = nullptr;
     to.view_group = group;
     for (auto& r : to.reads)  // of what the frame moves: where the Space has it, which is where the scene has it
       if (group != kNone && r->frame == kNone && r->node < t.count && r->node != room && t.space[r->node] == room &&
@@ -474,6 +474,38 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
   fbb.ForceDefaults(true);
   fbb.Finish(S::ScenePackage::Pack(fbb, made.get()), S::ScenePackageIdentifier());
   return std::vector<std::uint8_t>(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+}
+
+std::vector<std::uint32_t> views_past_white(const S::ScenePackage& pkg) {
+  std::vector<std::uint32_t> out;
+  const S::Composition& comp = *pkg.composition();
+  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (view_of(comp, i)) out.push_back(i);
+  if (out.empty()) return out;
+  const Tree t(comp);
+  std::vector<char> bright(count, 0);
+  if (may_shine(comp)) {
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (shines(t.node(i))) t.under(i, bright, 1);
+    if (const auto* tracks = comp.tracks())
+      for (const S::Track* x : *tracks)
+        if (x->property() == P::Brightness && x->node() < count) t.under(x->node(), bright, 1);
+  }
+  std::vector<S::RadiometricDomain> domain(count);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const S::Node& n = t.node(i);
+    domain[i] = n.domain() != S::RadiometricDomain::Inherit || n.parent() < 0 ? n.domain() : domain[std::size_t(n.parent())];
+    const bool solid = n.kind_as_Surface() || n.kind_as_Density();
+    bright[i] = bright[i] || t.stands[i] || domain[i] == S::RadiometricDomain::SceneReferred || (solid && domain[i] == S::RadiometricDomain::Inherit);
+  }
+  std::erase_if(out, [&](std::uint32_t v) {
+    const std::vector<char> seen = seen_of(t, v);
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (seen[i] && bright[i] && draws(t.node(i))) return false;
+    return true;
+  });
+  return out;
 }
 
 }  // namespace palladion::eval

@@ -112,9 +112,8 @@ class View(_Plays):
         if camera is not None and window is not None:
             raise NotImplementedError("P.View(window, camera=...): a part of what another camera sees is not built yet: bring that camera "
                                       "nearer, or narrow its fov")
-        if camera is not None and camera._finish._said:
-            raise ValueError(f"P.View: {_finish_words(camera)} of a view's camera: what is done to the finished picture is the scene's, "
-                             "`scene.camera`")
+        if camera is not None:
+            _no_finish(camera)
         if window is not None and is_view(window):
             raise TypeError("P.View(x.live): give it the object itself, which it follows")
         for name, value in (("width", width), ("height", height)):
@@ -220,8 +219,10 @@ class View(_Plays):
         return point([world[0] * x + world[2] * y + world[4], world[1] * x + world[3] * y + world[5], 0.0])
 
 
-def _finish_words(camera) -> str:
-    return ", ".join(sorted(camera._finish._said))
+def _no_finish(camera) -> None:
+    if camera._finish._said:
+        words = ", ".join(sorted(camera._finish._said))
+        raise ValueError(f"P.View: {words} of a view's camera: what is done to the finished picture is the scene's, `scene.camera`")
 
 
 def _is_outline(window) -> bool:
@@ -284,8 +285,9 @@ def _all(handles) -> list[View]:
     return out
 
 
-def settle(scene) -> None:
-    """Before the scene is handed over: the stages that it has to do with are on it, each with the cameras it is seen by."""
+def settle(scene, layers: bool) -> list[View]:
+    """Before the scene is handed over: the stages that it has to do with are on it, each with the cameras it is seen by, and those
+    are ready, as the scene's own is. Its views. `layers`: some of the scene stands in the world."""
     views = _all([*scene._handles, *scene._timeline_handles()]) if _ANY[0] else []
     for stage in _stage.used(scene, views):
         if not any(m is stage for m in scene._handles):
@@ -295,9 +297,37 @@ def settle(scene) -> None:
                 if camera is scene.__dict__.get("_camera_handle"):
                     raise ValueError(f"{v!r}: it sees a stage through the scene's own camera: give it another, or `cell.camera`")
                 stage._holds(camera)
+        for camera in stage._cameras():
+            _no_finish(camera)
+            camera._begin_beside(scene, False)
     if seen_by := _cameras(scene, views):
         scene.camera._posed = True  # among several the package names the scene's own
         scene._handles.extend(c for c in seen_by if not any(m is c for m in scene._handles))
+        for camera in seen_by[1:]:
+            camera._begin_beside(scene, layers)
+    return views
+
+
+def faced(m, views: list, own):
+    """The camera that words facing the camera are turned to: `own`, the scene's, or of what stands on a stage the one that it is seen
+    by there."""
+    if (stage := _stage.of(m)) is None:
+        return own
+    from palladion.three_d.facing import Facing
+
+    words = [x for x in m.get_family() if isinstance(x, Facing)] or [m]
+    held = lambda things: {id(x) for t in things or () for x in t.get_family()}  # noqa: E731
+    eyes = {}
+    for v in views:
+        if v._stage() is not stage or (camera := v._camera()) is None:
+            continue
+        only, out = held(v.seeing.only), held(v.seeing.exclude)
+        if any(id(w) not in out and (v.seeing.only is None or id(w) in only) for w in words):
+            eyes[id(camera)] = camera
+    if len(eyes) > 1:
+        raise ValueError(f"{m!r}: its words face the camera, and views show it on its stage through {len(eyes)} cameras: leave its words out of "
+                         "all but one, `P.View(camera, only=..., exclude=...)`, or see it through one camera")
+    return next(iter(eyes.values()), stage.camera if stage._deep() else None)
 
 
 def _cameras(scene, views: list) -> list:
@@ -306,6 +336,8 @@ def _cameras(scene, views: list) -> list:
     for m in views:
         if m._stage() is None:
             camera = m.seeing.camera
+            if camera is not None and camera is not scene.__dict__.get("_camera_handle"):
+                _no_finish(camera)
             own = own or any(through is None for _, through, _ in m.seeing.sights)
             if camera is not None and camera is not scene.__dict__.get("_camera_handle") and not any(c is camera for c in out):
                 if camera._scene is not None:

@@ -134,8 +134,8 @@ The model of Chiang, Bitterli, Tappan and Burley (*A Practical and Controllable 
 
 `open(x, l)` is the product, over every surface that the way from `x` to the light meets, of one less its opacity: from either side, and once for each surface crossed, so a receiver between two layers is dimmed only by what lies between it and the light.
 
-- Of a lamp's light: scene-referred surfaces with `casts_shadows` that are among its `casts` ("What a lamp is for", above). A lamp without `casts_shadows` is open everywhere.
-- Of the sky's and the fill's: every opaque scene-referred surface but a card, whatever its `casts_shadows` says, and see-through ones that cast.
+- Of every light's, a lamp's, the sky's and the fill's: scene-referred surfaces with `casts_shadows`, but no card. A surface without it keeps no light out. It is lit and seen, in mirrors too. (In `c5/casts-one-meaning` from 2026-12-25; engines before it had an opaque one in the sky's and the fill's way whatever it says.)
+- Of a lamp's light only those of them that are among its `casts` ("What a lamp is for", above). A lamp without `casts_shadows` is open everywhere.
 - A surface whose image gives it an alpha is judged point by point: where opacity times alpha is 1 it is opaque, in a hole that a limit cuts there is nothing, elsewhere it is see-through.
 - Display-referred surfaces are in no light's way.
 
@@ -290,7 +290,7 @@ As `C12-cards` states them (2026-12-24). A card's content is evaluated where the
 
 - *A scene-referred card is paper:* roughness 1, no metal, no emission, always two-sided. `g` is its plane's +Z turned to the side that the viewer sees, a mirroring transform counted in, so from behind it is lit by what stands on the viewer's side and nothing comes through; the drawing is then the same one mirrored, in the same paint order.
 - *Its drawings make one picture:* they mix among themselves as they do flat ([the 2D page](2026-12-24-2d-picture-definition.md), groups, blend modes and gradients included), in encoded values. The colour without its alpha, decoded to linear light, is the paper's `c`; it is lit once and laid on what is behind as light, with that alpha. *(Until `c12/card-pictures` is switched on the engine lights each path by itself and mixes them in paint order as light; the exact renderer can draw that rule too, by a named switch.)*
-- *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the one exception to "every opaque surface" above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
+- *It casts nothing today:* no card, opaque or not, is in a lamp's, the sky's or the fill's way, which is the exception above. By design it will cast where its author says `casts_shadows`, in the shape of its content's alpha.
 - *A display-referred card* gives its colour unlit, as display-linear light in `O`, in its order and depth as any surface.
 - Paths of one card tie in depth and lie in paint order.
 

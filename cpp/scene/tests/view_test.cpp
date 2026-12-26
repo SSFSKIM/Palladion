@@ -196,6 +196,63 @@ TEST(SceneView, WhatIsInASpaceIsInTheViewsThatSeeItAlone) {
   }
 }
 
+// Its background is what a view of it has, whatever of it is left out.
+TEST(SceneView, ASpaceWithNothingSeenInItHasItsBackground) {
+  Beside s(false);
+  s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->sees->but = {s.there};
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  const ViewUse* v = view_in(described(o, 6));
+  ASSERT_TRUE(v);
+  EXPECT_TRUE(v->frame->overlay[0]->draws.empty());
+  EXPECT_EQ(v->frame->view->background, (Vec3{.25, .5, .75}));
+}
+
+// A fill in a Space darkens nothing in the scene, whose light is that of a scene without it; nor does the scene's one there.
+TEST(SceneView, ASpacesLightIsItsOwn) {
+  const auto made = [](bool scene, bool space) {
+    Package s{60, 1};
+    Spans span{s, {}};
+    const std::uint32_t camera = s.camera();
+    s.base(camera, P::Translation, constant({0, 0, 9}));
+    const auto set = [&](std::uint32_t parent, bool filled) {
+      const auto u = s.b.param(0), v = s.b.param(1);
+      s.surface(parent, u * 2.0, v * 2.0, 0. * u, 4);
+      s.pkg->composition->nodes[s.light(parent, S::LightKind::Environment)]->kind.AsLight()->casts_shadows = false;
+      if (filled) s.light(parent, S::LightKind::Fill);
+    };
+    set(0, scene);
+    const std::uint32_t room = s.group();
+    s.pkg->composition->nodes[room]->kind.AsGroup()->space = std::make_unique<S::SpaceT>();
+    s.base(room, P::Visible, constant({0}));
+    set(room, space);
+    S::ViewT seen;
+    seen.camera = s.camera(room);
+    s.base(seen.camera, P::Translation, constant({0, 0, 9}));
+    seen.sees = std::make_unique<S::ThingsT>();
+    seen.sees->only = {room};
+    const std::uint32_t inset = s.path(0, unit_square());
+    styled(s, inset);
+    s.paint_with(inset, true, s.video_paint(s.view(std::move(seen))), S::PaintUnit::Box);
+    span.finish(12);
+    const auto built = build(s);
+    ir::Diagnostics d;
+    auto o = built ? OpenedScene::open(built->file, d) : nullptr;
+    EXPECT_TRUE(o) << messages(d);
+    if (built) expect_same("view-space-light", *built);
+    return o ? described(o, 6) : nullptr;
+  };
+  const Frame none = made(false, false), scene = made(true, false), space = made(false, true);
+  ASSERT_TRUE(none && scene && space);
+  const auto fill = [](const Frame& f) { return f->scene3->fill.values; };
+  const auto in = [](const Frame& f) { return view_in(f)->frame; };
+  EXPECT_NE(fill(none), fill(scene));
+  EXPECT_EQ(fill(none), fill(space));
+  EXPECT_EQ(fill(in(none)), fill(none));
+  EXPECT_EQ(fill(in(scene)), fill(none));
+  EXPECT_EQ(fill(in(space)), fill(scene));
+}
+
 TEST(SceneView, WhatASpaceIsRefusedFor) {
   const auto refused = [](const std::function<void(Beside&)>& change, const std::string& what) {
     Beside s(false);
@@ -209,6 +266,7 @@ TEST(SceneView, WhatASpaceIsRefusedFor) {
   refused([](Beside& s) { s.s.pkg->composition->nodes[s.space]->properties.clear(); }, "SPACE_INVALID");
   refused([](Beside& s) { s.s.base(s.space, P::Translation, constant({1, 0, 0})); }, "SPACE_INVALID");
   refused([](Beside& s) { s.s.pkg->composition->nodes[s.space]->parent = std::int32_t(s.group); }, "SPACE_INVALID");
+  refused([](Beside& s) { s.s.pkg->composition->camera = s.s.camera(s.space); }, "SPACE_INVALID");
   refused([](Beside& s) { s.s.pkg->composition->nodes[s.view]->kind.AsFootage()->view->sees->only = {s.space, s.thing}; }, "do not stand in one Space");
 }
 
@@ -227,6 +285,82 @@ TEST(SceneView, WhatIsLeftOutAsksForNoViewOfItsOwn) {
   const ViewUse* view = view_in(d);
   ASSERT_TRUE(view);
   EXPECT_FALSE(view_in(view->frame));
+}
+
+// What a lamp is for holds in a view as in the scene, of the lamps that the view has. Whatever it leaves out, a lamp, a fill or
+// a solid, is as if it weren't there: the light from all round isn't darkened for a fill that is not seen.
+TEST(SceneView, ItsLampsLightWhatTheyAreFor) {
+  using Ids = std::vector<std::uint32_t>;
+  const auto things = [](Ids only, Ids but) {
+    auto out = std::make_unique<S::ThingsT>();
+    out->only = std::move(only), out->but = std::move(but);
+    return out;
+  };
+  const auto made = [&](bool view) {
+    Package s{60, 1};
+    Spans span{s, {}};
+    const std::uint32_t camera = s.camera();
+    s.base(camera, P::Translation, constant({0, 0, 9}));
+    const auto u = s.b.param(0), v = s.b.param(1);
+    const auto sheet = [&](double x) { return s.surface(0, u * 2.0 + x, v * 2.0, 0. * u, 4); };
+    const std::uint32_t ball = sheet(-3), floor = sheet(0), wall = view ? sheet(3) : 0;
+    const std::uint32_t lamp = s.light();
+    S::LightT& l = *s.pkg->composition->nodes[lamp]->kind.AsLight();
+    l.lights = things({ball}, {}), l.casts = things({floor}, {});
+    const std::uint32_t sky = s.light(0, S::LightKind::Environment);
+    s.pkg->composition->nodes[sky]->kind.AsLight()->casts_shadows = false;
+    if (!view) s.light();  // for all of it
+    if (view) {
+      const std::uint32_t other = s.light(), fill = s.light(0, S::LightKind::Fill);
+      s.base(other, P::Illuminance, constant({3}));
+      s.light();
+      S::ViewT seen;
+      seen.camera = s.camera();
+      s.base(seen.camera, P::Translation, constant({0, 0, 9}));
+      seen.sees = things({}, {other, fill, wall});
+      const std::uint32_t inset = s.path(0, unit_square());
+      styled(s, inset);
+      s.paint_with(inset, true, s.video_paint(s.view(std::move(seen))), S::PaintUnit::Box);
+    }
+    span.finish(12);
+    const auto built = build(s);
+    ir::Diagnostics d;
+    auto o = built ? OpenedScene::open(built->file, d) : nullptr;
+    EXPECT_TRUE(o) << messages(d);
+    if (view && o) EXPECT_EQ(eval::views_past_white(*o->container().package()).size(), 1u);
+    return o;
+  };
+  const auto scene = made(true), alone = made(false);
+  ASSERT_TRUE(scene && alone);
+  const Frame own = described(scene, 6), want = described(alone, 6);
+  EXPECT_EQ(own->scene3->lamps.size(), 3u);
+  ASSERT_TRUE(view_in(own));
+  const Scene3 &a = *view_in(own)->frame->scene3, &b = *want->scene3;
+  ASSERT_EQ(b.lamps.size(), 2u);
+  ASSERT_EQ(a.lamps.size(), 2u);
+  EXPECT_FALSE(b.lamps_of.empty());
+  EXPECT_TRUE(a.draw_lamps == b.draw_lamps);
+  EXPECT_EQ(a.lamps_of, b.lamps_of);
+  for (std::size_t k = 0; k < 2; ++k) EXPECT_TRUE(a.lamps[k].value == b.lamps[k].value) << k;
+  EXPECT_TRUE(a.sky == b.sky);
+  EXPECT_TRUE(a.fill == b.fill);
+  EXPECT_FALSE(own->scene3->fill == a.fill);  // the scene's own is darkened
+}
+
+// Under a finish a drawing may be brighter than white. In a view it is white, and that is known of the view.
+TEST(SceneView, WhatIsBrighterThanWhiteEndsThere) {
+  for (const bool bright : {false, true}) {
+    Scene2 s;
+    if (bright) s.s.base(s.thing, P::Brightness, constant({3}));
+    s.s.base(s.s.picture_finish({}, std::uint32_t(-1)), P::Bloom, constant({1}));
+    const auto o = s.open();
+    ASSERT_TRUE(o);
+    const Frame at = described(o, 6);
+    ASSERT_TRUE(view_in(at));
+    EXPECT_EQ(at->overlay[0]->draws[0]->brightness, bright ? 3 : 1);
+    EXPECT_EQ(view_in(at)->frame->overlay[0]->draws[0]->brightness, 1);
+    EXPECT_EQ(eval::views_past_white(*o->container().package()).size(), bright);
+  }
 }
 
 TEST(SceneView, WhatItIsRefusedFor) {

@@ -287,6 +287,33 @@ def test_a_solid_seen_through_a_camera(pld_ir):
         seen(own(lens_shift=(0, 1)))
 
 
+def test_a_views_camera_moves_as_a_scenes(pld_ir):
+    """Moves at once, one after the other over the same value, and a way it goes before the first frame."""
+    def seen(own, after, at):
+        s = P.Scene(fps=60, **({"camera": P.Camera(distance=8)} if own else {}))
+        camera = s.camera if own else P.Camera(distance=8)
+        ball = P.Sphere(radius=.3).move_to((1, .5, .4))
+        inset = P.View(camera, height=8) if not own else s.camera
+        mark = P.Dot(inset.project(ball))
+        mark.node.key = "mark"
+        s.add(ball, mark, *([] if own else [inset]))
+        after(s, camera)
+        points = Evaluated(pld_ir.exe, s, pld_ir.tmp).points("mark", at)
+        return (points.min(0) + points.max(0))[:2] / 2
+
+    def at_once(s, camera):
+        s.play(camera.animate(run_time=1).orbit(40 * P.DEGREES), camera.animate(run_time=.5).orbit(-10 * P.DEGREES, 5 * P.DEGREES), camera.animate(run_time=1).set(distance=5))
+    for after in (at_once, lambda s, camera: (camera.orbit(20 * P.DEGREES), camera.travel(1), at_once(s, camera))):
+        for at in (0, 20, 50):
+            assert np.allclose(seen(False, after, at), seen(True, after, at), atol=1e-4), at
+    late = P.Scene()
+    camera = P.Camera()
+    late.add(P.Sphere(), P.View(camera, height=3))
+    camera.set(bloom=1)
+    with pytest.raises(ValueError, match="bloom of a view's camera"):
+        late.to_wire()
+
+
 def test_a_place_seen_by_a_shifted_lens(pld_ir):
     def seen(later: bool, **more):
         s = P.Scene(fps=60)

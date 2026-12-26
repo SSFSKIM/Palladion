@@ -6,6 +6,7 @@
 //
 // The records come from air.cpp: a head, the layers, a row for each of them, and for each tile a bit for each of them.
 #pragma once
+#include "palladion/light_colour.slang"
 #include "developed.slang"
 struct AirHead {
     uint layers, covering;  // those that cover come first
@@ -21,7 +22,7 @@ struct AirHead {
     float2 pad1;
 };
 struct AirLayer {
-    float3 colour;
+    float3 colour;  // light, but of an AIR_SHOWN one
     uint kind;      // and AIR_* above it
     float gain;     // from the sum over its shape to what it adds, or to its optical depth
     float a, b;
@@ -210,7 +211,6 @@ uint airTile(AirHead* air, float2 place) {
 }
 uint* airBits(AirHead* air) { return (uint*)((AirRow*)((AirLayer*)(air + 1) + air->layers) + air->layers); }
 
-float airLuminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 // What lies there in all.
 struct AirSum {
     float3 light; float weight;  // of what covers: the scene light that it sends, and how much of the pixel that has;
@@ -280,13 +280,13 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                 const float share = gone * seen;
                 all += amount, sum += share;
                 if (shown) o.plain += share * l.colour;
-                else o.light += share * l.colour, lit += share, mistOpen += share * open * airLuminance(l.colour);
+                else o.light += share * l.colour, lit += share, mistOpen += share * open * lightLuminance(l.colour);
             } else if (shown) o.hides *= 1.0 - saturate(amount * seen * l.colour);
-            else o.adds += amount * seen * l.colour, addsOpen += amount * seen * open * airLuminance(l.colour);
+            else o.adds += amount * seen * l.colour, addsOpen += amount * seen * open * lightLuminance(l.colour);
         }
     const float through = exp(-all), right = all > 0.0 ? (1.0 - through) / max(sum, 1e-20) : 0.0;
     o.light *= right, o.plain *= right, o.weight = right * lit, o.left = through;
-    o.open = saturate((right * mistOpen + addsOpen) / max(airLuminance(o.light + o.adds), 1e-20));
+    o.open = saturate((right * mistOpen + addsOpen) / max(lightLuminance(o.light + o.adds), 1e-20));
     return o;
 }
 // What a lit surface there is seen through.
@@ -302,7 +302,7 @@ Air airOver(AirSum a) {
         o.shown *= rest, o.leftWeight *= rest;
     }
     if (any(a.hides < 1.0)) {
-        const float rest = airLuminance(a.hides);  // a pixel's share is one number
+        const float rest = dot(a.hides, float3(0.2126, 0.7152, 0.0722));  // a pixel's share is one number, by how bright shown light is
         o.shown = 1.0 - (1.0 - o.shown) * a.hides;
         o.light *= a.hides, o.weight *= rest, o.left *= a.hides, o.leftWeight *= rest;
     }
@@ -352,7 +352,7 @@ bool airMixes(AirSum a) {
 }
 float3 airOnLit(AirHead* air, AirSum a, float3 light) {
     const float3 sent = a.light + a.adds, own = a.left * light;
-    const float W = a.left + a.weight, y = airLuminance(sent), mine = airLuminance(own);
+    const float W = a.left + a.weight, y = lightLuminance(sent), mine = lightLuminance(own);
     const AirMeets m = airMeets(air->look, own + sent, W, (a.open * y + W * mine) / max(y + mine, 1e-20));
     return 1.0 - (1.0 - m.over(a.plain)) * a.hides;
 }

@@ -154,3 +154,64 @@ def test_only_some_of_a_stage_under_its_own_lamps(pld_ir):
     lamps = [i for i in of_kind(comp, fb.NodeKind.Light) if under(comp, i, room)]
     assert lamps and set(lamps) < set(seen) and len(seen) == len(lamps) + 1 and all(under(comp, i, room) for i in seen)
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+def test_its_words_face_its_own_camera(pld_ir):
+    def place(how):
+        s = P.Scene(fps=60)
+        axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1))
+        axes.add_coordinates()
+        words = axes.numbers[0]
+        words.family_members_with_points()[0].node.key = "word"
+        if how == "stage":
+            cell = P.Stage(axes)
+            s.add(P.View(cell, width=5))
+            camera = cell.camera
+        else:
+            s.add(axes)
+            camera = s.camera
+        s.camera.set(azimuth=10 * P.DEGREES)
+        camera.set(azimuth=40 * P.DEGREES)
+        s.play(camera.animate(run_time=1).orbit(50 * P.DEGREES))
+        e = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+        return [e.points("word", f) for f in (0, 30)]
+
+    assert np.allclose(place("stage"), place("scene"), atol=1e-5)
+
+
+def test_two_cameras_cannot_have_its_words():
+    s = P.Scene(fps=60)
+    axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1))
+    axes.add_coordinates()
+    cell = P.Stage(axes)
+    s.add(P.View(cell, width=4), P.View(P.Camera(distance=9), only=axes, width=4))
+    with pytest.raises(ValueError, match="its words face the camera"):
+        s.to_wire()
+    t = P.Scene(fps=60)
+    axes = P.ThreeDAxes(x_range=(-2, 2, 1), y_range=(-2, 2, 1), z_range=(-1, 1, 1))
+    axes.add_coordinates()
+    cell = P.Stage(axes)
+    t.add(P.View(cell, width=4), P.View(P.Camera(distance=9), only=axes, exclude=axes.numbers, width=4))
+    t.to_wire()
+
+
+def test_its_camera_is_one_of_a_scene(pld_ir):
+    """It travels over the solids of its stage, whatever stands in the scene, and says nothing of the finished picture."""
+    s = P.Scene(fps=60)
+    cell = P.Stage(P.Sphere())
+    s.add(P.View(cell))
+    cell.camera.travel(1)
+    s.play(cell.camera.animate(run_time=1).orbit(30 * P.DEGREES), cell.camera.animate(run_time=1).set(distance=7))
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    flat = P.Scene(fps=60)
+    cell = P.Stage(P.Square())
+    flat.add(P.Sphere(), P.View(cell))
+    cell.camera.travel(1)
+    with pytest.raises(DiagnosticError, match="travel"):
+        flat.to_wire()
+    late = P.Scene(fps=60)
+    cell = P.Stage(P.Sphere())
+    late.add(P.View(cell))
+    cell.camera.set(bloom=1)
+    with pytest.raises(ValueError, match="bloom of a view's camera"):
+        late.to_wire()
