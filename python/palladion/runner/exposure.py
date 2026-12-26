@@ -245,7 +245,11 @@ _MOMENTS = (5, 16)  # of a scene, spread over it: so many are looked at, and if 
 
 class Kept:
     """What a script's exposures were measured to be, in a file beside it, `scene.exposure.json`, to be kept with it: so an
-    unchanged scene is the same package on every machine, one that can't draw included, and is measured once."""
+    unchanged scene is the same package on every machine, one that can't draw included, and is measured once.
+
+    It isn't in the scene's lock directory (`scene.lock/`), which an author commits too: that binds requests to blobs of a store,
+    in the name of a project. A scene with a lock directory needs a `palladion.json`, its entries name a blob and who approved
+    it, and hold no number with a fraction. This has none of that, and a scene of one script and no project measures as well."""
 
     def __init__(self, path: Path | None):
         self.path, self.numbers, self.package, self.said = path, [], "", []
