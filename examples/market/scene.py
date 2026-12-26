@@ -149,7 +149,9 @@ def build():
             continue
         thing, at = painting(name), place_of(name)
         still = dict(motion_blur=False) if of["figure"] else {}
-        things[name] = thing.stand_on(square, at=at, foot=P.ORIGIN, **still)
+        # What is painted down past its foot, a far shore or people behind the rim, hangs at no height: the square hides the rest.
+        hangs = dict(above=0) if name in ("well-far", "well-left", "well-right") or filled(of["depth"])[0] > 40 else {}
+        things[name] = thing.stand_on(square, at=at, foot=P.ORIGIN, **hangs, **still)
     scene.add(*things.values())
 
     # The way through: in under the palm, past the mother, over the square to the well.
