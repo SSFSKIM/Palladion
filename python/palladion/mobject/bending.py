@@ -28,7 +28,7 @@ from palladion.core import Light, Node, Surface
 from palladion.core import meshes, shapes
 from palladion.core.lighting import _Start, _Unknown
 from palladion.core.nodes import _PLACED, Density
-from palladion.core.tables import Copies
+from palladion.core.tables import ColumnTarget, Copies
 from palladion.expr import Expr, Op, call_site
 from palladion.ir import schema_fb as fb
 
@@ -194,6 +194,17 @@ class BendMixin:
         return bent_by(self, f, stiff)
 
 
+class ReadBeforeBentWarning(UserWarning):
+    """A copy's place was read as numbers before anything was bent (`BENT_AFTER_READ`)."""
+
+
+def _tell_read(site) -> None:
+    from palladion.ir.diagnostics import warn_at
+
+    warn_at(ReadBeforeBentWarning("BENT_AFTER_READ: where this copy stands is read before the line that bends the copies, so what stands or "
+                                  "looks there stays where the copy would be unbent: write that line first"), *site[:2])
+
+
 # -- what the package holds --------------------------------------------------------------------------
 class _Act(NamedTuple):
     map: tuple
@@ -354,6 +365,8 @@ class _Placing:
         self.spaces: dict = {}
         self.slopes: dict = {}
         self.fine: dict = {}
+        self.more: dict = {}  # by a table, how many columns it will have
+        self.moved: dict = {}  # by a table and its column of places or turns, the column of them bent
 
     def _say(self, h, b: Bend) -> None:
         from .collection import Group as Collection
@@ -397,7 +410,11 @@ class _Placing:
                 acts = tuple(k for k in acts if k not in rides)
             if isinstance(n, Copies):
                 if acts:
+                    if (site := n.__dict__.get("read_as_numbers")) is not None:
+                        _tell_read(site)
                     copies.append((n, acts))
+                    self._name(n)
+                    self.bends.setdefault(id(n.table), acts)
                 continue
             if isinstance(n, Surface) and acts:
                 surfaces.append((n, acts))
@@ -412,6 +429,15 @@ class _Placing:
         for n, acts in copies:
             self._copies(n, acts)
         self._ride(wrapped)
+
+    def _name(self, n: Copies) -> None:
+        """Which columns of its table will say where a copy of `n` has gone (`_copies`), for who reads one of them."""
+        names = [c.name for c in n.table.columns]
+        at = self.more.get(id(n.table), len(names))
+        self.more[id(n.table)] = at + 2
+        for k, word in enumerate(("place", "turn")):
+            if n.by[word] is not None:
+                self.moved.setdefault((id(n.table), names.index(n.by[word])), at + k)
 
     def _below(self, n: Node) -> None:
         """What a thing that rides holds goes with it."""
@@ -532,7 +558,7 @@ class _Placing:
             mine = self.bends.get(id(m), ())
 
             def leaf(e):
-                if e.op != Op.Read:
+                if e.op != Op.Read or isinstance(e.owner.node, Copies):
                     return None
                 r = e.owner
                 if r.channel not in ("world", "points_box", "anchor_box") or r.captured or r.frame not in (None, self.root):
@@ -547,8 +573,18 @@ class _Placing:
 
             return leaf
 
+        def of_one_row(exprs: list, m: Node) -> dict | None:
+            """`field[17]`: where that copy has gone."""
+            out = {}
+            for e in _reads(exprs) if self.moved else ():
+                if e.op == Op.Column and e.args and self.bends.get(id(m), ()) != self.bends.get(id(e.owner.table), ()):
+                    at = self.moved.get((id(e.owner.table), e.owner.column))
+                    if at is not None and e.owner.component < 4:
+                        out[id(e)] = Expr(e.op, e.type, e.args, e.value, e.index, ColumnTarget(e.owner.table, at, e.owner.component))
+            return out
+
         for top in self.tops:
-            replace_reads(top, of_node=of_node)
+            replace_reads(top, of_node=of_node, known=of_one_row)
 
     def _rides(self, n: Node) -> bool:
         """Whether where `n` is needs no word: it goes with a group that this puts in."""

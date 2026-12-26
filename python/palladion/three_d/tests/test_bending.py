@@ -205,6 +205,20 @@ def test_copies_ride_by_their_places_and_turns(monkeypatch) -> None:
         assert min(np.abs(value("turn") - want).max(), np.abs(value("turn") + want).max()) < 1e-6, q
 
 
+def test_one_copy_is_read_where_it_has_gone(monkeypatch) -> None:
+    scene = P.Scene()
+    field = P.Copies(P.Cone(.1, .4), P.Rows(place=np.array([(0., 0, 0), (1, 2, .5)])))
+    wood = P.Group(field)
+    wood.bent_by(lambda x, y, z: (x, y, z + 3))
+    ball = P.Sphere(radius=.1)
+    ball.always.move_to(field[1].get_center())
+    scene.add(wood, ball)
+    nodes = written(scene, monkeypatch)
+    n = next(n for n in nodes if isinstance(n, Copies))
+    leaves = {e.owner.column for v in ball.node._props[0] for e in bending._reads([v]) if e.op == Op.Column}
+    assert leaves == {[c.name for c in n.table.columns].index(n.by["place"])}
+
+
 def test_the_turn_of_a_slope() -> None:
     rng = np.random.default_rng(1)
     for i in range(40):

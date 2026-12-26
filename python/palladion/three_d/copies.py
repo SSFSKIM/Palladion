@@ -7,11 +7,12 @@ import numpy as np
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group
 from palladion.expr import call_site
+from palladion.mobject import bending
 from palladion.mobject.frame import add
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.membership import to_scene
 from palladion.mobject.owner import Owner
-from palladion.mobject.values import point
+from palladion.mobject.values import is_expr, point
 from palladion.rows import Row, Rows, of_a_row
 
 
@@ -42,7 +43,15 @@ class Copy:
         """Where its row puts the thing's origin, at each moment."""
         copies = self._copies if is_view(self._copies) else self._copies.live
         row = copies.rows[self._number]
-        at = np.array([list(row.place) if "place" in copies.rows.columns() else [0.0] * 3], dtype=object)
+        place = [0.0] * 3
+        if "place" in copies.rows.columns():
+            place, real = list(row.place), vars(copies).get("_real", copies)
+            if not any(map(is_expr, place)):
+                if bending.ANY[0]:  # its table says it, so that what bends the copies later in the film is seen there
+                    place = [real.rows.table.read("place", k, row=row._at) for k in range(3)]
+                else:
+                    real.node.__dict__.setdefault("read_as_numbers", call_site())
+        at = np.array([place], dtype=object)
         (a, off), = to_scene(copies, copies._member_groups(None, [(at, (None, None, None))]))
         return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
 
