@@ -391,12 +391,18 @@ Pre form_use_pre(const FormUse& f) {
     if (f.casters.empty()) return;
     p.u64(f.casters.size());
     for (const FormCaster& c : f.casters) {
-      p.hash(ir::blake3(form_pre(*c.form).bytes()));
+      p.hash(c.picture ? Hash{} : ir::blake3(form_pre(*c.form).bytes()));
       for (double v : c.place) p.f64(v);
       p.f64(c.rise).f64(c.alpha);
+      if (!c.picture) continue;
+      p.hash(ir::blake3(soft_picture_pre(*c.picture->soft).bytes()));
+      for (double v : c.picture->place) p.f64(v);
+      p.u8(std::uint8_t(c.lies | c.inverse << 1)).u32(std::uint32_t(c.lamp)).f64(c.far);
     }
     p.f64(f.shadow_reach).f64(f.shadow_softness).f64(f.shadow_lift).f64(f.shadow_spread);
     for (const FormLight& l : f.lights) p.f64(l.shadowed);
+    if (std::any_of(f.casters.begin(), f.casters.end(), [](const FormCaster& c) { return c.lamp >= 0; }))
+      for (const FormLight& l : f.lights) p.u32(l.which);
   };
   if (!f.surface) return shadow(), p;
   Draw2 under;  // a draw with nothing but that paint
@@ -676,6 +682,16 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   FormUse torn = *w.o.form;
   torn.torn = 0.75;
   put("form-use-torn", form_use_pre(torn), [&](Bytes* b) { return form_use_hash(torn, b); });
+  FormUse flat = *w.o.form;
+  auto shown = std::make_shared<PictureUse>(*w.p.picture);
+  shown->tinted = true;
+  flat.casters.push_back({nullptr, {0.8, 0.1, -0.1, 0.9, 0.2, 1.0 / 7}, 0.3, 0.625, shown, true, 0.4});
+  put("form-use-flat", form_use_pre(flat), [&](Bytes* b) { return form_use_hash(flat, b); });
+  FormUse window = flat;
+  window.casters.push_back(flat.casters.back());
+  window.casters.back().inverse = true, window.casters.back().lamp = 1;
+  window.lights.push_back(window.lights.back()), window.lights.back().which = 1;
+  put("form-use-window", form_use_pre(window), [&](Bytes* b) { return form_use_hash(window, b); });
   put("rest-net", rest_net_pre(*w.f.rest->net), [&](Bytes* b) { return rest_net_hash(*w.f.rest->net, b); });
   put("rest", rest_pre(*w.f.rest), [&](Bytes* b) { return rest_hash(*w.f.rest, b); });
   put("soft-picture", soft_picture_pre(*w.p.picture->soft), [&](Bytes* b) { return soft_picture_hash(*w.p.picture->soft, b); });

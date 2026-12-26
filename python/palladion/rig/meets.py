@@ -112,6 +112,8 @@ class Toward:
     def __init__(self, across: Smooth, A: np.ndarray, b: np.ndarray, rest: Smooth, other, M: np.ndarray, t: np.ndarray, own: np.ndarray, others: np.ndarray):
         self.across, self.A, self.b, self.rest, self.other, self.M, self.t = across, A, b, rest, other, M, t
         self.off: Smooth | None = None  # how far each place is from any that the other drawing has there
+        self.opened = slice(0), 1.0  # which of the other's values open its mouth, and how much of those it has beside the rest (`head.Face._opens_by`)
+        self.alone: dict = {}  # how far off the paths of the drawing are, by their numbers, that are drawn by themselves and go somewhere of their own (`twins.onto`)
         self.ear = None  # what of the drawing goes behind the rest (`edge.Ear`), and how what is no painting goes there
         self.flat: Toward | None = None
         #: Where the two change places, half of the way: what is left of the drawing's own values, and these.
@@ -127,12 +129,16 @@ class Toward:
         (a, b), (c, d) = self.M.tolist()
         return [(much, 0.0), (0.0, much), *((much * (a * x + b * y), much * (c * x + d * y)) for x, y in values)]
 
-    def rows(self, verbs, points: np.ndarray, whole: bool) -> np.ndarray:
-        """The weights of the points of an outline. `whole`: it is a drawing by itself that lies under the rest of the head."""
-        if self.ear is None:
-            return rows(verbs, points, self)
-        # The way breaks where the ear begins, so a handle goes by where it is itself and not by the slope at its end.
-        return self.weights(self.ear.out(points)) if whole and self.ear.holds(points) else self.flat.weights(points)
+    def rows(self, verbs, points: np.ndarray, whole: bool, nth: int) -> np.ndarray:
+        """The weights of the points of an outline, the `nth` of what is drawn. `whole`: it is a drawing by itself that lies under the rest of the head."""
+        if self.ear is not None and whole and self.ear.holds(points):
+            return self.weights(self.ear.out(points))
+        if nth in self.alone:
+            out = self.weights(points)  # a handle's by where it is, as how far off it is was found
+            out[:, :2] += 2 * self.alone[nth]  # it is all there when the two are halfway
+            return out
+        # Where an ear begins the way breaks, so a handle goes by where it is itself and not by the slope at its end.
+        return rows(verbs, points, self) if self.ear is None else self.flat.weights(points)
 
     def same(self, points) -> np.ndarray:
         """The places of the other drawing."""
@@ -141,7 +147,9 @@ class Toward:
     def weights(self, points) -> np.ndarray:
         p = np.asarray(points, float).reshape(-1, 2)
         q = self.same(p)
-        return np.c_[q @ self.M.T + self.t + self.rest(p) - p, self.other.weights(q)]
+        its = self.other.weights(q)
+        its[:, self.opened[0]] *= self.opened[1]
+        return np.c_[q @ self.M.T + self.t + self.rest(p) - p, its]
 
     def slopes(self, points) -> np.ndarray:
         p, h = np.asarray(points, float).reshape(-1, 2), 1e-3 * self.across.cell
@@ -230,6 +238,12 @@ def _toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, h
     out.rest = Smooth(low, cell, ndimage.gaussian_filter(grid(left), (.7, .7, 0), mode="nearest"))
     out.off = Smooth(low, cell, np.linalg.norm(off, axis=1).reshape(size[1], size[0], 1))
     return out
+
+
+def looks(h) -> tuple:
+    """The colour of a path, its fill's or its line's, and which of the two it has."""
+    fill, line = _colour(h, "fill"), _colour(h, "stroke")
+    return (*fill[:3], 1.0) if fill[3] > 0 else (*line[:3], 0.0)
 
 
 def _squares(places: np.ndarray, count: int = SQUARES) -> tuple[np.ndarray, float, np.ndarray]:

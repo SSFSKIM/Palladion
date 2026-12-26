@@ -8,7 +8,7 @@ spoken of (`_settle`), before anything reads them."""
 from __future__ import annotations
 
 import weakref
-from typing import Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -28,7 +28,7 @@ from .places import GROUND, Follow, is_place
 from .points import Place
 from .pose import Controls, Pose, act
 from .reads import Pair, all_captured, current_value, now, place_of, taken
-from .sheet import Nets, Sheet
+from .sheet import Laid, Nets, Sheet
 from .skeleton import _list, _near
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -268,6 +268,29 @@ class Posed(Posable, Layer):
     def _throws(self, path) -> bool:
         """Whether a path of it throws a shadow, in light. What throws none is a body by itself."""
         return True
+
+    def _layer(self, path) -> Laid | None:
+        """Of what is laid on one another on it and throws shadows there, in light: the layer that a path is of. None for what takes none and throws none."""
+        return None
+
+    def _overhang(self) -> float:
+        """How high these layers lie over what they stand before, a head's chin over its neck, where they throw their outline."""
+        return 0.0
+
+    def _ridges(self, holds: Callable) -> list:
+        """What stands out of its own drawing by itself and shades the rest of that, in light: each by places along it in the drawing, (x, y), how thick it is
+        there, and how much higher than what the light has there. `holds`: whether that drawing covers a place, whatever is laid on it or lies behind."""
+        return []
+
+    def _lamp(self, how, lamp) -> tuple | None:
+        """Where a lamp is, or its direction, for what it bends in the way `how`, in its own coordinates, if it turns that out of the plane it was drawn in:
+        as that lay when it was drawn. None where it doesn't. `lamp`: a node `core.FormLamp`."""
+        return None
+
+    def _size_seen(self):
+        """How large a length of its own is in the scene."""
+        a, b, c, d = (self.node.read_world(i) for i in (0, 1, 4, 5))
+        return X.sqrt(X.maximum(abs(a * d - b * c), 1e-12))
 
     def _stuff(self, path) -> str | None:
         """What a path of it is, for light on it that isn't told: one of `light.STUFFS`."""

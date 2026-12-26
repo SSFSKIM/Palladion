@@ -794,8 +794,14 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           !alone[std::size_t(up)] && nodes->Get(std::uint32_t(up))->blend() == schema::BlendMode::Normal)
         inside[i] = 0, again = true;
   }
-  // What the picture of a source shows: per source in use, the sources its nodes paint with, and its first lattice.
-  std::map<std::uint32_t, std::vector<std::uint32_t>> leads;
+  // What the picture of a source shows: per source in use, the sources its nodes paint with, and its first lattice. One that
+  // shades a form has the forms in it without what shades them (package.fbs FormCaster), and is another: `covers`.
+  struct Pictured {
+    std::uint32_t source = 0;
+    bool covers = false;
+    auto operator<=>(const Pictured&) const = default;
+  };
+  std::map<Pictured, std::vector<Pictured>> leads;
   std::map<std::uint32_t, std::int64_t> lattice;
   const auto source_of = [&](const schema::PaintUse* use) -> std::int64_t {  // of a SoftPicture with a source; else -1
     if (!use || use->node() >= count) return -1;
@@ -803,32 +809,38 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     return soft && soft->source() < count ? std::int64_t(soft->source()) : -1;
   };
   std::vector<std::vector<std::uint32_t>> below;  // what is painted there: no Source
-  const std::function<void(std::uint32_t)> look_into = [&](std::uint32_t source) {
-    if (leads.count(source)) return;
+  const std::function<void(Pictured)> look_into = [&](Pictured of) {
+    const auto [source, covers] = of;
+    if (leads.count(of)) return;
     if (below.empty()) {
       below.resize(count);
       for (std::uint32_t i = 0; i < count; ++i)
         if (const std::int32_t up = parent(i); up >= 0 && nodes->Get(i)->part() != schema::Part::Source)
           below[std::size_t(up)].push_back(i);
     }
-    auto& out = leads[source];
+    auto& out = leads[of];
     std::int64_t& lines = lattice[source] = -1;
     for (const std::uint32_t m : may_hold(source, below, ordered))
       if (const schema::Path2D* path = nodes->Get(m)->kind_as_Path2D()) {
-        for (const schema::PaintUse* use : paint_uses(*nodes->Get(m)))
-          if (const std::int64_t s = source_of(use); s >= 0) out.push_back(std::uint32_t(s));
+        for (const schema::PaintUse* use : paint_uses(*nodes->Get(m))) {
+          if (const std::int64_t s = source_of(use); s >= 0) out.push_back({std::uint32_t(s)});
+          const schema::FormPaint* lit = !covers && use && use->node() < count ? nodes->Get(use->node())->kind_as_FormPaint() : nullptr;
+          for (std::uint32_t k = 0; lit && lit->casters() && k < lit->casters()->size(); ++k)
+            if (const schema::FormCaster& c = *lit->casters()->Get(k); c.picture() < count && c.node() < count) out.push_back({c.node(), true});
+        }
         if (lines < 0 && path->source_type() == schema::PathSource::LatticeLines) lines = m;
       }
     for (std::size_t k = 0; k < out.size(); ++k) look_into(out[k]);  // by index: `out` stays, a map moves nothing
   };
-  // Whether the picture of `source` leads back to it.
-  const auto circular = [&](std::uint32_t source) {
-    std::vector<std::uint32_t> stack = leads[source];
-    std::set<std::uint32_t> seen;
+  // Whether the picture `of` one leads back to it.
+  const auto circular = [&](Pictured of) {
+    look_into(of);
+    std::vector<Pictured> stack = leads[of];
+    std::set<Pictured> seen;
     while (!stack.empty()) {
-      const std::uint32_t s = stack.back();
+      const Pictured s = stack.back();
       stack.pop_back();
-      if (s == source) return true;
+      if (s == of) return true;
       if (seen.insert(s).second) stack.insert(stack.end(), leads[s].begin(), leads[s].end());
     }
     return false;
@@ -898,10 +910,19 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         const schema::FormCaster& c = *p->casters()->Get(k);
         const std::string by = "is shadowed by " + named(c.node());
         if (c.node() >= count || !shows_in_2d(kind(c.node()))) bad(by + ", which draws nothing in 2D");
+        else if (c.picture() != kNone) {
+          const schema::SoftPicture* soft = c.picture() < count ? nodes->Get(c.picture())->kind_as_SoftPicture() : nullptr;
+          if (!soft || soft->source() != c.node() || !soft->tinted() || soft->inverse()) bad(by + " with " + named(c.picture()) + ", which is no tinted SoftPicture of it");
+          else if (c.form() != kNone) bad(by + " with a form and with a picture");
+          else if (c.filled()) bad(by + " by a picture as far as its fill is there, and that is in the picture");
+          else if (!(c.far() >= 0)) bad(by + " no farther than a length below 0");
+          else if (c.lamp() != kNone && (c.lamp() >= count || kind(c.lamp()) != K::FormLamp)) bad(by + " from " + named(c.lamp()) + ", which is no FormLamp");
+          else if (circular({c.node(), true})) bad(by + ", whose picture holds a path painted with a picture that the shadow is in");
+        } else if (c.height() != 0 || c.far() != 0 || c.inverse() || c.lamp() != kNone) bad(by + " at a height, no farther than a length, as an inverse or from one lamp, and with no picture");
         else if (c.form() != kNone && (c.form() >= count || kind(c.form()) != K::Form)) bad(by + " with " + named(c.form()) + ", which is no Form");
         else if (c.form() == kNone && fill_forms(*comp, *nodes->Get(c.node())).empty()) bad(by + ", which no form paints, and with no form of its own");
         if (c.filled() && c.node() < count && kind(c.node()) != K::Path2D) bad(by + " as far as its fill is there, and that is no path");
-        if (!std::isfinite(c.raise())) bad(by + ", raised by a number that is not finite");
+        if (!std::isfinite(c.raise()) || !std::isfinite(c.height()) || std::isinf(c.far())) bad(by + ", raised by a number that is not finite");
       }
       if (p->ground() != kNone && (p->ground() >= count || kind(p->ground()) != K::Form)) bad("has " + named(p->ground()) + " for its ground, which is no Form");
     }
@@ -927,7 +948,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                    (source < count && nodes->Get(source)->part() == schema::Part::Clip ? ", a clip, which shows nowhere"
                                                                                        : ", which draws nothing in 2D"));
       } else {
-        look_into(source);
+        look_into({source});
         if (solid_in[source] >= 0)
           refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is the picture of " + name(source) + ", which holds 3D content, " +
                                                        name(std::uint32_t(solid_in[source])) + "; no 2D picture can hold it");
@@ -935,7 +956,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           refuse(ir::code("PAINT_UNSUPPORTED"), i,
                  name(i) + " is the picture of " + name(source) + ", which holds LatticeLines, " +
                      name(std::uint32_t(lattice[source])) + ", whose lines are drawn for the frame's view");
-        else if (circular(source))
+        else if (circular({source}))
           refuse(ir::code("PAINT_INVALID"), i, name(i) + " is the picture of " + name(source) +
                                                    ", which holds a path painted with it, directly or through other pictures");
       }

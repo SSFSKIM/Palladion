@@ -160,11 +160,12 @@ RestPlace rest_at(std::span<const uint32_t> net, int x, int y);
 class Nets {
  public:
   // `px` takes the draw's geometry to pixels. 1 + its place in `placed`; 0: no triangle of it has an area, and it paints nothing.
-  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+  // `smooth`: how places at rest go by a pixel changes from corner to corner (NET_SMOOTH), as a form under light needs it.
+  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth = false);
   std::vector<PlacedNet> placed;
 
  private:
-  std::vector<std::tuple<ir::Hash, scene::Affine2d, uint32_t>> known_;
+  std::vector<std::tuple<ir::Hash, scene::Affine2d, bool, uint32_t>> known_;
 };
 
 struct Placed;

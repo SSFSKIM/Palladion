@@ -22,7 +22,8 @@
 // 4. Closed under what a step reads (its live reads, the read graph's waits, and what varies.cpp's step_varies follows:
 //    a node's own properties, its parent's transform or paint, the visibility of the parents of the nodes it may be
 //    ordered by, its own transform for its geometry), so a step needed at a frame finds everything it reads up to date
-//    there.
+//    there. And what the writer reads with it: a picture that shades a form shows the lit shapes in it by their Gradient steps,
+//    for which its Content step can't wait, since they may wait for it (reads.cpp).
 // 5. When each part of the 3D objects can change (Parts3, D21): the changes of every step that its objects' records are
 //    computed from, by the same following. Where those are too many to be worth it, or presence is off, the part is one
 //    that every frame writes.
@@ -521,6 +522,24 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     for (std::size_t q = 0; q < e_.order_of.size(); ++q)
       if (const std::int32_t s = e_.order_of[q]; s >= 0) graph_at[std::size_t(s)] = std::int32_t(q);
   }
+  std::vector<std::vector<std::uint32_t>> lit_in;  // by a SoftPicture that shades a form: the steps that light what is in it
+  {
+    std::vector<std::int32_t> lights(count, -1);
+    std::vector<std::vector<std::uint32_t>> below;
+    for (std::uint32_t s = 0; s < e_.order.size(); ++s)
+      if (const EvalStep& step = e_.order[s]; step.kind == Kind::Gradient && e_.nodes[step.node].any_paint([](const auto& use) { return use.form != eval::kNone; })) lights[step.node] = std::int32_t(s);
+    for (std::uint32_t j = 0; j < slots; ++j) {
+      const std::uint32_t n = e_.order[ever_[j]].node;
+      if (e_.order[ever_[j]].kind != Kind::Content || e_.nodes[n].kind != S::NodeKind::SoftPicture) continue;
+      if (below.empty()) {
+        below.resize(count), lit_in.resize(count);
+        for (std::uint32_t i = 0; i < count; ++i)
+          if (e_.nodes[i].parent >= 0 && e_.nodes[i].part != S::Part::Source) below[std::size_t(e_.nodes[i].parent)].push_back(i);
+      }
+      for (const std::uint32_t m : eval::may_hold(e_.pkg->composition()->nodes()->Get(n)->kind_as_SoftPicture()->source(), below, e_.ordered))
+        if (lights[m] >= 0) lit_in[n].push_back(std::uint32_t(lights[m]));
+    }
+  }
   // `placed`: whether a geometry step is followed to its node's place, which gives its bounds and only a curve's points.
   auto reads = [&](std::uint32_t item, auto&& take, bool placed = true) {
     const std::uint32_t j = slot_at[item];
@@ -585,7 +604,10 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
         if (placed || p.samples_curve()) at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
         break;
-      case Kind::Content: break;  // the graph's waits, above
+      case Kind::Content:  // and the graph's waits, above
+        if (n < lit_in.size())
+          for (const std::uint32_t x : lit_in[n]) at(std::int32_t(x));
+        break;
       case Kind::Gradient:
         if (p.in_paint_box() || p.repaints()) at(geometry_step[n]);
         p.each_paint([&](const eval::NodePrep::PaintPrep& use) {

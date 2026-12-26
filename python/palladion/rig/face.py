@@ -553,7 +553,8 @@ class Features:
             tall = u[1] - l[1]
             o = float(np.clip(tall / (.6 * high), 0, 1))
             o, into = o * o * (3 - 2 * o), np.array([-way * .08 * tall, 0])
-            round_ = [np.array([p, p + (.30 * w, y * .08), p + (.75 * w, y * .45), p + (w, y)]) for p, y in ((u, .30 * high * o), (l, -.36 * high * o))
+            # The skin's own lips are drawn there, so between them it goes straight out (`skin.Jaw`), rounded by a little.
+            round_ = [np.array([p, p + (.30 * w, y * .08), p + (.75 * w, y * .45), p + (w, y)]) for p, y in ((u, .06 * high * o), (l, -.06 * high * o))
                       for w in (way * (max(way * (edge - p[0]), 0) + .30 * high),)]
             return into + (3 * u + l) / 4, into + (u + 3 * l) / 4, round_
 
@@ -583,8 +584,6 @@ class Features:
         if aside is None:
             self._add("chin fold", part, lambda s: Stroke(s["chin"], press([.0, .6, .0]) * s["s"].get("chin", 0.0)), made, ink.fold)
         else:  # it opens the edge of the face: all of the head is seen but what lies before the open lips, which go round to that edge
-            tip = lambda s: Stroke(ends(s)[2][0], np.array([1, .8, .5, 0]) * thick * (np.ptp(ends(s)[2][0][:, 1]) > 0))  # noqa: E731
-            self._add("upper lip's edge", part, tip, made, ink.line)
             far = 6 * float(max(self.form.radii))
             verbs = [_V.MoveTo, *[_V.LineTo] * 3, *[_V.CubicTo] * 3, *[_V.LineTo] * 3, _V.Close]
 

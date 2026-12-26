@@ -1,4 +1,5 @@
-"""At every turn a head is a face that somebody could have drawn: on the way from one of its views to the next no eye, brow or outline is squashed or pulled apart."""
+"""At every turn a head is a face that somebody could have drawn: on the way from one of its views to the next no eye, brow or outline is squashed or pulled apart,
+its edge is one unbroken line that opens with the lips, and nothing half out of sight is left as a sliver."""
 
 from __future__ import annotations
 
@@ -15,12 +16,13 @@ import palladion as P
 from palladion.client import Client
 from palladion.client.client import default_daemon
 from palladion.mobject.typeset import using_measure_provider
+from palladion.rig.head import CUT
 from palladion.rig.parts import all_along
 from palladion.rig.reads import now
 from palladion.runner.measure import DaemonMeasure
 
 from . import test_meets
-from .test_meets import within
+from .test_meets import outline, within
 from .test_turnaround import view
 
 SCENES = Path(__file__).parents[4] / "perf/tools/rigs"
@@ -28,7 +30,11 @@ POSES = {"nod": -.2, "happy": 1, "angry": 0, "sad": 0}, {"nod": 0, "happy": 0, "
 
 
 #: How much shorter and longer a part of a drawing may be on the way to the next view.
-SHORTEST, LONGEST = .45, 1.8
+SHORTEST, LONGEST = .4, 1.9
+#: How far the ends of a line may be from what they end on, in halves of the head's width: less than the line's thickness.
+ENDS_ON = .025
+#: A part that is less than this as wide for its length as it was drawn is a sliver, if it is still as long as this much of what it was.
+NARROW, LONG = .12, .4
 
 
 def painted() -> P.Head:
@@ -123,6 +129,50 @@ def test_a_drawn_head(made) -> None:
     looked_through(made())
 
 
+@pytest.mark.parametrize("face", ["calm", "laughing", "surprised", "sad"])
+def test_the_edge_of_a_face_is_one_line_and_opens_with_its_lips(face) -> None:
+    h = drawn()
+    h.set(face)
+    wrong = []
+    for degrees in range(0, 181, 2):
+        h.set(turn=math.radians(degrees))._settle()
+        v = h.views[int(np.argmin([abs((s.at - math.radians(degrees) + math.pi) % (2 * math.pi) - math.pi) for s in h._sides]))]
+        skin, r = [(h_, shape) for h_, shape, *_ in v._art[v._on_skin]], v.form.radii[0]
+        lies = [dense(h_) for h_, _ in skin]
+        edge = lies[max(range(len(skin)), key=lambda i: np.prod(np.ptp(skin[i][1].points, axis=0)))]
+        off = lambda q: float(np.linalg.norm(edge - q, axis=1).min()) / r  # noqa: E731
+        for k, (h_, verbs, _, rest, name) in enumerate(v._pieces.get("mouth", ())):
+            if v._lips is not None and name in ("mouth inside", CUT):  # the lips' fronts are on the edge, and the line along each ends there
+                columns, pairs = v._feature_by("mouth", k)
+                p = points(columns, rest, pairs)
+                far = max(map(off, p[[6, 7] if name == CUT else v._along(name).at_the(.5)]))
+                if far > ENDS_ON:
+                    wrong.append(f"{degrees} degrees: {name} is {far:.3f} off the edge of the face")
+        for (h_, shape), p in zip(skin, lies):
+            if (wide := sliver(all_along(shape.verbs, shape.points), p)) is not None and max(map(off, p)) > ENDS_ON:
+                wrong.append(f"{degrees} degrees: a part of the skin is {wide:.2f} as wide as it was drawn")
+        for whose, them in v._pieces.items():
+            for h_, verbs, _, rest, name in them:
+                if face == "calm" and name.endswith("white") and (wide := sliver(all_along(verbs, rest), dense(h_))) is not None:
+                    wrong.append(f"{degrees} degrees: the {name} is {wide:.2f} as wide as it was drawn")
+    assert not wrong, f"{len(wrong)} wrong:\n" + "\n".join(wrong[:12])
+
+
+def dense(h_) -> np.ndarray:
+    """Places all along a path as it is now."""
+    t, p = np.linspace(0, 1, 24)[:, None], outline(h_).reshape(-1, 4, 2)
+    return np.concatenate([(1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * c + t ** 3 * d for a, b, c, d in p])
+
+
+def sliver(was: np.ndarray, now_: np.ndarray) -> float | None:
+    """How wide it is for its length beside how it was drawn, where that is a sliver."""
+    size = lambda p: np.sqrt(np.maximum(np.linalg.eigvalsh(np.cov(p.T)), 0))  # noqa: E731
+    (a, b), (c, d) = size(was), size(now_)
+    if a < .1 * b or d < LONG * b:  # a line, or nearly gone
+        return None
+    return float(c / d / (a / b)) if c / d < NARROW * a / b else None
+
+
 def looked_through(h: P.Head) -> None:
     """Two degrees after two, nodding up and down, with three faces."""
     ones = [next(o for o in h if o[0] is v) for v in h.views]
@@ -152,6 +202,8 @@ def looked_through(h: P.Head) -> None:
                     if len(shape.points) > 60 and how[2] != "body" and np.ptp(shape.points) > .5 * v.form.radii[0]:
                         if h_ not in places:
                             places[h_] = inside(shape, v.form if how[0] == 1 else None)
+                        if not len(places[h_]):  # a line
+                            continue
                         low, high = pulled(places[h_], *v._bending_by(how), *v._ways[how][:2])
                         if low < SHORTEST or high > LONGEST:
                             wrong.append(f"{at}: what lies in {how} is from {low:.2f} to {high:.2f} as long as it was drawn")

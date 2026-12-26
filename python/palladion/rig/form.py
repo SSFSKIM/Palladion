@@ -25,8 +25,6 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import LinearPath
 
-#: How far within its edge what is drawn has all the depth of its form, in halves of the head's width.
-ROUNDS = .45
 
 class Turn(NamedTuple):
     """How a head stands against how it was drawn, in radians and the drawing's units: further round to positive x, further up,
@@ -83,10 +81,10 @@ class Form:
         out.__dict__.update(self.__dict__, radii=self.radii * by, raised=(), soft=True, far=far, edge=None)
         return out
 
-    def edged(self, within) -> "Form":
-        """The form of a drawing whose edge is where it turns away. `within`: how far within that a place lies, `within(points)`, 0 at it."""
+    def edged(self, deep) -> "Form":
+        """The form of a drawing whose edge is where it turns away. `deep(points)`: how much of its depth places have, 0 at that edge (`edge.Edge`)."""
         out = object.__new__(Form)
-        out.__dict__.update(self.__dict__, edge=within)
+        out.__dict__.update(self.__dict__, edge=deep)
         return out
 
     def frame(self, turn: Sequence = Turn(), m=np) -> tuple[list, list]:
@@ -123,7 +121,7 @@ class Form:
         d = d[:, None] * np.stack([2 * x / a, k * up * np.sign(p[:, 1]) / b], 1)
         if self.edge is not None:
             at, h = p + self.centre, 1e-3 * a
-            share = lambda q: 1 - (1 - np.clip(self.edge(q)[:, 0] / (ROUNDS * a), 0, 1)) ** 2  # noqa: E731
+            share = lambda q: np.clip(self.edge(q)[:, 0], 0, 1)  # noqa: E731
             more = np.stack([(share(at + e) - share(at - e)) / (2 * h) for e in ((h, 0.0), (0.0, h))], 1)
             s = share(at)
             z, d = z * s, d * s[:, None] + z[:, None] * more

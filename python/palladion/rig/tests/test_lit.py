@@ -524,3 +524,24 @@ def test_a_hand_of_several_drawings_lies_where_its_joint_was_drawn_and_only_the_
     assert all(o.by is r and np.allclose(o.points.mean(0), (.4, .2), atol=.02) for o in on.values())
     assert on["open"].turns[0][0] == on["fist"].turns[0][0] and on["open"].turns != on["fist"].turns
     assert _shaded(r.set_light(P.Lamp((3, 3)))) == [{"coat": {"open", "fist"}, "open": set(), "fist": set()}]
+
+
+@pytest.mark.parametrize("size", [1.0, .4])
+def test_a_head_turns_in_the_light_whichever_of_its_drawings_shows(size) -> None:
+    from palladion.rig.form import rotation
+
+    from .test_turnaround import view
+
+    way = np.array([.6, .3, .742])
+    h = P.Head(*(view(a) for a in (0, .8))).set_light(P.Lamp(direction=way), shadow=0).scale(size)
+    for turn, nod, tilt in ((.4, 0, 0), (.7, -.2, .3), (-.3, .1, 0)):
+        h.set(turn=turn, nod=nod, tilt=tilt)
+        lamps = as_written(lambda: [next(now([c.lamp.read("translation", k) for k in range(3)], "a lamp") for m in v._skin.get_family() if m.node is not None
+                                         for p in m.node.children if isinstance(p, N.FormPaint) for c in p.children if isinstance(c, N.FormLight)) for v in h.views], h)
+        c, s = np.cos(tilt), np.sin(tilt)
+        level = lambda v: np.array([c * v[0] + s * v[1], c * v[1] - s * v[0], v[2]])  # noqa: E731
+        frame = lambda yaw, pitch: (lambda r: np.vstack([r, np.cross(*r)]))(np.array(rotation(yaw, pitch)))  # noqa: E731
+        want = frame(turn, nod).T @ level(way / np.linalg.norm(way))  # as the head itself has it
+        for v, s_, lamp in zip(h.views, h._sides, lamps):
+            own = frame(*v.form.view).T @ level(lamp * (s_.way, 1, 1) if s_.way > 0 else lamp)
+            assert s_.way < 0 or np.allclose(own / np.linalg.norm(own), want, atol=1e-6), (turn, v.form.view)
