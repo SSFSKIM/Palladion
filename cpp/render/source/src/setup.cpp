@@ -26,6 +26,7 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/materials/space.h"
 #include "palladion/render/sky/mirror.h"
@@ -83,6 +84,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   exprnodes::register_tape(r);
   package::register_kinds(r);
   rows::register_kind(r);
+  shapes::register_kind(r), shapes::register_shapes(r);
   view3d::register_copies_kind(r), view3d::register_copies(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);

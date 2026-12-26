@@ -375,6 +375,29 @@ struct Kernel {
   Vec4 domain{};  // u_min, u_max, v_min, v_max
 };
 
+/// A mesh whose points are data over time (package.fbs SampledMesh), at each shutter step.
+struct Shape {
+  /// Between samples `from` and `to` of `samples`, `share` of the way; at a sample both are it and the share is 0.
+  struct At {
+    std::uint32_t from = 0, to = 0;
+    float share = 0;
+    bool operator==(const At&) const = default;
+  };
+  Hash mesh;                  // a ShapeMesh of the package's resources
+  std::vector<Hash> samples;  // the blocks (ir/shape_block.h) it reads: their blobs' SHA-256, each once
+  std::vector<At> at;         // per shutter step, or one
+  At middle;                  // of two steps, in the middle between them, for who shows it there (with_middle)
+  /// The first of all of the record's samples, whether the frame reads it or not: what rays meet of a large one is refitted
+  /// from a structure of it, so that it is the same whichever frame came before. Zero: from one of the frame's own.
+  Hash rest;
+  float step = 0;             // seconds from one sample to the next
+  bool carried = false;       // schema::ShapeBetween::Carried
+  float uv_area = 0;          // SampledMesh.uv_area
+  std::uint32_t value = 0xFFFFFFFFu;  // which of the numbers at each point the draw's shader reads, which says itself whether it does
+  /// Of the mesh: how many there are of each.
+  std::uint32_t points = 0, vertices = 0, triangles = 0;
+};
+
 struct Material {
   Vec4 base_color{};
   float metalness = 0, roughness = 0;
@@ -390,7 +413,7 @@ struct ValueColor {
   float low = 0, high = 0;
   std::shared_ptr<const StopList> stops;
   float share = 1;
-  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; no FrameSnapshot holds it
+  std::uint32_t output = 0xFFFFFFFFu;  // Formula: the number's place among the outputs of the draw's own kernel; Vertex of a Shape: which of its values; no FrameSnapshot holds it
 };
 
 /// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
@@ -472,14 +495,15 @@ struct Copied {
   std::vector<Param> params;  // by word
 };
 
-/// A Tier-1 draw (Tier1Draw): a mesh by its hash, or a kernel surface.
+/// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
 struct ShaderCall;
 
 struct Draw3 {
-  enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1 };
+  enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1, Shape = 2 };
   Kind kind = Kind::Mesh;
   Hash mesh;      // Kind::Mesh
   Kernel kernel;  // Kind::Kernel
+  std::shared_ptr<const Shape> shape;  // Kind::Shape; no FrameSnapshot holds one
   BlockArray<Pose> model;  // per shutter step
   Material material;
   std::optional<ValueColor> color_by;
@@ -494,7 +518,9 @@ struct Draw3 {
   bool vertex_colors = false;    // its mesh has a colour at each vertex, which multiplies base_color; no FrameSnapshot holds one
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
-  bool double_sided = false;   // also where something cuts it and it bounds no body: its inside shows then
+  /// Stated, or the camera is in it (package.fbs Surface.closed); also where something cuts it and it bounds no body: its
+  /// inside shows then.
+  bool double_sided = false;
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
   bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   /// Which of the scene's cutters take part of it away, ascending, four at most; no FrameSnapshot holds any. Where there
@@ -536,7 +562,8 @@ struct LeafStretch {
 /// Draws that follow one another in a frame, one at least, with what a reader would otherwise walk them
 /// for. It never changes once it is made. Where nothing of its draws changes over a stretch of time,
 /// every frame there has the same run, whatever its camera does (the plan's D21), so what a reader makes
-/// of one can be kept by its hash. Where something does, it is the frame's own. Which objects go
+/// of one can be kept by its hash; but where the camera is in what shuts a space in (package.fbs Surface.closed), one with
+/// that drawn from both sides, the same in every frame with the camera in the same things. Where something does, it is the frame's own. Which objects go
 /// together follows from the package alone and never from the frame: one that starts or stops moving,
 /// or shows or hides, changes its own run and no other. No frame's hash tells how its draws stand in
 /// runs (hashes.h, C).
@@ -553,6 +580,7 @@ struct Run3 {
   bool lit = false;          // is radiance: scene-referred, or a sky's picture (shows_sky),
   bool display = false;      // is not,
   bool formula = false;      // is a kernel surface,
+  bool sampled = false;      // is a Shape,
   bool coloured = false;     // has a colour by value,
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
   bool layers = false;       // a layer over it, or a gloss drawn out (SurfaceLayers),

@@ -495,6 +495,57 @@ float thrown(uint draw, float width) {
     return lerp(1.0, asfloat(words()[g.frame->throws + draw]), t * t * (3.0 - 2.0 * t));
 }
 
+// A mirror shows what it meets as sharp as that is, with no neighbour to share its rays with: so what lights that thing is asked for by
+// as many rays as it takes to be clean, up to this many, and by one where a lobe is wide enough for a pixel to share with those about it.
+static const uint kProbes = 16u;
+uint probesOf(float width) { return uint(1.5 + float(kProbes - 1u) * (1.0 - smoothstep(.01, .04, width))); }
+// The `k`th of the numbers that lie evenly for one ray.
+Numbers probe(Numbers u, uint k) {
+    Numbers o = { u.i * kProbes + k, u.pair };
+    return o;
+}
+// lampOpen by up to `probes` rays: by four where these agree.
+float lampOpens(uint probes, Lamp l, uint lamp, uint part, Met m, Scattering s, float matte, inout Numbers u, uint moment) {
+    float open = 0.0;
+    uint n = 0u;
+    do {
+        Numbers one = u;
+        if (probes > 1u) one = probe(u, n);
+        open += lampOpen(l, lamp, part, m, s, matte, one, moment);
+        if (++n == probes) u = one;
+    } while (n < probes && (n != 4u || open > 0.0 && open < 4.0));
+    return open / float(n);
+}
+
+// What comes to a matte place along one of its ways, by its numbers `a`, which `step` others came before.
+float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
+    const GlintLight c = *(GlintLight*)sky();
+    const float r = sqrt(a.x), turn = 6.28318531 * a.y;
+    const float3 to = above(normalize(mul(float3(r * cos(turn), r * sin(turn), sqrt(max(1.0 - a.x, 1e-6))), openFrame(m.s.normal))), m.flat);
+    Hit met = hitOf(m.from, to, moment, .3);
+    float3 facing, unused;
+    sentOn(m.s.position, m.s.normal, to, facing, unused);
+    facing += c.fill.rgb;
+    // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
+    // by many, each time less and more of the things' own colour.
+    float past = met.fill * min(met.far / g.frame->reach, 1.0);
+    float3 comes = skyAlong(c, to) * met.through + facing * past, sends = met.before, at = m.from, along = to;
+    for (uint k = step; k < 4u && met.far < g.frame->reach; ++k) {
+        const Met next = metAt(met, at, along, met.far * .3);
+        const float3 of = min(next.s.diffuse + next.s.f0, 1.0);
+        const float left = 1.0 - past, stays = left * max(of.r, max(of.g, of.b));
+        if (u.next().x >= stays) break;
+        sends *= of * (left / stays);
+        const float2 b = u.next();
+        const float s = sqrt(b.x), angle = 6.28318531 * b.y;
+        at = next.from, along = above(normalize(mul(float3(s * cos(angle), s * sin(angle), sqrt(max(1.0 - b.x, 1e-6))), openFrame(next.s.normal))), next.flat);
+        met = hitOf(at, along, moment, .3);
+        past = met.fill * min(met.far / g.frame->reach, 1.0);
+        comes += sends * (skyAlong(c, along) * met.through + facing * past);
+    }
+    return comes;
+}
+
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
 // as the things it meets are polished and what comes by them would be seen, no more than `steps` of them. After the last a lobe
 // finds the sky where that is open, and of a fill what the nearness of things leaves.
@@ -527,26 +578,40 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         const bool many = g.frame->sets != 0u;
         if (many && inView && shown.lit) known = manyAt(table()->many, *camera(), p, shown, m.s.position);
         const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, h.draw) : uint2(~0u);
-        for (uint k = 0; k < g.frame->lamps; ++k) {
-            if (!hasLamp(mine, k)) continue;
-            const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
-            if (one.cosine <= 0.0) continue;
-            const float3 all = one.total();
-            const float weighs = dot(all, float3(1));
-            if (weighs <= 0.0) continue;
-            const uint by = castsBy(k);
-            if (by == 0u) light += part * all;
-            else if (inView && many) {
-                const float2 share = !shown.lit ? float2(1.0) : hasLamp(known.lamps, k) ? known.share(k) : float2(0.0);
-                light += part * (one.diffusePart() * share.x + one.mirroredPart() * share.y);
+        const uint count = g.frame->lamps, probes = probesOf(width);
+        const bool sharp = probes > 1u;  // each lamp is asked, and not one of them
+        for (uint k = 0; k <= count; ++k) {
+            uint asked = k;
+            float3 gives;
+            if (k == count) {
+                if (which == ~0u) break;
+                asked = which, gives = kept * sum;
+            } else {
+                if (!hasLamp(mine, k)) continue;
+                const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
+                if (one.cosine <= 0.0) continue;
+                const float3 all = one.total();
+                const float weighs = dot(all, float3(1));
+                if (weighs <= 0.0) continue;
+                const uint by = castsBy(k);
+                if (by != 0u && inView && many) {
+                    const float2 share = !shown.lit ? float2(1.0) : hasLamp(known.lamps, k) ? known.share(k) : float2(0.0);
+                    light += part * (one.diffusePart() * share.x + one.mirroredPart() * share.y);
+                    continue;
+                }
+                if (by == 0u || inView) {
+                    light += part * all * (by != 0u && shown.lit ? lampArrives(table()->shares.part[by - 1u], table()->shares.room, lampPlace(g.frame->casts[k >> 2], k), p, shown) : 1.0);
+                    continue;
+                }
+                if (!sharp) {
+                    sum += weighs;
+                    if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
+                    continue;
+                }
+                gives = all;
             }
-            else if (inView) light += part * all * (shown.lit ? lampArrives(table()->shares.part[by - 1u], table()->shares.room, lampPlace(g.frame->casts[k >> 2], k), p, shown) : 1.0);
-            else {
-                sum += weighs;
-                if (frac(of.x + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
-            }
+            light += part * gives * lampOpens(max(probes * 8u / max(count, 8u), 1u), lamps()[asked], asked, castsBy(asked) - 1u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
         }
-        if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], which, castsBy(which) - 1u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
         const float3 round = part * (1.0 - m.shut);
         const float2 a = u.next();
         const float shines = polished(m.s, lobe);
@@ -559,34 +624,19 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             if (shines <= 0.0) return light + round * allRound(sky(), true, glints(), m.s, lobe, about, 0.0);
             light += round * lobe.matte * evenAt(about, m.s);
         } else {
-            const float r = sqrt(a.x), turn = 6.28318531 * a.y;
-            const float3 to = above(normalize(mul(float3(r * cos(turn), r * sin(turn), sqrt(max(1.0 - a.x, 1e-6))), openFrame(m.s.normal))), m.flat);
             const float matte = dot(lobe.matte, float3(1)), glint = dot(lobe.reflected * lobe.bounces, float3(1));
-            mirrors = matte <= 1e-4 * glint ? 1.0 : clamp(glint / max(matte + glint, 1e-9), .1, shines > 0.0 ? 1.0 : .9);
-            if (u.next().x >= mirrors) {
-                Hit met = hitOf(m.from, to, moment, .3);
-                float3 facing, unused;
-                sentOn(m.s.position, m.s.normal, to, facing, unused);
-                facing += c.fill.rgb;
-                // What stands near is lit by what comes in past it, on another of its ways: out of a gap by one or two, out of a drawer
-                // by many, each time less and more of the things' own colour.
-                float past = met.fill * min(met.far / g.frame->reach, 1.0);
-                float3 comes = skyAlong(c, to) * met.through + facing * past, sends = met.before, at = m.from, along = to;
-                for (uint k = step; k < 4u && met.far < g.frame->reach; ++k) {
-                    const Met next = metAt(met, at, along, met.far * .3);
-                    const float3 of = min(next.s.diffuse + next.s.f0, 1.0);
-                    const float left = 1.0 - past, stays = left * max(of.r, max(of.g, of.b));
-                    if (u.next().x >= stays) break;
-                    sends *= of * (left / stays);
-                    const float2 b = u.next();
-                    const float s = sqrt(b.x), angle = 6.28318531 * b.y;
-                    at = next.from, along = above(normalize(mul(float3(s * cos(angle), s * sin(angle), sqrt(max(1.0 - b.x, 1e-6))), openFrame(next.s.normal))), next.flat);
-                    met = hitOf(at, along, moment, .3);
-                    past = met.fill * min(met.far / g.frame->reach, 1.0);
-                    comes += sends * (skyAlong(c, along) * met.through + facing * past);
-                }
-                return light + round * lobe.matte * comes / (1.0 - mirrors);
+            mirrors = sharp || matte <= 1e-4 * glint ? 1.0 : clamp(glint / max(matte + glint, 1e-9), .1, shines > 0.0 ? 1.0 : .9);
+            const uint ways = sharp ? matte <= 1e-4 * glint ? 0u : (probes + 1u) / 2u : u.next().x >= mirrors ? 1u : 0u;
+            float3 comes = 0.0;
+            for (uint i = 0u; i < ways; ++i) {
+                Numbers one = u;
+                float2 b = a;
+                if (sharp) one = probe(u, i), b = one.next();
+                comes += lightsAbout(m, b, step, moment, one);
+                if (!sharp) u = one;
             }
+            if (ways != 0u) light += round * lobe.matte * comes / (float(ways) * (sharp ? 1.0 : 1.0 - mirrors));
+            if (ways != 0u && !sharp) return light;
         }
         float3 to;
         float density;
