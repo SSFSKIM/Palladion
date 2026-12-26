@@ -111,39 +111,39 @@ void each(std::size_t n, int threads, F&& f) {
     });
 }
 
-/// Where a formula is cut: its lines of constant u and of constant v, as shares of their ranges from 0 to 1.
+/// Where a formula is cut: a grid of `across` by `down` cells, and in each of them ever finer ones, halved along u or along v by
+/// themselves. A place on it is counted in 2^-depth of a cell of the grid.
 struct Cells {
-  std::vector<double> u, v;
+  std::uint32_t across = 1, down = 1;
+  int depth = 0;
+  struct One {
+    std::uint32_t x, y;         // its first corner
+    std::uint32_t wide, high;   // powers of two
+  };
+  std::vector<One> all;
+  double u(std::uint32_t x) const { return double(x) / double(std::uint64_t(across) << depth); }
+  double v(std::uint32_t y) const { return double(y) / double(std::uint64_t(down) << depth); }
 };
-std::vector<double> even(std::size_t cells) {
-  std::vector<double> at;
-  for (std::size_t i = 0; i <= cells; ++i) at.push_back(double(i) / double(cells));
-  return at;
-}
-/// The same with each cell in `parts` where `cut` says so.
-template <class F>
-std::vector<double> finer(const std::vector<double>& at, std::size_t parts, F&& cut) {
-  std::vector<double> out{at[0]};
-  for (std::size_t i = 1; i < at.size(); ++i) {
-    for (std::size_t k = 1; cut(i - 1) && k < parts; ++k) out.push_back(at[i - 1] + (at[i] - at[i - 1]) * double(k) / double(parts));
-    out.push_back(at[i]);
-  }
+Cells even(std::uint32_t across, std::uint32_t down) {
+  Cells out{.across = across, .down = down};
+  while (out.depth < 22 && std::uint64_t(std::max(across, down)) << (out.depth + 1) < (std::uint64_t(1) << 32)) ++out.depth;
+  const std::uint32_t one = 1u << out.depth;
+  for (std::uint32_t j = 0; j < down; ++j)
+    for (std::uint32_t i = 0; i < across; ++i) out.all.push_back({i * one, j * one, one, one});
   return out;
 }
 
-/// How far, in pixels, the straight sides and the middles of a formula's cells lie from it.
-struct Departure {
-  std::vector<double> u, v;  // the most of those between two lines of u, and of v, by the direction that is to be cut finer
-  std::vector<std::array<float, 2>> cells;  // the same of each, row by row
-  double most() const { return std::max(*std::max_element(u.begin(), u.end()), *std::max_element(v.begin(), v.end())); }
+/// How far, in pixels, the straight sides and the middle of a cell lie from the formula: that which halving it along u mends, and along v.
+struct Off {
+  float u = 0, v = 0;
+  float most() const { return std::max(u, v); }
 };
-/// A cell in which it ends (a point is not finite, another is) lies as far off as it is large. `before`: what the coarser cells came
-/// to, of which those that are left as they were are not looked at again.
-Departure departure(const schema::ParametricSurface& s, const Formula& formula, const Place& place, const Camera& camera,
-                                const Choices& choices, const Cells& cells, const std::pair<const Cells*, const Departure*>& before = {}, double enough = INFINITY) {
+/// Of the cells from the one numbered `first` on. A cell in which the formula ends (a point is not finite, another is) lies as far off as it is
+/// large. No side is looked at longer once it is off by more than `enough`.
+std::vector<Off> departure(const schema::ParametricSurface& s, const Formula& formula, const Place& place, const Camera& camera,
+                           const Choices& choices, const Cells& cells, std::size_t first = 0, double enough = INFINITY) {
   const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
   const auto point = [&](double i, double j) { return place.point(formula.point(u0 + du * i, v0 + dv * j)); };
-  const std::size_t nu = cells.u.size() - 1, nv = cells.v.size() - 1;
   // Of a metre at p. What no picture shows but by its shadow or in a mirror counts by how far off it is: right behind the eye a pixel
   // has no size.
   const double tall = camera.height * (.6 + std::fabs(camera.shift[1])), wide = camera.height * (.6 * choices.width / choices.height + std::fabs(camera.shift[0]));
@@ -154,111 +154,177 @@ Departure departure(const schema::ParametricSurface& s, const Formula& formula, 
     const bool seen = depth > 0 && std::fabs(dot(to, camera.place.x)) <= wide * depth && std::fabs(dot(to, camera.place.y)) <= tall * depth;
     return choices.height / (camera.height * std::max({camera.near, seen ? depth : length(to), 1e-9}));
   };
-  // Which of the coarser cells each is, where it is one.
-  const auto same = [](const std::vector<double>& now, const std::vector<double>* old) {
-    std::vector<std::size_t> out(now.size() - 1, SIZE_MAX);
-    for (std::size_t i = 0, k = 0; old && i + 1 < now.size(); ++i) {
-      while (k + 2 < old->size() && (*old)[k + 1] <= now[i]) ++k;
-      if ((*old)[k] == now[i] && (*old)[k + 1] == now[i + 1]) out[i] = k;
+  const std::uint32_t last_x = std::uint32_t((std::uint64_t(cells.across) << cells.depth) - 1), last_y = std::uint32_t((std::uint64_t(cells.down) << cells.depth) - 1);
+  std::vector<Off> out(cells.all.size() - first);
+  const auto look = [&](std::size_t k) {
+    const Cells::One& cell = cells.all[first + k];
+    const double x = cells.u(cell.x), y = cells.v(cell.y);
+    const bool end_x = cell.x + (cell.wide - 1) == last_x, end_y = cell.y + (cell.high - 1) == last_y;
+    const double x1 = end_x ? 1 : cells.u(cell.x + cell.wide), y1 = end_y ? 1 : cells.v(cell.y + cell.high);
+    const Vec a = point(x, y), b = point(x1, y), c = point(x1, y1), d = point(x, y1);
+    const int there = finite(a) + finite(b) + finite(c) + finite(d);
+    if (there < 4) {
+      Vec some;
+      double size = 0;
+      for (const Vec* p : {&a, &b, &c, &d})
+        if (finite(*p)) some = *p;
+      for (const Vec* p : {&a, &b, &c, &d})
+        if (finite(*p)) size = std::max(size, length(*p - some));
+      if (there == 1) {  // about, by how it moves from its one corner
+        const auto moves = finite(a) ? formula.moves(u0 + du * x, v0 + dv * y) : finite(b) ? formula.moves(u0 + du * x1, v0 + dv * y)
+                           : finite(c) ? formula.moves(u0 + du * x1, v0 + dv * y1) : formula.moves(u0 + du * x, v0 + dv * y1);
+        for (const double way : {length(place.direction(moves[1])) * std::fabs(du) * (x1 - x), length(place.direction(moves[2])) * std::fabs(dv) * (y1 - y)})
+          if (std::isfinite(way)) size = std::max(size, way);
+      }
+      if (there && std::isfinite(size)) out[k] = {float(size * pixels(some)), float(size * pixels(some))};
+      return;
     }
-    return out;
-  };
-  const std::vector<std::size_t> of_u = same(cells.u, before.first ? &before.first->u : nullptr), of_v = same(cells.v, before.first ? &before.first->v : nullptr);
-  Departure out{.u = std::vector<double>(nu, 0), .v = std::vector<double>(nv, 0), .cells = std::vector<std::array<float, 2>>(nu * nv)};
-  each(nv, choices.threads, [&](std::size_t j) {
-    std::array<std::vector<std::optional<Vec>>, 2> corners;  // of this row's two lines
-    for (auto& line : corners) line.resize(nu + 1);
-    const auto corner = [&](std::size_t i, std::size_t up) -> const Vec& {
-      std::optional<Vec>& p = corners[up][i];
-      if (!p) p = point(cells.u[i], cells.v[j + up]);
-      return *p;
+    // Not at the middle alone, about which a bend may be even on both sides.
+    const auto departs = [&](const Vec& p, const Vec& q, double pi, double pj, double qi, double qj) {
+      double most = 0;
+      for (const double f : {0.5, 0.21, 0.68}) {
+        if (most > enough) break;
+        const Vec m = point(pi + (qi - pi) * f, pj + (qj - pj) * f), e = m - (p * (1 - f) + q * f);
+        most = std::max(most, finite(e) ? length(e) * pixels(m) : length(p - q) * pixels(p));  // or it has a hole here
+      }
+      return most;
     };
-    for (std::size_t i = 0; i < nu; ++i) {
-      std::array<float, 2>& off = out.cells[j * nu + i];
-      if (of_u[i] != SIZE_MAX && of_v[j] != SIZE_MAX) {
-        off = before.second->cells[of_v[j] * (before.first->u.size() - 1) + of_u[i]];
-        continue;
-      }
-      const double x = cells.u[i], y = cells.v[j], x1 = cells.u[i + 1], y1 = cells.v[j + 1];
-      const Vec a = corner(i, 0), b = corner(i + 1, 0), c = corner(i + 1, 1), d = corner(i, 1);
-      const int there = finite(a) + finite(b) + finite(c) + finite(d);
-      if (there < 4) {
-        Vec some;
-        double size = 0;
-        for (const Vec* p : {&a, &b, &c, &d})
-          if (finite(*p)) some = *p;
-        for (const Vec* p : {&a, &b, &c, &d})
-          if (finite(*p)) size = std::max(size, length(*p - some));
-        if (there == 1) {  // about, by how it moves from its one corner
-          const auto moves = finite(a) ? formula.moves(u0 + du * x, v0 + dv * y) : finite(b) ? formula.moves(u0 + du * x1, v0 + dv * y)
-                             : finite(c) ? formula.moves(u0 + du * x1, v0 + dv * y1) : formula.moves(u0 + du * x, v0 + dv * y1);
-          for (const double way : {length(place.direction(moves[1])) * std::fabs(du) * (x1 - x), length(place.direction(moves[2])) * std::fabs(dv) * (y1 - y)})
-            if (std::isfinite(way)) size = std::max(size, way);
-        }
-        if (there && std::isfinite(size)) off[0] = off[1] = float(size * pixels(some));
-        continue;
-      }
-      // Not at the middle alone, about which a bend may be even on both sides.
-      const auto departs = [&](const Vec& p, const Vec& q, double pi, double pj, double qi, double qj) {
-        double most = 0;
-        for (const double f : {0.5, 0.21, 0.68}) {
-          if (most > enough) break;  // it is cut there in any case
-          const Vec m = point(pi + (qi - pi) * f, pj + (qj - pj) * f), e = m - (p * (1 - f) + q * f);
-          most = std::max(most, finite(e) ? length(e) * pixels(m) : length(p - q) * pixels(p));  // or it has a hole here
-        }
-        return most;
-      };
-      const double middle = departs(a, c, x, y, x1, y1), along_u = departs(a, b, x, y, x1, y), along_v = departs(a, d, x, y, x, y1);
-      off = {float(std::max(along_u, along_u >= along_v ? middle : 0.)), float(std::max(along_v, along_v >= along_u ? middle : 0.))};
-    }
+    // Its other two sides are the first ones of those beside it.
+    double middle = departs(a, c, x, y, x1, y1), along_u = departs(a, b, x, y, x1, y), along_v = departs(a, d, x, y, x, y1);
+    if (end_x) along_v = std::max(along_v, departs(b, c, x1, y, x1, y1));
+    if (end_y) along_u = std::max(along_u, departs(d, c, x, y1, x1, y1));
+    out[k] = {float(std::max(along_u, along_u >= along_v ? middle : 0.)), float(std::max(along_v, along_v >= along_u ? middle : 0.))};
+  };
+  constexpr std::size_t kSome = 256;
+  each((out.size() + kSome - 1) / kSome, choices.threads, [&](std::size_t part) {
+    for (std::size_t k = part * kSome; k < std::min(out.size(), (part + 1) * kSome); ++k) look(k);
   });
-  for (std::size_t j = 0; j < nv; ++j)
-    for (std::size_t i = 0; i < nu; ++i) out.u[i] = std::max(out.u[i], double(out.cells[j * nu + i][0])), out.v[j] = std::max(out.v[j], double(out.cells[j * nu + i][1]));
   return out;
+}
+double most_of(const std::vector<Off>& off) {
+  double most = 0;
+  for (const Off& o : off) most = std::max(most, double(o.most()));
+  return most;
 }
 
 /// A formula's triangles, close enough that none lies `kDeparture` of a pixel from it, or the package's grid. Returns how
 /// far they do lie, in pixels, and in `cells` where it was cut.
 constexpr double kDeparture = 0.01, kEnough = 64 * kDeparture;  // a cell that is off by more is cut again in any case, however far it is off
 double take_formula(const schema::ParametricSurface& s, const Place& place, const Camera& camera, const Choices& choices, Cells& cells, Shape& body) {
-  constexpr std::size_t kMost = std::size_t(1) << 22;  // corners
+  constexpr std::size_t kMost = std::size_t(1) << 22;  // cells
   // At least twice as fine as the engine's grid, on which a formula may be even.
-  const std::size_t times = choices.grid ? 1 : 2;
-  cells = {even((std::max(2u, s.u_samples()) - 1) * times), even((std::max(2u, s.v_samples()) - 1) * times)};
-  double worst = 0;
-  int rounds = 0;
-  Cells coarser;
-  Departure of_those;
-  for (bool last = choices.grid;;) {
-    Departure off = departure(s, *body.formula, place, camera, choices, cells, coarser.u.empty() ? std::pair<const Cells*, const Departure*>{} : std::pair<const Cells*, const Departure*>{&coarser, &of_those}, last ? INFINITY : kEnough);
-    worst = off.most();
-    if (last) break;
-    // Only where it is needed: a formula that ends round, as a square root does, asks for ever more there and nowhere else.
-    Cells next{finer(cells.u, 2, [&](std::size_t i) { return off.u[i] > kDeparture; }), finer(cells.v, 2, [&](std::size_t j) { return off.v[j] > kDeparture; })};
-    if (worst <= kDeparture || next.u.size() * next.v.size() > kMost || ++rounds == 40) {
-      if (choices.finer == 1) {
-        if (worst > kEnough) worst = departure(s, *body.formula, place, camera, choices, cells).most();  // how far in fact
-        break;
-      }
-      const auto all = [](std::size_t) { return true; };
-      cells = {finer(cells.u, std::size_t(choices.finer), all), finer(cells.v, std::size_t(choices.finer), all)}, last = true, coarser = {};
-      continue;
+  const std::uint32_t times = choices.grid ? 1 : 2;
+  cells = even((std::max(2u, s.u_samples()) - 1) * times, (std::max(2u, s.v_samples()) - 1) * times);
+  std::vector<Off> off;  // of each cell
+  const auto halved = [](const Cells::One& c, bool by_u, bool by_v, std::vector<Cells::One>& out) {
+    const std::uint32_t w = by_u ? c.wide / 2 : c.wide, h = by_v ? c.high / 2 : c.high;
+    for (int j = 0; j <= int(by_v); ++j)
+      for (int i = 0; i <= int(by_u); ++i) out.push_back({c.x + std::uint32_t(i) * w, c.y + std::uint32_t(j) * h, w, h});
+  };
+  const auto look = [&](double enough) {
+    const auto more = departure(s, *body.formula, place, camera, choices, cells, off.size(), enough);
+    off.insert(off.end(), more.begin(), more.end());
+  };
+  look(choices.grid ? INFINITY : kEnough);
+  while (!choices.grid) {
+    // Only where it is needed: a formula that ends round, as a square root does, asks for ever more there and nowhere else. Where all
+    // that need it are too many, those that lie the farthest off.
+    std::vector<float> asks;
+    for (std::size_t k = 0; k < off.size(); ++k)
+      if (off[k].most() > kDeparture && (cells.all[k].wide > 1 || cells.all[k].high > 1)) asks.push_back(off[k].most());
+    if (asks.empty() || cells.all.size() + kMost / 64 >= kMost) break;
+    double over = kDeparture;
+    if (const std::size_t room = (kMost - cells.all.size()) / 3 + 1; asks.size() > room) {
+      std::nth_element(asks.begin(), asks.begin() + std::ptrdiff_t(room), asks.end(), std::greater<>());
+      over = std::max(over, double(asks[room]));
     }
-    coarser = std::exchange(cells, std::move(next)), of_those = std::move(off);
+    std::vector<Cells::One> kept, cut;
+    std::vector<Off> kept_off;
+    for (std::size_t k = 0; k < off.size(); ++k) {
+      const Cells::One c = cells.all[k];
+      const bool worst = off[k].most() > over;
+      const bool w = worst && off[k].u > kDeparture && c.wide > 1, h = worst && off[k].v > kDeparture && c.high > 1;
+      if (!w && !h) {
+        kept.push_back(c), kept_off.push_back(off[k]);
+        continue;
+      }
+      halved(c, w, h, cut);
+    }
+    if (cut.empty()) break;
+    cells.all = std::move(kept), off = std::move(kept_off);
+    cells.all.insert(cells.all.end(), cut.begin(), cut.end());
+    look(kEnough);
   }
-  const std::size_t nu = cells.u.size() - 1, nv = cells.v.size() - 1;
+  if (!choices.grid && choices.finer > 1) {
+    for (int n = 1; n < choices.finer; n *= 2) {
+      std::vector<Cells::One> cut;
+      for (const Cells::One& c : cells.all) halved(c, c.wide > 1, c.high > 1, cut);
+      cells.all = std::move(cut);
+    }
+    off.clear();
+    look(INFINITY);
+  } else if (most_of(off) > kEnough && !choices.grid) off.clear(), look(INFINITY);  // how far in fact
+  const double worst = most_of(off);
+  // The corners, each once: a cell's own four, and where one beside it is cut finer the finer one's on its sides too, and then one in its
+  // middle, about which its triangles lie. So no two cells leave a gap between them.
   const double u0 = s.u_min(), du = s.u_max() - s.u_min(), v0 = s.v_min(), dv = s.v_max() - s.v_min();
-  const std::size_t row = nu + 1;
-  body.points.resize(row * (nv + 1)), body.places.resize(body.points.size());
+  const auto key = [](std::uint64_t x, std::uint64_t y) { return y << 32 | x; };
+  std::vector<std::uint64_t> corners;
+  for (const Cells::One& c : cells.all)
+    for (const std::uint64_t y : {std::uint64_t(c.y), std::uint64_t(c.y) + c.high})
+      for (const std::uint64_t x : {std::uint64_t(c.x), std::uint64_t(c.x) + c.wide}) corners.push_back(key(x, y));
+  std::sort(corners.begin(), corners.end()), corners.erase(std::unique(corners.begin(), corners.end()), corners.end());
+  const auto number = [](const std::vector<std::uint64_t>& of, std::uint64_t k) -> std::size_t {
+    const auto at = std::lower_bound(of.begin(), of.end(), k);
+    return at != of.end() && *at == k ? std::size_t(at - of.begin()) : SIZE_MAX;
+  };
+  // A surface may close on itself, so what is cut on its one end is cut on the other.
+  const std::uint64_t end_x = std::uint64_t(cells.across) << cells.depth, end_y = std::uint64_t(cells.down) << cells.depth;
+  const auto cut_at = [&](std::uint64_t x, std::uint64_t y) {
+    const auto is = [&](std::uint64_t i, std::uint64_t j) { return number(corners, key(i, j)) != SIZE_MAX; };
+    return is(x, y) || (x == 0 && is(end_x, y)) || (x == end_x && is(0, y)) || (y == 0 && is(x, end_y)) || (y == end_y && is(x, 0));
+  };
+  // The corners between two on a side: finer cells are halved, so where there is any there is one in the middle.
+  const auto on_side = [&](auto&& self, std::uint64_t xa, std::uint64_t ya, std::uint64_t xb, std::uint64_t yb, std::vector<std::uint64_t>& out) -> void {
+    const std::uint64_t far = (xa > xb ? xa - xb : xb - xa) + (ya > yb ? ya - yb : yb - ya), x = (xa + xb) / 2, y = (ya + yb) / 2;
+    if (far < 2 || !cut_at(x, y)) return;
+    self(self, xa, ya, x, y, out), out.push_back(key(x, y)), self(self, x, y, xb, yb, out);
+  };
+  std::vector<std::vector<std::array<std::uint64_t, 3>>> parts((cells.all.size() + 4095) / 4096);
+  std::vector<std::vector<std::uint64_t>> middles(parts.size());
+  each(parts.size(), choices.threads, [&](std::size_t part) {
+    std::vector<std::uint64_t> round;
+    for (std::size_t k = part * 4096; k < std::min(cells.all.size(), (part + 1) * 4096); ++k) {
+      const Cells::One& c = cells.all[k];
+      const std::uint64_t x = c.x, y = c.y, x1 = x + c.wide, y1 = y + c.high;
+      round.clear();
+      round.push_back(key(x, y)), on_side(on_side, x, y, x1, y, round), round.push_back(key(x1, y)), on_side(on_side, x1, y, x1, y1, round);
+      round.push_back(key(x1, y1)), on_side(on_side, x1, y1, x, y1, round), round.push_back(key(x, y1)), on_side(on_side, x, y1, x, y, round);
+      if (round.size() > 4) middles[part].insert(middles[part].end(), round.begin(), round.end());  // some of them may be the other end's
+      if (round.size() == 4 || c.wide < 2 || c.high < 2) {
+        for (std::size_t i = 1; i + 1 < round.size(); ++i) parts[part].push_back({round[0], round[i], round[i + 1]});
+        continue;
+      }
+      const std::uint64_t middle = key(x + c.wide / 2, y + c.high / 2);
+      middles[part].push_back(middle);
+      for (std::size_t i = 0; i < round.size(); ++i) parts[part].push_back({middle, round[i], round[(i + 1) % round.size()]});
+    }
+  });
+  for (const auto& m : middles) corners.insert(corners.end(), m.begin(), m.end());
+  std::sort(corners.begin(), corners.end()), corners.erase(std::unique(corners.begin(), corners.end()), corners.end());
+  body.points.resize(corners.size()), body.places.resize(corners.size());
   if (choices.grid) body.normals.resize(body.points.size()), body.values.resize(body.points.size());
-  each(nv + 1, choices.threads, [&](std::size_t j) {
-    for (std::size_t i = 0; i <= nu; ++i) {
-      const double u = u0 + du * cells.u[i], v = v0 + dv * cells.v[j];
-      const std::size_t k = j * row + i;
+  each((corners.size() + 255) / 256, choices.threads, [&](std::size_t part) {
+    for (std::size_t k = part * 256; k < std::min(corners.size(), (part + 1) * 256); ++k) {
+      const double u = u0 + du * (double(corners[k] & 0xFFFFFFFFu) / double(std::uint64_t(cells.across) << cells.depth)),
+                   v = v0 + dv * (double(corners[k] >> 32) / double(std::uint64_t(cells.down) << cells.depth));
       body.places[k] = {u, v};
+      if (!choices.grid) {
+        body.points[k] = body.formula->point(u, v);
+        continue;
+      }
       const Formula::At at = body.formula->at(u, v);
-      body.points[k] = at.point;
-      if (choices.grid) body.normals[k] = finite(at.normal) ? at.lit_by() : Vec{}, body.values[k] = at.value;
+      body.points[k] = at.point, body.normals[k] = finite(at.normal) ? at.lit_by() : Vec{}, body.values[k] = at.value;
     }
   });
   const bool turned = [&] {  // corners run counter-clockwise from the front, which is S_u × S_v's side
@@ -268,11 +334,8 @@ double take_formula(const schema::ParametricSurface& s, const Place& place, cons
     if (finite(body.points[a]) && finite(body.points[b]) && finite(body.points[c]))
       body.triangles.push_back({std::uint32_t(a), std::uint32_t(turned ? c : b), std::uint32_t(turned ? b : c)});
   };
-  for (std::size_t j = 0; j < nv; ++j)
-    for (std::size_t i = 0; i < nu; ++i) {
-      const std::size_t a = j * row + i;
-      add(a, a + 1, a + row + 1), add(a, a + row + 1, a + row);
-    }
+  for (const auto& part : parts)
+    for (const auto& [a, b, c] : part) add(number(corners, a), number(corners, b), number(corners, c));
   for (Vec& p : body.points)
     if (!finite(p)) p = {};  // no triangle has it
   body.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
@@ -1603,7 +1666,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     std::vector<double> inputs = evaluator.surface_inputs(node, now);
     if (kept.shape && inputs == kept.inputs && made == kept.made && !(numbered && (kept_->facts[by->formula()].has_time || kept_->facts[by->formula()].has_read))) {
       // The same surface, but perhaps larger or nearer than when it was cut.
-      const double off = departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells).most();
+      const double off = most_of(departure(p, *(kept.shape->formula ? kept.shape->formula : kept.formula), world.bodies[at].place, world.camera, choices, kept.cells));
       if (choices.grid || off <= std::max(kDeparture, kept.departure)) {
         out.departure = std::max(out.departure, off);
         world.bodies[at].shape = kept.shape;
