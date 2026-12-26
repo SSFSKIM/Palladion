@@ -1155,15 +1155,23 @@ bool Engine::fitsLater(const graph::Instance& frame, JobId job, const Resolver& 
 }
 
 // The units of a frame run one after another, so they use one chunk of the queue's memory: each asks for the largest share, so
-// that whichever is admitted first brings the chunk that the others join (Reservation::beside).
-graph::Instantiated Engine::sharingOne(graph::Instantiated made) {
+// that whichever is admitted first brings the chunk that the others join (Reservation::beside). `carried`: the frames of a
+// retry's earlier round, by its units, whose shares stay as they were admitted.
+graph::Instantiated Engine::sharingOne(graph::Instantiated made, const std::vector<std::shared_ptr<gpu::Frame>>& carried) {
   if (!made.instance) return made;
-  std::uint64_t scratch = 0, textures = 0;
-  for (const graph::Unit& u : made.instance->units)
-    scratch = std::max(scratch, u.reservation.queueScratch), textures = std::max(textures, u.reservation.queueTextures);
+  std::array<std::uint64_t, 2> most{};
+  for (const graph::Unit& u : made.instance->units) {
+    std::array<std::uint64_t, 2> has{u.reservation.queueScratch, u.reservation.queueTextures};
+    if (u.continues) {
+      const gpu::Frame* f = *u.continues < carried.size() ? carried[*u.continues].get() : nullptr;
+      for (int k = 0; k < 2; ++k) has[k] = f ? f->queued()[k].bytes : 0;
+    }
+    for (int k = 0; k < 2; ++k) most[k] = std::max(most[k], has[k]);
+  }
   for (graph::Unit& u : made.instance->units) {
-    if (u.reservation.queueScratch) u.reservation.queueScratch = scratch;
-    if (u.reservation.queueTextures) u.reservation.queueTextures = textures;
+    if (u.continues) continue;
+    if (u.reservation.queueScratch) u.reservation.queueScratch = most[0];
+    if (u.reservation.queueTextures) u.reservation.queueTextures = most[1];
   }
   return made;
 }
@@ -3287,7 +3295,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
       return {};
     }
     Chosen chosen;
-    const auto make = [&] { made = retry ? graph::retry(*prev, outcomes, ctx) : makeWithViews(e, ctx, *resolver, *desc, estimate, chosen); };
+    const auto make = [&] { made = retry ? sharingOne(graph::retry(*prev, outcomes, ctx), prevFrames) : makeWithViews(e, ctx, *resolver, *desc, estimate, chosen); };
     make();
     // Made again smaller where a learned size may be what kept it from being made or admitted, or an earlier job's what
     // cost it views a pass. Not when a product was refused: that answer stands.

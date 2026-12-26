@@ -595,7 +595,7 @@ class World {
   std::uint64_t added(std::uint64_t bytes, const ShareAsk&, bool master) const;  // what an admission of `bytes` charges a budget
   bool shareFits(std::uint64_t bytes, const ShareAsk&, bool master) const;       // ... and whether its chain has room for it
   std::string shareCheck(const Core&) const;
-  std::string sharesCovered(const Core&, const std::function<bool(AttemptId)>& inFlight, bool child) const;
+  std::string sharesCovered(const Core&, const std::function<bool(AttemptId)>& inFlight, const std::function<bool(std::size_t)>& answered, bool child) const;
   // The third form: idle chunks, least recently used first; chunks whose free has started; open needs; room waiters'
   // retries; waiters the layer calls now (each its own action).
   std::vector<Part> idle3, freeing;

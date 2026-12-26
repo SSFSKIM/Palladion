@@ -1071,6 +1071,7 @@ class Core {
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
   std::uint64_t lastRound(AttemptId) const;  // what the last frame made of its stream asked for (0: none yet)
+  std::uint64_t lastRoundShare(AttemptId) const;  // ... of it, what frames use in turn
   Phase phase(AttemptId) const;
   std::uint64_t holdCharged(AttemptId a) const {  // what its kept holds are counted at, their frame released
     const auto it = holds_.find(a);
@@ -1429,6 +1430,8 @@ class Core {
   };
   // The frames, and the kept holds, of the attempts `of` says; with `child`, those on the master class's child.
   Charge charged(const std::function<bool(AttemptId)>& of, bool child) const;
+  // What has been asked for and not answered, in the order the layer meets it, but for the asks of `but` and `nor`.
+  void addAsked(Charge& to, AttemptId but, AttemptId nor, bool child) const;
   struct Pending {  // an effect in flight that names a request, for matching its answer
     AttemptId att = 0;
     std::uint32_t unit = 0, round = 0;

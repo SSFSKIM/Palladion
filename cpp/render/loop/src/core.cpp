@@ -621,6 +621,16 @@ namespace {
 bool everyone(AttemptId) { return true; }
 }  // namespace
 
+void Core::addAsked(Charge& to, AttemptId but, AttemptId nor, bool child) const {
+  std::vector<std::tuple<Req, AttemptId, const Unit*>> asked;
+  for (const auto& [id, o] : attempts_)
+    if (id != but && id != nor && !o.rounds.empty())
+      for (const Unit& u : o.rounds.back().units)
+        if ((u.wait == Unit::Wait::Admit || u.wait == Unit::Wait::Grow) && (!child || u.onChild)) asked.emplace_back(u.req, id, &u);
+  std::ranges::sort(asked);
+  for (const auto& [req, id, u] : asked) to.add(needOf(*u), id);
+}
+
 std::uint64_t Core::heldBytes() const { return charged(everyone, false).total(); }
 std::uint64_t Core::childHeldBytes() const { return charged(everyone, true).total(); }
 
@@ -2599,7 +2609,11 @@ Core::WinnerWait Core::winnerWait() const {
 // asked for and not answered counts as taken: the answer may be that a frame ahead is to be made again.
 bool Core::neededAhead(const Attempt& a) const {
   if (!config_.leaveRoomAhead || config_.mutation == Mutation::LaterFrameFirst) return false;
+  // In the order the layer meets them: what is held, what has been asked for, this one, then those still being made.
   Charge taken = charged(everyone, false);
+  addAsked(taken, a.id, 0, false);
+  for (const Unit& u : a.rounds.back().units)
+    if (!u.admitted) taken.add(stillNeeds(a, u), a.id);
   bool ahead = false;
   bool asked = false;  // a frame ahead has its first ask out
   const auto needs = [&](const Stream& st, const Position& p) {
@@ -2619,12 +2633,6 @@ bool Core::neededAhead(const Attempt& a) const {
   for (std::uint32_t p = st.head; p < a.pos; ++p)
     if (const Position& q = st.positions[p]; q.describing && !q.current) needs(st, q);
   if (!ahead && !asked) return false;
-  for (const Unit& u : a.rounds.back().units)
-    if (!u.admitted) taken.add(stillNeeds(a, u), a.id);
-  for (const auto& [id, o] : attempts_)
-    if (id != a.id && !o.rounds.empty())
-      for (const Unit& u : o.rounds.back().units)
-        if (u.wait == Unit::Wait::Admit) taken.add(needOf(u), id);  // asked for, its answer on its way
   return taken.total() > config_.frameLimit;
 }
 
@@ -2725,21 +2733,14 @@ bool Core::coverMet(const Attempt& a, bool countAsks, bool exclude) const {
   // attempt's own (its need counts them), nor those of the attempt whose round the forecast is the remainder of (`from`:
   // the forecast counts them).
   Charge held = charged(everyone, false), childHeld = charged(everyone, true);
-  if (countAsks) {
-    for (const auto& [id, o] : attempts_) {
-      if (id == a.id || o.rounds.empty()) continue;
-      if (id == w.from && exclude) continue;
-      for (const Unit& x : o.rounds.back().units)
-        if (x.wait == Unit::Wait::Admit || x.wait == Unit::Wait::Grow) {
-          held.add(needOf(x), id);
-          if (x.onChild) childHeld.add(needOf(x), id);
-        }
-    }
-  }
+  if (countAsks) addAsked(held, a.id, exclude ? w.from : 0, false), addAsked(childHeld, a.id, exclude ? w.from : 0, true);
+  const Attempt* from = attempt(w.from);
+  const bool winnersFirst = from && std::ranges::any_of(from->rounds.back().units, [](const Unit& u) { return u.wait == Unit::Wait::Admit; });
   const auto fits = [&](const Charge& of, std::uint64_t limit, const Need& winners) {
     Charge mine = of, both = of;
+    if (!same && winnersFirst) mine.add(winners, w.from);
     mine.add(own, a.id);
-    (same ? both : mine).add(winners, w.from);
+    if (same || !winnersFirst) (same ? both : mine).add(winners, w.from);
     return std::max(mine.total(), both.total()) <= limit;
   };
   if (!fits(held, config_.frameLimit, *wn)) return false;
@@ -5149,15 +5150,17 @@ bool Core::admitUnits(Attempt& a, bool winner) {
         // reserve's limit, it can never be admitted and fails by name; larger than a passing one's, it holds nothing
         // while the reserve holds (a carried frame is unwound) and is asked for once the core's own raise comes.
         Charge round({});
+        std::vector<Need> rest;  // joins what the round has
         for (const Unit& x : r.units) {
           const auto fit = x.admitted ? frames_.find(x.frame) : frames_.end();
           if (fit == frames_.end()) {
-            round.add(needOf(x), a.id);
+            rest.push_back(needOf(x));
             continue;
           }
           round.add(fit->second);
           round.add(x.spec.bytes - std::min(x.spec.bytes, frameCharged(x.frame)));
         }
+        for (const Need& n : rest) round.add(n, a.id);
         if (round.total() > masterLimit() && config_.mutation != Mutation::ReserveNotPrechecked) {
           if (config_.reserveForm == ReserveForm::Standing) {
             if (askOnceMore(a)) return true;
@@ -6092,6 +6095,10 @@ bool Core::attemptDead(AttemptId id) const {
   return !a || a->death != Death::None;
 }
 
+std::uint64_t Core::lastRoundShare(AttemptId id) const {
+  const Attempt* a = attempt(id);
+  return a ? streams_[a->stream].lastRound.share[0] + streams_[a->stream].lastRound.share[1] : 0;
+}
 std::uint64_t Core::lastRound(AttemptId id) const {
   const Attempt* a = attempt(id);
   return a ? streams_[a->stream].lastRound.whole() : 0;

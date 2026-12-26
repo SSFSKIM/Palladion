@@ -727,6 +727,21 @@ TEST(QueueMemory, FramesOfOnePictureShareAChunkThatDoesNotStand) {
     }
 }
 
+// With two turns: a picture's second frame that joins the first's old chunk takes no turn, so the next frame of another picture
+// finds the chunk that stands in it.
+TEST(QueueMemory, JoiningAnOldChunkTakesNoTurn) {
+    Fixture f(64 * MiB, DeviceClass::VulkanCore, [] { DeviceOptions o; o.queueChunks = 2; return o; }());
+    auto a = f.admit(share(1 * MiB)), b = f.admit(share(1 * MiB)), larger = f.admit(share(4 * MiB)), again = f.admit(share(1 * MiB));
+    ASSERT_NE(larger->queued()[kBytes].chunk, a->queued()[kBytes].chunk);
+    ASSERT_EQ(again->queued()[kBytes].chunk, b->queued()[kBytes].chunk);
+    Reservation r = share(1 * MiB);
+    r.beside = {a};
+    auto second = f.admit(r), next = f.admit(share(1 * MiB));
+    EXPECT_EQ(second->queued()[kBytes].chunk, a->queued()[kBytes].chunk);
+    EXPECT_EQ(next->queued()[kBytes].chunk, larger->queued()[kBytes].chunk);
+    for (const auto& x : {a, b, larger, again, second, next}) x->release();
+}
+
 // Admitted without loans beside the holder of a larger chunk, a frame has none of it: it is never told that its loans end,
 // which it was admitted to be spared.
 TEST(QueueMemory, AFrameWithoutLoansIsNeverToldThatItsLoansEnd) {

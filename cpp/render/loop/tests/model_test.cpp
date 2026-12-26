@@ -203,6 +203,7 @@ void coverageBudget(WorldConfig& w) {
       {"edit-reserve/standing/2", {0, 1'000}},
       {"empty-after-refusal", {0, 1'000}},
       {"first-maker/two-jobs", {0, 1'000}},
+      {"growth-beside-kept-placement", {0, 1'000}},
       {"hosting/too-large", {0, 1'000}},
       {"joint/hold-ends/displaced", {0, 1'000}},
       {"joint/three-jobs", {0, 1'000}},
@@ -210,6 +211,7 @@ void coverageBudget(WorldConfig& w) {
       {"lead/edit-in-placement-turn", {0, 1'000}},
       {"lent-master-over-backlog", {200'000, 1'000}},
       {"non-winner-own-reclaim", {0, 1'000}},
+      {"one-chunk/lent", {300'000, 0}},
       {"pack-quarantine-retry", {400'000, 0}},
       {"parked-holder/pooled", {0, 1'000}},
       {"pool-lends-larger-chunk", {0, 1'000}},
@@ -465,7 +467,7 @@ TEST(Mutant, BeginsPastEnough) { expectRed(enough("rises"), Mutation::BeginsPast
 //  - older: an edit's second frame needs the room of a master that its gate holds. The master's chunk is an old one, which the
 //    edit's first frame had replaced: nothing joins it, though it is as large as what the second asks for.
 //  - lent: a frame's product joins the larger chunk of a frame behind it and is left alone there. What the chunk is beyond its
-//    share keeps the frame's own unit out, so it begins again without loans, also while a larger chunk stands again.
+//    share keeps the frame's own unit out, so it begins again without loans.
 WorldConfig oneChunk(const std::string& what) {
   const auto unit = [](std::uint64_t own, std::uint64_t share) {
     UnitPlan u;
@@ -496,7 +498,7 @@ WorldConfig oneChunk(const std::string& what) {
   if (what == "older") w.jobs = {frames({unit(1, 4)}), edit({unit(1, 6), unit(4, 4)})};
   const bool tight = what == "tight" || what == "child", lent = what == "lent";
   if (what == "product" || tight || lent) {
-    w.jobs = {frames(lent ? std::vector{unit(7, 4), unit(1, 6), unit(1, 6)} : tight ? std::vector{unit(1, 4)} : std::vector{unit(1, 5), unit(1, 2)})};
+    w.jobs = {frames(lent ? std::vector{unit(7, 4), unit(1, 6)} : tight ? std::vector{unit(1, 4)} : std::vector{unit(1, 5), unit(1, 2)})};
     w.jobs[0].positions[0].reads = {kK};
     w.products[kK] = unit(1, what == "product" ? 5 : 4);
     w.sharesLend = lent;
@@ -507,7 +509,7 @@ TEST(Model, FramesUseOneChunkInTurn) {
   for (const std::string what : {"joined", "larger", "product", "edit", "tight", "child", "older", "lent"}) {
     SCOPED_TRACE(what);
     WorldConfig w = oneChunk(what);
-    const bool longOne = what == "larger" || what == "edit" || what == "lent";
+    const bool longOne = what == "larger" || what == "edit" || what == "older" || what == "lent";
     const Result r = run(longOne ? longWorld(w) : w);
     ASSERT_TRUE(r.ok) << r.violation;
     expectClosed(r, longOne);

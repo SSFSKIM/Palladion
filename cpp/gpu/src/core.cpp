@@ -8107,7 +8107,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         FramePool::OfQueue& q = p.queue[i];
         f->queue_[i] = {w.chunk, share[i], charge[i]};
         b->join(*w.chunk, charge[i]);
-        if (w.chunk->stands && w.chunk->turn == q.next) q.next = (q.next + 1) % queueTurns_;
+        if (joined[i] ? q.turn().stands == w.chunk : w.chunk->stands) q.next = (q.next + 1) % queueTurns_;  // not for a sibling's old one
         if (w.make) {
             c.step[4 + i] = needplan::Step::Fresh, c.parts[4 + i] = c.unmade[4 + i] = charge[i], ++c.growing;
             if (w.chunk->stands) q.making = true;

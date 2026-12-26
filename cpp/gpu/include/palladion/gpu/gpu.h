@@ -187,7 +187,8 @@ struct DeviceOptions {
     // PALLADION_GPU_QUEUE_MEMORY=1 (to measure it). Never under poison or guard, whose memory is each slot's own.
     std::optional<bool> queueMemory;
     // How many chunks of each kind it has, 1 to 4, which the frames take in turn. With one, every frame's work there waits
-    // for the frame before it; with more, for the one that many before, which costs as many chunks' memory.
+    // for the frame before it; with more, for the one that many before, which costs as many chunks' memory. More than one is for
+    // measuring alone: the frame loop reckons with one, so it asks too early for a frame that brings the next turn its chunk.
     static constexpr uint32_t kMostQueueChunks = 4;
     uint32_t queueChunks = 1;
     // Acceleration structures and ray queries (Rays, below): asked for at open, since a device opened for them enables

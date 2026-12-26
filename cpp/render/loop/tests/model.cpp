@@ -1228,7 +1228,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
       } else {
         a.answer = Answer::Wait;
         if (ask.share) {
-          shareAsks[e.req] = ask, a.obstacle = Obstacle::Root;
+          if (!earlyRoom) shareAsks[e.req] = ask;
+          a.obstacle = Obstacle::Root;
           witness_.sharesLent += !growWaiting && lent(e.value, ask) && frameUsed + added(e.value, ask, false) <= cfg.core.frameLimit;
           a.value = std::max(added(e.value, ask, false), master ? added(e.value, ask, true) : 0);
         }
@@ -3078,30 +3079,37 @@ void World::apply(Core& core, const Action& a) {
         if (!cfg.core.leaveRoomAhead) break;
         if (x.kind != Effect::Kind::Admit || x.att == core.winnerAttempt() || !core.lastRound(x.att)) continue;
         const Core::PositionKey asks = positionOf(core, x.att);
-        // What frames use in turn counts once: of those ahead and this one, the largest share, where no chunk is as large.
+        // What frames use in turn is taken in the order they ask: of a chunk that serves, only what it isn't charged yet.
         const auto shareOf = [&](AttemptId att, std::uint32_t unit) {
           const auto it = insts.find(att);
           return it != insts.end() && unit < it->second.plans.size() ? it->second.plans[unit].share : 0;
         };
-        std::uint64_t ahead = 0, shares = shareOf(x.att, x.unit), most = shares;
-        const auto share = [&](std::uint64_t s) { shares += s, most = std::max(most, s); };
+        std::uint64_t ahead = 0, need = inUse, stands = sharedBytes, charged = chunkCharge(sharedChunk, false);
+        const auto takes = [&](std::uint64_t bytes, std::uint64_t s) {
+          need += bytes - s;
+          if (s > stands) stands = s, charged = 0;
+          need += s - std::min(s, charged), charged = std::max(charged, s);
+        };
+        for (const Effect& y : out) {
+          if (y.req == x.req) break;
+          if (y.kind == Effect::Kind::Admit && y.mayOutgrow && positionOf(core, y.att) < asks && std::get<0>(positionOf(core, y.att)) == std::get<0>(asks) &&
+              std::get<1>(positionOf(core, y.att)) == std::get<1>(asks))
+            ahead += y.value, takes(y.value, shareOf(y.att, y.unit));
+        }
+        const ShareAsk own{shareOf(x.att, x.unit), x.noLoan, x.att};
+        if (const std::uint64_t c = joins(own); c && c != sharedChunk) need += added(x.value, own, false);  // its other unit's
+        else takes(x.value, own.share);
         for (const auto& [o, r] : core.attemptRecords()) {
           const Core::PositionKey at = pk(r.job, r.stream, r.pos);
           if (std::get<0>(at) != std::get<0>(asks) || std::get<1>(at) != std::get<1>(asks) || !(at < asks) || core.attemptDead(o) ||
               core.phase(o) != Phase::Instantiating || std::ranges::any_of(tickets, [&](const auto& t) { return t.second.att == o; }) ||
               std::ranges::any_of(frames, [&](const auto& f) { return f.second.att == o && !f.second.released; }))
             continue;
-          ahead += std::min(positionPlan(r.job, r.pos).frame.bytes, core.lastRound(o));  // at most what the core foresees
-          share(std::min(positionPlan(r.job, r.pos).frame.share, core.lastRound(o)));
+          const UnitPlan& plan = positionPlan(r.job, r.pos).frame;  // at most what the core foresees, its share apart
+          const std::uint64_t s = std::min(plan.share, core.lastRoundShare(o)), bytes = s + std::min(plan.bytes - plan.share, core.lastRound(o) - core.lastRoundShare(o));
+          ahead += bytes, takes(bytes, s);
         }
-        for (const Effect& y : out) {
-          if (y.req == x.req) break;
-          if (y.kind == Effect::Kind::Admit && y.mayOutgrow && positionOf(core, y.att) < asks && std::get<0>(positionOf(core, y.att)) == std::get<0>(asks) &&
-              std::get<1>(positionOf(core, y.att)) == std::get<1>(asks))
-            ahead += y.value, share(shareOf(y.att, y.unit));
-        }
-        const std::uint64_t once = !most ? 0 : most > sharedBytes ? most : most - std::min(most, chunkCharge(sharedChunk, false));
-        if (ahead && inUse + x.value + ahead - shares + once > cfg.core.frameLimit)
+        if (ahead && need > cfg.core.frameLimit)
           violation = "turn: a later frame asks for the memory that one still being made ahead of it needs";
       }
       if (e.kind == Event::Kind::Described) described.insert(core.keyOf(e.stream, e.pos));
@@ -3752,7 +3760,7 @@ std::string World::coverCheck(const Core& core) const {
     }
   }
   if (!parked) return {};
-  if (nextChunk) return sharesCovered(core, inFlight, child);
+  if (nextChunk) return sharesCovered(core, inFlight, answered, child);
   const std::uint64_t limit = cfg.core.frameLimit, limitC = masterLim();
   const std::uint64_t free = limit > held ? limit - held : 0;
   // The child's room once `back` of its charge has returned: a lowered limit can sit below its charge, and returns pay
@@ -3779,7 +3787,8 @@ std::string World::coverCheck(const Core& core) const {
 }
 
 // The same where frames use memory in turn: what others leave is judged together, since a chunk goes with its last holder.
-std::string World::sharesCovered(const Core& core, const std::function<bool(AttemptId)>& inFlight, bool child) const {
+std::string World::sharesCovered(const Core& core, const std::function<bool(AttemptId)>& inFlight, const std::function<bool(std::size_t)>& answered,
+                                 bool child) const {
   const AttemptId w = core.winnerAttempt();
   const std::vector<std::uint64_t> needs = core.winnerRoomNeeds();
   const std::vector<Req> reqs = core.winnerWaitReqs();
@@ -3797,18 +3806,24 @@ std::string World::sharesCovered(const Core& core, const std::function<bool(Atte
       stands |= f.chunk == sharedChunk && serves(sharedBytes);
       if (f.att == w && serves(f.chunkSize) && f.chunkSize < size) own = f.chunk, size = f.chunkSize;
     }
+    for (const auto& [id, a] : core.attemptRecords()) {  // what the outputs keep, as above
+      if (onChild && jobPlan(a.job).spec.cls != Class::Master) continue;
+      const bool parked = !core.attemptDead(id) && (core.phase(id) == Phase::Final || core.phase(id) == Phase::Eligible);
+      if (id == w || (parked && parkedToo)) used += core.holdCharged(id);
+    }
     for (const auto& [id, bytes] : chunks) used += bytes;
     const std::uint64_t joined = own ? own : stands ? sharedChunk : 0;
     used += ask.share - (joined ? std::min(ask.share, chunks[joined]) : 0);
     return used <= (onChild ? masterLim() : cfg.core.frameLimit);
   };
   for (std::size_t i = 0; i < needs.size() && i < reqs.size(); ++i) {
-    const auto ask = shareAsks.find(reqs[i]);
-    if (ask == shareAsks.end()) continue;  // called already
-    if (fits(false, needs[i], ask->second, false) && (!child || fits(false, needs[i], ask->second, true)) &&
-        !(fits(true, needs[i], ask->second, false) && (!child || fits(true, needs[i], ask->second, true))))
+    if (answered(i)) continue;
+    const auto asked = shareAsks.find(reqs[i]);
+    const ShareAsk ask = asked == shareAsks.end() ? ShareAsk{} : asked->second;
+    if (fits(false, needs[i], ask, false) && (!child || fits(false, needs[i], ask, true)) &&
+        !(fits(true, needs[i], ask, false) && (!child || fits(true, needs[i], ask, true))))
       return "cover: the winner (attempt " + std::to_string(w) + ") waits for " + std::to_string(needs[i]) + " bytes, " +
-             std::to_string(ask->second.share) + " of them its share of what frames use in turn, while revocable holders keep it out";
+             std::to_string(ask.share) + " of them its share of what frames use in turn, while revocable holders keep it out";
   }
   return {};
 }

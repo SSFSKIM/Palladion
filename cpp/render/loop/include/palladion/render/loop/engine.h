@@ -447,7 +447,7 @@ class Engine {
   // Whether what keeps the frame's unit from hosting is over once what it reads is trusted, and it doesn't fit as it is.
   bool fitsLater(const graph::Instance& frame, JobId job, const Resolver&) const;
   // Instantiates; again, with every product hosted that may be, where the frame doesn't fit as it is.
-  static graph::Instantiated sharingOne(graph::Instantiated made);
+  static graph::Instantiated sharingOne(graph::Instantiated made, const std::vector<std::shared_ptr<gpu::Frame>>& carried = {});
   graph::Instantiated instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver&);
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
