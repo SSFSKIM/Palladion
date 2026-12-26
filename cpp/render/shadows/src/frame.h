@@ -37,7 +37,7 @@ struct Frame {
   std::uint32_t sheer;  // whether anything translucent casts: 1; and 2 more where some of it moves in the shutter
   std::uint32_t reach, insides;  // bytes from here to put_reach's words, or of many lamps to many.cpp's Many, and to put_insides'; 0: none
   std::uint32_t answers;  // bytes from here to put_answers' words, or 0
-  std::uint32_t asked, asked_many, none[2];  // bytes from here to a list of tiles that alone are asked, and how many
+  std::uint32_t asked, asked_many, knobs, none;  // bytes from here to a list of tiles that alone are asked, and how many
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };

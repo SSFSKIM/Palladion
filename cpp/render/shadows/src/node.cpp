@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -287,6 +288,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, A eac
   f.rays = opacity < .5f ? std::min(rays.shared, 2u) : rays.shared;
   f.own = std::clamp(U(std::ceil(float(rays.own) * opacity)), 4u, rays.own);
   put_points(f);
+  if (const char* k = std::getenv("PLD_KNOBS")) f.knobs = U(std::atoi(k));  // TRIAL
   f.solid = scenes == 2 || (scenes && !some_glass(n)), f.sheer = some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);

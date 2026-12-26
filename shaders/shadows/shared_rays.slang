@@ -301,12 +301,13 @@ void countWindows(Spot spot, float3 width, uint lamps) {
         if ((lamps >> j & 1u) != 0u && width[j] > 0.0) ++meets, few += windowOf(width[j], side, float2(row[j], column[j])) < kHoldsEnough ? 1u : 0u;
     InterlockedAdd(groupMeets, meets), InterlockedAdd(groupFew, few);
 }
-uint raysOfTile() { return g.frame->rays < kEach && (2u * groupFew > groupMeets || groupAnswers != 0u) ? kEach : g.frame->rays; }
+uint raysOfTile() { return g.frame->rays < kEach && ((g.frame->knobs & 1u) == 0u && 2u * groupFew > groupMeets || groupAnswers != 0u) ? kEach : g.frame->rays; }
 
 // A surface's other rays to `lamps`, of the `rays` that its tile asks. Its word of `width` then says how much light they stand for.
 // `behind`: by a kernel that asks what is opaque, `lets` being the glass's part.
 struct Found { float3 low, high, widths, met; };
-void askMore<let behind : bool>(int2 p, Surface s, Spot spot, uint lamps, uint rays, float3 light0, uint word, float3 lets, inout Found to) {
+struct FirstRay { float3 arrived, sent, width, met; };  // of each lamp, as Asked has them
+void askMore<let behind : bool, let has : bool = false>(int2 p, Surface s, Spot spot, uint lamps, uint rays, float3 light0, uint word, float3 lets, inout Found to, FirstRay found = {}) {
     ShadowFrame* f = g.frame;
     const uint share = shareOf(uint2(p)), first = firstOf(share, f->rays), asks = lamps & lightsOf(f, s.triangle) & askedAt(p);
     const bool known = (word & kWeighs) != 0u;  // it has asked more of other lamps, and the first ray's width is lost
@@ -315,7 +316,8 @@ void askMore<let behind : bool>(int2 p, Surface s, Spot spot, uint lamps, uint r
     for (uint j = 0; j < f->lamps; ++j) {
         if ((asks >> j & 1u) == 0u || !everFaces(f, j, spot)) continue;
         Asked o = {};
-        {   // the first ray, as csFirst found it
+        if (has) o.arrived = found.arrived[j], o.sent = found.sent[j], o.width = found.width[j], o.met = found.met[j];
+        else {   // the first ray, as csFirst found it
             const CastPoint a = pointFor(f, j, spot, pointOf(share, first));
             const Spot then = spotThen(f, spot, momentOf(a));
             float far, weight;
@@ -393,6 +395,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
     Pixel x = {};
     Surface front = {};
     Spot spot = {};
+    FirstRay ray = {};
     if (here) {
         x = pixelAt(p);
         if (x.count > 1u) InterlockedMax(groupRest, x.more + x.count - 1u);
@@ -429,6 +432,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
                     if (o.sent <= 0.0) continue;
                     light[j] = o.arrived / o.sent;
                     width[j] = o.met > 0.0 ? widthBy(o.width, 1.0) : 0.0;
+                    if (k == 0u) ray.arrived[j] = o.arrived, ray.sent[j] = o.sent, ray.width[j] = o.width, ray.met[j] = o.met;
                     if ((mine >> j & 1u) == 0u) continue;
                     of.low[j] = min(of.low[j], light[j]), of.high[j] = max(of.high[j], light[j]);
                     if (o.arrived > 0.0) lit |= 1u << j;
@@ -451,7 +455,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
     }
     if (lamps != 0u && x.count > 0u && f->rays < kEach) {
         for (uint k = 0; f->answers != 0u && k < x.count; ++k) if (answersLight(f, surfaceIn(x, p, k))) InterlockedOr(groupAnswers, 1u);
-        if (front.lit) countWindows(spot, widthOf(readBack(width, p)), lamps);
+        if (front.lit && (f->knobs & 1u) == 0u) countWindows(spot, widthOf(readBack(width, p)), lamps);
     }
     GroupMemoryBarrierWithGroupSync();
     if (lamps != 0u) {
@@ -463,6 +467,10 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
             if (asked == 0u) {
                 const float3 v = lightOf(ownLight(p, s.index));
                 if (f->sheer == 0u) of.low = min(of.low, v), of.high = max(of.high, v);
+                continue;
+            }
+            if (k == 0u && (f->knobs & 8u) == 0u) {
+                askMore<false, true>(p, s, spot, lamps, rays, lightOf(ownLight(p, s.index)), 0u, float3(1.0), of, ray);
                 continue;
             }
             if (k != 0u) spot = spotOf(f, id.xy, s);
@@ -854,12 +862,12 @@ void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         const float3 light = select(those(asked), sum / all, row.light);
         keepLight(p, index, packLight(light));
 
-        bool3 asks = those(asked) && width > 0.0 && rays < float(f->own);
+        bool3 asks = those(asked) && width > 0.0 && rays < float((f->knobs & 4u) != 0u ? 8u : f->own);
         if (!any(asks)) continue;
         asks = asks && those(lightsOf(f, surfaceIn(x, p, k).triangle));
         uint marks = 0u;
         for (int b = 0; b < 9; ++b) marks |= blockAt(clamp((p >> 2) + int2(b % 3, b / 3) - 1, 0, int2(blocksOf()) - 1)).seen;
-        if (many * f->rays >= kCalm) asks = asks && (high - low > 2e-3 || those(row.differ));
+        if ((f->knobs & 2u) != 0u || many * f->rays >= kCalm) asks = asks && (high - low > 2e-3 || those(row.differ));
         if (!any(asks)) continue;
         const bool some = (blockAt(p >> 2).seen & kSeenThrough) != 0u;
         uint o, n;
