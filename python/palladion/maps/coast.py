@@ -8,6 +8,8 @@ from pathlib import Path as File
 
 import numpy as np
 
+from .areas import area
+
 #: How far a coarse outline may be from the coast that it stands for, in degrees of latitude: 45 km.
 FAR = .4
 #: What the coast is made of while it is found out whose it is, in radii of the Earth.
@@ -93,11 +95,6 @@ def _made(op: str, *regions: Region, **kw) -> Region:
         i += {v.Close: 0, v.CubicTo: 3}.get(verb, 1)
     rings = [np.concatenate(r) for r in out]
     return [r for r in rings if len(r) > 2]
-
-
-def area(ring: np.ndarray) -> float:
-    x, y = (ring - ring[0]).T
-    return float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2
 
 
 def _box(rings: Region) -> np.ndarray:

@@ -1,71 +1,67 @@
 // What lies on the Earth under a map's outlines: a picture that covers it, or numbers on a grid in colours. The outlines go
-// through the map's formula (projection.py); this is that formula backwards, from a point of the map to its place, in the
+// through the map's formula (maps/projection.py); this is that formula backwards, from a point of the map to its place, in the
 // same order of its parts. The Earth's size may be anything from a ball in the frame to a street, and its bend from a globe's
 // to none, so lengths are measured from the place that is looked at and nothing large is taken from something large.
+// `charts` holds the flat maps themselves, written by maps/charts.py from the same formulas that the outlines go through.
 import palladion.shader;
 import numbers;
+import charts;
 
 static const float kPi = 3.14159265358979;
 
-// The view, from its trackers (world_map.py `state`).
+// The view, from its trackers (maps/ground.py `view_of`).
 struct EarthView {
     float2 middle;         // of the map, in its own coordinates
     float2 looked;         // the place looked at: longitude, the Earth's turn taken from it, and latitude
     float size, bend, cut; // of a radian there; k, 1 for a globe; the sheet's middle meridian
     float tilt, roll, eye, high; // the eye before the picture, and half the frame's height
-    float4 shares;         // of the flat maps in the sheet, the rest a globe's: equal earth, natural earth, winkel tripel, mollweide
-    float2 more;           // mercator, equirectangular
+    float4 shares, more;   // of the flat maps in the sheet, the rest a globe's
+    float4 about;          // of a map about a point: that point, how far from it the place looked at is drawn, and which way, east of north
     float left;            // the globe's
-    bool sheet;            // whether it is one, or a globe
+    bool sheet, point;     // whether it is one that a cut lays flat, or one about a point; else a globe
 
-    __init(float4 where, float4 scale, float4 leans, float4 shares, float2 lens) {
+    __init(float4 where, float4 scale, float4 leans, float4 about, float4 shares, float4 more, float2 lens) {
         middle = where.xy;
         looked = where.zw;
         size = scale.x;
         bend = scale.y;
         cut = scale.z;
         tilt = scale.w;
-        roll = leans.x;
-        more = leans.yz;
+        point = leans.z > 0.0;
+        roll = point ? leans.x - leans.y : leans.x;
         eye = lens.x;
         high = lens.y;
+        this.about = about;
         this.shares = shares;
-        const float laid = dot(shares, float4(1.0)) + leans.y + leans.z;
+        this.more = more;
+        const float laid = charts_all(shares, more);
         left = max(1.0 - laid, 0.0);
-        sheet = laid > 0.0;
+        sheet = laid > 0.0 && !point;
     }
 };
 
 float held(float v, float lo, float hi) { return min(max(v, lo), hi); }
 
-float2 chart(EarthView v, float2 q) {
-    const float x = q.x, y = q.y, c = cos(y), s = sin(y);
-    float2 at = v.left * float2(x * c, y);
-    if (v.shares.x > 0.0) {
-        const float t = asin(held(0.8660254037844386 * s, -1.0, 1.0)), t2 = t * t, t6 = t2 * t2 * t2;
-        const float slope = 1.340264 + 3.0 * -0.081106 * t2 + t6 * (7.0 * 0.000893 + 9.0 * 0.003796 * t2);
-        at += v.shares.x * float2(x * cos(t) / (0.8660254037844386 * slope), t * (1.340264 + -0.081106 * t2 + t6 * (0.000893 + 0.003796 * t2)));
+float2 chart(EarthView v, float2 q) { return v.left * float2(q.x * cos(q.y), q.y) + charts_at(v.shares, v.more, q); }
+
+// How far from its middle a map about a point draws what is `c` radians away.
+float away(EarthView v, float c) { return v.left * c + charts_away(v.shares, v.more, c); }
+
+// The place that lies there on a map about a point: `E`, `N` and `Z` are its way from the place looked at, eastwards and northwards by the middle's own
+// directions carried there, and up. All but `H` are as small as the bend is.
+float2 place_about(EarthView v, float k, float E, float N, float Z) {
+    const float a = k * v.about.z, sw = sin(v.about.w), cw = cos(v.about.w), sa = sin(a), ca = cos(a);
+    const float A = E * sw + N * cw, B = E * cw - N * sw;
+    const float H = Z * ca - A * sa, S = Z * sa + A * ca;
+    const float want = atan2(sqrt(S * S + B * B), H) / k, w = v.about.w + atan2(B, S), end = charts_reach(v.shares, v.more);
+    float c = clamp(want, 0.0, end);
+    for (int i = 0; i < 8; ++i) {
+        const float s = c > 0.5 * end ? -2e-3 : 2e-3, here = away(v, c);
+        c = clamp(c + clamp((want - here) * s / (abs(away(v, c + s) - here) > 1e-7 ? away(v, c + s) - here : s), -0.6, 0.6), 0.0, end);
     }
-    if (v.shares.y > 0.0) {
-        const float q2 = y * y, q4 = q2 * q2;
-        at += v.shares.y * float2(x * (0.8707 - 0.131979 * q2 + q4 * (-0.013791 + q4 * (0.003971 * q2 - 0.001529 * q4))),
-                                  y * (1.007226 + q2 * (0.015085 + q4 * (-0.044475 + 0.028874 * q2 - 0.005916 * q4))));
-    }
-    if (v.shares.z > 0.0) {
-        const float d = acos(held(c * cos(x * 0.5), -1.0, 1.0)), n = d > 1e-3 ? d / max(sin(d), 1e-6) : 1.0 + d * d / 6.0;
-        at += v.shares.z * float2(x * (1.0 / kPi) + c * sin(x * 0.5) * n, (y + s * n) * 0.5);
-    }
-    if (v.shares.w > 0.0) {
-        const float a = abs(y) * (2.0 / kPi);
-        float t = y * (0.7854 + a * a * (-0.05 + 0.2646 * a));
-        for (int i = 0; i < 3; ++i) t -= (2.0 * t + sin(2.0 * t) - kPi * s) / max(2.0 + 2.0 * cos(2.0 * t), 1e-3);
-        at += v.shares.w * float2(x * (2.0 * 1.4142135623731 / kPi) * cos(t), 1.4142135623731 * sin(t));
-    }
-    if (v.more.x > 0.0) {
-        const float m = held(y, -1.460840583919254, 1.460840583919254);
-        at += v.more.x * float2(x, log(max(tan(kPi * 0.25 + m * 0.5), 1e-6)));
-    }
-    return at + v.more.y * float2(x, y);
+    const float so = sin(v.about.y), co = cos(v.about.y), sc = sin(c), cc = cos(c);
+    const float east = sin(w) * sc, on = cc * co - so * sc * cos(w), up = so * cc + co * sc * cos(w);
+    return float2(v.about.x + atan2(east, on), atan2(up, sqrt(east * east + on * on)));
 }
 
 // The place under a point of the picture, by up to `rounds` steps from `from`; beyond the horizon the horizon's.
@@ -84,6 +80,7 @@ float2 place(EarthView v, float2 at, float2 from, int rounds) {
     const float ahead = ct * on.y - st * on.z, back = -st * q;
     const float E = curve * (cr * on.x - sr * ahead) - sr * back, N = curve * (sr * on.x + cr * ahead) + cr * back;
     const float Z = curve * (st * on.y + ct * on.z) + (1.0 - q) + q * ct;
+    if (v.point) return place_about(v, k, E, N, Z);
     const float2 looked = float2(v.looked.x - v.cut, v.looked.y), first = float2(looked.x - 2.0 * kPi * floor(looked.x / (2.0 * kPi) + 0.5), looked.y);
     const float2 sheet0 = v.sheet ? chart(v, first) : float2(0.0);
     const float beta = v.sheet ? k * sheet0.y : v.looked.y, sb = sin(beta), cb = cos(beta);
@@ -94,7 +91,8 @@ float2 place(EarthView v, float2 at, float2 from, int rounds) {
     const float c = cos(beta + rise);
     const float2 want = float2(sheet0.x * c / max(cb, 1e-6) + aside_by * c / k, sheet0.y + rise / k);
     // The place that lies there on the sheet.
-    const float top = v.more.x < 0.999 ? kPi * 0.5 : 1.460840583919254, e = 2e-3;
+    const float2 ends = charts_ends(v.shares, v.more);
+    const float e = 2e-3;
     float2 g = rounds < 8 ? from : float2(held(want.x, -3.0, 3.0), held(want.y, -1.3, 1.3));
     float most = 0.5;
     for (int i = 0; i < clamp(rounds, 1, 8); ++i) {
@@ -105,7 +103,7 @@ float2 place(EarthView v, float2 at, float2 from, int rounds) {
         const float d = ex.x * ey.y - ey.x * ex.y, by = 1.0 / (abs(d) > 1e-4 ? d : 1e-4);
         if (i > 3) most *= 0.4;
         g.x = held(g.x + held((off.x * ey.y - off.y * ey.x) * by, -1.0, 1.0), -kPi, kPi);
-        g.y = held(g.y + held((off.y * ex.x - off.x * ex.y) * by, -most, most), -top, top);
+        g.y = held(g.y + held((off.y * ex.x - off.x * ex.y) * by, -most, most), ends.x, ends.y);
     }
     return g;
 }
@@ -117,6 +115,8 @@ struct Footprint {
         at = place(v, p.position, float2(0.0), 8);
         x = place(v, p.position + p.positionX, at, 2) - at;
         y = place(v, p.position + p.positionY, at, 2) - at;
+        x.x -= 2.0 * kPi * round(x.x / (2.0 * kPi));
+        y.x -= 2.0 * kPi * round(y.x / (2.0 * kPi));
         at.x += v.sheet ? v.cut : 0.0;
     }
 };
@@ -151,7 +151,7 @@ float2 eased(float2 f) { return 0.5 * f * (1.0 + f * (3.0 - 2.0 * f)); }
 // A picture that covers the Earth from 180 degrees west, or a part of it, `box`.
 struct EarthPicture : IPaint {
     struct Params {
-        float4 place, scale, leans, shares;  // EarthView's
+        float4 place, scale, leans, about, shares, more;  // EarthView's
         float2 lens;
         [Color] Tex2D picture;
         Sampler s;
@@ -167,7 +167,7 @@ struct EarthPicture : IPaint {
     }
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
-        const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.shares, p.lens), at);
+        const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.about, p.shares, p.more, p.lens), at);
         const float2 uv = in_box(p.box, f.at);
         const Looks l = Looks(step_in_box(p.box, f.x) * p.texels, step_in_box(p.box, f.y) * p.texels);
         const float level = log2(max(l.least, 1e-6));
@@ -183,7 +183,7 @@ struct EarthPicture : IPaint {
 // and eastern third, each with `pad` texels of its neighbours at both sides, so that grey takes a third of the room.
 struct EarthRelief : IPaint {
     struct Params {
-        float4 place, scale, leans, shares;
+        float4 place, scale, leans, about, shares, more;
         float2 lens;
         Tex2D picture;
         Sampler s;
@@ -206,7 +206,7 @@ struct EarthRelief : IPaint {
     }
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
-        const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.shares, p.lens), at);
+        const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.about, p.shares, p.more, p.lens), at);
         const float2 uv = in_box(p.box, f.at);
         const Looks l = Looks(step_in_box(p.box, f.x) * p.texels, step_in_box(p.box, f.y) * p.texels);
         const float level = log2(max(l.least, 1e-6));
@@ -229,7 +229,7 @@ struct EarthRelief : IPaint {
 // Numbers on a grid of meridians and parallels, in degrees, in the colours of a palette (numbers.slang).
 struct EarthNumbers : IPaint {
     struct Params {
-        float4 place, scale, leans, shares;
+        float4 place, scale, leans, about, shares, more;
         float2 lens;
         Field2<float> numbers, shown, numbers4, shown4, numbers16, shown16;  // by longitude and latitude, and coarser copies (coarser.py)
         [Color] Tex2D palette;
@@ -246,7 +246,7 @@ struct EarthNumbers : IPaint {
 
     static float4 eval(Params p, PaintPoint at, uint seed) {
         const NumberColours c = { p.palette, p.s, p.span, p.steps, p.lines, p.ink, p.ink_opacity, p.width, p.holes, p.missing, p.nearest };
-        const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.shares, p.lens), at);
+        const Footprint f = Footprint(EarthView(p.place, p.scale, p.leans, p.about, p.shares, p.more, p.lens), at);
         const float deg = 180.0 / kPi;
         const float2 cell = p.numbers.step;
         const int2 count = p.numbers.count;

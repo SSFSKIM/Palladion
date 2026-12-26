@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
-from palladion.maps import areas, atlas, looking
+from palladion.maps import areas, atlas, charts, looking
 from palladion.maps import projection as pr
 from palladion.maps.marks import Way
 from palladion.mobject import RecordedBoxes, using_measure_provider
@@ -42,19 +42,19 @@ def test_a_place_is_a_name_or_a_latitude_and_a_longitude() -> None:
         P.Place("Seoul", lat=1, lon=2)
 
 
-@pytest.mark.parametrize("name", pr.FLAT_MAPS)
+@pytest.mark.parametrize("name", charts.SHEETS)
 def test_a_flat_projection_is_upright_and_even(name) -> None:
-    f = pr.FLAT_MAPS[name]
+    f = charts.MAPS[name]
     lat = np.linspace(-1.3, 1.3, 27)
     a, b = f(np.full_like(lat, 1.0), lat)
     assert (np.diff(b) > 0).all() and (a > 0).all()
     assert np.allclose(f(-np.full_like(lat, 1.0), lat)[0], -a) and np.allclose(f(np.full_like(lat, 1.0), -lat)[1], -b)
-    assert pr.back(name, *map(float, f(1.0, .5))) == pytest.approx((1.0, .5), abs=1e-9)
+    assert f.back(*f(1.0, .5)) == pytest.approx((1.0, .5), abs=1e-9)
 
 
 def test_equal_area_maps_keep_areas() -> None:
-    for name in ("equal earth", "mollweide"):
-        f, h = pr.FLAT_MAPS[name], 1e-4
+    for name in ("equal earth", "mollweide", "gall peters", "sinusoidal"):
+        f, h = charts.MAPS[name], 1e-4
         for lat in (0.0, .5, 1.0, 1.3):
             x, y = (np.subtract(f(1 + h, lat), f(1 - h, lat)), np.subtract(f(1.0, lat + h), f(1.0, lat - h)))
             area = abs(x[0] * y[1] - x[1] * y[0]) / (4 * h * h) / math.cos(lat)

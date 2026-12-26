@@ -7,11 +7,10 @@ import math
 
 import numpy as np
 
-from palladion.core import MappedPath
 from palladion.ir import schema_fb as fb
 
 from . import projection as pr
-from .areas import Lines, ball
+from .areas import Lines, area, ball, inside
 
 _V = fb.PathVerb
 
@@ -33,18 +32,20 @@ def _width(facing):
     return pr.where(facing >= 0, pr.least(.3 + 4 * facing, 1.0), 0.0)
 
 
-def globe_rows(lines: Lines) -> np.ndarray:
+def _clear(view: pr.View, cap: tuple, r, closed: bool):
+    """Whether the cap of a line, its middle and the cosine of its size, doesn't hold the place opposite to the eye, or there is none. An open line may."""
+    return True if not closed else (pr._dot(cap, view.opposite) < r) | (pr._dot(view.opposite, view.opposite) < .5)
+
+
+def globe_rows(lines: Lines, stretch=None) -> np.ndarray:
     """What the points of a map that is a globe all the time bring: the place, its detail, the coarser place (which lies on
     the straight way through the Earth, as the coarser line is drawn) and the cap that holds its ring."""
     caps = np.repeat(lines.caps, lines.count, axis=0)
-    return _finite(np.c_[ball(lines.at), lines.detail, ball(lines.whence), caps[:, :3], np.cos(np.minimum(caps[:, 3], math.pi))])
+    detail = lines.detail if stretch is None else lines.detail * stretch(lines.at)
+    return _finite(np.c_[ball(lines.at), detail, ball(lines.whence), caps[:, :3], np.cos(np.minimum(caps[:, 3], math.pi))])
 
 
-def on_globe(lines: Lines, view: pr.View, **kw) -> MappedPath:
-    return MappedPath(verbs_of(lines.starts, lines.closed), globe_rows(lines), *globe_formula(view), **kw)
-
-
-def globe_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
+def globe_formula(view: pr.View, frame: pr.View | None = None, closed: bool = True) -> tuple:
     """Where a point is, by the view of an instant, and whether it is there, by the view of the frame: a line has the same
     points at the opening of the shutter and at its close."""
     frame = frame or view
@@ -63,6 +64,98 @@ def globe_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
     return place, keep
 
 
+#: How far the edge of what is cut out of a land round the place opposite to a map's middle is from it, in radians.
+_HOLE = 1e-4
+
+
+def about_points(lines: Lines, middles: list) -> Lines:
+    """Closed lines as a map about any of the points `middles` has them. A ring round a pole goes round once. Land that holds the place opposite to a middle has
+    a hole there: nothing on a globe, and on the flat map the whole edge, up to which that land goes."""
+    if not lines.closed or not len(lines):
+        return lines
+    turns = lines.turns if lines.turns is not None else np.zeros(len(lines), bool)
+    count, keep = lines.count.copy(), np.ones(len(lines.at), bool)
+    for k in np.flatnonzero(turns):  # there twice, and then the way to the pole and back (areas.Areas.rings)
+        count[k] = (count[k] - 3) // 2
+        keep[lines.starts[k] + count[k]:lines.starts[k + 1]] = False
+    parts, starts = [(lines.at[keep], lines.detail[keep], lines.whence[keep])], np.r_[0, np.cumsum(count)]
+    out = Lines(*parts[0], starts, True, np.zeros(len(count), bool))
+    more = []
+    for lon, lat in middles:
+        there = np.array([pr.turned(lon + math.pi), -lat])
+        round_ = 0.0
+        for k in np.flatnonzero(np.arccos(np.clip(out.caps[:, :3] @ ball(there), -1, 1)) <= out.caps[:, 3] + 1e-6):
+            ring = out.at[starts[k]:starts[k + 1]]
+            if turns[k]:
+                pole = lines.at[lines.starts[k + 1] - 1, 1]
+                end = ring[0, 0] + math.copysign(2 * math.pi, lines.at[lines.starts[k + 1] - 3, 0] - ring[0, 0])
+                ring = np.r_[ring, [[end, ring[0, 1]], [end, pole], [ring[0, 0], pole]]]
+            if inside(np.degrees([there]), [Lines(ring, np.zeros(len(ring)), ring, np.array([0, len(ring)]))])[0]:
+                round_ += math.copysign(1, area(ring))
+        if round_:
+            t = np.linspace(0, 2 * math.pi, 240, endpoint=False) * -np.sign(round_)
+            e, n = (np.array(w) for w in pr.across(*there))
+            d = math.cos(_HOLE) * ball(there) + math.sin(_HOLE) * (np.cos(t)[:, None] * e + np.sin(t)[:, None] * n)
+            at = np.c_[np.arctan2(d[:, 1], d[:, 0]), np.arcsin(np.clip(d[:, 2], -1, 1))]
+            more.append((at, np.full(len(at), np.inf), at))
+    if not more:
+        return out
+    parts += more
+    return Lines(*(np.concatenate(c) for c in zip(*parts)), np.r_[starts, starts[-1] + np.cumsum([len(m[0]) for m in more])], True, np.zeros(len(count) + len(more), bool))
+
+
+def point_formula(view: pr.View, frame: pr.View | None = None, closed: bool = True) -> tuple:
+    """As `globe_formula`, of a map about a point, whose ball opens from the place opposite to its middle."""
+    frame = frame or view
+
+    def place(nx, ny, nz, detail, cx, cy, cz, *_):
+        g = _grown(view, detail, pr.how_fine(view, 2 - 2 * pr._dot((nx, ny, nz), view.look)))
+        n, beyond = pr.laid(view, [c + (n - c) * g for n, c in zip((nx, ny, nz), (cx, cy, cz))])
+        x, y, here = pr.seen(view, n)
+        return x, y, pr.where(beyond > -2 * _HOLE, 0.0, _width(here))
+
+    def keep(nx, ny, nz, detail, cx, cy, cz, mx, my, mz, r):
+        fine = pr.how_fine(frame, 2 - 2 * pr._dot((nx, ny, nz), frame.look))
+        near = pr._dot((mx, my, mz), frame.e) > frame.edge * r - frame.side * np.sqrt(pr.most(1 - r * r, 0.0))
+        return pr.where(pr.where(frame.k > 1 - 1e-9, near, _clear(frame, (mx, my, mz), r, closed)), detail - fine, -1.0)
+
+    return place, keep
+
+
+def both_rows(lines: Lines, stretch, cuts, middles) -> tuple[np.ndarray, np.ndarray]:
+    """What the points of a film with flat maps of both kinds bring: `sheet_rows`', and last whether a line is a sheet's (1), a map's about a point (2) or both's (0)."""
+    data, starts = sheet_rows(lines, stretch, cuts)
+    other = about_points(lines, middles)
+    turns = lines.turns if lines.turns is not None else np.zeros(len(lines), bool)
+    data = np.c_[data, np.zeros(len(data))]
+    data[:starts[len(lines)], -1] = np.repeat(turns, lines.count)
+    own = np.r_[turns, np.ones(len(other) - len(lines), bool)]  # what it has otherwise
+    if not own.any():
+        return data.astype(np.float32), starts
+    k = np.repeat(own, other.count)
+    count = other.count[own]
+    one = Lines(other.at[k], other.detail[k], other.whence[k], np.r_[0, np.cumsum(count)], lines.closed, np.zeros(len(count), bool))
+    more, _ = sheet_rows(one, stretch, [])
+    return np.concatenate([data, np.c_[more, np.full(len(more), 2)]]).astype(np.float32), np.r_[starts, starts[-1] + np.cumsum(count)]
+
+
+def both_formula(view: pr.Both, frame: pr.Both | None = None, closed: bool = True) -> tuple:
+    frame = frame or view
+    (sheet, on), (point, near) = sheet_formula(view.sheet, frame.sheet, closed), point_formula(view.point, frame.point, closed)
+
+    def as_point(lon, lat, detail, clon, clat, mid, half, nx, ny, nz, mx, my, mz, r):
+        return nx, ny, nz, detail, *pr.direction(clon, clat), mx, my, mz, r
+
+    def place(*row):
+        return tuple(pr.where(view.which > 0, b, a) for a, b in zip(sheet(*row[:-1]), point(*as_point(*row[:-1]))))
+
+    def keep(*row):
+        *row, kind = row
+        return pr.where(frame.which > 0, pr.where((row[6] > 0) & (abs(kind - 1) > .5), near(*as_point(*row)), -1.0), pr.where(kind < 1.5, on(*row), -1.0))
+
+    return place, keep
+
+
 def sheet_rows(lines: Lines, stretch=None, cuts=None) -> tuple[np.ndarray, np.ndarray]:
     """What the points of a map that is flat at some time bring, and where its lines start: the longitude and latitude, the
     detail, the coarser place's, the middle of the line's longitudes and half their width, the direction on the Earth and the
@@ -76,7 +169,7 @@ def sheet_rows(lines: Lines, stretch=None, cuts=None) -> tuple[np.ndarray, np.nd
         twice &= np.any([np.abs(pr.turned(spans[:, 0] - c)) + spans[:, 1] > math.pi - .12 for c in cuts], axis=0)
     caps = np.c_[lines.caps[:, :3], np.cos(np.minimum(lines.caps[:, 3], math.pi))]
     n = ball(lines.at)
-    detail = lines.detail if stretch is None else lines.detail * stretch(lines.at[:, 1])
+    detail = lines.detail if stretch is None else lines.detail * stretch(lines.at)
 
     def rows(which, sign):
         k = np.repeat(which, count)
@@ -88,7 +181,7 @@ def sheet_rows(lines: Lines, stretch=None, cuts=None) -> tuple[np.ndarray, np.nd
     return _finite(data), np.r_[0, np.cumsum(np.r_[count, count[twice]])]
 
 
-def sheet_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
+def sheet_formula(view: pr.View, frame: pr.View | None = None, closed: bool = True) -> tuple:
     frame = frame or view
     whole = view.k > 1 - 1e-9  # a ball: nothing is cut
 
@@ -110,7 +203,7 @@ def sheet_formula(view: pr.View, frame: pr.View | None = None) -> tuple:
         near = pr._dot((mx, my, mz), frame.behind) > frame.edge * r - frame.side * np.sqrt(pr.most(1 - r * r, 0.0))
         # Of a sheet, not what lies round the place opposite, which would close round the disc; the second copy only while
         # the edge divides the line.
-        divided = ((half > 0) | (abs(pr.turned(mid - frame.cut)) - half > math.pi)) & (pr._dot((mx, my, mz), frame.opposite) < r)
+        divided = ((half > 0) | (abs(pr.turned(mid - frame.cut)) - half > math.pi)) & _clear(frame, (mx, my, mz), r, closed)
         return pr.where(pr.where(ball_, near & (half > 0), divided), detail - fine, -1.0)
 
     return place, keep
@@ -123,13 +216,15 @@ def sea_rows(flat: bool) -> np.ndarray:
     """The edge of the sea. The horizon's points: each its place on it, from -1 to 1 with 0 at the place of the horizon that is
     nearest to what is looked at. `flat`: before them the sheet's own edge, up its right side, back along its top, down its left side and
     along its foot: for each point which side (1 right, -1 left, else 0), top or foot (1, -1, else 0), and how far along, from -1 to 1
-    with 0 where it passes nearest to the place opposite to the eye; the horizon's have 0 for both."""
+    with 0 where it passes nearest to the place opposite to the eye; the horizon's have 0 for both. Last, how far along the whole edge, for a map about a point."""
     t = (np.arange(2 * SIDE) + .5) / SIDE - 1
     if not flat:
         return t[:, None].astype(np.float32)
     up, over = np.linspace(-1, 1, 2 * SIDE), np.linspace(-1, 1, 2 * CAP)
     n, m = np.zeros(2 * SIDE), np.zeros(2 * CAP)
-    return np.concatenate([np.c_[n + 1, n, up], np.c_[m, m + 1, -over], np.c_[n - 1, n, -up], np.c_[m, m - 1, over], np.c_[n, n, t]]).astype(np.float32)
+    rows = np.concatenate([np.c_[n + 1, n, up], np.c_[m, m + 1, -over], np.c_[n - 1, n, -up], np.c_[m, m - 1, over], np.c_[n, n, t]])
+    ends = 4 * SIDE + 4 * CAP
+    return np.c_[rows, np.r_[(np.arange(ends) + .5) / ends * 2 - 1, t]].astype(np.float32)
 
 
 def sea_starts(flat: bool) -> np.ndarray:
@@ -145,10 +240,13 @@ def _along(u, middle, end, near):
     return middle + pr.where(u > 0, end - middle, end + middle) * f
 
 
-def sea_formula(view: pr.View, flat: bool):
+def sea_formula(view, flat: bool):
     """The sea is what the sheet's edge holds, thrown on the horizon where it is behind the ball. That goes round the disc while
     the sheet doesn't reach the place opposite to the eye. When it does, its edge goes round what isn't there, a hole in the whole disc,
     which then is there too."""
+    if isinstance(view, pr.Both):
+        a, b = sea_formula(view.sheet, flat), sea_formula(view.point, flat)
+        return lambda *row: tuple(pr.where(view.which > 0, q, p) for p, q in zip(a(*row), b(*row)))
     view = view._replace(out=0)
     # Two directions across the way to the eye: the first towards what is looked at.
     e, n = view.e, view.look
@@ -173,7 +271,15 @@ def sea_formula(view: pr.View, flat: bool):
     x0, lat0, there, step = view.under
     whole = pr.where(ball, 1.0, there)  # whether the whole disc is there
 
-    def edge(side, cap, u):
+    def edge_about(u):
+        """The edge of a map about a point, a circle round it."""
+        o, east, north = view.o
+        a = view.k * pr.spread(view.shares, pr.reach_of(view.shares))
+        t = x0 - _along(u, 0.0, math.pi, abs(a - lat0))
+        c, s, ct, st = np.cos(a), np.sin(a), np.cos(t), np.sin(t)
+        return [c * p + s * (ct * q + st * r) for p, q, r in zip(o, north, east)]
+
+    def edge_sheet(side, cap, u):
         near = 2 * abs(np.sin(step * (side * math.pi - x0) / 2) * np.cos(lat0))  # round the ball
         lat = pr.where(side != 0, _along(u, pr.held(lat0, -1.55, 1.55), math.pi / 2, near), cap * (math.pi / 2))
         x = pr.where(side != 0, side * math.pi, _along(u, pr.held(x0, -3.1, 3.1), math.pi, 2 * abs(cap * (math.pi / 2) - lat0)))
@@ -181,7 +287,10 @@ def sea_formula(view: pr.View, flat: bool):
         b = view.k * b
         c = np.cos(b)
         t = pr.held(view.k * a / pr.where(abs(c) > 1e-6, c, 1e-6), pr.LAP - math.pi, math.pi - pr.LAP)
-        n = c * np.sin(t), np.sin(b), c * np.cos(t)
+        return c * np.sin(t), np.sin(b), c * np.cos(t)
+
+    def edge(side, cap, u, along):
+        n = edge_about(along) if view.o else edge_sheet(side, cap, u)
         cs = pr._dot(n, e)
         w = [q - cs * r for q, r in zip(n, e)]  # its way out from the eye's own: exact beside the place opposite too
         by = view.side / np.sqrt(pr.most(pr._dot(w, w), 1e-20))

@@ -28,7 +28,7 @@ from . import looking, marks, outline
 from . import projection as pr
 from .areas import Areas, Lines, ball, net
 from .coloring import Data
-from .ground import GroundPicture, _Relief, ground_of
+from .ground import GroundPicture, _Relief, ground_of, maps_for
 from .lands import Lands
 from .looking import Aim, share
 from .marks import MapLabel, MapPin, MapPoint, Way
@@ -102,7 +102,7 @@ class Route(MapPath):
     def _still(self) -> list[np.ndarray]:
         """What of it can be seen as it stands: its pieces between horizons and the map's edges."""
         view, x0, y0 = self.on._still()
-        rows = self.way.rows(bool(view.shares)).T.astype(float)
+        rows = self.way.rows(bool(view.shares) and not view.o).T.astype(float)
         x, y, wide = marks.route_formula(view, self.way, 0.0, 1.0, lambda x, y: (x + x0, y + y0), _moved(self.on._inside(True), x0, y0))(*rows)
         cuts = np.flatnonzero(np.diff((wide > 0).astype(int)) | (np.diff(rows[1]) != 0)) + 1
         return [np.c_[a, b] for a, b, w in zip(np.split(x, cuts), np.split(y, cuts), np.split(wide, cuts)) if w[0] > 0 and len(a) > 1]
@@ -126,7 +126,7 @@ class Route(MapPath):
     def _hand_over(self) -> None:
         super()._hand_over()
         now = self.on._ready()
-        rows = self.way.rows(bool(now[0].shares))
+        rows = self.way.rows(isinstance(now[0], pr.Both) or bool(now[0].shares) and not now[0].o)
         self._take(marks.route_verbs(rows), rows, (marks.route_formula(now[0], self.way, *(t.value for t in self.drawn), lambda x, y: self.on._placed(x + now[1], y + now[2])[:2],
                                                                        _moved(self.on._inside(), *now[1:])),))
 
@@ -193,7 +193,7 @@ class _Shared:
     def __init__(self):
         self.map: WorldMap | None = None  # itself, for a stand-in of it that answers a read after a play
         self.marks: list[tuple] = []     # what stands on the map: two trackers and the place they are of
-        self.flats: set[str] = set()     # every flat map it is ever seen as
+        self.flats: list[str] = []       # every flat map it is ever seen as
         self.views: list[dict] = []      # the views it is ever seen in, and some on the way between them
         self.last: dict = {}             # the numbers of the latest
         self.now: tuple | None = None    # the numbers every outline reads, once the scene is handed over
@@ -206,11 +206,13 @@ class WorldMap(Landed, Layer):
         scene.play(world["Korea"].animate.set_fill(P.RED))
         scene.play(world.animate.set(look_at="Korea", zoom=1), run_time=4)
 
-    `projection`: "globe", "equal earth", "natural earth", "winkel tripel", "mollweide", "mercator" or "equirectangular".
+    `projection`: "globe"; whole maps: "equal earth", "natural earth", "robinson", "winkel tripel", "mollweide", "mercator", "miller", "gall peters", "sinusoidal",
+    "equirectangular"; about a point, `middle="Seoul"` or, left out, the north pole: "azimuthal equidistant" (how far a place is from there), "azimuthal equal area",
+    "stereographic", "gnomonic"; or your own formula, `P.Projection`.
     `look_at`: a country, a group of them ("Asia", "European Union"), a `P.Place`, a list of these, or "world"; `zoom` 1 fills
     the room with that. `tilt` leans the view back, `roll` turns it, `turn` turns the Earth about its axis (radians, eastwards).
-    `middle` is the longitude in the middle of a flat map, in degrees, or what stands there; left out, 0, or the middle of the
-    region. `region`: the lands that are drawn; left out, all. `lands`: lands of your own, `P.Lands`, instead of the countries, on an Earth that has no others;
+    `middle` is where a flat map is true, `look_at` what stands in the frame: the longitude in its middle, in degrees, or what stands there; left out, 0, or the
+    middle of the region. Of a map about a point it is that point; a longitude alone is the north pole with that longitude below it. `region`: the lands that are drawn; left out, all. `lands`: lands of your own, `P.Lands`, instead of the countries, on an Earth that has no others;
     `region=P.Lands(...)` draws nothing but these. `borders_by`: in whose eyes borders are drawn ("France"), or "control", by who holds what;
     left out, as most states recognise them. Disputed ones are dashed (`disputed`). All of the view is given
     later by `set`, still or in motion: `world.animate.set(projection="globe")`."""
@@ -303,16 +305,8 @@ class WorldMap(Landed, Layer):
     def _lit(self) -> dict:
         """The light on a globe and the air round it: gradients over its disc, that go as the ball opens into a flat map, and the
         light also as one comes near, where a small part of the ball is lit evenly."""
-        v = {n: t.node.read("value", 0) for n, t in self.state.items()}
-        k = 1.0
-        for n in pr.FLAT_MAPS:
-            k = k - v[share(n)]
-        r = v["size"] / pr.most(k, .01)
-        round_ = ValueTracker(_step(k, .72, .98))
-        near = ValueTracker(round_.value * (1 - _step(r, 5.0, 16.0)))
-        size = ValueTracker(r)
-        edge = ValueTracker(round_.value * (1 - _step(r, 14.0, 34.0)))
-        self._light = [round_, near, size, edge]
+        self._light = round_, near, size, edge = [ValueTracker(0) for _ in range(4)]
+        self._set_light()
         b, n, r = round_.value, near.value, size.value
         over = 1 + AIR / r  # how much larger than the ball the air is, seen from here
         inside = .34 / (r + .34)
@@ -326,6 +320,15 @@ class WorldMap(Landed, Layer):
             shade=RadialGradient({at_: (c, n) for at_, c in falls}, focus=.62 * UL, mix="linear"),
             air=RadialGradient({0: (deep, within), 1 / over - .002: (deep, within), 1 / over: ("#7db6f5", .42 * thin * b), .6 / over + .4: ("#5a97e0", .13 * thin * b), 1: ("#4a86d8", 0)}),
             rim=RadialGradient({0: ("#8cc4ff", 0), 1 - inside: ("#8cc4ff", 0), 1: ("#9ccfff", .3 * edge.value)}, center=(.03, -.03)))
+
+    def _set_light(self) -> None:
+        v = {n: t.node.read("value", 0) for n, t in self.state.items()}
+        k = 1.0
+        for w in looking.shares_of(v).values():
+            k = k - w
+        r = v["size"] / pr.most(k, .01)
+        for tracker, value in zip(self._light, (_step(k, .72, .98), self._light[0].value * (1 - _step(r, 5.0, 16.0)), r, self._light[0].value * (1 - _step(r, 14.0, 34.0)))):
+            tracker.node.value = fold(value), 0.0
 
     # -- its lands ------------------------------------------------------------------------------------------------------
     def _whole_earth(self, what: str, **style) -> MapPath:
@@ -399,8 +402,9 @@ class WorldMap(Landed, Layer):
             self._put_in(part, self.lakes if self.lakes in self._earth._submobjects else self.borders)
             return part
         said = ground_of(ground)
-        part = self._whole_earth("the ground", fill_color=said.paint(self), fill_opacity=1, stroke_width=0, stroke_opacity=0)
-        part._said = said
+        paint = said.paint(self)
+        part = self._whole_earth("the ground", fill_color=paint, fill_opacity=1, stroke_width=0, stroke_opacity=0)
+        part._said, part._laid_by = said, paint
         if not self._grounds:  # a land is under the ground from here on, and its own drawing empty until it has a colour
             self._before = tuple(self._of)
             self._emptied = MapPath("the land", self, lambda: _joined([self.atlas.rings(c) for c in self._before]), fill_color=self._colors["land"],
@@ -473,17 +477,30 @@ class WorldMap(Landed, Layer):
         return None if at.town(place) else next(((p.atlas, c) for p in reversed(self._laid) if (c := p._known(place))), None)
 
     def _numbers(self, said: dict) -> dict:
-        middle = 0 if said["middle"] is None and self.region is None else self.region if said["middle"] is None else said["middle"]
-        if not isinstance(middle, (int, float)):
-            here = self._places(middle)
+        middle = self.region if said["middle"] is None else said["middle"]
+        about = 0.0, math.pi / 2  # a map about a point: the north pole, with the meridian of 0 degrees below it
+        if middle is None:
+            middle = 0.0
+        elif isinstance(middle, (int, float)):
+            about = math.radians(middle), math.pi / 2
+        elif (here := self._places(middle)) is None:
+            raise ValueError(f"middle={middle!r}: a place or a land, or a longitude in degrees")
+        else:
+            if isinstance(middle, (str, Place)) and self._sought(middle) is None:  # a town, to the point
+                here = np.array([self._spot(middle)])
             c = ball(here).sum(0)
-            middle = math.degrees(math.atan2(c[1], c[0]))
+            about = float(pr.turned(math.atan2(c[1], c[0]))) if math.hypot(c[0], c[1]) > 1e-9 else float(here[0, 0]), math.atan2(c[2], math.hypot(c[0], c[1]))
+            middle = math.degrees(about[0])
         aim = Aim(said["projection"], self._places(said["look_at"]), said["zoom"], said["tilt"], said["roll"], said["turn"],
-                  math.radians(middle), said["radius"], said["room"], self._frame, said.get("_size"))
-        out = looking.numbers(aim)
-        if aim.flat:
-            self._shared.flats.add(aim.projection)
-        return out
+                  math.radians(middle), about, said["radius"], said["room"], self._frame, said.get("_size"))
+        out, known = looking.numbers(aim), self._shared
+        if aim.flat and aim.projection not in known.flats:
+            known.flats.append(aim.projection)
+            for v in (*known.views, known.last):
+                v.setdefault(share(aim.projection), 0.0)
+            if "state" in known.map.__dict__:
+                known.map.state[share(aim.projection)] = ValueTracker(0.0)
+        return out | {share(n): out.get(share(n), 0.0) for n in known.flats}
 
     def set(self, **said):
         """Gives the map another view, at once or in motion. `along=route`: in motion it goes along the route from its first place to its
@@ -532,19 +549,21 @@ class WorldMap(Landed, Layer):
             self._began = began = (*began[:2], way)
         before, first, _ = began
         real.said = self.said = {**real.said, **said}
-        flats = set(self._shared.flats)
+        flats = len(self._shared.flats)
         to, known = self._numbers(self.said), self._shared
         if way is not None and is_view(self):
             self._holds(way, first, to)
         known.views += looking.sampled(first, to, before, self.said["projection"], self._frame, way and way.way) if is_view(self) else [to]
         known.last = to
         real._keep_in_room()
-        if known.flats != flats:  # what stands on it is now also seen on this flat map
+        if len(known.flats) != flats:  # what stands on it is now also seen on this flat map
+            real._set_light()
             real._set_marks(real._view(), real.state["x"].value, real.state["y"].value)
         if is_view(self):
-            start = {n: t._real.node.read("value", 0, captured=True) for n, t in self.state.items()}
+            start = {n: t.node.read("value", 0, captured=True) for n, t in real.state.items()}
             along = looking.ways(start, to, before, self.said["projection"], self._frame, way and way.way)
-            for n, t in self.state.items():
+            for n, t in real.state.items():
+                t = self._vs.view(t)
                 t._set_tracked((fold(to[n]), 0.0))
                 t.__dict__["_way_there"] = {"value": lambda r, f=along[n]: (X.lift(f(r)), 0.0)}
         else:
@@ -555,7 +574,7 @@ class WorldMap(Landed, Layer):
     @staticmethod
     def _holds(way, start: dict, to: dict) -> None:
         """Refuses to follow a way over the edge of a flat map, where the view would go on at the other side of the sheet."""
-        if not any(v[share(n)] for v in (start, to) for n in pr.FLAT_MAPS):
+        if not any(w for v in (start, to) for w in looking.shares_of(v, about=False).values()):
             return
         lon = way.way.at(np.linspace(0, 1, 129))[0] - start["cut"]
         lon = lon - lon[0] + pr.turned(float(lon[0]))
@@ -704,23 +723,31 @@ class WorldMap(Landed, Layer):
     def _still(self) -> tuple[pr.View, float, float]:
         """The view that the script has come to, in numbers, with the map's middle."""
         v = {n: x if isinstance(x, (int, float)) else 0.0 for n, x in self._shared.last.items()}
+        about = any(looking.shares_of(v, about=True).values())
+        shares = {n: w for n, w in looking.shares_of(v, about).items() if w}
+        return self._viewed(v, shares, about)._replace(out=0), v["x"], v["y"]
+
+    def _viewed(self, v: dict, shares: dict, about: bool) -> pr.View:
+        """The view of these numbers, by flat maps of one kind."""
         w, h = self._frame
-        shares = {n: v[share(n)] for n in sorted(self._shared.flats) if v[share(n)]}
         return pr.view(lon=v["lon"] - v["turn"], lat=v["lat"], size=v["size"], tilt=v["tilt"], roll=v["roll"], shares=shares, cut=v["cut"],
-                       eye=looking.EYE, half=(w / 2, h / 2), error=looking.ERROR, ball=not shares)._replace(out=0), v["x"], v["y"]
+                       eye=looking.EYE, half=(w / 2, h / 2), error=looking.ERROR, ball=not shares, about=looking.middle_of(v) if about else None)
 
     def _places_at(self, places: np.ndarray) -> tuple:
         v, x0, y0 = self._still()
-        n = ball(places).T if not v.shares else pr.on_sheet(v, pr.turned(places[:, 0] - v.cut), places[:, 1])
-        x, y, _ = pr.seen(v, n)
+        x, y, _ = pr.seen(v, pr.placed(v, *places.T))
         return x + x0, y + y0
 
     def _stands(self, lines: Lines, finer: float) -> list[np.ndarray]:
         v, x0, y0 = self._still()
         v = v._replace(fine=v.fine / finer, near=v.near if finer == 1 else math.inf)
-        if v.shares:
+        if v.o:
+            lines = outline.about_points(lines, [looking.middle_of(self._shared.last)])
+            data, starts = outline.globe_rows(lines, looking.stretch(v.shares, [looking.middle_of(self._shared.last)])), lines.starts
+            place, keep = outline.point_formula(v, closed=lines.closed)
+        elif v.shares:
             data, starts = outline.sheet_rows(lines, looking.stretch(v.shares), [v.cut])
-            place, keep = outline.sheet_formula(v)
+            place, keep = outline.sheet_formula(v, closed=lines.closed)
         else:
             data, starts = outline.globe_rows(lines), lines.starts
             place, keep = outline.globe_formula(v)
@@ -730,7 +757,7 @@ class WorldMap(Landed, Layer):
         out = []
         for a, b in zip(starts, starts[1:]):
             k = there[a:b]
-            if k.sum() > 2 - (not lines.closed) and wide[a:b][k].any():
+            if k.sum() > 2 - (not lines.closed) and (wide[a:b][k].any() or v.o and np.ptp(x[a:b][k]) > .1):
                 out.append(np.c_[x[a:b][k] + x0, y[a:b][k] + y0])
         return out
 
@@ -740,7 +767,9 @@ class WorldMap(Landed, Layer):
             boxes = [self._land(c)._base_box(which) for c in self.region]
             return np.min([b[0] for b in boxes], axis=0).tolist(), np.max([b[1] for b in boxes], axis=0).tolist()
         v, x0, y0 = self._still()
-        if v.shares:
+        if v.o:
+            x, y = outline.sea_formula(v, True)(*outline.sea_rows(True)[:outline.sea_starts(True)[1]].T.astype(float))
+        elif v.shares:
             edge = np.linspace(-math.pi / 2, math.pi / 2, 61)
             x, y, _ = pr.seen(v, pr.on_sheet(v, np.r_[np.full(61, -math.pi), np.full(61, math.pi)], np.r_[edge, edge]))
         else:
@@ -787,12 +816,13 @@ class WorldMap(Landed, Layer):
         return out
 
     # -- the hand-over --------------------------------------------------------------------------------------------------
-    def _view(self, of=None) -> pr.View:
+    def _view(self) -> pr.View | pr.Both:
         v = {n: t.node.read("value", 0) for n, t in self.state.items()}
-        shares = {n: v[share(n)] for n in sorted(self._shared.flats)}
-        w, h = self._frame
-        return pr.view(lon=v["lon"] - v["turn"], lat=v["lat"], size=v["size"], tilt=v["tilt"], roll=v["roll"], shares=shares, cut=v["cut"],
-                       eye=looking.EYE, half=(w / 2, h / 2), error=looking.ERROR, ball=not shares)
+        sheets, points = (looking.shares_of(v, about) for about in (False, True))
+        if not points:
+            return self._viewed(v, sheets, False)
+        point = self._viewed(v, points, True)
+        return point if not sheets else pr.Both(self._viewed(v, sheets, False), point, sum(points.values()))
 
     def _set_marks(self, view, x, y) -> None:
         for a, b, spot in self._shared.marks:
@@ -813,7 +843,8 @@ class WorldMap(Landed, Layer):
         held = _Kept()
         frame = held.view(self._view())
         make = _Maker(now, frame, looking.finest(self._shared.views, self._frame), (x, y), self._shared.flats,
-                      sorted({round(float(v["cut"]), 2) for v in self._shared.views if any(v[share(n)] for n in pr.FLAT_MAPS)}))
+                      sorted({round(float(v["cut"]), 2) for v in self._shared.views if any(looking.shares_of(v, about=False).values())}),
+                      sorted({tuple(round(float(a), 6) for a in looking.middle_of(v)) for v in self._shared.views if any(looking.shares_of(v, about=True).values())}))
         for part in {id(m): m for s in (self, *self._laid) for m in (*s._of.values(), *s.get_family())}.values():
             if isinstance(part, MapPath) and part._lines is not None:
                 lines = part._lines()
@@ -824,9 +855,11 @@ class WorldMap(Landed, Layer):
         make.sea(self.sea), make.sea(self._edge)
         for part in self._grounds:
             make.sea(part)
+            maps_for(self, part._laid_by)
         if (relief := self.__dict__.get("_relief")) is not None:
             make.sea(relief)
             self._mountains.ready(looking.finest_seen(self._shared.views))
+            maps_for(self, self._mountains._paint)
         if self._clip is not None and self._clip is self._room_clip:
             v = {n: self.state[n].value for n in ("x", "y", "wide", "high", "size", "whole")}
             out = _air_out(v)
@@ -851,6 +884,7 @@ def _reads(name: str) -> property:
 
 for _name in _SAID:  # what an author sets is there to read, `earth.tilt`, and to set, `earth.tilt = .3`
     setattr(WorldMap, _name, _reads(_name))
+WorldMap.projection = property(lambda self: pr.MAPS[n] if (n := self.said["projection"]) not in ("globe", *pr.OURS) else n, WorldMap.projection.fset)
 
 
 class _Kept:
@@ -871,7 +905,9 @@ class _Kept:
                 out[i] = t.read("value", j)
         return tuple(out)
 
-    def view(self, v: pr.View) -> pr.View:
+    def view(self, v):
+        if isinstance(v, pr.Both):
+            return pr.Both(self.view(v.sheet), self.view(v.point), *self.keep((v.which,)))
         flat, shape = [], []
         for part in v:
             if isinstance(part, dict):
@@ -883,9 +919,13 @@ class _Kept:
             else:
                 shape.append(len(part) if isinstance(part, tuple) else 0)
                 flat += part if isinstance(part, tuple) else [part]
+                if isinstance(part, tuple) and not part:
+                    shape[-1] = None
         flat, out, i = self.keep(flat), [], 0
         for part, s in zip(v, shape):
-            if s is dict:
+            if s is None:
+                out.append(())
+            elif s is dict:
                 out.append(dict(zip(part, flat[i:i + len(part)])))
                 i += len(part)
             elif isinstance(s, tuple):
@@ -903,12 +943,13 @@ class _Kept:
 class _Maker:
     """Gives the parts of a map their data and formulas."""
 
-    def __init__(self, now: pr.View, frame: pr.View, finest: np.ndarray, middle: tuple, flats: set, cuts: list):
-        self.now, self.frame, self.finest, self.middle = now, frame, finest, middle
-        self.flat = bool(now.shares)
-        self.stretch, self.cuts = looking.stretch(flats), cuts
-        formula = outline.sheet_formula if self.flat else outline.globe_formula
-        self.formula = self._moved(formula(now, frame)[0]), formula(now, frame)[1]
+    def __init__(self, now, frame, finest: np.ndarray, middle: tuple, flats: list, cuts: list, middles: list):
+        self.now, self.frame, self.finest, self.middle, self.cuts, self.middles = now, frame, finest, middle, cuts, middles
+        both = isinstance(now, pr.Both)
+        self.flat, self.point = both or bool(now.shares), both or bool(now.o)
+        self.stretch = looking.stretch(flats, middles)
+        formula = outline.both_formula if both else outline.point_formula if self.point else outline.sheet_formula if self.flat else outline.globe_formula
+        self.formula = {closed: (self._moved(place), keep) for closed in (True, False) for place, keep in [formula(now, frame, closed)]}
 
     def _moved(self, f):
         def place(*columns):
@@ -918,21 +959,26 @@ class _Maker:
 
     def lines(self, part: MapPath, lines: Lines) -> None:
         least = .8 * looking.at_places(self.finest, lines.at)
-        lines = lines.finer_than(least / self.stretch(lines.at[:, 1]) if self.flat else least)
+        lines = lines.finer_than(least / self.stretch(lines.at) if self.flat else least)
         if not len(lines):
             part.node.visible = False
             return
-        if self.flat:
+        if isinstance(self.now, pr.Both):
+            data, starts = outline.both_rows(lines, self.stretch, self.cuts, self.middles)
+        elif self.point:
+            lines = outline.about_points(lines, self.middles)
+            data, starts = outline.globe_rows(lines, self.stretch), lines.starts
+        elif self.flat:
             data, starts = outline.sheet_rows(lines, self.stretch, self.cuts)
         else:
             data, starts = outline.globe_rows(lines), lines.starts
-        part._take(outline.verbs_of(starts, lines.closed), data, self.formula)
+        part._take(outline.verbs_of(starts, lines.closed), data, self.formula[lines.closed])
 
     def disc(self, part: MapPath, larger=1.0) -> None:
         """The disc of the globe."""
         data = outline.sea_rows(False)
         ring = outline.sea_formula(self.now, False)
-        x0, y0 = pr.middle(self.now)
+        x0, y0 = pr.either(self.now, pr.middle) if isinstance(self.now, pr.Both) else pr.middle(self.now)
 
         def wider(t):
             x, y = ring(t)

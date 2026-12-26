@@ -10,32 +10,17 @@ edge encloses nothing."""
 from __future__ import annotations
 
 import math
-from typing import Callable, NamedTuple
+from typing import NamedTuple
 
 import numpy as np
 
 from palladion import expr as X
 from palladion.expr import Expr
 
-PI = math.pi
+from .charts import MAPS, PI, Projection, held, least, most, where
+
 #: The least a sheet is bent: a radius of 20,000 Earths, which no frame shows as other than flat.
 FLAT = 5e-5
-
-
-def where(c, a, b):
-    return X.where(c, a, b) if any(isinstance(v, Expr) for v in (c, a, b)) else np.where(c, a, b)
-
-
-def most(a, b):
-    return X.maximum(a, b) if isinstance(a, Expr) or isinstance(b, Expr) else np.maximum(a, b)
-
-
-def least(a, b):
-    return X.minimum(a, b) if isinstance(a, Expr) or isinstance(b, Expr) else np.minimum(a, b)
-
-
-def held(v, lo, hi):
-    return least(most(v, lo), hi)
 
 
 def turned(v):
@@ -43,57 +28,8 @@ def turned(v):
     return v - 2 * PI * np.floor(v / (2 * PI) + .5)
 
 
-# -- flat maps -----------------------------------------------------------------------------------------------------------
-
-def _equirectangular(x, y):
-    return x, y
-
-
-def _mercator(x, y):
-    y = held(y, -MERCATOR_ENDS, MERCATOR_ENDS)
-    return x, np.log(np.tan(PI / 4 + y / 2))
-
-
-MERCATOR_ENDS = math.radians(83.7)  # past the northernmost land; it has no end of its own, and near the poles shows nothing but its own stretching
-
-
-def _equal_earth(x, y):  # Savric, Patterson and Jenny, 2018
-    t = np.arcsin(.8660254037844386 * np.sin(y))
-    t2 = t * t
-    t6 = t2 * t2 * t2
-    slope = 1.340264 + 3 * -.081106 * t2 + t6 * (7 * .000893 + 9 * .003796 * t2)
-    return x * np.cos(t) / (.8660254037844386 * slope), t * (1.340264 + -.081106 * t2 + t6 * (.000893 + .003796 * t2))
-
-
-def _natural_earth(x, y):  # Patterson; the polynomial of Savric and others, 2011
-    q = y * y
-    s = q * q
-    return (x * (.8707 - .131979 * q + s * (-.013791 + s * (.003971 * q - .001529 * s))),
-            y * (1.007226 + q * (.015085 + s * (-.044475 + .028874 * q - .005916 * s))))
-
-
-def _winkel_tripel(x, y):
-    c = np.cos(y)
-    d = np.arccos(held(c * np.cos(x / 2), -1, 1))
-    n = where(d > 1e-6, d / most(np.sin(d), 1e-9), 1.0)
-    return (x * (2 / PI) + 2 * c * np.sin(x / 2) * n) / 2, (y + np.sin(y) * n) / 2
-
-
-def _mollweide(x, y):
-    """Its angle has no closed form: three steps of Newton's from a start that is right at the equator and the poles."""
-    s = PI * np.sin(y)
-    q = abs(y) * (2 / PI)
-    t = y * (.7854 + q * (.0 + q * (-.05 + .2646 * q)))
-    for _ in range(3):
-        c = np.cos(2 * t)
-        t = t - (2 * t + np.sin(2 * t) - s) / most(2 + 2 * c, 1e-3)
-    return x * (2 * math.sqrt(2) / PI) * np.cos(t), math.sqrt(2) * np.sin(t)
-
-
-FLAT_MAPS: dict[str, Callable] = {
-    "equal earth": _equal_earth, "natural earth": _natural_earth, "winkel tripel": _winkel_tripel, "mollweide": _mollweide,
-    "mercator": _mercator, "equirectangular": _equirectangular,
-}
+def angle(y, x):
+    return X.arctan2(y, x) if isinstance(x, Expr) or isinstance(y, Expr) else np.arctan2(y, x)
 
 
 def globe_sheet(x, y):
@@ -101,43 +37,28 @@ def globe_sheet(x, y):
     return x * np.cos(y), y
 
 
-def known(name: str) -> str:
-    """A projection's own name, from what an author wrote."""
-    k = " ".join(str(name).lower().replace("_", " ").replace("-", " ").split())
-    k = {"plate carree": "equirectangular", "equal area": "equal earth", "web mercator": "mercator", "sphere": "globe",
-         "orthographic": "globe"}.get(k, k)
-    if k != "globe" and k not in FLAT_MAPS:
+def known(said) -> str:
+    """A projection's own name, from what an author gave."""
+    if isinstance(said, Projection):
+        return said.name
+    k = " ".join(str(said).lower().replace("_", " ").replace("-", " ").split())
+    k = {"plate carree": "equirectangular", "equal area": "equal earth", "web mercator": "mercator", "sphere": "globe", "orthographic": "globe",
+         "peters": "gall peters", "equidistant": "azimuthal equidistant", "lambert azimuthal equal area": "azimuthal equal area", "polar": "azimuthal equidistant"}.get(k, k)
+    if k != "globe" and k not in OURS:
         import difflib
 
-        near = difflib.get_close_matches(k, ["globe", *FLAT_MAPS], n=2, cutoff=.4)
-        raise ValueError(f"projection={name!r}: " + (f"did you mean {' or '.join(map(repr, near))}? " if near else "") +
-                         f"There are 'globe', {', '.join(map(repr, FLAT_MAPS))}")
+        near = difflib.get_close_matches(k, ["globe", *OURS], n=2, cutoff=.4)
+        raise ValueError(f"projection={said!r}: " + (f"did you mean {' or '.join(map(repr, near))}? " if near else "") +
+                         f"There are 'globe', {', '.join(map(repr, OURS))}, and your own, P.Projection(formula)")
     return k
 
 
-def size_of(name: str) -> tuple[float, float]:
-    """The width and the height of the whole sheet, in radii."""
-    f = FLAT_MAPS[name]
-    y = np.linspace(-PI / 2, PI / 2, 721)
-    a, b = f(np.full_like(y, PI), y)
-    return 2 * float(np.max(a)), float(np.max(b) - np.min(b))
+OURS = tuple(MAPS)  # by the names they have in a script
 
 
-def back(name: str, a: float, b: float) -> tuple[float, float]:
-    """The place whose lengths on a flat map are a and b."""
-    f = FLAT_MAPS[name]
-    p = np.array([held(a / 2, -PI, PI), held(b, -1.4, 1.4)], float)
-    want, h = np.array([a, b]), 1e-6
-    for _ in range(40):
-        at = np.array(f(*p), float)
-        j = np.array([(np.array(f(p[0] + h, p[1]), float) - at) / h, (np.array(f(p[0], p[1] + h), float) - at) / h]).T
-        if abs(np.linalg.det(j)) < 1e-9:
-            break
-        step = np.linalg.solve(j, want - at)
-        p = np.clip(p + np.clip(step, -.5, .5), [-PI, -1.55], [PI, 1.55])
-        if np.abs(step).max() < 1e-12:
-            break
-    return float(p[0]), float(p[1])
+def is_about(name: str) -> bool:
+    """Whether a map is one about a point."""
+    return name != "globe" and MAPS[name].about
 
 
 def chart(shares: dict, x, y):
@@ -145,7 +66,7 @@ def chart(shares: dict, x, y):
     left = 1.0
     a = b = 0.0
     for name, w in shares.items():
-        fa, fb = FLAT_MAPS[name](x, y)
+        fa, fb = MAPS[name](x, y)
         a, b, left = a + w * fa, b + w * fb, left - w
     fa, fb = globe_sheet(x, y)
     return a + left * fa, b + left * fb
@@ -161,7 +82,7 @@ class View(NamedTuple):
     where the sheet doesn't reach round to it; `under` where that place would lie on the sheet: how far from its middle meridian, the
     latitude, whether the sheet reaches it, 1 or 0, and how far a step along the parallel is there, seen from the ball's middle; `near` how far from the first the frame
     reaches, squared, and `far` how far the last place is that it can show, straight through the sheet, in radii of the Earth;
-    `fine` is the error, in radii, that is too small to see."""
+    `fine` is the error, in radii, that is too small to see. `o`, of a map about a point: that point's direction, and two across it, east and north."""
 
     m: tuple
     c: tuple
@@ -183,21 +104,53 @@ class View(NamedTuple):
     shares: dict = {}
     under: tuple = (0.0, 0.0, 1.0, 1.0)
     out: float = 5.0
+    o: tuple = ()
+
+
+def direction(lon, lat) -> tuple:
+    c = np.cos(lat)
+    return c * np.cos(lon), c * np.sin(lon), np.sin(lat)
+
+
+def across(lon, lat) -> tuple:
+    """East and north at a place. At a pole north is away from the meridian `lon`, so that this one lies below."""
+    c, s = np.cos(lon), np.sin(lon)
+    return (-s, c, 0.0), (-np.sin(lat) * c, -np.sin(lat) * s, np.cos(lat))
+
+
+class Both(NamedTuple):
+    """The view of a film that has flat maps of both kinds, one after the other: as a sheet, as a map about a point, and above 0 when it is the second."""
+
+    sheet: View
+    point: View
+    which: object
+
+
+def either(v: Both, f) -> tuple:
+    """What `f` gives of the view that holds."""
+    return tuple(where(v.which > 0, b, a) for a, b in zip(f(v.sheet), f(v.point)))
 
 
 def _dot(a, b):
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
-def view(*, lon, lat, size, tilt, roll, shares: dict, cut, eye: float, half: tuple[float, float], error: float, ball: bool) -> View:
+def view(*, lon, lat, size, tilt, roll, shares: dict, cut, eye: float, half: tuple[float, float], error: float, ball: bool, about: tuple | None = None) -> View:
     """The numbers of an instant. `size`: how many scene units a radian is long at the place that is looked at. `ball`: the map is
-    a globe all the time, and a direction is the Earth's own (`atlas.ball`); else one of the bent sheet's."""
+    a globe all the time, and a direction is the Earth's own (`areas.ball`); else one of the bent sheet's. `about`: the middle, longitude and latitude, of a map about a
+    point, whose directions are the Earth's own as they lie on the ball that it is bent to (`laid`)."""
     k = 1.0
     for w in shares.values():
         k = k - w
     k = most(k, FLAT)
     r = size / k
-    if ball:
+    middle = ()
+    if about is not None:
+        a0 = b0 = 0.0
+        o = direction(*about)
+        middle = (o, *across(*about))
+        n0, east, north = _carried(shares, k, middle, lon, lat)
+    elif ball:
         a0 = b0 = 0.0
         t, b = lon, lat  # the Earth's own axes: x towards 0 degrees
         n0 = (np.cos(b) * np.cos(t), np.cos(b) * np.sin(t), np.sin(b))
@@ -233,12 +186,100 @@ def view(*, lon, lat, size, tilt, roll, shares: dict, cut, eye: float, half: tup
     to_edge = np.arccos(held(edge, -1, 1)) + np.arccos(held(_dot(e, n0), -1, 1))
     reach = where((leans > 1.3) | (ground / r > to_edge), to_edge, ground / r)
     look, behind, opposite, under = n0, e, tuple(-w for w in e), (0.0, 0.0, 1.0, 1.0)
-    if not ball:
+    if about is not None:
+        look = direction(lon, lat)
+        opposite, under = _opposite_about(shares, k, middle, e)
+    elif not ball:
         look = (np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat))
         behind = (e[2] * np.cos(cut) - e[0] * np.sin(cut), e[2] * np.sin(cut) + e[0] * np.cos(cut), e[1])
         opposite, under = _opposite(shares, k, e, cut)
     near, far = ((2 * np.sin(least(w, PI) / 2) / k) ** 2 for w in (reach, to_edge))
-    return View(m, c, e, edge, side, look, behind, opposite, near, far, error / size, eye, k, cut, a0, b0, lat, shares, under)
+    return View(m, c, e, edge, side, look, behind, opposite, near, far, error / size, eye, k, cut, a0, b0, lat, shares, under, o=middle)
+
+
+# -- a map about a point --------------------------------------------------------------------------------------------------
+
+def spread(shares: dict, c):
+    """How far from the middle a place is drawn that is `c` radians away: a mix of maps by their shares, and of the ball by what is left."""
+    left, r = 1.0, 0.0
+    for name, w in shares.items():
+        r, left = r + w * MAPS[name].at(c), left - w
+    return r + left * c
+
+
+def reach_of(shares: dict):
+    """How far such a map goes: the ball all round, and as it opens less and less, to the map's own end."""
+    out = PI
+    for name, w in shares.items():
+        out = out - (PI - MAPS[name].ends[1]) * held(3 * w, 0, 1)
+    return out
+
+
+def _from(o: tuple, n) -> tuple:
+    """How far a direction is from the middle `o`, its cosine and sine, and the way there, a direction across `o`."""
+    cs = _dot(n, o)
+    v = [a - cs * b for a, b in zip(n, o)]
+    s = np.sqrt(_dot(v, v))
+    return angle(s, cs), cs, s, [a / most(s, 1e-12) for a in v]
+
+
+def laid(v: View, n) -> list:
+    """Where the direction of a place comes to lie on the ball that a map about a point is bent to; and how much farther than the map goes it is."""
+    c, _, _, u = _from(v.o[0], n)
+    end = reach_of(v.shares)
+    a = v.k * spread(v.shares, least(c, end))
+    return [np.cos(a) * p + np.sin(a) * q for p, q in zip(v.o[0], u)], c - end
+
+
+def facing(shares: dict, middle: tuple, lon, lat) -> tuple:
+    """Of a place on a map about a point: how far from the middle it is drawn, which way from there, east of north, and by how much the view turns, so that
+    up is north on the globe and the sheet's own on the flat map. (On the sheet every place has the middle's up, carried there along the great circle.)"""
+    o, east, north = middle
+    n = direction(lon, lat)
+    c, cs, s, u = _from(o, n)
+    way = angle(_dot(u, east), _dot(u, north))
+    _, up = across(lon, lat)
+    e, t = (_carry(w, o, u, cs, s) for w in (east, north))
+    left = 1.0
+    for w in shares.values():
+        left = left - w
+    return spread(shares, least(c, reach_of(shares))), way, left * angle(_dot(up, e), _dot(up, t))
+
+
+def place_from(o: tuple, way: float, c: float) -> tuple[float, float]:
+    """The place `c` radians away from another, longitude and latitude, in a direction east of north."""
+    p, east, north = (np.array(v, float) for v in (direction(*o), *across(*o)))
+    n = math.cos(c) * p + math.sin(c) * (math.sin(way) * east + math.cos(way) * north)
+    return math.atan2(n[1], n[0]), math.asin(held(n[2], -1, 1))
+
+
+def _carry(w, o, u, cs, s) -> list:
+    """A direction across `o`, carried along the way `u` by the angle whose cosine and sine are given."""
+    by = _dot(w, u)
+    return [a + by * ((cs - 1) * b - s * c) for a, b, c in zip(w, u, o)]
+
+
+def _carried(shares: dict, k, middle: tuple, lon, lat) -> tuple:
+    """Where the place that is looked at lies on the bent ball, and right and up there."""
+    o, east, north = middle
+    r, way, turn = facing(shares, middle, lon, lat)
+    a, cw, sw, ct, st = k * r, np.cos(way), np.sin(way), np.cos(turn), np.sin(turn)
+    u = [sw * p + cw * q for p, q in zip(east, north)]
+    cs, s = np.cos(a), np.sin(a)
+    e, t = (_carry(w, o, u, cs, s) for w in (east, north))
+    return (tuple(cs * p + s * q for p, q in zip(o, u)), tuple(ct * p - st * q for p, q in zip(e, t)), tuple(ct * q + st * p for p, q in zip(e, t)))
+
+
+def _opposite_about(shares: dict, k, middle: tuple, e) -> tuple:
+    """As `_opposite`, of a map about a point: there the first two of `under` are the way to that place from the middle, and how far it is there."""
+    o, east, north = middle
+    away, _, _, u = _from(o, [-a for a in e])
+    end = reach_of(shares)
+    c, want = least(away, end), away / k
+    for _ in range(6):
+        c = held(c + (want - spread(shares, c)) * .002 / most(spread(shares, c + .002) - spread(shares, c), 1e-4), 0.0, end - .002)
+    there = k * spread(shares, end) > away
+    return tuple(where(there, np.cos(c) * p + np.sin(c) * q, 0.0) for p, q in zip(o, u)), (angle(_dot(u, east), _dot(u, north)), away, where(there, 1.0, 0.0), 1.0)
 
 
 #: Mercator's sheet, bent nearly to a ball, would reach over itself about the poles: it ends so far before its other edge.
@@ -250,7 +291,7 @@ def _opposite(shares: dict, k, e, cut) -> tuple:
     b = np.arcsin(held(-e[1], -1, 1))
     want = np.arctan2(-e[0], -e[2]) * np.cos(b) / k, b / k
     x, lat = 1.0, held(want[1], -1.5, 1.5)
-    if "winkel tripel" not in shares:  # up the sheet's middle, then out along the parallel, which is straight and evenly divided
+    if all(MAPS[n].straight for n in shares):  # up the sheet's middle, then out along the parallel, which is straight and evenly divided
         for _ in range(4):
             here, on = chart(shares, x, lat)[1], chart(shares, x, lat + .01)[1]
             lat = held(lat + (want[1] - here) * .01 / most(on - here, 1e-4), -1.6, 1.6)
@@ -270,6 +311,13 @@ def _opposite(shares: dict, k, e, cut) -> tuple:
     lon = held(x, -PI, PI) + cut
     return (tuple(where(there, w, 0.0) for w in (c * np.cos(lon), c * np.sin(lon), np.sin(lat))),
             (held(x, -4, 4), lat, where(there, 1.0, 0.0), step))
+
+
+def placed(v: View, lon, lat):
+    """The direction of a place on the view's ball."""
+    if v.o:
+        return laid(v, direction(lon, lat))[0]
+    return direction(lon, lat) if not v.shares else on_sheet(v, turned(lon - v.cut), lat)
 
 
 def seen(v: View, n):

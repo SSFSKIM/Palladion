@@ -11,8 +11,8 @@ from typing import Callable
 import numpy as np
 
 from . import borders
-from .areas import Areas, Border, Lines, inside
-from .coast import area, fitted
+from .areas import Areas, Border, Lines, area, inside
+from .coast import fitted
 
 UNIT = 1e-6    # degrees: a tenth of a metre
 _STEP = .1     # degrees: a longer edge is bent as the Earth is

@@ -55,12 +55,11 @@ def where_lifted(height, beside):
     return pr.where(height > 0, beside, -1.0)
 
 
-def on_map(v: pr.View, lon, lat, height=0.0):
+def on_map(v, lon, lat, height=0.0):
     """Where a place, or a point above it, is in the picture."""
-    if not v.shares:
-        c = np.cos(lat)
-        return lifted(v, (c * np.cos(lon), c * np.sin(lon), np.sin(lat)), height)
-    return lifted(v, pr.on_sheet(v, pr.turned(lon - v.cut), lat), height)
+    if isinstance(v, pr.Both):
+        return pr.either(v, lambda one: on_map(one, lon, lat, height))
+    return lifted(v, pr.placed(v, lon, lat), height)
 
 
 def _chosen(t, limits: list, values: list):
@@ -123,16 +122,19 @@ def _angle(y, x):
 POINTS, LEG = 192, 64
 
 
-def route_formula(v: pr.View, way: Way, start, end, placed, inside=None):
+def route_formula(v, way: Way, start, end, placed, inside=None):
+    if isinstance(v, pr.Both):
+        a, b = (route_formula(one, way, start, end, placed, inside) for one in (v.sheet, v.point))
+        return lambda *row: tuple(pr.where(v.which > 0, q, p) for p, q in zip(a(*row), b(*row)))
+
     def wide(x, y, here):
         return _wide(here) if inside is None else _wide(here) * pr.held(20 * inside(x, y), 0.0, 1.0)
 
     def place(t, turn):
         lon, lat, high = way.at(start + (end - start) * t)
-        if not v.shares:
-            c = np.cos(lat)
-            x, y, here = lifted(v, (c * np.cos(lon), c * np.sin(lon), np.sin(lat)), high)
-            return *placed(x, y), wide(x, y, here)
+        if v.o or not v.shares:
+            x, y, here = lifted(v, pr.placed(v, lon, lat), high)
+            return *placed(x, y), pr.where(abs(turn) > 0, 0.0, wide(x, y, here))  # one copy: all lie in one place
         first = way.legs[0][-1]
         x = lon - first + pr.turned(first - v.cut) + 2 * math.pi * turn
         on_it = abs(x) < math.pi
@@ -156,7 +158,7 @@ def dot_rows(spots: np.ndarray, radii: np.ndarray, times: np.ndarray) -> tuple[n
     return np.tile(np.array([v.MoveTo, *[v.CubicTo] * 4, v.Close], np.uint8), n), rows
 
 
-def dot_formula(v: pr.View, now, begun, grow: float, first: float, inside=None):
+def dot_formula(v, now, begun, grow: float, first: float, inside=None):
     """Where a dot is and how large: it has grown when its time has come, and goes at the horizon and where the map's room ends."""
     def place(lon, lat, radius, time):
         x, y, here = on_map(v, lon, lat)

@@ -4,6 +4,7 @@ mountains. Each stays as it is given; a shader reads it where each pixel of the 
 
 from __future__ import annotations
 
+import functools
 import math
 from pathlib import Path
 
@@ -13,9 +14,8 @@ from palladion.core.fields import FieldColumn
 from palladion.field import Field
 from palladion.shader import FieldPaint, ShaderPaint, ShaderSampler, source
 
-from . import looking
+from . import charts, looking
 from . import projection as pr
-from .looking import share
 
 _FILE = Path(__file__).parents[1] / "shader" / "earth.slang"
 #: Natural Earth's shaded relief, 10800 by 5400 (tools/maps/build_relief.py).
@@ -50,7 +50,7 @@ class GroundPicture:
     def paint(self, world, still: bool = False) -> ShaderPaint:
         """The paint that lays it on `world`."""
         pixels = self._pixels()
-        return ShaderPaint(_FILE, "EarthPicture", picture=pixels, s=ShaderSampler(wrap=("repeat" if _round(self.box) else "edge", "edge")),
+        return ShaderPaint(texts(world), "EarthPicture", picture=pixels, s=ShaderSampler(wrap=("repeat" if _round(self.box) else "edge", "edge")),
                            texels=pixels.shape[1::-1], box=tuple(map(math.radians, self.box)), **view_of(world, still))
 
 
@@ -68,7 +68,7 @@ class _Numbers:
         self.said = said
 
     def paint(self, world, still: bool = False) -> ShaderPaint:
-        return self.said.with_view(_FILE, "EarthNumbers", view_of(world, still))  # its x and y too: the part of the Earth that it lies on
+        return self.said.with_view(texts(world), "EarthNumbers", view_of(world, still))  # its x and y too: the part of the Earth that it lies on
 
 
 class _Relief:
@@ -79,7 +79,7 @@ class _Relief:
 
     def paint(self, world, still: bool = False) -> ShaderPaint:
         grey = np.full((2, 6, 4), 206, np.uint8)
-        paint = ShaderPaint(_FILE, "EarthRelief", picture=grey, s=ShaderSampler(), texels=(6, 2), box=tuple(map(math.radians, self.said.box)), pad=0.0,
+        paint = ShaderPaint(texts(world), "EarthRelief", picture=grey, s=ShaderSampler(), texels=(6, 2), box=tuple(map(math.radians, self.said.box)), pad=0.0,
                                   level=206 / 255, shade=(.02, .03, .07), light=(1.0, .98, .94), strength=(.9, .42), **view_of(world, still))
         if not still:
             self._paint = paint
@@ -119,12 +119,37 @@ def _grey(said: GroundPicture, texel: float) -> tuple[np.ndarray, int]:
 def view_of(world, still: bool = False) -> dict:
     """The numbers of a map's view as `shader/earth.slang` takes them, or as they stand at this line of the script."""
     v = {n: t.value for n, t in world.state.items()} if not still else {n: x if isinstance(x, (int, float)) else 0.0 for n, x in world._shared.last.items()}
-    bend = 1.0
-    for n in pr.FLAT_MAPS:
-        bend = bend - v[share(n)]
-    s = [v[share(n)] for n in ("equal earth", "natural earth", "winkel tripel", "mollweide", "mercator", "equirectangular")]
+    shares, bend = looking.shares_of(v), 1.0
+    for w in shares.values():
+        bend = bend - w
+    points = {n: w for n, w in shares.items() if pr.is_about(n)}
+    at, away, way, turn = looking.middle_of(v), 0.0, 0.0, 0.0
+    if points:
+        away, way, turn = pr.facing(points, (pr.direction(*at), *pr.across(*at)), v["lon"] - v["turn"], v["lat"])
+    slots = [*shares.values(), *[0.0] * charts.MOST][:charts.MOST]
     return dict(place=(v["x"], v["y"], v["lon"] - v["turn"], v["lat"]), scale=(v["size"], bend, v["cut"], v["tilt"]),
-                leans=(v["roll"], s[4], s[5], 0.0), shares=tuple(s[:4]), lens=(looking.EYE, world._frame[1] / 2))
+                leans=(v["roll"], turn, sum(points.values()) + 0.0, 0.0), about=(*at, away, way), shares=tuple(slots[:4]), more=tuple(slots[4:]),
+                lens=(looking.EYE, world._frame[1] / 2))
+
+
+def texts(world) -> tuple:
+    """The shader's files, with the formulas of the flat maps that `world` is seen as."""
+    return _texts(tuple(world._shared.flats))
+
+
+@functools.lru_cache(maxsize=32)
+def _texts(names: tuple[str, ...]) -> tuple:
+    if len(names) > charts.MOST:
+        raise ValueError(f"a map with a picture or numbers under its borders is seen as {charts.MOST} flat maps at most in one film, and here as {len(names)}: {', '.join(names)}")
+    first, *rest = source.closure(_FILE)
+    return first, *sorted([*rest, ("charts.slang", charts.module(names))], key=lambda x: x[0].encode())
+
+
+def maps_for(world, paint: ShaderPaint) -> None:
+    """Gives a paint the flat maps that its map has been seen as since it was made."""
+    if paint.node.source != (made := texts(world)):
+        paint.node.source = made
+        paint.set(**view_of(world))
 
 
 def ground_of(said):

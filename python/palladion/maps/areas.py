@@ -251,6 +251,12 @@ class Areas:
         return made([points[starts[i]:starts[i + 1]] for i in k], [detail[starts[i]:starts[i + 1]] for i in k], False, unit=self._unit)
 
 
+def area(ring: np.ndarray) -> float:
+    """Of an open ring, above 0 where it goes anticlockwise."""
+    x, y = (ring - ring[0]).T
+    return float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2
+
+
 def inside(points: np.ndarray, lands: list[Lines]) -> np.ndarray:
     """Which points, in degrees, lie in one of the lands: a way north from it crosses the outline an odd number of times."""
     x, y = np.radians(np.asarray(points, float)).T
