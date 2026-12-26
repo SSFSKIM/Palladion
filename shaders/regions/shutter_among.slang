@@ -312,7 +312,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
         if (!once || run == 0u) {
             const uint count = once ? looks : each;
             [loop] for (uint k = 0; k < (one ? 1u : 2u); ++k) {
-                Starts starts = startsOf<AMONG_CARDS>(k, tile, xy);
+                Starts<again> starts = startsOf<AMONG_CARDS, again>(k, tile, xy);
                 for (uint i = 0; i < count; ++i) {
                     const float t = once ? (float(i) + 0.5) / float(looks) : (float(i * runs + run) + 0.5) / float(n);
                     if (!one && (t <= 0.5 ? 0u : 1u) != k) continue;

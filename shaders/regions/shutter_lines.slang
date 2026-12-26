@@ -159,8 +159,8 @@ Sight sight(Piece i, Cover k, float2 x, float z) {
         const float share = during.y > during.x ? (part.y - part.x) / (during.y - during.x) : 1.0;
         uint n = 1u;
         if (!still || cardLooks != 0u) n = clamp(uint(ceil(float(max(instants(v, tile), cardLooks)) * (part.y - part.x) * (one || still ? 1.0 : 2.0) - 0.01)), 1u, kMostLooks);
-        Starts starts;
-        if (!still && !one) starts = startsOf<GLASS>(v, tile, xy);
+        Starts<false> starts;
+        if (!still && !one) starts = startsOf<GLASS, false>(v, tile, xy);
         const bool once = still && rests && cardLooks == 0u;
         Look last = (Look)0;
         for (uint j = 0; j <= n; ++j) {

@@ -140,12 +140,12 @@ float3 shownOf<let layered : bool>(Source from, float2 at, float2 goes, Taken ta
 // Whether one of the motions that the pixel's reads start from brings something here at an end of the moment that is nearer than
 // what was found in its middle, `passing.near`: a thing's edge, or a thing that is narrower than its way. `f` and `part`: the
 // moment's middle and length, over the view's part of the shutter. The nearest of them.
-bool passes(ViewRef r, Starts starts, float2 at, float f, float part, float2 found, inout Taken passing, out float2 place, out float2 goes) {
+bool passes<let again : bool>(ViewRef r, Starts<again> starts, float2 at, float f, float part, float2 found, inout Taken passing, out float2 place, out float2 goes) {
     place = goes = float2(0);
     bool some = false;
     if (starts.own < 2u) return false;
     for (uint m = 0; m < min(starts.own, 4u); ++m) {
-        const float2 v = starts.solid.v[m];
+        const float2 v = starts.solid.get(m);
         if (!longWay(part * v) || between(v, found) <= g.p->tolerance) continue;
         for (int side = -1; side <= 1; side += 2) {
             const int3 on = clamped(at - (f + 0.5 * float(side) * part) * v);
@@ -162,7 +162,7 @@ bool passes(ViewRef r, Starts starts, float2 at, float f, float part, float2 fou
 }
 // Adds `share` of what a pixel shows at `t`, in a moment that is `lasts` of the shutter.
 // False: both views hide it (never with `again`).
-bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, float share, inout Starts starts, inout bool moved, inout float3 sum) {
+bool shownThen<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, float lasts, float share, inout Starts<again> starts, inout bool moved, inout float3 sum) {
     const ViewRef r = g.views[k];
     const float f = past(r, t), interval = lasts / (r.time.z - r.time.y);
     float its;
@@ -278,7 +278,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             const float share = part.y - part.x;
             const uint n = max(instants(k, tile), 1u);
             const float lasts = share / float(n);
-            Starts starts = startsOf<kind>(k, tile, xy);
+            Starts<again> starts = startsOf<kind, again>(k, tile, xy);
             for (uint i = 0; i < n; ++i) {
                 float through = 1.0;
                 if (over) through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n)).x;
@@ -313,7 +313,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
             hidden = !alongCards<again>(tile, xy, steps, moved, each);
         }
         const bool one = onlyFirst(tile);  // the first view for both halves
-        Starts starts;
+        Starts<again> starts;
         float3 sum = float3(0);
         uint run = 0u;
         uint4 raw = overlayOf(0u, out, width);
@@ -322,7 +322,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
             else {
                 const uint k = one ? 0u : j / half, every = one ? steps : half;
                 const uint n = max((instants(k, tile) + every - 1u) / every, 1u);
-                if (j % half == 0u) starts = startsOf<kind>(k, tile, xy);
+                if (j % half == 0u) starts = startsOf<kind, again>(k, tile, xy);
                 for (uint i = 0; i < n; ++i)
                     if (!shownThen<kind, again>(k, tile, at, (float(j) + (float(i) + 0.5) / float(n)) / float(steps), 1.0 / float(steps * n), 1.0 / float(n), starts, moved, sum)) hidden = true;
             }

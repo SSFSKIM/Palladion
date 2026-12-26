@@ -771,26 +771,41 @@ float4 read(DescriptorHandle<Texture2D<float4>> t, Shares q) {
 float past(ViewRef r, float t) { return (t - r.time.x) / (r.time.z - r.time.y); }
 bool inside(float2 p) { return all(p >= 0.0) && all(p < float2(g.p->size)); }
 
+#ifdef GIVEN
+static const bool kAgain = true;  // the layer under the nearest surfaces is there already
+#else
+static const bool kAgain = false;
+#endif
 struct Hit { float2 at; float near; float2 motion; };  // the motion of what is seen there
-struct Motions { float2 v[kMost]; };
-Motions motionsOf(uint slot, uint n) {
-    Motions m;
-    for (uint i = 0; i < n; ++i) m.v[i] = unpacked(g.lists[slot].v[i]);
+// Packed, as a tile's list and the views have them: halves, so nothing is lost. As floats they are most of the registers that a kernel holds, and fewer
+// of its threads run at once. For the first pass that decides. csHidden's few pixels lie far apart, and more threads at once only wait for
+// each other's reads: packed, its kernels took three times as long at 4K. So `again`, theirs, keeps them as floats.
+struct Motions<let again : bool> {
+    uint packedOnes[kMost];
+    float2 floats[kMost];
+    float2 get(uint i) {
+        if (again && !kAgain) return floats[i];
+        return unpacked(packedOnes[i]);
+    }
+    [mutating] void keep(uint i, uint v) {
+        if (again && !kAgain) floats[i] = unpacked(v);
+        else packedOnes[i] = v;
+    }
+};
+Motions<again> motionsOf<let again : bool>(uint slot, uint n) {
+    Motions<again> m;
+    for (uint i = 0; i < n; ++i) m.keep(i, g.lists[slot].v[i]);
     return m;
 }
 // What is at `at` when `f` intervals have gone since the view's instant, the nearest surface first. `own` holds the
 // motions to start from and is left with those found. False: the view hides it, or has it outside the picture.
-bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, inout Motions own, inout Hit hit) {
+bool look<let layer : uint, let again : bool>(ViewRef r, float2 at, float f, uint slot, uint n, inout Motions<again> own, inout Hit hit) {
     bool found = false;
-    float2 seen[kMost];
-    uint have = 0;
     for (uint m = 0; m < n; ++m) {
-        const float2 start = own.v[m];
+        const float2 start = own.get(m);
         float2 q = at - f * start, lastPlace = float2(0), lastMotion = float2(0);
         for (uint i = 0; i < 4u; ++i) {
-            bool known = false;
-            for (uint j = 0; j < have; ++j) known = known || all(abs(seen[j] - q) < 0.75);
-            if (known) break;
+            if (found && all(abs(hit.at - q) < 0.75)) break;  // the place found so far, and seldom another one that lies behind it
             float2 v = motionAt<layer>(r, q);
             const float2 off = at - f * v - q;
             // On a face that turns from edge-on the motion changes faster than the place, and the plain step leads away
@@ -818,14 +833,13 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
                     v = motionAt<layer>(r, on);
                     p = at - f * v;
                 }
-                seen[have++] = p;
                 uint nearest = m;  // of those listed, to the motion found: another one's surface is no start for this one
                 float best = distance(v, unpacked(g.lists[slot].v[m]));
                 for (uint j = 0; j < n; ++j) {
                     const float d = distance(v, unpacked(g.lists[slot].v[j]));
                     if (d < best) { best = d; nearest = j; }
                 }
-                own.v[nearest] = v;
+                own.keep(nearest, packed(v));
                 if (inside(p)) {
                     const float near = nearAt<layer>(r, on);
                     if (!found || near > hit.near) { found = true; hit.at = p; hit.near = near; hit.motion = v; }
@@ -869,7 +883,7 @@ bool underThere(bool again) { return again || (g.flags & UNDER) != 0u; }
 #endif
 // The layer's place at `t` of the shutter: where view `k` shows it, else where the other one does, else beside what hides it.
 // Of a transparent one the place's nearness counts too, or kNone.
-Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, float t, uint n, inout Motions own, float2 here, out uint from) {
+Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, float t, uint n, inout Motions<again> own, float2 here, out uint from) {
     from = k;
     const ViewRef r = g.views[k];
     const float f = past(r, t);
@@ -879,12 +893,12 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
             if (layer == 1u) hit.near = nearOf(r, at, hit.at);
             return hit;
         }
-    } else if (look<layer>(r, at, f, slotOf(k, layer, 0, tile), n, own, hit)) return hit;
+    } else if (look<layer, again>(r, at, f, slotOf(k, layer, 0, tile), n, own, hit)) return hit;
     if (g.p->views > 1u) {
         const uint j = 1u - k, slot = slotOf(j, layer, 1, tile), count = g.lists[slot].n & 0xffu;
         const ViewRef o = g.views[j];
-        Motions all = motionsOf(slot, count);
-        if (look<layer>(o, at, past(o, t), slot, count, all, hit)) {
+        Motions<again> all = motionsOf<again>(slot, count);
+        if (look<layer, again>(o, at, past(o, t), slot, count, all, hit)) {
             from = j;
             // A transparent surface that this view would show, since nothing is before it there, is not there. (A line on a
             // pane's edge is as near as the pane.)
@@ -1106,12 +1120,12 @@ struct RunOf<P : IPlaces> : IPlaces {
 // Whether the first view is enough for a tile: all of it moves alike there, or nothing.
 bool onlyFirst(uint tile) { return (g.kinds[tile] & (kOne | kHeld)) != 0u; }
 // The motions that a pixel's search in one view starts from.
-struct Starts { Motions solid, glassy; float2 here, hereGlass; uint own, ownGlass; };
-Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
+struct Starts<let again : bool> { Motions<again> solid, glassy; float2 here, hereGlass; uint own, ownGlass; };
+Starts<again> startsOf<let kind : uint, let again : bool>(uint k, uint tile, uint2 xy) {
     const ViewRef r = g.views[k];
     const float2 at = float2(xy) + 0.5;
     const uint slot = slotOf(k, 0, 0, tile), slotGlass = slotOf(k, 1, 0, tile);
-    Starts from;
+    Starts<again> from;
     from.here = kind == PLAIN ? r.motion0.Load(int3(xy, 0)) : motionAt<0>(r, at);
     from.hereGlass = from.here;
     const bool glassy = kind == ALONG_GLASS || kind == GLASS || (kind == AMONG_CARDS && (g.kinds[tile] & kSees) != 0u);
@@ -1119,8 +1133,8 @@ Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     else if (kind == AMONG_CARDS && glassy && onlyFirst(tile)) from.here = motionAt<1>(r, at);
     from.own = kind == PLAIN ? 1u : g.lists[slot].n & 0xffu;
     from.ownGlass = kind == GLASS || kind == AMONG_CARDS ? g.lists[slotGlass].n & 0xffu : 0u;
-    if (kind != PLAIN) from.solid = motionsOf(slot, from.own);
-    if ((kind == GLASS || kind == AMONG_CARDS) && (g.kinds[tile] & kSees) != 0u) { from.glassy = motionsOf(slotGlass, from.ownGlass); from.hereGlass = motionAt<1>(r, at); }
+    if (kind != PLAIN) from.solid = motionsOf<again>(slot, from.own);
+    if ((kind == GLASS || kind == AMONG_CARDS) && (g.kinds[tile] & kSees) != 0u) { from.glassy = motionsOf<again>(slotGlass, from.ownGlass); from.hereGlass = motionAt<1>(r, at); }
     return from;
 }
 #if defined(GIVEN) || defined(BARE)  // such a frame's cards are all in its views; and no tile that has some is bare
@@ -1265,7 +1279,7 @@ uint samplesThere<let again : bool>(uint view) {
 // What the views show at a pixel at `t`, which is of view k's part of the shutter: where view `v` has the solid surface, and the transparent layer
 // over that, at `sheet` of the view `seen`. False: both views hide it (never with `again`).
 struct Found { uint v, seen; float2 at, sheet, motion; Over over; Layer layer; float near; };
-bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out Found to) {
+bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts<again> starts, inout bool moved, out Found to) {
     const ViewRef r = g.views[k];
     const bool one = kind == AMONG_CARDS && onlyFirst(tile);
     uint from = k, fromGlass = k;
@@ -1309,7 +1323,7 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
 #ifndef NO_LIGHT
 // Adds a pixel's light at `t`, `share` of what is summed; `lasts`: how much of the shutter that stands for; the cards over
 // all of the views let `through` so much then, and its variance. `of`: the place, or kPixel.
-bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
+bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts<again> starts, inout bool moved, uint of, inout Exposure sum) {
     const ViewRef r = g.views[k];
     const float interval = lasts / (r.time.z - r.time.y);
     Moment moment = {share, through.x, through.y, interval * starts.here, length(starts.here) / (r.time.z - r.time.y)};
@@ -1335,10 +1349,13 @@ uint instants(uint k, uint tile) { return g.kinds[tile] >> (8u * k) & 0xffu; }
 // Into how many each of those `n` is parted for a pixel's place, whose light is no read about it but a sample, so that something thin
 // that crosses it in between is missed: no farther apart than two thirds of a pixel, and closer where all goes but a part of one. `lasts`: how
 // much of the shutter each stands for.
-uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint n) {
+uint finer<let kind : uint, let again : bool>(uint k, uint tile, Starts<again> starts, float lasts, uint n) {
     if (kind == PLAIN || (g.kinds[tile] & kOne) != 0u) return 1u;
     float most = dot(starts.here, starts.here);
-    for (uint m = 0; m < starts.own; ++m) most = max(most, dot(starts.solid.v[m], starts.solid.v[m]));
+    for (uint m = 0; m < starts.own; ++m) {
+        const float2 v = starts.solid.get(m);
+        most = max(most, dot(v, v));
+    }
     const float way = sqrt(most) * lasts / (g.views[k].time.z - g.views[k].time.y);
     return clamp(uint(ceil(max(1.5 * way, min(8.0 * way, 4.0 / float(n))))), 1u, 4u);
 }
@@ -1516,7 +1533,7 @@ uint4 overlayAt(uint moment, uint2 out, uint width) {
 bool cardsLieOver<let kind : uint>(uint tile) { return kCards && kind != AMONG_CARDS && kind != AMONG_STILL && (g.kinds[tile] & kOverCards) != 0u; }
 // A pixel's light, or that of one of its places, over the steps from `first` to `end` of the shutter's kOverlays: their sum, or over all of
 // them their mean, which needs no more moments than the view has instants. `hidden`: at one of them no view has it.
-Exposure exposed<let kind : uint, let again : bool, let places : uint>(uint tile, uint2 xy, uint place, uint first, uint end, inout Starts starts, inout bool moved, inout bool hidden) {
+Exposure exposed<let kind : uint, let again : bool, let places : uint>(uint tile, uint2 xy, uint place, uint first, uint end, inout Starts<again> starts, inout bool moved, inout bool hidden) {
     const bool all = end - first == kOverlays, one = onlyFirst(tile), over = all && cardsLieOver<kind>(tile);  // under more than one overlay cards are csOverCards'
     CardsOver cards;
     if (over) cards = CardsOver(xy - g.p->margin);
@@ -1529,8 +1546,8 @@ Exposure exposed<let kind : uint, let again : bool, let places : uint>(uint tile
         const float2 part = all ? partOf(k, tile) : float2(float(j), float(j + 1u)) / float(kOverlays);
         const float share = part.y - part.x;
         uint n = max(all ? instants(k, tile) : (instants(k, tile) + every - 1u) / every, 1u);
-        if (all || j % half == 0u || (ofPlace && j == first)) starts = startsOf<kind>(k, tile, xy);
-        if (ofPlace) n *= finer<kind>(k, tile, starts, share / float(n), n);
+        if (all || j % half == 0u || (ofPlace && j == first)) starts = startsOf<kind, again>(k, tile, xy);
+        if (ofPlace) n *= finer<kind, again>(k, tile, starts, share / float(n), n);
         for (uint i = 0; i < n; ++i) {
             float2 through = float2(1, 0);
             if (over) through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n));
@@ -1587,7 +1604,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         hidden = (moved || (g.kinds[tile] & 0xffffu) != 0u) && !alongCards<again>(tile, xy, 1u, moved, mean);
         sum.all = mean.all;
     } else if (kind != AMONG_STILL && (g.kinds[tile] & 0xffffu) != 0u) {
-        Starts starts;
+        Starts<again> starts;
         sum = exposed<kind, again, ONE_READ>(tile, xy, kPixel, 0u, kOverlays, starts, moved, hidden);
     }
     if (!again && hidden) {
@@ -1650,7 +1667,7 @@ void shadeOver<let kind : uint, let again : bool, let places : uint>(uint tile, 
         }
         [loop] for (uint by = 0u; by < (places == BOTH ? 2u : 1u); ++by) {
             bool near = true;
-            Starts starts;
+            Starts<again> starts;
             uint end = 0u;
             picture = float3(0);
             for (uint first = 0; first < kOverlays; first = end) {
@@ -1703,11 +1720,6 @@ float3 stillOver<P : IPlaces>(P still, uint2 out, uint width) {
     }
     return picture;
 }
-#endif
-#ifdef GIVEN
-static const bool kAgain = true;  // the layer under the nearest surfaces is there already
-#else
-static const bool kAgain = false;
 #endif
 // `which`: the tiles' list (tile_class.slang's listOf).
 void shadeTile<let kind : uint>(uint3 gid, uint3 lid, uint i) {
@@ -1805,7 +1817,7 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
         Parts own;
         if ((word & kNoneMoved) != 0u) own = shareOf(stillPlaces(kind == GLASS, tile, xy, cardsLieOver<kind>(tile)), j, sampleShares(ov), share);
         else if (share > 0.0) {
-            Starts starts;
+            Starts<kAgain> starts;
             bool moved = false, hidden = false;
             own = exposed<kind, kAgain, PLACES>(tile, xy, j, 0u, kOverlays, starts, moved, hidden).all;
             if (!kAgain && hidden) InterlockedOr(placeHidden[mine], 1u);
@@ -1865,7 +1877,7 @@ void csPlacesGlass(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) { shadePlaces
 // The pixels of a tile with several motions, as csGeneral will look them up, but without their light: place() marks the
 // tiles that it wants the layer under the nearest surfaces in. Under an overlay for each step also at those instants.
 void search(uint k, uint tile, float2 at, uint2 xy, uint n, float from, float share) {
-    Starts starts = startsOf<GENERAL>(k, tile, xy);
+    Starts<false> starts = startsOf<GENERAL, false>(k, tile, xy);
     for (uint i = 0; i < n; ++i) {
         uint of;
         place<0, false>(k, tile, at, from + share * (float(i) + 0.5) / float(n), starts.own, starts.solid, starts.here, of);
