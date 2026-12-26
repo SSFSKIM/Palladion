@@ -89,7 +89,8 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
     DescriptorHandle<Texture2D<float2>> motion1;  // of the transparent ones
-    DescriptorHandle<Texture2D<float2>> near0;    // the depth as draw_code.slang keeps it, and the draw's code (view3d/draw_code.slang)
+    // The depth as draw_code.slang keeps it, and the draw's code (view3d/draw_code.slang), below 0 where the pixel's samples differ.
+    DescriptorHandle<Texture2D<float2>> near0;
     DescriptorHandle<Texture2D<float2>> near1;    // the same, no more than 0 where the layer has nothing; no code where sharpOw has none
     DescriptorHandle<Texture2D<float4>> glass;    // the transparent layer's radiance, and the coverage of what has it
     DescriptorHandle<Texture2D<float4>> display;  // its display-linear light, and what it takes of the light behind it
@@ -663,7 +664,9 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     Read all = reading();
     across = 0.0, down = 0.0, shows = false, bare = true;
     float3 first = float3(0);
-    for (uint j = 0; j < 16u; ++j) {
+    // Row after row: with all sixteen texels waited for at once the kernels take longer.
+    [loop] for (uint row = 0; row < 4u; ++row) [ForceUnroll] for (uint col = 0; col < 4u; ++col) {
+        const uint j = 4u * row + col;
         float4 a;
         float3 b;
         if (from.read<layered, false>(texel(q, j), 0u, a, b)) bare = false;
@@ -929,6 +932,18 @@ void stillSample(bool glass, uint2 xy, uint j, out float4 ow, out float3 s) {
         else addSample(ow, s, storedOf(r), xy, j, 1.0 / float(views));
     }
 }
+// Whether that is known to be the same for all four.
+bool stillOne(bool glass, uint2 xy) {
+    bool one = true;
+    const uint views = viewsAt(xy);
+    [loop] for (uint k = 0; k < views; ++k) {
+        const ViewRef r = g.views[k];
+        const bool whole = glass && listed(r, xy);
+        const uint edge = whole ? r.wholeEdge.Load(int3(xy, 0)) : r.edge.Load(int3(xy, 0));
+        one = one && edge - 1u >= (whole ? r.wholeRecords : r.records);
+    }
+    return one;
+}
 #else
 // The first view's own pixel at each of its samples, as a frame of one step has it.
 // What glass_pixel.slang stores of a pixel or a sample.
@@ -956,6 +971,12 @@ void stillSample(bool glass, uint2 xy, uint j, out float4 ow, out float3 s) {
     ow = c.w > 0.0 ? float4(0, 0, 0, 1) : float4(c.xyz, 0);
     s = c.w > 0.0 ? c.xyz : float3(0);
 }
+bool stillOne(bool glass, uint2 xy) {
+    const ViewRef r = g.views[0];
+    uint4 own;
+    if (glass && listed(r, xy)) return !getSample(r.samples, g.p->size, xy, 0u, own);
+    return r.near0.Load(int3(xy, 0)).y >= 0.0;  // motion.slang's
+}
 #endif
 struct Samples { float4 ow[4]; float3 s[4]; };
 Samples samplesOf<let glass : bool>(uint2 xy) {
@@ -981,11 +1002,13 @@ struct StillPlaces : IPlaces {
         p.ow.xyz += light;
         return p;
     }
+    bool one() { return stillOne(glass, xy); }
 };
 // Those among cards, which are walked through once for all.
 struct AmongPlaces : IPlaces {
     Samples of;
     Parts place(uint j) { return placeWith(of.ow[j], of.s[j]); }
+    bool one() { return false; }
 };
 // What a run of steps sums of a place that holds still, by as many additions as where it moves.
 struct RunOf<P : IPlaces> : IPlaces {
@@ -997,6 +1020,7 @@ struct RunOf<P : IPlaces> : IPlaces {
         for (uint k = 1; k < steps; ++k) gather(sum, one);
         return sum;
     }
+    bool one() { return of.one(); }
 };
 #endif
 
