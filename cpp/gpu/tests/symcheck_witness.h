@@ -15,8 +15,8 @@ using Scenario = void (*)(symharness::Harness&);
 // finding and the mutated one has at least one (of `kind`, a sync_model Violation kind, when not -1); else what failed.
 std::string judge(const symharness::Config& c, Mutation m, Scenario scenario, int kind = -1);
 
-// The witness of the in-list or the earlier-list mutation, on Vulkan's lowering and Metal's (SymCheckWitness.InList and
-// SymCheckWitness.EarlierList are exactly this): empty when it stands, else what failed. Any other mutation is refused.
+// The witness of the in-list, the earlier-list or the queue's memory's mutation, on Vulkan's lowering and Metal's (SymCheckWitness.InList and
+// SymCheckWitness.EarlierList and SymCheckWitness.QueueMemory are exactly this): empty when it stands, else what failed. Any other mutation is refused.
 std::string run(Mutation m);
 
 }  // namespace palladion::gpu::symwitness

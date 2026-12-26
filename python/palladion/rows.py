@@ -13,13 +13,15 @@ from palladion import expr as X
 from palladion.core.tables import NUMBER, ROW, Table
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr, SampledTable, Type, call_site
+from palladion.mobject.samples import AlongSamples
 from palladion.mobject.values import as_point, point
-from palladion.theme import constants as C
 from palladion.theme.colors import Color, LiveColor, ManimColor
 from palladion.theme.colors import color as _color
+from palladion.turns import Turns, as_turn
+from palladion.turns import turn as _turn
 
 # The kinds that go with a name; every other column holds numbers or colours, by what it is given.
-_KINDS = {"place": "place", "turn": "turn", "shown": "whole", "which": "whole"}
+_KINDS = {"place": "place", "turn": "turn", "shown": "whole", "which": "whole", "line": "whole"}
 _TAKEN = ("row", "number", "count", "source", "unit")
 _RATES = {"velocity": "place", "spin": "turn"}  # of samples: what each is the change per second of
 
@@ -44,33 +46,12 @@ def _refuse(message: str, fix: str | None = None):
     raise DiagnosticError("TABLE_INVALID", message, *call_site(), fix=fix)
 
 
-class _Turns(np.ndarray):
-    """What `quaternion` gives: four numbers of it are one turn, however many rows there are."""
-
-
-def quaternion(angle, axis=C.OUT):
-    """The turn by `angle` radians about `axis`, as the four numbers x, y, z, w that a row's `turn` takes. Of an array of
-    angles, or of axes, a row each; of an angle that follows a value, four expressions."""
-    if isinstance(angle, Expr) or np.asarray(axis).dtype == object:
-        x, y, z = as_point(axis, "axis")
-        long = X.sqrt(x * x + y * y + z * z)
-        half = 0.5 * angle
-        s = X.sin(half) / long
-        return s * x, s * y, s * z, X.cos(half)
-    a, half = np.asarray(axis, float), 0.5 * np.asarray(angle, float)
-    long = np.linalg.norm(a, axis=-1, keepdims=True)
-    if a.shape[-1] != 3 or not (long > 0).all():
-        raise ValueError(f"quaternion(axis={axis!r}): a direction of 3 numbers, not all of them 0")
-    half, a = np.broadcast_arrays(half[..., None], a / long)
-    return np.concatenate([np.sin(half) * a, np.cos(half[..., :1])], axis=-1).view(_Turns)
-
-
 def _is_color(v) -> bool:
     return isinstance(v, (str, Color, ManimColor, LiveColor))
 
 
 _CLEAR = ("has a colour that lets light through, and a row's colour does not say how much yet.",
-          "Give the colours without an opacity, and leave a copy out by `shown`.")
+          "Give the colours without an opacity and that as a column of its own, `opacity=r.share` on the thing, or leave a copy out by `shown`.")
 
 
 def _array(name: str, given) -> tuple[str, np.ndarray]:
@@ -82,7 +63,7 @@ def _array(name: str, given) -> tuple[str, np.ndarray]:
             _refuse(f"Rows({name}=...) {_CLEAR[0]}", _CLEAR[1])
         a = rgba[:, :3].astype(np.float32)
         return "color", a[0] if _is_color(given) else a
-    if isinstance(given, _Turns) and given.shape == (4,):
+    if isinstance(given, Turns) and given.shape == (4,):
         return _KINDS.get(name, "number"), np.asarray(given)[None]
     try:
         a = np.asarray(given)
@@ -161,9 +142,7 @@ def _over_time(table: Table, c, component: int, at) -> Expr | float:
     y, last = y[held], len(y) - 1
     if last == 0:
         return float(y[0])
-    x = (table.along if table.along is not None else X.time()) * (FLICKS_PER_SECOND / table.step)
-    if table.along is not None:
-        x = _without_columns(x, table, at)
+    x = table.read("value") * (FLICKS_PER_SECOND / table.step)
     if c.kind == "whole":
         x = X.floor(x + 1e-6)
     elif c.rate is not None and c.kind != "turn":  # the curve that its rate gives, by eight straight pieces
@@ -197,7 +176,7 @@ class Row:
         return len(self._rows)
 
     def _read(self, name, component: int = 0) -> Expr:
-        read = self._rows.table.read(name, component, row=self._at)
+        read = self._rows.table.cell(name, component, row=self._at)
         return read if self._at is None or _working else X.lift(_told(read.owner.table, read.owner.column, read.owner.component, self._at))
 
     def __getattr__(self, name: str):
@@ -220,7 +199,7 @@ class RowsColumn(NamedTuple):
         return f"{self.rows!r}[{self.rows.table.columns[self.column].name!r}]"
 
 
-class Rows:
+class Rows(AlongSamples):
     """Many of one kind, a row each: `Rows(place=points, size=sizes, tint=colors)`, each an array with a value a row. What a
     row is, a rock, a bird, a dot of a plot, is said by what reads it: `Copies(P.Model("rock.glb"), rocks)`.
 
@@ -229,8 +208,11 @@ class Rows:
     `Rows(4000, place=lambda bird: path(P.expr.time() - 0.01*bird.number))`. Of a row it reads `row.number`, `row.count` and
     the other columns by name. Only a table without any array needs the number of rows.
 
-    Copies take some names by themselves: `place`; `turn`, an angle about z or the four numbers that `quaternion(angle, axis)`
-    gives; `size`, one number or one along each axis; `shown`; `which`, of several things, from 0.
+    A hole in the data, nan or None in a column of your own, is no value: `heat(row.depth)` has the `missing=` colour of its scale
+    there, and a copy that is placed or sized by it isn't drawn.
+
+    Copies take some names by themselves: `place`; `turn`, an angle about z, what `P.turn` gives, or a 3 by 3 rotation matrix;
+    `size`, one number or one along each axis; `shown`; `which`, of several things, from 0.
 
     `rows[17]` is one row, to read from anywhere: `rows[17].place`. In a function of an edge between two things it is
     `nodes[edge.start].place`. `numbers=` gives the rows numbers of your own, by which they are then named.
@@ -238,6 +220,8 @@ class Rows:
     `source="USGS Earthquake Catalog"`, or a `P.Source`, says where the numbers are from, and `unit=dict(depth="km")` what
     columns are in: the storyboard lists them, and nothing drawn depends on them. `rows["depth"]` names a column, for
     `scene.claim(..., about=rows["depth"])`."""
+
+    _draws_nothing = ("rows draw nothing by themselves: `P.Copies(thing, rows)` draws a thing for each, and `rows[17].place` reads one")
 
     def __init__(self, count: int | None = None, *, numbers=None, source=None, unit=None, **columns):
         self._make(count, numbers, columns, None, source, unit)
@@ -249,8 +233,11 @@ class Rows:
         go evenly, a turn the shorter way. With `velocity` (of `place`, a second) or `spin` (of `turn`: the angular velocity)
         among them the way between is curved as they say, which slow motion shows. After the last moment things stay.
 
-        `there`: which rows are there, moments by rows of true and false. `time=`: the seconds along the samples, an
-        expression, `0.25*P.expr.time()` for slow motion. The other columns are as in `Rows`."""
+        `there`: which rows are there, moments by rows of true and false. The other columns are as in `Rows`.
+
+        `time`: the seconds along the samples; left out, the scene's time up to the last of them. It is the rows' own quantity: a
+        number, a value (`time=.25*P.time()` for slow motion), `birds.set(time=2)`, `birds.animate.set(time=3)`, and `birds.time`
+        for others to follow."""
         self = cls.__new__(cls)
         self._make(None, numbers, columns, (fps, samples, there, time), source, unit)
         return self
@@ -259,10 +246,14 @@ class Rows:
         given = dict(columns)
         if bad := [n for n in (*given, *(sampled[1] if sampled else ())) if n in _TAKEN or n.startswith("_")]:
             _refuse(f"Rows({bad[0]}=...): that name is taken already: a row's place or number, or where the numbers are from.", "Give the column another name.")
+        if not callable(turn := given.get("turn", 0)) and np.shape(turn)[-2:] == (3, 3):
+            given["turn"] = as_turn(turn, "Rows(turn=...)", _refuse)
         arrays = {n: _array(n, v) for n, v in given.items() if not callable(v)}
         moved: dict[str, np.ndarray] = {}
         if sampled:
             moved = {n: np.asarray(v) for n, v in sampled[1].items()}
+            if "turn" in moved and moved["turn"].ndim == 4 and moved["turn"].shape[-2:] == (3, 3):
+                moved["turn"] = np.asarray(as_turn(moved["turn"], "Rows.from_samples(turn=...)", _refuse))
             if not moved or any(a.ndim not in (2, 3) or a.dtype.kind not in "biuf" for a in moved.values()):
                 _refuse("Rows.from_samples(fps, samples): a dict of arrays of numbers, each moments by rows, or moments by rows "
                         "by numbers.")
@@ -270,7 +261,7 @@ class Rows:
                 _refuse("Rows.from_samples: its arrays disagree on how many moments and rows there are: "
                         + ", ".join(f"{n} {a.shape[0]} by {a.shape[1]}" for n, a in moved.items()) + ".")
         lengths = {n: len(a) for n, (kind, a) in arrays.items()
-                   if not isinstance(given[n], _Turns) or given[n].ndim > 1 if a.ndim == 2 or a.ndim == 1 and not self._one(n, kind, a, count)}
+                   if not isinstance(given[n], Turns) or given[n].ndim > 1 if a.ndim == 2 or a.ndim == 1 and not self._one(n, kind, a, count)}
         lengths |= {n: a.shape[1] for n, a in moved.items()}
         if numbers is not None:
             lengths["numbers"] = len(numbers)
@@ -284,26 +275,44 @@ class Rows:
         count = next(iter(lengths.values()))
         if count < 1:
             _refuse("Rows: there are no rows.")
-        self.count, self.numbers = count, None if numbers is None else {int(n): i for i, n in enumerate(numbers)}
-        step, along = 0, None
+        by_number = None if numbers is None else {int(n): i for i, n in enumerate(numbers)}
+        step = 0
         if sampled:
-            fps, along = Fraction(sampled[0]).limit_denominator(1001), sampled[3]
+            fps = Fraction(sampled[0]).limit_denominator(1001)
             if not fps > 0:
                 raise ValueError(f"Rows.from_samples({sampled[0]!r}, ...): how many moments there are a second, above 0")
             step = round(FLICKS_PER_SECOND / fps)
-        self.table = Table(count, numbers=numbers, step=step, along=along)
+        super().__init__(Table(count, numbers=numbers, step=step))
+        self.count, self.numbers = count, by_number
         self._formulas = {n: v for n, v in given.items() if callable(v)}
         self._making: list[str] = []
         for name, (kind, a) in arrays.items():
             self._constant(name, kind, a)
         if sampled:
             self._sampled(moved, sampled[2], arrays)
+            self._stand(sampled[3])
         for name in list(self._formulas):
             self._column(name)
         if source is not None or unit is not None:
             there = {c.name: k for k, c in enumerate(self.table.columns) if " " not in c.name}
             plain = [n for n, k in there.items() if n not in _KINDS and self.table.columns[k].kind == "number"]
             self.table.claims = claims.of_columns("Rows(...)", source, unit, there, plain)
+
+    def _hole(self, name: str, a: np.ndarray) -> bool:
+        """Whether some rows have no number there (nan), which a column of the author's own may leave open."""
+        if a.dtype.kind != "f" or np.isfinite(a).all():
+            return False
+        at, own = tuple(np.argwhere(~np.isfinite(a))[0]), name not in (*_KINDS, "size")
+        if not own or np.isinf(a).any():
+            _refuse(f"Rows({name}=...): row {at[0]} has {a[at]:g} there, " +
+                    ("and a column holds numbers, or nan where a row has none." if own else f"and what is drawn for it needs its {name}."),
+                    "Leave those rows out, by `shown=` or in the arrays, or give them a number.")
+        return True
+
+    @property
+    def table(self) -> Table:
+        """The record."""
+        return self.node
 
     @staticmethod
     def _one(name: str, kind: str, a: np.ndarray, count) -> bool:
@@ -314,7 +323,7 @@ class Rows:
         a = _formed(name, a)
         if name == "turn" and a.shape == (4,) and self.count == 4 and abs(np.linalg.norm(a) - 1) < 1e-3:
             _refuse("Rows(turn=...): four numbers for four rows are four angles or one turn's x, y, z, w.",
-                    "Give the angles as rows by 1, np.c_[angles]; one turn for all by P.quaternion(angle, axis).")
+                    "Give the angles as rows by 1, np.c_[angles]; one turn for all by P.turn(angle, axis).")
         if a.shape == (1, 4) and name == "turn":
             a = np.broadcast_to(a, (self.count, 4))
         elif a.ndim == 0 or a.ndim == 1 and (kind == "color" or len(a) != self.count or name == "place"):
@@ -322,10 +331,16 @@ class Rows:
         elif a.ndim > 2:
             _refuse(f"Rows({name}=...): {a.shape} numbers; an array is a row each, or rows by 2, 3 or 4.")
         if name == "turn" and a.reshape(len(a), -1).shape[1] == 1:
-            a = quaternion(a.reshape(-1))
+            a = _turn(a.reshape(-1))
         a = a.reshape(self.count, -1)
         if not 1 <= a.shape[1] <= 4:
             _refuse(f"Rows({name}=...): {a.shape[1]} numbers a row; at most 4.", "Give the rest a column of its own.")
+        if self._hole(name, a):  # a table holds numbers: where there is none it has a 0, and beside it whether there is one
+            of, wide, cell = name, a.shape[1], self.table.cell
+            self.table.constant(f"{of} there", np.isfinite(a))
+            self.table.holes = {*getattr(self.table, "holes", ()), of}
+            self._formulas[of] = lambda _: [X.where(cell(f"{of} there", k) > 0.5, cell(f"{of} known", k), np.nan) for k in range(wide)]
+            name, a = f"{of} known", np.nan_to_num(a, nan=0.0)
         self.table.constant(name, a.astype(np.float32) if kind in ("turn", "color") or name == "size" else a, kind)
 
     def _sampled(self, moved: dict, there, arrays: dict) -> None:
@@ -341,12 +356,20 @@ class Rows:
             kind = _KINDS.get(name, "whole" if a.dtype.kind in "biu" and name not in rate_of.values() else "number")
             if name == "turn" and width == 1:  # an angle, which goes round as often as it says
                 to, kind = "turn angle", "number"
-                self._formulas["turn"] = lambda _: self.table.read("turn angle")
+                self._formulas["turn"] = lambda _: self.table.cell("turn angle")
             table.sampled(to, width, kind, rate_of.get(name))
             values[to] = a
         there = None if there is None else np.asarray(there, bool)
         if there is not None and there.shape != (moments, self.count):
             _refuse(f"Rows.from_samples(there=...): {there.shape}, and there are {moments} moments of {self.count} rows.")
+        for name, a in values.items():
+            lost = ~np.isfinite(a).all(axis=2) if a.dtype.kind == "f" else np.zeros(1, bool)
+            if there is not None:
+                lost = lost & there
+            if lost.any():
+                k, row = np.argwhere(lost)[0]
+                _refuse(f"Rows.from_samples: {name.split()[0]} of row {row} at moment {k} is not a finite number.",
+                        "Say which rows are there at which moments: there=np.isfinite(...).")
         first = 0
         while first < moments:  # those that follow one another and have the same rows, together
             end = first + 1
@@ -385,10 +408,12 @@ class Rows:
             kind, v = "color", tuple(v)[:3]
         elif not isinstance(v, (tuple, list, np.ndarray)):
             v = (v,)
+        elif name == "turn" and (as_four := as_turn(v, "Rows(turn=...)", _refuse)) is not None:
+            v = as_four
         v = [X.lift(x) for x in (as_point(v, f"Rows({name}=...)") if name == "place" else v)]
         v = [X.where(x, 1.0, 0.0) if x.type == Type.Bool else x for x in v]
         if name == "turn" and len(v) == 1:
-            v = list(quaternion(v[0]))
+            v = list(_turn(v[0]))
         if not 1 <= len(v) <= 4:
             _refuse(f"Rows({name}=...) gives {len(v)} numbers for a row; at most 4.")
         self.table.formula(name, v, kind)
@@ -426,4 +451,4 @@ class Rows:
         return f"Rows({self.count}: {', '.join(self.columns())})"
 
 
-__all__ = ["Rows", "quaternion"]
+__all__ = ["Rows"]

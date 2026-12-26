@@ -26,6 +26,18 @@ uint2 packed4(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w))
 float2 gone(float2 back, float2 on, float t) { return ((2.0f * t - 1.0f) * (t - 1.0f)) * back + (t * (2.0f * t - 1.0f)) * on; }
 float2 along(float2 q, float2 back, float2 on, float t) { return q + gone(back, on, t); }
 
+// What moves: a layer; or the picture of a plane, which world_planes.slang reads.
+interface IMoves {
+    float2 gains(uint end, float2 q);  // `gain`
+    float4 at(float2 q);               // one of many reads, there in the middle's picture
+};
+struct Layers<let TURNS : bool, let BLURS : bool> : IMoves {
+    uint top;
+    uint mask;  // of `together`
+    float2 gains(uint end, float2 q) { return gain(layerOf(top), end, q); }
+    float4 at(float2 q) { return together<TURNS, BLURS, true>(top, mask, q); }
+};
+
 // A piece of the shutter, as a pixel sees it: where it looks in the piece's middle, and what it gains to there at its ends.
 struct Piece {
     float2 middle, back, on;
@@ -36,8 +48,8 @@ struct Piece {
     }
 };
 // Into how many pieces the shutter is cut for a tile: 1, 2, 4 or 8.
-uint piecesOf(uint4* L, float2 corner, float grain) {
-    const float2 centre = corner + 7.5f, chord = gain(L, 1u, centre) - gain(L, 0u, centre), one = gain(L, 1u, centre);
+uint piecesOf<M : IMoves>(M m, float2 corner, float grain) {
+    const float2 centre = corner + 7.5f, chord = m.gains(1u, centre) - m.gains(0u, centre), one = m.gains(1u, centre);
     const float2 way = dot(chord, chord) >= 0.25f * dot(one, one) ? chord : one;
     const float len = length(way);
     if (len < 1e-6f) return 1u;
@@ -47,7 +59,7 @@ uint piecesOf(uint4* L, float2 corner, float grain) {
     float bends = 0.0f, leaves = 0.0f;
     [ForceUnroll] for (uint i = 0u; i < 4u; ++i) {
         const float2 q = centre + float2((i & 1u) != 0u ? 7.5f : -7.5f, (i & 2u) != 0u ? 7.5f : -7.5f);
-        const float back = dot(gain(L, 0u, q), side), on = dot(gain(L, 1u, q), side);
+        const float back = dot(m.gains(0u, q), side), on = dot(m.gains(1u, q), side);
         bends = max(bends, abs(back + on)), leaves = max(leaves, abs(on - back));
     }
     for (uint many = 1u; many < 8u; many *= 2u)
@@ -65,13 +77,15 @@ struct Path {
     float2 centre, ahead;  // the middle of the tile, and the direction of the movement there
     float s0, r0, ds, dr;  // the grid: along it, and across
     uint cols, rows, blocks, each;  // `each`: reads for a column
+    bool shared;           // by the grid; else each pixel reads
+    uint steps;            // 2, 4, 8 or 16: into how many parts of the shutter its reads tell it apart
 };
-groupshared Path sPath[8];              // of each piece
+groupshared Path sPath[8];              // of each piece: working one out costs as much as a read or two, so one lane does it for all
 // The same in all of a tile's lanes. `grain`: px, the finest that can be seen of the layer.
-Path pathOf(uint4* L, float2 corner, float grain, uint which, uint many) {
+Path pathOf<M : IMoves>(M m, float2 corner, float grain, uint which = 0u, uint many = 1u) {
     Path p = {};
     const float2 middle = corner + 7.5f;
-    const Piece own = Piece(gain(L, 0u, middle), gain(L, 1u, middle), which, many);
+    const Piece own = Piece(m.gains(0u, middle), m.gains(1u, middle), which, many);
     p.centre = middle + own.middle;
     const float2 back = own.back, on = own.on, chord = on - back;
     float2 way = dot(chord, chord) >= 0.25f * max(dot(back, back), dot(on, on)) ? chord : dot(on, on) > dot(back, back) ? on : back;
@@ -84,7 +98,7 @@ Path pathOf(uint4* L, float2 corner, float grain, uint which, uint many) {
     float2 s = float2(1e9f, -1e9f), r = s;
     [ForceUnroll] for (uint i = 0u; i < 4u; ++i) {
         const float2 beside = float2((i & 1u) != 0u ? 7.5f : -7.5f, (i & 2u) != 0u ? 7.5f : -7.5f), q = middle + beside;
-        const Piece at = Piece(gain(L, 0u, q), gain(L, 1u, q), which, many);
+        const Piece at = Piece(m.gains(0u, q), m.gains(1u, q), which, many);
         const float2 o = beside + (at.middle - own.middle), a = o + at.back, b = o + at.on;
         most = max(most, length(a - o) + length(b - o));
         const float3 u = float3(dot(a, p.ahead), dot(o, p.ahead), dot(b, p.ahead)), v = float3(dot(a, side), dot(o, side), dot(b, side));
@@ -110,21 +124,20 @@ Path pathOf(uint4* L, float2 corner, float grain, uint which, uint many) {
     p.cols = min(uint(ceil((s.y - p.s0) / p.ds + 0.499f)), fits);
     p.blocks = (p.cols + kBlock - 1u) / kBlock;
     p.each = min(max(uint(ceil(p.ds / grain - 0.01f)), 1u), max((many == 1u ? kMostReads : 2u * kMostReads / many) / (p.rows * p.cols), 1u));
+    p.shared = path > kAlone, p.steps = stepsFor(path);
     return p;
 }
 
-// The tile's lanes read what their pixels share, of one layer or of neighbours that move alike (`together`), over one piece
-// of the shutter. Lane i has written sPath[i] for each piece before: working out where to read costs as much as a read or two.
-Path readShared<let TURNS : bool, let BLURS : bool>(uint top, uint mask, uint piece, uint lane) {
+// The tile's lanes read what their pixels share, of one layer or of neighbours that move alike.
+void readShared<M : IMoves>(M m, Path p, uint lane) {
     GroupMemoryBarrierWithGroupSync();  // the layer before may still be read from
-    const Path p = sPath[piece];
     const float2 side = float2(-p.ahead.y, p.ahead.x);
     for (uint i = lane; i < p.rows * p.cols; i += 256u) {
         const uint row = i / p.cols, col = i % p.cols;
         const float2 q = p.centre + (p.r0 + float(row) * p.dr) * side;
         float4 v = float4(0.0f);
         for (uint k = 0u; k < p.each; ++k)
-            v += together<TURNS, BLURS, true>(top, mask, q + (p.s0 + (float(col) + (float(k) + 0.5f) / float(p.each)) * p.ds) * p.ahead);
+            v += m.at(q + (p.s0 + (float(col) + (float(k) + 0.5f) / float(p.each)) * p.ds) * p.ahead);
         sRead[i] = packed4(v * (1.0f / float(p.each)));
     }
     GroupMemoryBarrierWithGroupSync();
@@ -145,7 +158,6 @@ Path readShared<let TURNS : bool, let BLURS : bool>(uint top, uint mask, uint pi
         for (uint b = 1u; b <= p.blocks; ++b) sum += sSum[first + b], sSum[first + b] = sum;
     }
     GroupMemoryBarrierWithGroupSync();
-    return p;
 }
 
 // A half of the shutter as a pixel sees it: straight, from one place along the movement to another.

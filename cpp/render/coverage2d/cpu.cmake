@@ -3,7 +3,7 @@ pld_library(pld_coverage2d_outline SOURCES src/outline.cpp PUBLIC_DEPS pld_curve
 pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/soft.cpp src/field.cpp src/form.cpp src/edge.cpp src/layer_view.cpp src/layer_stack.cpp src/plane_draw.cpp
   PUBLIC_DEPS pld_coverage2d pld_coverage2d_outline pld_scene)
 # The overlay node's CPU half: a frame's steps, drawn once each, as streams.
-pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp src/drawn_layers.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
+pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp src/resident_pictures.cpp src/drawn_layers.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
 pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_test.cpp tests/soft_test.cpp tests/layers_test.cpp tests/image_test.cpp tests/rest_test.cpp tests/form_test.cpp tests/edge_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp tests/plane_draw_test.cpp
   DEPS pld_coverage2d_frame pld_motion_composite)
 # Layers in the world drawn plainly, for whoever judges the passes that draw them.
@@ -75,6 +75,10 @@ set_target_properties(pld-n5-svg PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BI
 add_executable(pld-n5-package tests/svg/package.cpp)
 target_link_libraries(pld-n5-package PRIVATE pld_coverage2d_cpu pld_scene pld_ir_build)
 set_target_properties(pld-n5-package PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# What the CPU executor takes for a frame of a package, by its phases.
+add_executable(pld-n5-cpu-times tests/cpu_times.cpp)
+target_link_libraries(pld-n5-cpu-times PRIVATE pld_coverage2d_cpu pld_scene pld_ir_build)
+set_target_properties(pld-n5-cpu-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Light between a lamp's places against palladion.rig.light's own sum: tests/field_film.py.
 add_executable(pld-n5-field-film tests/field_film.cpp)
 target_link_libraries(pld-n5-field-film PRIVATE pld_coverage2d_cpu)

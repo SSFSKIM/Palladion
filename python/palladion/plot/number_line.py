@@ -49,7 +49,6 @@ from decimal import Decimal
 
 import numpy as np
 
-from palladion.core import PLACING
 from palladion.expr import Expr
 from palladion.geometry.arc import TipableVMobject
 from palladion.geometry.line import Line
@@ -63,6 +62,7 @@ from palladion.mobject.owner import Owner
 from palladion.mobject.placement import Placement
 from palladion.mobject.plain_reads import HOOK
 from palladion.mobject.vmobject import VMobject
+from palladion.paint.node import making
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DOWN, LEFT, MED_SMALL_BUFF, ORIGIN, OUT, RIGHT, UP
 from palladion.theme.default import current_theme
 
@@ -148,8 +148,7 @@ def _handle_state(h, out: list, line: bool) -> bool:
     node, pts = h.node, d.get("_pts")
     if node is None or not isinstance(pts, np.ndarray) or pts.dtype != np.float64:
         return False
-    st = node.stored
-    out += (ref(h), ref(node), pts.tobytes(), *map(st, PLACING))
+    out += (ref(h), ref(node), pts.tobytes(), *node.stored_place())
     while True:
         parent = node.parent
         o = None if parent is None else owner_of(h)
@@ -161,7 +160,7 @@ def _handle_state(h, out: list, line: bool) -> bool:
         out += (ref(parent), ref(o), o.RIGID)
         h, node = o, o.node
         if o.RIGID:
-            out += tuple(map(node.stored, PLACING))
+            out += node.stored_place()
 
 
 def _placement_state(line) -> list | None:
@@ -312,7 +311,8 @@ class NumberLine(Line):
         if self.include_ticks:
             self.add_ticks()
 
-        self.rotate(self.rotation)
+        with making():
+            self.rotate(self.rotation)
         if _plan is not None:
             self._add_planned(_plan)
         elif self.include_numbers or self.numbers_to_include is not None:

@@ -3,6 +3,7 @@
 // and indirect work, timed work; the negative controls run them. Integer and closed-form; every bound and index from
 // the thread id and the pushed block (the hang rule).
 import common;
+import palladion.gpu.push;
 
 struct WritePush {
     uint* dst;
@@ -33,7 +34,7 @@ void csScaleAdd(uint3 t : SV_DispatchThreadID) {
 // A rectangle in a target: a full-target triangle whose fragments write `value` (the render area scissors it), and a
 // fragment-stage read of a word to add.
 struct DrawPush {
-    uint* add;   // read at the fragment stage (0 flags: none)
+    [MayBeNull] uint* add;  // read at the fragment stage (0 flags: none)
     uint value;
     uint flags;  // 1: read add[0]
 };

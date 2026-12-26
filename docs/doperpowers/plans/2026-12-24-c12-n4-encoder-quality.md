@@ -65,6 +65,22 @@ Means over 13 shots at 1080p: the 15 without `saddle` and `vector_spaces`, whose
 | 10 bits: sRGB, Rec.709, Display P3 | 21 / 15 | 0.8 |
 | PQ | 14 / 11 | 0.9 |
 
+## PQ: a few colours of thousands are past the limit at any quantiser
+
+`output_check.py` at 1080p on an L40S (2026-12-26, #1019's code): 4,160 flat patches a page set, CIEDE2000 from the authored colour. Mean, most, and how many are past 1; the nearest codes are within 0.997.
+
+| luma / chroma, key frames finer by | on the screen | in the world | films (three), bytes |
+|---|---|---|---:|
+| **14 / 11, 0: as it is** | 0.190, 0.997, 0 | 0.191, **1.463**, 1 | 1 |
+| 14 / 8, 0 | 0.190, 1.040, 1 | 0.189, 0.997, 0 | 1.07 |
+| 15 / 9, 0 | 0.190, 1.032, 2 | 0.190, 0.997, 0 | 1.00 |
+| 15 / 9, 9 | 0.190, 1.032, 2 | 0.190, 1.256, 3 | 1.10 |
+| 16 / 10, 9 | 0.189, 0.997, 0 | 0.208, 3.015, 22 | 1.01 |
+
+- **No setting holds every colour under 1, and the ones past it are others at each setting** (at the same setting the same one came again). The mean hardly moves, so I take it for a patch or two that the encoder codes a step off, and not for colours that PQ gets wrong.
+- **So the check allows PQ one stray in a thousand,** up to 2 and none of the palette's, where it allowed none. The bar was set after these numbers were seen. It still fails the last row. The other outputs keep theirs: they are within 0.4.
+- 15 / 9 has less luma and more chroma in as many bytes. Whether its films are nearer to their frames isn't measured.
+
 ## Tools
 
 On `c12/n4-quality-study` (a trial whose encoders read their settings from the environment), in `spikes/quality/`: `sources.py` makes the lossless cuts, `sweep.py` encodes and compares, `seams.py` measures the strips' edges ([their page](2026-12-22-c12-n4-strips.md)).

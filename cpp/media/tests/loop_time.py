@@ -9,9 +9,9 @@ then the same video again (`again`). No frame or chunk is kept between the two (
         [--packages film,shot,titled] [--paths today,default,default-8] [--cold-driver] [--kept-pipelines DIR]
 
 A package made beforehand goes in as NAME=FILE.pldn (perf/c11/film.py's eleven minutes: long=film.pldn).
---cold-driver gives each daemon an empty NVIDIA shader cache, so that `first` compiles every pipeline. --kept-pipelines
-gives all daemons one cache directory, as a user's have, so that the loop's but the first find their pipelines there. Under
-a host hold: it takes none itself. Needs palladion, palladiond and pld-ir built in release. Writes DIR/loop-time.json: for every run the
+A daemon finds the pipelines that others of this user made. --cold-driver gives each a place of its own with none and
+switches NVIDIA's own cache off, so that `first` compiles every pipeline; --kept-pipelines gives all of them one of their own,
+where all but the first find them. Under a host hold: it takes none itself. Needs palladion, palladiond and pld-ir built in release. Writes DIR/loop-time.json: for every run the
 command's wall time, the plan's and the jobs' own seconds, and the frames drawn beside the frames of the video.
 """
 
@@ -80,7 +80,7 @@ def main() -> int:
     ap.add_argument("--presets", default=",".join(PRESETS))
     ap.add_argument("--packages", default="film,shot,titled")
     ap.add_argument("--cold-driver", action="store_true")
-    ap.add_argument("--kept-pipelines", type=Path, help="one cache directory for all daemons")
+    ap.add_argument("--kept-pipelines", type=Path, help="where all daemons keep them (XDG_CACHE_HOME)")
     ap.add_argument("--paths", default="today,default", help=f"of {', '.join(PATHS)}, each with -8 or -10 behind it for --bits")
     a = ap.parse_args()
     paths = a.paths.split(",")
@@ -98,11 +98,13 @@ def main() -> int:
                     for path in paths[block % len(paths):] + paths[:block % len(paths)]:
                         runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
                         env = {**base, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
-                               "PALLADION_CACHE_DIR": str(a.kept_pipelines.resolve() if a.kept_pipelines else runtime / "cache"),
+                               "PALLADION_CACHE_DIR": str(runtime / "cache"),
                                **PATHS[path.split("-")[0]]}
-                        if a.cold_driver:
-                            (runtime / "driver").mkdir()
-                            env["__GL_SHADER_DISK_CACHE_PATH"] = str(runtime / "driver")
+                        if a.cold_driver or a.kept_pipelines:
+                            env["XDG_CACHE_HOME"] = str(runtime / "user" if a.cold_driver else a.kept_pipelines.resolve())
+                        if a.cold_driver:  # whatever this shell says of the driver's own cache
+                            env.pop("__GL_SHADER_DISK_CACHE_PATH", None)
+                            env["__GL_SHADER_DISK_CACHE"] = "0"
                         try:
                             for turn in ("first", "again"):
                                 t = time.perf_counter()

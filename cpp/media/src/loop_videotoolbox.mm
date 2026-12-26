@@ -268,7 +268,7 @@ public:
             session_ = nullptr;
             return failed("VTCompressionSessionCreate (HEVC, hardware)", s);
         }
-        const ColourTags& tags = videoTags(f.output);
+        const ColourTags tags = videoTags(f);
         primaries_ = CVColorPrimariesGetStringForIntegerCodePoint(tags.primaries);
         transfer_ = CVTransferFunctionGetStringForIntegerCodePoint(tags.transfer);
         matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(tags.matrix);
@@ -354,8 +354,10 @@ public:
         if (CVReturn r = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, memory, nullptr, buffer.out());
             r != kCVReturnSuccess)
             return failed("CVPixelBufferCreateWithIOSurface", r);
-        const CFStringRef sits = videoTags(format_.output).chromaLocation == 2 ? kCVImageBufferChromaLocation_TopLeft
-                                                                               : kCVImageBufferChromaLocation_Center;
+        const uint8_t place = videoTags(format_).chromaLocation;
+        const CFStringRef sits = place == 0   ? kCVImageBufferChromaLocation_Left
+                                 : place == 2 ? kCVImageBufferChromaLocation_TopLeft
+                                              : kCVImageBufferChromaLocation_Center;
         const std::pair<CFStringRef, CFTypeRef> tags[] = {
             {kCVImageBufferColorPrimariesKey, primaries_},
             {kCVImageBufferTransferFunctionKey, transfer_},
@@ -442,7 +444,7 @@ public:
     const VideoFormat& format() const override { return o_.format; }
     uint32_t ring() const override { return uint32_t(slots.size()); }
     bool repeats() const { return o_.repeats && noRepeats.empty(); }  // after opened()
-    bool strips() const { return o_.strips; }  // asked for; this encoder has none
+    bool cells() const { return o_.cells; }  // asked for; this encoder has none
     std::string opened() override {
         std::unique_lock l(m_);
         opened_.wait(l, [&] { return open_; });
@@ -808,7 +810,7 @@ private:
         }
         {
             std::lock_guard l(m_);
-            if (encoder_->strips()) stats_.stripsRefused = "VideoToolbox: whole pictures only";
+            if (encoder_->cells()) stats_.cellsRefused = "VideoToolbox: whole pictures only";
             if (why.empty()) stats_.repeatsRefused = encoder_->noRepeats;
             else if (failure_.empty()) failure_ = "the encoder did not open: " + why;
             open_ = true;
@@ -1015,7 +1017,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     char quality[32];
     std::snprintf(quality, sizeof quality, "%.17g", qualityOf(o));
     return std::string("loop/2 videotoolbox ") + build + " hevc speed quality " + quality + " key " +
-           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every");
+           std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10 left" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every");
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {
