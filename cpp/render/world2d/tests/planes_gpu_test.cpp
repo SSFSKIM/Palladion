@@ -165,7 +165,20 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
   near({"two walls through one another in a travel", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           travels(t, {-2, 0, 20}, {2, 0, 20});
-        }, 10, 8}, .3, 60);  // the cover of each goes to its own side of the line, its colour is the pixel's mean: a pattern's hidden part mixes in
+        }, 10, 8}, .3, 60);
+  // What of a pattern is hidden at some moment of the shutter isn't in what is seen of it at the others.
+  const auto room = [&](Town& t, bool upright) {
+    const auto floor = t.floor();
+    t.flags(floor, -14, -6, 14, 34, 1, kStone, kDark);
+    if (upright) {
+      t.flags(t.layer(14), -8, -3, 8, 3, 1, kRed, kStone);
+    } else {
+      t.flags(t.plane(14, {0, 0}, turned(1, .9)), -10, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 10, 3, 1, kBlue, kDark);
+    }
+    travels(t, {-2, 0, 20}, {2, .4, 19});
+  };
+  near({"a patterned room in a travel", [&](Town& t) { room(t, false); }, 10, 8}, .3, 60);
+  near({"a patterned floor under an upright wall in a travel", [&](Town& t) { room(t, true); }, 10, 8}, .3, 60);
 }
 
 /// A sign that begins upright as it was seen on its wall is, at that moment, the picture of the wall; and it stands among the
