@@ -30,37 +30,12 @@ bool is_glyph(const S::Node& n) { return n.kind_type() == S::NodeKind::Glyph; }
 /// how sharp (package.fbs ReadChannel.Seen).
 constexpr S::PropertyId kEyeProps[] = {S::PropertyId::VerticalFov, S::PropertyId::LensShift};
 constexpr S::PropertyId kStandProps[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
-/// The properties that can change a node's points (path operations, morph), with its
-/// world transform and its geometry's own expressions: what a box read depends on.
-constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
-                                            S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry};
-/// What a Morph path computes from its MorphProgress besides its points: the style between its
-/// endpoints' (morph_bake.h). Each is that property's own step, after the progress's.
-constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::PropertyId::FillOpacity,
-                                              S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity,
-                                              S::PropertyId::StrokeWidth};
-
 /// A redraw slot or a switch (package.fbs PathChoice, PathSwitch): its Choice selects its points.
 bool is_slot(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
   return path && (path->source_type() == S::PathSource::PathChoice || path->source_type() == S::PathSource::PathSwitch);
 }
-bool is_morph(const S::Node& n) {
-  const S::Path2D* path = n.kind_as_Path2D();
-  return path && path->source_type() == S::PathSource::Morph;
-}
-/// A curve: sampled at the frame tolerance through its world transform's stretch, so its
-/// points follow its world transform's linear part (scene.cpp run_geometry). So is a switch with one among its alternates.
-bool is_curve(const S::Node& n) {
-  const S::Path2D* path = n.kind_as_Path2D();
-  if (!path) return false;
-  const S::PathSwitch* s = path->source_as_PathSwitch();
-  if (!s || !s->alternates()) return path->source_type() == S::PathSource::ParametricCurve;
-  return std::any_of(s->alternates()->begin(), s->alternates()->end(),
-                     [](const S::PathAlternate* a) { return a->source_type() == S::PathSource::ParametricCurve; });
-}
-/// Calls `eye` with the scene's camera where it has one, and `group` with its view group where it has one: what places the
+/// Calls `of` with the scene's camera where it has one, and with its view group where it has one: what places the
 /// eye that a Seen read asks of, each with its ancestors.
 template <class F>
 void each_eye(const S::Composition& comp, F&& of) {
@@ -68,10 +43,6 @@ void each_eye(const S::Composition& comp, F&& of) {
   if (comp.view_group() < comp.nodes()->size()) of(comp.view_group());
 }
 bool is_box(S::ReadChannel c) { return c == S::ReadChannel::AnchorBox || c == S::ReadChannel::PointsBox; }
-/// Whether `p` of node `n` is a morph's style: a value of its MorphProgress.
-bool morph_style(const S::Node& n, S::PropertyId p) {
-  return is_morph(n) && std::find(std::begin(kMorphStyleProps), std::end(kMorphStyleProps), p) != std::end(kMorphStyleProps);
-}
 
 void append(std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
   if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
@@ -106,9 +77,8 @@ struct Roots {
           if (std::uint32_t(p->id()) < kProps && p->value_type() == S::Value::ExprRef)
             append(property[key(i, p->id())], p->value_type(), p->value());
       std::vector<std::uint32_t> g;
-      if (const S::Path2D* path = n.kind_as_Path2D()) {
-        each_point_root(*path, [&](std::uint32_t o) { append_node(g, o); });
-      } else if (const S::Surface* s = n.kind_as_Surface()) {
+      each_point_root(n, [&](std::uint32_t o) { append_node(g, o); });
+      if (const S::Surface* s = n.kind_as_Surface()) {
         if (const S::ParametricSurface* ps = s->source_as_ParametricSurface()) {
           append_node(g, ps->x());
           append_node(g, ps->y());
@@ -178,10 +148,6 @@ std::span<const std::uint32_t> ValueRoots::geometry(std::uint32_t node) const {
   return impl_->roots.of_geometry(node);
 }
 
-namespace {
-
-/// Each node's children but for clips and masks (package.fbs Part), which no box but their own counts: a clip or a mask
-/// may be placed by the box of its group.
 std::vector<std::vector<std::uint32_t>> content_of(const S::Composition& comp) {
   const std::size_t count = comp.nodes() ? comp.nodes()->size() : 0;
   std::vector<std::vector<std::uint32_t>> out(count);
@@ -191,6 +157,8 @@ std::vector<std::vector<std::uint32_t>> content_of(const S::Composition& comp) {
   }
   return out;
 }
+
+namespace {
 
 void subtree(std::uint32_t node, std::span<const std::vector<std::uint32_t>> children,
              std::vector<std::uint32_t>& out) {
@@ -222,6 +190,34 @@ std::uint32_t higher(const S::Composition& comp, std::uint32_t a, std::uint32_t 
 
 }  // namespace
 
+const S::OutlineBake* outline_bake(const S::ScenePackage& pkg, std::uint32_t node, std::uint32_t alternate) {
+  const auto* rows = pkg.baked() ? pkg.baked()->outlines() : nullptr;
+  if (!rows) return nullptr;
+  const auto it = std::lower_bound(rows->begin(), rows->end(), std::pair(node, alternate),
+                                   [](const S::OutlineBake* a, const auto& key) { return std::pair(a->node(), a->alternate()) < key; });
+  return it != rows->end() && it->node() == node && it->alternate() == alternate ? *it : nullptr;
+}
+
+const S::PathAlternate* alternate_of(const S::Node& n, std::int32_t drawing) {
+  const auto* alternates = alternates_of(n);
+  if (is_glyph(n)) drawing -= 1 + std::int32_t(n.kind_as_Glyph()->alternates() ? n.kind_as_Glyph()->alternates()->size() : 0);
+  return alternates && drawing >= 0 && std::uint32_t(drawing) < alternates->size() ? alternates->Get(std::uint32_t(drawing))
+                                                                                   : nullptr;
+}
+
+std::uint32_t embedding_of(const S::Composition& comp, std::uint32_t node) {
+  // Its card: the nearest node from it up that sets an embedding (scene.cpp Preparer::node).
+  std::uint32_t m = node;
+  while (comp.nodes()->Get(m)->embedding() == S::Embedding::Inherit && comp.nodes()->Get(m)->parent() >= 0)
+    m = std::uint32_t(comp.nodes()->Get(m)->parent());
+  if (comp.nodes()->Get(m)->embedding() == S::Embedding::PlanarInWorld) return m;
+  // Under the view group (Screen content only, check_view_group): the group's coordinates.
+  if (const std::uint32_t g = comp.view_group(); g != kWorldFrame)
+    for (std::int32_t a = comp.nodes()->Get(node)->parent(); a >= 0; a = comp.nodes()->Get(std::uint32_t(a))->parent())
+      if (std::uint32_t(a) == g) return g;
+  return kWorldFrame;
+}
+
 std::vector<std::uint32_t> warp_frames(const S::Composition& comp) {
   const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
   std::vector<std::uint32_t> out(count, kOwnPoints);
@@ -229,28 +225,37 @@ std::vector<std::uint32_t> warp_frames(const S::Composition& comp) {
     for (const S::Track* tr : *tracks) {
       const std::uint32_t i = tr->node();
       if (tr->property() != S::PropertyId::Geometry || i >= count || !tr->clips() || !tr->clips()->size()) continue;
-      // Its embedding: the nearest node from it up that sets one (scene.cpp Preparer::node).
-      std::uint32_t m = i;
-      while (comp.nodes()->Get(m)->embedding() == S::Embedding::Inherit && comp.nodes()->Get(m)->parent() >= 0)
-        m = std::uint32_t(comp.nodes()->Get(m)->parent());
-      out[i] = comp.nodes()->Get(m)->embedding() == S::Embedding::PlanarInWorld ? m : kWorldFrame;
-      // Under the view group (Screen content only, check_view_group): the group's coordinates.
-      if (const std::uint32_t g = comp.view_group(); g != kWorldFrame && out[i] == kWorldFrame)
-        for (std::int32_t a = comp.nodes()->Get(i)->parent(); a >= 0; a = comp.nodes()->Get(std::uint32_t(a))->parent())
-          if (std::uint32_t(a) == g) {
-            out[i] = g;
-            break;
-          }
+      out[i] = embedding_of(comp, i);
     }
   return out;
 }
 
-std::vector<std::uint32_t> point_frames(const S::Composition& comp, bool warps) {
-  std::vector<std::uint32_t> out = warps ? warp_frames(comp) : std::vector<std::uint32_t>{};
-  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
-  out.resize(count, kOwnPoints);
-  for (std::uint32_t i = 0; i < count; ++i)
-    if (is_curve(*comp.nodes()->Get(i))) out[i] = kWorldFrame;
+std::uint32_t drawings_of(const S::Node& n) {
+  if (const auto* g = n.kind_as_Glyph())
+    return 1 + (g->alternates() ? g->alternates()->size() : 0) + (g->outlines() ? g->outlines()->size() : 0);
+  if (const auto* alternates = alternates_of(n)) return alternates->size();
+  const auto* path = n.kind_as_Path2D();
+  const auto* slot = path ? path->source_as_PathChoice() : nullptr;
+  return slot && slot->alternates() ? slot->alternates()->size() : 0;
+}
+
+std::int32_t drawing_of(const S::Node& n, double choice) {
+  const std::uint32_t count = drawings_of(n);
+  const auto k = is_glyph(n) ? glyph_choice(choice, count) : slot_choice(choice, count);
+  return k ? std::int32_t(*k) : kNothing;
+}
+
+bool draws_curve(const S::Node& n) {
+  const auto curve = [](const auto& source) { return source.source_type() == S::PathSource::ParametricCurve; };
+  if (const auto* alternates = alternates_of(n))
+    return std::any_of(alternates->begin(), alternates->end(), [&](const S::PathAlternate* a) { return curve(*a); });
+  return n.kind_as_Path2D() && curve(*n.kind_as_Path2D());
+}
+
+std::vector<std::uint32_t> point_frames(const S::Composition& comp) {
+  std::vector<std::uint32_t> out = warp_frames(comp);
+  for (std::uint32_t i = 0; i < out.size(); ++i)
+    if (draws_curve(*comp.nodes()->Get(i))) out[i] = kWorldFrame;
   return out;
 }
 
@@ -278,7 +283,10 @@ void read_targets(const S::Composition& comp, const S::Read& read, std::span<con
     return;
   }
   std::vector<std::uint32_t> sub;
-  subtree(read.node(), children, sub);
+  if (read.drawing() != kAnyDrawing)
+    sub = {read.node()};
+  else
+    subtree(read.node(), children, sub);
   for (std::uint32_t x : sub) out.push_back({x, higher(comp, read.frame(), frames[x])});
 }
 
@@ -314,8 +322,8 @@ std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, S::PropertyId pr
   }
 }
 
-std::optional<std::string> read_entry_invalid(const S::Composition& comp, std::uint32_t node, S::ReadChannel channel,
-                                              S::PropertyId property, std::uint32_t component, std::uint32_t frame) {
+std::optional<std::string> read_entry_invalid(const S::Composition& comp, const ReadAt& read, std::uint32_t component) {
+  const auto [node, channel, property, frame, drawing] = read;
   const std::uint32_t nodes = comp.nodes() ? comp.nodes()->size() : 0;
   if (node >= nodes) return "node " + std::to_string(node) + " does not exist";
   if (channel > S::ReadChannel::MAX) return "an unknown channel";
@@ -324,6 +332,11 @@ std::optional<std::string> read_entry_invalid(const S::Composition& comp, std::u
     return "only a Property read names a property (Translation otherwise)";
   const std::uint32_t n = read_components(channel, property);
   if (component >= n) return "component " + std::to_string(component) + " of " + std::to_string(n);
+  if (drawing != kAnyDrawing) {
+    if (!is_box(channel)) return "only a box read names a drawing";
+    if (drawing_of(*comp.nodes()->Get(node), drawing) == kNothing)
+      return node_name(comp, node) + " has no drawing that its choice picks with " + std::to_string(drawing);
+  }
   if (frame == kWorldFrame)
     return channel == S::ReadChannel::PlaceIn ? std::optional<std::string>("a PlaceIn read names no part (frame) to answer for") : std::nullopt;
   if (channel == S::ReadChannel::Seen) return "a Seen read names a frame; it answers in the frame's own coordinates";
@@ -340,11 +353,31 @@ std::optional<std::string> read_entry_invalid(const S::Composition& comp, std::u
   return "its frame (" + at + ") is not " + node_name(comp, node) + " or an ancestor of it";
 }
 
-std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint32_t node, S::ReadChannel channel,
-                                           S::PropertyId property, std::uint32_t frame,
+std::vector<std::size_t> drawing_place(const S::Composition& comp, std::uint32_t node, std::uint32_t frame) {
+  using K = EvalStep::Kind;
+  if (node == frame) return {};
+  const S::Node& n = *comp.nodes()->Get(node);
+  if (frame == kWorldFrame && !is_glyph(n)) return {step_index(node, K::Transform)};
+  // A Glyph's: its own transform properties, on its parent's place.
+  std::vector<std::size_t> out;
+  if (n.parent() >= 0)
+    out = read_dependencies(comp, {std::uint32_t(n.parent()), S::ReadChannel::World, S::PropertyId::Translation, frame}, {}, {});
+  for (S::PropertyId p : kTransformProps) out.push_back(step_index(node, K::Property, p));
+  return out;
+}
+
+std::vector<std::size_t> read_dependencies(const S::Composition& comp, const ReadAt& read,
                                            std::span<const std::vector<std::uint32_t>> children,
                                            std::span<const char> unplaced) {
+  const auto [node, channel, property, frame, drawing] = read;
   using K = EvalStep::Kind;
+  if (drawing != kAnyDrawing) {
+    std::vector<std::size_t> out = drawing_place(comp, node, frame);
+    out.push_back(step_index(node, K::Property, S::PropertyId::Geometry));
+    const S::PathAlternate* a = alternate_of(*comp.nodes()->Get(node), drawing_of(*comp.nodes()->Get(node), drawing));
+    if (a && a->source_as_ParametricCurve()) out.push_back(step_index(node, K::Transform));  // its sampling
+    return out;
+  }
   std::vector<std::size_t> out;
   auto parent_of = [&](std::uint32_t m) { return comp.nodes()->Get(m)->parent(); };
   // What a node's local transform is made of (scene.cpp local_of): its transform
@@ -366,10 +399,6 @@ std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint
   switch (channel) {
     case S::ReadChannel::Property:
       out = {step_index(node, K::Property, property)};
-      // A morph's style with its progress: a walk that follows a tracked property's reads
-      // only (captures.cpp) then still runs the progress first.
-      if (morph_style(*comp.nodes()->Get(node), property))
-        out.push_back(step_index(node, K::Property, S::PropertyId::MorphProgress));
       break;
     case S::ReadChannel::World:
       if (frame == kWorldFrame)
@@ -474,8 +503,8 @@ bool progress_clip_varies(const S::ScenePackage& package, const Graph& graph, st
 namespace {
 
 /// What read `e` is computed from (the header's binding times), one source at a time:
-/// `value(node, property)` for a property whose base value and clips it carries (a morph's style
-/// with its MorphProgress), `geometry(node)` for a node whose geometry's own expressions it
+/// `value(node, property)` for a property whose base value and clips it carries, `geometry(node)`
+/// for a node whose geometry's own expressions it
 /// carries, and `placed(node)` for each node of a world transform it carries, where the layout
 /// may move it. In a frame, a world transform is the nodes' below the frame; a box adds a curve's
 /// sampling stretch above it and a warp's captured transform. facts_through_reads and read_sources
@@ -484,26 +513,24 @@ template <class Value, class Geometry, class Placed>
 void each_source(const S::Composition& comp, const ReadAt& e, std::span<const std::vector<std::uint32_t>> children,
                  std::span<const std::uint32_t> warped, Value&& value, Geometry&& geometry, Placed&& placed) {
   const auto* nodes = comp.nodes();
-  const auto of_property = [&](std::uint32_t node, S::PropertyId p) {
-    value(node, p);
-    if (morph_style(*nodes->Get(node), p)) value(node, S::PropertyId::MorphProgress);
-  };
+  const bool shown = e.drawing == kAnyDrawing;  // else one drawing of the node alone, whatever its Choice holds
   // The world transform's, or in a frame the nodes' below it (the frame excluded).
   const auto of_world = [&](std::uint32_t node, std::uint32_t frame) {
     for (std::int32_t m = std::int32_t(node); m >= 0 && std::uint32_t(m) != frame;
          m = nodes->Get(std::uint32_t(m))->parent()) {
-      for (S::PropertyId p : kTransformProps) of_property(std::uint32_t(m), p);
-      if (is_glyph(*nodes->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice);
+      for (S::PropertyId p : kTransformProps) value(std::uint32_t(m), p);
+      if (is_glyph(*nodes->Get(std::uint32_t(m))) && (shown || std::uint32_t(m) != e.node))
+        value(std::uint32_t(m), S::PropertyId::Choice);
       placed(std::uint32_t(m));
     }
   };
   const auto of_layer = [&](std::uint32_t node) {
     if (const std::int32_t l = layer_holding(comp, node); l >= 0)
-      for (S::PropertyId p : kStandProps) of_property(std::uint32_t(l), p);
+      for (S::PropertyId p : kStandProps) value(std::uint32_t(l), p);
   };
   switch (e.channel) {
     case S::ReadChannel::Property:
-      of_property(e.node, e.property);
+      value(e.node, e.property);
       return;
     case S::ReadChannel::World:
       of_world(e.node, e.frame);
@@ -511,24 +538,25 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
     case S::ReadChannel::Seen:
       each_eye(comp, [&](std::uint32_t m) { of_world(m, kWorldFrame); });
       if (const std::int32_t camera = first_camera(comp); camera >= 0)
-        for (S::PropertyId p : kEyeProps) of_property(std::uint32_t(camera), p);
+        for (S::PropertyId p : kEyeProps) value(std::uint32_t(camera), p);
       of_layer(e.node);
       return;
     case S::ReadChannel::PlaceIn:
       for (const std::uint32_t n : {e.node, e.frame}) of_world(n, layout_space(comp, n)), of_layer(n);
       return;
     default: {
-      std::vector<std::uint32_t> sub;
-      subtree(e.node, children, sub);
+      std::vector<std::uint32_t> sub{e.node};
+      if (shown) sub.clear(), subtree(e.node, children, sub);
       bool curve = false;
       for (std::uint32_t m : sub) {
-        for (S::PropertyId p : kGeometryProps) of_property(m, p);
+        for (S::PropertyId p : kGeometryProps)
+          if (shown || p == S::PropertyId::Geometry) value(m, p);  // one drawing is read untrimmed
         // A Glyph's outline is its chosen item's, in any frame (of_world takes its Choice
         // only with its placement, which a read in its own frame leaves out).
-        if (is_glyph(*nodes->Get(m)) || is_slot(*nodes->Get(m))) of_property(m, S::PropertyId::Choice);
+        if (shown && (is_glyph(*nodes->Get(m)) || is_slot(*nodes->Get(m)))) value(m, S::PropertyId::Choice);
         geometry(m);
         of_world(m, e.frame);
-        curve = curve || is_curve(*nodes->Get(m));
+        curve = curve || draws_curve(*nodes->Get(m));
         // A warp's points went through the transform into its embedding it captured
         // (a curve's too: that placement is not its sampling's linear part).
         if (warped[m] != kOwnPoints) of_world(m, warped[m]);
@@ -537,8 +565,8 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
       // its chosen item's, glyph_nodes.h).
       if (curve && e.frame != kWorldFrame)
         for (std::int32_t m = std::int32_t(e.frame); m >= 0; m = nodes->Get(std::uint32_t(m))->parent()) {
-          for (S::PropertyId p : kLinearProps) of_property(std::uint32_t(m), p);
-          if (is_glyph(*nodes->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice);
+          for (S::PropertyId p : kLinearProps) value(std::uint32_t(m), p);
+          if (is_glyph(*nodes->Get(std::uint32_t(m)))) value(std::uint32_t(m), S::PropertyId::Choice);
         }
     }
   }
@@ -577,7 +605,7 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
   }
   for (std::uint32_t r = 0; r < count; ++r) {
     const S::Read& e = *reads->Get(r);
-    if (auto why = read_entry_invalid(*comp, e.node(), e.channel(), e.property(), e.component(), e.frame()))
+    if (auto why = read_entry_invalid(*comp, ReadAt::of(e), e.component()))
       return invalid("Composition.reads[" + std::to_string(r) + "]: " + *why);
   }
   for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
@@ -682,6 +710,22 @@ static StepLists lists_of(std::size_t steps, std::span<const std::pair<std::uint
   return out;
 }
 
+/// The refusal of a cycle of reads through `nodes`.
+static std::nullopt_t cyclic(const S::Composition& comp, std::vector<std::uint32_t> nodes, ir::Diagnostics& d) {
+  std::sort(nodes.begin(), nodes.end());
+  std::string names;
+  for (std::uint32_t n : nodes) names += (names.empty() ? "" : ", ") + node_name(comp, n);
+  ir::Diagnostic& diag =
+      d.add(ir::code("EXPR_READ_CYCLE"), "these nodes read one another's evaluated state in a cycle: " + names);
+  const S::Node& first = *comp.nodes()->Get(nodes.front());
+  diag.node_id = first.id();
+  if (const auto* p = first.provenance()) {
+    if (p->file()) diag.file = p->file()->str();
+    diag.line = p->line();
+  }
+  return std::nullopt;
+}
+
 std::vector<std::uint32_t> earliest_ready_order(const StepLists& deps, const StepLists& users) {
   // Nearly every step becomes ready in its natural place: one ready at or past a cursor is marked on a bitset the
   // cursor sweeps once, and only one made ready behind the cursor waits in a heap. Each choice is the least of both.
@@ -744,11 +788,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     natural[std::size_t(i) * kStepsPerNode + kProps + 4] = {EvalStep::Kind::Content, i, S::PropertyId::Translation, {}};
   }
   const auto* reads = comp ? comp->reads() : nullptr;
-  bool warps = false;  // a Geometry track: its warps capture a part of the scene (captures.h)
+  bool captures = false;  // a Geometry track, whose warps capture a part of the scene, or a captured outline (captures.h)
   if (const auto* tracks = comp ? comp->tracks() : nullptr)
-    for (const S::Track* tr : *tracks) warps = warps || tr->property() == S::PropertyId::Geometry;
-  bool morphs = false;  // a Morph path: its style steps come after its progress's, a later property
-  for (std::uint32_t i = 0; i < count && !morphs; ++i) morphs = is_morph(*comp->nodes()->Get(i));
+    for (const S::Track* tr : *tracks) captures = captures || tr->property() == S::PropertyId::Geometry;
+  if (comp) each_captured(*comp, [&](auto, auto, const auto&) { captures = true; });
   bool gradients = false;  // a use of one: its step comes after its definition's, which may be later nodes
   for (std::uint32_t i = 0; i < count && !gradients; ++i) gradients = uses_paint(*comp->nodes()->Get(i));
   // A node with an order_by: its place shows as the nodes it may be ordered by do, which may be later nodes.
@@ -765,8 +808,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   for (std::uint32_t i = 0; i < count && !rows; ++i) rows = comp->nodes()->Get(i)->kind_as_Copies() != nullptr;
   bool stands = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
   for (std::uint32_t i = 0; i < count && !stands; ++i) stands = has_layers(*comp->nodes()->Get(i));
-  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && ordered.empty() &&
-      !external && !rows && !stands) {  // node by node, as without reads
+  if ((reads == nullptr || reads->size() == 0) && !captures && !gradients && ordered.empty() && !external && !rows &&
+      !stands) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -899,17 +942,36 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   // warp's capture waits for its own, warp_waits).
   for (std::uint32_t r = 0; r < read_count; ++r) {
     const S::Read& e = *reads->Get(r);
-    if (e.frame() == kWorldFrame || !is_box(e.channel())) continue;
+    if (e.frame() == kWorldFrame || !is_box(e.channel()) || e.drawing() != kAnyDrawing) continue;
     if (out.unplaced.empty()) out.unplaced.assign(count, 0);
     std::vector<std::uint32_t> sub;
     subtree(e.node(), children, sub);
-    for (std::uint32_t m : sub) out.unplaced[m] = !is_curve(*comp->nodes()->Get(m));
+    for (std::uint32_t m : sub) out.unplaced[m] = !draws_curve(*comp->nodes()->Get(m));
   }
   auto unplaced = [&](std::uint32_t node) { return !out.unplaced.empty() && out.unplaced[node]; };
-  for (std::uint32_t r = 0; r < read_count; ++r) {
+  // A read of one drawing waits for what that drawing's expressions read too, some of them such reads of others: false
+  // where one comes back to itself.
+  enum : char { New, Open, Done };
+  std::vector<char> state(read_count, New);
+  const auto waiting = [&](const auto& self, std::uint32_t r) -> bool {
+    if (state[r] != New) return state[r] == Done;
+    state[r] = Open;
     const S::Read& e = *reads->Get(r);
-    read_deps[r] = read_dependencies(*comp, e.node(), e.channel(), e.property(), e.frame(), children, out.unplaced);
-  }
+    read_deps[r] = read_dependencies(*comp, ReadAt::of(e), children, out.unplaced);
+    const S::Node& n = *comp->nodes()->Get(e.node());
+    if (const auto* a = e.drawing() == kAnyDrawing ? nullptr : alternate_of(n, drawing_of(n, e.drawing()))) {
+      std::vector<std::uint32_t> points;
+      each_point_root(*a, [&](std::uint32_t o) { append_node(points, o); });
+      for (std::uint32_t of : live(reads_of(graph, points, reading))) {
+        if (!self(self, of)) return false;
+        read_deps[r].insert(read_deps[r].end(), read_deps[of].begin(), read_deps[of].end());
+      }
+    }
+    state[r] = Done;
+    return true;
+  };
+  for (std::uint32_t r = 0; r < read_count; ++r)
+    if (!waiting(waiting, r)) return cyclic(*comp, {reads->Get(r)->node()}, d);
   for (std::uint32_t i = 0; i < count; ++i) {
     for (S::PropertyId p : kTransformProps) waits_for(transform(i), prop(i, p));
     if (is_glyph(*comp->nodes()->Get(i))) waits_for(transform(i), prop(i, S::PropertyId::Choice));
@@ -1005,9 +1067,6 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           if (drawing.rest() < count) waits_for(gradient(i), geometry(drawing.rest()));
         });
     }
-    if (is_morph(*comp->nodes()->Get(i)))
-      for (S::PropertyId p : kMorphStyleProps)
-        waits_for(prop(i, p), prop(i, S::PropertyId::MorphProgress));
   }
   for (const Ordered& o : ordered) {  // scene_impl.h place_shows
     waits_for(paint(o.node), prop(o.node, S::PropertyId::Order));
@@ -1057,7 +1116,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         out.unplaced.empty() && !viewed ? std::vector<std::uint32_t>{} : warp_frames(*comp);
     for (std::uint32_t i = 0; i < placed.size(); ++i) {
       if (placed[i] == kOwnPoints) continue;
-      const bool below = viewed && placed[i] == group && !is_curve(*comp->nodes()->Get(i));
+      const bool below = viewed && placed[i] == group && !draws_curve(*comp->nodes()->Get(i));
       if (!unplaced(i) && !below) continue;
       if (below) {
         if (out.capture_in_view.empty()) out.capture_in_view.resize(count);
@@ -1069,7 +1128,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       } else {
         // R(i) in its frame: what a World read of it there waits for.
         for (std::size_t dep :
-             read_dependencies(*comp, i, S::ReadChannel::World, S::PropertyId::Translation, placed[i], children, {}))
+             read_dependencies(*comp, {i, S::ReadChannel::World, S::PropertyId::Translation, placed[i]}, children, {}))
           out.warp_waits[i].push_back(out.position[dep]);
       }
     }
@@ -1094,18 +1153,39 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   for (std::size_t k = std::size_t(seen_at[s]); k < path.size(); ++k)
     if (std::find(cycle_nodes.begin(), cycle_nodes.end(), natural[path[k]].node) == cycle_nodes.end())
       cycle_nodes.push_back(natural[path[k]].node);
-  std::sort(cycle_nodes.begin(), cycle_nodes.end());
-  std::string names;
-  for (std::uint32_t n : cycle_nodes) names += (names.empty() ? "" : ", ") + node_name(*comp, n);
-  ir::Diagnostic& diag = d.add(ir::code("EXPR_READ_CYCLE"),
-                               "these nodes read one another's evaluated state in a cycle: " + names);
-  const S::Node& first = *comp->nodes()->Get(cycle_nodes.front());
-  diag.node_id = first.id();
-  if (const auto* p = first.provenance()) {
-    if (p->file()) diag.file = p->file()->str();
-    diag.line = p->line();
+  return cyclic(*comp, std::move(cycle_nodes), d);
+}
+
+bool own_end_apart(const S::Node& n, const S::OutlineEnd& end) {
+  const auto* glyph = n.kind_as_Glyph();
+  if (glyph == nullptr || glyph->alternates() == nullptr || glyph->alternates()->size() == 0) return false;
+  if (end.choice() == kNone) return true;
+  const std::int32_t drawing = drawing_of(n, end.choice());
+  return drawing > 0 && std::uint32_t(drawing) <= glyph->alternates()->size();
+}
+
+void outline_targets(const S::Composition& comp, std::uint32_t node, const S::OutlineCapture& capture,
+                     std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
+                     std::vector<ReadTarget>& out) {
+  const std::uint32_t frame = embedding_of(comp, node);
+  out.push_back({outline_place(node, capture), frame});
+  // How each is seen, of what lies in another layer than the node (outline_capture.cpp seen_elsewhere).
+  for (const std::uint32_t n : {outline_place(node, capture), capture.source()->node(), capture.target()->node()})
+    if (n != kNone && layer_holding(comp, n) != layer_holding(comp, node))
+      for (const std::uint32_t x : {n, node})
+        for (const std::uint32_t m : nodes_read(comp, x, S::ReadChannel::Seen, kWorldFrame)) out.push_back({m, kWorldFrame});
+  for (const S::OutlineEnd* end : {capture.source(), capture.target()}) {
+    if (end->node() == kNone) continue;
+    if (end->node() == node && !end->point() && !own_end_apart(*comp.nodes()->Get(node), *end)) {
+      if (frames[node] != kOwnPoints) out.push_back({node, frames[node]});  // its points as they are, wherever it is
+      continue;
+    }
+    std::vector<std::uint32_t> sub{end->node()};
+    if (end->point()) sub.clear(), subtree(end->node(), children, sub);
+    const bool together = embedding_of(comp, end->node()) == frame;  // else through both cards' places in the world
+    if (!together) out.push_back({node, kWorldFrame});
+    for (std::uint32_t x : sub) out.push_back({x, together ? higher(comp, frame, frames[x]) : kWorldFrame});
   }
-  return std::nullopt;
 }
 
 std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnostics& d) {
@@ -1125,7 +1205,12 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
   }
   if (!facts_through_reads(pkg, graph, facts, d)) return std::nullopt;
   const auto* reads = comp->reads();
-  if (!reads || reads->size() == 0) return out;  // nothing targets anything: queries follow parents
+  // A node with a captured outline without its bake, which the evaluator then makes itself.
+  std::vector<std::pair<std::uint32_t, const S::OutlineCapture*>> making;
+  each_captured(*comp, [&](std::uint32_t node, std::uint32_t k, const S::OutlineCapture& c) {
+    if (!outline_bake(pkg, node, k)) making.emplace_back(node, &c);
+  });
+  if ((!reads || reads->size() == 0) && making.empty()) return out;  // nothing targets anything: queries follow parents
   if (!read_graph(pkg, graph, d)) return std::nullopt;
   // Each node's read targets, its expressions walked with one stamp array for the
   // whole pass (a node stamped for this node is seen), so nothing is cleared per node.
@@ -1137,6 +1222,12 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
   for (std::uint32_t i = 0; i < count; ++i)
     out.depth_[i] = out.parent_[i] >= 0 ? out.depth_[std::size_t(out.parent_[i])] + 1 : 0;  // parents precede
   const std::vector<std::uint32_t> placed = point_frames(*comp);
+  const auto reached_by = [&](const S::Read& r, std::vector<ReadTarget>& t) {
+    read_targets(*comp, r, children, placed, t);
+    if (r.channel() == S::ReadChannel::PlaceIn)  // its own two only as far up as it takes them; the rest whole
+      for (const std::uint32_t x : nodes_read(*comp, r.node(), r.channel(), r.frame()))
+        if (x != r.node() && x != r.frame()) t.push_back({x, kWorldFrame});
+  };
   std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
   for (std::uint32_t m = 0; m < count; ++m) {
     const std::uint32_t mark = m + 1;
@@ -1156,18 +1247,22 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
         if (x >= graph.nodes.size() || stamp[x] == mark) continue;
         stamp[x] = mark;
         const ExprNode& n = graph.nodes[x];
-        if (n.op == ExprOp::Read) {  // in range
-          const S::Read& r = *reads->Get(n.index);
-          read_targets(*comp, r, children, placed, t);
-          if (r.channel() == S::ReadChannel::PlaceIn)  // its own two only as far up as it takes them; the rest whole
-            for (const std::uint32_t x : nodes_read(*comp, r.node(), r.channel(), r.frame()))
-              if (x != r.node() && x != r.frame()) t.push_back({x, kWorldFrame});
-        }
+        if (n.op == ExprOp::Read) reached_by(*reads->Get(n.index), t);  // in range
         for (std::uint32_t o : n.operands()) stack.push_back(o);
       }
       std::sort(t.begin(), t.end());
       t.erase(std::unique(t.begin(), t.end()), t.end());
     }
+  }
+  // Its ends, in the frame they are taken in, its own place there, and what their moves read.
+  for (const auto& [m, c] : making) {
+    auto& t = out.targets_[m];
+    outline_targets(*comp, m, *c, children, placed, t);
+    std::vector<std::uint32_t> moves;
+    for (const S::OutlineEnd* end : {c->source(), c->target()}) append(moves, end->move());
+    for (std::uint32_t r : reads_of(graph, moves)) reached_by(*reads->Get(r), t);
+    std::sort(t.begin(), t.end());
+    t.erase(std::unique(t.begin(), t.end()), t.end());
   }
   return out;
 }
@@ -1298,20 +1393,54 @@ void turns(const double* p, const Mat4& w, Put&& put) {
   }
 }
 
+/// The box of the finite points added to it.
+struct Extent {
+  static constexpr double inf = std::numeric_limits<double>::infinity();
+  std::array<double, 3> lo{inf, inf, inf}, hi{-inf, -inf, -inf};
+  void add(double x, double y, double z) {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+    lo = {std::min(lo[0], x), std::min(lo[1], y), std::min(lo[2], z)};
+    hi = {std::max(hi[0], x), std::max(hi[1], y), std::max(hi[2], z)};
+  }
+  void add(const Mat4& w, double x, double y) {
+    add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
+  }
+  /// A path's control points through `w`, or its anchors alone; of a traced one its anchors and where it turns back.
+  void add(const LocalPath& p, bool anchors, const Mat4& w) {
+    const auto put = [&](std::size_t k) {
+      if (2 * k + 1 < p.points.size()) add(w, p.points[2 * k], p.points[2 * k + 1]);
+    };
+    if (!anchors && !p.traced) {
+      for (std::size_t k = 0; 2 * k + 1 < p.points.size(); ++k) put(k);
+      return;
+    }
+    std::size_t at = 0;
+    for (std::uint8_t v : p.verbs) {
+      const auto verb = S::PathVerb(v);
+      if (p.traced && verb == S::PathVerb::CubicTo && at > 0 && 2 * at + 5 < p.points.size())
+        turns(&p.points[2 * at - 2], w, [&](double x, double y) { add(w, x, y); });
+      const std::size_t count = verb == S::PathVerb::Close     ? 0
+                                : verb == S::PathVerb::QuadTo  ? 2
+                                : verb == S::PathVerb::CubicTo ? 3
+                                                               : 1;
+      if (count) put(at + count - 1);  // the segment's end: an anchor
+      at += count;
+    }
+  }
+  std::array<double, 6> box() const {
+    if (!(lo[0] <= hi[0])) return {0, 0, 0, 0, 0, 0};  // Manim's empty box
+    return {lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]};
+  }
+};
+
 /// subtree_box over the scene's node `at(m)`: a whole scene's, or a step's (scene_impl.h StepScene).
 template <class NodeAt>
 std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
                              std::span<const std::vector<std::uint32_t>> children,
                              const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
                              const std::function<const Mat4&(std::uint32_t)>& in_frame) {
-  constexpr double inf = std::numeric_limits<double>::infinity();
   constexpr double nan = std::numeric_limits<double>::quiet_NaN();
-  std::array<double, 3> lo{inf, inf, inf}, hi{-inf, -inf, -inf};
-  auto add = [&](double x, double y, double z) {
-    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
-    lo = {std::min(lo[0], x), std::min(lo[1], y), std::min(lo[2], z)};
-    hi = {std::max(hi[0], x), std::max(hi[1], y), std::max(hi[2], z)};
-  };
+  Extent out;
   std::vector<std::uint32_t> sub;
   subtree(node, children, sub);
   for (std::uint32_t m : sub) {
@@ -1325,17 +1454,14 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
       // range's, then its head (`path` gives the whole polyline's points).
       const bool aligned = (w[0] == 0 || w[4] == 0) && (w[1] == 0 || w[5] == 0) && (w[2] == 0 || w[6] == 0);
       const auto p = aligned ? std::nullopt : path(m);
-      auto put = [&](double x, double y) {
-        add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
-      };
       if (p && n.geometry.last > 0) {
         for (std::uint64_t j = n.geometry.first - 1; j <= n.geometry.last && 2 * j + 1 < p->points.size(); ++j)
-          put(p->points[2 * j], p->points[2 * j + 1]);
-        if (n.geometry.head) put(n.geometry.head_point[0], n.geometry.head_point[1]);
+          out.add(w, p->points[2 * j], p->points[2 * j + 1]);
+        if (n.geometry.head) out.add(w, n.geometry.head_point[0], n.geometry.head_point[1]);
       } else if (!p) {
         if (const Bounds wb = world_bounds(b, w); !wb.empty()) {
-          add(wb.min[0], wb.min[1], wb.min[2]);
-          add(wb.max[0], wb.max[1], wb.max[2]);
+          out.add(wb.min[0], wb.min[1], wb.min[2]);
+          out.add(wb.max[0], wb.max[1], wb.max[2]);
         }
       }
       continue;
@@ -1349,54 +1475,37 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
       if (const auto p = own ? std::nullopt : path(m); p && !p->solid.empty()) {
         for (std::size_t k = 0; k + 2 < p->solid.size(); k += 3) {
           const double x = p->solid[k], y = p->solid[k + 1], z = p->solid[k + 2];
-          add(w[0] * x + w[4] * y + w[8] * z + w[12], w[1] * x + w[5] * y + w[9] * z + w[13],
-              w[2] * x + w[6] * y + w[10] * z + w[14]);
+          out.add(w[0] * x + w[4] * y + w[8] * z + w[12], w[1] * x + w[5] * y + w[9] * z + w[13],
+                  w[2] * x + w[6] * y + w[10] * z + w[14]);
         }
       } else if (const Bounds b = world_bounds(n.local_bounds, w); !b.empty()) {
-        add(b.min[0], b.min[1], b.min[2]);
-        add(b.max[0], b.max[1], b.max[2]);
+        out.add(b.min[0], b.min[1], b.min[2]);
+        out.add(b.max[0], b.max[1], b.max[2]);
       }
       continue;
     }
     if (const auto p = path(m)) {
-      const Mat4& w = in_frame ? in_frame(m) : n.world;
-      auto put_at = [&](double x, double y) {
-        add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
-      };
-      auto put = [&](std::size_t k) {
-        if (2 * k + 1 < p->points.size()) put_at(p->points[2 * k], p->points[2 * k + 1]);
-      };
-      if (!anchors && !p->traced) {
-        for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) put(k);
-        continue;
-      }
-      std::size_t at = 0;
-      for (std::uint8_t v : p->verbs) {
-        if (p->traced && S::PathVerb(v) == S::PathVerb::CubicTo && at > 0 && 2 * at + 5 < p->points.size())
-          turns(&p->points[2 * at - 2], w, put_at);
-        const auto verb = S::PathVerb(v);
-        const std::size_t count = verb == S::PathVerb::Close     ? 0
-                                  : verb == S::PathVerb::QuadTo  ? 2
-                                  : verb == S::PathVerb::CubicTo ? 3
-                                                                 : 1;
-        if (count) put(at + count - 1);  // the segment's end: an anchor
-        at += count;
-      }
+      out.add(*p, anchors, in_frame ? in_frame(m) : n.world);
     } else if (in_frame) {
       if (const Bounds b = world_bounds(n.local_bounds, in_frame(m)); !b.empty()) {
-        add(b.min[0], b.min[1], b.min[2]);
-        add(b.max[0], b.max[1], b.max[2]);
+        out.add(b.min[0], b.min[1], b.min[2]);
+        out.add(b.max[0], b.max[1], b.max[2]);
       }
     } else if (!n.bounds.empty()) {
-      add(n.bounds.min[0], n.bounds.min[1], n.bounds.min[2]);
-      add(n.bounds.max[0], n.bounds.max[1], n.bounds.max[2]);
+      out.add(n.bounds.min[0], n.bounds.min[1], n.bounds.min[2]);
+      out.add(n.bounds.max[0], n.bounds.max[1], n.bounds.max[2]);
     }
   }
-  if (!(lo[0] <= hi[0])) return {0, 0, 0, 0, 0, 0};  // Manim's empty box
-  return {lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]};
+  return out.box();
 }
 
 }  // namespace
+
+std::array<double, 6> path_box(const LocalPath& path, bool anchors, const Mat4& in_frame) {
+  Extent out;
+  out.add(path, anchors, in_frame);
+  return out.box();
+}
 
 std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
                                   std::span<const std::vector<std::uint32_t>> children,

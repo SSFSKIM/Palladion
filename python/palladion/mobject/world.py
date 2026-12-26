@@ -18,7 +18,7 @@ place on the screen reads it (`Node.read_seen`).
   object is seen then.
 - **One layer is one picture**, so it is one node: the object's own, where that is one, else a group that `place` puts
   round the object's nodes when the timeline is compiled, as `timeline/view.py` puts in the view group. With them go what
-  replaces one of them, what draws a morph of one, and what is made about one (`in_frame.goes_with`).
+  replaces one of them, and what is made about one (`in_frame.goes_with`).
 - **`place` runs once per compile,** after every clip is written and before the scene's trackers are gathered, so that a
   frame built alone finds the layers too (`core/reach.py`)."""
 
@@ -30,9 +30,9 @@ from dataclasses import dataclass, field, replace
 from palladion import expr as X
 from palladion.animation.add import _Say
 from palladion.core import Camera as CameraNode
-from palladion.core import PLACING, Group, Morph, Node, Tracker
+from palladion.core import PLACING, Group, Node, Tracker
 from palladion.core import timing as T
-from palladion.core.nodes import FormLamp, WorldLayer
+from palladion.core.nodes import FormLamp, WorldLayer, outline_exprs
 from palladion.expr import Op, call_site
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError, warn_at
@@ -533,12 +533,15 @@ def place(compiler) -> None:
         return
     root = scene.core.root
     by_node = _belonging(compiler, layers, root)
-    _refuse_lost(_handles(compiler), by_node, root)
+    _refuse_lost(_handles(compiler), by_node, root, compiler.__dict__.get("_kept_off", ()))
     world = [x for x in layers if x.first is not None or any(s.stands == WORLD for s, _ in x.steps)]
     if world:
         _refuse_3d(root, world[0])
     moves = _camera_moves(scene, camera)
-    _refuse_apart(root, by_node, moves)
+    shapes = compiler.__dict__.get("shapes")
+    made = (lambda n: n) if shapes is None else shapes.made  # what an instant reads of a thing, a copy of it kept off stage
+    _refuse_out_of_another(root, by_node, made)
+    _refuse_apart(root, by_node, moves, made)
     _refuse_ordered(compiler, root, by_node)
     _refuse_at_once(compiler, layers)
     for x in layers:
@@ -571,6 +574,7 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
     from .handle import family_nodes
 
     of: dict = {}
+    off = compiler.__dict__.get("_kept_off", ())
 
     def join(x, n) -> None:
         other = of.setdefault(id(n), x)
@@ -580,7 +584,7 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
         x.nodes.append(n)
 
     for x in sorted(layers, key=lambda x: x.first is not None and x.first.inherited):
-        nodes = [n for n in family_nodes([x.handle], "at_distance") if _attached(n, root) and not isinstance(n, Tracker)]
+        nodes = [n for n in family_nodes([x.handle], "at_distance") if _shown(n, root, off) and not isinstance(n, Tracker)]
         if x.first is not None and x.first.inherited and any(_layer_of(n, of) is not None for n in nodes):
             layers.remove(x)  # a copy of a part, put into what has a distance: a part again
             continue
@@ -605,11 +609,11 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
             if x is None:
                 continue
             for n in family_nodes([new], "at_distance"):
-                if _attached(n, root) and _layer_of(n, of) is None and not any(id(p) in of for p in _below(n)):
+                if _shown(n, root, off) and _layer_of(n, of) is None and not any(id(p) in of for p in _below(n)):
                     join(x, n)
                     moved = True
         for n in root.children:
-            if _layer_of(n, of) is None and not isinstance(n, Tracker) and n.type_name != "Mark" and (x := _about(n, of)) is not None:
+            if id(n) not in off and _layer_of(n, of) is None and not isinstance(n, Tracker) and n.type_name != "Mark" and (x := _about(n, of)) is not None:
                 join(x, n)
                 moved = True
     _refuse_turned(compiler, layers, of, pairs)
@@ -627,15 +631,14 @@ def _belonging(compiler, layers: list, root: Node) -> dict:
 
 
 def _about(top: Node, of: dict):
-    """The layer of what `top` was made about, all of it, or of what a morph in `top` morphs, or of what casts it (a shadow,
-    a glow)."""
+    """The layer of what `top` was made about, all of it, or of what casts it (a shadow, a glow)."""
     for n in _below(top):
         for way in n.__dict__.get(in_frame._WITH, ()):
             got = [next((l for s in nodes if (l := _layer_of(s, of)) is not None), None) for nodes in way]
             if got and got[0] is not None and all(x is got[0] for x in got):
                 return got[0]
         paint = getattr(n, "fill_paint", None)
-        source = n.source if isinstance(n, Morph) else getattr(getattr(paint, "node", None), "source", None)
+        source = getattr(getattr(paint, "node", None), "source", None)
         if isinstance(source, Node) and (x := _layer_of(source, of)) is not None:
             return x
     return None
@@ -734,12 +737,12 @@ def _opens(play, item, compiler) -> bool:
     return any(_opens(x, item, compiler) for x in inner)
 
 
-def _refuse_lost(handles: list, of: dict, root: Node) -> None:
+def _refuse_lost(handles: list, of: dict, root: Node, off) -> None:
     from .handle import family_nodes
 
     for h in handles:
         if (made := h.__dict__.get("_copy_of")) is not None and any(
-                _attached(n, root) and _layer_of(n, of) is None for n in family_nodes([h], "at_distance")):
+                _shown(n, root, off) and _layer_of(n, of) is None for n in family_nodes([h], "at_distance")):
             _refuse(f"{_said(h)} is a copy of {made[0]}, whose place before the camera a line after a play had changed, and does not "
                     "take that place over. Say where the copy stands: copy.at_distance(20), copy.fix_in_frame() or "
                     "copy.at_distance(None)", made[1])
@@ -762,28 +765,43 @@ def _camera_moves(scene, camera) -> bool:
                                 for v in n.stated_properties().values()) for n in nodes if n is not (camera and camera.node))
 
 
-def _refuse_apart(root: Node, of: dict, moves: bool) -> None:
+def _refuse_out_of_another(root: Node, of: dict, made) -> None:
+    """Refuses to have an object come out of one that is seen elsewhere than the layout has it (`TransformFromCopy`)."""
+    for n in _preorder(root):
+        for d in getattr(n, "drawings", ()) if made(n) is n else ():
+            if (source := d.source.node) is None:
+                continue
+            its, mine = _layer_of(made(source), of), _layer_of(n, of)
+            if its is mine or None not in (its, mine) and (its.alike(mine) or _seen_alike(its, mine.handle, True)):
+                continue
+            _refuse(f"{_name(n)} takes its shape from {_name(made(source))}, and the two stand differently before the camera, so that "
+                    "the shape would not begin where the one is seen. Give both the same distance, or show the second "
+                    "one by itself, `FadeIn`", d.site or (its or mine).site)
+
+
+def _refuse_apart(root: Node, of: dict, moves: bool, made) -> None:
     """Refuses what goes on every frame by where a thing stands in the layout, and is seen as another than that is."""
     from palladion.expr.containers import expressions
 
     if not moves and not any(x.steps or x.tracker is not None and x.tracker.node.clips() for x in of.values()):
         return
     for n in _preorder(root):
-        if n is root or isinstance(n, (Tracker, CameraNode, Morph)) or n.type_name in in_frame._OWN:
+        if n is root or isinstance(n, (Tracker, CameraNode)) or n.type_name in in_frame._OWN or made(n) is not n:
             continue
         if any(isinstance(c, FormLamp) for c in n.children):
             continue  # a lamp is seen nowhere, and lights by where it lies in the layout (package.fbs ReadChannel.PlaceIn)
         mine = _layer_of(n, of)
         values = [v for k, v in n.stated_properties().items() if k in PLACING]
         values += [v for k, v in vars(n).items() if not k.startswith("_") and k not in ("parent", "children", "world")]
+        values += outline_exprs(n)
         values += [(c.start, c.end, c.expr) for c in n.clips() if c.prop.name in PLACING]
         for root_of in expressions(values, []):
             reads = [e.owner for e in X.leaves(root_of) if e.op == Op.Read]
-            seen = {id(_layer_of(r.node, of)) for r in reads if r.channel == "seen"}
+            seen = {id(_layer_of(made(r.node), of)) for r in reads if r.channel == "seen"}
             for r in reads:
                 if r.channel not in in_frame._SPATIAL:
                     continue
-                its = _layer_of(r.node, of)
+                its = _layer_of(made(r.node), of)
                 if its is mine or id(its) in seen or its is not None and mine is not None and its.alike(mine):
                     continue
                 if its is None and mine is None:
@@ -1141,7 +1159,7 @@ def _blurs(compiler, x: _Layer) -> bool:
         return False
     for top in x.nodes:
         for n in _below(top):
-            if isinstance(n, Morph):
+            if getattr(n, "drawings", ()):
                 return False
             if any(c.prop.name not in _IN_PLACE and not _instant(compiler, c) for c in n.clips()):
                 return False
@@ -1243,6 +1261,11 @@ def _preorder(n: Node) -> list:
 
 def _attached(n: Node, root: Node) -> bool:
     return any(a is root for a in _above(n))
+
+
+def _shown(n: Node, root: Node, off) -> bool:
+    """Whether it is of the picture, and not kept `off` only for what another one takes its shape from."""
+    return _attached(n, root) and not (off and any(id(a) in off for a in (n, *_above(n))))
 
 
 def _layer_of(n: Node, of: dict):

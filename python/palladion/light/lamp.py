@@ -489,9 +489,11 @@ def stand(compiler) -> None:
     core = compiler.core
     order = lighting.preorder(core.root)
     for n, _ in order:
-        if isinstance(n, N.Morph) and any("_palladion_lamp" in x.__dict__ for x in (n.source, n.target)):
+        d = next((d for d in getattr(n, "drawings", ()) if any(
+            end.node is not None and "_palladion_lamp" in end.node.__dict__ for end in (d.source, d.target))), None)
+        if d is not None:
             raise SceneInvalid("a lamp is no shape, so it does not turn into another: `P.FadeTransform(a, b)`, or move the one there and "
-                               "say the other's numbers, `a.animate.move_to(b).set(strength=2, aim=ball)`", n.during.site)
+                               "say the other's numbers, `a.animate.move_to(b).set(strength=2, aim=ball)`", d.site)
     uses = [lamp for n, _ in order if (lit := n.__dict__.get("lit")) is not None for lamp in lit.lamps]
     for lamp in {id(x): x for x in (*_lamps(n for n, _ in order), *uses)}.values():
         core.enroll((_outer(lamp.node, core.root) or [core.root])[-1])  # it may stand in what is not on the scene

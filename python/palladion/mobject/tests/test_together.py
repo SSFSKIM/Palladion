@@ -340,6 +340,29 @@ def test_a_line_whose_end_a_transform_drew_anew(film, move):
     np.testing.assert_allclose(ev.points("l", len(ev.frames) - 1)[[0, -1], :2], [[0, up - 1], [0, up]], atol=1e-4)
 
 
+@pytest.mark.parametrize("line", [False, True])
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_drawn_line_that_became_another_shape_moves_with_the_group(film, line, beside):
+    """Its outline is then the other's, and no longer drawn from what goes along."""
+    a, b, scene = P.Square(1., key="a").shift(2 * P.LEFT), P.Dot(key="b"), P.Scene(fps=10)
+    g = P.VGroup(a, b, joined := DRAWN["a line"](a, b))
+    scene.add(g)
+    turns = P.Transform(joined, P.Square(1.).shift(P.UP))
+    if beside:
+        scene.play(P.AnimationGroup(turns, g.animate.scale(2, about_point=P.ORIGIN), run_time=1, rate_func=P.linear))
+    else:
+        scene.play(turns)
+        if line:
+            g.scale(2, about_point=P.ORIGIN)
+            scene.wait(.2)
+        else:
+            scene.play(g.animate.scale(2, about_point=P.ORIGIN))
+        np.testing.assert_allclose(joined.get_center(), [0, 2, 0], atol=1e-6)
+    ev = film(scene)
+    p = ev.points("l", len(ev.frames) - 1)
+    np.testing.assert_allclose([p.min(0), p.max(0)], [[-1, 1, 0], [1, 3, 0]], atol=1e-4)
+
+
 BETWEEN = {**DRAWN, "a shortened line": lambda a, b: P.Line(a.live.get_center(), b.live.get_center(), buff=.2, key="l"),
            "a dashed line": lambda a, b: P.DashedLine(a.live.get_center(), b.live.get_center(), key="l"),
            "from the middle": lambda a, b: P.Line((a.live.get_center() + b.live.get_center()) / 2, b.live.get_center(), key="l"),

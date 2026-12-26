@@ -250,19 +250,34 @@ def test_what_turns_into_another_casts_what_both_do() -> None:
     scene = P.Scene()
     a, b, c = card(shadow=True), P.Circle(1, fill_opacity=1, glow=P.RED).shift(P.UP), P.Star(5, fill_opacity=1, glow=True)
     scene.add(a)
-    turn = P.ReplacementTransform(a, b)
-    scene.play(turn)
+    scene.play(P.ReplacementTransform(a, b))
     scene.play(P.ReplacementTransform(b, c))
     scene.play(P.FadeOut(c))
 
     def seen(core):
-        stand = turn._single
-        kinds = [k.kind for k, _, _ in stand._joined]
-        assert kinds == ["shadow", "shadow", "glow", "glow"] and stand.node.parent.type_name == "Whole"
-        assert all(k.lengths.clips("value") for k, _, _ in stand._joined)
+        kinds = [k.kind for k in effects.cast_by(b)]
+        assert sorted(kinds) == ["glow", "glow", "shadow", "shadow"] and b.node.parent.type_name == "Whole"
+        assert all(k.lengths.clips("value") for k in b._casts["glow"])
+        assert all(n.base("fill_opacity") == 0 and n.clips("fill_opacity") for k in b._casts["shadow"] for n in k.draws)
+        assert "shadow" not in c._casts  # which `b` had only on its way
 
     compiled(scene, seen)
-    assert scene.to_wire(at=.5) and scene.to_wire(at=1.5)
+    assert [k.kind for k in effects.cast_by(b)] == ["glow", "glow"]  # what the change gave it goes with the compile
+    assert scene.to_wire(at=.5) and scene.to_wire(at=1.5) and scene.to_wire() == scene.to_wire()
+
+
+def test_what_a_transform_left_casts_what_the_other_did() -> None:
+    scene = P.Scene()
+    a, b = card(), P.Circle(1, fill_opacity=1, shadow=P.Shadow(blur=.4), glow=P.RED)
+    scene.add(a)
+    scene.play(P.Transform(a, b))
+    copy = a.copy()
+    assert [c.lengths.base("value")[0] for c in copy._casts["shadow"]] == pytest.approx([.4, .08])
+    scene.play(a.animate.set_shadow(strength=2))
+    assert [c.draws[0].base("fill_opacity") for c in a.copy()._casts["shadow"]] == pytest.approx([.68, .5])
+    a.set_shadow(False)
+    a.set_glow(P.BLUE)
+    assert not a.copy()._casts["shadow"] and scene.to_wire()
 
 
 def test_an_inner_shadow_lies_on_the_object_alone(monkeypatch) -> None:
@@ -337,11 +352,14 @@ def test_members_that_turn_into_one_shape_keep_their_shadows() -> None:
     scene, k = P.Scene(), dict(fill_opacity=1, shadow=P.Shadow())
     two, one = P.VGroup(P.Square(**k), P.Square(**k).shift(P.RIGHT)), P.Circle(**k)
     scene.add(two)
-    change = P.ReplacementTransform(two, one)
-    scene.play(change)
-    scene.to_wire()
-    stands = [s for s, _ in change._cast]
-    assert len(stands) == 2 and all(len(s._casts["shadow"]) == 2 for s in stands)
+    scene.play(P.ReplacementTransform(two, one))
+
+    def seen(core):  # the second one is drawn inside the shape, whose shadows are of all it draws
+        assert len(one.node.drawings) == 1 and [type(n) for n in one.node.children] == [N.PathSwitch]
+        assert all(d.fill_paint.node.source is one.node for c in one._casts["shadow"] for d in c.draws)
+        assert not any(d.clips(p) for c in one._casts["shadow"] for d in c.draws for p in ("fill_opacity", "fill_color"))
+
+    compiled(scene, seen)
 
 
 def test_what_has_no_picture_of_its_own_is_refused() -> None:

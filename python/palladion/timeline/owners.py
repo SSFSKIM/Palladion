@@ -570,9 +570,12 @@ def _projects(item, root, path, held, at_start):
     their placement. A drawn ancestor would need a new physical hierarchy.
     A removal must see the same occupants throughout the action.
     """
+    from palladion.morph.morphing import Morphing
+
     from .lens import can_project_slots, stands_apart
 
-    if not item.__dict__.get("_deferred") or not can_project_slots(item):
+    # A change of shape reads its objects' families as they are when it begins (`Shapes.tree`).
+    if not isinstance(item, Morphing) and not (item.__dict__.get("_deferred") and can_project_slots(item)):
         return False
     if not held.edges or any(e.index is None for e in held.edges):
         return False
@@ -692,6 +695,10 @@ def _unported(u: SL.Unported) -> ModelStopped:
         fact = (f"{it} plays {_desc(d['subject'])}, and Manim reverses the member lists of its family from its begin "
                 f"to its finish; between the two {who(d['by'])} {doing}, {no} while those lists are reversed")
     elif u.kind == "padding":
+        from palladion.morph.family import tree
+
+        for h in (d["source"], d["target"]):  # one that holds a thing twice is refused for that, with its remedy
+            tree(h, _cls(item), item.site)
         owner = _desc(d["owner"])
         doing = {"write": f"writes into the members of {owner}", "split": f"takes {owner} apart",
                  "group": f"makes a group of {owner}'s members",

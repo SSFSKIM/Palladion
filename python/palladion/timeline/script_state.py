@@ -312,11 +312,33 @@ def _paints_only(item) -> bool:
         not any(v._ops or v._values for v in item._views.views.values())
 
 
+_PAINTS = frozenset({"set_color", "set_fill", "set_stroke", "set_opacity"})
+
+
 def _only_shifts(item) -> bool:
     """Whether a leaf adds a displacement and reads no place, its subject's included."""
     from palladion.mobject.animate import AnimationBuilder
 
     return type(item) is AnimationBuilder and all(name == "shift" for name, _, _ in item._calls)
+
+
+def _goes_along(leaf, subject) -> bool:
+    """Whether an edit does to what a change of `subject`'s shape makes of it what it would do to `subject`: it paints,
+    shifts, or, of `subject` itself, sizes and turns about its middle. What goes to a place or about a point of the
+    scene does not: the way to the target's place is added to that."""
+    from palladion.animation.rotation import Rotate
+    from palladion.mobject.animate import AnimationBuilder
+
+    item = leaf.item
+    if leaf.decision.operands:
+        return False
+    if type(item) is Rotate:
+        return item.about_point is None and item.about_edge is None and item.mobject is subject
+    if _paints_only(item) or _only_shifts(item):
+        return True
+    return type(item) is AnimationBuilder and item.mobject is subject and all(
+        name == "shift" or name in _PAINTS or name in ("scale", "rotate") and not kw.keys() & {"about_point", "about_edge"}
+        for name, _, kw in item._calls)
 
 
 def _touched(item) -> list:
@@ -472,9 +494,6 @@ _CONSTANT = ("Or pass the point it reads, taken at this line, instead of the obj
 _EARLIER = ("This is a read of state an earlier play left unknown: make that play's end known (a read right after it "
             "is refused, naming how) and this one answers again; the boundary-execution design will answer it as "
             "written. ")
-_COPIED_POINTS = ("This is a read of a TransformFromCopy's points: its box and paint answer as Manim's (get_center, width, "
-                  "get_color), so read those instead; a read of its points or a copy (whose points Manim aligns to the "
-                  "source's) is served when the boundary-execution design lands. ")
 _WHICH_SHAPE = ("a member is replaced on the frame where the other one starts, and nothing says which of the two "
                 "shapes that one finds")
 _ONE_FRAME = "Or give the first a run_time of a frame, or put a P.Wait of a frame between the two. "
@@ -597,9 +616,9 @@ class ScriptState:
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
         self.drawn: dict = {}  # id(handle) -> `mobject.pose.Drawn`, of what a play or a line drew as another object
+        self._inside: dict[int, object] = {}  # id(a part of such a source) -> the source, whose shadow has other parts
         self.in_layers: dict[int, tuple] = {}  # id(a part of a layer) -> (it, the last item that changed it)
-        self.unseen: set[int] = set()  # and of what those sources are made of, which is not what is drawn any more
-        self.redrawn: set[int] = set()  # ids of what a morph draws from here on, by nodes of its own
+        self.redrawn: set[int] = set()  # ids of what a play gave another outline, so that its node stands otherwise than its shadow's
         self.outlines: dict = {}  # what the outline of each path that follows values depends on (`mapped._joined`)
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
@@ -812,15 +831,6 @@ class ScriptState:
         for real in reachable([h]):
             self._mark(real, mark)
         self._mark_above(h, mark)
-        self._mark_worn(h, _Unknown(item, why, _PAINT, remedy) if _paints_only(item) else mark)
-
-    def _mark_worn(self, h, mark: _Unknown) -> None:
-        """A group that wears another answers for what it holds, which `h` no longer is as it was."""
-        from .regroup import above
-
-        for group in above(h)[1:] if self.worn else ():
-            if id(group) in self.worn:
-                self._mark(group, mark)
 
     def _mark(self, real, mark: _Unknown, marks=None) -> None:
         marks = self.unknown if marks is None else marks
@@ -939,6 +949,9 @@ class ScriptState:
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
         self._framed(item, leaves)
+        # What a replacement puts on that is in sight stays as it is, so what acts on the other one is not for it.
+        self._in_sight = {id(h) for leaf in leaves if (h := getattr(leaf.item, "target_mobject", None)) is not None
+                          and self.facts.on_stage(h)}
         holds = self._holds(leaves)
         order = Order(item, self._scene().core, self.assumed) if len(leaves) > 1 or holds else None
         self.facts.play(leaves, order)
@@ -992,6 +1005,8 @@ class ScriptState:
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
+                if self._inside and leaf.decision.kind != _NOOP:
+                    self._apart_from_its_whole(leaf.item)
             if (len(unit) > 1 or unit[0].spans) and self._together(unit, writing):
                 self._goes_by(unit, unit[0].kept)
                 continue
@@ -1241,6 +1256,11 @@ class ScriptState:
         from .settled import Together
 
         edits = [leaf for leaf in leaves if leaf.decision.kind != _NOOP]
+        if (swap := next((leaf for leaf in edits if leaf.decision.kind == _REPLACE), None)) is not None:
+            for leaf in leaves:
+                if leaf not in edits:
+                    self._slots(leaf, True)
+            return self._beside_a_shape(swap, [leaf for leaf in edits if leaf is not swap], writing)
         if any(self._marked(leaf.decision.subject, whole=False) for leaf in edits):
             return False
         made, *others = [Together(self, edits, x, writing).cuts for x in zip(*(leaf.spans for leaf in edits))] or [()]
@@ -1250,6 +1270,32 @@ class ScriptState:
             self._slots(leaf, True)
         for cut in made:
             cut.publish()
+        return True
+
+    def _beside_a_shape(self, swap, leaves, writing) -> bool:
+        """`swap`, a change of shape, and the edits of the same object that start with it: they leave what it makes of
+        the object as they would have found it, had they come after it."""
+        from palladion.morph.transform import ReplacementTransform
+
+        from .lens import at_script_cut
+
+        if any(self._marked(leaf.decision.subject, whole=False) for leaf in leaves):
+            return False
+        self._slots(swap, True)
+        if not self._settle(swap):
+            return False
+        cut = self._prepared(swap, writing)
+        if cut is not None:
+            cut.publish()
+        if isinstance(swap.item, ReplacementTransform):
+            stands = _InPlace(swap.item.mobject, swap.item.target_mobject, self._occupants)
+            for leaf in leaves:
+                leaf.item = at_script_cut(leaf.written, stands)
+                leaf.decision = self._decide(leaf.item, leaf.end)
+        if self._together(leaves, writing):
+            return True
+        for leaf in leaves:
+            self._tangle(leaf, swap, "both change one object", "")
         return True
 
     def _goes_by(self, leaves, kept=None) -> None:
@@ -1295,18 +1341,20 @@ class ScriptState:
     def _times(self, leaves, uses, order) -> bool:
         """Whether it is known when edits that overlap start: notes the frames that each runs over, one pair for each way
         that they may fall. What leaves its object as it found it can play at any time. A path that moves while another
-        walks along it is not followed."""
+        walks along it is not followed. A change of shape is known beside what changes the same object from its start on."""
         from palladion.animation.movement import MoveAlongPath
         from palladion.core import timing as T
 
         edits = [(leaf, u) for leaf, u in zip(leaves, uses) if leaf.decision.kind != _NOOP]
-        if not all(leaf.decision.kind == _EDIT and leaf.written is leaf.place and leaf.place._until is None
+        if not all(leaf.decision.kind in (_EDIT, _REPLACE) and leaf.written is leaf.place and leaf.place._until is None
                    and order.lasts(leaf.place) for leaf, _ in edits):
             return False
         if any(type(leaf.item) is MoveAlongPath and u.reads & v.writes for leaf, u in edits for v in uses):
             return False
         if not edits:
             return True
+        if (reshaped := any(leaf.decision.kind == _REPLACE for leaf, _ in edits)) and not self._go_along([leaf for leaf, _ in edits]):
+            return False
         places = [leaf.place for leaf, _ in edits]
         starts = order.starts(places)
         if not (exact := all(least == most and least is not None for least, most in starts)):
@@ -1318,6 +1366,8 @@ class ScriptState:
                 order.assume(place, "start", places[0], "start", -most)
         ways = [[least for least, _ in starts]]  # and each a frame later, where the rounding may have it so
         ways += [[most if x is y else least for y, (least, most) in enumerate(starts)] for x, (a, b) in enumerate(starts) if a < b]
+        if reshaped and any(len({*way}) > 1 for way in ways):
+            return False
         lengths = [x.length for x in places]
         if all(kind == "fixed" for kind, *_ in lengths):
             lengths = [T.nearest_frame(T.to_flicks(lo), order.core.frame) for _, lo, *_ in lengths]
@@ -1333,6 +1383,15 @@ class ScriptState:
         for i, (leaf, u) in enumerate(edits):
             leaf.spans, leaf.looks = [(way[i], way[i] + lengths[i]) for way in ways], u.own or bool(u.reads)
         return True
+
+    def _go_along(self, leaves) -> bool:
+        """Whether one of `leaves` changes the shape of an object, and the others change that object itself."""
+        from palladion.morph.transform import ReplacementTransform, Transform
+
+        first, *more = [leaf.item for leaf in leaves if leaf.decision.kind == _REPLACE]
+        return not more and type(first) in (Transform, ReplacementTransform) and not (
+            type(first) is ReplacementTransform and id(first.target_mobject) in self._in_sight) and all(
+            leaf.item is first or _goes_along(leaf, first.mobject) for leaf in leaves)
 
     def _uses(self, leaf, given: dict) -> _Uses:
         """What `leaf` writes and reads. An object that takes a member's slot in this play
@@ -1378,7 +1437,7 @@ class ScriptState:
         from palladion.mobject.membership import reachable
         from palladion.morph.transform import ReplacementTransform
 
-        given: dict[int, list] = {}
+        self._given = given = {}  # an object -> what a replacement of this play puts in its place
         for leaf in leaves:
             if isinstance(leaf.item, ReplacementTransform):
                 given.setdefault(id(leaf.item.mobject), []).append(leaf.item.target_mobject)
@@ -1502,11 +1561,14 @@ class ScriptState:
     def _tangle(self, leaf, other, why: str, remedy: str) -> None:
         """A leaf that shares an object with `other` and no order: what it writes is unknown,
         but for the geometry of an object only painted."""
+        from palladion.mobject.membership import reachable
+
         what = _written(other.item)
         d = leaf.decision
         paint = _paints_only(leaf.item) or (d.kind == _PARTIAL and d.reads == _PAINT)
         said = (f"plays beside the {what} at {_where(getattr(other.item, 'site', None))} in one play, where {why}")
-        for h in _touched(leaf.item):
+        touched = _touched(leaf.item)
+        for h in (*touched, *(t for x in reachable(touched) for t in self._given.get(id(x), ()))):
             self.mark_unknown(h, leaf.item, said, reads=_PAINT if paint else None, remedy=_SPLIT + remedy)
 
     def _leaf(self, item, end, place) -> _Leaf:
@@ -1809,15 +1871,13 @@ class ScriptState:
             return _NOOP_DECISION if r in (0.0, 1.0) else _partway(r)
         if kind is TransformFromCopy:
             # Manim morphs the target from a copy of the source with its progress reversed
-            # (`interpolate(1 - alpha)`): both as they were where the rate gives 0 at 0, the
-            # target's points aligned to the source's (its box as it was). Cases
+            # (`interpolate(1 - alpha)`): both as they were where the rate gives 0 at 0. Cases
             # "transform_from_copy", "transform_from_copy_there_and_back"; refused
             # "transform_from_copy_reversed" (the target left at the source, the source as it was).
             r = _ends(item, 0.0, None)
             if r != 0.0:
                 return _partway(r)
-            return _Decision.partial(_touched(item), _POINTS, "leaves its points aligned to another shape's, which "
-                                                              "this build does not follow at the script's line")
+            return _NOOP_DECISION
         if getattr(kind, "_SETS_VALUES", False):  # values, each with where it is as the play ends (`Change.destination`)
             r = _ends(item, 1.0, end)
             return _NOOP_DECISION if r == 0.0 else _partway(r) if r is None or end is not None and r != 1.0 else \
@@ -1830,10 +1890,11 @@ class ScriptState:
                 return _NOOP_DECISION
             return _Decision(_POINTS_MOVED, item.mobjects[0]) if r == 1.0 else _partway(r)
         if kind in (ReplacementTransform, Transform, TransformMatchingTex):
-            # 1: the source left wearing the target's state; 0: as it was. Either way its
-            # points are aligned to the target's (its box as it is). Cases
+            # 1: the source left as the target looks; 0: as it was. Cases
             # "replacement_transform", "replacement_transform_there_and_back".
             r = _ends(item, 1.0, end)
+            if r == 0.0 and kind is not ReplacementTransform:
+                return _NOOP_DECISION
             if r == 0.0:
                 return _Decision.partial([item.mobjects[0]], _POINTS, "leaves its points aligned to another "
                                                                       "shape's, which this build does not follow at "
@@ -1870,11 +1931,8 @@ class ScriptState:
                 self.mark_unknown(h, leaf.item, d.why)
             return False
         if d.kind == _PARTIAL:
-            from palladion.morph.kin import TransformFromCopy
-
-            copied = _COPIED_POINTS if type(leaf.item) is TransformFromCopy else ""
             for h in d.marks:
-                self.mark_unknown(h, leaf.item, d.why, reads=d.reads, remedy=copied)
+                self.mark_unknown(h, leaf.item, d.why, reads=d.reads)
             return False
         why, remedy = None, ""
         # A replacement takes its target's whole state, so its subject's own need not be known.
@@ -1932,9 +1990,12 @@ class ScriptState:
 
         d = leaf.decision
         if d.kind == _REPLACE and "_comes_out_as" in vars(leaf.item):
-            return self._edited(leaf.item)
+            return self._edited(leaf.item, leaf.item.target_mobject, leaf.item._comes_out_as)
         if d.kind == _REPLACE:
-            self._replaced(leaf.item)
+            if (pairs := _member_by_member(leaf.item, self._worn(leaf.item))) is not None:
+                self._edited(leaf.item, self._worn(leaf.item), pairs)
+            else:
+                self._replaced(leaf.item)
             target = d.operands[0] if d.operands else None
             placed = None if target is None else _placed(target)
             if placed is not None:
@@ -1951,6 +2012,17 @@ class ScriptState:
         except Exception as e:  # noqa: BLE001 - a cut which needs the solve cannot answer here
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
+
+    def _apart_from_its_whole(self, item) -> None:
+        """An edit of a part alone, of what a play gave a form of other parts: which of these it moves or paints is known to
+        the build, so a read of the whole is not answered here from then on."""
+        from palladion.mobject.membership import reachable
+
+        its = {id(x) for h in _touched(item) for x in reachable([h])}
+        for whole in {id(w): w for k in its if (w := self._inside.get(k)) is not None and id(w) not in its}.values():
+            self._mark(whole, _Unknown(item, f"acts on a part of {whole!r} alone, whose parts are not those it was made with "
+                                             "since a play gave it another form", _PAINT if _paints_only(item) else None,
+                                       remedy=f"Read {whole!r} before that line, or act on the whole of it. "))
 
     def inner(self, h, node):
         """The shadow of `node`, one of the gradient of `h`'s."""
@@ -2017,25 +2089,27 @@ class ScriptState:
         why = reason or f"depends on a changing or unknown {', '.join(sorted(fields))} value at a timeline cut"
         self.unknown[id(h)] = _Unknown(item, why, reads, fields=fields)
 
-    def _edited(self, item) -> None:
-        """What a line drew as a new shape (`mobject.at_line`) is the object as the line edited it."""
+    def _edited(self, item, target, pairs) -> None:
+        """Each object of `pairs` is from here on as the one beside it, of the family of `target`: what a line drew as
+        a new shape (`mobject.at_line`), the object as the line edited it; what a `Transform` changed member by
+        member, the target's."""
         from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
         made: dict = {}
         with Off(), shadowing():
-            copy_placed(item.target_mobject, made)
+            copy_placed(target, made)
         follows = type(item).__name__ == "Follows"
-        for h, now in item._comes_out_as:
+        for h, now in pairs:
             new = made[id(now)]
+            self._inside.pop(id(h), None)
             if not follows:
                 self.redrawn.add(id(h))
+                if h.node is not None:
+                    self._drew(item, h, [new], False)
             lost = self._wears(h, new, item)
-            if item._result_source is not None:
-                self._drew(item, h, new)
             if h.node is not None:
                 self.memo[id(h.node)] = new.node
-            self._mark_worn(h, _Unknown(item, f"gives {h!r} another shape, in a group that an earlier play drew as another object"))
             mark = self.unknown.get(id(h))
             if follows and mark is not None and (mark.reads is _POINTS or item._unplaced):
                 if mark.fields:
@@ -2046,11 +2120,22 @@ class ScriptState:
                 self._mark(h, lost)
             self.pinned.append(h)
 
-    def _drew(self, item, h, now) -> None:
-        from palladion.mobject.pose import Drawn, places
+    def _worn(self, item):
+        """The target of `item` as it stands."""
+        from palladion.mobject.plain_reads import Off
+
+        with Off():
+            target = self.state(item.target_mobject)
+            if numbers := _following(target):
+                raise _ShadowUnavailable(numbers[0]._copy_refusal())
+        return target
+
+    def _drew(self, item, h, shapes: list, whole: bool) -> None:
+        """`h` is drawn as `shapes` from here on; said while its shadow is still what `item` finds."""
+        from palladion.mobject.pose import Drawn, own_after, place
 
         by, was = item._made_seq, self.drawn.get(id(h))
-        self.drawn[id(h)] = Drawn(by, places(now), by if "_read_at_line" not in vars(item) else was and was.of)
+        self.drawn[id(h)] = Drawn(by, list(map(place, shapes)), whole, own_after(self, item, h, whole), by if "_read_at_line" not in vars(item) else was and was.of)
 
     def _wears(self, h, new, item) -> _Unknown | None:
         """`new` is `h`'s shadow from here on, in its groups too, and in the slot it has in a layout. What it was given
@@ -2090,25 +2175,21 @@ class ScriptState:
 
         source, target = item.mobjects[0], item.target_mobject
         with Off():
-            at_start = self.state(target)
-            if numbers := _following(at_start):
-                raise _ShadowUnavailable(numbers[0]._copy_refusal())
-            worn = copy_placed(at_start, {})
+            worn = copy_placed(self._worn(item), {})
+        self._drew(item, source, worn._carriers(), True)
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:
             self._mark(real, mark)
-        self.redrawn.update(id(x) for x in reachable([source]))
+            self._inside[id(real)] = source
         self._mark_above(source, mark)
-        self._mark_worn(source, mark)
         self.unknown.pop(id(source), None)  # what an earlier play left unknown of it is overwritten
         self._mark(source, _Unknown(item, f"leaves {source!r} wearing {target!r}'s points aligned to its own, which "
                                           "this build does not follow at the script's line", _POINTS))
         if (lost := self._wears(source, worn, item)) is not None:
             self._mark(source, lost)
         self.worn.add(id(source))
-        self._drew(item, source, worn)
-        self.unseen.update(map(id, reachable([source])))
+        self.redrawn.update(id(x) for x in reachable([source]))
         self.pinned.append(source)
 
     # -- the value a number shows ------------------------------------------------------
@@ -2454,6 +2535,39 @@ class ScriptState:
             poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
                 self.memo
             return copy_at_poses(h, family if authored else _shadow_family(h), poses, memo, self.line)
+
+
+def _member_by_member(item, target) -> list | None:
+    """`(object, the target's)` for each of a `Transform`'s family where the two families are of one form, so that
+    each member goes to its own (`morph.family`); None where they are not, or a text's letters would be counted."""
+    from palladion.mobject.plain_reads import Off
+    from palladion.mobject.typeset import Typeset
+    from palladion.morph.transform import Transform
+
+    if type(item) is not Transform:
+        return None
+    out, seen, stack = [], set(), [(item.mobject, target)]
+    with Off():
+        while stack:
+            a, b = stack.pop()
+            if any(isinstance(h, Typeset) or h.__dict__.get("_lazy") or id(h) in seen for h in (a, b)) or (
+                    a.node is None) != (b.node is None) or a._has_own_points() != b._has_own_points() or len(
+                    a.submobjects) != len(b.submobjects):
+                return None
+            seen |= {id(a), id(b)}
+            out.append((a, b))
+            stack += zip(a.submobjects, b.submobjects, strict=True)
+    return out
+
+
+class _InPlace:
+    """Who stands for whom while a replacement of `source` by `target` runs, over what `slots` say."""
+
+    def __init__(self, source, target, slots):
+        self.source, self.target, self.slots = source, target, slots
+
+    def view(self, h):
+        return self.target if h is self.source else h if self.slots is None else self.slots.view(h)
 
 
 class _Moved:

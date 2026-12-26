@@ -104,16 +104,15 @@ def test_what_is_made_about_it_is_held_with_it(about, first):
     s.play(P.FadeIn(held))
     s.play(play)
     zoom(s)
-    m = Model(s.to_wire())
-    view = m.types.index(V.VIEW_TYPE)
-    assert [m.keys[i] for i, p in enumerate(m.parents) if p == view] == ["dot"]
+    assert in_picture(s) == ["dot"]
 
 
 def in_picture(s) -> list:
     """What the camera carries, by key or type."""
     m = Model(s.to_wire())
     view = m.types.index(V.VIEW_TYPE)
-    return [m.keys[i] or m.types[i] for i, p in enumerate(m.parents) if p == view and m.types[i] != "Tracker"]
+    return [m.keys[i] or m.types[i] for i, p in enumerate(m.parents)
+            if p == view and m.types[i] not in ("Tracker", "Progress")]
 
 
 def square(x):

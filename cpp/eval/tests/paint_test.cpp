@@ -488,6 +488,11 @@ TEST(AtRest, WhatDoesNotFitTogetherIsRefusedByName) {
     u.Set(std::move(w));
     s.clip(n, P::Geometry, iv, std::move(u));
   });
+  says("a change of shape moves its points and not its net's", [](Pkg& s, std::uint32_t n, std::uint32_t) {
+    const auto during = s.frames(4);
+    s.become(n, {s.path(0, unit_square())}, during);
+    s.t().root = during;
+  });
   says("lies under a RestMesh, which holds nothing", [](Pkg& s, std::uint32_t, std::uint32_t net) { s.path(net, unit_square()); });
   says("its unit is User", [](Pkg& s, std::uint32_t n, std::uint32_t) { s.paint_with(n, true, s.soft_picture(s.path(0, unit_square()), {1, 1}), S::PaintUnit::Rest); });
   says("its mesh is missing", [&](Pkg& s, std::uint32_t, std::uint32_t net) { mesh(s, net).mesh = nullptr; });
@@ -685,19 +690,6 @@ TEST(Paints, ADegenerateGradientIsAPlainColourOrNothing) {
       << "a place without an inverse";
 }
 
-/// A Morph of `source` into `target` over `interval`.
-std::uint32_t morph(Package& s, std::uint32_t source, std::uint32_t target, std::uint32_t interval) {
-  S::MorphT m;
-  m.source = source;
-  m.target = target;
-  m.interval = interval;
-  S::Path2DT p;
-  p.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(p));
-  return s.add(std::move(k), 0, "Morph");
-}
-
 TEST(Paints, ABoxFollowsItsUsersShapeAndTwoUsersShareOneDefinition) {
   constexpr std::int64_t kFrames = 11;
   Package s;
@@ -706,8 +698,9 @@ TEST(Paints, ABoxFollowsItsUsersShapeAndTwoUsersShareOneDefinition) {
   shown(s, wide);
   const auto run = s.frames(kFrames - 1);
   s.t().root = s.seq({run, s.frames(1)});
-  const auto m = morph(s, small, wide, run);
-  s.tween(m, P::MorphProgress, run, constant({0}), constant({1}));
+  const auto m = s.mixture(0, small, wide, run);
+  shown(s, m);
+  s.tween(m, P::Value, run, constant({0, 0}), constant({1, 0}));
   const auto shared = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0});
   for (const auto n : {small, wide}) s.base(n, P::Visible, constant({0}));
   s.paint_with(m, true, shared, S::PaintUnit::Box);
@@ -719,7 +712,7 @@ TEST(Paints, ABoxFollowsItsUsersShapeAndTwoUsersShareOneDefinition) {
     ASSERT_EQ(d.size(), 2u);
     const S::GradientPaint &a = *gradient_in(d[0]), &b = *gradient_in(d[1]);
     EXPECT_EQ(place_of(a), (Six{2, 0, 0, 2, -1, -1}));  // the still user's box
-    // The morphing one's box is the box of the points it draws in this frame.
+    // The changing one's box is the box of the points it draws in this frame.
     const auto* path = d[1]->geometry_as_InlinePath();
     if (path) {
       float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};

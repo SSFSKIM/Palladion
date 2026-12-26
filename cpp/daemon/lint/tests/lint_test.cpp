@@ -249,6 +249,35 @@ TEST(Lint, ACrossingThatComesBackCountsAllItsPasses) {
 
 // ---------------------------------------------------------------- lines and shapes on text
 
+TEST(Lint, WhatBecomesATextIsThatTextOnceItIsThere) {
+  // Four squares away from a text become the letters of another, which is hidden and lies over it: on their way letters of
+  // nothing, and then a text printed over it. Letters that become squares over it are shapes that cover it.
+  for (const bool letters : {false, true}) {
+    SCOPED_TRACE(letters);
+    et::Package p;
+    text(p, 0, 0);
+    const std::uint32_t over = text(p, 0.1, 0.1);
+    const std::uint32_t go = p.frames(30), rest = p.frames(3 * kSecond);
+    std::vector<std::uint32_t> now;
+    if (!letters) p.base(over, P::Visible, constant({0}));
+    for (std::uint32_t k = 1; k <= 4; ++k) {
+      const std::uint32_t square = shape(p, 0.5 * k - 1.25, letters ? 0 : 4, 0.5, 0.5);
+      if (letters) p.base(square, P::Visible, constant({0}));
+      now.push_back(p.become(letters ? over + k : square, {letters ? square : over + k}, go));
+    }
+    p.t().root = p.seq({p.par(now), go, rest});
+    const ir::Diagnostics d = lint_of(p);
+    const std::string found = codes(d);
+    EXPECT_NE(found.find(letters ? "TEXT_STRUCK" : "TEXT_OVERLAP"), std::string::npos) << et::messages(d);
+    EXPECT_EQ(found.find(letters ? "TEXT_OVERLAP" : "TEXT_STRUCK"), std::string::npos) << et::messages(d);
+    for (const ir::Diagnostic& x : d.items())
+      if (std::string(x.code->code) == "TEXT_OVERLAP") {
+        EXPECT_NE(x.message.find("text" + std::to_string(over)), std::string::npos) << x.message;
+        EXPECT_NE(x.message.find("frames 30 to "), std::string::npos) << x.message;
+      }
+  }
+}
+
 TEST(Lint, ALineThroughAText) {
   et::Package p;
   line(p, -3, -1, 3, 1);

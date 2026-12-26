@@ -195,6 +195,7 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
 
   // The defect of row 10 (C3 AD13, BUILD_INTERNAL): a read reached a sample not yet written.
   auto defect = [&](const Run& reader, std::int64_t k) {
+    if (met_late_outline(e, *reader.plan, k, d)) return true;
     if (!e.step_defect.set) return false;
     const auto& x = e.step_defect;
     const TrackEval& tr = e.tracks[x.track];
@@ -556,37 +557,7 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
   if (!layouts_before_steps(*evaluator, d)) return std::nullopt;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
   const S::Composition& comp = *e.pkg->composition();
-  // Refusal 7: a step clip on a node that reaches a bake made after this stage (a Morph), or
-  // whose step reads such a node, before any step is taken. A node is taken with what it
-  // reaches (its ancestors and its values' reads: NodeReach; and what says at which time the step
-  // finds it, own_time.h), not its children: a step clip on
-  // a group never reads its morph child. A box read takes its target's subtree, as
-  // check_springs_before_steps does. A read's frame is its target or an ancestor of it
-  // (validation), so the target's reach covers it.
   bool ok = true;
-  for (const StepClipPlan& p : plan) {
-    if (e.unbaked.empty()) break;
-    auto refuse = [&](std::uint32_t node, bool subtree, const std::string& how) {
-      ir::Diagnostics why;
-      if (reaches_no_later_bake(*evaluator, p.node, node, subtree, why)) return;
-      ok = false;
-      for (const ir::Diagnostic& x : why.items())
-        at_clip(d, *x.code, comp, p,
-                "track " + std::to_string(p.track) + ", clip " + std::to_string(p.clip) + ": the StepClip on " +
-                    node_name(comp, p.node) + "." + property_name(p.property) + how + ": " + x.message);
-    };
-    refuse(p.node, false, "");
-    const ClipGraph::Clip& gc = e.clip_graph->clip(p.track, p.clip);
-    std::map<std::uint32_t, bool> targets;  // node -> whether a box read takes its subtree
-    for (const auto* list : {&gc.step_live, &gc.captured})
-      for (std::uint32_t r : *list) {
-        const auto& re = e.read_entries[r];
-        for (const std::uint32_t n : nodes_read(comp, re.node, re.channel, re.frame))
-          targets[n] |= re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
-      }
-    for (const auto& [x, box] : targets)
-      if (x != p.node || box) refuse(x, box, " reads " + node_name(comp, x));
-  }
   // Refusal 8 (C3 V7): a step whose read can take a StepTrail's geometry, which the trail stage
   // writes from the step clips' samples after this stage (trail.h TrailReach), asked per read.
   // Its start (sample 0) included: the base value's reads, or its predecessor's end's, back along
@@ -633,7 +604,7 @@ bool check_springs_before_steps(const S::ScenePackage& pkg, ir::Diagnostics& d) 
       for (const S::Clip* c : *tr->clips())
         if (c->content_type() == S::ClipContent::StepClip) any = stepped[tr->node()] = 1;
   if (!any) return true;
-  // The roots of a spring's track, as check_springs_before_morphs takes them (morph_bake.cpp):
+  // The roots of a spring's track:
   // every clip's expressions and the property's base value. A StepClip's step is no root: at a
   // spring's bake its value is its samples.
   auto roots_of = [&](const S::Track& tr, std::vector<std::uint32_t>& out) {

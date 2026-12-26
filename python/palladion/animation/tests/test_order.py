@@ -8,9 +8,8 @@ import warnings
 import pytest
 
 import palladion as P
-from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import ParametricSurface
-from palladion.timeline.presence import ApartWarning, PartOrderWarning
+from palladion.timeline.presence import PartOrderWarning
 
 from .golden import Evaluated, Owned, look, paint_key
 
@@ -21,8 +20,7 @@ def shape(key, **kw):
 
 def seen(ev, frame) -> str:
     """The keys of what the scene shows at `frame`, from the back to the front."""
-    keys = [k for k in ev.drawn(frame) if k]
-    return " ".join(sorted(keys, key=lambda k: paint_key(ev.node(k, frame))))
+    return " ".join(k for k in ev.drawn(frame) if k)
 
 
 def film(pld_ir, tmp_path, scene, name="film"):
@@ -69,12 +67,12 @@ def test_what_replaced_it_counts_as_what_lay_over_it(pld_ir, tmp_path):
     a, b, c, new = (shape(k) for k in ("a", "b", "c", "new"))
     s.add(a, b)
     s.play(P.FadeOut(a))
-    s.play(P.ReplacementTransform(b, new, key="morph"))
+    s.play(P.ReplacementTransform(b, new))
     s.play(P.FadeIn(c))
     s.play(P.FadeIn(a))
     s.wait(.2)
     ev = film(pld_ir, tmp_path, s)
-    assert seen(ev, 15) == "morph.morph" and seen(ev, 41) == "a new c"
+    assert seen(ev, 15) == "new" and seen(ev, 41) == "a new c"
 
 
 @pytest.mark.parametrize("change", [P.FadeTransform, P.TransformMatchingShapes])
@@ -251,11 +249,21 @@ def test_what_takes_a_place_has_its_z_index(pld_ir, tmp_path):
     d.set_z_index(-1)
     s.add(a, c)
     s.play(a.animate(run_time=0).set_z_index(2))
-    s.play(P.ReplacementTransform(a, b, key="m"))
-    s.play(P.ReplacementTransform(b, d, key="n"))
+    s.play(P.ReplacementTransform(a, b))
+    s.play(P.ReplacementTransform(b, d))
     s.wait(.2)
     ev = film(pld_ir, tmp_path, s)
-    assert [seen(ev, f) for f in (5, 12, 21)] == ["c m.morph", "c n.morph", "d c"]  # d has said its own
+    assert [seen(ev, f) for f in (5, 12, 21)] == ["c b", "c d", "d c"]  # d has said its own, for when it is there
+
+
+def test_an_object_of_several_parts_has_its_own_z_index_once_it_is_there(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    axes, over, plate = P.Axes((0, 2), (0, 1)), P.Axes((0, 3), (0, 1), key="over").set_z_index(2), shape("plate").set_z_index(1)
+    s.add(axes)
+    s.play(P.ReplacementTransform(axes, over))
+    s.play(P.FadeIn(plate))
+    ev = film(pld_ir, tmp_path, s)
+    assert [ev.prop("over", "z_index", f)[0] for f in (5, 10, 15)] == [0, 2, 2]
 
 
 def test_a_z_index_of_what_replaced_a_part(pld_ir, tmp_path):
@@ -273,7 +281,7 @@ def test_a_z_index_of_what_replaced_a_part(pld_ir, tmp_path):
     assert [w.index(3.) > w.index(6.) for w in wide] == [False, True, False]
 
 
-def test_a_z_index_after_a_transform_that_drew_several_parts_together(pld_ir, tmp_path):
+def test_a_z_index_after_a_transform_of_several_parts(pld_ir, tmp_path):
     def scene(say):
         s = P.Scene(fps=10)
         g = P.VGroup(P.Square(.5).shift(P.LEFT), P.Square(.5).shift(P.RIGHT))
@@ -283,15 +291,14 @@ def test_a_z_index_after_a_transform_that_drew_several_parts_together(pld_ir, tm
         s.wait(.2)
         return s
 
-    for say in (lambda s, g: g.set_z_index(1), lambda s, g: s.bring_to_front(g)):
+    for say, after in ((lambda s, g: g.set_z_index(1), [4., .4, .4]), (lambda s, g: s.bring_to_front(g), [4., .4, .4]),
+                       (lambda s, g: g[0].set_z_index(1), [.4, 4., .4])):
         ev = film(pld_ir, tmp_path, scene(say))
-        wide = [[round(float(box[2] - box[0]), 1) for box, _ in look(ev, f)] for f in (1, 3)]
-        assert wide == [[.4, .4, 4.], [4., .4, .4]] or wide == [[.5, .5, 4.], [4., .4, .4]]
-    with pytest.raises(DiagnosticError, match="ReplacementTransform there"):
-        scene(lambda s, g: g[0].set_z_index(1)).to_wire()
+        during, then = ([round(float(box[2] - box[0]), 1) for box, _ in look(ev, f)] for f in (1, 3))
+        assert during in ([.4, .4, 4.], [.5, .5, 4.]) and then == after
 
 
-def test_a_morph_draws_together_only_what_lies_together_when_it_starts(pld_ir, tmp_path):
+def test_each_part_of_a_change_of_shape_stays_where_it_lies(pld_ir, tmp_path):
     def scene(*say, make=P.Transform):
         s = P.Scene(fps=10)
         a, b, c = P.Square(1).shift(P.LEFT), P.Square(1.1).shift(P.RIGHT), P.Square(4)
@@ -303,25 +310,21 @@ def test_a_morph_draws_together_only_what_lies_together_when_it_starts(pld_ir, t
         s.wait(.2)
         return s
 
-    def order(s) -> list:
-        ev = film(pld_ir, tmp_path, s)
-        return [round(float(box[2] - box[0]), 1) for box, _ in look(ev, -2)]
+    def order(s, frame=-2) -> list:
+        """The widths of what is seen when the change is over (at -4 in its middle), from the back to the front."""
+        return [round(float(box[2] - box[0])) for box, _ in look(film(pld_ir, tmp_path, s), frame)]
 
-    front, small, big = lambda s, a, b, c: a.set_order("front"), [1.2, 1.2], [4.]
+    front, small, big = lambda s, a, b, c: a.set_order("front"), [1, 1], [4]
     assert order(scene("abc")) == small + big and order(scene("acb", front)) == big + small
     assert order(scene("acb", lambda s, a, b, c: s.remove(c))) == small
     assert order(scene("abc", lambda s, a, b, c: a.set_z_index(3), lambda s, a, b, c: b.set_z_index(3))) == big + small
     for make in (P.FadeTransform, P.TransformMatchingShapes):  # the highest of what it takes the place of
         assert order(scene("abc", front, make=make)) == big + small
-    for apart, why in ((("acb",), "between them"), (("abc", front), "between them"),
-                       (("acb", lambda s, a, b, c: s.remove(c), lambda s, a, b, c: s.add(c)), "between them"),
-                       (("abc", lambda s, a, b, c: a.set_z_index(3)), "2 z_index bands")):
+    comes = lambda x: lambda s, *abc: s.play(P.FadeIn(abc[x], run_time=.1))  # noqa: E731
+    for apart in (("acb",), ("abc", front), ("acb", lambda s, a, b, c: s.remove(c), lambda s, a, b, c: s.add(c)),
+                  ("abc", lambda s, a, b, c: a.set_z_index(3)), ("b", comes(2), comes(0))):
         for make in (P.Transform, P.ReplacementTransform):
-            with pytest.raises(NotImplementedError, match=why):
-                scene(*apart, make=make).to_wire()
-    s = scene("b", lambda s, a, b, c: s.play(P.FadeIn(c, run_time=.1)), lambda s, a, b, c: s.play(P.FadeIn(a, run_time=.1)))
-    with pytest.warns(ApartWarning, match="between them"):
-        s.to_wire()
+            assert order(scene(*apart, make=make)) == order(scene(*apart, make=make), -4) == [1, 4, 1]
 
 
 @pytest.mark.parametrize("late", [False, True])
@@ -462,5 +465,5 @@ def test_random_films_against_the_rule(seed, pld_ir, tmp_path):
         while events and events[0][0] <= f:
             _, _, _, what, *of = events.pop(0)
             getattr(done, what)(*of)
-        got = [k.removeprefix("to ").removesuffix(".morph") for k in seen(ev, f).replace("to ", "to_").split(" ") if k]
+        got = [k.removeprefix("to ") for k in seen(ev, f).replace("to ", "to_").split(" ") if k]
         assert [k.removeprefix("to_") for k in got] == done.lies, f"{f} {first} {script}"

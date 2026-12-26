@@ -9,21 +9,18 @@
 // transform, paint, then geometry, as evaluation always has. A read adds edges:
 //
 // - a property step waits for what the reads of its base value and clips read;
-// - a Morph path's fill and stroke property steps (colour, opacity, width) wait for its
-//   MorphProgress, whose value they are computed from (morph_bake.h);
 // - a transform step waits for the node's translation, rotation, angle and scale
 //   (a Glyph's Choice too: the chosen item's placement is in it, C3 AD9) and its
 //   parent's transform;
 // - a paint step waits for the node's visibility, opacity and stroke scale and its
 //   parent's paint;
 // - a geometry step waits for the node's transform, for the properties that change
-//   its points (trim, dash offset, morph progress, geometry), and for
+//   its points (trim, dash offset, geometry), and for
 //   what the reads of its geometry's expressions read; a node under a box read in a
 //   frame whose points do not follow its current placement (ReadGraph::unplaced) does
 //   not wait for its transform (a warp's placement is its start capture's:
 //   ReadGraph::warp_waits);
-// - a read of a property waits for that property's step (and, for a morph's style,
-//   its MorphProgress step); of a world element, for the node's transform step; of a
+// - a read of a property waits for that property's step; of a world element, for the node's transform step; of a
 //   box, for the geometry steps of the node and of every descendant (and the
 //   transform steps of those unplaced).
 //
@@ -48,8 +45,7 @@
 //
 // Binding times: a read carries both flags of what it reads, independently and
 // transitively (AD6): a property read, the union over the property's base value and
-// every clip on it (a clip makes it time-varying), and what those read (for a morph's
-// style, its MorphProgress's as well); a world
+// every clip on it (a clip makes it time-varying), and what those read; a world
 // read, that of the transform properties of the node and its ancestors (a Glyph's
 // Choice among them; and time
 // where a node on its chain that states no avoid is a child of a flex or grid container,
@@ -81,6 +77,27 @@
 
 namespace palladion::eval {
 
+/// The outlines a node's Choice picks among besides its own: a PathSwitch's alternates, a Glyph's outlines; null for any
+/// other node.
+inline const flatbuffers::Vector<flatbuffers::Offset<schema::PathAlternate>>* alternates_of(const schema::Node& n) {
+  if (const auto* g = n.kind_as_Glyph()) return g->outlines();
+  const auto* path = n.kind_as_Path2D();
+  const auto* s = path ? path->source_as_PathSwitch() : nullptr;
+  return s ? s->alternates() : nullptr;
+}
+
+/// Calls `visit(node, alternate, capture)` for each outline the build captures (package.fbs OutlineCapture), by node and
+/// alternate.
+template <class F>
+void each_captured(const schema::Composition& comp, F&& visit) {
+  for (std::uint32_t i = 0; comp.nodes() && i < comp.nodes()->size(); ++i)
+    if (const auto* alternates = alternates_of(*comp.nodes()->Get(i)))
+      for (std::uint32_t k = 0; k < alternates->size(); ++k)
+        if (const auto* l = alternates->Get(k)->source_as_LinearPath(); l && l->captured()) visit(i, k, *l->captured());
+}
+/// Its bake, or null.
+const schema::OutlineBake* outline_bake(const schema::ScenePackage& package, std::uint32_t node, std::uint32_t alternate);
+
 /// Calls `visit(expression)` for every ExprGraph node that the points of a path are computed from: a Path2D's source,
 /// each of a PathSwitch's alternates (`path` then a PathAlternate). kNone where a ParametricCurve has no z.
 template <class Path, class F>
@@ -103,9 +120,28 @@ void each_point_root(const Path& path, F&& visit) {
       for (const auto* a : *s->alternates()) each_point_root(*a, visit);
   }
 }
+/// The same of a node: a Path2D's, a Glyph's outlines'.
+template <class F>
+void each_point_root(const schema::Node& n, F&& visit) {
+  if (const auto* path = n.kind_as_Path2D())
+    each_point_root(*path, visit);
+  else if (const auto* alternates = alternates_of(n))
+    for (const auto* a : *alternates) each_point_root(*a, visit);
+}
 
 /// Read.frame's default: the world (no frame).
 inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
+/// Read.drawing's default: what the node and its descendants draw.
+inline constexpr std::uint32_t kAnyDrawing = 0xFFFFFFFFu;
+
+/// The drawings a node's Choice picks among, numbered from 0: a PathSwitch's alternates (its Choice 1 and up); a Glyph's
+/// items, then its outlines (its Choice 0 and up); a node that does not choose has none. `kNothing`: none of them.
+inline constexpr std::int32_t kNothing = -1;
+/// How many a node has, and the one its Choice picks where it is `choice`.
+std::uint32_t drawings_of(const schema::Node& n);
+std::int32_t drawing_of(const schema::Node& n, double choice);
+/// The outline one of them is, or null: kNothing, a Glyph's item, a PathChoice's entry.
+const schema::PathAlternate* alternate_of(const schema::Node& n, std::int32_t drawing);
 
 /// A read by what it names, Composition.reads' fields but its component and `captured`: a
 /// declared read's, or one the external step stage first meets in a query (step_bake.h).
@@ -114,7 +150,8 @@ struct ReadAt {
   schema::ReadChannel channel = schema::ReadChannel::Property;
   schema::PropertyId property = schema::PropertyId::Translation;
   std::uint32_t frame = kWorldFrame;
-  static ReadAt of(const schema::Read& r) { return {r.node(), r.channel(), r.property(), r.frame()}; }
+  std::uint32_t drawing = kAnyDrawing;
+  static ReadAt of(const schema::Read& r) { return {r.node(), r.channel(), r.property(), r.frame(), r.drawing()}; }
 };
 
 /// How many components a read channel has: a property's own count, 16 for a world
@@ -223,7 +260,7 @@ struct ReadGraph {
   /// What each step of `order` waits for, and what each read (Composition.reads,
   /// captured ones included) waits for, as positions in `order`; and each step's
   /// position by step_index. Empty when the package has no read, no layer in the world, no Geometry
-  /// track, no Morph path and no external StepClip (the steps then run node by node,
+  /// track, no captured outline and no external StepClip (the steps then run node by node,
   /// and nothing runs part of a scene: captures.h).
   StepLists waits;
   std::vector<std::vector<std::uint32_t>> read_steps;
@@ -257,17 +294,20 @@ struct ReadTarget {
 /// point_frames' value for a node whose points are its own, whatever its placement.
 inline constexpr std::uint32_t kOwnPoints = 0xFFFFFFFEu;
 
-/// Per node, the frame its warp's start captures its placement in (captures.cpp
-/// embedding_frame): for a warped node (a Geometry track with clips) the root of the card
-/// it lies on, the view group it lies under (Composition.view_group), or kWorldFrame on the
-/// screen; kOwnPoints for a node without a warp.
+/// The frame of what a node draws among what is drawn with it: the root of the card it lies on, the view group it lies
+/// under (Composition.view_group), or kWorldFrame on the screen. A warp's points and a captured outline's are taken there.
+std::uint32_t embedding_of(const schema::Composition& comp, std::uint32_t node);
+
+/// Per node, the frame its warp's start captures its placement in (embedding_of) for a warped
+/// node (a Geometry track with clips); kOwnPoints for a node without a warp.
 std::vector<std::uint32_t> warp_frames(const schema::Composition& comp);
 
 /// Per node, how far up its own points follow its placement (the header): kWorldFrame
-/// for a curve (its sampling's stretch); with `warps`, the higher of that and its warp
-/// frame for a warped node (at any instant, so that one of its warps may hold); kOwnPoints
-/// for any other. Without `warps`, for a reader that follows a warp's capture at its start.
-std::vector<std::uint32_t> point_frames(const schema::Composition& comp, bool warps = true);
+/// for a curve (its sampling's stretch); the higher of that and its warp frame for a warped
+/// node (at any instant, so that one of its warps may hold); kOwnPoints for any other.
+std::vector<std::uint32_t> point_frames(const schema::Composition& comp);
+/// Whether some drawing of the node is a ParametricCurve, whose sampling follows its stretch in the world.
+bool draws_curve(const schema::Node& n);
 
 /// Whether `p` places a node in its parent (its transform's own factors): a node in its
 /// own frame (a box read whose frame is its node) follows none of them.
@@ -277,11 +317,23 @@ bool places(schema::PropertyId p);
 /// with the read's frame, or a higher one where the node's points follow placement
 /// further (`frames`: point_frames). A World read in its own node's frame targets
 /// nothing (it is the identity). A target that is its own frame brings what makes its
-/// points, nothing of what places it (places). NodeReach and morph_bake.cpp's
-/// SampleReach follow it.
+/// points, nothing of what places it (places). NodeReach follows it.
 void read_targets(const schema::Composition& comp, const schema::Read& read,
                   std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
                   std::vector<ReadTarget>& out);
+
+/// The node whose place at its start an outline captured for `node` is made in (OutlineCapture.place).
+inline std::uint32_t outline_place(std::uint32_t node, const schema::OutlineCapture& capture) {
+  return capture.place() == kNone ? node : capture.place();
+}
+/// Whether `end`, one that is the drawing node `n`'s own, may draw an item of a Glyph that does not stand where the
+/// Glyph's outlines do, in the place of its item 0. Every other end of a node's own is in its coordinates as it is.
+bool own_end_apart(const schema::Node& n, const schema::OutlineEnd& end);
+/// Appends what an outline the build captures for `node` is made from, but for what its ends' moves read: its ends, in
+/// the frame they are taken in, and there the place it is made in (outline_place).
+void outline_targets(const schema::Composition& comp, std::uint32_t node, const schema::OutlineCapture& capture,
+                     std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
+                     std::vector<ReadTarget>& out);
 
 /// A step's index in node-major order: per node, its properties by id, then its
 /// transform, paint and geometry (`property` counts for Kind::Property only).
@@ -431,20 +483,23 @@ inline std::uint32_t stops_of(const schema::Node& n) {
 std::vector<std::uint32_t> nodes_read(const schema::Composition& comp, std::uint32_t node, schema::ReadChannel channel, std::uint32_t frame);
 
 std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
-/// Why a read of `node` on `channel` (`property`, `component`, in `frame`) is malformed, or
+/// Why component `component` of `read` is malformed, or
 /// nothing: the rule each Composition.reads entry is held to, and a read first met at the
-/// external step stage (step_bake.h). `node`'s parents must precede it.
-std::optional<std::string> read_entry_invalid(const schema::Composition& comp, std::uint32_t node,
-                                              schema::ReadChannel channel, schema::PropertyId property,
-                                              std::uint32_t component, std::uint32_t frame);
-/// The steps (step_index) a read of `node` on `channel` (`property` for a Property read;
-/// `frame`, kWorldFrame for the world) waits for: the one per-channel rule, for the read
+/// external step stage (step_bake.h). Its node's parents must precede it.
+std::optional<std::string> read_entry_invalid(const schema::Composition& comp, const ReadAt& read, std::uint32_t component);
+/// The steps (step_index) `read` waits for: the one per-channel rule, for the read
 /// graph's reads and for a read first met at the external step stage (step_bake.h).
-/// `unplaced` is ReadGraph::unplaced (empty for none).
-std::vector<std::size_t> read_dependencies(const schema::Composition& comp, std::uint32_t node,
-                                           schema::ReadChannel channel, schema::PropertyId property,
-                                           std::uint32_t frame, std::span<const std::vector<std::uint32_t>> children,
+/// `unplaced` is ReadGraph::unplaced (empty for none). Of a read of one drawing (Read.drawing), all but what the
+/// expressions of that drawing read, which read_graph adds.
+std::vector<std::size_t> read_dependencies(const schema::Composition& comp, const ReadAt& read,
+                                           std::span<const std::vector<std::uint32_t>> children,
                                            std::span<const char> unplaced);
+/// The steps the place of a node in `frame` waits for, as it is where the node draws one drawing whatever its Choice
+/// holds: a World read's there, but for a Glyph's Choice.
+std::vector<std::size_t> drawing_place(const schema::Composition& comp, std::uint32_t node, std::uint32_t frame);
+/// Per node, its children in node order, but for clips and masks (package.fbs Part), which no box but their own counts: a
+/// clip or a mask may be placed by the box of its group.
+std::vector<std::vector<std::uint32_t>> content_of(const schema::Composition& comp);
 
 /// The order of a package whose expressions validated: EXPR_READ_CYCLE (naming the
 /// nodes of one cycle) when the live reads make one, and nothing then.
@@ -528,5 +583,8 @@ std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const Evalua
                                   std::span<const std::vector<std::uint32_t>> children,
                                   const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
                                   const std::function<const Mat4&(std::uint32_t)>& in_frame = {});
+/// The box of one path's points through `in_frame` by the same rule: over every control point or only the
+/// anchors, zeros for a path with none.
+std::array<double, 6> path_box(const LocalPath& path, bool anchors, const Mat4& in_frame);
 
 }  // namespace palladion::eval

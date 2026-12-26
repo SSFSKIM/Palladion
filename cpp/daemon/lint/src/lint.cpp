@@ -233,9 +233,11 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
     if (!flat(n)) continue;
     const double fill = alpha_of(n, false), stroke = alpha_of(n, true);
     if (std::max(fill, stroke) < kReadable) continue;
-    if (e.into_text[i] && n[P::MorphProgress][0] < 1) continue;  // on its way: letters of nothing yet
-    if (e.text[i] >= 0) {
-      Text& t = texts[std::uint32_t(e.text[i])];
+    const Elements::Shape is = e.shape_of(i, s);
+    const std::int32_t text = e.text[is.node];
+    if (text >= 0 && is.changing) continue;  // on its way: letters of nothing yet
+    if (text >= 0) {
+      Text& t = texts[std::uint32_t(text)];
       const double half = half_stroke(n);
       for (Contour& c : ink.outline(s, i)) {
         t.box.add(c.box);
@@ -468,8 +470,8 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
 void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
   const S::Composition* c = package.package()->composition();
   if (!c || !c->nodes() || !c->nodes()->size() || !c->frame_size() || evaluator.duration() <= 0) return;
-  const Elements e(*c);
   const eval::FrameGrid& grid = evaluator.grid();
+  const Elements e(*package.package(), grid);
   const std::int64_t frames = evaluator.duration();
   Box frame;
   frame.add(-c->frame_size()->x() / 2, -c->frame_size()->y() / 2);

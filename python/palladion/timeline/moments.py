@@ -481,7 +481,7 @@ class _Moments:
 
 
 _KINDS = {"step": "a function run at every frame (an updater)", "spring": "a spring", "warp": "a warp"}
-_SHAPING = frozenset({"trim_start", "trim_end", "dash_offset", "morph_progress", "choice", "geometry"})
+_SHAPING = frozenset({"trim_start", "trim_end", "dash_offset", "choice", "geometry"})
 
 
 def _own_times(node) -> list:
