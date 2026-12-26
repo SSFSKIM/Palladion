@@ -26,6 +26,7 @@
 #define MET_ROWS g.rows
 #include "view3d/met.slang"
 #include "view3d/traced_learned.slang"
+#include "view3d/traced_lit.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> Things;
 
@@ -67,6 +68,7 @@ struct Traced {
     uint64_t* rows;        // where the values are that copies have of their own look (met.slang, OwnLook)
     Heard* heard;          // what the paths are told, for the next node's
     Cell* cells;           // what those before were; null: there were none
+    LitPlace* lit;              // places that lamps shine on, and after them each one's LitHit; null: none
     uint dispatch;         // which of kDispatches
     uint pad;
 };
@@ -217,6 +219,24 @@ bool taken(Ways ways, Guide u, float3 of, out float3 way) {
     return dot(way, ways.axes[2]) > 0.0;
 }
 
+// The beams that this node's paths tell of, and those that its rays from lamps went by.
+Beams* beamsTold() { return (Beams*)((Cell*)(g.heard + kCells) + kCells); }
+float* falls() { return (float*)((Beams*)(g.cells + kCells) + 1); }
+Beams* beamsKnown() { return (Beams*)(g.cells + kCells); }
+struct Falling {           // of a place under a directional lamp
+    uint name, at;
+    float thick;           // how thickly rays lie across the lamp's way
+};
+Falling fallingAt(Lamp l, float3 at, bool known) {
+    const float3x3 axes = axesAbout(l.at);
+    const Beam b = beamOf(mul(axes, at - g.frame->moment[0].camera.origin).xy);
+    Falling o = { b.name, placeOf(b.name), 0.0 };
+    if (known && beamsKnown()->name[o.at] == b.name) o.thick = (falls()[o.at] - (o.at != 0u ? falls()[o.at - 1u] : 0.0)) / (b.side * b.side);
+    return o;
+}
+// How many of the places a path looks at from what it meets first, and from the others.
+static const uint kLooks = 8u;
+
 struct Found {
     float3 light, shown;
     bool lit;
@@ -230,6 +250,7 @@ struct Walk {
     uint step;
     uint told;                  // of whom the light that the next thing sends is told: a cell's part, counted from 1
     float ahead;                // and what of it is known already
+    float density;              // how thickly the ways lie along which it came; 0: it came from the eye
     Found found;
 };
 // What came along the way that a cell gave or could have given.
@@ -257,9 +278,68 @@ Walk begun(uint2 p, uint n) {
     const float along = length(w.way);
     w.way /= along, w.towards = w.way;
     w.begin = w.path.moment->near * along, w.end = w.path.moment->far * along;
-    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0;
+    w.part = 1.0, w.glint = 0.0, w.step = 0u, w.told = 0u, w.ahead = 0.0, w.density = 0.0;
     w.found = { 0.0, f->background.rgb, false };
     return w;
+}
+// What a thing gets from one of the places that lamps shine on, and sends to the eye.
+bool sees(float3 from, float3 way, float end, Path path) {
+#ifdef GLASS
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(g.seen, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
+    while (q.Proceed())
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
+            const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
+            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), 0.0), path, draw, triangle, 0x77u)) q.CommitNonOpaqueTriangleHit();
+        }
+#else
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    q.TraceRayInline(g.seen, RAY_FLAG_NONE, path.bit, rayOf(from, way, end));
+    q.Proceed();
+#endif
+    return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+}
+float3 lookedAt(Met m, Ways ways, Guide guide, Lamp* lamps, LobeTableAt table, Path path, uint scattered) {
+    Lamp lamp = lamps[0];  // to be: the one that the ray is from
+    const uint first = scatterBits(scattered ^ 0x51ab3u) % (kLit / kLooks) * kLooks;
+    float pick = unitOf(scatterBits(scattered ^ 0x9d2c1u)), all = 0.0, mine = 0.0;
+    uint which = 0u;
+    for (uint k = 0u; k < kLooks; ++k) {
+        const LitPlace one = g.lit[first + k];
+        if (!(one.over > 0.0)) continue;
+        const float3 to = one.at - m.from, flat = normalIn(one.normal);
+        const float far2 = max(dot(to, to), 1e-12);
+        const float3 way = to * rsqrt(far2);
+        const float leaving = -dot(flat, way);
+        if (!(leaving > 0.0) || dot(way, m.flat) <= 0.0) continue;
+        const float3 sent = sendsAlong(ways, way).light();
+        const float width = float(one.look >> 16u) / 65535.0, a2 = width * width, z = saturate(dot(flat, normalize(lamp.at - way))), d = z * z * (a2 - 1.0) + 1.0;
+        const float from = float(one.look & 255u) / 255.0 / kLampPi + float(one.look >> 8u & 255u) / 255.0 * a2 / (kLampPi * d * d) * .25;
+        const float one_ = lightLuminance(sent) * from * leaving / far2 * one.over;
+        if (!(one_ > 0.0)) continue;
+        all += one_;
+        const float share = one_ / all;
+        if (pick < share) which = first + k, mine = one_ / one.over, pick /= share;
+        else pick = (pick - share) / (1.0 - share);
+    }
+    if (!(all > 0.0)) return 0.0;
+    const LitPlace one = g.lit[which];
+    LitHit there = ((LitHit*)(g.lit + kLit))[which];
+    const float3 to = one.at - m.from;
+    const float far = length(to);
+    const float3 way = to / far;
+    Hit h = { 1.0, 1.0, 1.0, far, there.draw, there.triangle, there.corner, there.placed, there.instance };
+    Met y = metAt(h, m.from, way, 0.0);
+    const float falls = dot(y.flat, lamp.at), leaving = -dot(y.flat, way);
+    if (y.shown || !(falls > 0.0) || !(leaving > 0.0)) return 0.0;
+    const LampLight light = lampLight<kLitLamps>(y.s, lobeOf(y.s, table), lamp);
+    const Sends sends = sendsAlong(ways, guide, way);
+    if (!(light.cosine > 0.0) || !(sends.density > 0.0)) return 0.0;
+    const float thick = fallingAt(lamp, y.from, true).thick;
+    if (!(thick > 0.0)) return 0.0;
+    const float3 got = sends.light() * light.total() * (leaving / (far * far) / falls * all / (float(kLooks) * mine) * (1.0 - m.shut));
+    if (!any(got > 0.0) || !sees(m.from, way, far * .9999, path)) return 0.0;
+    return got * counts(float(kLooks) * thick * falls, sends.density * leaving / (far * far));
 }
 // As far as the next surface, and what that sends. False: it ends there.
 bool follow(inout Walk w) {
@@ -328,9 +408,19 @@ bool follow(inout Walk w) {
             const float share = brought / all;
             const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sends.density) / (share * to.density);
             const float3 light = sent * (by * arriving(lamps[which], which, m, to, w.path));
-            w.found.light += w.part * light, sentOn += lightLuminance(light);
+            float mine = 1.0;
+            if (w.density > 0.0 && lamps[which].kind == kLampDirectional && any(light != 0.0)) {  // a place that this lamp shines on
+                const Falling falling = fallingAt(lamps[which], m.from, g.lit != nullptr);
+                const float whole = lightLuminance(w.part * light);
+                InterlockedAdd(beamsTold()->light[falling.at], uint(clamp(whole, 0.0, kBeamMost) * kBeamUnit + unitOf(scattered)));
+                InterlockedMax(beamsTold()->name[falling.at], falling.name);
+                mine = counts(w.density * max(abs(dot(m.flat, w.way)), 1e-6) / (h.far * h.far), float(kLooks) * falling.thick * abs(dot(m.flat, to.way)));
+            }
+            w.found.light += w.part * light * mine, sentOn += lightLuminance(light) * mine;
         }
     }
+
+    if (g.lit != nullptr) w.found.light += w.part * lookedAt(m, ways, guide, lamps, table, w.path, scattered);
 
     // And a way on, which may find a lamp too.
     tell(w, sentOn);
@@ -339,7 +429,7 @@ bool follow(inout Walk w) {
     if (!(sends.density > 0.0)) return false;
     const float3 square = mul(guide.axes, w.towards);
     if (square.z > 0.0) w.told = guide.cell * kWays + partOf(squareOf(square.xy)) + 1u;
-    w.ahead = 0.0;
+    w.ahead = 0.0, w.density = sends.density;
     w.part /= sends.density;
     for (uint k = 0u; k < f->lamps; ++k) {
         LampWay to;
@@ -409,4 +499,41 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
     const uint to = (more.piece - 1u) * 64u + index;
     pieceLight(g.pieces)[to] = light, g.pieces[to] = squares;
     if (both) pieceShown(g.pieces)[to] = shown;
+}
+
+// The rays from the lamps, by what the nodes before told of where their light is of use.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFall(uint3 id : SV_DispatchThreadID) {
+    TracedFrame* f = g.frame;
+    LitPlace o = {};
+    const EvenNumbers numbers = { id.x, seedOf(f->seed, 0x11u + g.pad) };
+    const float of = numbers.pair(0u).x;
+    float* sums = falls();
+    uint at = 0u;
+    for (uint half = kBeams / 2u; half != 0u; half /= 2u) at += of >= sums[at + half - 1u] ? half : 0u;
+    const uint name = beamsKnown()->name[at];
+    TracedMoment* now = &f->moment[min(uint(numbers.pair(2u).x * float(f->steps)), f->steps - 1u)];
+    const Lamp lamp = ((Lamp*)(MET_WORDS + now->lamps))[0];
+    LitHit there = {};
+    if (name != 0u && sums[kBeams - 1u] > 0.0 && lamp.kind == kLampDirectional) {
+        const float3x3 axes = axesAbout(lamp.at);
+        Path path;
+        path.numbers = numbers, path.bit = now->bit, path.moment = now;
+        const float3 from = g.frame->moment[0].camera.origin + mul(float3(inBeam(name, numbers.pair(1u)), 1000.0), axes);
+        const Hit h = firstOn(from, -lamp.at, 0.0, 1e6, path, 0x99u);
+        if (h.far < 1e9) {
+            const Met m = metAt(h, from, -lamp.at, 0.0);
+            const float thick = fallingAt(lamp, m.from, true).thick;
+            if (!m.shown && thick > 0.0) {
+                const LobeTableAt table = { (uint4*)(MET_WORDS + f->lobes) };
+                const Lobe lobe = lobeOf(m.s, table);
+                o.at = from - lamp.at * h.far, o.normal = packedNormal(m.flat), o.over = 1.0 / thick;
+                o.look = uint(saturate(lightLuminance(lobe.matte)) * 254.0 + 1.0) | uint(saturate(lightLuminance(m.s.f0)) * 254.0 + 1.0) << 8u | uint(saturate(m.s.width) * 65535.0) << 16u;
+                there = { h.draw, h.triangle, h.corner, h.placed, h.instance, 0u };
+            }
+        }
+    }
+    g.lit[id.x] = o;
+    ((LitHit*)(g.lit + kLit))[id.x] = there;
 }

@@ -6,11 +6,15 @@
 #include "common/palladion/even_numbers.slang"
 #include "light/lamps.slang"
 #include "view3d/traced_learned.slang"
+#include "view3d/traced_lit.slang"
 
 struct Learn {
     Heard* before;         // null: there is no node before
     Heard* now;
     Cell* cells;
+    Beams* beamsBefore;
+    Beams* beamsNow;
+    float* falls;          // how the rays from lamps are to lie: sums up to and with each beam, the last one 1; or all 0
     uint part;             // which node of the picture it is
     float power;
 };
@@ -68,4 +72,32 @@ void csLearn(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
         o.light = mean, o.heard = heard;
     }
     g.cells[at] = o;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csRecallBeams(uint3 id : SV_DispatchThreadID) {
+    uint light = 0u, name = 0u;
+    if (g.beamsBefore != nullptr) light = g.beamsBefore->light[id.x] / 2u, name = g.beamsBefore->name[id.x];
+    g.beamsNow->light[id.x] = light, g.beamsNow->name[id.x] = light != 0u ? name : 0u;
+}
+static const uint kSumming = 256u;
+groupshared float gSums[kSumming];
+[shader("compute")]
+[numthreads(kSumming, 1, 1)]
+void csLearnBeams(uint index : SV_GroupIndex) {
+    const uint each = kBeams / kSumming;
+    float mine = 0.0;
+    for (uint k = 0u; k < each; ++k) mine += sqrt(float(g.beamsNow->light[index * each + k]));
+    gSums[index] = mine;
+    GroupMemoryBarrierWithGroupSync();
+    if (index == 0u)
+        for (uint k = 1u; k < kSumming; ++k) gSums[k] += gSums[k - 1u];
+    GroupMemoryBarrierWithGroupSync();
+    const float all = gSums[kSumming - 1u];
+    float sum = index != 0u ? gSums[index - 1u] : 0.0;
+    for (uint k = 0u; k < each; ++k) {
+        sum += sqrt(float(g.beamsNow->light[index * each + k]));
+        g.falls[index * each + k] = all > 0.0 ? (index * each + k + 1u == kBeams ? 1.0 : min(sum / all, 1.0)) : 0.0;
+    }
 }
