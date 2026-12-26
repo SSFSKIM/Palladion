@@ -1,0 +1,371 @@
+// The lines of a frame whose shutter is looked up in few views, sorted into the picture's tiles (engine.lines.tiles, cpp's lines_tiles.cpp). Each
+// straight piece is set up once for all of the shutter (csSet), and goes into the tiles of 16 pixels that it can touch in it: csSet counts them,
+// csScan and csBases sum, csFill writes, and csOrder puts the nearest first. What lies behind all that is solid in a tile goes into none.
+//
+// A pixel wants a piece that goes evenly from the opening to the close. One that turns round, or that goes by a bend, is cut into two or four times of
+// the shutter, in each of which it goes as straight as that.
+import palladion.gpu.push;
+#include "lines_piece.slang"
+#include "lines_tiles.h.slang"
+#include "palladion/light_colour.slang"
+struct Push {
+    LinesHead* head;
+    LineQuick* quick;       // of each piece, then of the other times of those that are cut
+    LineRoom* rooms;        // likewise
+    uint* asked;            // [tile]
+    LineLists* lists;
+    uint* ends;             // [tile]
+    uint* bases;            // [tile / 256]
+    uint* entries;
+    uint* sorted;
+    SolidTile* solids;      // [tile]
+    uint width, height;
+    uint shown;
+};
+[[vk::push_constant]] ConstantBuffer<Push> g;
+// Where a piece is at a time: an upright rectangle about it, and how near it is along that.
+struct LineRoom {
+    float2 at, u;       // its middle; its way
+    float x0, x1, va;   // from there on along that, and to either side
+    uint times;         // how many it is cut into, in the first one's
+    float b, c, slides; // where its two ends are along it, and how far they go
+    uint pad;
+    float4 near;        // one over the distance, the least and the most, at either end
+};
+
+float3 decoded(float3 c) { return select(c <= 0.04045, c / 12.92, pow((max(c, 0.04045) + 0.055) / 1.055, 2.4)); }
+// Its light and opacity at a share of the way between its two rows.
+float4 colorAt(Piece i, float share) {
+    float4 c = lerp(i.ca, i.cb, share);
+    if ((i.flags & LINE_ENCODED) != 0u) c.rgb = decoded(saturate(c.rgb));
+    else if ((i.flags & LINE_ALPHA) != 0u) c.rgb = c.a > 0.0 ? lerp(i.ca.rgb * i.ca.a, i.cb.rgb * i.cb.a, share) / c.a : i.ca.rgb;
+    c.rgb *= lerp(i.light.x, i.light.y, share);
+    c *= i.tint;
+    if (g.shown == 0u) c.rgb = toLight(c.rgb);
+    return float4(min(c.rgb * c.a, 65024.0), c.a);
+}
+// On the parabola through three places.
+float bent(float a, float b, float c, float t) { return a + t * (4.0 * b - 3.0 * a - c + 2.0 * t * (a + c - 2.0 * b)); }
+float2 bent(float2 a, float2 b, float2 c, float t) { return a + t * (4.0 * b - 3.0 * a - c + 2.0 * t * (a + c - 2.0 * b)); }
+
+// The line at a moment: its normal and how far that lies off, where the ends of the piece's own line are along it, and the piece's two ends.
+struct Pose1 { float3 n; float2 ends; float2 b, c; };
+float2 alongOf(float2 n) { return float2(n.y, -n.x); }
+struct Ends { bool sharpB, sharpC; float arc0, arcm, arc1, len0, lenm, len1; };
+Pose1 poseAt(float2 b, float2 c, float2 u, float arc, float len, Ends e) {
+    Pose1 p;
+    const float2 n = across(u);
+    p.n = float3(n, dot(n, b)), p.b = b, p.c = c;
+    const float start = dot(u, b) - arc;
+    p.ends = float2(e.sharpB ? dot(u, b) : start, e.sharpC ? dot(u, c) : start + len);
+    return p;
+}
+// Seen from its other side.
+Pose1 turned(Pose1 p) { return { -p.n, -p.ends.yx, p.b, p.c }; }
+// A joint's plane, which stands `s` from its place at the time ta and `t` at tb: dot(xy, x) - z is when it passes x.
+float3 passes(float3 j, float s, float t, float ta, float tb, out bool rises) {
+    const float each = (t - s) / (tb - ta);
+    const float d = abs(each) < 1e-4 ? 1e-4 : each;
+    rises = d > 0.0;
+    return float3(j.xy, j.z + s - d * ta) / d;
+}
+// Turned as `u` is from `from`.
+float2 turnedAs(float2 v, float2 from, float2 u) { return v * dot(from, u) + across(v) * dot(across(from), u); }
+
+// The record of the time from ta to tb, at whose ends the line stands as p and q say.
+void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, float tb, float bends, uint first, uint times) {
+    LineQuick o = (LineQuick)0;
+    LineRoom room = (LineRoom)0;
+    LinesHead* h = g.head;
+    const bool perspective = h->perspective != 0u;
+    const float focal = lineCamera(h, 0u).focal, R = max(max(i.z.z, i.z.w), 0.5), over = 1.0 / (tb - ta);
+    const float2 during = float2(max(i.during.x, ta), min(i.during.y, tb));
+    room.x0 = 1.0, room.x1 = -1.0, room.times = first << 3u | times;
+    // One that turns round by way of a point goes on as it began.
+    const bool flips = dot(p.n.xy, q.n.xy) < 0.0;
+    if (flips) q = turned(q);
+    const float2 middleN = normalize(p.n.xy + q.n.xy);
+    const float3 n0 = p.n - (q.n - p.n) * (ta * over), n1 = n0 + (q.n - p.n) * over;
+    const float2 e0 = p.ends - (q.ends - p.ends) * (ta * over), e1 = e0 + (q.ends - p.ends) * over;
+    o.opens = float4(n0, R + 0.75 + bends), o.shuts = float4(n1, i.z.z);
+    o.ends = float4(e0.x, e1.x, e0.y - e0.x, e1.y - e1.x);
+    uint f = perspective ? 0u : QUICK_PARALLEL;
+    // Its joints' planes, which turn with it. Of one that hardly does they are the middle's, so that the two pieces of a joint have the same.
+    float3 ja = i.ja.xyz, jb = i.jb.xyz;
+    if (times == 4u) ja.xy = turnedAs(ja.xy, s.um, alongOf(middleN)), jb.xy = turnedAs(jb.xy, s.um, alongOf(middleN)), ja.z += dot(ja.xy, s.Bm) - dot(i.ja.xy, s.Bm), jb.z += dot(jb.xy, s.Cm) - dot(i.jb.xy, s.Cm);
+    bool untilA = true, fromB = true;
+    float3 a = float3(0.0, 0.0, -2.0), b = float3(0.0, 0.0, 2.0);  // the pixel is the piece's where it lies past the first and before the second
+    if (i.ja.z > -1e8) a = passes(ja, dot(ja.xy, p.b - s.Bm), dot(ja.xy, q.b - s.Bm), ta, tb, untilA);
+    if (i.jb.z < 1e8) b = passes(jb, dot(jb.xy, p.c - s.Cm), dot(jb.xy, q.c - s.Cm), ta, tb, fromB);
+    if (untilA) f |= QUICK_UNTIL_A;
+    if (fromB) f |= QUICK_FROM_B;
+    o.a = float4(a, perspective ? 1.0 / i.z.x : i.z.x), o.b = float4(b, perspective ? 1.0 / i.z.y : i.z.y);
+    const float2 pb = 0.5 * (p.b + q.b), pc = 0.5 * (p.c + q.c), bc = pc - pb;
+    const float long = max(length(bc), 1e-3);
+    if (times == 1u && to == k) o.on.xyz = float3(alongOf(i.lm.xy), i.lm.w) / max(i.ja.w, 1e-3);
+    else o.on.xyz = float3(bc, dot(bc, pb)) / (long * long);
+    const Box box = square(middleN);
+    o.box = float4(box.p, box.q, box.k, 0.0);
+    o.more = float4(i.more.y, 1.0 / focal, i.z.w - i.z.z, 2.0 * i.more.w), o.during = during, o.first = first;
+    o.part = packHalf2(i.light.z, i.light.w);
+    const float4 ca = colorAt(i, i.light.z), cb = colorAt(i, i.light.w);
+    o.color = uint4(packHalf2(ca.x, ca.y), packHalf2(ca.z, ca.w), packHalf2(cb.x, cb.y), packHalf2(cb.z, cb.w));
+    const float3 other = abs(i.ca.rgb - i.cb.rgb);
+    if (any(other > 0.004) && ((i.flags & LINE_ENCODED) != 0u || abs(i.light.x - i.light.y) > 0.01 * max(abs(i.light.x), abs(i.light.y)))) f |= QUICK_COLOR;
+    if ((i.flags & LINE_COVERS) != 0u) f |= QUICK_HIDES;
+    if (during.x > 0.0 || during.y < 1.0) f |= QUICK_COMES;
+
+    // How fast it goes by, where it is: at its two ends.
+    float least = 1e9, most = 0.0, along = max(abs(e1.x - e0.x), abs(e1.y - e0.y));
+    [ForceUnroll] for (uint c = 0u; c < 2u; ++c) {
+        const float2 x = c == 0u ? pb : pc;
+        const float v = abs(dot(n1.xy - n0.xy, x) - (n1.z - n0.z));
+        least = min(least, v), most = max(most, v);
+    }
+    if (least > 8.0) f |= QUICK_FAST;
+    const float longest = max(max(e.len0, e.lenm), e.len1);
+    const bool point = longest < 1.0;
+    const uint cap = point ? 1u : i.flags >> LINE_CAP & 3u, cap1 = e.sharpB ? 1u : cap, cap2 = e.sharpC ? 1u : cap;
+    f |= cap1 << QUICK_CAP | cap2 << QUICK_CAP2;
+    // Whether it comes so near an end that it matters.
+    const float beside_ = R + 2.0 + along;
+    const bool nearB = longest < kEndless && min(min(e.arc0, e.arcm), e.arc1) < beside_;
+    const bool nearC = longest < kEndless && min(min(e.len0 - e.arc0 - i.jb.w, e.lenm - e.arcm - i.ja.w), e.len1 - e.arc1 - i.more.x) < beside_;
+    if (e.sharpB || e.sharpC || nearB || nearC) {
+        f |= QUICK_ENDS;
+        if (R > 0.7 && (cap1 == 1u || cap2 == 1u) && max(least, along) < 2.0) f |= QUICK_ROUND;
+        if (point) f |= QUICK_POINT;
+    }
+    o.on.w = asfloat(f);
+    if (during.y <= during.x) {
+        g.rooms[to] = room;
+        return;
+    }
+    // Where it is: about its ends at both ends of that time, those of its line where these are its own.
+    const float hw = R + 0.75 + bends;
+    const float2 u = bc.x == 0.0 && bc.y == 0.0 ? alongOf(middleN) : bc / long, n = across(u);
+    float2 lo = float2(1e9), hi = float2(-1e9);
+    const float2 at = 0.5 * (pb + pc);
+    [ForceUnroll] for (uint c = 0u; c < 2u; ++c) {
+        Pose1 o_ = p;
+        if (c == 1u) o_ = q;
+        if (c == 1u && flips) o_ = turned(o_);
+        float2 bs = o_.b, cs = o_.c;
+        const float2 its = alongOf(o_.n.xy), own = o_.ends;
+        [ForceUnroll] for (uint m = 0u; m < 2u; ++m) {
+            const float2 x = float2(dot(u, bs - at), dot(n, bs - at)), y = float2(dot(u, cs - at), dot(n, cs - at));
+            lo = min(lo, min(x, y)), hi = max(hi, max(x, y));
+            if (s.cutB) bs = o_.b - its * s.caps.x;
+            else if ((i.flags & JOINED_FIRST) == 0u) bs = o_.b + its * (own.x - dot(its, o_.b));
+            if (s.cutC) cs = o_.c + its * s.caps.y;
+            else if ((i.flags & JOINED_LAST) == 0u) cs = o_.c + its * (own.y - dot(its, o_.c));
+        }
+    }
+    const float middle = 0.5 * (lo.y + hi.y);
+    room.at = at + n * middle, room.u = u, room.x0 = lo.x - hw, room.x1 = hi.x + hw, room.va = 0.5 * (hi.y - lo.y) + hw;
+    room.b = dot(u, pb - at), room.c = dot(u, pc - at), room.slides = 0.5 * (hi.x - lo.x - long);
+    const float turn = 0.5 * abs(i.more.y);
+    const float2 far = i.z.xy + turn, close = max(i.z.xy - turn, 1e-3 * i.z.xy);
+    // Its front lies before its middle by half of its width.
+    const float2 front = max(perspective ? close * (1.0 - min(R / focal, 0.9)) : close - R / focal, 1e-6);
+    room.near = float4(1.0 / far.x, 1.0 / front.x, 1.0 / far.y, 1.0 / front.y);
+    if (!perspective) room.near = float4(min(room.near.x, room.near.z), max(room.near.y, room.near.w), min(room.near.x, room.near.z), max(room.near.y, room.near.w));
+    g.quick[to] = o, g.rooms[to] = room;
+    laid(k, times == 1u ? 0u : to == k ? 0u : to - first + 1u, room, false);
+}
+
+// Which tiles a piece touches: in the first pass it counts them, in the second it writes itself into each. It answers for the same ones both times.
+void laid(uint k, uint time, LineRoom r, bool fill) {
+    const float2 n = across(r.u), mid = r.at + r.u * (0.5 * (r.x0 + r.x1)), half = abs(r.u) * (0.5 * (r.x1 - r.x0)) + abs(n) * r.va;
+    const int2 all = int2(tilesOf(uint2(g.width, g.height)));
+    const int y0 = max(int(floor(max((mid.y - half.y) / float(kSide), -1.0))), 0), y1 = min(int(floor(min((mid.y + half.y) / float(kSide), float(all.y)))), all.y - 1);
+    const float2 en = float2(3.5 * abs(n.x) + 1.5 * abs(n.y) + r.va, 3.5 * abs(r.u.x) + 1.5 * abs(r.u.y));
+    const float over = 1.0 / max(r.c - r.b, 1e-3), wide = 8.0 * (abs(r.u.x) + abs(r.u.y)) + r.slides;
+    [loop] for (int y = y0; y <= y1; ++y) {
+        // Between the lines that bound it, from the row's top to its bottom.
+        const float2 rows = float2(y, y + 1) * float(kSide) - r.at.y;
+        float a = mid.x - half.x - r.at.x, b = mid.x + half.x - r.at.x;
+        const float2 sn = n.y * rows, su = r.u.y * rows;
+        if (abs(n.x) > 1e-3) {
+            const float2 e = float2(-r.va - max(sn.x, sn.y), r.va - min(sn.x, sn.y)) / n.x;
+            a = max(a, min(e.x, e.y)), b = min(b, max(e.x, e.y));
+        }
+        if (abs(r.u.x) > 1e-3) {
+            const float2 e = float2(r.x0 - max(su.x, su.y), r.x1 - min(su.x, su.y)) / r.u.x;
+            a = max(a, min(e.x, e.y)), b = min(b, max(e.x, e.y));
+        }
+        const int x0 = max(int(floor(max((a + r.at.x) / float(kSide), -1.0))), 0), x1 = min(int(floor(min((b + r.at.x) / float(kSide), float(all.x)))), all.x - 1);
+        [loop] for (int x = x0; x <= x1; ++x) {
+            const float2 p = float2(x, y) * float(kSide) + float2(4.0, 2.0) - r.at;
+            const float4 ys = 4.0 * float4(0, 1, 2, 3);
+            const float4 d = dot(n, p) + n.y * ys, s = dot(r.u, p) + r.u.y * ys;
+            const float4 d2 = d + 8.0 * n.x, s2 = s + 8.0 * r.u.x;
+            const bool4 on = abs(d) <= en.x && s >= r.x0 - en.y && s <= r.x1 + en.y, on2 = abs(d2) <= en.x && s2 >= r.x0 - en.y && s2 <= r.x1 + en.y;
+            const uint those = dot(select(on, uint4(1, 2, 4, 8), uint4(0)) + select(on2, uint4(16, 32, 64, 128), uint4(0)), uint4(1));
+            if (those == 0u) continue;
+            const uint tile = uint(y * all.x + x);
+            // How near it is there, at the least and at the most, against what is solid there.
+            const SolidTile solid = g.solids[tile];
+            const float2 at = saturate((dot(r.u, float2(x, y) * float(kSide) + 8.0 - r.at) + float2(-wide, wide) - r.b) * over);
+            const float2 low = lerp(r.near.xx, r.near.zz, at), high = lerp(r.near.yy, r.near.ww, at);
+            if (max(high.x, high.y) * 1.0001 < solid.least) continue;
+            const bool hidden = min(low.x, low.y) < solid.most * 1.0001;
+            uint place;
+            InterlockedAdd(g.ends[tile], 1u, place);
+            if (!fill) continue;
+            const uint ask = (hidden ? ASKS_SOLID : 0u) | (solid.veiled != 0u ? ASKS_VEIL : 0u);
+            if ((g.asked[tile] & ask) != ask) InterlockedOr(g.asked[tile], ask);
+            place += g.bases[tile / 256u];
+            if (place < g.lists->entriesRoom) g.entries[place] = k | time << ENTRY_TIME | (hidden ? ENTRY_HIDDEN : 0u) | those << ENTRY_BLOCKS;
+        }
+    }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csSet(uint3 id : SV_DispatchThreadID) {
+    const uint k = id.y * 32768u * 64u + id.x;
+    LinesHead* h = g.head;
+    if (k >= h->points) return;
+    Piece i;
+    Stand s;
+    if (!pieceOf(h, 0u, g.shown, k, i, s)) {
+        g.rooms[k].times = 0u;
+        return;
+    }
+    Ends e;
+    // In the middle the line is as much shorter than half-way between as this piece of it is; one without ends has none then either.
+    const float shorter = max(i.ends.x, i.ends.y) >= kEndless ? 1.0 : clamp(i.ja.w / max(0.5 * (i.jb.w + i.more.x), 1e-3), 0.0, 4.0);
+    e.arc0 = i.ends.z, e.arc1 = i.ends.w, e.arcm = 0.5 * (i.ends.z + i.ends.w) * shorter;
+    e.len0 = i.ends.x, e.len1 = i.ends.y, e.lenm = 0.5 * (i.ends.x + i.ends.y) * shorter;
+    // Where a line turns sharply it is round, as a thread is: its pieces end there.
+    e.sharpB = (i.flags & JOINED_FIRST) != 0u && !s.cutB && dot(i.ja.xy, s.um) < 0.7, e.sharpC = (i.flags & JOINED_LAST) != 0u && !s.cutC && dot(i.jb.xy, s.um) < 0.7;
+    // How far from half-way between the ends of the shutter it is in the middle: across, its joints, and its ends.
+    const float2 nb = float2(dot(i.l0.xy, s.Bm) - i.l0.z, dot(i.l1.xy, s.Bm) - i.l1.z), nc = float2(dot(i.l0.xy, s.Cm) - i.l0.z, dot(i.l1.xy, s.Cm) - i.l1.z);
+    const float most = max(abs(nb.y - nb.x), abs(nc.y - nc.x)), turns = min(dot(i.l0.xy, i.lm.xy), dot(i.l1.xy, i.lm.xy));
+    float bends = 0.5 * max(abs(nb.x + nb.y), abs(nc.x + nc.y));
+    float off = max(bends, 0.5 * max(i.ja.z > -1e8 ? abs(i.way.x + i.way.y) : 0.0, i.jb.z < 1e8 ? abs(i.way.z + i.way.w) : 0.0));
+    if (max(e.len0, e.len1) < kEndless) {  // the ends' own way
+        const float reach = max(i.z.z, i.z.w) + 3.0 + most;
+        if (min(e.arc0, e.arc1) < reach || min(e.len0 - e.arc0 - i.jb.w, e.len1 - e.arc1 - i.more.x) < reach) off = max(off, max(abs(e.arcm - 0.5 * (e.arc0 + e.arc1)), abs(e.lenm - 0.5 * (e.len0 + e.len1))));
+    }
+    uint times = turns < 0.9 || off > 2.0 ? 4u : off > 0.12 ? 2u : 1u, first = 0u;
+    if (times > 1u) {
+        InterlockedAdd(g.lists->times, times - 1u, first);
+        if (first + times - 1u > g.lists->timesRoom) times = 1u, first = 0u;  // the frame is drawn again, with room for them
+        else first += h->points;
+    }
+    if (times == 1u) {
+        put(k, k, i, s, e, poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e), poseAt(s.sB1, s.sC1, s.u1, e.arc1, e.len1, e), 0.0, 1.0, min(bends, 4.0), 0u, 1u);
+        return;
+    }
+    Pose1 last = poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e);
+    for (uint j = 1u; j <= times; ++j) {
+        const float t = float(j) / float(times);
+        const float2 b = bent(s.sB0, s.Bm, s.sB1, t), c = bent(s.sC0, s.Cm, s.sC1, t);
+        const Pose1 now = poseAt(b, c, j == times ? s.u1 : way(b, c, s.um), bent(e.arc0, e.arcm, e.arc1, t), max(bent(e.len0, e.lenm, e.len1, t), 0.0), e);
+        put(j == 1u ? k : first + j - 2u, k, i, s, e, last, now, float(j - 1u) / float(times), t, 0.25 * min(bends, 4.0) / float(times), first, times);
+        last = now;
+    }
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFill(uint3 id : SV_DispatchThreadID) {
+    const uint k = id.y * 32768u * 64u + id.x;
+    if (k >= g.head->points) return;
+    const uint times = g.rooms[k].times, count = times & 7u, first = times >> 3u;
+    for (uint j = 0u; j < count; ++j) {
+        const LineRoom r = g.rooms[j == 0u ? k : first + j - 1u];
+        if (r.x1 >= r.x0) laid(k, j, r, true);
+    }
+}
+
+// Each block of 256 tiles: what of the block lies before each; and then what lies before each block. csFill leaves for each tile where its own end.
+groupshared uint sums[256];
+void sumUp(uint lane) {
+    uint own = sums[lane];
+    [ForceUnroll] for (uint reach = 1u; reach < 256u; reach *= 2u) {
+        const uint before = lane >= reach ? sums[lane - reach] : 0u;
+        GroupMemoryBarrierWithGroupSync();
+        own += before;
+        sums[lane] = own;
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csScan(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint2 all = tilesOf(uint2(g.width, g.height));
+    const uint tiles = all.x * all.y, i = 256u * gid.x + lane;
+    sums[lane] = i < tiles ? g.ends[i] : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    sumUp(lane);
+    if (i < tiles) g.ends[i] = lane != 0u ? sums[lane - 1u] : 0u;
+    if (lane == 255u) g.bases[gid.x] = sums[255];
+}
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csBases(uint lane : SV_GroupIndex) {
+    const uint2 all = tilesOf(uint2(g.width, g.height));
+    const uint blocks = (all.x * all.y + 255u) / 256u;
+    sums[lane] = lane < blocks ? g.bases[lane] : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    sumUp(lane);
+    if (lane < blocks) g.bases[lane] = lane != 0u ? sums[lane - 1u] : 0u;
+    if (lane == 255u) g.lists->entries = sums[255];
+}
+// The nearest first: what is laid last. Each entry counts how many come before it, for the lists are short.
+uint rankOf(uint entry) { return (entry & ENTRY_PIECE) << 2u | entry >> ENTRY_TIME & 3u; }
+// A long list by five bits of that after the other, each lane a part of it: how many of each number come before a lane's own.
+groupshared uint those[32u * 64u];
+void inTurns(uint2 list, uint lane) {
+    const uint n = list.y - list.x, each = (n + 63u) / 64u, from = min(lane * each, n), to = min(from + each, n);
+    [loop] for (uint turn = 0u; turn < 5u; ++turn) {
+        uint* of = turn % 2u == 0u ? g.entries : g.sorted;
+        uint* into = turn % 2u == 0u ? g.sorted : g.entries;
+        [ForceUnroll] for (uint c = 0u; c < 32u; ++c) those[c * 64u + lane] = 0u;
+        GroupMemoryBarrierWithGroupSync();
+        [loop] for (uint i = from; i < to; ++i) those[(~(rankOf(of[list.x + i]) >> 5u * turn) & 31u) * 64u + lane] += 1u;
+        GroupMemoryBarrierWithGroupSync();
+        // Over the lanes, number by number; then over the numbers.
+        [ForceUnroll] for (uint reach = 1u; reach < 2048u; reach *= 2u) {
+            uint had[32];
+            [ForceUnroll] for (uint c = 0u; c < 32u; ++c) {
+                const uint at = c * 64u + lane;
+                had[c] = at >= reach ? those[at - reach] : 0u;
+            }
+            GroupMemoryBarrierWithGroupSync();
+            [ForceUnroll] for (uint c = 0u; c < 32u; ++c) those[c * 64u + lane] += had[c];
+            GroupMemoryBarrierWithGroupSync();
+        }
+        uint next[32];
+        [ForceUnroll] for (uint c = 0u; c < 32u; ++c) {
+            const uint at = c * 64u + lane;
+            next[c] = at != 0u ? those[at - 1u] : 0u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        [loop] for (uint i = from; i < to; ++i) {
+            const uint own = of[list.x + i];
+            into[list.x + next[~(rankOf(own) >> 5u * turn) & 31u]++] = own;
+        }
+        AllMemoryBarrierWithGroupSync();
+    }
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csOrder(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint2 all = tilesOf(uint2(g.width, g.height));
+    const uint tile = gid.y * all.x + gid.x;
+    if (gid.x >= all.x || gid.y >= all.y) return;
+    const uint2 list = listOf(g.ends, g.bases, g.lists->entriesRoom, tile);
+    if (list.y - list.x > 256u) {
+        inTurns(list, lane);
+        return;
+    }
+    [loop] for (uint i = list.x + lane; i < list.y; i += 64u) {
+        const uint own = g.entries[i], key = rankOf(own);
+        uint before = 0u;
+        [loop] for (uint j = list.x; j < list.y; ++j) before += rankOf(g.entries[j]) > key ? 1u : 0u;
+        g.sorted[list.x + before] = own;
+    }
+}

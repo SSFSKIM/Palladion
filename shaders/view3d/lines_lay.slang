@@ -1,0 +1,267 @@
+// The lines of a frame whose shutter is looked up in few views, laid by the picture's tiles (engine.lines.drawn, cpp's lines_tiles.cpp): a thread for
+// each pixel goes through its tile's pieces (lines_tiles.slang), the nearest first, and lays them over one another in each quarter of the shutter.
+//
+// How much of a pixel and of a quarter a piece covers is three boxes laid over one another, the pixel's square, the line's width and its way across
+// itself: their integral is a cubic by pieces, taken at the quarters' bounds. Where the line ends, or a joint passes the pixel, that cuts the time.
+//
+// Of what stands before it a piece asks only where the tile couldn't tell: the pixel's own distances of eight moments (engine.solids), each against how
+// far away the line is then. VEILS: and what is transparent before it, in the tiles that have some.
+import palladion.gpu.push;
+#include "lines_piece.slang"
+#include "lines_tiles.h.slang"
+#include "palladion/light_colour.slang"
+struct Push {
+    LinesHead* head;
+    LineQuick* quick;
+    uint* asked;
+    LineLists* lists;
+    uint* ends;
+    uint* bases;
+    uint* sorted;
+    DescriptorHandle<Texture2D<float2>> solid;  // regions/solids.slang's, of two by two pictures: a quarter each, and in it two moments
+    DescriptorHandle<Texture2D<float4>> veil;   // of two pictures side by side: for two quarters each, one over the distance, and what comes through
+    DescriptorHandle<RWTexture2D<float4>> part0, part1, part2, part3, more;
+    uint width, height;
+    uint shown;
+};
+[[vk::push_constant]] ConstantBuffer<Push> g;
+
+float3 decoded(float3 c) { return select(c <= 0.04045, c / 12.92, pow((max(c, 0.04045) + 0.055) / 1.055, 2.4)); }
+// Its colour between its ends as its columns have it, for the few whose ends don't tell: light times opacity, and that.
+float4 colorBetween(uint k, uint part, float along) {
+    LinesHead* h = g.head;
+    const uint i = lineAt(h, 0u, k);
+    const LinePoint b = linePoints(h)[i], c = linePoints(h)[b.last == b.first ? i : i < b.last ? i + 1u : b.first];
+    const LineDraw d = lineDraw(h, lineSlid(h)[i]);
+    const float2 of = unpackHalf2(part);
+    const float share = lerp(of.x, of.y, along);
+    const float4 A = float4(unpackHalf2(b.color[0]), unpackHalf2(b.color[1])), B = float4(unpackHalf2(c.color[0]), unpackHalf2(c.color[1]));
+    float4 to = lerp(A, B, share);
+    if ((d.flags & LINE_ENCODED) != 0u) to.rgb = decoded(saturate(to.rgb));
+    else if ((d.flags & LINE_ALPHA) != 0u) to.rgb = to.a > 0.0 ? lerp(A.rgb * A.a, B.rgb * B.a, share) / to.a : A.rgb;
+    to.rgb *= lerp(b.light, c.light, share);
+    to *= float4(d.color[0], d.color[1], d.color[2], d.color[3]);
+    if (g.shown == 0u) to.rgb = toLight(to.rgb);
+    return float4(to.rgb * to.a, to.a);
+}
+// How much of a disc lies before x, of its half width: within a two-hundredth.
+float ofDisc(float x) {
+    x = clamp(x, -1.0, 1.0);
+    const float y = x * x;
+    return 0.5 + x * (0.63662 + y * (-0.10610 + y * (-0.0061 - 0.0244 * y)));
+}
+// Of what the pixel has along the line, from `from` to `to`, how much the line has: `out_` is how far past either end it is cut, `round` 1 where that is
+// round.
+float alongIt(float from, float to, float len, float r, float2 out_, float2 round) {
+    const float straight = max(min(to, len + out_.y) - max(from, -out_.x), 0.0), half = kHalfTurn * r;
+    const float first = half * (ofDisc(min(to, 0.0) / r) - ofDisc(min(from, 0.0) / r)), last = half * (ofDisc(max(to - len, 0.0) / r) - ofDisc(max(from - len, 0.0) / r));
+    return saturate((straight + first * round.x + last * round.y) / (to - from));
+}
+// The first integral of how much of the pixel's square a strip covers, at the far bound and the near one, summed over the strip's way. The square as it lies; or where
+// the strip goes by a few pixels, one that lies along it, which gives the same.
+struct Strips<let FAST : bool> {
+    static float sum(Box b, float x) {
+        if (!FAST) return area2(b, x);
+        const float s = saturate(x + 0.5);
+        return 0.5 * s * s + max(x - 0.5, 0.0);
+    }
+    static float passed(Box b, float x, float r) { return sum(b, x + r) - sum(b, x - r); }
+};
+// Of each quarter, how much of it and of the pixel a strip covers that goes by from t0 to t1.
+float4 quarters(bool fast, Box b, float d0, float v, float t0, float t1, float w) {
+    const float4 to = clamp(float4(0.25, 0.5, 0.75, 1.0), t0, t1);
+    float4 parts;
+    if (fast) {
+        float before = Strips<true>::passed(b, d0 + v * t0, w);
+        [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
+            const float now = Strips<true>::passed(b, d0 + v * to[q], w);
+            parts[q] = now - before, before = now;
+        }
+        return parts * (4.0 / v);
+    }
+    if (abs(v) < 0.1) return strip(b, d0 + 0.5 * v * (t0 + t1), w) * 4.0 * (to - float4(t0, to.xyz));
+    float before = Strips<false>::passed(b, d0 + v * t0, w);
+    [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
+        const float now = Strips<false>::passed(b, d0 + v * to[q], w);
+        parts[q] = now - before, before = now;
+    }
+    return parts * (4.0 / v);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csLay(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint2 size = uint2(g.width, g.height), tiles = tilesOf(size);
+    if (gid.x >= tiles.x || gid.y >= tiles.y) return;
+    // Threads that go together have pixels that lie together.
+    const uint tile = gid.y * tiles.x + gid.x, block = lane / 32u, own = 1u << (ENTRY_BLOCKS + block);
+    const uint2 pixel = gid.xy * kSide + uint2(8u * (block / 4u) + lane % 8u, 4u * (block % 4u) + lane / 8u % 4u);
+    const float2 x = float2(pixel) + 0.5;
+    const uint2 list = listOf(g.ends, g.bases, g.lists->entriesRoom, tile);
+    float3 light[4] = { float3(0.0), float3(0.0), float3(0.0), float3(0.0) };
+    float4 open = float4(1.0), more = float4(0.0);
+    const uint asked = g.asked[tile];
+    float4 solidA = float4(0.0), solidB = float4(0.0);  // one over the distance, in the middle of each quarter's halves
+    if ((asked & ASKS_SOLID) != 0u && all(pixel < size)) {
+        [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
+            const float2 z = g.solid.Load(int3(pixel + size * uint2(q & 1u, q >> 1u), 0));
+            solidA[q] = z.x, solidB[q] = z.y;
+        }
+    }
+#ifdef VEILS
+    float4 veil = float4(0.0), through = float4(1.0);
+    if ((asked & ASKS_VEIL) != 0u && all(pixel < size)) {
+        const float4 a = g.veil.Load(int3(pixel, 0)), b = g.veil.Load(int3(pixel + uint2(size.x, 0u), 0));
+        veil = float4(a.xz, b.xz), through = float4(a.yw, b.yw);
+    }
+#endif
+    [loop] for (uint e = list.x; e < list.y; ++e) {
+        const uint word = g.sorted[e];
+        if ((word & own) == 0u) continue;
+        const uint piece = word & ENTRY_PIECE, time = word >> ENTRY_TIME & 3u;
+        LineQuick* at = g.quick + piece;
+        if (time != 0u) at = g.quick + (at->first + time - 1u);
+        const float4 opens = loadAligned<16>(&at->opens), shuts = loadAligned<16>(&at->shuts);
+        const float d0 = dot(opens.xy, x) - opens.z, d1 = dot(shuts.xy, x) - shuts.z, v = d1 - d0;
+        if (min(d0, d1) > opens.w || max(d0, d1) < -opens.w) continue;
+        const float4 on = loadAligned<16>(&at->on);
+        const uint flags = asuint(on.w);
+        // When its line is there, and in that when the pixel is this piece's.
+        float2 is = float2(0.0, 1.0);
+        if ((flags & QUICK_COMES) != 0u) is = at->during;
+        const float2 lasts = is;
+        const float4 a = loadAligned<16>(&at->a), b = loadAligned<16>(&at->b);
+        const float ta = dot(a.xy, x) - a.z, tb = dot(b.xy, x) - b.z;
+        const bool ua = (flags & QUICK_UNTIL_A) != 0u, fb = (flags & QUICK_FROM_B) != 0u;
+        float t0 = max(max(ua ? 0.0 : ta, fb ? tb : 0.0), is.x), t1 = min(min(ua ? ta : 1.0, fb ? 1.0 : tb), is.y);
+        if (t1 <= t0) continue;
+        const float4 its = loadAligned<16>(&at->more);
+        const float share = saturate(dot(on.xy, x) - on.z), half = shuts.w + its.z * share, r = max(half, 0.5), thin = half / r;
+        // w: its half width, where it ends less; scale: what it covers there counts so much; whole: and of its area; most: how much of the shutter it takes along itself
+        float w = r, scale = thin, whole = 1.0, most = 1.0, disc = -1.0, wide = 0.0;
+        if ((flags & QUICK_ENDS) != 0u) {
+            const float4 ends = loadAligned<16>(&at->ends);
+            const float a0 = opens.y * x.x - opens.x * x.y - ends.x, a1 = shuts.y * x.x - shuts.x * x.y - ends.y, along = abs(a1 - a0);
+            const uint2 kind = uint2(flags >> QUICK_CAP, flags >> QUICK_CAP2) & 3u;
+            const float2 round = select(kind == 1u, 1.0, 0.0), out_ = select(kind == 2u, r, 0.0);
+            if ((flags & (QUICK_FAST | QUICK_POINT)) == QUICK_FAST) {
+                // It is past the pixel in no time: what the pixel has along the line, it has at that moment.
+                const float when = clamp(-d0 / v, t0, t1), am = a0 + (a1 - a0) * when, len = ends.z + (ends.w - ends.z) * when;
+                const float reach = 0.5 * max(1.0, 2.0 * r * abs((a1 - a0) / v));
+                const float2 past = out_ + round * (0.7854 * r);
+                const float part = saturate((min(am + reach, len + past.y) - max(am - reach, -past.x)) / (2.0 * reach));
+                if (part <= 0.0) continue;
+                scale *= part, most = min(1.0, (len + 2.0 * r) / max(along, 1e-3));
+            } else {
+                const float e0 = ends.z - a0, e1 = ends.w - a1, R = r + 0.5;
+                if (min(min(a0, a1), min(e0, e1)) < R + 0.5 + along) {
+                    // While the line's own ends are past the pixel it is not there.
+                    const float2 at0 = float2(a0, e0) + R, at1 = float2(a1, e1) + R, when = at0 / (at0 - at1);
+                    is.x = max(is.x, max(at0.x < 0.0 ? (at1.x > 0.0 ? when.x : 2.0) : 0.0, at0.y < 0.0 ? (at1.y > 0.0 ? when.y : 2.0) : 0.0));
+                    is.y = min(is.y, min(at1.x < 0.0 ? when.x : 1.0, at1.y < 0.0 ? when.y : 1.0));
+                    t0 = max(t0, is.x), t1 = min(t1, is.y);
+                    if (t1 <= t0) continue;
+                    const float inv = 1.0 / (abs(v) > 1e-3 ? v : 1e-3), q0 = (-R - d0) * inv, q1 = (R - d0) * inv;
+                    const float2 p = clamp(float2(min(q0, q1), max(q0, q1)), t0, t1);
+                    const float tm = 0.5 * (p.x + p.y), am = lerp(a0, a1, tm), len = max(lerp(ends.z, ends.w, tm), 0.0), reach = 0.5 * max(1.0, along * (p.y - p.x));
+                    const float part = alongIt(am - reach, am + reach, len, r, out_, round);
+                    if (part <= 0.0) continue;
+                    whole = lerp(part, 1.0, smoothstep(0.25, 1.0, max(abs(v), along)));
+                    if ((am + am < len ? round.x : round.y) == 0.0) scale *= part;
+                    else {
+                        // Of a thin round end the line is thinner there and the pixel has less along it, both together as much; a wide one that hardly moves is a disc
+                        // past the line's end.
+                        const float past = am < 0.0 ? am : max(am - len, 0.0);
+                        if ((flags & QUICK_ROUND) != 0u) wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(0.25, 1.0, max(along, abs(v)) * (p.y - p.x)));
+                        const float third = pow(part, 1.0 / 3.0), full = past == 0.0 ? wide : 0.0;
+                        w *= lerp(third, 1.0, full), scale *= lerp(third * third, 1.0, full);
+                        if (past != 0.0 && wide > 0.0) {
+                            const float2 n = normalize(lerp(opens.xy, shuts.xy, tm)), to = float2(d0 + v * tm, past);
+                            const float far = length(to);
+                            disc = area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far);
+                        }
+                    }
+                    if ((flags & QUICK_POINT) != 0u) scale *= lerp(thin, 1.0, saturate(len));  // it is small both ways
+                    most = min(1.0, (len + 2.0 * r) / max(along, 1e-3));
+                }
+            }
+        }
+        const bool fast = (flags & QUICK_FAST) != 0u;
+        const float4 box = loadAligned<16>(&at->box);
+        const Box square_ = { box.x, box.y, box.z };
+        float4 parts = quarters(fast, square_, d0, v, t0, t1, w);
+        // Its line's other pieces pass there before it and after it. Over one another they leave what the line as a whole leaves, of which this piece has its
+        // share.
+        if ((flags & QUICK_HIDES) != 0u && (t0 > is.x || t1 < is.y)) {
+            const float4 all_ = min(quarters(fast, square_, d0, v, is.x, is.y, w) * scale, 0.98), part = parts * scale;
+            parts = select(all_ > part, (1.0 - pow(1.0 - all_, part / max(all_, 1e-6))) / scale, parts);
+        }
+        if (disc >= 0.0) parts = lerp(parts * scale, disc * 4.0 * (clamp(float4(0.25, 0.5, 0.75, 1.0), t0, t1) - clamp(float4(0.0, 0.25, 0.5, 0.75), t0, t1)) * thin, wide);
+        else parts *= scale;
+        const float c = dot(parts, float4(0.25));
+        if (c <= 0.0) continue;
+        // How much of the pixel it touches in the shutter, and how much longer than the mean of the places that it touches those see it that see it longest.
+        const float goes = abs(v) * (lasts.y - lasts.x), dm = d0 + v * 0.5 * (lasts.x + lasts.y);
+        float area = clamp((fast ? saturate(dm + r + 0.5 * goes + 0.5) - saturate(dm - r - 0.5 * goes + 0.5) : strip(square_, dm, r + 0.5 * goes)) * whole, 1e-4, 1.0);
+        const float both = clamp(c / max(thin, 1e-3), 1e-4, area);
+        area = max(lerp(area, min(both / max(t1 - t0, 0.05), 1.0), 1.0 - smoothstep(0.0, 0.5, goes)), both);  // at rest its end covers a part of the pixel, for all the time
+        const float high = min(max(min(most, 2.0 * r / max(abs(v), 1e-3)) * area / both, 1.0), 2.0);
+        // How far away it is there: its front, which lies before its middle by half of its width.
+        const float between = lerp(a.w, b.w, share);
+        const bool parallel_ = (flags & QUICK_PARALLEL) != 0u;
+        const float z = parallel_ ? between : 1.0 / between, along = parallel_ ? share : share * b.w * z;
+        const float2 nearer = parallel_ ? float2(1.0, r * its.y) : float2(1.0 - r * its.y, 0.0);
+        float seen = 1.0, behind = 0.0;
+#ifdef VEILS
+        if ((asked & (ASKS_VEIL | ASKS_SOLID)) != 0u) {
+#else
+        if ((word & ENTRY_HIDDEN) != 0u) {
+#endif
+            // Over the shutter's halves of a quarter, as long as it is beside the pixel in each. One that is seen for a part of the shutter has its own quarters of that.
+            const float4 qa = (float4(0.0625, 0.3125, 0.5625, 0.8125) - 0.5) * its.w + 0.5, qb = (float4(0.1875, 0.4375, 0.6875, 0.9375) - 0.5) * its.w + 0.5;
+            float4 za = solidA, zb = solidB;
+            if (its.w < 0.999) {
+                const float eight[8] = { solidA.x, solidB.x, solidA.y, solidB.y, solidA.z, solidB.z, solidA.w, solidB.w };
+                [ForceUnroll] for (uint q = 0; q < 4u; ++q) za[q] = eight[uint(clamp(8.0 * qa[q], 0.0, 7.0))], zb[q] = eight[uint(clamp(8.0 * qb[q], 0.0, 7.0))];
+            }
+            const float4 fa = (z + its.x * (qa - 0.5)) * nearer.x - nearer.y, fb_ = (z + its.x * (qb - 0.5)) * nearer.x - nearer.y;
+            const float inv = 1.0 / (abs(v) > 1e-3 ? v : 1e-3), q0 = (-r - 0.5 - d0) * inv, q1 = (r + 0.5 - d0) * inv;
+            const float2 p = clamp(float2(min(q0, q1), max(q0, q1)), t0, t1);
+            const float4 from = float4(0.0, 0.25, 0.5, 0.75);
+            const float4 la = max(min(p.y, from + 0.125) - max(p.x, from), 1e-6), lb = max(min(p.y, from + 0.25) - max(p.x, from + 0.125), 1e-6);
+            if ((word & ENTRY_HIDDEN) != 0u) {
+                const float4 sees = (la * select(fa * za <= 1.00001, 1.0, 0.0) + lb * select(fb_ * zb <= 1.00001, 1.0, 0.0)) / (la + lb);
+                seen = max(max(sees.x, sees.y), max(sees.z, sees.w));
+                parts *= sees;
+            }
+#ifdef VEILS
+            if ((asked & ASKS_VEIL) != 0u) {
+                const float4 over = select((fa * la + fb_ * lb) / (la + lb) * veil > 1.0, 1.0, 0.0), was = parts;
+                parts *= lerp(1.0, through, over);
+                behind = dot(was, over) / max(dot(was, float4(1.0)), 1e-20);
+            }
+#endif
+            if (all(parts <= 0.0)) continue;
+        }
+        float4 color;
+        if ((flags & QUICK_COLOR) != 0u) color = colorBetween(piece, at->part, along);
+        else {
+            const uint4 words = loadAligned<16>(&at->color);
+            color = lerp(float4(unpackHalf2(words.x), unpackHalf2(words.y)), float4(unpackHalf2(words.z), unpackHalf2(words.w)), along);
+        }
+        parts = min(parts, 1.0);
+        const float4 sent = parts * open;
+        [ForceUnroll] for (uint q = 0; q < 4u; ++q) light[q] += color.rgb * sent[q];
+        area *= seen;
+        if ((flags & QUICK_HIDES) != 0u) open *= 1.0 - parts * color.a, area *= color.a;
+        if (g.shown != 0u) area *= thin;  // what a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places
+        const float front = ((z + its.x * (0.5 * (t0 + t1) - 0.5)) * nearer.x - nearer.y) * 0.999;
+        more += float4(high, behind, clamp(front, 0.0, 65024.0), 1.0) * (area * (1.0 - more.w));
+    }
+    if (any(pixel >= size)) return;
+    g.part0[pixel] = float4(min(light[0], 65024.0), 1.0 - open.x);
+    g.part1[pixel] = float4(min(light[1], 65024.0), 1.0 - open.y);
+    g.part2[pixel] = float4(min(light[2], 65024.0), 1.0 - open.z);
+    g.part3[pixel] = float4(min(light[3], 65024.0), 1.0 - open.w);
+    g.more[pixel] = more;
+}
