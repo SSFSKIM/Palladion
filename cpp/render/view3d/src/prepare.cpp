@@ -375,7 +375,7 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
 }
 
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
-                   uint32_t width, uint32_t height, bool darkened) {
+                   uint32_t width, uint32_t height, const scene::Around* darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
   const bool apart = lit_apart(s);
   const bool around = darkened || apart || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
@@ -391,6 +391,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       a.overhead[c] = float(double(sky.overhead[c]) * exposure), a.horizon[c] = float(double(sky.horizon[c]) * exposure);
       a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure), a.lean[c] = fill.lean[c];
     }
+    a.fill[3] = darkened ? darkened->reach : 0;
     p.around.push_back(a);
     if (!apart) continue;
     for (size_t c = 0; c < 3; ++c) {
@@ -587,7 +588,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   const auto slots = pack_cards(p, s, resources, shapes, pictured);
   if (p.air_draw) p.entities.push_back(0);
   write_surfaces(p, s, kept);
-  write_records(p, s, *desc.view, slots, pictured, width, height, desc.around != nullptr);
+  write_records(p, s, *desc.view, slots, pictured, width, height, desc.around.get());
   if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
   return p;
 }
@@ -759,6 +760,7 @@ abi::Look look_of(const scene::Draw3& d) {
   l.emission[3] = mat.roughness;
   l.params[0] = mat.metalness, l.params[3] = mat.specular - 1;
   l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
+  l.meta[1] = d.casts_shadows ? kCasts : 0;
   return l;
 }
 

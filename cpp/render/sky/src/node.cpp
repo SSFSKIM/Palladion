@@ -36,9 +36,9 @@ struct Push {
   A frame, lists, own, work, edge, others, rest, light, a, b, k, s, more, scene, moving, still;  // a part: see record
 };
 struct PushKeep {
-  A frame, lists, own, work, edge, others, rest, kept_rest;
+  A frame, lists, own, work, edge, others, rest, pixels, kept_rest, cells;
   Part part;
-  A light, a, b, k, s, more, kept_k;
+  A k, s, more;
 };
 struct PushTake {
   A frame, lists, own, work, edge, others, rest, from;
@@ -46,22 +46,25 @@ struct PushTake {
   A light, a, b, k, s, more;
 };
 struct From {  // a row of its pass's table
-  A key_k[2], key_light[2], key_a[2], key_b[2], key_rest[2], now_k, now_more, now_light, now_a, now_b, now_others, now_rest;
+  A key_pixels[2], key_rest[2], key_cells[2], now_k, now_more, now_light, now_a, now_b, now_others, now_rest;
   U now_room, now_by, key_room[2];
   A copies;
   view3d::abi::CopiedPlaces places;
   U draws, pad;
-  A linear;
+  A knots;
 };
-static_assert(sizeof(From) == 256 && offsetof(From, places) == 160);  // around.slang's placesOf
+static_assert(sizeof(From) == 224 && offsetof(From, places) == 128);  // around.slang's placesOf
 static_assert(sizeof(Push) == shaders::push::around::g::size && sizeof(PushKeep) == shaders::push::around_keep::g::size &&
               sizeof(PushTake) == shaders::push::around_take::g::size);
-constexpr A kTilesHead = 64, kOwnHead = 64;  // bytes
+// around.slang's: a band of the surfaces that ask for themselves is a dispatch, and has its arguments in the head of `own`.
+constexpr U kBands = 16, kFrameBands = 4;
+constexpr A kTilesHead = 64, kReportBytes = 64, kOwnHead = kReportBytes + 16 * kBands, kWorkHead = 16;  // bytes
 constexpr U kOwnCount = 4, kOwnRest = 5;     // words of the latter
+constexpr U kCellSide = 4, kCellBytes = 2 * 32, kPixelBytes = 24;
 constexpr U kKeptWords = 6;                  // of one of a key view's other surfaces
 
 // The nodes' own slots, in this order, and what else a pass uses.
-enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, OpenA, OpenB, Rest, KeptK, KeptRest, KeyViews, Now, Copies };
+enum class Of : U { Values, Tiles, Own, Work, Edge, Report, Table, K, S, More, Others, Scene, Moving, Still, Light, OpenA, OpenB, Rest, Knots, Pixels, KeptRest, Cells, KeyViews, Now, Copies };
 struct Used {
   Of what;
   gpu::Access access;
@@ -77,14 +80,17 @@ struct Step {
 };
 constexpr U kList = 1000;
 using rays::parts::Over;
-constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32;  // the last of `own`
-constexpr U kKnots = 999;  // `over`: a group's side times how far the knots are apart
-Over over_of(const Step& s) { return s.over >= kList ? Over::List : s.over == 8 || s.over == kKnots ? Over::Rows : Over::Whole; }
+constexpr U kAsk = kList, kEdge = kList + 16, kNear = kList + 32, kMissing = kList + 32, kKnotsLeft = kList + 48, kLeft = kList;  // of `own` twice, and of `work`
+constexpr U kOwnBand = kList + kReportBytes;  // and on, of `own`
+constexpr U kKnots = 8 * view3d::kKnotsApart, kCells = 8 * kCellSide;  // `over`, of the knots
+// Past so much from a knot to the next of what there is of a light, the pixels between look for themselves: what is left out is
+// then a code at most in classroom and diorama, but for one pixel in 500.
+constexpr float kFine = .04f;
+Over over_of(const Step& s) { return s.over >= kList ? Over::List : s.over == 64 ? Over::Whole : Over::Rows; }
 
 enum class Form : U { Key, Moving, Frame };  // of a node: a key view, what moves in a view, a frame's view
 Form form_of(const NodeShape& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
 Form form_of(const Node& n) { return n.inputs.size() > 2 ? Form::Frame : n.inputs[Scenes].size() > 1 ? Form::Moving : Form::Key; }
-U apart_of(const Node& n) { return std::min(2 * n.params[kDivide].u, 4u); }  // a frame's knots, in pixels
 U now_by(const Node& n) { return n.params[kBy].u; }  // of a frame's and of what moves
 const char* name_of(Form f) { return f == Form::Key ? "key_light." : f == Form::Moving ? "sky_now." : "sky_light."; }
 
@@ -93,13 +99,15 @@ Uses with(Uses a, const Uses& b) {
   a.insert(a.end(), b.begin(), b.end());
   return a;
 }
-std::vector<Step> make(Form form) {
+// `held`: of a device that holds a dispatch to some milliseconds, which cuts its passes by what they may take and needs no bands.
+std::vector<Step> make(Form form, bool held) {
   using enum Of;
   const Uses seen{{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}};
   const bool key = form == Form::Key;
   // The product as it is while the frame is worked on, for what reads it beside the rays.
-  const Uses has = key ? Uses{} : Uses{{Light, Read}, {OpenA, Read}, {OpenB, Read}, {Rest, Read}};
-  const Uses lent = key ? Uses{} : Uses{{Light, Read}, {Rest, Read}};  // of it what tells an edge
+  const Uses knots = form == Form::Frame ? Uses{{Knots, Read}} : Uses{};
+  const Uses has = key ? Uses{} : with(Uses{{Light, Read}, {OpenA, Read}, {OpenB, Read}, {Rest, Read}}, knots);
+  const Uses lent = key ? Uses{} : with(Uses{{Light, Read}, {Rest, Read}}, knots);  // of it what tells an edge
   const Uses opens{{OpenA, Write}, {OpenB, Write}};
   std::vector<Step> out;
   const auto clear = [&] {
@@ -112,19 +120,21 @@ std::vector<Step> make(Form form) {
     else out.push_back({name, asked, Module::Rays, kAsk, with(with(with(seen, scenes), lent), {{Tiles, Read, true}, {Work, Write}, {Edge, ReadWrite}})});
     out.push_back({"edges", "csEdges", Module::Rays, 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}});
     out.push_back({"alone", alone, Module::Rays, kEdge, with(with(seen, lent), {{Tiles, Read, true}, {Work, Read}, {Edge, Read}, {Own, ReadWrite}})});
-    out.push_back({"own", own, Module::Rays, kList, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
+    for (U band = 0; band < (held ? 1 : key ? kBands : kFrameBands); ++band)
+      out.push_back({"own", own, Module::Rays, kOwnBand + 16 * band, with(with(seen, scenes), {{Own, Read, true}, {Work, ReadWrite}})});
     out.push_back({"across", across, Module::Rays, kNear, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
     out.push_back({"down", down, Module::Rays, kEdge, with(with(seen, has), {{Tiles, Read, true}, {Work, ReadWrite}, {Edge, Read}})});
   };
   const auto settle = [&] {
-    out.push_back({"settle", "csSettle", Module::Rays, kAsk, with(with(seen, opens), {{Tiles, Read, true}, {Work, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})});
+    out.push_back({"settle", "csSettle", Module::Rays, kAsk, with(with(with(seen, opens), knots), {{Tiles, Read, true}, {Work, Read}, {Light, ReadWrite}, {Rest, ReadWrite}})});
   };
   clear();
   if (key) {
     ask("ask", "csAskAll", "csAloneAll", "csOwnAll", "csAcrossAll", "csDownAll", {{Scene, Read}});
     for (const auto& [name, entry] : {std::pair{"across far", "csAcrossFar"}, std::pair{"down far", "csDownFar"}})
       out.push_back({name, entry, Module::Rays, 8, with(seen, {{Work, ReadWrite}, {Edge, Read}})});
-    out.push_back({"keep", "csKeep", Module::Keep, 8, with(with(seen, opens), {{Work, Read}, {Light, Write}, {KeptK, Write}, {KeptRest, Write}})});
+    out.push_back({"keep", "csKeep", Module::Keep, 8, with(seen, {{Work, Read}, {Pixels, Write}, {KeptRest, Write}})});
+    out.push_back({"cells", "csCells", Module::Keep, kCells, {{Values, Read}, {Pixels, Read}, {Cells, Write}}});
     report();
     return out;
   }
@@ -132,19 +142,23 @@ std::vector<Step> make(Form form) {
     out.push_back({"near", "csNear", Module::Rays, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Rest, Write}})});
     ask("ask", "csAskMoved", "csAlone", "csOwnMoved", "csAcross", "csDown", {{Scene, Read}, {Of::Moving, Read}, {Still, Read}});
   } else {
+    out.push_back({"clear", "", {}, 0, {{Work, Write}}, gpu::PassKind::Fill});
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
-    out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, Write}})});
-    out.push_back({"fill", "csFill", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Table, Read}})});
-    out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read}})});
+    out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, ReadWrite}, {Own, ReadWrite}, {Knots, Write}})});
+    out.push_back({"knots left", "csKnotsLeft", Module::Take, kKnotsLeft, with(with(seen, from), {{Own, Read, true}, {Work, ReadWrite}, {Knots, Write}})});
+    out.push_back({"apart", "csApart", Module::Take, 8, with(with(seen, opens), {{Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, Write}, {Light, Write}, {Work, ReadWrite}, {Knots, ReadWrite}, {Table, Read}})});
+    out.push_back({"missing", "csMissing", Module::Take, kMissing, with(with(with(seen, from), written), {{Own, Read, true}, {Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, ReadWrite}, {Knots, Read}})});
+    out.push_back({"left", "csLeft", Module::Take, kLeft, with(with(with(seen, from), written), {{Tiles, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Work, Read, true}, {Knots, Read}})});
     ask("ask", "csAskFresh", "csAlone", "csOwnFresh", "csAcross", "csDown", {{Scene, Read}});
   }
   settle();
   report();
   return out;
 }
-const std::vector<Step>& steps(Form f) {
-  static const std::array<std::vector<Step>, 3> all{make(Form::Key), make(Form::Moving), make(Form::Frame)};
-  return all[U(f)];
+const std::vector<Step>& steps(Form f, gpu::DeviceClass c) {
+  static const auto all = [](bool held) { return std::array{make(Form::Key, held), make(Form::Moving, held), make(Form::Frame, held)}; };
+  static const std::array<std::array<std::vector<Step>, 3>, 2> both{all(false), all(true)};
+  return both[rays::parts::held(c)][U(f)];
 }
 
 // A kind's pipelines, each once: the modules with rays twice, the second for a scene with something translucent.
@@ -155,7 +169,7 @@ struct Made {
 const std::vector<Made>& made(Form form) {
   static const auto list = [](Form f) {
     std::vector<Made> out;
-    for (const Step& s : steps(f))
+    for (const Step& s : make(f, true))
       if (s.kind == gpu::PassKind::Compute && std::ranges::none_of(out, [&](const Made& m) { return m.entry == s.entry; })) out.push_back({s.module, s.entry});
     return out;
   };
@@ -163,7 +177,7 @@ const std::vector<Made>& made(Form form) {
   return all[U(form)];
 }
 
-SlotRef slot(Of what, bool key) {
+SlotRef slot(Of what) {
   switch (what) {
     case Of::K: return SlotRef::input(Seen, 0, view3d::SurfacesK);
     case Of::S: return SlotRef::input(Seen, 0, view3d::SurfacesS);
@@ -172,11 +186,13 @@ SlotRef slot(Of what, bool key) {
     case Of::Scene: return SlotRef::input(Scenes, 0);
     case Of::Moving: return SlotRef::input(Scenes, 1);
     case Of::Still: return SlotRef::input(Scenes, 2);
-    case Of::Light: return SlotRef::output(graph::Port::Main, key ? U(KeyLightPart) : U(view3d::AroundLightPart));
-    case Of::OpenA: return SlotRef::output(graph::Port::Main, key ? U(KeyA) : U(view3d::AroundA));
-    case Of::OpenB: return SlotRef::output(graph::Port::Main, key ? U(KeyB) : U(view3d::AroundB));
+    case Of::Light: return SlotRef::output(graph::Port::Main, view3d::AroundLightPart);
+    case Of::OpenA: return SlotRef::output(graph::Port::Main, view3d::AroundA);
+    case Of::OpenB: return SlotRef::output(graph::Port::Main, view3d::AroundB);
     case Of::Rest: return SlotRef::output(graph::Port::Main, view3d::AroundRest);
-    case Of::KeptK: return SlotRef::output(graph::Port::Main, KeyK);
+    case Of::Knots: return SlotRef::output(graph::Port::Main, view3d::AroundKnots);
+    case Of::Pixels: return SlotRef::output(graph::Port::Main, KeyPixels);
+    case Of::Cells: return SlotRef::output(graph::Port::Main, KeyCells);
     case Of::KeptRest: return SlotRef::output(graph::Port::Main, KeyRest);
     default: return SlotRef::own(U(what));
   }
@@ -193,7 +209,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   // one room (at 4K 680 MB each).
   f.slots[U(Of::Work)].lifetime_local = true;
   if (form == Form::Frame) f.slots.push_back({"from", gpu::SlotKind::Bytes, gpu::Memory::Stream});
-  for (const Step& s : steps(form)) {
+  for (const Step& s : steps(form, pc.device_class)) {
     PassTemplate p;
     p.name = std::string(name_of(form)) + s.name, p.kind = s.kind;
     if (s.module == Module::Take) p.table = U(Of::Table);
@@ -203,7 +219,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       if (u.what == Of::KeyViews) {
         for (U e = 0; e < n.inputs[Keys].size(); ++e)
           if (n.inputs[Keys][e].first_same == e)
-            for (const U part : {KeyK, KeyLightPart, KeyA, KeyB, KeyRest}) p.uses.push_back({SlotRef::input(Keys, std::int32_t(e), part), u.access, stages});
+            for (const U part : {KeyPixels, KeyRest, KeyCells}) p.uses.push_back({SlotRef::input(Keys, std::int32_t(e), part), u.access, stages});
         continue;
       }
       if (u.what == Of::Copies) {
@@ -219,7 +235,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
       }
       if (u.what >= Of::Scene && u.what <= Of::Still)
         if (const U e = U(u.what) - U(Of::Scene); n.inputs[Scenes][e].first_same != e) continue;  // another's name for the same
-      p.uses.push_back({slot(u.what, key), u.access, stages});
+      p.uses.push_back({slot(u.what), u.access, stages});
     }
     if (s.kind == gpu::PassKind::Compute) rays::parts::tell(p, pc.device_class, over_of(s));
     f.passes.push_back(std::move(p));
@@ -250,9 +266,12 @@ std::array<U, 2> key_size(const void* frame, const Node& n) {
 A key_pixels(const void* frame, const Node& n) { return A(key_size(frame, n)[0]) * key_size(frame, n)[1]; }
 // The words before a key view's other surfaces: a place for each pixel.
 A places(const SizeContext& c) { return (A(c.width) * c.height + 3) / 4 * 4; }
+A cells_of(A width, A height) { return ((width + kCellSide - 1) / kCellSide) * ((height + kCellSide - 1) / kCellSide); }
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
-  if (form_of(*c.nodes[0]) == Form::Key) return {{0, 0, 0, 0, (places(c) + kKeptWords * rest_room(c)) * 4}};
-  return {{0, 0, 0, rest_room(c) * view3d::kAroundBytes}};
+  if (form_of(*c.nodes[0]) == Form::Key) return {{cells_of(c.width, c.height) * kCellSide * kCellSide * kPixelBytes, (places(c) + kKeptWords * rest_room(c)) * 4, cells_of(c.width, c.height) * kCellBytes}};
+  std::vector<A> out{0, 0, 0, rest_room(c) * view3d::kAroundBytes};
+  if (form_of(*c.nodes[0]) == Form::Frame) out.push_back(view3d::knots_bytes(c.width, c.height));
+  return {out};
 }
 
 const view3d::FrameData& view_of(const void* frame) {
@@ -296,20 +315,20 @@ Sizes sizes(const SizeContext& c, const Quality& quality) {
       throw std::invalid_argument("sky: the frame's light from all round is not the node's");
     const A part = pixels / 8 + 1, room = (pixels + rest + part - 1) / part * part;  // by eighths: alike in all of a frame's nodes, so that they share it
     s.slots = {frame_bytes(n, view), kTilesHead + 3 * 4 * tiles, kOwnHead + 8 * own, 4 * 16 * room + 4096,
-               4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kOwnHead, sizeof(From)};
+               4 * A((c.width + 3) / 4) * ((c.height + 3) / 4), kReportBytes, sizeof(From)};
     s.slots.resize(c.fragment.slots.size());
     using namespace rays::parts;
     const A across = (c.width + 7) / 8, down = (c.height + 7) / 8, ray = kRay * (n.params[kThrough].hash != ir::Hash{} ? 2 : 1);
     const auto say = [&](const char* pass, A many, A each) { count(s, std::string(name_of(form)) + pass, many, each); };
     // A surface that moves asks the whole scene and any other the two of its parts; what is near is a box a moving thing.
-    if (form == Form::Key) say("ask", down, across * 64 * (kPixel + quality.shared * ray)), say("keep", down, across * 64 * kPixel);
+    if (form == Form::Key) say("ask", down, across * 64 * (kPixel + quality.shared * ray)), say("keep", down, across * 64 * kPixel), say("cells", (c.height + kCells - 1) / kCells, (c.width + kCells - 1) / kCells * 64 * 16 * kPixel);
     else say("ask", tiles, 64 * (kPixel + (form == Form::Moving ? 2 : 1) * quality.shared * ray)), say("settle", tiles, 64 * kPixel);
     if (form == Form::Moving) say("near", down, across * 64 * (kPixel + kPixel / 4 * view.source->scene3->draw_count));
     if (form == Form::Key) say("across far", down, across * 64 * kFiltered), say("down far", down, across * 64 * kFiltered);
     if (form == Form::Frame) {
-      const A apart = 8 * apart_of(n);
-      say("knots", (c.height + apart - 1) / apart, (c.width + apart - 1) / apart * 64 * 2 * kPixel);
-      say("fill", down, across * 64 * 2 * kPixel), say("missing", (pixels + rest + 63) / 64, 64 * 2 * kPixel);
+      const A knots = (c.width + kKnots - 1) / kKnots * 64;  // of a row of groups
+      say("knots", (c.height + kKnots - 1) / kKnots, knots * 2 * kPixel), say("knots left", (c.height + kKnots - 1) / kKnots * knots / 64, 64 * 2 * kPixel);
+      say("apart", down, across * 64 * 2 * kPixel), say("missing", (pixels + rest + 63) / 64, 64 * 2 * kPixel), say("left", (pixels + rest + 63) / 64, 64 * 2 * kPixel);
     }
     say("edges", 1, tiles * kTile);
     say("own", own / 64, 64 * (kPixel + (form == Form::Moving ? 2 : 1) * quality.own * ray));
@@ -351,13 +370,13 @@ void record(RecordContext& c) {
   const Node& n = *c.nodes[0];
   const Form form = form_of(n);
   const bool key = form == Form::Key;
-  const Step& s = steps(form)[c.template_index];
+  const Step& s = steps(form, c.device.deviceClass())[c.template_index];
   if (s.kind == gpu::PassKind::Fill) {
-    c.list.fill(c.pass, 0, s.uses[0].what == Of::Own ? kOwnHead : kTilesHead, 0);
+    c.list.fill(c.pass, 0, s.uses[0].what == Of::Own ? kOwnHead : s.uses[0].what == Of::Work ? kWorkHead : kTilesHead, 0);
     return;
   }
   if (s.kind == gpu::PassKind::Copy) {
-    c.list.copy(c.pass, 0, 0, kOwnHead);
+    c.list.copy(c.pass, 0, 0, kReportBytes);
     return;
   }
   gpu::PassEncoder* e = c.open();
@@ -371,8 +390,8 @@ void record(RecordContext& c) {
     const U u = find(at);
     return u < c.tmpl.uses.size() ? e->handle(c.uses[u].at(0)) : 0;
   };
-  const auto a = [&](Of what) { return address(slot(what, key)); };
-  const auto h = [&](Of what) { return handle(slot(what, key)); };
+  const auto a = [&](Of what) { return address(slot(what)); };
+  const auto h = [&](Of what) { return handle(slot(what)); };
   // The element of a port that names the same node first.
   const auto first = [&](U port, U element) {
     U at = 0;
@@ -395,12 +414,11 @@ void record(RecordContext& c) {
   if (s.module == Module::Take) {
     const TableRow row = c.table(*e);
     From from{};
-    from.linear = c.device.samplerHandle({});
     for (U k = 0; k < n.inputs[Keys].size(); ++k) {
       const std::int32_t at = first(Keys, k);
-      from.key_k[k] = handle(SlotRef::input(Keys, at, KeyK)), from.key_light[k] = handle(SlotRef::input(Keys, at, KeyLightPart));
-      from.key_a[k] = handle(SlotRef::input(Keys, at, KeyA)), from.key_b[k] = handle(SlotRef::input(Keys, at, KeyB));
+      from.key_pixels[k] = address(SlotRef::input(Keys, at, KeyPixels));
       const SlotRef rest = SlotRef::input(Keys, at, KeyRest);
+      from.key_cells[k] = address(SlotRef::input(Keys, at, KeyCells));
       from.key_rest[k] = address(rest), from.key_room[k] = U((bytes_of(rest) / 4 - (key_pixels(c.frame, n) + 3) / 4 * 4) / kKeptWords);
     }
     if (!n.inputs[Now].empty()) {
@@ -411,6 +429,7 @@ void record(RecordContext& c) {
       from.now_a = handle(SlotRef::input(Now, 0, view3d::AroundA)), from.now_b = handle(SlotRef::input(Now, 0, view3d::AroundB));
       from.now_room = U(bytes_of(SlotRef::input(Now, 0, view3d::AroundRest)) / view3d::kAroundBytes), from.now_by = now_by(n);
     }
+    from.knots = a(Of::Knots);
     from.draws = regions::FrameContext::from(c.frame).description->scene3->draw_count;
     if (!n.inputs[Copied].empty()) {
       const U then[]{n.params[kFrom].u};
@@ -420,12 +439,13 @@ void record(RecordContext& c) {
     p.take = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), row.address, part, h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::K), h(Of::S), h(Of::More)};
     bytes = sizeof(PushTake);
   } else if (s.module == Module::Keep) {
-    p.keep = {a(Of::Values), 0, 0, a(Of::Work), 0, a(Of::Others), 0, a(Of::KeptRest), part, h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::K), h(Of::S), h(Of::More), h(Of::KeptK)};
+    p.keep = {a(Of::Values), 0, 0, a(Of::Work), 0, a(Of::Others), 0, a(Of::Pixels), a(Of::KeptRest), a(Of::Cells), part, h(Of::K), h(Of::S), h(Of::More)};
     bytes = sizeof(PushKeep);
   } else {
     p.rays = {a(Of::Values), a(Of::Tiles), a(Of::Own), a(Of::Work), a(Of::Edge), a(Of::Others), a(Of::Rest), h(Of::Light), h(Of::OpenA), h(Of::OpenB), h(Of::K), h(Of::S), h(Of::More), h(Of::Scene), 0, 0};
     if (n.inputs[Scenes].size() > 1)
       p.rays.moving = handle(SlotRef::input(Scenes, first(Scenes, 1))), p.rays.still = handle(SlotRef::input(Scenes, first(Scenes, 2)));
+    if (s.over >= kOwnBand) p.rays.edge = (s.over - kOwnBand) / 16;
     if (key) p.rays.light = p.rays.a = p.rays.b = p.rays.rest = 0;
     if (over != Over::Whole) {  // a part's place (around.slang, inList)
       A& to = p.rays.b == 0 ? p.rays.b : p.rays.own == 0 ? p.rays.own : p.rays.work;
@@ -441,7 +461,7 @@ void record(RecordContext& c) {
   U sizes = 0;
   for (std::size_t u = 0; u < c.tmpl.uses.size(); ++u)
     if (c.tmpl.uses[u].stages & gpu::kStageIndirect) sizes = c.uses[u].at(0);
-  const U side = over == Over::List ? 8 : s.over == kKnots ? 8 * apart_of(n) : s.over;
+  const U side = over == Over::List ? 8 : s.over;
   rays::parts::dispatch(c, *e, pipeline, &p, bytes, over, (c.width + side - 1) / side, (c.height + side - 1) / side, sizes, over == Over::List ? s.over - kList : 0);
   e->end();
 }
@@ -452,8 +472,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   std::array<U, 2> demand{}, given{};
   for (const auto& some : words) {
-    std::array<U, kOwnHead / 4> w{};
-    std::memcpy(w.data(), some.data(), kOwnHead);
+    std::array<U, kReportBytes / 4> w{};
+    std::memcpy(w.data(), some.data(), kReportBytes);
     demand[0] = std::max(demand[0], w[kOwnCount]), demand[1] = std::max(demand[1], w[kOwnRest]);
     given = {w[6], w[7]};
   }
@@ -494,7 +514,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     return every(by, of, (of.width + by - 1) / by, (of.height + by - 1) / by);
   };
   if (form == Form::Moving) f.camera = less(f.camera), f.by = now_by(n), f.flags |= kParts;
-  if (form == Form::Frame) f.apart = apart_of(n);
+  if (form == Form::Frame) f.flags |= kKnotted, f.fine = kFine;
   if (form == Form::Frame && !n.inputs[Now].empty()) f.now = place_of(less(camera(n.params[kFrom].u)));
   // A veil's light counts by its opacity, and so does what is wrong with it.
   const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];
@@ -741,13 +761,14 @@ std::shared_ptr<const regions::FrameContext> KeptViews::get(const ir::Hash& what
 void register_sky(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_sky: " + error); };
-  const auto texture = [](const char* name, gpu::Format format, const char* defined_by) {
-    return Component{name, gpu::SlotKind::Texture, format, gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc, 0, gpu::Memory::Scratch, defined_by};
-  };
-  Component rest;
-  rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "k";
-  require(r.add_form({kKeyForm, {texture("k", gpu::Format::RG32Uint, ""), texture("light", gpu::Format::RGBA16Float, "k"),
-                                 texture("open", gpu::Format::RGBA16Float, "k"), texture("open 2", gpu::Format::RGBA16Float, "k"), rest}, "", false}, &error));
+  std::vector<Component> parts;
+  for (const char* name : {"pixels", "rest", "cells"}) {
+    Component c;
+    c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
+    if (!parts.empty()) c.defined_by = "pixels";
+    parts.push_back(c);
+  }
+  require(r.add_form({kKeyForm, parts, "", false}, &error));
   for (const Form form : {Form::Key, Form::Moving, Form::Frame}) {
     const bool key = form == Form::Key;
     NodeKind k;
@@ -794,7 +815,7 @@ void register_sky(Registry& r) {
       i.id = group_of(quality);
       i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
       i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-      i.forms = {key ? kKeyForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}}};
+      i.forms = {key ? kKeyForm : form == Form::Frame ? view3d::kKnottedForm : view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {rays::kSceneForm}}};
       if (form == Form::Frame) i.forms.inputs.insert(i.forms.inputs.end(), {{kKeyForm}, {view3d::kAroundForm}, {view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kCopiesForm}});
       auto& x = i.exec;
       x.modules = modules;
