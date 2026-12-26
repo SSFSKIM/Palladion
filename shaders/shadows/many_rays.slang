@@ -63,7 +63,9 @@ static const float kSure = .5;     // and what a code's half is taken for
 static const float kCodes = 45.0;  // that a picture's tones have for a light as strong as what is there
 float needOf(float gives, float there) {
     const float codes = kCodes * gives / max(there, 1e-20);
-    return codes < .5 ? 0.0 : pow(codes * kSure, 1.33);
+    // Beside as fine a picture as the eye tells: of pixels finer than those of 1080 lines it sees several as one, and each needs its part.
+    const float finer = min(1080.0 / float(g.frame->camera.height), 1.0);
+    return codes < .5 ? 0.0 : pow(codes * kSure, 1.33) * finer * finer;
 }
 uint stepsFor(float rays, uint most) { return rays < .7 ? 0u : min(uint(1.5 + log2(max(rays, 1.0))), most); }
 
