@@ -790,9 +790,11 @@ bool Preparer::run() {
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.sets.begin(), use.sets.end());
         if (use.form < count) e_.snapshot_nodes.push_back(use.form);
+        if (use.stands) e_.snapshot_nodes.push_back(use.stands->node);
         if (use.ground) e_.snapshot_nodes.push_back(use.ground->form);
         for (const auto& c : use.casters) {
           e_.snapshot_nodes.push_back(c.node);
+          if (c.stands) e_.snapshot_nodes.push_back(c.stands->node);
           if (c.form < count) e_.snapshot_nodes.push_back(c.form);
           for (const S::PaintUse* of : fill_forms(*comp_, *comp_->nodes()->Get(c.node))) e_.snapshot_nodes.push_back(comp_->nodes()->Get(of->node())->kind_as_FormPaint()->form());
         }
@@ -1209,6 +1211,11 @@ bool Preparer::paints(std::uint32_t i) {
       }
     }
     if (const auto* g = def.kind_as_FormPaint()) {
+      const auto sheet = [&](std::uint32_t n) {
+        const auto* p = comp_->nodes()->Get(n)->kind_as_Form()->pieces()->Get(0);
+        return PaintPrep::Sheet{n, p->from(), p->to(), common_above(i, n, [&](std::uint32_t m) { return e_.nodes[m].parent; }), lie_apart(*comp_, i, n)};
+      };
+      if (g->stands() != kNone) out->stands = sheet(g->stands());
       out->form = g->form();
       std::vector<const S::ImageData*> heights;  // of the pieces that are pictures
       const auto pieces_of = [&](std::uint32_t form) -> std::shared_ptr<const std::vector<EvaluatedPaint::FormPiece>> {
@@ -1253,7 +1260,16 @@ bool Preparer::paints(std::uint32_t i) {
         one.node = c.node(), one.form = c.form(), one.raise = c.raise(), one.filled = c.filled(), one.lies = c.lies();
         one.common = common_above(i, c.node(), [&](std::uint32_t m) { return e_.nodes[m].parent; });
         one.apart = lie_apart(*comp_, i, c.node()), one.placed = placed(c.node());
+        if (c.stands() != kNone) one.stands = sheet(c.stands());
         if (c.picture() != kNone) {
+          one.shadow = c.shadow();
+          if (c.softer())
+            for (const std::uint32_t n : *c.softer()) {
+              auto level = std::make_shared<PaintPrep>();
+              level->node = n;
+              shows(*level, n, *comp_->nodes()->Get(n)->kind_as_SoftPicture(), true);
+              one.softer.push_back(std::move(level));
+            }
           auto by = std::make_shared<NodePrep::PaintPrep>();
           by->node = c.picture();
           shows(*by, c.picture(), *comp_->nodes()->Get(c.picture())->kind_as_SoftPicture(), true);
@@ -3059,9 +3075,101 @@ bool comes_near(const NodePrep::PaintPrep& use, const EvaluatedPaint::FormCaster
   });
 }
 
+// A sheet's drawing and heights in the coordinates of the form that takes its light.
+struct SheetSpace {
+  std::array<double, 6> m;
+  double height, scale;
+  const double *plane, *rows;
+};
+std::optional<SheetSpace> sheet_space(const SceneEvaluator::Impl& e, const PaintPrep& use, const PaintPrep::Sheet& on,
+                                      std::uint32_t user, const StepScene& scene) {
+  const auto& marks = scene.node(on.node).geometry.path;
+  if (!marks) return std::nullopt;
+  const auto in = e.caster_in(on.node, user, on.apart ? std::nullopt : std::optional(on.common), scene);
+  const auto& a = use.place;
+  const double det = a[0] * a[3] - a[1] * a[2];
+  auto m = in.place;
+  for (std::size_t j = 0; j < 6; j += 2) {
+    const double x = m[j] - (j == 4 ? a[4] : 0), y = m[j + 1] - (j == 4 ? a[5] : 0);
+    m[j] = (a[3] * x - a[2] * y) / det, m[j + 1] = (a[0] * y - a[1] * x) / det;
+  }
+  const double scale = std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]));
+  if (!(scale > 0) || !std::isfinite(scale)) return std::nullopt;
+  const double* p = marks->points.data();
+  return SheetSpace{m, in.height / std::sqrt(std::fabs(det)), scale, p + 4 * std::size_t(on.from), p + 4 * std::size_t(on.to)};
+}
+
+struct Standing {
+  double scale = 1;
+  std::array<double, 3> offset{};
+  void bring(std::array<double, 3>& p) const {
+    for (std::size_t i = 0; i < 3; ++i) p[i] = (p[i] - offset[i]) / scale;
+  }
+};
+using SheetMarks = std::array<double, 20>;
+
+// Take each row back through the map from the form to the sheet, then its drawing forward into the form's
+// drawing. The denominator is a length ratio (sheet / drawing), not just a homogeneous coordinate.
+std::optional<SheetMarks> in_room(const SheetSpace& s, const Standing& body) {
+  const auto& m = s.m;
+  const double det = m[0] * m[3] - m[1] * m[2];
+  SheetMarks a;
+  for (std::size_t j = 0; j < 16; j += 4) {
+    const double* row = j ? s.rows + j - 4 : s.plane;
+    const double x = (m[3] * row[0] - m[1] * row[1]) / det, y = (m[0] * row[1] - m[2] * row[0]) / det, z = row[2] / s.scale;
+    a[j] = x, a[j + 1] = y, a[j + 2] = z;
+    const auto& b = body.offset;
+    a[j + 3] = (row[3] + (b[0] - m[4]) * x + (b[1] - m[5]) * y + (b[2] - s.height) * z) / body.scale;
+  }
+  const double length = std::hypot(a[0], a[1], a[2]);
+  if (!(length > 0)) return std::nullopt;
+  for (std::size_t j = 0; j < 4; ++j) {
+    a[j] /= length;
+    const double x = a[j + 4], y = a[j + 8];
+    for (std::size_t i = 0; i < 2; ++i) a[j + 4 + 4 * i] = m[i] * x + m[2 + i] * y + m[4 + i] * a[j + 12];
+  }
+  a[16] = unit_value(s.rows[12]), a[17] = std::max(s.rows[13], 0.) * s.scale / body.scale;
+  a[18] = std::max(s.rows[14], 0.), a[19] = unit_value(s.rows[15]);
+  for (double x : a)
+    if (!std::isfinite(x)) return std::nullopt;
+  return a;
+}
+
+// Intersect the two planes m0 - q.x m2 and m1 - q.y m2 with the sheet. A mark behind
+// its projecting eye isn't there, and one shared at a joint is lifted just once.
+void stand_up(EvaluatedPaint::FormCaster& out, const SheetMarks& a, double size, double raise) {
+  auto marks = std::make_shared<EvaluatedPath>(*out.marks);
+  for (std::size_t j = 0; j < marks->points.size(); j += 4) {
+    double* p = marks->points.data() + j;
+    if (p[3] < 0) continue;
+    const auto q = moved(out.place, {p[0], p[1]});
+    std::array<double, 4> u, v;
+    for (std::size_t k = 0; k < 4; ++k) u[k] = a[4 + k] - q[0] * a[12 + k], v[k] = a[8 + k] - q[1] * a[12 + k];
+    const auto cross = [](const auto& x, const auto& y) {
+      return std::array{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+    };
+    const auto uv = cross(u, v), vn = cross(v, a), nu = cross(a, u);
+    const double det = a[0] * uv[0] + a[1] * uv[1] + a[2] * uv[2];
+    if (det == 0) { p[3] = -1; continue; }
+    std::array<double, 3> h;
+    double d = a[15];
+    for (std::size_t k = 0; k < 3; ++k) {
+      h[k] = -(a[3] * uv[k] + u[3] * vn[k] + v[3] * nu[k]) / det;
+      d += a[12 + k] * h[k];
+    }
+    if (!(d > 0)) { p[3] = -1; continue; }
+    const double z = size * d * p[2] + raise;
+    for (std::size_t k = 0; k < 3; ++k) p[k] = h[k] + z * a[k];
+    p[3] *= size * d;
+    for (std::size_t k = 0; k < 4; ++k)
+      if (!std::isfinite(p[k])) p[3] = -1;
+  }
+  out.marks = std::move(marks), out.rise = 0, out.place = {1, 0, 0, 1, 0, 0};
+}
+
 /// What `c` takes the lamps from `user` with as it stands (package.fbs FormCaster), or nothing: `drawn` is that node as the frame has it.
 std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep& use, const NodePrep::PaintPrep::CasterPrep& c, std::uint32_t user,
-                                                    const EvaluatedNode& drawn, const StepScene& scene, const StepScene& frame) {
+                                                    const EvaluatedNode& drawn, const StepScene& scene, const StepScene& frame, const Standing& body) {
   EvaluatedPaint::FormCaster out;
   // One that lies beside another shows as it stands in the frame, as a picture's source does.
   const auto shows = alone_of(e, c.node, user, c.common, c.placed, c.placed ? frame : scene);
@@ -3077,7 +3185,17 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
     EvaluatedPaint by;
     by.kind = EvaluatedPaint::Kind::Soft, by.source = c.node, by.shades = c.picture->node, by.tinted = c.picture->tinted, by.interpolation = c.picture->interpolation;
     for (std::size_t k = 0; k < 2; ++k) by.sigma[k] = std::max(def[S::PropertyId::BlurSigma][k], 0.);
-    own = own_then_place(*c.picture, def);
+    if (c.stands) {
+      by.place = own_then_place(*c.picture, def);
+      out.shadow = c.shadow;
+      for (const auto& level : c.softer) {
+        const auto& n = scene.node(level->node);
+        auto more = std::make_shared<EvaluatedPaint>(by);
+        more->shades = level->node, more->interpolation = level->interpolation, more->place = own_then_place(*level, n);
+        for (std::size_t k = 0; k < 2; ++k) more->sigma[k] = std::max(n[S::PropertyId::BlurSigma][k], 0.);
+        if (std::isfinite(more->sigma[0]) && std::isfinite(more->sigma[1])) out.softer.push_back(std::move(more));
+      }
+    } else own = own_then_place(*c.picture, def);
     if (!std::isfinite(by.sigma[0]) || !std::isfinite(by.sigma[1])) return std::nullopt;
     out.picture = std::make_shared<const EvaluatedPaint>(std::move(by)), out.lies = c.lies, out.inverse = c.inverse, out.lamp = c.lamp, out.over_all = c.lamp != kNone && !c.lies && c.height > 0;
   } else if (c.pieces) {
@@ -3110,8 +3228,26 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
   if (!(area > 0) || !std::isfinite(area) || !std::isfinite(out.rise)) return std::nullopt;
   for (const double v : out.place)
     if (!std::isfinite(v)) return std::nullopt;
+  if (c.stands) {
+    const auto space = sheet_space(e, use, *c.stands, user, scene);
+    if (!space) return std::nullopt;
+    const auto a = in_room(*space, body);
+    if (!a) return std::nullopt;
+    if (c.picture) {
+      out.stands = std::make_shared<const SheetMarks>(*a);
+      out.rise = 0;
+    } else {
+      stand_up(out, *a, std::sqrt(area), c.raise);
+      out.alpha *= (*a)[16];
+    }
+    return out;
+  }
+  if (use.stands && !c.lies) {
+    for (std::size_t j = 0; j < 6; ++j) out.place[j] = (out.place[j] - (j < 4 ? 0 : body.offset[j - 4])) / body.scale;
+    out.rise = (out.rise - body.offset[2]) / body.scale;
+  }
   if (c.picture) {
-    const double size = in.unit * shrink;  // by what the node stands in, however large it is itself
+    const double size = in.unit * shrink / (c.lies ? 1 : body.scale);  // by what the node stands in, however large it is itself
     out.rise += c.height * size, out.far = c.far * size;
     return std::isfinite(out.rise) && std::isfinite(out.far) ? std::optional(std::move(out)) : std::nullopt;
   }
@@ -3124,7 +3260,7 @@ std::optional<EvaluatedPaint::FormCaster> caster_of(const SceneEvaluator::Impl& 
       for (std::size_t k = 0; k < 4; ++k)
         if (!std::isfinite(marks[4 * std::size_t(at) + k])) return std::nullopt;
   }
-  if (!any || !comes_near(use, out, drawn.paint_box)) return std::nullopt;
+  if (!any || (use.lit.pieces->front().shape != S::FormShape::Plane && !comes_near(use, out, drawn.paint_box))) return std::nullopt;
   if (c.lies) {
     const EvaluatedNode& at = scene.node(use.ground->form);
     if (!at.geometry.path) return std::nullopt;
@@ -3177,7 +3313,18 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
     if (!f.marks || !q.there(f.marks->points)) continue;
     const bool picture = q.shape == S::FormShape::Picture;
     mark(q.from, picture ? 2 : 0, picture ? 3 : 4);
-    if (q.shape == S::FormShape::Capsule) mark(q.to, 0, 4);
+    if (q.shape == S::FormShape::Capsule || q.shape == S::FormShape::Plane) mark(q.to, 0, 4);
+  }
+  Standing body;
+  if (use.stands) {
+    if (const auto space = sheet_space(e, use, *use.stands, user, scene)) {
+      const auto& s = *space;
+      const auto eye = moved(s.m, {s.rows[0], s.rows[1]});
+      const double r = s.plane[3], k = s.rows[2];
+      body.scale = 1 + r * k;
+      body.offset = {-r * k * eye[0], -r * k * eye[1], s.height - r * s.scale};
+      finite = finite && body.scale > 0 && std::isfinite(body.scale);
+    } else finite = false;
   }
   for (const auto& prep : use.lights) {
     EvaluatedPaint::FormLight l = prep.light;
@@ -3199,6 +3346,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
       l.lamp = {to[0], to[1], at[2] * shrink};
       const bool falls = l.reach > 0;
       l.reach *= unit * shrink;
+      if (use.stands) body.bring(l.lamp), l.reach /= body.scale;
       if (falls && l.reach == 0) l.gain = 0;  // a lamp grown from nothing: its light reaches nowhere, not everywhere
     }
     for (const double v : {l.lamp[0], l.lamp[1], l.lamp[2], l.at, l.softness, l.gain, l.reach}) finite = finite && std::isfinite(v);
@@ -3211,7 +3359,7 @@ EvaluatedPaint lit_form(const SceneEvaluator::Impl& e, const NodePrep::PaintPrep
   const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; });
   for (const auto& c : use.casters)  // one that takes a lamp alone takes it whatever the light has of a shadow
     if (c.lamp == kNone ? shaded : std::ranges::any_of(f.lights, [&](const auto& l) { return l.node == c.lamp; }))
-      if (auto now = caster_of(e, use, c, user, drawn, scene, frame)) f.casters.push_back(std::move(*now));
+      if (auto now = caster_of(e, use, c, user, drawn, scene, frame, body)) f.casters.push_back(std::move(*now));
   if (f.casters.empty()) {
     for (EvaluatedPaint::FormLight& l : f.lights) l.shadowed = 0;
     f.shadow_reach = f.shadow_softness = f.shadow_lift = f.shadow_spread = 0;
