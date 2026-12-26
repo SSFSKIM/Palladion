@@ -446,6 +446,7 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   options.poolThreads = pool;
   options.core.tq = std::uint64_t(queueMs) * 1'000'000;
   options.mastersAhead = ahead;
+  options.makeAhead = !std::getenv("PLD_NOT_AHEAD");  // to compare: each frame makes what many read and nobody has made yet
   std::optional<Facts> facts;
   if (mode == "verify" || mode == "profile") facts.emplace(device, options);
   std::optional<GpuTimes> gpu;
