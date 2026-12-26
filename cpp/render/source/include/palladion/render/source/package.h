@@ -23,6 +23,7 @@
 #include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/light_scene.h"
 
 namespace palladion::render::coverage2d {
 class CpuReuse;
@@ -150,9 +151,12 @@ class SceneWorkers final {
   // brought_by(scene), once.
   const Brought brought;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
+  // What its light is found from at other instants, one for all jobs whose frames stand for the same instants.
+  std::shared_ptr<const scene::LightScenes> lights(const eval::Shutter& shutter);
 
  private:
   const Ahead ahead_;
+  std::vector<std::pair<eval::Shutter, std::shared_ptr<const scene::LightScenes>>> lights_;
   std::mutex mutex_;
   std::vector<Describer> idle_;
 };

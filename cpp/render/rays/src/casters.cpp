@@ -456,6 +456,7 @@ void register_kinds(Registry& r) {
 }
 
 NodeRef add_scene(GraphBuilder& b, const Casters& c) {
+  const Sized of_no_picture(b);
   std::vector<Input> evaluated;
   if (std::ranges::any_of(c.parts, [](const Casters::Part& p) { return !p.mesh; })) evaluated = formula_surfaces(b, *c.description->scene3);
   std::vector<Input> parts;
