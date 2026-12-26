@@ -1,0 +1,62 @@
+# Rows that lie on a thing: `P.Rows.on(thing, count)`
+
+Design page of `C5-3d-content`, 2026-12-26. Asked for by `C5-cinematic-3d` (5d2dd6b2:126, 127), worded by `C3-Manim-Advisor` (f89c9ffe:32). For the 53rd or 54th landing. No change of the schema: all of it is a table's formulas ([a table of rows](2026-12-24-table-of-rows.md)).
+
+## What it is for
+
+Hair, scales, feathers, grass and flowers on a hill, barnacles, rivets, drops on a glass, lights on a city's ground, a crowd on a slope, snow on branches, moss, brush strokes. Whoever wanted them wrote the same twenty lines: a triangle by its area, a random place in it, the normal there, a frame about it, a random turn. Where the thing moves or bends it went wrong: strokes lay up to 13 cm beside their leaf.
+
+The general thing is a table whose rows have places on something and keep them there. What is drawn at them is `P.Copies`, as ever.
+
+```python
+hairs = P.Rows.on(bear, 60_000, seed=2, tint=lambda r: P.interpolate_color(LIGHT, DARK, r.uv[1]))
+fur = P.Copies(lambda r: P.Mesh(*blade, color=r.tint), hairs)
+grass = P.Rows.on(hill, gap=.03, where=lambda r: r.normal[2] > .8)          # as many as fit; none on the cliffs
+trees = P.Rows.on(hill, 400, gap=2, up=P.OUT)                               # upright on a slope
+drops = P.Rows.on(glass, 900, place=lambda r: r.place + .002 * r.normal, size=lambda r: .01 + .03 * r.chance)
+```
+
+## What it says
+
+| Word | Meaning |
+|---|---|
+| `thing` | a surface, a solid, a model or a part of it, a group: by area over all of its surfaces |
+| `count`, `gap=` | how many, how near two may come (metres, as the thing stands at that line). A gap alone: as many as fit. A count that does not fit the gap is refused with the number that does |
+| `where=` | a function of the row: a condition, or a share from 0 to 1. The count is of those that are left |
+| `up=` | the way each stands: by itself the normal; `P.OUT` for a tree. A direction, or a function of the row |
+| `along=` | the way its x lies, laid into the surface: `along=P.IN` combs downwards. A function of the row may follow the time. Without it each is turned at random about its up |
+| `seed=` | another deal |
+| any other | a column as in `P.Rows` |
+
+A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1), `size` (how much the thing has grown since that line), and the mesh's own `value` and `color` there. A column that is stated takes the place of ours and may read it.
+
+## What must be true
+
+- They stay on the thing as it moves, bends, changes shape or is animated later in the script, in every frame, one drawn alone included.
+- They stand by the thing's shape at the line that makes them.
+- The first n of a larger count are the same ones: a film tried with 300 keeps its look with 60,000. A small change of the thing moves them a little and deals none anew.
+- A group that holds the thing and its copies is moved once: the copies go by the thing, whatever is done to them too.
+- What has no surface to stay on (poured, torn: other triangles from moment to moment) is refused by name, and so is a thing not drawn yet as said here.
+
+## How
+
+- **The deal**, in the script, by numpy: candidate k has its own five numbers from `seed` and k alone (a counter-based generator, read row after row), so a longer deal begins with the shorter. Triangle by area, shares by the square root. `where=` is asked of all candidates at once, its columns as arrays. `gap=` takes them in their order and leaves out whom an earlier one is too near to (a grid of cells; two whose normals are opposed are on two sides of a leaf and don't count).
+- **Constants of a row:** its part, its place, normal and direction in the part's own space, or u and v on a formula's surface; `uv`, `value`, `color`, `chance`.
+- **Where it is, a formula of the row** which the GPU works out for all rows at each moment:
+
+| The surface | Place and normal |
+|---|---|
+| a mesh that keeps its shape | the part's world matrix, read live, times the constants |
+| a formula's | its own formula at the row's u and v, and the cross product of its slopes there |
+| data by samples (`P.Mesh.from_samples`) | sampled columns: the three corners' places mixed by the shares, at the same steps |
+| bent (`bent_by`) | the copies take the bends of the thing, as copies in a bent group do |
+
+- **A group's parts** move each by itself: the matrix is chosen by the row's part. Up to 64 parts; more are refused until parts that stand still to one another are taken together as the scene is compiled.
+- **In `P.Copies`** the place is wanted in the copies' own space. The rows say where in the scene, so the copies' node stands in a group, and its place column is the row's place taken back through that group's world matrix. So it holds in any nesting, and a move of the copies alone does nothing.
+
+## Where it caps, and later
+
+- It strews and does not pack: large things on a surface can go through each other. `gap=` between two tables (small ones that keep clear of the large) is `clear_of=other`, later.
+- Lines and rims (`on` a curve, an edge of a surface, evenly spaced: the rivets along a sheet), drawings (a filled area: stipple, windows on a drawn town, letters) with 2D copies, and `P.Rows.inside(body, n)`.
+- A rig's skin, once skins are drawn: the same shares over the skinned corners.
+- Samples are copied out for the rows, a place and a turn a row a moment. For millions of rows on a long simulation the GPU should read the shape's own blocks: an operation "the place on that surface at that triangle", behind the same words.
