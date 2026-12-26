@@ -259,7 +259,7 @@ def test_a_picture_as_the_sky(tmp_path):
     share = np.mean([e * np.sin(2 * a) for e, a in zip(edge, (np.arange(4000) + .5) / 4000 * np.pi / 2, strict=True)]) * np.pi / 2
     assert np.allclose(lit, encoded(np.array([.4, .2, .05]) * share), atol=4e-3)
     # Of twice as many rows the upper one's middles lie .098 from straight up, within the cap.
-    fine = np.repeat(picture, 2, axis=0)
+    fine = np.repeat(np.repeat(picture, 2, axis=0), 2, axis=1)
     lit, dim = (scene(floor(), picture=fine, caps=caps, options=("--sky-sent-on", "0", "--tolerance", "0.4"))[1] for caps in ((), [((0, 0, 1), .17, 0.0)]))
     assert (dim < lit).all()
 
