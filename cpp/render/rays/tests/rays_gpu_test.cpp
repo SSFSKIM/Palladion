@@ -433,7 +433,17 @@ void expect_same(const std::vector<std::vector<Hit>>& a, const std::vector<std::
   ASSERT_EQ(a.size(), b.size());
   for (std::size_t k = 0; k < a.size(); ++k) {
     ASSERT_EQ(a[k].size(), b[k].size());
-    EXPECT_EQ(std::memcmp(a[k].data(), b[k].data(), a[k].size() * sizeof(Hit)), 0) << "frame " << k;
+    if (std::memcmp(a[k].data(), b[k].data(), a[k].size() * sizeof(Hit)) == 0) continue;
+    std::string some;
+    U other = 0;
+    for (std::size_t i = 0; i < a[k].size(); ++i) {
+      const Hit &x = a[k][i], &y = b[k][i];
+      if (std::memcmp(&x, &y, sizeof x) == 0) continue;
+      char line[200];
+      std::snprintf(line, sizeof line, "\n  ray %zu: draw %u at %.9g, %u layers let %.9g by; alone: %u at %.9g, %u let %.9g by", i, x.draw, x.at, x.layers, x.through, y.draw, y.at, y.layers, y.through);
+      if (++other <= 8) some += line;
+    }
+    ADD_FAILURE() << "frame " << k << ": " << other << " of " << a[k].size() << " rays met another thing" << some;
   }
 }
 
