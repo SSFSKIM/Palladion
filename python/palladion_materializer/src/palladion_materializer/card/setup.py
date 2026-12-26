@@ -112,7 +112,7 @@ def main() -> None:
     parser.add_argument("root", type=Path)
     parser.add_argument("--from", dest="others", action="append", default=[], type=Path)
     parser.add_argument("models", nargs="*")
-    a = parser.parse_args()
+    a = parser.parse_intermixed_args()  # models may stand after --from
     if unknown := set(a.models) - set(MODELS):
         raise SystemExit(f"no model {', '.join(sorted(unknown))}: there are {', '.join(MODELS)}")
     root = a.root.expanduser().resolve()

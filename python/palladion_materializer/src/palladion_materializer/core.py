@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from . import faults
 from .adapters.base import (
@@ -57,7 +57,7 @@ from .formats import capabilities as caps
 from .formats import files, made
 from .formats.jsonio import dump_bytes
 from .formats.lockfile import LockDirectory, honour_entry, lock_dir_for, named_blobs, pins_of, validate_entry
-from .formats.manifest import request_hash, request_identity, sha256_id, submission_hash, under, validate_manifest
+from .formats.manifest import DEFAULT_CAP, request_hash, request_identity, sha256_id, submission_hash, under, validate_manifest
 from .formats.project import PROJECT_FILE, assets_script, project_of_directory, refuse_shadowed
 from .formats.status import LOCKED as S_LOCKED
 from .formats.status import PLACEHOLDER as S_PLACEHOLDER
@@ -67,7 +67,6 @@ from .formats.status import BindingStatus, binding_status, same_asking
 from . import ledger as L
 from .plates import Plate, plate
 
-DEFAULT_CAP = {"speech": 10, "draft": 10, "final": 3}
 UNCAPPED = 1 << 40  # of a recipe that costs nothing: it may be made again as often as anybody likes
 # Proven non-creations do not count against the cap (C6-D9 rule 4); what bounds them is
 # the invocation: after this many for one (asset, tier), it reserves that one no more.
@@ -925,7 +924,8 @@ class Materializer:
         """Make what the manifest needs. ``regenerate`` asks for a new take of each of ``ids``.
 
         A step (``for``) is needed only while its thing isn't bound, so a thing that stands costs nothing when its chain
-        gets another step. ``renew`` goes down each thing of ``ids``: what is stale or missing among its steps is bought
+        gets another step; or while another thing that isn't there yet is made from it (``_lent``). ``renew`` goes down each
+        thing of ``ids``: what is stale or missing among its steps is bought
         or made again, and recipes that are newer; a step waits until those before it are bound anew.
 
         ``bound_before``: the lock directory's bindings (asset id -> blob, ``bindings``) when the
@@ -961,14 +961,16 @@ class Materializer:
         renewed = {x for i in ids or () for x in (i, *(s for s in under(i, deps) if _step_of(manifest, s) == i))} if renew else set()
         standing = {} if renew else self._standing(order, lock, project, scene, report, ids, kinds, regenerate)
         open_: set[str] = set()  # of what is renewed: not bound anew yet
+
+        def asked(r: Mapping[str, Any]) -> bool:
+            if ids is not None and r["id"] not in ids and r["id"] not in renewed and (regenerate or r.get("for") not in ids):
+                return False  # a thing that is named is named with its steps
+            return not (r["id"] in standing or (r.get("for") in standing and (ids is None or r["id"] not in ids)))
+
+        lent = set() if regenerate else self._lent(order, lock, asked)
         for request in order:
             rid = request["id"]
-            if kinds is not None and request["kind"] not in kinds:
-                continue
-            if ids is not None and rid not in ids and rid not in renewed and not (
-                    not regenerate and request.get("for") in ids):  # a thing that is named is named with its steps
-                continue
-            if rid in standing or (request.get("for") in standing and (ids is None or rid not in ids)):
+            if kinds is not None and request["kind"] not in kinds or not (asked(request) or rid in lent):
                 continue
             before_it = open_ & set(deps[rid])
             if before_it:
@@ -1042,6 +1044,18 @@ class Materializer:
             out[rid] = o
             if (ids is None or rid in ids) and (kinds is None or made.KIND in kinds):
                 report.add(o)
+        return out
+
+    def _lent(self, order: list[dict], lock: LockDirectory, asked: Callable[[Mapping[str, Any]], bool]) -> set[str]:
+        """The steps of another thing that what is still to be made is made from, and that aren't bound here: a person in another
+        coat is drawn from her own picture, though she herself stands already or nobody asked for her."""
+        here = set(lock.asset_ids()) if lock.header_path.is_file() else set()
+        deps, whose = depends_on({"requests": order}), {r["id"]: r.get("for") for r in order}
+        out: set[str] = set()
+        for r in reversed(order):
+            rid = r["id"]
+            if rid not in here and (rid in out or asked(r)):
+                out |= {d for d in deps[rid] if d not in here and whose[d] is not None and (rid in out or whose[d] != (whose[rid] or rid))}
         return out
 
     def _standing_ids(self, order: list[dict], lock: LockDirectory, project: str, scene: str) -> set[str]:
@@ -1165,9 +1179,10 @@ class Materializer:
         self.conditioner.declared = kinds
         order = topo_order(manifest, {} if ring else shows)
         standing = self._standing_ids(order, lock, manifest["project"], manifest["scene"]) if exists or self.ledger.find() else set()
+        lent = self._lent(order, lock, lambda r: r["id"] not in standing and r.get("for") not in standing)
         for request in order:
             rid = request["id"]
-            if request.get("for") in standing:
+            if request.get("for") in standing and rid not in lent:
                 out.append({"id": rid, "kind": request["kind"], "status": "STEP", "would": "nothing"})  # its thing stands
                 continue
             st = self.status(request, lock, hydrate_missing=False, remember=False) if exists else binding_status(request, None, self.store, self.capabilities)

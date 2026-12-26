@@ -109,3 +109,13 @@ def test_tables_and_pictures_that_lie_beside_or_inside_come_into_one():
     view = out["bufferViews"]
     assert data[view[0]["byteOffset"]:][:4] == b"defg" and data[view[1]["byteOffset"]:][:4] == b"jpeg"
     assert out["images"] == [{"mimeType": "image/jpeg", "bufferView": 1}] and all(v["buffer"] == 0 for v in view)
+
+
+def test_a_table_that_is_cut_off_is_not_read_on_into_the_next():
+    doc = {"buffers": [{"uri": "a", "byteLength": 8}, {"uri": "b", "byteLength": 4}], "bufferViews": [{"buffer": 0, "byteLength": 8}]}
+    files = {"a": b"abcd", "b": b"efgh"}
+    with pytest.raises(ValueError, match="says it has 8"):
+        gathered(json.dumps(doc).encode(), files.__getitem__)
+    doc["buffers"][0]["byteLength"] = 4
+    with pytest.raises(ValueError, match="past the end"):
+        gathered(json.dumps(doc).encode(), files.__getitem__)

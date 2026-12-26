@@ -20,7 +20,9 @@ _WIDE = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MA
 DEEP = 200
 MOST = 1 << 24  # points that are looked at, each standing of a mesh for itself: a small file may draw one a million times
 MOST_NODES = 1 << 17
+MOST_COPIES = 100_000  # as many as the SDK reads
 _TRIANGLES, _STRIP, _FAN = 4, 5, 6
+_PACKED = {"KHR_draco_mesh_compression", "EXT_meshopt_compression"}
 
 
 class Unread(Exception):
@@ -88,7 +90,7 @@ class Glb:
 
     @staticmethod
     def _plain(doc: dict) -> None:
-        if packed := {"KHR_draco_mesh_compression", "EXT_meshopt_compression"} & set(doc.get("extensionsRequired", ())):
+        if packed := _PACKED & set(doc.get("extensionsRequired", ())):
             raise Unread(f"is compressed ({', '.join(sorted(packed))})")
 
     def bytes(self) -> bytes:
@@ -98,7 +100,7 @@ class Glb:
     def view(self, i: int) -> bytes:
         v = self.doc["bufferViews"][i]
         at, size = v.get("byteOffset", 0), v["byteLength"]
-        if at < 0 or size < 0 or at + size > len(self.data):
+        if v.get("buffer", 0) != 0 or at < 0 or size < 0 or at + size > len(self.data):
             raise Unread(f"bufferView {i} lies outside the file")
         return self.data[at:at + size]
 
@@ -153,8 +155,14 @@ class Glb:
         return len(self.doc["bufferViews"]) - 1
 
     def compact(self) -> None:
-        """Leaves out the pictures, tables and bytes that nothing names any more."""
+        """Leaves out the pictures, tables and bytes that nothing names any more, and with them the packed copy of a table that is
+        here unpacked, too."""
         doc = self.doc
+        for h in (*(p for m in doc.get("meshes", ()) for p in m["primitives"]), *doc.get("bufferViews", ())):
+            if packed := _PACKED & set(h.get("extensions", ())):
+                h["extensions"] = {k: v for k, v in h["extensions"].items() if k not in packed}
+        if used := [e for e in doc.pop("extensionsUsed", ()) if e not in _PACKED]:
+            doc["extensionsUsed"] = used
         worn = [t for m in doc.get("materials", ()) for _, t in textures(m)]
         _fewer(doc, "textures", [(t, "index") for t in worn])
         places = [(h, "source") for t in doc.get("textures", ()) for h in (t, *t.get("extensions", {}).values()) if "source" in h]
@@ -225,11 +233,25 @@ class Glb:
                 whole += w[:, None]
         return np.where(whole > 0, out / np.where(whole > 0, whole, 1), points)
 
+    def _standings(self, node: dict, here: np.ndarray) -> list[np.ndarray]:
+        """Where a node's mesh stands: with the node, or at each of the places about it that its copies have."""
+        copies = node.get("extensions", {}).get("EXT_mesh_gpu_instancing")
+        if copies is None:
+            return [here]
+        its = {k: copies["attributes"][k] for k in ("TRANSLATION", "ROTATION", "SCALE") if k in copies["attributes"]}
+        if max(self.doc["accessors"][a]["count"] for a in its.values()) > MOST_COPIES:
+            raise Unread("draws a mesh too many times to measure")
+        rows = {k.lower(): self.table(a).astype(float) for k, a in its.items()}
+        if "rotation" in rows:
+            rows["rotation"] /= np.linalg.norm(rows["rotation"], axis=1, keepdims=True)
+        return [here @ self.matrix(dict(zip(rows, row))) for row in zip(*rows.values())]
+
     def drawn(self) -> Iterator[Drawn]:
+        """All that the scene draws, as the SDK draws it: each copy, and each mesh in the shape that it is saved with."""
         try:
             nodes = list(self.nodes())
             places = {n: here for n, _, here in nodes}
-            solid = [(n, node, here, p) for n, node, here in nodes if "mesh" in node
+            solid = [(n, node, here, p) for n, node, stands in nodes if "mesh" in node for here in self._standings(node, stands)
                      for p in self.doc["meshes"][node["mesh"]]["primitives"] if p.get("mode", 4) in (_TRIANGLES, _STRIP, _FAN)]
             many = sum(max(self.doc["accessors"][a]["count"] for a in (p["attributes"]["POSITION"], p.get("indices", p["attributes"]["POSITION"])))
                        for _, _, _, p in solid)
@@ -237,6 +259,9 @@ class Glb:
                 raise Unread(f"draws {many} points in all, too many to measure")
             for n, node, here, p in solid:
                 points = self.table(p["attributes"]["POSITION"]).astype(float)
+                for t, w in zip(p.get("targets", ()), node.get("weights", self.doc["meshes"][node["mesh"]].get("weights", ()))):
+                    if w and "POSITION" in t:
+                        points += w * self.table(t["POSITION"])
                 faces = (self.table(p["indices"]).astype(np.int64).ravel() if "indices" in p else np.arange(len(points)))
                 if (mode := p.get("mode", 4)) == _TRIANGLES:
                     faces = faces[:len(faces) // 3 * 3].reshape(-1, 3)
@@ -281,6 +306,12 @@ def textures(at: Any, name: str = "") -> Iterator[tuple[str, dict]]:
         else:
             for k, v in at.items():
                 yield from textures(v, k)
+
+
+def shown(texture: dict) -> int | None:
+    """The image that the SDK draws a texture with, of those that it names; None for one that it can't read."""
+    more = texture.get("extensions", {})
+    return next((more[k]["source"] for k in ("EXT_texture_webp", "EXT_texture_avif") if k in more), texture.get("source"))
 
 
 def _fewer(doc: dict, table: str, uses: list[tuple[dict, str]]) -> None:

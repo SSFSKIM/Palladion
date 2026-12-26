@@ -19,7 +19,7 @@ def gathered(text: bytes, beside: Callable[[str], bytes]) -> tuple[dict, bytes]:
     doc = json.loads(text)
     if not isinstance(doc, dict):
         raise ValueError("says nothing of itself")
-    data, starts = bytearray(), []
+    data, tables = bytearray(), []  # of each table: where it begins, and how long it is
 
     def read(uri) -> bytes:
         if not isinstance(uri, str):
@@ -38,10 +38,16 @@ def gathered(text: bytes, beside: Callable[[str], bytes]) -> tuple[dict, bytes]:
         return at
 
     for b in doc.get("buffers", ()):
-        starts.append(held(read(b.get("uri"))))
+        raw = read(b.get("uri"))
+        size = b.get("byteLength", len(raw))
+        if len(raw) < size:
+            raise ValueError(f"has a table of {len(raw)} bytes that says it has {size}")
+        tables.append((held(raw), size))
     for v in doc.get("bufferViews", ()):
-        v["byteOffset"] = v.get("byteOffset", 0) + starts[v.get("buffer", 0)]
-        v["buffer"] = 0
+        of, at = v.get("buffer", 0), v.get("byteOffset", 0)
+        if not (0 <= of < len(tables) and 0 <= at and 0 <= v["byteLength"] <= tables[of][1] - at):  # else it would read the next one's
+            raise ValueError("reads past the end of a table")
+        v["buffer"], v["byteOffset"] = 0, tables[of][0] + at
     for i in doc.get("images", ()):
         if "uri" in i:
             uri = i.pop("uri")

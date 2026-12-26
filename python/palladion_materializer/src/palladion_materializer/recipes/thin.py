@@ -10,13 +10,15 @@ import numpy as np
 from . import NotMade, meshopt
 from .bake import Rich, Thin, Worn, meaning, opened, painted, smaller, written
 from .clean import places
-from .glb import Drawn, Glb, picture_size, textures
+from .glb import Drawn, Glb, picture_size, shown, textures
 from .rays import across, dot, unit
 
 LAID = ("POSITION", "NORMAL", "TANGENT", "TEXCOORD_", "COLOR_0")  # made anew with a new layout; all else goes along by the point
+PAINTED = {"baseColorTexture", "metallicRoughnessTexture", "normalTexture", "occlusionTexture", "emissiveTexture"}
 REUSED = 4  # a layout whose triangles lie over one another so many times repeats its pictures, and is kept
 ANOTHER = 0.05  # of its size: what strays further from what was bought is another thing
 BESIDE = 4  # points of a picture between two pieces of its layout
+LOOSER = 2  # one that comes out so much too large is still painted smaller, since the points lost to more ground would show more
 
 
 class Piece(NamedTuple):
@@ -67,19 +69,45 @@ def _stretch(p: Piece) -> float:
     return float(np.linalg.norm(np.ptp(p.drawn.points, axis=0)) / own) if own else 1.0
 
 
-def repeats(g: Glb, p: Piece, faces: np.ndarray) -> bool:
-    """Whether its triangles use the same place of a picture again and again, as a tiled one."""
-    if p.material is None:
+def meant(g: Glb, its: list[Piece]) -> str | None:
+    """Why a mesh is taken as somebody's work, in the author's words; None for a plain one, as a generator gives it: each form
+    standing once, a picture or none for each of ``PAINTED``, laid over it once. Only that is mended, laid anew and painted anew, and all
+    of it relies on this one answer. What glTF can say beyond was meant, and nothing here would carry it: such a mesh keeps its
+    points, its layout, its materials and its pictures, and has only fewer triangles where it must."""
+    if any(p.times > 1 for p in its):
+        return "one form of it stands in several places"
+    for p in its:
+        if p.material is None:
+            continue
+        m = g.doc["materials"][p.material]
+        its_name, uses = f"its material {m['name']!r}" if m.get("name") else "a material of it", _uses(g, p.material)
+        if "KHR_materials_anisotropy" in m.get("extensions", {}):
+            return f"{its_name} shines along a direction of its layout"
+        for name, use in uses:
+            texture = g.doc["textures"][use["index"]]
+            if name not in PAINTED:
+                return f"{its_name} has a {name}"
+            if "KHR_texture_transform" in use.get("extensions", {}):
+                return f"{its_name} moves its picture over the surface"
+            if "sampler" in texture and g.doc["samplers"][texture["sampler"]].get("magFilter") == 9728:
+                return f"{its_name} shows the points of its picture as squares"
+            if shown(texture) is None:
+                return f"{its_name} has a picture of a kind that isn't read here (KTX2)"
+            if _repeats(_uv(g, p, use), p.drawn.faces):
+                return f"{its_name} repeats its picture as tiles"
+        if uses and "COLOR_0" in p.drawn.primitive["attributes"] and (g.table(p.drawn.primitive["attributes"]["COLOR_0"]) < 0.999).any():
+            return f"{its_name} has its picture tinted by the colours of its points"
+    return None
+
+
+def _repeats(uv: np.ndarray | None, faces: np.ndarray) -> bool:
+    """Whether triangles use the same place of a picture again and again."""
+    if uv is None:
         return False
-    for _, use in textures(g.doc["materials"][p.material]):
-        uv = _uv(g, p, use)
-        if uv is not None:
-            t = uv[faces]
-            a, b = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
-            room = min(1.0, float(np.prod(np.ptp(uv[faces.ravel()], axis=0))))
-            if np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 > REUSED * max(room, 1e-9):
-                return True
-    return False
+    t = uv[faces]
+    a, b = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+    room = min(1.0, float(np.prod(np.ptp(uv[faces.ravel()], axis=0))))
+    return bool(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 > REUSED * max(room, 1e-9))
 
 
 def _uv(g: Glb, p: Piece, use: dict) -> np.ndarray | None:
@@ -119,20 +147,18 @@ def fewer(g: Glb, all_: list[Piece], faces: list[np.ndarray], own: list[bool], m
     points, tris = np.concatenate(points), np.concatenate(tris)
     starts, times = [s for s, _ in back], np.array([p.times for p in all_])
     piece = lambda t: np.searchsorted(starts, t[:, 0], side="right") - 1  # noqa: E731
-    names = list(dict.fromkeys(p.drawn.part for p in all_))
-    part = np.array([names.index(p.drawn.part) for p in all_])
-    there, options, alone = part[piece(tris)], meshopt.PRUNE | meshopt.REGULARIZE_LIGHT, []
+    there, options, alone = piece(tris), meshopt.PRUNE | meshopt.REGULARIZE_LIGHT, []
     aim = most * len(tris) // int(times[piece(tris)].sum())
     for again in range(6):
-        few = [meshopt.thinned(points, t, min(len(t), max(24, most // 50)), attributes=others, options=options)[0]
+        few = [meshopt.thinned(points, t, min(len(t), max(24, most // max(50, 4 * len(alone)))), attributes=others, options=options)[0]
                for t in (tris[there == k] for k in alone)]
         got, strayed = meshopt.thinned(points, tris[~np.isin(there, alone)], max(aim - sum(map(len, few)), 0), attributes=others, options=options)
         got = np.concatenate([got, *few])
         many = int(times[piece(got)].sum())
-        lost = sorted(set(there.tolist()) - set(part[piece(got)].tolist()))
+        lost = sorted(set(there.tolist()) - set(piece(got).tolist()))
         if many <= most and not lost:
             break
-        alone += lost  # so small beside the rest that it went as a whole: it is thinned by its own measure
+        alone += lost  # so small beside the rest that it went as a whole, a lamp's glass or a part: it is thinned by its own measure
         if many > most:
             aim, options = int(aim * most / many * 0.99), options | (meshopt.PERMISSIVE if again > 1 else 0)
     else:
@@ -199,40 +225,28 @@ def _uses(g: Glb, material: int | None) -> list[tuple[str, dict]]:
 
 def _worn(g: Glb, use: dict, name: str, seen: dict) -> Worn:
     texture = g.doc["textures"][use["index"]]
-    source = texture.get("source", next((e["source"] for e in texture.get("extensions", {}).values() if "source" in e), None))
-    if source is None:
-        raise NotMade("its pictures are of a kind that isn't read here (KTX2)")
-    if source not in seen:
+    if (source := shown(texture)) not in seen:
         seen[source] = opened(g.picture(source))
     sampler = g.doc["samplers"][texture["sampler"]] if "sampler" in texture else {}
-    n = use.get("extensions", {}).get("KHR_texture_transform", {}).get("texCoord", use.get("texCoord", 0))
-    return Worn(seen[source], n, _move(use), (sampler.get("wrapS", 10497), sampler.get("wrapT", 10497)), meaning(name),
+    return Worn(seen[source], use.get("texCoord", 0), (sampler.get("wrapS", 10497), sampler.get("wrapT", 10497)), meaning(name),
                 float(use.get("scale", 1)) if meaning(name) == "normal" else 1.0)
 
 
 def laid_anew(g: Glb, its: list[tuple[Piece, np.ndarray, np.ndarray, np.ndarray, np.ndarray]], material: int | None, most: int,
               strayed: float, relief: bool, crease: float) -> None:
-    """Writes the pieces that wear one material with their new triangles, a new layout and its pictures. Of each piece: its rich
-    triangles, which of them were turned over, which close a hole, and the thin ones."""
+    """Writes the pieces that wear one material, a plain one (``meant``), with their new triangles, a new layout and its pictures.
+    They are all that wear it, since it is changed in place. Of each piece: its rich triangles, which of them were turned over, which
+    close a hole, and the thin ones."""
     uses, seen = _uses(g, material), {}
-    if odd := [n for n, _ in uses if n == "anisotropyTexture"]:
-        raise NotMade(f"its material has an {odd[0]}, which no new layout can carry")
-    keys = [(u["index"], str(sorted((k, v) for k, v in u.items() if k in ("texCoord", "extensions"))), meaning(n)) for n, u in uses]
+    keys = [(u["index"], u.get("texCoord", 0), meaning(n)) for n, u in uses]
     worn = {k: _worn(g, u, n, seen) for k, (n, u) in zip(keys, uses)}
     bumps = [k for k in worn if k[2] == "normal"]
-    if len(bumps) > 1:
-        raise NotMade("its material has two different normal maps, and only one can be laid anew")
     relief = relief or bool(bumps)  # one that is there goes along
     rich = [_corners(g, p, f, turned, patch, crease) for p, f, turned, patch, _ in its]
     coloured = any(r.colours is not None and (r.colours < 0.999).any() for r in rich)
+    if coloured:  # and then it has no picture
+        worn["colours"] = Worn(np.full((1, 1, 3), 255, "u1"), 0, (10497, 10497), "paint")
     paints = [k for k in worn if k not in bumps]
-    base = next((k for k, (n, _) in zip(keys, uses) if n == "baseColorTexture"), None)
-    if coloured and base is None:
-        base = "colours"
-        worn[base] = Worn(np.full((1, 1, 3), 255, "u1"), 0, np.eye(2, 3), (10497, 10497), "paint")
-        paints.append(base)
-    if coloured:
-        paints.sort(key=lambda k: k != base)
 
     # Normals first, since a hard edge is where the layout may best be cut.
     made = []
@@ -241,8 +255,9 @@ def laid_anew(g: Glb, its: list[tuple[Piece, np.ndarray, np.ndarray, np.ndarray,
         one, first, back = np.unique(np.concatenate([thin.reshape(-1, 1), np.round(corner, 4)], 1), axis=0, return_index=True, return_inverse=True)
         made.append((one[:, 0].astype(np.int64), unit(corner[first]), back.reshape(-1, 3)))
     if paints or relief:
-        made, size = _layout(its, made, most)
-        width, height, per_metre = _fitting(g, its, made, rich, [worn[k] for k in worn], size, most, relief)
+        there = max((_density(w, r) / _stretch(p) for w in worn.values() for r, (p, *_) in zip(rich, its) if w.pixels.size > 4), default=0.0)
+        wanted = max(there, 2 / _edge(rich, its)) if relief or coloured else there  # and what the triangles themselves show
+        made, width, height, density = _layout(its, made, most, wanted)
     thins = []
     for (p, *_), m in zip(its, made):
         source, normal, faces, *uv = m
@@ -255,12 +270,11 @@ def laid_anew(g: Glb, its: list[tuple[Piece, np.ndarray, np.ndarray, np.ndarray,
         old = one[:, 0].astype(np.int64)
         thins.append((source[old], Thin(points[old], back.reshape(-1, 3), normal[old], t[first].astype(float), uv[0][old])))
     if paints or relief:
-        sharp = max((_density(w, r) for w in worn.values() for r, (p, *_) in zip(rich, its) if w.pixels.size > 4), default=0) / per_metre
         reach = [max(4 * strayed, 2e-3 * _wide(p)) / _stretch(p) for p, *_ in its]
         out, normal_map = painted([(r, t, d) for r, (_, t), d in zip(rich, thins, reach)], [worn[k] for k in paints],
                                   worn[bumps[0]] if bumps else None, width, height, relief=relief, colours=coloured,
-                                  times=2 if sharp > 1.3 else 1)
-        material = _dressed(g, material, uses, keys, dict(zip(paints, out)), normal_map, base if coloured else None)
+                                  times=2 if there > 1.3 * density else 1)
+        material = _dressed(g, material, uses, keys, dict(zip(paints, out)), normal_map)
     for (p, *_), (source, t) in zip(its, thins):
         write(g, p, source, t.faces, normals=t.normals, tangents=t.tangents, uv=t.uv, material=material)
 
@@ -273,29 +287,52 @@ def _density(w: Worn, r: Rich) -> float:
     """Points of a picture on a unit of the mesh's length."""
     if w.uv_set not in r.uvs:
         return 0.0
-    t = r.uvs[w.uv_set] @ w.move[:, :2].T * w.pixels.shape[1::-1]
+    t = r.uvs[w.uv_set] * w.pixels.shape[1::-1]
     a, b = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
     n = np.cross(r.points[:, 1] - r.points[:, 0], r.points[:, 2] - r.points[:, 0])
     area = np.sqrt(dot(n, n)).sum()
     return float((np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / area) ** 0.5) if area > 0 else 0.0
 
 
-def _layout(its, made, most: int):
-    """Cuts the surface open and lays it flat, all pieces in one picture. The work grows with the square of a piece, so a large one
-    is told in blocks, which also go side by side: 3 seconds for what took 70, with a few cuts more."""
+def _edge(rich: list[Rich], its) -> float:
+    """How long a side of the rich mesh's triangles is, about, in metres."""
+    corners = [r.points * _stretch(p) for r, (p, *_) in zip(rich, its)]
+    n = [np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]) for c in corners]
+    return max(float(sum(np.sqrt(dot(v, v)).sum() for v in n) / sum(map(len, n))) ** 0.5, 1e-9)
+
+
+def _layout(its, made, most: int, wanted: float) -> tuple[list, int, int, float]:
+    """Cuts the surface open and lays it flat, all pieces in one picture of ``wanted`` points a metre, or as many as ``most`` a side
+    allow: the pieces with their coordinates, the picture's width and height, and its points a metre. It is packed at about
+    the size that it is painted at: a picture that shrinks afterwards takes the ground between two pieces with it, and at a point or
+    less of it each wears its neighbour's colour along the cut. The work grows with the square of a piece, so a large one is told in
+    blocks, which also go side by side: 3 seconds for what took 70, with a few cuts more."""
     import xatlas
 
-    atlas, told = xatlas.Atlas(), []
+    atlas, told, area = xatlas.Atlas(), [], 0.0
     for i, ((p, *_), (source, normal, faces)) in enumerate(zip(its, made)):
         points = p.drawn.points[source]
+        n = across(points, faces)
+        area += float(np.sqrt(dot(n, n)).sum()) / 2
         for block in _blocks(points[faces].mean(1), np.arange(len(faces))):
             used, f = np.unique(faces[block], return_inverse=True)
             atlas.add_mesh(points[used].astype("f4"), f.reshape(-1, 3).astype("u4"), normal[used].astype("f4"))
             told.append((i, used, block))
     chart, pack = xatlas.ChartOptions(), xatlas.PackOptions()
     chart.max_cost = 8.0
-    pack.resolution, pack.padding, pack.bilinear = most, BESIDE, True
-    atlas.generate(chart_options=chart, pack_options=pack)
+    pack.padding, pack.bilinear = BESIDE, True
+    side = max(area, 1e-18) ** 0.5
+    wanted = max(wanted, 16 / side)
+    density = min(wanted, 0.87 * most / side)
+    for _ in range(6):
+        pack.texels_per_unit = density
+        atlas.generate(chart_options=chart, pack_options=pack)
+        if (over := max(atlas.width, atlas.height) / most) <= LOOSER:
+            break
+        density *= 0.97 / over
+    size = np.array([atlas.width, atlas.height])
+    scale = min(most / size.max(), wanted / density)
+    width, height = (int(min(most, max(4, np.ceil(s * scale / 4 - 1e-9) * 4))) for s in size)
     out = []
     for i, (source, normal, faces) in enumerate(made):
         olds, new, uvs, shift = [], np.zeros_like(faces), [], 0
@@ -307,8 +344,8 @@ def _layout(its, made, most: int):
                 new[block] = f.astype(np.int64) + shift
                 shift += len(old)
         old = np.concatenate(olds)
-        out.append((source[old], normal[old], new, np.concatenate(uvs)))
-    return out, (atlas.width, atlas.height)
+        out.append((source[old], normal[old], new, np.concatenate(uvs) * size * scale / (width, height)))
+    return out, width, height, density * scale
 
 
 def _blocks(middle: np.ndarray, which: np.ndarray, most: int = 8000) -> list[np.ndarray]:
@@ -321,28 +358,7 @@ def _blocks(middle: np.ndarray, which: np.ndarray, most: int = 8000) -> list[np.
     return _blocks(middle, order[:half], most) + _blocks(middle, order[half:], most)
 
 
-def _fitting(g, its, made, rich, worn: list[Worn], size: tuple[int, int], most: int, relief: bool) -> tuple[int, int, float]:
-    """How large the pictures are to be: within the limit, and no larger than what was there to paint from."""
-    width, height = size
-    flat = solid = 0.0
-    for (p, *_), (source, _, faces, uv) in zip(its, made):
-        t = uv[faces] * (width, height)
-        a, b = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
-        flat += np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum()
-        n = across(p.local[source], faces)
-        solid += np.sqrt(dot(n, n)).sum()
-    per_metre = (flat / solid) ** 0.5 if solid else 1.0
-    wanted = max((_density(w, r) for w in worn for r in rich if w.pixels.size > 4), default=0.0)
-    if relief or any(r.colours is not None for r in rich):  # and what the triangles themselves show
-        n = [np.cross(r.points[:, 1] - r.points[:, 0], r.points[:, 2] - r.points[:, 0]) for r in rich]
-        area = sum(np.sqrt(dot(v, v)).sum() for v in n) / 2
-        wanted = max(wanted, 2 * (sum(map(len, n)) / 2 / area) ** 0.5 if area else 0)
-    scale = min(most / max(width, height), max(wanted / per_metre, 16 / max(width, height)))
-    w, h = (min(most, max(4, -int(-s * scale // 4) * 4)) for s in size)
-    return w, h, per_metre * scale
-
-
-def _dressed(g: Glb, material: int | None, uses, keys, pictures: dict, normal_map: np.ndarray | None, base) -> int:
+def _dressed(g: Glb, material: int | None, uses, keys, pictures: dict, normal_map: np.ndarray | None) -> int:
     """The material with its new pictures in the places of the old ones."""
     doc = g.doc
     if material is None:
@@ -361,15 +377,12 @@ def _dressed(g: Glb, material: int | None, uses, keys, pictures: dict, normal_ma
         if k not in new:
             new[k] = texture(normal_map if k[2] == "normal" else pictures[k], name)
         use["index"] = new[k]
-        use.pop("texCoord", None)
-        if "KHR_texture_transform" in use.get("extensions", {}):
-            del use["extensions"]["KHR_texture_transform"]
-        if name == "normalTexture":
-            use.pop("scale", None)
+        for k_ in ("texCoord", "scale"):
+            use.pop(k_, None)
     if normal_map is not None and "normalTexture" not in m:
         m["normalTexture"] = {"index": texture(normal_map, "normalTexture")}
-    if base == "colours":
-        m.setdefault("pbrMetallicRoughness", {})["baseColorTexture"] = {"index": texture(pictures[base], "baseColorTexture")}
+    if "colours" in pictures:
+        m.setdefault("pbrMetallicRoughness", {})["baseColorTexture"] = {"index": texture(pictures["colours"], "baseColorTexture")}
     return material
 
 
@@ -394,42 +407,47 @@ def write(g: Glb, p: Piece, source: np.ndarray, faces: np.ndarray, *, normals=No
         q["material"] = material
 
 
-def mended(g: Glb, p: Piece, faces: np.ndarray, turned: np.ndarray) -> None:
-    """Writes a piece with other triangles over the points and the pictures it has. A normal that lay on the back of one that was
-    turned over goes with it."""
+def mended(g: Glb, p: Piece, faces: np.ndarray, turned: np.ndarray | None = None) -> tuple[Piece, np.ndarray]:
+    """Writes a piece with other triangles over the points and the pictures it has: the piece and its triangles then. A normal that
+    lay on the back of one that was turned over goes with it."""
     at = p.drawn.primitive["attributes"]
     away = np.zeros(faces.shape, bool)
-    if turned.any() and "NORMAL" in at:
+    if turned is not None and "NORMAL" in at:
         away = turned[:, None] & (dot(g.table(at["NORMAL"]).astype(float)[faces], across(p.local, faces)[:, None]) < 0)
     both, one = np.unique(faces * 2 + away, return_inverse=True)
-    write(g, p, both // 2, one.reshape(-1, 3))
+    source, faces = both // 2, one.reshape(-1, 3)
+    write(g, p, source, faces)
     if away.any():
         at = p.drawn.primitive["attributes"]
         for k, sign in (("NORMAL", -1), ("TANGENT", (1, 1, 1, -1))):
             if k in at:
                 v = g.table(at[k])
                 at[k] = g.put(np.where((both % 2 == 1)[:, None], v * np.asarray(sign, "f4"), v).astype("f4"))
+    return p._replace(drawn=p.drawn._replace(points=p.drawn.points[source], faces=faces), local=p.local[source]), faces
 
 
 def pictures_within(g: Glb, most: int) -> None:
     """Brings the pictures that are larger than the limit within it, each where it is worn."""
-    its, uses = pieces(g), {}
-    for p in its:
+    uses: dict[int, tuple[set, list]] = {}
+    for p in pieces(g):
         for name, use in _uses(g, p.material):
-            t = g.doc["textures"][use["index"]]
-            source = t.get("source", next((e["source"] for e in t.get("extensions", {}).values() if "source" in e), None))
+            source = shown(g.doc["textures"][use["index"]])
             if source is not None and max(picture_size(g.picture(source))) > most:
-                uses.setdefault(source, (meaning(name), []))[1].append((_uv(g, p, use), p.drawn.faces))
+                means, where = uses.setdefault(source, (set(), []))
+                means.add(meaning(name))
+                where.append((_uv(g, p, use), p.drawn.faces))
     for source, (means, where) in uses.items():
-        pixels = opened(g.picture(source))
+        if len(means) > 1:
+            raise NotMade(f"one picture of it is worn as {' and as '.join(sorted(means))}, so it can't be made smaller, and the limit is {most}")
         where = [(uv, f) for uv, f in where if uv is not None]
-        # Laid over the picture so often that all of it is worn, there is nothing to keep out.
-        its = where if all(np.abs(uv).max() < 8 for uv, _ in where) else []
+        # Laid out over its sides, a picture may go on there in several ways, and all of it counts.
+        within = all(-1e-4 <= uv[f].min() and uv[f].max() <= 1 + 1e-4 for uv, f in where)
         image = g.doc["images"][source]
-        image["bufferView"], image["mimeType"] = g.hold(written(smaller(pixels, means, most, its))), "image/png"
-        for t in g.doc["textures"]:  # what was a WebP is a PNG now
-            for e in [e for e, v in t.get("extensions", {}).items() if v.get("source") == source]:
-                del t["extensions"][e]
+        image["bufferView"] = g.hold(written(smaller(opened(g.picture(source)), *means, most, where if within else [])))
+        image["mimeType"] = "image/png"
+        for t in g.doc["textures"]:  # what was a WebP is a PNG now, and the one that stood in for it goes
+            if shown(t) == source:
+                t.pop("extensions", None)
                 t["source"] = source
 
 

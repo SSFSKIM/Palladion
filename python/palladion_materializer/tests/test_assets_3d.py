@@ -96,7 +96,7 @@ def test_a_chain_goes_from_words_to_a_thing_with_two_approvals(env):
     assert held["people/nurse/picture"]["provenance"]["attempts"] == 3  # the first was picked, and the cap has had three
     assert entry["key"] == made_key(entry["recipe"], entry["form"], entry["inputs"])
     assert entry["inputs"][0]["blob"] == held["people/nurse/mesh"]["blob"]
-    assert entry["media"]["extent"][2] == "1.7" and entry["media"]["parts"][0]["name"] == "nurse"
+    assert entry["media"]["extent"][2] == "1.7" and entry["media"]["parts"][0]["name"] == "mock"  # the file's own nodes keep their names
     before = tree(lock)
     assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "locked"
     assert tree(lock) == before and len(env.calls()) == 4
@@ -295,6 +295,16 @@ def test_a_scene_takes_the_projects_asset_as_an_input_but_not_a_step_nobody_appr
         assert outcomes(env.materialize(m, lock))["own/" + kind]["outcome"] == outcome
 
 
+def test_a_run_makes_the_projects_picture_that_a_scene_shows_nothing_of_and_draws_from(env):
+    m, lock, cast = project(env)
+    doc = manifest(*chain(), scene="cast") | {"declared": {"script": words("cast.py"), "by": "riemann"}}
+    mine = manifest(image("own/coat", conditioning=[asset("people/nurse/picture", "reference", scope="project")]))
+    _run(env, m, lock, doc, mine)
+    approve(env, cast, "people/nurse/picture")
+    _run(env, m, lock, doc, mine)
+    assert candidates(env, "own/coat") and [r["asset"] for r in env.rows()] == ["people/nurse/picture", "own/coat"]
+
+
 def test_the_projects_assets_take_no_frame_of_a_scene(env):
     m, lock, cast = project(env)
     own = m.with_name("cast.json")
@@ -388,6 +398,36 @@ def test_a_scene_may_use_the_projects_chosen_picture_alone(env):
     assert [r["asset"] for r in env.rows()] == ["people/nurse/picture"]
     log = _run(env, m, lock, doc, manifest() | {"uses": ["people/nurse/mesh"]})
     assert log.code == "PROJECT_MISMATCH" and "nobody approves" in log.stopped
+
+
+def test_a_newer_chain_words_the_same_script_otherwise_and_is_no_mismatch(env):
+    m, lock, cast = project(env)
+    said = {"declared": {"script": words("cast.py"), "by": "riemann"}}
+    uses = manifest() | {"uses": ["people/nurse/picture"]}
+    assert _run(env, m, lock, manifest(*chain(), scene="cast") | said, uses).ok
+    log = _run(env, m, lock, manifest(*chain(prompt="a nurse, the light even", said="a nurse", version=2), scene="cast") | said, uses)
+    assert log.code is None, log.stopped
+
+
+def test_a_person_in_another_coat_is_drawn_from_the_picture_of_one_whom_no_scene_shows(env):
+    m, lock, cast = project(env)
+    coat = json.loads(json.dumps(chain("in a winter coat")).replace("people/nurse", "people/winter"))
+    coat[0]["conditioning"] = [asset("people/nurse/picture", "reference")]
+    doc = manifest(*chain(), *coat, scene="cast") | {"declared": {"script": words("cast.py"), "by": "riemann"}}
+    uses = manifest() | {"uses": ["people/winter"]}
+    for rid in ("people/nurse/picture", "people/winter/picture", "people/winter"):
+        log = _run(env, m, lock, doc, uses)
+        assert candidates(env, rid), log.lines()
+        approve(env, cast, rid)
+    assert _run(env, m, lock, doc, uses).ok
+    bought = {r["asset"] for r in env.rows()}
+    assert bought == {"people/nurse/picture", "people/winter/picture", "people/winter/mesh", "people/winter"}
+    # what stands asks for no picture any more, though its own came from one
+    paid = len(env.calls())
+    for step in ("nurse", "winter"):
+        (cast / "assets/people" / step / "picture.json").unlink()
+    assert _run(env, m, lock, doc, uses).ok and len(env.calls()) == paid
+    assert "people/nurse/picture" not in read_lock(cast).assets
 
 
 def test_the_projects_lock_must_be_the_projects(env):
@@ -609,6 +649,8 @@ def test_the_files_of_an_input_that_was_replaced_since_still_reach_an_empty_remo
     (lambda r: r[1].update({"for": "people/nurse/picture"}), "is no made request"),
     (lambda r: r[1].update(takes=2), "several takes"),
     (lambda r: r[2]["inputs"].clear(), "takes 1 mesh, got 0"),
+    (lambda r: r[0].update(tier="final", takes=4), "3 attempts at most"),
+    (lambda r: r[2].update(form={**FORM, "parts": [{"name": "lid", "moves": False}]}), "true, or left out"),
     (lambda r: r[2]["inputs"][0]["source"].update(id="people/nurse/picture"), "needs a mesh"),
     (lambda r: r[2]["recipe"].update(version=9), "is at version {} here".format(DEFAULT["thing"].version)),
     (lambda r: r[2]["recipe"].update(name="magic"), "no recipe 'magic'"),

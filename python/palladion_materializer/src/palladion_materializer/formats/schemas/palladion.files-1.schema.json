@@ -60,6 +60,7 @@
                 "minItems": 2,
                 "type": "array"
               },
+              "moves": {"const": true, "description": "A part that the author named, to be moved by itself: a node of the file. A row without it, and without a box, is the whole."},
               "name": {"pattern": "^[^/#\\x00-\\x1f]+(?![\\s\\S])", "type": "string"},
               "of": {"minLength": 1, "type": "string"}
             },

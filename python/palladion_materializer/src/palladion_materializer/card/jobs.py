@@ -4,7 +4,7 @@
     python3 jobs.py state <root> <id> [lane]    {"state": "queued" | "running" | "done" | "absent", ...}; keeps a worker
                                           going. A lane told anew (JSON) is that of a job which nobody has begun, and
                                           this code makes it
-    python3 jobs.py find <root> <id>      the same; one that isn't there never will be from now on
+    python3 jobs.py find <root> <id> [lane]     the same; one that isn't there never will be from now on
     python3 jobs.py get <root> <id>       a tar of what came out, on standard output
     python3 jobs.py drop <root> <id>      its result is kept elsewhere: the folder goes
     python3 jobs.py about <root>          what is there: files, programs, jobs, the card
@@ -15,11 +15,12 @@ the how-manieth time), ``beat`` while it is at work, and ``done.json`` last, who
 a finished folder into place, so a second one of the same name changes nothing, and ``find`` leaves a mark where nothing
 is, so that a sending which was still on its way when its sender was killed can't begin what was already given up.
 
-A **lane** is one way of getting at the card (a queue's command line, a share of its memory). It has one worker at most,
-which ends when nothing has come for a while, so the card isn't held; whoever asks after a job starts one again where it
-is needed. A worker that died leaves a job without ``done.json``: the next one makes it once more, then says it failed.
+A **lane** is one way of getting at the card (a queue's command line, a share of its memory, a time); another way is
+another lane, though it be for the same kinds. It has one worker at most,
+which ends when nothing has come for a while, so the card isn't held (it stays while a result is fetched); whoever asks
+after a job starts one again where it is needed. A worker that died leaves a job without ``done.json``: the next one makes it once more, then says it failed.
 Seconds are counted from a worker's start, or from the end of the job before, to the job's end, those of a dead worker
-up to its last beat; the wait for more work after the last job is nobody's.
+up to its last beat; the wait for more work after the last job is nobody's. The price is the one that the job came with.
 """
 
 from __future__ import annotations
@@ -44,8 +45,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 TRIES = 2  # how often a job is begun whose worker dies
-STARTS = 3  # how often a worker is started for a job that none then takes
-KEPT_S = 14 * 86400  # failures and marks lie so long
+STARTS = 3  # how often a lane's worker is started that then takes nothing
+LEAVES_S = 15  # how long before its lane's time is up a worker lets go
+FETCHING_S = 240  # how long a worker stays for a result that is being fetched, over a slow line
+KEPT_S = 14 * 86400  # what failures were made from and marks lie so long
 
 
 def write(path: Path, data) -> None:
@@ -84,9 +87,11 @@ def held(path: Path) -> bool:
 
 class Jobs:
     def __init__(self, root: str):
-        self.root = Path(root).expanduser()
+        self.root = Path(root).expanduser().resolve()
         self.dir = self.root / "jobs"
         self.dir.mkdir(parents=True, exist_ok=True)
+        (self.root / "lanes").mkdir(exist_ok=True)
+        self.claims = self.root / "claims"  # locked by whoever begins a job, or says anew how it is to be made
 
     def folder(self, name: str) -> Path:
         if not NAME.fullmatch(name):
@@ -136,10 +141,12 @@ class Jobs:
             return {"state": "absent"}
         if (done := read(folder / "done.json")) is not None:
             return {"state": "done", **done}
-        job = read(folder / "job.json")
-        now = {**job, "code": HERE.name, "lane": lane}
-        if lane is not None and now != job and not (folder / "taken.json").exists():
-            write(folder / "job.json", now)
+        if lane is not None:
+            with locked(self.claims):
+                job = read(folder / "job.json")
+                now = {**job, "code": HERE.name, "lane": lane}
+                if now != job and not (folder / "taken.json").exists() and not (folder / "done.json").exists():
+                    write(folder / "job.json", now)
         self.keep_going(folder)
         if (done := read(folder / "done.json")) is not None:
             return {"state": "done", **done}
@@ -147,9 +154,11 @@ class Jobs:
 
     def get(self, name: str, stream) -> None:
         folder = self.folder(name)
-        with tarfile.open(fileobj=stream, mode="w|") as tar:
-            for row in read(folder / "done.json")["files"]:
-                tar.add(folder / "out" / row["path"], row["path"], recursive=False)
+        with open(self.root / "fetching", "a") as hold:
+            fcntl.flock(hold, fcntl.LOCK_SH)
+            with tarfile.open(fileobj=stream, mode="w|") as tar:
+                for row in read(folder / "done.json")["files"]:
+                    tar.add(folder / "out" / row["path"], row["path"], recursive=False)
 
     def drop(self, name: str) -> dict:
         folder, gone = self.folder(name), self.dir / f".{name}.gone.{os.getpid()}"
@@ -162,7 +171,7 @@ class Jobs:
 
     def locks(self, lane: str) -> tuple[Path, Path]:
         """Held by the command that a worker was started with (a queue's, while it waits), and by the worker itself."""
-        (at := self.root / "lanes").mkdir(exist_ok=True)
+        at = self.root / "lanes"
         return at / f"{lane}.started", at / f"{lane}.working"
 
     def keep_going(self, folder: Path) -> None:
@@ -174,14 +183,15 @@ class Jobs:
             if held(started) or held(working) or (folder / "done.json").exists():
                 return
             taken = read(folder / "taken.json") or {"tries": 0, "lost": 0.0}
-            starts = read(folder / "starts.json") or {}
-            n = starts.get("n", 0) + 1 if starts.get("tries") == taken["tries"] else 1
+            count = self.root / "lanes" / f"{lane['name']}.starts"  # taken away by a worker that begins a job
+            n = (read(count) or 0) + 1
             log = self.root / "lanes" / f"{lane['name']}.log"
             if n > STARTS:
                 said = log.read_text(errors="replace")[-600:].strip() if log.exists() else ""
+                count.unlink()
                 finish(folder, ok=False, seconds=lost(folder, taken), reason=f"no worker came up in {STARTS} starts: {said}")
                 return
-            write(folder / "starts.json", {"tries": taken["tries"], "n": n})
+            write(count, n)
             code = self.root / "code" / job["code"] / "jobs.py"
             command = " ".join(filter(None, [
                 lane["run"].replace("{minutes}", str(lane["minutes"])), "python3 -B", quoted(code), "work", quoted(self.root),
@@ -207,7 +217,7 @@ class Jobs:
         return (min(found)[2] if found else None), others
 
     def work(self, lane: str, minutes: float, idle_s: float, card_gb: float) -> None:
-        born, since = time.monotonic(), time.time()
+        since, over = time.time(), time.monotonic() + minutes * 60 - LEAVES_S
         for _ in range(50):  # whoever looks whether it is held holds it for a moment
             hold = open(self.locks(lane)[1], "a")
             try:
@@ -220,25 +230,32 @@ class Jobs:
             return print("another worker is at work in this lane")
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a queue that ends the job: the models go, too
         me, models, last, made = f"{os.getpid()}-{int(since)}", None, time.monotonic(), 0
+        ended = last  # the last job
         self.sweep()
         try:
             while True:
                 folder, others = self.next(lane, HERE.name)
                 if folder is None:
-                    if others or time.monotonic() - last > idle_s:
+                    if held(self.root / "fetching") and time.monotonic() - ended < FETCHING_S:
+                        last = time.monotonic()  # whoever is at that will want the next thing made
+                    if others or time.monotonic() - last > idle_s or time.monotonic() > over:
                         return
                     time.sleep(0.2)
                     continue
-                job = read(folder / "job.json")
-                if made and time.monotonic() - born + job["usual_s"] * 2 > minutes * 60:
-                    return  # it wouldn't end within this worker's time: whoever asks after it starts the next one
-                taken = read(folder / "taken.json") or {"tries": 0, "lost": 0.0}
-                gone = lost(folder, taken)
-                if taken["tries"] >= TRIES:
-                    finish(folder, ok=False, seconds=gone, reason=f"its worker died {TRIES} times while it was at work")
-                    continue
-                taken = {"worker": me, "tries": taken["tries"] + 1, "from": since, "lost": gone}
-                write(folder / "taken.json", taken)
+                with locked(self.claims):
+                    job = read(folder / "job.json")
+                    if job is None or job["lane"]["name"] != lane or job["code"] != HERE.name or (folder / "done.json").exists():
+                        continue  # it was told anew, or fetched and cleared away, since it was found
+                    if made and time.monotonic() + job["usual_s"] * 2 > over:
+                        return  # it wouldn't end within this worker's time: whoever asks after it starts the next one
+                    taken = read(folder / "taken.json") or {"tries": 0, "lost": 0.0}
+                    gone = lost(folder, taken)
+                    if taken["tries"] >= TRIES:
+                        finish(folder, ok=False, seconds=gone, reason=f"its worker died {TRIES} times while it was at work")
+                        continue
+                    write(folder / "taken.json", {"worker": me, "tries": taken["tries"] + 1, "from": since, "lost": gone})
+                (self.root / "lanes" / f"{lane}.starts").unlink(missing_ok=True)
+                until = time.monotonic() + job["most_s"]
                 if models is None:
                     models = the_models()(self.root, card_gb)
                 began = time.time()
@@ -246,12 +263,14 @@ class Jobs:
                     try:
                         shutil.rmtree(folder / "out", ignore_errors=True)
                         (folder / "out").mkdir()
-                        made_of = models.run(job, folder, time.monotonic() + job["most_s"])
-                        done = {"ok": True, "files": [{"path": p, "size": (folder / "out" / p).stat().st_size,
+                        made_with = models.made_with(job["model"])
+                        made_of = models.run(job, folder, min(until, over))
+                        done = {"ok": True, "made_with": made_with, "files": [{"path": p, "size": (folder / "out" / p).stat().st_size,
                                                        "sha256": sha256(folder / "out" / p)} for p in made_of]}
                     except Exception as e:  # noqa: BLE001 - said with the job; the next one gets new processes
                         traceback.print_exc()
-                        done = {"ok": False, "reason": f"{type(e).__name__}: {e}"[:2000]}
+                        late = f" (its lane has {minutes:g} minutes)" if time.monotonic() > over else ""
+                        done = {"ok": False, "reason": f"{type(e).__name__}: {e}"[:2000] + late}
                         models.close()
                         models = None
                 now = time.time()
@@ -260,6 +279,7 @@ class Jobs:
                     f.write(json.dumps({"id": folder.name, "model": job["model"], "ok": done["ok"], "seconds": round(gone + now - since, 1),
                                         "own": round(now - began, 1), "card_mb": most[0], "at": int(now)}) + "\n")
                 since, last, made = now, time.monotonic(), made + 1
+                ended = last
         finally:
             if models is not None:
                 models.close()
@@ -267,9 +287,11 @@ class Jobs:
     def sweep(self) -> None:
         for folder in self.dir.iterdir():
             old = time.time() - folder.stat().st_mtime > KEPT_S
-            done = read(folder / "done.json") if old and not folder.name.startswith(".") else None
-            if old and (folder.name.startswith(".") or (folder / "void").exists() or (done and not done["ok"])):
+            if old and (folder.name.startswith(".") or (folder / "void").exists()):
                 shutil.rmtree(folder, ignore_errors=True)
+            elif old and (done := read(folder / "done.json")) and not done["ok"]:
+                for part in ("in", "out"):  # what it cost stays to be read: its asker may come back late
+                    shutil.rmtree(folder / part, ignore_errors=True)
 
     def about(self) -> dict:
         import weights
@@ -324,8 +346,10 @@ def lost(folder: Path, taken: dict) -> float:
     return taken["lost"] + (max(0.0, float(beat) - taken["from"]) if beat else 0.0)
 
 
-def finish(folder: Path, *, ok: bool, seconds: float, reason: str = "", files=(), own: float = 0.0, card_mb: int = 0) -> None:
-    write(folder / "done.json", {"ok": ok, "code": read(folder / "job.json")["code"], "reason": reason, "seconds": round(seconds, 1), "own": round(own, 1),
+def finish(folder: Path, *, ok: bool, seconds: float, reason: str = "", files=(), own: float = 0.0, card_mb: int = 0,
+           made_with: dict | None = None) -> None:
+    job = read(folder / "job.json")
+    write(folder / "done.json", {"ok": ok, "code": job["code"], "price": job["price"], "made_with": made_with or {}, "reason": reason, "seconds": round(seconds, 1), "own": round(own, 1),
                                  "card_mb": card_mb, "files": list(files)})
 
 

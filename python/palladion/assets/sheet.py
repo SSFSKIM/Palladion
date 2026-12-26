@@ -12,27 +12,40 @@ import tomllib
 from pathlib import Path
 
 import palladion as P
+from palladion.assets import Asset
 
 D = P.DEGREES
 EVERY = 2  # seconds from picture to picture: a pose is there long before its own
 AROUND = (-60, -90, 0, 90, 180, -120)
 
 
+class _Candidate(Asset):
+    """An asset that no scene asked for yet: its files, wherever they lie."""
+
+    scaled, asset_id = 1.0, "it"
+
+    def __init__(self, main: Path, beside: dict[str, Path]):
+        self.main, self.beside = main, beside
+
+    def _shown(self) -> tuple[bytes, dict[str, Path]]:
+        return self.main.read_bytes(), self.beside
+
+
 def scene_of(file: str | Path, body: str | None = None) -> P.Scene:
     """The scene whose pictures at 0, 2, 4 … seconds are the sheet."""
     at = Path(file)
-    main = next(iter(sorted(at.glob("*.glb"))), None) if at.is_dir() else at
+    main = next((p for kind in ("*.glb", "*.gltf") for p in sorted(at.glob(kind))), None) if at.is_dir() else at
     if main is None:
         raise SystemExit(f"{file}: no GLB in it")
+    beside = {str(p.relative_to(at)): p for p in at.rglob("*") if p.is_file()} if at.is_dir() else {}
     scene = P.Scene(fps=12, theme=P.Theme(pixel_width=1080, pixel_height=1080), background="#6d7075")
     scene.add(P.Mobject(_fill()))
     if body is None:
-        _thing(scene, P.Model(str(main)))
+        _thing(scene, P.Model(_Candidate(main, beside)))
     else:
         from .figures import _made
 
-        beside = at / "card.toml" if at.is_dir() else None
-        card = tomllib.loads(beside.read_text()) if beside is not None and beside.exists() else {}
+        card = tomllib.loads(beside["card.toml"].read_text()) if "card.toml" in beside else {}
         _figure(scene, P.Figure(str(_made("it", main.read_bytes(), card, 1.0, {}, None, "it")), alive=0, blinking=0), body)
     return scene
 
@@ -64,7 +77,7 @@ def _thing(scene, it) -> None:
     middle = tuple((a + b) / 2 for a, b in zip(low, high))
     size = max(float(b - a) for a, b in zip(low, high))
     _lamps(scene, 1.6 * size, middle)
-    whole = dict(look_at=middle, distance=4.6 * size, fov=20 * D, elevation=12 * D)
+    whole = dict(look_at=middle, distance=3.3 * size, fov=20 * D, elevation=12 * D)
     near = whole | dict(distance=2.0 * size)
     shots = [whole | dict(azimuth=a * D) for a in AROUND] + [
         whole | dict(azimuth=-90 * D, elevation=80 * D), whole | dict(azimuth=-90 * D, elevation=-60 * D),
@@ -111,7 +124,7 @@ def _figure(scene, it, body: str) -> None:
         hand = dict(look_at=there, fov=20 * D, distance=.85 * size, elevation=12 * D)
         cell(hand, -150, {"right hand": {"at": there, "palm": "in", "fingers": "forward", "open": 1}})
         cell(hand, -150, {"right hand": {"at": there, "palm": "in", "fingers": "forward", "open": 0, "fist": 1}}, {"right hand": {"at": "right side", "fist": 0, "relaxed": 1}})
-        cell(whole, -60, {"left hand": {"at": (x + .12 * size, y - .1 * size, ground + 1.12 * size), "palm": "forward", "fingers": "up"}}, {"left hand": {"at": "left side"}})
+        cell(whole, -60, {"left hand": {"at": (x + .12 * size, y - .1 * size, ground + 1.0 * size), "palm": "forward", "fingers": "up"}}, {"left hand": {"at": "left side"}})
         seat = P.Box(.26 * size, .22 * size, .27 * size, color="#55585e").move_to((x, y + .16 * size, ground + .135 * size))
         plays.append(P.Add(seat).at(EVERY * len(shots) - 1.4))
         cell(whole, -40, {"hips": {"at": seat}}, {"hips": {"at": None}})

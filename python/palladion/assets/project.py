@@ -26,14 +26,13 @@ from palladion.generation.generation import RequestRefused
 class Book:
     """What one assets script declares, with a scene's ways of declaring (`GeneratedImage` and `Asset` ask no more of a scene)."""
 
-    def __init__(self, root: Path, project: str, script: Path):
-        self.root, self.project, self.script = root, project, script
-        self.digest = "sha256:" + hashlib.sha256(script.read_bytes()).hexdigest()
+    def __init__(self, root: Path, project: str, script: Path, digest: str):
+        self.root, self.project, self.script, self.digest = root, project, script, digest
         self.generated: list = []
         self._declared: list = []
         self._dir = script.parent
         self.lock_dir = script.with_suffix(".lock")
-        self.used: dict[str | None, set[str]] = {}  # by the scene's script, the ids that it shows
+        self.used: dict[str | None, set[str]] = {}  # by the scene that reads it, the ids that it shows
 
     @property
     def _pixel_aspect(self) -> Fraction:
@@ -55,7 +54,8 @@ class Book:
                                  *call_site())
 
     def _source_for(self, scene, asset, name: str) -> dict:
-        """Its asset as an input of a scene's request."""
+        """Its asset as an input of a scene's request, which reads this script then, whether or not it shows anything of it."""
+        self.used.setdefault(_reader(), set())
         return {"kind": "asset", "id": asset.asset_id, "scope": "project"}
 
     def _used(self, asset) -> None:
@@ -67,10 +67,18 @@ class Book:
 
 
 def _reader() -> str | None:
-    from palladion.core.invocation import scene_script
+    """The scene that runs now, by the path that the runner names its things after: one scene of a film's script has its own."""
+    from palladion.core.invocation import named, scene_script
 
     script = scene_script()
-    return os.path.realpath(script) if script is not None else None
+    return os.path.realpath(named(script)) if script is not None else None
+
+
+def _readers() -> set[str | None]:
+    """That scene, and the script it is in, whose lines outside of any scene are every scene's."""
+    from palladion.core.invocation import scene_script
+
+    return {None, _reader(), scene_script() and os.path.realpath(scene_script())}
 
 
 class Project:
@@ -94,7 +102,8 @@ class Project:
     def _book(self, site: str) -> Book:
         """The assets of the project that the scene belongs to, its script run once."""
         from palladion import files
-        from palladion_materializer.formats.project import assets_script, project_of_directory
+        from palladion_materializer.codes import PROJECT_MISMATCH, MaterializerError
+        from palladion_materializer.formats.project import assets_script, find_project, project_of_directory
 
         at = files.beside(site).parent
         found = project_of_directory(at)
@@ -106,14 +115,18 @@ class Project:
             raise RequestRefused("PROJECT_NOT_FOUND", f"{script}, which palladion.json names as the script of the film's assets, isn't there",
                                  *call_site())
         key = os.path.realpath(script)
+        source = script.read_bytes()
+        digest = "sha256:" + hashlib.sha256(source).hexdigest()
         book = self._books.get(key)
-        if book is None or book.digest != "sha256:" + hashlib.sha256(script.read_bytes()).hexdigest():
+        if book is None or book.digest != digest:
+            if find_project(script) != found:  # which refuses a lock directory that was copied from elsewhere, too
+                raise MaterializerError(PROJECT_MISMATCH, f"the assets of project {found.id} are declared under another palladion.json", str(script))
             used = book.used if book is not None else {}
-            book = self._books[key] = Book(found.root, found.id, script)
+            book = self._books[key] = Book(found.root, found.id, script, digest)
             book.used = used
             before, self._loading = self._loading, book
             try:
-                _run(script)
+                _run(script, source)
             except BaseException:
                 del self._books[key]
                 raise
@@ -161,17 +174,18 @@ class Project:
     # -- for the scene and the runner -----------------------------------------------------
     def shown(self) -> list:
         """The project's assets that this script's scenes show."""
-        return [d for b in self._books.values() for d in b._declared if any(d.asset_id in b.used.get(k, ()) for k in {_reader(), None})]
+        return [d for b in self._books.values() for d in b._declared if any(d.asset_id in b.used.get(k, ()) for k in _readers())]
 
     def shown_in(self, script: str | os.PathLike) -> list[tuple[Book, list[str]]]:
-        """The assets of the project that a scene's script shows, by the script that declares them."""
-        key = os.path.realpath(script)
-        shown = [(b, sorted({*b.used.get(key, ()), *b.used.get(None, ())})) for b in self._books.values()]
-        return [(b, ids) for b, ids in shown if ids]
+        """The assets of the project that a scene's script shows, by the script that declares them; none of one that only its requests
+        are made from."""
+        keys = {os.path.realpath(script), *_readers()}
+        return [(b, sorted(set().union(*(b.used.get(k, ()) for k in keys)))) for b in self._books.values() if keys & b.used.keys()]
 
 
-def _run(script: Path) -> None:
-    """Runs the assets script as a module of its own name, so that a scene which imports it as well gets the same one."""
+def _run(script: Path, source: bytes) -> None:
+    """Runs the assets script as a module of its own name, so that a scene which imports it as well gets the same one. What runs is
+    the very bytes that its manifest names, never a `.pyc` of an edit before."""
     name = script.stem
     held = sys.modules.get(name)
     if held is not None and os.path.realpath(getattr(held, "__file__", None) or "") != os.path.realpath(script):
@@ -180,7 +194,7 @@ def _run(script: Path) -> None:
     module = importlib.util.module_from_spec(spec)
     before, sys.modules[name] = sys.modules.get(name), module
     try:
-        spec.loader.exec_module(module)
+        exec(compile(source, str(script), "exec", dont_inherit=True), module.__dict__)
     except BaseException:
         if before is None:
             sys.modules.pop(name, None)

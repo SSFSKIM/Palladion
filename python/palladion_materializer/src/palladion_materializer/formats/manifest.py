@@ -21,6 +21,7 @@ CALLED = ("speech", "image", "video", *caps.SOLID_KINDS)  # one provider call ea
 KINDS = (*CALLED, "made")
 APPROVE = ("by-name", "on-delivery")
 MOST_TAKES = 16
+DEFAULT_CAP = {"speech": 10, "draft": 10, "final": 3}  # attempts of one asset at a tier, until its request says otherwise
 TIERS = ("draft", "final")
 SOURCE_KINDS = ("render", "blob", "asset")
 TIMESTAMP_MODES = ("provider", "forced_alignment")
@@ -279,6 +280,8 @@ def _check_requests(
                 ck.obj(r["attempt_cap"], f"{w}.attempt_cap", optional=TIERS)
                 for t, cap in r["attempt_cap"].items():
                     ck.integer(cap, f"{w}.attempt_cap.{t}", lo=1)
+            if r.get("takes", 1) > (cap := r.get("attempt_cap", {}).get(r["tier"], DEFAULT_CAP[r["tier"]])):
+                raise ck.fail(f"{w}.takes", f"{r['takes']} takes, and at the {r['tier']} tier there are {cap} attempts at most (attempt_cap)")
 
         spec = ck.open_obj(r["spec"], f"{w}.spec")
         provider = ck.string(spec.get("provider"), f"{w}.spec.provider")

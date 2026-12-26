@@ -15,6 +15,7 @@ from . import chains
 
 _SIDES = {"width": 0, "depth": 1, "height": 2}
 LIBRARIES = ("polyhaven",)
+ORIGINS = ("ground", "middle", "top")  # where one is by a word, whatever a thing or a part is called
 
 
 class Step(_Generated):
@@ -45,7 +46,7 @@ class Asset(Step):
 
     def __init__(self, owner, kind: str, asset_id: str, words: str | None, *, height=None, width=None, depth=None, size=None,
                  body=None, origin=None, front=None, parts=None, places=None, made_of=None, references=(), based_on=None, picture=None,
-                 mesh=None, library=None, turned=None, style=None, near=None, limits=None, takes=4, seed=None, tier="draft", attempt_cap=None):
+                 mesh=None, library=None, turned=None, style=None, near=None, limits=None, takes=None, seed=None, tier="draft", attempt_cap=None):
         site = call_site()
         self._called, self._site = asset_id, site
         if words is None and picture is None and mesh is None and library is None:
@@ -73,10 +74,16 @@ class Asset(Step):
                              + ", ".join(map(repr, chains.BODIES)))
         elif body is not None:
             self._refuse(f"body= is a creature's; this is a {kind}")
+        if parts and mesh is None and library is None:
+            name = parts if isinstance(parts, str) else next(iter(parts))
+            self._refuse(f"parts= names {name!r}, and what is made from words or a picture comes as one piece: ask for {name!r} as a thing of "
+                         f"its own, or bring a file that has a node of that name (mesh=)")
+        if seed is not None and takes not in (None, 1):
+            self._refuse(f"takes={takes!r} with seed={seed!r}: a seed gives the same picture every time, so leave one of them out")
         extent, exact, self.guessed = _room(self, kind, body, {"width": width, "depth": depth, "height": height}, size)
         self.limits = _limits(self, extent, near, limits)
         rows, of = _parts(self, parts or (), places or {}, made_of)
-        origin = f"part:{origin}" if origin in {r["name"] for r in rows} else origin or "ground"
+        origin = f"part:{origin}" if origin not in ORIGINS and origin in {r["name"] for r in rows} else origin or "ground"
         form = {"extent": [chains.number(v) for v in extent], "exact": exact, "origin": origin, "front": "-y", "parts": rows,
                 "limits": self.limits, **({"of": of} if of else {})}
         if kind != "thing":
@@ -93,14 +100,15 @@ class Asset(Step):
                  "size": None if size is None else [chains.number(v) for v in size],
                  "origin": origin, "parts": rows, "of": of, "limits": self.limits, "stands": stands}
 
-        def asked(step: str) -> dict:
+        def asked(step: str, **its) -> dict:
             from palladion_materializer.formats.jsonio import canonical_bytes
             from palladion_materializer.formats.manifest import sha256_id
 
-            return {"way": kind, "version": chains.VERSION, "words": sha256_id(canonical_bytes(said if step else whole))}
+            return {"way": kind, "version": chains.VERSION, "words": sha256_id(canonical_bytes({**said, **its} if step else whole))}
 
         requests = chains.steps(kind, asset_id, words=words or "", body=body, style=style, front=front, references=references, form=form,
-                                tier=tier, takes=takes, seed=seed, attempt_cap=attempt_cap, stands=stands, library=library, asked=asked, **given)
+                                tier=tier, takes=chains.takes(tier, seed, attempt_cap) if takes is None else takes, seed=seed,
+                                attempt_cap=attempt_cap, stands=stands, library=library, asked=asked, **given)
         for r in requests:
             owner._unique(r["id"])
             _encodable(r, asset_id, *site)
@@ -125,13 +133,12 @@ class Asset(Step):
 
     def _picture_of(self, owner, other: "Asset") -> dict:
         """The picture that the other one was made from: the same one, changed, is drawn from it."""
-        first = next((s for s in other.steps if s.request["kind"] == "image"), None)
-        if first is not None:
-            return self._given(owner, first, "based_on")
         source = next((c["source"] for s in other.steps for c in s.request.get("conditioning", ()) if c["role"] == "view_front"), None)
-        if source is None or source["kind"] != "blob" and other.scene is not owner:
+        if source is None:
             self._refuse(f"based_on={other.asset_id!r} was made from no picture")
-        return source
+        if source["kind"] != "asset" or "scope" in source:
+            return source
+        return self._given(owner, next(g for g in other.scene.generated if g.asset_id == source["id"]), "based_on")
 
     def _given(self, owner, what, name: str) -> dict | None:
         """What the author brings: another asset, a blob by its id, or a file beside the script, which goes into the store."""
@@ -264,12 +271,13 @@ def _limits(asset, extent, near, limits) -> dict:
 
 
 def _parts(asset, parts, places, made_of) -> tuple[list[dict], str | None]:
-    """The rows of its parts and points, and what the whole is of. `parts=("lid", "knob")`: what can be moved by its name.
+    """The rows of its parts and points, and what the whole is of. `parts=("lid", "knob")`: what can be moved by its name, so
+    that its file has to have it (`moves`); where none is named, a row of the thing's own name stands for the whole.
     `places={"hook": (0, 0, .3)}`: where something hangs on it. `made_of="enamel"`, or where a part is of something else,
     `{"kettle": "enamel", "knob": "wood"}`, the whole by the thing's own name."""
     parts = (parts,) if isinstance(parts, str) else tuple(parts)
     whole = asset._called.rsplit("/", 1)[-1]
-    if taken := [p for p in (*parts, *places) if p in ("ground", "middle", "top")]:
+    if taken := [p for p in (*parts, *places) if p in ORIGINS]:
         asset._refuse(f"{taken[0]!r} says where an origin is, so no part is called that")
     names = (*parts, *places)
     if twice := [p for i, p in enumerate(names) if p in names[:i]]:
@@ -277,7 +285,7 @@ def _parts(asset, parts, places, made_of) -> tuple[list[dict], str | None]:
     of = {whole: made_of} if isinstance(made_of, str) else dict(made_of or {})
     if unknown := [p for p in of if p not in (*parts, whole)]:
         asset._refuse(f"made_of= names {unknown[0]!r}: a part that parts= names, or the whole, {whole!r}")
-    rows = [{"name": p, **({"of": of[p]} if p in of else {})} for p in parts or (whole,)]
+    rows = [{"name": p, **({"moves": True} if p != whole else {}), **({"of": of[p]} if p in of else {})} for p in parts or (whole,)]
     for name, at in places.items():
         at = [chains.number(v) for v in at]
         rows.append({"name": name, "box": [at, list(at)]})

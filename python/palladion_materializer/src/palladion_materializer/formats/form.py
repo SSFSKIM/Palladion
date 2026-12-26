@@ -53,13 +53,16 @@ def check_form(ck: Checker, form: Any, where: str) -> dict:
     names = set()
     for i, part in enumerate(ck.lst(form["parts"], f"{where}.parts")):
         w = f"{where}.parts[{i}]"
-        ck.obj(part, w, required=("name",), optional=("of", "box"))
+        ck.obj(part, w, required=("name",), optional=("of", "box", "moves"))
         ck.match(part["name"], f"{w}.name", _PART, "a part's name (no '/' and no '#')")
         if part["name"] in names:
             raise ck.fail(f"{w}.name", f"two parts are named {part['name']!r}")
         names.add(part["name"])
         if "of" in part:
             ck.string(part["of"], f"{w}.of")
+        if "moves" in part:  # the author moves it by its name: a node of its own in the file, never the whole under that name
+            if part["moves"] is not True:
+                raise ck.fail(f"{w}.moves", "true, or left out")
         if "box" in part:
             if len(ck.lst(part["box"], f"{w}.box")) != 2:
                 raise ck.fail(f"{w}.box", "expected its lowest and its highest corner")

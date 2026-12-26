@@ -20,6 +20,9 @@ class Models:
     def close(self):
         pass
 
+    def made_with(self, model):
+        return {"stood in for": model}
+
     def run(self, job, folder, until):
         said = job["spec"].get("prompt", "")
         with open(self.root / "ran", "a") as f:
@@ -29,6 +32,9 @@ class Models:
             time.sleep(1.2)
             (self.root / "died").touch()
             os._exit(9)
+        if "until it is over" in said:
+            time.sleep(max(0, until - time.monotonic()) + 0.1)
+            raise RuntimeError("it took too long and was stopped")
         if "breaks" in said:
             time.sleep(0.6)
             raise RuntimeError("the card is out of memory")

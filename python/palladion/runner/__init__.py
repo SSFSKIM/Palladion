@@ -547,7 +547,7 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
     doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
            "requests": list(getattr(scene, "requests", ()))}
     for book, ids in books:  # one: a project has one script of its assets
-        doc["uses"] = ids
+        doc |= {"uses": ids} if ids else {}
         write_atomic(shared, dump_manifest(book.manifest(script.stem)))
     data = dump_manifest(doc)  # validates first: MANIFEST_INVALID
     write_atomic(path, data)
@@ -555,7 +555,8 @@ def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str |
 
 
 def _shows_of_the_project(script: Path) -> list:
-    """What the scenes of a script show of the film's own assets (`P.project`), with the script that declares them."""
+    """What the scenes of a script show of the film's own assets (`P.project`), with the script that declares them, which is there
+    too where only their requests are made from one."""
     assets = sys.modules.get("palladion.assets")
     return assets.project.shown_in(script) if assets is not None else []
 

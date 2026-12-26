@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -9,7 +10,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from comfy import Comfy, Graph
+from comfy import Comfy, Graph, dies_with_us
+from weights import FILES, MODELS, PROGRAMS, made_with
 
 # A mesh comes rich: what a film needs less of is taken off at home, as often as one likes, from what was paid for once.
 TRIANGLES = 300_000
@@ -33,6 +35,17 @@ class Models:
             self.comfy.close()
         self.comfy = self.child = None
 
+    def made_with(self, model: str) -> dict[str, str]:
+        """What lies here for a model, by hash, once it is seen to be what this code wants."""
+        m = MODELS[model]
+        there = {self.root / PROGRAMS[m.program].folder / ".palladion": PROGRAMS[m.program].commit,
+                 **{(at := self.root / FILES[f].place).with_name(at.name + ".checked"): FILES[f].sha256 for f in m.files},
+                 self.root / "venv/.palladion": hashlib.sha256(Path(__file__).with_name("requirements.txt").read_bytes()).hexdigest()}
+        for mark, wanted in there.items():
+            if not mark.exists() or mark.read_text().strip() != wanted:
+                raise RuntimeError(f"{mark.relative_to(self.root)} is not there, or is of another version: palladion-materializer card setup")
+        return made_with(model)
+
     def run(self, job: dict, folder: Path, until: float) -> list[str]:
         """Makes the job; the names of what lies in ``folder/out`` then, the main one first."""
         return {"flux-2-klein-4b": self.draw, "pixal3d": self.solid, "skintokens": self.rig}[job["model"]](job, folder, until)
@@ -40,6 +53,7 @@ class Models:
     def _comfy(self, graph: Graph, node, folder: Path, name: str, until: float) -> list[str]:
         if self.comfy is None:
             self.comfy = Comfy(self.root, self.card_gb)
+            self.comfy.ready()
         files = self.comfy.run(graph, until)
         (made,) = files[tuple.__getitem__(node, 0)]
         shutil.move(made, folder / "out" / name)
@@ -115,15 +129,17 @@ class Models:
         return self._comfy(g, g("SaveGLB", mesh=done, filename_prefix=folder.name), folder, "mesh.glb", until)
 
     def rig(self, job: dict, folder: Path, until: float) -> list[str]:
-        if self.comfy is not None:
-            self.comfy.forget()
+        if self.comfy is not None:  # the rigger is to have the lane's share of the card to itself
+            self.comfy.close()
+            self.comfy = None
         spec = job["spec"]
         told = {"body": spec.get("body", "person"), "fingers": spec.get("fingers", False), "hangs": spec.get("hangs", False),
                 "seed": job["seed"] % 2**32, "card_gb": self.card_gb}
         self.child = subprocess.Popen(
             [str(self.root / "venv/bin/python"), "-B", str(Path(__file__).with_name("rig.py")), str(self.root / "skintokens"),
              str(folder / "in/0"), str(folder / "out/rigged.glb"), json.dumps(told)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "HF_HUB_OFFLINE": "1"})
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "HF_HUB_OFFLINE": "1"},
+            preexec_fn=dies_with_us)
         try:
             said, _ = self.child.communicate(timeout=max(1.0, until - time.monotonic()))
             text = said.decode(errors="replace").strip()
@@ -131,9 +147,10 @@ class Models:
             if self.child.returncode:
                 raise RuntimeError(text.splitlines()[-1] if text else f"the rigger ended with {self.child.returncode}")
         except subprocess.TimeoutExpired:
-            self.child.kill()
-            self.child.wait()
             raise RuntimeError("it took too long and was stopped") from None
         finally:
+            if self.child.poll() is None:
+                self.child.kill()
+                self.child.wait()
             self.child = None
         return ["rigged.glb"]

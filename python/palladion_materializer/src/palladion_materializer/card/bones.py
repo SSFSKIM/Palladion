@@ -56,10 +56,14 @@ class Solid:
 
     def table(self, i: int) -> np.ndarray:
         a = self.doc["accessors"][i]
+        if "sparse" in a or "bufferView" not in a:
+            raise ValueError("the mesh has sparse tables, which aren't read here: save it without")
         v = self.doc["bufferViews"][a["bufferView"]]
         kind, wide = np.dtype(_TYPES[a["componentType"]]).newbyteorder("<"), _WIDE[a["type"]]
         step = v.get("byteStride") or kind.itemsize * wide
         out = np.ndarray((a["count"], wide), kind, bytes(self.data), v.get("byteOffset", 0) + a.get("byteOffset", 0), (step, kind.itemsize))
+        if a.get("normalized") and kind.kind in "iu":
+            out = np.maximum(out / np.iinfo(kind).max, -1.0)
         return out[:, 0] if wide == 1 else out
 
     def _add(self, values: np.ndarray, kind: str) -> int:

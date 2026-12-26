@@ -5,7 +5,8 @@
 A ``person`` gets the 22 bones of a VRM body (52 with ``fingers``): their number, names and order are laid down here and
 the model only says where they are, so every person comes out with the same names. ``hangs`` lets it add bones for
 braids, coat tails and what else hangs. An ``animal`` gets the bones that the model thinks right, without names.
-The mesh faces +z with y up, as glTF has it, arms a little away from the body.
+The mesh faces +z with y up, as glTF has it, arms a little away from the body. An animal may face anywhere: it is asked
+for along its length both ways, too, and the model's own score picks.
 """
 
 from __future__ import annotations
@@ -22,31 +23,10 @@ import torch
 import torch.nn.functional as F
 
 from bones import Solid, normals_of, welded
+from skeleton import Script, fingers_in_order, headings
 
 CHECKPOINT = "experiments/articulation_xl_quantization_256_token_4/grpo_1400.ckpt"
-BEAMS, SAMPLES = 10, 54_000
-
-SIDES = ("left", "right")
-_LIMBS = {
-    "arm": ("Shoulder", "UpperArm", "LowerArm", "Hand"),
-    "leg": ("UpperLeg", "LowerLeg", "Foot", "Toes"),
-}
-#: The order in which the model was taught a VRM's bones: (VRM's name, what it hangs from).
-BODY = [("hips", None), ("spine", "hips"), ("chest", "spine"), ("upperChest", "chest"), ("neck", "upperChest"), ("head", "neck")]
-for part, above in (("arm", "upperChest"), ("leg", "hips")):
-    for s in SIDES:
-        up = above
-        for n in _LIMBS[part]:
-            BODY.append((s + n, up))
-            up = s + n
-HANDS = []
-for s, fingers in (("left", ("Thumb", "Index", "Middle", "Ring", "Little")), ("right", ("Index", "Thumb", "Middle", "Ring", "Little"))):
-    for f in fingers:
-        up = s + "Hand"
-        for n in ("Metacarpal", "Proximal", "Distal") if f == "Thumb" else ("Proximal", "Intermediate", "Distal"):
-            HANDS.append((s + f + n, up))
-            up = s + f + n
-
+BEAMS, SAMPLES = 5, 54_000
 
 def attention(q, k, v, *_, **__):
     """What flash-attn does, by torch itself: batch, tokens, heads, width."""
@@ -73,41 +53,6 @@ def load(root, device):
     return model.to(device).eval()
 
 
-class Script:
-    """Which tokens may come next. A person's skeleton is known but for the places; an animal's follows the model's own grammar."""
-
-    def __init__(self, tokenizer, last, per_bone, person, fingers, hangs):
-        self.t, self.last, self.per_bone, self.free = tokenizer, last, per_bone, not person or hangs
-        self.places = list(range(tokenizer.num_discrete))
-        self.plan, self.names = [], []
-        if not person:
-            return
-        # Each entry: a token that is laid down, "place" (free), or ("of", joint, axis): the place of an earlier one again.
-        rows = [("body", BODY)] + ([("hand", HANDS)] if fingers else [])
-        previous = None
-        for part, bones in rows:
-            self.plan.append(tokenizer.parts_token_id[part])
-            for name, above in bones:
-                if above is not None and above != previous:
-                    self.plan += [tokenizer.token_id_branch] + [("of", self.names.index(above), c) for c in range(3)]
-                self.names.append(name)
-                self.plan += [("place", len(self.names) - 1, c) for c in range(3)]
-                previous = name
-        self.where = {(e[1], e[2]): i for i, e in enumerate(self.plan) if isinstance(e, tuple) and e[0] == "place"}
-
-    def next(self, said):
-        """`said`: the tokens after the class."""
-        n = len(said)
-        if n < len(self.plan):
-            e = self.plan[n]
-            if not isinstance(e, tuple):
-                return [e]
-            return self.places if e[0] == "place" else [int(said[self.where[e[1], e[2]]])]
-        if self.plan and (n == len(self.plan) or not self.free):
-            return [self.t.eos] + ([self.t.token_id_spring] if self.free else [])
-        return self.t.next_posible_token(np.array([self.t.bos, self.t.token_id_cls_none, *said]))
-
-
 def rigged(model, points, faces, *, person, fingers=False, hangs=False, seed=1, beams=BEAMS, samples=SAMPLES):
     """`points` with z up, facing -y. Returns names, parents, joints, weights of the points, how sure the model was."""
     from src.model.tokenrig import decode, encode_mesh_cond
@@ -123,8 +68,8 @@ def rigged(model, points, faces, *, person, fingers=False, hangs=False, seed=1, 
     at, normal, _ = sample_vertex_groups(vertices=v, faces=faces, num_samples=samples, num_vertex_samples=min(16_384, samples // 3), vertex_normals=normals_of(v, faces), face_normals=fn, vertex_groups=None, face_mask=None, shuffle=True, same=True)
     at, normal = at.reshape(-1, 3), normal.reshape(-1, 3)
     P, N = (torch.from_numpy(a.astype(np.float32)).to(device) for a in (at, normal))
-    script = Script(t, model.eos, model.tokens_per_skin, person, fingers, hangs)
-    first = [t.bos, t.cls_token_id["vroid"] if person else t.token_id_cls_none]
+    script = Script(t, person, fingers, hangs)
+    first = [t.bos, t.cls_token_id["articulation"]]  # what it was taught of rigged models at large; of "vroid" it finds no spine
 
     class Said(LogitsProcessor):
         def __call__(self, ids, scores):
@@ -148,7 +93,7 @@ def rigged(model, points, faces, *, person, fingers=False, hangs=False, seed=1, 
         embedded = torch.cat([seen, model.transformer.get_input_embeddings()(start)], 1)
         said = model.transformer.generate(
             inputs_embeds=embedded, bos_token_id=t.bos, eos_token_id=model.eos, pad_token_id=t.pad, logits_processor=LogitsProcessorList([Said()]),
-            max_length=2048, top_k=5, top_p=0.95, temperature=1.0, repetition_penalty=1.0 if person else 2.0, num_return_sequences=1, num_beams=beams, do_sample=True,
+            max_length=2048, top_k=5, top_p=0.95, temperature=1.0, num_return_sequences=1, num_beams=beams, do_sample=True,
             return_dict_in_generate=True, output_scores=True,
         )  # fmt: skip
         ids = torch.cat([start[0], said.sequences[0]])
@@ -162,14 +107,14 @@ def rigged(model, points, faces, *, person, fingers=False, hangs=False, seed=1, 
     share = 1 / (far + 1e-6)
     weights = np.einsum("nk,nkj->nj", share / share.sum(1, keepdims=True), skin[near])
     skeleton = made["detokenize_output"]
-    names = list(script.names) + [f"hang {i}" if person else f"bone {i}" for i in range(len(script.names), len(skeleton.joints))]
-    parents = list(skeleton.parents)
-    if person:  # by name, not by who lies nearest
-        of = {n: i for i, n in enumerate(names)}
-        for i, (_, above) in enumerate(BODY + (HANDS if fingers else [])):
-            parents[i] = -1 if above is None else of[above]
+    joints = np.asarray(skeleton.joints)
+    names = list(script.names) + [f"hang {i}" if person else f"bone {i}" for i in range(len(script.names), len(joints))]
+    parents = script.parents + list(skeleton.parents)[len(script.parents):]  # as laid down, not by who lies nearest
+    if person and fingers:
+        order = fingers_in_order(names, joints)
+        joints, weights = joints[order], weights[:, order]
     sure = float(said.sequences_scores[0]) if getattr(said, "sequences_scores", None) is not None else 0.0
-    return names, parents, np.asarray(skeleton.joints) * half + middle, np.clip(weights, 0, None), sure
+    return names, parents, joints * half + middle, np.clip(weights, 0, None), sure
 
 
 def main(root: str, source: str, out: str, told: str) -> None:
@@ -185,8 +130,23 @@ def main(root: str, source: str, out: str, told: str) -> None:
     to_z_up = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])
     points, faces, of = welded(solid.points, solid.faces)
     person = told["body"] == "person"
-    names, parents, joints, weights, sure = rigged(model, points @ to_z_up.T, faces, person=person, fingers=told["fingers"],
-                                                   hangs=told["hangs"], seed=told["seed"])
+    points = points @ to_z_up.T
+    best = None
+    for angle in [0.0] if person else headings(points):
+        turn = np.array([[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+        try:
+            names, parents, joints, weights, sure = rigged(model, points @ turn.T, faces, person=person, fingers=told["fingers"],
+                                                           hangs=told["hangs"], seed=told["seed"])
+        except (RuntimeError, ValueError) as e:  # a skeleton without an end; torch's own want of memory is a RuntimeError, too
+            print(f"turned {np.degrees(angle):.0f}: {str(e)[:200]}", flush=True)
+            why = e
+            continue
+        print(f"turned {np.degrees(angle):.0f}: {len(names)} bones, score {sure:.3f}, {time.time() - began:.0f} s", flush=True)
+        if best is None or sure > best[-1]:
+            best = names, parents, joints @ turn, weights, sure
+    if best is None:
+        raise RuntimeError(f"the model found no skeleton: {str(why)[:300]}")
+    names, parents, joints, weights, sure = best
     human = {n: i for i, n in enumerate(names) if not n.startswith("hang")} if person else None
     out.write_bytes(solid.boned(names, parents, joints @ to_z_up, weights[of], human))
     print(f"{len(names)} bones in {time.time() - began:.0f} s, score {sure:.3f}", flush=True)
