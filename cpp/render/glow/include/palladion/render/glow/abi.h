@@ -29,17 +29,17 @@ struct Body {
 };
 static_assert(sizeof(Body) == 64);
 
-/// What a leaf, a cell or a pair gives off, in 32 numbers while it is summed.
+/// What a leaf, a cell or a pair gives off, in 32 numbers while it is summed; no vector over a border of 16 bytes.
 struct Sum {
   float light[3];  // radiance times area, over its pieces
   float weight;    // the same as one number (ir::kGlowWeights), by which every mean below counts
   float mid[3];
   float area;
+  float normal[3], pad0;
+  float low[3], pad1;
+  float high[3], pad2;
   float spread[6];   // of the places: xx yy zz xy xz yz
-  float normal[3];
   float normals[6];  // the mean of the normals' squares, in that order
-  float low[3], high[3];
-  float pad[3];
 };
 static_assert(sizeof(Sum) == 128);
 /// The same as a place reads it: what is small against the cell's size is kept so, in 16-bit floats. What it sends by direction

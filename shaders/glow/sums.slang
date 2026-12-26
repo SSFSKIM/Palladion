@@ -1,15 +1,18 @@
 // The light of glowing pieces summed up in the cells of a tree (cells/sums.slang), and the sums as places read them.
 #include "cell.slang"
-struct Sum {
+struct Sum {  // no vector over a border of 16 bytes, which Vulkan refuses
     float3 light;     // radiance times area
     float weight;     // the same as one number, by which every mean below counts
     float3 mid;
     float area;
-    float spread[6];  // xx yy zz xy xz yz
     float3 normal;
+    float pad0;
+    float3 low;
+    float pad1;
+    float3 high;
+    float pad2;
+    float spread[6];  // xx yy zz xy xz yz
     float normals[6];
-    float3 low, high;
-    float pad[3];
 };
 #include "../cells/cells.slang"
 Sum* sumsOf() { return (Sum*)g.work->sums; }
