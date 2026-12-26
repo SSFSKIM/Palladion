@@ -21,7 +21,7 @@ from typing import Any, Mapping
 from .blobstore.local import BlobStore, blob_root
 from .blobstore.remote import RemoteError, hydrate, open_remote, push
 from .codes import MaterializerError
-from .config import ConfigError, _remote_from_url
+from .config import ConfigError, _remote_from_url, load_config
 from .core import RETRYABLE, Materializer, Outcome, UsageError
 from .ledger import LedgerSchemaError
 from .formats.lockfile import lock_dir_for
@@ -156,6 +156,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--as", dest="name")
     s.add_argument("--by", required=True)
 
+    s = sub.add_parser("card", help="the machine for the models that we run ourselves (config.json's \"card\")")
+    cs = s.add_subparsers(dest="card_cmd", required=True)
+    cs.add_parser("status", help="which models are ready there, what it is at, its last jobs")
+    c = cs.add_parser("setup", help="bring the programs and the models' files; goes on where it stopped")
+    c.add_argument("--from", dest="others", action="append", default=[], metavar="FOLDER",
+                   help="a folder there that may hold some of the files already")
+    c.add_argument("models", nargs="*", help="only these")
+
     s = sub.add_parser("lock", help="lock directory maintenance")
     ls = s.add_subparsers(dest="lock_cmd", required=True)
     c = ls.add_parser("verify")
@@ -196,6 +204,8 @@ def run(argv: list[str] | None = None) -> int:
 
     if args.cmd == "blob":
         return _blob(args, store, remote, env)  # closes the remote
+    if args.cmd == "card":
+        return _card(args)
     readonly = args.cmd == "plan"
     try:
         with Materializer(home=args.home, store=store, remote=remote, readonly=readonly) as m:
@@ -203,6 +213,24 @@ def run(argv: list[str] | None = None) -> int:
     finally:
         if remote not in ("config", None):
             remote.close()
+
+
+def _card(args: argparse.Namespace) -> int:
+    from .adapters.open_models import Unreachable, card_command
+
+    config = load_config(args.home)
+    if config.card is None:
+        raise ConfigError(f"{config.home / 'config.json'} names no \"card\" (see palladion_materializer/config.py)")
+    try:
+        if args.card_cmd == "setup":
+            card_command(config.card, "setup", [w for o in args.others for w in ("--from", o)] + args.models)
+            return 0
+        said = card_command(config.card, "status", [])
+    except Unreachable as e:
+        print(f"palladion-materializer: {e}", file=sys.stderr)
+        return 1
+    _out(args, said, "\n".join(f"{k:12} {json.dumps(v)}" for k, v in said.items()))
+    return 0
 
 
 def _command(args: argparse.Namespace, m: Materializer) -> int:

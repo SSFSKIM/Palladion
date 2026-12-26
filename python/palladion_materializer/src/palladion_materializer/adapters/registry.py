@@ -16,6 +16,10 @@ def default_adapters(config: Config, store: BlobStore, remote: Any) -> list[Adap
     from .recipes import Recipes
 
     out.append(Recipes(store, config.home))
+    if config.card is not None:
+        from .open_models import OpenModels
+
+        out.append(OpenModels(store, config.card, config.account_label("open")))
     key = config.key_file("openrouter")
     if key is not None:
         from ..relay import Relay

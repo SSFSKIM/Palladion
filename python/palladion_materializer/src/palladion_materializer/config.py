@@ -7,13 +7,24 @@
       "credentials": {"openrouter": "<key file>", "elevenlabs": "<key file>"},
       "relay": {"url": "https://palladion-relay.<subdomain>.workers.dev", "token_file": "<file>"},
       "remote": {"kind": "s3", "bucket": "palladion-blobs", "endpoint": "https://…",
-                 "region": "auto", "access_key_id_file": "…", "secret_access_key_file": "…"}
+                 "region": "auto", "access_key_id_file": "…", "secret_access_key_file": "…"},
+      "card": {"reach": "<ssh's name for a machine>", "folder": "~/palladion-card", "per_hour": "0.64", "unit": "USD",
+               "lanes": [{"kinds": ["image", "skeleton"], "run": "queue --limit {minutes} --share --", "minutes": 15, "card_gb": "6.5"},
+                         {"kinds": ["mesh"], "run": "queue --limit {minutes} --", "minutes": 20}]}
     }
 
 (``endpoint_file`` may stand for ``endpoint``.) A provider's adapter is registered
 only when its key file is configured (``credentials``, or
 ``PALLADION_<PROVIDER>_KEY_FILE``); keys are read from the file at each use. The
 relay: ``PALLADION_RELAY_URL`` and ``PALLADION_RELAY_TOKEN_FILE``.
+
+``card`` is the machine for the models that we run ourselves (``adapters.open_models``; without it they aren't offered).
+``reach`` is ``null`` for this machine; ``folder`` is where the models and the jobs lie there (``palladion-materializer
+card setup`` fills it, about 26 GB); ``per_hour`` and ``unit`` are the machine's price, from which each job's cost is
+booked. A lane is one way of getting at the card, with one worker at most: for which ``kinds``, the command line that
+``run`` puts before it (a queue's, or nothing), how many ``minutes`` it may last, and how many GB of the card it may take
+(``card_gb``, a decimal string or a whole number; all of it when unsaid). ``run``, ``minutes`` and ``card_gb`` beside the others, without ``lanes``, are one
+lane for everything. ``idle_s`` (20) is how long a worker waits for more work, ``poll_s`` (3) how often a job is asked after.
 
 ``remote`` may also be ``{"kind": "dir", "path": "…"}``. The environment overrides
 the file: ``PALLADION_REMOTE`` is ``file:///path``, ``s3://bucket`` (with
@@ -36,8 +47,38 @@ from .codes import LOCK_INVALID
 from .formats.jsonio import loads
 
 
+_KINDS = ("image", "mesh", "skeleton")  # what the models of ``card`` make
+
+
 class ConfigError(Exception):
     """Configuration that cannot be used (exit status 2 at the CLI)."""
+
+
+@dataclass(frozen=True)
+class Lane:
+    """One way of getting at the card."""
+
+    name: str
+    kinds: tuple[str, ...] | None  # None: every kind
+    run: str = ""
+    minutes: int = 30
+    card_gb: float = 0  # 0: all of it
+
+
+@dataclass(frozen=True)
+class Card:
+    """The machine for the models that we run ourselves."""
+
+    reach: str | None
+    folder: str
+    per_hour: str
+    unit: str
+    lanes: tuple[Lane, ...]
+    idle_s: float = 20
+    poll_s: float = 3
+
+    def lane(self, kind: str) -> Lane:
+        return next(lane for lane in self.lanes if lane.kinds is None or kind in lane.kinds)
 
 
 @dataclass(frozen=True)
@@ -47,6 +88,7 @@ class Config:
     remote: Mapping[str, Any] | None
     credentials: Mapping[str, str] = field(default_factory=dict)  # provider -> key file
     relay: Mapping[str, str] | None = None  # {"url", "token_file"}
+    card: Card | None = None
 
     def account_label(self, provider: str) -> str | None:
         """``"<provider>:<label>"`` when a label is configured."""
@@ -93,7 +135,63 @@ def load_config(home: str | os.PathLike[str] | None = None, env: Mapping[str, st
         relay = {"url": env["PALLADION_RELAY_URL"], "token_file": env.get("PALLADION_RELAY_TOKEN_FILE") or (relay or {}).get("token_file", "")}
         if not relay["token_file"]:
             raise ConfigError("PALLADION_RELAY_URL needs PALLADION_RELAY_TOKEN_FILE")
-    return Config(home=home, accounts=dict(accounts), remote=remote, credentials=credentials, relay=relay)
+    return Config(home=home, accounts=dict(accounts), remote=remote, credentials=credentials, relay=relay,
+                  card=_card(doc["card"], str(path)) if doc.get("card") is not None else None)
+
+
+_LANE = {"run": str, "minutes": int, "card_gb": (int, str)}
+
+
+def _card(doc: Any, path: str) -> Card:
+    def bad(why: str) -> ConfigError:
+        return ConfigError(f"{path}: card: {why}")
+
+    def checked(row: Any, where: str, known: Mapping[str, Any], required: tuple[str, ...] = ()) -> dict:
+        if not isinstance(row, dict):
+            raise bad(f"{where} is an object")
+        if unknown := sorted(set(row) - set(known)):
+            raise bad(f"{where} has no {', '.join(unknown)}: {', '.join(known)}")
+        if missing := [k for k in required if k not in row]:
+            raise bad(f"{where} needs {', '.join(missing)}")
+        for k, v in row.items():
+            if isinstance(v, bool) or not isinstance(v, known[k]):
+                raise bad(f"{where}'s {k} can't be {v!r}")
+        return row
+
+    def number(value: Any, what: str, above: float = 0) -> float:
+        try:
+            out = float(value)
+        except ValueError:
+            out = -1.0
+        if not above <= out < 1e6:
+            raise bad(f"{what} can't be {value!r}")
+        return out
+
+    def lane(row: dict, name: str, kinds: tuple[str, ...] | None) -> Lane:
+        return Lane(name, kinds, row.get("run", ""), int(number(row.get("minutes", 30), "minutes", 1)), number(row.get("card_gb", 0), "card_gb"))
+
+    top = {"reach": (str, type(None)), "folder": str, "per_hour": str, "unit": str, "lanes": list,
+           "idle_s": (int, str), "poll_s": (int, str), **_LANE}
+    checked(doc, "it", top, ("reach", "folder", "per_hour", "unit"))
+    if doc["reach"] is not None and (not doc["reach"] or doc["reach"].startswith("-")):
+        raise bad("reach is a name that ssh knows, or null for this machine")
+    number(doc["per_hour"], "per_hour")
+    if "lanes" in doc:
+        if both := sorted(set(doc) & set(_LANE)):
+            raise bad(f"{', '.join(both)} is said by each lane where there are lanes")
+        lanes, covered = [], []
+        for i, row in enumerate(doc["lanes"]):
+            checked(row, f"lanes[{i}]", {"kinds": list, **_LANE}, ("kinds",))
+            if not row["kinds"] or [k for k in row["kinds"] if k not in _KINDS or k in covered or row["kinds"].count(k) > 1]:
+                raise bad(f"lanes[{i}]'s kinds are some of {', '.join(_KINDS)}, each in one lane")
+            covered += row["kinds"]
+            lanes.append(lane(row, "-".join(row["kinds"]), tuple(row["kinds"])))
+        if left := [k for k in _KINDS if k not in covered]:
+            raise bad(f"no lane is for {', '.join(left)}")
+    else:
+        lanes = [lane(doc, "all", None)]
+    return Card(doc["reach"], doc["folder"], doc["per_hour"], doc["unit"], tuple(lanes),
+                number(doc.get("idle_s", 20), "idle_s"), number(doc.get("poll_s", 3), "poll_s"))
 
 
 def _remote_from_url(url: str, env: Mapping[str, str]) -> dict | None:
