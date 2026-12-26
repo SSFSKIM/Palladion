@@ -1079,9 +1079,9 @@ def test_the_finish(tmp_path):
     seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
     assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "left out"
     assert drawn()[1]["finish"]["is"] == "none"
-    # One that begins within the shutter: this frame has none.
+    # One that begins within the shutter: this frame has it at rest.
     seen, record, _ = drawn(options=("--shutter", "4"), comes={"exposure": 3})
-    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "none"
+    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "finish-1" and record["finish"]["exposure"] == 1
     # On PQ what is above white bends by the page's numbers, and where no finish is said it is cut off at the peak.
     pq = ("--output", "pq")
     seen, record, out = drawn(exposure=math.log2(3 / light), options=pq)
