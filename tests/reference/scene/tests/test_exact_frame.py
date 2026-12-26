@@ -1100,9 +1100,9 @@ def test_the_finish(tmp_path):
     caption = lambda: square((0.2, 0.6, 0.4)).fix_in_frame()
     seen, _, _ = drawn(caption, exposure=-3)
     assert np.allclose(seen[9, 16], [.2, .6, .4], atol=1e-5) and np.allclose(seen[0, 0], encoded(light / 8), atol=1e-4)
-    # Half a black that is fixed to the frame, over a lamp of four times white: under the bend where the finish is at rest, else over it.
+    # Half a black that is fixed to the frame, over a lamp of four times white: over the bend in a scene that has a finish at some time, also as it begins.
     dark = lambda: P.VGroup(square((1, 1, 1)).set_brightness(4), square((0, 0, 0), .5, "dark").fix_in_frame())
-    assert np.allclose(drawn(dark, comes={"saturation": 1.5})[0][9, 16], encoded(4) / 2, atol=1e-3)  # as it begins
+    assert np.allclose(drawn(dark, comes={"saturation": 1.5})[0][9, 16], .5, atol=1e-3)  # as it begins
     assert np.allclose(drawn(dark, saturation=1.0001)[0][9, 16], .5, atol=1e-3)
     # A frame in two parts, finished together: the same as whole, as far as the points of the two are the same.
     whole, _, _ = drawn(caption, bloom=1, bloom_from=.1, halation=1)
