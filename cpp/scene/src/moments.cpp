@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <type_traits>
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -572,31 +573,46 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
       is.at = mix(a.at, b.at, .5);
       is.radius = mix(a.radius, b.radius, .5), is.angle = mix(a.angle, b.angle, .5), is.softness = mix(a.softness, b.softness, .5);
     }
-    Coloured light;
-    for (std::size_t k = 0; k < *all; ++k) light.add(value.at(k).color, value.at(k).strength);
+    Coloured light, parts;
+    for (std::size_t k = 0; k < *all; ++k) light.add(value.at(k).color, value.at(k).strength), parts.add({value.at(k).specular, value.at(k).diffuse, 0}, value.at(k).strength);
     is.color = value.values.size() == 1 ? value.at(0).color : light.mean(is.color);
+    if (value.values.size() > 1) {
+      const Vec3 part = parts.mean({is.specular, is.diffuse, 0});
+      is.specular = part[0], is.diffuse = part[1];
+    }
     is.strength = float(light.light / double(*all));
     lamp.value = {{is}, {}};
   }
-  const auto mean = [&](const auto& of, auto... part) {  // of colours at each step
-    std::remove_cvref_t<decltype(of.at(0))> is = of.at(0);
-    const auto one = [&](auto field) {
-      std::array<double, 3> sum{};
-      for (std::size_t k = 0; k < *all; ++k)
-        for (std::size_t c = 0; c < 3; ++c) sum[c] += (of.at(k).*field)[c];
-      for (std::size_t c = 0; c < 3; ++c) (is.*field)[c] = float(sum[c] / double(*all));
-    };
-    (one(part), ...);
+  // Of all the numbers at each step. What a surface mirrors is another than its matte part gets at every step, or at none.
+  const auto mean = [&]<class V>(const Within<V>& of, const auto& apart) {
+    static_assert(std::is_trivially_copyable_v<V> && sizeof(V) % sizeof(float) == 0);
+    std::vector<double> sum(sizeof(V) / sizeof(float));
+    std::vector<float> one(sum.size());
+    for (std::size_t k = 0; k < *all; ++k) {
+      const V v = apart(of.at(k));
+      std::memcpy(one.data(), &v, sizeof v);
+      for (std::size_t n = 0; n < sum.size(); ++n) sum[n] += one[n];
+    }
+    std::ranges::transform(sum, one.begin(), [&](double x) { return float(x / double(*all)); });
+    V is;
+    std::memcpy(&is, one.data(), sizeof is);
     return is;
   };
-  hold(scene->sky, std::max(from.sky.values.size(), scene->sky.values.size()), [&] { return mean(from.sky, &SkyValue::overhead, &SkyValue::horizon, &SkyValue::ground); });
-  hold(scene->fill, std::max(from.fill.values.size(), scene->fill.values.size()), [&] {
-    FillValue is = mean(from.fill, &FillValue::color);
-    Coloured lean;
-    for (std::size_t k = 0; k < *all; ++k) lean.add(from.fill.at(k).lean, double(from.fill.at(k).color[0]) + from.fill.at(k).color[1] + from.fill.at(k).color[2]);
-    is.lean = lean.mean(is.lean);
-    return is;
+  const auto as_said = [](const auto& v) { return v; };
+  const bool sky_apart = std::ranges::any_of(from.sky.values, [](const SkyValue& v) { return v.apart != 0; }), fill_apart = std::ranges::any_of(from.fill.values, [](const FillValue& v) { return v.apart != 0; });
+  hold(scene->sky, std::max(from.sky.values.size(), scene->sky.values.size()), [&] {
+    return mean(from.sky, [&](SkyValue v) {
+      if (sky_apart && v.apart == 0) v.mirrored = {v.overhead, v.horizon, v.ground}, v.apart = 1;
+      return v;
+    });
   });
+  hold(scene->fill, std::max(from.fill.values.size(), scene->fill.values.size()), [&] {
+    return mean(from.fill, [&](FillValue v) {
+      if (fill_apart && v.apart == 0) v.mirrored = v.color, v.apart = 1;
+      return v;
+    });
+  });
+  hold(scene->sent.light, std::max(from.sent.light.values.size(), scene->sent.light.values.size()), [&] { return mean(from.sent.light, as_said); });
   if (from.picture && (from.picture->value.values.size() > 1 || scene->picture->value.values.size() > 1)) {
     const auto there = [](const PictureValue& v) { return v.turn != std::array<float, 9>{}; };
     const Within<PictureValue>& value = from.picture->value;
@@ -608,7 +624,7 @@ std::shared_ptr<const FrameDescription> with_still_light(const FrameDescription&
       const Mat4 m = narrow(Between(wide(in_space(a.turn)), wide(in_space(b.turn))).at(8));
       is.turn = {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
     }
-    is.color = mean(value, &PictureValue::color).color;
+    is.color = mean(value, as_said).color;
     own = {{is}, {}};
   }
   scene->hash = scene3_hash(*scene);

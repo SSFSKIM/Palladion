@@ -303,6 +303,7 @@ TEST(StillLight, IsTheMeanOfEveryStep) {
     Vec3d origin;
     Within<LampValue> ball;
     Within<PictureValue> picture;
+    Within<ir::SentValue> sent;
   };
   const auto frame = [&](const Of& of) {
     DescriptionBuilder b;
@@ -317,30 +318,38 @@ TEST(StillLight, IsTheMeanOfEveryStep) {
     b.sky(of.sky), b.fill(of.fill);
     SkyPicture picture;
     picture.image.bytes[0] = 7, picture.value = of.picture;
+    b.sent({.places = {{0, 0, 0}, {1, 0, 0}}, .reaches = {1, 1}, .light = of.sent});
     b.sky(picture);
     return b.finish();
   };
-  const auto ball = [](float x, float radius, float strength) { return LampValue{{0, 0, 1}, {}, {1, 1, 1}, strength, {x, 0, 3}, radius, radius + 1, radius / 2}; };
+  const auto ball = [](float x, float radius, float strength, float specular = 1) { return LampValue{{0, 0, 1}, {}, {1, 1, 1}, strength, {x, 0, 3}, radius, radius + 1, radius / 2, specular}; };
   const auto round = [](double a) {
     const float c = float(std::cos(a)), s = float(std::sin(a));
     return std::array<float, 9>{c, s, 0, -s, c, 0, 0, 0, 1};
+  };
+  const auto sent = [](float much) {
+    ir::SentValue v;
+    v.at[1][2][0] = much;
+    return v;
   };
   const LampValue east{{1, 0, 0}, {}, {1, 0, 0}, 1}, north{{0, 1, 0}, {}, {0, 1, 0}, 3};
   // The sky flashes at the fourth of the eight steps alone, which neither moment sees.
   const auto two = frame({.sun = {{east, north}, {0, 1}},
                           .panel = {{{{}, turned(0, 2), {1, 1, 1}, 4}, {{}, turned(1, 4), {1, 1, 1}, 4}}, {0, 1}},
                           .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}}, {}},
-                          .fill = {{{{1, 1, 1}, {1, 0, 0}}, {{3, 3, 3}, {0, 0, 1}}}, {0, 1}},
+                          .fill = {{{{1, 1, 1}, {0, 0, 1}, 1}, {{3, 3, 3}}}, {0, 1}},
                           .origin = {10, 0, 0},
-                          .ball = {{ball(1, .25f, 10), ball(3, .75f, 10)}, {0, 1}},
-                          .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}}, {0, 1}}});
+                          .ball = {{ball(1, .25f, 10, 2), ball(3, .75f, 10, 0)}, {0, 1}},
+                          .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}}, {0, 1}},
+                          .sent = {{sent(2), sent(4)}, {0, 1}}});
   const auto every = frame({.sun = {{east, north}, {0, 0, 0, 0, 1, 1, 1, 1}},
                             .panel = {{{{}, turned(-.25, 1.5f), {1, 1, 1}, 4}, {{}, turned(1.25, 4.5f), {1, 1, 1}, 4}}, {0, 0, 0, 0, 1, 1, 1, 1}},
                             .sky = {{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}, {{9, 0, 0}, {10, 0, 0}, {11, 0, 0}}}, {0, 0, 0, 1, 0, 0, 0, 0}},
-                            .fill = {{{{1, 1, 1}, {1, 0, 0}}, {{3, 3, 3}, {0, 0, 1}}}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .fill = {{{{1, 1, 1}, {0, 0, 1}, 1}, {{3, 3, 3}}}, {0, 0, 0, 0, 1, 1, 1, 1}},
                             .origin = {12, 0, 0},
-                            .ball = {{ball(-1, .25f, 10), ball(1, .75f, 30)}, {0, 0, 0, 0, 1, 1, 1, 1}},
-                            .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}, {{11, 1, 1}, round(.6)}}, {0, 0, 0, 1, 1, 1, 1, 2}}});
+                            .ball = {{ball(-1, .25f, 10, 2), ball(1, .75f, 30, 0)}, {0, 0, 0, 0, 1, 1, 1, 1}},
+                            .picture = {{{{1, 1, 1}, round(.2)}, {{3, 1, 1}, round(.6)}, {{11, 1, 1}, round(.6)}}, {0, 0, 0, 1, 1, 1, 1, 2}},
+                            .sent = {{sent(2), sent(4)}, {0, 0, 0, 0, 1, 1, 1, 1}}});
   const auto one = with_still_light(*two, *every);
   const Scene3& s = *one->scene3;
   EXPECT_EQ(light_steps(s), 1u);
@@ -366,7 +375,11 @@ TEST(StillLight, IsTheMeanOfEveryStep) {
   EXPECT_EQ(s.sky.at(0).overhead, (Vec3{2, 0, 0}));
   EXPECT_EQ(s.sky.at(0).ground, (Vec3{4, 0, 0}));
   EXPECT_EQ(s.fill.at(0).color, (Vec3{2, 2, 2}));
-  EXPECT_EQ(s.fill.at(0).lean, (Vec3{.25f, 0, .75f}));
+  EXPECT_EQ(s.fill.at(0).mirrored, (Vec3{1.5f, 1.5f, 2})) << "of a step that says nothing of it, what the matte part gets";
+  EXPECT_EQ(s.fill.at(0).apart, 1);
+  EXPECT_EQ(s.sky.at(0).apart, 0);
+  EXPECT_EQ(s.sent.light.at(0).at[1][2][0], 3);
+  EXPECT_EQ(bulb.specular, .5f) << "by how much light each step is of";
   EXPECT_EQ(s.hash, scene3_hash(s));
   EXPECT_NE(one->digest, two->digest);
   EXPECT_EQ(with_still_light(*one, *one)->digest, one->digest) << "one that holds still is as it was";
