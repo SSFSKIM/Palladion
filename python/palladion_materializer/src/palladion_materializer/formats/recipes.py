@@ -35,7 +35,8 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     #   faced false     finds that angle, within 35 of the one told or, where that is clearly better, of its opposite, by the plane
     #                   it is most alike on both sides of;
     #   level "none"    "rest" stands it on its widest foot, "flat" lays it the way it is thinnest (a boat, a tray).
-    # What is mended, before anything else:
+    # What is mended, before anything else, in a mesh as generators give them; one that says more than a picture for each of its
+    # colour, roughness, relief and glow is left as it came (``recipes.thin.meant``):
     #   faces true      triangles there twice, or turned over;
     #   holes "0.02"    closes holes up to so wide, as a share of its size; "0" none;
     #   shells true     leaves out what lies inside and nobody sees (never of a thing with bones or shapes);

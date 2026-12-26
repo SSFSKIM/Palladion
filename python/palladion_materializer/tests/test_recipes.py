@@ -11,6 +11,7 @@ from PIL import Image
 
 from palladion_materializer import recipes
 from palladion_materializer.formats.recipes import DEFAULT
+from palladion_materializer.standins import standin
 from palladion_materializer.recipes import thing
 from palladion_materializer.recipes.bake import Worn, encoded
 from palladion_materializer.recipes.crossing import crossings
@@ -120,7 +121,7 @@ def worn(g, name, uv):
     use = m[name] if name in m else m["pbrMetallicRoughness"][name]
     p = pixels(g, g.doc["textures"][use["index"]]["source"])
     means = "paint" if "Color" in name else "normal" if name == "normalTexture" else "data"
-    return Worn(p, 0, np.eye(2, 3), (33071, 33071), means).at(uv)
+    return Worn(p, 0, (33071, 33071), means).at(uv)
 
 
 def mean(values, faces):
@@ -451,6 +452,166 @@ def test_the_same_mesh_gives_the_same_bytes(tmp_path):
     assert a == b
 
 
+def test_what_is_narrower_than_a_point_of_its_picture_wears_its_own_colour(tmp_path):
+    """Needles beside a ball that needs few points: each is a piece of the layout with none of the picture's points over it."""
+    needles = [box((x, y, 1.02), (x + 0.3, y + 0.002, 1.022)) for x in (-0.6, -0.2, 0.2) for y in np.linspace(-0.6, 0.6, 9)]
+    p, f, _ = ball(32)
+    p, f = joined((p, f[np.linalg.norm(p[f].mean(1) - (0, -1, 0), axis=1) > 0.05]), *needles)  # a hole has it laid out anew
+    colours = np.where(np.arange(len(p))[:, None] < len(p) - 8 * len(needles), (0.0, 0, 1), (1.0, 0, 0))
+    done, g = made(tmp_path / "job", file(tmp_path / "in.glb", {"points": p, "faces": f, "colours": colours}), holes="0.05")
+    d = one(g)
+    red = d.points[d.faces][:, :, 2].min(1) > 0.99
+    uv = g.table(d.primitive["attributes"]["TEXCOORD_0"]).astype(float)[d.faces]
+    assert red.sum() == 12 * len(needles) and done["media"]["pictures"][0]["width"] < 400
+    for share in np.random.default_rng(0).dirichlet((0.5, 0.5, 0.5), 8):
+        got = worn(g, "baseColorTexture", np.einsum("k,nkd->nd", share, uv))[:, :3]
+        assert np.abs(got - np.where(red[:, None], (1, 0, 0), (0, 0, 1))).max() < 0.02
+
+
+def test_all_that_wears_a_material_gets_a_new_layout_or_none(tmp_path):
+    p, f, uv, picture = painted_ball(32)
+    open_ = f[np.linalg.norm(p[f].mean(1) - unit(np.array([0.2, 0.1, 1.0])), axis=1) > 0.05]
+    parts = [{"points": p + at, "faces": h, "normals": p, "uv": uv, "material": 0} for at, h in (((0, 0, 0), open_), ((3, 0, 0), f))]
+    source = file(tmp_path / "in.glb", *parts, pictures=[picture], materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}])
+    done, g = made(tmp_path / "job", source, {"extent": ["5", "2", "2"]}, holes="0.05")
+    assert "holes closed" in done["tools"]["mended"]
+    for d in g.drawn():
+        middle = mean(d.points, d.faces) - (d.points.min(0) + d.points.max(0)) / 2
+        got = worn(g, "baseColorTexture", mean(g.table(d.primitive["attributes"]["TEXCOORD_0"]).astype(float), d.faces))[:, :3]
+        assert np.quantile(np.abs(got - coloured(unit(middle))).max(1), 0.98) < 0.05
+
+
+def test_a_small_piece_of_another_material_is_not_lost_when_much_is_thinned(tmp_path):
+    lamp = ball(6, 0.01, (0, 0, 1.0))[:2]
+    source = file(tmp_path / "in.glb", *(dict(points=p, faces=f, material=i) for i, (p, f) in enumerate((ball(64)[:2], lamp))),
+                  materials=[{"name": "clay"}, {"name": "light", "emissiveFactor": [1, 1, 1]}],
+                  more=lambda g: (g.doc["meshes"][0]["primitives"].extend(g.doc["meshes"].pop()["primitives"]), g.doc["nodes"].pop(), g.doc["scenes"][0]["nodes"].pop()))
+    done, g = made(tmp_path / "job", source, limits(400))
+    assert done["media"]["triangles"] <= 400 and {g.doc["materials"][d.primitive["material"]]["name"] for d in g.drawn()} == {"clay", "light"}
+
+
+def test_what_was_turned_over_has_its_normals_with_it_when_it_is_thinned_on_its_own_layout(tmp_path):
+    p, f, uv = ball(48)
+    done, g = made(tmp_path / "job", file(tmp_path / "in.glb", {"points": p, "faces": f[:, ::-1], "normals": -p, "uv": uv}), limits(3000), layout="own")
+    d = one(g)
+    assert "turned over" in done["tools"]["mended"] and done["media"]["triangles"] <= 3000
+    assert (dot(mean(g.table(d.primitive["attributes"]["NORMAL"]).astype(float), d.faces), unit(d.points[d.faces].mean(1))) > 0.9).all()
+
+
+def test_two_parts_keep_the_faces_that_they_have_in_common(tmp_path):
+    p, f = box(*CUBE)
+    done, _ = made(tmp_path / "job", file(tmp_path / "in.glb", *(dict(points=p, faces=f, name=n) for n in ("lid", "pot"))))
+    assert [q["triangles"] for q in done["media"]["parts"]] == [12, 12]
+
+
+# --- somebody's work -------------------------------------------------------------------------------
+
+
+def _tinted(g):
+    g.doc["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = g.put(np.zeros((len(g.table(0)), 3), "f4"))
+
+
+def _moved(g):
+    g.doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["extensions"] = {"KHR_texture_transform": {"scale": [-1, 1]}}
+
+
+def _coated(g):
+    g.doc["materials"][0]["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": 1, "clearcoatNormalTexture": {"index": 0, "scale": 0.5}}}
+
+
+def _squares(g):
+    g.doc["samplers"] = [{"magFilter": 9728}]
+    g.doc["textures"][0]["sampler"] = 0
+
+
+def _twice(g):
+    g.doc["nodes"].append({"name": "twin", "mesh": 0, "translation": [3, 0, 0]})
+    g.doc["scenes"][0]["nodes"].append(1)
+
+
+@pytest.mark.parametrize("more, why", [(_tinted, "tinted"), (_moved, "moves its picture"), (_coated, "clearcoatNormalTexture"), (_squares, "squares"), (_twice, "several places")])
+def test_a_mesh_that_says_more_than_a_generator_does_keeps_its_layout_and_its_materials(tmp_path, more, why):
+    p, f, uv, picture = painted_ball(48)
+    inner = ball(8, 0.5)[:2]  # hidden, and left
+    points, faces = joined((p, f), inner)
+    source = file(tmp_path / "in.glb", {"points": points, "faces": faces, "uv": np.concatenate([uv, np.zeros((len(inner[0]), 2))]), "material": 0},
+                  pictures=[picture], materials=[{"name": "skin", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}], more=more)
+    done, g = made(tmp_path / "job", source, limits(9000))
+    was = Glb.read(source)
+    assert why in done["tools"]["left"] and "mended" not in done["tools"] and 6000 < done["media"]["triangles"] <= 9000
+    assert g.doc["materials"] == was.doc["materials"] and g.picture(0) == was.picture(0)
+    d = next(g.drawn())
+    assert np.linalg.norm(d.points[d.faces].mean(1) - d.points.mean(0), axis=1).min() < 0.6
+    q, got = (g.table(d.primitive["attributes"][k]).astype(float) for k in ("POSITION", "TEXCOORD_0"))
+    out = np.linalg.norm(q, axis=1) > 0.9
+    assert np.abs(Worn(picture, 0, (33071, 33071), "paint").at(got[out]) - coloured(unit(q[out]))).max() < 0.05
+
+
+def test_a_mesh_is_measured_with_its_copies_and_in_the_shape_that_it_is_saved_with(tmp_path):
+    p, f = box((0, 0, 0), (1, 1, 1))
+
+    def more(g):
+        g.doc["nodes"][0]["extensions"] = {"EXT_mesh_gpu_instancing": {"attributes": {
+            "TRANSLATION": g.put(np.array([[0, 0, 0], [4, 0, 0]], "f4")), "SCALE": g.put(np.array([[1, 1, 1], [1, 2, 1]], "f4"))}}}
+        g.doc["meshes"][0]["primitives"][0]["targets"] = [{"POSITION": g.put((p[:, 1:2] * (0, 1, 0)).astype("f4"))}]
+        g.doc["meshes"][0]["weights"] = [0.5]
+
+    source = file(tmp_path / "in.glb", {"points": p, "faces": f}, more=more)
+    media = measure(source)
+    assert (media["extent"], media["triangles"]) == (["5", "1", "3"], 24)
+    assert made(tmp_path / "job", source, {"extent": ["9", "9", "6"]})[0]["media"]["extent"] == ["10", "2", "6"]
+    assert "the limit is 20" in run(tmp_path / "job", source, limits(20))["reason"]
+
+
+# --- pictures and tables ---------------------------------------------------------------------------
+
+
+def _webp(pixels):
+    out = io.BytesIO()
+    Image.fromarray(pixels).save(out, "WEBP", lossless=True)
+    return out.getvalue()
+
+
+def test_the_picture_that_is_drawn_is_the_one_that_is_measured_and_made_smaller(tmp_path):
+    p, f, uv = ball(4)
+
+    def more(g):
+        g.doc["images"].append({"bufferView": g.hold(_webp(np.full((64, 64, 3), 200, "u1"))), "mimeType": "image/webp"})
+        g.doc["textures"][0]["extensions"] = {"EXT_texture_webp": {"source": 1}}
+
+    source = file(tmp_path / "in.glb", {"points": p, "faces": f, "uv": uv, "material": 0}, pictures=[np.zeros((8, 8, 3), "u1")],
+                  materials=[{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}], more=more)
+    assert measure(source)["pictures"][0]["width"] == 64
+    done, g = made(tmp_path / "job", source, limits(9000, 32))
+    assert done["media"]["pictures"][0]["width"] == 32 and (pixels(g) == 200).all() and len(g.doc["images"]) == 1
+
+
+def test_a_picture_that_goes_on_over_its_side_counts_whole_and_one_worn_in_two_ways_is_not_made_smaller(tmp_path):
+    p, f, _ = ball(4)
+    half = np.zeros((64, 64, 3), "u1")
+    half[:, 32:] = 255
+    use = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}
+    source = file(tmp_path / "in.glb", {"points": p, "faces": f, "uv": np.stack([1.1 + 0.1 * p[:, 0], 0.5 + 0.1 * p[:, 1]], 1), "material": 0}, pictures=[half],
+                  materials=[use], more=lambda g: (g.doc.update(samplers=[{"wrapS": 33071, "wrapT": 33071}]), g.doc["textures"][0].update(sampler=0)))
+    got = pixels(made(tmp_path / "job", source, limits(9000, 16))[1])
+    assert (got[:, 9:] == 255).all() and (got[:, :7] == 0).all()
+    use["pbrMetallicRoughness"]["metallicRoughnessTexture"] = {"index": 0}
+    source = file(tmp_path / "two.glb", {"points": p, "faces": f, "uv": p[:, :2] * 0.4 + 0.5, "material": 0}, pictures=[half], materials=[use])
+    assert "worn as data and as paint" in run(tmp_path / "job", source, limits(9000, 16))["reason"]
+
+
+def test_the_packed_copy_of_a_table_goes_with_the_places_that_it_names(tmp_path):
+    p, f, _ = ball(4)
+
+    def more(g):
+        g.doc["meshes"][0]["primitives"][0]["extensions"] = {"KHR_draco_mesh_compression": {"bufferView": g.hold(b"old"), "attributes": {"POSITION": 0}}}
+        g.doc["bufferViews"][0]["extensions"] = {"EXT_meshopt_compression": {"buffer": 0, "byteOffset": 9, "byteLength": 9}}
+        g.doc["extensionsUsed"] = ["KHR_draco_mesh_compression", "EXT_meshopt_compression"]
+
+    _, g = made(tmp_path / "job", file(tmp_path / "in.glb", {"points": p, "faces": f}, more=more))
+    assert "compression" not in json.dumps(g.doc) and len(g.doc["bufferViews"]) == 2
+
+
 # --- how it stands ---------------------------------------------------------------------------------
 
 
@@ -503,6 +664,36 @@ def test_a_thing_fits_into_its_room_and_touches_it(tmp_path):
     source = file(tmp_path / "in.glb", dict(zip(("points", "faces"), box((0, 0, 0), (1, 2, 4)))))  # wide, high, deep in the file
     done, _ = made(tmp_path / "job", source, {"exact": "room", "extent": ["3", "2", "3"]})
     assert done["media"]["extent"] == ["0.5", "2", "1"]
+
+
+def _places(g):
+    """Each node of the scene in the engine's axes, the thing's own by its room's corners."""
+    at = {n["name"]: (m[0, 3], -m[2, 3], m[1, 3]) for _, n, m in g.nodes()}
+    low, high = g.box()
+    return at, [(low[0], -high[2], low[1]), (high[0], -low[2], high[1])]
+
+
+@pytest.mark.parametrize("origin", ["ground", "middle", "top", "part:hook", "part:kettle"])
+def test_it_takes_its_stand_ins_place_with_the_points_that_its_author_named(tmp_path, origin):
+    form = {"extent": ["1", "2", "4"], "origin": origin, "parts": [{"name": "kettle"}, *({"name": n, "box": [at, at]} for n, at in (
+        ("hook", ["0.1", "0.2", "3"]), ("foot", ["-0.3", "0", "0"])))]}
+    (tmp_path / "standin.glb").write_bytes(standin({**FORM, **form}))
+    parts = [dict(zip(("points", "faces"), box(*b)), name=n) for n, b in (("body", ((2, 0, 0), (3, 3, 2))), ("lid", ((2, 3, 0), (3, 4, 2))))]
+    _, g = made(tmp_path / "job", file(tmp_path / "in.glb", *parts), form)
+    (at, corners), (there, room_) = _places(g), _places(Glb.read(tmp_path / "standin.glb"))
+    assert np.allclose(corners, room_, atol=1e-5) and all(np.allclose(at[k], there[k], atol=1e-5) for k in ("hook", "foot"))
+    assert g.doc["nodes"][g.roots()[0]]["name"] == "kettle" and {"body", "lid"} < set(at)
+
+
+def test_a_part_that_moves_must_be_in_the_file_and_may_be_the_origin(tmp_path):
+    parts = [dict(zip(("points", "faces"), box(*b)), name=n) for n, b in (("body", ((0, 0, 0), (1, 1, 1))), ("lid", ((0, 1, 0), (1, 2, 1))))]
+    source, form = file(tmp_path / "in.glb", *parts), {"parts": [{"name": "lid", "moves": True}], "origin": "part:lid"}
+    _, g = made(tmp_path / "job", source, form)
+    assert np.allclose(g.box(), [(-.5, -1.5, -.5), (.5, .5, .5)]) and g.doc["nodes"][g.roots()[0]]["name"] == "thing"
+    _, g = made(tmp_path / "job", source, {"parts": [{"name": "pot"}, *form["parts"]]})
+    assert g.doc["nodes"][g.roots()[0]]["name"] == "pot"
+    one_ = file(tmp_path / "one.glb", parts[0])
+    assert "no part named 'lid'" in run(tmp_path / "job", one_, form)["reason"]
 
 
 # --- crossing itself -------------------------------------------------------------------------------

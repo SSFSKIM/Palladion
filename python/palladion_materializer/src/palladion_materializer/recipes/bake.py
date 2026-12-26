@@ -62,7 +62,6 @@ class Worn(NamedTuple):
 
     pixels: np.ndarray
     uv_set: int
-    move: np.ndarray  # (2, 3): from the mesh's coordinates to the picture's
     wrap: tuple[int, int]
     means: str
     strength: float = 1.0
@@ -75,7 +74,6 @@ class Worn(NamedTuple):
     def at(self, uv: np.ndarray) -> np.ndarray:
         """Its values there, linear, a column a channel, each between the four points about the place."""
         h, w = self.pixels.shape[:2]
-        uv = uv @ self.move[:, :2].T + self.move[:, 2]
         x, y = uv[:, 0] * w - 0.5, uv[:, 1] * h - 0.5
         i, j = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
         fx, fy = (x - i).astype(np.float32)[:, None], (y - j).astype(np.float32)[:, None]
@@ -156,6 +154,32 @@ def covered(uv: np.ndarray, faces: np.ndarray, width: int, height: int, part: in
         return x, row, t, second, third
 
     return [partial(points, i, j) for i, j in zip(cuts, cuts[1:]) if count[i:j].any()]
+
+
+def _rim(uv: np.ndarray, faces: np.ndarray, free: np.ndarray) -> tuple:
+    """The points of a picture that a place on the triangles still takes in, though none lies over their middles (``free``), each
+    with the nearest place on the edge of its own piece of the layout: what ``covered`` gives. A piece that is narrower than a
+    point has only these."""
+    height, width = free.shape
+    ends = np.sort(np.stack([faces, np.roll(faces, -1, 1)], 2).reshape(-1, 2), 1)
+    _, first, many = np.unique(ends[:, 0] * len(uv) + ends[:, 1], return_index=True, return_counts=True)
+    t, k = np.divmod(first[many == 1], 3)
+    a, b = uv[faces[t, k]], uv[faces[t, (k + 1) % 3]]
+    steps = np.ceil(np.abs(b - a).max(1) * 4).astype(np.int64) + 1
+    of = np.repeat(np.arange(len(t)), steps + 1)
+    along = (np.arange(len(of)) - np.repeat(np.cumsum(steps + 1) - steps - 1, steps + 1)) / steps[of]
+    q = a[of] * (1 - along[:, None]) + b[of] * along[:, None]
+    x, y = (np.floor(q[:, i, None] - 0.5).astype(np.int64) + np.array(d) for i, d in ((0, (0, 1, 0, 1)), (1, (0, 0, 1, 1))))
+    of, far = np.repeat(np.arange(len(q)), 4), ((x + 0.5 - q[:, :1]) ** 2 + (y + 0.5 - q[:, 1:]) ** 2).ravel()
+    x, y = x.ravel(), y.ravel()
+    keep = np.flatnonzero((x >= 0) & (y >= 0) & (x < width) & (y < height))
+    keep = keep[free[y[keep], x[keep]]]
+    keep = keep[np.argsort(far[keep], kind="stable")]
+    keep = keep[np.unique(y[keep] * width + x[keep], return_index=True)[1]]
+    edge, along = np.repeat(np.arange(len(t)), steps + 1)[of[keep]], along[of[keep]]
+    share = np.zeros((len(keep), 3))
+    share[np.arange(len(keep)), k[edge]], share[np.arange(len(keep)), (k[edge] + 1) % 3] = 1 - along, along
+    return x[keep], y[keep], t[edge], share[:, 1], share[:, 2]
 
 
 def _mixed(corners: np.ndarray, second: np.ndarray, third: np.ndarray) -> np.ndarray:
@@ -258,6 +282,7 @@ def painted(pairs: list[tuple[Rich, Thin, float]], worn: list[Worn], bumps: Worn
             if not len(x):
                 return
             c = thin.faces[t]
+            second, third = (v * 0.998 + 0.002 / 3 for v in (second, third))  # a ray from the very edge may go by it
             p, n = _mixed(thin.points[c], second, third), unit(_mixed(thin.normals[c], second, third))
             f, s, r = beside(p, n)
             texel = y // times * width + x // times
@@ -291,6 +316,8 @@ def painted(pairs: list[tuple[Rich, Thin, float]], worn: list[Worn], bumps: Worn
 
         parts = covered(thin.uv * (width * times, height * times), thin.faces, width * times, height * times)
         in_parts(lambda s: [some(p) for p in parts[s]], len(parts), 1)
+        x, y, *rest = _rim(thin.uv * (width, height), thin.faces, lay.reshape(height, width) == 0)
+        some(lambda: (x * times, y * times, *rest))
     fill, everywhere = _spread(paint.reshape(height, width) > 0), _spread(lay.reshape(height, width) > 0)
     out = []
     for w, s in zip(worn, sums):

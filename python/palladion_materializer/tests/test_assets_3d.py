@@ -96,7 +96,7 @@ def test_a_chain_goes_from_words_to_a_thing_with_two_approvals(env):
     assert held["people/nurse/picture"]["provenance"]["attempts"] == 3  # the first was picked, and the cap has had three
     assert entry["key"] == made_key(entry["recipe"], entry["form"], entry["inputs"])
     assert entry["inputs"][0]["blob"] == held["people/nurse/mesh"]["blob"]
-    assert entry["media"]["extent"][2] == "1.7" and entry["media"]["parts"][0]["name"] == "nurse"
+    assert entry["media"]["extent"][2] == "1.7" and entry["media"]["parts"][0]["name"] == "mock"  # the file's own nodes keep their names
     before = tree(lock)
     assert outcomes(env.materialize(m, lock))["people/nurse"]["outcome"] == "locked"
     assert tree(lock) == before and len(env.calls()) == 4
