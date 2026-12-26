@@ -247,6 +247,14 @@ def test_who_sits_down_has_weight(file):  # noqa: F811
     assert hand[1, 1] < hip[1, 1] - .1 and hand[1, 2] > hip[1, 2] and np.allclose(hand[0], hand[2], atol=1e-6)
 
 
+def test_where_one_who_rose_is_can_be_asked(file):  # noqa: F811
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    s.add(girl)
+    was = girl["head"].get_center()
+    s.play(P.Act(girl, {0: {"hips": {"at": (0, .3, .45)}}, (.8, 1.8): {"hips": {"at": None}}}))
+    assert np.allclose(girl["head"].get_center(), was, atol=5e-3)
+
+
 def test_who_rises_draws_a_foot_back_before_it_leans(file):  # noqa: F811
     F = Figure(file)
     A = F.act({0: {"hips": {"at": (0, .3956, .5)}}, (2, 3): {"hips": {"at": None}}}, alive=0, seconds=5)

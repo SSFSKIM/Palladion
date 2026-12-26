@@ -220,7 +220,7 @@ class Figure:
                 values["face", ("number", k)] = values.get(("face", ("number", k)), 0.0) + v
         bows, sinks = 0.0, 0.0
         if ("hips", ("bows",)) in values:
-            bows, sinks = full(values["hips", ("bows",)]), full(values["hips", ("sinks",)])
+            bows, sinks = full(values["hips", ("bows",)]), full(values.get(("hips", ("sinks",)), 0.0))
         elif sits is not None and "foot" in c.body:
             bows = 4 * np.clip(sits, 0.0, 1.0) * (1 - np.clip(sits, 0.0, 1.0))
         if ("hips", ("readies",)) in values:
