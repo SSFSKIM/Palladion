@@ -27,6 +27,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import FormLamp, FormLight, Group, Tracker
+from palladion.core.nodes import SoftPicture, _Paint
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir import schema_fb as fb
@@ -376,10 +377,21 @@ def _hold_the_rest(core) -> None:
     stack = [core.root]
     while stack:
         for c in stack.pop().children:
-            if id(c) in around:
+            if id(c) in around or _shows_another(c):
                 stack.append(c)
-            elif not (c.smears or c.casts is not None or isinstance(c, Tracker)) and c.shown_frame is None and _changes(c):
+            elif not (c.smears or c.casts is not None or isinstance(c, (Tracker, _Paint))) and c.shown_frame is None and _changes(c):
                 c.shown_frame = lambda k: k
+
+
+def _shows_another(node) -> bool:
+    """Whether it draws a picture of something that lies outside of it, a shadow on the ground: that is drawn as it stands, at no other time."""
+    inside, pictures, stack = set(), [], [node]
+    while stack:
+        n = stack.pop()
+        inside.add(id(n))
+        pictures += [n.source] if isinstance(n, SoftPicture) else []
+        stack.extend(n.children)
+    return any(id(p) not in inside for p in pictures)
 
 
 def _changes(node) -> bool:

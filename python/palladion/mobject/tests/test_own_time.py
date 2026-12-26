@@ -584,6 +584,14 @@ def test_motion_blur_of_one_thing_holds_all_that_moves_besides_within_each_frame
     assert package(s).Composition().NodesLength() and s.core.shutter_angle == 0
 
 
+@pytest.mark.parametrize("whose", ["her", "other"])
+def test_a_shadow_on_the_ground_is_of_what_is_drawn(pld_ir, whose) -> None:
+    her, other = P.Layer(P.Square(fill_opacity=1, key="her")).set_motion_blur(), P.Layer(P.Square(fill_opacity=1, key="other"), P.Dot())
+    s = scene(her, other, P.CastShadow({"her": her, "other": other}[whose], ground=-1))
+    s.play(her.animate.shift(P.RIGHT), other.animate.shift(P.RIGHT))
+    assert len(places(pld_ir, s, "her")) == len(places(pld_ir, s, "other"))
+
+
 def test_a_run_opens_the_shutter_by_the_widest_and_the_others_go_through_less_of_it() -> None:
     from palladion.runner import Runner
 
