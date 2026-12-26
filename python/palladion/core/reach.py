@@ -28,6 +28,7 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
+from .rigs import Bent, Rig
 from .shaders import Shader
 from .tables import Copies, Table, may_read
 
@@ -405,7 +406,7 @@ class Reached:
         if n.parent is not None:  # that of one with time of its own as it is drawn: where this is read, as it is then (`_need_seen`)
             for at in self._drawn(n.parent) if n.keeps_time() else (t,):
                 self.need(n.parent, at)
-        self._read(n, [x for v in n._props.values() for x in _exprs(v)], t, t)
+        self._read(n, [x for v in n.written(n._props).values() for x in _exprs(v)], t, t)
         self._read(n, _exprs(*(v for v in (getattr(n, "points", None), getattr(n, "components", None))
                                if isinstance(v, tuple))), t, t)
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
@@ -415,6 +416,13 @@ class Reached:
             self._read(n, n.expressions(), t, t)
         elif isinstance(n, Copies):  # and worked out at the time of what copies by it
             self._read(n, n.table.expressions(), t, t)
+        if isinstance(n, Rig):
+            self._read(n, _exprs(n.expressions()), t, t)
+        if isinstance(bent := getattr(n, "bent", None), Bent):
+            self.need(bent.rig, t)
+        if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
+            for x in n.upright.nodes()[:-1]:
+                self.need(x, ALL)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))
@@ -471,6 +479,8 @@ class Reached:
             self.need(n, t)
             if t > 0:
                 self.need(n, t - 1)
+            if e.on is not None:  # a ground is one whether it is shown or not
+                self.need(e.on, ALL)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface):

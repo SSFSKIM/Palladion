@@ -1,5 +1,6 @@
 // X1: scalar coverage and independent direct / record walks. Ported
 // from the verified G2 checkpoint; do not substitute host AA primitives.
+#include "palladion/render/coverage2d/paint_tiles.h"
 #include "palladion/render/coverage2d/oracle.h"
 
 #include "denorm.h"
@@ -306,6 +307,7 @@ struct DrawWork {
 struct Entry {
   uint32_t draw, pt;  // draw, its path tile
   bool edged;
+  bool opaque;  // all over the tile, where it has no edge
 };
 
 // What is left of a tile's entries: a draw, or a border of a level.
@@ -359,7 +361,7 @@ class Folder {
       uint32_t g = t_.group_of(draw);
       if (g == around) {
         const auto& paint = work_[draw].paint;
-        const bool solid = !all_[i].edged && clip < 0 && paint.opaque;
+        const bool solid = !all_[i].edged && clip < 0 && all_[i].opaque;
         out.push_back({{{Step::Draw, uint32_t(i), 0, clip}}, paint.paint.blend(), solid,
                        solid && paint.paint.color == std::array{1.f, 1.f, 1.f, 1.f} && paint.paint.kind() == PAINT_SOLID,
                        paint.paint.blend() == BLEND_PLUS});
@@ -424,10 +426,16 @@ class Folder {
   const bool on_;
 };
 
+// Where what isn't one colour shows nothing it is not picked. One with alphas of its own at the four positions may show
+// something there.
+bool nobody_at(const Paint& paint, const C4& color) {
+  return color == C4{} && (paint.edge || (paint.kind() != PAINT_SOLID && !(paint.kind() == PAINT_PICTURE && paint.what & PICTURE_POINTS)));
+}
+
 WalkPaint walk_paint(const Paint& paint, const Paints& of, int x, int y) {
   const C4 color = colour_at(paint, of, x, y);
   return {color, keep_of(paint, of, color, x, y), paint.blend(),
-          (paint.edge || paint.kind() == PAINT_LAYER) && color == C4{} ? PixelWalk::kNobody : paint.entity};  // where a layer or a soft edge shows nothing it is not picked
+          nobody_at(paint, color) ? PixelWalk::kNobody : paint.entity};
 }
 
 void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
@@ -617,11 +625,14 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
     const DrawWork& w = work[di];
     if (!w.visible) continue;
     const int bw = w.tx1 - w.tx0 + 1;
+    const bool clip = std::ranges::any_of(groups.groups, [&](const Group& g) { return g.clipped && g.first == di; });
+    const auto told = clip || !paints ? std::nullopt : paint_tiles(w.paint.paint, *paints, {w.tx0, w.ty0, w.tx1 + 1, w.ty1 + 1});
     for (uint32_t pt = 0; pt < w.count.size(); ++pt) {
       bool edged = w.count[pt] > 0;
       if (!edged && !cover(w.backdrop[pt], w.paint.rule)) continue;
       int tx = w.tx0 + int(pt) % bw, ty = w.ty0 + int(pt) / bw;
-      tiles[size_t(ty) * size_t(TX) + size_t(tx)].push_back({di, pt, edged});
+      const InTile is = told ? told->at(tx, ty) : InTile::Some;
+      if (is != InTile::Nothing) tiles[size_t(ty) * size_t(TX) + size_t(tx)].push_back({di, pt, edged, w.paint.opaque || is == InTile::Whole});
     }
   }
 
@@ -630,7 +641,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
     for (size_t i = 0; i < tiles.size(); ++i) {
       for (const auto& e : tiles[i]) {
         const auto& w = work[e.draw];
-        OracleEntry entry{e.draw, w.backdrop[e.pt], bool(w.paint.rule), w.paint.opaque, {}};
+        OracleEntry entry{e.draw, w.backdrop[e.pt], bool(w.paint.rule), e.opaque, {}};
         for (uint32_t k = w.first[e.pt]; k < w.first[e.pt + 1]; ++k) {
           const auto& s = w.segs[w.inc[k].second];
           entry.segments.push_back({s.x0, s.y0, s.x1, s.y1});
@@ -668,7 +679,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
     const auto entry = [&](const Step& st) -> const Entry& { return all[st.at]; };
     const auto edged = [&](const Step& st) { return st.kind == Step::Draw && (entry(st).edged || st.clip >= 0); };
     const auto opaque_solid = [&](const Step& st) {
-      return st.kind == Step::Draw && !edged(st) && !st.taken && work[entry(st).draw].paint.opaque;
+      return st.kind == Step::Draw && !edged(st) && !st.taken && entry(st).opaque;
     };
     size_t ne = 0;
     for (const Step& st : steps) ne += edged(st);
@@ -1081,7 +1092,8 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, bool colou
       const Paint& paint = paints[e & kIndexMask];
       const bool opaque = paint.opaque();
       even &= paint.kind() == PAINT_SOLID;
-      if ((paint.plain() && paint.color[3] == 0) || (!(e & kEdged) && bool(e & kOpaqueSolid) != opaque))
+      const bool some = paint.kind() == PAINT_IMAGE && paint.blend() == BLEND_NORMAL;  // it can be opaque all over a tile (paint_tiles.h)
+      if ((paint.plain() && paint.color[3] == 0) || (!(e & kEdged) && bool(e & kOpaqueSolid) != opaque && !(some && !opaque)))
         throw std::invalid_argument("coverage2d: stale visibility or opaque cut");
       if (e & kEdged) {
         cmd.rows = read;

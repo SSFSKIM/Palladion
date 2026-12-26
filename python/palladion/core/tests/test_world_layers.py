@@ -81,6 +81,49 @@ def test_a_scene_stands_as_its_record_says(pld_ir, tmp_path) -> None:
         assert numbers(draw["transform"]["m"])[4:] == pytest.approx([2, 10])
 
 
+def test_a_floor_and_what_lies_and_stands_on_it(pld_ir, tmp_path) -> None:
+    s = scene()
+    far, near, cover, boy = s.view_group.children[1], s.view_group.children[0], Group(key="cover"), Group(key="boy")
+    s.view_group.add(cover, boy)
+    far.world = (WorldLayer(START, plane="in_plan", anchor=(0, -3)),)
+    far.plane_turn = (-math.sqrt(0.5), 0, 0, math.sqrt(0.5))
+    cover.world = (WorldLayer(START, plane="in_plan", on=far, lies=True),)
+    boy.world = (WorldLayer(START, on=far),)
+    boy.distance = 12.0
+    for layer in (cover, boy):
+        layer.world_choice = 1
+        layer.add(Path(*SQUARE, key=f"in_{layer.key}"))
+        layer.children[0].fill_opacity = 1
+    s.view_group.children[2].translation = near.translation = (0.0, 0.0, 0.0)  # what the plain scene reads there isn't read on a plane
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    built = subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+    out = subprocess.run([pld_ir, "snapshot", str(tmp_path / "s.pldn"), "--frame", "20"], capture_output=True, text=True)
+    assert "holds no layer on a plane" in out.stdout + out.stderr
+    boy.world = (WorldLayer(START, on=far, lies=True),)
+    (tmp_path / "s.wire").write_bytes(s.to_wire())
+    built = subprocess.run([pld_ir, "build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert "its drawing gets there as seen or in plan" in built.stdout + built.stderr
+    with pytest.raises(ValueError, match="not 'leaning'"):
+        WorldLayer(START, plane="leaning")
+    boy.world = (WorldLayer(START, on=Group(key="nowhere")),)
+    with pytest.raises(SceneInvalid, match="the ground of"):
+        s.to_wire()
+
+
+def test_a_copy_lies_on_the_copy_of_its_ground() -> None:
+    town, floor, cover, boy = Group(), Group(), Group(), Group()
+    town.add(floor, cover, boy)
+    floor.world = (WorldLayer(START, plane="in_plan"),)
+    cover.world = (WorldLayer(START, plane="in_plan", on=floor, lies=True), WorldLayer(START, on=floor))
+    boy.world = (WorldLayer(START, on=cover),)
+    ground, on_it, standing = town.copy().children
+    assert [entry.on for entry in (*on_it.world, *standing.world)] == [ground, ground, on_it]
+    assert [entry.lies for entry in on_it.world] == [True, False]
+    assert [entry.on for entry in cover.world] == [floor, floor]
+    assert boy.copy().world[0].on is cover  # its ground is not copied with it
+
+
 def test_what_is_not_on_the_scene_is_named() -> None:
     s = scene()
     s.view_group.children[0].children[0].angle = s.view_group.read_place(0, Group(key="nowhere"))
@@ -93,6 +136,8 @@ def test_what_is_not_on_the_scene_is_named() -> None:
         s.to_wire()
     with pytest.raises(ValueError, match="stands in"):
         WorldLayer(START, "nowhere")
+    with pytest.raises(ValueError, match="names it: on="):
+        WorldLayer(START, plane="in_plan", lies=True)
 
 
 def keys(pld_ir, folder, wire: bytes, frames: str) -> list[str]:
