@@ -848,11 +848,11 @@ class Shapes:
                 return None
             (shape, later), d = one, r.component % 3
             went = 0.0
-            if (later or shape.jumps) and d < 2 and any(shape.apart):
-                if r.frame is not None or any(isinstance(x, Expr) for x in shape.apart):
+            if (later or shape.jumps) and d < 2 and any(isinstance(x, Expr) or x for x in shape.apart):
+                if r.frame is not None:
                     return None
                 u, v, *_ = shape.shares(shape.progress.read("value", 0, captured=True), 0)
-                x, y = shape.apart
+                x, y = X.replace_leaves(shape.apart, lambda e: X.read(replace(e.owner, captured=False)) if e.op == X.Op.Read else None)
                 went = -(u * x - v * y) if d == 0 else -(u * y + v * x)
             pick = X.minimum if r.component < 3 else X.maximum
             which = r.channel.removesuffix("_box")
