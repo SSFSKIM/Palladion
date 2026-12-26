@@ -3,6 +3,7 @@
 // its four samples, each with its light, how much of it that covers, and what is shown beside. And what the sum says of itself, to
 // whoever asked for the frame (graph::kToldPoint).
 #include "half16.slang"
+#include "palladion/light_colour.slang"
 #include "view3d/traced_state.slang"
 struct Show {
     Quarters* light;

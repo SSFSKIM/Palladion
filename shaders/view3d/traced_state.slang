@@ -1,6 +1,6 @@
 // What a sum of light holds beside the light, by places of eight by eight pixels (cpp/render/traced/src/traced.cpp has the same).
+// The includer has palladion/light_colour.slang.
 #pragma once
-#include "palladion/light_colour.slang"
 static const uint kDispatches = 4u;      // that a node's samples are made in
 static const uint kGroupsAcross = 256u;  // of each of them
 // What of a sample is looked at to say by how much a sum may be off: light, and what is shown beside it in display-linear light.
