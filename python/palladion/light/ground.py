@@ -208,14 +208,15 @@ class Ground(Surface):
 @dataclass(eq=False)
 class Thing:
     """What throws a shadow on what lies in a space: the `nodes` that are drawn of it, the drawn places of its outlines as the film begins,
-    and how clear it is."""
+    and how clear it is. `lies`: the shapes in it, each with how it lies (`Lit`)."""
 
     nodes: tuple
     points: np.ndarray
     clear: object = None
+    lies: tuple = ()
 
     def under(self, memo: dict) -> Thing:
-        return replace(self, nodes=tuple(memo.get(id(n), n) for n in self.nodes))
+        return replace(self, nodes=tuple(memo.get(id(n), n) for n in self.nodes), lies=tuple((memo.get(id(n), n), on) for n, on in self.lies))
 
     @property
     def key(self) -> tuple:
@@ -245,14 +246,14 @@ def _nodes(h) -> tuple:
     return tuple(m.node for m in h.get_family() if m.node is not None)
 
 
-def things(handles, scene_points) -> list[Thing]:
+def things(handles, scene_points: Callable, lies: Callable) -> list[Thing]:
     """What `casts=` names, each as one."""
     out = []
     for h in handles:
         clear, h = (h.clear, h.thing) if isinstance(h, Glass) else (None, h)
         if not len(points := scene_points(h)):
             raise ValueError(f"casts= names what throws a shadow, and {h!r} has no outline")
-        out.append(Thing(_nodes(h), points, clear))
+        out.append(Thing(_nodes(h), points, clear, lies(h) if clear is None else ()))
     return out
 
 
@@ -260,9 +261,9 @@ class Sheet:
     """The upright plane that a thing stands in: a Form for it as a caster, one for it as what is lit, and how far away it is. `drawn` gives
     the node that a thing's picture is of, and how large its lengths are in the scene."""
 
-    def __init__(self, root, thing: Thing, on, surfaces: list, drawn: Callable):
+    def __init__(self, root, thing: Thing, on, surfaces: list, drawn: Callable, limbs: Callable):
         ground, live = on.ground, thing.nodes[0].__dict__.get("light_stands")
-        self.drawn = drawn
+        self.drawn, self.round = drawn, limbs
         self.root, self.eye, self.thing = root, ground.eye, thing
         turn, base = 0.0, None
         if live is not None:
@@ -292,9 +293,11 @@ class Sheet:
         return caster_form(self.root, (*map(float, self.n), self.r), self.eye.rows, (much, crisp, gains, clear))
 
     @property
-    def limbs(self) -> FormNode:
-        """What the round limbs of the thing lie in."""
-        self._limbs = self._limbs or self._form(1.0, 0.0, 0.0, 0.0)
+    def limbs(self) -> list[FormCaster]:
+        """The round limbs of the thing, in the sheet, for what light from the side meets of it; what is clear has none."""
+        if self._limbs is None:
+            form = self._form(1.0, 0.0, 0.0, 0.0)
+            self._limbs = [replace(c, stands=form) for c in self.round(self.thing)]
         return self._limbs
 
     @property
@@ -341,15 +344,9 @@ def _begins(v) -> float:
     return as_it_begins(v) if isinstance(v, Expr) else float(v)
 
 
-def throws(sheets: list[Sheet], limbs: dict, lamps, shadow) -> list[FormCaster]:
-    """What takes the lamps from a shape that lies in a space: of each thing that stands there its limbs, `limbs` by the thing's key, and
-    its picture."""
-    out = []
-    for sheet in sheets:
-        if sheet.thing.clear is None:
-            out += [replace(c, stands=sheet.limbs) for c in limbs.get(sheet.thing.key, ())]
-        out += [sheet.picture(lamp, shadow) for lamp in lamps]
-    return out
+def throws(sheets: list[Sheet], lamps, shadow) -> list[FormCaster]:
+    """What takes the lamps from a shape that lies in a space: of each thing that stands there its limbs and its picture."""
+    return [c for sheet in sheets for c in (*sheet.limbs, *(sheet.picture(lamp, shadow) for lamp in lamps))]
 
 
 # -- what a lamp shines through --------------------------------------------------------------------------------------------
