@@ -24,6 +24,7 @@ struct Told {
   Vec normal, normal_x, normal_y, flat, to_eye;
   bool front = true;
   bool cut = false, inside_given = false;  // a face that a cutter left; and `base` is the colour stated of what it is made of inside
+  double depth = 0;  // metres below the skin of the body at rest: of such a face
   Vec below;  // the light that this gives there, which comes on top of what the surface's own code says it sends
   std::array<std::array<double, 2>, 2> uv{}, uv_x{}, uv_y{};  // two sets
   Vec color{1, 1, 1};

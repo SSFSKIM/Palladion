@@ -531,16 +531,8 @@ void Stage::carve(const std::vector<std::uint32_t>& parts, const Ray& ray, std::
   const Frame beside(unit(own.along));
   mover.tree->walk(own, std::numeric_limits<double>::infinity(), [&](Meeting m, double&) {
     m.body = mover.body;
-    const Triangle& t = *m.triangle;
-    const int add = dot(cross(t.b - t.a, t.c - t.a), own.along) < 0 ? 1 : -1;
-    // On an edge that two triangles share it meets both, and passes through one: that on whose left, seen along the ray, the
-    // edge goes up. At an edge that turns back it so passes both or none.
-    const auto passes = [&](double share, const Vec& from, const Vec& to) {
-      if (share != 0) return true;
-      const double up = dot(to - from, beside.y) * add, right = dot(to - from, beside.x) * add;
-      return up > 0 || (up == 0 && right > 0);
-    };
-    if (!passes(1 - m.b - m.c, t.b, t.c) || !passes(m.b, t.c, t.a) || !passes(m.c, t.a, t.b)) return;
+    const int add = passed(m, own.along, beside);
+    if (!add) return;
     changes.push_back({m.at, add, -1, skin.size()}), skin.push_back(m), winds -= add;  // far away it winds around nothing
   });
   }
@@ -1634,6 +1626,7 @@ Told Stage::told(const Body& body, const Meeting& hit, const On& o, const Vec& v
   if (hit.cutter >= 0) {  // what is told of a mesh is 0 there, and its colour white
     t.cut = true, t.inside_given = body.cut_stated || body.matter;
     if (t.inside_given) t.base = body.cut_color;
+    if (body.skin) t.depth = body.skin->far(body.rest.point(t.own));
     if (body.matter && wears(body, hit)) {
       const Answered inside = body.matter->at(t);
       t.base = inside.base, t.below = inside.light;

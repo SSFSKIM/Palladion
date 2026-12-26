@@ -699,7 +699,7 @@ class Job {
       out_->fields.back()->name = f.name, out_->fields.back()->type = kFloat, out_->fields.back()->size = std::uint8_t(f.size);
     }
     out_->examined.assign(spirv.begin(), spirv.end());
-    out_->kernel = kAskers[0].kernel;
+    out_->kernel = kAskers[0].kernel();
     for (std::size_t a = 0; a < std::size(kAskers); ++a) {
       if (!(q_.asks >> a & 1u)) continue;
       const auto shipping = linked_far(Of::Asker, a);
@@ -708,7 +708,7 @@ class Job {
       if (q_.metal) metal.emplace(*this, shipping, kMetal);
       const auto push = [&](bool metal_code, std::string_view code) {
         auto c = std::make_unique<wire::CodeT>();
-        c->metal = metal_code, c->entry = kEntry, c->kernel = kAskers[a].kernel, c->code.assign(code.begin(), code.end());
+        c->metal = metal_code, c->entry = kEntry, c->kernel = kAskers[a].kernel(), c->code.assign(code.begin(), code.end());
         out_->codes.push_back(std::move(c));
       };
       if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p, true)));
@@ -976,6 +976,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   slang::IModule* published = session_->loadModule("palladion/shader", why.writeRef());
   slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (engine) engine = session_->loadModule("palladion/graph/material_points", why.writeRef());
+  if (engine) engine = session_->loadModule("palladion/graph/found_points", why.writeRef());
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;

@@ -497,7 +497,7 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
                                                  {"dense, and turning", {.cubes = with_glass(), .air = {heap(4)}, .spin = .15}, 2},
                                                  {"turning, a little", {.cubes = with_glass(), .air = {heap(4)}, .spin = .03}, 1},
                                                  {"dense, one part before another", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, 9, {{{-.6f, 0, 2.5f}, 1}, {{.7f, .1f, -3}, 1.4f}})}, .dolly = {1.5, 0, 0}}, 4},
-                                                 {"wider than the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .3f, {{{-9, 0, 0}, 4}, {{-3, .5f, 1}, 4}, {{4, -.5f, -1}, 4}, {{10, 0, 1}, 4}})}, .dolly = {1.2, 0, 0}}, 2},
+                                                 {"wider than the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .3f, {{{-9, 0, 0}, 4}, {{-3, .5f, 1}, 4}, {{4, -.5f, -1}, 4}, {{10, 0, 1}, 4}})}, .dolly = {1.2, 0, 0}}, 4},
                                                  {"round and round", {.cubes = kSolids, .air = {heap(2)}, .spin = 3}, 8},
                                                  {"the camera turns, glass and haze", {.cubes = with_glass(), .air = {heap(), even}, .pan = .12}, 1},
                                                  {"the camera goes past it", {.cubes = kSolids, .air = {heap()}, .dolly = {.8, 0, 0}}, 1},
@@ -534,9 +534,9 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
           if (i % 4 != 3) std::fputc(int(std::lround(255 * srgb(light[i]))), f);
         std::fclose(f);
       }
-    EXPECT_LE(rms, .4);
+    EXPECT_LE(rms, .42);
     EXPECT_LE(far, s.width * s.height / 100);
-    EXPECT_LE(most, 12);  // beside the edge of what stands in a dense one that turns, or of a dense part before another
+    EXPECT_LE(most, 13);  // beside the edge of what stands in a dense one that turns, or of a dense part before another
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

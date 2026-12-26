@@ -2305,6 +2305,11 @@ class Surface(Node):
 
         return bodies.of(self) is not None
 
+    def made_inside(self, of) -> None:
+        """Says what its body is made of inside, an `Inside`, in the place of a colour stated for its cut faces."""
+        self.inside = of
+        self._props.pop(P.CutColor, None)
+
     def says_body(self) -> bool:
         """Whether the package says so: of what a Cutter acts on, and of what says what it is made of inside. The bytes of
         a scene without either stay what they are, and nothing is asked of its meshes."""

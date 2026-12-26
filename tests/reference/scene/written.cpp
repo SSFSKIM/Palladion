@@ -415,13 +415,14 @@ struct Asked : Written {
   }
 };
 /// The code is told of a place in the body, in the words of one on a surface: `own` the place at rest, `frame` how wide what is asked
-/// for is there, `value` the time, `steps` the seed's bits, and what is stated of the whole body in `base`, `flat` (the way) and `normal` (light).
+/// for is there, `value` the time, `at` how deep it lies, `steps` the seed's bits, and what is stated of the whole body in `base`, `flat` (the way) and `normal` (light).
 template <class Held>
 struct AskedWithin : Written {
   Held held;
   Matter matter;
   Answered at(const Told& t) const override {
     ToldWords w{};
+    w.at[0] = float(t.depth);
     put(w.own, matter.rest.point(t.own)), put(w.base, t.base), put(w.normal, matter.light);
     w.frame = float(std::max(length(matter.rest.direction(t.own_x)), length(matter.rest.direction(t.own_y))));
     w.value = float(matter.seconds), w.steps = std::bit_cast<float>(matter.seed);
@@ -535,7 +536,7 @@ Code::Code(const std::string& module, const std::vector<File>& files, const std:
   } else if (painted)
     caller += "    const Answer a = " + type + ".eval(p, place(t), arriving((ArrivingWords*)g.beside));\n    const float4 c = a.exact_colour();\n    o.base = c.rgb; o.share = c.a; o.alone = a.exact_light() ? 1u : 0u;\n}\n";
   else if (kind == Kind::Matter)
-    caller += "    InsidePoint at;\n    at.place = t.own; at.width = t.frame; at.seconds = t.value; at.depth = 0.0;\n    const Matter m = " + type +
+    caller += "    InsidePoint at;\n    at.place = t.own; at.width = t.frame; at.seconds = t.value; at.depth = t.at.x;\n    const Matter m = " + type +
               ".at(p, at, asuint(t.steps)).over(t.base, t.flat, t.normal);\n    o.base = m.color; o.light = m.light; o.normal = m.way;\n}\n";
   else caller += "    Material m = " + type + ".eval(p, place(t));\n    const float4 rest = m.exact_rest();\n    const SpreadNormal n = m.exact_normal();\n    const uint2 marks = m.exact_marks();\n"
             "    o.base = m.exact_base(); o.light = m.exact_light(); o.normal = n.direction; o.spread = n.spread;\n"

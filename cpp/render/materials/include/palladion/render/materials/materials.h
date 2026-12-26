@@ -1,13 +1,13 @@
 // view3d::kMaterials and kWideMaterials (view3d/lit.h): what the shaders a package brings make of the surfaces that wear one
 // (package.fbs Surface.shader; palladion.shader's ISurfaceMaterial), before the view is lit from them.
 //
-// One pass goes through the view's surfaces and writes down each point that wears a shader, with what the shader's `reads`
-// asks of the mesh: eight by eight pixels at a time, those of one shader one after another, in runs of at most 64
-// (shaders/view3d/find_materials.slang). Another runs each shader over its runs, whichever draws they are of, 64 threads a
-// run, so that a thread seldom has nothing to do and a kernel holds one author's code alone. The lighting reads their
-// records. In a frame with painted surfaces (IPaintedSurface) both are kLitMaterials' and kWideLitMaterials', whose first pass
-// writes down what light arrives at their points too, from the lamps' shares and the light from all round
-// (shaders/view3d/painted_points.slang). All a shader is handed and hands on is in shaders/graph/palladion/graph/material_points.slang.
+// One pass goes through the view's surfaces, eight by eight pixels at a time, and says where each shader shows: such a tile
+// whole where it shows one, and what is left on a list for each shader, in runs of 64 (shaders/view3d/find_materials.slang).
+// Another runs each shader over its runs, whichever draws they are of, 64 threads a run, so that a thread seldom has nothing
+// to do and a kernel holds one author's code alone, which finds its points itself (shaders/view3d/found_points.slang). The
+// lighting reads their records. In a frame with painted surfaces (IPaintedSurface) both are kLitMaterials' and
+// kWideLitMaterials', whose first pass writes down those surfaces' points, since others read them, and what light arrives
+// there, from the lamps' shares and the light from all round (shaders/view3d/painted_points.slang). All a shader is handed and hands on is in shaders/graph/palladion/graph/material_points.slang.
 //
 // Copies (view3d/copies.h) have a look for each place, made on the GPU from their draw's and the row's numbers before the first
 // pass (shaders/view3d/copied_materials.slang), so that a kernel sees no difference.
@@ -16,6 +16,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "palladion/graph/registry.h"
@@ -30,6 +31,11 @@ inline constexpr std::uint32_t kMostCodes = 64;
 /// The implementations of the two kinds, with the package's shaders of that point, and of the lit views that read them
 /// (view3d::register_material_lit). Nothing where the package has none, or the registry has no lit view.
 void add_materials(graph::Registry& r, std::shared_ptr<const package::Package> package);
+
+/// The skins of bodies in which the shaders of a frame's cut faces ask how deep a place lies (scene::Draw3::skin), each once, and what
+/// asks for them on the device: with the meshes, in view3d::FrameData's `also`.
+std::vector<ir::Hash> skins_of(const scene::FrameDescription&);
+loop::ResidentRequest skins_request(std::vector<ir::Hash> skins, const view3d::ResourceFn& resources);
 
 /// The prepared state of one frame whose surfaces wear shaders (regions::Producers::materials).
 class FrameData {
@@ -55,13 +61,16 @@ class FrameData {
     std::uint32_t at;     // a handle's place, in words from the first call's values
     std::uint32_t input;  // of the node's textures
   };
-  /// Throws std::invalid_argument for more shaders than kMostCodes.
-  FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders);
+  /// `skins_at`: how many contents of the view's `also` come before skins_request's. Throws std::invalid_argument for more shaders
+  /// than kMostCodes.
+  FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::size_t skins_at = 0);
 
   const std::vector<std::uint32_t>& codes() const { return codes_; }  // places in the frame's package
   const std::vector<Call>& calls() const { return calls_; }           // scene::material_calls, in order
   const std::vector<Look>& looks() const { return looks_; }           // a surface each
   const std::vector<Made>& made() const { return made_; }
+  const std::vector<std::optional<std::uint32_t>>& skins() const { return skins_; }  // of looks(): the skin's place in the view's residents()
+  bool deep() const { return deep_; }                                               // there is one
   std::uint32_t value_words() const { return value_words_; }
   const std::vector<Wear>& wears() const { return wears_; }    // of looks(); nothing for one that is drawn once
   const std::vector<Field>& fields() const { return fields_; }
@@ -77,6 +86,8 @@ class FrameData {
   std::vector<std::uint32_t> codes_;
   std::vector<Call> calls_;
   std::vector<Look> looks_;
+  std::vector<std::optional<std::uint32_t>> skins_;
+  bool deep_ = false;
   std::vector<Made> made_;
   std::uint32_t value_words_ = 0;
   bool painted_ = false, copied_ = false;

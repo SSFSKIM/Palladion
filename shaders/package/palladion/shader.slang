@@ -584,6 +584,12 @@ public struct Material {
         return m;
     }
 
+    // For the engine: with what a body sends inside, where it is cut open, on top.
+    public Material shiningBy(float3 more) {
+        Material m = this;
+        m.radiance += more;
+        return m;
+    }
     // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
     // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
@@ -781,7 +787,7 @@ public interface IPaintedSurface {
 //         static const uint reads = 0, lamps = 1;
 //         static LightPlace place(Params p, PlacePoint at) {
 //             const float3 middle = (floor(at.own / p.size) + 0.5) * p.size;
-//             return { middle - at.normal * dot(middle - at.own, at.normal), at.normal, 0.02 };  // on the surface, or it is in its own shadow
+//             return { ontoSurface(at, middle, 0.01), at.normal, 0.02 };  // on the surface, or it is in its own shadow
 //         }
 //         static Answer eval(Params p, MaterialPoint at, Arriving light) {
 //             return shown(lerp(p.shade, p.light, light.lamps[0].lit.value));
@@ -802,6 +808,15 @@ public struct PlacePoint {
 public struct LightPlace {
     public float3 own, normal;  // likewise; the normal of any length. Seen from behind, the engine turns it over
     public float clear;         // metres along the normal, 0 or more: what stands nearer throws no shadow on it, the surface itself most of all
+}
+
+// A mark's middle, which mostly lies beside the surface, moved along the normal onto it. Every pixel works that out from its own
+// point, and all of a mark have to say one place to the last bits or so, or each is a place of its own, with its own light and at the
+// cost of its own rays: so the way is held to steps of `step`, a tenth of a mark say, in the surface's own space. The normal, too, has
+// to be the mark's and not the pixel's: on what is round, one that follows from `middle`.
+public float3 ontoSurface(PlacePoint at, float3 middle, float step) {
+    const float3 out = normalize(at.normal);
+    return middle + out * (rint(dot(at.own - middle, out) / step) * step);
 }
 
 // ---- What a body is made of, inside ---------------------------------------------------------------------------------

@@ -1,0 +1,100 @@
+// How deep a place lies in bodies that lie apart, in one another, through one another and flush.
+#include "skin.h"
+
+#include <gtest/gtest.h>
+
+#include <random>
+
+#include "palladion/eval/depth.h"
+
+namespace {
+using namespace palladion::reference::scene;
+
+struct Box {
+  Vec low, high;
+  bool holds(const Vec& p) const { return p.x > low.x && p.x < high.x && p.y > low.y && p.y < high.y && p.z > low.z && p.z < high.z; }
+};
+
+void add(std::vector<Triangle>& to, const Box& b, const Place& at = {}) {
+  const auto corner = [&](int k) { return at.point({k & 1 ? b.high.x : b.low.x, k & 2 ? b.high.y : b.low.y, k & 4 ? b.high.z : b.low.z}); };
+  for (const auto& f : {std::array{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}})
+    to.push_back({corner(f[0]), corner(f[1]), corner(f[2])}), to.push_back({corner(f[0]), corner(f[2]), corner(f[3])});
+}
+void add_ball(std::vector<Triangle>& to, const Vec& at, double radius, int rows) {
+  const auto on = [&](int u, int v) {
+    if (v == 0 || v == rows) return at + Vec{0, 0, v ? -radius : radius};
+    const double a = kPi * (u % (2 * rows)) / rows, b = kPi * v / rows;
+    return at + Vec{std::sin(b) * std::cos(a), std::sin(b) * std::sin(a), std::cos(b)} * radius;
+  };
+  for (int v = 0; v < rows; ++v)
+    for (int u = 0; u < 2 * rows; ++u) {
+      if (v + 1 < rows) to.push_back({on(u, v), on(u, v + 1), on(u + 1, v + 1)});
+      if (v) to.push_back({on(u, v), on(u + 1, v + 1), on(u + 1, v)});
+    }
+}
+/// The least distance to where a place of `boxes` stops being one: over their sides, square by square, what lies in no other.
+double off(const std::vector<Box>& boxes, const Vec& p, int grid) {
+  double nearest = 1e300;
+  for (const Box& b : boxes)
+    for (int side = 0; side < 6; ++side)
+      for (int i = 0; i <= grid; ++i)
+        for (int j = 0; j <= grid; ++j) {
+          double c[3];
+          const int k = side / 2;
+          c[k] = side % 2 ? b.high[k] : b.low[k];
+          for (const auto& [axis, at] : {std::pair{(k + 1) % 3, i}, {(k + 2) % 3, j}}) c[axis] = b.low[axis] + (b.high[axis] - b.low[axis]) * at / grid;
+          const Vec q{c[0], c[1], c[2]};
+          Vec out = q;
+          (k == 0 ? out.x : k == 1 ? out.y : out.z) += side % 2 ? 1e-9 : -1e-9;
+          if (std::none_of(boxes.begin(), boxes.end(), [&](const Box& o) { return o.holds(out); })) nearest = std::min(nearest, length(p - q));
+        }
+  return nearest;
+}
+
+TEST(ExactSkin, OfBoxesThroughOneAnother) {
+  const std::vector<std::vector<Box>> cases = {
+      {{{0, 0, 0}, {1, .6, .5}}},
+      {{{0, 0, 0}, {1, .6, .5}}, {{.3, .2, -.4}, {.7, .5, .9}}},             // a post through a plate
+      {{{0, 0, 0}, {1, .6, .5}}, {{1, 0, 0}, {1.7, .6, .5}}},                // flush, a whole wall
+      {{{0, 0, 0}, {1, .6, .5}}, {{1 + 1e-7, .1, .1}, {1.7, .4, .3}}},       // and a part of one, but for a hair
+      {{{0, 0, 0}, {1, .6, .5}}, {{.2, .2, .1}, {.6, .4, .3}}},              // one in the other
+  };
+  std::mt19937 luck(3);
+  std::uniform_real_distribution<double> any(0, 1);
+  for (std::size_t n = 0; n < cases.size(); ++n) {
+    std::vector<Triangle> all;
+    for (const Box& b : cases[n]) add(all, b);
+    const Skin skin(all, 2);
+    for (int k = 0; k < 40; ++k) {
+      const Box& b = cases[n][std::size_t(k) % cases[n].size()];
+      const Vec p = b.low + (b.high - b.low) * Vec{any(luck), any(luck), any(luck)};
+      const double is = off(cases[n], p, 160);
+      EXPECT_LE(skin.far(p), is + 1e-6) << n;
+      EXPECT_GE(skin.far(p), std::sqrt(std::max(0.0, is * is - 1.5 * 1.5 / 160 / 160)) - 1e-6) << n;  // a place of theirs lies as near to the nearest one
+    }
+  }
+}
+
+TEST(ExactSkin, AsTheAuthorsOwnQuestionAnswers) {
+  // The SDK's depth_at is another program's; the two agree on bodies turned and through one another.
+  std::vector<Triangle> all;
+  const Frame f(unit({.3, .5, .8}));
+  add(all, {{-.6, -.1, -.1}, {.6, .1, .1}}, {f.x, f.y, f.z, {.1, 0, .05}});
+  add_ball(all, {0, 0, 0}, .4, 24), add_ball(all, {.5, .1, 0}, .3, 17);
+  std::vector<palladion::eval::BodyDepth::Triangle> theirs;
+  for (const Triangle& t : all) theirs.push_back({{{t.a.x, t.a.y, t.a.z}, {t.b.x, t.b.y, t.b.z}, {t.c.x, t.c.y, t.c.z}}});
+  const Skin skin(all, 2);
+  const palladion::eval::BodyDepth depth(theirs);
+  std::mt19937 luck(5);
+  std::uniform_real_distribution<double> any(-.8, .8);
+  int inside = 0;
+  for (int k = 0; k < 3000; ++k) {
+    const Vec p{any(luck), any(luck), any(luck)};
+    const bool in = skin.winds(p) > 0;
+    EXPECT_NEAR(skin.far(p), (in ? 1 : -1) * depth.at({p.x, p.y, p.z}), 1e-5);
+    inside += in;
+  }
+  EXPECT_GT(inside, 200);
+}
+
+}  // namespace

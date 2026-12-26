@@ -590,7 +590,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   const auto& shaders = brought.shaders;
   std::vector<loop::ResidentRequest> also;
   std::shared_ptr<rows::Residents> tables;
-  std::size_t before_tables = 0;
+  std::size_t before_tables = 0, before_skins = 0;
   auto works = description->scene3 ? rows::works_of(*description->scene3) : std::vector<std::shared_ptr<const eval::RowWork>>{};
   if (description->around)  // and what the views from other times show (sky.h)
     for (const scene::KeyView& k : description->around->keys)
@@ -614,6 +614,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       others.erase(std::ranges::unique(others).begin(), others.end());
       std::erase_if(others, [&](const ir::Hash& m) { return std::ranges::binary_search(own, m); });
       if (!others.empty()) also.push_back(view3d::mesh_request(std::move(others), resources));
+    }
+    if (auto skins = worn ? materials::skins_of(*description) : std::vector<ir::Hash>{}; !skins.empty()) {
+      for (const auto& r : also) before_skins += r.contents.size();
+      also.push_back(materials::skins_request(std::move(skins), resources));
     }
   } catch (const std::exception& e) {
     return failed(e);
@@ -717,7 +721,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (asks_shaders)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
-    if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders);
+    if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders, before_skins);
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
     if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, *key_views_);

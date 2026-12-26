@@ -784,6 +784,10 @@ struct Glow : IMatter {
         return m;
     }
 };
+struct Rind : IMatter {
+    struct Params { [Color] float3 rind, core; float thick; };
+    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(at.depth < p.thick ? p.rind : p.core); }
+};
 struct Fruit : ISurfaceMaterial {
     struct Params { [Color] float3 skin; };
     static const uint reads = 0u;
@@ -805,8 +809,9 @@ ball = P.Sphere(radius=0.3, color="#808080", inside=ground).scale(1.5).move_to((
 box = P.Box(0.8, 0.4, 0.4, material=ground, roughness=1).move_to((0.5, 0.5, -0.2))
 fruit = P.Sphere(radius=0.4, material=P.ShaderMaterial("ground.slang", "Fruit", skin="#ffffff"), inside="#00ff00").move_to((0.5, -0.4, 0))
 lit = P.Sphere(radius=0.2, material=P.ShaderMaterial("ground.slang", "Fruit", skin="#ffffff"), inside=P.ShaderMatter("ground.slang", "Glow", much=0.3)).move_to((-0.5, 0.7, 0))
-for one in (ball, fruit, lit): one.cut_by(P.HalfSpace(P.OUT))
-scene.add(ball, box, fruit, lit, P.Mobject(sun))
+rind = P.Box(0.3, 0.2, 0.3, color="#808080", inside=P.ShaderMatter("ground.slang", "Rind", rind="#ff0000", core="#0000ff", thick=0.05)).scale(2).move_to((-0.5, -0.75, 0))
+for one in (ball, fruit, lit, rind): one.cut_by(P.HalfSpace(P.OUT))
+scene.add(ball, box, fruit, lit, rind, P.Mobject(sun))
 scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
 scene.wait(1)
 P.run(scene)
@@ -821,13 +826,14 @@ P.run(scene)
         return np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3)
 
     picture, lit = drawn("all", scene), 2 / math.pi / 1.2
-    alone = drawn("alone", scene.replace("scene.add(ball, box, fruit, lit,", "scene.add(ball,"))  # nothing beside it wears a shader
+    alone = drawn("alone", scene.replace("scene.add(ball, box, fruit, lit, rind,", "scene.add(ball,"))  # nothing beside it wears a shader
     half = float(encoded(np.array(0.5 * lit)))
     full = float(encoded(np.array(lit)))
     shines = float(encoded(np.array(0.3 / 1.2)))  # of the inside, on top of what the surface's shader says
     # On the ball, which is drawn half as large again, the layer ends at .15 from its middle; the time is half a second.
     red, late = (full, 0, 0), (full, half, full)
-    for (x, y), color in {(-0.45, 0.02): red, (-0.2, 0.02): late, (0.4, 0.5): red, (0.7, 0.5): late, (0.5, -0.5): (0, full, 0), (0.5, -0.3): (0, 0, full), (-0.5, 0.6): (shines, full, 0), (-0.5, 0.8): (shines, 0, full)}.items():
+    for (x, y), color in {(-0.45, 0.02): red, (-0.2, 0.02): late, (0.4, 0.5): red, (0.7, 0.5): late, (0.5, -0.5): (0, full, 0), (0.5, -0.3): (0, 0, full), (-0.5, 0.6): (shines, full, 0), (-0.5, 0.8): (shines, 0, full),
+                          (-0.5, -0.75): (0, 0, full), (-0.5, -0.83): (0, 0, full), (-0.5, -0.9): red, (-0.75, -0.75): red, (-0.68, -0.83): (0, 0, full)}.items():
         got = picture[int((1 - y) * 40), int((1 + x) * 40)]
         assert np.allclose(got, color, atol=5e-3), (x, y, got, color)
         if y == 0.02:

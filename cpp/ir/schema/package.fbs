@@ -165,6 +165,9 @@ enum PropertyId : ushort {
                       // BaseColor times the mean of its colour image, in linear light and weighted by its alpha
   RestSize = 87,      // 3: of a Surface, what Surface.at_rest gives is multiplied by these along the axes of its body at rest: the
                       // sizes that follow a value while its shape is made of them. Base 1
+  InsideShare = 88,   // 1: of a Surface that names an Inside, how much of its matte part is light that comes from in there, held to
+                      // [0, 1]; the rest is matte. Skin has some where hair, nails and a shirt in the same mesh have none. A cut
+                      // face lies inside, and has nothing of it. Base 1
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1163,8 +1166,9 @@ table SurfaceLines {
 /// opacity, its alpha: the surface is there where that is at least Surface.cut. Specular multiplies Specular by its alpha.
 /// Coat multiplies Coat by its red and CoatRoughness by its green, and CoatNormal leans the coat's normal as Normal the
 /// surface's own. Anisotropy multiplies Anisotropy by its blue, and its red and green, 2 rg - 1, are the way of it, turned by
-/// AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha.
-enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10 }
+/// AnisotropyTurn, in the tangent's plane. Sheen multiplies Sheen by its colour and SheenRoughness by its alpha. Inside multiplies
+/// InsideShare by its red.
+enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10, Inside = 13 }  // 11 and 12 are given on another branch (c5/translucent)
 
 /// An image on a surface: a paint in the plane of the surface's own coordinates, (u, v) with v upwards, so an ImagePaint
 /// whose place is not stated lies upright over (0, 0) to (1, 1). A ParametricSurface has u and v from 0 to 1 over its
@@ -1211,7 +1215,8 @@ table Surface {
   /// (CUT_INVALID). While the first is not drawn, the first that is stands for it: the
   /// faces look as that one says, by its own BaseColor.
   body_with:uint = 4294967295 (id: 13);
-  /// An Inside, of a Surface that states `body`: what the body is made of below its skin; else 0xFFFFFFFF.
+  /// An Inside: what the body is made of below its skin; else 0xFFFFFFFF. Of a Surface that states `body`, or of a mesh with holes, as
+  /// most figures are at the neck and the wrists: light that wanders in it is lost there. Such a one can't be cut (INSIDE_INVALID).
   inside:uint = 4294967295 (id: 14);
   /// How its own space lies in that of the body at rest, which has metres: three columns and a place, 12 numbers; absent: the
   /// two are one. The place at rest of p is RestSize times (at_rest of p). What makes a thing is its shape, and is in here: a box's sides,

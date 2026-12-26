@@ -1728,7 +1728,8 @@ class _Emitter:
         of that."""
         from .bodies import at_rest
 
-        if n.inside is None and not (n.shader is not None and n.shader.matter):
+        first = self.body_of(n)[0] if n.skin is not None else None
+        if not any(m.inside is not None or m.shader is not None and m.shader.matter for m in (n, first or n)):
             return None, None
         try:
             return at_rest(n)

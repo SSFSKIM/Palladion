@@ -38,14 +38,14 @@ set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
 # What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
 set(_shared "")
-foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade shading half16 surfaces lit lamps_of arriving lit_through corners images cutter surface_image turning places painted_points through)
+foreach(name palladion/mirrored palladion/light_colour palladion/looks scene_types shade triangles shading half16 surfaces lit lamps_of arriving lit_through corners corner_values images cutter surface_image turning places painted_points through)
   list(APPEND _shared "${_gen}/${name}.slang")
 endforeach()
-add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
+add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}" "${_gen}/found_points.slang"  # the last for cpp/shaderc
   BYPRODUCTS ${_shared} "${_gen}/tile_draw.metal" "${_gen}/tile_fold.metal"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py places.slang raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang left_over.slang lists.slang samples.slang resolve_pixel.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang arriving.slang lit_through.slang air.slang ../package/palladion/body.slang developed.slang motion.slang moves.slang moved.slang draw_code.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang triangles.slang corners.slang corner_values.slang images.slang cutter.slang surface_image.slang surfaces.slang find_surfaces.slang find_materials.slang found_point.slang found_points.slang worn_through.slang through.slang painted_points.slang painted_asks.slang through_surface.slang gather_painted.slang merge_places.slang lit.slang lamps_of.slang arriving.slang lit_through.slang air.slang ../package/palladion/body.slang developed.slang motion.slang moves.slang moved.slang draw_code.slang
           card_cells.slang card_picture.slang moment_cards.slang card_moments.slang flat_walk.slang card_tiles.slang sort_cards.slang ../coverage2d/coverage2d_layer.slang
           ../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h
           ../../cpp/render/view3d/include/palladion/render/view3d/turning.h

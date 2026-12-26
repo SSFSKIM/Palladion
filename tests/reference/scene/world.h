@@ -14,6 +14,7 @@
 #include "air.h"
 #include "lines.h"
 #include "lobe.h"
+#include "skin.h"
 #include "tree.h"
 #include "vec.h"
 #include "written.h"
@@ -130,6 +131,8 @@ struct Body {
   Vec inside_light;                   // where it is stated what the inside sends, and not by `matter`: it lies on what a shader worn there sends
   bool cut_stated = false;            // `cut_color` is stated, and not what its skin makes of it
   std::shared_ptr<const Written> matter;  // or its faces look as this says, a Matter asked with `cut_color`
+  Place rest;                         // from its own space to that of the body at rest, in metres
+  std::shared_ptr<const Skin> skin;   // at rest, of all that bound the body, where what is asked on its faces looks at how deep they lie
   int with = -1;                      // of World::bodies: the first of several that bound one body only together, a solid; their faces look as it says
   double cut = 0;                    // where a Cut's alpha is under it there is no surface
   /// Says what it is made of where it is seen, by the eye and in mirrors: then `metalness`, `roughness` and `emission` count for

@@ -11,6 +11,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
+#include "palladion/shaderc/kernels.h"
 #include "palladion/shaderc/passes.h"
 
 namespace palladion::render::package {
@@ -54,10 +55,10 @@ std::string_view text(const flatbuffers::String* s) { return s ? s->string_view(
 
 /// The kernel that holds the shader where it draws (cpp/shaderc/src/wrapper.h kernel_name).
 const char* kernel_of(S::ShaderPoint p, bool half, bool repeats) {
-  if (p == S::ShaderPoint::SurfaceMaterial) return "surface_material.v1";
+  if (p == S::ShaderPoint::SurfaceMaterial) return shaderc::surface_kernel();
   if (p == S::ShaderPoint::PaintedSurface) return "painted_surface.v3";
   if (p == S::ShaderPoint::AlongRay) return "along_ray.v1";
-  if (p == S::ShaderPoint::Matter) return eval::kMatterFaceKernel;
+  if (p == S::ShaderPoint::Matter) return shaderc::matter_face_kernel();
   if (repeats) return p != S::ShaderPoint::DataTexel ? "frame_passes" : half ? "data_passes.half" : "data_passes";
   return p == S::ShaderPoint::FrameEffect ? "frame_effect" : p == S::ShaderPoint::FrameFilter ? "frame_filter" : half ? "data_texel.half" : "data_texel";
 }

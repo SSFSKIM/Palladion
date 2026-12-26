@@ -70,6 +70,7 @@
 #     high and detail.
 # 70 (the number is given at the merge): solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
 # 71 (the number is given at the merge): what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
-#     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize.
+#     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
+#     and InsideShare with its image, SurfaceMapKind.Inside.
 version = 71
-fingerprint = "bb694fb9725bb77e855d9b9bbd5bac6479d14d4f920949d6a0051d17ba2e9a02"
+fingerprint = "c6c2fd45b005d369ed29cb6c73021d736076a4d25691c9673d71010c7d31a42c"
