@@ -30,9 +30,9 @@ POSES = {"nod": -.2, "happy": 1, "angry": 0, "sad": 0}, {"nod": 0, "happy": 0, "
 
 
 #: How much shorter and longer a part of a drawing may be on the way to the next view.
-SHORTEST, LONGEST = .4, 1.8
-#: How far the ends of a line may be from what they end on, in halves of the head's width: less than half of the line's thickness.
-ENDS_ON = .02
+SHORTEST, LONGEST = .4, 1.9
+#: How far the ends of a line may be from what they end on, in halves of the head's width: less than the line's thickness.
+ENDS_ON = .025
 #: A part that is less than this as wide for its length as it was drawn is a sliver, if it is still as long as this much of what it was.
 NARROW, LONG = .12, .4
 

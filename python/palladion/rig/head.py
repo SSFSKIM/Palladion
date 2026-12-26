@@ -509,6 +509,7 @@ class Face(Acting):
         self._art: dict[tuple, list] = {}  # the paths bent in each way: their outlines, and the maps to its coordinates
         # As one view of a head: those beside it, by which it goes toward them, and what each feature was last bent by.
         self._next_views, self._by_side, self._bent_as, self._endings = (), {}, {}, {}
+        self._turned = Turn()  # how it stands against how it was drawn
         self._swings: tuple | None = None  # by which the skin goes with the lips (`_swing`)
         self._cut = None  # the line of the skin where open lips cut it (`_line_cut`)
         self._comes: dict[tuple, tuple] = {}  # where each feature comes to in all that it does
@@ -1070,7 +1071,7 @@ class Face(Acting):
 
     def _lay(self, does: Does, pose: Mapping, later: Callable[[Mapping], Turn]) -> None:
         """Has the drawing do it. `pose`: how much there is of each shape; `later`: the turn of what hangs, by the values it comes after by."""
-        turn = does.turn
+        turn = self._turned = does.turn
         for inside, shown in self._linings:
             inside.tie(self._front, shown)
         values = self.features.values(pose, look=does.look, blink=does.blink, turn=turn, tall=does.tall, sits=self._sits)
@@ -1257,6 +1258,28 @@ class Face(Acting):
             return []
         along = [min(max(neck + k * a, r - a), a - r) for k in (-.5, 0.0, .5)]
         return [[(*(self.form.centre + (x, -(b - r) * (1 - (x / (a - r)) ** 2) ** .5)), r, JAW_UP * r) for x in along]]
+
+    def _lamp(self, how, lamp) -> tuple | None:
+        (what, way), turn = how, self._turned
+        if what == "body" or what == "art" and way[2] == "body" or all(map(_none, turn[:2])):
+            return None
+        if self._body is None and self._stand is not None and self._stand.wide and self._head is None:
+            return None  # its shoulders are drawn in one with it, and do not turn with it
+        a, b, c, d, x, y = (self.node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
+        size, det = self._size_seen(), a * d - b * c
+        det = X.where(abs(det) > 1e-12, det, 1.0)
+        if lamp.far:
+            u, v, w = (lamp.read("translation", k) for k in range(3))
+            la, lb, lc, ld = (lamp.read_world(i) for i in (0, 1, 4, 5))
+            u, v, middle = la * u + lc * v, lb * u + ld * v, (0.0, 0.0)
+        else:
+            u, v, w = lamp.read_world(12) - x, lamp.read_world(13) - y, lamp.read_world(14)
+            middle = self.form.frame(turn, X)[1]
+        way = (d * u - c * v) / det - middle[0], (a * v - b * u) / det - middle[1], w / size
+        # Its tilt is seen in the drawing itself, which goes round in the plane with it: only its turn and its nod are not.
+        tilt = (1.0, 0.0) if _none(turn.roll) else (X.cos(turn.roll), X.sin(turn.roll))
+        own = self.form.light((tilt[0] * way[0] + tilt[1] * way[1], tilt[0] * way[1] - tilt[1] * way[0], way[2]), Turn(turn.yaw, turn.pitch), X)
+        return tuple(map(fold, (tilt[0] * own[0] - tilt[1] * own[1] + middle[0], tilt[1] * own[0] + tilt[0] * own[1] + middle[1], own[2])))
 
     def _stuff(self, path) -> str | None:
         """Skin on the head itself and its features; before it, behind it and what is loose: hair."""

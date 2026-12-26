@@ -910,7 +910,7 @@ def settle(core, nets: dict) -> None:
     """Has the light on each shape take the place of the shape's colour. `nets` keeps those that it lies on (`rig.sheet.at_rest`)."""
     if not _ANY:
         return
-    nodes, kept, bare, shone = _under(core.root), [], {}, set()
+    nodes, kept, bare, shone, turned = _under(core.root), [], {}, set(), {}
     lit = {id(n) for n in nodes if n.__dict__.get("lit") is not None}
     for node in nodes if lit else ():
         if isinstance(node, Morph) and any(id(n) in lit for n in (node.source, node.target)):
@@ -943,6 +943,7 @@ def settle(core, nets: dict) -> None:
                 x, y = (p.min(0) + p.max(0)) / 2
                 lamp._lamp.translation = (float(x), float(y), lamp.front.value)
             lamp._lamp.fill_color = _now(lamp.node)
+        _turn_lamps(core, node, paint, turned)
         node.rest = at_rest(core, node, nets)
         _on(node, paint)
         node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
@@ -955,6 +956,28 @@ def settle(core, nets: dict) -> None:
     if kept:
         warnings.warn(f"set_light: {', '.join(sorted(set(kept)))} keep their gradient or picture and are not lit, for the palette has "
                       "all colours of the light: leave `palette=` out, and the lamps shine on what is there", stacklevel=2)
+
+
+def _turn_lamps(core, node, paint: FormPaint, made: dict) -> None:
+    """A form says how a drawing lies as it was drawn. On what a figure turns out of that plane, a head, the lamps come from where they are for it as it is
+    turned (`Posed._lamp`): the light stays where it is and the head goes round in it, whichever of its drawings shows."""
+    bent = node.__dict__.get("bent")
+    by = None if bent is None else bent.by()
+    if by is None:
+        return
+    for light in (c for c in paint.children if isinstance(c, FormLight)):
+        lamp = light.lamp
+        if (key := (id(by), id(lamp))) not in made:
+            place = by._lamp(bent.how, lamp)
+            if place is None:
+                return
+            by.node.add(own := FormLamp(far=lamp.far))
+            own.translation, own.gain, own.fill_color = place, lamp.read("gain"), lamp.fill_color
+            if not lamp.far:
+                own.reach = lamp.read("reach") / by._size_seen()
+            bring(core.root, by.node, own)
+            made[key] = own
+        light.lamp = made[key]
 
 
 def _share(nodes: list) -> None:
@@ -1065,8 +1088,7 @@ def _cast(core, nodes: list) -> None:
                     paint.ground = ground
                 if _top(on.said.shadow.node) is not core.root:  # nothing read it before
                     core.root.add(on.said.shadow.node)
-                near = {id(lamp._lamp) for lamp in on.lamps if not lamp.far}
-                for light in (c for c in paint.children if isinstance(c, FormLight) and id(c.lamp) in near):
+                for light in (c for c in paint.children if isinstance(c, FormLight) and not c.lamp.far):
                     light.shadowed = on.said.shadow.value
             ways = [] if not body.drawn else body.limbs(tuple(order[id(body)]))[k] if body.thing is None else body.limb if body in stands and stands[body][1] is node else []
             if (thick := _thickest(ways) * on.body.scale) > (0 if body.thing is None else least):

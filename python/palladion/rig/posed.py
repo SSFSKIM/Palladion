@@ -282,6 +282,16 @@ class Posed(Posable, Layer):
         there, and how much higher than what the light has there. `holds`: whether that drawing covers a place, whatever is laid on it or lies behind."""
         return []
 
+    def _lamp(self, how, lamp) -> tuple | None:
+        """Where a lamp is, or its direction, for what it bends in the way `how`, in its own coordinates, if it turns that out of the plane it was drawn in:
+        as that lay when it was drawn. None where it doesn't. `lamp`: a node `core.FormLamp`."""
+        return None
+
+    def _size_seen(self):
+        """How large a length of its own is in the scene."""
+        a, b, c, d = (self.node.read_world(i) for i in (0, 1, 4, 5))
+        return X.sqrt(X.maximum(abs(a * d - b * c), 1e-12))
+
     def _stuff(self, path) -> str | None:
         """What a path of it is, for light on it that isn't told: one of `light.STUFFS`."""
         return None
