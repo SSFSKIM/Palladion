@@ -221,6 +221,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::Regist
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_light_keys(const graph::RegistrySnapshot& base) {
+  if (!base.kind(rays::kSceneRays)) return nullptr;
+  graph::Registry r(base);
+  if (!base.kind(kept::kLightKept)) kept::register_kept(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot& registry,
                                                          gpu::Device& device,
                                                          const std::function<void(schema::PresetT&)>& change) {
