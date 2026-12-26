@@ -154,7 +154,7 @@ def tall_clock(at):
              box(-.33, .33, 1.6, 2.16, wood("#8a4b2a", 1.9, .33)), box(-.36, .36, 1.56, 1.62, wood("#a9653a", 1.6, .36)),
              P.Union(box(-.36, .36, 2.12, 2.2), P.Circle(.2).stretch(.8, 1).move_to((0, 2.2, 0)), fill_color=wood("#a9653a", 2.2, .36), **FLAT)]
     glass = box(-.17, .17, .66, 1.48, P.LinearGradient("#1a1210", "#2c1d16", direction=P.DOWN))
-    swing = 4.6 * P.DEGREES * X.sin(P.PI * X.time())
+    swing = 6.8 * P.DEGREES * X.sin(P.PI * X.time())
     brass = P.RadialGradient(shade("#ffe9a8", (x - .1, 1, z), None, 7), shade("#e0a03c", (x, 1, z), None, 7), shade("#7a4a18", (x, 1, z), None, 5), focus=.45 * P.UL)
     pendulum = P.Layer(P.Line((0, 1.62, 0), (0, .84, 0), stroke_width=2.4, stroke_color=shade("#e8b860", (x, 1, z), None, 6)),
                         P.Circle(.085, fill_color=brass, **FLAT).move_to((0, .84, 0))).rotate(swing, about_point=(0, 1.62, 0))
@@ -172,11 +172,13 @@ def oil_lamp():
                     P.Polygon((-.1, .05, 0), (.1, .05, 0), (.03, .15, 0), (-.03, .15, 0), fill_color=brass, **FLAT),
                     P.Ellipse(width=.24, height=.17, fill_color=brass, **FLAT).move_to((0, .22, 0)),
                     box(-.05, .05, .29, .33, brass))
-    glass = P.Union(P.Ellipse(width=.17, height=.24).move_to((0, .44, 0)), P.Polygon((-.05, .45, 0), (.05, .45, 0), (.038, .7, 0), (-.038, .7, 0)), inner_radius=.06,
+    glass = P.Union(P.Ellipse(width=.17, height=.24).move_to((0, .44, 0)), P.Polygon((-.05, .45, 0), (.05, .45, 0), (.047, .54, 0), (-.047, .54, 0)), inner_radius=.06,
                     fill_color=P.LinearGradient(("#ffe2b0", .55), ("#ffb050", .12), ("#ffb050", .05), ("#ffb050", .1), ("#fff0d0", .5), direction=P.RIGHT), **FLAT)
     fade = box(-.12, .12, .3, .74, P.LinearGradient({0: ("#ffffff", .62), .4: ("#ffffff", .85), .8: P.WHITE}))
-    shine = [P.ArcBetweenPoints((-.062, .4, 0), (-.05, .52, 0), angle=-.5, stroke_width=2.2, stroke_color="#fff6e0", stroke_opacity=.8),
-             P.Line((-.029, .56, 0), (-.026, .68, 0), stroke_width=1.2, stroke_color="#fff6e0", stroke_opacity=.45)]
+    shine = [P.ArcBetweenPoints((-.062, .4, 0), (-.05, .52, 0), angle=-.5, stroke_width=2.2, stroke_color="#fff6e0", stroke_opacity=.8)]
+    tube = P.Polygon((-.047, .53, 0), (.047, .53, 0), (.038, .7, 0), (-.038, .7, 0),  # above the belly: thick glass at both its edges
+                     fill_color=P.LinearGradient(("#fff0d0", .62), ("#ffe2b0", .2), ("#ffc880", .09), ("#ffe2b0", .2), ("#fff0d0", .5), direction=P.RIGHT), **FLAT).set_edge(.006)
+    shine.append(tube)
     lip = P.Ellipse(width=.077, height=.02, stroke_color="#ffe6bc", stroke_width=1.3, stroke_opacity=.7).move_to((0, .7, 0))
     chimney = P.VGroup(P.Layer(glass, mask=fade), *shine, lip)
     flicker = 1 + .06 * X.sin(9 * X.time()) + .04 * X.sin(23 * X.time() + 1)
@@ -222,7 +224,7 @@ def shelf_things(x, y, z):
 def town(floor):
     """What the window shows: a sky, the moon, roofs under snow, and the snow that falls, in three depths."""
     sky = box(-40, 40, -10, 40, P.LinearGradient("#1a2a58", "#4a5e94", "#8a93b8")).stand_on(floor, at=(0, 60), foot=P.ORIGIN, above=0)
-    moon = P.Circle(1.15, fill_color="#fff6e0", brightness=3, **FLAT).stand_on(floor, at=(-13.2, 58), foot=P.ORIGIN, above=8.7)
+    moon = P.Circle(1.15, fill_color="#fff6e0", brightness=3, **FLAT).stand_on(floor, at=(-13.2, 58), foot=P.ORIGIN, above=7.6)
     roofs = []
     for x, wide, high, color in ((-15, 6, 1.0, "#26305a"), (-9.4, 5, 1.9, "#2c376a"), (-3.6, 6, 1.0, "#232c54"), (3, 6, 2.0, "#2a3566"), (9.5, 6, 1.4, "#262f5a")):
         house = P.Polygon((x - wide / 2, -6, 0), (x + wide / 2, -6, 0), (x + wide / 2, high, 0), (x, high + 1.9, 0), (x - wide / 2, high, 0), fill_color=color, **FLAT)
@@ -282,7 +284,8 @@ def build():
             (.17, "#8a5830", 5, 50, 6.7, 1.95))] if turn > 0 else [box(4.4, 5.5, 0, 2.15, "#8a5532"), box(4.5, 5.4, 0, 2.06, "#6c4026"), box(4.62, 5.28, 1.2, 1.9, "#7d4c2c"),
                                                                  box(4.62, 5.28, .25, 1.0, "#7d4c2c"), P.Circle(.035, fill_color="#e8b850", **FLAT).move_to((4.58, 1.08, 0)), *coat(3.75)]
         light = light_on(LAMP[[2, 1]], 1.9, .42 if turn > 0 else .035)
-        side = P.Layer(wall, *things, light, clip=box(.4, BACK + .3, 0, TOP + .06))
+        night = [] if turn > 0 else [box(5.465, 5.5, 0, 2.15, P.LinearGradient(("#7f9ce8", .4), ("#7f9ce8", .08), direction=P.DOWN))]  # on the door's frame, from the window
+        side = P.Layer(wall, *things, light, *night, clip=box(.4, BACK + .3, 0, TOP + .06))
         side.stand_on(floor, at=(x, (.7 + BACK) / 2), foot=((.7 + BACK) / 2, TOP / 2, 0), above=TOP / 2).rotate(90 * P.DEGREES, axis=P.UP)
         scene.add(side)
     hole = box(WINDOW["left"], WINDOW["right"], WINDOW["low"], WINDOW["high"])

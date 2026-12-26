@@ -138,8 +138,18 @@ def build():
     outside = round_wall(square, ["wall.png"], (1950, 156), WELL["outer"], WELL["rim"], WELL["rim"], 48, False, lit["wall"])
     ring = P.Annulus(inner_radius=WELL["inner"], outer_radius=WELL["outer"], fill_opacity=1, stroke_width=2.5, stroke_color="#2b1a14",
                      fill_color=P.ImagePaint(str(ART / "well" / "rim.png"), width=2 * WELL["outer"]))
-    rim = ring.move_to((WELL["x"], WELL["z"], 0)).lay_flat(below=HOME.eye - WELL["rim"], near=WELL["z"] - WELL["outer"])
-    scene.add(*inside, *outside, rim)
+    rim = ring.set_brightness(lit["top"]).move_to((WELL["x"], WELL["z"], 0)).lay_flat(below=HOME.eye - WELL["rim"], near=WELL["z"] - WELL["outer"])
+    # Its outline in ink: round the foot, and where the round wall turns away from the eye, which goes with the eye.
+    foot = P.Circle(WELL["outer"] + .004, stroke_width=3, stroke_color="#2b1a14").move_to((WELL["x"], WELL["z"], 0)).lay_on(square)
+    way = np.array(PLACES["camera"])
+    to_eye = way[:, [0, 2]] - way[0, [0, 2]] - (WELL["x"], WELL["z"])
+    middle, aside = np.arctan2(to_eye[:, 1], to_eye[:, 0]), np.arccos(WELL["outer"] / np.hypot(*to_eye.T))
+    sides = []
+    for a in (middle - aside, middle + aside):
+        x, z = (over_time(v)(X.time()) for v in (WELL["x"] + WELL["outer"] * np.cos(a), WELL["z"] + WELL["outer"] * np.sin(a)))
+        ink = P.Rectangle(width=.016, height=WELL["rim"], fill_color="#2b1a14", **FLAT)
+        sides.append(ink.stand_on(square, at=(x, z), foot=ink.get_bottom()))
+    scene.add(foot, *inside, *outside, *sides, rim)
 
     # Who and what stands on the square, who bends over the well, and what lies beyond it.
     things = {}
@@ -156,7 +166,6 @@ def build():
     scene.add(*things.values())
 
     # The way through: in under the palm, past the mother, over the square to the well.
-    way = np.array(PLACES["camera"])
     t = X.time()
     side, up, forward = (over_time(way[:, k] - way[0, k])(t) for k in range(3))
     camera.travel(forward, aside=side, up=up)
