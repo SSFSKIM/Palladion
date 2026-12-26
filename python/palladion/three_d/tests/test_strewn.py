@@ -34,7 +34,7 @@ class _Now(_Start):
 
 def of(rows, name, row, time=0.0):
     now = _Now(rows.table, row, time)
-    asked = [X.lift(rows.table.read(name, k)) for k in range(rows._column(name)[1])]  # held: an evaluator knows them by identity
+    asked = [X.lift(rows.table.cell(name, k)) for k in range(rows._column(name)[1])]  # held: an evaluator knows them by identity
     return np.array([float(now.at_start(e)) for e in asked])
 
 
@@ -290,7 +290,7 @@ def test_copies_go_by_the_thing_alone():
     by, table = fur.node.by, fur.rows.table
     for k in range(3):
         now = _Now(table, k)
-        asked = [table.read(by["place"], i) for i in range(3)] + [table.read(by["size"], 0)]
+        asked = [table.cell(by["place"], i) for i in range(3)] + [table.cell(by["size"], 0)]
         *at, size = (float(now.at_start(e)) for e in asked)
         M = now.placed(fur.node)
         scene = M[:3, :3] @ at + M[:3, 3]

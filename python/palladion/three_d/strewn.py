@@ -772,13 +772,13 @@ class OnRows(Rows):
 
     def _read(self, name: str) -> tuple:
         kind, width = self._column(name)
-        return tuple(self.table.read(name, k) for k in range(width))
+        return tuple(self.table.cell(name, k) for k in range(width))
 
     def _own(self) -> tuple:
         """Place, normal and the way across, in the scene."""
         if "_owned" in self.__dict__:
             return self._owned
-        part = self.table.read("its part") if len(self._parts) > 1 else None
+        part = self.table.cell("its part") if len(self._parts) > 1 else None
         out, rigid = [], [p for p in self._parts if not p.formula]
         if rigid:
             worlds = [_world(p.node) for p in rigid]
@@ -839,7 +839,7 @@ class OnRows(Rows):
 
     def _grown(self, r):
         """How much its part has grown since that line."""
-        part = self.table.read("its part") if len(self._parts) > 1 else None
+        part = self.table.cell("its part") if len(self._parts) > 1 else None
         grown = []
         for p in self._parts:
             A = _world(p.node)

@@ -799,12 +799,12 @@ class _Placing:
         if table.parent is None:
             self.core.enroll(table)
         by = dict(n.by)
-        at = tuple(table.read(by["place"], i) for i in range(3)) if by["place"] is not None else (0.0,) * 3
+        at = tuple(table.cell(by["place"], i) for i in range(3)) if by["place"] is not None else (0.0,) * 3
         to, slope = self._with_slope(n, acts)
         flat = X.substitute((*to, *(v for c in slope for v in c)), dict(enumerate(at)))
         q = turned([flat[3 + 3 * j: 6 + 3 * j] for j in range(3)])
         if by["turn"] is not None:
-            q = multiplied(q, [table.read(by["turn"], i) for i in range(4)])
+            q = multiplied(q, [table.cell(by["turn"], i) for i in range(4)])
         names = {c.name for c in table.columns}
         for word, value in (("place", flat[:3]), ("turn", q)):
             name = next(x for i in range(len(names) + 1) if (x := f"{word}, bent{f' {i + 1}' if i else ''}") not in names)
