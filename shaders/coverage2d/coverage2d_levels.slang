@@ -18,10 +18,8 @@ struct End {
     bool luminance;  // how a mask is read
     bool above;      // colours are held lower than their alphas
 };
-End endOf(uint entry) {
-    const uint4 e = ((uint4*)(g.paints + g.ends))[entry & 0x0FFFFFFFu];
-    return End(e.x, asfloat(e.y), e.z & 255u, (e.z >> 8) == 2u, e.w != 0u);
-}
+End endBy(uint4 e) { return End(e.x, asfloat(e.y), e.z & 255u, (e.z >> 8) == 2u, e.w != 0u); }
+End endOf(uint entry) { return endBy(((uint4*)(g.paints + g.ends))[entry & 0x0FFFFFFFu]); }
 uint luminanceOf(uint4 c) { return mulFixed(c.x, 13933u << 8) + mulFixed(c.y, 46871u << 8) + mulFixed(c.z, 4732u << 8); }
 uint readMask(uint4 c, End e) {
     if (!e.luminance) return c.w;
@@ -55,27 +53,58 @@ struct Simple {
     Points at;
     bool mask;
 };
+Simple ground() {  // what the draws of a tile lie on
+    Simple r;
+    r.color = baseColor();
+    r.at.reset();
+    r.mask = false;
+    return r;
+}
+// The levels of a pixel: the one drawn into, and those below it.
+struct Levels<let N : uint, let DRAWN : bool> {
+    Simple top;
+    uint depth;
+    Simple below[N];
+    [mutating] void start() {
+        top = ground();
+        depth = 0u;
+    }
+    [mutating] void open(bool mask) {
+        below[depth++] = top;
+        top.color = uint4(0u);
+        top.at = nobody();
+        top.mask = mask;
+    }
+    // What the level that ends lays on the one below.
+    [mutating] uint4 close(End e) {
+        float4 let = float4(1.0f);
+        uint seen = kOne;
+        if (top.mask) {
+            seen = readMask(top.color, e);
+            let = e.luminance ? float4(float(seen) * asfloat(0x33800000u)) : 1.0f - top.at.keep;
+            top = below[--depth];
+        }
+        const Simple child = top;
+        top = below[--depth];
+        endPoints<DRAWN>(top.at, child.at, let, e);
+        return mulFixed4(mulFixed4(child.color, seen), e.fixed);
+    }
+};
 
-void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
-    const bool value = g.one != 0u;
-    const uint slot = value ? 256u * group.x + lane : slotOf(group), q = value ? 0u : lane;
-    if (slot >= (value ? g.tiles[g.one] : g.count)) return;
+void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint q) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
     const uint tile = pair[0];
     const uint2 p = pixelOf(tile, q);
     Walk w = Walk(pair[1], q);
-    const bool mine = !w.isComplex();
 #ifdef COVERAGE2D_FOUND
     foundStart(q);
     uint read = 0u, trips = 0u;
 #endif
-    if (mine && (kCheck || inside(p))) {
-        Simple top;
-        top.color = baseColor();
-        top.at.reset();
-        top.mask = false;
-        Simple below[N];
-        uint depth = 0u;
+    if (!w.isComplex() && (kCheck || inside(p))) {
+        Levels<N, DRAWN> at;
+        at.start();
         for (uint j = 0u; j < w.entries; ++j) {
 #ifdef COVERAGE2D_FOUND
             ++trips;
@@ -86,24 +115,11 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
             if ((entry >> 30) == 3u) {
                 const uint kind = (entry >> 28) & 3u;
                 if (kind != 2u) {
-                    below[depth++] = top;
-                    top.color = uint4(0u);
-                    top.at = nobody();
-                    top.mask = kind == 1u;
+                    at.open(kind == 1u);
                     continue;
                 }
                 const End e = endOf(entry);
-                float4 let = float4(1.0f);
-                uint seen = kOne;
-                if (top.mask) {
-                    seen = readMask(top.color, e);
-                    let = e.luminance ? float4(float(seen) * asfloat(0x33800000u)) : 1.0f - top.at.keep;
-                    top = below[--depth];
-                }
-                const Simple child = top;
-                top = below[--depth];
-                endPoints<DRAWN>(top.at, child.at, let, e);
-                c = mulFixed4(mulFixed4(child.color, seen), e.fixed);
+                c = at.close(e);
                 mode = e.blend;
             } else {
                 const uint hit = w.next(entry);
@@ -122,13 +138,11 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
                 }
                 c = scaled(d.color, cover);
                 mode = d.mode;
-                drawPoints<DRAWN>(top.at, bits, d, row);
+                drawPoints<DRAWN>(at.top.at, bits, d, row);
             }
-            if (any(c != 0u)) top.color = blend<DRAWN>(mode, top.color, c);
+            if (any(c != 0u)) at.top.color = blend<DRAWN>(mode, at.top.color, c);
         }
-        const uint4 y5 = recordOf(top.color, top.at.keep);
-        if (value) g.records[tile] = y5;
-        else if (inside(p)) store<true>(tile, q, p, y5, top.at.entity, opaqueTile(w.record));
+        if (inside(p)) store<true>(tile, q, p, recordOf(at.top.color, at.top.at.keep), at.top.at.entity, opaqueTile(w.record));
     }
 #ifdef COVERAGE2D_FOUND
     foundAdd(trips, read, read, 0u);
@@ -152,11 +166,13 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
     const uint tile = pair[0];
     let record = g.words + pair[1];
     const ComplexPixels pixels = ComplexPixels(record);
+    const uint2 part = pixels.part(group.z);
+    if (part.x >= part.y) return;
 #ifdef COVERAGE2D_FOUND
     foundStart(lane);
     uint read = 0u, most = 0u, trips = 0u, batches = 0u;
 #endif
-    for (uint n = lane; n < pixels.total; n += 32u) {
+    for (uint n = part.x + lane; n < part.y; n += 32u) {
         const uint q = pixels.at(n);
         const uint2 p = pixelOf(tile, q);
         if (!kCheck && !inside(p)) continue;
@@ -249,9 +265,45 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
     [shader("compute")] [numthreads(THREADS, 1, 1)] \
     void NAME(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<N, RARE, DRAWN>(group, lane); }
 
-COVERAGE2D_LEVELS(coverage_few, 256, levelsTile, 1u, false, false)
-COVERAGE2D_LEVELS(coverage_few_complex, 32, levelsComplexTile, 1u, false, false)
 COVERAGE2D_LEVELS(coverage_many, 256, levelsTile, kMostBelow, true, false)
 COVERAGE2D_LEVELS(coverage_many_complex, 32, levelsComplexTile, kMostBelow, true, false)
 COVERAGE2D_LEVELS(coverage_drawn, 256, levelsTile, kMostBelow, true, true)
 COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, kMostBelow, true, true)
+
+// The tiles that have one value each (H_VALUE): their draws are solids, and all cover. A lane a tile, whose record it writes.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint slot = 256u * group.x + lane;
+    if (slot >= g.tiles[g.one]) return;
+    let pair = g.tiles + g.list + 2u * slot;
+    let record = g.words + pair[1];
+    Levels<kMostBelow, true> at;
+    at.start();
+    const uint entries = record[0], first = (record[1] & 1u) != 0u ? 10u : 2u;
+    [loop] for (uint j = 0u; j < entries; ++j) {
+        const uint entry = record[first + j];
+        uint4 c;
+        uint mode;
+        if ((entry >> 30) == 3u) {
+            const uint kind = (entry >> 28) & 3u;
+            if (kind != 2u) {
+                at.open(kind == 1u);
+                continue;
+            }
+            const End e = endOf(entry);
+            c = at.close(e);
+            mode = e.blend;
+        } else {
+            let row = rowOf(entry);
+            const Drawn d = solidOf(row.color, row.keep(), row.what());
+            c = d.color;
+            mode = d.mode;
+            drawPoints<true>(at.top.at, 15u, d, row);
+        }
+        if (any(c != 0u)) at.top.color = blend<true>(mode, at.top.color, c);
+    }
+    g.records[pair[0]] = recordOf(at.top.color, at.top.at.keep);
+}
+
+#include "coverage2d_lean.slang"

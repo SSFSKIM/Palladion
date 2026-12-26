@@ -249,11 +249,50 @@ bool linear(uint blend) { return BLEND_LINEAR(blend); }
 uint row_of(uint d, uint taken) { return taken == 0u ? d : gDraws[tGroupOf+2u*d+1u]+taken-1u; }
 
 // What P6 and the composite's kernels ask of a draw that is shown.
-static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u;
-uint asks(uint flags) {
-  const uint what = G2_WHAT(flags);
+static const uint A_HELD = 1u, A_SAMPLED = 2u, A_GRADED = 4u, A_RARE = 8u, A_DRAWN = 16u, A_LEAN = 32u;
+// Whether every pixel of a tile has its centre's colour, though the gradient is PAINT_RARE (paint_layout.h EVEN_*): the same
+// bits as `even_gradient`. `row`: its row in the paint table.
+bool evenGradient(uint what, uint row, uint tile) {
+  if ((what&PAINT_RARE) == 0u || (what&(EVEN_NEEDS|EVEN_BUT)) != EVEN_NEEDS) return false;
+  uint4* at = (uint4*)gDraws+PAINT_WORDS/4*row;
+  const Row of = Row(at[0],at[1]);
+  const Place place = Place(gDraws,of);
+  const float2 middle = float2(pixelOf(tile,0u))+7.5f;
+  float t;
+  float3 unused;
+  place.coordinate(middle,t,unused);
+  const float reach = EVEN_REACH*place.u.w;
+  float lo = t-reach, hi = t+reach;
+  const uint spread = PAINT_SPREAD(what), bits = PAINT_BITS(what);
+  if (spread == SPREAD_PAD) {
+    lo = clamp(lo,0.0f,1.0f);
+    hi = clamp(hi,0.0f,1.0f);
+  } else {
+    const float period = floor(lo);
+    if (floor(hi) != period) return false;
+    lo = lo-period;
+    hi = hi-period;
+    if (spread == SPREAD_REFLECT && period-2.0f*floor(0.5f*period) != 0.0f) {
+      const float was = lo;
+      lo = 1.0f-hi;
+      hi = 1.0f-was;
+    }
+  }
+  const uint cells = 1u<<bits, first = min(uint(lo*float(cells)),cells-1u), last = min(uint(hi*float(cells)),cells-1u);
+  if (last-first > EVEN_CELLS) return false;
+  uint4* list = (uint4*)(gDraws+of.at())+LIST_HEADER/4;
+  bool plain = true;
+  [loop] for (uint i=first; i<=last && plain; ++i) {
+    const uint2 c = list[i].xy;
+    plain = c.x != CELL_NOT_PLAIN || c.y != 0u;
+  }
+  return plain;
+}
+uint asks(uint flags, uint row, uint tile) {
+  const uint what = G2_WHAT(flags), kind = what&15u;
+  const bool even = (kind == PAINT_LINEAR || kind == PAINT_RADIAL) && evenGradient(what,row,tile);
   return ((flags&G2_PAINTED) != 0u ? A_HELD : 0u)|(!linear(PAINT_BLEND(what)) ? A_SAMPLED : 0u)|((flags&G2_GRADIENT) != 0u ? A_GRADED : 0u)
-       | (PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) != 0u ? A_RARE : 0u);
+       | (PAINT_DRAWN(what) ? A_DRAWN : (what&PAINT_RARE) == 0u ? 0u : PAINT_LEAN(what) || even ? A_LEAN : A_RARE);
 }
 
 // The folded list, to where its reader is.
@@ -280,7 +319,7 @@ void put_steps(uint tile, uint first, Folding f) {
     }
     if (kind != S_DRAW) continue;
     const uint flags = (more>>16) == 0u ? sFlags[ENT(k)] : gDraws[G2_DRAW_WORDS*row_of(sDraw[ENT(k)],more>>16)+10u];
-    all |= asks(flags);
+    all |= asks(flags,tRows+row_of(sDraw[ENT(k)],more>>16),tile);
     if ((sWhat[ENT(k)]&E_EDGED) != 0u) ++own;
     if ((sWhat[ENT(k)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;
     for (uint c = more&0xffffu; c != 0u && !clip_used(c); c = clip_around(c)) sClip[ENT(c-1u)] |= C_USED;
@@ -303,7 +342,7 @@ void put_steps(uint tile, uint first, Folding f) {
   const bool fits = take(B_STEP_WORDS,n+2u*(edged+clips),steps) && take(B_COVERS,own+clips,covers) && take(B_HELD,1u,slot);
   if (!fits) return;
   const bool value = edged == 0u && (all&A_GRADED) == 0u;
-  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u ? 3u : (all&A_RARE) != 0u || levels > 2u ? 2u : levels-1u;
+  const uint kind = (all&A_DRAWN) != 0u || cU(C_ABOVE) != 0u ? 3u : (all&A_RARE) != 0u ? 2u : (all&A_LEAN) != 0u || levels > 1u ? 1u : 0u;
   const uint h = at(R_HELD,G2_HELD_WORDS,slot,0u), to = regOff(R_STEPS)+steps, list = at(R_COVERS,G2_COVER_WORDS,covers,0u);
   gWork[h] = tile;
   gWork[h+1u] = steps;

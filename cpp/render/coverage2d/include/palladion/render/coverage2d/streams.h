@@ -19,10 +19,10 @@
 //           and how many there are before these 32
 //   edged   a tile with an edged entry, or wholly inside a gradient: number,
 //           its record's first word in `words`
-//   few     such a tile whose groups hold levels: two at most, so one below
-//           the one that is drawn into
-//   many    the same of more, up to kMostLevels, and any edged tile with a
-//           rare paint (PAINT_RARE)
+//   few     such a tile whose groups hold levels, up to kMostLevels, or that
+//           has an upright image, or a rare gradient that is even there: all
+//           are PAINT_LEAN, or as good as (coverage2d_lean.slang)
+//   many    the same with any other rare paint (PAINT_RARE)
 //   drawn   and any with a drawn one (PAINT_DRAWN) or a group of such a blend, and all of a step whose colours may pass white
 //   complex, few_complex, many_complex, drawn_complex
 //           those of the four with a complex pixel, again: the same pair. The

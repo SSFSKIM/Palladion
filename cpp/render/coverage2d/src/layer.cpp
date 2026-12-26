@@ -14,6 +14,8 @@
 #include <utility>
 
 #include "node_parts.h"
+#include "palladion/render/coverage2d/drawn_cards.h"
+#include "palladion/render/coverage2d/drawn_soft.h"
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/tier0/strips.h"
@@ -298,6 +300,36 @@ graph::Params layers2d_params(const DrawnLayers& all) {
   return {graph::Value::of(all.hash()), graph::Value::u32(uint32_t(std::bit_ceil(all.pictures().size())))};
 }
 
+std::vector<graph::BlurredNode> soft2d_nodes(const DrawnSoft& all) {
+  std::vector<graph::BlurredNode> out;
+  for (const DrawnSoft::Maker& m : all.makers()) out.push_back({{graph::Value::of(m.hash), graph::Value::u32(uint32_t(std::bit_ceil(m.pictures.size())))}, m.reads});
+  return out;
+}
+
+void register_soft2d(graph::Registry& r, const Options& options) {
+  using namespace graph;
+  std::string error;
+  const auto require = [&](bool ok) {
+    if (!ok) throw std::logic_error("coverage2d: " + error);
+  };
+  NodeKind k;
+  k.id = kSoftKind;
+  k.stage = Stage::Data;
+  PortDecl in;
+  in.name = "soft", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = in.derived = true;
+  k.inputs = {in};
+  ParamDecl p;
+  p.name = "pictures", p.type = ParamType::Hash;
+  k.params = {p};
+  p.name = kCardsRoom, p.type = ParamType::U32, p.shape = true;
+  k.params.push_back(p);
+  k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+  k.reuse = Reuse::Frame;
+  require(r.add_kind(std::move(k), &error));
+  ensure_layer_form(r);
+  require(r.add_implementation(parts::soft_member(options), &error));
+}
+
 void register_layers2d(graph::Registry& r, const Options& options) {
   using namespace graph;
   std::string error;
@@ -319,7 +351,8 @@ void register_layers2d(graph::Registry& r, const Options& options) {
   in.name = "layers", in.domain = Domain::Data, in.structure = Structure::Records, in.coverage = graph::Coverage::None, in.list = in.optional = true;
   PortDecl paints = in;  // what shaders of the package make for the pictures' draws
   paints.name = "paints";
-  k.inputs = {in, paints};
+  k.inputs = {in, paints, in};
+  k.inputs[2].name = "soft", k.inputs[2].derived = true;  // as engine.overlay2d's
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Frame;
   require(r.add_kind(std::move(k), &error));

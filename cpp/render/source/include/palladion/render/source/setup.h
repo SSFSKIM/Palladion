@@ -47,6 +47,8 @@ struct Parts {
   // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone). Off until
   // the owner's preview of one picture doesn't pay for it (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
   bool layers = false;
+  // Whether it draws the blurred pictures that change with the frame on the device (Vulkan alone; drawn_soft.h).
+  bool soft = true;
   // Of the one scene that a program draws (SceneWorkers::brought): add_rows' tables, null for none.
   std::shared_ptr<const rows::Package> rows{};
 };

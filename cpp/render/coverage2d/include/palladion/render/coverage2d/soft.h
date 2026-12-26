@@ -54,6 +54,15 @@ struct CellsJob {
   ir::Hash name() const;
 };
 
+// A picture's cells when they are asked for, and what they are made from.
+class LaterCells final : public Later<Cells> {
+ public:
+  LaterCells(const ir::Hash& name, size_t words, const CellsJob& from, const CpuResources& read, std::function<std::shared_ptr<const Cells>()> make)
+      : Later<Cells>(name, from.width, from.height, words, std::move(make)), job(from), resources(read) {}
+  const CellsJob job;
+  const CpuResources resources;
+};
+
 // Pictures kept across frames and shared by a render's workers, by all that their cells depend on, so keeping one
 // changes no byte. Bounded: what was used longest ago goes first. Two workers that want one at once make it once.
 // A copy is the same store.
@@ -65,12 +74,14 @@ class SoftStore {
   std::shared_ptr<const Later<Cells>> later(CellsJob job, const CpuResources& resources);
   // content_box, kept by the content's hash.
   std::optional<std::array<double, 4>> box(const scene::PictureContent& content, const CpuResources& resources);
-  // How the alphas of the pictures that such a paint reads lie, into them. It is kept long after the picture, which is made
-  // where it isn't known: what a tile is told (paint_tiles.h) is the same whatever is kept.
+  // How the alphas of the pictures that such a paint reads lie, into them. Of a kept one it is where its draws can show, so
+  // that it needn't be drawn for this, wherever its cells are made (drawn_soft.h). Of a narrow one it is what its pixels
+  // have, and is kept long after the picture, which is made where it isn't known: what a tile is told (paint_tiles.h) is the same whatever is kept.
   void look(const Paint& paint, std::vector<PlacedPicture>& pictures);
   size_t bytes() const;    // held now
   uint64_t made() const;   // pictures drawn and blurred
   ImageStore& images();    // the package's, kept beside them under a bound of their own
+  NetStore& nets();        // as the images
 
  private:
   friend Cells draw_cells(const CellsJob&, const CpuResources&, SoftStore&);

@@ -99,7 +99,8 @@
 #define C_DEEPS (C_ABOVE + 6)     // how many
 #define C_DEEP_BITS (C_ABOVE + 7) // a bit a tile: whether it is one of those
 #define C_UNNAMED (C_ABOVE + 8)   // whether the step folds for this alone: then no tile's record says that all of it is opaque, as the CPU's don't
-#define C_WORDS (C_ABOVE + 9)
+#define C_CELLS (C_ABOVE + 9)     // whether a pixel is a cell of a blurred picture: sixteen bits a channel in place of halves, and no alphas at its points
+#define C_WORDS (C_ABOVE + 10)
 #define G2_RUN_WORDS 4   // x | end << 16, first path tile, draw, row of tiles
 #define G2_DEEP_WORDS 4  // tile, first word in R_ROOM, entries and steps at most
 
@@ -127,7 +128,7 @@
 #define G2_HELD_WORDS 4   // tile, place in R_STEPS, steps | H_*, layers | clips << 16
 #define H_SAMPLED 0x80000000u
 #define H_VALUE 0x40000000u
-#define H_KIND(word) (((word) >> 28) & 3u)  // without levels, a few, many or with a rare paint, with a drawn one (streams.h)
+#define H_KIND(word) (((word) >> 28) & 3u)  // edged, few, many or drawn (streams.h)
 // In R_STEPS: the record's entries, then for each edged one its own cover and
 // its innermost clip, then for each clip its cover and the next one out. The
 // covers and clips are numbered in R_COVERS and here; G2_NONE is none.
