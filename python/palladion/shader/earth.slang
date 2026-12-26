@@ -231,7 +231,7 @@ struct EarthNumbers : IPaint {
     struct Params {
         float4 place, scale, leans, shares;
         float2 lens;
-        Field2<float> numbers, shown;  // by longitude and latitude
+        Field2<float> numbers, shown, numbers4, shown4, numbers16, shown16;  // by longitude and latitude, and coarser copies (coarser.py)
         [Color] Tex2D palette;
         Sampler s;
         float2 span;
@@ -269,6 +269,6 @@ struct EarthNumbers : IPaint {
             const float half_ = 0.5 * (p.x.y - p.x.x), aside = place.x - 0.5 * (p.x.x + p.x.y);
             there *= saturate((half_ - abs(aside - 360.0 * round(aside / 360.0))) / pixel.x + 0.5);
         }
-        return c.at(n, q, f.x * deg / cell, f.y * deg / cell, there, length(at.positionX));
+        return c.at(n, n.coarser(p.numbers4, p.shown4), n.coarser(p.numbers16, p.shown16), q, f.x * deg / cell, f.y * deg / cell, there, length(at.positionX));
     }
 };

@@ -204,11 +204,19 @@ public struct FieldGrid {
     [ForceInline] float4 sample<let D : int>(int3 index) {
         const int3 i = within<D>(index);
         const uint mode = form & 3u;
-        if (mode == kFollowed) return atSamples<D>(float3(i));
         float4 v = weighed(load<D>(now, i), form);
         if (mode != 0u) {
-            const float4 y = weighed(load<D>(next, i), form);
-            v = mode == kCubic ? curved(v, y, load<D>(from, i), load<D>(to, i)) : between(v, y, share);
+            float4 y = weighed(load<D>(next, i), form);
+            float4 a = 0.0, b = 0.0;
+            if (mode != kMixed) {
+                a = load<D>(from, i);
+                b = load<D>(to, i);
+            }
+            if (mode == kFollowed) {
+                v = mixed<D>(now, float3(i) - a.xyz * (share * seconds) / step, form);
+                y = mixed<D>(next, float3(i) + b.xyz * ((1.0 - share) * seconds) / step, form);
+            }
+            v = mode == kCubic ? curved(v, y, a, b) : between(v, y, share);
         }
         return told(v);
     }

@@ -2,11 +2,15 @@
 // (field_paint.slang) and a map's ground (earth.slang) share; each says where a pixel's middle and its two sides lie on the grid.
 import palladion.shader;
 
+static const int kLooks = 32;     // at most in a pixel, where it covers several samples
+static const int kClasses = 8;    // each way, of a class
+
 // A column on one axis or two, and beside it how much of each sample is there.
 interface INumbers {
     float2 sample(int2 at, bool holes);  // the number and how much of it is there
     bool inside(int2 at);                // whether the grid has it, or has it again
     bool one();                          // of a single axis
+    float2 size();                       // so many samples along each
 }
 struct Numbers2 : INumbers {
     Field2<float> numbers, shown;
@@ -18,6 +22,11 @@ struct Numbers2 : INumbers {
     }
     bool inside(int2 at) { return (!end.x || around > 0 || (at.x >= 0 && at.x < numbers.count.x)) && (!end.y || (at.y >= 0 && at.y < numbers.count.y)); }
     bool one() { return false; }
+    float2 size() { return float2(numbers.count); }
+    // The same place's numbers in a coarser copy.
+    This coarser(Field2<float> less, Field2<float> there) {
+        return { less, there, around > 0 ? int(round(float(around) * float(less.count.x) / float(numbers.count.x))) : 0, end };
+    }
 }
 struct Numbers1 : INumbers {
     Field1<float> numbers, shown;
@@ -25,6 +34,8 @@ struct Numbers1 : INumbers {
     float2 sample(int2 at, bool holes) { return float2(numbers.sample(at.x), holes ? shown.sample(at.x) : 1.0); }
     bool inside(int2 at) { return !end || (at.x >= 0 && at.x < numbers.count); }
     bool one() { return true; }
+    float2 size() { return float2(float(numbers.count), 1.0); }
+    This coarser(Field1<float> less, Field1<float> there) { return { less, there, end }; }
 }
 
 struct NumberColours {
@@ -115,18 +126,26 @@ struct NumberColours {
         return n.one() ? a : lerp(a, lerp(weighed(n.sample(i + int2(0, 1), holes)), weighed(n.sample(i + int2(1, 1), holes)), t.x), t.y);
     }
 
-    // `q`: where a pixel's middle lies, in cells from the first sample; `x`, `y`: from there to the next pixels; `there`: how
-    // much of the pixel is on the grid at all; `pixel`: how wide it is in the shape's units. Premultiplied.
-    float4 at<N : INumbers>(N n, float2 q, float2 x, float2 y, float there, float pixel) {
-        const bool gaps = holes > 0.0;
-        // So many looks each way as a pixel covers cells, that none is passed over.
-        const float far = max(length(x), length(y));
-        const int nx = clamp(int(ceil(length(x))), 2, 16), ny = clamp(int(ceil(length(y))), 2, 16);
+    // So many looks along a side of a pixel that is `long` cells: one a cell, and two for how the numbers change.
+    static float looks(float long_) { return max(ceil(long_), 2.0); }
+
+    // `n`: the grid, and copies of it with fewer samples, each the mean of several (coarser.py), the finest first. `q`: where a
+    // pixel's middle lies, in cells from the first sample; `x`, `y`: from there to the next pixels; `there`: how much of the
+    // pixel is on the grid at all; `pixel`: how wide it is in the shape's units. Premultiplied.
+    float4 at<N : INumbers>(N n, N less, N least, float2 q, float2 x, float2 y, float there, float pixel) {
+        const bool gaps = holes > 0.0, one = n.one();
+        {  // Turned so that the sides of what it covers are its longest and its shortest way across, square to each other.
+            const float turn = 0.5 * atan2(2.0 * dot(x, y), dot(x, x) - dot(y, y) + 1e-30), c = cos(turn), s = sin(turn);
+            const float2 a = c * x + s * y;
+            y = c * y - s * x;
+            x = a;
+        }
+        const float far = length(x);
         if (nearest > 0.0) {  // each sample its own colour, their edges mixed as the pixel covers them
-            const int kx = max(nx, 4), ky = max(ny, 4);
+            const int kx = clamp(int(ceil(far)), 4, kClasses), ky = one ? 1 : clamp(int(ceil(length(y))), 4, kClasses);
             float4 sum = 0.0;
-            for (int j = 0; j < clamp(ky, 1, 16); ++j)
-                for (int i = 0; i < clamp(kx, 1, 16); ++i) {
+            for (int j = 0; j < clamp(ky, 1, kClasses); ++j)
+                for (int i = 0; i < clamp(kx, 1, kClasses); ++i) {
                     const float2 o = (float2(i, j) + 0.5) / float2(kx, ky) - 0.5;
                     const float2 v = n.sample(int2(floor(q + x * o.x + y * o.y + 0.5)), gaps);
                     sum += beside(colour((v.x - span.x) / (span.y - span.x)), saturate(v.y));
@@ -140,18 +159,30 @@ struct NumberColours {
             dx = a * x.x + b * x.y;
             dy = a * y.x + b * y.y;
         } else {
+            // The finest of the grids in which as many looks as it covers cells are not too many, that none is passed over.
+            N of = n;
+            float2 by = 1.0;
+            for (int k = 0; k < 2; ++k) {
+                if (looks(length(x * by)) * (one ? 1.0 : looks(length(y * by))) <= float(kLooks)) break;
+                if (k == 0) of = less;
+                else of = least;
+                by = of.size() / n.size();
+            }
+            q = (q + 0.5) * by - 0.5;
+            x *= by;
+            y *= by;
+            const int ny = one ? 1 : clamp(int(looks(length(y))), 2, 5), nx = clamp(int(looks(length(x))), 2, kLooks / ny);
             v = dx = dy = 0.0;
-            for (int j = 0; j < clamp(ny, 1, 16); ++j)
-                for (int i = 0; i < clamp(nx, 1, 16); ++i) {
-                    const float2 o = (float2(i, j) + 0.5) / float2(nx, ny) - 0.5, s = mixed(n, q + x * o.x + y * o.y, gaps);
-                    v += s;
-                    dx += s * o.x;
-                    dy += s * o.y;
-                }
+            for (int i = 0; i < clamp(nx * ny, 1, kLooks); ++i) {
+                const float2 o = (float2(i / ny, i - i / ny * ny) + 0.5) / float2(nx, ny) - 0.5, s = mixed(of, q + x * o.x + y * o.y, gaps);
+                v += s;
+                dx += s * o.x;
+                dy += s * o.y;
+            }
             const float m = float(nx * ny);
             v /= m;
             dx *= 12.0 / (m * (1.0 - 1.0 / float(nx * nx)));  // over the looks' own spread
-            dy *= 12.0 / (m * (1.0 - 1.0 / float(ny * ny)));
+            dy *= one ? 0.0 : 12.0 / (m * (1.0 - 1.0 / float(ny * ny)));
             if (gaps) {  // the mean of those that are there
                 const float w = max(v.y, 0.05);
                 dx.x = (dx.x - v.x / w * dx.y) / w;

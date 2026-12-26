@@ -9,11 +9,12 @@ import numpy as np
 
 from palladion.core.fields import FieldColumn
 from palladion.expr import Expr
-from palladion.field import for_shader
+from palladion.field import Field, for_shader
 from palladion.plot.regions import at_script
 from palladion.theme.colors import color
 from palladion.theme.palettes import DEFAULT_PALETTE, mixed, palette_stops
 
+from .coarser import coarser
 from .effects import ShaderPaint, ShaderSampler
 
 _FILE = Path(__file__).with_name("field_paint.slang")
@@ -44,7 +45,8 @@ class FieldPaint(ShaderPaint):
 
     def __init__(self, field, *, palette=DEFAULT_PALETTE, color_range=None, steps: float = 0, lines: float = 0, shown=None, missing=None,
                  line_color="#ffffff", line_opacity: float = .5, line_width: float = 1.5, x=None, y=None, key: str | None = None):
-        column, names = _column(field, "FieldPaint(...)")
+        whole_field, column = _column(field, "FieldPaint(...)")
+        names = whole_field._axes
         node = column.field
         if len(node.axes) > 2:
             raise ValueError(f"FieldPaint({field!r}): it has {len(node.axes)} axes, and a surface has two. Give a cut through it, read on a grid: "
@@ -55,7 +57,7 @@ class FieldPaint(ShaderPaint):
         if own.width != 1 or own.kind == "color":
             raise ValueError(f"FieldPaint({field!r}): it has {'colours' if own.kind == 'color' else f'{own.width} numbers'} at each place, and a palette takes one "
                              "number: give a field of one, a part of a velocity or its length, `P.Field(np.linalg.norm(v, axis=-1), ...)`")
-        gaps = None if shown is None else _column(shown, "FieldPaint(shown=...)")[0]
+        gaps = None if shown is None else _column(shown, "FieldPaint(shown=...)")[1]
         if gaps is not None and (gaps.field is not node or node.columns[gaps.index].width != 1):
             raise ValueError(f"FieldPaint(shown={shown!r}): a column of the same field with one number at each place, `shown=field[\"there\"]`, "
                              "from `P.Field(dict(heat=..., there=...), ...)`")
@@ -68,11 +70,16 @@ class FieldPaint(ShaderPaint):
             raise ValueError(f"FieldPaint({odd[0]}=...): the field has no axis {odd[0]}")
         whole = {n: _ends(node.axes[names.index(n)]) if n in names else (0.0, 1.0) for n in "xy"}
         part = {n: self._two(n, whole[n] if said[n] is None else said[n]) for n in "xy"}
-        self.__dict__.update(_on=(field, shown, column), _names=names)
+        grids = {"numbers": field, "shown": field if shown is None else shown}
+        for by in (4, 16):  # a class has no mean
+            less = None if own.kind == "whole" else coarser(whole_field, column, gaps, by)
+            grids[f"numbers{by}"] = grids["numbers"] if less is None else less["numbers"]
+            grids[f"shown{by}"] = grids["shown"] if less is None else less["shown" if gaps is not None else "numbers"]
+        self.__dict__.update(_on=(grids, column), _names=names)
         if len(names) == 1:
             part["upright"] = float(names == "y")
         super().__init__(_FILE, f"FieldColours{len(node.axes)}", key=key, values={
-            "numbers": field, "shown": field if shown is None else shown, "palette": _row(stops), "s": ShaderSampler(),
+            **grids, "palette": _row(stops), "s": ShaderSampler(),
             "span": self._two("color_range", span), "steps": steps, "lines": lines, "ink": _with_opacity(line_color), "ink_opacity": line_opacity, "width": self._width(line_width),
             "holes": float(gaps is not None), "missing": _with_opacity(missing), "nearest": float(own.kind == "whole"),
             "end": tuple(float(a.past == "edge") for a in (*node.axes, node.axes[0])[:2]), **part})
@@ -81,7 +88,7 @@ class FieldPaint(ShaderPaint):
 
     def node_of(self):
         """The field's record."""
-        return self._on[2].field
+        return self._on[1].field
 
     def reaches(self) -> tuple:
         """The part of the field that it shows at this line of the script, along x and along y; None along an axis that it hasn't."""
@@ -93,9 +100,8 @@ class FieldPaint(ShaderPaint):
     def with_view(self, file: Path, type_name: str, view: dict) -> ShaderPaint:
         """The same numbers and colours by another shader of ours, which finds a pixel's place on the grid by `view`, or with other
         values in it; it follows this one."""
-        field, shown, _ = self._on
         own = {n: self.value(n) for n in self.fields if n not in ("upright", "end") or type_name != "EarthNumbers"}
-        return ShaderPaint(file, type_name, values={**own, "numbers": field, "shown": field if shown is None else shown, "palette": self.node.textures["palette"],
+        return ShaderPaint(file, type_name, values={**own, **self._on[0], "palette": self.node.textures["palette"],
                                                     "s": ShaderSampler(), **view})
 
     @staticmethod
@@ -144,13 +150,13 @@ class FieldPaint(ShaderPaint):
         super()._set_field(_SAID.get(name, name), value)
 
 
-def _column(field, what: str) -> tuple[FieldColumn, str]:
-    """The record's column and the names of its axes, x first."""
+def _column(field, what: str) -> tuple[Field, FieldColumn]:
+    """The field and the record's column."""
     got = for_shader(field, what)
     if got is None:
         raise TypeError(f"{what}: a `P.Field`, or a column of one, `field[\"heat\"]`, not {type(field).__name__}. An array becomes one by "
                         "saying where it lies: `P.Field(numbers, y=(first, last), x=(first, last))`")
-    return got[1], got[0]._axes
+    return got
 
 
 def _with_opacity(c) -> tuple:

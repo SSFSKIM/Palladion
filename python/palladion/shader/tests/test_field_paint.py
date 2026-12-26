@@ -1,9 +1,12 @@
 """`P.FieldPaint`: what it takes of a field, and what its shader is given."""
 
+import json
+
 import numpy as np
 import pytest
 
 import palladion as P
+from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 
 HEAT = np.arange(12.).reshape(3, 4)
 
@@ -55,7 +58,7 @@ def test_its_words_are_set_and_animated() -> None:
     scene.add(plate)
     scene.play(paint.animate.set(color_range=(0, 5), x=(0, .5)), gas.animate.set(time=.5), run_time=1)
     assert paint.reaches() == ((0, .5), (0, 1))  # as the play leaves it
-    assert paint.copy()._on[0] is gas
+    assert paint.copy()._on[0]["numbers"] is gas
     scene.to_wire()
     with pytest.raises(ValueError, match="whole film"):
         paint.set(palette="magma")
@@ -82,3 +85,41 @@ def test_a_plot_of_a_field_lies_where_the_axes_have_its_places() -> None:
 def test_a_palette_keeps_its_colours_opacity() -> None:
     row = P.FieldPaint(P.Field(HEAT, y=(0, 1), x=(0, 1)), palette=["#ff000000", "#ff0000"]).node.textures["palette"]
     assert row[0, 0].tolist() == [255, 0, 0, 0] and row[0, -1].tolist() == [255, 0, 0, 255] and abs(int(row[0, 512, 3]) - 128) < 2
+
+
+def test_coarser_copies_are_means_of_what_is_there_and_go_with_the_field() -> None:
+    from palladion.shader.coarser import coarser
+
+    rows, cols = 90, 130
+    v = np.random.default_rng(1).normal(size=(3, rows, cols))
+    there = np.ones((rows, cols), np.float32)
+    there[:, :40] = 0
+    v[:, :, :40] = 1e9  # whatever stands where there is nothing
+    gas = P.Field.from_samples(2, dict(heat=v, velocity=np.ones((3, rows, cols, 2))), y=(0, 89), x=(0, 130), wrap="x", time=.5)
+    paint = P.FieldPaint(gas["heat"])
+    less = paint._on[0]["numbers4"].of
+    axes = less.node.axes
+    assert [a.count for a in axes] == [33, 23] and axes[0].past == "repeat" and less.node.flow == "flow"
+    assert [a.count for a in paint._on[0]["numbers16"].of.node.axes] == [9, 6]
+    assert less.node.samples[0].values["numbers"].reshape(3, -1).mean(1) == pytest.approx(v.mean((1, 2)), rel=1e-6)
+    assert less["numbers"](65, 44.5) == pytest.approx(less["numbers"](65, 44.5, at=.5))  # at its field's moment
+    assert axes[0].first + axes[0].step * (axes[0].count - 1) / 2 == pytest.approx(129 / 2)
+    still = P.Field(dict(heat=v[0], there=there), y=(0, 89), x=(0, 129))
+    less = coarser(still, still["heat"], still["there"], 4)
+    got = less.node.columns[0].values.reshape(23, 33)
+    assert np.abs(got).max() < 5 and not got[:, :10].any() and less.node.columns[1].values.reshape(23, 33)[:, :10].max() == 0
+    small = P.FieldPaint(P.Field(HEAT, y=(0, 1), x=(0, 1)))
+    assert small._on[0]["numbers4"] is small._on[0]["numbers"]
+
+
+@needs_daemon
+def test_a_mac_takes_these_paints_over_a_whole_frame(tmp_path, runtime) -> None:  # noqa: F811
+    """The build says so of a shader that a Mac may refuse there, by the most that a pixel could take (cpp/shaderc `Work::kAdvised`)."""
+    scene = P.Scene()
+    plane = P.Field.from_samples(1, dict(heat=np.ones((2, 9, 9)), velocity=np.zeros((2, 9, 9, 2))), y=(-80, 80), x=(-160, 160))
+    line = P.Field(np.arange(5.), x=(0, 1))
+    scene.add(P.WorldMap(ground=P.FieldPaint(plane["heat"], shown=plane["heat"], color_range=(0, 1))),
+              *(P.Square(fill_color=P.FieldPaint(f), fill_opacity=1) for f in (plane["heat"], line)))
+    assert P.run(scene, ["--build", "--out", str(tmp_path / "out")], script=tmp_path / "s.py") in (None, 0)
+    [build] = json.loads((tmp_path / "out" / "report.json").read_text())["jobs"]
+    assert build["ok"] and not build["diagnostics"]
