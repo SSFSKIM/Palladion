@@ -228,7 +228,7 @@ void csCardRanksUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
 // their raster's depth.
 struct GivenRankPush {
     Cards* cards;
-    uint* tiles;      // as RankPush's
+    [MayBeNull] uint* tiles;  // as RankPush's
     uint4* samples;   // the stored view's, four to a record
     uint2 size;
     uint view;
