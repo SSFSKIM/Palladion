@@ -85,6 +85,7 @@
 #include <tuple>
 #include <utility>
 
+#include "palladion/eval/bake.h"
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"

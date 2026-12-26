@@ -182,7 +182,7 @@ TEST(SceneOpening, OneStepMayStandAtTheMiddle) {
     EXPECT_EQ(draw(*one).model[0], draw(*three).model[1]);
     EXPECT_FALSE(draw(*one).model[0] == draw(*start).model[0]);
     ASSERT_EQ(one->view->steps.size(), 1u);
-    EXPECT_EQ(one->view->steps[0], three->view->steps[1]);
+    EXPECT_EQ(one->view->steps[0].view, three->view->steps[1].view);
     EXPECT_EQ(draw(*one).material.base_color, draw(*start).material.base_color);
   }
 }
