@@ -20,7 +20,7 @@ from palladion.core import timing as T
 from palladion.core.fields import Axis, SampledField
 from palladion.core.finish import FrameFinish
 from palladion.core.footage import Footage
-from palladion.core.shaders import Shader, ShaderValue
+from palladion.core.shaders import Inside, Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.mobject.own_time import Word
@@ -187,7 +187,8 @@ def one_of(cls: type) -> N.Node:
         Table: lambda: a_table(), SampledField: lambda: a_field(), Footage: lambda: Footage(clip="gen/clip"),
         Word: lambda: Word(Group(), "speed"),
         Copies: lambda: Copies(Table(1)),
-        ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
+        ShaderValue: lambda: ShaderValue("tint", 0, 3), Inside: lambda: Inside(Shader((("a.slang", "x"),), "A", matter=True), .1),
+        FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"

@@ -8,6 +8,7 @@ import pytest
 
 import palladion as pl
 from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.colors import srgb_to_linear
 
 from .test_effects import NUMBERS
@@ -84,7 +85,7 @@ def test_the_colour_stays_the_bodys_own_where_the_type_may_leave_it_unsaid():
     (lambda: pl.Sphere(material=rust(), color_by="height"), "color_by"),
     (lambda: pl.ShaderEffect(STONE, "Marble", picture=rust()), "what a body is made of"),
 ])
-def test_what_makes_no_sense_is_refused_by_name(make, says, carved):
+def test_what_makes_no_sense_is_refused_by_name(make, says):
     with pytest.raises((ValueError, TypeError, DiagnosticError), match=says):
         make()
 

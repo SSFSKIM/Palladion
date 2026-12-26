@@ -14,6 +14,7 @@
 
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/color_range.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
