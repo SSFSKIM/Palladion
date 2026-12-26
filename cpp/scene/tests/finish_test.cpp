@@ -132,7 +132,7 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
 TEST(SceneFinish, AFlatFrameOfASceneWith3DGlowsFromWhiteOn) {
   for (const bool solid : {true, false}) {
     Package s;
-    Spans span{s, {s.t().root}};
+    Spans span{s, {}};
     styled(s, s.path(0, unit_square()));
     if (solid) {
       s.camera(0);
