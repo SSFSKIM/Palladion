@@ -62,6 +62,7 @@ struct Prepared {
     const Package::Kernel* kernel;
     U after;
     exprnodes::Record record;  // its leaves and constants by their words in the stream
+    U value;                   // whose it is, among the plan's
   };
   std::vector<Formula> formulas;  // by what stands before them, then by structure
   std::vector<U> levels;          // where in `formulas` each level begins, and the end
@@ -138,8 +139,7 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
       if (v.itself != kNone)
         r.job[expr::kRowsHere] = 1, r.job[expr::kRowsItself] = at[v.itself], r.job[expr::kRowsItselfStride] = plan.values[v.itself].rows;
       r.main = groups(v.rows);
-      p.formulas.push_back({kernel, v.after, r});
-      p.formulas.back().record.pad = k;  // whose it is, until the sort is done
+      p.formulas.push_back({kernel, v.after, r, k});
       continue;
     }
     stored(v, at[k], true);
@@ -159,7 +159,7 @@ Prepared prepare(const eval::RowWork& w, const Package& package, U levels) {
   for (const float f : w.leaves) p.stream.push_back(std::bit_cast<U>(f));
   for (std::size_t f = 0; f < p.formulas.size(); ++f) {
     exprnodes::Record& r = p.formulas[f].record;
-    const auto& v = plan.values[std::exchange(r.pad, 0)];
+    const auto& v = plan.values[p.formulas[f].value];
     r.leaves = leaves_at + leaves[std::size_t(&v - plan.values.data())].second;
     r.aux = U(p.stream.size());
     for (const float c : p.formulas[f].kernel->lowered->constants) p.stream.push_back(std::bit_cast<U>(c));
