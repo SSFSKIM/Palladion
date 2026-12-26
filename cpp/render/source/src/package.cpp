@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cstdlib>
 #include <deque>
 #include <optional>
 #include <stdexcept>
@@ -250,6 +249,16 @@ static bool light_of_two(const scene::FrameDescription& d) {
   return !changing || changing >= kDense;
 }
 
+// How many copies move, each its own way; and a frame has too many for one view with more than one for so many pixels.
+constexpr std::uint32_t kCrowded = 1024;
+static std::uint64_t moving_copies(const scene::Scene3& s) {
+  std::uint64_t n = 0;
+  for (const auto& placed : s.runs)
+    for (const scene::Draw3& d : placed.run->draws)
+      if (scene::rows_move(d)) n += view3d::DrawList::rows_of(d);
+  return n;
+}
+
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur, std::string& why) {
   const auto no = [&](std::string reason) { return why = std::move(reason), nullptr; };
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments) return no("its shutter has another number of steps than a film's");
@@ -272,6 +281,9 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
   // Where a row is between the two, no renderer works out yet; one view asks for its middle too.
   const bool copied = !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; });
   if (copied && !blur.middle) return nullptr;
+  // Where a tile has more things that move than its list holds, nearly every pixel looks for them at every instant.
+  if (const std::uint64_t rows = copied ? moving_copies(*two->scene3) : 0; rows > std::uint64_t(blur.size[0]) * blur.size[1] / kCrowded)
+    return no(std::to_string(rows) + " copies move in it, and one view has to look for each of so many longer than eight steps take to draw them");
   if (copied && shadows::casts(*two) && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied && placed.run->casts; }))
     return no("its copies cast shadows and move, and one view has their places at three moments alone");
   if (!still && (two->around || shadows::shadowed(*two) || view3d::needs_lit(*two->scene3)) && !(blur.lit && light_of_two(*two)))
