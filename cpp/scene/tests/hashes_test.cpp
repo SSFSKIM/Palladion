@@ -139,7 +139,6 @@ Draw2 picture_draw() {
   auto soft = std::make_shared<SoftPicture>();
   soft->content = content;
   soft->sigma = {1.0 / 7, 0.3};
-  soft->growth = {{0.5, 1.0 / 3, -0.25}, {0.125, 1e-3}};
   soft->light = S::Interpolation::Linear;
   soft->hash = soft_picture_hash(*soft);
   auto use = std::make_shared<PictureUse>();
@@ -793,6 +792,17 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
     return sections_digest(w.v.hash, w.s.hash, steps, b, S::Look::Film, {}, std::span(&layer, 1));
   });
   return out;
+}
+
+// One that does not grow has the name it had before any did.
+TEST(SceneHashes, ABlurThatGrowsSaysHow) {
+  const Draw2 d = picture_draw();
+  SoftPicture p = *d.picture->soft;
+  const Hash even = soft_picture_hash(p);
+  EXPECT_EQ(even, ir::blake3(soft_picture_pre(p).bytes()));
+  p.growth = {{0.5, 1.0 / 3, -0.25}, {0.125, 1e-3}};
+  EXPECT_EQ(soft_picture_hash(p), ir::blake3(soft_picture_pre(p).bytes()));
+  EXPECT_NE(soft_picture_hash(p), even);
 }
 
 TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
