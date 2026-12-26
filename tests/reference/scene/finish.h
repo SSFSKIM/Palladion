@@ -9,7 +9,6 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -41,43 +40,33 @@ double gives_halation(const Vec& h, double from);
 Vec gives_glare(const Vec& n, const Vec& h);
 
 /// What the places of a pixel show, x on the output's own screen and y on one of 100 times white. Where they fall into few cells of a
-/// 48th of sRGB's curve in each number, each cell's mean stands for it. Where they are more, the cells are twice as wide and so on, and
-/// beside each one's mean stand two of its places, drawn by chance: they tell how a function of a place departs over the cell from an
-/// even slope, so that its mean is right on average, and by how much the two differ, how far it may be off.
+/// 48th of sRGB's curve in each number, each cell's mean stands for its places. Where they are more, places stand for all, drawn at even
+/// steps along an order in which neighbours are alike: the mean of any function of a place is then right on average, and what
+/// neighbours differ by tells how far it may be off.
 class Places {
  public:
   /// Of each row: its share of the pixel, x and y. The share is below 0 where the row is of halves of the places' points, and 2 more in
-  /// size where it is the mean of a cell whose two places are the next two rows.
-  static constexpr std::size_t kNumbers = 7;
-  static constexpr std::size_t kCells = 128;  // of either kind at the most, while they are gathered
+  /// size where it was drawn, one of kDrawn or, of halves, of kDrawnHalves.
+  static constexpr std::size_t kNumbers = 7, kDrawn = 96, kDrawnHalves = 32;
   /// A place whose light was told by its points; `halves`: by either half of them, where it was.
   void add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec>, 2>* halves = nullptr);
   void add(const Places& more);
   double many() const { return many_; }
   void write(std::vector<float>& to) const;
-  static constexpr std::size_t bytes() { return 2 * kCells * (sizeof(Key) + sizeof(Cell) + 48); }
+  static constexpr std::size_t bytes() { return 2 * kHeld * sizeof(Row); }
 
  private:
-  using Key = std::array<std::int32_t, 6>;
-  using Shows = std::array<float, 6>;
-  struct Cell {
-    double places = 0;
-    std::array<double, 6> sum{};
-    std::array<Shows, 2> some{};
-  };
-  struct Gathered {
-    double step = 1.0 / 48;
-    std::map<Key, Cell> cells;
+  static constexpr std::size_t kHeld = 512;
+  using Row = std::array<float, kNumbers>;
+  struct Some {
+    std::vector<Row> rows;
     std::uint64_t chance = 0;
-    void add(const Cell& c);
-    void add(const Vec& x, const Vec& y, double places);
-    void add(const Gathered& more);
-    void widen();
-    void write(std::vector<float>& to, double many, double sign, std::size_t most) const;
+    void add(const Vec& x, const Vec& y, float places);
+    bool fewer(std::size_t most);  // whether some were drawn to stand for all
   };
   double many_ = 0;
   bool told_apart_ = false;  // whether halves show anything else
-  Gathered whole_, halves_;
+  Some whole_, halves_;
 };
 
 /// A frame before its finish. Each is a mean over a pixel's area and the shutter; an error is the standard error of that mean.

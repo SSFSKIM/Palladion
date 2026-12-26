@@ -104,7 +104,7 @@ TEST(ExactFinish, ManyPlacesInAPixel) {
       const std::size_t before = u.seen.size();
       batches[0].write(u.seen);
       EXPECT_GT(u.seen.size(), before);
-      EXPECT_LE(u.seen.size() - before, 72 * Places::kNumbers);
+      EXPECT_LE(u.seen.size() - before, Places::kDrawn * Places::kNumbers);
       u.seen_count.push_back(float((u.seen.size() - before) / Places::kNumbers)), u.seen_from.push_back(float(many));
       for (int k = 0; k < 3; ++k) u.value[p * 3 + std::size_t(k)] = float(mean[k]);
     }

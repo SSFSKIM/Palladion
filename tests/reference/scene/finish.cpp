@@ -73,50 +73,60 @@ Vec gives_glare(const Vec& n, const Vec& h) {
 }
 
 namespace {
-constexpr double kStep = 1.0 / 48;
-std::uint64_t next_of(std::uint64_t& state) { return state = mix(state + 0x9E3779B97F4A7C15); }
-}  // namespace
-void Places::Gathered::add(const Cell& c) {
-  Key key;
-  for (std::size_t k = 0; k < 6; ++k) key[k] = std::int32_t(std::floor(encode(double(c.some[0][k])) / step));
-  Cell& to = cells[key];
-  to.places += c.places;
-  for (std::size_t k = 0; k < 6; ++k) to.sum[k] += c.sum[k];
-  for (std::size_t i = 0; i < 2; ++i)
-    if (double(next_of(chance) >> 11) * 0x1p-53 * to.places < c.places) to.some[i] = c.some[i];
-}
-void Places::Gathered::add(const Vec& x, const Vec& y, double places) {
-  const Shows s{float(x.x), float(x.y), float(x.z), float(y.x), float(y.y), float(y.z)};
-  chance = mix(chance ^ std::bit_cast<std::uint32_t>(s[0]) ^ (std::uint64_t(std::bit_cast<std::uint32_t>(s[4])) << 32));  // each pixel its own
-  Cell c{.places = places, .some = {s, s}};
-  for (std::size_t k = 0; k < 3; ++k) c.sum[k] = x[int(k)] * places, c.sum[k + 3] = y[int(k)] * places;
-  add(c);
-  while (cells.size() > kCells) widen();
-}
-void Places::Gathered::widen() {
-  // By its places' own numbers and not by a cell's, which both of the two lie in: cells of twice the width are made of whole ones.
-  Gathered wide{.step = 2 * step, .chance = chance};
-  for (const auto& [_, c] : cells) wide.add(c);
-  *this = std::move(wide);
-}
-void Places::Gathered::add(const Gathered& more) {
-  while (step < more.step) widen();
-  Gathered other = more;
-  while (other.step < step) other.widen();
-  chance = mix(chance ^ more.chance);
-  for (const auto& [_, c] : other.cells) add(c);
-  while (cells.size() > kCells) widen();
-}
-void Places::Gathered::write(std::vector<float>& to, double many, double sign, std::size_t most) const {
-  Gathered of = *this;
-  while (of.cells.size() > (of.step > kStep ? most / 3 : most)) of.widen();
-  for (const auto& [_, c] : of.cells) {
-    const bool two = of.step > kStep;
-    to.push_back(float(sign * (c.places / many + (two ? 2 : 0))));
-    for (const double v : c.sum) to.push_back(float(v / c.places));
-    if (!two) continue;
-    for (const Shows& s : c.some) to.push_back(float(sign * c.places / (2 * many))), to.insert(to.end(), s.begin(), s.end());
+/// The cell of what a place shows, by the bits of its six numbers in turn: cells whose names follow each other lie near.
+std::uint64_t cell_of(const std::array<float, Places::kNumbers>& row) {
+  std::uint64_t name = 0;
+  for (std::size_t k = 0; k < 6; ++k) {
+    const std::uint64_t at = std::uint64_t(std::clamp(std::floor(encode(double(row[k + 1])) * 48) + 64, 0.0, 1023.0));
+    for (std::uint64_t bit = 0; bit < 10; ++bit) name |= (at >> bit & 1) << (bit * 6 + (5 - k));
   }
+  return name;
+}
+}  // namespace
+bool Places::Some::fewer(std::size_t most) {
+  std::vector<std::pair<std::uint64_t, std::size_t>> order(rows.size());
+  std::uint64_t mixed = chance;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    order[i] = {cell_of(rows[i]), i};
+    mixed = mix(mixed ^ std::bit_cast<std::uint32_t>(rows[i][1]) ^ (std::uint64_t(std::bit_cast<std::uint32_t>(rows[i][5])) << 32));  // each pixel its own
+  }
+  chance = mixed;
+  std::sort(order.begin(), order.end());
+  std::vector<Row> out;
+  std::size_t cells = 0;
+  for (std::size_t i = 0; i < order.size(); ++i) cells += i == 0 || order[i].first != order[i - 1].first;
+  if (cells <= most) {
+    for (std::size_t i = 0; i < order.size();) {
+      std::array<double, kNumbers> sum{};
+      const std::uint64_t cell = order[i].first;
+      for (; i < order.size() && order[i].first == cell; ++i) {
+        const Row& r = rows[order[i].second];
+        sum[0] += double(r[0]);
+        for (std::size_t k = 1; k < kNumbers; ++k) sum[k] += double(r[0]) * double(r[k]);
+      }
+      Row& r = out.emplace_back();
+      r[0] = float(sum[0]);
+      for (std::size_t k = 1; k < kNumbers; ++k) r[k] = float(sum[k] / sum[0]);
+    }
+    rows = std::move(out);
+    return false;
+  }
+  double all = 0, so_far = 0;
+  for (const Row& r : rows) all += double(r[0]);
+  const double step = all / double(most);
+  double next = double(mix(chance ^ 0xD4A3) >> 11) * 0x1p-53 * step;
+  for (const auto& [_, i] : order) {
+    so_far += double(rows[i][0]);
+    int times = 0;
+    for (; next < so_far; next += step) ++times;
+    if (times) out.push_back(rows[i]), out.back()[0] = float(times * step);
+  }
+  rows = std::move(out);
+  return true;
+}
+void Places::Some::add(const Vec& x, const Vec& y, float places) {
+  rows.push_back({places, float(x.x), float(x.y), float(x.z), float(y.x), float(y.y), float(y.z)});
+  if (rows.size() >= kHeld) fewer(kHeld / 2);
 }
 void Places::add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec>, 2>* halves) {
   ++many_;
@@ -127,16 +137,20 @@ void Places::add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec
     for (int k = 0; k < 3; ++k) off = std::max(off, std::fabs(encode(a[k]) - encode(b[k])));
     return off * 255 > 0.5;
   };
-  for (const auto& [hx, hy] : *halves) halves_.add(hx, hy, 0.5), told_apart_ = told_apart_ || differ(hx, x) || differ(hy, y);
+  for (const auto& [hx, hy] : *halves) halves_.add(hx, hy, 0.5f), told_apart_ = told_apart_ || differ(hx, x) || differ(hy, y);
 }
 void Places::add(const Places& more) {
   many_ += more.many_, told_apart_ = told_apart_ || more.told_apart_;
-  whole_.add(more.whole_), halves_.add(more.halves_);
+  for (const auto& [to, from] : {std::pair{&whole_, &more.whole_}, {&halves_, &more.halves_}}) to->rows.insert(to->rows.end(), from->rows.begin(), from->rows.end()), to->chance ^= from->chance;
 }
 void Places::write(std::vector<float>& to) const {
   if (!(many_ > 0)) return;
-  whole_.write(to, many_, 1, 72);
-  if (told_apart_) halves_.write(to, many_, -1, 36);
+  const auto put = [&](Some of, std::size_t most, float sign) {
+    const bool drawn = of.fewer(most);
+    for (Row& r : of.rows) r[0] = sign * (r[0] / float(many_) + (drawn ? 2 : 0)), to.insert(to.end(), r.begin(), r.end());
+  };
+  put(whole_, kDrawn, 1);
+  if (told_apart_) put(halves_, kDrawnHalves, -1);
 }
 
 Shoulder::Shoulder(const std::function<double(double)>& own, const std::function<double(double)>& bright, double peak) {
@@ -432,41 +446,27 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
       Vec by_chance;        // the variance of 1.5 times the one less 0.5 times the other, by which places stand for their cells
     };
     const auto change = [&](const Vec& comes, double brighter, Told* told) {
-      Vec whole, half;
-      bool halved = false;
-      const auto shown = [&](const float* c, Vec& x, Vec& y) {
-        x = {c[1], c[2], c[3]}, y = {c[4], c[5], c[6]};
-        if (brighter == 1) return;  // the light of what is seen, and what is written alike
-        const double before = solids->shoulder.up(top(x)), after = solids->shoulder.up(top(x) * brighter);
-        x = x * brighter, y = y * (before > 0 ? after / before : 1);
-      };
-      const auto by_itself = [&](const Vec& x, const Vec& y) { return placed(solids->shoulder, f, x, y, comes) - x; };
+      Vec whole, half, last;
+      float before = 0;
       for (std::size_t k = from[p]; k < from[p + 1]; ++k) {
         const float* c = &u.seen[k * Places::kNumbers];
-        const bool two = std::fabs(c[0]) >= 2;
-        const double share = std::fabs(double(c[0])) - (two ? 2 : 0);
-        Vec px, py;
-        shown(c, px, py);
-        Vec own = by_itself(px, py), square = own * own;
-        if (two) {
-          std::array<Vec, 2> of;
-          square = {};
-          for (Vec& o : of) {
-            Vec x, y;
-            shown(&u.seen[++k * Places::kNumbers], x, y);
-            const Vec whole = by_itself(x, y), dx = (x - px) * 1e-3, dy = (y - py) * 1e-3;
-            o = whole - (by_itself(px + dx, py + dy) - by_itself(px - dx, py - dy)) * 500, square += whole * whole * 0.5;
-          }
-          own = (of[0] + of[1]) * 0.5;
-          const Vec apart = (of[0] - of[1]) * (0.5 * share);
-          if (told) told->by_chance += apart * apart * (c[0] < 0 ? 0.25 : 2.25);
+        const bool drawn = std::fabs(c[0]) >= 2;
+        const double share = std::fabs(double(c[0])) - (drawn ? 2 : 0);
+        Vec px{c[1], c[2], c[3]}, py{c[4], c[5], c[6]};
+        if (brighter != 1) {  // the light of what is seen, and what is written alike
+          const double dim = solids->shoulder.up(top(px)), bright = solids->shoulder.up(top(px) * brighter);
+          px = px * brighter, py = py * (dim > 0 ? bright / dim : 1);
         }
-        if (c[0] < 0) half += own * share, halved = true;
-        else {
-          whole += own * share;
-          if (told) told->squares += square * share;
+        const Vec own = placed(solids->shoulder, f, px, py, comes) - px;
+        (c[0] < 0 ? half : whole) += own * share;
+        if (told && c[0] > 0) told->squares += own * own * share;
+        if (told && drawn && before * c[0] > 0) {  // a step from one to the next: either may stand where the other does
+          const Vec apart = (own - last) / double(c[0] < 0 ? Places::kDrawnHalves : Places::kDrawn);
+          told->by_chance += apart * apart * (0.5 * (c[0] < 0 ? 0.25 : 2.25));
         }
+        last = own, before = c[0];
       }
+      const bool halved = before < 0;
       if (told) told->halves = halved ? half : whole;
       return whole;
     };
