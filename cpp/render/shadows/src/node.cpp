@@ -74,10 +74,11 @@ const std::vector<Step>& steps() {
         {"fresh_mark", "csFreshMark", 8, with(keys, {{Own, ReadWrite}})},
         {"fresh_ask", "csFreshAsk", 1, with(seen, {{Own, ReadWrite}})},
         {"fresh_through", "csFreshThrough", 1, with(seen, {{Own, ReadWrite}}), true, true},
-        {"fresh_across", "csFreshAcross", 1, with(keys, {{Own, ReadWrite}, {Light, ReadWrite}, {Rest, Read}})},
+        {"fresh_across", "csFreshAcross", 1, with(keys, {{Own, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}})},
         {"fresh_down", "csFreshDown", 1, with(keys, {{Own, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}})},
         {"fresh_own", "csFreshOwn", 1, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}})},
-        {"fresh_own_through", "csFreshOwn", 1, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true}};
+        {"fresh_own_through", "csFreshOwn", 1, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true},
+        {"fresh_keep", "csFreshKeep", 1, with(keys, {{Own, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}})}};
   }();
   return all;
 }
@@ -164,7 +165,7 @@ A rest_room(const SizeContext& c) {
 }
 A own_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
-  const A fresh = fresh_places().words.empty() ? 0 : fresh_places().words.size() * 3 / 2 + 3 * (pixels + rest_room(c)) + 8;
+  const A fresh = fresh_places().words.empty() ? 0 : fresh_places().words.size() * 2 + 3 * (pixels + rest_room(c)) + 8;
   return (std::max(fresh, std::min(4 * pixels, c.learned[0].value_or(view3d::first_room(pixels, 4, 360)))) + 63) / 64 * 64;
 }
 Asked asked_of(const scene::Scene3& s, const Node& n) {
@@ -351,7 +352,7 @@ void record(RecordContext& c) {
   if (const std::string_view entry = s.entry; entry.starts_with("csFresh")) {
     const Fresh& fresh = fresh_places();
     const bool mine = !fresh.words.empty() && n.params[kFirst].u / kNodeLamps == fresh.node && true;
-    const U many = U(fresh.words.size() / 2), groups = entry != "csFreshOwn" ? (many + 63) / 64 : std::min((many + 255) / 256, 1024u);
+    const U many = U(fresh.words.size() / 2), groups = entry == "csFreshKeep" ? (3 * many + 63) / 64 : entry != "csFreshOwn" ? (many + 63) / 64 : std::min((many + 255) / 256, 1024u);
     if (mine && entry == "csFreshMark") e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
     else if (mine) e->dispatch(pipeline, &p, sizeof p, groups, 1);
     e->end();
