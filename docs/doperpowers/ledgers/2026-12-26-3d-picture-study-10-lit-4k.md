@@ -107,7 +107,7 @@ And the stills, percent of the pixels off by more than 4, 8 and 16 codes:
 | classroom 100 | .71, .32, .068 | .73, .34, .071 |
 
 - **With both cures it is today's 4K picture, but for soft edges, whose error is a little larger and moves over a dozen pixels.** `container_port` was the worst before: twice as many pixels off by more than 16 codes.
-- The card failed once while these ran, by another program. Today's rows came out as in the runs before, to the last digit; the trial's are to be run again with the next build.
+- The card failed once while these ran, most likely by this branch's own loop check of #1019, which ran beside them. Today's rows came out as in the runs before, to the last digit; the trial's are to be run again with the next build.
 
 ### Times
 
