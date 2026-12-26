@@ -26,11 +26,22 @@ CMake 4.5.1), so a test that sets COST sets it from these weights too (the loop 
 
 Each shard writes `shard-<suite id>.json` into $PALLADION_ARTIFACTS: the suite, K, N, the count
 and digest of the whole list, and its own slice. `tools/gate ci-verify` reads every shard's and
-fails unless the slices are disjoint and together are the whole list.
+fails unless the slices are disjoint and together are the whole list. A landing's gate run halves a
+GPU job over two cards the same way, and holds its halves to the same (gate.py take_shares).
+
+  tools/lib/py tools/lib/shard.py ctest --log <file> <ctest arguments>
+
+writes ctest's output to that file and prints only the tests that did not pass, as each ends: for a
+job that runs ctest beside something else.
+
+Where the gate runs the whole suite on one of its own machines, the tests of the programs
+ci/unchanged.toml names are left out when nothing they read has changed since they passed there
+(tools/lib/unchanged.py). What was left out is said first, and stands in $PALLADION_ARTIFACTS/left-out.json.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -40,6 +51,7 @@ import tempfile
 import tomllib
 import zlib
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 WEIGHTS = ROOT / "ci/shards.toml"
@@ -210,16 +222,79 @@ def preset_of(args: list[str]) -> str | None:
     return None
 
 
-def cmd_ctest(args: list[str]) -> int:
-    shard = from_env()
-    if shard is None:
-        os.execvp("ctest", ["ctest", *args])
-    k, n = shard
+def tests_of(args: list[str]) -> list[dict]:
     r = subprocess.run(["ctest", *args, "-N", "--show-only=json-v1"], capture_output=True, text=True)
     if r.returncode:
         sys.stderr.write(r.stdout + r.stderr)
         raise ShardError(f"ctest could not list the tests of `ctest {' '.join(args)}` (exit {r.returncode})")
-    names = [t["name"] for t in json.loads(r.stdout).get("tests", [])]
+    return json.loads(r.stdout).get("tests", [])
+
+
+def names_file(names: list[str], stem: str) -> str:
+    fd, path = tempfile.mkstemp(prefix=f"{stem}-", suffix=".tests")
+    with os.fdopen(fd, "w") as f:
+        f.write("".join(f"{x}\n" for x in names))
+    return path
+
+
+def run_ctest(args: list[str], log: Path | None) -> int:
+    if log is None:
+        return subprocess.run(["ctest", *args]).returncode
+    p = subprocess.Popen(["ctest", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    with open(log, "ab") as f:
+        for line in p.stdout:
+            f.write(line)
+            f.flush()
+            if b"***" in line:
+                sys.stdout.buffer.write(line)
+                sys.stdout.flush()
+    return p.wait()
+
+
+def ran_and_passed(junit: Path) -> set[str]:
+    return {c.get("name") for c in ElementTree.parse(junit).getroot().iter("testcase")
+            if c.get("status") == "run" and c.find("failure") is None}
+
+
+def whole_suite(args: list[str], log: Path | None) -> int:
+    """The suite on one machine: all of it, but for what `unchanged` leaves out here."""
+    import unchanged  # here: the root conftest.py loads this module alone, by path
+
+    build = build_dir(preset_of(args))
+    if unchanged.asked() or build is None or not unchanged.programs():
+        if log is None:
+            os.execvp("ctest", ["ctest", *args])
+        return run_ctest(args, log)
+    tests = tests_of(args)
+    un = unchanged.Unchanged(tests, build, preset_of(args))
+    for x in un.lines:
+        print(f"=== notice: {os.environ.get('PALLADION_GATE_JOB', 'ctest')} {x}", flush=True)
+    if un.left_out and os.environ.get("PALLADION_ARTIFACTS"):
+        out = Path(os.environ["PALLADION_ARTIFACTS"]) / "left-out.json"
+        were = json.loads(out.read_text()) if out.is_file() else []
+        out.write_text(json.dumps(were + list(un.left_out.values()), indent=1) + "\n")
+    mine = [t["name"] for t in tests if t["name"] not in un.left_out]
+    if tests and not mine:
+        return 0
+    with tempfile.TemporaryDirectory(prefix="ctest-") as tmp:
+        junit = Path(tmp) / "ran.xml"
+        only = ["--tests-from-file", names_file(mine, f"{tmp}/run")] if un.left_out else []
+        rc = run_ctest([*args, *only, "--output-junit", str(junit)], log)
+        with contextlib.suppress(Exception):  # a record not made costs a later run its time, and nothing else
+            un.passed(ran_and_passed(junit))
+    return rc
+
+
+def cmd_ctest(args: list[str]) -> int:
+    log = None
+    if args[:1] == ["--log"]:
+        log, args = Path(args[1]), args[2:]
+        log.write_text("")
+    shard = from_env()
+    if shard is None:
+        return whole_suite(args, log)
+    k, n = shard
+    names = [t["name"] for t in tests_of(args)]
     weights, default = ctest_weights(preset_of(args))
     mine = by_weight(names, weights, default, k, n)
     suite = "ctest " + " ".join(args)
@@ -227,13 +302,13 @@ def cmd_ctest(args: list[str]) -> int:
     write_manifest(art, manifest(suite, k, n, names, mine))
     if (b := build_dir(preset_of(args))) is not None:
         seed_costs(b / "Testing/Temporary/CTestCostData.txt", mine, weights, default)
-    fd, path = tempfile.mkstemp(prefix=f"shard-{suite_id(suite)}-", suffix=".tests")
-    with os.fdopen(fd, "w") as f:
-        f.write("".join(f"{x}\n" for x in mine))
+    path = names_file(mine, f"shard-{suite_id(suite)}")
     load = sum(float(weights.get(x, default)) for x in mine)
     print(f"shard {k}/{n}: {len(mine)} of {len(names)} tests ({load:.0f} of "
           f"{sum(float(weights.get(x, default)) for x in names):.0f} s by ci/shards.toml): {' '.join(mine)}",
           flush=True)
+    if log is not None:
+        return run_ctest([*args, "--tests-from-file", path], log)
     os.execvp("ctest", ["ctest", *args, "--tests-from-file", path])
 
 

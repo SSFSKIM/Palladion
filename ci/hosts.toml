@@ -26,6 +26,14 @@
 #                  posts no status for a role that ran on one (only its `machine`,
 #                  `prefer` and `standby` count), so moving a machine to `prefer` is what
 #                  makes its runs count as the role's status
+#   apart          true: in a landing's run (--post, --landing) the role has a machine of its own beside
+#                  the group's: the first of its `machine`, `prefer` and `standby` that the group did
+#                  not get and that comes up with room; with none, the group's. The run's hold on
+#                  either is taken off when its last node there ends. In any other run the role
+#                  goes with its group. --machine <role>=<machine> names it for a landing too
+#   shares         with apart: jobs of another role of the group whose suites the two halve in a
+#                  landing's run (tools/lib/gate.py take_shares). The job runs its ctest through
+#                  tools/lib/shard.py, whose records prove the halves to be the whole
 #   gpu            false: no GPU there, so the gate has ctest leave out gpu-labelled
 #                  tests ($PALLADION_CTEST_LABEL_EXCLUDE, read by the test presets)
 #   local_platform the host is this machine when the gate runs on this platform
@@ -189,11 +197,15 @@ standby = ["palladion-l4-spot2"]
 others = ["l40s"]
 status = "premerge (l4)"
 
+# In a landing's run it takes the second L4, and half of the GPU programs with it (the owner, 2026-12-26, on the
+# cost): in the 51st one card did the work of both roles, 2 h 17 min, 42 of them gpu-smoke and 26 scene-values.
 [host.cross]
 description = "cross-host comparisons over other hosts' artifacts, where the run's Linux GPU is"
 machine = "palladion-l4"
 standby = ["palladion-l4-spot2"]
 others = ["l40s"]
+apart = true
+shares = ["gpu-smoke"]
 status = "premerge (cross)"
 
 [machine.mini]

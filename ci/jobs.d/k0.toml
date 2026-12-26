@@ -35,7 +35,8 @@ timeout = 150  # a hosted runner that has nothing of it kept: over 90
 # (pld_daemon_python) with the other cores idle. On fewer (the hosted runner's 4) it runs first,
 # alone, as its time bounds were set: pld_eval_lattice_lines_test takes about 460 of its 600 s
 # there alone, and ran past the bound beside pytest. Either way its output is kept among the
-# node's artifacts (so a job that times out keeps it) and printed after pytest's. pytest runs on
+# node's artifacts (so a job that times out keeps it) and printed after pytest's; its tests that do not
+# pass are printed as each ends (shard.py --log). pytest runs on
 # pytest-xdist's workers (-n auto: one per CPU, or the machine's test_workers in ci/hosts.toml),
 # each with a daemon runtime directory of its own (the root conftest.py).
 #
@@ -47,9 +48,9 @@ hosts = ["mac", "linux", "mac-hosted"]
 needs = ["build"]
 run = '''l="$PALLADION_ARTIFACTS/ctest.log"; ct=""; c=0
 if [ "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -ge 8 ]; then
-  tools/lib/py tools/lib/shard.py ctest --preset release -LE gpu > "$l" 2>&1 & ct=$!
+  tools/lib/py tools/lib/shard.py ctest --log "$l" --preset release -LE gpu & ct=$!
 else
-  tools/lib/py tools/lib/shard.py ctest --preset release -LE gpu > "$l" 2>&1 || c=$?
+  tools/lib/py tools/lib/shard.py ctest --log "$l" --preset release -LE gpu || c=$?
 fi
 p=0; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -n auto \
   ${PALLADION_GATE_SHARDS:+--shard "$PALLADION_GATE_SHARD/$PALLADION_GATE_SHARDS"} || p=$?
@@ -57,7 +58,7 @@ if [ -n "$ct" ]; then wait "$ct" || c=$?; fi
 echo "--- ctest:"; cat "$l"
 w=0; test "$p" != 0 || tools/gate ci-workflow --check || w=$?
 exit $(( p ? p : c ? c : w ))'''
-groups = ["premerge"]
+groups = ["premerge", "precheck"]
 
 [[job]]
 # A hosted runner runs its tests one per CPU (-j the runner's CPUs, 4), not at the preset's 8:
@@ -83,8 +84,8 @@ needs = ["build"]
 run = '''
 export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SHADER_DISK_CACHE_SIZE=8589934592
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH"
-PALLADION_REQUIRE_GPU=1 PALLADION_REQUIRE_METAL_TOOLCHAIN=1 ctest --preset release -L gpu -j1'''
-groups = ["premerge"]
+PALLADION_REQUIRE_GPU=1 PALLADION_REQUIRE_METAL_TOOLCHAIN=1 tools/lib/py tools/lib/shard.py ctest --preset release -L gpu -j1'''
+groups = ["premerge", "precheck"]
 timeout = 120
 
 [[job]]

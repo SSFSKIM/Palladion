@@ -78,7 +78,7 @@ run = '''
 export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SHADER_DISK_CACHE_SIZE=8589934592
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH"
 python3 cpp/media/tests/loop_check.py --out "$PALLADION_ARTIFACTS"'''
-groups = ["premerge"]
+groups = ["premerge", "precheck"]
 timeout = 40
 
 [[job]]

@@ -229,6 +229,14 @@ requirements and never relaxes a plan.
   with entries left out did not run them.
 - A node's artifacts are capped at 64 MiB. Over the cap the node fails, naming the size, and
   nothing is copied back. Keep raw frames and scratch output out of `$PALLADION_ARTIFACTS`.
+- A machine takes its nodes in this order: the jobs a landing's faults have most often been in (the group
+  `precheck`), then those whose artifacts another host waits for, then the rest. A test that does not pass is
+  printed as it ends (`gate: gpu-smoke@l4: 7/33 Test #98: ... ***Timeout`), long before its node does.
+- `unit` and `unit-sanitize` leave out the tests of the programs in `ci/unchanged.toml` (the exact renderer's) on a
+  machine where they passed within 14 days when nothing they read has changed since: sources, headers, commands,
+  compiler, system (`tools/lib/unchanged.py`). The run says how many, since which commit, and what changed when it
+  runs them; `summary.json`'s `tests_left_out` lists them, and a posted status counts them. `--all-tests` runs
+  them. The hosted checks run every test every time.
 - A job that passed and whose artifacts could not be copied back is `unfetched`, not failed.
   The run exits non-zero, and a consumer of those artifacts on another host is skipped. The
   host's commit status counts the job as passed on that commit and names it in the
@@ -305,7 +313,11 @@ requirements and never relaxes a plan.
     allowance), which only `--machine l4=l40s` reaches for now. Its alias starts a pod on any
     contact, `ssh -G l40s` included, and the pod bills until it is released; its login can ask
     for a second factor, which nobody answers.
-  - `cross`: comparisons over other hosts' artifacts, on the run's Linux GPU machine.
+  - `cross`: comparisons over other hosts' artifacts, on the run's Linux GPU machine. In a landing's run
+    (`--post`, `--landing`) it has the second L4 for itself when that one comes up with room, and `gpu-smoke`'s
+    programs are halved over the two (`apart` and `shares` in `ci/hosts.toml`), one at a time on each; the run checks
+    that the halves are the whole. `--machine cross=<machine>` names its card, `--machine l4=` the other's. Each
+    card's hold goes when the run's last node there ends, and its idle agent does the rest.
   - A host is a role and runs on a machine (`[machine.*]` in `ci/hosts.toml`). Roles with a choice
     of machine (`prefer`, `others`) share one pick per run, made before their first node, and
     every node of that group runs on the picked machine. The pick:
@@ -388,7 +400,7 @@ requirements and never relaxes a plan.
     `tools/lib/py tools/lib/gate_blob_selftest.py put`.
 - Fixed job names (`FD2`): `build`, `build-sanitize`, `unit`, `unit-sanitize`, `rhi-battery`,
   `typeset-corpus`, `reference`, `examples`, `replay`, `encode-check`.
-  Fixed groups: `premerge` and `xbackend`.
+  Fixed groups: `premerge` and `xbackend`; `precheck` is the part of `premerge` a landing runs first (Landing).
 - `examples` runs every scene in `examples/SUPPORTED` as
   `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`. Add a line there,
   not a job.
@@ -417,7 +429,12 @@ landing is admitted on.
    - run `tools/gate run landing-frames` and read its two reports: which frames of its set changed since the landing on `main`,
      and whether towards the exact picture. A change that no row declares is traced first
      (`python3 tests/landing/frames.py --before REF|CHECKOUT --after REF|CHECKOUT SCENE` compares any two trees);
-   - with a clean worktree at the pushed head, run `tools/gate run premerge --post`. It
+   - on the closed head, run `tools/gate run precheck --landing`: every GPU program over two L4s, the loop's
+     checks on both backends, and the mini's and the CPU machine's `unit`, side by side, each fault printed as it
+     comes. A fault found here costs half an hour, in the gate three. When it passes it prints the command that goes
+     on from it: the gate then counts what passed at this commit and runs the rest;
+   - with a clean worktree at the pushed head, run `tools/gate run premerge --post`, after a precheck with
+     `--resume --run-dir <the precheck's directory>`. It
      sets the commit statuses `premerge (mac)`, `premerge (l4)` and `premerge (cross)`
      on that exact commit;
      `--post --machine l4=l40s` posts only `premerge (mac)`: a role run on a machine of its
