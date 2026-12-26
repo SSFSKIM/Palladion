@@ -455,6 +455,8 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
             for n, by in onto([p for *_, p in paths[k][what]], twins[k][what], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
                 how, nth, _ = paths[k][what][n]
                 out[k == i][how][0].alone[nth] = by
+                if what == "hair" and n not in twins[k][what]:
+                    out[k == i][how][0].goes.add(nth)
     return out, max((founds[w].apart[0] for w in ("head", "hair") if founds[w] is not None), default=0.0)
 
 

@@ -66,6 +66,8 @@ ALONE, NUMBERS = "face", {"turn": 0.0, "nod": 0.0, "tilt": 0.0, "blink": 0.0, "l
 LAGS = .45
 #: How fast an eye on the far side gets narrower on the way to a view from the side, half of which has none of it.
 NARROWS = 2.4
+#: From where on a lock that goes back to its root is gone, `near` being .5 where the two views change.
+GONE = .44
 #: How far an eye turns, aside and up, when `look` is 1.
 ASIDE, UP = .62, .48
 #: A head drawn from farther aside than this, in radians, has its features told as they are drawn: the middle of the face is nearly its edge.
@@ -720,6 +722,10 @@ class Face(Acting):
                     if outline:  # one net lies under both
                         h.node.terms = tuple((m, v) for m, (_, v) in zip(outline, h.node.terms))
                     outline[:] = [m for m, _ in h.node.terms]
+                    for k in (k for k, b in enumerate(self._next_views) if how in b.toward and i in b.toward[how][0].goes):
+                        much = self._part_of("much", k, 0).node.read("value", 0)
+                        if h.visible is not False:  # its line would be a thorn at the last
+                            h.visible = much < GONE if h.visible is True else h.visible & (much < GONE)
         if self.features.opens is None and "mouth" in self._pieces:
             self._ends_before([ending(self, k) for k, b in enumerate(self._next_views) if b.view.features.opens is not None])
 
