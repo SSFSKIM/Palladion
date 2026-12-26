@@ -63,8 +63,6 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
         const bool varies = Longer && k == varied.lamp;
         if (varies) {  // the mean says how long it gives which; its slope is theirs
             varied.weight = saturate((share.value - varied.low) / varied.more());
-            if (varied.weight < 1.0 / 512.0) varied.high = varied.low;
-            if (varied.weight > 511.0 / 512.0) varied.low = varied.high;
             varied.share = share = Amount(varied.low, share.slope);
         }
         if (falls > 0.0) {
@@ -97,7 +95,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     return o;
 }
 
-// Which lamp a point of a blurred frame has its second record for: the one whose change matters most to it by how bright it is there. The
+// Which lamp a point of a blurred frame has further records for: the one whose change matters most to it by how bright it is there. The
 // others are held at their mean.
 Varied variedAt(Lit* lit, ShareChanges* c, int2 p, Surface s, LitSpot spot) {
     Varied o = variesNot();
@@ -114,29 +112,60 @@ Varied variedAt(Lit* lit, ShareChanges* c, int2 p, Surface s, LitSpot spot) {
         if (place == 0u || falls <= 0.0) continue;
         const uint node = (place - 1u) / 3u;
         if (node >= c->nodes) continue;
-        const float2 share = float2(c->of(node, p, s) >> (10u * ((place - 1u) % 3u)) & 1023u) * (1.0 / 1023.0);
-        if ((share.y - share.x) * falls <= most) continue;
-        most = (share.y - share.x) * falls;
-        o.lamp = k, o.low = share.x, o.high = share.y;
+        const GoesBy by = unpackedGoesBy(c->of(node, p, s), (place - 1u) % 3u);
+        if ((by.high - by.low) * falls <= most) continue;
+        most = (by.high - by.low) * falls;
+        o.lamp = k, o.low = by.low, o.high = by.high, o.turning = by.turning;
     }
     if (most <= .02 * all) o.lamp = kNoLamp;  // less than shows
     return o;
 }
-// The second record of what arrives, beside the first one's words, of which it is a copy but for what the varied lamp brings: where it
-// lies, for the first's kSecondWord. `named`: as arrivingAt has it.
-uint writeSecond(ShareChanges* c, uint* points, uint* first, Arriving at, Varied v, uint named, uint lamps) {
+// What arrives while the varied lamp gives `at` of the way from its least to its greatest, `low` being what does at the least. Of a
+// `turning` one all that goes through its share changes as much from a pixel to the next as it does within the shutter: a step over it
+// is then the mean of what it is meanwhile.
+Amount goneBy(Amount low, Amount more, float at, bool turning, float2 way) { return Amount(low.value + more.value * at, low.slope + more.slope * at + (turning ? way * more.value : 0.0)); }
+Arriving goneBy(Arriving low, Varied v, float at, bool turning, float2 way) {
+    Arriving o = low;
+    o.together = goneBy(low.together, v.together, at, turning, way), o.shine = goneBy(low.shine, v.shine, at, turning, way);
+    o.rest += v.rest * at, o.highlight += v.highlight * at;
+    return o;
+}
+// Within the shutter a lamp gives its least for a while, its greatest for another, and goes evenly from the one to the other between them.
+// How long each takes follows from its mean share and `turning`. `light`, which is of the least, is made the first of the three that lasts
+// at all; the others lie beside, each a copy of the first's words but for what the varied lamp brings, and what is returned is where the next
+// lies, for kNextWord. `named`: as arrivingAt has it.
+uint writeWhile(ShareChanges* c, uint* points, uint* first, inout Arriving light, Varied v, uint named, uint lamps) {
     if (v.lamp == kNoLamp || v.more() <= 0.0) return 0u;
-    uint place;
-    InterlockedAdd(c->taken[0], 1u, place);
-    if (place >= c->secondRoom) return 0u;  // the frame is drawn again
-    const uint word = c->seconds + place * kSecondStride;
-    uint* to = points + word;
-    to[0] = asuint(v.weight);
-    at.together = at.together + v.together, at.shine = at.shine + v.shine, at.rest += v.rest, at.highlight += v.highlight;
-    writeArriving(to + 1u, at, 0u);
-    for (uint j = 0u; j < lamps; ++j) {
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) to[1u + kArrivingWords + 4u * j + k] = first[kArrivingWords + 4u * j + k];
-        if ((named >> (8u * j) & 255u) == v.lamp) writeArrivingShare(to + 1u, j, Amount(v.high, v.share.slope));
+    const float between = min(v.turning, 2.0 * min(v.weight, 1.0 - v.weight)), most = v.weight - 0.5 * between, least = 1.0 - v.weight - 0.5 * between;
+    const float size = length(v.share.slope);
+    const float2 way = size > 1e-6 ? v.share.slope / size : float2(1.0, 0.0);
+    const Arriving low = light;
+    float all = 0.0;
+    uint next = 0u, last = 0u;
+    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
+        const float lasts = k == 0u ? least : k == 1u ? between : most;
+        if (lasts < 1.0 / 128.0) continue;
+        const Arriving now = goneBy(low, v, 0.5 * float(k), k == 1u, way);
+        const Amount share = goneBy(v.share, Amount(v.more()), 0.5 * float(k), k == 1u, way);
+        uint* to = first;
+        if (all > 0.0) {
+            uint place;
+            InterlockedAdd(c->taken[0], 1u, place);
+            if (place >= c->furtherRoom) return next;  // the frame is drawn again
+            const uint word = c->further + place * kFurtherStride;
+            to = points + (word + 1u);
+            points[word] = asuint(lasts / (all + lasts));
+            writeArriving(to, now, 0u);
+            for (uint j = 0u; j < 4u * lamps; ++j) to[kArrivingWords + j] = first[kArrivingWords + j];
+            if (last != 0u) points[last + 1u + kNextWord] = word;
+            else next = word;
+            last = word;
+        } else {
+            light = now;
+        }
+        [ForceUnroll] for (uint j = 0u; j < kMostLamps; ++j)
+            if (j < lamps && (named >> (8u * j) & 255u) == v.lamp) writeArrivingShare(to, j, share);
+        all += lasts;
     }
-    return word;
+    return next;
 }

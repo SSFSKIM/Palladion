@@ -25,7 +25,8 @@ struct How {
 /// How a frame's places are to be asked, with these scenes.
 How how_of(const scene::FrameDescription&, std::span<const CastScenes>, std::uint32_t step, bool whole);
 
-inline constexpr std::uint64_t kListHead = 32, kMostPlaces = 1u << 22;
+/// The most: what `few` is dispatched for in rows of 1024 groups, and all its lamps' of a group of lamps `many` in rows of as many.
+inline constexpr std::uint64_t kListHead = 32, kMostPlaces = 1u << 24;
 constexpr std::uint64_t list_bytes(std::uint64_t places) { return kListHead + 4 * kNodeLamps * places; }
 constexpr std::uint64_t shares_bytes(std::uint64_t places) { return 8 * places; }
 /// The groups of lamps, each a dispatch of either pass: view3d::share_nodes.

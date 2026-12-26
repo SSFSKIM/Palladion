@@ -80,7 +80,7 @@ struct BodySeen {
         const float from = k == 0u ? 0.0 : there(edge(float(k)));
         float4 now;
         body.between(placeOf(edge(float(k) + 0.5)), from, there(k + 1u < slabs ? min(s, edge(float(k) + 1.0)) : s), was, now);
-        share = (1.0 - grown.a) / max(1.0 - was.a, 1e-3);
+        share = (1.0 - grown.a) / max(1.0 - was.a, 1.0 / 32.0);  // what a walk had behind more than that it knows too roughly
         return grown + share * max(now - was, 0.0);
     }
     float4 before(float s) {

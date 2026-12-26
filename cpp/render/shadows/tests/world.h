@@ -262,7 +262,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   };
   g.exec.cpu = [ask](const CpuContext& c) {
     const U n = U(ask->places.size());
-    const LightPlacesHead head{{(n + 63) / 64, 1, 1}, n, {}};
+    const LightPlacesHead head{{std::min((n + 63) / 64, 1024u), (n + 65535) / 65536, 1}, n, {}};
     std::memcpy(c.stream[0].data(), &head, sizeof head), std::memcpy(c.stream[0].data() + sizeof head, ask->places.data(), n * sizeof(LightPlace));
   };
   g.exec.record = [size](RecordContext& c) { c.list.copy(c.pass, 0, 0, size()); };
