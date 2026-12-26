@@ -2509,17 +2509,18 @@ void Engine::execSched(const Effect& e) {
             r.detached.push_back(req);
           }
       }
-      {
+      const auto o = dev_.outstanding();
+      r.returning = o.pendingFrees || o.makersInFlight;
+      if (e.flag) {
         // #455: a single post-reclaim snapshot under the device lock. The remaining derived charge
         // is read after pressure has evicted the store entries no live instance still holds.
-        const auto o = dev_.outstanding();
         r.room = DeviceRoom{o.pendingFrees, o.makersInFlight, o.idleBytes, o.stagingBytes, o.spareRanges,
                             dev_.derivedBudget().used(), dev_.residentBudget().used()};
         // A release can already be visible under the device lock while its callback has not yet
         // posted Room. Re-register the original ticket after a quiescent sample: whenRoom calls
         // back here before returning if its marks moved (gpu.h). One check per possible judgement,
         // never a poll: no check schedules another, and the first wake consumes this request.
-        if (e.flag && !r.flag && !r.room->outstanding()) registerPlacement(e.probe);
+        if (!r.flag && !r.room->outstanding()) registerPlacement(e.probe);
       }
       post(r);
       return;
@@ -3153,7 +3154,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
         };
         const bool apart = made.instance && !resolver->walk.error &&
                            std::ranges::any_of(made.instance->units, [](const graph::Unit& u) { return u.kind == graph::Unit::Kind::Producer; });
-        if (const std::uint64_t before = apart ? asks() : 0; apart && again(true) && asks() > before) again(false);
+        if (const std::uint64_t before = apart ? asks() : 0; apart && !(again(true) && asks() <= before)) again(false);
       }
     }
   }

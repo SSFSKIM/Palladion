@@ -1251,7 +1251,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
             room.pinnedProducts = productUsed();
           }
           room.residentUsed = residentUsed + cfg.foreignBytes;
-          r.room = room;
+          r.returning = room.pendingFrees || room.makersInFlight;
+          if (e.flag) r.room = room;
           if (pendingDevice) ++witness_.deviceWhileFreeing;
         }
         // The device's pressure, or the time with nothing in flight (WorldConfig::idlePoint), frees idle memory too.
@@ -4547,6 +4548,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
       w.push_back(std::uint64_t(e.obstacle));
       w.push_back(e.placementBytes);
     }
+    if (e.returning) w.push_back(0x5a17800000000000ull);
     if (e.room) {
       const auto& d = *e.room;
       w.insert(w.end(), {0x5a17000000000000ull, d.pendingFrees, d.makersInFlight, d.idleBytes, d.stagingBytes,

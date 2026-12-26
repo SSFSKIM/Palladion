@@ -1740,7 +1740,7 @@ void Core::onInstantiated(const Event& e) {
   }
   const bool isRetry = !a->rounds.empty();
   auto& pos = streams_[a->stream].positions[a->pos];
-  if (pos.exactReplay)
+  if (pos.exactReplay || a->exact)  // the attempt keeps it, whatever its position has got over since
     for (const Unit& u : r.units) pos.noLoanUnits.insert(unitRole(u));
   {
     std::uint64_t forecast = 0;
@@ -2006,7 +2006,7 @@ void Core::onReclaimed(const Event& e) {
           }
       }
     }
-    poolFallback(e.room ? &*e.room : nullptr);
+    poolFallback(e.returning);
     if (probe && e.room) {
       if (sampled != returnsEpoch_ && config_.mutation != Mutation::SkipReturnsEpoch &&
           !(e.room->pinnedProducts && config_.mutation == Mutation::StaleProductSample)) {
@@ -2151,6 +2151,7 @@ void Core::judgeDevice(Req probe, const DeviceRoom& room) {
     return;
   }
   if (again || (joint && !wholeAsk(w))) {
+    if (!again) p.exactReplay = config_.noLoanAdmission;
     selfUnwind(w);  // discard carry and any sibling loans before judging the joint requirement
     return;
   }
@@ -2680,7 +2681,9 @@ bool Core::coldWithoutLoans(const Attempt& w) const {
 // The last ask of a round after its first one carries frames, all of them admitted for this ask and without a loan.
 bool Core::wholeAsk(const Attempt& w) const {
   if (coldWithoutLoans(w)) return true;
-  return w.lastAsk && (w.exact || !config_.noLoanAdmission) && config_.mutation != Mutation::LaterRoundNeverFinal;
+  return w.lastAsk && config_.mutation != Mutation::LaterRoundNeverFinal &&
+         (!config_.noLoanAdmission ||
+          std::ranges::all_of(frames_, [&](const auto& f) { return f.second.att != w.id || f.second.noLoan; }));
 }
 
 // Refusal::bytes() is the admission's whole charge or includes the placement's existing
@@ -2737,7 +2740,7 @@ bool Core::jointLimit(Attempt& w, const Unit& u, bool reclaimed) {
 // nothing: whatever the core's byte view says (it is a forecast; the pool may hold more than the budget was charged,
 // a larger idle chunk lent to a smaller frame), the revocable holders are revoked, the lowest class and the furthest
 // from its head first being all of them. Each firing is counted in the winner's job.
-void Core::poolFallback(const DeviceRoom* room) {
+void Core::poolFallback(bool returning) {
   if (config_.mutation == Mutation::NoPoolFallback || config_.mutation == Mutation::CoverAtAnswerOnly ||
       !winnerRoomWait() || inFlight())
     return;
@@ -2762,8 +2765,7 @@ void Core::poolFallback(const DeviceRoom* room) {
       if (u.wait == Unit::Wait::Placement &&
           ((frames_.size() == 1 && !ownHold) || u.obstacle == Obstacle::Device || jointLimit(*w, u, true))) return;
     }
-    // While the layer has memory on its way back it is no step down.
-    if (!(room && room->outstanding()) && lastStep(*w)) return alone(*w);
+    if (!returning && lastStep(*w)) return alone(*w);
     selfUnwind(*w);
     return;
   }
@@ -2936,8 +2938,14 @@ void Core::growthRefused(Attempt& a, std::uint32_t unit, bool never) {
 }
 
 void Core::alone(Attempt& w) {
+  std::uint64_t asked = 0;
+  if (!w.rounds.empty())
+    for (const Unit& u : w.rounds.back().units)
+      if (u.wait != Unit::Wait::None || !u.admitted) asked = std::max(asked, std::max(u.requestBytes, u.spec.bytes));
   placementFinal(w, "the loop judged the instance final: position " + std::to_string(w.pos) + " of job " + std::to_string(w.job) +
-                        " waits for frame memory, and nobody but its own " + std::to_string(heldBy(w)) + " bytes holds any");
+                        " asks for " + std::to_string(asked) + " bytes of frame memory beside its own " + std::to_string(heldBy(w)) +
+                        ", nobody else holds any, and it is refused every time (the frame limit: " +
+                        std::to_string(effClass(w) == Class::Master ? masterLimit() : config_.frameLimit) + " bytes)");
 }
 
 // The pool fallback with no one else to revoke: the winner's own partial set is what holds the pool (a larger idle

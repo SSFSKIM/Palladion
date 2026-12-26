@@ -621,6 +621,7 @@ struct Event {
   // instantiation and the permanent root limit. value is the refused charge.
   std::uint64_t productHeld = 0, productLimit = 0;
   std::optional<DeviceRoom> room;  // Reclaimed: one post-reclaim sample, never cached between judgements
+  bool returning = false;  // Reclaimed: the layer still frees or makes something (idle memory it keeps is no return)
   bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
   // Admitted: nothing was asked for. Frames have needed more since this instance was sized, and it is made again.
@@ -1156,7 +1157,7 @@ class Core {
     Death death = Death::None;
     bool cold = false;            // instantiated with its demands first (S4's cold route)
     bool lastAsk = false;         // Effect::lastAsk: only a refusal of such an attempt ends its job by name
-    bool exact = false;           // it began with Position::exactReplay
+    bool exact = false;           // it began with Position::exactReplay: none of its frames is lent a larger chunk
     bool coverDeferred = false;   // the cover rule defers its readmission now (judged again at every pump)
     // A derived product its instantiation needs was answered Wait: it instantiates again on that ticket's Room (its
     // pending request kept), never resolving again for nothing.
@@ -1535,7 +1536,7 @@ class Core {
   std::set<std::pair<std::uint32_t, std::uint32_t>> bindPending_;
   std::uint64_t masterLimit() const;   // the master class's frame limit now
   bool winnerRoomWait() const;
-  void poolFallback(const DeviceRoom* room = nullptr);  // `room`: as a reclaim that freed nothing left it
+  void poolFallback(bool returning = false);  // Event::returning
   void unwindCold(Attempt& a);
   void kill(Attempt& a, Death d);
   void maybeGone(Attempt& a);
