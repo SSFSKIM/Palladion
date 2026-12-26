@@ -615,9 +615,9 @@ class Figure(Hands, Posable, SpaceHandle):
                 again, has = takes_it is not None and takes_it is has, takes_it if got else has
                 if t > -math.inf:
                     fit = functools.partial(self._fit, hand, shape, t, got[-1] if got else None, bool(got), again, has, start, plain, through, fitted, late)
-                    fits = fit()
+                    said, fits = dict(says), fit()
                     if takes_it is not None and not again:
-                        self._refits[hand, t] = fit, fits
+                        self._refits[hand, t] = fit, fits, said
                     if fits is None:
                         lets_go = bool(got) and got[-1] is None and fitted
                         if any(now_.get(k) for k in upright) and not lets_go and has is None and (any(of(says, "on").values()) or (hand, ("off",)) in says):
@@ -653,13 +653,20 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _fits_there(self, plain, hand: str, t, there: tuple) -> bool:
         """Has a hand that takes a thing close on it as it is by then, moved so (`there`) from where this line of the script has it."""
-        fit, was = self._refits.get((hand, t), (None, None))
-        if was is None or (now_ := fit(there=there)) is None:
+        fit, was, said = self._refits.get((hand, t), (None, None, None))
+        if was is None:
             return False
-        for old, new in zip(was, now_):  # closed, and as it comes
-            for says in plain.values():
-                if all(says.get(c) == v for c, v in old.items()):
-                    says |= new
+        says, own = plain[t], {c for fits in was for c in fits}
+        plain[t] = {c: v for c, v in says.items() if c not in own} | {c: said[c] for c in own if c in said}  # as the pose says it, not as it was fitted before
+        if (now_ := fit(there=there)) is None:
+            plain[t] = says
+            return False
+        closed, open_ = now_
+        for u, old in plain.items():
+            if all((says if u == t else old).get(c) == v for c, v in was[0].items()):
+                old |= closed
+            elif u == t:
+                old |= open_
         return True
 
     def _comes_over(self, plain, takes, start, through, late, off) -> None:
