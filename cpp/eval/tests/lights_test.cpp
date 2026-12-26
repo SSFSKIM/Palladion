@@ -739,7 +739,7 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
       k.Set(S::InsideT{});
       const auto in = s.add(std::move(k), 0, "Inside");
       S::ShaderValueT v;
-      v.field = "color", v.width = 3;
+      v.field = "color";
       S::NodeKindUnion one;
       one.Set(std::move(v));
       s.base(s.add(std::move(one), in, "ShaderValue"), P::ShaderElement, constant({inside[0], inside[1], inside[2]}));
