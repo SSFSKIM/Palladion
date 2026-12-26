@@ -230,7 +230,10 @@ class RingLoader final : public loop::ResidentLoader {
   }
 
  private:
-  std::span<const std::uint8_t> bytes(const ir::Hash& id) const { return resources_ ? resources_(id) : std::span<const std::uint8_t>{}; }
+  std::span<const std::uint8_t> bytes(const ir::Hash& id) const {
+    if (id == scene::sky_box()) return sky_box();
+    return resources_ ? resources_(id) : std::span<const std::uint8_t>{};
+  }
   const ResourceFn resources_;
 };
 
