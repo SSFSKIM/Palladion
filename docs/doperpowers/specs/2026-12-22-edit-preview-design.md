@@ -31,7 +31,7 @@
 | vector_spaces, by a new author | | | | **222** | 419 | 128 | 42 | 29 | 17 |
 | kirchhoff (3D), by a new author | | | | **248** | 429 | 164 | 72 | 11 | 18 |
 
-- **The 50th is slower than the 48th** in most rows. The compile of recap and formula is half of what it was (what comes after the frame is left out). But nearly every script takes 7 to 20 ms longer, a run in a fresh Python 18 to 61, and flat scenes with many shapes take twice as long to draw. Of the script, one part was a fault of ours: since the 47th the ready process threw away the modules of the run that it had loaded. #1050 mends that. Of the drawing, the frame loop, which draws there since the 50th, worked out one frame's tiles on one processor: 37 ms for illustration and 165 for the 10,000 shapes on a build machine, 9 and 23 on ten. #1056 gives an edit's frame all of them. The mini may have been slower that day too.
+- **The 50th is slower than the 48th** in most rows. The compile of recap and formula is half of what it was (what comes after the frame is left out). But nearly every script takes 7 to 20 ms longer, a run in a fresh Python 18 to 61, and flat scenes with many shapes take twice as long to draw. Of the script, one part was a fault of ours: since the 47th the ready process threw away the modules of the run that it had loaded. #1050 mends that. Of the drawing, the frame loop, which draws there since the 50th, worked out one frame's tiles on one processor: 37 ms for illustration and 165 for the 10,000 shapes on a build machine, 9 and 23 on ten. #1056 gives an edit's frame all of them: on the mini, the picture in the daemon takes 13 ms in place of 38 for illustration and 26 in place of 95 for the 10,000 shapes, less than the old renderer's 26 and 63. The mini may have been slower that day too.
 - **What is left is Python:** the script, a third to over half of every row, and the compile of the lesson scenes. Building the package and drawing the frame are 7 to 15 ms together on most. Of the Classroom's script most is its own reading of 4.5 MB of JSON.
 - About 20 ms belong to none of the four. About 12 of them are the hand-over from the save to the script's first line, traced on the mini: half of it is starting the command, 3 to 6 the ready process's copy, 2 the keeper's look at the files. At most 4 or 5 of those could go, for more parts to go wrong, so they stay.
 - In the 48th the contact sheet was there 65 to 95 ms after the picture (illustration 185, the shapes 230).
@@ -49,6 +49,18 @@
 - The slowest are two: 1,652 ms, of which 1,397 are its script, and 1,225 with a thousand bands over each other, which take 528 to draw.
 - **#1074** (some twenty small savings, no package changed): the script of 43 of these lessons 82.6 → 72.3 ms on palladion-cpu, a mean ratio of 0.886.
 - **An edit that moves the lines** costs more than one that changes a colour, since what is kept by its place in the file is not found again. The lessons' scripts on palladion-cpu, before and with #1050, means in ms: 96 → 87 where the lines stay, 123 → 82 where they move. `edit_preview.py --moved` times every scene that way.
+
+**What authors ask for is mostly not `--at`.** Of 202 runs that agents started to look at shots of theirs (23 to 26 December, counted in their transcripts), 93 asked for `--strip A-B`, mostly with `--lint`, 40 for `--at`, 39 for `--storyboard` and 5 for a sheet alone. Only 18 went through `palladion preview`, all of them `--at`; the others were `python3 scene.py`. And an agent sees nothing before the command ends. So these are the waits that count next. Eight lesson-length shots on a quiet L4 host (the 51st's line, medians of 3, then of the eight, start of the command to its end, in ms):
+
+| | `python3 scene.py` | `palladion preview` |
+|---|---:|---:|
+| `--at`, no sheet | | 336 |
+| `--at` and the contact sheet | | 351 |
+| `--strip A-B --lint` | 991 | **452** |
+| `--rehearse --storyboard --strict` | 1,061 | **536** |
+
+- `palladion preview` takes every one of these flags already, so the guide has only to say it: half the wait.
+- *What can still go:* the lint takes 30 to 160 ms, the strip waits for it though both could run at once, and `--storyboard --strict` lints the same package twice. The client looks up every loaded module's file on disk to find the comments that accept a finding. The whole scene's compile (40 to 130) is now the longest part after the script.
 
 **On Linux the frame loop draws the previews,** without exception. The two renderers by turns on a quiet L4 host (the 49th's line at 76ce51ffe, 1080p, medians in ms, a ready process; its processor is much slower than the Mac's):
 
@@ -137,4 +149,4 @@
 - **Building in sections,** one per cue or play. It skips most of the compile and none of the setup every section shares (308 of formula's 312 ms), and the author has to write the scene that way. It waits until a long scene needs it.
 - **The daemon keeping what is unchanged,** as a step of its own: with step 3 the package is small.
 - **A smaller first picture** (960x540). It saves 15–30 ms (70 on the 10,000 shapes). Keep it as the existing `--size`, not the default.
-- **Waking the GPU at the save,** while the script still runs. An L4 that has nothing to do lets its clock fall within two seconds, and the picture is then drawn at the low one. Keeping it busy from the save on didn't bring the picture forward on the L4. On the Mac the one trial was too uneven to show a gain (the machine had other load), and another looks at what a pause costs there.
+- **Waking the GPU at the save,** while the script still runs. An L4 that has nothing to do lets its clock fall within two seconds, and the picture is then drawn at the low one. Keeping it busy from the save on didn't bring the picture forward on the L4. On the Mac a pause costs little: after 12 s without an edit the picture comes 13 ms later than after 1 s for expr_surface and no later for live_tangent (medians of 4, the mini quiet), and asking macOS for its fastest processors on every thread changes nothing.
