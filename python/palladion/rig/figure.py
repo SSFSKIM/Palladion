@@ -45,7 +45,7 @@ from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, 
 from .skin import Added
 from .spring import Spring, following
 from .stance import answer
-from .trunk import BOWS, Trunk, _up_from
+from .trunk import BOWS, VOLUME, Trunk, _up_from
 from .walk import Limbs, Sole, sole_of
 
 #: How far past a limb's last joint its drawing goes at least, in shares of the bone there, for that joint to bend it.
@@ -444,7 +444,10 @@ class Rig(Sees):
             at.append((x + tip[0] * c - tip[1] * s, y + tip[0] * s + tip[1] * c))
         else:
             across = across[:len(rest) - 2]
-        way = Chain(rest, round=asked, across=across, hinges=[k for k in takes.hinges if k < len(rest) - 1], edges=takes.edges[:len(across)])
+        volume = .5
+        if self._on_body({*names}) and {*names} & {c.on for c in self.skeleton.carries.values()}:
+            volume = np.interp(np.arange(len(rest)), np.arange(len(VOLUME)), VOLUME)
+        way = Chain(rest, round=asked, across=across, hinges=[k for k in takes.hinges if k < len(rest) - 1], edges=takes.edges[:len(across)], volume=volume)
         return way, way.moves(at)
 
     def _by_marks(self, names: tuple[str, ...]) -> tuple:

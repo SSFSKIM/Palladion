@@ -41,6 +41,8 @@ SIDE, FACE = (.34, .26), (.17, .17)
 COLLAR = .45
 #: How far its middle bows out at the most, as a share of the way from the hips to the shoulders.
 BOWS = .2
+#: How much a body keeps of itself when it is pressed or drawn out (`chain.Chain.volume`): at the hips and the belly, at the shoulders, at the neck and over it.
+VOLUME = (1.0, .55, .2)
 
 
 def _smooth(u):
