@@ -696,6 +696,8 @@ class Face(Acting):
             h.node.cap, h.node.join = p.line.cap, p.line.join
         if p.share != 1:
             h.node.light_share = p.share, 1.0
+            if self.features.opens is None:  # else the edge of the face is open, and the light comes in from before it
+                h.node.light_opening = float(self.features._size[p.part].min()) / 2
         h._set_points(np.c_[own @ rest, np.zeros(len(own))], breaks=breaks)
         self._pieces.setdefault(whose, []).append((h, verbs, outline @ matrix, outline @ rest, own @ matrix, p.name))
         self._bending.append(h)

@@ -25,6 +25,7 @@ from palladion.core.nodes import Flex, Grid, Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
 from palladion.geometry.arc import Dot
+from palladion.ir import schema_fb as fb
 from palladion.mobject.effects import _number, _one_color
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
@@ -1200,9 +1201,22 @@ def _let_through(core, nodes: list) -> None:
                 rims[id(rim)] = _blurred(rim, RIM_SOFT * lit.sunk[1] * _size_of(_paint._inverse(rim.lit.now(rim))))
             if (picture := rims[id(rim)]) is not None:
                 casters += [FormCaster(picture.source, picture=picture, lamp=lamp._lamp, inverse=True) for lamp in lit.lamps]
+        if (deep := _depth(node)) > 0:
+            rim = next((c for c in node.parent.children if c.group_part == fb.Part.Clip), node)
+            if id(rim) not in rims:
+                rims[id(rim)] = _blurred(rim, RIM_SOFT * deep)
+            if (picture := rims[id(rim)]) is not None:
+                casters += [FormCaster(picture.source, picture=picture, height=deep * _own_scale(rim), lies=True, lamp=lamp._lamp, inverse=True) for lamp in lit.lamps]
         if casters:
             paint = node.fill_paint.node
             paint.casters = (*paint.casters, *casters)
+
+
+def _depth(node) -> float:
+    """How far a part of a figure lies below what is about it, a tongue in a mouth: as deep as a hollow is into which so much light comes as is
+    said to reach it, by half of how wide that opens (`light_opening`)."""
+    wide, share = node.__dict__.get("light_opening"), node.__dict__.get("light_share", (1.0, 1.0))[0]
+    return 0.0 if wide is None or share is None or is_expr(share) or share >= 1 else wide * (1 / max(share, .1) - 1) ** .5
 
 
 def _own_scale(node) -> float:

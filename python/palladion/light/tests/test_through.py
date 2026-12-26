@@ -9,6 +9,7 @@ import palladion as P
 from palladion import light as module
 from palladion.core import FormCaster
 from palladion.rig.reads import as_it_begins
+from palladion.rig.tests.test_head import PLACES
 
 
 WAS: dict = {}  # what a picture's place, size and blur were
@@ -142,3 +143,14 @@ def test_a_level_form_is_level() -> None:
     (piece,), (x, y, z, r) = form.pieces, (float(v.value) if hasattr(v, "value") else float(v) for v in form.components)
     for at in (0, 7, 20):
         assert abs(z + piece.flat * (r * r - at * at) ** .5 + 1.5) < 1e-3
+
+
+def test_the_lips_shade_what_is_in_a_mouth(shaded) -> None:
+    face = P.Face(**PLACES, round=((0, 0), 2, 2.6))
+    lamp = P.Lamp((0, 3))
+    face.set_light(lamp)
+    face["teeth"].set_light(share=1)
+    scene = P.Scene()
+    scene.add(face)
+    inside, tongue, teeth = ([c for c in casters if c.inverse] for casters in shaded(scene, face["mouth inside"], face["tongue"], face["teeth"]))
+    assert len(inside) == len(tongue) == 1 and not teeth and inside[0].height > tongue[0].height > 0 and inside[0].lies and inside[0].lamp is lamp._lamp
