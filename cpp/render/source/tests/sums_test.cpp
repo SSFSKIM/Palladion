@@ -23,6 +23,7 @@ struct Named final : loop::JobSource {
 struct Job {
   std::vector<U> stood;
   std::vector<float> off;  // by how much instead, one for each sum; the last goes on
+  float each = 10;         // samples a pixel of each sum
   std::vector<std::string> made;
   U told = 0;
   loop::StreamMore more;
@@ -48,10 +49,10 @@ struct Job {
       if (names[told].starts_with("9:")) break;
       std::vector<std::byte> words(traced::told_bytes(sums));
       traced::State s;
-      s.parts = sums, s.worst = after(sums), s.samples = 4.f * float(sums);
+      s.parts = sums, s.worst = after(sums), s.samples = each * float(sums);
       std::memcpy(words.data(), &s, sizeof s);
       for (U k = 0; k < sums; ++k) {
-        const traced::State::After a{after(k + 1), 4.f * float(k + 1)};
+        const traced::State::After a{after(k + 1), each * float(k + 1)};
         std::memcpy(words.data() + sizeof s + k * sizeof a, &a, sizeof a);
       }
       source->told(0, told++, words);
@@ -72,7 +73,7 @@ TEST(SumsSource, AFrameIsTheSumAfterTheFirstThatIsGoodEnough) {
   EXPECT_EQ(job.source->state(1)->parts, 4u);
 }
 TEST(SumsSource, OrWhenItHasSoManySamples) {
-  Job job({true}, {.1f, 8});
+  Job job({true}, {.1f, 20});
   job.run();
   EXPECT_EQ(job.made, (Names{"0:1", "0:2", "0:3", "0:3!"}));
 }
@@ -86,11 +87,11 @@ TEST(SumsSource, OneThatIsNeverGoodEnoughEnds) {
 // Samples that a place gets in any case may meet light where the first of them met none (Enough::kFewest).
 TEST(SumsSource, NoGrainInTooFewSamplesIsNoEnd) {
   Job dark({true}, {0, 100}, 9, {}, {0, 3, 2});
-  dark.run();
+  dark.each = 4, dark.run();
   EXPECT_EQ(dark.made.back(), "0:9!");
   EXPECT_EQ(dark.source->met(0), SumsSource::Met::Ended);
   Job even({true}, {0, 100}, 9, {}, {0});
-  even.run();
+  even.each = 4, even.run();
   EXPECT_EQ(even.made, (Names{"0:1", "0:2", "0:3", "0:3!"}));
   EXPECT_EQ(even.source->met(0), SumsSource::Met::Yes);
 }
