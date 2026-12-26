@@ -723,8 +723,8 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
     std::size_t classes;
     std::uint32_t drawn = 0;     // of `n.points`, in `round`
     std::optional<Round> round = {};  // or none, and nothing is drawn
-    std::size_t looks = 1;
-    std::size_t room() const { return classes * kBatches * (sizeof(Tally) + looks * sizeof(Looked) + sizeof(double)); }
+    std::size_t looks = 1, given = 0;  // bytes of a batch's Given
+    std::size_t room() const { return classes * kBatches * (sizeof(Tally) + looks * sizeof(Looked) + sizeof(double)) + kBatches * given; }
   };
   std::mutex mutex;
   std::vector<Hard> hard;
@@ -925,7 +925,7 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
       if (glows) round.ask_given(cells);
       if (n.points > kMany) {
         const std::scoped_lock lock(mutex);
-        hard.push_back({.x = x, .y = y, .n = n, .classes = classes.share.size(), .looks = looks.size()});
+        hard.push_back({.x = x, .y = y, .n = n, .classes = classes.share.size(), .looks = looks.size(), .given = glows ? Places::bytes() + sizeof(Given) + std::size_t(cells) * std::size_t(cells) * sizeof(Given::Numbers) : 0});
         continue;
       }
       const How p = how(x, y, true);
@@ -948,6 +948,11 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
     for (std::size_t k = 0; k < bias[l].size(); ++k)
       if (out.samples[k]) ++drawn, to.look_bias += double(bias[l][k]), to.look_bias_most = std::max(to.look_bias_most, double(bias[l][k]));
     if (drawn) to.look_bias /= double(drawn);
+  }
+  if (glows) {
+    std::size_t numbers = 0;
+    for (const std::vector<float>& s : seen_at) numbers += s.size();
+    out.unfinished->seen.reserve(numbers);
   }
   for (std::vector<float>& s : seen_at) out.unfinished->seen.insert(out.unfinished->seen.end(), s.begin(), s.end()), std::vector<float>().swap(s);
   out.rays = rays;

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <numeric>
 #include <sstream>
 #include <thread>
@@ -141,9 +142,9 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
     const std::string path = from + "/unfinished/" + name + ".f32";
     std::vector<float> v;
     if (!std::filesystem::exists(path)) return v;
-    const auto bytes = reference::read_file(path);
-    v.resize(bytes.size() / sizeof(float));
-    std::memcpy(v.data(), bytes.data(), v.size() * sizeof(float));
+    v.resize(std::filesystem::file_size(path) / sizeof(float));  // of a large frame gigabytes
+    std::ifstream file(path, std::ios::binary);
+    if (!v.empty() && !file.read(reinterpret_cast<char*>(v.data()), std::streamsize(v.size() * sizeof(float)))) throw std::runtime_error("cannot read " + path);
     return v;
   };
   u.value = get("value"), u.value_error = get("value_error"), u.taken = get("taken"), u.taken_error = get("taken_error"), u.bloom = get("bloom"), u.bloom_error = get("bloom_error");
@@ -160,7 +161,7 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   if (!fixed.empty())
     for (std::size_t i = 0; i < pixels; ++i) {
       const scene::Fixed p{{fixed[i * 5], fixed[i * 5 + 1], fixed[i * 5 + 2]}, fixed[i * 5 + 3]};
-      scene::lay_fixed(f, i, std::span(&p, 1), fixed[i * 5 + 4]);
+      scene::lay_fixed(f, i, std::span(&p, 1), fixed[i * 5 + 4], output);
     }
   std::filesystem::create_directories(out);
   write_raw(out + "/picture.f32", f.value.data(), f.value.size() * sizeof(float)), write_raw(out + "/error.f32", f.error.data(), f.error.size() * sizeof(float));
@@ -470,7 +471,6 @@ int run(int argc, char** argv) {
     unfinished->half_tan = c.perspective ? c.height / 2 : 0.2;
     picture.by_pixel.clear(), picture.by_pixel_error.clear();
     const bool lies_over = std::any_of(all.fixed.begin(), all.fixed.end(), [](const auto& p) { return p != nullptr; }), still = std::equal(all.fixed.begin() + 1, all.fixed.end(), all.fixed.begin());
-    if (lies_over && pq) throw Refused("what is fixed to the frame, on PQ");
     if (lies_over && still)
       for (int y = 0; y < ask.height; ++y)
         for (int x = 0; x < ask.width; ++x) {
@@ -489,7 +489,7 @@ int run(int argc, char** argv) {
             paints.push_back({p.color, p.alpha}), error = std::max(error, o ? o->error(x, y) : 0);
             if (still) break;
           }
-          scene::lay_fixed(f, i, paints, error);
+          scene::lay_fixed(f, i, paints, error, output);
         }
       picture.value = std::move(f.value), picture.error = std::move(f.error);
     } else if (lies_over && !still) throw Refused("a part of a frame with a finish, over which something changes while the shutter is open");
@@ -617,7 +617,7 @@ int run(int argc, char** argv) {
     else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
     else j.key("shutter").obj().kv("steps", 1).end();
     j.kv("look", looks[l].name()).kv("look_definition", looks[l].definition()).kv("primaries", choices.primaries == scene::Primaries::Srgb ? "srgb" : "rec2020").kv("look_at", ask.look_at == scene::LookAt::Place ? "place" : "pixel");
-    if (pq) j.kv("output", "pq").kv("primaries_of_picture", "rec2020");
+    if (pq) j.kv("output", "pq").kv("primaries_of_picture", ask.only.empty() ? "rec2020" : "srgb: before the finish, held at white");
     if (!flat) {
       j.key("finish").obj().kv("is", says_finish ? ask.only.empty() ? "finish-1" : "not laid on a part of the frame: --finish-of" : reading.undrawn.contains("finish") || choices.leave_out.contains("finish") ? "left out" : "none");
       if (says_finish) {
@@ -660,6 +660,7 @@ int run(int argc, char** argv) {
     j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
     j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
     j.kv("pixels", drawn).kv("pixels_above_tolerance", above).kv("pixels_not_finite", broken);
+    if (finish) j.kv("step_change_covers", "the picture before its finish, up to white");
     j.key("step_change").obj();  // before the finish; rms over a sixteenth of the pixels, in codes
     for (const Change& c : changes[l]) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
     j.end();

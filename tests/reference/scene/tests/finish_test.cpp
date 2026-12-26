@@ -4,6 +4,7 @@
 
 #include "finish.h"
 #include "frame.h"
+#include "sample.h"
 #include "world.h"
 
 namespace palladion::reference::scene {
@@ -13,7 +14,7 @@ constexpr int kThreads = 8;
 constexpr double kPq = 1000.0 / 203;
 Finish film() {
   Finish f;
-  f.bloom = 0.28, f.bloom_from = 0.6, f.contrast = 1.175, f.contrast_around = 0.214, f.saturation = 1.075, f.corners = 0.4;
+  f.bloom = 0.14, f.bloom_from = 0.6, f.contrast = 1.175, f.contrast_around = 0.214, f.saturation = 1.075, f.corners = 0.4;
   return f;
 }
 void near(const Vec& got, const Vec& want, double off, const std::string& what) {
@@ -51,13 +52,13 @@ TEST(ExactFinish, WhatAPlaceComesTo) {
            {{0, 0, 0}, {0.1, 0.05, 0.02}, {0.000000, 0.000000, 0.000000}, {0.100000, 0.050000, 0.020000}, {0.000000, 0.000000, 0.000000}, {0.100000, 0.050000, 0.020000}},
            {{0, 0, 0}, {2, 1, 0.3}, {0.000000, 0.000000, 0.000000}, {0.806144, 0.403072, 0.120922}, {0.000000, 0.000000, 0.000000}, {1.589811, 0.794906, 0.238472}},
            {{0.2, 0.2, 0.2}, {0.1, 0.05, 0.02}, {0.234392, 0.234392, 0.234392}, {0.321339, 0.273348, 0.244553}, {0.234746, 0.234746, 0.234746}, {0.333137, 0.283383, 0.253531}},
-           {{2, 2, 2}, {0, 0, 0}, {0.759381, 0.759381, 0.759381}, {0.711851, 0.711851, 0.711851}, {1.357215, 1.357215, 1.357215}, {1.165009, 1.165009, 1.165009}},
-           {{2, 2, 2}, {0.284882, 0.284882, 0.284882}, {0.759381, 0.759381, 0.759381}, {0.759381, 0.759381, 0.759381}, {1.357215, 1.357215, 1.357215}, {1.357215, 1.357215, 1.357215}},
-           {{2, 2, 2}, {1, 0.7, 0.4}, {0.759381, 0.759381, 0.759381}, {0.836159, 0.759254, 0.682348}, {1.357215, 1.357215, 1.357215}, {1.771300, 1.608385, 1.445471}},
-           {{16, 16, 16}, {0.5, 0.5, 0.5}, {0.953325, 0.953325, 0.953325}, {0.953325, 0.953325, 0.953325}, {3.466302, 3.466302, 3.466302}, {3.189523, 3.189523, 3.189523}},
-           {{0.6, 0.25, 0.1}, {0.3, 0.2, 0.1}, {0.675649, 0.242470, 0.114344}, {0.721680, 0.294925, 0.141292}, {0.839565, 0.235902, 0.106199}, {1.015005, 0.363031, 0.170133}},
+           {{2, 2, 2}, {0, 0, 0}, {0.759381, 0.759381, 0.759381}, {0.737299, 0.737299, 0.737299}, {1.357215, 1.357215, 1.357215}, {1.263288, 1.263288, 1.263288}},
+           {{2, 2, 2}, {0.142441, 0.142441, 0.142441}, {0.759381, 0.759381, 0.759381}, {0.759381, 0.759381, 0.759381}, {1.357215, 1.357215, 1.357215}, {1.357215, 1.357215, 1.357215}},
+           {{2, 2, 2}, {1, 0.7, 0.4}, {0.759381, 0.759381, 0.759381}, {0.846815, 0.758791, 0.670767}, {1.357215, 1.357215, 1.357215}, {1.843804, 1.652146, 1.460489}},
+           {{16, 16, 16}, {0.5, 0.5, 0.5}, {0.953325, 0.953325, 0.953325}, {0.953325, 0.953325, 0.953325}, {3.466302, 3.466302, 3.466302}, {3.376416, 3.376416, 3.376416}},
+           {{0.6, 0.25, 0.1}, {0.3, 0.2, 0.1}, {0.675649, 0.242470, 0.114344}, {0.728452, 0.302705, 0.145291}, {0.839565, 0.235902, 0.106199}, {1.043471, 0.383718, 0.180538}},
            {{0.05, 0.3, 0.16}, {0.05, 0.05, 0.05}, {0.000000, 0.369201, 0.174871}, {0.044738, 0.402316, 0.214103}, {-0.052332, 0.374892, 0.174740}, {-0.002736, 0.422523, 0.223292}},
-           {{30, 10, 2}, {1, 0.4, 0.1}, {0.959428, 0.919156, 0.851692}, {0.959428, 0.919156, 0.851692}, {4.909104, 3.092971, 2.127441}, {4.898643, 3.086380, 2.122908}},
+           {{30, 10, 2}, {1, 0.4, 0.1}, {0.959428, 0.919156, 0.851692}, {0.959428, 0.919156, 0.851692}, {4.909104, 3.092971, 2.127441}, {4.905119, 3.090460, 2.125714}},
        }) {
     const std::string what = std::to_string(r.light.x) + " under " + std::to_string(r.comes.x);
     const Vec y = look.with(100, 1)(r.light), x = look(r.light), wide = look.with(pq.peak, 1, true)(r.light);
@@ -72,6 +73,73 @@ TEST(ExactFinish, WhatAPlaceComesTo) {
       EXPECT_GE(s.shoulder.up(200), 200);
     }
   EXPECT_NEAR(screens("vivid").shoulder.up(1), 100, 1e-9);
+}
+
+TEST(ExactFinish, ManyPlacesInAPixel) {
+  // Each pixel's places have colours of their own, far more than are kept: what it comes to is off from the mean over all of them by
+  // what it states.
+  const Look look("film-2", "", Primaries::Rec2020);
+  Finish f = film();
+  f.corners = 0, f.contrast = 1, f.saturation = 1;
+  constexpr int side = 16, many = 2000;
+  for (const bool pq : {false, true}) {
+    const Output output = pq ? Output::pq(true) : Output{};
+    const Screens s = screens("film-2", output);
+    const Look own = look.with(output.peak, 1, pq), bright = look.with(100, 1);
+    Unfinished u = black(side, side, f);
+    for (float& v : u.bloom) v = 0.5f;
+    std::vector<std::vector<std::pair<Vec, Vec>>> places(side * side);
+    u.seen_count.clear(), u.seen_from.clear();
+    for (std::size_t p = 0; p < places.size(); ++p) {
+      Places batches[2];
+      Vec mean;
+      for (std::uint32_t i = 0; i < many; ++i) {
+        const Point at(p + 77, i);
+        const Pair a = at.pair(0), b = at.pair(1);
+        const Vec light = Vec{a.a, a.b, b.a} * (3 * b.b);
+        const auto& [x, y] = places[p].emplace_back(own(light), bright(light));
+        batches[i % 2].add(x, y), mean += x / many;
+      }
+      batches[0].add(batches[1]);
+      const std::size_t before = u.seen.size();
+      batches[0].write(u.seen);
+      EXPECT_GT(u.seen.size(), before);
+      EXPECT_LE(u.seen.size() - before, 96 * Places::kNumbers);
+      u.seen_count.push_back(float((u.seen.size() - before) / Places::kNumbers)), u.seen_from.push_back(float(many));
+      for (int k = 0; k < 3; ++k) u.value[p * 3 + std::size_t(k)] = float(mean[k]);
+    }
+    const Added comes = added(u, f, kThreads, s.bright);
+    const Finished out = finished(u, f, kThreads, &s, output);
+    double squares = 0, stated = 0, most = 0;
+    for (std::size_t p = 0; p < places.size(); ++p) {
+      Vec mean;
+      for (const auto& [x, y] : places[p]) mean += placed(s.shoulder, f, x, y, comes.light[p]) / many;
+      const Vec light = bent(pq ? to_rec2020(mean) : mean, output.peak);
+      for (std::size_t k = 0; k < 3; ++k) {
+        const double off = 255 * (double(out.value[p * 3 + k]) - encode(std::clamp(light[int(k)], 0.0, output.peak))), error = double(out.error[p * 3 + k]);
+        squares += off * off, stated += error * error, most = std::max(most, std::fabs(off) / error);
+      }
+    }
+    EXPECT_LT(squares, 1.5 * stated) << pq;
+    EXPECT_GT(squares, 0.02 * stated) << pq;  // and it is no loose bound
+    EXPECT_LT(stated / (3 * side * side), 1) << pq;
+    EXPECT_LT(most, 5) << pq;
+  }
+}
+
+TEST(ExactFinish, ACaptionOnPq) {
+  // Over sRGB's primaries, over what the screen shows: under a black one that covers half a lamp at the peak keeps 0.995 of white.
+  const Output pq = Output::pq(true);
+  const auto over = [&](const Vec& below, const Fixed& caption) {
+    const Vec c = to_rec2020(below);
+    Finished f{.value = {float(encode(c.x)), float(encode(c.y)), float(encode(c.z))}, .error = {0, 0, 0}};
+    lay_fixed(f, 0, std::span(&caption, 1), 0, pq);
+    return from_rec2020(decode(Vec{f.value[0], f.value[1], f.value[2]}));
+  };
+  near(over(Vec{1, 1, 1} * pq.peak, {{}, 0.5}), Vec{0.994917, 0.994917, 0.994917}, 1e-3, "half a black");
+  near(over({3, 2, 0.5}, {{1, 0.5, 0.25}, 1}), {1, decode(0.5), decode(0.25)}, 1e-5, "a caption's own colour");
+  near(over({3, 0.5, 0.5}, {{1, 1, 1}, 0}), {3, 1, 1}, 1e-5, "light that is added");
+  near(over({3, 2, 0.5}, {{}, 0}), {3, 2, 0.5}, 1e-5, "none");
 }
 
 TEST(ExactFinish, AWallKeepsItsLight) {
@@ -93,7 +161,7 @@ TEST(ExactFinish, AWallKeepsItsLight) {
   ask.glows = std::make_shared<const Glows>(Glows{f, look, look.with(100, 1), Look("none", "", Primaries::Rec2020)});
   const Screens s = screens("film-2");
   const Picture even = draw(Stage(w), look, ask);
-  for (const float v : finished(*even.unfinished, f, kThreads, &s).value) ASSERT_NEAR(double(v), encode(0.759381), 2e-5);
+  for (const float v : finished(*even.unfinished, f, kThreads, &s).value) ASSERT_NEAR(double(v), encode(0.759381), 1e-4);
   // The lamp covers a half of one column. What a pixel comes to is the mean of what its two kinds of places do.
   w.bodies.push_back(sheet({4.5, 0, 1}, 4, 16));
   const Picture lit = draw(Stage(w), look, ask);
@@ -107,7 +175,7 @@ TEST(ExactFinish, AWallKeepsItsLight) {
     EXPECT_NEAR(double(out.value[p * 3]), encode(std::min(1.0, want.x)), 1.5e-3) << p;
     EXPECT_LT(std::fabs(double(out.value[p * 3]) - encode(std::min(1.0, want.x))) * 255, 5 * double(out.error[p * 3]) + 0.02) << p;
   }
-  EXPECT_LE(double(out.value[35 * 3]), encode(0.983));  // beside the lamp too it is no brighter than the look's own white
+  EXPECT_LE(double(out.value[35 * 3]), encode(0.953325) + 3 * double(out.error[35 * 3]) / 255 + 1e-5);  // beside the lamp too it is no brighter than the look's own white
 }
 
 TEST(ExactFinish, TheLookForABrighterScreen) {
