@@ -5,34 +5,28 @@
 //
 //   a soft paint (a gradient, a blurred picture) that covers a tile is nearly always so even there that 25 points say what it
 //     is everywhere, by quadratics between them; where they don't, each lane asks for its own pixel's
-//   soft paints that lie on one another are one, d to a + b d by channel
 //   an image is filtered along its rows once for all pixels of a column
 static const uint kPool = 1536u, kBatch = 32u, kPixels = 256u;
 static const uint SOFT_ROOM = 105u;  // 25 points, at pixels 0, 4, 8, 12 and 16, then five a row of the tile
 // An image's: by the tile's rows, the weights; its columns' the same; the first of each row's four texel rows; the first of each
 // column's four texels; its tint; and its flags, how many texel rows there are, and where in the group's memory.
 static const uint IMAGE_ACROSS = 16u, IMAGE_FIRSTS = 32u, IMAGE_TINT = 40u, IMAGE_MORE = 41u, IMAGE_HEAD = 42u;
-static const uint P_PLAIN = 0u, P_SOFT = 1u, P_IMAGE = 2u, P_OWN = 3u, P_RUN = 4u, P_OPEN = 5u, P_MASK = 6u, P_CLOSE = 7u;
+static const uint P_PLAIN = 0u, P_SOFT = 1u, P_IMAGE = 2u, P_OWN = 3u, P_OPEN = 4u, P_MASK = 5u, P_CLOSE = 6u;
 //   P_PLAIN  its colour, then what it lets through
 //   P_CLOSE  the end's words
 static const float kSoftOff = 0.0009765625f;
 groupshared uint4 sPool[kPool];
 groupshared uint sRoom[kBatch];
 groupshared uint4 sRows[kBatch];  // an image's: low0, low1, until | first << 8 | rows << 16
-groupshared uint sPaint[kBatch];  // P_* | blend << 4 | opaque << 8 | edged << 9 | how many a run joins << 10 | place in the pool << 16
-groupshared uint sSoft, sJoin, sImages, sOwn, sStop;  // by entry; sJoin: soft, and lies on what is below by a and b alone
+groupshared uint sPaint[kBatch];  // P_* | blend << 4 | opaque << 8 | edged << 9 | place in the pool << 16
+groupshared uint sSoft, sImages, sOwn, sStop;  // by entry
 
 uint bitsBelow(uint n) { return n >= 32u ? 0xFFFFFFFFu : (1u << n) - 1u; }
 uint placeIn(uint paint) { return paint >> 16; }
-uint inRow(uint mask, uint at) {  // how many bits in a row are set from `at` on
-    const uint left = ~(mask >> at);
-    return left == 0u ? 32u : firstbitlow(left);
-}
 float3 softWeights(uint at) {  // of the points about pixel `at` of eight
     const float s = float(at) * 0.25f;
     return float3((0.5f * (s - 1.0f)) * (s - 2.0f), s * (2.0f - s), (0.5f * s) * (s - 1.0f));
 }
-float4 softBy(uint mode, float4 c) { return mode == BLEND_SCREEN ? 1.0f - c : float4(1.0f - c.w); }  // what it leaves of what is below
 uint4 softAt(uint at, float3 along) {
     const float4 v = (along.x * asfloat(sPool[at]) + along.y * asfloat(sPool[at + 1u])) + along.z * asfloat(sPool[at + 2u]);
     return uint4(clamp(v, float4(0.0f), float4(1.0f)) * 16777216.0f + 0.5f);
@@ -105,8 +99,6 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
                 if (mayBeSoft(row)) {
                     paint = P_SOFT, room = SOFT_ROOM;
                     InterlockedOr(sSoft, 1u << q);
-                    // Which draw is picked is known of each alone.
-                    if ((g.base >> 31) == 0u && (entry >> 31) == 0u && (mode == BLEND_NORMAL || mode == BLEND_SCREEN)) InterlockedOr(sJoin, 1u << q);
                 } else {
                     paint = P_OWN, room = kPixels;
                     InterlockedOr(sOwn, 1u << q);
@@ -186,36 +178,20 @@ uint paintsOf(uint* list, uint left, uint tile, uint q, bool mine) {
     const uint used = placeIn(sPaint[count - 1u]) + sRoom[count - 1u], more = (kPool - used) / kPixels;
     if (countbits(rough) > more) count = nthSetBit(rough, more);
     rough &= bitsBelow(count);
-    const uint even = soft & ~rough & bitsBelow(count), joins = sJoin & even, runs = joins & ~(joins << 1) & (joins >> 1);
-    if (k < 25u) [loop] for (uint r = q >> 5; r < countbits(runs); r += 8u) {
-        const uint j = nthSetBit(runs, r), n = inRow(joins, j), at = placeIn(sPaint[j]) + k;
-        float4 a = asfloat(sPool[at]), b = softBy((sPaint[j] >> 4) & 15u, a);
-        [loop] for (uint m = 1u; m < n; ++m) {
-            const float4 c = asfloat(sPool[at + SOFT_ROOM * m]), kept = softBy((sPaint[j + m] >> 4) & 15u, c);
-            a = c + kept * a;
-            b = kept * b;
-        }
-        sPool[at] = asuint(a);
-        sPool[at + SOFT_ROOM] = asuint(b);
-    }
+    const uint even = soft & ~rough & bitsBelow(count);
     if (mine) [loop] for (uint m = (sOwn & bitsBelow(count)) | rough; m != 0u; m &= m - 1u) {
         const uint j = firstbitlow(m);
         const uint at = ((rough >> j) & 1u) != 0u ? used + kPixels * countbits(rough & bitsBelow(j)) : placeIn(sPaint[j]);
         sPool[at + q] = leanAt(rowOf(list[j]), corner + uint2(q & 15u, q >> 4));
     }
     GroupMemoryBarrierWithGroupSync();
-    if (q < count) {
-        const uint paint = sPaint[q];
-        if (((rough >> q) & 1u) != 0u) sPaint[q] = (paint & 0xFFF0u) | P_OWN | (used + kPixels * countbits(rough & bitsBelow(q))) << 16;
-        else if (((runs >> q) & 1u) != 0u) sPaint[q] = (paint & 0xFFFF03F0u) | P_RUN | inRow(joins, q) << 10;
-    }
-    const uint lines = (even & ~joins) | (joins & ~(joins << 1)) | (runs << 1);
-    [loop] for (uint n = q; n < 80u * countbits(lines); n += 256u) {
-        const uint l = n / 80u, m = n - 80u * l, y = m / 5u, at = placeIn(sPaint[nthSetBit(lines, l)]), of = at + 10u * (y >> 3) + m % 5u;
+    if (((rough >> q) & 1u) != 0u && q < count) sPaint[q] = (sPaint[q] & 0xFFF0u) | P_OWN | (used + kPixels * countbits(rough & bitsBelow(q))) << 16;
+    [loop] for (uint n = q; n < 80u * countbits(even); n += 256u) {
+        const uint l = n / 80u, m = n - 80u * l, y = m / 5u, at = placeIn(sPaint[nthSetBit(even, l)]), of = at + 10u * (y >> 3) + m % 5u;
         const float3 w = softWeights(y & 7u);
         sPool[at + 25u + m] = asuint((w.x * asfloat(sPool[of]) + w.y * asfloat(sPool[of + 5u])) + w.z * asfloat(sPool[of + 10u]));
     }
-    if (q == 0u) sSoft = sJoin = sImages = sOwn = 0u, sStop = kBatch;
+    if (q == 0u) sSoft = sImages = sOwn = 0u, sStop = kBatch;
     GroupMemoryBarrierWithGroupSync();
     return count;
 }
@@ -245,7 +221,7 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
     foundStart(q);
     uint read = 0u, trips = 0u;
 #endif
-    if (q == 0u) sSoft = sJoin = sImages = sOwn = 0u, sStop = kBatch;
+    if (q == 0u) sSoft = sImages = sOwn = 0u, sStop = kBatch;
     GroupMemoryBarrierWithGroupSync();
     Levels<kMostBelow, false> on;
     on.start();
@@ -259,14 +235,6 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
             const uint line = at + 25u + 5u * (q >> 4) + 2u * ((q >> 3) & 1u);
             uint mode = (paint >> 4) & 15u;
             uint4 c;
-            if (kind == P_RUN) {
-                const float3 along = softWeights(q & 7u);
-                const uint4 a = softAt(line, along), b = softAt(line + SOFT_ROOM, along), d = on.top.color;
-                on.top.color = min(a + uint4(mulFixed(d.x, b.x), mulFixed(d.y, b.y), mulFixed(d.z, b.z), mulFixed(d.w, b.w)), kOne);
-                on.top.at.keep *= float(b.w) * asfloat(0x33800000u);
-                j += ((paint >> 10) & 63u) - 1u;
-                continue;
-            }
             if (kind == P_OPEN || kind == P_MASK) {
                 on.open(kind == P_MASK);
                 continue;
