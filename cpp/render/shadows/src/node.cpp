@@ -251,7 +251,10 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
     if (clear(taken)) f.apart = kGlassRays;
   }
-  A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers(d, a.step), view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
+  const Movers m = some_moves(n) ? movers(d, a.step) : Movers{};
+  const auto of_glass = [&](U draw) { return draw < taken.words.size() && taken.words[draw] != 0; };
+  if (some_glass(n) && (m.copies || std::ranges::any_of(m.draws, of_glass) || std::ranges::any_of(m.shapes, of_glass))) f.sheer |= 2;
+  A more = some_moves(n) ? put_after(d, &view, a.step, taken, m, view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
                                : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data());
   if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
     f.insides = U(sizeof f + more), more += insides_bytes(d.scene3->draw_count);

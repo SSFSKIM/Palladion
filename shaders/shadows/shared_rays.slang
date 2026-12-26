@@ -325,7 +325,8 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
                 const CastLamp l = lampAt(f, j, pointFor(f, j, spot, k0));
                 float far = 0.0, hit = 0.0, sent = 0.0, past = 0.0;
 #ifdef MOVES
-                const uint rays = f->rays;  // of two each is of one half of the shutter
+                // Of two rays each is of one half of the shutter; one is enough where all stands still.
+                const uint rays = (f->sheer & 2u) != 0u || f->turning != 0u || spot.mover != 0u || spot.only < kMoments ? f->rays : 1u;
 #else
                 const uint rays = 1u;
 #endif
