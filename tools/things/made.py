@@ -1,6 +1,6 @@
 """What `repaint.py` and `coat.py` made of a subject, as an object of a scene: `thing("made/rabbit", height=.4)`, its skin and its coat.
 
-`rough`: its roughness, and `shine={"eyes": .05}` that of a part named there. `seen`: how large it is in the picture, its height over the picture's; a strand is never thinner than .7 of a pixel, and there are fewer by as much."""
+`rough`: its roughness, and `shine={"eyes": .05}` that of a part named there. `thick`: a hair's radius at its root, a share of the height. `seen`: how large it is in the picture, its height over the picture's; a strand is never thinner than .7 of a pixel, and there are fewer by as much."""
 import json
 from pathlib import Path
 
@@ -32,7 +32,7 @@ def pixels(path):
     return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
 
 
-def thing(folder, height=1.0, seen=1.0, coat=True, thin=.02, rough=.62, shine=None, inside=None, lamps=(), colour="texture.png", high=1080, **surface):
+def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, rough=.62, shine=None, inside=None, lamps=(), colour="texture.png", high=1080, **surface):
     name, folder = folder, Path(__file__).parent / folder
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
@@ -52,12 +52,18 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thin=.02, rough=.62, shine=No
     skin = P.Mesh(form["points"] * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
     if c is None:
         return P.Group(skin)
-    own = 2 * thin * float(np.median(c["size"])) * seen * high  # pixels
+    own = 2 * thick * seen * high  # pixels
     wider = max(1.0, .7 / own)
     many = int(len(c["size"]) / wider)
-    print(f"{folder.name}: {many} strands of {len(c['size'])}, {wider:.2f} times as wide")
-    points, faces = strand(thin=thin * wider, points=7 if wider < 2 else 4)
-    hair = lambda r: P.Mesh(points, faces, material=P.ShaderMaterial("made.slang", "Hair", root=(r.a0, r.a1, r.a2), tip=(r.b0, r.b1, r.b2), skin=(r.n0, r.n1, r.n2), rough=.5, own=.45))  # noqa: E731
-    rows = P.Rows(place=c["place"][:many] * height, turn=c["turn"][:many], size=c["size"][:many] * height,
-                  **{f"{n}{i}": c[k][:many, i] for n, k in (("a", "root"), ("b", "tip"), ("n", "skin")) for i in range(3)})
-    return P.Group(skin, P.Copies(hair, rows))
+    long = c["size"][:many]
+    kind = np.round(np.log2(long / long.min()) * 1.5).astype(int)  # a shape for each length, for hair is as thick where it is short
+    print(f"{folder.name}: {many} strands of {len(c['size'])}, {wider:.2f} times as wide, {kind.max() + 1} shapes")
+    coats = []
+    for k in np.unique(kind):
+        one = np.flatnonzero(kind == k)
+        points, faces = strand(thin=min(thick * wider / float(np.median(long[one])), .2), points=7 if wider < 2 else 4)
+        hair = lambda r, points=points, faces=faces: P.Mesh(points, faces, material=P.ShaderMaterial("made.slang", "Hair", root=(r.a0, r.a1, r.a2), tip=(r.b0, r.b1, r.b2), skin=(r.n0, r.n1, r.n2), rough=.5, own=.45))  # noqa: E731
+        rows = P.Rows(place=c["place"][one] * height, turn=c["turn"][one], size=c["size"][one] * height,
+                      **{f"{n}{i}": c[v][one, i] for n, v in (("a", "root"), ("b", "tip"), ("n", "skin")) for i in range(3)})
+        coats.append(P.Copies(hair, rows))
+    return P.Group(skin, *coats)

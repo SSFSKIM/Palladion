@@ -30,14 +30,15 @@ def normals_of(P, F):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
 
 
-def smoothed(P, F, times):
-    """Taubin's smoothing: the small relief goes, the size stays."""
+def smoothed(P, F, times, out=.53):
+    """Taubin's smoothing: the small relief goes, the size stays. `out` nearer .5 goes on to larger relief, and many times need it: what
+    stays is stretched a little each time."""
     e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
     e = np.unique(np.sort(np.r_[e], 1), axis=0)
     n = np.bincount(e.ravel(), minlength=len(P)).clip(1)[:, None]
     for k in range(2 * times):
         s = np.stack([np.bincount(e[:, 0], P[e[:, 1], c], len(P)) + np.bincount(e[:, 1], P[e[:, 0], c], len(P)) for c in range(3)], 1) / n
-        P = P + (.5 if k % 2 == 0 else -.53) * (s - P)
+        P = P + (.5 if k % 2 == 0 else -out) * (s - P)
     return P
 
 

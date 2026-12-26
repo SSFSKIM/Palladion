@@ -17,20 +17,23 @@ import numpy as np
 import onto
 from glbs import normals_of, smoothed
 
-LONG, SHORT = .04, .014
+LONG, SHORT = .038, .018
 
 
-def thickness(points, at, n, most):
-    """How thick the body is under each place: the radius of the largest ball that touches the skin there from inside."""
+def thickness(points, at, n, most, some=20000):
+    """How thick the body is under each place: the radius of the largest ball that touches the skin there from inside; asked at some, read by all."""
     from scipy.spatial import cKDTree
-    tree = cKDTree(points)
-    r = np.full(len(at), float(most))
+    tree, few = cKDTree(points), np.arange(0, len(at), max(1, len(at) // some))
+    p, m, r = at[few], n[few], np.full(len(few), float(most))
     for _ in range(12):
-        d, i = tree.query(at - n * r[:, None], workers=4)
-        to = at - points[i]
-        r = np.where(d < r * .995, np.clip((to * to).sum(1) / np.maximum(2 * (to * n).sum(1), 1e-9), 1e-3, r), r)
-    _, k = cKDTree(at).query(at, 24, workers=4)
-    return np.median(r[k], 1)
+        d, i = tree.query(p - m * r[:, None], workers=4)
+        to = p - points[i]
+        r = np.where(d < r * .995, np.clip((to * to).sum(1) / np.maximum(2 * (to * m).sum(1), 1e-9), 1e-3, r), r)
+    near = cKDTree(p)
+    r = np.median(r[near.query(p, 24, workers=4)[1]], 1)
+    d, k = near.query(at, 4, workers=4)
+    w = 1 / np.maximum(d, 1e-6)
+    return (r[k] * w).sum(1) / w.sum(1)
 
 
 def ways(luma, sigma=3.0):
@@ -86,7 +89,7 @@ def turned(x, z):
     return Rotation.from_matrix(R).as_quat()
 
 
-def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=150):
+def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60):
     from PIL import Image
     from scipy.spatial import cKDTree
     folder, rng = Path(folder), np.random.default_rng(seed)
@@ -102,7 +105,7 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=150
     back = back.reshape(-1)
     whole = back[faces]
     whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
-    round_, own = smoothed(points[first], whole, calm), np.clip(3 * onto.sampled(bare, *uv.T) - .5, 0, 1)[first]
+    round_, own = smoothed(points[first], whole, calm, .505), np.clip(3 * onto.sampled(bare, *uv.T) - .5, 0, 1)[first]
     for _ in range(12):  # the border between the two is wide
         own = own + .5 * (np.bincount(whole.ravel(), own[np.roll(whole, 1, 1)].ravel(), len(own))[:, None] / np.bincount(whole.ravel(), minlength=len(own)).clip(1)[:, None] - own) if own.max() > 0 else own
     whole_points = points[first] * own + round_ * (1 - own)
@@ -111,19 +114,23 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=150
     a, b, c = (faces[:, k] for k in range(3))
     area = np.linalg.norm(np.cross(points[b] - points[a], points[c] - points[a]), axis=1)
     share = area * np.clip(1.5 - 3 * onto.sampled(bare, *uv[faces].mean(1).T)[:, 0], 0, 1)
-    f = rng.choice(len(faces), many, p=share / share.sum())
-    u, v = rng.random(many), rng.random(many)
+    scale, tries = np.ptp(points, axis=0).max(), 3 * many
+    f = rng.choice(len(faces), tries, p=share / share.sum())
+    u, v = rng.random(tries), rng.random(tries)
     u, v = np.where(u + v > 1, 1 - u, u), np.where(u + v > 1, 1 - v, v)
     w = np.stack([1 - u - v, u, v], 1)
     on = lambda x: np.einsum("ij,ijk->ik", w, x[faces[f]])  # noqa: E731
-    place, n, at = on(points), on(normals), on(uv)
-    n /= np.linalg.norm(n, axis=1, keepdims=True)
     away, far = outwards(points, faces, front)
-    away, far = flat(on(away), n), on(far[:, None])[:, 0]
+    body = np.clip(thickness(round_, on(points), on(normals), .3 * scale) / (.2 * scale), 0, 1) ** .6
+    size = (short + (long - short) * np.clip(on(far[:, None])[:, 0] / .5, 0, 1)) * np.clip(body, .5, 1)
+    keep = rng.choice(tries, many, replace=False, p=(1 / size) / (1 / size).sum())  # as thick as others where it is short: so there are more of them
+    f, w, size = f[keep], w[keep], size[keep] * rng.uniform(.6, 1.25, many)
+    place, n, at, away = on(points), on(normals), on(uv), on(away)
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    away = flat(away, n)
 
     # The lines of all photographs that see a place, as one tensor without a sign.
     T = np.zeros((many, 3, 3))
-    scale = np.ptp(points, axis=0).max()
     for p in json.loads((folder / "pictures.json").read_text()):
         *axes, half = p["camera"]
         cam = (*map(np.array, axes), half)
@@ -144,11 +151,9 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=150
     line *= np.sign((line * away).sum(1, keepdims=True) + 1e-9)
 
     comb = flat(away * .6 + line * known[:, None] + .22 * rng.normal(size=(many, 3)), n)
-    lift = rng.uniform(.25, .7, (many, 1))
+    lift = rng.uniform(.3, .75, (many, 1))
     way = n * lift + comb * (1 - .4 * lift)
     way /= np.linalg.norm(way, axis=1, keepdims=True)
-    body = np.clip(thickness(round_, place, n, .3 * scale) / (.2 * scale), 0, 1) ** .6
-    size = (short + (long - short) * np.clip(far / .5, 0, 1)) * np.clip(body, .4, 1) * rng.uniform(.6, 1.25, many)
 
     # Hair stands in tufts: the tips of neighbours lean together, those of one in sixty.
     lead = rng.choice(many, max(many // 60, 1), replace=False)

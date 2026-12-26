@@ -16,7 +16,7 @@ fov = 20 * D
 far = wide / 2 / (np.tan(fov / 2) * 16 / 9)
 view = P.Camera(look_at=look, distance=far, azimuth=(-90 + float(E("SIDE", "20"))) * D, elevation=float(E("UP", "8")) * D, fov=fov)
 scene = P.Scene(fps=24, camera=view, background="#050506", look="film")
-lie = float(E("DEEP", ".012"))  # it presses into the table by this much of its height
+lie = float(E("DEEP", ".02"))  # it presses into the table by this much of its height
 table = P.Box(9, 5, .1, color=P.ImagePaint("made/wood.png", repeat=(3, 1.7)), roughness=.38).move_to((0, 0, -.05 + lie * H))
 behind = 4.0  # the room beyond is a soft photograph, as wide as the film sees of it and half as much again
 sees, way = (far + behind) * np.tan(fov / 2) * 16 / 9 * 2 * 1.5, (90 + float(E("SIDE", "20")) + float(E("ORBIT", "14")) / 2 * bool(E("SECONDS"))) * D
