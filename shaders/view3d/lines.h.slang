@@ -55,10 +55,11 @@ struct LineSlid {
     float a0[2], a1[2];   // where its line stands on the point's cross-section at the opening and at the close,
     float arc[2];         // and how far along itself that is, from its first end
     float stay;           // 1 where it keeps to its own place, since the line turns too much on the way
-    float whole[2];       // from its first end to its last
+    float whole[2];       // from its first end to its last; of a line without ends, past kEndless
     uint draw;            // with LINE_ROUND, where its line's last row is joined to its first
 };
 static const uint LINE_ROUND = 1u << 31;
+static const float kEndless = 65536.0;
 
 LineCamera* lineCameras(LinesHead* h) { return (LineCamera*)((uint*)h + h->camerasAt); }
 LineDraw* lineDraws(LinesHead* h) { return (LineDraw*)((uint*)h + h->drawsAt); }

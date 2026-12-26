@@ -8395,7 +8395,8 @@ def CopiesEnd(builder):
 
 # Lines in a 3D scene, and points of light: so thin that they have a width and a colour and no other shape. A row of `table`
 # is a point; rows that follow one another in a line are joined by straight pieces, whose corners show when a camera comes
-# close: how many rows there are is their maker's to choose. Between two rows a width runs evenly, and a colour as its
+# close: how many rows there are is their maker's to choose, up to 2^20 of all lines and their copies in a frame, and 2^24 of
+# all its shutter steps. Between two rows a width runs evenly, and a colour as its
 # column's kind mixes two samples: a Color in the encoded values, a Light in linear light; the node's own multiplies after.
 # One narrower than a pixel is a pixel wide, its light and its cover spread over that (root I4).
 # Where two cross, the nearer piece lies over the farther by where the middles of the two are, so a long straight line that

@@ -213,24 +213,36 @@ struct Drawing : eval::test::Rows {
 };
 
 // ---- the same on the processor
-/// Light as it is developed: the film look (shaders/view3d/developed.slang), by its formula.
-D3 film(D3 c) {
+/// Light as it is developed: the film look (docs/doperpowers/specs/2026-12-25-c4-film-look.md), by its formula, of light over
+/// sRGB's primaries.
+D3 film(D3 light) {
   static const double in[9] = {0.544814746, 0.373787398, 0.0813978551, 0.140416948, 0.754137555, 0.105445497, 0.0888104196, 0.178871756, 0.732317824};
-  static const double out[9] = {1.29171069, -0.259251839, -0.0324588477, -0.205037121, 1.23749597, -0.0324588477, -0.205037121, -0.259251839, 1.46428896};
+  static const double out[9] = {1.2917107, -0.25925184, -0.032458848, -0.20503712, 1.237496, -0.032458848, -0.20503712, -0.25925184, 1.464289};
   static const double back[9] = {1.660491, -0.587641139, -0.0728498633, -0.124550475, 1.1328999, -0.0083494226, -0.0181507634, -0.100578898, 1.11872966};
   const auto by = [](const double* m, D3 v) { return D3{dot({m[0], m[1], m[2]}, v), dot({m[3], m[4], m[5]}, v), dot({m[6], m[7], m[8]}, v)}; };
-  D3 a = by(in, {std::max(c[0], 0.), std::max(c[1], 0.), std::max(c[2], 0.)});
-  for (double& v : a) {
+  const auto curve = [](double v) {
     const double x = std::clamp((std::log2(std::max(v, 1e-10)) + 12.969008) / 16.499999, 0., 1.);
     double p = 0;
     for (const double k : {-17.86, 78.01, -126.7, 92.06, -28.72, 4.361, -0.1718, 0.002857}) p = p * x + k;
-    v = std::pow(std::max(p, 0.), 1.2);
-  }
+    return std::pow(std::max(p, 0.), 1.2);
+  };
+  const auto ease = [](double x) { return x = std::clamp(x, 0., 1.), x * x * (3 - 2 * x); };
+  D3 c, a, own, look;
+  for (int i = 0; i < 3; ++i) c[i] = std::max(light[i], 0.);
+  a = by(in, c);
+  for (double& v : a) v = curve(v);
   a = by(out, a);
   for (double& v : a) v = std::pow(std::max(v, 0.), 2.2);
   a = by(back, a);
   for (double& v : a) v = std::clamp(v, 0., 1.);
-  return a;
+  // A strong colour stays one: its own at the brightness that the film gives it, but for skin.
+  const double m = std::max({c[0], c[1], c[2], 1e-10}), t = std::max({std::pow(curve(m), 2.2), a[0], a[1], a[2]}), far = std::max(m - 1, 0.);
+  const double share = (.75 - .25 * ease(far)) * ease((t - .12) / .43), pale = 1 / (1 + .06 * far);
+  for (int i = 0; i < 3; ++i) own[i] = std::sqrt(c[i] / m);
+  const double above = own[1] - own[2], over = own[0] - own[2], hue = own[1] > own[0] && over > 0 ? 2 - over / above : above / std::max(over, 1e-9);
+  const double skin = ease((hue - .06) / .3) * ease((1.3 - hue) / .8) * ease(own[2] * 5);
+  for (int i = 0; i < 3; ++i) look[i] = a[i] + share * (1 - skin) * (t * (1 + (c[i] / m - 1) * pale) - a[i]);
+  return look;
 }
 struct Point {
   D3 at;     // px, px, and how far away
@@ -410,9 +422,10 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             const double lo = p.a == p.b ? 0 : std::clamp((l.part[0] - p.la) / (p.lb - p.la), 0., 1.), hi = p.a == p.b ? 1 : std::clamp((upto - p.la) / (p.lb - p.la), 0., 1.);
             const double from = p.a == p.b ? 0 : drawn(lo), to = p.a == p.b ? 1 : drawn(hi);
             if (to <= from) continue;
+            const bool ring = p.round && l.part[0] <= 0 && upto >= 1;  // whole, it has no ends
             const double u = std::clamp(raw, from, to), w = a.w + (b.w - a.w) * u, wide = std::max(w, 1.);
-            const bool begins = !p.round && lo > 0 || (p.a == p.b) || (!p.round && lo == 0 && l.part[0] <= p.la && (j == 0 || pieces[j - 1].line != p.line));
-            const bool ends = !p.round && hi < 1 || (p.a == p.b) || (!p.round && (j + 1 == pieces.size() || pieces[j + 1].line != p.line));
+            const bool begins = !ring && lo > 0 || (p.a == p.b) || (!ring && lo == 0 && l.part[0] <= p.la && (j == 0 || pieces[j - 1].line != p.line));
+            const bool ends = !ring && hi < 1 || (p.a == p.b) || (!ring && (j + 1 == pieces.size() || pieces[j + 1].line != p.line));
             double ex = e[0] - u * d[0], ey = e[1] - u * d[1];
             if (l.cap != S::LineCap::Round && p.a != p.b && raw != u && (raw < from ? begins : ends)) {
               const double len = std::sqrt(q), past = std::fabs(raw - u) * len;
@@ -443,7 +456,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
               const D2 n = way(pieces[first]), m = way(pieces[second]);
               return std::hypot(n[0], n[1]) > .5 && std::hypot(m[0], m[1]) > .5 && std::hypot(n[0] + m[0], n[1] + m[1]) < .02;
             };
-            const auto it = std::ranges::find_if(hits, [&](const Hit& h) { return h.line == p.line && ((h.to + 1 == j && !back(h.to, j)) || (p.round && p.b == pieces[h.from].a)); });
+            const auto it = std::ranges::find_if(hits, [&](const Hit& h) { return h.line == p.line && ((h.to + 1 == j && !back(h.to, j)) || (ring && p.b == pieces[h.from].a)); });
             const bool dot_ = p.a == p.b;
             const double thin = (w / wide) * (dot_ ? w / wide : 1);
             const double opacity = l.opacity * alpha;
@@ -811,6 +824,27 @@ TEST_F(LinesOnTheGpu, PartsOfThemAndTheirRows) {
   faint.opacity = .4;
   s.strands.push_back(faint);
   EXPECT_LT(against(s, "parts").mean, 4);
+}
+
+/// Closed ones that are there in part, or become whole within the shutter: both of their ends show.
+TEST_F(LinesOnTheGpu, OfRingsThatAreNotWhole) {
+  for (const U steps : {1u, 8u}) {
+    Shot s;
+    s.steps = steps;
+    for (U k = 0; k < 6; ++k) {
+      Strand l{.px = k < 3 ? 7. : 2.5, .colour = {.95, .85, .2}, .opacity = .5};
+      for (U i = 0; i < 10; ++i) {
+        const double a = 2 * kPi * i / 10 + .3, r = i % 2 ? 20 : 11;
+        l.from.push_back(seen_at(s.shape, 27 + 53 * (k % 3) + r * std::cos(a), 24 + 43 * (k / 3) + r * std::sin(a), 9));
+      }
+      l.closed = true;
+      l.part = {k % 3 == 1 ? .04 : 0, k % 3 == 1 ? 1 : .96};
+      if (k % 3 == 2) steps > 1 ? l.grows = .06 : l.part[1] = 1;
+      l.cap = k == 1 ? S::LineCap::Butt : S::LineCap::Round;
+      s.strands.push_back(l);
+    }
+    EXPECT_LT(against(s, steps == 1 ? "rings" : "rings-motion").mean, 4);
+  }
 }
 
 /// Rings seen almost from the edge, where they turn back within their own width, and a helix from the side.
