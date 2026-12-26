@@ -20,7 +20,7 @@ from palladion.theme.colors import color as _color
 
 # The kinds that go with a name; every other column holds numbers or colours, by what it is given.
 _KINDS = {"place": "place", "turn": "turn", "shown": "whole", "which": "whole"}
-_TAKEN = ("row", "number", "count", "source", "unit")
+_TAKEN = ("row", "number", "count", "source", "unit", "random")
 _RATES = {"velocity": "place", "spin": "turn"}  # of samples: what each is the change per second of
 
 
@@ -36,6 +36,11 @@ def of_a_row():
         yield
     finally:
         _working -= 1
+
+
+def chances(count: int, seed: int, name: str) -> np.ndarray:
+    """A number from 0 to 1 for each row, the first ones the same however many there are."""
+    return np.random.Generator(np.random.PCG64([seed, *name.encode()])).random(count).astype(np.float32)
 
 
 def _refuse(message: str, fix: str | None = None):
@@ -196,6 +201,11 @@ class Row:
     def count(self) -> int:
         return len(self._rows)
 
+    def random(self, name: str = "") -> Expr:
+        """A number of its own from 0 to 1, another for every name: `r.random("tilt")`. The first rows of a longer table have
+        the same ones."""
+        return self._read(self._rows._random(name))
+
     def _read(self, name, component: int = 0) -> Expr:
         read = self._rows.table.read(name, component, row=self._at)
         return read if self._at is None or _working else X.lift(_told(read.owner.table, read.owner.column, read.owner.component, self._at))
@@ -233,6 +243,8 @@ class Rows:
     Copies take some names by themselves: `place`; `turn`, an angle about z or the four numbers that `quaternion(angle, axis)`
     gives; `size`, one number or one along each axis; `shown`; `which`, of several things, from 0.
 
+    `row.random("tilt")` is a number of its own from 0 to 1, another for every name.
+
     `rows[17]` is one row, to read from anywhere: `rows[17].place`. In a function of an edge between two things it is
     `nodes[edge.start].place`. `numbers=` gives the rows numbers of your own, by which they are then named.
 
@@ -241,6 +253,7 @@ class Rows:
     `scene.claim(..., about=rows["depth"])`."""
 
     _rates = _RATES
+    _seed = 0
     lies_on: tuple = ()  # the surfaces that its places are on (`on`)
 
     def __init__(self, count: int | None = None, *, numbers=None, source=None, unit=None, **columns):
@@ -275,15 +288,17 @@ class Rows:
         by the surface's own u and v, as `r.uv` has them.
         By itself each stands along the normal, turned at random about it. `up=` is another way to stand, a direction of the scene:
         `up=P.OUT` stays upright. `along=` is the way its x lies: a direction as the thing stands at this line, `along=P.IN` combs
-        downwards, or `along="u"` or `"v"`, the way in which the surface's own grows. It then goes with the thing. Either may be a
-        function of the row, which is of the scene at each moment and may follow the time.
+        downwards, a function of the row, or `along="u"` or `"v"`, the way in which the surface's own grows. It is laid in and goes
+        with the thing; one that reads the time, or another thing, is of the scene at each moment, and so is `up=`.
         `offset=.02` lifts them off it, along the normal. Of a sheet that both sides are seen of, `side=scene.camera` has the normals,
         and what stands along them, on the side that the camera is on. `seed` deals anew; the first of a larger count are always
         the same ones.
 
-        A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1), `grown` (how much the thing has grown
-        since this line), the `value` and `color` that the thing has there, and the values of a `P.Mesh.from_samples` by their
-        names, `r.foam`. The other columns are as in `Rows`. `size=` says how large each is on the thing as it stands now: it
+        A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1) and more of them by names of yours,
+        `r.random("tilt")`, `grown` (how much the thing has grown since this line), `part` (which of a group's things it lies on,
+        from 0), `own` (its place in that thing's own space), the `value` and `color` that the thing has there, and the values of
+        a `P.Mesh.from_samples` by their names, `r.foam`. `where=` may ask `r.inside`, whether it lies within another of the
+        group's things. The other columns are as in `Rows`. `size=` says how large each is on the thing as it stands now: it
         grows with it. A `place=`, `turn=` or `normal=` of yours takes the place of ours, which it may read:
         `place=lambda r: r.place + r.chance * r.normal`."""
         from palladion.three_d.strewn import on
@@ -314,6 +329,9 @@ class Rows:
         if (size := next((n for n in lengths if self._word(n) == "size" and n in arrays and arrays[n][1].shape == (3,)), None)) and len(lengths) > 1:
             if 3 not in [k for n, k in lengths.items() if n != size]:  # one size for all, along x, y and z
                 del lengths[size]
+            elif isinstance(given[size], tuple):
+                _refuse("Rows(size=...): three numbers for three rows are a size for each, or one size along x, y and z.",
+                        "Write a list for a size each, [1, 2, 3]; three times the same for one along x, y and z, [(1, .1, 1)] * 3.")
         if len(set(lengths.values())) > 1:
             _refuse("Rows: its columns disagree on how many rows there are: " + ", ".join(f"{self._word(n)} {k}" for n, k in lengths.items()) + ".")
         if not lengths:
@@ -409,6 +427,13 @@ class Rows:
         if c is None:
             _refuse(f"these rows have no column {name!r}: they have {', '.join(self.columns()) or 'none'}.")
         return c.kind, c.width
+
+    def _random(self, name: str) -> str:
+        """The column of the random numbers of that name, made where it is first read."""
+        column = f"random {name}"
+        if all(c.name != column for c in self.table.columns):
+            self.table.constant(column, chances(self.count, self._seed, name)[:, None], "number")
+        return column
 
     def _named(self, name: str) -> str:
         """The column that a row reads by `name`."""
