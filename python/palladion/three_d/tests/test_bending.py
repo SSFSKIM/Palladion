@@ -235,7 +235,7 @@ def test_one_copy_is_seen_where_it_has_gone(monkeypatch) -> None:
 def test_a_copy_that_nothing_bends_is_read_as_before() -> None:
     P.Group(P.Box(1, 1, 1)).bent_by(wave)
     field = P.Copies(P.Cone(.1, .4), P.Rows(place=np.array([(1., 2, 3)])))
-    assert [float(v) for v in field[0].get_center()] == [1, 2, 3]
+    assert [float(At().at_start(X.lift(v))) for v in field[0].get_center()] == [1, 2, 3]
     bare = P.Copies(P.Cone(.1, .4), P.Rows(size=[1., 2.]))
     P.Group(bare).bent_by(wave)
     assert all(isinstance(v, X.Expr) for v in bare[1].get_center())  # rows that say no place are at the origin, which is bent too

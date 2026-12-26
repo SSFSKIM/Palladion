@@ -42,3 +42,7 @@ set_target_properties(pld-exprnodes-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$
 pld_test(pld_exprnodes_fields_test SOURCES tests/fields_gpu_test.cpp DEPS pld_exprnodes pld_render_package pld_daemon_build pld_eval_testing pld_motion_composite pld_gpu_testkit
   LABELS gpu)
 target_include_directories(pld_exprnodes_fields_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
+if(APPLE)  # Metal reads its validation switches when the process starts
+  set_tests_properties(pld_exprnodes_fields_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()

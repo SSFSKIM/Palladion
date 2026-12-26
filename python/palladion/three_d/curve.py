@@ -181,6 +181,8 @@ class Curve3D(LineHandle):
             _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
         if callable(curve) and closed:
             _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
+        if not callable(curve) and (np.shape(t_range) != (2,) or tuple(t_range) != (0, 1)):
+            _refuse(f"{what}(points, {t_range!r}): t_range is for a function; how thick it is goes by its name, thickness=.1")
         self._formula = self._line = None
         if thickness is None and (material is not None or isinstance(color, ImagePaint)):
             thickness = _TUBE  # a line has one colour

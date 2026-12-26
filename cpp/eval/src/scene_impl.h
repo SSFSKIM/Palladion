@@ -357,6 +357,7 @@ struct PaintPrep {
     std::uint32_t node = 0, lamp = 0;
     std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
     bool apart = false;        // they lie on planes that may differ (reads.h lie_apart)
+    std::vector<std::uint32_t> layers;  // the layers whose stands say how those lie, where they may
     std::vector<std::uint32_t> stops;
     EvaluatedPaint::FormLight light;
     double strength = 1, power = 1;
@@ -368,6 +369,7 @@ struct PaintPrep {
     double raise = 0;
     std::int32_t common = -1;  // the nearest node that is it or the user or above, and holds the other; -1 for none
     bool apart = false, placed = false;  // as a LightPrep's, and as below
+    std::vector<std::uint32_t> layers;   // as a LightPrep's
     bool filled = false;                 // its fill's opacity counts
     bool lies = false;                   // on `ground`
   };
@@ -1027,24 +1029,22 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
   if (use.rest != 0xFFFFFFFFu) points(use.rest);
   for (const std::uint32_t s : use.stops) values(s, Ids(kStopProps));
   if (use.form != 0xFFFFFFFFu) {
-    const auto lies = [&](std::uint32_t n, std::int32_t common, bool apart) {  // reads.cpp
-      constexpr S::PropertyId stands[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
+    const auto lies = [&](std::uint32_t n, const auto& prep) {  // reads.cpp
+      constexpr S::PropertyId stands[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance, S::PropertyId::PlaneTurn};
       for (const std::uint32_t from : {user, n})
-        for (std::int32_t m = std::int32_t(from); m != common; m = nodes[std::size_t(m)].parent) {
-          place(std::uint32_t(m));
-          if (apart) values(std::uint32_t(m), Ids(stands));
-        }
+        for (std::int32_t m = std::int32_t(from); m != (prep.apart ? -1 : prep.common); m = nodes[std::size_t(m)].parent) place(std::uint32_t(m));
+      for (const std::uint32_t l : prep.layers) values(l, Ids(stands));
     };
     values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
       for (const std::uint32_t s : l.stops) values(s, Ids(kStopProps));
-      lies(l.lamp, l.apart ? -1 : l.common, l.apart);
+      lies(l.lamp, l);
     }
     for (const PaintPrep::CasterPrep& c : use.casters) {
       constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
       constexpr S::PropertyId choice[] = {S::PropertyId::Choice};
-      lies(c.node, c.apart ? -1 : c.common, c.apart);
+      lies(c.node, c);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
       if (c.lies) points(use.ground->form);

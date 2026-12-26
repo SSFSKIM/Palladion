@@ -85,7 +85,7 @@ export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/palladion/driver-tests" __GL_SH
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH"
 PALLADION_REQUIRE_GPU=1 PALLADION_REQUIRE_METAL_TOOLCHAIN=1 ctest --preset release -L gpu -j1'''
 groups = ["premerge"]
-timeout = 120
+timeout = 240  # an L4 whose driver has none of a landing's new shaders yet; 42 when it has them
 
 [[job]]
 # Every scene in examples/SUPPORTED, under the preview preset; scenes render, so
