@@ -26,6 +26,11 @@ from .test_meets import outline, within
 from .test_turnaround import view
 
 SCENES = Path(__file__).parents[4] / "perf/tools/rigs"
+sys.path.insert(0, str(SCENES))
+try:
+    import drawn_head as art  # noqa: E402  (a woman drawn in shapes from five sides)
+finally:
+    sys.path.remove(str(SCENES))
 POSES = {"nod": -.2, "happy": 1, "angry": 0, "sad": 0}, {"nod": 0, "happy": 0, "angry": 1, "sad": 0}, {"nod": .2, "happy": 0, "angry": 0, "sad": .8}
 
 
@@ -45,12 +50,7 @@ def painted() -> P.Head:
 
 
 def drawn() -> P.Head:
-    sys.path.insert(0, str(SCENES))
-    try:
-        import drawn_head
-    finally:
-        sys.path.remove(str(SCENES))
-    return drawn_head.head()
+    return art.head()
 
 
 def plain() -> P.Head:

@@ -10,6 +10,7 @@ import sys
 FILMS = '''
 import hashlib
 import palladion as P
+from palladion.rig.tests.test_every_turn import art
 from palladion.rig.tests.test_figure import girl
 from palladion.rig.tests.test_head import face
 from palladion.rig.tests.test_heads_on_bodies import figure
@@ -36,6 +37,12 @@ one = film("a lit head that turns", turning)
 one[1].play(P.Act(turning, {.3: {"happy": 1, "turn": 1.5}, .8: {"angry": 1, "turn": -.4, "nod": -.1}}))
 written(one)
 
+# A woman drawn from three quarters and from the side: her cheek becomes the line of her nose, lips and jaw, an ear and a lock are gone or go on.
+woman = P.Head(art.view(45), art.view(90), mirrored=False).set(turn=.8)
+profile = film("a head goes over into its profile", woman)
+profile[1].play(P.Act(woman, {.5: {"turn": 1.6, "mouth": "oh"}}))
+written(profile)
+
 g, f = girl(), face()
 g.add(f.scale(.3).move_to(g["head"].get_center()), on="head")
 for name, it in (("a figure's looks", g), ("a head's looks", head())):
@@ -56,8 +63,8 @@ written(three)
 
 
 def test_a_film_is_the_same_bytes_in_every_process() -> None:
-    def process(seed: int, threads: int) -> subprocess.Popen:
-        env = {**os.environ, "PYTHONHASHSEED": str(seed), "OPENBLAS_NUM_THREADS": str(threads), "OMP_NUM_THREADS": str(threads)}
+    def process(seed: int, threads: int) -> subprocess.Popen:  # nothing is taken from what another process kept
+        env = {**os.environ, "PALLADION_CACHED": "check", "PYTHONHASHSEED": str(seed), "OPENBLAS_NUM_THREADS": str(threads), "OMP_NUM_THREADS": str(threads)}
         return subprocess.Popen([sys.executable, "-c", FILMS], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     said = []
@@ -65,6 +72,6 @@ def test_a_film_is_the_same_bytes_in_every_process() -> None:
         out, err = p.communicate(timeout=300)
         assert p.returncode == 0, err[-2000:]
         said.append(out.splitlines())
-    assert len(said[0]) == 5
+    assert len(said[0]) == 6
     for films in zip(*said, strict=True):
         assert len(set(films)) == 1, films
