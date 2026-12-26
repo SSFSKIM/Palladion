@@ -31,7 +31,7 @@ Four pieces that are being built answer a part each, and each differently: a cut
 
 ## How deep a place lies in a body
 
-One author said every hollow twice, as a shape and as a distance. A leaf answers it: how far below a body's skin a place lies, below 0 outside, in the body's own space at rest. It serves formulas (rust from the rim inwards, wax that melts from outside), rows (which balls are inside), shaders, and `P3`'s liquids in vessels. The SDK's own solids answer by formula and a mesh by a tree on the processor. On the card a mesh's depth is a field made once at the build, since it is at rest.
+One author said every hollow twice, as a shape and as a distance. A leaf answers it: how far below a body's skin a place lies, below 0 outside, in the body's own space at rest. It serves formulas (rust from the rim inwards, wax that melts from outside), rows (which balls are inside), shaders, and `P3`'s liquids in vessels. The SDK's own solids answer by formula and a mesh by a tree on the processor. On the card a shader's `at.depth` walks a tree over the skin's triangles at rest, which stays there from frame to frame (`C5-cut-open`, 2026-12-26, built for cut faces): exact, right for sizes that change and for formula surfaces that change their shape, and nothing of it is in the package. (A field made at the build stood here.) A march may ask the same tree, or keep its own grid where asking at every step costs too much.
 
 ## The record
 
