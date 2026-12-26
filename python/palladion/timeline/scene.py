@@ -1406,23 +1406,23 @@ def _external(h) -> bool:
     return bool((getattr(h, "_equation", None) or h).__dict__.get("_external_tex"))
 
 
-def _restructured(handles: list, gone: set, on_owner=None) -> list:
+def _restructured(handles: list, gone: set, on_owner=None, facts=None) -> list:
     """Manim's `get_restructured_mobject_list` over `handles`: those in `gone` (ids) are
     dropped, and a collection whose family holds one of them is replaced, in its place,
     by its members restructured the same way. An owner is kept whole (`on_owner` is
-    told of it: its node draws its members)."""
+    told of it: its node draws its members). `facts`: which say what is in each by the plays so far."""
     out = []
     for h in handles:
         if id(h) in gone:
             continue
-        if not any(id(f) in gone for f in h.get_family()):
+        if not any(id(f) in gone for f in (h.get_family() if facts is None else facts.family(h))):
             out.append(h)
         elif h._owns_members():
             if on_owner is not None:
                 on_owner(h)
             out.append(h)
         else:
-            out.extend(_restructured(h._submobjects, gone, on_owner))
+            out.extend(_restructured(h._submobjects if facts is None else facts.holds(h), gone, on_owner, facts))
     return out
 
 

@@ -60,7 +60,8 @@ class _Swap:
         self.shape = getattr(item, "_changes_shape", False)
         self.late = False
         self.was = old  # what `old` means as this begins
-        self.gone, self.unknown, self.z = {}, None, None
+        self.gone, self.unknown = {}, None
+        self.z = {}  # by the id of each object of `new`: the `z_index` of the one whose place it takes
         self.apart = True  # whether what goes was put on the stage by itself, and not in a group
 
 
@@ -404,8 +405,9 @@ class Facts:
             sets = {(what, k): value for what, h, value in says if what != "foreground" for k in self._ever([h])}
             say(1, self._tell_what_is_there, item, sets=sets, asks=asks, own=item._writes_own_clips(), rank=_FINDS)
         if front is not _NOTHING:
-            its = _family(given) if front is False else {id(h): h for h in given}
-            say(1, self._forward, its, given if front else [], sets={**_all("foreground", its, bool(front)), _LISTED: None})
+            its = self._ever(given) if front is False else {id(h): h for h in given}
+            say(1, self._forward, given, front, asks=self._asks_who(given) if front is False else (), rank=_FINDS if front is False else None,
+                sets={**_all("foreground", its, bool(front)), _LISTED: None})
         if grows := vars(item).get("_grows"):
             say(2, self._grow, *grows, sets={})
         joins, leaves = item._presence() if getattr(item, "_layout_calls", None) else ((), ())
@@ -511,11 +513,13 @@ class Facts:
         with settling():
             getattr(self.state.touch(h), f"_put_{what}")(value)
 
-    def _forward(self, its, given) -> None:
+    def _forward(self, given, front, unasked=None) -> None:
+        """`given` in front (`front`), or no more by itself (None), or with all it means and holds there (False)."""
         from .scene import _restructured
 
+        its = self._its(given) if front is False else {id(h): h for h in given}
         self.pinned.update(its)
-        self.front = _restructured(self.front, set(its)) + list(given)
+        self.front = _restructured(self.front, set(its), facts=self) + (list(given) if front else [])
 
     def _change_places(self, its: list, rivals: dict) -> None:
         """What `its`, the beginnings or ends of animations at one moment, put in the place of another: each finds what was
@@ -538,11 +542,7 @@ class Facts:
             w.gone = self._its([w.was])
             w.apart = id(w.was) in self.put or not self.on_stage(w.was)
         for s, w in places:
-            drawn = [] if _inside(w.was) else [m for m in _drawn(w.was) if m.node is not None]
-            zs = [own_z(self.state.state(m)) for m in drawn if self.there(m)]
-            if zs and w.fades:
-                zs.sort(key=lambda z: z if isinstance(z, (int, float)) else 0.0)
-            w.unknown, w.z = self._unasked(s, rivals), zs[-1] if zs else None
+            w.unknown, w.z = self._unasked(s, rivals), {} if _inside(w.was) else self._depths(w)
         if names:
             self.members.begin()
         for s, w in names:
@@ -554,6 +554,8 @@ class Facts:
                 self._put([w.new], self._its([w.new], itself=True))
         for _, w in places:
             self._off(w.gone)
+        come = {id(w.was): w.new for _, w in reversed(places)}
+        self.front = [come.get(id(h), h) for h in self.front]
         for _, w in places:
             self._place(w)
 
@@ -561,16 +563,38 @@ class Facts:
         new, old = w.new, w.was
         self._put([new] if w.apart else [], self._its([new], itself=True))
         self.pinned[id(old)] = old
-        self.front = [new if h is old else h for h in self.front]
         self._give_order(_drawn(old), _drawn(new))
-        for m in _drawn(new) if w.z is not None else ():
+        for m in (m for m in _drawn(new) if id(m) in w.z):
             if id(m) in self.told or m.node is not None and "_z_said" in vars(m.node) or not self._agree(own_z(m), 0):
                 continue  # it was given one of its own
             self.unknown.pop(("z_index", id(m)), None)
             if w.unknown is not None:
                 self.unknown["z_index", id(m)] = w.unknown
-            elif not self._agree(own_z(self.state.state(m)), w.z):
-                self._have(m, "z_index", w.z)
+            elif not self._agree(own_z(self.state.state(m)), w.z[id(m)]):
+                self._have(m, "z_index", w.z[id(m)])
+
+    def _depths(self, w: _Swap) -> dict:
+        """The `z_index` that each object of what comes finds in its place, by its id: that of the one it comes out of, or,
+        of what fades into another's place, that of the highest."""
+        from palladion.morph.family import align, tree
+
+        zs = {id(m): own_z(self.state.state(m)) for m in _drawn(w.was) if m.node is not None and self.there(m)}
+        new = _drawn(w.new)
+        if not zs:
+            return {}
+        z = max(zs.values(), key=lambda z: z if isinstance(z, (int, float)) else 0.0) if w.fades else next(iter(zs.values()))
+        out = dict.fromkeys(map(id, new), z)
+        if w.fades or all(self._agree(z, other) for other in zs.values()):
+            return out
+        old = {id(x): m for m in _drawn(w.was) if m.node is not None for x in m.get_family()}
+        to = {id(x): m for m in new if m.node is not None for x in m.get_family()}
+        found = {}
+        with contextlib.suppress(ValueError):  # the build says so
+            for a, b in align(tree(w.was), tree(w.new), type(w.item).__name__):
+                if not b.faded and id(a.handle) in old and id(b.handle) in to:
+                    found.setdefault(id(to[id(b.handle)]), zs.get(id(old[id(a.handle)])))
+        out |= found
+        return {k: z for k, z in out.items() if z is not None}
 
     def _give_order(self, old: list, new: list) -> None:
         """What takes another's place lies where it was told to, unless told itself (`named_order`)."""

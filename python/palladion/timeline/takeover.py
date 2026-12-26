@@ -48,43 +48,51 @@ class TakenOverWarning(UserWarning):
 # -- what comes in again while it leaves ----------------------------------------------------------
 class Returns:
     """The objects that something takes away, and something later, before it is done, brings in again or takes away
-    itself. `later[id(item), id(node)]` is the later animation, for a node the earlier one takes off."""
+    itself. Each is worked out as it is asked for, by the names of what begins before the first is over (`Lens.row`);
+    `settle`, once all of them can be told, says of each animation whether it takes nothing off after all."""
 
     def __init__(self, compiler):
-        self.compiler, self.later, self.times = compiler, {}, {}
-        self.back = set()  # (id(an entrance), id(node)) where the node is still leaving
-        leaving, coming = {}, {}  # node id -> the animations that take it off, that bring it on
+        self.compiler, self.times = compiler, {}
         for item in compiler.items:
-            if _rewrites(item):
-                continue
             vars(item).pop("_called_off", None)  # of an earlier compile
-            for flag, hs, of in (("remover", "removes", leaving), ("introducer", "introduces", coming)):
-                if getattr(item, flag, False) and not isinstance(item, AnimationGroup):
-                    for n in (n for h in getattr(item, hs)() for n in compiler._nodes_at(item, h)):
-                        of.setdefault(id(n), []).append((item, n))
-        stays = {}  # id(item) -> (it, whether each node that it was to take off stays)
-        for nid, items in leaving.items():
-            for item, n in items:
-                by = self._first(item, n, leaving, coming)
-                if by is not None:
-                    self.later[id(item), nid] = by
-                stays.setdefault(id(item), (item, []))[1].append(by is not None)
-        for (first, nid), by in [*self.later.items()]:  # one that a second leaving has goes by what becomes of that one
-            node = next(n for item, n in leaving[nid] if id(item) == first)
-            while getattr(by, "remover", False) and (then := self.of(by, node)) is not None:
-                by = then
-            self.later[first, nid] = by
-            if not getattr(by, "remover", False):
-                self.back.add((id(by), nid))
-        for item, each in stays.values():
-            vars(item)["_called_off"] = all(each)
-        self.parts = [(x, item, m) for of in coming.values() for x, n in of for item, m in self._wholes(x, n, leaving)]
+        self._near: dict[int, list] = {}
+        self._names: dict[tuple, dict] = {}  # (id of an animation, "removes" or "introduces") -> the nodes of that, by their ids
+        self._by: dict[tuple, object] = {}  # (id of what takes a node off, the node's id) -> the first that has it meanwhile
+        self.later = {}  # the same, of all that has one, with what it comes to in the end
+        self.back = set()  # (id(an entrance), id(node)) where the node is still leaving
+        self.parts = []
 
-    def _wholes(self, item, node, leaving):
+    def _all(self, flag: str) -> list:
+        """The animations that take something off (`remover`), or bring something on (`introducer`), by a name."""
+        return [x for x in self.compiler.items if getattr(x, flag, False) and not _rewrites(x) and not isinstance(x, AnimationGroup)]
+
+    def _nodes(self, item, what: str) -> dict:
+        if (got := self._names.get((id(item), what))) is None:
+            got = self._names[id(item), what] = {id(n): n for h in getattr(item, what)() for n in self.compiler._nodes_at(item, h)}
+        return got
+
+    def _meantime(self, item) -> list:
+        """What brings on or takes off something of what `item` takes off, and starts after it, before it is over."""
+        if (got := self._near.get(id(item))) is None:
+            got = self._near[id(item)] = [
+                x for x in self.compiler.lens.beside(item) if (getattr(x, "remover", False) or getattr(x, "introducer", False))
+                and not _rewrites(x) and not isinstance(x, AnimationGroup) and self._meanwhile(item, x)]
+        return got
+
+    def settle(self) -> None:
+        goes = [x for x in self._all("remover") if self._meantime(x)]
+        for item in goes:
+            if found := [self.of(item, n) is not None for n in self._nodes(item, "removes").values()]:
+                vars(item)["_called_off"] = all(found)
+        if goes:
+            self.parts = [(x, item, m) for x in self._all("introducer") for n in self._nodes(x, "introduces").values()
+                          for item, m in self._wholes(x, n, goes)]
+
+    def _wholes(self, item, node, goes):
         """What takes away the object that holds `node`, as one, while `item` brings `node` in."""
         while (node := node.parent) is not None:
-            for x, _ in leaving.get(id(node), ()):
-                if self.of(x, node) is None and self._meanwhile(x, item):
+            for x in goes:
+                if id(node) in self._nodes(x, "removes") and self._meanwhile(x, item) and self.of(x, node) is None:
                     yield x, node
 
     def refuse(self) -> None:
@@ -97,13 +105,16 @@ class Returns:
                 f"{first.site[1]}) still takes the whole of it away: the part would go with the rest.", *item.site[:2],
                 fix=self.compiler.put_in_order(first, item) + f", or let the {_written(first)} take the other parts alone.")
 
-    def _first(self, item, node, leaving, coming):
+    def _first(self, item, node):
         """The first of the animations that have `node`, or what holds it, come or go while `item` takes it off."""
-        found = []
-        while node is not None:
-            found += [x for of in (leaving, coming) for x, _ in of.get(id(node), ()) if x is not item]
-            node = node.parent
-        return min((x for x in dict.fromkeys(found) if self._meanwhile(item, x)), key=self._turn, default=None)
+        if (key := (id(item), id(node))) not in self._by:
+            above = [node]
+            while above[-1].parent is not None:
+                above.append(above[-1].parent)
+            self._by[key] = min((x for x in self._meantime(item) if any(
+                getattr(x, flag, False) and any(id(n) in self._nodes(x, what) for n in above)
+                for flag, what in (("remover", "removes"), ("introducer", "introduces")))), key=self._turn, default=None)
+        return self._by[key]
 
     def _meanwhile(self, first, x) -> bool:
         """Whether `x` starts after `first`, before that is over."""
@@ -138,6 +149,22 @@ class Returns:
         first = leaf.first if isinstance(leaf, _Stretch) else None if (its := self.when(leaf)) is None else its.at
         return first is not None and when.at < first
 
+    def of(self, item, node):
+        """The later animation that has `node` where `item` takes it, or what holds it, off; None where it goes."""
+        if not getattr(item, "remover", False) or _rewrites(item) or isinstance(item, AnimationGroup) or not self._meantime(item):
+            return None
+        its = self._nodes(item, "removes")
+        while node is not None and id(node) not in its:
+            node = node.parent
+        if node is None or (by := self._first(item, node)) is None:
+            return None
+        while getattr(by, "remover", False) and (then := self.of(by, node)) is not None:
+            by = then  # one that a second leaving has goes by what becomes of that one
+        self.later[id(item), id(node)] = by
+        if not getattr(by, "remover", False):
+            self.back.add((id(by), id(node)))
+        return by
+
     def finds(self, item, node) -> bool:
         """Whether `item` brings in a `node` that is still there."""
         while self.back and node is not None:
@@ -145,14 +172,6 @@ class Returns:
                 return True
             node = node.parent
         return False
-
-    def of(self, item, node):
-        """The later animation that has `node` where `item` takes it, or what holds it, off; None where it goes."""
-        while self.later and node is not None:
-            if (by := self.later.get((id(item), id(node)))) is not None:
-                return by
-            node = node.parent
-        return None
 
 
 class _When:

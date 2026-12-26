@@ -151,8 +151,10 @@ class Morphing(ManimAnimation):
         from palladion.timeline.shapes import leaf_of
 
         shape = self.__dict__.get("_shape")
-        return {} if end or shape is None or shape.drawer == "source" else {
-            id(p.node): leaf for p in shape.pairs if p.own and (leaf := leaf_of(p.source)) is not None}
+        if shape is None or end != (shape.drawer == "source" and not self._stays):
+            return {}
+        its = ((p.node if not end else leaf_of(p.target), leaf_of(p.source)) for p in shape.pairs if p.own)
+        return {id(n): leaf for n, leaf in its if n is not None and leaf is not None}
 
     def introduces(self):
         return self._carrier()

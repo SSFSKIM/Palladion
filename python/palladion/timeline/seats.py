@@ -35,8 +35,9 @@ class SeatRefused(DiagnosticError, NotImplementedError):
 class Seat:
     owner: object  # what draws its parts in its own coordinates
     item: object  # what begins as the seat is taken
-    node: Node
+    nodes: list[Node]  # one for each node that draws what comes, so that each lies where it is told to among the parts
     of: object  # what comes
+    before: Node = None  # the part under which it joins
 
     def path(self, compiler) -> list[Node]:
         """Those of them that stand, or are moved, anywhere but where the scene does."""
@@ -92,19 +93,20 @@ class Seats:
         if not tops or not (why := "it joins that" if source is None else self._reached(owner, item, target)):
             return
         self._refuse(owner, item, target, tops, why)
-        last = _tops(source)[-1] if source is not None else _tops(before)[0] if before is not None else None
+        last = _tops(source)[0] if source is not None else _tops(before)[0] if before is not None else None
         while last is not None and last.parent is not owner.node:
             last = last.parent
-        node = Group(type_name="Seat")
-        seat = Seat(owner, item, node, target)
-        node.site = item.site
-        setattr(node, SEAT, seat)
-        register_owner(owner, node)
-        owner.node.add(node)
-        kids = owner.node.children
-        if last is not None:  # over what it takes the place of, under what it is before
-            kids.insert(next(k for k, n in enumerate(kids) if n is last) + (source is not None), kids.pop())
-        for n in tops:
+        seat, kids = Seat(owner, item, [], target, last if source is None else None), owner.node.children
+        k = len(kids) if last is None else next(k for k, n in enumerate(kids) if n is last) + (source is not None)
+        for n in tops:  # over what it takes the place of, under what it is before
+            node = Group(type_name="Seat")
+            node.site = item.site
+            setattr(node, SEAT, seat)
+            register_owner(owner, node)
+            owner.node.add(node)
+            kids.insert(k, kids.pop())
+            k += 1
+            seat.nodes.append(node)
             if n.parent is not None:
                 n.parent.children[:] = [c for c in n.parent.children if c is not n]
                 n.parent = None
@@ -155,7 +157,7 @@ class Seats:
         if any(isinstance(getattr(n, "_palladion_owner", None), InWorld) for n in _above(owner.node).values()):
             refuse("the first lies on a plane in the world")
         if ids & c.present or any(play is not item and lens.begun(play, item) is not False and
-                                  not lens._moves(play, "in", "start").isdisjoint(ids) for play in c.items):
+                                  not lens.row(play, "in", "start").isdisjoint(ids) for play in c.items):
             refuse("the film showed it before that, by itself")
 
     # -- where it stands ----------------------------------------------------------------------------------
@@ -187,7 +189,7 @@ class Seats:
         by that besides."""
         c = self.compiler
         said = c.bindings.of
-        follows = next((n for n in seat.node.children for prop in PLACING if is_live(*_components(n.base(prop))) or any(
+        follows = next((n for node in seat.nodes for n in node.children for prop in PLACING if is_live(*_components(n.base(prop))) or any(
             live for _, live in said.get((id(n), prop), (n, ()))[1])), None)
         if follows is not None and any(hasattr(n, CARRIER) or is_live(*_components(n.base(prop))) or any(
                 not c.lens.over(leaf, seat.item) for leaf, *_ in c.written.get((id(n), prop), ())) for n in path for prop in PLACING):
@@ -221,16 +223,16 @@ class Seats:
                 U[[i, j]] *= -1
         Q = Q @ turn
         size = np.diag(U)
-        node = seat.node
-        node.translation = tuple(float(c) for c in -np.linalg.inv(M) @ t)
-        node.scale = tuple(float(c) for c in size)
         lean = [float(c) for c in (U[0, 1] / size[1], U[0, 2] / size[2], U[1, 2] / size[2])]
-        if any(abs(c) > 1e-12 for c in lean):
-            node.skew = tuple(lean)
-        if abs(Q[2, 2] - 1.0) <= 1e-12:
-            node.angle = math.atan2(Q[1, 0], Q[0, 0])
-        else:
-            node.rotation = matrix_quaternion(Q)
+        for node in seat.nodes:
+            node.translation = tuple(float(c) for c in -np.linalg.inv(M) @ t)
+            node.scale = tuple(float(c) for c in size)
+            if any(abs(c) > 1e-12 for c in lean):
+                node.skew = tuple(lean)
+            if abs(Q[2, 2] - 1.0) <= 1e-12:
+                node.angle = math.atan2(Q[1, 0], Q[0, 0])
+            else:
+                node.rotation = matrix_quaternion(Q)
 
     def _read(self, seat: Seat, path: list[Node]) -> None:
         for n in path:
@@ -241,7 +243,7 @@ class Seats:
                     f"{_said(seat.item)} puts {which(seat.of)} into {which(seat.owner)}, which is turned out of the plane of "
                     "the picture by a value then. Turn it after that, or replace the whole",
                     *seat.item.site[:2])
-        owner, node, iv = seat.owner.node, seat.node, self.compiler.lens.interval(seat.item)
+        owner, iv = seat.owner.node, self.compiler.lens.interval(seat.item)
         at = [[owner.read_world(4 * col + row, captured=True) for col in range(4)] for row in range(3)]
         (a, b, _, e), (c, d, _, f), (_, _, deep, z) = at
         det = X.where(X.eq(a * d - b * c, 0.0), 1.0, a * d - b * c)
@@ -251,7 +253,7 @@ class Seats:
                   "skew": (-(a * c + b * d) / det, 0.0, 0.0), "scale": (width / det, 1.0 / width, 1.0 / deep)}
         step = self.compiler.core.beat(0, label="seat", site=seat.item.site)
         self.compiler.core.constrain(iv.start, step.start, lo=0, hi=0, label="seat", site=seat.item.site)
-        for prop, v in values.items():
+        for node, (prop, v) in ((n, x) for n in seat.nodes for x in values.items()):
             node.progress(prop, lambda p, *_, v=v: v, during=step, site=seat.item.site)
 
 

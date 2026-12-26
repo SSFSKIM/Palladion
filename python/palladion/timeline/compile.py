@@ -272,6 +272,11 @@ class Compiler(PresenceMixin):
         return Lens(self)
 
     @cached_property
+    def returns(self):
+        """What comes in again, or is taken off by something else, before it is gone (`takeover.py`)."""
+        return takeover.Returns(self)
+
+    @cached_property
     def _reshapes(self) -> bool:
         """Whether an animation changes a shape."""
         return any(getattr(item, "_changes_shape", False) for item in self.items)
@@ -696,7 +701,7 @@ class Compiler(PresenceMixin):
             self.seats.take()
         self.carriers = Carriers(self)
         self.carriers.take()
-        self.returns = takeover.Returns(self)
+        self.returns.settle()
         for h in self._declaring_handles():  # what stays live under an animation, before any clip is written
             declare = getattr(h, "_declare_live", None)
             if declare is not None:
@@ -705,6 +710,8 @@ class Compiler(PresenceMixin):
             stale.refuse(self)
         self._assign_during()
         self._hooks("_plan")
+        if self.lens.changers:
+            self.lens.check_told()
         self._check_member_targets()
         self._write_generated()
         self._updaters("_plan_updaters")

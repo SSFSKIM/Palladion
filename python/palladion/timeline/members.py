@@ -42,6 +42,7 @@ class Change:
     source: object
     target: object
     line: int
+    ends: bool = None  # whether at its end, else at its start; None: as what it puts in another's place (`Lens.late`)
     pairs: bool = True  # whether its members go over to the target's, where there are as many
     over: dict = None  # id of what goes -> what takes its place
     went: list = field(default_factory=list)  # the same as `(what goes, what takes its place)`
@@ -94,17 +95,49 @@ def swaps(item) -> list[tuple]:
     from palladion.morph.matching import TransformMatchingShapes
     from palladion.morph.transform import ReplacementTransform
 
+    if isinstance(item, (ReplacementTransform, FadeTransform, TransformMatchingShapes)):
+        return [(item.mobject, item.target_mobject)]
+    of: dict[int, tuple] = {}  # id of what goes -> it, and all that this item puts in its place
+    for h, source in declared(item, "replaces"):
+        of.setdefault(id(source), (source, []))[1].append(h)
+    return [(source, those[0] if len(those) == 1 else _together(*those)) for source, those in of.values()]
+
+
+def _definer(cls, name: str):
+    return next((c for c in cls.__mro__ if name in vars(c)), None)
+
+
+def by_the_author(item, name: str) -> bool:
+    """Whether a class of the author's own defines the method `name` of `item`."""
+    from palladion.animation.updaters import _author_class
+
+    return _author_class(_definer(type(item), name))
+
+
+def told_late(item, name: str) -> bool:
+    """Whether what `item` says by its method `name` of who comes and who goes may go by what its class works out as it is
+    set up or planned, so that it is only asked after that."""
+    return by_the_author(item, name) and (by_the_author(item, "_plan") or by_the_author(item, "_prepare"))
+
+
+def declared(item, name: str) -> list:
+    """What `item` says by its method `name` of who comes and who goes, a group beside what those in it say. Nothing where
+    that is `told_late` (`Lens.check_told`)."""
     from .animation import Animation
     from .composition import AnimationGroup
 
-    if isinstance(item, (ReplacementTransform, FadeTransform, TransformMatchingShapes)):
-        return [(item.mobject, item.target_mobject)]
-    if not isinstance(item, Animation) or isinstance(item, AnimationGroup) or type(item).replaces is Animation.replaces:
+    if not isinstance(item, Animation):
         return []
-    of: dict[int, tuple] = {}  # id of what goes -> it, and all that this item puts in its place
-    for h, source in item.replaces():
-        of.setdefault(id(source), (source, []))[1].append(h)
-    return [(source, those[0] if len(those) == 1 else _together(*those)) for source, those in of.values()]
+    group = isinstance(item, AnimationGroup)
+    if _definer(type(item), name).__module__ in ("palladion.timeline.animation", "palladion.timeline.composition") or told_late(item, name):
+        return []
+
+    def ids(x) -> tuple:
+        return tuple(map(id, x)) if isinstance(x, tuple) else (id(x),)
+
+    of_its = {ids(x) for a in item.animations if not told_late(a, name)
+              for x in getattr(a, name)()} if group else ()
+    return [x for x in getattr(item, name)() if ids(x) not in of_its]
 
 
 def _pairs(item) -> bool:
@@ -130,11 +163,11 @@ class Members:
         """The changes taken from here on begin at a time of their own."""
         self.moments.append(Moment())
 
-    def take(self, item, source, target, when) -> None:
+    def take(self, item, source, target, when, ends: bool | None = None) -> None:
         """`target` in the place of `source` (None: it only comes on), from where `item` begins, asked by `when`: what
         only comes on is taken after the replacements of its moment."""
         now = self.moments[-1]
-        change = Change(item, source, target, vars(item).get("_made_seq") or 0, _pairs(item))
+        change = Change(item, source, target, vars(item).get("_made_seq") or 0, ends, _pairs(item))
         change.came = frozenset(_family(target, lambda x: self.members(x, when, itself=True)))
         ids = change.came
         if source is not None:

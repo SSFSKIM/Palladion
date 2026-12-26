@@ -18,7 +18,7 @@ from palladion.mobject.collection import projection as _group
 from palladion.mobject.handle import Mobject
 from palladion.mobject.membership import CARRIER, members_now
 
-from .members import Members, WhichOne, _said, swaps
+from .members import Members, WhichOne, _said, by_the_author, declared, swaps, told_late, which
 from .members import _family as _in
 from .seats import drawn_now
 
@@ -49,26 +49,27 @@ class _When:
 
     def __init__(self, lens, item):
         self.lens, self.item = lens, item
-        self._after: dict[int, bool] = {}
+        self._after: dict[tuple, bool] = {}
         self._there: dict[int, bool] = {}
 
     def counts(self, change) -> bool:
-        return self.after(change.item)
+        return self.after(change.item, change.ends)
 
-    def after(self, play) -> bool:
+    def after(self, play, ends: bool | None = None) -> bool:
         """Whether `play`, which changes who stands for whom, has done it: it does as it begins, or at its end
-        (`Lens.late`). At one time that nothing puts in order it comes before all but its like, what starts as a copy, and
-        what only says something (`x.animate(run_time=0).set_order(...)`) and is written before it."""
-        got = self._after.get(id(play))
+        (`ends`; None: as `Lens.late` has it). At one time that nothing puts in order it comes before all but its like,
+        what starts as a copy, and what only says something (`x.animate(run_time=0).set_order(...)`) and is written before
+        it."""
+        got = self._after.get((id(play), ends))
         if got is None:
-            if self.lens.late(play):
+            if self.lens.late(play) if ends is None else ends:
                 return play is not self.item and self.lens.over(play, self.item, need=True)
             got = None if play is self.item else self.lens.begun(play, self.item)
             if got is None:
                 listed = self.lens.compiler.listed
                 got = not _takes_as_it_was(self.lens, self.item) and not (
                     play is not self.item and only_says(self.item) and listed(self.item) < listed(play))
-            self._after[id(play)] = got
+            self._after[id(play), ends] = got
         return got
 
     def there(self, h) -> bool:
@@ -98,7 +99,7 @@ class Lens:
         self._begun: dict[tuple, bool | None] = {}
         self._moments: dict[int, _When] = {}
         self._swaps: dict[int, list] = {}
-        self._shows: dict[tuple, set] = {}  # what an item brings on or takes off, by the ids of the nodes
+        self._rows: dict[tuple, set] = {}  # what an item brings on or takes off, by the ids of the nodes
         self._absent: dict[tuple, set] = {}
         self._late: set[int] = set()  # the ids of the replacements that put something in its place where they end
         self._ending: dict[int, list] = {}  # id of one of these -> those that end with it
@@ -109,7 +110,7 @@ class Lens:
     def moved(self) -> None:
         """Some objects have another node above them now (`Seats.take`)."""
         self._moments.clear()
-        self._shows.clear()
+        self._rows.clear()
 
     # -- the moments ------------------------------------------------------------------------------
     def begun(self, play, item) -> bool | None:
@@ -191,8 +192,10 @@ class Lens:
         gone = {id(m) for item in items for source, _ in self.swaps(item) for m in _family(source)}
         waits: list[tuple] = []  # (what changes who stands for whom, whether it does so at its end), in time
         for item in items if gone or any("_grows" in vars(item) for item in items) else ():
-            if self.swaps(item) or "_grows" in vars(item) or any(id(m) in gone for h in _comes(item) for m in _family(h)):
-                self._put(waits, (item, False))
+            for ends in (False, True):
+                if not ends and (self.swaps(item) or "_grows" in vars(item)) or any(
+                        id(m) in gone for h in _comes(item, "end" if ends else "start") for m in _family(h)):
+                    self._put(waits, (item, ends))
         while waits:
             now = [waits.pop(0)]
             while waits and all(self._order(x, waits[0]) is None for x in now):
@@ -203,19 +206,24 @@ class Lens:
                         self.shows(self._draws(item, t), whens[id(item)]) or _put_by(self, now[:k], t)
                         for _, t in self.swaps(item)):
                     self._late.add(id(item))
-            takes = [x for x in now if x[1] or not self.late(x[0])]
-            if len(ends_now := [item for item, ends in now if ends]) > 1:
+            puts = [item for item, ends in now if ends == self.late(item)]
+            comes = [(item, h, ends) for item, ends in now for h in (_comes(item, "end") if ends else () if self.late(item) else
+                                                                     _comes(item))]
+            if len(ends_now := [item for item in puts if self.late(item)]) > 1:
                 self._ending.update((id(item), ends_now) for item in ends_now)
-            if takes:
+            for item, other in ((x, y) for x in puts if self.late(x) for y, ends in waits if ends and self.late(y)):
+                if t := next((t for _, t in self.swaps(item) for s, _ in self.swaps(other) if not _in(t).keys().isdisjoint(_in(s))), None):
+                    whens[id(item)].refuse(f"puts {which(t)} in its place where it ends, and {_said(other)} still changes that into "
+                                           "another then. Give the two one length, or have one begin after the other")
+            if puts or comes:
                 out.begin()
-            for item, _ in takes:
+            for item in puts:
                 for source, target in self.swaps(item):
                     out.take(item, source, target, whens[id(item)])
-            for item, ends in takes:
-                for h in () if ends else _comes(item):
-                    out.take(item, None, h, whens[id(item)])
-            for item, _ in takes:
-                if grows := vars(item).get("_grows"):
+            for item, h, ends in comes:
+                out.take(item, None, h, whens[id(item)], ends)
+            for item, ends in now:
+                if not ends and (grows := vars(item).get("_grows")):
                     out.grow(item, *grows)
             for item, ends in now:
                 if not ends and self.late(item):
@@ -268,7 +276,7 @@ class Lens:
         """By the id of a node: what may bring it on or take it off, `(its place in the script, the item)`."""
         from .presence import _subtree
 
-        to, out = {}, {}
+        to, out, self._reached = {}, {}, {}
         for item in self.compiler.items:
             for source, target in self.swaps(item):
                 for m in _family(source):
@@ -276,7 +284,8 @@ class Lens:
             if grows := vars(item).get("_grows"):
                 to.setdefault(id(grows[0]), []).extend(grows[1])
         for k, item in enumerate(self.compiler.items):
-            stack, seen, nodes = [*_comes(item), *_goes(item), *(h for pair in self.swaps(item) for h in pair)], set(), set()
+            stack, seen, nodes = [*_comes(item), *_comes(item, "end"), *_goes(item), *(
+                h for pair in self.swaps(item) for h in pair)], set(), set()
             while stack:
                 for m in _family(stack.pop()):
                     if id(m) not in seen:
@@ -286,7 +295,13 @@ class Lens:
                             nodes.update(id(n) for n in _subtree(m.node))
             for i in nodes:
                 out.setdefault(i, []).append((k, item))
+            self._reached[id(item)] = nodes
         return out
+
+    def beside(self, item) -> list:
+        """What else may bring on, or take off, something of what `item` does."""
+        reach = self._reach
+        return list({id(x): x for i in self._reached.get(id(item), ()) for _, x in reach[i] if x is not item}.values())
 
     def there(self, h, when: _When) -> bool:
         """Whether `h`, or something in it, is on the screen as `when.item` begins, by what has begun and what is over."""
@@ -296,35 +311,35 @@ class Lens:
         """`there`, of the nodes with the ids `mine`."""
         from .presence import _Event, first_what_gives_way
 
-        c, item, events = self.compiler, when.item, []
+        c, item, events = self.compiler, when.item, []  # `(edge, kind, the ids of what of `mine` comes or goes)`
         plays = {k: play for i in mine for k, play in self._reach.get(i, ()) if play is not item}
         for k in sorted(plays):
             play = plays[k]
             begun = self.begun(play, item) is True or bool(self.swaps(play)) and not self.late(play) and when.after(play)
             window = self._in_group(play, item)
             for edge in ("start", "end") if begun or window and window[0][0] < window[1][0] else ():
-                kinds = [kind for kind in ("out", "in") if not self._moves(play, kind, edge).isdisjoint(mine)]
-                if kinds and (edge == "start" or (window[0][1] <= window[1][0] if window else self.over(play, item, need=True))):
-                    events += [(_Event(0.0, self.interval(play), edge, play, 2 * k + (edge == "end")), kind) for kind in kinds]
-        on = not mine.isdisjoint(vars(c).get("present") or c._present_now())
+                its = [(kind, ids) for kind in ("out", "in") if (ids := self.row(play, kind, edge) & mine)]
+                if its and (edge == "start" or (window[0][1] <= window[1][0] if window else self.over(play, item, need=True))):
+                    events += [(_Event(0.0, self.interval(play), edge, play, 2 * k + (edge == "end")), *x) for x in its]
+        here = mine & (vars(c).get("present") or c._present_now())
         for group in c._in_time(events):
-            for _, kind in first_what_gives_way(group):
-                on = kind == "in"
-        return on
+            for _, kind, ids in first_what_gives_way(group, c._before):
+                here = here | ids if kind == "in" else here - ids
+        return bool(here)
 
     def stays(self, item, node) -> bool:
         """Whether `node` is in sight as `item` begins, and nothing takes its place then."""
         from .presence import _subtree
 
         return self.shows({id(n) for n in _subtree(node)}, self.moment(item)) and not any(
-            self.begun(play, item) is None and id(node) in self._moves(play, "out", "start")
+            self.begun(play, item) is None and id(node) in self.row(play, "out", "start")
             for _, play in self._reach.get(id(node), ()) if play is not item and self.swaps(play))
 
     def leaves(self, h, when: _When) -> bool:
-        """Whether something that takes `h` off has begun."""
+        """Whether something is taking `h` off: it has begun, and isn't over."""
         mine = {id(n) for n in h.family_nodes()}
-        return any(play is not when.item and self.begun(play, when.item) is not False and
-                   not self._moves(play, "out", "end").isdisjoint(mine)
+        return any(play is not when.item and self.begun(play, when.item) is not False and not self.over(play, when.item) and
+                   not self.row(play, "out", "end", over=False).isdisjoint(mine)
                    for play in {k: play for i in mine for k, play in self._reach.get(i, ())}.values())
 
     def over(self, play, item, need: bool = False) -> bool:
@@ -338,20 +353,23 @@ class Lens:
         got = self._spans(play, item, "comes") if need else c._solved_pair(self.interval(play), self.interval(item))
         return got is not None and got[0][1] <= got[1][0]
 
-    def _moves(self, play, kind: str, edge: str) -> set:
-        """The ids of the nodes that `play` brings on (`kind` "in") or takes off at its `edge`."""
+    def row(self, play, kind: str, edge: str, over: bool = True) -> set:
+        """The ids of the nodes that `play` brings on (`kind` "in") or takes off at its `edge`, by the names it was given: what it
+        puts in another's place is there from where it does. What something brings in again before it is gone never goes, which
+        can be told once `play` is `over`."""
         from .presence import _subtree
 
-        got = self._shows.get((id(play), kind, edge))
+        got = self._rows.get((id(play), kind, edge, over))
         if got is None:
             goes, comes = zip(*self.swaps(play)) if self.swaps(play) else ((), ())
-            late, start = self.late(play), edge == "start"
+            late, start, returns = self.late(play), edge == "start", self.compiler.returns
             if kind == "in":
-                its = [*(goes if late else comes), *_comes(play)] if start else comes if late else ()
+                its = [*((goes if late else comes) if start else comes if late else ()), *_comes(play, edge)]
             else:
                 its = () if start and late else goes if start else [*_goes(play), *(goes if late else ())]
-            got = {id(n) for h in its for top in self.at(play, h, itself=kind == "in").nodes for n in _subtree(top)}
-            self._shows[id(play), kind, edge] = got
+            tops = [n for h in its for n in self.at(play, h, itself=kind == "in").nodes]
+            got = {id(n) for top in tops if kind == "in" or start or not over or returns.of(play, top) is None for n in _subtree(top)}
+            self._rows[id(play), kind, edge, over] = got
         return got
 
     # -- the question ----------------------------------------------------------------------------------
@@ -362,7 +380,7 @@ class Lens:
         """Whether `item` means `h` itself, whatever stands for it: it brings it on, or takes it off as `scene.remove`
         does, or turns something into it."""
         return h is getattr(item, "target_mobject", None) or _is_remove(item) or any(
-            h is x for x in (*_comes(item), *(t for _, t in self.swaps(item))))
+            h is x for x in (*_comes(item), *_comes(item, "end"), *(t for _, t in self.swaps(item))))
 
     def name(self, item, handle):
         """What the name `handle` means in `item`."""
@@ -523,6 +541,27 @@ class Lens:
                 vars(item).update((k, views[id(v)]) for k, v in operands.items())
             if replay is None:
                 item._prepare()
+
+    def check_told(self) -> None:
+        """Refuses what a class of the author's own says only once it is planned of who comes and who goes, where another
+        object stands for one of those: the others were planned by who stands for whom."""
+        from .animation import Animation
+
+        if not (its := [(x, k) for x in self.compiler.items for k in ("replaces", "introduces", "introduces_at_end", "removes")
+                        if isinstance(x, Animation) and told_late(x, k)]):
+            return
+        known = self.members.named.union(*(c.came for moment in self.members.moments for c in moment.changes))
+        for item, what in its:
+            for x in getattr(item, what)():
+                h = x[1] if what == "replaces" else x[0] if isinstance(x, tuple) else x
+                mine = {id(m) for m in _family(h)}
+                if not known.isdisjoint(mine) or what == "replaces" and any(
+                        not mine.isdisjoint(_in(o)) for y in self.compiler.items if y is not item and
+                        self.begun(y, item) is not True for o in _operands(y)):
+                    self.moment(item).refuse(
+                        f"says in `{what}` what becomes of {which(h)} only once it is planned, and who stands for whom is worked "
+                        "out before that. Say it by an animation of its own beside this one (`FadeOut(x)`, `Remove(x)`, "
+                        "`ReplacementTransform(a, b)`), or leave `_plan` and `_prepare` out of the class")
 
     def check_live(self):
         """A live read of a point that Python worked out from the shape an object was made with keeps to that shape after a
@@ -695,28 +734,29 @@ def _put_by(lens, plays: list, h) -> bool:
                for x in ([t for _, t in lens.swaps(item)] or getattr(item, "_comes_on", tuple)()) for m in _family(x))
 
 
-def _comes(item) -> list:
-    """What `item` brings on by its own name."""
-    from .animation import Animation
-    from .composition import AnimationGroup
-
-    if not isinstance(item, Animation) or isinstance(item, AnimationGroup):
-        return []
-    on = getattr(item, "introducer", None)
-    if on is None:
-        return [*item.introduces(), *(h for h, _ in item.introduces_at_end())]
-    return [*(item.mobjects if on else ()), *getattr(item, "_comes_on", tuple)()]
+def _comes(item, edge: str = "start") -> list:
+    """What `item` brings on by its own name, at its start or at its end."""
+    name = "introduces" if edge == "start" else "introduces_at_end"
+    if _by_flags(item, "introducer", name):
+        return [*(item.mobjects if item.introducer else ()), *getattr(item, "_comes_on", tuple)()] if edge == "start" else []
+    its = declared(item, name)
+    return its if edge == "start" else [h for h, _ in its]
 
 
 def _goes(item) -> list:
     """What `item` takes off at its end."""
+    if _by_flags(item, "remover", "removes"):
+        return list(item.mobjects if item.remover else ())
+    return declared(item, "removes")
+
+
+def _by_flags(item, flag: str, name: str) -> bool:
+    """Whether `item` says who comes or goes by its `introducer` or `remover`, and not by a method of its author's."""
     from .animation import Animation
     from .composition import AnimationGroup
 
-    if not isinstance(item, Animation) or isinstance(item, AnimationGroup):
-        return []
-    off = getattr(item, "remover", None)
-    return list(item.removes() if off is None else item.mobjects if off else ())
+    return isinstance(item, Animation) and not isinstance(item, AnimationGroup) and getattr(
+        item, flag, None) is not None and not by_the_author(item, name)
 
 
 def _is_remove(item) -> bool:
