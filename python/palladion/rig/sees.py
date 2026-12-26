@@ -15,6 +15,7 @@ from . import looks
 from .gaze import AT, GAZE, LIDS, STEADY, Fit, apart, is_share, ways
 from .pose import Pose, act
 from .posed import Posed
+from .setting_out import BY_HOW_FAR
 
 #: How long the changes of a drawn face take in an act unless that says so, in seconds, by what they are of: before one it is still.
 STILL = {"eyes": .16, "brows": .30, "mouth": .40, "look": .12}
@@ -37,10 +38,11 @@ class Sees(Posed):
 
     @property
     def _ACTS(self) -> dict:
+        long = {...: BY_HOW_FAR, **self._change()} if len(self._controls.skeleton.rest) > 1 else {}
         if self._looks() is None:
-            return Posed._ACTS
+            return {**Posed._ACTS, "within": long}
         whole = self._controls.sees
-        return {**Posed._ACTS, "within": {whole: TURNS, **{n: v for n, v in STILL.items() if n in self._controls.pairs or n in self._controls.drawings or n == "look"}}}
+        return {**Posed._ACTS, "within": {**long, whole: TURNS, **{n: v for n, v in STILL.items() if n in self._controls.pairs or n in self._controls.drawings or n == "look"}}}
 
     def get_pose(self) -> Pose:
         """The pose at this line, every control in numbers, of the hands that are at places where these are, and what it looks at."""

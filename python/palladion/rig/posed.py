@@ -47,6 +47,11 @@ class Posable(Mobject):
     #: How an act goes through its poses unless it says otherwise (`pose.act`).
     _ACTS = {"overlap": .06, "push": 1.0}
 
+    def _change(self) -> dict:
+        """How long the changes of its parts that are several drawings take in an act, whatever it says of all the others: 0 for one that takes
+        another's place."""
+        return {}
+
     def _speaks(self, controls: Controls) -> None:
         """Before it is made, which asks for its members."""
         self._controls = controls

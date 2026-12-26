@@ -18,6 +18,7 @@ from palladion import expr as X
 from . import breath, gaze
 from .places import AT_ONCE, STEP, Round, is_amount, is_place, shared, through
 from .places import told as _place
+from .setting_out import BY_HOW_FAR, takes
 from .skeleton import SIDES, Skeleton, _list, _near
 
 #: A control's value where nothing says otherwise.
@@ -535,7 +536,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     A hand that a pose has at a place is there on the moment, whatever the overlap, and goes from place to place in an arc round its
     shoulder, `about` by the hand's name; `arc` 0 is straight.
 
-    `within`: how long a change takes at most. Before it the control stands where it was, so that what isn't moving is still; as a dict by
+    `within`: how long a change takes at most, or `BY_HOW_FAR` (`setting_out`). Before it the control stands where it was, so that what isn't moving is still; as a dict by
     joint, chain or part, and `...` for all others. A pose that it only passes, going on the same way, it goes through where it would stand there
     for less than that. 0: it changes at its moment, and so does a pose whose way begins there. `begins`: for a pose's moment, or that and a control
     or a hand, `(1.2, c)`, when the way to it begins, which goes before `within`. `stops`: `(moment, hand)` where a hand takes or puts down something, or a
@@ -560,6 +561,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
         more = {j: v - chains.get(late[j][0], 0.0) for n, v in chains.items() if not of.skeleton.own[n] for j in of.skeleton.find(n)}
     at_most = by_part({n: v for n, v in within.items() if n is not ...}) if isinstance(within, _Mapping) else {}
     others = within.get(...) if isinstance(within, _Mapping) else within
+    long = takes(of.skeleton, keys, start, of.value_at_rest, about or {}) if BY_HOW_FAR in (others, *at_most.values()) else None
     out, begins, rests, stops = {}, begins or {}, set(), set(stops)  # at which moments a hand has stood that the poses don't have standing
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y, first, still = [0.0], [start.get(c, of.value_at_rest(c))], None, set()
@@ -573,11 +575,13 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
             behind = alone[told] if (told := next((n for n in own if n in alone), None)) is not None else k * chains.get(chain, 0.0) + sum(v for j, v in more.items() if late[j][0] == chain and 0 < late[j][1] <= k)
         else:
             behind = k * overlap
+        said_long = longest
         for t in moments:
             if c in keys[t]:
                 if t == 0:
                     y[0] = keys[t][c]
                 else:
+                    longest = long(c, t) if said_long is BY_HOW_FAR else said_long
                     stop = (t, c[0]) in stops or (t, c) in stops
                     v, there = keys[t][c], t if stop else max(t + behind, .5 * t)
                     leaves, said = None, next((begins[k] for k in ((t, c), (t, c[0]), t) if k in begins and (k != (t, c[0]) or is_place(c[1]))), None)

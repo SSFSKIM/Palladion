@@ -131,6 +131,7 @@ class Built:
     job: dict  # the build's, of its report
     blobs: str | None  # the store the build read
     rehearsed: bool = False  # whether silence stands in for some of its speech
+    smeared: bool = False  # whether something in it alone has motion blur
 
 
 def _built(out: Path) -> Built | None:
@@ -153,7 +154,7 @@ def _built(out: Path) -> Built | None:
         speech = [((c.Key() or b"").decode(), baked.Solved(c.Interval()).Start()) for c in clips]
         shape = size.X(), size.Y()
     return Built(Path(job["package"]), job["package_hash"], job["frames"], Fraction(*job["rate"]), shape, speech, job,
-                 job.get("blob_root"), "rehearsal" in report)
+                 job.get("blob_root"), "rehearsal" in report, bool(report.get("shutter_angle")))
 
 
 def frame_of(seconds, rate: Fraction) -> int:
@@ -518,6 +519,9 @@ def _plan(film: Film, flags: argparse.Namespace, script: Path, out: Path, built:
             p.status, p.wrong, p.error = _find_music(film, p.blobs, script, music)
         p.text = json.dumps(film_file(film, built, p.reel, music, out), indent=1) + "\n"
     p.rehearsed = [place for b, place in zip(built, film.places) if b.rehearsed]
+    if not flags.shutter_angle and not flags.shutter_steps and (smeared := [place for b, place in zip(built, film.places) if b.smeared]):
+        _say(f"{', '.join(smeared)}: what has motion blur of its own there (`set_motion_blur`) is sharp in the film, which opens its shutter for all "
+             "of its scenes alike: `--shutter-angle 180` smears it, and whatever moves in the others")
     p.status = worst([p.status, EXIT_ERROR if p.wrong else EXIT_OK])
     return p
 

@@ -21,6 +21,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/reads.h"
+#include "palladion/ir/named.h"
 #include "palladion/ir/self_check.h"
 #include "own_time.h"
 #include "scene_impl.h"
@@ -44,10 +45,7 @@ constexpr std::size_t kStyle = 9;  // fill rgb, fill opacity, stroke rgb, stroke
 [[gnu::noinline]] double lcos(double x) { return std::cos(x); }
 
 std::string name_of(const S::Composition& comp, std::uint32_t i) {
-  const S::Node& n = *comp.nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : "node";
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  return s + " (node " + std::to_string(i) + ")";
+  return ir::named(*comp.nodes()->Get(i), i);
 }
 
 /// A diagnostic at node `i`: its id and where it was written.

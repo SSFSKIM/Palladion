@@ -37,6 +37,29 @@ def current():
     return plain_reads.HOOK[0]
 
 
+def follow(scene) -> None:
+    """Goes through a declared `scene.timeline`, which no play has carried out, as through a play, with a state of its own that answers meanwhile."""
+    from palladion.mobject import plain_reads
+
+    before, state = plain_reads.HOOK[0], ScriptState(scene)
+    plain_reads.HOOK[0] = state
+    try:
+        state.played(scene._timeline, declared=True)
+    finally:
+        plain_reads.HOOK[0] = before
+
+
+def follow_timeline(scene) -> None:
+    """Has what sets out from where something stands (`_starts_here`) learn in a declared timeline where that is when its turn comes, as in a play."""
+    stack = [scene._timeline]
+    while stack:
+        item = stack.pop()
+        if hasattr(item, "_starts_here"):
+            follow(scene)
+            return
+        stack += [*getattr(item, "items", ()), *getattr(item, "animations", ())]
+
+
 _NO_NUMBER = ("ends on a rate function that gives no number at its end (a rate that reads a tracker or the time "
               "varies, and a play's end is never forced from it)")
 _NOOP, _EDIT, _REPLACE, _POINTS_MOVED, _PARTIAL, _UNKNOWN = "noop", "edit", "replace", "points", "partial", "unknown"
@@ -113,15 +136,16 @@ class _Leaf:
     whether one of them asks for its members' live values to be held;
     `held`: the nodes a hold covers while it plays (`ScriptState._held`). `tangle`: another
     leaf it shares an object with in no usable order, why, and a remedy. `span`: its part of the time of `place`
-    (None where that is not known), and `shown`, the part from its introductions to its removals."""
+    (None where that is not known), and `shown`, the part from its introductions to its removals. `begun`: it knows from
+    where it starts (`ScriptState._begins`)."""
 
     __slots__ = ("item", "decision", "place", "written", "end", "clip", "groups", "group_holds", "held",
-                 "tangle", "sealed", "span", "shown")
+                 "tangle", "sealed", "span", "shown", "begun")
 
     def __init__(self, item, decision: _Decision, place, written=None, end=None):
         self.item, self.decision, self.place, self.written, self.end = item, decision, place, written, end
         self.clip, self.groups, self.group_holds, self.held = place, (), False, {}
-        self.tangle, self.sealed = None, False
+        self.tangle, self.sealed, self.begun = None, False, False
         self.span = self.shown = WHOLE
 
 
@@ -905,9 +929,16 @@ class ScriptState:
                         pending.append(target)
                     pending.extend(slot_sources(target, self._replacements))
 
-    def played(self, item) -> None:
+    def played(self, item, declared: bool = False) -> None:
         """Take one play: each of its animations at the end it has alone, in the order the
-        script puts them. Two that write one object with no order between them leave it unknown."""
+        script puts them. Two that write one object with no order between them leave it unknown.
+        So a `declared` timeline is taken too, as one play.
+
+        **What an animation keeps of where things stand** it says by three hooks, whatever the tree they are in. `_in_play(play, later, about)`: the
+        script has come to the play, before any of it starts: the play's number, how many seconds after its begin the animation starts at the least, and
+        what gives that of a word or of an item's edge. `_starts_here(state)`: it starts, and the state is what all that is over by then have left, and
+        nothing that plays beside it; they start one after another by their times, those of one time as the tree has them. `_has_played()`: all of
+        the play is over. (The speed that an act leaves a value with is met where the clips are written, `rests`.)"""
         from palladion.mobject.making_order import SEQ
 
         from .order import Order
@@ -921,6 +952,11 @@ class ScriptState:
         self._framed(item, leaves)
         holds = self._holds(leaves)
         order = Order(item, self._scene().core) if len(leaves) > 1 or holds else None
+        clock = order if order is None or not any(_of_a_figure(leaf.item) for leaf in leaves) else self._clocked(item, order)
+        self._acting = leaves, clock
+        for leaf in leaves:
+            if (comes := getattr(leaf.item, "_in_play", None)) is not None:
+                comes(self.plays, self._times(leaf, clock)[0], lambda point: self._about(point, clock))
         self.facts.play(leaves, order)
         for leaf in leaves:
             self._reads(list(vars(leaf.item).values()))
@@ -963,14 +999,15 @@ class ScriptState:
         for leaf in acting:
             if leaf.tangle is not None and isinstance(leaf.item, ReplacementTransform):
                 self._slots(leaf, False)  # the others may meet either shape, whichever is taken first
-        for leaf in acting:
-            if (comes := getattr(leaf.item, "_in_play", None)) is not None:
-                comes(self.plays, 0.0 if order is None else self._since(leaf, order), lambda point: self._about(point, order))
         waiting = self._fits(acting, order)
         filled = self._filled()
-        clock = order if order is None or not any(_of_a_figure(leaf.item) for leaf in acting) else self._clocked(item, order)
         self._acting, settled = (acting, clock), []  # what figures of this play come to, for those that begin after it: the others start from what it was
-        for unit in units:
+        begins = sorted((leaf for leaf in acting if hasattr(leaf.item, "_starts_here")), key=lambda leaf: self._times(leaf, clock)[0])
+        if begins:  # each unit by when it is over, which is after all that it follows
+            units = [unit for _, unit in sorted(((max(self._times(leaf, clock)[1] for leaf in unit), unit) for unit in units), key=lambda e: e[0])]
+        for k, unit in enumerate(units):
+            if begins:
+                settled = self._begin_before(units[k:], begins, settled, clock, declared)
             settled = self._publish(settled, unit[0] if len(unit) == 1 and _of_a_figure(unit[0].item) else None, clock)
             if self._filled() != filled:  # an earlier leaf filled a slot
                 unit = [self._refilled(leaf) for leaf in unit]
@@ -1036,8 +1073,24 @@ class ScriptState:
         this = next((leaf for leaf in acting if leaf.item is item), None)
         if this is None or order is None:
             return []
-        begins = self._since(this, order)
-        return [(leaf.item, begins - at) for leaf in acting if leaf is not this and not self._ended(leaf, this, order) and (at := self._since(leaf, order)) < begins]
+        begins = self._times(this, order)[0]
+        return [(leaf.item, begins - at) for leaf in acting if leaf is not this and not self._ended(leaf, this, order) and (at := self._times(leaf, order)[0]) < begins]
+
+    def acts_with(self, item) -> list:
+        """What else is in the play that an animation of it is in, each with its times as this one begins: `[(that, "over" by then or None, its start less this one's,
+        its end less that)]`, in seconds, of which those two are known at the least."""
+        acting, order = self._acting
+        this = next((leaf for leaf in acting if leaf.item is item), None)
+        if this is None:
+            return []
+        begins = self._times(this, order)[0]
+        return [(leaf.item, "over" if order is not None and self._ended(leaf, this, order) else None, *(t - begins for t in self._times(leaf, order))) for leaf in acting if leaf is not this]
+
+    def begins_with(self, item) -> None:
+        """Has another animation of the play that starts with one that starts now, or before it, learn from where, as that one goes by it."""
+        for leaf in self._acting[0]:
+            if leaf.item is item and not leaf.begun:
+                self._begins(leaf)
 
     @contextlib.contextmanager
     def as_it_begins(self, cut):
@@ -1051,6 +1104,55 @@ class ScriptState:
         finally:
             cut.writing = was
 
+    def _begin_before(self, units, begins: list, settled: list, order, declared: bool) -> list:
+        """Has what starts before the first of `units` is over learn from where, before that is carried out: each once all that is over by then has been.
+        `begins`: those that haven't yet, by their times. What is left of `settled` (`_publish`)."""
+        unit, near = units[0], 1e-6
+        over = max(self._times(leaf, order)[1] for leaf in unit)
+        while begins:
+            leaf, starts = begins[0], self._times(begins[0], order)[0]
+            if not leaf.begun:
+                if not any(leaf is x for x in unit) and (starts > over + near or order is not None and any(self._ended(x, leaf, order) for x in self._over_by(units, starts + near, order))):
+                    break
+                settled[:] = self._publish(settled, leaf, order)
+                self._begins(leaf, declared)
+            begins.pop(0)
+        return settled
+
+    def _over_by(self, units, second: float, order):
+        for unit in units:
+            if max(self._times(leaf, order)[1] for leaf in unit) > second:
+                return
+            yield from unit
+
+    def _begins(self, leaf, declared: bool = False) -> None:
+        """`leaf` learns from where it starts, as things stand now. One of which that isn't known goes from where its object stood when it was made."""
+        subject = leaf.item.mobjects[0]
+        leaf.begun = True
+        try:
+            self.touch(subject)
+            leaf.item._starts_here(self)
+        except _ShadowUnavailable:
+            pass  # it is said where the leaf is carried out
+        except DiagnosticError as e:
+            if e.code != CODE or not (declared or leaf.tangle is not None or leaf.decision.kind != _EDIT or self._marked(subject, whole=False)):
+                raise
+
+    @staticmethod
+    def _times(leaf, order) -> tuple[float, float]:
+        """How many seconds after its play a leaf begins, and is over, at the least."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        from .composition import AnimationGroup
+
+        item, (a, b) = leaf.place, leaf.span or WHOLE  # the part of its time
+        while order is not None and isinstance(group := order.places.get(id(item), (None,))[0], AnimationGroup):  # its members' times are by its own clock
+            (start, end), of = map(float, group.timings[order.places[id(item)][1]]), float(group.max_end_time)
+            a, b = ((start + x * (end - start)) / of if of else 0.0 for x in (a, b))
+            item = group
+        begins, ends = (0.0, float(item.run_time or 0)) if order is None else (order.since(item, edge) / FLICKS_PER_SECOND for edge in ("start", "end"))
+        return begins + a * (ends - begins), begins + b * (ends - begins)
+
     @staticmethod
     def _about(point, order) -> float:
         """How many seconds after its play a word or an item's edge is at the least."""
@@ -1059,22 +1161,6 @@ class ScriptState:
         item = getattr(point, "narration", None) or point.item
         since = 0 if order is None else order.since(item, getattr(point, "which", "start"))
         return (since + (getattr(point, "offset", None) or 0)) / FLICKS_PER_SECOND + float(point.later)
-
-    @staticmethod
-    def _since(leaf, order) -> float:
-        """How many seconds after its play a leaf begins at the least."""
-        from palladion.core.timing import FLICKS_PER_SECOND
-
-        from .composition import AnimationGroup
-
-        within = leaf.span[0] * float(leaf.place.run_time or 0) if leaf.span and leaf.span[0] else 0.0
-        item = leaf.place
-        while id(item) in order.places:  # the members of a group share its clock
-            group = order.places[id(item)][0]
-            if isinstance(group, AnimationGroup) and (part := group._part_of(item)) is not None:
-                within += part[0] * float(group.run_time or 0)
-            item = group
-        return order.since(leaf.place) / FLICKS_PER_SECOND + within
 
     def _fits(self, acting, order) -> dict:
         """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.
@@ -1236,7 +1322,7 @@ class ScriptState:
         if leaf.written is None:
             return leaf
         now = self._leaf(leaf.written, leaf.end, leaf.place)
-        now.clip, now.groups, now.group_holds, now.tangle = leaf.clip, leaf.groups, leaf.group_holds, leaf.tangle
+        now.clip, now.groups, now.group_holds, now.tangle, now.begun = leaf.clip, leaf.groups, leaf.group_holds, leaf.tangle, leaf.begun
         return now
 
     @staticmethod
@@ -1973,8 +2059,8 @@ class ScriptState:
                                   reads=_PLACING)
             return
         self.touch(d.subject)
-        if (starts := getattr(leaf.item, "_starts_here", None)) is not None:
-            starts(self)
+        if not leaf.begun and hasattr(leaf.item, "_starts_here"):
+            self._begins(leaf)
         if d.kind == _POINTS_MOVED:
             return _Moved(self, d.subject, leaf.item)
         try:

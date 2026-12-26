@@ -173,6 +173,10 @@ What is in this first table says so as it is written, or stays as it was before;
 | A scene with only a haze or a halo in space | Refused: it has no camera | Light in the air came with the 51st; a small step |
 | A value outside a layer that follows a token and is read inside the layer | Refused | The layer's time and the theme's would differ |
 | A gradient of tokens that has grain in one theme and none in the other | Can't go over | Rare; give both a grain, one of them near 0 |
+| `set_motion_blur` of one thing, in a package that is rendered by itself and in a `P.Film` | The scene's own run opens the shutter; `palladion render x.pldn` and a film need `--shutter-angle`, and a film says so | The package doesn't say for how long its shutter is open: a field of `Composition`, read where a request takes its preset (`LoopRequest::preset_on`, `set_shutter`), would |
+| `set_motion_blur` of one thing while the camera moves | The camera's own way smears the whole picture | What is in the view can't be held apart from the view: the engine would take the camera's place and a thing's at different times of one shutter |
+| `.animate.fade_to(color)` of a shape painted with a picture | Refused by name; `.fade_to` at once works, and over time a faded copy fades in over it | A picture that goes over into another one is a paint of its own |
+| Which variable of the script holds a thing | A message names its key, or its kind and the line it was made at; a joint by its name | A variable's name is known only by reading the script's source |
 
 Found while time of its own was tested (2026-12-25) and while heads were put on bodies that turn (2026-12-26), and these do draw or say something wrong, each in a corner:
 

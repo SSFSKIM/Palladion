@@ -2,10 +2,11 @@
 what a 3D surface is made of.
 
 Like a gradient it is a value: a shape that takes one gets a node of its own for it (`paint/node.py`), and so does a surface
-(`three_d/images.py`). On a shape it lies as the shape stands before the timeline, and from there on it goes with it."""
+(`three_d/images.py`). On a shape it lies as the shape stands when it is given, and from there on it goes with it."""
 
 from __future__ import annotations
 
+import copy
 import math
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ from palladion import claims
 from palladion import expr as X
 from palladion.expr import Expr, call_site
 from palladion.theme.colors import color as _color
+from palladion.theme.colors import interpolate_color
 
 from .gradients import SPREADS, Paint, _number, _vector
 
@@ -73,8 +75,12 @@ class ImagePaint(Paint):
     `offset=(.5, 0)` slides it by half a picture, along its own width, and `angle=` turns it about its middle; these four may follow a tracker
     or `X.time()`, and `.animate.set_fill(P.ImagePaint(same, offset=(1, 0)))` moves it.
 
-    `across=` a group lays one picture over all of it: give each shape the same paint. `at=`, a point of the scene, is where
-    its middle lies. `spread` is what lies past its edges: "repeat" for one that has a size, "reflect" (a photograph of
+    It is laid on the shape as that stands when it is given, and goes with it from there: wherever the shape, or the figure or the group
+    that it is in, is put, turned, scaled or mirrored, the picture is on it as it was. For one that stands still while the shape moves over
+    it, as behind a window, have the shape cut it: `P.Layer(picture, clip=shape)`.
+
+    `across=` a group lays one picture over all of it, as that stands before the first play: give each shape the same paint. `at=`, a point
+    of the scene, is where its middle lies. `spread` is what lies past its edges: "repeat" for one that has a size, "reflect" (a photograph of
     paper has no seam then) or "pad", its outermost pixels; or two of them, across and up.
     `color=` paints in one colour where the picture is opaque, or dark in one without transparency: a brush, a stamp.
     `pixelated=True` keeps its pixels square.
@@ -127,6 +133,19 @@ class ImagePaint(Paint):
         self.alpha_cutoff = None if alpha_cutoff is None else float(alpha_cutoff)
         if self.alpha_cutoff is not None and not 0 < self.alpha_cutoff <= 1:
             raise ValueError(f"alpha_cutoff is the opacity under which there is a hole, over 0 and at most 1, not {alpha_cutoff!r}")
+
+    def faded(self, to, share: float) -> "ImagePaint":
+        """The picture with every pixel `share` of the way to the colour `to`, in encoded sRGB, as opaque as it is and laid as it is."""
+        out = copy.copy(self)
+        if self.color is not None:
+            out.color = _color(interpolate_color(self.color, to, share))
+            return out
+        if any(isinstance(c, Expr) for c in (*to, share)):
+            raise NotImplementedError(f"fade_to: {self!r} fades to a colour and by a share that are numbers, for its pixels are made once")
+        of = np.array([float(c) for c in to]) * 255
+        out.pixels = np.dstack([np.rint(self.pixels[:, :, :3] * (1 - share) + of * share).clip(0, 255).astype(np.uint8), self.pixels[:, :, 3]])
+        out.pixels.flags.writeable = False
+        return out
 
     def on_a_shape(self) -> None:
         """Refuses what only a surface can do with it."""

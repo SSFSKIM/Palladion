@@ -145,6 +145,7 @@ class Scene:
         self._claims: list[tuple] = []  # what the script claims, each with (node, column, name) of what shows it (`palladion/claims.py`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
+        self.shutter_angle = 0  # for how many degrees a run opens the shutter that isn't told: what its nodes say (`Node.smears`), once it is written
         self.effects: list[shaders.Shader] = []  # done to the whole picture, in this order
         self.finish: finish.FrameFinish | None = None  # and before them (`finish.say`), by what the scene says and its film
         self.own_finish, self.film_finish = {}, {}
@@ -475,7 +476,8 @@ class Scene:
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_view_group", "effects",
                  "finish", "own_finish", "film_finish", "in_frame",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
+              "shutter_angle")  # what the last write found, for the run that asked for it
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):

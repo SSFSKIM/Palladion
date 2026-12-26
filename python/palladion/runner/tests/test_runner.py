@@ -33,7 +33,7 @@ def test_the_2d_function_asked_for_is_in_the_request(monkeypatch):
     for value in ("", "coverage2d"):
         monkeypatch.setenv("PALLADION_2D", value)
         b = flatbuffers.Builder(64)
-        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look=""), b, "preview", (64, 36)))
+        b.Finish(runner.Runner._settings(SimpleNamespace(opened=lambda: (90, 0), look=""), b, "preview", (64, 36)))
         settings = runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0)
         assert (settings.Overlay().decode(), settings.Preset(), settings.Height(), settings.ShutterAngle()) == (value, b"preview", 36, 90)
 

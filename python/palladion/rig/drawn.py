@@ -32,6 +32,7 @@ from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
 from .reads import Pair, held, hold, now, write
+from .setting_out import BLENDS, OTHER
 from .sheet import Seen, Sheet, Ways, spread
 from .skeleton import _list
 from .skin import Added
@@ -224,9 +225,13 @@ class Drawings(Posed):
 
     @property
     def _ACTS(self) -> dict:
+        return {**Posed._ACTS, "within": {...: OTHER, **self._change()}}
+
+    def _change(self) -> dict:
         """Of drawings that change places each is held until its moment, but in a row, which an act may run through."""
-        held = {"within": 0.0} if self.apart is not None and self._keys is None and self._row is None else {}
-        return {**Posed._ACTS, **held}
+        if self._keys is not None:
+            return {}
+        return {ALONE: math.inf if self._row is not None else BLENDS if self.apart is None else 0.0}
 
     def pose(self, says: Mapping | str | float | None = None, **more) -> Pose:
         """A way of standing, a value to name, mix and go to: `"fist"`, `{"oh": .6}`, `{"turn": .8, "nose": (.1, 0)}`, or a place in a row, `3`."""

@@ -29,7 +29,7 @@ from palladion.mobject.values import fold
 from .drawn import One
 from .face import ACROSS, AHEAD
 from .form import Turn, leaning
-from .head import ASLANT, Acting, Does, Face, Spot
+from .head import ASLANT, Acting, Does, Face, Spot, held_to
 from .neck import ALONG, BENDS, Stand, UnderJaw
 from .points import Place
 from .reads import Pair, held, hold, place_of, write
@@ -84,7 +84,7 @@ class Head(Acting):
         size, form = math.sqrt(abs(np.linalg.det(s.M))), s.view.form
         self._eyes_at = np.mean([s.place(n, 0.0) for n in ("right eye", "left eye") if n in self._where and seen.index(s) in self._where[n]] or [s.M @ form.centre + s.t], axis=0)
         self._far = BESIDE * 2 * size * float(form.radii[0])
-        ends = (-100.0, 100.0) if any(abs(v.at) > math.pi / 2 + HOLDS for v in seen) else (min(v.at for v in seen) - HOLDS, max(v.at for v in seen) + HOLDS)
+        ends = (-100.0, 100.0) if any(abs(v.at) > math.pi / 2 + HOLDS for v in seen) else tuple(end(held_to(v.at, v.view._edge, HOLDS)[k] for v in seen) for k, end in enumerate((min, max)))
         self._round_by = ends, (-.4, .4)
         self._acts(first.features, {n: e for v in views[::-1] for n, e in v.expressions.items()}, s.M @ form.centre + s.t, size * form.radii, self._eyes_at,
                    max(v.alive for v in views) if alive is None else alive, turn=seen[0].at, nod=float(first.form.view[1]))

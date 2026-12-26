@@ -168,6 +168,19 @@ def along(c: np.ndarray, each: int) -> tuple[np.ndarray, np.ndarray]:
     return at, np.stack([-way[..., 1], way[..., 0]], -1)
 
 
+def beside(points: np.ndarray, line, now) -> np.ndarray:
+    """Points that go with a line through some places as that goes to others: as far beside it as they were, and past its ends as far, so that what is drawn along
+    it keeps its thickness."""
+    (a, n), (b, m) = along(curve(line), 48), along(curve(now), 48)
+    i = np.linalg.norm(points[:, None] - a, axis=2).argmin(1)
+    longer = np.linalg.norm(np.diff(b, axis=0), axis=1) / np.maximum(np.linalg.norm(np.diff(a, axis=0), axis=1), 1e-12)
+    off, turned = points - a[i], lambda v: np.stack([v[:, 1], -v[:, 0]], axis=1)  # the way along, of a normal
+    on, up = (off * turned(n[i])).sum(1), (off * n[i]).sum(1)
+    k = np.where(on < 0, i - 1, i)
+    on = on * np.where((k < 0) | (k >= len(longer)), 1.0, longer[np.clip(k, 0, len(longer) - 1)])
+    return b[i] + on[:, None] * turned(m[i]) + up[:, None] * m[i]
+
+
 class Between(NamedTuple):
     """What lies between two curves that begin and end together, or are closed by straight lines."""
 
@@ -413,10 +426,9 @@ class Features:
 
         off, ink = own - on(rest), self.ink
         if part in self._own:
-            carry = Marks({str(i): p for i, p in enumerate(own)})
             for k, d in enumerate(self._own[part]):
                 at_front = self.form.front(d.points)
-                self._add(part if k == 0 else f"{part} {k}", part, lambda s, v=d.verbs, p=at_front: (v, carry.bent(p, on(s["line"]) + off - own)), shapes, d.colour,
+                self._add(part if k == 0 else f"{part} {k}", part, lambda s, v=d.verbs, p=at_front: (v, beside(p, own, on(s["line"]) + off)), shapes, d.colour,
                           filled=d.filled, line=d.line)
         else:
             self._add(part, part, lambda s: Stroke((on(s["line"]) + off) / narrow, np.array(s["thick"]) * size, to=narrow), shapes, ink.line if ink.brow is None else ink.brow)

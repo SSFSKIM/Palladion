@@ -2330,7 +2330,7 @@ TEST(ViewGroupLayout, ACurveAvoiderUnderTheGroupIsRefused) {
   print(d);
   const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
   ASSERT_EQ(said.size(), 1u) << et::messages(d);
-  EXPECT_EQ(said[0], "ParametricCurve (node 3): a layout item is a Text, an Equation, a Path with path data, a Group of "
+  EXPECT_EQ(said[0], "ParametricCurve[curve] (node 3): a layout item is a Text, an Equation, a Path with path data, a Group of "
                      "those, or a flex or grid container, and this kind is not laid out yet: place it by its transform "
                      "outside the container");
 }

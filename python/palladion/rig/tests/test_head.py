@@ -12,6 +12,8 @@ import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.mobject.tests.test_svg import tool  # noqa: F401  (a fixture: what reads the file)
 from palladion.rig.acting import Act
+from palladion.rig.expressions import EXPRESSIONS
+from palladion.rig.face import BROWS
 
 from .test_figure import FPS, keys, place, values, watched
 
@@ -307,6 +309,29 @@ def test_a_drawn_face_gives_its_features_their_places(tmp_path, tool) -> None:  
     assert np.allclose(f["right brow"].get_center(), at["right-brow"], atol=.03) and f["right brow"].height == pytest.approx(high, abs=.03)  # its own drawing
     f.set("angry")
     assert f["right brow"].get_center()[1] < at["right-brow"][1] - .05
+
+
+@pytest.mark.parametrize("arched", [0, .05, .08])
+def test_a_drawn_brow_keeps_its_own_thickness_in_every_expression(arched) -> None:
+    """As thick along its length as it was drawn, whatever its line does, but where two shapes of it are mixed that turn it far."""
+    x = np.linspace(-1, 1, 9)
+    line = lambda y: [(.38 + .25 * a, .42 + arched * (1 - a * a) + y, 0) for a in x]  # noqa: E731
+    drawn = P.VMobject(fill_color="#402010", fill_opacity=1, stroke_width=0).set_points_as_corners([*line(-.04), *line(.04)[::-1], line(-.04)[0]])
+    f = face(brows={"left": drawn, "right": drawn.copy().flip(about_point=P.ORIGIN)})
+
+    def thick(n: str) -> np.ndarray:
+        """Across the brow at places of its length, of its outline as it was drawn: the lower side first, then back along the upper one."""
+        p = f[n].points[::4, :2]
+        return np.linalg.norm(p[2:7] - p[11:16][::-1], axis=1)
+
+    for n in ("left brow", "right brow"):
+        assert np.allclose(thick(n), .08, atol=.004)
+        for b in BROWS:
+            f.set("calm", brows=b)
+            assert np.all(abs(thick(n) / .08 - 1) < .15), (b, thick(n))
+        for e in EXPRESSIONS:
+            f.set(e)
+            assert thick(n).min() > .06 and thick(n).max() < .1, (e, thick(n))
 
 
 def test_a_brow_drawn_as_a_line_stays_a_line(tmp_path, tool) -> None:  # noqa: F811
