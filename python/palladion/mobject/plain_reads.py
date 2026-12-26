@@ -540,8 +540,8 @@ def _box_groups(h, channel: str) -> list:
 def _box_component(h, channel: str, component: int, groups: list | None = None):
     """Component (0-2 min x, y, z; 3-5 max) of the box of `_box_groups` (`groups`, where the caller has them): what
     the engine's box read of its node, captured where a clip starts from the base, answers."""
-    from .placement import _end
-    from .values import lin_reduce
+    from palladion.mobject.placement import _end
+    from palladion.mobject.values import lin_reduce
 
     if groups is None:
         groups = _box_groups(h, channel)

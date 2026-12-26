@@ -314,8 +314,7 @@ class Cut:
 
     def _capture(self, e):
         from palladion.paint.node import LightPart, light_with
-
-        from .script_state import _contributors, _moves_whole, _placed, _placed_why
+        from palladion.timeline.script_state import _contributors, _moves_whole, _placed, _placed_why
 
         if e.op != X.Op.Read:
             return None

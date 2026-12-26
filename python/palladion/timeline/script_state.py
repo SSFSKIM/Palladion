@@ -283,14 +283,14 @@ def _in_turn(after: list[set], together: list) -> list[list]:
 def _bystander(item) -> bool:
     """Whether a leaf never writes what it names (a narration, a wait, an add, what is only said, its own
     shapes or copies), so nothing else in its play is affected by it."""
-    from palladion.animation import add as _add, remove as _remove
+    import palladion.animation.add as _add
+    import palladion.animation.remove as _remove
     from palladion.animation.indication import Circumscribe, Flash, FocusOn, ShowPassingFlashWithThinningStrokeWidth
     from palladion.animation.specialized import Broadcast
     from palladion.layout.avoidance import Rechoose
     from palladion.mobject.animate import AnimationBuilder
     from palladion.narration.narration import Narration
-
-    from .animation import Hold, Wait
+    from palladion.timeline.animation import Hold, Wait
 
     if type(item) is AnimationBuilder and not item._layout_calls and item._said() and not any(
             v._ops or v._paint or v._values or v.__dict__.get("_cast_ends") for v in item._views.views.values()):
@@ -712,9 +712,11 @@ class ScriptState:
         """Keeps what `values`, which the film holds, read, and what that follows in turn."""
         from palladion.expr.containers import expressions
 
-        from .presence import _read_targets, _stated_exprs, _subtree
-
         exprs = expressions(values, [])
+        if not exprs:
+            return
+        from palladion.timeline.presence import _read_targets, _stated_exprs, _subtree
+
         while exprs:
             targets = _read_targets([e for e in exprs if id(e) not in self._walked])
             self._walked.update(map(id, exprs))
@@ -736,7 +738,7 @@ class ScriptState:
         from palladion.mobject.samples import AlongSamples
         from palladion.mobject.tracker import ValueTracker
 
-        from .presence import _stated_exprs, _subtree
+        from palladion.timeline.presence import _stated_exprs, _subtree
 
         reach, cold = _reach_uncompiled(subjects)
         for h in reach:
@@ -928,10 +930,9 @@ class ScriptState:
         occupant, transitively, even within the same Succession.
         """
         from palladion.morph.transform import ReplacementTransform
-
-        from .lens import can_project_slots, slot_sources
-        from .owners import SequentialSlots
-        from .scenelist import ManimRaises, Unmodelled
+        from palladion.timeline.lens import can_project_slots, slot_sources
+        from palladion.timeline.owners import SequentialSlots
+        from palladion.timeline.scenelist import ManimRaises, Unmodelled
 
         item = leaf.item
         self._introduced(item)
@@ -1064,10 +1065,12 @@ class ScriptState:
     def _fits(self, acting, order) -> dict:
         """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.
         Gives those that another animation of the play may come before, `{id(its fits): that one}`."""
+        out = {}
+        if not any("_placed_in" in vars(leaf.item) for leaf in acting):
+            return out
         from palladion.layout import moving_in
         from palladion.mobject.membership import reachable
 
-        out = {}
         for leaf in acting:
             if not (placed := vars(leaf.item).get("_placed_in")):
                 continue
@@ -1083,11 +1086,11 @@ class ScriptState:
         return out
 
     def _fits_now(self, leaf, waiting: dict) -> None:
-        from palladion.layout import moving_in
-
         first = waiting.pop(id(vars(leaf.item).get("_placed_in")), None)
         if first is None:
             return
+        from palladion.layout import moving_in
+
         if leaf.tangle is not None:
             moving_in.refuse_changed(leaf.item, leaf.tangle[0].item, known=False)
         moving_in.check(self, leaf.item, first.item)
@@ -1193,13 +1196,13 @@ class ScriptState:
         """The camera's frame at the end of `play`: each of its animations in time order."""
         from palladion.plot.camera import FrameAnimation
 
-        from .order import Order
-        from .view import frame_of
-
         moves = [leaf for leaf in leaves if isinstance(leaf.item, FrameAnimation)]
         self._framing = bool(moves)
         if not moves or self.frame_unknown is not None:
             return
+        from .order import Order
+        from .view import frame_of
+
         order = Order(play, self._scene().core, self.assumed) if len(moves) > 1 else None
         left, (centre, height) = moves, self.frame or frame_of(self._scene())
         while left:
@@ -1634,15 +1637,14 @@ class ScriptState:
         """`item`'s leaves in Manim's order, each with its decision. `end`: the progress a
         `ChangeSpeed` holding the leaf leaves it at (its own rate function remapped).
         `place`: the group or wrapper whose clock `item` is on, where it has none of its own."""
-        from palladion.animation import updaters as _updaters
+        import palladion.animation.updaters as _updaters
         from palladion.animation.indication import (Circumscribe, Flash, ShowPassingFlashWithThinningStrokeWidth)
         from palladion.animation.specialized import Broadcast
         from palladion.animation.speedmodifier import ChangeSpeed
         from palladion.mobject.animate import AnimationBuilder
-
-        from .animation import Parallel, Sequential
-        from .composition import AnimationGroup, Succession
-        from .order import compiled
+        from palladion.timeline.animation import Parallel, Sequential
+        from palladion.timeline.composition import AnimationGroup, Succession
+        from palladion.timeline.order import compiled
 
         here = item if place is None else place
 
@@ -1758,7 +1760,9 @@ class ScriptState:
         `test_a_read_after_a_proved_play_answers_the_releases_end_state` where it answers and
         of `test_a_read_after_a_play_off_the_list_is_refused_where_the_read_is_wrong` where it
         is refused. A leaf no entry takes is unknown."""
-        from palladion.animation import add as _add, do as _do, remove as _remove
+        import palladion.animation.add as _add
+        import palladion.animation.do as _do
+        import palladion.animation.remove as _remove
         from palladion.animation.creation import Create, DrawBorderThenFill, ShowIncreasingSubsets, Write
         from palladion.animation.fading import FadeIn, FadeOut
         from palladion.animation.follows import Follows
@@ -1781,8 +1785,7 @@ class ScriptState:
         from palladion.plot.bars import GrowBars
         from palladion.tex.changing import ChangeDecimalToValue
         from palladion.three_d.motion import ModelMotion
-
-        from .animation import Hold, Wait
+        from palladion.timeline.animation import Hold, Wait
 
         kind = type(item)
         # Nothing to end: a wait, an add (on screen as it stands), a statement between plays

@@ -294,10 +294,16 @@ class TipableVMobject(VMobject):
 
     # -- checking for, removing and reading tips ---------------------------------------
     def has_tip(self) -> bool:
-        return hasattr(self, "tip") and self.tip in self
+        return self._may_have("tip") and hasattr(self, "tip") and self.tip in self
 
     def has_start_tip(self) -> bool:
-        return hasattr(self, "start_tip") and self.start_tip in self
+        return self._may_have("start_tip") and hasattr(self, "start_tip") and self.start_tip in self
+
+    def _may_have(self, name: str) -> bool:
+        """False only where `hasattr` would be, which costs more: a name missed is looked for among Manim's idioms."""
+        cls = type(self)
+        return (name in self.__dict__ or "_real" in self.__dict__ or hasattr(cls, name)
+                or getattr(cls, "__getattr__", None) is not getattr(TipableVMobject, "__getattr__", None))
 
     def pop_tips(self) -> VGroup:
         start, end = self.get_start_and_end()
@@ -670,8 +676,9 @@ class Ellipse(Circle):
     @classified(expression=("width", "height"))
     def __init__(self, width: float = 2, height: float = 1, **kwargs) -> None:
         super().__init__(**kwargs)
-        self.stretch_to_fit_width(width)
-        self.stretch_to_fit_height(height)
+        if not self._size_at_once(width, height):
+            self.stretch_to_fit_width(width)
+            self.stretch_to_fit_height(height)
 
 
 class AnnularSector(Arc):

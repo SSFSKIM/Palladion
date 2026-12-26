@@ -244,7 +244,7 @@ def undrawn_field(handle, prop):
 
 def drawn(handle) -> list:
     """The objects `handle` stands for in the order things are drawn in: itself, or a group's members."""
-    from .membership import members_now
+    from palladion.mobject.membership import members_now
 
     out = [] if handle.node is None else [handle]
     if not handle._owns_members():

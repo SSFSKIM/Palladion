@@ -478,9 +478,14 @@ class OwnTime:
         vars(node)[self.name] = e
 
 
+_SHARED = frozenset((float, int, str, bool, type(None), Expr))
+
+
 def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included, and its captured outlines; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
+    if type(v) in _SHARED:
+        return v
     if isinstance(v, np.ndarray):
         return v.copy() if v.flags.writeable else v  # one nobody writes (a picture's pixels) is shared
     if isinstance(v, list):
@@ -490,7 +495,7 @@ def _copied_value(v):
     if isinstance(v, set):
         return set(v)
     if isinstance(v, tuple) and type(v) is tuple:
-        return tuple(_copied_value(x) for x in v)
+        return tuple([_copied_value(x) for x in v])
     return replace(v) if isinstance(v, Captured) else v
 
 
@@ -847,8 +852,10 @@ class Node:
         bake's call (`_STEPPING`), refused by name: the frame's value is `current`'s."""
         if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(self, prop, "reads the base of")
-        p = self._prop(prop)
-        v = self._props.get(p.pid, UNSET[p.pid])
+        p = _PROPS.get((type(self), prop)) or self._prop(prop)
+        v = self._props.get(p.pid)
+        if v is None:
+            v = UNSET[p.pid]
         if isinstance(v, FromCurrent):
             return v
         return v[0] if p.components == 1 else Components(v)
@@ -888,8 +895,11 @@ class Node:
         does not state it: the same object until the next write, which replaces it, so a
         later write of equal numbers is told apart from it by identity. `base` gives the
         value as a new object, and the unset value where this gives None."""
-        p = self._prop(prop)
-        return self._props.get(p.pid)
+        return self._props.get((_PROPS.get((type(self), prop)) or self._prop(prop)).pid)
+
+    def stored_place(self) -> list:
+        """`stored` of each property that says where the node stands and how it is turned and sized."""
+        return [self._props.get(pid) for pid in _PLACED]
 
     def stated_properties(self) -> dict[str, object]:
         """The properties the node states (authored on it), by name, each as `stored` gives it: a new
@@ -1511,6 +1521,8 @@ POINTS_TAKEN = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo
 def _path_verbs(verbs) -> np.ndarray:
     """Verbs as bytes. Each entry as given, compared in its own type before the narrowing (256 is not MoveTo, 1.99 not
     LineTo): real integral values only, no bool; and the first of them a MoveTo."""
+    if type(verbs) is list and not verbs:
+        return np.zeros(0, np.uint8)
     items = verbs if isinstance(verbs, np.ndarray) or np.ndim(verbs) == 0 else list(verbs)
     raw = np.asarray(items)
     if raw.dtype.kind not in "iuf" or (
@@ -2714,6 +2726,8 @@ class Density(Node):
 
 
 def _array(values, dtype, what: str) -> np.ndarray:
+    if type(values) is list and not values:  # a path as it is made
+        return np.zeros(0, dtype)
     a = meshes.as_array(values, 2)
     if a.dtype.kind not in "iufcmb":  # numbers (of time, too) and bools
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
