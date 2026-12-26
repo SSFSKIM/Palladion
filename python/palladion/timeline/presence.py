@@ -754,6 +754,8 @@ class PresenceMixin:
                     for n in self._nodes_at(item, h):
                         deferred.setdefault(id(n), []).append((item, group))
                 introduce(h, item, end_iv, "end", end_order, source or whose, stays=source is None and whose is not None)
+            if named is not None and of(item, "replaces") and not of(item, "introduces_at_end"):  # over, and nothing comes on
+                named.events.append((_Event(0.0, end_iv, "end", item, end_order), "takes", (item, "end", [], [], False)))
             for h in of(item, "removes"):
                 remove(h, item, end_iv, end_order)
                 if isinstance(item, Remove):  # Manim's `scene.remove`, from both its lists
