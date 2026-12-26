@@ -49,7 +49,7 @@ struct TracedFrame {
     uint steps;            // how many of `moment` there are, each for as many samples
     float guided;          // of the ways that aren't a lobe's, the share that goes where others found light
     float wide;            // a cell's side, in pixels at its distance
-    uint pad;
+    uint tried;            // for trials
     float4 background;     // display-linear, as what is shown as written is: linear sRGB; all light is linear Rec. 2020 (light_colour.slang)
     TracedMoment moment[8];
 };
@@ -319,7 +319,9 @@ bool follow(inout Walk w) {
     if (all > 0.0) {
         const float2 place = w.path.numbers.pair(at + 2u);
         const LampWay to = lampWay(lamps[which], m.from, place);
-        const Sends sends = sendsAlong(ways, guide, to.way);
+        Sends sends = sendsAlong(ways, guide, to.way);
+        if ((f->tried & 1u) != 0u && w.step != 0u) sends.mirrored = 0.0;
+        if ((f->tried & 2u) != 0u && w.step != 0u) sends.matte = 0.0;
         const float3 sent = sends.of(lamps[which]) * to.radiance;
         if (any(sent != 0.0)) {
             const float share = brought / all;
@@ -347,6 +349,8 @@ bool follow(inout Walk w) {
         w.found.light += w.part * sends.of(lamps[k]) * light, w.ahead += lightLuminance(light);
     }
     w.part *= 1.0 - m.shut, w.glint = w.part * sends.mirrored, w.part *= sends.light();
+    if ((f->tried & 4u) != 0u) w.part -= w.glint, w.glint = 0.0;
+    if ((f->tried >> 8u) != 0u && w.step + 1u >= f->tried >> 8u) return false;
     const float most = max(w.part.r, max(w.part.g, w.part.b));
     if (!(most > 0.0)) return false;
     if (w.step >= 2u && most < 1.0) {

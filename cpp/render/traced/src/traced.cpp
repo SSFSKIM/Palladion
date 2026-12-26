@@ -258,7 +258,7 @@ void put(const CpuContext& c) {
   std::memcpy(&f.seed, n.params[kViewHash].hash.bytes.data(), sizeof f.seed);
   f.has = (n.inputs[Casters].empty() ? 0 : 1) | (n.inputs[Veils].empty() ? 0 : 2) | (n.params[kShown].u ? 4 : 0);
   std::ranges::copy(background_of(*d.view), f.background);
-  f.guided = tried("PLD_GUIDED", .7f), f.wide = tried("PLD_GUIDE_WIDE", 32);
+  f.guided = tried("PLD_GUIDED", .7f), f.wide = tried("PLD_GUIDE_WIDE", 32), f.none = U(tried("PLD_TRIED", 0));
 
   const auto steps = steps_of(d);
   const U all = U(scene::scene3_steps(d));
