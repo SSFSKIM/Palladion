@@ -85,6 +85,7 @@ DIGESTS = {
         "midpoint": "4f3eef401af32468f4fab1446cb47124b7c1c89822b082f239a32ffbfa024437",
         # The cells that come on after the formula are over it by their paint ranks; they share no pixel.
         "odd_sum": "39d174919237849a083736d6b2ad4647be4296a3ee60082cdc62733ef9d0e710",
+        "plate": None, "open_sea": None,  # their shaders' code, which follows the interface, is in the wire, and numpy's transforms
         "disc_method": None,  # its solids' points are NumPy's sines, whose last bits follow the host's CPU
     },
 }

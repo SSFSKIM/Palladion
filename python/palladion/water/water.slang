@@ -140,20 +140,38 @@ struct Before : IDataPasses {
         return float4(a + float2(-b.y, b.x), c);
     }
 };
-// The boxes with their smaller copies: level l of all of them in rows of their own below, each half as large.
+// How much a squeeze narrows the water across the way in which it does so most; of several together it is no less than their sum.
+float narrowest(float3 q) { return 0.5 * (q.x + q.y) - sqrt(0.25 * (q.x - q.y) * (q.x - q.y) + q.z * q.z); }
+// The boxes with their smaller copies: level l of all of them in rows of their own below, each half as large. The fourth number
+// is a place's narrowest; in the newest moment's box the least of it that the place and the next ones had at any moment, by
+// which most of the sea is seen to have no foam at one glance.
 struct BeforeCopies : IDataPasses {
     struct Params { Tex2D boxes; };
     typealias Texel = float4;
     static int top(int l, int whole) { return 2 * whole - (2 * whole >> l); }
-    static int passes(Params p, int2 extent) { return 7; }
+    static int passes(Params p, int2 extent) { return 8; }
     static float4 eval(Params p, uint2 xy, uint2 extent, Pass pass, Texels<float4> before, uint seed) {
         const int2 q = int2(xy);
         const int l = pass.index, whole = int(extent.y) / 2;
-        if (pass.first) return q.y < whole ? p.boxes.Load(int3(q, 0)) : float4(0.0);
+        if (pass.first) {
+            const float3 s = q.y < whole ? p.boxes.Load(int3(q, 0)).xyz : float3(0.0);
+            return float4(s, narrowest(s));
+        }
+        if (pass.last) {
+            int of = 0;
+            while (of < 6 && q.y >= top(of + 1, whole)) ++of;
+            const int size = kBox >> of, begins = top(of, whole);
+            float4 o = before.load(q);
+            if (q.x >= size || q.y >= begins + (whole >> of)) return o;
+            const int2 corner = int2(0, begins + (q.y - begins) / size * size), at = q - corner;
+            for (int k = 0; k < 4 * kMoments; ++k) o.w = min(o.w, before.load(corner + int2((k >> 2) * size, 0) + ((at + int2(k & 1, k >> 1 & 1)) & (size - 1))).w);
+            return o;
+        }
         const int2 t = q - int2(0, top(l, whole));
         if (t.y < 0 || t.y >= (whole >> l) || t.x >= (int(extent.x) >> l)) return before.load(q);
         const int2 up = int2(0, top(l - 1, whole)) + 2 * t;
-        return 0.25 * (before.load(up) + before.load(up + int2(1, 0)) + before.load(up + int2(0, 1)) + before.load(up + 1));
+        const float3 s = 0.25 * (before.load(up) + before.load(up + int2(1, 0)) + before.load(up + int2(0, 1)) + before.load(up + 1)).xyz;
+        return float4(s, narrowest(s));
     }
 };
 
@@ -290,9 +308,10 @@ struct Water : ISurfaceMaterial {
                             c * z * (s.z - s.w) + (c * c - z * z) * m.w);
     }
 
-    // The squeeze a number of moments ago, over a place `width` wide.
-    static float3 squeezed(Params p, float2 x, int ago, float width) {
-        float3 q = 0.0;
+    // The squeeze a number of moments ago, over a place `width` wide; -1: in the fourth number no more than what it was at the
+    // narrowest at any of them.
+    static float4 squeezed(Params p, float2 x, int ago, float width) {
+        float4 q = 0.0;
         for (int i = 0; i < kFolding; ++i) {
             const int of = i == 3 ? 4 : i;
             const float L = p.lengths[of];
@@ -300,16 +319,19 @@ struct Water : ISurfaceMaterial {
             const float2 turn = p.turns[of];
             const int level = clamp(int(log2(max(width * float(kBox) / L, 1.0)) + 0.5), 0, 6), size = kBox >> level;
             const float2 g = frac(into(x, turn) / L) * float(size) - 0.5 + 0.5 / float(1 << level), w = frac(g);
-            const int2 b = int2(floor(g)), corner = int2(ago * size, BeforeCopies.top(level, kFolding * kBox) + i * size);
+            const int2 b = int2(floor(g)), corner = int2(max(ago, 0) * size, BeforeCopies.top(level, kFolding * kBox) + i * size);
             const int m = size - 1;
+            if (ago < 0) {
+                q.w += p.past.Load(int3(corner + (b & m), 0)).w;
+                continue;
+            }
             const float4 s = lerp(lerp(p.past.Load(int3(corner + (b & m), 0)), p.past.Load(int3(corner + ((b + int2(1, 0)) & m), 0)), w.x),
                                   lerp(p.past.Load(int3(corner + ((b + int2(0, 1)) & m), 0)), p.past.Load(int3(corner + ((b + 1) & m), 0)), w.x), w.y);
             const float c = turn.x, z = turn.y;
-            q += float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
+            q.xyz += float3(c * c * s.x + z * z * s.y - 2.0 * c * z * s.z, z * z * s.x + c * c * s.y + 2.0 * c * z * s.z, c * z * (s.x - s.y) + (c * c - z * z) * s.z);
         }
         return q;
     }
-    static float least(float3 q) { return 1.0 + 0.5 * (q.x + q.y) - sqrt(0.25 * (q.x - q.y) * (q.x - q.y) + q.z * q.z); }
 
     // How much foam lies on a place `width` wide, and how young it is: what folded at a moment before, thinner with its age. Of
     // folds narrower than the place the variance alone is known, and so the share of it that lies below the fold.
@@ -323,13 +345,15 @@ struct Water : ISurfaceMaterial {
             lost += lerp(p.squeeze_lost[a][i], p.squeeze_lost[a + 1][i], level - float(a));
         }
         const float soft = sqrt(p.foam.y * p.foam.y + lost) * 1.6;
+        const float lowest = 1.0 + squeezed(p, x, -1, width).w;
+        if (lowest >= p.foam.x + soft) return 0.0;  // it has not folded at all
         float prev = 0.0, a = 0.0, b = 0.0;
         float2 all = 0.0;
         for (int m = -2; m < kMoments - 2; ++m) {
-            const float c = least(squeezed(p, x, m + 2, width));
+            const float c = 1.0 + narrowest(squeezed(p, x, m + 2, width).xyz);
             for (int k = 0; k < 3 && m >= 0; ++k) {
                 const float w = float(k) / 3.0;
-                const float v = a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev))));
+                const float v = max(a + w * (0.5 * (b - prev) + w * (prev - 2.5 * a + 2.0 * b - 0.5 * c + w * (1.5 * (a - b) + 0.5 * (c - prev)))), lowest);
                 const float age = p.clock.x + (float(m) - 1.0 + w) * p.clock.y;
                 const float left = saturate(1.0 - age / (float(kMoments - 3) * p.clock.y)) * saturate(1.0 + age / (0.4 * p.clock.y));
                 // A strong fold throws up much foam, which stays long; a slight one a little, gone at once.

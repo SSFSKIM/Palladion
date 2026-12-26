@@ -55,12 +55,15 @@ TEST(Package, Times) {
   source::Parts parts;
   const U steps = number(4, 1);
   parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = source::brought_by(scene).rows;
+  bool compiled = false;
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     choose(preset, group);
+    if (compiled) s.expr_evaluator = schema::ExprEvaluator::Kernel;
     const char* const mirror = std::getenv("MIRROR");
     for (auto& line : preset.class_preferences) {
+      if (compiled && line->node == graph::kExprSurface) line->implementations = {std::string(graph::expr_group(s.expr_evaluator))};
       if (mirror && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {mirror};
       if (line->node != graph::kRecord) continue;
       if (const char* const beside = std::getenv("BESIDE"); beside && std::string_view(beside) == "0") line->implementations.clear();
@@ -68,8 +71,9 @@ TEST(Package, Times) {
     }
   };
   loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", change, parts);
-  if (const auto shaders = source::brought_by(scene).shaders) {
-    job.registry = source::add_shaders(*job.registry, shaders);
+  if (const auto brought = source::brought_by(scene); true) {  // its own shaders, and its surfaces' formulas compiled
+    job.registry = source::add_kernels(*job.registry, brought.formulas), compiled = true;
+    if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
     job.preset = source::make_preset("preview", *job.registry, *dev, change);
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
   }

@@ -554,9 +554,10 @@ def begin(scene) -> None:
         return
     scene.camera._posed = True
     ours = here[0]._story.kept.get("sky")
+    stands = any(isinstance(n, Surface) and n.casts_shadows for m in shown if m.node is not None for n, _ in lighting.preorder(m.node))
     if scene.sky is not None and scene.sky is not ours:
         if isinstance(scene.sky, Sky):
-            scene.sky._over_water()
+            scene.sky._over_water(stands)
         return
     lit = any(isinstance(n, Light) for m in shown if m is not ours and m.node is not None for n, _ in lighting.preorder(m.node))
     if lit and ours is not None:
@@ -566,7 +567,7 @@ def begin(scene) -> None:
         # A background that the script has said stays what one sees behind the water.
         scene.sky = here[0]._story.once("sky", lambda: ClearSky(clouds=.35, haze=1.5, seen=not scene._own_background))
     if isinstance(scene.sky, Sky):
-        scene.sky._over_water()
+        scene.sky._over_water(stands)
 
 
 def place(scene) -> None:

@@ -96,13 +96,13 @@ class Sky(Owner):
     about light. `P.Scene(sky="#9db8d8")` is a clear one of that colour, paler towards the horizon.
 
     `casts_shadows=True`: things keep its light from what is near them, and what is polished mirrors the things about it.
-    Where nothing is said it is so in a scene with water in it."""
+    Where nothing is said it is so where things stand in water."""
 
     _unit = 1.0  # what strength 1 is as the node's Illuminance
 
     def __init__(self, color, *, strength=1.0, casts_shadows: bool | None = None, key: str | None = None):
         node = Light(kind="sky", color=_color(color), casts_shadows=casts_shadows, key=key, type_name="Sky")
-        self._casts = casts_shadows
+        self._says_casts = casts_shadows
         over, horizon = (np.array([float(v) for v in getattr(node, name)]) for name in ("color", "horizon"))
         on_a_floor = float(math.pi * (2 * over + horizon) / 3 @ sky_suns.LUMINANCE)
         if not on_a_floor > 0:
@@ -111,10 +111,10 @@ class Sky(Owner):
         super().__init__(node)
         self.strength = strength
 
-    def _over_water(self) -> None:
+    def _over_water(self, stands: bool) -> None:
         """Half of what one sees of water is what it mirrors, and that hangs in the air without the things that stand in it."""
-        if self._casts is None:
-            self.node.casts_shadows = True
+        if self._says_casts is None:
+            self.node.casts_shadows = stands  # what `stands` in it
 
     @property
     def strength(self):
@@ -190,7 +190,7 @@ class SkyPicture(Sky):
             sun.illuminance = node.read("illuminance") * bright
             sun.color = tuple(node.read("color", k) * (c / bright) for k, c in enumerate(s.light))
             lamps.append(_Sun(sun))
-        self._said, self._casts = _color("#ffffff"), casts_shadows
+        self._said, self._says_casts = _color("#ffffff"), casts_shadows
         Owner.__init__(self, node, *lamps)
         self.strength, self.turn = strength, turn
         if color is not None:
