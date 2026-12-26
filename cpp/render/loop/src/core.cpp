@@ -738,7 +738,7 @@ void Core::makeAhead(std::uint32_t stream) {
       std::erase_if(x.makes, [&](Key k) {
         const auto c = claims_.find(k);
         if (c != claims_.end() && c->second.state != ClaimState::Failed && c->second.state != ClaimState::Abandoned) return true;
-        return makerBefore(stream, st.asked, k) != nullptr;
+        return m.making.contains(k);  // for a frame before it
       });
       if (x.makes.empty()) continue;
       Position q;
@@ -749,6 +749,7 @@ void Core::makeAhead(std::uint32_t stream) {
       q.wants.insert(q.wants.end(), x.reads.begin(), x.reads.end());
       std::ranges::sort(q.wants);
       q.makes = std::move(x.makes);
+      for (const Key k : q.makes) m.making.emplace(k, std::uint32_t(m.positions.size()));
       m.positions.push_back(std::move(q));
       roomChanged();
       if (p.set) nameSet(*st.madeBy, std::uint32_t(m.positions.size()) - 1, sets_.at(p.set).of);
@@ -778,9 +779,8 @@ const Core::Position* Core::makerBefore(std::uint32_t stream, std::uint32_t pos,
   const Stream& frames = streams_[t.stream];
   if (!frames.madeBy) return nullptr;
   const Stream& m = streams_[*frames.madeBy];
-  for (std::uint32_t i = m.head; i < m.positions.size() && (t.frame ? m.positions[i].of <= pos : i < pos); ++i)
-    if (const Position& q = m.positions[i]; !q.committed && std::ranges::binary_search(q.makes, key)) return &q;
-  return nullptr;
+  const auto it = m.making.find(key);
+  return it != m.making.end() && (t.frame ? m.positions[it->second].of <= pos : it->second < pos) ? &m.positions[it->second] : nullptr;
 }
 
 void Core::close(std::uint32_t stream, std::uint32_t pos, End end, AttemptId by) {
@@ -790,6 +790,7 @@ void Core::close(std::uint32_t stream, std::uint32_t pos, End end, AttemptId by)
   ++m.committed;
   unnameSet(stream, pos);
   p.wants.clear();
+  for (const Key k : p.makes) m.making.erase(k);
   p.makes.clear();
   p.holdNoLoan.clear();
   p.bindWait = 0;
@@ -1957,11 +1958,12 @@ void Core::onInstantiated(const Event& e) {
     }
     return;
   }
-  // What its walk did without is left to who wants it: nobody is to wait for this one to make it.
-  if (streams_[a->stream].makesFor)
-    std::erase_if(streams_[a->stream].positions[a->pos].makes, [&](Key k) {
+  // What it is not making after its walk is left to who wants it: what the walk did without, and what another makes, who may
+  // yet give it up. Nobody is to wait for this one to make it.
+  if (Stream& m = streams_[a->stream]; m.makesFor)
+    std::erase_if(m.positions[a->pos].makes, [&](Key k) {
       const auto c = claims_.find(k);
-      return c == claims_.end() || c->second.state == ClaimState::Failed || c->second.state == ClaimState::Abandoned;
+      return (c == claims_.end() || c->second.producer != a->id) && m.making.erase(k);
     });
   Round r;
   for (const UnitSpec& s : e.units) {

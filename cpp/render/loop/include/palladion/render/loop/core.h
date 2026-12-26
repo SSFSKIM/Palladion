@@ -1305,6 +1305,7 @@ class Core {
     // made ahead of them, in order. The positions that make are in the order of their frames.
     std::optional<std::uint32_t> makesFor, madeBy;
     std::uint32_t asked = 0;
+    std::map<Key, std::uint32_t> making;  // of a stream that makes: what its open positions are to make, each by one of them
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
     std::vector<Surf> surfaces;

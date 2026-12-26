@@ -1535,11 +1535,24 @@ WorldConfig aheadTwoJobs() {
   w.jobs.push_back(k);
   return w;
 }
+// ahead/taken: an edit takes one of the two products over while two frames wait for it, and is cancelled at any point. The
+// frames wait for whoever makes it, and go on, without walking again and again.
+WorldConfig aheadTaken() {
+  WorldConfig w = aheadOfAll("taken", 2, 2);
+  for (PositionPlan& p : w.jobs[0].positions) p.reads = p.ahead[0].makes = {kK, kK + 1};
+  w.products[kK + 1] = UnitPlan{};
+  JobPlan e = editJob(2, 1, 1, true);
+  e.positions[0].reads = {kK};
+  w.jobs.push_back(e);
+  w.jobCancels = 1, w.cancelOnly = 2;
+  w.walksAtMost = 4;
+  return w;
+}
 // ahead/stopped: the job is cancelled at any point. ahead/open: its stream grows, and ends, at any. ahead/starts: a later
-// shot's first frame goes ahead of the frames before it, and so does what is made ahead of it; what is made for the frames
-// behind it waits for its verdict as they do. ahead/enough: what is made ahead counts in what keeps the GPU busy.
+// shot's first frame goes ahead of the frames before it; what is made for the frames behind it waits for its verdict as they
+// do. ahead/starts/own: that frame needs something made for it too, which goes ahead with it. ahead/enough: what is made ahead counts in what keeps the GPU busy.
 WorldConfig aheadBounds(const std::string& what) {
-  WorldConfig w = what == "enough" ? ahead(what, 3, 8) : aheadOfAll(what, what == "stopped" ? 2 : 3, 6);
+  WorldConfig w = what == "enough" ? ahead(what, 3, 8) : aheadOfAll(what, what == "stopped" || what == "starts/own" ? 2 : 3, 6);
   JobPlan& j = w.jobs[0];
   if (what == "stopped") w.jobCancels = 1;
   if (what == "open") j.spec.streams[0].open = true, j.spec.streams[0].positions = 1, j.positions.pop_back();
@@ -1547,6 +1560,11 @@ WorldConfig aheadBounds(const std::string& what) {
     j.spec.streams[0].starts = {0, 1};
     j.positions[1].reads = {}, j.positions[1].ahead = {};
     j.positions[2].reads = {kK + 1}, j.positions[2].ahead[0].makes = {kK + 1};
+  }
+  if (what == "starts/own") {
+    j.spec.streams[0].starts = {0, 1};
+    j.positions[1].reads = j.positions[1].ahead[0].makes = {kK + 1};
+    w.products[kK + 1] = UnitPlan{};
   }
   if (what == "enough") {
     w.core.untold = w.begunAtMost = 2;
@@ -1556,12 +1574,17 @@ WorldConfig aheadBounds(const std::string& what) {
   return w;
 }
 TEST(Ahead, Bounds) {
-  for (const WorldConfig& w : {aheadTwoJobs(), aheadBounds("stopped"), aheadBounds("open"), aheadBounds("starts"), aheadBounds("enough")}) {
+  for (const WorldConfig& w : {aheadTwoJobs(), aheadBounds("stopped"), aheadBounds("open"), aheadBounds("starts"), aheadBounds("starts/own"), aheadBounds("enough")}) {
     const Result r = run(w);
     ASSERT_TRUE(r.ok) << r.violation;
     expectComplete(r);
     if (w.name != "ahead/stopped") EXPECT_EQ(r.witness.ends, std::set<std::string>{w.jobs.size() > 1 ? "none;none;" : "none;"}) << w.name;
   }
+}
+TEST(Ahead, AnEditThatTakesOneOverMayBeCancelled) {
+  const Result r = run(aheadTaken());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
 }
 TEST(Mutant, WalksBeforeMade) { expectRed(aheadRecords(false), Mutation::WalksBeforeMade, "ahead"); }
 TEST(Mutant, MakesForItsMaker) { expectRed(aheadChain("one", 1), Mutation::MakesForItsMaker, "progress"); }
