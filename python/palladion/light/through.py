@@ -69,32 +69,41 @@ class _Screen(Layer):
         self.soft = SOFT if soft is None else _number("how soft its edge is", soft)
 
 
-def stood(root, lamp, screen: _Screen) -> FormCaster:
-    """What takes the light of a lamp for a screen of it, whose picture is put where it throws on the page, as the film begins, just what is drawn."""
-    from palladion.rig.reads import as_it_begins
+class Stood:
+    """A screen where it stands before a lamp: put where it throws on the page, as the film begins, just what is drawn."""
 
-    points = screen.get_all_points()[:, :2]
-    points = np.array([[as_it_begins(v) if isinstance(v, Expr) else float(v) for v in p] for p in points])
-    wide = np.ptp(points, 0) if len(points) else np.ones(2)
-    x, y, z = (as_it_begins(v) if isinstance(v, Expr) else float(v) for v in lamp._lamp.base("translation"))
-    if not lamp.far:
-        a, b, c, d, e, f = _paint._scene_from_local(lamp.node)
-        x, y = a * x + c * y + e, b * x + d * y + f
-    if z <= 0:
-        raise SceneInvalid("what a lamp shines through stands between it and the picture, and as the film begins this one isn't before the picture", lamp.node.site)
-    root.add(picture := SoftPicture(screen.node, tinted=True))
-    if lamp.far:
-        away = float(max(wide)) if screen.away is None else screen.away
-        picture.translation = (x / z * away, y / z * away, 0.0)
-    else:
-        away = z / 2 if screen.away is None else screen.away
-        if away >= z:
-            raise SceneInvalid(f"what a lamp shines through stands between it and the picture: away={away:g} is not less than the lamp's front={z:g}", lamp.node.site)
-        small = 1 - away / z
-        picture.translation, picture.scale = (x * (1 - small), y * (1 - small), 0.0), (small, small, 1.0)
-    soft = screen.soft * _thick(points, screen)
-    picture.blur_sigma = (soft / 2, soft / 2)
-    return FormCaster(screen.node, picture=picture, height=away, lamp=lamp._lamp, inverse=screen.word == "through")
+    def __init__(self, root, lamp, screen: _Screen):
+        from palladion.rig.reads import as_it_begins
+
+        points = screen.get_all_points()[:, :2]
+        points = np.array([[as_it_begins(v) if isinstance(v, Expr) else float(v) for v in p] for p in points])
+        x, y, z = (as_it_begins(v) if isinstance(v, Expr) else float(v) for v in lamp._lamp.base("translation"))
+        if not lamp.far:
+            a, b, c, d, e, f = _paint._scene_from_local(lamp.node)
+            x, y = a * x + c * y + e, b * x + d * y + f
+        if z <= 0:
+            raise SceneInvalid("what a lamp shines through stands between it and the picture, and as the film begins this one isn't before the picture", lamp.node.site)
+        if lamp.far:
+            self.away = screen.away if screen.away is not None else float(np.ptp(points, 0).max()) if len(points) else 1.0
+            self.at, self.size = (x / z * self.away, y / z * self.away), 1.0
+        else:
+            self.away = z / 2 if screen.away is None else screen.away
+            if self.away >= z:
+                raise SceneInvalid(f"what a lamp shines through stands between it and the picture: away={self.away:g} is not less than the lamp's front={z:g}", lamp.node.site)
+            self.size = 1 - self.away / z
+            self.at = x * (1 - self.size), y * (1 - self.size)
+        self.root, self.lamp, self.screen, self.made = root, lamp, screen, {}
+        self.soft = screen.soft * _thick(points, screen) / 2  # a Gaussian's width
+
+    def takes(self, high: float) -> FormCaster:
+        """What takes the light from something `high` over the page: the farther that is from the screen, the softer the light's edge is on it."""
+        far = round(max(1 - high / self.away, .1), 2) if self.away > 0 else 1.0
+        if far not in self.made:
+            self.root.add(picture := SoftPicture(self.screen.node, tinted=True))
+            picture.translation, picture.scale = (*self.at, 0.0), (self.size, self.size, 1.0)
+            picture.blur_sigma = (self.soft * far,) * 2
+            self.made[far] = FormCaster(self.screen.node, picture=picture, height=self.away, lamp=self.lamp._lamp, inverse=self.screen.word == "through")
+        return self.made[far]
 
 
 def _thick(points: np.ndarray, screen: _Screen) -> float:

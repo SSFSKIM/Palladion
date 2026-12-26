@@ -55,11 +55,12 @@ def test_a_window_is_drawn_where_its_light_falls(shaded) -> None:
     scene = P.Scene()
     scene.add(wall, man)
     (window, bars), (again,) = shaded(scene, man, wall)
-    assert window.inverse and not bars.inverse and window.lamp is far._lamp and bars.lamp is near._lamp and again == window
+    assert window.inverse and not bars.inverse and window.lamp is far._lamp and bars.lamp is near._lamp and again.node is window.node
     assert window.height == 2 and bars.height == .5  # as far as it is wide; as it was said
     for at in ((0, 0), (1.3, -.4), (-5, 2)):
         assert np.allclose(throws(window, (-.6, 0, .8), True, at), at) and np.allclose(throws(bars, (2, 1, 2), False, at), at)
-    assert np.isclose(WAS[id(bars.picture)][2][0], .2 * 2 * .5 * 3 / 3.5)  # .4 of how thick a bar is, of which a Gaussian's width is half
+    on_man, on_wall = (WAS[id(by.picture)][2][0] for by in (window, again))
+    assert on_man < module.through.SOFT * module.through._thick(np.zeros((0, 2)), far._screens[0]) / 2 < on_wall and .8 < on_wall / on_man * 2 / 3.5 < 1.2
     assert far.through.get_center()[0] == 1 and far.behind is None and len(near.behind) == 2
 
 

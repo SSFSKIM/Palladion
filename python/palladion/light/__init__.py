@@ -35,7 +35,7 @@ from palladion.rig.points import Place
 from palladion.rig.sheet import Lying, _keeper, _top, at_rest, bring, cuts, lying, ride
 
 from . import form as F
-from .through import screens, stood
+from .through import Stood, screens
 
 __all__ = ["Lamp", "Palette", "Form", "Ball", "Capsule", "Dent", "Flat", "Hollow"]
 
@@ -1190,12 +1190,17 @@ def _let_through(core, nodes: list) -> None:
     screens: dict = {}
     rims: dict = {}
     by_place = {(id(n.lit.figure), id(n.lit.body), n.lit.k): n for n in nodes}
+    highs: dict = {}  # how high over the page the middle is of what was lit at once
+    for lit in {id(n.lit.body): n.lit for n in nodes if any(lamp._screens for lamp in n.lit.lamps) and n.lit.form is None and n.lit.body.drawn}.values():
+        highs[id(lit.figure)] = max(highs.get(id(lit.figure), 0.0), F.DEPTH * float(lit.body.whole.max()) * lit.body.scale / 2)
     for node in nodes:
         lit, casters = node.lit, []
         for lamp in lit.lamps:
             if id(lamp) not in screens:
-                screens[id(lamp)] = [stood(core.root, lamp, screen) for screen in lamp._screens]
-            casters += screens[id(lamp)]
+                screens[id(lamp)] = [Stood(core.root, lamp, screen) for screen in lamp._screens]
+            if screens[id(lamp)]:
+                high = lit.form.height if isinstance(lit.form, Flat) else highs.get(id(lit.figure), 0.0)
+                casters += [stood.takes(0.0 if is_expr(high) else high) for stood in screens[id(lamp)]]
         if lit.sunk is not None and (rim := by_place.get((id(lit.figure), id(lit.body), lit.sunk[0]))) is not None:
             if id(rim) not in rims:
                 rims[id(rim)] = _blurred(rim, RIM_SOFT * lit.sunk[1] * _size_of(_paint._inverse(rim.lit.now(rim))))
