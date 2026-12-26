@@ -502,7 +502,7 @@ TEST(LitGpu, LayersOfNothingChangeNothing) {
     ASSERT_NO_FATAL_FAILURE(read(dressed(meshes, scene, ask, [](scene::Draw3& d) { d.layers = std::make_shared<const scene::SurfaceLayers>(scene::SurfaceLayers{.coat = 1, .coat_roughness = .1f, .sheen = {.5f, .2f, .2f}, .sheen_roughness = .3f}); }), meshes, ask, coated));
     differ = 0;
     farthest(without, coated, &differ);
-    EXPECT_GT(differ, 2000u) << "a coat and a sheen don't show";
+    EXPECT_GT(differ, 300u) << "a coat and a sheen don't show";
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

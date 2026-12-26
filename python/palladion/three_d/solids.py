@@ -455,7 +455,8 @@ class Extrusion(Solid):
 
 class _Turned(Solid):
     def _ways(self, shape):
-        """Round the axis it is turned about, as a lathe's marks lie; of a flat side through that, away from it."""
+        """Round the axis it is turned about, as a lathe's marks lie; of a flat side through that, away from it. On the axis there
+        is no way, and none is said: the corners about it say theirs, however few the triangles are."""
         if shape.uvs is not None or not len(shape[2]):
             return None
         points, normals = np.asarray(shape[0]), np.asarray(shape[2])
@@ -465,7 +466,6 @@ class _Turned(Solid):
             size = np.linalg.norm(way, axis=1)
             sure = size > 1e-6 * max(np.abs(points).max(), 1e-30)
             out[sure, :3] = way[sure] / size[sure, None]
-        out[~out[:, :3].any(1), 0] = 1.0  # on the axis
         out[:, 3] = 1.0
         return out.reshape(-1)
 
