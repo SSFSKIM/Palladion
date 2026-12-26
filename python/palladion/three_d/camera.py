@@ -32,6 +32,7 @@ from palladion.plot.camera import CameraFrame
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 from palladion.timeline.animation import Animation, Change
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import smooth, smootherstep
 from palladion.turns import as_turn
 
@@ -875,8 +876,26 @@ class Camera(FrameCamera, Mobject):
             for p in np.linspace(0, 1, 49)[1:].tolist():
                 of += course._step(s, m, p).stands
             s = course.settled()
-        found = L.over_time(of, np.zeros(1), self._animated())
+        found = L.over_time(of, np.zeros(1), self._animated(), self._box_at_rest)
         return None if found is None else found.reshape(-1, 3)
+
+    def _box_at_rest(self, read) -> float:
+        """What a read of a thing's box gives where the thing stands still for the whole film."""
+        from palladion.mobject.membership import reachable
+        from palladion.mobject.plain_reads import _base_box, _NotNumbers
+
+        moved, n = self._animated(), read.node
+        thing = next((h for h in reachable(list(self._scene._handles)) if h.node is n), None)
+        if thing is None or any(h.node is not None and id(h.node) in moved for h in reachable([thing])):
+            raise LookupError
+        while n is not None:
+            if id(n) in moved:
+                raise LookupError
+            n = n.parent
+        try:
+            return _base_box(thing, read.channel, read.component)
+        except _NotNumbers as e:
+            raise LookupError from e
 
     def _starts(self, angles) -> list:
         """Where the point it looks at is on the first frame, what it travels before that included, the way it looks then."""
@@ -966,6 +985,18 @@ class Camera(FrameCamera, Mobject):
     def _animated(self) -> set:
         """The nodes that animations of the scene move, by their ids."""
         return {id(h.node) for it in self._scene._timeline_items() for h in getattr(it, "mobjects", ()) if h.node is not None}
+
+    def _box_now(self, read) -> float:
+        """What a read of a thing's box gives as the script has it at this point: where it stands as the next play starts."""
+        from palladion.mobject.membership import reachable
+
+        thing = next((h for h in reachable(list(self._scene._handles)) if h.node is read.node), None)
+        if thing is None:
+            raise LookupError
+        try:
+            return float(thing.get_bounding_box()[0 if read.component < 3 else 2][read.component % 3])
+        except (TypeError, ValueError, NotImplementedError, DiagnosticError) as e:  # it follows a value, or has no one place
+            raise LookupError from e
 
     def _times(self) -> np.ndarray:
         """The moments of the film's frames, up to some while after it can be over."""
@@ -1386,7 +1417,7 @@ class CameraMove(Animation):
             axes, aside = _axes(n.azimuth, n.elevation, add(n.roll, n.lean)), n.aside
             back, right, up = axes if aside is None else L.turned_aside(axes, aside)
             of += [*n.stands, *n.target, n.fov, *right, *up, *back]
-        found = L.over_time(of, np.array([starts]), view._animated())
+        found = L.over_time(of, np.array([starts]), view._animated(), view._box_now if self._unsaid else None)
         if found is None and self._unsaid:
             return 1.0
         if found is None:

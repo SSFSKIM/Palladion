@@ -337,3 +337,32 @@ def test_who_asks_for_a_lens_over_solids_is_told_what_to_do_instead() -> None:
         said(s.camera)
         with pytest.raises(DiagnosticError, match=instead):
             s.to_wire()
+
+
+def test_to_a_thing_it_turns_as_long_as_to_the_point_where_that_stands() -> None:
+    def takes(look, before=lambda s, thing: None) -> float:
+        s = scene(fps=30, at=(0, -9, 0), look_at=(0, 0, 0))
+        ball, held = P.Dot3D(point=(9, 0, 0)), P.Sphere(radius=.3).shift((9, 0, 0))
+        away = P.Sphere(radius=.3)
+        things = dict(point=(9, 0, 0), ball=ball, group=P.Group(held), away=away)
+        s.add(ball, things["group"], away)
+        if look == "away":
+            s.play(away.animate.move_to((9, 0, 0)))
+        turn = s.camera.animate.set(look_at=things[look])
+        s.play(turn)
+        s.wait(.1)
+        s.to_wire()
+        return turn.run_time
+
+    assert takes("point") == pytest.approx(2.25, abs=.1)
+    assert [takes(k) for k in ("ball", "group", "away")] == [takes("point")] * 3
+
+
+def test_the_near_end_is_found_too_where_things_are_looked_at_and_not_points() -> None:
+    """A camera close above a table looks at a far wall, and then at the grain beside it."""
+    table, grain = P.Box(1.6, .9, .04).shift((0, 0, .73)), P.Sphere(radius=2e-6).shift((0, 0, .75 + 2e-6))
+    far = P.Dot3D(point=(0, 3.9, 1.2), radius=.2)
+    s = beside(table, grain, far, at=(0, -1.2, 1.3), look_at=far)
+    s.play(s.camera.animate.set(at=(-5e-6, -1.5e-5, .75 + 6e-6)))
+    s.play(s.camera.animate.set(look_at=grain))
+    assert near_end(s) < 6e-6 / 4
