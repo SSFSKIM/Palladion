@@ -7,6 +7,7 @@
 // picture, of a flat frame as of one with solids.
 #pragma once
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <span>
