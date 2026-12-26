@@ -1102,7 +1102,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (no_frame) eval::frame_size_refused(*o.e, frame, w.frame_size_fault(), own), d = nullptr;
     else eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
     if (stand && !no_frame) {
-      const bool blends = d && stand->world() && (!d->world.empty() || !d->scene3->cards.empty()) && std::ranges::any_of(d->overlay, [](const auto& s) { return blends_with_light(*s); });
+      const bool blends = d && stand->world() && (!d->world.empty() || (d->scene3 && !d->scene3->cards.empty())) && std::ranges::any_of(d->overlay, [](const auto& s) { return blends_with_light(*s); });
       eval::layer_faults(frame, stand->faults(), blends, own);
       if (blends) d = nullptr;
     }
