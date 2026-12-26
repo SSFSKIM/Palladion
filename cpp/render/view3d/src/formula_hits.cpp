@@ -28,11 +28,12 @@ struct Range {
 static_assert(sizeof(Range) == 64);
 constexpr U kKeepsCorners = UINT32_MAX, kLists = 32, kHead = 4;
 // The most that one formula may do at a place; one that does more keeps its corners' normals, and its film costs nothing for it.
-// By the interpreter, and by a kernel of its own, which is cut off before the card runs out of registers for it: a card has 255
-// for a thread, and what doesn't fit goes to memory and back. On an L4 at 1200 MHz the hits of a sea at 1080p take 2.5 ms with
-// 48 waves, which hold KK values at once, and 350 ms with 96, which hold LL.
+// By the interpreter, and by a kernel of its own, for which a card has 255 registers a thread: what doesn't fit goes to memory
+// and back, and past what the compiler can still arrange, nearly every value does. On an L4 at 1200 MHz the hits of a sea at
+// 1080p take 4.2 ms with 48 waves, whose place holds 298 numbers at once; 6.1 with 64, which hold 394; 12 with 80, which hold
+// 490; and 368 with 96, which hold 586.
 constexpr Bytes kMostOperations = 16'384, kMostInstructions = 96;
-constexpr U kMostHeld = 320, kMostCode = 4096;
+constexpr U kMostHeld = 400, kMostCode = 8192;
 struct Table {
   Bytes all;
   U first, count;
