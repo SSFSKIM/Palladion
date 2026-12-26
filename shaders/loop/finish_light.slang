@@ -313,8 +313,8 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         const Light light = lightAt(uint2(on), uint2(xy), all(xy >= 0) && all(xy < extent), VEIL ? min(gLight.level, 1.0) : gLight.level);
         // Over 200 is brighter than any look is.
         if (cards && all(xy >= 0) && all(xy < extent)) {  // what glows of the cards themselves, under the overlay; the moments' turn goes round the cell
-            // They are shown without a look, as paper is.
-            const float level = levelOf(1.0) / gLight.exposure, t = (float((5u * k) % 16u) + 0.5) / 16.0, solidNear = solidAt(float2(on) + 0.5).x;
+            // They are shown without a look, as paper is. A veil's light begins at white wherever the bloom's does.
+            const float level = (VEIL ? 1.0 : levelOf(1.0)) / gLight.exposure, t = (float((5u * k) % 16u) + 0.5) / 16.0, solidNear = solidAt(float2(on) + 0.5).x;
             float3 own = cardsBefore(gLight.cards, uint2(xy), t, solidNear).xyz;
             const float pane = layered ? layerAt(float2(on) + 0.5).x : 0.0;
             if (pane > solidNear && most(own) > level) {  // the layer dims what lies behind it
