@@ -29,6 +29,7 @@ class Facets {
   struct Way {
     Vec to;             // unit; above the face where it is mirrored
     double weight = 0;  // the value over the density; 0 where the slopes keep it
+    double kept = 0;    // that before what is lost is shared: of light that comes this way it is shared by e(-to)
   };
   Way way(const Vec& v, Pair slope, double choice) const;
   /// Of a way to `to`, on either side: how densely it is chosen; and how much goes there, f |n·to|.
@@ -49,8 +50,8 @@ class Facets {
   double alpha_, eta_;
   std::vector<double> sent_;  // by the square root of the cosine
 };
-/// One for each width and index, made once.
-std::shared_ptr<const Facets> facets(double alpha, double eta);
+/// One for each width and index, made once and kept.
+const Facets& facets(double alpha, double eta);
 
 /// A smooth sheet, two faces with the stuff between them at one place, by a way at this cosine: what it sends back and lets through of
 /// each channel. `through`: what of each its stuff leaves of light that crosses it upright.
@@ -75,7 +76,8 @@ class Landed {
   struct One {
     std::array<float, 3> at, way;  // from where it came, unit
     std::array<float, 3> much;     // its flux by channel, in lumens
-    std::uint32_t lamp = 0;
+    std::uint32_t on = 0;          // which body, or card past those
+    std::uint16_t lamp = 0, there = 0;  // which of those that fade were there for it
   };
   Landed() = default;
   Landed(std::vector<One> ones, int threads);

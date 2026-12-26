@@ -75,8 +75,9 @@ Facets::Way Facets::way(const Vec& v, Pair slope, double choice) const {
   const double c = dot(v, h), own = 1 + smith(v);
   const bool back = choice < fresnel(c, eta_);
   const Vec to = back ? h * (2 * c) - v : bent_through(v, h, eta_);
-  if (back ? !(to.z > 0) : !(to.z < 0)) return {to, 0};
-  return {to, own / (own + smith(to)) / sent(v.z)};
+  if (back ? !(to.z > 0) : !(to.z < 0)) return {to, 0, 0};
+  const double kept = own / (own + smith(to));
+  return {to, kept / sent(v.z), kept};
 }
 
 Facets::Of Facets::of(const Vec& v, const Vec& to) const {
@@ -97,13 +98,18 @@ double Facets::value(const Vec& v, const Vec& to) const {
   return o.much > 0 ? o.much / sent(v.z) : 0;
 }
 
-std::shared_ptr<const Facets> facets(double alpha, double eta) {
-  static std::mutex mutex;
-  static std::map<std::array<double, 2>, std::shared_ptr<const Facets>> made;
-  const std::scoped_lock lock(mutex);
-  auto& one = made[{alpha, eta}];
-  if (!one) one = std::make_shared<const Facets>(alpha, eta);
-  return one;
+const Facets& facets(double alpha, double eta) {
+  thread_local std::map<std::array<double, 2>, const Facets*> known;
+  const Facets*& here = known[{alpha, eta}];
+  if (!here) {
+    static std::mutex mutex;
+    static std::map<std::array<double, 2>, std::unique_ptr<const Facets>> made;
+    const std::scoped_lock lock(mutex);
+    std::unique_ptr<const Facets>& one = made[{alpha, eta}];
+    if (!one) one = std::make_unique<const Facets>(alpha, eta);
+    here = one.get();
+  }
+  return *here;
 }
 
 Sheeted sheeted(double cosine, double eta, const Vec& through) {

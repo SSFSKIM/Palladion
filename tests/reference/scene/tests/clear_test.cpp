@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <tuple>
+
 #include "world.h"
 
 namespace {
@@ -99,13 +101,240 @@ TEST(ExactClear, WhereLightLanded) {
       const Vec at{a.a, a.b, b.a};
       const double radius = 0.2 * b.b;
       std::vector<std::uint32_t> found, all;
-      landed.near(at, radius, [&](const Landed::One& o, double) { found.push_back(o.lamp); });
+      landed.near(at, radius, [&](const Landed::One& o, double) { found.push_back(o.on); });
       for (const Landed::One& o : ones)
-        if (length(Vec{double(o.at[0]), double(o.at[1]), double(o.at[2])} - at) <= radius) all.push_back(o.lamp);
+        if (length(Vec{double(o.at[0]), double(o.at[1]), double(o.at[2])} - at) <= radius) all.push_back(o.on);
       std::sort(found.begin(), found.end());
       ASSERT_EQ(found, all) << k;
     }
   }
+}
+
+// Worlds by hand.
+Body box_of(const std::string& name, const Vec& low, const Vec& high) {
+  auto s = std::make_shared<Shape>();
+  for (int k = 0; k < 8; ++k) s->points.push_back({k & 1 ? high.x : low.x, k & 2 ? high.y : low.y, k & 4 ? high.z : low.z});
+  for (const auto& f : {std::array<std::uint32_t, 4>{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}}) s->triangles.push_back({f[0], f[1], f[2]}), s->triangles.push_back({f[0], f[2], f[3]});
+  return {.name = name, .shape = s};
+}
+Body ball_of(const std::string& name, const Vec& middle, double radius, int around = 256) {
+  auto s = std::make_shared<Shape>();
+  const int rings = around / 2;
+  for (int i = 0; i <= rings; ++i)
+    for (int j = 0; j < around; ++j) {
+      const double q = kPi * i / rings, p = 2 * kPi * j / around;
+      const Vec n{std::sin(q) * std::cos(p), std::sin(q) * std::sin(p), i == rings ? -1.0 : i ? std::cos(q) : 1.0};
+      const Vec at = i == 0 || i == rings ? Vec{0, 0, n.z} : n;
+      s->points.push_back(middle + at * radius), s->normals.push_back(at);
+    }
+  for (int i = 0; i < rings; ++i)
+    for (int j = 0; j < around; ++j) {
+      const auto at = [&](int a, int b) { return std::uint32_t(a * around + b % around); };
+      if (i) s->triangles.push_back({at(i, j), at(i + 1, j), at(i, j + 1)});
+      if (i + 1 < rings) s->triangles.push_back({at(i, j + 1), at(i + 1, j), at(i + 1, j + 1)});
+    }
+  return {.name = name, .shape = s};
+}
+Body sheet_of(const std::string& name, const Vec& middle, double half) {
+  auto s = std::make_shared<Shape>();
+  const Vec x{half, 0, 0}, y{0, half, 0};
+  s->points = {middle - x - y, middle + x - y, middle + x + y, middle - x + y}, s->triangles = {{0, 1, 2}, {0, 2, 3}};
+  return {.name = name, .shape = s, .double_sided = true};
+}
+Body matte(Body b, const Vec& color) {
+  b.color = color, b.roughness = 1, b.specular = 0;
+  return b;
+}
+Body clear_of(Body b, double index, double roughness = 0, const Vec& color = {1, 1, 1}, double depth = 0, bool thin = false) {
+  b.color = color, b.roughness = roughness, b.clear = Body::Clear{index, depth, thin};
+  return b;
+}
+/// Looks along -v at `at` from `off`, orthographic, and sees `size` metres.
+Camera looking(const Vec& v, double size, double off = 5, const Vec& at = {}) {
+  Camera c;
+  const Frame f(v);
+  c.place = {f.x, f.y, f.z, at + v * off};
+  c.perspective = false, c.height = size, c.pixel = 1, c.ev100 = std::log2(1 / 1.2);  // exposure 1
+  return c;
+}
+World even(const Vec& light) {
+  World w;
+  w.sky = {light, light, light}, w.background = light, w.look = "none", w.thrown.many = 0;
+  return w;
+}
+struct Mean {
+  Vec radiance, display, error;
+};
+/// Of the whole picture, by so many points, each with the next of the light that lamps threw.
+Mean seen(const Stage& stage, std::uint32_t many = 1 << 14, std::uint32_t ways = 1) {
+  Vec all, squares, display;
+  for (std::uint32_t k = 0; k < many; ++k) {
+    const Point point(11 + k % 16, k / 16);
+    const Pair p = point.pair(0);
+    const Stage::Seen s = stage.see(p.a, p.b, 1, point, {.ways = ways, .store = k % Stage::kStores});
+    all += s.radiance / many, squares += s.radiance * s.radiance / many, display += s.display / many;
+  }
+  const auto off = [&](double q, double m) { return std::sqrt(std::max(0.0, q - m * m) / many); };
+  return {all, display, {off(squares.x, all.x), off(squares.y, all.y), off(squares.z, all.z)}};
+}
+void expect(const Mean& m, const Vec& want, const std::string& what, double slack = 1e-6) {
+  for (int k = 0; k < 3; ++k) EXPECT_NEAR(m.radiance[k], want[k], slack + 4 * m.error[k]) << what << ", channel " << k << ", known to " << m.error[k];
+}
+const Vec kOne{1, 1, 1};
+
+TEST(ExactClear, InEvenLightItIsNotSeen) {
+  for (const bool all_light : {false, true})
+    for (const double roughness : {0.0, 0.15, 0.6}) {
+      const std::string what = (all_light ? "all light, roughness " : "roughness ") + std::to_string(roughness);
+      World w = even(kOne);
+      w.all_light = all_light, w.camera = looking(unit({0.3, 0.2, 1}), 2.6);
+      w.bodies = {clear_of(ball_of("ball", {}, 1), 1.5, roughness)};
+      expect(seen(Stage(w)), kOne, "a ball, " + what, 2e-3);
+      // A cube in which light that comes in by one face may never leave by the next, a drop in it and a hollow in that.
+      w.bodies = {clear_of(box_of("cube", {-1, -1, -1}, {1, 1, 1}), 2.42, roughness), clear_of(ball_of("drop", {0.2, 0.1, 0}, 0.7), 1.333, roughness), clear_of(ball_of("hollow", {0.1, 0, 0.1}, 0.4), 1, roughness)};
+      expect(seen(Stage(w)), kOne, "one in another, " + what, 2e-3);
+      w.bodies = {clear_of(box_of("shell", {-1, -1, -1}, {1, 1, 1}), 1.5, roughness, kOne, 0, true)};
+      const Mean m = seen(Stage(w));  // what a smooth one lets through is shown as it is
+      for (int k = 0; k < 3; ++k) EXPECT_NEAR(m.radiance[k] + m.display[k], 1, 2e-3 + 4 * m.error[k]) << "a shell, " << what;
+      // And a mirror beside a ball mirrors nothing of it.
+      w.bodies = {clear_of(ball_of("ball", {}, 1), 1.5, roughness), sheet_of("mirror", {0, 0, -1.2}, 5)};
+      w.bodies[1].color = kOne, w.bodies[1].metalness = 1, w.bodies[1].roughness = 0.05, w.steps = 1;
+      expect(seen(Stage(w)), kOne, "a ball on a mirror, " + what, 4e-3);
+    }
+}
+
+TEST(ExactClear, APane) {
+  World w = even({});
+  w.sky.ground = kOne, w.background = kOne, w.camera = looking({0, 0, 1}, 0.5);
+  w.bodies = {clear_of(box_of("pane", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5)};
+  expect(seen(Stage(w), 1 << 16), kOne * 0.92308, "straight on");
+  w.bodies[0].color = {0.5, 1, 0.25}, w.bodies[0].clear->depth = 0.1;  // so 1/4, 1 and 1/16 of it is left across the pane
+  const auto lets = [](double a) { return 0.96 * 0.96 * a / (1 - 0.04 * 0.04 * a * a); };
+  expect(seen(Stage(w), 1 << 16), {lets(0.25), lets(1), lets(1.0 / 16)}, "that takes light");
+  w.bodies[0].place.x = {2, 0, 0}, w.bodies[0].place.y = {0, 2, 0}, w.bodies[0].place.z = {0, 0, 2};  // as it was made, larger
+  expect(seen(Stage(w), 1 << 16), {lets(0.25), lets(1), lets(1.0 / 16)}, "made larger");
+  // Two that overlap are one where they are of one stuff, and a face within them is none.
+  w.bodies = {clear_of(box_of("one", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5), clear_of(box_of("other", {-5, -5, -0.3}, {5, 5, 0.05}), 1.5)};
+  expect(seen(Stage(w), 1 << 16), kOne * 0.92308, "of two");
+  // One that fades in.
+  w.bodies = {clear_of(box_of("pane", {-9, -9, -0.1}, {9, 9, 0.1}), 1.5)}, w.bodies[0].opacity = 0.25;
+  expect({seen(Stage(w), 1 << 16).display + seen(Stage(w), 1 << 16).radiance, {}, seen(Stage(w), 1 << 16).error}, kOne * (0.75 + 0.25 * 0.92308), "that fades in");
+  // A sheet, before what is shown and not lit, and under a sky that it mirrors.
+  w = even({});
+  w.sky.overhead = {1, 1, 1}, w.background = {0.2, 0.4, 0.8}, w.camera = looking({0, 0, 1}, 0.5);
+  w.bodies = {clear_of(sheet_of("sheet", {}, 9), 1.5, 0, {0.5, 1, 0.5}, 0, true)};
+  Mean m = seen(Stage(w), 1 << 10);
+  EXPECT_NEAR(m.display.x, 0.2 * 0.46098, 2e-6);
+  EXPECT_NEAR(m.display.y, 0.4 * 0.92308, 2e-6);
+  EXPECT_NEAR(m.radiance.z, 0.04922, 1e-5);
+  EXPECT_NEAR(m.radiance.y, 0.07692, 1e-5);
+}
+
+TEST(ExactClear, ABallGathersRays) {
+  // At 1.5 radii from its middle, those that ran near it.
+  World w = even({});
+  w.camera = looking({0, 0, 1}, 0.04);
+  Body light = sheet_of("light", {0, 0, -1.5}, 2e-5);
+  light.emission = kOne;
+  w.bodies = {clear_of(ball_of("ball", {}, 1, 1024), 1.5), light};
+  const Mean m = seen(Stage(w), 1 << 12);
+  EXPECT_NEAR(m.radiance.x, 0.9216, 0.02);
+  w.bodies[1] = sheet_of("light", {0, 0, -1.4}, 2e-5), w.bodies[1].emission = kOne;
+  EXPECT_LT(seen(Stage(w), 1 << 12).radiance.x, 0.02);
+}
+
+TEST(ExactClear, WhatIsWrittenKeepsItsLook) {
+  World w = even({});
+  w.camera = looking({0, 0, 1}, 0.5);
+  Body light = matte(sheet_of("light", {0, 0, -0.5}, 3), {});
+  light.emission = {0.5, 1, 2};
+  w.bodies = {clear_of(box_of("water", {-9, -9, -1}, {9, 9, 0}), 1.333), light};
+  const double f = fresnel(1, 1.333);
+  expect(seen(Stage(w), 1 << 14), light.emission * (1 - f), "in water");
+}
+
+TEST(ExactClear, AFloorUnderWater) {
+  // Of a layer without end a wide one will do; the floor lies in its lower face, as what stands on another does.
+  for (const auto& [index, f_out, f_in, want] : {std::tuple{1.333, .06641, .47459, std::array{.13411, .35779, .68416, .38357}}, {1.5, .09178, .59635, std::array{.12800, .31607, .63283, .35111}}, {2.42, .21254, .86554, std::array{.19931, .27049, .46184, .30504}}})
+    for (const int k : {0, 1, 2, 3}) {
+      const double d = std::array{0.2, 0.5, 0.8, 0.5}[std::size_t(k)];
+      const Vec v = k < 3 ? Vec{0, 0, 1} : Vec{std::sin(kPi / 3), 0, 0.5};
+      World w = even(kOne);
+      w.all_light = true, w.camera = looking(v, 1);
+      w.bodies = {clear_of(box_of("water", {-5000, -5000, -1}, {5000, 5000, 0}), index), matte(sheet_of("floor", {0, 0, -1}, 5000), kOne * d)};
+      expect(seen(Stage(w), 1 << 15), kOne * want[std::size_t(k)], "index " + std::to_string(index) + ", case " + std::to_string(k), 5e-4);
+      if (k) continue;
+      // By the floor's own light alone: the sky that gets down to it, sent up once.
+      const double f = fresnel(1, index);
+      w.all_light = false;
+      expect(seen(Stage(w), 1 << 15), kOne * (f + (1 - f) * d * (1 - f_in)), "its own light, index " + std::to_string(index), 5e-4);
+      (void)f_out;
+    }
+}
+
+TEST(ExactClear, LightThrownThroughIt) {
+  // The sun straight down through water: what gets in lands, what lands is sent up, and light is denser below.
+  const double index = 1.333, f = fresnel(1, index), d = 0.5;
+  World w = even({});
+  Lamp sun;
+  sun.name = "sun", sun.lux = kPi, sun.across = 0.009;
+  w.lamps = {sun}, w.thrown.many = 1 << 21, w.thrown.radius = 0.05;
+  const Vec v = unit({0.6, 0, 0.8});
+  w.camera = looking(v, 0.8);
+  const Body water = clear_of(box_of("water", {-3, -3, -1}, {3, 3, 0}), index), ground = matte(sheet_of("floor", {0, 0, -1}, 3), kOne * d);
+  w.bodies = {water, ground};
+  const double out = 1 - fresnel(v.z, index);
+  expect(seen(Stage(w, 8), 1 << 14), kOne * ((1 - f) * d / (index * index) * out), "the floor of a pool", 2e-3);
+  // It is lit by no ray that runs straight; without shadows of the water it is lit as if that were not there.
+  w.bodies[0].casts_shadows = false;
+  expect(seen(Stage(w, 8), 1 << 14), kOne * (d / (index * index) * out), "whose water stands in no light's way", 1e-6);
+  // A smooth sheet bends nothing, and light goes straight through it.
+  w.bodies = {clear_of(sheet_of("sheet", {0, 0, 0}, 3), 1.5, 0, {0.5, 1, 0.5}, 0, true), ground};
+  w.camera = looking({1, 0, 0}, 0.8, 5, {0, 0, 0}), w.camera.place = Camera{looking(unit({0.9, 0, 0.1}), 0.1, 5, {0, 0, -1})}.place;
+  w.camera.height = 0.1;
+  Mean m = seen(Stage(w, 8), 1 << 12);
+  EXPECT_GT(m.radiance.y, m.radiance.x * 1.8);
+  // A lamp in the middle of a ball lights what is around as if that were not there, whatever goes to and fro in it.
+  w = even({});
+  Lamp lamp;
+  lamp.kind = Lamp::Kind::Ball, lamp.name = "lamp", lamp.lumens = 4 * kPi * 4;
+  w.lamps = {lamp}, w.thrown.many = 1 << 21, w.thrown.radius = 0.05, w.camera = looking(unit({0.6, 0, 0.8}), 0.5, 1, {1.2, 0.3, -1.5});
+  Body around = matte(sheet_of("floor", {0, 0, -1.5}, 4), kOne * d);
+  w.bodies = {around};
+  const Mean bare = seen(Stage(w), 1 << 14);
+  for (const double roughness : {0.0, 0.3}) {
+    w.bodies = {clear_of(ball_of("ball", {}, 0.5, 512), 1.5, roughness), around};
+    if (roughness > 0) w.bodies[0].shape = ball_of("ball", {}, 0.5, 512).shape;
+    expect(seen(Stage(w, 8), 1 << 14), bare.radiance, "about a lamp in glass", 0.02 * bare.radiance.x);
+  }
+}
+
+TEST(ExactClear, LampsInItsFaces) {
+  // A round sun mirrored in the flat face of a block, and through it from below.
+  const double index = 1.5;
+  World w = even({});
+  Lamp sun;
+  sun.name = "sun", sun.lux = 2, sun.across = 0.2, sun.to = unit({-0.6, 0, 0.8});
+  w.lamps = {sun}, w.thrown.many = 0;
+  const double radiance = 2 / (kPi * std::pow(std::sin(0.1), 2));
+  w.bodies = {clear_of(box_of("block", {-3, -3, -1}, {3, 3, 0}), index)};
+  w.camera = looking(unit({0.6, 0, 0.8}), 0.2);
+  const double f = fresnel(0.8, index), t = 1 - f;
+  // From the back face as well, and after every turn within: t² f / (1 - f²) in all.
+  expect(seen(Stage(w), 1 << 15), kOne * (radiance * (f + t * t * f / (1 - f * f))), "mirrored", radiance * 2e-3);
+  w.camera = looking(unit({0.6, 0, -0.8}), 0.2, 5, {0, 0, -1});
+  expect(seen(Stage(w), 1 << 15), kOne * (radiance * t * t / (1 - f * f)), "seen through it", radiance * 5e-3);
+}
+
+TEST(ExactClear, WhatIsNotDrawn) {
+  World w = even(kOne);
+  Body open = box_of("open", {-1, -1, -1}, {1, 1, 1});
+  auto less = std::make_shared<Shape>(*open.shape);
+  less->triangles.pop_back(), open.shape = less;
+  w.bodies = {clear_of(open, 1.5)};
+  EXPECT_THROW((Stage(w)), std::runtime_error);
+  w.bodies[0].clear->thin = true;
+  EXPECT_NO_THROW((Stage(w)));
 }
 
 }  // namespace

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "air.h"
+#include "clear.h"
 #include "lines.h"
 #include "lobe.h"
 #include "skin.h"
@@ -159,6 +160,14 @@ struct Body {
   std::optional<Inside> inside;
   /// Or it is a sheet that lets this much light through, spread, beside what `color` sends back.
   std::optional<Vec> through;
+  /// Light goes straight through it between its faces, where it bends (the definition's "Clear things that bend light"): of what is above
+  /// it reads `color`, what white light has become after `depth`, `roughness`, its faces', and `opacity`, which fades the whole of it.
+  struct Clear {
+    double index = 1.5;
+    double depth = 0;   // metres of the body's own space; 0: its mean thickness
+    bool thin = false;  // a sheet or a shell with nothing in it, and `color` is what is left of light that crosses it upright
+  };
+  std::optional<Clear> clear;
 };
 
 /// 2D at a point: sRGB-encoded, premultiplied.
@@ -330,6 +339,13 @@ struct World {
   Vec background;  // display-linear
   std::vector<Sky::Pictured> behind;  // what the camera sees in its place, as the scene's light: all of them together
   std::string look = "film";
+  /// How the light that lamps send through clear things is found where it lands: by how many ways from them, and over what about a
+  /// place, by its radius in pixels.
+  struct Thrown {
+    std::size_t many = 1u << 20;
+    double radius = 0.35;
+    std::uint64_t seed = 0;
+  } thrown;
 };
 
 /// An automatic fill (package.fbs Light.automatic): its radiance and lean from the lamps that shine. `sends`: the share of
@@ -403,7 +419,9 @@ class Stage {
       double even = 0, mirrored = 0;  // as `parted`, of each kind of direction
     };
     Parts* parts = nullptr;
+    std::uint32_t store = 0;  // which of the kStores of light that lamps threw, each found by ways of its own
   };
+  static constexpr std::uint32_t kStores = 32;
   /// Of the picture's point (x, y), both 0 to 1 from its top left corner, `aspect` its width over its height.
   Seen see(double x, double y, double aspect, const Point& point, const Search& search, std::vector<Layer>* layers = nullptr) const;
   /// Whether something that shows a colour of its own may stand before light.
@@ -424,13 +442,72 @@ class Stage {
     Meeting surface;
     double x, y;     // of a card's own space
     double opacity;  // of a body
+    int face = kNoFace;  // of a clear body: which of the faces along the ray; or that the ray begins in one
+    static constexpr int kNoFace = -1, kWithin = -2;
   };
+  /// Where a ray meets the face of a clear body, of glasses_, and what rules before and past it: another of these, or -1, the air.
+  struct Face {
+    enum class Does : std::uint8_t { Nothing, Bends, Sheets };  // nothing where both sides have one index; a smooth sheet leaves ways as they are
+    double at;
+    std::uint32_t of;
+    int before, after;
+    Does does;
+    Meeting surface;
+  };
+  struct Faces {
+    int start = -1;  // what rules where the ray begins
+    std::vector<Face> all;
+    const Face* first() const {  // that does anything
+      for (const Face& f : all)
+        if (f.does != Face::Does::Nothing) return &f;
+      return nullptr;
+    }
+  };
+  /// All that `ray` meets as far as `end`, for one that has `eye`; with `but` only of these.
+  void faces(const Ray& ray, double end, const Eye& eye, Faces& out, const std::vector<char>* but = nullptr) const;
+  /// What clear bodies leave of light along `ray` as far as `end`, smooth sheets that it goes through among them.
+  Vec within(const Faces& faces, const Ray& ray, double end) const;
+  /// As far along `ray` what lies in a face, as a table under a glass, is met before it.
+  double touching(const Face& face, const Ray& ray) const;
+  /// A clear face's true and shading normals where it is met, on the side of `v`.
+  std::array<Vec, 2> normals(const Face& face, const Vec& v) const;
+  /// A way on through clear things, to what it ends on.
+  struct Track;
+  struct Asked {
+    bool seen = false;   // it is the eye's own
+    bool things = true;  // it meets what is shown and not lit, and cards
+    bool lamps = true;   // it takes with it what lamps send on at its faces
+    bool back = false;   // of the first face, a sheet, the mirrored part alone
+  };
+  /// On from `first`, a face that `ray`, of unit length, meets; or from where it begins.
+  void track(const Ray& ray, const Face* first, const Eye& eye, const Asked& asked, const Point& point, std::uint32_t pair, Track& out) const;
+  struct Draws;
+  struct Lamplit;
+  struct Turned {
+    Vec to, left;
+    bool back, straight;
+  };
+  /// What a face does with a way that comes along -v. `least`: the least width that it has. `light`: the way is light's own, and not that of
+  /// one who looks. With `lamps` adds what they send on there.
+  Turned turned(const Face& face, const Vec& g, const Vec& n, const Vec& v, double least, bool light, bool back, Draws& next, const Lamplit* lamps) const;
+  /// What lamps send towards `v` at a dull face; `sides`: 1 by being mirrored, 2 by going through, 3 by both.
+  Vec glints(const Lamplit& at, const Vec& g, const Vec& n, const Vec& v, const Facets& f, int sides, Draws& next) const;
+  /// What clear things leave of a lamp's light from `reach` away: nothing where one of their faces turns it.
+  Vec past(const Ray& ray, double reach, const Eye& eye, const std::vector<char>* but) const;
+  /// What comes along the way of a track that meets nothing.
+  Vec beyond(const Track& track, bool seen) const;
+  Vec kept_of(std::uint32_t glass) const;
+  /// Follows light from the lamps through clear things to where it lands.
+  void throw_light(int threads);
+  /// What of it the matte part of a spot sends on.
+  Vec thrown_on(const Spot& spot) const;
   /// With so many mirrored steps, of World::steps.
   Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search, int steps) const;
   /// Puts the cards that `ray` meets, or those of them that surfaces mirror, as far as `end` to what it met, and all in the order in which it is seen.
   void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const;
   /// All that a ray from the camera's near clip meets as far as the nearest opaque thing, in the order in which it is seen, and how far that is.
-  double before_eye(const Ray& seen, const Eye& eye, std::vector<Met>& met) const;
+  /// And, with `faces`, the clear faces before that, as far as one that turns the way.
+  double before_eye(const Ray& seen, const Eye& eye, std::vector<Met>& met, Faces* faces = nullptr) const;
   bool hides(const Met& met, const Strip& strip) const;
   /// What the surfaces before a line let through of it, along the ray from the near clip to its own place.
   double lets(const Ray& seen, const Eye& eye, const Strip& strip) const;
@@ -438,10 +515,11 @@ class Stage {
   /// where a card has nothing there.
   bool shown(const Met& met, const Ray& ray, const Vec& v, const Eye& eye, Spot& spot, double& opacity, bool& display) const;
   /// Adds the light of all that stands along `way`, of so many steps, to `light`, and gives what that lets through, by channel.
-  /// `density` is that with which `way` was chosen (see `aim`).
-  Vec neighbours(const Spot& spot, const Vec& along, double density, const Point& point, std::uint32_t pair, int steps, Vec& light) const;
+  /// `density` is that with which `way` was chosen (see `aim`). `out`: the way as it goes on past clear things, where it met any.
+  Vec neighbours(const Spot& spot, const Vec& along, double density, const Point& point, std::uint32_t pair, int steps, Vec& light, Vec& out) const;
   /// All that the ray from a spot along `way` meets as far as the nearest opaque thing, in its order, and from where it is seen.
-  Eye ahead(const Spot& spot, const Vec& way, std::vector<Met>& met) const;
+  /// Or as far as the first clear face there that does anything.
+  Eye ahead(const Spot& spot, const Vec& way, std::vector<Met>& met, Faces& faces) const;
   /// With World::all_light: what comes along `way`, in the spot's frame, by one path that goes on from thing to thing.
   /// `mirrored`: the share of the spot's answer that is mirrored, by channel, which alone takes the glow of what a lamp stands in.
   Vec gathered(const Spot& spot, const Vec& along, double density, const Vec& mirrored, const Point& point, std::uint32_t pair) const;
@@ -490,7 +568,7 @@ class Stage {
   /// How opaque a body is where it is met.
   double opacity(const Body& body, const Meeting& meeting) const;
   /// What `lamp`, `reach` away, still sends through all that stands before it.
-  double open(const Spot& spot, const Vec& way, double reach, const Lamp& lamp) const;
+  Vec open(const Spot& spot, const Vec& way, double reach, const Lamp& lamp) const;
   /// And through the mists before it, with World::all_light.
   double clear(const Spot& spot, const Vec& way, double reach, const Lamp& lamp) const;
   /// Where light that leaves the spot from within its body came in: one way through the inside, ended at a place whose light it takes. Its matte
@@ -503,9 +581,12 @@ class Stage {
   /// How much of what a body sends of itself counts for what the spot mirrors along `way`: less where it is a lamp's, which
   /// is mirrored there by itself.
   double own_glow(const Spot& spot, const Vec& way, std::uint32_t body) const;
+  /// The same at the last face of a track that lamps were asked at.
+  double own_glow(const Track& track) const;
   /// What of the sky and of the fill comes along `way`.
   struct Around {
-    double sky = 1, fill = 1;
+    Vec sky{1, 1, 1}, fill{1, 1, 1};
+    std::optional<Vec> to;  // where that sky is, past clear things
   };
   Around around(const Spot& spot, const Vec& way) const;
   bool own_grain(const Spot& spot, const Vec& way, const Meeting& meeting) const;
@@ -527,7 +608,24 @@ class Stage {
   /// What is left of a body that is cut, along a ray to its end: its own surface where that bounds something left, and the
   /// faces of a solid. `parts` are its movers, the first of them the one by which its faces look.
   void carve(const std::vector<std::uint32_t>& parts, const Ray& ray, std::vector<Meeting>& met) const;
+  static bool reaches(const Mover& mover, const Ray& ray, double far);
   std::vector<Mover> movers_;
+  /// A clear body, which stands in no tree of the others: it is met only where it is asked for.
+  struct Glass {
+    Mover mover;
+    double index = 1.5, alpha = 0;
+    bool sheet = false;
+    int side = 1;     // -1 where its fronts look inwards
+    Vec takes;        // from light, for each metre of the world
+    Vec through;      // a sheet's: what it leaves of light that crosses it upright
+    double size = 0;  // the box about it in its own space, as large as it is in the world
+    int fades = -1;   // which it is of those that are there for a part of all light, and that part
+    double opacity = 1;
+    Vec keeps;        // the share of even light that goes in and never comes out
+  };
+  std::vector<Glass> glasses_;  // the smaller the sooner: the first of those about a place rules it
+  std::vector<std::vector<char>> in_way_;  // by lamp: which of these are in its light's way; or none for all
+  std::vector<Landed> landed_;
   std::vector<std::vector<std::uint32_t>> carved_;  // of movers: each body that is cut
   std::vector<Place> into_;      // by cutter: from the world to its own space
   std::vector<double> volumes_;  // by body, where it is cut: in the world, with all that bound it
