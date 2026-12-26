@@ -14,7 +14,8 @@ Numbered numbered(uint id) {
     return n;
 }
 bool hasSides(Chunk c) { return c.mesh != kCardChunk; }
-// The three across its sides, by the frame's numbers; its own where there is none.
+// The three across its sides, by the frame's numbers, from its first corner to its second, on to the third, and back; its own where there
+// is none.
 uint3 beside(uint id, Numbered n) {
     if (!hasSides(n.chunk)) return uint3(id);
     const EdgeRing ring = ringsOf(g.frame)[n.chunk.mesh];
@@ -22,11 +23,18 @@ uint3 beside(uint id, Numbered n) {
         uint* at = ring.sides + 3u * n.own;
         return n.first + uint3(at[0], at[1], at[2]);
     }
-    // A cell's first triangle has its lower and right side, the second the upper and left one (expr_interp.slang).
+    // Both triangles of a cell begin at its lower left corner (expr_interp.slang). The first has the lower and the right side, the second
+    // the upper and the left one, and between them is the way to the upper right corner: a triangle's first side where the domain runs
+    // that way round, and else its last.
     const uint cell = n.own >> 1u, x = cell % ring.across;
-    if ((n.own & 1u) == 0u)
-        return uint3(id + 1u, cell >= ring.across ? id + 1u - 2u * ring.across : id, x + 1u < ring.across ? id + 3u : id);
-    return uint3(id - 1u, cell + ring.across < ring.cells ? id - 1u + 2u * ring.across : id, x > 0u ? id - 3u : id);
+    uint* corner = ((Mesh*)(g.shaded + 1))[n.chunk.mesh].indices + 3u * n.own;
+    const bool first = (n.own & 1u) == 0u, slanting = corner[1] - corner[0] == ring.across + 2u;
+    const uint across = first ? id + 1u : id - 1u;
+    const uint row = first ? (cell >= ring.across ? id + 1u - 2u * ring.across : id) : (cell + ring.across < ring.cells ? id - 1u + 2u * ring.across : id);
+    const uint column = first ? (x + 1u < ring.across ? id + 3u : id) : (x > 0u ? id - 3u : id);
+    // Of the two that aren't slanting the middle one is the right side or the upper one.
+    const uint middle = first ? column : row, other = first ? row : column;
+    return slanting ? uint3(across, middle, other) : uint3(other, middle, across);
 }
 
 struct SetUp {
