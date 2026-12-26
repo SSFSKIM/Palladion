@@ -171,9 +171,30 @@ void csHalf(uint3 t : SV_DispatchThreadID) {
 // So each of a strand's points has a number and a way of its own for that: near things let exp(-exp(x - way . d)) of the light
 // from d through.
 static const float kNear = 2.0;
+StructuredBuffer<float4> gWays;       // 64 ways evenly round a place
+StructuredBuffer<uint4> gMask;        // of each strand's point: along which of them its near is open, and how sharp its shadows are
+static const float kApart = .45;      // from one of them to the next
 float nearLets(float4 near, float3 d) { return exp(-exp(near.w - dot(near.xyz, d))); }
 
 float moreNear(float4 near, float4 cells, float3 d) { return min((1.0 - nearLets(near, d)) / max(1.0 - nearLets(cells, d), .02), 3.0); }
+
+struct Near { float4 lets, cells; uint a, b; float f; };  // between two of a strand's points
+float maskLets(uint i, float3 to) {
+    const uint4 m = gMask[i];
+    float sum = 0.0, all = 1e-6;
+    for (uint k = 0; k < 64u; ++k) {
+        const float w = max(dot(gWays[k].xyz, to) - .87, 0.0);
+        all += w, sum += (m[k >> 5] >> (k & 31u) & 1u) != 0u ? w : 0.0;
+    }
+    return sum / all;
+}
+// What of a lamp's light comes through what is near: the smooth form, with the shadows of single strands where they are wide enough.
+float nearLamp(Near n, float3 to) {
+    const float base = nearLets(n.lets, to);
+    const float sharp = lerp(asfloat(gMask[n.a].z), asfloat(gMask[n.b].z), n.f) * g.spare0;
+    if (!(sharp > .02)) return base;
+    return saturate(base + sharp * (lerp(maskLets(n.a, to), maskLets(n.b, to), n.f) - base));
+}
 
 struct Cell {
     float3 xx, xy;    // the density by way, to the unit of a cell's length
@@ -512,6 +533,94 @@ void csRound(uint3 t3 : SV_DispatchThreadID) {
     gWayOut[cell] = ways / max(sum, 1e-20);
 }
 
+// ---- a body's answer to light from each of many ways, once for all --------------------------------------------------
+// By cell and way: the light that has come round for a light of 1 from there, its ways and the square along the strands, and what of
+// the light itself arrives, all the way and from beyond a strand's near.
+struct Answer { uint a, b, c; };
+RWStructuredBuffer<Answer> gAnswersOut;
+StructuredBuffer<Answer> gAnswers;
+StructuredBuffer<float4> gFrom_;      // the ways
+uint inBytes(float4 x) { const uint4 v = uint4(round(saturate(x) * 255.0)); return v.x | v.y << 8 | v.z << 16 | v.w << 24; }
+float4 ofBytes(uint x) { return float4(x & 255u, x >> 8 & 255u, x >> 16 & 255u, x >> 24) / 255.0; }
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csKeep(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= g.rows) return;
+    const uint at = t.x + g.row, w = gList[at];
+    const uint3 cell = uint3(w, w >> 10, w >> 20) & 1023u;
+    const float3 light = gLightIn[cell].rgb;
+    const float4 way = gWayIn[cell], own = gOwnIn[cell];
+    const float most = max(light.x, max(light.y, light.z));
+    Answer o;  // the amount as a half, two bytes of its colour, and the two of what arrives
+    o.a = f32tof16(most) | uint(round(255.0 * light.x / max(most, 1e-9))) << 16 | uint(round(255.0 * light.z / max(most, 1e-9))) << 24;
+    o.b = inBytes(float4(way.xyz * .5 + .5, way.w));
+    o.c = inBytes(float4(own.xy, light.y / max(most, 1e-9), 0.0));
+    gAnswersOut[at * g.samples + g.part] = o;
+}
+struct Told { float3 much; float4 way; float2 own; };
+Told toldOf(Answer x) {
+    const float4 b = ofBytes(x.b), c = ofBytes(x.c);
+    const float most = f16tof32(x.a);
+    Told o = { most * float3(float(x.a >> 16 & 255u) / 255.0, c.z, float(x.a >> 24) / 255.0), float4(b.xyz * 2.0 - 1.0, b.w), c.xy };
+    return o;
+}
+float3 turned(float3 x, float3 a, float3 b) {  // by the shortest turn that takes a to b
+    const float3 n = cross(a, b);
+    const float c = dot(a, b);
+    return x * c + cross(n, x) + n * (dot(n, x) / (1.0 + c));
+}
+// A lamp's light that has come round, from the ways next to the lamp's.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csMix(uint3 t3 : SV_DispatchThreadID) {
+    if (t3.x >= g.rows) return;
+    const uint at = t3.x + g.row, w = gList[at];
+    const uint3 cell = uint3(w, w >> 10, w >> 20) & 1023u;
+    const float3 p = placeOf(cell);
+    float3 brought;
+    float far, along;
+    const Lamp l = gLamps[g.part];
+    const float3 to = lampFrom(l, p, .5, brought, far), t = mainWay(cellAt(p, 0.0), normalize(float3(.37, .51, .77)), 4u, along);
+    brought = lampBrings(l, p);
+    float3 much = 0.0;
+    float4 ways = 0.0;
+    float all = 0.0, sum = 0.0;
+    for (uint k = 0; k < g.samples; ++k) {
+        const float3 from = gFrom_[k].xyz;
+        const float c = dot(from, to) - g.spare1;
+        if (c <= 0.0) continue;
+        const Told a = toldOf(gAnswers[at * g.samples + k]);
+        const float3 way = turned(a.way.xyz, from, to);
+        const float before = dot(a.way.xyz, t), after = dot(way, t), y = c * c * dot(a.much, float3(.2627, .6780, .0593));
+        much += a.much * (c * c), all += c * c;
+        ways += y * float4(way, a.way.w - before * before + after * after), sum += y;
+    }
+    gLightOut[cell] = float4(much / max(all, 1e-9) * brought, 0.0);
+    gWayOut[cell] = ways / max(sum, 1e-20);
+}
+// The sky's, from all ways: what has come round with the sky's own light, and that alone.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csMixSky(uint3 t3 : SV_DispatchThreadID) {
+    if (t3.x >= g.rows) return;
+    const uint at = t3.x + g.row, w = gList[at];
+    const uint3 cell = uint3(w, w >> 10, w >> 20) & 1023u;
+    const float3 luma = float3(.2627, .6780, .0593);
+    float3 round_ = 0.0, own = 0.0, beyond = 0.0;
+    float4 ways = 0.0, ownWays = 0.0, beyondWays = 0.0;
+    for (uint k = 0; k < g.samples; ++k) {
+        const float3 d = gFrom_[k].xyz, light = skyAt(d) * (4.0 * PI / float(g.samples));
+        const Told a = toldOf(gAnswers[at * g.samples + k]);
+        const float3 x = a.much * light, y = light * a.own.x, z = light * a.own.y;
+        round_ += x, own += y, beyond += z;
+        ways += dot(x, luma) * a.way, ownWays += dot(y, luma) * float4(d, 1.0), beyondWays += dot(z, luma) * float4(d, 1.0);
+    }
+    gLightOut[cell] = float4(round_ + own, 0.0);
+    gWayOut[cell] = float4((ways.xyz + ownWays.xyz) / max(dot(round_ + own, luma), 1e-20), .3333);
+    gSkyOut[0][cell] = float4(own, 0.0), gSkyOut[1][cell] = float4(ownWays.xyz / max(ownWays.w, 1e-20), 0.0);
+    gSkyOut[2][cell] = float4(beyond, 0.0), gSkyOut[3][cell] = float4(beyondWays.xyz / max(beyondWays.w, 1e-20), 0.0);
+}
+
 // What a strand makes of light that is held so; e: from it towards the eye, across it.
 float3 answers(Strand look, StrandSeen seen, LookRow row, float3 loss, Held h, float3 e) {
     const Parts4 part = partsOf(row, loss, e, h.side);
@@ -554,7 +663,8 @@ void putRight(inout float4 light, inout float4 way, float4 near, float4 fit, flo
 // ---- a strand in them ---------------------------------------------------------------------------------------------
 // What a strand at p sends to v, over its width.
 // `for_`: how many strands it stands for. What it has of its own fades as the mean of so many does.
-float3 strandLit(float3 p, float3 t, float3 v, float3 colour, float4 near, float4 fit, uint which, float for_ = 1.0) {
+float3 strandLit(float3 p, float3 t, float3 v, float3 colour, Near about, uint which, float for_ = 1.0) {
+    const float4 near = about.lets, fit = about.cells;
     const Strand look = strandOf(g.roughness, g.tilt, g.specular);
     const float3 in = (p - gGrid.from) / (gGrid.cell * float3(gGrid.size));
     float stray = 0.0;
@@ -595,7 +705,7 @@ float3 strandLit(float3 p, float3 t, float3 v, float3 colour, float4 near, float
                 wider.along = seen.along + along2;
                 const LookCell c = lookAt(seen.cosine, abs(atan2(dot(to, b), dot(to, e))), sqrt(about2));
                 const float4 along = strandAlong(wider, up);
-                one += brought * (l.casts == 0u ? 1.0 : nearLets(near, to)) * (c.w0 * along.x + c.w1 * along.y * exp(-loss * c.m1) + c.w2 * along.z * exp(-loss * c.m2) + restOf(row.rest, loss) * along.w / (2.0 * PI));
+                one += brought * (l.casts == 0u ? 1.0 : nearLamp(about, to)) * (c.w0 * along.x + c.w1 * along.y * exp(-loss * c.m1) + c.w2 * along.z * exp(-loss * c.m2) + restOf(row.rest, loss) * along.w / (2.0 * PI));
             }
             sum += one / float(n * n) * gOwn[k].SampleLevel(gLinear, in, 0.0).y;
         }

@@ -1,7 +1,7 @@
 // A body of fine things as a picture: its strands' points placed and lit, their pieces put in tiles of eight pixels, the nearest first,
 // and there laid one behind the other by the exact share of each pixel that each covers.
 #include "body.slang"
-struct Way { float3 eye; float tan_; float3 right; float cover; float3 up; uint tilesX; float3 ahead; uint slots; float3 eye1; uint kept; float3 right1; float wider; float3 up1; float ramp; float3 ahead1; uint tilesY; };
+struct Way { float3 eye; float tan_; float3 right; float cover; float3 up; uint tilesX; float3 ahead; uint slots; float3 eye1; uint kept; float3 right1; float wider; float3 up1; float ramp; float3 ahead1; uint tilesY; float nearest, farthest; };
 ConstantBuffer<Way> w;   // the camera at the opening and at the close; how many strands are drawn and by how much wider
 struct Point { float3 at; float width; float2 moves; uint2 colour; };  // px, px and the distance; px over the shutter; halves: its light and how much of its width it covers
 RWStructuredBuffer<Point> gPointOut;
@@ -13,7 +13,6 @@ RWStructuredBuffer<uint> gArgs;
 StructuredBuffer<float4> gGround;     // the light of what is behind, and how far it is
 RWStructuredBuffer<float4> gGroundOut, gPicture;
 
-float4 atPoint(StructuredBuffer<float4> of, uint i) { return of[i]; }
 float2 onto(float3 p, float3 eye, float3 right, float3 up, float3 ahead, out float far) {
     const float3 q = p - eye;
     far = dot(q, ahead);
@@ -38,7 +37,8 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
     // Behind so much of the body that nothing of it is seen.
     if (far <= 0.0 || through(p.xyz, v, 1.0, 1e6) < .004) { o.width = 0.0; gPointOut[i] = o; return; }
     const float3 a = gP[k > 0u ? i - 1u : i].xyz, b = gP[k + 1u < g.points ? i + 1u : i].xyz;
-    const float3 light = strandLit(p.xyz, normalize(b - a), v, colourAt(s, float(k) / float(g.points - 1u)), gNear[i], gFit[i], 3u, (g.part & 8u) != 0u ? w.wider * share(s) : 1.0);
+    const Near about = { gNear[i], gFit[i], i, i, 0.0 };
+    const float3 light = strandLit(p.xyz, normalize(b - a), v, colourAt(s, float(k) / float(g.points - 1u)), about, 3u, (g.part & 8u) != 0u ? w.wider * share(s) : 1.0);
     // One that stands for many covers as much as they do, spread over as much of the picture as lies between it and the next that is drawn.
     const float all = cellAt(p.xyz, 0.0).all, px = (.5 * float(g.height) / w.tan_) / far, own = o.width;
     const float between = sqrt(w.wider * 2.0 * p.w * gGrid.cell / max(all, 1e-4)) * px;
@@ -69,7 +69,7 @@ void csPieces(uint3 t : SV_DispatchThreadID) {
         if (abs(dot(c - middle, n)) > reach + side) continue;
         const float along = size > 1e-6 ? saturate(dot(c - .5 * moves - a.at.xy, u) / (size * size)) : .5;
         const float far = lerp(a.at.z, b.at.z, along);
-        const uint depth = uint(saturate((far - g.spare0) / (g.spare1 - g.spare0)) * 131071.0);
+        const uint depth = uint(saturate((far - w.nearest) / (w.farthest - w.nearest)) * 131071.0);
         const uint at = gPairs[0];
         uint slot;
         InterlockedAdd(gPairs[0], 1u, slot);

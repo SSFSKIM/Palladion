@@ -4,7 +4,8 @@
 #include "truth.slang"
 #include "body.slang"
 RWStructuredBuffer<float4> gNearOut, gFitOut;
-static const uint kRays = 48u;
+RWStructuredBuffer<uint4> gMaskOut;
+static const uint kRays = 64u;
 // The likeliest (way, x) of exp(-exp(x - way . d)) for these answers from 0 to 1, held near an open place by a little: Newton's
 // steps on a sum that bends one way.
 float4 fitted(float3 ways[kRays], float lets[kRays]) {
@@ -45,16 +46,21 @@ void csNear(uint3 t : SV_DispatchThreadID) {
     if (i >= g.strands * g.points) return;
     const uint s = i / g.points, k = i % g.points, piece = s * (g.points - 1u) + min(k, g.points - 2u);
     const float3 p = lerp(gP[i].xyz, gP[k + 1u < g.points ? i + 1u : i - 1u].xyz, .02);
-    Random r = randomOf(i, 3u, 1u);
-    const float turn = r.one(), lift = r.one();
     float3 ways[kRays];
     float lets[kRays], cells[kRays];
+    uint2 mask = 0u;
+    float nearest = 0.0, hits = 0.0;
     [loop] for (uint j = 0; j < kRays; ++j) {
-        const float z = 1.0 - 2.0 * (float(j) + lift) / float(kRays), a = 2.0 * PI * frac(turn + .61803399 * float(j)), c = sqrt(max(1.0 - z * z, 0.0));
-        ways[j] = float3(c * cos(a), c * sin(a), z);
-        lets[j] = reaches(p, ways[j], 0.0, g.spare0, int(piece)) ? 1.0 : 0.0;
+        ways[j] = gWays[j].xyz;
+        const Met m = follow(p, ways[j], 0.0, g.spare0, int(piece));
+        lets[j] = m.strand == -2 ? 1.0 : 0.0;
+        if (m.strand == -2) mask[j >> 5] |= 1u << (j & 31u);
+        else if (m.strand >= 0) nearest += 2.0 * gP[uint(m.strand) * g.points].w / max(m.t, 1e-9), hits += 1.0;
         cells[j] = open(p, ways[j], g.spare0) ? through(p, ways[j], 0.0, g.spare0) : 0.0;
     }
+    // How wide a strand near by is, as seen from here, against what one of these ways stands for: a shadow narrower than that is no shadow
+    // here but a shade.
+    gMaskOut[i] = uint4(mask, asuint(saturate(nearest / max(hits, 1.0) / kApart)), 0u);
     gNearOut[i] = fitted(ways, lets);
     gFitOut[i] = fitted(ways, cells);
 }

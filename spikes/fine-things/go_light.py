@@ -6,19 +6,10 @@ import numpy as np
 import scenes
 from body import Body
 from card import OUT, Card, save, shown
+from measure import beside
 
 # rounds 0: from large cells to small ones
 across, rounds, h = (int(x) for x in (sys.argv[2:5] + ["160", "6", "540"][len(sys.argv) - 2:]))
-
-
-def beside(a, z, cell=12):
-    """of light a held against the exact z, over squares of so many pixels that strands cover well"""
-    H, W = z.shape[0] // cell * cell, z.shape[1] // cell * cell
-    f = lambda x: x[:H, :W].reshape(H // cell, cell, W // cell, cell, -1).mean((1, 3))
-    m = f(z[..., 3:])[..., 0] > .3
-    p, q = f(a[..., :3])[m] @ [.2627, .6780, .0593], f(z[..., :3])[m] @ [.2627, .6780, .0593]
-    r = p / np.maximum(q, 1e-9)
-    return f"sum {p.sum() / q.sum():.3f}, rms over the mean {np.sqrt(((p - q) ** 2).mean()) / q.mean():.3f}, ratio's 5, 50, 95% {np.percentile(r, 5):.2f} {np.percentile(r, 50):.2f} {np.percentile(r, 95):.2f}"
 
 
 for name in sys.argv[1].split(","):

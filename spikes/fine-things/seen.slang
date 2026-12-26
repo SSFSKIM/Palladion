@@ -1,9 +1,11 @@
 // A picture whose strands are found exactly, by rays, and lit by the cells: the light's own errors, without a drawing's.
 #include "truth.slang"
 #include "body.slang"
-float4 atPoint(StructuredBuffer<float4> of, uint strand, float along) {
+Near nearAt(uint strand, float along) {
     const float x = along * float(g.points - 1u), i = min(floor(x), float(g.points - 2u));
-    return lerp(of[strand * g.points + uint(i)], of[strand * g.points + uint(i) + 1u], x - i);
+    const uint a = strand * g.points + uint(i);
+    Near o = { lerp(gNear[a], gNear[a + 1u], x - i), lerp(gFit[a], gFit[a + 1u], x - i), a, a + 1u, x - i };
+    return o;
 }
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -17,7 +19,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
         const float3 d = normalize(g.ahead + g.right * (at.x * g.tan_ * float(g.width) / float(g.height)) - g.up * (at.y * g.tan_));
         const Met m = follow(g.eye, d, 0.0, 1e6, -1);
         if (m.strand == -1 && (g.part & 4u) == 0u) sum += float4(solidLit(m.place, m.normal), 1.0);
-        else if (m.strand >= 0) sum += float4(strandLit(m.place, m.way, -d, colourAt(uint(m.strand), m.along), atPoint(gNear, uint(m.strand), m.along), atPoint(gFit, uint(m.strand), m.along), g.part), 1.0);
+        else if (m.strand >= 0) sum += float4(strandLit(m.place, m.way, -d, colourAt(uint(m.strand), m.along), nearAt(uint(m.strand), m.along), g.part), 1.0);
     }
     gSum[p.y * g.width + p.x] += sum;
 }
@@ -34,10 +36,10 @@ void csHeld(uint3 t : SV_DispatchThreadID) {
     float4 light = gLight[0].SampleLevel(gLinear, in, 0.0), way = gWay[0].SampleLevel(gLinear, in, 0.0);
     float3 e, b;
     across(p.way, p.v, e, b);
-    light.w = gOwn[0].SampleLevel(gLinear, in, 0.0).y * nearLets(atPoint(gNear, p.strand, p.along), normalize(gLamps[0].at - p.at));
-    if (g.part == 1u) putRight(light, way, atPoint(gNear, p.strand, p.along), atPoint(gFit, p.strand, p.along), p.way, e, b, false);
+    light.w = gOwn[0].SampleLevel(gLinear, in, 0.0).y * nearLamp(nearAt(p.strand, p.along), normalize(gLamps[0].at - p.at));
+    if (g.part == 1u) putRight(light, way, nearAt(p.strand, p.along).lets, nearAt(p.strand, p.along).cells, p.way, e, b, false);
     gHeld[t.x * 4u] = light, gHeld[t.x * 4u + 1u] = way;
-    gHeld[t.x * 4u + 2u] = float4(strandLit(p.at, p.way, p.v, c, atPoint(gNear, p.strand, p.along), atPoint(gFit, p.strand, p.along), 1u), 0.0), gHeld[t.x * 4u + 3u] = float4(strandLit(p.at, p.way, p.v, c, atPoint(gNear, p.strand, p.along), atPoint(gFit, p.strand, p.along), 2u), 0.0);
+    gHeld[t.x * 4u + 2u] = float4(strandLit(p.at, p.way, p.v, c, nearAt(p.strand, p.along), 1u), 0.0), gHeld[t.x * 4u + 3u] = float4(strandLit(p.at, p.way, p.v, c, nearAt(p.strand, p.along), 2u), 0.0);
 }
 
 StructuredBuffer<float4> gTold;  // light and ways of each place, as gHeld has them

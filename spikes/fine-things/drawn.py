@@ -31,9 +31,9 @@ class Drawn:
         P = c.points
         corners = np.array([[x, y, z] for x in (s.lo[0], s.hi[0]) for y in (s.lo[1], s.hi[1]) for z in (s.lo[2], s.hi[2])]) - cam["at"]
         far = corners @ cam["ahead"]
-        w = dict(eye=cam["at"], tan_=cam["tan"], right=cam["right"], cover=float(spread), up=cam["up"], tilesX=s.tiles[0], ahead=cam["ahead"], slots=slots, eye1=cam1["at"], kept=int(np.ceil(kept)), right1=cam1["right"], wider=float(s.wider), up1=cam1["up"], ramp=r, ahead1=cam1["ahead"], tilesY=s.tiles[1])
+        w = dict(eye=cam["at"], tan_=cam["tan"], right=cam["right"], cover=float(spread), up=cam["up"], tilesX=s.tiles[0], ahead=cam["ahead"], slots=slots, eye1=cam1["at"], kept=int(np.ceil(kept)), right1=cam1["right"], wider=float(s.wider), up1=cam1["up"], ramp=r, ahead1=cam1["ahead"], tilesY=s.tiles[1], nearest=float(max(far.min(), 1e-3)), farthest=float(far.max()))
         w = {a: ([float(x) for x in b] if isinstance(b, np.ndarray) else b) for a, b in w.items()}
-        g = dict(width=s.width, height=s.height, most=s.pairs, spare0=float(max(far.min(), 1e-3)), spare1=float(far.max()))
+        g = dict(width=s.width, height=s.height, most=s.pairs, spare0=s.b.sharp)
         have = c.have | s.b.have | dict(gPoint=s.points, gPairs=s.count, gMany=s.args, w=w)
 
         def go(name, threads, more, g2={}):
