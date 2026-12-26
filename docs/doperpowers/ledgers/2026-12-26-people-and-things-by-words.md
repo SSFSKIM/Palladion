@@ -10,12 +10,34 @@ How does an author, an agent that writes code and sees pictures and has no model
 4. **Things that are grown, worn or sculpted: generate** (a bear, a heron, a statue, an old boat's hull). **Things that are turned, sawn or bolted: write a script** (a telescope, a rowing boat): sharp edges, exact joints, a tenth of the size.
 5. **Animals:** the mesh is good at once and the bones are not. An open rigger gives a skeleton in half a minute, and naming its bones by their place made a bear and a heron walk. Fur is a matter for the engine.
 6. **It costs** no licence fee and no service: every model that is still in use allows commercial use (one licence, Meta's for DINOv3, is to be read by a person first).
-7. **What a figure weighs:** made with 250,000 to 340,000 triangles and then thinned to 40,000 to 55,000, with new pictures of 2048 and the lost relief in a normal map. At the size of a face that fills the picture the only visible loss is the outline of loose curls, so curly heads keep more.
+7. **What a figure weighs:** made with 230,000 to 340,000 triangles and then thinned to 45,000 to 60,000, with new pictures of 2048 and the lost relief in a normal map: a package with one of them went from 275 MB to 92. At the size of a face that fills the picture the only visible loss is the outline of loose curls, so curly heads keep more.
 8. **Weak now:** the outer corners of eyes on faces with modelled lashes, a gown that moves like trousers until it is cloth, long hair that is one solid piece, wool without sheen.
 
 ## By subject and route
 
-@TABLE@
+Three ways were tried: **numbers** (MakeHuman's body reshaped and dressed from its artists' packs, one call of `cast.py`), **words** (the way above), and **script** (the engine's own solids). "Lines" are what an author writes. Minutes are of machines; none of it waits for a hand.
+
+| subject | way | lines | minutes | folder | what one sees |
+|---|---|---:|---:|---:|---|
+| old fisherman | numbers | 5 | .1 | 31 MB | good at once: a believable old man, an extra beside others |
+| | words | 6 | 12 | 30 MB | a person of his own, closer to a portrait |
+| girl of seven | numbers | 6 | .1 | 26 MB | a doll; everything the numbers do to a child is still the same face |
+| | words | 6 | 12 | 29 MB | a film's child, freckles, braids that swing |
+| astronaut without a helmet | numbers | 3 | .1 | 14 MB | suit fits badly at the neck |
+| | words | 6 | 12 | 27 MB | convincing; tubes and patches as in the picture |
+| stout man, lanky man, young man | numbers | 4 to 5 | .1 | 16 to 23 MB | recognisably the same family |
+| | words | 6 | 12 | 25 to 27 MB | three characters |
+| nurse, boy, queen | words | 6 | 12 | 19 to 28 MB | never seen by the maker of the tool; two right at the first try, the queen's hair and gown after two mends |
+| eight people of three real films, by three authors who had only the command | words | 6 | 12 | 22 to 28 MB | all eight usable; see below |
+| statue's head | words, no bones | 2 | 5 | 7 MB | right |
+| bear | words, rigged | 28 of a card | 15 | 30 MB | walks two steps with weight; fur like clay |
+| heron | words, rigged | 25 | 12 | 8 MB | walks and looks; wings have no bones |
+| rowing boat | words, by parts | 37 | 20 | 44 MB | good wood, lumpy oars, no rowlocks |
+| | script | 149 | 30 of an agent | 24 MB as a package | right everywhere, plainer wood |
+| brass telescope | words, by parts | 34 | 15 | 10 MB | soft edges on every ring |
+| | script | 59 | 20 of an agent | 2 MB as a package | right, and turns about true axes |
+
+The trial by outside authors (twelve agents' films need eight people: a mother, a boy and a centurion before Carthage; a patient, a professor and a gentleman of Paris in the 1880s; a girl and a stout giver of gifts) was the test of the way itself: sentences in, no questions, no hand of mine. They wrote for a film and not for the tool, so they asked for long skirts, a frock coat, a cloak, sitting, and hands that touch. Their remarks: the style's one sentence held seven of the eight together, only the centurion fell out of it, more lifelike than the others; "a face at rest is worth asking for by itself"; ages come out younger than asked (the mother of 32 looks 25). 
 
 ## How a person is made
 
@@ -39,7 +61,7 @@ height = 1.68
 | face | processor | MakeHuman's face goes on the generated head: 478 points of a detector seen from three sides, then the surface; eyes as balls behind lids that turn about their corners; teeth, tongue, lashes; its forty shapes scaled to this mouth and these lids | 1.5 min |
 | body | processor | joints from a body detector and the generated thickness; bones by the way *through* the body, so that an arm that hangs on a coat doesn't take the coat along; our hands for theirs; braids get bones of their own | 1.5 min |
 | border | processor | head and body part along the shortest natural border below the chin (a minimum cut that likes creases, changes of colour, and skin on the head's side); what is worn is the body's, and the neck goes down into it | seconds |
-| thin | processor | 250,000 to 340,000 triangles become 40,000 to 55,000, with new pictures and the lost relief as a normal map; garments get their number and the body under them is written beside | 0.5 min |
+| thin | processor | 230,000 to 340,000 triangles become 45,000 to 60,000, with new pictures and the lost relief as a normal map; garments get their number and the body under them is written beside | 0.5 min |
 
 What an author never sees but what decides whether it can act:
 
