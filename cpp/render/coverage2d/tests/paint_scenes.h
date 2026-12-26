@@ -475,6 +475,32 @@ class PaintScenes {
       db.overlay_step({d});
       out.push_back({kind == scene::PaintKind::Linear ? "a sky" : "a sun", db.finish(), 200, 120});
     }
+    // What pixels 0, 4, 8, 12 and 16 of a tile do not show: stripes of as many pixels, and what ramps come to on one another.
+    for (const bool ramps : {false, true}) {
+      std::vector<scene::Draw2> all;
+      for (uint32_t i = 0; i < (ramps ? 8u : 3u); ++i) {
+        scene::Draw2 d;
+        d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-90, -90}, {90, -90}, {90, 90}, {-90, 90}}));
+        d.transform = {1, 0, 0, 1, 0, 0};
+        d.color = {0, 0, 0, 1}, d.opacity = 1, d.entity = i + 1, d.paint = scene::PaintKind::Linear;
+        std::vector<scene::GradientStop> stops{{0, {1, 1, 1, 0}}, {1, {1, 1, 1, .9f}}};
+        if (!ramps) stops.clear();
+        for (uint32_t k = 0; !ramps && k <= 8; ++k) stops.push_back({float(k) / 8, {1, 1, 1, k % 2 ? 0 : i ? .02f : .4f}});
+        scene::Gradient g;
+        g.stops = scene::make_stop_list(std::move(stops), schema::Interpolation::Encoded, true);
+        g.spread = ramps ? schema::Spread::Pad : schema::Spread::Repeat;
+        const double x = ramps ? -40 : -49.5 + i, y = i == 2 ? 32 : 0;  // the first two of its pixels are two before a tile
+        g.from = {x, 0}, g.to = {x + (ramps ? 64 : 32), y};
+        d.gradient = std::make_shared<scene::Gradient>(g);
+        all.push_back(std::move(d));
+      }
+      scene::DescriptionBuilder db;
+      scene::View view;
+      view.frame_size = {96, 64};
+      db.view(view);
+      db.overlay_step(std::move(all));
+      out.push_back({ramps ? "ramps on one another" : "stripes of four pixels", db.finish(), 96, 64});
+    }
     {  // forms and solids, and no paint but these; whole tiles lie in a form
       std::vector<scene::Draw2> all;
       for (uint32_t i = 0; i < 4; ++i) {

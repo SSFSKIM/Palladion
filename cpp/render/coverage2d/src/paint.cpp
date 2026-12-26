@@ -216,6 +216,7 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
   for (size_t i = 0; i + 1 < n; ++i)
     if (const float way = e[i + 1].place - e[i].place; way > 0) narrow = std::min(narrow, way);
   w[LIST_NARROW] = std::bit_cast<uint32_t>(narrow);
+  w[LIST_BEND] = std::bit_cast<uint32_t>(hard.empty() ? float(bend) : INFINITY);
   for (size_t i = 0; i < cells; ++i) {
     uint32_t* c = w + LIST_HEADER + 4 * i;
     if (!plain[i]) {

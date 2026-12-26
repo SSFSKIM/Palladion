@@ -154,6 +154,7 @@
 #define LIST_HEADER 8
 #define LIST_ENTRIES 0
 #define LIST_NARROW 1        // f32: the least way between two of its places that are apart
+#define LIST_BEND 2          // f32: the most that its slope changes at a place; infinite where a place has two colours
 #define LIST_MEAN 4          // f32: the colour over the whole period
 #define CELL_NOT_PLAIN 0xffffu  // a cell of no single straight piece: red with no alpha, as no colour is
 #define ENTRY_WORDS 8
