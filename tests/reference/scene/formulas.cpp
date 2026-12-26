@@ -196,8 +196,12 @@ struct Means {
 std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, std::uint32_t column, std::uint32_t component, bool weighed) {
   const std::uint32_t axes = field.axes(), rate = field.rate(column);
   const eval::RowTable& rows = field.rows();
-  std::array<std::size_t, 3> count{1, 1, 1};
-  for (std::uint32_t a = 0; a < axes; ++a) count[a] = field.axis(a).count;
+  // An axis that runs back at its ends is one that starts again after there and back, where on the way back the slopes are turned round.
+  std::array<std::size_t, 3> had{1, 1, 1}, count{1, 1, 1};
+  for (std::uint32_t a = 0; a < axes; ++a) {
+    const auto& own = field.axis(a);
+    had[a] = own.count, count[a] = own.past == schema::Spread::Reflect && own.count > 1 ? 2 * (own.count - 1) : own.count;
+  }
   const std::size_t places = count[0] * count[1] * count[2], samples = rows.sampled(column) ? rows.samples() : 1;
   if (places * samples * axes > std::size_t(1) << 27) throw Refused("a surface lit by the slopes of samples on a grid of more than 134 million numbers");
   struct Held {
@@ -218,8 +222,10 @@ std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, s
     const auto numbers = rows.sample(of, k);
     const std::size_t wide = field.width(of);
     std::vector<double> out(places * axes);
-    const auto at = [&](std::array<std::size_t, 3> i) {
-      const std::size_t first = (i[0] + count[0] * (i[1] + count[1] * i[2])) * wide;
+    const auto at = [&](std::array<double, 3> i) {
+      std::array<std::size_t, 3> k{};
+      for (std::uint32_t a = 0; a < axes; ++a) k[a] = field.axis(a).within(i[a]);
+      const std::size_t first = (k[0] + had[0] * (k[1] + had[1] * k[2])) * wide;
       return double(numbers[first + component]) * (weighed ? double(numbers[first + 3]) : 1);
     };
     std::array<std::size_t, 3> i{};
@@ -228,9 +234,10 @@ std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, s
         for (i[0] = 0; i[0] < count[0]; ++i[0])
           for (std::uint32_t a = 0; a < axes; ++a) {
             const auto& own = field.axis(a);
-            auto low = i, high = i;
-            low[a] = own.within(double(i[a]) - 1), high[a] = own.within(double(i[a]) + 1);
-            const double apart = own.past == schema::Spread::Pad ? std::max(double(high[a]) - double(low[a]), 1.) : 2;
+            std::array<double, 3> low{double(i[0]), double(i[1]), double(i[2])}, high = low;
+            low[a] -= 1, high[a] += 1;
+            if (own.past == schema::Spread::Pad) low[a] = std::max(low[a], 0.), high[a] = std::min(high[a], own.count - 1.);
+            const double apart = std::max(high[a] - low[a], 1.);
             out[(i[0] + count[0] * (i[1] + count[1] * i[2])) * axes + a] = (at(high) - at(low)) / (apart * own.step);
           }
     return out;
@@ -238,7 +245,7 @@ std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, s
   schema::SampledFieldT f;
   for (std::uint32_t a = 0; a < axes; ++a) {
     auto& to = *f.axes.emplace_back(std::make_unique<schema::FieldAxisT>());
-    to.count = field.axis(a).count, to.past = field.axis(a).past, to.first = field.axis(a).first, to.step = field.axis(a).step;
+    to.count = std::uint32_t(count[a]), to.past = field.axis(a).past == schema::Spread::Pad ? schema::Spread::Pad : schema::Spread::Repeat, to.first = field.axis(a).first, to.step = field.axis(a).step;
   }
   const auto add = [&](const char* name) -> schema::ColumnT& {
     auto& c = *f.columns.emplace_back(std::make_unique<schema::ColumnT>());
