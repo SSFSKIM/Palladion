@@ -73,6 +73,7 @@ struct LoopEncoderOptions {
     uint32_t ring = 16;             // surfaces
     // A frame that shows what the frame before it does is a repeat of its picture and is not encoded: the later ones of a
     // run, and a commit whose rows are those of the commit before (Output::rows).
+    // (NVENC in 10 bits encodes one of them more, finer, once the picture has stood for a fifth of a second.)
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
     // Encode only the cells of a picture that changed, cut around what moves in each part of a stream where that is worth
