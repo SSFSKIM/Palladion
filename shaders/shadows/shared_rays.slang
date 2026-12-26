@@ -213,17 +213,6 @@ void keepRow(int2 p, uint index, Row v) {
     else if (roomFor(index)) g.spare[3u * index + 1u] = w.x, g.spare[3u * index + 2u] = w.y;
 }
 
-// A pixel's place among the points: in its block of 4 x 4 by quarters, and which of four blocks.
-uint shareOf(uint2 p) {
-    const uint block = (p.x & 1u | (p.y & 1u) << 1) | (p.x >> 1 & 1u | (p.y >> 1 & 1u) << 1) << 2;
-    return block + 16u * (p.x >> 2 & 1u | (p.y >> 2 & 1u) << 1);
-}
-// The most rays of a pixel. A block's 64 points: each pixel's first two are of the first 32, which are even by themselves.
-static const uint kEach = 4u;
-uint pointOf(uint share, uint ray) { return 64u * (share >> 4) + 32u * (ray >> 1) + 2u * (share & 15u) + (ray & 1u); }
-// Of two or four rays: with one, every pixel's would be of the same half of the lamp (kRays).
-uint firstOf(uint share, uint rays) { return (share ^ share >> 2) & (rays - 1u); }
-
 // What a 4 x 4's first rays found of a lamp: the one share that all of them did, 0 to kSame - 1; that they differ; or that
 // none was asked. Behind glass, too, most of a picture finds one share everywhere, and needs no more.
 static const uint kSame = 1021u, kDiffer = 1022u, kNone = 1023u;
