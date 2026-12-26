@@ -153,8 +153,8 @@ void lensGather(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     const uint2 own = uint2(lane & 15u, lane >> 4), cell = corner + own;
     const bool inside = all(cell < size);
-    if (sDiffers == 0u) {  // nothing there, or one colour
-        if (inside) g.cells[cell] = halves4(first);
+    if (sDiffers == 0u || all(reach == 0u)) {  // nothing there, or one colour; or a disc within the cell
+        if (inside) g.cells[cell] = halves4(g.light[cell.y * g.size.x + cell.x]);
         return;
     }
     if (row < region.y) {
