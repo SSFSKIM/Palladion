@@ -6,6 +6,7 @@
 #pragma once
 #include "views.slang"
 #include "palladion/light_colour.slang"
+float3 srgbDecode(float3 x) { return select(x <= 0.04045, x / 12.92, pow((x + 0.055) / 1.055, 2.4)); }  // views.slang asks for it
 float3 toneMap(float3 x) {  // regions/compose_step.slang's
     x *= exposureOfLook();
     float3 shown;
