@@ -149,7 +149,7 @@ std::vector<Step> make(Form form, bool held, bool fresh = false) {
     const Uses from{{Table, Read}, {KeyViews, Read}, {Of::Now, Read}, {Of::Copies, Read}}, written{{Light, ReadWrite}, {OpenA, ReadWrite}, {OpenB, ReadWrite}};
     if (fresh) {
       out.push_back({"clear", "", {}, 0, {{Edge, Write}}, gpu::PassKind::Fill});
-      out.push_back({"look", "csLookFresh", Module::Take, kFreshTiles, with(with(with(seen, from), written), {{Of::Fresh, Read, true}, {Of::Kept, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Knots, ReadWrite}})});
+      out.push_back({"look", "csLookFresh", Module::Take, kFreshTiles, with(with(with(seen, from), opens), {{Light, Write}, {Of::Fresh, Read, true}, {Of::Kept, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Edge, ReadWrite}, {Rest, Write}, {Knots, Write}})});
     } else {
       out.push_back({"clear", "", {}, 0, {{Work, Write}}, gpu::PassKind::Fill});
       out.push_back({"knots", "csKnots", Module::Take, kKnots, with(with(seen, from), {{Work, ReadWrite}, {Own, ReadWrite}, {Knots, Write}})});
