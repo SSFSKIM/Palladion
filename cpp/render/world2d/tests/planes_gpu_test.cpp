@@ -240,6 +240,11 @@ TEST_F(PlanesGpu, WherePlanesMeet) {
       {"a floor that ends at an upright wall, with a boy", [&](Town& t) { ends(t, 5, true); }, .3, 16},
       {"a floor that runs on under an upright wall", [&](Town& t) { ends(t, 30, false); }, .3, 16},
       {"a floor that runs on under an upright wall, with a boy", [&](Town& t) { ends(t, 30, true); }, .3, 16},
+      {"a floor that goes through a boy who stands on nothing",
+       [&](Town& t) {
+         t.box(t.floor(), 0, 14, 40, 40, kStone);
+         t.box(t.layer(14), 0, -1.6, 2, 3.4, kGreen);  // some of him under it
+       }, .3, 16},
       {"a room with an upright back wall",
        [&](Town& t) {
          ends(t, 5, false);
