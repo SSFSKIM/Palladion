@@ -52,7 +52,7 @@ Make the best eight seconds you can: the moment of that film that you would put 
 
 **What you may read:** `docs/authoring.md` (start there), the docstrings of `python/palladion/`, and `examples/`. Nothing else in the repository, its history or its other checkouts: not `perf/`, `docs/doperpowers/`, `tests/` or anything of other sessions. Assets: whatever you draw or build in code yourself, and what the repository's `examples/` ship. No downloads, and don't look the film up.
 
-**How you run it:** write `{dir}/scene.py` on this machine. Nothing is rendered here; `{dir}/run` copies the directory to a build host, runs a command of the guide there on its processors, and brings the pictures back into `{dir}/out/`:
+**How you run it:** write `{dir}/scene.py` on this machine. Nothing is rendered here; `{dir}/run` copies the directory to a machine with a graphics card, runs a command of the guide there, and brings the pictures back into `{dir}/out/`. Others use the card too, so a picture can take a minute or two:
 
     {dir}/run preview scene.py --at 1.5              # the full-size picture at 1.5 s, and a contact sheet of the whole shot
     {dir}/run preview scene.py --at 6 --no-sheet     # only the picture
@@ -301,4 +301,4 @@ if __name__ == "__main__":
         for field, film in stage(a.tree, a.directory.resolve(), a.hosts, a.count, a.kept and json.loads((HERE/a.kept/"round.json").read_text())["films"]).items():
             print(field, "3D" if film["spatial"] else "", plain(film["title"]), sep="\t")
         for host in a.hosts:
-            unseen_writers.set_up(host)
+            unseen_writers.set_up(host, gpu=True)
