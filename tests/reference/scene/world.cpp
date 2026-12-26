@@ -36,14 +36,14 @@ Vec Fill::matte(const Vec& at, const Vec& toward, double open, const Vec& color)
   std::array<double, 3> out{};
   for (std::size_t c = 0; c < 3; ++c) {
     const double lifts = 1 / (1 - 0.9 * std::clamp(of[c], 0.0, 1.0) * (1 - open));
-    out[c] = std::min(open / 0.1, 1.0) * std::max(f[c][0] + lifts * (f[c][1] * toward.x + f[c][2] * toward.y + f[c][3] * toward.z) - (1 - open * lifts) * f[c][4], 0.0);
+    out[c] = std::min(open / 0.1, 1.0) * std::max(f[c][0] + lifts * (f[c][1] * toward.x + f[c][2] * toward.y + f[c][3] * toward.z) - (1 - open * lifts) * f[c][4], 0.1 * f[c][0] * open * lifts);
   }
   return {out[0], out[1], out[2]};
 }
 
 Vec Fill::mirrored(const Vec& at, const Vec& way) const {
   const auto f = this->at(at);
-  const auto one = [&](std::size_t c) { return std::max(f[c][0] + f[c][1] * way.x + f[c][2] * way.y + f[c][3] * way.z, 0.0); };
+  const auto one = [&](std::size_t c) { return std::max(f[c][0] + f[c][1] * way.x + f[c][2] * way.y + f[c][3] * way.z, 0.3 * f[c][0]); };
   return {one(0), one(1), one(2)};
 }
 
