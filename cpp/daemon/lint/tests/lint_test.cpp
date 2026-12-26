@@ -552,6 +552,17 @@ TEST(Lint, AHiddenTextsBackingIsHiddenWithIt) {
   EXPECT_EQ(codes(held(p)), "");
 }
 
+TEST(Lint, APointOfLightInSpaceIsNoDrawingThatNobodySees) {
+  for (const bool deep : {true, false}) {
+    et::Package p;
+    if (deep) p.base(p.camera(), P::Translation, constant({0, 0, 9}));
+    const std::uint32_t star = p.density(S::DensityKind::Point);
+    if (!deep) p.base(star, P::Translation, constant({30, 0, 0}));
+    paint(p, p.path(star, box(.1, .1)), 1, 0);
+    EXPECT_EQ(codes(held(p)), deep ? "" : "OFF_FRAME");
+  }
+}
+
 TEST(Lint, ALettersStrokeCountsAtTheEdge) {
   for (const auto& [opacity, says] : {std::pair{1.0, "TEXT_PAST_FRAME"}, std::pair{0.0, ""}}) {
     et::Package p;  // the outline ends 0.04 inside, its stroke 0.06 past the edge

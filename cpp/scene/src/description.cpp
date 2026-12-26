@@ -823,7 +823,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
       const std::string at = "tier1.densities[" + std::to_string(k) + "]";
-      if (a.kind > Density::Kind::Cloud) in.fail(at + ".kind", "is no kind of density");
+      if (a.kind > Density::Kind::Point) in.fail(at + ".kind", "is no kind of density");
       if ((a.kind == Density::Kind::Cloud) != bool(a.cloud)) in.fail(at + ".cloud", "a cloud has its shape, and nothing else has one");
       if ((a.kind == Density::Kind::Shader) != bool(a.shader) || (a.shader && a.shader->point != schema::ShaderPoint::AlongRay)) in.fail(at + ".shader", "what a shader draws has the shader, and nothing else has one");
       if (a.shader && !(a.covers && a.amount <= 1 && (a.shape[0] == 1 || a.shape[0] == 2 || a.shape[0] == 4))) in.fail(at + ".shape", "what a shader draws covers, is there once at the most, and each line of sight stands for 1, 2 or 4 pixels a side");

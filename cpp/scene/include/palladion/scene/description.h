@@ -639,7 +639,7 @@ struct Cloud {
 /// the other two axes, with sides that rise smoothly within shape[0] of them.
 /// A Cloud has no such formula: `cloud` says what it is, and a kernel walks through it (shaders/view3d/bodies.slang).
 struct Density {
-  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Point = 5, Shader = 6, Cloud = 7 };  // the schema's, and one that has none there
+  enum class Kind : std::uint8_t { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6, Point = 7 };
   Kind kind = Kind::Ball;
   /// Mist covers what lies behind it, in its colour. Light only adds its own.
   bool covers = false;

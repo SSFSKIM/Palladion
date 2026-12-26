@@ -2761,7 +2761,7 @@ class Light(Node):
 
 
 DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
-                 "shaft": fb.DensityKind.Shaft, "point": fb.DensityKind.Point, "shader": fb.DensityKind.Shader}
+                 "shaft": fb.DensityKind.Shaft, "shader": fb.DensityKind.Shader, "point": fb.DensityKind.Point}
 
 
 class Density(Node):
@@ -2776,9 +2776,9 @@ class Density(Node):
     - "cone": light from a lamp whose radius is `core` at the node's place, along its local +Z to the radius 1 at 1, where it ends
       softly; a beam where `core` is 1.
     - "shaft": light from a window, -1 to 1 along +X and +Y, along +Z to 1; its sides are soft over `core` of that.
-    - "point": a star, as large and as bright at every distance; what lies under it stands for it in a flat scene.
     - "shader": what `shader`, a Shader node that draws in space, says that a line of sight meets, within `box`, its lowest
       and its highest corner, or everywhere; at the share `detail` of the picture's size, 1, 0.5 or 0.25.
+    - "point": a star, as large and as bright at every distance; what lies under it stands for it in a flat scene.
 
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
