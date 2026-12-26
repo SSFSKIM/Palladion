@@ -2834,14 +2834,19 @@ graph::InstanceContext Engine::contextOf(const JobRt& j, const Described& d) con
   c.registry = j.job.registry;
   c.preset = d.preset ? d.preset.get() : j.job.preset.get();
   c.render_epoch = j.job.renderEpoch;
-  for (const auto& context : d.contexts) {
+  for (std::size_t i = 0; i < d.contexts.size(); ++i) {
+    const auto& context = d.contexts[i];
     const void* data = context ? context->context() : nullptr;
-    if (&context == d.contexts.data()) c.frame = data;
-    else if (context) c.contexts.push_back({data, {}, context->settings.output_width, context->settings.output_height});
+    std::function<const void*(std::int32_t)> beside;  // the description outlives the context
+    if (i < d.neighbours.size() && !d.neighbours[i].empty())
+      beside = [&frames = d.neighbours[i]](std::int32_t offset) -> const void* {
+        const auto it = frames.find(offset);
+        return it == frames.end() ? nullptr : it->second->context();
+      };
+    if (!i) c.frame = data, c.frame_at = std::move(beside);
+    else if (context) c.contexts.push_back({data, std::move(beside), context->settings.output_width, context->settings.output_height});
     else c.contexts.emplace_back();
   }
-  // frame_at stays unset, in every context: no neighbour context is built yet (S11), and a plan that needs one is refused
-  // (buildInstance).
   if (!d.others.empty())  // the description outlives the context
     c.node_frame = [&others = d.others](const ir::Hash& node) -> const void* {
       const auto it = others.find(node);
@@ -2875,7 +2880,6 @@ void Engine::layOut(const Ahead& a) {
     ctx = contextOf(*in.job, *desc);
     sized.own = in.job->ownSizes;
   }
-  if (std::ranges::any_of(desc->plan->nodes, [](const graph::PlanNode& n) { return n.frame != 0; })) return;
   ViewsChooser chooser(severalSteps(ctx));
   FixedCapacities sizes(*capacities_, desc->sizedAs, a.job, options_.capacityMargin, sized);
   ctx.resolver = &resolver;
@@ -3013,13 +3017,11 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d, Unm
     d.text = "the description of position " + std::to_string(e.pos) + " has no graph, canonical form or plan";
     return {};
   }
-  // A node of another frame would be produced from this frame's data while frame_at is unset (N3 hands the current
-  // frame for every offset): refused by name until neighbour contexts exist (S11), never rendered wrong.
+  // A node of another frame is never made from this one's data.
   for (const graph::PlanNode& n : desc->plan->nodes)
-    if (n.frame != 0) {
-      d.text = "the plan holds a node of frame offset " + std::to_string(n.frame) +
-               ", and the loop builds no neighbour frame context yet (S11)";
-      // Once it does, a run of equal frames (JobSource::frames) has to be proved over the neighbours' frames too.
+    if (n.frame != 0 && (n.context >= desc->neighbours.size() || !desc->neighbours[n.context].contains(n.frame))) {
+      fault(e.job);
+      d.text = "the plan holds a node of frame offset " + std::to_string(n.frame) + ", and the position has no data of that frame";
       return {};
     }
   graph::Instantiated made;

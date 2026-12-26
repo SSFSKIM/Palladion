@@ -849,7 +849,7 @@ TEST(Keys, WhoWroteTheKernelsIsInTheKeysOfWhatTheyDraw) {
     palladion::scene::Worker worker(scene);
     const auto frame = worker.describe(0, {}, d);
     if (!frame) return ADD_FAILURE() << et::messages(d), false;
-    return palladion::daemon::jobs::detail::shown_by(*scene, *frame).key != palladion::scene::sections_digest(*frame);
+    return palladion::daemon::jobs::detail::shown_by(*scene, *frame, {}).key != palladion::scene::sections_digest(*frame);
   };
   EXPECT_FALSE(keyed(0));
   EXPECT_TRUE(keyed(1));

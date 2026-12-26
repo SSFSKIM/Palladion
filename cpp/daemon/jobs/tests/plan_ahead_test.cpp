@@ -44,6 +44,22 @@ std::vector<std::uint8_t> moves_and_rests(int beats, std::int64_t length, double
   return std::move(built->file);
 }
 
+// A triangle in 3D at `x` of each frame.
+std::vector<std::uint8_t> placed_3d(const std::vector<double>& x) {
+  et::Package p;
+  std::vector<std::uint32_t> each;
+  for (std::size_t f = 0; f < x.size(); ++f) each.push_back(p.frames(1));
+  p.t().root = p.seq(each);
+  p.camera();
+  const std::uint32_t mesh = p.mesh(0);
+  for (std::size_t f = 0; f < x.size(); ++f)
+    p.tween(mesh, S::PropertyId::Translation, each[f], et::constant({x[f], 0, 0}), et::constant({x[f], 0, 0}));
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
 struct Film : ::testing::Test {
   Daemon files;  // for its directory
   std::vector<ChunkPackage> packages;
@@ -52,6 +68,7 @@ struct Film : ::testing::Test {
   std::set<std::string> kept;  // the store
   std::atomic<bool> somebody_draws{false};
   std::function<void()> before_a_frame;  // is described, on its thread
+  render::source::Blur blur;
 
   std::uint32_t add(const std::vector<std::uint8_t>& package) {
     const fs::path at = files.dir / (std::to_string(packages.size()) + ".pldn");
@@ -64,7 +81,7 @@ struct Film : ::testing::Test {
   static std::string name(std::span<const ir::Hash> keys) { return media::chunkKey("a stream", {}, keys).hex(); }
   static constexpr media::CutRule kRule{.window = 20, .longest = 60};
   PlanAhead::With with(std::vector<PlanAhead::Part> parts) {
-    return {.packages = packages, .parts = std::move(parts), .blur = {}, .rule = kRule, .name = name,
+    return {.packages = packages, .parts = std::move(parts), .blur = blur, .rule = kRule, .name = name,
             .there = [this](const PlanAhead::Chunk& c) {
               std::lock_guard l(m);
               ++looked[c.key];
@@ -85,7 +102,7 @@ struct Film : ::testing::Test {
     ir::Diagnostics d;
     std::vector<ir::Hash> out;
     eval::LooseCurves loose;
-    for (const Shown& s : describe_frames(opened_scene(packages[package].file), frames, {}, d, loose).value()) out.push_back(s.key);
+    for (const Shown& s : describe_frames(opened_scene(packages[package].file), frames, blur, d, loose).value()) out.push_back(s.key);
     return out;
   }
   std::vector<ir::Hash> keys_of(const PlanAhead::Part& p) const {
@@ -166,7 +183,7 @@ TEST_F(Film, TheChunksAreThoseOfTheWholePlan) {
         if (k && keys[k] == keys[k - 1]) continue;  // of a hold, which is drawn at its first frame
         const auto description = plan.description(p.package, p.first + std::int64_t(k));
         ASSERT_TRUE(description) << part << ' ' << k;
-        EXPECT_EQ(shown_by(*opened_scene(packages[p.package].file), *description).key, keys[k]);
+        EXPECT_EQ(shown_by(*opened_scene(packages[p.package].file), *description, {}).key, keys[k]);
         EXPECT_FALSE(plan.description(p.package, p.first + std::int64_t(k))) << "given twice";
       }
     }
@@ -221,6 +238,55 @@ TEST_F(Film, NoThreadIsLeftWithTheRest) {
     all_of(plan);
   }
   EXPECT_LT(of[slow], 24);  // a whole block, as it had at the start
+}
+
+// A frame that shares its light with those beside it is named by them too: by an edit of one, those that read it change their
+// names and no others, a still stretch has one but for its start, and a plan that is made ahead names every frame, of a part
+// whose frames read some outside it too, as the whole plan does.
+TEST_F(Film, AFrameIsNamedByTheFramesItIsMadeFrom) {
+  std::vector<double> x;
+  for (int f = 0; f < 70; ++f) x.push_back(f < 20 ? .1 * f : f < 40 ? 2 : 2 - .1 * (f - 39));
+  const std::uint32_t a = add(placed_3d(x));
+  const std::vector<ir::Hash> themselves = keys_of(a);
+  blur.beside = true;
+  const std::vector<ir::Hash> names = keys_of(a);
+  std::set<std::size_t> same;  // as the frame before
+  for (std::size_t f = 1; f < names.size(); ++f)
+    if (names[f] == names[f - 1]) same.insert(f);
+  std::set<std::size_t> rest;
+  for (std::size_t f = 24; f < 37; ++f) rest.insert(f);  // 23 is the first that reads nothing of the move before, 36 the last of the next
+  EXPECT_EQ(same, rest);
+
+  x[50] += 7;
+  const std::vector<ir::Hash> edited = keys_of(add(placed_3d(x)));
+  std::set<std::size_t> renamed;
+  for (std::size_t f = 0; f < names.size(); ++f)
+    if (names[f] != edited[f]) renamed.insert(f);
+  EXPECT_EQ(renamed, (std::set<std::size_t>{47, 49, 50, 51, 53}));
+
+  // One frame's name by itself, as an author's picture has it, and of some that lie apart.
+  ir::Diagnostics d;
+  eval::LooseCurves loose;
+  const std::vector<std::int64_t> some{0, 23, 24, 69, 68, 41};
+  for (const std::int64_t f : some)
+    EXPECT_EQ(describe_frames(opened_scene(packages[a].file), std::span(&f, 1), blur, d, loose).value()[0].key, names[std::size_t(f)]) << f;
+  const auto apart = describe_frames(opened_scene(packages[a].file), some, blur, d, loose).value();
+  for (std::size_t k = 0; k < some.size(); ++k) EXPECT_EQ(apart[k].key, names[std::size_t(some[k])]) << some[k];
+
+  // Of a package that nobody has planned, so that the plan ahead describes what it needs.
+  using M = W::MixedFrame;
+  x[50] += 1;
+  const std::uint32_t fresh = add(placed_3d(x)), other = add(placed_3d(std::vector<double>(x.rbegin(), x.rend())));
+  PlanAhead::Part passage;
+  for (int k = 0; k < 6; ++k) passage.mixed.push_back(M(30 + k, k, k + 1, 7, fresh, other, 0, W::Over::Picture));
+  passage.count = 6;
+  // (The first part is described from frame 7 on, 24 at a time, so a thread begins inside the still stretch.)
+  const std::vector<PlanAhead::Part> parts{shot(fresh, 10, 60), passage, shot(other, 6, 33)};
+  PlanAhead plan(with(parts));
+  all_of(plan);
+  EXPECT_FALSE(plan.failed(d));
+  for (std::size_t i = 0; i < parts.size(); ++i) EXPECT_TRUE(std::ranges::equal(plan.keys(i), keys_of(parts[i]))) << i;
+  EXPECT_NE(names, themselves);
 }
 
 // A frame that cannot be described ends the plan there: what stands before it is still to be made, in every part.

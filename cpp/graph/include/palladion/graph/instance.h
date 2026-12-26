@@ -339,7 +339,7 @@ struct InstanceContext {
   /// extent is the preset's, as this frame's is). N4 supplies it (its worker describes the frames of its window; N1's
   /// description is random-access). Null: this frame's data for every node.
   std::function<const void*(std::int32_t offset)> frame_at;
-  /// The data of one node of this frame that is made from other data than the frame's own, by its hash (a key view, whose
+  /// The data of one node, of this frame or a neighbour's, that is made from other data than its frame's own, by its hash (a key view, whose
   /// camera is another; its own `sizes` must check it as the frame's is checked). Null, or null for a node: the frame's.
   std::function<const void*(const ir::Hash& node)> node_frame;
   /// The data of the frame's other contexts (graph.h), from context 1 on: what `frame` and `frame_at` are for context 0.
