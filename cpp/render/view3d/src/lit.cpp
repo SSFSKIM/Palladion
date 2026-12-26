@@ -403,6 +403,7 @@ void register_lit_kind(Registry& r) {
   made_others.name = "rest", made_others.kind = gpu::SlotKind::Bytes, made_others.record_bytes = 16, made_others.defined_by = "first";
   require(r.add_form({.id = kMaterialsForm, .components = {made, made_others}, .rounding = "", .lies_as_inputs = true}, &error));
   others.record_bytes = kMirrorBytes;
+  first.defined_by = "", a.defined_by = others.defined_by = "light";
   a.name = "near", a.format = gpu::Format::R16Float;
   require(r.add_form({.id = kMirrorForm, .components = {first, others, a}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
