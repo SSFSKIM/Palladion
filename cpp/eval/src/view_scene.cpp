@@ -10,6 +10,7 @@
 
 #include "palladion/eval/finish.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/ir/container.h"
 
 namespace palladion::eval {
