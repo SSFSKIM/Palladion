@@ -599,14 +599,17 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   dead_air(package, evaluator, diagnostics);
 
   // -- solids that go through each other ---------------------------------------------------------
-  // One for two things: copies of one Copies and parts of one group are one, and so is what one line makes.
+  // One for two things: copies of one Copies and parts of one group are one, and so is what one line makes, if it calls them
+  // the same but for a number.
   const auto thing = [&](std::uint32_t i) {
     std::uint32_t up = i;
     for (std::int32_t p = std::int32_t(i); p >= 0; p = e.nodes[std::uint32_t(p)]->parent())
       if (e.nodes[std::uint32_t(p)]->kind_type() == S::NodeKind::Copies) up = std::uint32_t(p);
     if (up == i && e.nodes[i]->parent() >= 0 && e.nodes[std::uint32_t(e.nodes[i]->parent())]->parent() >= 0) up = std::uint32_t(e.nodes[i]->parent());
     const std::string line = e.where(up);
-    return std::pair(line, line.empty() ? up : 0u);
+    std::string called = e.name(up);
+    std::erase_if(called, [](char c) { return c >= '0' && c <= '9'; });
+    return std::pair(line + " " + called, line.empty() ? up : 0u);
   };
   std::map<std::pair<std::pair<std::string, std::uint32_t>, std::pair<std::string, std::uint32_t>>, std::vector<Through>> together;
   std::vector<const std::vector<Through>*> worst_first;
@@ -637,10 +640,12 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
     if (pairs->size() > 1) {
       std::int64_t first = t.first, last = t.last;
       for (const Through& o : *pairs) first = std::min(first, o.first), last = std::max(last, o.last);
-      more = "; so do " + std::to_string(pairs->size() - 1) + " more pairs of theirs, frames " + std::to_string(first) + " to " + std::to_string(last);
+      more = (pairs->size() == 2 ? std::string("; so does 1 more pair") : "; so do " + std::to_string(pairs->size() - 1) + " more pairs") +
+             " of theirs, frames " + std::to_string(first) + " to " + std::to_string(last);
     }
-    ir::Diagnostic& d = report("GOES_THROUGH", t.a.node, solid(t.a) + " goes through " + solid(t.b) + b + more, t.first, t.last);
-    d.measured = t.line, d.threshold = .03;
+    const std::string one = solid(t.a), other = solid(t.b);
+    ir::Diagnostic& d = report("GOES_THROUGH", t.a.node, one + " goes through " + (one == other ? "another " : "") + other + b + more, t.first, t.last);
+    d.measured = t.line, d.threshold = kThroughLine;
   }
 
   // -- never seen -------------------------------------------------------------------------------

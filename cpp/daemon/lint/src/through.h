@@ -3,14 +3,16 @@
 //
 // Reported: two solids that stood apart, and then one comes out on the other side of the other, where the camera sees it.
 // That is, over a thirtieth of a second at least:
-// - they meet in an unbroken line that is seen, kLine of the picture's height long;
+// - they meet in an unbroken line that is seen, kThroughLine of the picture's height long;
 // - the line goes round more than half of each of them: on both it runs along faces that look opposite ways. A foot on the
 //   ground, a paw on a cheek, a man in a seat and a molecule on its receptor meet along one side of the larger one. A sheet
 //   without thickness has both sides wherever it is;
-// - it is deep: moving one of them kDeep of the picture's height would not free it;
-// - they move against each other's faces, not along them, as an axle in its bearing does;
-// - they do not end at rest in each other: what arrives there is meant to be there.
-// Not looked at: what one sees through, and ground, sea and other sheets that face up everywhere, into which things go.
+// - it is deep: moving one of them by a fiftieth of the picture's height would not free it;
+// - they move against the faces of one of them, not along those of both, as an axle in its bearing does;
+// - they do not end at rest in each other, and do not stay so for more than four seconds: what arrives there, or works
+//   there as gears do, is meant to be there.
+// Not looked at: what one sees through; ground, sea and other sheets that face up everywhere, into which things go; and one
+// against another of more than a thousand copies, such as blades of grass.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -20,6 +22,8 @@
 #include "solids.h"
 
 namespace palladion::daemon::lint {
+
+inline constexpr double kThroughLine = .04;
 
 struct Through {
   SolidKey a, b;                     // a is the smaller one

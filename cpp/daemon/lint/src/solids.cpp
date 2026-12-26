@@ -1,6 +1,6 @@
 #include "solids.h"
 
-#include <cstring>
+#include <atomic>
 #include <limits>
 
 namespace palladion::daemon::lint {
@@ -29,22 +29,51 @@ std::optional<Mat4> inverse_of(const Mat4& m) {
 
 // -- a shape ------------------------------------------------------------------------------------------
 
-Shape::Shape(std::span<const double> points, std::span<const std::uint32_t> corners, bool clear)
-    : points_(points), corners_(corners), clear_(clear) {
-  measure();
-}
-Shape::Shape(std::vector<double> points, std::vector<std::uint32_t> corners)
-    : own_points_(std::move(points)), own_corners_(std::move(corners)), points_(own_points_), corners_(own_corners_) {
-  measure();
+static std::uint64_t next_serial() {
+  static std::atomic<std::uint64_t> made{0};
+  return ++made;
 }
 
-void Shape::measure() {
+Shape::Shape(std::span<const double> points, std::span<const std::uint32_t> corners, bool clear)
+    : points_(points), corners_(corners), clear_(clear), serial_(next_serial()) {
   for (std::size_t i = 0; i + 2 < points_.size(); i += 3)
     if (std::isfinite(points_[i] + points_[i + 1] + points_[i + 2])) box_.add({points_[i], points_[i + 1], points_[i + 2]});
+  const std::size_t n = points_.size() / 3;
+  for (std::size_t i = 0; i < std::min<std::size_t>(n, 512); ++i) few_.push_back(point(std::uint32_t(i * n / std::min<std::size_t>(n, 512))));
+}
+
+Shape::Shape(std::uint32_t across, std::uint32_t along, std::function<V3(std::uint32_t, std::uint32_t)> point)
+    : across_(across), along_(along), make_(std::move(point)), serial_(next_serial()) {
+  constexpr std::uint32_t kFew = 24;
+  const std::uint32_t nu = std::min(across, kFew), nv = std::min(along, kFew);
+  for (std::uint32_t a = 0; a < nu; ++a)
+    for (std::uint32_t b = 0; b < nv; ++b) {
+      few_.push_back(make_(nu < 2 ? 0 : a * (across - 1) / (nu - 1), nv < 2 ? 0 : b * (along - 1) / (nv - 1)));
+      if (const V3 p = few_.back(); std::isfinite(p.x + p.y + p.z)) box_.add(p);
+    }
+  if (box_.empty() || (nu == across && nv == along)) return;
+  const double more = .03 * box_.across();
+  box_.lo = box_.lo - V3{more, more, more}, box_.hi = box_.hi + V3{more, more, more};
+}
+
+void Shape::whole() const {
+  if (!make_) return;
+  std::call_once(made_, [&] {
+    own_points_.reserve(3 * std::size_t(across_) * along_), own_corners_.reserve(6 * std::size_t(across_) * along_);
+    for (std::uint32_t a = 0; a < across_; ++a)
+      for (std::uint32_t b = 0; b < along_; ++b) {
+        const V3 p = make_(a, b);
+        own_points_.insert(own_points_.end(), {p.x, p.y, p.z});
+        const std::uint32_t k = a * along_ + b;
+        if (a + 1 < across_ && b + 1 < along_) own_corners_.insert(own_corners_.end(), {k, k + along_, k + along_ + 1, k, k + along_ + 1, k + 1});
+      }
+    points_ = own_points_, corners_ = own_corners_;
+  });
 }
 
 const Shape::Tree& Shape::tree() const {
   std::call_once(once_, [&] {
+    whole();
     const std::uint32_t n = triangles();
     std::vector<Box3> boxes(n);
     std::vector<V3> middles(n);
@@ -86,7 +115,7 @@ const Shape::Tree& Shape::tree() const {
   return tree_;
 }
 
-bool Shape::ahead(V3 o, V3 d) const {
+bool Shape::ahead(V3 o, V3 d, double least, double most, bool faces) const {
   const Tree& t = tree();
   if (t.nodes.empty()) return false;
   const V3 inv{1 / d.x, 1 / d.y, 1 / d.z};
@@ -99,7 +128,7 @@ bool Shape::ahead(V3 o, V3 d) const {
                  y1 = (b.box.hi.y - o.y) * inv.y, z0 = (b.box.lo.z - o.z) * inv.z, z1 = (b.box.hi.z - o.z) * inv.z;
     const double from = std::fmax(std::fmax(std::fmin(x0, x1), std::fmin(y0, y1)), std::fmin(z0, z1));
     const double to = std::fmin(std::fmin(std::fmax(x0, x1), std::fmax(y0, y1)), std::fmax(z0, z1));
-    if (!(to * (1 + 1e-9) + 1e-12 >= std::fmax(from, 0.0))) continue;
+    if (!(to * (1 + 1e-9) + 1e-12 >= std::fmax(from, least)) || from > most) continue;
     if (!b.count) {
       stack.push_back(b.second), stack.push_back(at + 1);
       continue;
@@ -108,10 +137,10 @@ bool Shape::ahead(V3 o, V3 d) const {
       const auto p = triangle(t.order[b.first + i]);
       const V3 e1 = p[1] - p[0], e2 = p[2] - p[0], h = cross(d, e2);
       const double det = dot(e1, h);
-      if (!(std::fabs(det) > 0)) continue;
+      if (!(std::fabs(det) > 0) || (faces && det > 0)) continue;
       const V3 s = o - p[0], q = cross(s, e1);
       const double u = dot(s, h) / det, v = dot(d, q) / det;
-      if (u >= 0 && v >= 0 && u + v <= 1 && dot(e2, q) / det > 0) return true;
+      if (const double far = dot(e2, q) / det; u >= 0 && v >= 0 && u + v <= 1 && far > least && far < most) return true;
     }
   }
   return false;
@@ -185,24 +214,13 @@ std::shared_ptr<const Shape> Solids::shape(std::uint32_t node, const eval::Evalu
     }
     const auto& s = *composition_->nodes()->Get(node)->kind_as_Surface()->source_as_ParametricSurface();
     const std::uint32_t nu = s.u_samples(), nv = s.v_samples();
-    std::vector<double> points(3 * std::size_t(nu) * nv);
-    const double seconds = eval::FrameGrid::seconds(evaluator_->time_of(node, scene));
-    for (std::uint32_t a = 0; a < nu; ++a)
-      for (std::uint32_t b = 0; b < nv; ++b) {
-        const std::array<double, 2> uv{s.u_min() + (s.u_max() - s.u_min()) * a / std::max(1u, nu - 1),
-                                       s.v_min() + (s.v_max() - s.v_min()) * b / std::max(1u, nv - 1)};
-        std::array<double, 3> out;
-        formula_[node]->evaluate(eval::Point{seconds, uv, scene.reads}, std::span<double>(out));
-        for (std::size_t k = 0; k < 3; ++k) points[3 * (std::size_t(a) * nv + b) + k] = out[k];
-      }
-    std::vector<std::uint32_t> corners;
-    corners.reserve(6 * std::size_t(nu) * nv);
-    for (std::uint32_t a = 0; a + 1 < nu; ++a)
-      for (std::uint32_t b = 0; b + 1 < nv; ++b) {
-        const std::uint32_t k = a * nv + b;
-        for (const std::uint32_t t : {k, k + nv, k + nv + 1, k, k + nv + 1, k + 1}) corners.push_back(t);
-      }
-    auto made = std::make_shared<const Shape>(std::move(points), std::move(corners));
+    auto made = std::make_shared<const Shape>(nu, nv, [&s, nu, nv, program = formula_[node], reads = std::vector<double>(scene.reads.begin(), scene.reads.end()),
+                                                       seconds = eval::FrameGrid::seconds(evaluator_->time_of(node, scene))](std::uint32_t a, std::uint32_t b) {
+      const std::array<double, 2> uv{s.u_min() + (s.u_max() - s.u_min()) * a / std::max(1u, nu - 1), s.v_min() + (s.v_max() - s.v_min()) * b / std::max(1u, nv - 1)};
+      std::array<double, 3> out;
+      program->evaluate(eval::Point{seconds, uv, reads}, std::span<double>(out));
+      return V3{out[0], out[1], out[2]};
+    });
     const std::lock_guard lock(kept_->lock);
     if (kept_->formulas.size() >= 256) kept_->formulas.clear();
     return kept_->formulas.emplace(std::move(key), std::move(made)).first->second;
@@ -226,189 +244,131 @@ std::shared_ptr<const Shape> Solids::shape(std::uint32_t node, const eval::Evalu
   return kept_->meshes.emplace(g.resource, std::move(made)).first->second;
 }
 
-std::vector<Solid> Solids::at(const eval::EvaluatedScene& scene, const std::set<SolidKey>* only) const {
-  std::vector<Solid> out;
-  struct Row {
-    Mat4 place;
-    std::uint32_t row, which;
-  };
-  // Where a row of a Copies puts its copy, and which child that is; nothing where it has none.
-  const auto placed = [&](const S::Copies& c, std::uint32_t r, const eval::RowTables::Instant& instant, const eval::RowTable::Moment& moment) -> std::optional<Row> {
-    const std::uint32_t t = c.table();
-    std::array<double, 4> v;
-    const auto get = [&](std::uint32_t column) {
-      return column != 0xFFFFFFFFu && tables_->value(t, column, r, instant, std::span<double>(v).first(tables_->width(t, column)));
-    };
-    if (!tables_->table(t)->there(r, moment) || (get(c.shown()) && v[0] == 0)) return std::nullopt;
-    Row row{{}, r, 0};
-    if (get(c.which())) {
-      if (v[0] < -.5) return std::nullopt;
-      row.which = std::uint32_t(std::lround(v[0]));
+bool Solids::value(const Rows& at, std::uint32_t column, std::uint32_t row, std::array<double, 4>& out) const {
+  if (column == 0xFFFFFFFFu) return false;
+  const std::uint32_t t = at.copies->table();
+  return tables_->value(t, column, row, at.instant, std::span<double>(out).first(tables_->width(t, column)));
+}
+
+/// Nothing where it has no copy.
+std::optional<Solids::Rows::Row> Solids::row(const Rows& at, std::uint32_t r) const {
+  const S::Copies& c = *at.copies;
+  std::array<double, 4> v;
+  if (!tables_->table(c.table())->there(r, at.moment) || (value(at, c.shown(), r, v) && v[0] == 0)) return std::nullopt;
+  Rows::Row row;
+  row.row = r;
+  if (value(at, c.which(), r, v)) {
+    if (v[0] < -.5) return std::nullopt;
+    row.which = std::uint32_t(std::lround(v[0]));
+  }
+  if (value(at, c.place(), r, v)) row.place = {v[0], v[1], v[2]};
+  if (value(at, c.size(), r, v)) row.size = tables_->width(c.table(), c.size()) == 1 ? V3{v[0], v[0], v[0]} : V3{v[0], v[1], v[2]};
+  return row;
+}
+
+Mat4 Solids::placed(const Rows& at, const Rows::Row& row) const {
+  std::array<double, 4> q;
+  if (!value(at, at.copies->turn(), row.row, q)) q = {0, 0, 0, 1};
+  const V3 size = row.size;
+  const double l = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]), x = q[0] / l, y = q[1] / l, z = q[2] / l, w = q[3] / l;
+  return {(1 - 2 * (y * y + z * z)) * size.x, 2 * (x * y + z * w) * size.x, 2 * (x * z - y * w) * size.x, 0,
+          2 * (x * y - z * w) * size.y, (1 - 2 * (x * x + z * z)) * size.y, 2 * (y * z + x * w) * size.y, 0,
+          2 * (x * z + y * w) * size.z, 2 * (y * z - x * w) * size.z, (1 - 2 * (x * x + y * y)) * size.z, 0,
+          row.place.x, row.place.y, row.place.z, 1};
+}
+
+/// `all`: with every row that stands somewhere, worked out again only when what decides them changes.
+Solids::Rows Solids::rows(std::uint32_t copies, const eval::EvaluatedScene& scene, bool all) const {
+  const S::Copies& c = *composition_->nodes()->Get(copies)->kind_as_Copies();
+  Rows out{&c, {evaluator_->time_of(copies, scene), scene.reads}, {}, nullptr};
+  out.moment = tables_->moment(c.table(), out.instant);
+  if (!all) return out;
+  std::vector<ir::Hash> key{tables_->rows_key(c.table(), out.instant)};
+  for (const std::uint32_t column : {c.shown(), c.which(), c.place(), c.size()})
+    if (column != 0xFFFFFFFFu) key.push_back(tables_->key(c.table(), column, out.instant));
+  {
+    const std::lock_guard lock(kept_->lock);
+    if (const auto at = kept_->rows.find(copies); at != kept_->rows.end() && at->second.first == key) {
+      out.all = at->second.second;
+      return out;
     }
-    V3 place, size{1, 1, 1};
-    std::array<double, 4> q{0, 0, 0, 1};
-    if (get(c.place())) place = {v[0], v[1], v[2]};
-    if (get(c.turn())) q = v;
-    if (get(c.size())) size = tables_->width(t, c.size()) == 1 ? V3{v[0], v[0], v[0]} : V3{v[0], v[1], v[2]};
-    const double l = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]), x = q[0] / l, y = q[1] / l, z = q[2] / l, w = q[3] / l;
-    row.place = {(1 - 2 * (y * y + z * z)) * size.x, 2 * (x * y + z * w) * size.x, 2 * (x * z - y * w) * size.x, 0,
-                 2 * (x * y - z * w) * size.y, (1 - 2 * (x * x + z * z)) * size.y, 2 * (y * z + x * w) * size.y, 0,
-                 2 * (x * z + y * w) * size.z, 2 * (y * z - x * w) * size.z, (1 - 2 * (x * x + y * y)) * size.z, 0,
-                 place.x, place.y, place.z, 1};
-    return row;
+  }
+  auto made = std::make_shared<std::vector<Rows::Row>>();
+  for (std::uint32_t r = 0; r < tables_->table(c.table())->rows(); ++r)
+    if (const auto row = this->row(out, r)) made->push_back(*row);
+  out.all = made;
+  const std::lock_guard lock(kept_->lock);
+  kept_->rows.insert_or_assign(copies, std::pair(std::move(key), out.all));
+  return out;
+}
+
+Standing Solids::at(const eval::EvaluatedScene& scene, const View& view, double least) const { return at(scene, nullptr, &view, least); }
+Standing Solids::at(const eval::EvaluatedScene& scene, const std::set<SolidKey>& only) const { return at(scene, &only, nullptr, 0); }
+
+Standing Solids::at(const eval::EvaluatedScene& scene, const std::set<SolidKey>* only, const View* view, double least) const {
+  Standing out;
+  // The most by which a matrix makes anything longer, or more.
+  const auto stretch = [](const Mat4& m) { return std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[4] * m[4] + m[5] * m[5] + m[6] * m[6] + m[8] * m[8] + m[9] * m[9] + m[10] * m[10]); };
+  const auto put = [&](const Solid& s) {
+    if (volume_of(s.world) != 0 && (!view || view->cover(s.shape->box().by(s.world)).across() >= least)) out.solids.push_back(s);
   };
-  std::map<std::uint32_t, std::vector<Row>> rows;  // by Copies: every row, for all of its children
   for (const std::uint32_t i : surfaces_) {
     const eval::EvaluatedNode& n = scene.nodes[i];
     if (!n.visible || !eval::opacity_shows(n.opacity)) continue;
     const auto named = only ? only->lower_bound({i, 0}) : std::set<SolidKey>::const_iterator();
     if (only && (named == only->end() || named->node != i)) continue;
-    const auto shape = this->shape(i, scene);
+    auto shape = this->shape(i, scene);
     if (!shape || shape->box().empty()) continue;
     const S::Surface& surface = *composition_->nodes()->Get(i)->kind_as_Surface();
-    Solid solid{{i}, shape, n.world, surface.double_sided(), n.opacity < .999 || shape->clear()};
+    Solid solid{{i}, shape.get(), n.world, surface.double_sided(), n.opacity < .999 || shape->clear()};
     if (surface.maps())
       for (const S::SurfaceMap* m : *surface.maps()) solid.clear |= m->alpha() || m->kind() == S::SurfaceMapKind::Cut;
+    out.shapes.push_back(std::move(shape));
     if (copies_[i] < 0) {
-      if (volume_of(solid.world) != 0) out.push_back(std::move(solid));
+      put(solid);
       continue;
     }
     const auto node = std::uint32_t(copies_[i]);
-    const auto back = inverse_of(scene.nodes[node].world);
+    const Mat4& whole = scene.nodes[node].world;
+    const auto back = inverse_of(whole);
     if (!back || !tables_) continue;
-    const S::Copies& c = *composition_->nodes()->Get(node)->kind_as_Copies();
-    const eval::RowTables::Instant instant{evaluator_->time_of(node, scene), scene.reads};
     const Mat4 below = times(*back, n.world);
-    const auto put = [&](const Row& r) {
-      if (r.which != child_[i]) return;
-      solid.key.row = r.row;
-      solid.world = times(times(scene.nodes[node].world, r.place), below);
-      if (volume_of(solid.world) != 0) out.push_back(solid);
-    };
     if (only) {
-      const auto moment = tables_->moment(c.table(), instant);
+      const Rows rows = this->rows(node, scene, false);
       for (auto at = named; at != only->end() && at->node == i; ++at)
-        if (const auto r = placed(c, at->row, instant, moment)) put(*r);
+        if (const auto r = row(rows, at->row); r && r->which == child_[i]) solid.key.row = r->row, solid.world = times(times(whole, placed(rows, *r)), below), put(solid);
       continue;
     }
-    const auto [at, fresh] = rows.try_emplace(node);
-    if (fresh) {
-      const auto moment = tables_->moment(c.table(), instant);
-      for (std::uint32_t r = 0; r < tables_->table(c.table())->rows(); ++r)
-        if (const auto row = placed(c, r, instant, moment)) at->second.push_back(*row);
+    // Most copies of many are small: their balls tell sooner than their boxes.
+    const V3 middle = point_by(below, (solid.shape->box().lo + solid.shape->box().hi) * .5);
+    const double stretched = stretch(whole), radius = solid.shape->box().across() / 2 * stretch(below) * stretched;
+    const double reach = length(middle);
+    const Rows rows = this->rows(node, scene, true);
+    for (const Rows::Row& r : *rows.all) {
+      if (r.which != child_[i]) continue;
+      const double size = std::max({std::fabs(r.size.x), std::fabs(r.size.y), std::fabs(r.size.z)}), ball = radius * size;
+      const double depth = -dot(point_by(whole, r.place) - view->eye, view->back) - ball - reach * size * stretched;  // at least
+      if (depth > view->near_clip && 2 * std::sqrt(2.) * ball < least * view->tall(depth)) continue;
+      solid.key.row = r.row, solid.world = times(times(whole, placed(rows, r)), below);
+      put(solid);
     }
-    for (const Row& r : at->second) put(r);
   }
   return out;
 }
 
-// -- what the camera sees -----------------------------------------------------------------------------
-
-Glance::Glance(const View& view) : view_(view), width_(std::max(1, int(std::lround(kHeight * view.aspect)))) {
-  pixels_.resize(std::size_t(width_) * kHeight);
-}
-
-V3 Glance::camera(V3 p) const {
-  const V3 q = p - view_.eye;
-  return {dot(q, view_.right), dot(q, view_.up), -dot(q, view_.back)};
-}
-
-void Glance::draw(const Solid& solid, std::uint32_t index) {
-  const Shape& s = *solid.shape;
-  const std::size_t n = s.points().size() / 3;
-  corners_.resize(n);
-  Mat4 to{};  // straight into the camera's coordinates
-  const std::array<V3, 3> rows{view_.right, view_.up, view_.back * -1};
-  for (std::size_t c = 0; c < 4; ++c) {
-    const V3 column = V3{solid.world[4 * c], solid.world[4 * c + 1], solid.world[4 * c + 2]} - (c == 3 ? view_.eye : V3{});
-    for (std::size_t r = 0; r < 3; ++r) to[4 * c + r] = dot(rows[r], column);
+View::Cover View::cover(const Box3& box) const {
+  Cover c;
+  int behind = 0;
+  for (int k = 0; k < 8; ++k) {
+    const Seen at = see(box.corner(k));
+    c.nearest = std::min(c.nearest, at.depth);
+    if (!(at.depth > near_clip)) ++behind;
+    else c.x0 = std::min(c.x0, at.x), c.x1 = std::max(c.x1, at.x), c.y0 = std::min(c.y0, at.y), c.y1 = std::max(c.y1, at.y);
   }
-  for (std::size_t i = 0; i < n; ++i) corners_[i] = point_by(to, s.point(std::uint32_t(i)));
-  const bool mirrored = volume_of(solid.world) < 0;
-  for (std::uint32_t t = 0; t < s.triangles(); ++t)
-    triangle({corners_[s.corner(t, 0)], corners_[s.corner(t, 1)], corners_[s.corner(t, 2)]}, solid.two_sided, mirrored, index, t);
-}
-
-void Glance::triangle(const std::array<V3, 3>& p, bool two_sided, bool mirrored, std::uint32_t solid, std::uint32_t index) {
-  const double near = view_.near_clip;
-  const int behind = int(!(p[0].z > near)) + int(!(p[1].z > near)) + int(!(p[2].z > near));
-  if (behind == 3) return;
-  if (behind) {  // cut at the near plane into one triangle or two
-    std::array<V3, 4> cut;
-    std::size_t n = 0;
-    for (std::size_t k = 0; k < 3; ++k) {
-      const V3 a = p[k], b = p[(k + 1) % 3];
-      const bool in_a = a.z > near, in_b = b.z > near;
-      if (in_a) cut[n++] = a;
-      if (in_a != in_b) cut[n] = a + (b - a) * ((near - a.z) / (b.z - a.z)), cut[n++].z = near * (1 + 1e-9) + 1e-12;
-    }
-    for (std::size_t k = 2; k < n; ++k) triangle({cut[0], cut[k - 1], cut[k]}, two_sided, mirrored, solid, index);
-    return;
-  }
-  std::array<double, 3> x, y, w;
-  for (std::size_t k = 0; k < 3; ++k) {
-    const double tall = 2 * (view_.perspective ? view_.half * p[k].z : view_.half);
-    x[k] = width_ * .5 + (p[k].x / tall + view_.shift[0]) * kHeight;
-    y[k] = kHeight * .5 - (p[k].y / tall + view_.shift[1]) * kHeight;
-    w[k] = view_.perspective ? 1 / p[k].z : -p[k].z;
-  }
-  const double x0 = std::fmax(std::ceil(std::fmin(std::fmin(x[0], x[1]), x[2]) - .5), 0), y0 = std::fmax(std::ceil(std::fmin(std::fmin(y[0], y[1]), y[2]) - .5), 0);
-  const double x1 = std::fmin(std::floor(std::fmax(std::fmax(x[0], x[1]), x[2]) - .5), width_ - 1), y1 = std::fmin(std::floor(std::fmax(std::fmax(y[0], y[1]), y[2]) - .5), kHeight - 1);
-  if (!(x0 <= x1 && y0 <= y1)) return;
-  const double area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);  // y runs down: a front face is negative
-  if (!(area != 0) || (!two_sided && (area < 0) == mirrored)) return;
-  const double k = 1 / area;
-  const std::array<double, 3> dx{(y[1] - y[2]) * k, (y[2] - y[0]) * k, (y[0] - y[1]) * k}, dy{(x[2] - x[1]) * k, (x[0] - x[2]) * k, (x[1] - x[0]) * k};
-  const double step = dx[0] * w[0] + dx[1] * w[1] + dx[2] * w[2];
-  for (int row = int(y0); row <= int(y1); ++row) {
-    std::array<double, 3> e;
-    for (std::size_t i = 0; i < 3; ++i) {
-      const std::size_t j = (i + 1) % 3;
-      e[i] = (x0 + .5 - x[j]) * dx[i] + (row + .5 - y[j]) * dy[i];
-    }
-    double value = e[0] * w[0] + e[1] * w[1] + e[2] * w[2];
-    Pixel* at = &pixels_[std::size_t(row) * std::size_t(width_) + std::size_t(x0)];
-    for (int column = int(x0); column <= int(x1); ++column, ++at, value += step) {
-      if (e[0] >= 0 && e[1] >= 0 && e[2] >= 0 && float(value) > at->near) *at = {float(value), solid, index};
-      for (std::size_t i = 0; i < 3; ++i) e[i] += dx[i];
-    }
-  }
-}
-
-bool Glance::shows(V3 point, std::uint32_t a, std::uint32_t b) const {
-  const V3 c = camera(point);
-  if (!(c.z > view_.near_clip)) return false;
-  const double tall = 2 * (view_.perspective ? view_.half * c.z : view_.half);
-  const double x = width_ * .5 + (c.x / tall + view_.shift[0]) * kHeight, y = kHeight * .5 - (c.y / tall + view_.shift[1]) * kHeight;
-  if (!(x >= 0 && y >= 0 && x < width_ && y < kHeight)) return false;
-  const double near = view_.perspective ? 1 / c.z : -c.z, close = view_.perspective ? .02 * near : .02 * tall;
-  for (int row = std::max(0, int(y) - 1); row <= std::min(kHeight - 1, int(y) + 1); ++row)
-    for (int column = std::max(0, int(x) - 1); column <= std::min(width_ - 1, int(x) + 1); ++column)
-      if (const Pixel& p = at(column, row); (p.solid == a || p.solid == b) && std::fabs(p.near - near) <= close) return true;
-  return false;
-}
-
-std::map<std::pair<std::uint32_t, std::uint32_t>, int> Glance::crossings(std::span<const Solid> solids) const {
-  std::map<std::pair<std::uint32_t, std::uint32_t>, int> out;
-  // How near the plane of a pixel's triangle is at another pixel, as `near` is.
-  const auto carried = [&](const Pixel& p, int column, int row) {
-    const auto t = solids[p.solid].triangle(p.triangle);
-    const V3 a = camera(t[0]), n = cross(camera(t[1]) - a, camera(t[2]) - a);
-    const double u = ((column + .5 - width_ * .5) / kHeight - view_.shift[0]) * 2 * view_.half,
-                 v = ((kHeight * .5 - row - .5) / kHeight - view_.shift[1]) * 2 * view_.half, c = dot(n, a);
-    return view_.perspective ? (n.x * u + n.y * v + n.z) / c : -(c - n.x * u - n.y * v) / n.z;
-  };
-  for (int row = 0; row < kHeight; ++row)
-    for (int column = 0; column < width_; ++column)
-      for (const auto& [dx, dy] : {std::pair(1, 0), std::pair(0, 1)}) {
-        if (column + dx >= width_ || row + dy >= kHeight) continue;
-        const Pixel &p = at(column, row), &q = at(column + dx, row + dy);
-        if (p.solid == q.solid || p.solid == 0xFFFFFFFFu || q.solid == 0xFFFFFFFFu) continue;
-        if (view_.perspective && std::fabs(p.near - q.near) > .1f * std::max(p.near, q.near)) continue;
-        if (carried(q, column, row) <= double(p.near) && carried(p, column + dx, row + dy) <= double(q.near))
-          ++out[std::minmax(p.solid, q.solid)];
-      }
-  return out;
+  if (behind == 8) return {};
+  if (behind) c.x0 = c.y0 = -1e300, c.x1 = c.y1 = 1e300;  // it may be anywhere
+  c.x0 = std::max(c.x0, -aspect / 2), c.x1 = std::min(c.x1, aspect / 2), c.y0 = std::max(c.y0, -.5), c.y1 = std::min(c.y1, .5);
+  return c;
 }
 
 }  // namespace palladion::daemon::lint

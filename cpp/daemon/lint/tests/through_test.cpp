@@ -116,6 +116,18 @@ TEST(Through, NotWhatStandsInEachOtherFromTheStart) {
   EXPECT_TRUE(found(p).empty());
 }
 
+TEST(Through, NotWhatStaysInEachOtherForSeconds) {
+  for (const bool longer : {true, false}) {
+    et::Package p;
+    camera(p);
+    box(p, .3, 3, 2);
+    const std::uint32_t bar = box(p, 6, .3, .3), t = p.frames((longer ? 12 : 4) * kSecond);
+    p.t().root = p.seq({t});
+    p.tween(bar, P::Translation, t, constant({-5, 0, .8}), constant({5, 0, .8}));
+    EXPECT_EQ(found(p).empty(), longer);
+  }
+}
+
 TEST(Through, NotWhatFallsIntoTheGround) {
   for (const bool ground : {true, false}) {
     et::Package p;
@@ -125,7 +137,7 @@ TEST(Through, NotWhatFallsIntoTheGround) {
     const std::uint32_t ball = box(p, .8, .8, .8);
     const std::uint32_t t = p.frames(kSecond);
     p.t().root = p.seq({t});
-    p.tween(ball, P::Translation, t, ground ? constant({0, 0, 2}) : constant({2, -4, 0}), ground ? constant({0, 0, -2}) : constant({-2, -4, 0}));
+    p.tween(ball, P::Translation, t, ground ? constant({0, 0, 2}) : constant({2, -3, 0}), ground ? constant({0, 0, -2}) : constant({-2, -3, 0}));
     EXPECT_EQ(found(p).empty(), ground);
   }
 }
