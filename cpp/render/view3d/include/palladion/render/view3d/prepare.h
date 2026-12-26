@@ -28,7 +28,7 @@ inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlas
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
 // Whether its entries say more than its images of the flags' kinds: lines, a colour at each corner, a number there that its colour
-// follows, or an image of a further kind (ImageHead).
+// follows, a scale that its colour comes from, or an image of a further kind (ImageHead).
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
 // Whether cutters take part of it away, which its entries tell too.
 inline constexpr std::uint32_t kFlagOpened = 1u << 12;
@@ -39,7 +39,7 @@ inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 14;
 // Of a look's meta[1]: the surface is in light's way.
 inline constexpr std::uint32_t kCasts = 2;
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.layers || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
+  return d.lines || d.layers || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z)) ||
          (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
 static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
@@ -187,6 +187,7 @@ struct DrawList {
   };
   std::vector<Copied> copied;
   static std::uint32_t rows_of(const scene::Draw3&);  // 0: it is no copied thing's
+  bool lines = false;  // the frame has some (lines.h)
   const Surface* surface(std::uint32_t draw) const;  // null for a mesh that keeps its points and for an empty grid
 
   // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
@@ -245,7 +246,7 @@ struct PreparedView {
   std::vector<std::uint32_t> display;  // a bit for each draw, the cards' too, and for the air's
 
   // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, and the air's; every card's depth plane, each visible
-  // glyph's map, the colours of the surfaces coloured by value, each list once, and the images on surfaces (abi.h,
+  // glyph's map, the colours of the surfaces coloured by value, each list once and after them the scales' likewise, and the images on surfaces (abi.h,
   // SurfaceImage), kImagesARecord to a record, each draw's from a record's start.
   std::uint32_t record_count = 0;
   std::vector<DrawRecord> records;
@@ -256,14 +257,15 @@ struct PreparedView {
   // corners' coordinates lie, only what reads the frame's content on the device knows: FrameData::put_images.
   struct Images {
     std::uint32_t draw, first;
+    std::uint32_t scale;  // the first record of its scale's colours (scene::scale_list, four entries to a record), or 0
   };
   std::vector<Images> images;
 
   std::shared_ptr<const DrawList> list;
-  // The products that a view's list of surfaces has: the groups', after them the maps of the views that surfaces show
-  // (FrameDescription::maps), and then engine.copies' where something is copied.
+  // The products that a view's list of surfaces has: the groups', then engine.lines' where there are lines, then the maps of the
+  // views that surfaces show (FrameDescription::maps), and last engine.copies' where something is copied.
   std::uint32_t maps = 0;
-  std::uint32_t products() const { return list->surface_groups + maps + !list->copied.empty(); }
+  std::uint32_t products() const { return list->surface_groups + list->lines + maps + !list->copied.empty(); }
   std::vector<std::uint32_t> entities;  // one slot per card Draw2, whose numbers follow those of the 3D draws, list->entities; and one for the air
   bool double_sided(std::uint32_t draw) const { return draw >= list->flags.size() || (list->flags[draw] & kFlagDoubleSided); }
 

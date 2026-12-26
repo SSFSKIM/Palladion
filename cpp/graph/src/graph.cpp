@@ -184,6 +184,7 @@ bool conversion_stage(Conversion c, Stage s) {
 }
 
 bool type_matches_port(const ProductType& t, const PortDecl& p) {
+  if (p.tables && t.domain == Domain::Data && t.structure == Structure::Records) return true;
   return t.domain == p.domain && t.structure == p.structure && t.coverage == p.coverage &&
          (!p.raster || t.raster == *p.raster);
 }

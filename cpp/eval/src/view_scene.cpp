@@ -741,7 +741,7 @@ std::vector<std::uint8_t> given_scene(const S::ScenePackage& pkg, std::uint32_t 
     const bool same = LitBy(Tree(*pkg.composition()), node).scenes_own();
     for (auto& own : made->baked->given)
       if (own->view == node) {
-        made->baked->tracks = std::move(own->tracks), made->baked->morphs = std::move(own->morphs), made->baked->trails = std::move(own->trails), made->baked->color_ranges = std::move(own->color_ranges);
+        made->baked->tracks = std::move(own->tracks), made->baked->outlines = std::move(own->outlines), made->baked->trails = std::move(own->trails), made->baked->color_ranges = std::move(own->color_ranges);
         if (same) made->baked->sent_light = own->sent_light ? std::make_unique<S::SentLightT>(*own->sent_light) : nullptr;
       }
   }

@@ -175,7 +175,8 @@ TEST(SceneGenerators, AnExprPathReadingTimeAndOneReadingATracker) {
   }
 }
 
-TEST(SceneGenerators, AMorphsProgress) {
+/// Two nodes' outlines, and what lies between them at the Value of the node that draws it.
+TEST(SceneGenerators, AnOutlineBetweenTwo) {
   Package s;
   const auto i = s.frames(20);
   s.t().root = s.seq({i, s.frames(4)});
@@ -184,20 +185,12 @@ TEST(SceneGenerators, AMorphsProgress) {
   const auto to = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {2.5, 1.5, 3.5, 1.2, 3, 2.4}));
   s.base(from, P::Visible, constant({0}));
   s.base(to, P::Visible, constant({0}));
-  S::MorphT m;
-  m.source = from;
-  m.target = to;
-  m.interval = i;
-  S::Path2DT p;
-  p.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(p));
-  const auto morph = s.add(std::move(k), 0, "Morph");
-  styled(s, morph);
-  s.tween(morph, P::MorphProgress, i, constant({0}), constant({1}));
+  const auto node = s.mixture(0, from, to, i);
+  styled(s, node);
+  s.tween(node, P::Value, i, constant({0, 0}), constant({1, 0}));
   auto b = build(s);
   ASSERT_TRUE(b);
-  one_input("morph-progress", *b, "geometry");
+  one_input("outline-between-two", *b, "geometry");
 }
 
 /// A resource under a trim or a dash, only `moving` of TrimStart, TrimEnd and DashOffset moving.
@@ -364,7 +357,7 @@ TEST(SceneGenerators, AConstantPathThatMovesIsNarrowedOnce) {
 // -- any number of workers, in any order ------------------------------------------------------------
 
 /// The richest fixtures: the view group's content (a moving path, a trimmed and dashed path, a curve
-/// cut to the view, a moving warp, a morph, glyphs, a box read) under a zooming view group with a
+/// cut to the view, a moving warp, a change of shape, glyphs, a box read) under a zooming view group with a
 /// lattice; curves of every kind; a glyph that chooses.
 std::vector<std::pair<std::string, std::unique_ptr<Built>>> rich() {
   std::vector<std::pair<std::string, std::unique_ptr<Built>>> out;

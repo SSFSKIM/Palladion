@@ -33,6 +33,6 @@ struct Motion {
 };
 
 /// From frame `first` of the scene to frame `last`; of one frame, the step that begins there, or ends at the scene's last.
-Motion motion(const schema::Composition& composition, const eval::SceneEvaluator& evaluator, std::int64_t first, std::int64_t last);
+Motion motion(const schema::ScenePackage& package, const eval::SceneEvaluator& evaluator, std::int64_t first, std::int64_t last);
 
 }  // namespace palladion::daemon::lint

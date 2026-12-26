@@ -120,13 +120,15 @@ Frame described(const Workers& of, std::int64_t frame, const Blur& blur) {
   return out;
 }
 
-// The frame with its wall painted by a view of `seen`, whose frame lies over the unit square.
-Frame shows(const Frame& frame, const Frame& seen) {
+// The frame with its wall painted by a view of `seen`, whose frame lies over the unit square; `tiled`: over its upper left quarter,
+// and goes on past that, again to the right and mirrored downward.
+Frame shows(const Frame& frame, const Frame& seen, bool tiled = false) {
   auto view = std::make_shared<scene::ViewUse>();
   view->frame = seen, view->size = seen->view->frame_size;
   auto use = std::make_shared<scene::PictureUse>();
   use->image = seen->digest, use->view = view;
   use->place = {2. / view->size[0], 0, 0, -2. / view->size[1], -1, 1};
+  if (tiled) use->place[0] /= 2, use->place[3] /= 2, use->wrap_u = schema::Spread::Repeat, use->wrap_v = schema::Spread::Reflect;
   auto out = std::make_shared<scene::FrameDescription>(*frame);
   for (auto& step : out->overlay) {
     std::vector<const scene::Draw2*> draws;
@@ -155,7 +157,6 @@ class Views : public ::testing::TestWithParam<const char*> {
   static void TearDownTestSuite() { delete std::exchange(device, nullptr); }
   void SetUp() override {
     if (!device) GTEST_SKIP() << "no device";
-    if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
   struct Given final : loop::JobSource {
@@ -247,6 +248,20 @@ TEST_P(Views, OneThatFillsTheFrameIsItsScenesOwnPicture) {
   ASSERT_NO_FATAL_FAILURE(draw({inner}, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
   ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
   EXPECT_EQ(apart(own.at(0), shown.at(0), 0), "");
+}
+
+TEST_P(Views, PastItsSidesItGoesOnAsItsSpreadSays) {
+  std::vector<Picture> own, shown;
+  const Workers inner = alone(), outer = with_inset({});
+  ASSERT_NO_FATAL_FAILURE(draw({inner}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
+  ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b), true)}; }, shown));
+  Picture tiles;
+  for (U y = 0; y < kHigh; ++y)
+    for (int k = 0; k < 2; ++k) {
+      const auto row = own.at(0).begin() + std::ptrdiff_t((y < kHigh / 2 ? y : kHigh - 1 - y) * (kWide / 2)) * 4;
+      tiles.insert(tiles.end(), row, row + kWide / 2 * 4);
+    }
+  EXPECT_EQ(apart(tiles, shown.at(0), 0), "");
 }
 
 TEST_P(Views, WhereverItIsShownItIsWhatWouldStandThere) {

@@ -30,6 +30,7 @@ struct Seen {
   const scene::ViewUse* use = nullptr;
   std::map<std::size_t, Affine> at;
   double wide = -1;  // Drawing::wide
+  bool wraps = false;  // it goes on past its sides, as its spread says
 };
 
 }  // namespace
@@ -154,7 +155,8 @@ void place_maps(PlacedViews& out, std::uint32_t width, std::uint32_t height, con
     const double w = o.view->size[0], h = o.view->size[1];
     const double whole = std::max(height / h, width / w);  // as large as the frame
     const double most = o.unknown ? std::max(o.most, whole) : o.most;
-    const double by = whole * std::exp2(std::clamp(std::ceil(2 * std::log2(most / whole) - 1e-3) / 2, -8., 1.));
+    // At most twice the frame's longer side, and what a texture may have: both sides by one factor, so that it keeps its proportions.
+    const double by = std::min(whole * std::exp2(std::clamp(std::ceil(2 * std::log2(most / whole) - 1e-3) / 2, -8., 1.)), std::min(16384., 2. * std::max(width, height)) / std::max(w, h));
     const auto side = [](double v) { return std::uint32_t(std::clamp(std::round(v), 4., 16384.)); };
     const std::uint32_t across = side(by * w), down = side(by * h);
     for (const bool numbers : {false, true})
@@ -206,18 +208,26 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
     if (g.step) each(g, [&](const scene::Draw2& draw, const auto& name) {
       Seen& s = all[name];
       s.use = draw.picture->view.get(), s.wide = g.wide;
+      s.wraps = draw.picture->wrap_u != schema::Spread::Pad || draw.picture->wrap_v != schema::Spread::Pad;
       for (const auto& [k, map] : g.seen) {
         const Affine to = map ? scene::composed_affine(*map, {draw.transform[0], draw.transform[1], draw.transform[2], draw.transform[3], draw.transform[4], draw.transform[5]})
                               : coverage2d::to_pixels(draw, g.step->header, unit, int(width), int(height), coverage2d::aside_of(*d.view, unit));
         s.at[k] = scene::composed_affine(to, draw.picture->place);
       }
     });
-  std::map<Name, std::array<double, 4>> drawn;  // scale, then where the drawn part's corner lies in the view, in its pixels; its index
+  std::map<Name, std::array<double, 5>> drawn;  // scale, then where the drawn part's corner lies in the view, in its pixels; its index
   for (const auto& [name, s] : all) {
     const auto middle = std::next(s.at.begin(), std::ptrdiff_t(s.at.size() / 2))->second;
     const double scale = std::sqrt(std::fabs(middle[0] * middle[3] - middle[1] * middle[2]));
     if (!(scale > 0) || !std::isfinite(scale)) continue;
     const double w = snapped(scale * s.use->size[0]), h = snapped(scale * s.use->size[1]);
+    if (s.wraps) {  // it is there again past its sides, or mirrored: all of it, of whole pixels
+      const double by = std::min(1., std::min(16384., 2. * std::max(width, height)) / std::max(w, h));
+      const double across = std::max(1., std::round(by * w)), down = std::max(1., std::round(by * h));
+      drawn[name] = {across / s.use->size[0], down / s.use->size[1], 0, 0, double(out.shown.size())};
+      out.shown.push_back({s.use->frame, std::uint32_t(across), std::uint32_t(down)});
+      continue;
+    }
     // On the frame's grid, where it stands so.
     const double x0 = snapped(middle[4]), y0 = snapped(middle[5]);
     double left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;  // of the frame, in the view's pixels
@@ -257,7 +267,7 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
     const scene::Vec2 at{float((.5 * (a + c)) / px - .5 * s.use->size[0]), float(.5 * s.use->size[1] - (.5 * (b + e)) / px)};
     const bool whole = a == 0 && b == 0 && c == w && e == h;
     const scene::View& own = *s.use->frame->view;
-    drawn[name] = {scale, a, b, double(out.shown.size())};
+    drawn[name] = {scale, scale, a, b, double(out.shown.size())};
     out.shown.push_back({whole ? s.use->frame : part_of(*s.use->frame, {own.middle[0] + at[0], own.middle[1] + at[1]}, size), std::uint32_t(c - a), std::uint32_t(e - b)});
   }
   auto placed = std::make_shared<scene::FrameDescription>(d);
@@ -274,10 +284,10 @@ static PlacedViews place_on_screen(std::shared_ptr<const scene::FrameDescription
     each(g, [&](const scene::Draw2& draw, const auto& name) {
       auto view = std::make_shared<scene::ViewUse>(*draw.picture->view);
       if (const auto it = drawn.find(name); it != drawn.end()) {
-        const auto [scale, a, b, index] = it->second;
+        const auto [across, down, a, b, index] = it->second;
         const auto& shown = out.shown[std::size_t(index)];
         view->index = std::uint32_t(index), view->width = shown.width, view->height = shown.height;
-        view->scale = scale, view->corner = {a, b};
+        view->scale = {across, down}, view->corner = {a, b};
       }
       auto use = std::make_shared<scene::PictureUse>(*draw.picture);
       use->view = std::move(view);

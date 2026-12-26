@@ -314,7 +314,7 @@ void register_layers2d(graph::Registry& r, const Options& options) {
   require(r.add_form(std::move(form), &error));
   NodeKind k;
   k.id = kLayersKind;
-  k.stage = Stage::Data;
+  k.stage = Stage::Data, k.conversion = Conversion::RenderToTexture;  // of the views that its drawings show
   ParamDecl p;
   p.name = "pictures", p.type = ParamType::Hash;
   k.params = {p};

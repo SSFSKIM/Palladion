@@ -223,7 +223,7 @@ TEST(Validate, Rule8StagesByKind) {
         const uint32_t s = b.scratch(), t = b.scratch(), x = b.texture(kTexCopyDst | kTexStorage);
         b.compute({{s, W, kStageCompute}, {t, W, kStageCompute}, {x, W, kStageCompute}});
         b.pass(PassKind::Copy, {{s, R, kStageCopy}, {x, RW, kStageCopy}});
-        EXPECT_FALSE(verify(b.build())) << "a texture may be a ReadWrite";
+        expectValid(b.build());
         b.pass(PassKind::Copy, {{s, R, kStageCopy}, {t, RW, kStageCopy}});
         expectRule(b.build(), 8);
     }

@@ -284,7 +284,6 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
     s.wait(.1)
     BEFORE[before](x)
     shape = kind == "arrow" and edit in ("size", "size about", "width")  # its head keeps its size
-    anew = kind == "arrow" and before == "sized" and edit not in ("place", "x")  # a line drew it anew
     try:
         BY_VALUE[edit](x, k.value)
         for v in by_value.AT[1:]:
@@ -292,9 +291,9 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
         s.wait(.1)
         ev = film(pld_ir, tmp_path, s)
     except (NotImplementedError, TypeError) as e:
-        assert shape and "only a shape made so follows one" in str(e) or anew and "drew anew: only its place follows" in str(e), e
+        assert shape and "only a shape made so follows one" in str(e), e
         return
-    assert not (shape or anew)
+    assert not shape
     for frame, v in enumerate(by_value.AT, 1):
         want = BY_VALUE[edit](BEFORE[before](by_value.KINDS[kind]()), v)
         still = film(pld_ir, tmp_path, by_value.still(want), "still")
@@ -303,6 +302,34 @@ def test_a_value_from_a_line_on_says_what_its_number_says(kind, edit, before, pl
             continue
         for a, b in zip(by_value.drawn(ev, x, frame), by_value.drawn(still, want, 0), strict=True):
             np.testing.assert_allclose(a[:, :2], b[:, :2], atol=1e-5, err_msg=f"at {v}")
+
+
+@pytest.mark.parametrize("edit", BY_VALUE)
+@pytest.mark.parametrize("before", ["nothing", "turned", "turned by a play", "sized by a play"])
+def test_a_value_from_a_line_on_after_a_change_of_shape(edit, before, pld_ir, tmp_path):
+    """As above, of an object that took another shape: the number, given to the shape it took."""
+    s, k = P.Scene(fps=10), P.ValueTracker(by_value.AT[0])
+    x, target = P.Triangle(), P.Rectangle(width=2, height=.7).rotate(.3).shift((.4, -.2, 0))
+    s.add(k, x)
+    s.play(P.Transform(x, target), run_time=.1)
+    now = target.copy()
+    for m in (x, now):
+        if before == "turned":
+            m.rotate(.4)
+        elif "play" in before and m is x:
+            s.play(P.Rotate(m, .6) if "turned" in before else m.animate.scale(1.5), run_time=.1)
+        elif "play" in before:
+            m.rotate(.6) if "turned" in before else m.scale(1.5)
+    BY_VALUE[edit](x, k.value)
+    for v in by_value.AT[1:]:
+        s.play(k.animate(run_time=.1).set_value(v))
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    first = 1 + ("play" in before)
+    for frame, v in enumerate(by_value.AT, first):
+        want = BY_VALUE[edit](now.copy(), v)
+        corners = want.points[:, :2]
+        np.testing.assert_allclose(look(ev, frame)[0][0], (*corners.min(0), *corners.max(0)), atol=2e-3, err_msg=f"at {v}")
 
 
 GOES_ON = {
@@ -361,20 +388,25 @@ def test_a_groups_trackers_change_at_a_line(pld_ir, tmp_path):
     np.testing.assert_allclose([look(ev, f)[0][0][:2] for f in (0, 1, 2, 3)], [(-.5, -.5), (1.5, -.5), (2.5, -.5), (3.5, -.5)], atol=1e-5)
 
 
-def test_a_transform_of_what_follows_is_refused_however_it_came_to_follow(pld_ir):
+def test_what_follows_something_changes_shape_where_that_puts_it(pld_ir, tmp_path):
+    """The outline changes about its middle, and the place stays the value's, before, while and after."""
     for late in (False, True):
         s = P.Scene(fps=10)
         x, y = pair("square")
         s.add(x, y)
         if late:
             s.wait(.1)
-        x.always.next_to(y, UP)
-        s.play(P.Transform(x, P.Triangle()))
-        with pytest.raises(DiagnosticError, match=r"follows something \(translation: .*ReplacementTransform"):
-            s.to_wire()
+        x.always.next_to(y, UP, buff=0)
+        if not late:
+            s.wait(.1)
+        s.play(P.Transform(x, P.Square(2).shift(2 * DOWN), run_time=.2), y.animate(run_time=.2).shift(LEFT))
+        s.play(y.animate(run_time=.2).shift(LEFT))
+        ev = film(pld_ir, tmp_path, s)
+        for f, left, wide in ((1, 3, .5), (2, 2.5, .75), (3, 2, 1), (4, 1.5, 1)):
+            np.testing.assert_allclose(look(ev, f)[0][0], (left - wide, .1 - wide, left + wide, .1 + wide), atol=2e-3)
 
 
-def test_what_a_morph_drew_follows_in_place_and_is_refused_a_paint_to_follow(pld_ir, tmp_path):
+def test_what_took_another_shape_follows_from_a_line_on(pld_ir, tmp_path):
     s = P.Scene(fps=10)
     x, y = pair("square")
     s.add(x, y)
@@ -386,12 +418,18 @@ def test_what_a_morph_drew_follows_in_place_and_is_refused_a_paint_to_follow(pld
     for f in (2, 4):
         (x0, y0, x1, _), (u0, _, u1, top) = look(ev, f)[0][0], look(ev, f)[1][0]
         assert x0 + x1 == pytest.approx(u0 + u1, abs=1e-3) and y0 == pytest.approx(top, abs=1e-3)
-    s = P.Scene(fps=10)
-    s.add(x := P.Square(), y := P.Dot())
-    s.play(P.Transform(x, P.Triangle(), run_time=.2))
-    x.set_opacity(y.live.get_x())
-    with pytest.raises(NotImplementedError, match=r"set_opacity.*ReplacementTransform"):
-        s.to_wire()
+    s, v = P.Scene(fps=10), P.ValueTracker(.2)
+    s.add(x := P.Square(fill_opacity=1), v)
+    s.play(P.Transform(x, P.VGroup(P.Circle(fill_opacity=.5), P.Dot()), run_time=.2))
+    with pytest.raises(NotImplementedError, match="of other parts.*ReplacementTransform"):
+        x.set_opacity(v.get_value())
+    s.play(P.Transform(x, P.Circle(), run_time=.1))
+    x.set_opacity(v.get_value())
+    s.play(v.animate(run_time=.2).set_value(.6))
+    s.wait(.1)
+    ev = film(pld_ir, tmp_path, s)
+    for f, want in ((3, .2), (4, .4), (5, .6)):
+        assert [paint[7] for _, paint in look(ev, f)] == pytest.approx([want], abs=1e-6)
 
 
 # -- the scene's lists, the camera, areas ---------------------------------------------------------------

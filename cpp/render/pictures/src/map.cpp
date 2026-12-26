@@ -121,7 +121,7 @@ void register_map(Registry& r) {
   ensure_map_form(r), regions::add_package_picture(r);
   NodeKind k;
   k.id = kMap;
-  k.stage = Stage::Data;
+  k.stage = Stage::Data, k.conversion = Conversion::RenderToTexture;
   PortDecl picture = output->inputs.front();  // what an output kind reads
   picture.name = "picture", picture.other_contexts = true;
   k.inputs = {picture};

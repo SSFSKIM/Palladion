@@ -655,7 +655,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     }
     // Back, in pixels of the view's picture. A place near a whole one is on it, so that a view that stands upright and still
     // is read at its own pixels.
-    std::array<double, 4> turn{v.scale * m[3] / det, -v.scale * m[1] / det, -v.scale * m[2] / det, v.scale * m[0] / det};
+    std::array<double, 4> turn{v.scale[0] * m[3] / det, -v.scale[1] * m[1] / det, -v.scale[0] * m[2] / det, v.scale[1] * m[0] / det};
     for (double& t : turn) t = std::fabs(t - std::round(t)) < 1e-6 ? std::round(t) : t;
     std::array<double, 2> from;  // the middle of pixel 0, to where the picture's pixels have theirs at whole numbers
     for (size_t k = 0; k < 2; ++k) from[k] = near_whole(turn[k] * (.5 - m[4]) + turn[k + 2] * (.5 - m[5]) - v.corner[k] - .5);
@@ -663,7 +663,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     std::array<uint32_t, VIEW_WORDS> w{};
     for (size_t k = 0; k < 4; ++k) w[VIEW_TURN + k] = real(turn[k]);
     for (size_t k = 0; k < 2; ++k) w[VIEW_FROM + k] = real(from[k]);
-    w[VIEW_SIZE] = v.width, w[VIEW_SIZE + 1] = v.height, w[VIEW_INDEX] = v.index;
+    w[VIEW_SIZE] = v.width, w[VIEW_SIZE + 1] = v.height, w[VIEW_INDEX] = v.index, w[VIEW_WRAP] = uint32_t(use.wrap_u) << 4 | uint32_t(use.wrap_v) << 6;
     w[VIEW_EXACT] = turn == std::array<double, 4>{1, 0, 0, 1} && std::floor(from[0]) == from[0] && std::floor(from[1]) == from[1];
     p.gradient = uint32_t(pictures.size());
     PlacedPicture& at = pictures.emplace_back();

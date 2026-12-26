@@ -75,14 +75,14 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     const bool scene = d.domain == schema::RadiometricDomain::SceneReferred || shows_sky(d);
     r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
     r.layers |= d.layers != nullptr;
-    r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+    r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
     r.cut |= !d.cut_by.empty();
     if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Shape) {
       r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
     } else if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
-      if (d.kernel.leaf_count) r.steps = std::max(r.steps, std::uint32_t(d.kernel.params.size() / d.kernel.leaf_count));
+      r.steps = std::max(r.steps, d.kernel.steps());
     } else if (r.meshes.empty() || r.meshes.back() != d.mesh) {
       r.meshes.push_back(d.mesh);
     }
@@ -271,12 +271,15 @@ void each_texture(const FrameDescription& d, const std::function<void(const Shad
   const auto visit = [&](auto&& self, const ShaderCall& c) -> void {
     for (const ShaderCall::Texture& t : c.textures) {
       take(t);
-      if (t.made) self(self, *t.made);
+      if (t.maker()) self(self, *t.maker());
     }
   };
   if (d.scene3)
     for (const auto& all : {material_calls(*d.scene3), space_calls(*d.scene3)})
       for (const auto& c : all) visit(visit, *c);
+  if (d.scene3)
+    for (const FrameTexture& t : surface_fields(*d.scene3))
+      if (t.maker()) visit(visit, *t.maker());
   for (const auto& c : paint_calls(d)) visit(visit, *c);
   for (const auto& c : d.effects) visit(visit, *c);
 }
@@ -289,6 +292,16 @@ std::uint32_t map_of(const FrameDescription& d, const Hash& image, bool numbers)
 
 bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark() || !s.sent.places.empty() || s.picture; }
 
+bool shape_changes(const Draw3& d) {
+  if (d.kind == Draw3::Kind::Shape) return std::ranges::any_of(d.shape->at, [&](const auto& a) { return !(a == d.shape->at.front()); });
+  if (d.kind != Draw3::Kind::Kernel) return false;
+  const Kernel& k = d.kernel;
+  for (std::size_t i = k.leaf_count; i < k.params.size(); ++i)
+    if (std::memcmp(&k.params[i], &k.params[i - k.leaf_count], sizeof k.params[i])) return true;
+  for (std::size_t i = k.texture_count; i < k.textures.size(); ++i)
+    if (!(texture_hash(k.textures[i]) == texture_hash(k.textures[i - k.texture_count]))) return true;
+  return false;
+}
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
 
 std::size_t moving_steps(const FrameDescription& d) {
@@ -302,6 +315,10 @@ std::size_t moving_steps(const FrameDescription& d) {
     }
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
     for (const Density& a : d.scene3->densities) n = std::max(n, a.pose.size());
+    for (const Lines& l : d.scene3->lines) {
+      n = std::max({n, l.pose.size(), l.part.size(), l.places ? std::size_t(l.places->steps) : 1});
+      if (l.copied) n = std::max({n, l.copied->below.size(), l.copied->places ? std::size_t(l.copied->places->steps) : 1});
+    }
   }
   return n;
 }
@@ -396,6 +413,7 @@ void DescriptionBuilder::card(Card card, std::vector<Draw2> content, std::vector
 }
 
 void DescriptionBuilder::density(Density d) { scene3_->densities.push_back(std::move(d)); }
+void DescriptionBuilder::lines(Lines l) { scene3_->lines.push_back(std::move(l)); }
 void DescriptionBuilder::world_layer(SeenLayer l) { world_.push_back(make_seen_layer(std::move(l))); }
 
 void DescriptionBuilder::world_layer(SeenLayer l, std::vector<Draw2> content, std::vector<DrawGroup> groups) {
@@ -426,7 +444,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   auto d = std::make_shared<FrameDescription>();
   if (!view_) view(View{});
   close_run();
-  if (!scene3_->runs.empty() || !scene3_->densities.empty()) scene3_->origin = origin_;
+  if (!scene3_->runs.empty() || !scene3_->densities.empty() || !scene3_->lines.empty()) scene3_->origin = origin_;
   if (scene3_->runs.empty()) scene3_->cutters.clear();
   if (scene3_->develops()) scene3_->air_look = view_->look;
   scene3_->hash = scene3_hash(*scene3_);
@@ -669,6 +687,14 @@ class Integrity {
     groups(at + ".content", inside);
   }
 
+  void field(const std::string& at, const FrameTexture& t) {
+    if (bool(t.sample) == bool(t.field) || t.made || !t.image.is_zero()) return fail(at, "not one of a field's sample and a made field");
+    if (t.sample && (t.sample->hash.is_zero() || t.sample->resource.is_zero())) fail(at, "a field's sample that is nowhere");
+    if (!t.field) return;
+    shader(at, t.maker(), For::Texture);
+    check(at, t.field->hash, made_field_hash(*t.field), "hash");
+  }
+
   enum class For { Effect, Surface, Texture, Paint };
   void painted(const std::string& path, const Draw2& d) {
     const ShaderUse& u = *d.shader;
@@ -689,9 +715,9 @@ class Integrity {
     for (std::size_t k = 0; k < c->textures.size(); ++k) {
       const ShaderCall::Texture& t = c->textures[k];
       const std::string at = path + ".textures[" + std::to_string(k) + "]";
-      if (!t.image.is_zero() + bool(t.made) + bool(t.sample) != 1) fail(at, "not one of an image, what a shader makes and a field's sample");
-      if (t.sample && (t.sample->hash.is_zero() || t.sample->resource.is_zero())) fail(at, "a field's sample that is nowhere");
-      if (t.made) shader(at, t.made.get(), For::Texture);
+      if (!t.image.is_zero() + bool(t.made) + bool(t.sample) + bool(t.field) != 1) fail(at, "not one of an image, what a shader makes, a field's sample and a made field");
+      if (t.sample || t.field) field(at, t);
+      else if (t.maker()) shader(at, t.maker(), For::Texture);
     }
     check(path, c->hash, shader_call_hash(*c), "hash");
   }
@@ -891,6 +917,10 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
         if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface);
+        const Kernel& k = x.kernel;
+        if (k.texture_count ? k.textures.size() % k.texture_count || (k.leaf_count && k.params.size() != std::size_t(k.leaf_count) * k.steps()) : !k.textures.empty())
+          in.fail(at + ".geometry.textures", "are not as many at each of the steps");
+        for (const FrameTexture& t : k.textures) in.field(at + ".geometry.textures", t);
       }
       const auto made = make_run3(r.draws, {}, nullptr, r.serial);
       in.check(rj, r.hash, made->hash, "hash");
@@ -901,7 +931,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         in.fail(rj, "what it says of its draws is not theirs");
     }
     if (t.draw_count != number) in.fail("tier1.draw_count", "is not the draws of its runs");
-    if (t.runs.empty() && t.densities.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
+    if (t.runs.empty() && t.densities.empty() && t.lines.empty() && t.origin != Vec3d{}) in.fail("tier1.origin", "of a frame without a draw");
     if (t.air_look != (t.develops() ? d.view->look : schema::Look::Film)) in.fail("tier1.air_look", "is not the view's look");
     for (std::size_t k = 0; k < t.densities.size(); ++k) {
       const Density& a = t.densities[k];
@@ -926,6 +956,30 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       if (!(a.amount >= 0) || !std::isfinite(a.amount)) in.fail(at + ".amount", "is no amount");
       for (const float v : {a.color[0], a.color[1], a.color[2]})
         if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
+    }
+    for (std::size_t k = 0; k < t.lines.size(); ++k) {
+      const Lines& l = t.lines[k];
+      const std::string at = "tier1.lines[" + std::to_string(k) + "]";
+      if (!l.places || l.places->ask->placing || !l.rows) in.fail(at + ".places", "lines without points");
+      for (std::uint32_t v = 0; v < Lines::kOf; ++v) {
+        const auto& work = v < Lines::Line ? l.places : l.looks;
+        if (l.values[v] == Lines::kNone ? v == Lines::Place : !work || l.values[v] >= work->ask->plan.wanted.size())
+          in.fail(at + ".values[" + std::to_string(v) + "]", "is no value of its work");
+      }
+      if (l.looks && l.looks->steps != 1) in.fail(at + ".looks", "are of the frame's instant alone");
+      if ((l.values[Lines::Color] == Lines::kNone) != (l.color_width == 0) || (l.color_width && l.color_width != 3 && l.color_width != 4))
+        in.fail(at + ".color_width", "is not its colour's");
+      if (l.values[Lines::Light] != Lines::kNone && l.domain == schema::RadiometricDomain::DisplayReferred) in.fail(at + ".values", "a light on what is drawn");
+      if (l.dots && l.closed) in.fail(at + ".closed", "dots are joined to nothing");
+      if (l.pose.empty()) in.fail(at + ".pose", "absent");
+      if (l.part.empty()) in.fail(at + ".part", "absent");
+      if (!(l.width > 0) || !std::isfinite(l.width)) in.fail(at + ".width", "is no width");
+      if (!(l.opacity > 0 && l.opacity <= 1)) in.fail(at + ".opacity", "is not over 0 and up to 1");
+      if (!(l.blur >= 0 && l.blur <= 1)) in.fail(at + ".blur", "is not from 0 to 1");
+      if (!(l.most_smear >= 0) || !std::isfinite(l.most_smear)) in.fail(at + ".most_smear", "is no length");
+      for (const float v : l.color)
+        if (!(v >= 0) || !std::isfinite(v)) in.fail(at + ".color", "is no light");
+      if (l.copied && (!l.copied->places || !l.copied->places->ask->placing || l.copied->below.empty())) in.fail(at + ".copied", "copies without places");
     }
     for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for
       for (const LampValue& v : t.lamps[k].value.values)
@@ -1093,13 +1147,16 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       plain(f.fixed);
       bare.finish = std::make_shared<const Finish>(std::move(f));
     }
-    if (!d.scene3->densities.empty()) {  // nor has it densities: an empty card in the place of each
+    if (!d.scene3->densities.empty() || !d.scene3->lines.empty()) {  // nor has it densities or lines: an empty card in the place of each
       auto scene = std::make_shared<Scene3>(*bare.scene3);
-      for (const Density& a : d.scene3->densities) {
+      const auto stand = [&](const auto& a) {
         Card& c = scene->cards.emplace_back();
         for (const Pose& p : a.pose) c.plane.push_back(seen_from(p, d.scene3->origin));
         c.domain = a.domain, c.content = std::make_shared<const CardContent>(), c.entity = a.entity;
-      }
+        if (!scene->lamps_of.empty()) scene->lamps_of.push_back(0);
+      };
+      std::ranges::for_each(d.scene3->densities, stand);
+      std::ranges::for_each(d.scene3->lines, stand);
       bare.scene3 = std::move(scene);
     }
     ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(bare), shutter_steps, ir::SnapshotChecks::Full);
@@ -1125,6 +1182,17 @@ std::vector<std::shared_ptr<const ShaderCall>> space_calls(const Scene3& s) {
   std::set<Hash> had;
   for (const Density& d : s.densities)
     if (d.shader && had.insert(d.shader->hash).second) all.push_back(d.shader);
+  return all;
+}
+
+std::vector<FrameTexture> surface_fields(const Scene3& s) {
+  std::vector<FrameTexture> all;
+  std::set<Hash> had;
+  for (const Scene3::Placed& p : s.runs)
+    if (p.run->formula)
+      for (const Draw3& d : p.run->draws)
+        for (const FrameTexture& t : d.kernel.textures)
+          if (had.insert(texture_hash(t)).second) all.push_back(t);
   return all;
 }
 

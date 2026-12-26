@@ -113,6 +113,8 @@ struct TodayRoots {
   /// Adds the node that says which copies of its things the view shows (view3d::kCopies), of a frame that has some: every
   /// reader of the frame's surfaces reads it after them.
   std::function<NodeRef(GraphBuilder&)> copies{};
+  /// And the one that says where its lines are in the view (view3d::kLines), of a frame that has some.
+  std::function<NodeRef(GraphBuilder&)> lines{};
   /// Adds what is laid over the frame's finished picture, and gives that back; `view`: its 3D, by the shutter's step. For
   /// tests of what frames share, by kinds of their own. None: nothing.
   std::function<NodeRef(GraphBuilder&, const scene::FrameDescription&, std::span<const Input> view, NodeRef picture)> over{};
@@ -171,13 +173,10 @@ std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
 /// may be stored in.
 inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter", kPackagePaint[] = "package.paint";
 const char* package_texel_kind(schema::TexelFormat f);
-/// How a call is made at an output's size (package::Package::passes says it): how many passes a shader that has several
-/// runs, 0 for one that runs once, and whether each gives its picture a size of its own.
-struct ShaderPasses {
-  std::uint32_t count = 0;
-  bool sized = false;
-};
-using PassesOf = std::function<ShaderPasses(const scene::ShaderCall&)>;
+/// The kind that holds the texture a shader makes for a column of a field to what the column states, and puts smaller copies
+/// beside it (scene::MadeField), by the maker's form: one of floats. Its parameters: the least and the greatest, the
+/// column's kind, and the places along the grid's two axes.
+const char* package_field_kind(schema::TexelFormat f);
 /// One view of a frame with 3D and the overlay over it, as the frame's composite reads them, for what asks for the light
 /// before a look has ended it at white. Either `view`, of the picture's size, in the middle of the shutter; or `wide`, a view
 /// with a margin (engine.lit3d.wide), a quarter into it, with `motion`, how each pixel moves (engine.shutter.need), and over
@@ -187,6 +186,8 @@ struct Seen {
   /// Of `view`: what engine.view3d is given of it, its parameters and the scene's surfaces, for who draws the same view for more.
   Params what{};
   std::vector<Input> surfaces{};
+  /// The picture itself, where it holds the pictures of the frame's lines, which are in none of the views (engine.shutter.lookup.lined).
+  Input lined = Input::absent();
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. Of a frame without 3D only
@@ -200,6 +201,8 @@ bool package_values_in_memory(const scene::ShaderCall& call, bool repeats);
 /// A call's parameters, in its kind's order: its hash, then what follows from it and the output (derived): whether its
 /// values are in memory, its passes, and whether those have sizes; and a texture's extent.
 Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes);
+/// The textures of a call that others make for it, in the order of its fields, one of a made field.
+std::vector<Input> made_textures(GraphBuilder& b, const scene::ShaderCall& call);
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
