@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <cstdlib>
 #include <memory>
 #include <stdexcept>
 
@@ -55,7 +56,7 @@ static_assert(sizeof(abi::Resolve) == FoldBlock::size && offsetof(abi::Resolve, 
 
 // A tile of 32 x 16 pixels holds these 128 bytes a pixel too (DeviceFacts::tile), and takes a kernel of 512 threads: this
 // one gets 576 on an M2 Pro, but 384 under Metal's shader validation.
-constexpr U kTileWidth = 16, kTileHeight = 16;
+const U kTileWidth = std::getenv("PALLADION_TILE_WIDE") ? 32 : 16; constexpr U kTileHeight = 16;  // scratch
 
 // What the vertices of a triangle hand on, for which the GPU keeps memory until the pass ends: tile_draw.slang's VSOut and
 // TileCardOut.

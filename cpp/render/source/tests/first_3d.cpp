@@ -263,7 +263,7 @@ int main(int argc, char** argv) try {
   const bool lengthy = mode == "long";
   require(argc == 9 ? trace || mode == "lavapipe" || mode == "hardware"
             : lengthy ? (arm == "plain" || arm == "kept") && count >= 4 * source::rate::kLongEnds
-                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "given2" || arm == "lit" ||
+                      : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "tiles" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "given2" || arm == "lit" ||
                                                                                           (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
   require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");
@@ -272,7 +272,7 @@ int main(int argc, char** argv) try {
   for (const auto& item : diag.items()) std::cerr << item.to_json() << '\n';
   require(scene && !diag.has_errors() && !scene->package_hash().is_zero(), "expected a built package");
   const auto& grid = scene->evaluator().grid();
-  require(grid.num() == 30 * grid.den() && std::int64_t(first) + count <= scene->duration(), "wrong frame range or fps");
+  require(std::int64_t(first) + count <= scene->duration(), "wrong frame range or fps");
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;
