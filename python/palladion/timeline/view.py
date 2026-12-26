@@ -39,9 +39,11 @@ never moves emits the bytes it emitted before the group existed.
   the camera's changes and `V7`'s plane lattice); any other read naming it, as the node
   read or as its frame, is refused. Where the camera is still and the group is not put
   in, the zoom read is its value.
-- **A camera that follows a value.** `set_frame` with a centre that is an expression
-  couples it to the zoom in effect (`-zoom · centre`), so it stays centred through a zoom;
-  a simultaneous pan needs an explicit offset in that expression, not a second centre.
+- **A camera that follows a value, or moves its size.** Its centre and its height are expressions, and the
+  group's transform is worked out from them: the scale `H / height`, the translation the zoom in effect
+  times the centre (`-zoom · centre`), so that the centre holds through a zoom. The animations of the frame then
+  write no clip on the group. Each goes by a share of its own, and `prepare` states the centre and the
+  height of the whole scene from these.
 - **What the group may hold.** Only screen 2D content: a scene whose camera moves and that
   holds an in-world card, `Curve3D` content, a `Surface`, a `Camera` or a `Light`, or
   whose root is in-world content the group would inherit, is refused before the wire,
@@ -50,14 +52,13 @@ never moves emits the bytes it emitted before the group existed.
   (`Composition.view_group`, `V1`), so the stroke's test of coincident ends reads scene
   units through the transforms below it, and the engine checks what the group holds,
   where its reads are framed and that it and its holders are not laid out or turned.
-- **What the camera's calls write.** Only a uniform, positive, finite `scale` and a
-  `translation`, the relative forms (`frame_changes`' `factor=` and `by=`) included: they
-  write nothing else on the group.
+- **What the camera's calls write.** Only a uniform `scale` and a `translation`: nothing else on the group.
 - **Strokes under zoom.** The pinned Manim thickens strokes as the frame shrinks (its line
   width is in scene units). The engine multiplies a stroke's width by the inherited
   `StrokeScale`, so `emit` writes the zoom read live into the group's `stroke_scale`. A
-  zoom's rate stays in [0, 1] (`_IN_UNIT`), so its height stays between two positive ones,
-  and a height whose magnification is not a finite number is refused.
+  zoom goes by ratio, so its height is above 0 under any rate; a height whose magnification is not a
+  finite number is refused, and one that follows a value to 0 or below by the engine at that frame
+  (`FRAME_SIZE_INVALID`).
 """
 
 from __future__ import annotations
@@ -71,7 +72,6 @@ from pathlib import Path
 import numpy as np
 
 from palladion import expr as X
-from palladion import rate as _rate
 from palladion.core import UNPLACED, Camera, ExprPath, Group, Node, Shader, Table
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId
@@ -85,13 +85,6 @@ _stepping.register(globals())
 VIEW_TYPE = "View"
 
 _SPATIAL = ("world", "anchor_box", "points_box")
-# `palladion.rate`'s functions that map [0, 1] into [0, 1] (a test samples them): the rates
-# a zoom takes, its height kept between its two ends.
-_IN_UNIT = tuple(getattr(_rate, n) for n in (
-    "linear", "smooth", "smoothstep", "smootherstep", "smoothererstep", "rush_into", "rush_from", "slow_into",
-    "double_smooth", "there_and_back", "there_and_back_with_pause", "lingering", "exponential_decay",
-    *(f"ease_{w}_{k}" for w in ("in", "out", "in_out")
-      for k in ("sine", "quad", "cubic", "quart", "quint", "expo", "circ", "bounce"))))
 
 
 def view_group(scene) -> Node:
@@ -431,15 +424,12 @@ def _magnification(scene, h: float) -> float:
     return k
 
 
-def set_frame(scene, center=None, height: float | None = None) -> None:
-    """Places the camera's frame (Manim's `camera.frame`): its centre `center` (x, y;
-    numbers or expressions, so a camera can follow a read of its content) and height
-    `height` (a positive number) in the scene's coordinates, either kept where not given.
-    The group's scale is the magnification `k = H / height` (H the scene's frame height),
-    one value for x and y, and its translation `-k · center`. A centre that follows a
-    value (an expression) is coupled to the magnification in effect, the group's scale
-    read live, `-zoom · center`, so a zoom keeps it centred during the zoom and after it.
-    One of the camera's calls: what it stores is marked as the camera's."""
+def set_frame(scene, center=None, height=None) -> None:
+    """Places the camera's frame (Manim's `camera.frame`): its centre `center` (x, y) and its height `height`, each a
+    number or an expression, in the scene's coordinates, either kept where not given. A camera can follow a read of its
+    content. The group's scale is the magnification `k = H / height` (H the scene's frame height), one value for x and
+    y, and its translation `-k · center`; where either follows a value, the translation reads the scale live, so that
+    the centre is held whatever the zoom does. One of the camera's calls: what it stores is marked as the camera's."""
     from palladion.mobject.values import fold
 
     if _IN_CALL and (call := _stepping.CALL.get()) is not None:  # a baked call or a Do: refused before the frame changes
@@ -447,11 +437,16 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
     _stepping.guard_score("the camera frame")
     g = view_group(scene)
     c, h = frame_of(scene)  # refuses a group something else wrote
-    k = frame_height(scene) / h if height is None else _magnification(scene, float(height))
+    if height is None:
+        k = frame_height(scene) / h
+    elif isinstance(height := fold(height), X.Expr):
+        k = frame_height(scene) / height
+    else:
+        k = _magnification(scene, float(height))
     if center is not None:
         c = (fold(center[0]), fold(center[1]))
     g.scale = (k, k, 1.0)
-    if any(isinstance(x, X.Expr) for x in c):  # followed: coupled to the zoom in effect
+    if any(isinstance(x, X.Expr) for x in (k, *c)):  # coupled to the zoom in effect
         g.translation = (_coupled(g, c[0]), _coupled(g, c[1]), 0.0)
     else:
         g.translation = (-k * c[0], -k * c[1], 0.0)
@@ -472,109 +467,138 @@ def _coupled(g: Node, c):
 
 
 def frame_of(scene) -> tuple[tuple, float]:
-    """The frame's centre and height, read from the group's values (which only the
-    camera's calls write): numbers, or the expression a followed centre is."""
+    """The frame's centre and height as stated, read from the group's values (which only the camera's calls write):
+    numbers, or the expression that one follows."""
     from palladion.mobject.values import fold
 
-    g = scene.__dict__.get("_view")
+    if (stated := scene.__dict__.get("_frame_stated")) is not None:  # while it is compiled (`prepare`)
+        return stated
+    g, H = scene.__dict__.get("_view"), frame_height(scene)
     if g is None:
-        return (0.0, 0.0), frame_height(scene)
+        return (0.0, 0.0), H
     _camera_only(scene, g)
-    k = float(g.current("scale")[0])  # the frame's, in a baked call
-    t = g.current("translation")
-    if _followed(g):
-        return (fold(t[0].args[1]), fold(t[1].args[1])), frame_height(scene) / k
-    return (-float(t[0]) / k, -float(t[1]) / k), frame_height(scene) / k
-
-
-def _followed(g: Node) -> bool:
-    """Whether the group's translation is `set_frame`'s followed centre, coupled to the
-    zoom (`_coupled`)."""
-    t = g.current("translation")
+    k = fold(g.current("scale")[0])  # the frame's, in a baked call
+    live = isinstance(k, X.Expr)
     neg = -g.read("scale", 0)
-    return all(isinstance(x, X.Expr) and x.op == ExprOp.Mul and x.args[0] is neg for x in t[:2])
+    c = []
+    for x in g.current("translation")[:2]:
+        if isinstance(x, X.Expr) and x.op == ExprOp.Mul and x.args[0] is neg:
+            c.append(fold(x.args[1]))
+        else:
+            c.append(-float(x) / k)
+    return tuple(c), fold(k.args[1]) if live else H / k
 
 
-def refuse_pan(scene) -> None:
-    """Refuses to move the centre of a camera that follows a value."""
-    if (g := scene.__dict__.get("_view")) is not None and _followed(g):
-        raise ValueError(
-            "The camera already follows a live centre. To pan while following, add a ValueTracker "
-            "offset to that centre and animate the offset; to zoom alone, omit move_to or shift.")
+# -- the frame in the timeline --------------------------------------------------------------
+# The height that a value may come to, of the other, for the pace of a zoom that ends or begins on it; `eval`'s
+# frame_size_fault refuses the frame where the value itself is 0 or below.
+_LEAST = 1e-30
 
 
-def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate=None) -> list:
-    """The changes that take the camera's frame from where it is when they start to
-    centre `center` and height `height` (either kept where not given), as Manim's
-    `camera.frame.animate.move_to(c).set(height=h)` does: Manim interpolates the frame's
-    points, so the centre and the height are linear in the (rated) progress, and the
-    magnification `k = H / h` is not. `factor` gives the end height relative to the start
-    (`factor · h0`, Manim's `frame.animate.scale(factor)`), in place of `height`; `by` the
-    end centre relative to the start (`c0 + by`, `frame.animate.shift(by)`), in place of
-    `center`. `rate(p)` is that progress (linear when None), one
-    of `palladion.rate`'s that stay in [0, 1] (`_IN_UNIT`, by identity), so the height
-    `(1 - r) h0 + r h1` stays between two positive ones. The group's scale is `(k, k, 1)`
-    and its translation `-k · c`, the start read from the group's current values (its
-    scale captured at the start). A camera that follows a value keeps its centre on it,
-    at the magnification in effect; a pan is composed into that expression.
-    One of the camera's calls: the values its
-    changes give are marked as the camera's."""
+def prepare(scene, compiler) -> None:
+    """Before anything is compiled: what the frame is at every moment, from its animations.
+
+    A clip holds what it ended on, and the frame is to go on following a value that an animation takes it to. So each
+    animation writes a tracker of its own alone, its share: how far its rate has come, and that it has begun (the second
+    component). The centre and the height are worked out from all of them, in the order they start: an animation goes from
+    what those before it give (which may follow a value, and does until this one is done) to its end; one that says its
+    end by the start (`scale`, `shift`) is that much on top of them.
+
+    A frame that is only panned, from numbers to numbers, is written on the group itself (`_panned`)."""
+    from palladion.core import Tracker
+    from palladion.plot.camera import FrameAnimation
+    from palladion.three_d.place import add, by_ratio, left_by_ratio, mul, nearing, sub
+
+    from .order import as_they_start
+
+    moves = [i for i in compiler.items if isinstance(i, FrameAnimation)]
+    for m in moves:
+        m._share, m._held = None, []
+    stated = frame_of(scene) if moves else ((0.0, 0.0), 0.0)
+    if not any(isinstance(v, X.Expr) for v in (*stated[0], stated[1])) and all(m._height is None and m.pans_by_numbers() for m in moves):
+        return
+
+    def tracker(site):
+        t = Tracker()
+        t.site = site
+        scene.core.enroll(t)
+        return t
+
+    def held(m, *values):
+        """`values` as they are when `m` starts."""
+        t = tracker(m.site)
+        m._held.append((t, (*values, 0.0)[:2]))
+        return [t.read("value", i) for i in range(len(values))]
+
+    center, height = list(stated[0]), stated[1]
+    for m in as_they_start(moves, scene.timeline, scene.core)[0]:
+        m._share = tracker(m.site)
+        share, began = m._share.read("value", 0), m._share.read("value", 1) > 0.0
+        left = sub(1.0, share)
+        was = height
+        if m._height is not None:
+            how, to = m._height
+            if how == "here":
+                to = held(m, height)[0]
+            else:
+                times = nearing(1.0, to, _LEAST) if how == "factor" else nearing(height, to, _LEAST)
+                to = by_ratio(mul(to, height) if how == "factor" else to, times, share)
+                left = left_by_ratio(share, times)
+            height = X.where(began, to, was)
+        if m._center is not None:
+            how, to = m._center
+            if how == "here":
+                to = held(m, *center)
+            elif how == "by":
+                to = [add(at, mul(sub(1.0, left), more)) for at, more in zip(center, to)]
+            else:
+                to = [add(end, mul(left, sub(at, end))) for at, end in zip(center, to)]
+            center = [X.where(began, now, before) for now, before in zip(to, center)]
+    made = scene.__dict__.get("_view") is None
+    g, k = view_group(scene), frame_height(scene) / height
+    if made:
+        g.site = moves[0].site
+    g.scale = (k, k, 1.0)
+    g.translation = (*(_coupled(g, c) for c in center), 0.0)
+    _mark(scene, g.stored("scale"), g.stored("translation"))
+    scene._frame_stated = stated
+
+
+def frame_changes(scene, move) -> list:
+    """The changes of an animation of the camera's frame (`plot.camera.FrameAnimation`), which take the frame from where
+    it is when it starts to the centre and height it states, or by which it changes them.
+
+    The height goes by equal ratios in equal shares of the rated progress `r`, `h0^(1-r) h1^r`, so that a zoom looks as
+    fast at its end as at its start, and through powers of ten as well as from 8 to 4. The centre goes with it, by the
+    share of its way that the height has come, `(h - h0)/(h1 - h0)`: what stands still in Manim's zoom stands still in
+    this one, and the views it passes are Manim's, whose `camera.frame.animate` interpolates the frame's points and so has
+    centre and height linear in `r`. Under any rate the height stays above 0."""
     from .animation import Change
 
-    g, H = view_group(scene), frame_height(scene)
-    r = (lambda p: p) if rate is None else rate
-    if height is not None and factor is not None:
-        raise ValueError("the camera's frame is given both a height and a factor of its height: give either "
-                         "`height=` or `factor=`")
-    if center is not None and by is not None:
-        raise ValueError("the camera's frame is given both a centre and a shift of its centre: give either "
-                         "`center=` or `by=`")
-    h1 = None if height is None else float(height)
-    c1 = None if center is None else (float(center[0]), float(center[1]))
-    f1 = None if factor is None else _factor(factor)
-    d1 = None if by is None else (float(by[0]), float(by[1]))
-    if c1 is not None or d1 is not None:
-        refuse_pan(scene)
-    if h1 is not None:
-        _magnification(scene, h1)
-    zooms = h1 is not None or f1 is not None
-    if zooms and rate is not None and not any(rate is f for f in _IN_UNIT):
-        raise ValueError(
-            f"the camera's frame zooms by the rate {getattr(rate, '__name__', rate)!r}, which is not known to stay in "
-            "[0, 1]: its height (1 - r(p)) h0 + r(p) h1 could overshoot through 0, which turns the picture over, and "
-            "the start height h0 is the frame's when the animation starts, which the build's solve places; remove "
-            "`rate_func` (Manim's default, `smooth`)")
+    rate = move.rate_func
+    if move._share is None:
+        return _panned(scene, move._center, rate)
+    return [Change(move._share, "value", lambda p, cur: (rate(p), 1.0)),
+            *(Change(t, "value", lambda p, cur, values=values: values) for t, values in move._held)]
 
-    def k_at(p, k0):
-        if not zooms:
-            return k0
-        h0, q = H / k0, r(p)
-        return H / ((1 - q) * h0 + q * (h1 if h1 is not None else f1 * h0))
 
-    def scale(p, cur):
-        k = k_at(p, cur[0])
-        _mark(scene, k)
-        return (k, k, 1.0)  # one object for x and y
+def _panned(scene, to, rate) -> list:
+    """The changes of a frame that is only panned, from numbers to numbers, in a scene that never changes its size: on the
+    group itself, and marked as the camera's."""
+    from .animation import Change
+
+    g = view_group(scene)
 
     def translation(p, cur):
+        how, end = to
         k0 = g.read("scale", 0, captured=True)
         c = [-cur[0] / k0, -cur[1] / k0]
-        if c1 is not None:
-            c = [c[i] + r(p) * (c1[i] - c[i]) for i in range(2)]
-        elif d1 is not None:
-            c = [c[i] + r(p) * d1[i] for i in range(2)]
-        k = k_at(p, k0)
-        out = (-k * c[0], -k * c[1], 0.0)
+        c = [c[i] + rate(p) * (end[i] - c[i] if how == "center" else end[i]) for i in range(2)]
+        out = (-k0 * c[0], -k0 * c[1], 0.0)
         _mark(scene, *out[:2])
         return out
 
-    out = []
-    if zooms:
-        out.append(Change(g, "scale", scale))
-    moves = c1 is not None or d1 is not None
-    if moves or (zooms and not _followed(g)):  # a followed centre follows the zoom itself
-        out.append(Change(g, "translation", translation))
-    return out
+    return [] if to is None else [Change(g, "translation", translation)]
 
 
 def _subtree(n: Node) -> list[Node]:

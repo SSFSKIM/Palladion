@@ -1874,6 +1874,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     drawn = False
                 if not drawn and not of_film:  # a film asks for its picture again, once it knows what it shows
                     status = EXIT_ERROR
+                if drawn and things is None and not of_film:
+                    from .exposure import suggest, unstated
+                    if unstated(scene):
+                        suggest(runner, package, flags.preset, flags.at)
             if things is not None:
                 try:
                     named = things.nodes(flags.measure_exposure) if flags.measure_exposure else []

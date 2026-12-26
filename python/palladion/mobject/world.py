@@ -1174,7 +1174,7 @@ def _see(compiler, of: dict, camera) -> None:
     known = {}
     shifted = camera is not None and "lens_shift" in camera.node.stated_properties()
     for values, by, whole, rolled in scene.__dict__.get("_sights", ()):
-        now = 0.0 if camera is None else camera._rolled()
+        now = 0.0 if camera is None else camera._looks_by()
         if not whole and (of or not still or shifted) or now is not rolled and (is_expr(now) or now != rolled):
             known.update((id(v), X.lift(w)) for v, w in zip(values, by(), strict=True) if is_expr(v))
     pane = scene.__dict__.get("_glass")

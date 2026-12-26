@@ -183,17 +183,17 @@ def covered(x, y, radius) -> float:
 
 def of_rows(spec: Spec, at: dict, shape: dict, kept: np.ndarray):
     """The rocks as one object: what `debris` makes each of, as the columns of a table."""
-    from palladion import Copies, Mesh, Rows, quaternion
+    from palladion import Copies, Mesh, Rows, turn as turned
     from palladion.theme.colors import linear_to_srgb
 
     at = {k: v[kept] for k, v in at.items()}
     moves = np.array([spec.is_moving(i) for i in kept.tolist()])
-    place, turn = at["place"], quaternion(at["phase"], at["axis"])
+    place, turn = at["place"], turned(at["phase"], at["axis"])
     if moves.any():
         now, still = E.time(), ~moves
         at["rate"][still], at["way"][still] = 0, 0
         place = lambda r: tuple(p + w * now for p, w in zip(r.start, r.way))  # noqa: E731
-        turn = lambda r: quaternion(r.phase + r.rate * now, r.axis)  # noqa: E731
+        turn = lambda r: turned(r.phase + r.rate * now, r.axis)  # noqa: E731
     given = dict(start=at["place"], way=at["way"], rate=at["rate"], phase=at["phase"], axis=at["axis"]) if moves.any() else {}
     tint = [linear_to_srgb(c) for c in at["shade"][:, None] * COLOURS[at["tint"]]]
     rows = Rows(place=place, turn=turn, size=at["radius"], tint=tint, **given)

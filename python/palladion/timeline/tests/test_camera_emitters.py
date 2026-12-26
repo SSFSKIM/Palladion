@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -34,21 +33,17 @@ from palladion.core import Node
 from palladion.rate import linear
 from palladion.theme import constants as C
 from palladion.timeline import view as V
-from palladion.timeline.animation import Animation
 
 FPS = 10
 RUN = 1.0
 
 
-class Frame(Animation):
-    """The camera's frame animated as `camera.frame.animate...` does (`frame_changes`)."""
-
-    def __init__(self, scene, carrier, **to):
-        super().__init__(carrier, rate_func=linear, run_time=RUN)
-        self.scene, self.to = scene, to
-
-    def changes(self):
-        return V.frame_changes(self.scene, **self.to)
+def Frame(scene, *, center=None, height=None):  # noqa: N802
+    """The camera's frame animated, linear in its time."""
+    move = scene.camera.frame.animate(run_time=RUN, rate_func=linear)
+    if center is not None:
+        move.move_to(center)
+    return move if height is None else move.set_height(height)
 
 
 # -- the cases: each adds content to `s` and returns the animations played together ---------
@@ -262,7 +257,7 @@ def scene_of(name: str, camera: bool):
     items = CASES[name](s)
     if camera:
         V.set_frame(s, center=(0.5, -0.25), height=6.0)
-        items = [*items, Frame(s, carrier, center=(1.0, 0.5), height=4.0)]
+        items = [*items, Frame(s, center=(1.0, 0.5), height=4.0)]
     s.timeline = TL.Sequential(TL.Wait(1 / FPS), TL.Parallel(*items), TL.Wait(1 / FPS))
     return s
 
@@ -475,7 +470,7 @@ def test_no_sdk_path_writes_rotation_or_angle_on_the_view_group_or_a_node_that_h
     if how not in ("set_frame", "handle"):
         to = {"center": {"center": (1.0, 0.5)}, "height": {"height": 4.0},
               "both": {"center": (1.0, 0.5), "height": 4.0}, "set_then_animated": {"center": (2.0, 0.0)}}[how]
-        item = Frame(s, a, **to)
+        item = Frame(s, **to)
     s.timeline = TL.Sequential(TL.Wait(1 / FPS), item, TL.Wait(1 / FPS))
     m = Model(s.to_wire())
     for node in _view_and_root(m):

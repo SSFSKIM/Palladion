@@ -272,6 +272,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     for (std::size_t k = 0; k < m; ++k) {
       const Scene* sc = step_(k);
       scenes_[k] = sc;
+      if (frame_size_fault_.empty() && e_.view_group != eval::kWorldFrame)
+        frame_size_fault_ = eval::frame_size_fault(e_, sc->node(e_.view_group)[S::PropertyId::Scale][0]);
       header_range_.clear();  // keyed by scene, and the scene now stands at another instant
       if (m > 1)
         for (std::uint32_t i : e_.ops_on_resources)

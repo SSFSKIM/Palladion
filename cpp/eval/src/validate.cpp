@@ -28,6 +28,7 @@
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/trail.h"
@@ -1327,6 +1328,33 @@ bool check_lens(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   if (const auto* tracks = comp->tracks())
     for (const schema::Track* tr : *tracks)
       if (tr->property() == P::Aperture && tr->clips() && tr->clips()->size() && parallel(tr->node())) refuse(tr->node(), "has its aperture animated");
+  return ok;
+}
+
+/// A camera's Upright: Trackers, `lean` none of the others, and a table of three components.
+bool check_uprights(const schema::ScenePackage& pkg, const PackageResources* resources, ir::Diagnostics& d) {
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Camera* c = nodes->Get(i)->kind_as_Camera();
+    const schema::Upright* u = c ? c->upright() : nullptr;
+    if (!u) continue;
+    std::vector<std::uint32_t> of{u->azimuth(), u->elevation(), u->home(), u->said(), u->lean()};
+    if (u->roll() != 0xFFFFFFFFu) of.push_back(u->roll());
+    bool good = std::ranges::all_of(of, [&](std::uint32_t n) { return n < nodes->size() && nodes->Get(n)->kind_type() == schema::NodeKind::Tracker; });
+    good = good && std::ranges::count(of, u->lean()) == 1 && u->table() && (!resources || u->table()->index() < resources->count);
+    if (good && resources) {
+      const auto table = sampled_table(resources->bytes(u->table()->index()));
+      good = table && table->dims == 3;
+    }
+    if (good) continue;
+    Context ctx;
+    ctx.node = i;
+    locate(d.add(ir::code("PACKAGE_INVALID"), "node " + std::to_string(i) + " (Camera): its Upright names Trackers, `lean` none of the others, "
+                                                                            "and a SampledFunction of three components"),
+           pkg, ctx);
+    ok = false;
+  }
   return ok;
 }
 
@@ -3174,6 +3202,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_layers(pkg, diagnostics) && members;
   members = check_lens(pkg, diagnostics) && members;
   members = check_places(pkg, diagnostics) && members;
+  members = check_uprights(pkg, resources, diagnostics) && members;
   members = check_colors(pkg, diagnostics) && members;
   members = check_shapes(pkg, diagnostics) && members;
   members = check_rigs(pkg, diagnostics) && members;

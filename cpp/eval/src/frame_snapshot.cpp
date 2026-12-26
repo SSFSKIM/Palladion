@@ -439,6 +439,14 @@ class Realizer {
   std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
   /// The draws past the switch in the frame run() wrote (the census's count).
   std::uint64_t switched_count() const { return switched_; }
+  /// What is wrong with the size of the camera's frame at the first step where something is, or nothing.
+  std::string frame_size_fault() const {
+    std::string why;
+    for (std::size_t k = 0; e_.view_group != kWorldFrame && k < steps_.size() && why.empty(); ++k)
+      why = eval::frame_size_fault(e_, steps_.node(k, e_.view_group)[S::PropertyId::Scale][0]);
+    return why;
+  }
+
   /// The frame's object tree, written into `frame`'s.
   void run(FrameObjects& frame) const {
     S::FrameSnapshotT& s = frame.tree();
@@ -1275,6 +1283,7 @@ struct Realized {
   std::vector<IncompleteDraw> unresolved;
   std::pair<std::uint64_t, std::uint64_t> rebase;  // Realizer::rebase_counts
   std::uint64_t switched = 0;                       // Realizer::switched_count
+  std::string no_frame;                             // Realizer::frame_size_fault
   std::vector<std::pair<std::uint32_t, std::string>> faults;  // FrameLayers::faults: no bytes then
   bool blends = false;  // a flat drawing blends with a world that is behind it as light
   bool operator==(const Realized& o) const { return bytes == o.bytes && unresolved == o.unresolved && faults == o.faults && blends == o.blends; }
@@ -1321,6 +1330,11 @@ Realized realize(const SceneEvaluator::Impl& e, FrameLayers& layers, bool refere
   FrameSteps none;
   if (!reference) lease.emplace(e);
   const Realizer realizer(e, layers, reference, lease ? **lease : none);
+  if (std::string why = realizer.frame_size_fault(); !why.empty()) {
+    Realized refused;
+    refused.no_frame = std::move(why);
+    return refused;
+  }
   FrameObjects frame;  // its borrowed slots are null once it goes: only the packed bytes leave
   realizer.run(frame);
   const S::FrameSnapshotT* const snapshot = &frame.tree();
@@ -1794,6 +1808,10 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                    static_cast<long long>(frame), shutter.steps);
       std::abort();
     }
+  }
+  if (!r.no_frame.empty()) {
+    frame_size_refused(*impl_, frame, r.no_frame, diagnostics);
+    return std::nullopt;
   }
   if (!impl_->memos_hold(diagnostics)) return std::nullopt;
   layer_faults(frame, r.faults, r.blends, diagnostics);

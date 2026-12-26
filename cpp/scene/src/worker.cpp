@@ -1112,8 +1112,10 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       ~Last() { last = records == before ? nullptr : std::move(made); }
     } last{s.last_block, ctx.block, s.counts.records_made};
     auto d = w.run(std::move(hold));
-    eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
-    if (stand) {
+    const bool no_frame = !w.frame_size_fault().empty();  // nothing that was made of it is worth a word more
+    if (no_frame) eval::frame_size_refused(*o.e, frame, w.frame_size_fault(), own), d = nullptr;
+    else eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
+    if (stand && !no_frame) {
       const bool blends = d && !d->world.empty() && std::ranges::any_of(d->overlay, [](const auto& s) { return blends_with_light(*s); });
       eval::layer_faults(frame, stand->faults(), blends, own);
       if (blends) d = nullptr;

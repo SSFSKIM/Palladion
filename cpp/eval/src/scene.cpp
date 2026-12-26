@@ -711,6 +711,12 @@ bool Preparer::run() {
   if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
     for (std::uint32_t i = 0; i < count; ++i)
       if (e_.nodes[i].morph && !e_.nodes[i].morph_prep.data) e_.unbaked.push_back({.node = i, .morph = true});
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const auto* camera = comp_->nodes()->Get(i)->kind_as_Camera();
+    if (!camera || !camera->upright() || camera->upright()->made()) continue;
+    if (!e_.defer_missing_bakes) return invalid("node " + std::to_string(i) + ": the camera's Upright isn't made; the package skipped the bake stage", std::int32_t(i));
+    e_.unbaked.push_back({.node = camera->upright()->lean(), .roll = true});
+  }
   if (!e_.unbaked.empty()) {
     e_.reach = NodeReach::of(pkg, d_);
     if (!e_.reach) return false;
@@ -4190,6 +4196,8 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     std::string message =
         u.morph ? name(u.node) + " draws a Morph (its Path2D source) that is not baked yet: morphs are baked "
                                  "after this stage"
+        : u.roll ? name(u.node) + " holds how a camera's picture is rolled near straight above, which is found once all that the "
+                                  "camera goes by is baked"
                 : name(u.node) + "." + std::string(info ? info->name : "?") + " follows a " +
                       (u.kind == S::ClipContent::StepClip ? "StepClip" : "Spring") + " (Composition.tracks[" +
                       std::to_string(u.track) + "] clip " + std::to_string(u.clip) + ") that is not baked yet: " +
@@ -4201,7 +4209,7 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     }
     ir::Diagnostic& diag = d.add(ir::code("BAKE_INPUT_UNAVAILABLE"), std::move(message));
     diag.node_id = nodes->Get(chain.front())->id();
-    const S::Provenance* at = u.morph ? nodes->Get(u.node)->provenance()
+    const S::Provenance* at = u.morph || u.roll ? nodes->Get(u.node)->provenance()
                                       : pkg->composition()->tracks()->Get(u.track)->clips()->Get(u.clip)->provenance();
     if (const auto* p = at) {
       if (p->file()) diag.file = p->file()->str();

@@ -418,6 +418,9 @@ class Reached:
             self._read(n, _exprs(n.expressions()), t, t)
         if isinstance(bent := getattr(n, "bent", None), Bent):
             self.need(bent.rig, t)
+        if isinstance(n, N.Camera) and n.upright is not None:  # the build finds it by where the camera comes from and goes
+            for x in n.upright.nodes()[:-1]:
+                self.need(x, ALL)
         if n.NAMES:  # what paints it; of a picture, all that its source draws
             for c in n.named():
                 self._need_seen(n, c, t, inside=isinstance(n, N.SoftPicture))

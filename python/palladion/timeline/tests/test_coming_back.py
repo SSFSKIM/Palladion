@@ -185,13 +185,21 @@ def test_a_frame_stated_after_a_play_is_a_cut_at_that_line(engine, tmp_path) -> 
         same(ends[0][0], ends[0][-1])
 
 
-def test_a_frame_does_not_begin_to_follow_after_a_play() -> None:
+def test_a_frame_begins_to_follow_after_a_play_and_comes_back(engine, tmp_path) -> None:
     s = pld.Scene(fps=FPS)
-    x = pld.Square()
+    x, v = pld.Square(), pld.ValueTracker(1)
     s.add(x)
     s.wait(.5)
-    with pytest.raises(DiagnosticError, match="SCENE_EDIT_AFTER_PLAY.*say it before the first play"):
-        s.camera.frame.add_updater(lambda m: m.move_to(x))
+    home = s.camera.frame.copy()
+    s.camera.frame.add_updater(lambda m: m.move_to(x).set(height=8 / v.get_value()))
+    s.play(x.animate.shift(pld.RIGHT), v.animate.set_value(2))
+    s.play(s.camera.frame.animate.shift(pld.UP))  # beside x now, and as large as v says
+    assert not isinstance(s.camera.frame.height, float) and not isinstance(s.camera.frame.get_y(), float)
+    s.play(pld.Transform(s.camera.frame, home))
+    s.wait(.1)
+    assert (list(s.camera.frame.get_center()[:2]), s.camera.frame.height) == ([0, 0], 8)
+    first, *_, last = pictures(engine, tmp_path, s)
+    assert first != last
 
 
 def test_a_frame_whose_place_is_not_known_refuses_its_reads() -> None:

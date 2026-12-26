@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <tuple>
 #include <utility>
 
@@ -225,6 +226,22 @@ std::int64_t last_instant(const SceneEvaluator::Impl& e, std::int64_t frame, con
   if (!e.in_world || shutter.steps < 2) return step_time(e.grid, frame, shutter, shutter.steps - 1);
   const std::int64_t opens = e.grid.frame_start(frame);
   return opens + std::int64_t(__int128(shutter.angle) * (e.grid.frame_start(frame + 1) - opens) / 360) - 1;
+}
+
+std::string frame_size_fault(const SceneEvaluator::Impl& e, double scale) {
+  if (scale > 0 && std::isfinite(scale)) return "";
+  if (std::isnan(scale)) return "has no number for its width and height";
+  char text[96];
+  const double height = e.frame_size[1] / scale;
+  std::snprintf(text, sizeof text, "is %g wide and %g high", std::isinf(scale) ? 0 : height * e.frame_size[0] / e.frame_size[1], std::isinf(scale) ? 0 : height);
+  return text;
+}
+
+void frame_size_refused(const SceneEvaluator::Impl& e, std::int64_t frame, const std::string& what, ir::Diagnostics& d) {
+  char at[32];
+  std::snprintf(at, sizeof at, "%.3f", FrameGrid::seconds(e.grid.frame_start(frame)));
+  d.add(ir::code("FRAME_SIZE_INVALID"), "frame " + std::to_string(frame) + ", at " + at + " s: the camera's frame " + what +
+                                            " there, and a frame has a width and a height above 0. They follow a value of the scene (scene.camera.frame)");
 }
 
 void layer_faults(std::int64_t frame, const std::vector<std::pair<std::uint32_t, std::string>>& faults, bool blends, ir::Diagnostics& d) {

@@ -106,7 +106,7 @@ def test_what_is_made_about_it_is_held_with_it(about, first):
     zoom(s)
     m = Model(s.to_wire())
     view = m.types.index(V.VIEW_TYPE)
-    assert [m.keys[i] for i, p in enumerate(m.parents) if p == view] == ["dot"]
+    assert [m.keys[i] for i, p in enumerate(m.parents) if p == view and m.keys[i]] == ["dot"]
 
 
 def in_picture(s) -> list:

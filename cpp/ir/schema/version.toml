@@ -74,5 +74,6 @@
 #     And a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
 # 82: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
 #     And an outline whose points go through one formula of numbers they bring (MappedPath).
-version = 82
-fingerprint = "31a050011209509bd41c2a57c60facc1f585ba09a7f19cd3a7cf92f81f292be8"
+# 83: which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
+version = 83
+fingerprint = "5c65442ce59752b115943656b519181a321c68cf3158eb96f349410ae137765d"
