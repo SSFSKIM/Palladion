@@ -15,22 +15,27 @@ wide, look = float(E("WIDE", "2.2")), tuple(float(v) for v in E("LOOK", "0,0,.5"
 fov = 20 * D
 far = wide / 2 / (np.tan(fov / 2) * 16 / 9)
 view = P.Camera(look_at=look, distance=far, azimuth=(-90 + float(E("SIDE", "20"))) * D, elevation=float(E("UP", "8")) * D, fov=fov)
-scene = P.Scene(fps=24, camera=view, background="#050506", look="film", **({"fill_light": float(E("FILL"))} if E("FILL") else {}))
-it = thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1").rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)
+scene = P.Scene(fps=24, camera=view, background="#050506", look="film")
 lie = float(E("DEEP", ".012"))  # it presses into the table by this much of its height
 table = P.Box(9, 5, .1, color=P.ImagePaint("made/wood.png", repeat=(3, 1.7)), roughness=.38).move_to((0, 0, -.05 + lie * H))
-wall = P.Box(16, .05, 9, color=P.ImagePaint("made/room.png"), roughness=.9).move_to((0, 5, 1.6))
+behind = 4.0  # the room beyond is a soft photograph, as wide as the film sees of it and half as much again
+sees, way = (far + behind) * np.tan(fov / 2) * 16 / 9 * 2 * 1.5, (90 + float(E("SIDE", "20")) + float(E("ORBIT", "14")) / 2 * bool(E("SECONDS"))) * D
+wall = P.Box(sees, .05, sees * 9 / 16, color=P.BLACK, roughness=1, emission=P.ImagePaint("made/room.png", strength=float(E("ROOM", ".8")))).rotate(way - P.PI / 2, axis=P.OUT)
+wall.move_to((look[0] + behind * np.cos(way), look[1] + behind * np.sin(way), look[2] + .12 * sees))
 s = max(wide, 1.2)
 
 
-def lamp(where, size, colour, lux):  # a P.Lamp, once the engine at hand has it
-    one = Light(kind="rectangle", size=size, casts_shadows=True)
+def lamp(where, size, colour, lux, shadows=True):  # a P.Lamp, once the engine at hand has it
+    one = Light(kind="rectangle", size=size, casts_shadows=shadows)
     one.translation, one.color = tuple(look[k] + s * where[k] for k in range(3)), colour
     return P.Mobject(one.aim(look, illuminance=lux))
 
 
-window, edge = lamp((-1.9, -.9, 1.3), (1.3 * s, 1.7 * s), "#e9f0ff", float(E("KEY", "7"))), lamp((1.5, 1.9, 1.0), (.5 * s, .9 * s), "#ffd9ad", float(E("EDGE", "6")))
-scene.add(table, wall, it, window, edge)
+window = lamp((-1.9, -.9, 1.3), (1.6 * s, 2 * s), "#e9f0ff", float(E("KEY", "7")))
+edge = lamp((1.5, 1.9, 1.0), (.5 * s, .9 * s), "#ffd9ad", float(E("EDGE", "5")))
+room = lamp((1.6, -2.4, .7), (3 * s, 2 * s), "#ffe9d2", float(E("ROOMLIGHT", "1.3")), False)
+it = thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1", rough=float(E("ROUGH", ".62")), lamps=[window, edge, room], inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}"))).rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)
+scene.add(table, wall, it, window, edge, room, P.Mobject(Light(kind="fill", color=E("FILL", "#20242c"))))
 scene.camera.set(bloom=.6, grain=.6)
 if E("SHOTS"):  # where the film looks from, in the thing's own space: for the second painting (`repaint.py --shots`)
     out, a, orbit = [], -float(E("TURN", "0")) * D, float(E("ORBIT", "14")) if E("SECONDS") else 0

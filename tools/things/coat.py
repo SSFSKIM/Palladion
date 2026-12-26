@@ -15,8 +15,9 @@ from pathlib import Path
 import numpy as np
 
 import onto
+from glbs import normals_of, smoothed
 
-LONG, SHORT = .045, .01
+LONG, SHORT = .04, .014
 
 
 def thickness(points, at, n, most):
@@ -25,10 +26,10 @@ def thickness(points, at, n, most):
     tree = cKDTree(points)
     r = np.full(len(at), float(most))
     for _ in range(12):
-        d, i = tree.query(at - n * r[:, None], workers=-1)
+        d, i = tree.query(at - n * r[:, None], workers=4)
         to = at - points[i]
         r = np.where(d < r * .995, np.clip((to * to).sum(1) / np.maximum(2 * (to * n).sum(1), 1e-9), 1e-3, r), r)
-    _, k = cKDTree(at).query(at, 24, workers=-1)
+    _, k = cKDTree(at).query(at, 24, workers=4)
     return np.median(r[k], 1)
 
 
@@ -49,7 +50,7 @@ def flat(v, n):
 def outwards(points, faces, front):
     """At each point the way over the skin that leads away from `front` fastest, and how far it has come."""
     from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components, dijkstra
+    from scipy.sparse.csgraph import dijkstra
     _, first, back = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
     back = back.reshape(-1)
     p, F = points[first], back[faces]
@@ -85,7 +86,7 @@ def turned(x, z):
     return Rotation.from_matrix(R).as_quat()
 
 
-def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35):
+def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=150):
     from PIL import Image
     from scipy.spatial import cKDTree
     folder, rng = Path(folder), np.random.default_rng(seed)
@@ -94,8 +95,19 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35):
     pic = lambda n, mode="RGB": np.asarray(Image.open(folder / n).convert(mode), np.float32) / 255  # noqa: E731
     texture = pic("texture.png")
     parts = json.loads((folder / "parts.json").read_text())
-    bare = np.max([pic(f"part-{k}.png", "L") for k in range(len(parts))], 0)
+    bare = np.max([pic(p.name, "L") for p in sorted(folder.glob("part-*.png"))], 0)
     front = next((np.asarray(p) for w, p in parts.items() if p and "nose" in w), points[points[:, 1].argmin()])
+    # Under a coat the generator's own relief, tufts of clay, goes; what is bare keeps its form.
+    _, first, back = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    back = back.reshape(-1)
+    whole = back[faces]
+    whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
+    round_, own = smoothed(points[first], whole, calm), np.clip(3 * onto.sampled(bare, *uv.T) - .5, 0, 1)[first]
+    for _ in range(12):  # the border between the two is wide
+        own = own + .5 * (np.bincount(whole.ravel(), own[np.roll(whole, 1, 1)].ravel(), len(own))[:, None] / np.bincount(whole.ravel(), minlength=len(own)).clip(1)[:, None] - own) if own.max() > 0 else own
+    whole_points = points[first] * own + round_ * (1 - own)
+    points, n = whole_points[back], normals_of(whole_points, whole)[back]
+    normals = np.where(np.linalg.norm(n, axis=1, keepdims=True) > .5, n, normals)
     a, b, c = (faces[:, k] for k in range(3))
     area = np.linalg.norm(np.cross(points[b] - points[a], points[c] - points[a]), axis=1)
     share = area * np.clip(1.5 - 3 * onto.sampled(bare, *uv[faces].mean(1).T)[:, 0], 0, 1)
@@ -112,9 +124,10 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35):
     # The lines of all photographs that see a place, as one tensor without a sign.
     T = np.zeros((many, 3, 3))
     scale = np.ptp(points, axis=0).max()
-    for k, side in enumerate(json.loads((folder / "sides.json").read_text())):
-        cam = onto.camera(points, *side)
-        luma = pic(f"{k}.png", "L")
+    for p in json.loads((folder / "pictures.json").read_text()):
+        *axes, half = p["camera"]
+        cam = (*map(np.array, axes), half)
+        luma = pic(p["file"], "L")
         angle, sure = ways(luma)
         high = len(luma)
         s = onto.seen(points, *cam)
@@ -134,8 +147,8 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35):
     lift = rng.uniform(.25, .7, (many, 1))
     way = n * lift + comb * (1 - .4 * lift)
     way /= np.linalg.norm(way, axis=1, keepdims=True)
-    body = np.clip(thickness(points, place, n, .3 * scale) / (.2 * scale), 0, 1) ** .6
-    size = (short + (long - short) * np.clip(far / .5, 0, 1)) * np.clip(body, .15, 1) * rng.uniform(.6, 1.25, many)
+    body = np.clip(thickness(round_, place, n, .3 * scale) / (.2 * scale), 0, 1) ** .6
+    size = (short + (long - short) * np.clip(far / .5, 0, 1)) * np.clip(body, .4, 1) * rng.uniform(.6, 1.25, many)
 
     # Hair stands in tufts: the tips of neighbours lean together, those of one in sixty.
     lead = rng.choice(many, max(many // 60, 1), replace=False)
@@ -158,7 +171,7 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35):
     _, over = tree.query(place + way * size[:, None] * .95)
     own = rng.uniform(.82, 1.14, (many, 1))
     root, end = linear((colour[under] * own).clip(0, 1)), linear((colour[over] * own * np.where(rng.random((many, 1)) < .25, 1.3, 1.03)).clip(0, 1))
-    out = dict(place=place - .001 * n, turn=turned(x, way), size=size, root=root, tip=end, skin=n)
+    out = dict(place=place - .001 * n, turn=turned(x, way), size=size, root=root, tip=end, skin=n, points=points, normals=normals)
     np.savez(folder / "coat.npz", **{k: v.astype(np.float32) for k, v in out.items()})
     print(f"{folder.name}: {many} strands, {size.min():.4f} to {size.max():.4f} of its height, lines known for {(known > .3).mean() * 100:.0f}%")
 

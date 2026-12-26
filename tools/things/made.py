@@ -32,21 +32,26 @@ def pixels(path):
     return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
 
 
-def thing(folder, height=1.0, seen=1.0, coat=True, thin=.02, rough=.62, shine=None, colour="texture.png", high=1080, **surface):
+def thing(folder, height=1.0, seen=1.0, coat=True, thin=.02, rough=.62, shine=None, inside=None, lamps=(), colour="texture.png", high=1080, **surface):
     name, folder = folder, Path(__file__).parent / folder
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
     look, parts = dict(roughness=rough), list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
-    if shines := {k: v for k, w in enumerate(parts) for said, v in (SHINES | (shine or {})).items() if said in w}:
+    if shines := {k: v for k, w in enumerate(parts) for said, v in (SHINES | (shine or {})).items() if said in w and (folder / f"part-{k}.png").exists()}:
         paper = np.full(pixels(f"{name}/part-0.png").shape[:2], float(rough))
         for k, v in shines.items():
             share = pixels(f"{name}/part-{k}.png")[..., 0] / 255.
             paper = paper * (v / paper) ** share
         look["roughness"] = P.ImagePaint(np.repeat((255 * paper).astype(np.uint8)[..., None], 3, 2))
-    skin = P.Mesh(d["points"] * height, d["faces"], normals=d["normals"], uvs=uv, color=P.ImagePaint(f"{name}/{colour}"), **look | surface)
-    if not coat or not (folder / "coat.npz").exists():
+    if inside:  # how far round light reaches in it, by colour
+        look = dict(material=P.ShaderMaterial("made.slang", "Juicy", colour=f"{name}/{colour}", rough=float(rough), far=tuple(inside), shine=1.0, lamps=list(lamps)))
+    else:
+        look["color"] = P.ImagePaint(f"{name}/{colour}")
+    c = np.load(folder / "coat.npz") if coat and (folder / "coat.npz").exists() else None
+    form = d if c is None else c  # the form under a coat is calmer
+    skin = P.Mesh(form["points"] * height, d["faces"], normals=form["normals"], uvs=uv, **look | surface)
+    if c is None:
         return P.Group(skin)
-    c = np.load(folder / "coat.npz")
     own = 2 * thin * float(np.median(c["size"])) * seen * high  # pixels
     wider = max(1.0, .7 / own)
     many = int(len(c["size"]) / wider)

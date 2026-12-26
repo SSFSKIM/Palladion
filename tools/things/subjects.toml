@@ -4,6 +4,7 @@
 nature = "Realistic colour photograph of a natural subject with fine detail of its surface."
 
 [strawberry]
+parts = ["the red fruit", "the green leaves and the stem"]
 called = "one ripe red strawberry with a green leaf crown"
 kind = "thing"
 style = "nature"
@@ -32,6 +33,7 @@ is = "A wild brown rabbit sitting upright, ears up, mouth closed, seen three qua
 shot = "the head of a wild brown rabbit with its ears up, whiskers and one large dark eye"
 
 [wing]
+parts = ["the eyes", "the beak", "the legs and claws"]
 called = "a sitting kingfisher"
 kind = "animal"
 style = "beast"
