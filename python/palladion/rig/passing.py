@@ -9,13 +9,16 @@ from typing import NamedTuple, Sequence
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import ImagePaint
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.paint.node import _through
 
 from .bend import Bendable
 from .light import covered
 from .meets import Lies, Painted, Toward, met, toward
 from .parts import all_along
+from .reads import now
 from .skin import Together
 
 
@@ -49,8 +52,11 @@ class Laid(Painted):
                 x0, y0, x1, y1 = _box(h, shape)
                 box = x1 - x0, 0.0, 0.0, y1 - y0, x0, y0
                 place = box if place is None else _through(box, place)
-            if isinstance(place, tuple) and len(place) == 6 and all(isinstance(v, (int, float)) for v in place):
-                self.use, self.inside = _Use(use.node, tuple(map(float, place))), True
+            try:
+                own = _own(use.node)
+                self.use, self.inside = _Use(use.node, tuple(map(float, own if place is None else _through(place, own)))), True
+            except (DiagnosticError, TypeError, ValueError):  # it lies by a value: only the outline tells
+                pass
 
     def on(self, lies, places, low, cell, size):
         out = super().on(lies, places, low, cell, size)
@@ -64,6 +70,14 @@ class Laid(Painted):
 class _Use(NamedTuple):
     node: object
     place: tuple
+
+
+def _own(paint) -> tuple:
+    """Where a picture's own square lies before its use's place, by what moves the paint itself."""
+    angle = paint.base("angle")
+    x, y, w, h, turn = map(float, now([*paint.base("translation")[:2], *paint.base("scale")[:2], angle[0] if isinstance(angle, tuple) else angle], "where a picture lies"))
+    c, s = np.cos(turn), np.sin(turn)
+    return w * c, w * s, -h * s, h * c, x, y
 
 
 def _box(h, shape) -> tuple:
