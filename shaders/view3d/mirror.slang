@@ -146,6 +146,15 @@ struct Side {
     uint weight;    // halves: Asking's, and the lobe's width
     uint lit;       // halves: what of a light of one from all sides the lobe gives, grey, and Asking::matte
 };
+#ifdef VIEW_LAYERS
+// Of a lobe that is drawn out, `weight` has its two widths, the smaller as a half and the larger as 8 bits, below Asking's as 8;
+// and `lit` the way, by its turn from openFrame's first axis, 8 bits, and the grey as 8.
+float2 weightOf(Side s) { return float2(float(s.weight & 255u) * (1.0 / 255.0), unpackHalf2(s.weight).y); }
+float2 litOf(Side s) { return float2(float(s.lit & 255u) * (1.0 / 255.0), unpackHalf2(s.lit).y); }
+#else
+float2 weightOf(Side s) { return unpackHalf2(s.weight); }
+float2 litOf(Side s) { return unpackHalf2(s.lit); }
+#endif
 // What one ray of a surface that asks has brought, for that surface and those about it.
 struct Ray {
     uint way;       // where it went, 16 bits an axis
@@ -498,9 +507,24 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
     float3 light = 0.0, part = h.before;
     const float first = max(share.r, max(share.g, share.b));
     for (uint step = 1u;; ++step) {
+#ifdef VIEW_LAYERS
+        Met m = metAt(h, from, way, h.far * width);
+        const Scattering bare = m.s;  // even, of the mean width: what stands for it under the light from all round
+        m.s = drawnOut(m.s, m.over);
+        Scattering even = bare;
+        if (m.s.widthAlong > 0.0) even.width = sqrt(m.s.widthAlong * m.s.width);
+        Over over = layersOver(bare, m.over);
+        m.s.emitted *= over.under;
+        Lobe lobe = lobeOf(even);
+        shapeLobe(lobe, even, lobes());
+        lobe.matte = lobe.matte * over.under + over.fibres.reflected;  // as if the fibres sent it on evenly
+        lobe.reflected *= over.under;
+#else
         const Met m = metAt(h, from, way, h.far * width);
+        const Scattering even = m.s;
         Lobe lobe = lobeOf(m.s);
         shapeLobe(lobe, m.s, lobes());
+#endif
         light += part * m.s.emitted;
         Surface shown;
         int2 p;
@@ -512,6 +536,12 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * width * width + turns * turns), 1.0);
         Lobe wider = lobeOf(dull);
         shapeLobe(wider, dull, lobes());
+#ifdef VIEW_LAYERS
+        const float more = g.frame->dulls * width * width + turns * turns;
+        if (dull.widthAlong > 0.0) dull.widthAlong = min(sqrt(dull.widthAlong * dull.widthAlong + more), 1.0);
+        over.coat.width = min(sqrt(over.coat.width * over.coat.width + more), 1.0);
+        shapeLobe(over.coatLobe, over.coat, lobes());
+#endif
         // Its lamps: as they arrive in the view; else one of them, drawn by how much it gives, is asked by a ray.
         const float2 of = u.next();
         float3 kept = 0.0;
@@ -520,9 +550,14 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, h.draw) : uint2(~0u);
         for (uint k = 0; k < g.frame->lamps; ++k) {
             if (!hasLamp(mine, k)) continue;
+#ifdef VIEW_LAYERS
+            const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
+            const float3 all = (one.cosine > 0.0 ? one.total() * over.under : 0.0) + layersLight<kLitLamps>(over, dull, lamps()[k], pointOn());
+#else
             const LampLight one = lampLight<kLitLamps>(dull, wider, lamps()[k]);
             if (one.cosine <= 0.0) continue;
             const float3 all = one.total();
+#endif
             const float weighs = dot(all, float3(1));
             if (weighs <= 0.0) continue;
             const uint place = lampPlace(g.frame->casts[k >> 2], k);
@@ -536,7 +571,24 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         if (which != ~0u) light += part * kept * sum * lampOpen(lamps()[which], which, (lampPlace(g.frame->casts[which >> 2], which) - 1u) / 3u, m, dull, dot(wider.matte, float3(1.0 / 3.14159265)), u, moment);
         const float3 fill = fillOf(c, m.s.normal), glossy = fillOf(seen, m.s.normal), round = part * (1.0 - m.shut);
         const float2 a = u.next();
+#ifdef VIEW_LAYERS
+        // One of the two glosses is followed, by how much each sends; the coat's the rest of the time.
+        const float ownGloss = dot(lobe.reflected * lobe.bounces, float3(1)), coats = over.coated * over.between * dot(over.coatLobe.reflected * over.coatLobe.bounces, float3(1));
+        const float byCoat = coats > 0.0 ? coats / (coats + ownGloss) : 0.0;
+        const bool coat = u.next().x < byCoat;
+        Scattering glosses = m.s;
+        float counts = 1.0 / (1.0 - byCoat);
+        if (coat) glosses = layersOver(bare, m.over).coat, counts = over.coated * over.between / byCoat;
+        else counts *= over.under;
+        Lobe asks = lobeOf(glosses);
+        asks.matte = lobe.matte;
+        const float shines = polished(glosses, asks);
+        lobe.reflected += over.coatLobe.reflected * over.coated * over.between;  // the two as one, for what is told of all of them
+#define GLOSS glosses
+#else
+#define GLOSS m.s
         const float shines = polished(m.s, lobe);
+#endif
         // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
         float mirrors = 1.0;
         if (inView) {
@@ -545,7 +597,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
             light += round * lobe.matte * (c.overhead.rgb * arrives.x + c.horizon.rgb * arrives.y + c.ground.rgb * arrives.z + fill * arrives.w);
             if (shines <= 0.0) {
                 const Round about = roundIn(at, p, shown, false, 0.0);
-                light += round * (skyLight(m.s, lobe, seen.overhead.rgb, seen.horizon.rgb, seen.ground.rgb).mirrored * lobeOpen(m.s, about) + evenLight(m.s, lobe, glossy).mirroredPart() * arrives.w);
+                light += round * (skyLight(even, lobe, seen.overhead.rgb, seen.horizon.rgb, seen.ground.rgb).mirrored * lobeOpen(even, about) + evenLight(even, lobe, glossy).mirroredPart() * arrives.w);
                 return light;
             }
         } else {
@@ -560,9 +612,13 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         }
         float3 to;
         float density;
-        if (!wayOf(mirrorsOf(m.s, m.flat), m.s, u.next(), to, share, density)) return light;
+        if (!wayOf(mirrorsOf(GLOSS, m.flat), GLOSS, u.next(), to, share, density)) return light;
+#ifdef VIEW_LAYERS
+        share *= asks.bounces * (counts / mirrors);
+#else
         share *= lobe.bounces / mirrors;
-        const Hit next = hitOf(m.from, to, moment, m.s.width);
+#endif
+        const Hit next = hitOf(m.from, to, moment, GLOSS.width);
         const float3 left = round * share * next.before;
         const float on = step < g.frame->steps && next.far < 1e6 ? shines * saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
         light += round * share * (skyAlong(seen, to) * next.through + glossy * lerp(next.fill, next.through, on));
@@ -648,6 +704,12 @@ Side sideOf(Surface f, Asking v) {
     Side s;
     s.depth = f.depth, s.normal = octahedral(v.s.normal, 16), s.draw = drawOf(SHADED, f.triangle) + 1u, s.weight = packHalf2(v.weight, v.s.width);
     s.lit = packHalf2(dot(lobeOf(v.s).reflected, float3(1.0 / 3.0)), v.matte);
+#ifdef VIEW_LAYERS
+    const float3x3 axes = openFrame(fromOctahedral(s.normal, 16));
+    const float turn = atan2(dot(axes[1], v.s.along), dot(axes[0], v.s.along)) * .31830989;
+    s.weight = s.weight & 0xffff0000u | uint(ceil(saturate(v.weight) * 255.0)) | uint(max(v.s.widthAlong, v.s.width) * 255.0 + .5) << 8;
+    s.lit = s.lit & 0xffff0000u | uint(saturate(dot(lobeOf(v.s).reflected, float3(1.0 / 3.0))) * 255.0 + .5) | uint(frac(turn) * 255.99) << 8;
+#endif
     return s;
 }
 
@@ -781,9 +843,9 @@ void csList(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (side.draw == 0u) return;
     float grey, near;
     const float2 off = offAbout(g.kept, int2(p), side.draw, 3, grey, near);
-    const float2 lit = unpackHalf2(side.lit);
+    const float2 lit = litOf(side);
     // How many of 255 codes, about: one is 1 / 107 of the light there at white, less of it in the dark.
-    const float codes = 107.0 * sqrt(off.x + off.y) * lit.x * unpackHalf2(side.weight).x * pow(max(grey * lit.x + lit.y, .002), -.5833);
+    const float codes = 107.0 * sqrt(off.x + off.y) * lit.x * weightOf(side).x * pow(max(grey * lit.x + lit.y, .002), -.5833);
     if (codes >= g.frame->seen) list(p, 0u, uint(clamp(codes / max(g.frame->seen, 1e-3) * kRises, 1.0, float(g.frame->times))));
 }
 
@@ -845,7 +907,7 @@ void csTell(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const Side side = g.sides[here];
     if (side.draw == 0u) return;
     Told o;
-    o.heard = g.kept[here], o.depth = side.depth, o.normal = side.normal, o.width = max(unpackHalf2(side.weight).y, 1e-6);
+    o.heard = g.kept[here], o.depth = side.depth, o.normal = side.normal, o.width = max(weightOf(side).y, 1e-6);
     toldBy(table()->record)[here] = o;
 }
 
@@ -1014,7 +1076,7 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (side.draw == 0u) return;
     Kept* from = g.kept + (g.pass & 1u) * all.x * all.y;
     Kept o = from[here];
-    const float2 own = unpackHalf2(side.weight);
+    const float2 own = weightOf(side);
     const int apart = 1 << g.pass;
     if (g.pass < g.frame->overs) {
         const SurfaceCamera v = *camera();
@@ -1023,6 +1085,12 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         float about, nearest;
         const float2 off2 = offAbout(from, int2(p), side.draw, apart, about, nearest);
         const float grey = g.pass < g.frame->patches ? about : unpackHalf2(o.other.y).y, unsure = g.frame->chance * g.frame->chance * (off2.x + off2.y) + 1e-12;
+#ifdef VIEW_LAYERS
+        // Along the way in which the lobe is drawn out what it mirrors is the same much further off.
+        const float narrower = own.y / max(float(side.weight >> 8 & 255u) * (1.0 / 255.0), 1e-3), drawn = min(narrower * narrower, 1.0), turn = float((side.lit >> 8 & 255u) + .5) * (3.14159265 / 256.0);
+        const float3x3 axes = openFrame(normal);
+        const float3 along = axes[0] * cos(turn) + axes[1] * sin(turn);
+#endif
         float4 other = 0.0;
         float2 near = 0.0;
         float sum = 0.0, squares = 0.0, errors = 0.0, together = 0.0;
@@ -1037,7 +1105,12 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 const float3 way = placeOf(v, q, s.depth) - at, lean = fromOctahedral(s.normal, 16) - normal;
                 const float turned = dot(lean, lean), off = length(way) * nearest;
                 const Kept k = from[j];
+#ifdef VIEW_LAYERS
+                const float leansAlong = dot(lean, along), offAlong = dot(way, along) * nearest;
+                const float elsewhere = (4.0 * max(turned - leansAlong * leansAlong, 0.0) + max(off * off - offAlong * offAlong, 0.0) + (4.0 * leansAlong * leansAlong + offAlong * offAlong) * drawn) / (lobe * lobe);
+#else
                 const float elsewhere = (4.0 * turned + off * off) / (lobe * lobe);
+#endif
                 const float d = unpackHalf2(k.other.y).y - grey, unlike = min(elsewhere, max(d * d / unsure, elsewhere * g.frame->far));
                 const float base = spread[abs(x)] * spread[abs(y)] * exp(-abs(dot(way, normal)) / (pixel * (.5 + .5 * float(apart)) + 1e-6) - unlike);
                 if (base < 1e-4) continue;
