@@ -8,6 +8,9 @@
 //   PLD_LISTS=DIR      of the light: writes what each counted frame's views lack, N-vK.list (a count, then two words an entry), and N.json
 //   PLD_LEVELS=16,8,4  the distances of the keys, the coarse first; "none": today's frame
 //   PLD_MASK=1         what is taken is neither lit nor shaded (0: it is, and the pictures are put together after it)
+//   PLD_PATTERN=none|all|tiles/8|pixels/8   the light's alone: asks nothing, everything, a tile of 8 x 8 or a pixel in 8, whatever
+//                      the keys say, to learn what the passes cost by themselves; the picture is then wrong
+//   PLD_KEY_MARGIN=64  pixels that a key has more on every side than the picture, in the picture's size; the light's alone
 //   PLD_KEY_SIZE=2     the keys' sides, in the picture's     PLD_KEY_RAYS=fine|frame
 //   PLD_SHARP=0|1      by sixteen texels                     PLD_THRESHOLD=2   PLD_SHOW=1: what is taken in green
 //   PLD_PICTURES=DIR   writes DIR/N.ppm                      PLD_RAYS=fine|frame, PLD_VIEWS=each: for a picture to compare with
@@ -46,7 +49,7 @@ struct CountPush { A words, k, kept; U width, height; };
 static_assert(sizeof(CountPush) == check::push::study_keep::l::size);
 static_assert(sizeof(KeepPush) == check::push::study_keep::g::size && sizeof(MaskPush) == check::push::study_keep::m::size && sizeof(MergePush) == check::push::study_keep::n::size);
 struct LightKeepPush { A f, others, out_rest, k, s, more, plane_a, shares_a, round_a, plane_b, shares_b, round_b, kept, shares, round; U which, room; };
-struct DecidePush { A kept, shares, round, own[3], part, out_kept; U width, height, nodes, has_round; float threshold; U reach, turn, pad; };
+struct DecidePush { A kept, shares, round, own[3], part, out_kept; U width, height, nodes, has_round; float threshold; U reach, turn, pattern; };
 struct SharesPush { A rest, kept_rest, out_rest, k, more, kept, shares, own, out_shares; U width, height, room, which; };
 struct RoundPush { A rest, kept_rest, out_rest, k, more, kept, round, part, a, b, out_part, out_a, out_b; U width, height, room, pad; };
 struct LightCarryPush { A bytes, k, own[3], part, a, b, plane, shares, round; U width, height, nodes, has_round; };
@@ -57,13 +60,15 @@ static_assert(sizeof(CarryPush) == check::push::study_keep::c::size && sizeof(Co
 
 struct Key {
   std::vector<std::uint8_t> bytes;  // 16 a pixel
-  U width = 0, height = 0;
+  U width = 0, height = 0, margin = 0;
   std::shared_ptr<const scene::FrameDescription> of;
 };
 struct Trial {
   std::vector<std::int64_t> levels;
   std::int64_t last = 0;
-  U width = 1920, height = 1080, key_size = 1, nonce = 0;
+  U width = 1920, height = 1080, key_size = 1, key_margin = 0, nonce = 0, pattern = 0;
+  U key_width() const { return (width + 2 * key_margin) * key_size; }
+  U key_height() const { return (height + 2 * key_margin) * key_size; }
   bool sharp = false, show = false, mask = true, count = false, light = false, lists = false;
   float threshold = 2, witness = 0;
   U reach = 1;
@@ -198,7 +203,7 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
       for (std::size_t k = 0; k < keys.size(); ++k) {
         const Key& key = t->keys.at(keys[k]);
         const auto& theirs = *key.of->scene3;
-        const auto camera = view3d::surface_camera(key.of->view->steps.at(0), key.width, key.height);
+        const auto camera = view3d::surface_camera(key.of->view->steps.at(0), key.width - 2 * key.margin, key.height - 2 * key.margin, key.margin);
         of->key[k] = place_of(camera);
         std::vector<float> rows(12 * (s.draw_count + 1), 0.f);
         const auto all = names(theirs);
@@ -550,7 +555,7 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
       }
       const auto& n = *c.nodes[0];
       const U nodes = U(n.inputs[2].size()), round = n.inputs[3].empty() ? 0 : 1;
-      DecidePush p{h(0), h(1), h(2), {h(1), h(1), h(1)}, h(0), h(3), c.width, c.height, nodes, round, t->witness, t->reach, n.params[0].u, 0};
+      DecidePush p{h(0), h(1), h(2), {h(1), h(1), h(1)}, h(0), h(3), c.width, c.height, nodes, round, t->witness, t->reach, n.params[0].u, t->pattern};
       for (U k = 0; k < nodes; ++k) p.own[k] = h(4 + k);
       if (round) p.part = h(4 + nodes);
       e->dispatch(c.pipelines[0], &p, sizeof p, groups(c.width), groups(c.height));
@@ -616,9 +621,11 @@ void register_trial(Registry& r, std::shared_ptr<Trial> t) {
   {  // A key's light taken from the frame that makes it.
     NodeKind k;
     k.id = kLightTake, k.stage = Stage::Frame, k.conversion = Conversion::Ingest, k.inputs = {port("surfaces"), port("shares", true), port("around", true)}, k.params = {word("nonce")};
-    Raster raster;
-    raster.grid = Grid::frame();
-    k.output = fixed({Domain::DisplayLinear, Structure::PerPixel, Coverage::None, raster});
+    k.output = [](const TypeArgs& a) {  // as large as the surfaces, their margin and all
+      ProductType p{Domain::DisplayLinear, Structure::PerPixel, Coverage::None, {}};
+      if (const ProductType* seen = a.first(0)) p.raster.grid = seen->raster.grid;
+      return p;
+    };
     Implementation i;
     i.id = "take", i.forms = {kLightTakeForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {view3d::kLampSharesForm}, {view3d::kAroundForm}}};
     i.exec.modules = {light_module}, i.exec.pipelines = {light_pipeline("csTake")};
@@ -668,12 +675,18 @@ TEST(Package, Kept) {
   const std::string size = text("PLD_SIZE", "1920x1080"), levels = text("PLD_LEVELS", "16,8,4"), pictures = text("PLD_PICTURES", "");
   t->width = U(std::stoul(size)), t->height = U(std::stoul(size.substr(size.find('x') + 1)));
   t->last = scene->duration() - 1, t->key_size = U(std::stoul(text("PLD_KEY_SIZE", "1")));
+  t->key_margin = U(std::stoul(text("PLD_KEY_MARGIN", text("PLD_FORM", "light") == "light" ? "64" : "0")));
   t->sharp = text("PLD_SHARP", "0") == "1", t->show = text("PLD_SHOW", "0") == "1", t->mask = text("PLD_MASK", "1") == "1", t->count = text("PLD_COUNT", "1") == "1";
   t->light = text("PLD_FORM", "light") == "light";
   const std::string lists = text("PLD_LISTS", "");
   t->lists = !lists.empty();
   t->threshold = std::stof(text("PLD_THRESHOLD", t->light ? ".03" : "2"));
   t->witness = std::stof(text("PLD_WITNESS", "0")), t->reach = U(std::stoul(text("PLD_REACH", "1")));
+  if (const std::string p = text("PLD_PATTERN", ""); !p.empty()) {
+    const auto slash = p.find('/');
+    const std::string kind = p.substr(0, slash);
+    t->pattern = (kind == "none" ? 1 : kind == "all" ? 2 : kind == "tiles" ? 3 : 4) | (slash == std::string::npos ? 1 : U(std::stoul(p.substr(slash + 1)))) << 8;
+  }
   if (levels != "none") {
     std::stringstream list(levels);
     for (std::string p; std::getline(list, p, ',');) t->levels.push_back(std::stoll(p));
@@ -820,7 +833,7 @@ TEST(Package, Kept) {
     roots.trial.kept = [&, t](GraphBuilder& b, NodeRef seen, U step) {
       std::vector<std::array<U, 2>> pairs;
       std::vector<Input> keys;
-      for (const std::int64_t k : t->keys_of(at, &pairs)) keys.push_back(Input::of(b.add(t->light ? kLightKey : kKey, {Value::u32(U(k)), Value::u32(t->width * t->key_size), Value::u32(t->height * t->key_size), Value::u32(0)}, {})));
+      for (const std::int64_t k : t->keys_of(at, &pairs)) keys.push_back(Input::of(b.add(t->light ? kLightKey : kKey, {Value::u32(U(k)), Value::u32(t->key_width()), Value::u32(t->key_height()), Value::u32(0)}, {})));
       U word = 0;
       for (std::size_t l = 0; l < pairs.size(); ++l) word |= (pairs[l][0] | pairs[l][1] << 4) << 8 * l;
       return b.add(t->light ? kLightKept : kKept, {Value::u32(U(at)), Value::u32(step), Value::u32(U(pairs.size())), Value::u32(word), Value::u32(t->count), Value::u32(++t->nonce)}, {{Input::of(seen)}, std::move(keys)});
@@ -853,13 +866,14 @@ TEST(Package, Kept) {
       std::ostringstream line;
       source::study() = &study;
       graph::TodayRoots of{{}, false, false, false};
+      if (t->light && t->key_margin) of.trial.wider = {t->key_width(), t->key_height()};
       of.trial.saw = [&](NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around) { saw_surfaces = {Input::of(seen)}, saw_shares = shares, saw_around = around; };
       draw(k, key_preset, key_pipelines, of, &line);
       source::study() = nullptr;
       ASSERT_FALSE(testing::Test::HasFatalFailure());
       ASSERT_TRUE(shown->scene3);
       Key& key = t->keys[k];
-      key.width = t->width * t->key_size, key.height = t->height * t->key_size, key.of = shown;
+      key.width = t->key_width(), key.height = t->key_height(), key.margin = t->key_margin * t->key_size, key.of = shown;
       ASSERT_EQ(bytes.size(), std::size_t(key.width) * key.height * (t->light ? 48 : 16));
       key.bytes = bytes;
       if (says) out << "{\"key\":" << k << "," << line.str() << "}\n";

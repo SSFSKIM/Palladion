@@ -148,7 +148,8 @@ struct DecidePush {
     uint width, height, nodes, hasRound;
     float threshold;      // of one witness; 0: none is asked
     uint reach;           // how many tiles about it a witness speaks for
-    uint turn, pad;       // which of the sixteen places are asked: the frame's
+    uint turn;            // which of the sixteen places are asked: the frame's
+    uint pattern;         // 0, or what is asked whatever the keys say, to learn its price: 1 nothing, 2 everything, 3 | n << 8 one tile in n, 4 | n << 8 one pixel in n
 };
 [[vk::push_constant]] ConstantBuffer<DecidePush> d;
 groupshared uint failed;
@@ -185,6 +186,15 @@ void csDecide(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane
     if (any(id.xy >= uint2(d.width, d.height))) return;
     float4 o = d.kept.Load(int3(int2(id.xy), 0));
     if (failed != 0u && o.a > 0.0) o = float4(1.0, 0.0, 0.0, 0.0);  // x: by its witnesses
+    if (d.pattern != 0u) {
+        const uint kind = d.pattern & 255u;
+        const uint2 of = kind == 3u ? id.xy / 8u : id.xy;
+        uint h = of.x * 0x9e3779b1u ^ of.y * 0x85ebca77u;
+        h = (h ^ h >> 15) * 0x2c1b3c6du;
+        h ^= h >> 13;
+        const bool fresh = kind == 2u || (kind > 2u && h % (d.pattern >> 8) == 0u);
+        o = float4(0.0, 0.0, 0.0, fresh ? 0.0 : 1.0);
+    }
     d.outKept.Store(int2(id.xy), o);
 }
 

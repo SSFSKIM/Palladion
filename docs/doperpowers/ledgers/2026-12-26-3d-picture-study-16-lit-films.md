@@ -92,7 +92,7 @@ The same places, 11 to 33 frames a film, with the frames' own colours beside the
 
 **One assumption was wrong, and it was the one that the forms rest on.** The first bounds, on which A was chosen, took a fresh pixel's light for 1.5 times as dear as a pixel's in a whole view. Form B, drawn in the engine as a trial (`pld-lit-kept`, levels 16, 8 and 4, today's kernels at the fresh places, whole films in runs of 12 frames, palladion-l4 alone, each film beside today's in the same turn), says 2.1 to 5.9:
 
-| | Fresh pixels | Tiles with one | Lamps: today, with keys | A fresh pixel | Sky: today, with keys | A fresh pixel | Materials and shading | A fresh pixel |
+| | Fresh, of the views with their margin | Tiles with one | Lamps: today, with keys | A fresh pixel | Sky: today, with keys | A fresh pixel | Materials and shading | A fresh pixel |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | down_landscape | 14% | 26% | 2.00, .90 | 3.3 | 2.79, 2.01 | 5.2 | 3.27, .97 | 2.1 |
 | lens_aperture | 14% | 27% | 1.97, 1.32 | 4.7 | 2.74, 2.09 | 5.4 | 1.74, .90 | 3.7 |
@@ -103,7 +103,17 @@ The same places, 11 to 33 frames a film, with the frames' own colours beside the
 | reading_room | 35% | 54% | 12.10, 9.45 | 2.2 | | | 2.75, 1.68 | 1.8 |
 | container_port | 15% | 47% | 3.93, 2.53 | 4.2 | 3.42, 3.12 | 5.9 | 3.65, 1.47 | 2.6 |
 
-Light falls from 9.0 to 6.7 ms a frame, a quarter, where 65 to 86% of the pixels were read. The keys are not in it. It also shows more fresh pixels than the count does (14 to 35% against 1 to 15 at the same levels): why isn't established. Two candidates: the trial's keys had a frame's few rays, so their grain disagrees, and it never reads a pixel with several surfaces.
+Light falls from 9.0 to 6.7 ms a frame, a quarter. The keys are not in it.
+
+**The first two columns, and with them every price of a fresh pixel, are of the view and not of the picture, and they mislead.** A blurred frame's first view has a margin round the picture (48 pixels at 1080p, 12.5% of the view; at places of `before_play` 25%), and this trial's keys had none. No key could show the margin, so all of it was fresh:
+
+| fresh | down_landscape | lens_aperture | before_play | after_rain | saddle | hub_gear | reading_room | container_port |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| of the views, margin and all | 13.9% | 14.2% | 30.8% | 23.4% | 16.7% | 21.3% | 34.8% | 15.4% |
+| points of it that are only margin | 10.5 | 11.5 | 11.1 | 12.4 | 12.4 | 7.5 | 12.4 | 10.8 |
+| of the picture without its margin | 3.8% | 3.0% | 22.2% | 12.6% | 4.9% | 15.0% | 25.6% | 5.1% |
+
+So the milliseconds above are measured, and "a fresh pixel costs 2 to 6 times one in a whole view" is not: in five films most of the fresh pixels were one strip along the edge. Section 4 takes the price apart.
 
 The bounds, first at the measured price and then at the 1.5 that no kernel reaches yet. Both take the count's share of fresh pixels, which the trial did not meet:
 

@@ -272,7 +272,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       const NodeRef seen = b.add(over ? "engine.surfaces.drawn" : "engine.surfaces", what, {surfaces});
       const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
       auto [shares, around] = arriving(seen, step, lamps_alone);
-      if (roots.trial.saw) roots.trial.saw(seen, shares, around);
+      if (roots.trial.saw && roots.trial.wider[0]) {
+        Params wider = what;
+        for (const std::uint32_t side : roots.trial.wider) wider.push_back(Value::u32(side));
+        const NodeRef all = b.add("engine.surfaces.wide", std::move(wider), {surfaces, {}});
+        const auto [every, round] = arriving(all, step, lamps_alone);
+        roots.trial.saw(all, every, round);
+      } else if (roots.trial.saw) {
+        roots.trial.saw(seen, shares, around);
+      }
       std::array<std::vector<Input>, 3> front;
       if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", seen, what, step, lamps_alone);
       std::vector<Input> made;

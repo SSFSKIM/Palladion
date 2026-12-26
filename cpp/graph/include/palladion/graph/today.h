@@ -116,6 +116,8 @@ struct TodayRoots {
     // `saw` is told what arrives in a view of a frame without two.
     std::function<void(GraphBuilder&, NodeRef seen, NodeRef kept, std::vector<Input>& shares, std::vector<Input>& around)> light;
     std::function<void(NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around)> saw;
+    // The width and height of the view that `saw` is told of, a margin round the picture in them; zeros: the picture's own.
+    std::array<std::uint32_t, 2> wider{};
   } trial{};
 };
 
