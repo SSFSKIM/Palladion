@@ -1,0 +1,346 @@
+{
+ "cpus": 16,
+ "gpu": "NVIDIA L4, 615.71.10, [Requested functionality has been deprecated]",
+ "set": "1-again",
+ "flags": [],
+ "shots": {
+  "saddle": {
+   "family": "3D with light",
+   "topic": "why a saddle is not a peak",
+   "maker": "Claude Opus"
+  },
+  "hub_gear": {
+   "family": "3D with light",
+   "topic": "a bicycle's hub gear",
+   "maker": "Claude Opus"
+  },
+  "reading_room": {
+   "family": "3D with light",
+   "topic": "a reading room at night",
+   "maker": "Claude Opus"
+  },
+  "container_port": {
+   "family": "3D with light",
+   "topic": "a container port",
+   "maker": "Claude Opus"
+  }
+ },
+ "complete": true,
+ "sizes": {
+  "1920x1080": {
+   "saddle": {
+    "nothing": {
+     "wall_s": 82.74403215304483,
+     "plan_s": 0,
+     "draw_s": 78.2638,
+     "join_s": 0.0578217,
+     "rendered": 3120,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 40.366,
+      "others": 0.11,
+      "bytes": 54587654,
+      "fps": 60.0,
+      "frames": 3120,
+      "rendered": 3120,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 39.806,
+      "others": 0.11,
+      "bytes": 54586399,
+      "fps": 60.0,
+      "frames": 3120,
+      "rendered": 3120,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 97.2,
+     "encoder": 6.6,
+     "watts": 71.4,
+     "mhz": 1422.4,
+     "looks": 202,
+     "processors": 1.89,
+     "others": 0.12,
+     "thread": 0.51,
+     "seconds": 40.302
+    },
+    "eight_bits": {
+     "seconds": 39.959,
+     "others": 0.1,
+     "bytes": 48462649,
+     "fps": 60.0,
+     "frames": 3120,
+     "rendered": 3120,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "used": {
+     "seconds": 40.516,
+     "others": 0.1,
+     "bytes": 54588498,
+     "fps": 60.0,
+     "frames": 3120,
+     "rendered": 3120,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 44.815,
+     "others": 0.11,
+     "bytes": 54589541,
+     "fps": 60.0,
+     "frames": 3120,
+     "rendered": 3120,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "hub_gear": {
+    "nothing": {
+     "wall_s": 111.1216173110297,
+     "plan_s": 0,
+     "draw_s": 108.7,
+     "join_s": 0.313844,
+     "rendered": 3360,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 107.979,
+      "others": 0.1,
+      "bytes": 372615823,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 107.874,
+      "others": 0.09,
+      "bytes": 372612888,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 98.2,
+     "encoder": 3.1,
+     "watts": 71.7,
+     "mhz": 1441.2,
+     "looks": 540,
+     "processors": 1.23,
+     "others": 0.09,
+     "thread": 0.58,
+     "seconds": 107.927
+    },
+    "eight_bits": {
+     "seconds": 107.901,
+     "others": 0.09,
+     "bytes": 332063099,
+     "fps": 60.0,
+     "frames": 3360,
+     "rendered": 3360,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "used": {
+     "seconds": 108.074,
+     "others": 0.1,
+     "bytes": 372605422,
+     "fps": 60.0,
+     "frames": 3360,
+     "rendered": 3360,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 109.555,
+     "others": 0.09,
+     "bytes": 372610413,
+     "fps": 60.0,
+     "frames": 3360,
+     "rendered": 3360,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "reading_room": {
+    "nothing": {
+     "wall_s": 83.03827547997935,
+     "plan_s": 0,
+     "draw_s": 78.3098,
+     "join_s": 0.0948704,
+     "rendered": 3120,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 76.444,
+      "others": 0.2,
+      "bytes": 108681504,
+      "fps": 60.0,
+      "frames": 3120,
+      "rendered": 3120,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 76.199,
+      "others": 0.12,
+      "bytes": 108686394,
+      "fps": 60.0,
+      "frames": 3120,
+      "rendered": 3120,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 98.0,
+     "encoder": 2.9,
+     "watts": 71.6,
+     "mhz": 1491.4,
+     "looks": 382,
+     "processors": 1.44,
+     "others": 0.1,
+     "thread": 0.11,
+     "seconds": 76.281
+    },
+    "eight_bits": {
+     "seconds": 76.251,
+     "others": 0.09,
+     "bytes": 99138492,
+     "fps": 60.0,
+     "frames": 3120,
+     "rendered": 3120,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "used": {
+     "seconds": 76.237,
+     "others": 0.09,
+     "bytes": 108679492,
+     "fps": 60.0,
+     "frames": 3120,
+     "rendered": 3120,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 78.126,
+     "others": 0.09,
+     "bytes": 108680468,
+     "fps": 60.0,
+     "frames": 3120,
+     "rendered": 3120,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   },
+   "container_port": {
+    "nothing": {
+     "wall_s": 71.61027667601593,
+     "plan_s": 0,
+     "draw_s": 68.3252,
+     "join_s": 0.21287,
+     "rendered": 3600,
+     "kept": 0
+    },
+    "package": "scene.pldn",
+    "masters": [
+     {
+      "seconds": 65.908,
+      "others": 0.11,
+      "bytes": 228941711,
+      "fps": 60.0,
+      "frames": 3600,
+      "rendered": 3600,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 66.061,
+      "others": 0.11,
+      "bytes": 228946770,
+      "fps": 60.0,
+      "frames": 3600,
+      "rendered": 3600,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "load": {
+     "gpu": 96.2,
+     "encoder": 4.4,
+     "watts": 71.4,
+     "mhz": 1504.3,
+     "looks": 332,
+     "processors": 1.1,
+     "others": 0.13,
+     "thread": 0.1,
+     "seconds": 66.323
+    },
+    "eight_bits": {
+     "seconds": 65.962,
+     "others": 0.11,
+     "bytes": 193494102,
+     "fps": 60.0,
+     "frames": 3600,
+     "rendered": 3600,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "used": {
+     "seconds": 65.847,
+     "others": 0.11,
+     "bytes": 228947324,
+     "fps": 60.0,
+     "frames": 3600,
+     "rendered": 3600,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "first": {
+     "seconds": 68.76,
+     "others": 0.1,
+     "bytes": 228948718,
+     "fps": 60.0,
+     "frames": 3600,
+     "rendered": 3600,
+     "renderer": "loop",
+     "loop_refused": null
+    }
+   }
+  }
+ },
+ "commits": {
+  "1920x1080": "f1db519ae49ff0d8540c70237a7ebbb6117e0679"
+ },
+ "passes": {
+  "saddle": [
+   231.3
+  ],
+  "hub_gear": [
+   578.2
+  ],
+  "reading_room": [
+   440.3
+  ],
+  "container_port": [
+   329.9
+  ]
+ }
+}
