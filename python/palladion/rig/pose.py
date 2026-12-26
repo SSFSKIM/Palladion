@@ -18,7 +18,7 @@ from palladion import expr as X
 from . import gaze
 from .places import AT_ONCE, STEP, Round, is_place, shared, through
 from .places import told as _place
-from .skeleton import SIDES, Skeleton, _list, _near
+from .skeleton import SIDES, Reach, Skeleton, _list, _near
 
 #: A control's value where nothing says otherwise.
 _REST = {"turn": 0.0, "swing": 0.0, "stretch": 1.0, "x": 0.0, "y": 0.0, "twist": 0.0}
@@ -280,7 +280,7 @@ class Controls:
     def value_at_rest(self, control) -> float:
         name, what = control
         if is_place(what) or name == gaze.GAZE:
-            return 0.0
+            return Reach.soft if what == "soft" else 0.0
         if isinstance(what, str):
             return _REST[what]
         if what[0] == "number":
@@ -370,7 +370,7 @@ def mix(a, b, share: float):
 
     def told(p: Pose, other: Pose, c) -> float:
         """What `p` says of a control. A hand that it has at no place, it has at the other's by nothing."""
-        lone = is_place(c[1]) and c[1] != "reach" and not (p.get((c[0], "reach")) and c[1][0] == "on")
+        lone = is_place(c[1]) and c[1] not in ("reach", "soft") and not (p.get((c[0], "reach")) and c[1][0] == "on")
         return p.get(c, other.get(c) if lone else at(c))
 
     return Pose({c: (1 - share) * told(a, b, c) + share * told(b, a, c) for c in {**a._says, **b._says}}, a.of, a.figure)

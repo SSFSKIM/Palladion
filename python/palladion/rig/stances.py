@@ -65,8 +65,9 @@ def _carried(at, on: Mapping[str, float], places: Mapping, turn: Mapping, s: Ske
     return (x, y), (cos, sin)
 
 
-def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mapping[str, tuple], by=None, good=None) -> Stance:
-    """`said`: the places that a drawing shows; `marks`: of each of the figure's marks its place at rest and what it is on, with shares."""
+def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mapping[str, tuple], by=None, good=None, flat: Iterable[str] = ()) -> Stance:
+    """`said`: the places that a drawing shows; `marks`: of each of the figure's marks its place at rest and what it is on, with shares; `flat`: the feet, which
+    lie flat where nothing that hangs from them says otherwise."""
     if odd := next((n for n in said if n not in s.rest and n not in marks), None):
         raise ValueError(f"drawn({name!r}): {odd!r} is no joint and no mark of the figure: {_near(odd, (*s.rest, *marks))}")
     told = {n: (float(p[0]), float(p[1])) for n, p in said.items()}
@@ -96,7 +97,7 @@ def stance(name, s: Skeleton, said: Mapping[str, Sequence[float]], marks: Mappin
             x, y = s.bone(j)
             rest[j] = rest[p][0] + c * x - k * y, rest[p][1] + k * x + c * y
         own = turned(j, rest[j])
-        if own is None and p is not None:  # nothing that hangs from it says so: as the bone to it
+        if own is None and p is not None and j not in flat:  # nothing that hangs from it says so: as the bone to it
             own = _angle(s.bone(j), np.subtract(rest[j], rest[p])) if j in told and s.bone(j) != (0, 0) and not kids[j] else turn[p]
         turn[j] = 0.0 if own is None else own
     off = {}
@@ -203,10 +204,8 @@ class Between:
         told = frozenset.intersection(*(st.told for st in both))
         whole = 0.0
         for j in s.order:
-            p = s.parent[j]
-            if p is None or j not in told or j in loose or by is not None and not {j, p} & by:
-                continue
-            if p not in told and not any(p in st.told for st in both) and p != s.root:
+            p = next((a for a in list(_up(s, j))[1:] if a in told), s.root)  # a hip that isn't told leaves the knee to be told from the back
+            if j == s.root or j not in told or j in loose or by is not None and not {j, p} & by:
                 continue
             u, v = (_turned(np.subtract(st.rest[j], st.rest[p]), -st.turn[s.root]) for st in (a, b))
             d = v - u
@@ -229,14 +228,14 @@ class Between:
         return np.clip(v, 0.0, 1.0) if m is np else X.clip(v, 0.0, 1.0)
 
 
-def features(s: Skeleton, st: Stance, bones: Sequence[tuple]) -> np.ndarray:
+def _features(s: Skeleton, st: Stance, bones: Sequence[tuple]) -> np.ndarray:
     return np.concatenate([_turned(np.subtract(st.rest[j], st.rest[p]), -st.turn[s.root]) for p, j in bones]) if bones else np.zeros(0)
 
 
 def neighbours(s: Skeleton, stances: Sequence[Stance]) -> list[tuple[int, int]]:
     """Which of several stances go over into one another: two that have no third between them, nearer to the middle of their way than they are."""
     shown = [j for j in s.order if s.parent[j] is not None and any(j in st.told for st in stances)]
-    f = np.array([features(s, st, [(s.parent[j], j) for j in shown]) for st in stances])
+    f = np.array([_features(s, st, [(s.parent[j], j) for j in shown]) for st in stances])
     out = []
     for i in range(len(stances)):
         for k in range(i + 1, len(stances)):

@@ -620,7 +620,9 @@ class Rig(Stages, Sees):
         flat = {leg[2] for leg in self._limbs.legs} if self._limbs is not None else ()
 
         def hold(end: str, to, much) -> None:
-            mine = Reach(end, to, weight=much, bend=None if end in held and end in flat else self._side_said(end), turn=0.0 if end in flat else None)
+            soft = read(t) if (t := self._said.get((end, "soft"))) is not None else Reach.soft
+            mine = Reach(end, to, weight=much, soft=soft, bend=None if end in held and end in flat else self._side_said(end),
+                         turn=posed.get((end, "turn"), 0.0) if end in flat else None)
             held[end] = mine if (before := held.get(end)) is None else _both(before, mine)
 
         for end in [c[0] for c in self._said if c[1] == "reach" and c[0] not in self._marks]:
@@ -674,7 +676,8 @@ class Rig(Stages, Sees):
                 room = lambda h: to[1] + _far(l1 + l2, 0.0, less=h.x - to[0]) - h.y  # noqa: E731, B023
                 was = room(drawn[hip])
                 less, slack = room(now[hip]) - down - was, X.maximum(was, 1e-5 * (l1 + l2))
-                down = down + X.where(less < 0, less + slack * (1 - X.exp(X.minimum(less, 0.0) / slack)), 0.0)
+                free = 1.0 if (t := self._said.get((ankle, "reach"))) is None else 1.0 - t.node.read("value", 0)  # one that is put elsewhere doesn't stand here
+                down = down + free * X.where(less < 0, less + slack * (1 - X.exp(X.minimum(less, 0.0) / slack)), 0.0)
         down = down * still
         out = {}
         for (hip, knee, ankle), alone, walk, to, l1, l2 in feet:

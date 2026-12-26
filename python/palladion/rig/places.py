@@ -14,6 +14,8 @@ import numpy as np
 
 from palladion import expr as X
 
+from .skeleton import Reach
+
 #: How long after a moment a control that shows nothing then is where it is needed next, in seconds.
 AT_ONCE = 1e-4
 #: How long what changes at once takes to: it is there at its moment.
@@ -43,8 +45,8 @@ class Follow:
 
 
 def is_place(what) -> bool:
-    """Whether a control says where something is."""
-    return what in ("reach", "at x", "at y") or isinstance(what, tuple) and what[0] in ("on", "by x", "by y")
+    """Whether a control says where something is; `soft` how near to straight the limb comes that goes there (`Reach`)."""
+    return what in ("reach", "at x", "at y", "soft") or isinstance(what, tuple) and what[0] in ("on", "by x", "by y")
 
 
 def target(at, own: Callable, live: bool = False):
@@ -101,6 +103,9 @@ def through(keys: Mapping[float, Mapping], start: Mapping) -> tuple[dict, dict, 
             for w in whats:
                 if (name, w) not in p:
                     p[name, w] = 0.0 if says and w[0] == "on" else before.get((name, w), 0.0)
+        if any((name, "soft") in p for p in rows):
+            for p in rows:
+                p.setdefault((name, "soft"), Reach.soft)
         for w in whats:
             start.setdefault((name, w), 0.0)
         start.setdefault((name, "reach"), 0.0)

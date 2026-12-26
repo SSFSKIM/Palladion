@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Mapping, NamedTuple, Sequence
 
 import numpy as np
@@ -14,8 +15,9 @@ from .parts import dots
 from .passing import Joined, Side, going_over
 from .posed import Posed
 from .reads import Pair
+from .skeleton import Reach
 from .skin import Added, OnJoint
-from .stances import Chooser, Stance, halfway, of_stance, own_stance, pose_of, stance
+from .stances import Chooser, Stance, _round, halfway, of_stance, own_stance, pose_of, stance
 from .trunk import Trunk
 
 #: What a figure's poses call the drawings of all its parts at once.
@@ -60,7 +62,11 @@ class Stages:
             raise ValueError(f"drawn: {name!r} is something of the figure already: a pose would not say which it means")
         if isinstance(places, Mobject):
             places = dots(places, None)
-        self._stances[name] = stance(name, self.skeleton, places, self._marks_on(), by, good)
+        try:
+            flat = {leg[-1] for leg in self.limbs.legs}
+        except ValueError:
+            flat = set()
+        self._stances[name] = stance(name, self.skeleton, places, self._marks_on(), by, good, flat)
         self._stands = None
         self._controls.stances = {n: self._pose_in(n) for n in self._stances}
         return self
@@ -86,12 +92,17 @@ class Stages:
                 continue
             for j in leg:
                 if j != s.root:
-                    for what in ("swing", "turn", "x", "y") if j != foot else ("swing",):
+                    for what in ("turn", "x", "y") if j == leg[-3] else ("swing", "turn") + ("x", "y") * (j != foot):
                         says.pop((j, what), None)
+            if abs(st.turn[foot]) > 1e-6:
+                says[foot, "turn"] = s.side[foot] * _round(st.turn[foot])
             size = float(np.ptp([p for p in s.rest.values()], axis=0).max())
             if np.hypot(*np.subtract(st.rest[foot], s.rest[foot])) > .02 * size:
                 c, k = np.cos(st.turn[s.root]), np.sin(st.turn[s.root])
                 x, y = np.subtract(st.rest[foot], st.rest[s.root])
+                hip, knee = leg[-3:-1]
+                full = sum(math.dist(st.rest[b], st.rest[j]) for b, j in ((hip, knee), (knee, foot)))
+                says[foot, "soft"] = float(np.clip(1 - math.dist(st.rest[hip], st.rest[foot]) / full, 1e-4, Reach.soft))
                 says |= {(foot, "reach"): 1.0, (foot, ("on", s.root)): 1.0, (foot, ("by x", s.root)): float(c * x + k * y), (foot, ("by y", s.root)): float(c * y - k * x)}
         return says
 
