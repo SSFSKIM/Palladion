@@ -1,0 +1,75 @@
+# Light through a window, behind leaves, into a hollow: what an author writes (C2)
+
+Child of `C2`, beside `2026-12-24-c2-light-authoring.md` (the words of a lamp) and `2026-12-24-c2-form-light-design.md` (the engine). Written by `C2-shapes-svg`, 2026-12-26, before it is built. The engine's half is `C2-rigs`' branch `c2/own-shadows`: a flat thing takes a lamp's light by its picture (`FormCaster.picture`).
+
+## Purpose
+
+Light in films has a shape. A window lies across a room and bends over the man who stands in it; blinds stripe a face; sun comes down through leaves that move. Nothing in the frame has to show the window. Today a lamp of ours reaches everything alike, and only the parts of a figure stand in its way.
+
+**The primitive:** a drawing of any kind stands between a lamp and all that the lamp lights, and light goes through where it is, or where it isn't. It opens windows, blinds, foliage, a grille, a lantern's cut sides, a slit, a cloud's shadow over a town, water's net of light on a wall, a projector's slide, a curtain of rain. What bounds it: the drawing is as flat as paper and at one distance; what a wall and a floor get is two lamps' or two drawings' work; coloured glass is not in the first build (below).
+
+## Scripts
+
+```python
+# 1. The moon through a window, on a wall and on the man before it.
+panes = P.VGroup(*(P.Square(.9) for _ in range(6))).arrange_in_grid(3, 2, buff=.15).apply_matrix([[1, .25], [0, 1]])
+moon = P.Lamp(direction=(-.8, .5, .5), color="#7fa4ff", through=panes)
+room = P.Rectangle(width=14, height=8, color="#6b5a4a")
+room.set_light(moon, form=P.Flat(-1.5))              # a wall, a unit and a half behind the man
+man.set_light(moon)
+scene.play(moon.animate.set(direction=(-.3, .5, .7)), run_time=6)       # the light wanders through the room
+
+# 2. Blinds that close over a face.
+gaps = P.VGroup(*(P.Rectangle(width=8, height=.22) for _ in range(12))).arrange(P.DOWN, buff=.2)
+street = P.Lamp(direction=(.6, .2, .6), color="#ffb45e", through=gaps)
+face.set_light(street)
+scene.play(*(g.animate.stretch(.05, 1) for g in gaps))
+
+# 3. Sun behind leaves in the wind.
+sun = P.Lamp(direction=(-.4, .8, .6), color="#ffe2a8", behind=leaves)   # an SVG of a branch, a group, anything drawn
+for k, leaf in enumerate(leaves):
+    leaf.rotation = .12 * X.sin(1.7 * P.time() + k)
+girl.set_light(sun)
+
+# 4. A lantern that swings: its bars go over the walls.
+flame = P.Lamp(wick, front=.6, reach=5, behind=bars)
+cellar.set_light(flame, form=P.Flat(-2))
+
+# 5. A mouth, a niche, a pot's opening.
+niche.set_light(flame, form=P.Hollow(.8))
+pot.set_light(flame, form={"#3a2418": P.Hollow(1.2)})       # the dark ellipse is its opening
+```
+
+## The words
+
+- **`through=` and `behind=` belong to the lamp.** Its light comes only where `through` covers, and doesn't come where `behind` covers. Both may be given: a window with a tree before it. A window is said by its panes, leaves by themselves, so nobody has to draw the opposite of what they mean.
+- **What is given is drawn where its light falls**: on the picture's own plane, as the lamp stands when the film begins. So an author places the patch of light, which is what a shot is about, and not a window somewhere outside of the frame. The rest follows. On a form it bends over what is nearer or farther, on a wall behind it lies farther along, and as the lamp moves it wanders.
+- **How far away it stands** (`away=`) decides only how fast it wanders as the lamp moves: half of the way to a near lamp, as far as the drawing is wide for a far one.
+- **How soft its edge is** (`soft=`) comes from the drawing: a share of its thickest part. Leaves are crisper than a window in units, and alike beside their size.
+- It is the lamp's from then on, as a mask is its layer's: `lamp.through` and `lamp.behind` move, grow and fade by the ordinary means, and it isn't seen. What should be seen too is given as a copy. Fading it takes its effect away.
+- What is left of a lamp's light in the dark part is nothing: the shade's own light and the other lamps are what one sees there. A shadow of `set_light(shadow=.9)` is another thing, and unchanged.
+- `P.Lamp` for solids will have the same two words with the same meaning (3d-light's lamps cast a real one's shadow already, and what is given here is the one that isn't in the scene).
+
+**`P.Flat(height=0)`** is the form of a wall, a floor, a sheet of paper: level, so high over the picture or behind it. Without it a rectangle swells like a cushion, and the light through a window lies on it as on one.
+
+**`P.Hollow(depth)`** is the form of an opening: what is drawn goes in there, so deep, with a floor that is round. Two things follow from the depth and the opening's half width `w`, and nothing is typed for them:
+
+- its rim throws its shadow into it, from the side of each lamp (its own outline turned over, `depth` above the floor);
+- light from all round, and a lamp's as far as it is a broad one, comes in only through the opening: `w^2 / (w^2 + depth^2)` of it reaches the middle of the floor. That takes the place of a number an author would guess for `set_light(share=)`, which overrules it.
+
+What lies wholly on a hollow and is drawn after it in the same drawing is in it, and takes both from it: a tongue in a mouth. A face's own mouth is a hollow by itself, and the three numbers it has now (.4, .5 and .7 of the light for its inside, tongue and teeth) go if the depth gives as good a picture.
+
+**A thing that capsules can't hold** needs no word. A part or what `casts=` names throws its shadow by up to eight capsules in its outline. Where these leave more than a little of it bare, or fill what is open in it, as with a fern, a railing, a hand with spread fingers or a wheel, it throws its own picture instead.
+
+## Not in the first build
+
+- **Coloured glass.** `through=` takes how much the drawing covers and not its colours. A drawing of several colours, or one that isn't white or grey, is warned of at the author's line, since a church window is what one would expect. It needs a lamp's colour per place in the kernel, where it is once a frame now: the same record, and the picture not `tinted`.
+- An edge that grows softer with the distance over a form that is deep. One blur for a film's lamp.
+- One drawing that breaks over a wall and a floor. Two lamps, each with its own drawing.
+
+## What must be true at the end
+
+- Each script draws, on both GPUs and on the CPU, alike; every number and object in it animates, and each frame is right when drawn alone.
+- As the lamp stands at the beginning, the patch on a `P.Flat()` is the drawing given, to within its soft edge.
+- A lamp with neither word costs nothing, and one with them one read of a picture for each part it lights.
+- The mouth, the niche and the pot are looked at beside `share`'s pictures; palladion-architecture-design has the pictures and the default's say.
