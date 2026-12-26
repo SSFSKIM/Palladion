@@ -310,6 +310,7 @@ def emit(scene, compiler=None) -> None:
     if fixed:
         _holds(root, fixed)
         if not changed and not frames and in_world(root) is not None:  # flat things lie over the 3D ones as it is
+            inset.leave_out(root, fixed)
             _elide(root, g)
             _paint_last(root, fixed)
             return
