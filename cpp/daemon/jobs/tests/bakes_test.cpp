@@ -54,7 +54,7 @@ Folder& starts() {
   static Folder f;
   return f;
 }
-const sim::Digest kStart = starts().put(1);
+const sim::Digest kStart = starts().put(1), kNothing = starts().put(201, 512);
 Built packed(Package& f, const fs::path& store = starts().at) {
   ir::Diagnostics d;
   Built out;
@@ -425,13 +425,13 @@ TEST(Bakes, InALayerThatGoesSlowlyItMovesSlowly) {
 // ---- Smoke ---------------------------------------------------------------------------------------------------------------
 
 std::vector<ir::Hash> smoke_with(const std::function<void(Plume&)>& change) {
-  Plume f(kStart);
+  Plume f(kNothing);
   change(f);
   return names(packed(f));
 }
 
 TEST(Smoke, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
-  Plume good(kStart);
+  Plume good(kNothing);
   EXPECT_EQ(refused(good), "");
   const std::vector<std::pair<std::function<void(Plume&)>, std::string>> cases = {
       {[](Plume& f) { f.solver().cell = 0; }, "is of no smoke there is"},
@@ -449,7 +449,7 @@ TEST(Smoke, ARunThatCannotBeIsRefusedByWhatIsWrongWithIt) {
       {[](Plume& f) { f.set(f.smoke, P::Scale, {2, 1, 1}); }, "is stretched, skewed or mirrored"},
   };
   for (const auto& [change, why] : cases) {
-    Plume f(kStart);
+    Plume f(kNothing);
     change(f);
     const std::string said = refused(f);
     EXPECT_NE(said.find(why), std::string::npos) << why << "\n  said: " << said;

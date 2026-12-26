@@ -297,9 +297,13 @@ _NOTHING = (_NOTHING.ljust(24 + 24 + 32 + 32, b"\0") + np.uint64(512).tobytes())
 
 def no_smoke() -> tuple[bytes, int]:
     """The digest and the size of that file, which is then in the store."""
-    from .shapes import store
+    from .shapes import kept, store
 
-    return bytes.fromhex(store().put_bytes(_NOTHING).removeprefix("sha256:")), len(_NOTHING)
+    where = store()
+    blob = where.put_bytes(_NOTHING)
+    digest = blob.removeprefix("sha256:")
+    kept[digest] = where.get(blob)
+    return bytes.fromhex(digest), len(_NOTHING)
 
 
 def gas(emitter, n: Density) -> int:

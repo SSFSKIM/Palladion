@@ -932,6 +932,7 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
   // The shapes, a surface's as it is when the run begins, which its poses then move.
   std::vector<Mat4> from_start(things.size(), Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
   std::vector<double> size(things.size(), 1);
+  std::vector<char> ground(things.size(), 0);
   for (std::size_t k = 0; k < things.size(); ++k) {
     const std::string name = called(u.comp, things[k].node);
     const Mat4& first = see[before].world[k];
@@ -955,7 +956,7 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
       std::vector<std::uint32_t> picks;
       sim::ClothBody body = body_of(name, skin, rows(first, kPlace), false, picks);
       if (!goes[k] && std::ranges::none_of(outs, [k](const Out& o) { return std::ranges::contains(o.of, k); }) && floors(body, gas.cell)) {  // at no cost, and as wide as anybody likes
-        gas.ground = true, s.size = {1e-3f, 0, 0};
+        gas.ground = true, s.size = {1e-3f, 0, 0}, ground[k] = 1;
         gas.shapes.push_back(std::move(s));
         continue;
       }
@@ -1004,6 +1005,10 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
     for (std::size_t k = 0; k < things.size(); ++k) {
       const auto placed = [&](std::int64_t t) { return times(see[t].world[k], from_start[k]); };
       sim::GasPose p;
+      if (ground[k]) {
+        now.poses.push_back(p);
+        continue;
+      }
       p.at0 = rows(placed(t0), kPlace), p.at1 = goes[k] ? rows(placed(t1), kPlace) : p.at0;
       if (goes[k]) {
         const auto rate = [&](std::int64_t a, std::int64_t c) {

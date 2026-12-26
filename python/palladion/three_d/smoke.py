@@ -36,7 +36,7 @@ class _Kind:
 
 KINDS = {
     "wood": _Kind("#b9b7b4", 70, 2.75), "steam": _Kind("#ffffff", 75, 2.2, dries=.03), "oil": _Kind("#1d1b1a", 900, 6, cools=.55),
-    "dust": _Kind("#c3aa86", 0, 3, heavy=.06), "incense": _Kind("#c9ced6", 160, 1.3, unrest=.04),
+    "dust": _Kind("#c3aa86", 0, 2, heavy=.12, unrest=.6), "incense": _Kind("#c9ced6", 160, 1.3, unrest=.04),
 }
 _FINE, _DRAFT = 16, 5  # cells in r
 _LEAST = .0012  # metres: the air's own thickness lets nothing smaller live long
@@ -89,7 +89,7 @@ class Smoke(InTheAir):
         hot = fold(k.heat if heat is None else heat)
         if speed is None:  # hot: by what it is lighter; cold: as something that is let fall
             light = max(k.heat if is_expr(hot) else hot, 0) / 300
-            speed = 1.2 * math.sqrt(9.81 * r * light / (1 + light / 3)) if light else .5 * math.sqrt(9.81 * r)
+            speed = 1.2 * math.sqrt(9.81 * r * light / (1 + light / 3)) if light else .7 * math.sqrt(9.81 * r)
             speed = .4 * speed if skin else speed
         vent = bakes.Vent(size=(r, _THICK * r, 1), unrest=k.unrest, of=tuple(_nodes(place)) if skin else None, type_name="Vent")
         smoke = bakes.Smoke(cell=max(r / (_DRAFT if invocation.draft() else _FINE), _LEAST) if finest is None else float(finest), dark=k.dark / r, heavy=k.heavy, lasts=float(lasts or 0),
