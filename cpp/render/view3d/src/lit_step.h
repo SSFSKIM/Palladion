@@ -39,6 +39,10 @@ WholeAt whole_at(const FrameData&, std::uint64_t records);
 /// The camera, the lamps and, where the frame has it, the light from all round of one step, with the table that a rectangle
 /// and that light need, `bytes` in all, in memory that the CPU fills.
 std::uint64_t bytes(const FrameData&);
+/// The prefix alone, for a step reusing another step's lamp values but not its
+/// (large) lobe table, light from all round or reach.
+std::uint64_t camera_lamps_bytes(const FrameData&);
+void put_camera_lamps(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_t width, std::byte* to);
 /// The camera of `step` for a view of this width, in the light of step `light`.
 void put(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_t width, std::byte* to);
 /// lamps_of.slang's Lit, which a pass with `uses` and `front_uses` writes before the view's Shaded, and before it, where the

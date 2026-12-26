@@ -496,7 +496,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
   s.slots[Made] = d.made().size() * sizeof(Bytes);
   s.slots[Slabs] = l.slab_count * sizeof(Slab), s.slots[Fit] = sizeof(Slab);
   s.slots[Changes] = further ? sizeof(ShareChanges) : 2 * sizeof(Bytes) * earlier(node);
-  if (middle(node)) s.slots[Middle] = lit_step::bytes(d.view()) + sizeof(view3d::abi::Place) * d.view().source->scene3->draw_count;
+  if (middle(node)) s.slots[Middle] = lit_step::camera_lamps_bytes(d.view()) + sizeof(view3d::abi::Place) * d.view().source->scene3->draw_count;
   if (!lit) s.absent = {Fit};
   if (!s.slots[Changes]) s.absent.push_back(Changes);
   if (!middle(node)) s.absent.push_back(Middle);
@@ -747,8 +747,8 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   if (middle(*c.nodes.front())) {
     std::byte* p = c.stream[Middle].data();
     const U mid = f.view3d.steps3d / 2;
-    lit_step::put(f, mid, mid, c.width, p);
-    p += lit_step::bytes(f);
+    lit_step::put_camera_lamps(f, mid, mid, c.width, p);
+    p += lit_step::camera_lamps_bytes(f);
     f.source->scene3->each_draw([&](U i, const scene::Draw3& draw) {
       const auto own = view3d::place_of(draw.model[std::min<std::size_t>(mid, draw.model.size() - 1)]);
       std::memcpy(p + i * sizeof own, &own, sizeof own);
@@ -810,11 +810,10 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     word(U(l.codes_at + d.looks().size()) + i, named);
     view3d::abi::ImageHead head{};
     const scene::Draw3& draw = f.source->scene3->draw(look.draw);
-    if (tiles) {  // the points are given by two sides, not by a mesh
-    } else if (draw.kind == scene::Draw3::Kind::Mesh) {
+    if (!tiles && draw.kind == scene::Draw3::Kind::Mesh) {
       const auto& skin = f.mesh(look.draw).skin;
       head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent, head.color = skin.color, head.value = skin.value, head.stride = 1;
-    } else {
+    } else if (!tiles) {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
@@ -997,7 +996,7 @@ void record(RecordContext& c, const Impl& im) {
       push.count = earlier(node);
       if (push.count && !(push.earlier = history())) return;
       if (middle(node)) {
-        push.middle = address(Middle) + lit_step::bytes(d.view());
+        push.middle = address(Middle) + lit_step::camera_lamps_bytes(d.view());
         if (copies) {
           const auto& all = view3d::Copies::of_frame(c.frame, d.view());
           const auto key = SlotRef::input(Formulas, std::int32_t(node.inputs[Formulas].size()) - 1);

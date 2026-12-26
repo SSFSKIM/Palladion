@@ -198,7 +198,7 @@ bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3
 namespace {
 // Before the reach of the lamps, which comes last.
 Bytes plain_bytes(const FrameData& f) {
-  return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) + (f.view3d.around.empty() ? 0 : sizeof(AroundLight)) +
+  return camera_lamps_bytes(f) + (f.view3d.around.empty() ? 0 : sizeof(AroundLight)) +
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
 }  // namespace
@@ -213,7 +213,8 @@ WholeAt whole_at(const FrameData& f, Bytes records) {
   return out;
 }
 
-void put(const FrameData& f, U k, U light, U width, std::byte* to) {
+Bytes camera_lamps_bytes(const FrameData& f) { return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord); }
+void put_camera_lamps(const FrameData& f, U k, U light, U width, std::byte* to) {
   const auto& cameras = f.source->view->steps;
   const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height, (width - f.width) / 2);
   std::memcpy(to, &camera, sizeof camera);
@@ -236,6 +237,10 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
+}
+void put(const FrameData& f, U k, U light, U width, std::byte* to) {
+  put_camera_lamps(f, k, light, width, to);
+  to += camera_lamps_bytes(f);
   if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
   if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes()), to += table.size_bytes();
   put_reach(*f.source->scene3, to);
