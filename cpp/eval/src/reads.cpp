@@ -13,6 +13,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/wide_selection.h"
 #include "node_marks.h"
 #include "scene_impl.h"
 
@@ -115,6 +116,8 @@ struct Roots {
         }
       } else if (const S::Form* f = n.kind_as_Form()) {
         append(g, f->values());
+      } else if (const auto* w = n.kind_as_WideLight()) {
+        append(g, w->values());
       } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
         for (const S::LinearTerm* t : *net->terms()) append(g, t->values());
       }
@@ -817,6 +820,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   // what they cover alone (package.fbs FormCaster), and wait for nothing that lights or shades them, which may be made of it.
   std::vector<char> pictured(count, 0);
   const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
+  std::set<std::uint32_t> rooms;
   enum class Takes { All, Covers, Coloured };
   std::function<void(std::size_t, std::uint32_t, Takes)> takes_paints;
   const auto is_lit = [&](std::uint32_t m) {
@@ -961,6 +965,12 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           lies(s, form, i, common_above(i, form, up));
         };
         sheet(lit->stands());
+        if (auto room = lit->wide(); room < count && comp->nodes()->Get(room)->kind_as_WideLight()) {
+          rooms.insert(room);
+          waits_for(s, shown(room));
+          lies(s, room, i, common_above(i, room, up));
+          for (auto m = up(room); m >= 0; m = up(std::uint32_t(m))) wait_place(shown(room), std::uint32_t(m));
+        }
         for (std::uint32_t c : children[use->node()]) {
           const S::FormLight* light = comp->nodes()->Get(c)->kind_as_FormLight();
           if (!light) continue;
@@ -1077,6 +1087,52 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     v.erase(std::unique(v.begin(), v.end()), v.end());
   }
 
+  // Content(room) follows the inputs of each picture drawn with wide light off, not its final
+  // paint. Expand Gradient and Content edges transitively, stopping at every WideLight. Thus even
+  // a mask made from a blur of a receiver can shine on that receiver. No new per-node step.
+  if (!rooms.empty()) {
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> inputs;
+    for (auto [s, dep] : found)
+      if (natural[s].kind == EvalStep::Kind::Gradient || natural[s].kind == EvalStep::Kind::Content) inputs[s].push_back(dep);
+    for (auto room : rooms) {
+      const auto& w = *comp->nodes()->Get(room)->kind_as_WideLight();
+      const auto s = shown(room);
+      waits_for(s, geometry(room));
+      std::vector<std::uint32_t> expand;
+      const auto drawing = [&](auto sheet, const auto* list) {
+        if (sheet < count) waits_for(s, geometry(sheet));
+        if (!list) return;
+        const WideSelection selected(*comp, *list);
+        for (std::uint32_t i = 0; i < count; ++i) {
+          const auto part = selected.of[i];
+          if (part == WideSelection::skipped) continue;
+          wait_place(s, i), waits_for(s, paint(i));
+          for (auto q : {S::PropertyId::ZIndex, S::PropertyId::PaintRank, S::PropertyId::LayerOpacity, S::PropertyId::Order})
+            waits_for(s, prop(i, q));
+          if (part == WideSelection::ancestor) continue;
+          for (auto q : {S::PropertyId::FillColor, S::PropertyId::StrokeColor, S::PropertyId::FillOpacity,
+                         S::PropertyId::StrokeOpacity, S::PropertyId::StrokeWidth}) waits_for(s, prop(i, q));
+          waits_for(s, geometry(i));
+          expand.push_back(std::uint32_t(gradient(i)));
+        }
+      };
+      if (w.gives()) for (auto* g : *w.gives()) {
+        if (auto* p = g->kind_as_WidePicture()) drawing(g->stands(), p->nodes());
+        if (auto* p = g->kind_as_WideSurface()) drawing(g->stands(), p->nodes());
+      }
+      if (w.stoppers()) for (auto* p : *w.stoppers()) drawing(p->stands(), p->nodes());
+      std::unordered_set<std::uint32_t> seen;
+      for (std::size_t j = 0; j < expand.size(); ++j) {
+        if (!seen.insert(expand[j]).second) continue;
+        for (auto dep : inputs[expand[j]]) {
+          const auto& d = natural[dep];
+          if (d.kind == EvalStep::Kind::Content && comp->nodes()->Get(d.node)->kind_as_WideLight()) continue;
+          if (d.kind == EvalStep::Kind::Gradient || d.kind == EvalStep::Kind::Content) expand.push_back(dep);
+          else waits_for(s, dep);
+        }
+      }
+    }
+  }
   // Kahn's order, the earliest natural step first among those ready.
   const StepLists deps = lists_of(steps, found, false), users = lists_of(steps, found, true);
   std::vector<char> done(steps, 0);

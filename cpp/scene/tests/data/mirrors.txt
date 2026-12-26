@@ -94,7 +94,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # varies.cpp follows through the graph as the paint's Opacity beside it.
 # C2 read (ground): a sheet's marks and placement and the further blurs of its picture are waits of the Gradient
 # step. PictureWaits carries them to varies.cpp as it does a caster's form, placement and first picture.
-read_graph	bf394e398456143251e4af143a2179e9
+# C2 read (WideLight): a room's Content takes the inputs of its drawings without wide light. varies.cpp and
+# still.cpp follow those PictureWaits, presence.cpp also keeps the paints needed when writing those pictures.
+read_graph	10ca24d8b40888c6f2bb6d6e9482286a
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -118,6 +120,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # for them at it.
 # C2 read (what lies on a lit form): the box of a node that is asked only for what comes near it is that of its control points, which
 # the memo's value holds as it does the tight one; which of the two is known at the opening.
-run_geometry	9d751c6a4db452179afa8d85bc008545
+# C2 read: WideLight's expression is a Form's marks for these purposes; no geometry memo for a definition.
+run_geometry	39d033467e86aa9aefcaf4733737db56
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

@@ -133,7 +133,7 @@ std::shared_ptr<const PictureContent> black(const std::shared_ptr<const PictureC
       same = false;
     }
   }
-  return same ? c : make_picture_content(std::move(draws), c->groups, c->loose);
+  return same ? c : make_picture_content(std::move(draws), c->groups, c->loose, c->direct);
 }
 
 /// The content `c` (its alpha alone) as an inverse takes it: what is there, however faint its paint, so that a pane of
@@ -179,15 +179,16 @@ std::shared_ptr<const PictureContent> silhouette(const std::shared_ptr<const Pic
     }
     if (d.paint == PaintKind::Solid && !d.edge) d.rest = nullptr;
   }
-  return same ? c : make_picture_content(std::move(draws), c->groups, c->loose);
+  return same ? c : make_picture_content(std::move(draws), c->groups, c->loose, c->direct);
 }
 
 }  // namespace
 
 std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups,
-                                                           std::vector<eval::IncompleteDraw> loose) {
+                                                           std::vector<eval::IncompleteDraw> loose, bool direct) {
   auto c = std::make_shared<PictureContent>();
   c->loose = std::move(loose);
+  c->direct = direct;
   c->draws = std::move(draws);
   c->groups = std::move(groups);
   c->hash = picture_content_hash(*c);
