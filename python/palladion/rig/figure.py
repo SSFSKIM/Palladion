@@ -930,7 +930,7 @@ def _both(walks: Reach, own: Reach) -> Reach:
     mix = lambda a, b: a + (b - a) * share  # noqa: E731
     return Reach(walks.end, tuple(mix(a, b) for a, b in zip(walks.to, own.to)), weight=much,
                  bend=side if callable(side) or side is None else walks.bend if own.bend is None else mix(walks.bend, own.bend), soft=mix(walks.soft, own.soft),
-                 turn=None if walks.turn is None else walks.turn * (1 - share), cut=walks.cut,
+                 turn=None if walks.turn is None else mix(walks.turn, 0.0 if own.turn is None else own.turn), cut=walks.cut,
                  eases=None if walks.eases is None else (walks.eases[0], walks.eases[1] * (1 - share)))
 
 
