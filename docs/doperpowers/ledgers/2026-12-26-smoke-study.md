@@ -16,3 +16,31 @@ What was tried for smoke and what came of it. The aim, the methods and the scene
 - **.7 to 1.2 billion cells a second.** Bandwidth would let some 2 through.
 - **Nearly all of it is spent on still air.** In heap and thread under a tenth of the cells has anything in it or near it, so bricks that come and go are worth 5 to 10 times. Then steps by what is the fastest now and not the fastest ever awaited: the heap needs its 86 steps for one second of its life.
 - Not seen yet: the thread (its run was cut off before anything rose), things in the way, what a finer grid for the stuff than for the flow brings, spin left in a closed ring.
+
+## Flow maps beside it, the same day
+
+`maps.slang`, `maps.py`: leapfrog flow maps (Sun et al. 2025) with four steps a map and a multigrid solve, by another hand on the same harness, dense. Not carried further.
+
+| | cells | steps a frame | card a second of film | stuff at the end against what was sent |
+|---|---|---|---|---|
+| chimney, 7.1 cm | 8.3 M | 4 | 5.4 s | +24 % |
+| heap, 7.3 cm | 8.3 M | 8 | 10 s | +43 % |
+| thread, 2.5 mm | 7.6 M | 12 | 14 s | +144 % |
+
+It makes a fine heap, but a chimney with evenly spaced ribs and a thread that stays straight below a tuft. 60 % of its time is the solve. What its author would change if it were taken up again: smoother mixing of speeds, Jacobians and forces summed along the way, stuff carried forward onto overlapping tents.
+
+## What a closed ring keeps
+
+A ring of 1 m, core .15 m, 5 m²/s, cells of 5 cm, no viscosity (`ring.py`, `ringlevels.py`):
+
+| | spin squared after .5 / 1 / 2 s, of 346 (maps: 341) | energy after 2 s, of 17.9 | height after 2 s | stuff |
+|---|---|---|---|---|
+| moments in a box | 331 / 313 / 294 | 14.7 (its walls take some) | 1.87 m | −3 % |
+| moments on bricks in levels | 326 / 322 / 311 | 17.5 | 2.28 m | +3 % |
+| flow maps in a box | 307 / 282 / 248 | 15.5 | 2.26 m | +4 % |
+
+A step twice as long (.24 cells) keeps the same, so steps are now set by .22.
+
+## Bricks that come and go, in levels
+
+`levels.slang`, `levels.py`. The finest level lies about the stuff, a brick of 8³ wider; each coarser one wraps the finer a brick wider, with cells and steps twice as long; there is no box. A level is whole also beneath the finer one, whose means are written into it, so new bricks take their flow from the level above and bricks that go leave nothing to do. What a fine brick lacks at its edge is mixed from the coarser level in space and time, the second moments' part that isn't the speed's own scaled by one half. Speeds pass between levels without a mark: the ring rises through them and keeps more than in the box. The step follows the present fastest speed. The stuff's cells may be half as long as the flow's (`fine=1`). Every number is the same on memory filled with NaN.
