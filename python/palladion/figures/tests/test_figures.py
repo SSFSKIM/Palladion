@@ -547,3 +547,11 @@ def test_feet_go_with_hips_that_turn(figure):
     assert abs(np.linalg.norm(ends[0] - ends[1]) - 2 * abs(float(feet[0][0].end[0]))) < .02 and _yaw(figure, S, feet[1][1])[-1] > .5
     sits = figure.act({0: {"gaze": {"at": (3, 1.5, 1.4), "head": 1}, "hips": {"at": (0, .1, .42)}}}, alive=0).state([1.0])
     assert abs(_yaw(figure, sits, figure.card.body["hips"])[0]) < .02 < .3 < _yaw(figure, sits, figure.card.body["chest"])[0]
+
+
+def test_a_limb_that_is_let_go_is_where_it_was(figure):
+    act = figure.act({0: {}, .8: {"right hand": {"at": (-.1, -.3, 1.2)}, "left foot": {"at": (.1, -.3, .2)}}, 2: {"right hand": None, "left foot": {"at": None}}}, alive=0)
+    S = act.state([0.0, .9, 2.5])
+    for part, side in (("hand", "right"), ("foot", "left")):
+        p = S.matrix(figure.card.side(figure.card.body[part], side))[:, :3, 3]
+        assert np.linalg.norm(p[1] - p[0]) > .05 and np.allclose(p[2], p[0], atol=2e-3)

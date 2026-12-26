@@ -210,6 +210,8 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 
 **A fourth author** (2026-12-26), an agent with the guide alone, 47 minutes, 30 of them waiting for the machine: `examples/behind_the_tag`, 24 seconds in nine shots. The edit asked for afterwards was one line. Its 26 points are the work list below, what a viewer sees first. Next measure: two more authors, one story with two figures and one with an animal, filmed as they come, and what is left on their lists.
 
+**A fifth and a sixth author** (2026-12-26), agents with the guide alone, 74 minutes each, 55 and 35 of them waiting: "The Lantern", 30 seconds, twelve set-ups, Rain and Seed; "The last apple", 30 seconds, eight shots, the elephant. A client's edit was 7 lines and 8. Their lists are under "Open".
+
 ## Open
 
 **From the fourth author's list.** Mended: a neck turned and bent too far, hands and what they hold in one's own head, a scarf in the chest, eyes bright in the shade, a walk to a seat for one who stands before it already, a finish beside a thing that leaves and comes back, and the guide where it was wrong or silent. Left, in this order:
@@ -220,6 +222,18 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 4. Two spots of light in one eye: the lamp's own image beside ours.
 5. What nothing but the fill reaches, the inside of a hand, is nearly black: light thrown back by what is near.
 6. A palm over the mouth reaches up to an eye. (At chin and cheeks it is the fingers now, which leave the mouth free.)
+
+**From the fifth and sixth author's lists.** Mended: a limb that is let go (`{"trunk": None}`), Seed's big arm as a limb, own limbs on a figure with hands, the guide's `cut` with `at=`. Left, first what a viewer sees:
+
+1. A far reach is a stiff pole: the body doesn't come along enough. A pinch doesn't close to the size of the thing, fingers go into it and into the other's palm; a trunk's tip doesn't close round it.
+2. Seed's face says little: hair over the brows, the mouth a black hole.
+3. Lids that go down with a look take a wide eye's joy away (elephant: "excited" reads as sleepy). Shut eyes of the elephant are blank balls, and its eye comes through the lid with the head bowed: the model's.
+4. A walk that sets out to the side straddles. A walk always brakes: no arriving at speed, no running into something. A crouch goes down all at once.
+5. A small face in a wide shot has dark sockets: no light in the eyes at that size.
+6. Solids that move through a figure's limb: `keep_off` is for hands.
+7. "A look behind him didn't hold in the play after a walk with an act": tried in fifteen forms and not seen again.
+8. The guide lacks: a lamp that burns in the scene, dims and follows a thing; a sky behind solids; how long a play lasts with a walk or a far look in it; beginning a scene as the last one ended; lifting what lies on its side; `--size`; `P.Group` for solids; a table with pictures of `by`, `with`, `palm`, `fingers`; how a hand's own directions lie; where a figure's parts are at rest and how far a limb reaches. `unlit=True` is taken by `set` and refused by the solids themselves; `"blink": False` wants a gaze.
+9. `P.Copies` by the ten thousand before a low camera can hold a shared card too long (the run ends with "failed" alone).
 
 - In a timeline written as one (`scene.timeline = ...`, no plays) an act after another ends up to 5 mm from its last pose: it doesn't know how the one before leaned (`figures/tests/test_ways_to_act.py`, the one way that is expected to fail). Acts that are played are exact.
 - What a figure keeps off (`girl.keep_off(table)`, `round_box`) is a box as it stands at the act's line, for its hands alone: a lower arm may still go through an edge.

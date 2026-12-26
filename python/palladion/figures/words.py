@@ -346,7 +346,10 @@ class SolidControls(Controls):
         out = {}
         if isinstance(v, str):
             return self._drawing(name, v, number)
-        v = dict(v)
+        v = {"at": None} if v is None else dict(v)
+        if v.get("at", "") is None:  # it is let go: where it is when nothing is said of it (`Figure.on_goals`)
+            v.pop("at"), v.pop("by", None)
+            out[name, ("off",)] = 1.0
         if name not in self.hands:
             self._parts(name, v, ("at", "by", "holds", *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("bends",) if name in self.more else ())))
         if "bends" in v:

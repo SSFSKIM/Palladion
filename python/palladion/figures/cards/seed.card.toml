@@ -45,6 +45,10 @@ thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]
 "right hip" = ["hips", -0.1591, 0.03385, 0.7956]
 "left foothold" = ["", 0.08961, 0.005362, 0.07585]
 "right foothold" = ["", -0.08961, 0.005362, 0.07585]
+"beside it" = ["chest", 0.60, 0.22, 0.66]         # where the big arm hangs
+
+[limbs]                                           # the arm on its back
+"big arm" = { bones = ["robo_shoulder.L", "robo_upper_arm.L", "robo_forearm.L", "robo_hand.L"], to = [1.4260, 0.3400, 1.4430], bends = "up" }
 
 [hangs]                                           # from the file's own springs, softer: by how much of what it is short of the ground each bone gives, how often a
                                                   # second it swings and how soon it stands still, and the round places that it hangs before
@@ -61,6 +65,7 @@ thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]
 "right hand" = { at = "right side", relaxed = 1.0 }
 "left foot" = { at = "left foothold" }
 "right foot" = { at = "right foothold" }
+"big arm" = { at = "beside it" }
 
 [face]
 eyeBlink = ["key:blink_* 1"]
@@ -86,6 +91,7 @@ pupil = ["key:eye_black_big 1"]
 
 [own]                                             # what this face alone has
 blush = ["key:cheek 1"]
+"big fist" = ["robo_f_index.01.L turn.x 1.2", "robo_f_index.02.L turn.x 1.3", "robo_f_index.03.L turn.x 0.9", "robo_f_middle.01.L turn.x 1.2", "robo_f_middle.02.L turn.x 1.3", "robo_f_middle.03.L turn.x 0.9", "robo_f_ring.01.L turn.x 1.2", "robo_f_ring.02.L turn.x 1.3", "robo_f_ring.03.L turn.x 0.9", "robo_f_pinky.01.L turn.x 1.2", "robo_f_pinky.02.L turn.x 1.3", "robo_f_pinky.03.L turn.x 0.9", "robo_thumb.02.L turn.x .5", "robo_thumb.03.L turn.x .6"]
 "star eyes" = ["key:eye_star 1"]
 "dull eyes" = ["key:eye_no_hilight 1"]
 pinpoints = ["key:eye_small 1"]

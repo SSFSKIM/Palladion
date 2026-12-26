@@ -438,6 +438,8 @@ class Figure:
         says: of feet, over where they stand, and of hands, as far as they hang."""
         S = self.rig(out, n)
         for limb in self._controls.limbs:
+            if limb in self.chains:  # one of its own (`_others`)
+                continue
             side, kind = limb.split(" ")
             bone, top = self.card.side(self.card.body[kind], side), self.card.side(self.card.body["arm" if kind == "hand" else "leg"], side)
             goals = [(w[1], v) for (name, w), v in values.items() if name == limb and isinstance(w, tuple) and w[0] == "on"]
@@ -1041,8 +1043,9 @@ class Figure:
         for h in (*self._controls.limbs, "hips"):
             goals = dict.fromkeys(c for p in [first, *keys.values()] for c in p if c[0] == h and isinstance(c[1], tuple) and c[1][0] == "on")
             for t, p in keys.items():
-                if (h, ("off",)) in p:
-                    p = keys[t] = Pose({**{c: 0.0 for c in goals}, **{c: v for c, v in p._says.items() if c != (h, ("off",))}}, p.of)
+                if (h, ("off",)) in p:  # as it stands when nothing is said of it
+                    usual = {c: v for c, v in self.stands._says.items() if c[0] == h} if h != "hips" else {}
+                    p = keys[t] = Pose({**{c: 0.0 for c in goals}, **{(h, k): 0.0 for k in ("turn", "nod", "tilt") if any((h, k) in q for q in (first, *keys.values()))}, **usual, **{c: v for c, v in p._says.items() if c != (h, ("off",))}}, p.of)
                     continue
                 mine = [c for c in p if c in goals]
                 if mine:
