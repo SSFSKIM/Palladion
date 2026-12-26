@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -451,6 +452,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         if (scenes.empty())
           for (const rays::Scenes& s : casters) scenes.push_back(shadows::add_scenes(b, s)), scenes.back().copies = copied;
         if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, scenes, opacity);
+        static const bool trial = std::getenv("PLD_COARSER") != nullptr;
+        if (trial && registry_->kind(shadows::kCoarser)) {
+          const graph::NodeRef small = shadows::add_coarser(b, *description, surfaces, step);
+          const auto coarse = shadows::add_shares(b, *description, small, scenes, step, whole, opacity, 2);
+          return shadows::add_shares_from_coarser(b, *description, surfaces, small, coarse, scenes, step, whole, opacity);
+        }
         return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
       };
   }

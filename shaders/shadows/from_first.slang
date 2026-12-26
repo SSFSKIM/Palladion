@@ -4,6 +4,10 @@
 // none is listed, and csOwn asks for it.
 //
 // It is asked for the whole shutter in the first view, so what is taken needs no change but the place.
+//
+// Or the first is this same view at half its size (coarser.slang), where a wide edge of a shadow is as well told as here: a
+// surface takes what lies between the pixels about it there. Where those differ by more than `spread` an edge is too narrow
+// for them, and it is this one's own rays that draw it.
 #include "trace.slang"
 #include "arrives.slang"
 
@@ -13,7 +17,8 @@ struct Was {
     SurfaceCamera camera;  // it is in perspective
     uint moves;            // whether some draw does: then three rows a draw follow, which take a point of its to where it
     uint draws;            // was, and view3d::chunk_draws
-    uint pad0, pad1;
+    uint by;               // 1; or 2 where it is this view at half its size
+    float spread;
     CopiedPlaces copies;   // `then`: the first view's
 };
 struct FromFirst {
@@ -85,14 +90,14 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 }
                 const float4 v = float4(spot.at, 1.0);
                 const float3 there = float3(dot(was->place[0], v), dot(was->place[1], v), dot(was->place[2], v));
-                float3 light = 0.0;
+                float3 light = 0.0, low = 1023.0, high = 0.0;
                 float weight = 0.0;
                 if (there.z > 0.0) {
                     const float2 px = (was->camera.perspective != 0.0 ? there.xy / there.z : there.xy) - 0.5;
                     const int2 corner = int2(floor(px));
                     const float2 part = px - float2(corner);
                     // How far off the plane a neighbour may lie: two thirds of the way across a pixel along the surface.
-                    const float near = 1.0 / (length(spot.across) * 1.5 + 1e-4);
+                    const float near = 1.0 / (length(spot.across) * 1.5 * float(was->by) + 1e-4);
                     [ForceUnroll] for (uint c = 0; c < 4; ++c) {
                         const int2 q = corner + int2(c & 1u, c >> 1);
                         const float w = ((c & 1u) != 0u ? part.x : 1.0 - part.x) * ((c >> 1) != 0u ? part.y : 1.0 - part.y);
@@ -107,22 +112,28 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                             const float on = saturate(1.0 - abs(dot(other - spot.at, flat)) * near);
                             if (on <= 0.0 || dot(fromOctahedral(key.y & 0xfffffffu, 14), flat) <= .9) continue;
                             const uint word = j == 0u ? gFrom.wasLight.Load(int3(q, 0)) : more + j - 1u < gFrom.wasRoom ? gFrom.wasRest[more + j - 1u] : ~0u;
-                            light += float3(word & 1023u, word >> 10 & 1023u, word >> 20 & 1023u) * (w * on);
+                            const float3 one = float3(word & 1023u, word >> 10 & 1023u, word >> 20 & 1023u);
+                            low = min(low, one), high = max(high, one);
+                            light += one * (w * on);
                             weight += w * on;
                             break;
                         }
                     }
                 }
+                uint asks = mine;
                 if (weight > .2) {
                     const uint3 u = uint3(min(light / weight, 1023.0) + 0.5);
                     answer = u.x | u.y << 10 | u.z << 20;
-                } else if (mine != 0u) {
+                    const bool3 apart = high - low > was->spread * 1023.0;
+                    asks &= was->by == 1u ? 0u : (apart.x ? 1u : 0u) | (apart.y ? 2u : 0u) | (apart.z ? 4u : 0u);
+                }
+                if (asks != 0u) {
                     uint o;
                     InterlockedAdd(gFrom.own[kOwnCount], 1u, o);
                     if (o < f->list) {
                         if (opensGroup(o)) InterlockedAdd(gFrom.own[0], 1u);
                         gFrom.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-                        gFrom.own[kOwnHead + 2u * o + 1u] = k | mine << 2 | 3u << 5;
+                        gFrom.own[kOwnHead + 2u * o + 1u] = k | asks << 2 | 3u << 5;
                     }
                 }
             }

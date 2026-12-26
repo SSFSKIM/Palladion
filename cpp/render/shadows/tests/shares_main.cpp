@@ -8,6 +8,8 @@
 // WHOLE=1 asks over the whole shutter, for the view at STEP; FROM=k does too, of a second view whose first is at step k.
 // FINE=n compares a view over the whole shutter with many rays at 8 n moments of it: STEPS is 8 n then.
 //
+// COARSER=1 takes them from the view at half its size.
+//
 // One JSON object a line on standard output.
 #include <chrono>
 #include <fstream>
@@ -88,6 +90,7 @@ TEST(Package, LampShares) {
   w.ask->width = number(4, 1920), w.ask->height = number(5, 1080);
   w.ask->step = number(7, 0);
   w.ask->rays = {number(8, 4), number(9, 16)};
+  w.ask->coarser = std::getenv("COARSER") != nullptr;
   w.ask->exact = look ? number(10, 1024) : 0, w.ask->read = look;
   if (const char* from = std::getenv("FROM")) w.ask->from = U(std::atoi(from)), w.ask->whole = true;  // the light of a first view at that step
   ASSERT_NO_FATAL_FAILURE(w.open(number(6, 1)));

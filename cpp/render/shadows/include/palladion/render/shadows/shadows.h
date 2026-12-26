@@ -36,6 +36,7 @@ inline constexpr char kLampSharesKind[] = "engine.lamp_shares";
 /// The same product for the second view of a shutter, at about a quarter of the cost: each surface takes the light of the
 /// first view's where it stood there, and only one that finds none asks rays.
 inline constexpr char kLampSharesFromFirst[] = "engine.lamp_shares.from_first";
+inline constexpr char kCoarser[] = "engine.surfaces.coarser";
 /// The product's form, and what its reader takes of it, are view3d/lit.h's.
 using view3d::casting_lamps, view3d::kLampSharesForm, view3d::kMostNodes, view3d::kNodeLamps;
 
@@ -84,13 +85,21 @@ std::vector<rays::Scenes> scenes_of(const std::shared_ptr<const scene::FrameDesc
 /// `opacity`: the most of any of these surfaces, where they are what is translucent (0 to 1): a thin veil asks fewer rays.
 /// Throws std::invalid_argument where that cannot be drawn: of a single step, where a shutter has more than kMoments.
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces,
-                                       std::span<const CastScenes> scenes, std::uint32_t step, bool whole, float opacity = 1);
+                                       std::span<const CastScenes> scenes, std::uint32_t step, bool whole, float opacity = 1, std::uint32_t by = 1);
 
 /// For a second view at `step` whose first, at `from`, has these surfaces and add_shares' `shares` of them, asked `whole`.
 /// Both views have the same size, and both products hold the same things: what is seen through as add_shares has it.
 std::vector<graph::NodeRef> add_shares_from_first(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::uint32_t step,
                                                   graph::NodeRef first, std::span<const graph::NodeRef> shares, std::uint32_t from,
                                                   std::span<const CastScenes> scenes, float opacity = 1);
+
+/// The view's surfaces at half its size each way, as a product like theirs, whose shares (add_shares, `by` 2) are then asked
+/// at a quarter of the places; and what the view takes of them: each surface the light between the pixels about it there, and
+/// by rays of its own what lies on an edge too narrow for them.
+graph::NodeRef add_coarser(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::uint32_t step);
+std::vector<graph::NodeRef> add_shares_from_coarser(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, graph::NodeRef coarser,
+                                                    std::span<const graph::NodeRef> shares, std::span<const CastScenes> scenes, std::uint32_t step, bool whole,
+                                                    float opacity = 1);
 
 /// The kinds and their implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

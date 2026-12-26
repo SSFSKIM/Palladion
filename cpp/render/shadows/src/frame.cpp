@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <numbers>
@@ -300,9 +301,12 @@ void put_carries(const scene::Scene3& s, std::uint32_t step, std::uint32_t from,
 }
 
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::uint32_t step, std::uint32_t from,
-             std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to) {
+             std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to, std::uint32_t by) {
   Was w{};
-  w.camera = first;
+  w.camera = first, w.by = by;
+  // Of the light, between the four places about a surface: past it their edge is narrower than some four of them.
+  static const char* said = std::getenv("PLD_COARSER_SPREAD");  // the trial's
+  w.spread = said ? std::strtof(said, nullptr) : .25f;
   const auto three = [](const float (&v)[3]) { return D3{v[0], v[1], v[2]}; };
   const D3 columns[3]{three(first.across), three(first.down), three(first.ahead)};
   D3 rows[3];

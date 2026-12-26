@@ -20,7 +20,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kSheer, kAnswers, kFrom };  // parameters
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kOpacity, kMoves, kSheer, kAnswers, kBy, kFrom };  // parameters
 constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 
 // shared_rays.slang's.
@@ -32,6 +32,15 @@ struct Push {
 static_assert(sizeof(Push) == 128 && sizeof(Push) == shaders::push::shared_rays::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kTileHead = 128, kOwnHead = 96;                     // bytes
 constexpr U kOwnCount = 3, kOwnRest = 4, kOwnThrough = 16;  // words of the latter
+
+// A view's camera, for a product of c.width pixels; `by` 2: for one of half the view's size each way, along the same lines.
+view3d::SurfaceCamera camera_of(const scene::CameraStep& step, const view3d::FrameData& view, U width, U by) {
+  view3d::SurfaceCamera c = view3d::surface_camera(step, view.width, view.height, (by * width - view.width) / 2);
+  if (by == 1) return c;
+  c.width = (c.width + by - 1) / by, c.height = (c.height + by - 1) / by, c.pixel *= float(by);
+  for (int k = 0; k < 3; ++k) c.across[k] *= float(by), c.down[k] *= float(by);
+  return c;
+}
 
 // What a pass uses, by Push's field or the product's component.
 enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Seen, Edge, Report, K, S, More, Others, Scene, Glass, Light, Rest };
@@ -239,7 +248,8 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
   Frame f{};
   const auto& views = d.view->steps;
   const auto& view = view_of(c.frame);
-  f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
+  const U by = n.kind->id == kLampSharesKind ? n.params[kBy].u : 1;
+  f.camera = camera_of(views[std::min<std::size_t>(a.step, views.size() - 1)], view, c.width, by);
   put_lamps(d, a, f);
   // A veil's light counts by its opacity, and so does what its shadows are off by.
   const float opacity = n.params[kOpacity].f[0];
@@ -470,10 +480,10 @@ namespace {
 struct Taken {
   NodeRef surfaces;
   std::span<const NodeRef> shares;
-  U step;
+  U step, by = 1;
 };
 std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole,
-                         float opacity, const Taken* taken) {
+                         float opacity, const Taken* taken, U by = 1) {
   const auto nodes = view3d::share_nodes(*d.scene3);
   if (nodes.size() > kMostNodes)
     throw std::invalid_argument("shadows: lamps that cast in " + std::to_string(nodes.size()) + " nodes of " + std::to_string(kNodeLamps) + ", past " + std::to_string(kMostNodes));
@@ -528,7 +538,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     }
     std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through),
                               Value::u32(node * kNodeLamps), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::of(moving), Value::boolean(through != ir::Hash{}),
-                              Value::of(answers)};
+                              Value::of(answers), Value::u32(taken ? taken->by : by)};
     if (!taken) {
       out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked, copies}));
       continue;
@@ -571,8 +581,8 @@ CastScenes add_scenes(GraphBuilder& b, const rays::Scenes& casters) {
   if (casters.translucent) out.translucent = rays::add_scene(b, *casters.translucent);
   return out;
 }
-std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole, float opacity) {
-  return add(b, d, surfaces, scenes, step, whole, opacity, nullptr);
+std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const CastScenes> scenes, U step, bool whole, float opacity, U by) {
+  return add(b, d, surfaces, scenes, step, whole, opacity, nullptr, by);
 }
 std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, NodeRef first,
                                            std::span<const NodeRef> shares, U from, std::span<const CastScenes> scenes, float opacity) {
@@ -580,7 +590,117 @@ std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDe
   return add(b, d, surfaces, scenes, step, true, opacity, &taken);
 }
 
+NodeRef add_coarser(GraphBuilder& b, const scene::FrameDescription&, NodeRef surfaces, U step) {
+  return b.add(kCoarser, {Value::u32(step)}, {{Input::of(surfaces)}});
+}
+std::vector<NodeRef> add_shares_from_coarser(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, NodeRef coarser, std::span<const NodeRef> shares,
+                                             std::span<const CastScenes> scenes, U step, bool whole, float opacity) {
+  const Taken taken{coarser, shares, step, 2};
+  return add(b, d, surfaces, scenes, step, whole, opacity, &taken);
+}
+
+// ---- A view's surfaces at half its size -----------------------------------------------------------------------------
+
+namespace coarser {
+struct Values {
+  view3d::SurfaceCamera camera;
+  U room, pad[3];
+};
+struct Push {
+  A frame, fine_rest, rest, head;
+  A fine_k, fine_s, fine_more, k, s, more;
+  U fine_width, fine_height;
+};
+static_assert(sizeof(Push) == 88 && sizeof(Push) == shaders::push::coarser::gCoarser::size);
+constexpr A kHead = 16;
+
+void register_kind(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shadows: " + error); };
+  NodeKind k;
+  k.id = kCoarser, k.stage = Stage::Data;
+  PortDecl surfaces;
+  surfaces.name = "surfaces";
+  k.inputs = {surfaces};
+  ParamDecl step;
+  step.name = "step", step.type = ParamType::U32;
+  k.params = {step};
+  k.output = [as = as_port(0)](const TypeArgs& a) {
+    ProductType t = as(a);
+    Grid& of = t.raster.grid;
+    of = of.kind == Grid::Kind::Extent ? Grid::extent((of.width + 1) / 2, (of.height + 1) / 2) : Grid::frame(of.num, of.den * 2);
+    return t;
+  };
+  k.reuse = Reuse::Frame;
+  require(r.add_kind(std::move(k), &error));
+  Implementation i;
+  i.kind = kCoarser, i.id = "coarser";
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {view3d::kSurfacesForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}}};
+  auto& x = i.exec;
+  x.modules = {shaders::coarser()};
+  x.pipelines = {gpu::ComputePipelineDesc{x.modules[0], "csCoarser", "shadows.coarser"}};
+  x.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
+    Fragment f;
+    f.cpu = true;
+    f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"head"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+    PassTemplate clear, make, say;
+    clear.name = "shadows.clear", clear.kind = gpu::PassKind::Fill, clear.uses = {{SlotRef::own(1), Write, copy}};
+    make.name = "shadows.coarser", make.kind = gpu::PassKind::Compute, make.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), ReadWrite, cs}};
+    for (const U c : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) make.uses.push_back({SlotRef::input(0, 0, c), Read, cs});
+    for (const U c : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) make.uses.push_back({SlotRef::output(Port::Main, c), Write, cs});
+    say.name = "shadows.report", say.kind = gpu::PassKind::Copy, say.uses = {{SlotRef::own(1), Read, copy}, {SlotRef::own(2), Write, copy}};
+    f.passes = {clear, make, say};
+    f.judged = {{"shadows", {2}}};
+    f.capacities = {"rest"};
+    return f;
+  };
+  const auto room = [](const SizeContext& c) {
+    const A pixels = A(c.width) * c.height;
+    return std::min(3 * pixels, c.learned[0].value_or(view3d::first_rest(pixels)));
+  };
+  x.outputs = [room](const SizeContext& c) { return std::vector<std::vector<A>>{{0, 0, 0, room(c) * 16}}; };
+  x.sizes = [](const SizeContext& c) {
+    Sizes s;
+    s.slots = {sizeof(Values) + 4 * view3d::chunk_draws(view_of(c.frame)).size(), kHead, kHead};
+    return s;
+  };
+  x.cpu = [](const CpuContext& c) {
+    const auto& steps = regions::FrameContext::from(c.frame).description->view->steps;
+    const auto& view = view_of(c.frame);
+    if (view.width % 2 || view.height % 2) throw std::invalid_argument("shadows: a picture of an odd size has no half");
+    const Values v{camera_of(steps[std::min<std::size_t>(c.nodes[0]->params[0].u, steps.size() - 1)], view, c.width, 2), U(c.sizes.output_bytes[0][view3d::SurfacesRest] / 16), {}};
+    std::memcpy(c.stream[0].data(), &v, sizeof v);
+    const auto chunks = view3d::chunk_draws(view);
+    std::memcpy(c.stream[0].data() + sizeof v, chunks.data(), 4 * chunks.size());
+  };
+  x.record = [](RecordContext& c) {
+    if (c.template_index == 0) return void(c.list.fill(c.pass, 0, kHead, 0));
+    if (c.template_index == 2) return void(c.list.copy(c.pass, 0, 0, kHead));
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    const auto handle = [&](U use) { return e->handle(c.uses[use][0]); };
+    const auto address = [&](U use) { return e->address(c.uses[use][0]); };
+    const Push p{address(0), address(5), address(9), address(1), handle(2), handle(3), handle(4), handle(6), handle(7), handle(8), 2 * c.width, 2 * c.height};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+  };
+  x.judge = [](U, std::span<const std::span<const std::byte>> words) {
+    U w[4]{};
+    std::memcpy(w, words[0].data(), kHead);
+    Judgement j;
+    if (w[0] > w[1]) j.overflowed(0, w[0]);
+    else j.needed(0, w[0]);
+    return j;
+  };
+  require(r.add_implementation(std::move(i), &error));
+  require(r.prefer(kCoarser, gpu::DeviceClass::VulkanCore, {"coarser"}, &error));
+}
+}  // namespace coarser
+
 void register_shadows(Registry& r) {
+  coarser::register_kind(r);
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shadows: " + error); };
   NodeKind k;
@@ -602,7 +722,7 @@ void register_shadows(Registry& r) {
   param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
   param("whole", ParamType::Bool), param("opacity", ParamType::F32), param("moves", ParamType::Hash);
   param("sheer", ParamType::Bool), k.params.back().shape = true;
-  param("answers", ParamType::Hash);
+  param("answers", ParamType::Hash), param("by", ParamType::U32);
   k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
@@ -655,8 +775,9 @@ void register_shadows(Registry& r) {
       const auto& d = *regions::FrameContext::from(c.frame).description;
       const auto& view = view_of(c.frame);
       const U step = n.params[kStep].u, from = n.params[kFrom].u;
-      const auto camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(from, d.view->steps.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
-      put_was(camera, *d.scene3, step, from, moved(*d.scene3, step, from) ? view3d::chunk_draws(view) : std::vector<U>{}, copies_of(n, c.frame, view, second::Copied), c.stream[0].data() + after);
+      const U by = n.params[kBy].u;
+      const auto camera = camera_of(d.view->steps[std::min<std::size_t>(from, d.view->steps.size() - 1)], view, c.width / by, by);
+      put_was(camera, *d.scene3, step, from, moved(*d.scene3, step, from) ? view3d::chunk_draws(view) : std::vector<U>{}, copies_of(n, c.frame, view, second::Copied), c.stream[0].data() + after, by);
     };
     y.sizes = second::sizes, y.record = second::record, y.judge = judge;
     require(r.add_implementation(std::move(again), &error));

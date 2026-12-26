@@ -94,7 +94,7 @@ inline void register_reader(Registry& r) {
 /// each node's report came back with.
 inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, CapacityTable& capacities, std::vector<std::uint8_t>& out, bool& again,
                 std::vector<std::pair<std::string, A>>* times = nullptr, std::map<std::string, U>* why = nullptr,
-                std::map<std::string, std::vector<U>>* said = nullptr) {
+                std::map<std::string, std::vector<U>>* said = nullptr, A* gpu = nullptr) {
   std::string error;
   for (U n = 0; n < inst.units.size() && !again; ++n) {
     const Unit& unit = inst.units[n];
@@ -128,7 +128,9 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
     for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
     const auto serial = d.submit(segs);
     ASSERT_NE(serial, 0u) << rec->refusal();
-    ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
+    const auto done = d.wait(serial);
+    ASSERT_EQ(done.outcome, gpu::Outcome::Completed);
+    if (gpu && done.gpuEndNs > done.gpuStartNs) *gpu += done.gpuEndNs - done.gpuStartNs;
     std::optional<U> open;
     std::string name;
     for (U p = 0; times && p < unit.passes.size(); ++p) {

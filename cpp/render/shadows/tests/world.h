@@ -74,6 +74,7 @@ struct Ask {
   bool whole = false;
   Rays rays = kRays[0];
   U node = 0;        // which of view3d::share_nodes the check looks at
+  bool coarser = false;  // by way of the view at half its size
   std::optional<U> from;  // the step of a first view, asked whole, that this one takes its light from
 };
 
@@ -286,7 +287,10 @@ struct World {
       if (n) asked.push_back(Input::of(*n));
     std::vector<Input> shares;
     const auto was = ask->from ? seen_at(*ask->from) : surfaces;
-    auto made = add_shares(b, *desc, was, scenes, ask->from.value_or(ask->step), ask->whole || ask->from);
+    const U first = ask->from.value_or(ask->step);
+    const auto small = ask->coarser ? add_coarser(b, *desc, was, first) : was;
+    auto made = add_shares(b, *desc, small, scenes, first, ask->whole || ask->from, 1, ask->coarser ? 2 : 1);
+    if (ask->coarser) made = add_shares_from_coarser(b, *desc, was, small, made, scenes, first, ask->whole || ask->from);
     if (ask->from) made = add_shares_from_first(b, *desc, surfaces, ask->step, was, made, *ask->from, scenes);
     for (const NodeRef n : made) shares.push_back(Input::of(n));
     b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, asked, shares}));

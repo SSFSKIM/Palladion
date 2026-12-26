@@ -97,7 +97,8 @@ std::size_t answers_bytes(std::size_t chunks);
 struct Was {
   float place[3][4];
   view3d::SurfaceCamera camera;
-  std::uint32_t moves, draws, pad[2];
+  std::uint32_t moves, draws, by;  // by: 1; or 2 where the first is this view at half its size
+  float spread;
   view3d::abi::CopiedPlaces copies;
 };
 static_assert(sizeof(Was) == 48 + 64 + 16 + 80);
@@ -107,6 +108,6 @@ bool copies_moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);
 /// Those twelve, which leave copies where they are: three rows a draw that take a point of its from where it is at `step` to where it is at `from`.
 void put_carries(const scene::Scene3&, std::uint32_t step, std::uint32_t from, std::byte* to);
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3&, std::uint32_t step, std::uint32_t from,
-             std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to);
+             std::span<const std::uint32_t> chunks, const view3d::Copies* copies, std::byte* to, std::uint32_t by = 1);
 
 }  // namespace palladion::render::shadows
