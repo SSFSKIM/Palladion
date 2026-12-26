@@ -184,7 +184,7 @@ float3 litLight<A : IArriving>(Lit* lit, Scattering s, float3 flat, float3 env, 
     AroundLight* glints = (AroundLight*)(uint64_t(shapes) + uint64_t(kLobeTableBytes));
 #endif
 #ifdef VIEW_LAYERS  // of a frame whose light from all round is always here
-    if (s.widthAlong > 0.0) lobe = drawnLobe(s, layers.anisotropy, (DrawnCell*)(glints + ((lit->kinds & kApart) != 0u ? 1 : 0)));
+    if (s.widthAlong > 0.0) lobe = drawnLobe(s, (DrawnCell*)(glints + ((lit->kinds & kApart) != 0u ? 1 : 0)));
     const bool lies = layers.any();
     Over over = (Over)0;
     over.under = 1.0;

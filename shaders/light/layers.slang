@@ -18,6 +18,7 @@ struct Layers {
     float sheenRoughness;       // 0.01 to 1
     float anisotropy;           // 0 to 1
     float3 along;               // the way in which its gloss is drawn out: unit, in the surface as it is shaded
+    float turns;                // of that way over the pixel: the mean of the square of its angle's sine, to a half
     [ForceInline] bool any() { return coat > 0.0 || sheen.x > 0.0 || sheen.y > 0.0 || sheen.z > 0.0; }
 };
 
@@ -25,7 +26,11 @@ struct Layers {
 
 [ForceInline]
 Scattering drawnOut(Scattering s, Layers y) {
-    if (y.anisotropy > 0.0) s.widthAlong = s.width + (1.0 - s.width) * y.anisotropy * y.anisotropy, s.along = y.along;
+    if (y.anisotropy > 0.0) {
+        // Where the way turns within a pixel, as about a pole or a lathe's middle, each width gets of the other's.
+        const float wide = s.width + (1.0 - s.width) * y.anisotropy * y.anisotropy, wide2 = wide * wide, narrow2 = s.width * s.width;
+        s.widthAlong = sqrt(lerp(wide2, narrow2, y.turns)), s.width = sqrt(lerp(narrow2, wide2, y.turns)), s.along = y.along;
+    }
     return s;
 }
 // The table fit_drawn_lobes.py writes, whose docstring says what the numbers are.
@@ -34,7 +39,7 @@ static const uint4 kDrawnCells = uint4(12, 7, 9, 7);
 static const float kDrawnRange = 4.0;
 static const uint kDrawnTableBytes = 12u * 7u * 9u * 7u * 20u;
 // `s` with a widthAlong.
-Lobe drawnLobe(Scattering s, float anisotropy, DrawnCell* table) {
+Lobe drawnLobe(Scattering s, DrawnCell* table) {
     // t towards the eye along the surface, b across, as shapeLobe has them.
     const float nv = min(s.nv, 0.9995), sine = sqrt(1.0 - nv * nv);
     float3 t = s.toEye - s.normal * dot(s.normal, s.toEye);
@@ -42,6 +47,7 @@ Lobe drawnLobe(Scattering s, float anisotropy, DrawnCell* table) {
     t = t2 > 1e-10 ? t * rsqrt(t2) : s.along;
     const float3 b = cross(s.normal, t);
     const float c = dot(s.along, t), d = dot(s.along, b), turned = c * d < 0.0 ? -1.0 : 1.0;
+    const float anisotropy = sqrt(saturate((s.widthAlong - s.width) / max(1.0 - s.width, 1e-6)));
 
     const float4 at = float4(sqrt(nv), atan2(abs(d), abs(c)) * (2.0 / kLampPi), sqrt(s.width), anisotropy) * (float4(kDrawnCells) - 1.0);
     const float4 low = clamp(floor(at), 0.0, float4(kDrawnCells) - 2.0), f = saturate(at - low);
@@ -73,8 +79,8 @@ Lobe drawnLobe(Scattering s, float anisotropy, DrawnCell* table) {
     const float3 v = t * sine + s.normal * nv, h = normalize(v + middle), across = cross(s.normal, s.along);
     const float3 p1 = s.along - h * dot(h, s.along), p2 = across - h * dot(h, across);
     const float3 e1 = 2.0 * (dot(v, p1) * h + dot(v, h) * p1), e2 = 2.0 * (dot(v, p2) * h + dot(v, h) * p2);
-    const float3 half1 = e1 * (1.0 + x[2]) + e2 * (turned * x[3]) + middle * x[4];
-    const float3 half2 = e2 * (s.width + x[5] * s.widthAlong * s.widthAlong) + middle * (turned * x[6] * s.widthAlong);
+    const float3 half1 = e1 * (1.0 + x[2]) + e2 * (turned * x[3]) + middle * (c < 0.0 ? -x[4] : x[4]);
+    const float3 half2 = e2 * (s.width + x[5] * s.widthAlong * s.widthAlong) + middle * ((d < 0.0 ? -x[6] : x[6]) * s.widthAlong);
     o.row0 = cross(half2, middle);
     o.row1 = cross(middle, half1) * s.widthAlong;
     o.row2 = cross(half1, half2) * s.widthAlong;
@@ -184,7 +190,7 @@ float3 layersLight<let KINDS : uint>(Over o, Scattering s, Lamp lamp, PixelOn pi
             one.light = lamp.light, one.cosine = 1.0;
         } else if (isLamp<KINDS>(lamp, kLampRectangle)) {
             Scattering bare = s;
-            bare.diffuse = 0.0;
+            bare.diffuse = 0.0, bare.widthAlong = 0.0;
             one = rectangleLight(bare, o.fibres, lamp.at, lamp.x, lamp.y, (lamp.flags & kLampTwoSided) != 0u, lamp.light);
         } else if (isLamp<KINDS>(lamp, kLampSphere)) {
             BallSeen ball;

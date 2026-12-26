@@ -55,6 +55,7 @@ struct LayersHere {
     float sheenRoughness;
     float anisotropy;
     float3 along;       // the way in which its gloss is drawn out, in the scene
+    float turns;        // Layers.turns
     float3 own;         // the surface's normal before an image leans it, not yet unit; 0 where none does
 };
 static LayersHere sLayers = {};
@@ -67,7 +68,7 @@ Layers layersHeld(float3 normal, float3 own, bool turned) {
     const float3 along = sLayers.along - normal * dot(normal, sLayers.along);
     const float size2 = dot(along, along);
     o.anisotropy = size2 > 1e-8 ? saturate(sLayers.anisotropy) : 0.0;
-    o.along = size2 > 1e-8 ? along * rsqrt(size2) : 0.0;
+    o.along = size2 > 1e-8 ? along * rsqrt(size2) : 0.0, o.turns = sLayers.turns;
     return o;
 }
 #endif
@@ -339,7 +340,13 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
     sLayers.sheen = toLight(sLayers.sheen);
     if (sLayers.anisotropy > 0.0) {  // no way at all is the first one
         const CornerFrame f = cornerFrame(head, t, place, w);
-        if (dot(drawnTo, drawnTo) < 1e-4) drawnTo = float2(1.0, 0.0);
+        // How far the corners' ways turn from this pixel to the next, as an even spread of so wide an angle.
+        const float3 a = cornerTangent(head, t.vertices, t.at.x).xyz, b = cornerTangent(head, t.vertices, t.at.y).xyz, c = cornerTangent(head, t.vertices, t.at.z).xyz;
+        const float3 ax = a * wx.x + b * wx.y + c * wx.z, ay = a * wy.x + b * wy.y + c * wy.z;
+        sLayers.turns = min(max(dot(ax, ax), dot(ay, ay)) * (1.0 / 12.0), 0.5);
+        const float held = dot(drawnTo, drawnTo);  // short where a pixel covers an image's different ways
+        if (held < 1e-4) drawnTo = float2(1.0, 0.0);
+        else sLayers.turns = max(sLayers.turns, saturate(0.98 - held) * 0.5);
         sLayers.along = f.along * (drawnTo.x * cosTurn - drawnTo.y * sinTurn) + cross(f.up, f.along) * (f.side * (drawnTo.x * sinTurn + drawnTo.y * cosTurn));
     }
 #endif

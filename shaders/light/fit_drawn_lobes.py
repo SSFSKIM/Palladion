@@ -21,8 +21,8 @@ That leaves no turn of the two axes free, and the x are smooth.
 A cell holds ten 16-bit numbers: x0 .. x6 as signed fractions of kDrawnRange, the length of the lobe's mean direction, and
 e0 and e1 of fit_lobes.py, what one bounce sends back of an even light with F = 1 and with F = (1 - vh)^5.
 Axes, evenly: sqrt(nv), the angle of T from the eye's side to a quarter turn, roughness sqrt(B), and Anisotropy,
-sqrt((A - B) / (1 - B)). The other quarters are this one's mirror images: x1, x3 and
-x6 change their sign with that of (T . t)(T . b).
+sqrt((A - B) / (1 - B)). The other quarters are this one's mirror images: x1 and x3
+change their sign with that of (T . t)(T . b), x4 with that of T . t and x6 with that of T . b.
 """
 import argparse
 import multiprocessing

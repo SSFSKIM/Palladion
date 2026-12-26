@@ -501,6 +501,62 @@ float3 fluxAbove(float3 c, float3 x, float3 y, float3 h, float3 n) {
     return parallelogramFluxCut(c, x, y, h, n);
 }
 
+#ifdef LAMPS_LAYERS
+// GGX that is drawn out, over the rectangle `c` +- `x` +- `y`: the half vectors of what is seen of it, in the space stretched
+// along the two ways by their widths, where D is the cosine lobe (as drawnOverDisc). Its edges bend on the way there, so each
+// is walked in four; V, the cosine and vh are those of the middle of the light. Within 0.3 % of the streak's top on the mean, and
+// 2 % for a rough gloss beside a near panel, where a lobe fitted to it had streaks of its own that aren't there.
+struct DrawnOutline {
+    float3 along, across, n, v, less;  // the stretched space
+    float3 first, last, sum;
+    [ForceInline]
+    float3 at(float3 p) {
+        const float3 half = normalize(p) + v;
+        return normalize(float3(dot(half, along), dot(half, across), dot(half, n)) * less);
+    }
+    // Twice the vector light of the way from `from` to `to`, by its places less the first: so a small far one keeps its digits.
+    [mutating] void walk(float3 from, float3 to) {
+        for (uint k = 1u; k <= 4u; ++k) {
+            const float3 here = at(lerp(from, to, 0.25 * float(k))), crossed = cross(last, here);
+            const float sine2 = dot(crossed, crossed), cosine = dot(last, here);
+            const float more = cosine > 0.9 ? sine2 * (1.0 / 6.0 + sine2 * (0.075 + sine2 * (0.044642857 + sine2 * 0.030381944)))
+                                            : angleOf(float4(sqrt(sine2)), float4(cosine)).x * rsqrt(max(sine2, 1e-30)) - 1.0;
+            sum += cross(last - first, here - first) + crossed * more;
+            last = here;
+        }
+    }
+};
+float drawnOverRectangle(Scattering s, float3 c, float3 x, float3 y, float3 h, out float vh) {
+    const float3 n = s.normal, across = cross(n, s.along), v = s.toEye + n * (s.nv - dot(n, s.toEye));
+    const float3 corner[4] = { c - x - y, c + x - y, c + x + y, c - x + y };
+    const float high[4] = { h.x - h.y - h.z, h.x + h.y - h.z, h.x + h.y + h.z, h.x - h.y + h.z };
+    DrawnOutline o = (DrawnOutline)0;
+    o.along = s.along, o.across = across, o.n = n, o.v = v, o.less = float3(1.0 / s.widthAlong, 1.0 / s.width, 1.0);
+    float3 start = 0.0, last = 0.0;
+    bool begun = false;
+    for (uint i = 0u; i < 4u; ++i) {
+        const float a = high[i], b = high[(i + 1u) & 3u];
+        if (a <= 0.0 && b <= 0.0) continue;
+        const float3 p = corner[i], q = corner[(i + 1u) & 3u];
+        const float3 from = a <= 0.0 ? lerp(p, q, a / (a - b)) : p, to = b <= 0.0 ? lerp(p, q, a / (a - b)) : q;
+        if (!begun) begun = true, start = from, o.first = o.last = o.at(from);
+        else if (a <= 0.0) o.walk(last, from);  // along the horizon, from where the outline went under it
+        o.walk(from, to);
+        last = to;
+    }
+    vh = 0.0;
+    if (!begun) return 0.0;
+    if (high[0] <= 0.0) o.walk(last, start);
+    const float3 w = o.sum * (o.sum.z < 0.0 ? -1.0 : 1.0);
+    const float3 m = normalize(s.along * (w.x * s.widthAlong) + across * (w.y * s.width) + n * max(w.z, 1e-30));
+    const float nh = max(dot(n, m), 1e-6);
+    vh = saturate(dot(v, m));
+    const float nl = 2.0 * vh * nh - s.nv;
+    if (nl <= 0.0) return 0.0;
+    return min(w.z * (0.5 / kLampPi) * 4.0 * vh * nl * drawnVisible(s, v, s.nv, m * (2.0 * vh) - v, nl) / nh, 1.0);
+}
+#endif
+
 // A rectangle of even luminance, one-sided (light leaves it against cross(x, y)) or two-sided.
 //   Diffuse: exact.
 //   Mirrored: the lobe over the rectangle, exact for the lobe (fit_lobes.py says how near that is to GGX).
@@ -519,6 +575,15 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
     if (any(s.diffuse > 0.0)) {
         o.diffuse = lobe.matte * max(dot(s.normal, fluxAbove(c, x, y, h, s.normal)), 0.0);
     }
+#ifdef LAMPS_LAYERS
+    if (s.widthAlong > 0.0) {
+        float vh;
+        const float back = drawnOverRectangle(s, c, x, y, h, vh);
+        const float g = 1.0 - vh, g2 = g * g;
+        o.mirrored = (s.f0 + (s.f90 - s.f0) * (g2 * g2 * g)) * lobe.bounces * back;
+        return o;
+    }
+#endif
     float3 lc = float3(dot(lobe.row0, c), dot(lobe.row1, c), dot(lobe.row2, c));
     float3 lx = float3(dot(lobe.row0, x), dot(lobe.row1, x), dot(lobe.row2, x));
     float3 ly = float3(dot(lobe.row0, y), dot(lobe.row1, y), dot(lobe.row2, y));
@@ -635,7 +700,11 @@ LampLight ballLight(Scattering s, Lobe lobe, Lamp lamp, PixelOn pixel) {
     o.diffuse = matteOfLamp(lobe.matte) * ballCosine(nl, s2);
     o.mirrored = 0.0;
     // And that of one that the surface's horizon cuts, or nearly: a disc knows no horizon.
+#ifdef LAMPS_LAYERS  // a streak keeps its shape under a ball of any width: to 1 % of its top
+    const float wide = s.widthAlong > 0.0 ? 0.0 : max(smoothstep(kWideFrom, kWideAt, s2), 1.0 - smoothstep(1.0, 1.5, nl / sine));
+#else
     const float wide = max(smoothstep(kWideFrom, kWideAt, s2), 1.0 - smoothstep(1.0, 1.5, nl / sine));
+#endif
     if (wide < 1.0) {
         const float chord2 = 2.0 * s2 / (1.0 + cosine);
         float vh;
