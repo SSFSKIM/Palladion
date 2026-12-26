@@ -28,6 +28,7 @@ struct LampValue {
   std::array<float, 3> at{};         // a Ball's: its middle, view-relative; and in metres
   float radius = 0;
   float angle = 0, softness = 0;     // of the cone about -direction: radians, all of it, and the share of that at its rim
+  float specular = 1, diffuse = 1;   // what the light in glints is times, and what of it lights the matte part (package.fbs LightSpecular)
 };
 
 /// Whether a kind is a lamp: light from somewhere, which can be in shadow; the other kinds come from all round.
@@ -66,11 +67,16 @@ inline constexpr std::size_t kMostSkyCaps = 8;
 /// The sky's radiances at one step; the same three for a constant environment.
 struct SkyValue {
   std::array<float, 3> overhead{}, horizon{}, ground{};
+  /// The three that a surface mirrors where they are others than its matte part gets (package.fbs LightSpecular), and `apart`
+  /// is then 1; else all zeros.
+  std::array<std::array<float, 3>, 3> mirrored{};
+  float apart = 0;
 };
 
-/// A fill's light at one step: the same scene-linear radiance on all sides.
+/// A fill's light at one step: the same scene-linear radiance on all sides. `mirrored` and `apart` as the sky's.
 struct FillValue {
-  std::array<float, 3> color{};
+  std::array<float, 3> color{}, mirrored{};
+  float apart = 0;
 };
 
 /// The most places by which a scene says what its surfaces send on.

@@ -49,7 +49,7 @@ static const uint kMoved = 1u;  // something moves, and `now` holds what it take
 static const uint kOpen = 2u;   // nothing that stands still is in anything's way: there are no key views, and none is needed
 static const uint kParts = 4u;  // the product is what an open surface's light is to be multiplied by, not that light
 static const uint kFront = 8u;  // the nearest see-through surfaces, which are in no key view: all of them ask as what moves does
-static const uint kNoSky = 16u;  // only a fill's light is asked for: what stands past its reach is not looked for, and Opens is told of what it leaves
+static const uint kNoSky = 32u;  // only a fill's light is asked for: what stands past its reach is not looked for, and Opens is told of what it leaves
 static const float4 kWaits = float4(-1, 0, 0, 0), kWaitsMoving = float4(-2, 0, 0, 0), kNoLight = float4(0, 0, 0, -1);
 static const float kOfMoving = 2.0;  // engine.sky_now adds it to the fill's part where it is a moving surface's own light
 

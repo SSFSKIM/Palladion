@@ -137,6 +137,10 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (l->angular_size() != ir::kSunAngularSize) {
       wrong(kLight, "states an angular_size, which a Directional light has and " + name + " has not");
     }
+    if (kind == K::Fill && l->automatic() && n.properties())
+      for (const S::Property* v : *n.properties())
+        if (v->id() == S::PropertyId::LightSpecular || v->id() == S::PropertyId::LightDiffuse)
+          wrong(kLight, "is an automatic Fill that states a part for matte or for mirrored light: what surfaces send on is light as any, which both get alike");
     if (kind == K::Rectangle) {
       if (!(l->width() > 0 && l->height() > 0) || !std::isfinite(l->width()) || !std::isfinite(l->height()))
         wrong(kLight, "is a rectangle whose width and height are not both finite and above 0");

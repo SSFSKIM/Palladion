@@ -400,7 +400,8 @@ AroundLight slabs_of(const ir::SentAround& sent) {
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
                    uint32_t width, uint32_t height, bool darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
-  const bool around = darkened || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
+  const bool apart = lit_apart(s);
+  const bool around = darkened || apart || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
@@ -425,6 +426,18 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       }
     }
     p.around.push_back(a);
+    if (!apart) continue;
+    GlintLight g{};
+    const ir::OpenLight sent = ir::OpenLight::of({}, {}, s.sent.light.at(k), s.sent.places.size());
+    for (size_t c = 0; c < 3; ++c) {
+      g.overhead[c] = a.overhead[c], g.horizon[c] = a.horizon[c], g.ground[c] = a.ground[c], g.fill[c] = a.fill[c];
+      if (sky.apart != 0)
+        for (auto [to, k] : {std::pair{g.overhead, 0}, {g.horizon, 1}, {g.ground, 2}}) to[c] = float(double(sky.mirrored[size_t(k)][c]) * exposure);
+      if (fill.apart != 0) g.fill[c] = float(double(fill.mirrored[c]) * exposure);
+      g.sent[c] = float(sent.level[c] * exposure);
+      for (size_t x = 0; x < 3; ++x) g.along[x][c] = float(sent.slope[x][c] * exposure);
+    }
+    p.glints.push_back(g);
   }
   const uint32_t cards = uint32_t(s.cards.size());
   p.record_count = p.planes() + cards + uint32_t(p.glyphs.size());
@@ -579,17 +592,19 @@ void add_mean_light(PreparedView& p) {
         break;
       }
   p.steps.push_back(mean);
-  if (!p.around.empty()) {
-    using Words = std::array<float, sizeof(AroundLight) / 4>;
-    std::array<double, sizeof(AroundLight) / 4> sum{};
-    for (const AroundLight& a : p.around)
+  const auto add_mean = [&]<class T>(std::vector<T>& of) {
+    if (of.empty()) return;
+    using Words = std::array<float, sizeof(T) / 4>;
+    std::array<double, sizeof(T) / 4> sum{};
+    for (const T& a : of)
       for (size_t k = 0; k < sum.size(); ++k) sum[k] += std::bit_cast<Words>(a)[k];
     Words all;
     for (size_t k = 0; k < sum.size(); ++k) all[k] = float(sum[k] / p.steps3d);
-    AroundLight mean_of = std::bit_cast<AroundLight>(all);
-    std::memcpy(mean_of.middle, p.around[0].middle, offsetof(AroundLight, place) - offsetof(AroundLight, middle));
-    p.around.push_back(mean_of);
-  }
+    T mean_of = std::bit_cast<T>(all);
+    if constexpr (requires { mean_of.place; }) std::memcpy(mean_of.middle, of[0].middle, offsetof(T, place) - offsetof(T, middle));  // no numbers to add
+    of.push_back(mean_of);
+  };
+  add_mean(p.around), add_mean(p.glints);
   p.records.resize(p.records.size() + p.record_count);
   std::copy_n(p.records.begin(), p.record_count, p.records.end() - p.record_count);
 }
@@ -748,6 +763,11 @@ void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<
   }
 }
 
+bool lit_apart(const scene::Scene3& s) {
+  const auto apart = [](const auto& v) { return v.apart != 0; };
+  return std::ranges::any_of(s.sky.values, apart) || std::ranges::any_of(s.fill.values, apart);
+}
+
 abi::Place place_of(const scene::Pose& pose) {
   abi::Place p{};
   for (int c = 0; c < 3; ++c)
@@ -760,7 +780,8 @@ static uint32_t flags_of(const scene::Draw3& d) {
   uint32_t flags = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) |
                    (d.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u) | (d.double_sided ? kFlagDoubleSided : 0u);
   if (scene::shows_sky(d)) flags |= kFlagGlass;  // with kFlagDisplay: light of its own, tier1_scene.slang's kOwnLight
-  for (const scene::SurfaceMap& m : d.maps) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
+  for (const scene::SurfaceMap& m : d.maps)
+    if (m.kind <= schema::SurfaceMapKind::Cut) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
   return says_more(d) ? flags | kFlagMore : flags;
 }
 // Beside a chunk's run.
@@ -778,7 +799,7 @@ abi::Look look_of(const scene::Draw3& d) {
   std::copy_n(mat.emission.data(), 3, l.emission);
   if (!emission_turns_at_pixel(flags_of(d))) ir::turn_to_light(l.emission);  // none of what is shown as it is
   l.emission[3] = mat.roughness;
-  l.params[0] = mat.metalness;
+  l.params[0] = mat.metalness, l.params[3] = mat.specular - 1;
   l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
   return l;
 }

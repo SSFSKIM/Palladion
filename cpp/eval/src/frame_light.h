@@ -137,7 +137,8 @@ class LightSteps {
         lamps_.push_back({i, {}});
       else
         around_.push_back(i), alone_ = alone_ && kind == Kind::Fill && e.nodes[i].automatic, automatic_ = automatic_ || (kind == Kind::Fill && e.nodes[i].automatic),
-        sky_sends_ = sky_sends_ || (kind != Kind::Fill && e.nodes[i].casts_shadows);
+        sky_sends_ = sky_sends_ || (kind != Kind::Fill && e.nodes[i].casts_shadows),
+        parted_ = parted_ || e.nodes[i].parted || e.nodes[i].track[std::size_t(P::LightSpecular)] >= 0 || e.nodes[i].track[std::size_t(P::LightDiffuse)] >= 0;
     if (!e.sent) return;
     for (const SentLight::Light& l : e.sent->lights)
       if (l.of == SentLight::Of::Lamp) from_.push_back(std::size_t(std::ranges::find(lamps_, l.node, &Lamp::node) - lamps_.begin()));
@@ -172,9 +173,10 @@ class LightSteps {
       const double strength = n[sun ? P::Illuminance : P::Power][0];
       ir::LampValue v;
       for (std::size_t k = 0; k < 3; ++k) v.color[k] = float(color[k]);
-      v.strength = float(strength);
+      const double diffuse = part(n, P::LightDiffuse);
+      v.strength = float(strength), v.specular = float(part(n, P::LightSpecular)), v.diffuse = float(diffuse);
       auto& mine = given[lamp++];
-      if (!n.visible || !(v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0)) {
+      if (!n.visible || (v.specular == 0 && v.diffuse == 0) || !(v.color[0] * v.strength != 0 || v.color[1] * v.strength != 0 || v.color[2] * v.strength != 0)) {
         steps.push_back({});
         continue;
       }
@@ -190,55 +192,71 @@ class LightSteps {
       } else {
         for (std::size_t k = 0; k < 16; ++k) v.place[k] = float(k >= 12 && k < 15 ? m[k] - origin[k - 12] : m[k]);
       }
-      mine = {color[0] * strength, color[1] * strength, color[2] * strength};
+      mine = {color[0] * strength * diffuse, color[1] * strength * diffuse, color[2] * strength * diffuse};  // what a surface sends on is what its matte part got
       if (sun) suns += ir::light_luminance(mine);
       steps.push_back(v);
     }
     ir::PictureValue seen;
-    std::array<double, 3> even{}, horizon{}, ground{}, fill{};  // even: all round, or overhead under a Sky
+    // What comes from all round: `even` all round, or overhead under a Sky. The matte part's and what is mirrored, which a light's
+    // own factors tell apart.
+    struct Round {
+      std::array<double, 3> even{}, horizon{}, ground{}, fill{};
+    };
+    Round matte, glints;
     for (const std::uint32_t i : around_) {
       const EvaluatedNode& n = node(i);
       if (!n.visible) continue;
       const NodePrep& p = e_.nodes[i];
       const double strength = n[P::Illuminance][0];
+      const std::pair<Round*, double> parts[] = {{&matte, part(n, P::LightDiffuse)}, {&glints, part(n, P::LightSpecular)}};
       if (p.sky_image) {
         for (std::size_t k = 0; k < 3; ++k) seen.color[k] = float(n[P::LightColor][k] * strength);
         if (!p.sky_image->seen && seen.color == std::array<float, 3>{}) continue;  // one that is seen is black there, and no background
         const auto turn = turn_of(world(i));
         for (std::size_t k = 0; k < 9; ++k) seen.turn[k] = turn ? float((*turn)[k]) : std::numeric_limits<float>::quiet_NaN();  // refused with the frame
         const auto [overhead, level, below] = as_sky(p.sky_image->parts, turn.value_or(std::array<double, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1}));
-        const auto add = [&](std::array<double, 3>& to, std::array<double, 3> part) {  // the picture's by the colour, both as they are stated
+        const auto add = [&](std::array<double, 3> Round::*to, std::array<double, 3> part) {  // the picture's by the colour, both as they are stated
           for (std::size_t k = 0; k < 3; ++k) part[k] *= n[P::LightColor][k] * strength;
           part = ir::to_light(part);
-          for (std::size_t k = 0; k < 3; ++k) to[k] += part[k];
+          for (const auto& [of, times] : parts)
+            for (std::size_t k = 0; k < 3; ++k) (of->*to)[k] += part[k] * times;
         };
-        add(even, overhead), add(horizon, level), add(ground, below);
+        add(&Round::even, overhead), add(&Round::horizon, level), add(&Round::ground, below);
         continue;
       }
-      const auto add = [&](std::array<double, 3>& to, P property) {
+      const auto add = [&](std::array<double, 3> Round::*to, P property) {
         const auto color = light_of(n, property);
-        for (std::size_t k = 0; k < 3; ++k) to[k] = to[k] + color[k] * strength;
+        for (const auto& [of, times] : parts)
+          for (std::size_t k = 0; k < 3; ++k) (of->*to)[k] += color[k] * strength * times;
       };
       if (p.light == Kind::Fill && p.automatic) {
         scale = strength;
       } else if (p.light == Kind::Fill) {
-        add(fill, P::LightColor);
+        add(&Round::fill, P::LightColor);
       } else {
-        add(even, P::LightColor);
-        if (p.light == Kind::Sky) add(horizon, P::HorizonColor), add(ground, P::GroundColor);
-        else add(horizon, P::LightColor), add(ground, P::LightColor);
+        add(&Round::even, P::LightColor);
+        if (p.light == Kind::Sky) add(&Round::horizon, P::HorizonColor), add(&Round::ground, P::GroundColor);
+        else add(&Round::horizon, P::LightColor), add(&Round::ground, P::LightColor);
       }
     }
-    given[lamp] = even, given[lamp + 1] = horizon, given[lamp + 2] = ground, given[lamp + 3] = {1, 1, 1};
+    given[lamp] = matte.even, given[lamp + 1] = matte.horizon, given[lamp + 2] = matte.ground, given[lamp + 3] = {1, 1, 1};
     if (automatic_ && alone_)
       for (std::size_t k = 0; k < 3; ++k) given[lamp + 4][k] = kDaylight * suns / std::numbers::pi * ir::to_light(kDaylightColor)[k];
     if (e_.sent) send(time, given, scale);
     else  // nothing was seen that sends any on or darkens
-      for (std::size_t k = 0; k < 3; ++k) fill[k] += scale * given[lamp + 4][k];
+      for (Round* of : {&matte, &glints})
+        for (std::size_t k = 0; k < 3; ++k) of->fill[k] += scale * given[lamp + 4][k];
     origin_ = origin;  // the same at every step
     const auto f32 = [](const std::array<double, 3>& v) { return std::array<float, 3>{float(v[0]), float(v[1]), float(v[2])}; };
-    sky_.push_back({f32(even), f32(horizon), f32(ground)});
-    fill_.push_back({f32(fill)});
+    ir::SkyValue sky{f32(matte.even), f32(matte.horizon), f32(matte.ground), {f32(glints.even), f32(glints.horizon), f32(glints.ground)}, 1};
+    ir::FillValue fill{f32(matte.fill), f32(glints.fill), 1};
+    // Told apart at every step of a scene that states such a factor, and not only where it is no 1: a frame is drawn another way
+    // for it, whose rounding would show where the factor starts to move.
+    const auto none = [](const auto&... parts) { return ((parts == std::array<float, 3>{}) && ...); };
+    if (!parted_) sky.mirrored = {}, sky.apart = 0, fill.mirrored = {}, fill.apart = 0;
+    if (none(sky.overhead, sky.horizon, sky.ground, sky.mirrored[0], sky.mirrored[1], sky.mirrored[2])) sky = {};
+    if (none(fill.color, fill.mirrored)) fill = {};
+    sky_.push_back(sky), fill_.push_back(fill);
     picture_.push_back(seen);
   }
 
@@ -285,6 +303,8 @@ class LightSteps {
  private:
   using Kind = schema::LightKind;
   using P = schema::PropertyId;
+  /// LightDiffuse or LightSpecular as it counts: below 0 as 0.
+  static double part(const EvaluatedNode& n, P id) { return std::max(n[id][0], 0.0); }
   /// What a light's colour is as light.
   static std::array<double, 3> light_of(const EvaluatedNode& n, P property) { return ir::to_light(std::array<double, 3>{n[property][0], n[property][1], n[property][2]}); }
   /// The measured numbers (package.fbs SentLight) at `time`, of all lights together.
@@ -330,6 +350,7 @@ class LightSteps {
   std::vector<std::array<double, 3>> shining_;    // and how each does in the frame
   std::vector<std::size_t> from_;  // of each measured light, which of a step's lights it is of
   std::array<double, 3> origin_{};
+  bool parted_ = false;     // one has factors of its own for the matte and the mirrored part
   std::vector<ir::SkyValue> sky_;
   std::vector<ir::FillValue> fill_;
   std::vector<ir::SentValue> sent_;
