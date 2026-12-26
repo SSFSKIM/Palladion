@@ -34,7 +34,7 @@ from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 
-from .composition import _called, _reads_live
+from .composition import _called, _is_live, _reads_live
 from .presence import _read_targets, _subtree
 from .view import carry_marks
 
@@ -117,8 +117,7 @@ def goes_by(exprs) -> bool:
         return False
     for seed in range(2):
         some, other = _Some(seed), _Some(seed + 2)
-        a, b = (_numbers(exprs, lambda e, live=live: (live if e.op == X.Op.Time or e.op == X.Op.Read and not (
-            e.owner.captured) else some).leaf(e)) for live in (some, other))
+        a, b = (_numbers(exprs, lambda e, live=live: (live if _is_live(e) else some).leaf(e)) for live in (some, other))
         if _apart(a, b).any():
             return True
     return False
