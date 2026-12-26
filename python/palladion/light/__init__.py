@@ -1009,7 +1009,7 @@ def _turn_lamps(core, node, paint: FormPaint, made: dict) -> None:
             by.node.add(own := FormLamp(far=lamp.far))
             own.translation, own.gain, own.fill_color = place, lamp.read("gain"), lamp.fill_color
             if not lamp.far:
-                own.reach = lamp.read("reach") / by._size_seen()
+                own.reach = lamp.read("reach") / by._size_seen() * by._lamp_farther()
             bring(core.root, by.node, own)
             made[key] = own
         light.lamp = made[key]
