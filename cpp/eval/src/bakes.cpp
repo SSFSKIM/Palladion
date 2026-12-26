@@ -1,11 +1,15 @@
 #include "palladion/eval/bakes.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <deque>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "own_time.h"
 #include "palladion/eval/reads.h"
 
 namespace palladion::eval {
@@ -143,6 +147,105 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       } else {
         wrong(which + "something that it doesn't know");
       }
+    }
+  }
+  return ok;
+}
+
+bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const ReadGraph& order, ir::Diagnostics& d) {
+  using K = EvalStep::Kind;
+  using P = S::PropertyId;
+  const S::Composition& comp = *pkg.composition();
+  const auto& nodes = *comp.nodes();
+  if (order.waits.empty()) return true;  // nothing reads anything
+  std::map<std::uint32_t, std::uint32_t> given;  // what is worked out, and by which run
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (const S::Bake* b = nodes.Get(i)->kind_as_Bake())
+      for (const std::uint32_t g : *b->gives()) given[g] = i;
+  if (given.empty()) return true;
+  const ValueRoots roots(comp);
+  const std::vector<char> reading = reading_nodes(graph);
+  const TimeDomains times = TimeDomains::of_composition(comp);
+  const auto called = [&](std::uint32_t i) {
+    const S::Node& n = *nodes.Get(i);
+    return (n.type_name() ? n.type_name()->str() : std::string(S::EnumNameNodeKind(n.kind_type()))) + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + ")";
+  };
+  bool ok = true;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    const S::Bake* b = nodes.Get(i)->kind_as_Bake();
+    if (!b) continue;
+    std::map<std::uint32_t, std::int64_t> from;  // of each step that is needed, what needs it; -1 - k: the run itself, as `asked[k]` says
+    std::deque<std::uint32_t> next;
+    std::vector<std::string> asked;
+    const auto need = [&](std::uint32_t step, std::int64_t by) {
+      if (from.try_emplace(step, by).second) next.push_back(step);
+    };
+    const auto need_reads = [&](std::span<const std::uint32_t> of, std::int64_t by) {  // those that a clip takes once, too
+      for (const std::uint32_t r : reads_of(graph, of, reading))
+        for (const std::uint32_t step : order.read_steps[r]) need(step, by);
+    };
+    const auto ask = [&](std::uint32_t node, K kind, P id = {}) {
+      asked.push_back(kind == K::Property ? std::string("the ") + S::EnumNamePropertyId(id) + " of " + called(node)
+                      : kind == K::Transform ? "where " + called(node) + " is"
+                      : kind == K::Geometry  ? "the shape of " + called(node)
+                                             : "whether " + called(node) + " is there");
+      need(order.position[step_index(node, kind, id)], -std::int64_t(asked.size()));
+      std::vector<std::uint32_t> time;
+      times.add_times(comp, node, time);
+      asked.push_back("the time of " + called(node));
+      need_reads(time, -std::int64_t(asked.size()));
+    };
+    const auto surface = [&](std::uint32_t node) {
+      ask(node, K::Transform);
+      if (nodes.Get(node)->kind_as_Surface()->source_as_ParametricSurface()) ask(node, K::Geometry);
+      else ask(node, K::Property, P::SampleTime);
+    };
+    ask(b->space() < nodes.size() ? b->space() : b->gives()->Get(0), K::Transform);
+    for (std::uint32_t k = 0; b->reads() && k < b->reads()->size(); ++k) {
+      const S::BakeRead& r = *b->reads()->Get(k);
+      if (const S::BakeWind* w = r.what_as_BakeWind()) {
+        ask(w->node(), K::Property, P::Velocity), ask(w->node(), K::Property, P::Gusts), ask(w->node(), K::Paint);
+      } else if (const S::BakePin* p = r.what_as_BakePin()) {
+        ask(p->node(), K::Property, P::Strength), ask(p->node(), K::Property, P::Slack);
+        if (p->with() < nodes.size()) ask(p->with(), K::Transform);
+      } else if (const S::BakeBody* q = r.what_as_BakeBody()) {
+        surface(q->node());
+      } else if (const S::BakeVent* v = r.what_as_BakeVent()) {
+        for (const P id : {P::Velocity, P::Outward, P::Strength, P::Heat}) ask(v->node(), K::Property, id);
+        ask(v->node(), K::Transform), ask(v->node(), K::Paint);
+        for (std::uint32_t j = 0; v->of() && j < v->of()->size(); ++j) surface(v->of()->Get(j));
+      }
+    }
+    while (!next.empty()) {
+      const std::uint32_t at = next.front();
+      next.pop_front();
+      const EvalStep& step = order.order[at];
+      const auto of = step.kind == K::Geometry ? given.find(step.node) : given.end();
+      if (of == given.end()) {
+        for (const std::uint32_t w : order.waits[at]) need(w, at);
+        if (step.kind == K::Property) need_reads(roots.property(step.node, step.property), at);
+        if (step.kind == K::Geometry) need_reads(roots.geometry(step.node), at);
+        continue;
+      }
+      std::string way;
+      std::set<std::uint32_t> named{step.node};
+      std::int64_t by = from.at(at);
+      for (; by >= 0; by = from.at(std::uint32_t(by)))
+        if (const std::uint32_t n = order.order[std::size_t(by)].node; named.insert(n).second) way = called(n) + (way.empty() ? "" : ", " + way);
+      const bool own = of->second == i;
+      ir::Diagnostic& x = d.add(own ? ir::code("BAKE_INVALID") : ir::code("BAKE_NOT_DONE_YET"),
+                                called(b->gives()->Get(0)) + " is worked out from " + asked[std::size_t(-1 - by)] + ", which goes by how large " + called(step.node) + " is and where" +
+                                    (way.empty() ? "" : " (by way of " + way + ")") +
+                                    (own ? ": the two would wait for each other. Say it by something that the simulation doesn't move"
+                                         : ", and that is worked out itself: one simulation that goes by another's is not done yet"));
+      const S::Node& n = *nodes.Get(i);
+      x.node_id = n.id();
+      if (const auto* p = n.provenance()) {
+        if (p->file()) x.file = p->file()->str();
+        x.line = p->line();
+      }
+      ok = false;
+      break;
     }
   }
   return ok;

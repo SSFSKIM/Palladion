@@ -39,20 +39,32 @@ struct Entry {
 
 /// The store's list of one start: a file that only grows, <blobs>/runs/<two digits>/<the start's name>. It holds every step ever
 /// worked out from that start, by name, so an edit adds what follows it and an edit that is taken back finds what was there.
-/// A record is written after the blobs that it names, and one that was cut short is none. Of two records of one name the later
-/// holds.
+/// A record is written after the blobs that it names, and one that was cut short is none. Of two records of one name the first
+/// holds; a later one of the same samples may add the state that it lacks, and nothing else.
+///
+/// Whoever works on a start holds its list (`hold`) from before he looks where it ends until his last record is written, so each
+/// moment goes on from the one before it that is there, whichever cards and drivers have a hand in it. Reading holds nobody up.
+/// Throws std::runtime_error where the file is there and can't be read or written.
 class List {
  public:
   List(const std::filesystem::path& blobs, const ir::Hash& start);
+  ~List() { release(); }
+  List(const List&) = delete;
+  List& operator=(const List&) = delete;
+  /// Waits until nobody else holds it, and reads what they have added. False: `stop` was true meanwhile. A second hold by this one is none.
+  bool hold(const Stop& stop);
+  void release();
   const Entry* find(const ir::Hash& name) const;
   /// The moments from 0 on that are there one after another.
   std::uint32_t reach(const Names& names) const;
-  void add(const Entry& entry);  // throws std::runtime_error where it can't be written
+  void add(const Entry& entry);  // holds it for so long where nobody does
   const std::filesystem::path& file() const { return file_; }
 
  private:
-  void read();
+  void read(int fd);
+  bool take(Entry entry);   // whether that said anything new
   std::filesystem::path file_;
+  int held_ = -1;           // the file, while this one holds it
   std::uint64_t good_ = 0;  // how far the file is whole
   std::map<ir::Hash, Entry> entries_;
 };
@@ -72,11 +84,13 @@ struct Progress {
   std::uint32_t slept = 0;      // of those without the solver, since all lay still
   std::uint32_t repeated = 0;   // steps worked out a second time after a kept state
   std::uint32_t differed = 0;   // of those, whose samples were not those in the list
+  bool waited = false;          // somebody else is at work on this start, and `stop` was true before he was done
   bool whole = false;
 };
 
 /// Works a run out from where its list ends, until it is whole or `stop` says so, and leaves a kept state at the end of what it
-/// did. The solver, which may be one that was at work on this run before, is brought to where the list ends.
+/// did. The solver, which may be one that was at work on this run before, is brought to where the list ends. Where somebody else
+/// is at work on the same start, it waits and goes on from what he leaves.
 class Runner {
  public:
   Runner(const Plan& plan, const Names& names, Store store, std::string machine);
@@ -90,7 +104,7 @@ class Runner {
   const Store store_;
   const std::string machine_;
   std::unique_ptr<Solver> solver_;
-  std::uint32_t at_ = 0;  // the moment that the solver's state is
+  std::int64_t at_ = -1;  // the moment that the solver's state is; -1: it has only begun, and nobody asked for its samples at 0 yet
 };
 
 }  // namespace palladion::sim

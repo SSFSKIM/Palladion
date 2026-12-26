@@ -4,7 +4,7 @@ samples are. Here a scene's cloths and smokes become what a package says of them
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -88,6 +88,11 @@ class Vent(Tracker):
     def __init__(self, *, form: str = "disc", size=(1.0, 1.0, 1.0), unrest: float = .25, of: tuple[Node, ...] | None = None, **kw):
         super().__init__(**kw)
         self.form, self.size, self.unrest, self.of = self.FORMS[form], tuple(map(float, size)), float(unrest), of
+
+
+def among(said: Cloth | Smoke, made: dict) -> Cloth | Smoke:
+    """The same of a copy: what was copied with it, `made` by the original's id, is what it touches."""
+    return replace(said, touches=tuple(made.get(id(q), q) for q in said.touches))
 
 
 @dataclass(frozen=True)

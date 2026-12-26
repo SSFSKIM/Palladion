@@ -18,6 +18,7 @@
 #include "palladion/ir/shape_block.h"
 #include "palladion/sim/cloth.h"
 #include "palladion/sim/gas.h"
+#include "palladion/daemon/jobs/points_text.h"
 
 namespace palladion::daemon::jobs::detail {
 
@@ -38,6 +39,12 @@ struct Refused : std::runtime_error {
 std::string called(const S::Composition& c, std::uint32_t i) {
   const S::Node& n = *c.nodes()->Get(i);
   return (n.type_name() ? n.type_name()->str() : std::string(S::EnumNameNodeKind(n.kind_type()))) + (n.key() ? "[" + n.key()->str() + "]" : "");
+}
+bool worked_out(const S::Composition& c, std::uint32_t node) {  // by a run
+  return std::ranges::any_of(*c.nodes(), [&](const S::Node* n) {
+    const S::Bake* b = n->kind_as_Bake();
+    return b && b->gives() && std::ranges::find(*b->gives(), node) != b->gives()->end();
+  });
 }
 
 // ---- The scene at the moments of a run -----------------------------------------------------------------------------------
@@ -116,21 +123,22 @@ bool alike(const Mat4& a, const Mat4& b) {
 }
 // What two sums of the same things give may differ in their last bits, and a run's name hangs on every bit: so a place counts to
 // some 60 millionths of a millimetre, and a speed to as little a second.
-double held(double v, double grain) { return std::nearbyint(v / grain) * grain; }
+double held(double v, double grain) { return std::nearbyint(v / grain) * grain + 0.; }  // one zero, not two
 constexpr double kPlace = 1. / (1 << 24), kRate = 1. / (1 << 16);
 
 // What a run asks of the scene at one instant.
 struct Seen {
   std::vector<Mat4> world;                    // of each node asked for, in metres
   std::vector<std::array<double, 4>> values;  // of each property asked for
-  std::vector<double> there;                  // of each node asked after: 0 hidden, 1 there, and between them as it fades
+  std::vector<double> there;                  // of each wind: 0 hidden, 1 there, and between them as it fades
+  std::vector<char> shown;                    // of each vent, whether it is there, however faint
   std::vector<std::vector<double>> formulas;  // of each surface asked for, what its points hang on
 };
 class Times {
  public:
   Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values, std::vector<std::uint32_t> there,
-        std::vector<std::uint32_t> formulas, const S::Bake& run)
-      : e_(e), as_(run.gives()->Get(0)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), formulas_(std::move(formulas)) {}
+        std::vector<std::uint32_t> shown, std::vector<std::uint32_t> formulas, const S::Bake& run)
+      : e_(e), as_(run.gives()->Get(0)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), shown_(std::move(shown)), formulas_(std::move(formulas)) {}
   void want(std::int64_t t) { at_.try_emplace(t); }
   void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
@@ -147,7 +155,8 @@ class Times {
         }
         for (const auto& [n, p] : values_) all[i]->second.values.push_back(s.nodes[n][p]);
         for (const std::uint32_t n : there_) all[i]->second.there.push_back(s.nodes[n].visible ? std::clamp(s.nodes[n].opacity, 0., 1.) : 0);
-        for (const std::uint32_t n : formulas_) all[i]->second.formulas.push_back(e_.surface_inputs(n, s));
+        for (const std::uint32_t n : shown_) all[i]->second.shown.push_back(s.nodes[n].visible);
+        for (const std::uint32_t n : formulas_) all[i]->second.formulas.push_back(e_.surface_points_inputs(n, s));
       }
     };
     std::vector<std::thread> beside;
@@ -158,6 +167,12 @@ class Times {
   }
   const Seen& operator[](std::int64_t t) const { return at_.at(t); }
   const std::map<std::int64_t, Seen>& all() const { return at_; }
+  /// Of node `i` of those asked for, whether until `last` it is ever elsewhere than at `first`: also where it is back at each end of a step.
+  bool goes(std::size_t i, std::int64_t first, std::int64_t last) const {
+    if (e_.stands_still(nodes_[i])) return false;
+    const auto from = at_.find(first);
+    return std::any_of(from, at_.upper_bound(last), [&](const auto& m) { return !alike(m.second.world[i], from->second.world[i]); });
+  }
 
  private:
   const eval::SceneEvaluator& e_;
@@ -165,7 +180,7 @@ class Times {
   const double metres_;
   const std::vector<std::uint32_t> nodes_;
   const std::vector<std::pair<std::uint32_t, S::PropertyId>> values_;
-  const std::vector<std::uint32_t> there_, formulas_;
+  const std::vector<std::uint32_t> there_, shown_, formulas_;
   std::map<std::int64_t, Seen> at_;
 };
 
@@ -380,7 +395,7 @@ struct Moment {
 /// Its points in its own units, and what they change by a second.
 void points_of(const Setup& u, const Bent& b, const Moment& m, std::vector<V3>& at, std::vector<V3>* speed) {
   if (!b.mesh) {
-    const auto points = [&](std::int64_t t) { return u.evaluator.surface_points(b.node, u.evaluator.evaluate(t)); };
+    const auto points = [&](std::int64_t t) { return u.evaluator.surface_points(b.node, u.evaluator.evaluate_as(u.bake.gives()->Get(0), t)); };  // at the time that names them (Times::look)
     const std::vector<double> here = points(m.at), there = speed && m.beside != m.at ? points(m.beside) : here;
     at.resize(here.size() / 3);
     if (speed) speed->assign(at.size(), V3{});
@@ -398,7 +413,7 @@ void points_of(const Setup& u, const Bent& b, const Moment& m, std::vector<V3>& 
     std::ranges::copy(*package.blobs()->Get(b.mesh->samples()->Get(k)->points())->digest()->bytes(), id.bytes.begin());
     ir::Blobs::Held file;
     try {
-      file = u.blobs.open(id, false);
+      file = u.blobs.open(id);  // whole, for what is made of it is kept under its name
     } catch (const std::runtime_error& e) {
       throw Refused(ir::code("LOCK_BLOB_MISSING"), "touches " + called(u.comp, b.node) + ", whose points can't be read: " + e.what());
     }
@@ -567,9 +582,8 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     Bent k;
     k.node = bodies[q], k.body = q, k.mesh = s.source_as_SampledMesh();
     if (k.mesh) {
-      for (const S::Node* n : *u.comp.nodes())
-        if (const S::Bake* other = n->kind_as_Bake(); other && other->gives() && std::ranges::find(*other->gives(), bodies[q]) != other->gives()->end())
-          not_yet("touches " + called(u.comp, bodies[q]) + ", which is worked out itself; two that act on each other are not done yet");
+      if (worked_out(u.comp, bodies[q]))
+        not_yet("touches " + called(u.comp, bodies[q]) + ", which is worked out itself; two that act on each other are not done yet");
       k.asked = values.size(), values.push_back({bodies[q], S::PropertyId::SampleTime});
     } else if (s.source_as_ParametricSurface()) {
       k.asked = formulas.size(), formulas.push_back(bodies[q]);
@@ -579,21 +593,18 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     bent.push_back(std::move(k));
   }
 
-  Times see(u.evaluator, nodes, values, winds, formulas, b);
+  Times see(u.evaluator, nodes, values, winds, {}, formulas, b);
   const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
   for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
   const std::vector<std::int64_t> frames = Sums::frames(u.evaluator.grid(), before, after_all);
   if (!winds.empty())
     for (const std::int64_t t : frames) see.want(t);
-  see.look();
   // How fast what moves goes where a step begins and where it ends.
-  std::vector<char> goes(nodes.size(), 0);
-  for (std::size_t i = 0; i < nodes.size(); ++i)
-    for (std::uint32_t n = 1; n <= u.last() && !goes[i]; ++n) goes[i] = !alike(see[u.moment(n)].world[i], see[before].world[i]);
-  if (!bent.empty() || std::ranges::any_of(goes, [](char g) { return g != 0; })) {
+  if (!bent.empty() || std::ranges::any_of(nodes, [&](std::uint32_t n) { return !u.evaluator.stands_still(n); }))
     for (std::uint32_t n = 0; n < u.last(); ++n) see.want(u.moment(n) + little), see.want(u.moment(n + 1) - little);
-    see.look();
-  }
+  see.look();
+  std::vector<char> goes(nodes.size(), 0);
+  for (std::size_t i = 0; i < nodes.size(); ++i) goes[i] = see.goes(i, before, after_all);
 
   // The space that the cloth lies in, in metres. What is drawn of it is scaled with it, so its size has to stay.
   const bool sails = space == 0 && goes[0];
@@ -723,21 +734,22 @@ std::unique_ptr<sim::Plan> cloth_run(const Setup& u, const S::ClothSolver& solve
     }
     Bent& k = bent[next++];
     const bool bends = k.mesh ? k.mesh->samples()->size() > 1 : !see[before].formulas[k.asked].empty();
-    for (std::uint32_t i = 0; i <= (bends ? std::min(8u, u.last()) : 0); ++i) {
-      const std::int64_t t = u.moment(std::uint32_t(std::uint64_t(u.last()) * i / std::min(8u, u.last())));
+    const std::uint32_t looks = std::min(8u, u.last());
+    for (std::uint32_t i = 0; i <= (bends ? looks : 0); ++i) {
+      const std::int64_t t = u.moment(std::uint32_t(std::uint64_t(u.last()) * i / std::max(looks, 1u)));
       points_of(u, k, moment(k, t, t, false), skin.at.emplace_back(), nullptr);
     }
     cloth.bodies.push_back(body_of(called(u.comp, bodies[q]), skin, to, bends, picks));
     k.to = to, k.picks = std::move(picks);
     const auto add = [&](const void* p, std::size_t n) { k.about.insert(k.about.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
-    add(k.to.data(), sizeof k.to), add(k.picks.data(), k.picks.size() * 4);
+    add(kPointsText, sizeof kPointsText), add(k.to.data(), sizeof k.to), add(k.picks.data(), k.picks.size() * 4);
     if (k.mesh) {
       const std::int64_t of[2] = {k.mesh->sample_step(), std::int64_t(k.mesh->between())};
       add(of, sizeof of);
     } else {
       const S::ParametricSurface& f = *u.comp.nodes()->Get(k.node)->kind_as_Surface()->source_as_ParametricSurface();
       const double of[6] = {f.u_min(), f.u_max(), f.v_min(), f.v_max(), double(f.u_samples()), double(f.v_samples())};
-      add(of, sizeof of), add(u.evaluator.evaluate(before).nodes[k.node].geometry.resource.bytes.data(), 32);
+      add(of, sizeof of), add(u.evaluator.surface_function(k.node).bytes.data(), 32);
     }
   }
   std::erase_if(bent, [&](const Bent& k) { return !cloth.bodies[k.body].bends; });
@@ -901,33 +913,33 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
   if (things.size() > 32) not_yet("comes out of or goes round " + std::to_string(things.size()) + " things; there may be 32. Name those that are near it");
   for (const Thing& t : things) nodes.push_back(t.node);
   std::vector<std::pair<std::uint32_t, S::PropertyId>> values;
-  std::vector<std::uint32_t> there = winds;
+  std::vector<std::uint32_t> vents;
   for (const std::uint32_t w : winds) values.push_back({w, S::PropertyId::Velocity}), values.push_back({w, S::PropertyId::Gusts});
   const std::size_t first_vent = values.size();
   for (Out& o : outs) {
     for (const S::PropertyId p : {S::PropertyId::Velocity, S::PropertyId::Outward, S::PropertyId::Strength, S::PropertyId::Heat}) values.push_back({o.vent, p});
-    there.push_back(o.vent), o.at = nodes.size(), nodes.push_back(o.vent);
+    vents.push_back(o.vent), o.at = nodes.size(), nodes.push_back(o.vent);
   }
   std::vector<std::uint32_t> formulas;
   std::vector<std::size_t> asked(things.size(), 0);
-  for (std::size_t k = 0; k < things.size(); ++k)
-    if (const S::Surface* s = u.comp.nodes()->Get(things[k].node)->kind_as_Surface(); s && s->source_as_ParametricSurface()) asked[k] = formulas.size(), formulas.push_back(things[k].node);
+  for (std::size_t k = 0; k < things.size(); ++k) {
+    const S::Surface* s = u.comp.nodes()->Get(things[k].node)->kind_as_Surface();
+    if (s && s->source_as_ParametricSurface()) asked[k] = formulas.size(), formulas.push_back(things[k].node);
+    if (s && s->source_as_SampledMesh() && worked_out(u.comp, things[k].node)) not_yet("comes out of or goes round " + called(u.comp, things[k].node) + ", which is worked out itself; two that act on each other are not done yet");
+  }
 
-  Times see(u.evaluator, nodes, values, there, formulas, b);
+  Times see(u.evaluator, nodes, values, winds, vents, formulas, b);
   const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
   const std::vector<std::int64_t> frames = Sums::frames(u.evaluator.grid(), before, after_all);
   for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
   for (const std::int64_t t : frames) see.want(t);
   for (const Out& o : outs)
     for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n) + o.ahead);
+  if (!formulas.empty() || std::ranges::any_of(nodes, [&](std::uint32_t n) { return !u.evaluator.stands_still(n); }))
+    for (std::uint32_t n = 0; n < u.last(); ++n) see.want(u.moment(n) + little), see.want(u.moment(n + 1) - little);
   see.look();
   std::vector<char> goes(nodes.size(), 0);
-  for (std::size_t i = 0; i < nodes.size(); ++i)
-    for (std::uint32_t n = 1; n <= u.last() && !goes[i]; ++n) goes[i] = !alike(see[u.moment(n)].world[i], see[before].world[i]);
-  if (std::ranges::any_of(goes, [](char g) { return g != 0; })) {
-    for (std::uint32_t n = 0; n < u.last(); ++n) see.want(u.moment(n) + little), see.want(u.moment(n + 1) - little);
-    see.look();
-  }
+  for (std::size_t i = 0; i < nodes.size(); ++i) goes[i] = see.goes(i, before, after_all);
 
   // The shapes, a surface's as it is when the run begins, which its poses then move.
   std::vector<Mat4> from_start(things.size(), Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
@@ -995,6 +1007,17 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
     out_so_far.emplace_back(frames, [&, o, least](std::int64_t t) { return Four{std::max(least, length(blows(o, t)) + std::abs(value(o, 1, t)[0])), 0, 0, 0}; });
   }
   const Winds air(u.comp, see, winds, frames);
+  // Of each vent, from when to when it is on before it is there: up to where it first is, without a break.
+  std::vector<std::pair<std::int64_t, std::int64_t>> early;
+  for (std::size_t o = 0; o < outs.size(); ++o) {
+    std::int64_t first = before;
+    for (auto m = see.all().lower_bound(before); m != see.all().end(); ++m)
+      if (m->second.shown[o]) {
+        first = m->first;
+        break;
+      }
+    early.push_back({first - outs[o].ahead, first});
+  }
 
   std::vector<sim::GasGiven> given(u.last() + 1);
   for (std::uint32_t n = 1; n <= u.last(); ++n) {
@@ -1029,8 +1052,8 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
     }
     for (std::size_t o = 0; o < outs.size(); ++o) {
       sim::GasFlow f;
-      const auto there = [&](std::int64_t t) { return see[t].there[winds.size() + o] > 0; };  // what fades from sight goes on
-      const auto amount = [&](std::int64_t t) { return there(t) || there(t + outs[o].ahead) ? float(std::max(0., value(o, 2, t)[0])) : 0.f; };
+      const auto on = [&](std::int64_t t) { return see[t].shown[o] || (early[o].first <= t && t < early[o].second); };  // what fades from sight goes on
+      const auto amount = [&](std::int64_t t) { return on(t) ? float(std::max(0., value(o, 2, t)[0])) : 0.f; };
       f.v0 = three(blows(o, t0), kRate), f.v1 = three(blows(o, t1), kRate), f.out0 = float(value(o, 1, t0)[0]), f.out1 = float(value(o, 1, t1)[0]);
       f.amount0 = amount(t0), f.amount1 = amount(t1), f.heat0 = float(value(o, 3, t0)[0]), f.heat1 = float(value(o, 3, t1)[0]);
       f.way0 = float(held(out_so_far[o].at(t0)[0], kRate)), f.way1 = float(held(out_so_far[o].at(t1)[0], kRate));
@@ -1071,6 +1094,15 @@ void each_blob(S::ScenePackageT& p, F&& f) {
 
 }  // namespace
 
+namespace {
+/// The node by whose own time this one goes: itself or one above it; -1: by the scene's.
+std::int64_t own_clock(const S::Composition& c, std::uint32_t node) {
+  std::int64_t a = node;
+  while (a >= 0 && !c.nodes()->Get(std::uint32_t(a))->own_time() && !c.nodes()->Get(std::uint32_t(a))->shown_frame()) a = c.nodes()->Get(std::uint32_t(a))->parent();
+  return a;
+}
+}  // namespace
+
 bool bake_runs(const S::ScenePackage& package, const ir::Container& container, const eval::SceneEvaluator& evaluator, const ir::Blobs& blobs, ir::Diagnostics& d, std::vector<BakeRun>& out) {
   const S::Composition& comp = *package.composition();
   bool ok = true;
@@ -1082,6 +1114,7 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
       BakeRun run;
       run.state = {i, called(comp, b->gives()->Get(0)), 0, b->steps() + 1, b->settle(), b->begin(), b->step()};
       run.gives.assign(b->gives()->begin(), b->gives()->end());
+      run.state.own_time = own_clock(comp, run.gives[0]) >= 0;
       const Setup u{comp, container, evaluator, blobs, *b};
       if (const S::ClothSolver* cloth = b->solver_as_ClothSolver()) run.plan = cloth_run(u, *cloth);
       else if (const S::GasSolver* gas = b->solver_as_GasSolver()) run.plan = gas_run(u, *gas);
@@ -1103,12 +1136,20 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
 }
 
 std::int64_t own_until(const eval::SceneEvaluator& e, const S::Composition& c, std::uint32_t node, std::int64_t flicks) {
-  std::int64_t a = node;
-  while (a >= 0 && !c.nodes()->Get(std::uint32_t(a))->own_time() && !c.nodes()->Get(std::uint32_t(a))->shown_frame()) a = c.nodes()->Get(std::uint32_t(a))->parent();
-  if (a < 0) return flicks;
+  if (own_clock(c, node) < 0) return flicks;
   std::int64_t last = 0;
   for (std::int64_t k = 0; k <= e.duration() && e.grid().frame_start(k) <= flicks; ++k) last = std::max(last, e.time_of(node, e.evaluate(e.grid().frame_start(k))));
   return last;
+}
+
+std::unique_ptr<sim::List> list_of(const std::filesystem::path& root, const ir::Hash& start, const S::Node& n, const std::string& called, ir::Diagnostics& d) {
+  try {
+    return std::make_unique<sim::List>(root, start);
+  } catch (const std::runtime_error& e) {
+    ir::Diagnostic& x = d.add(ir::code("BAKE_FAILED"), "what there is of " + called + " can't be known: " + e.what());
+    x.node_id = n.id();
+    return nullptr;
+  }
 }
 
 bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& d, std::vector<BakeState>* states) {
@@ -1166,7 +1207,9 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
     const ir::Hash& start = run.names->names[0];
     bake.run = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(start.bytes));
     if (root.empty()) continue;  // the blob stage says what is missing then
-    const sim::List list(root, start);
+    const std::unique_ptr<const sim::List> kept = list_of(root, start, *container->package()->composition()->nodes()->Get(run.state.node), run.state.called, d);
+    if (!kept) return false;
+    const sim::List& list = *kept;
     const std::uint32_t reach = list.reach(*run.names), first = run.plan->settle;
     run.state.before = first - std::min(reach, first);
     if (reach <= first) continue;

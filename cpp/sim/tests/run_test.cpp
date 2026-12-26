@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <thread>
+#include <utility>
 
 #include "palladion/sim/run.h"
 #include "toy.h"
@@ -126,6 +129,100 @@ TEST(Run, WithoutItsKeptStatesItBeginsAgainAndFindsWhatItHad) {
   EXPECT_EQ(p.repeated, 60u);
   EXPECT_EQ(p.differed, 0u);
   EXPECT_EQ(p.worked_out, 1u);
+}
+
+// What moves so little that sample 1 is sample 0 again: whoever goes on after moment 0 has to know that sample 0 was taken.
+TEST(Run, StoppedAtItsVeryStartItGoesOnAsIfItHadNotBeen) {
+  for (const bool kept : {true, false}) {
+    const Folder whole, parts;
+    SpringsPlan plan(0, pulls(12));
+    plan.pace = 2e-4;
+    go(whole.at, plan);
+    const auto all = drawn(whole.at, plan);
+    ASSERT_EQ(all[1], all[0]); ASSERT_NE(all.back(), all[0]);
+    EXPECT_EQ(go(parts.at, plan, [] { return true; }).reached, 1u);
+    if (!kept) fs::remove(Store{parts.at}.path(List(parts.at, plan.start()).find(Names(plan).names[0])->kept));
+    const Progress p = go(parts.at, plan);
+    EXPECT_EQ(p.differed, 0u); EXPECT_EQ(p.repeated, 0u);
+    EXPECT_EQ(drawn(parts.at, plan), all) << kept;
+  }
+}
+
+TEST(Run, WhatIsThereIsNeverReplaced) {
+  const Folder f;
+  const SpringsPlan plan(0, pulls(3));
+  const Names names(plan);
+  const Store store{f.at};
+  const Digest one = store.put(Bytes(8, 1)), two = store.put(Bytes(8, 2));
+  List list(f.at, plan.start()), other(f.at, plan.start());
+  const auto entry = [&](const Digest& sample, const Digest* kept) {
+    Entry e;
+    e.name = names.names[0], e.samples = {{sample, 8, {}, {}, {}}}, e.machine = "here";
+    if (kept) e.kept = *kept, e.kept_size = 8;
+    return e;
+  };
+  list.add(entry(one, nullptr));
+  other.add(entry(two, &two));  // by somebody who had not seen the first
+  const List again(f.at, plan.start());
+  for (const List* l : {&std::as_const(other), &again}) {
+    EXPECT_EQ(l->find(names.names[0])->samples[0].digest, one); EXPECT_EQ(l->find(names.names[0])->kept_size, 0u);
+  }
+  other.add(entry(one, &one));  // the state that it lacked
+  EXPECT_EQ(List(f.at, plan.start()).find(names.names[0])->kept, one);
+}
+
+TEST(Run, TwoAtOnceOnUnlikeCardsMakeOneRun) {
+  const Folder f;
+  SpringsPlan here(0, pulls(60)), there(0, pulls(60));
+  there.off = 1e-4;
+  {  // one waits for the other, and leaves when it is told to
+    List held(f.at, here.start());
+    ASSERT_TRUE(held.hold({}));
+    int asked = 0;
+    const Progress p = go(f.at, there, [&] { return ++asked > 3; });
+    EXPECT_TRUE(p.waited); EXPECT_EQ(p.worked_out, 0u); EXPECT_EQ(p.reached, 0u);
+  }
+  std::uint32_t done[2] = {0, 0};
+  const auto work = [&](int i, const SpringsPlan& plan) {
+    const Names names(plan);
+    List list(f.at, plan.start());
+    Runner r(plan, names, {f.at}, i ? "there" : "here");
+    for (Progress p; !p.whole;) {
+      int asked = 0;
+      p = r.run(list, nullptr, [&] { return ++asked > 20; });
+      done[i] += p.worked_out;
+      EXPECT_EQ(p.repeated, 0u);  // each goes on from the very state that the other left
+      std::this_thread::yield();
+    }
+  };
+  std::thread beside(work, 1, std::cref(there));
+  work(0, here);
+  beside.join();
+  EXPECT_EQ(done[0] + done[1], 61u);  // each moment once
+  EXPECT_EQ(drawn(f.at, here).size(), 61u);
+}
+
+TEST(Run, OneThatBreaksOffKeepsWhatWasSound) {
+  const Folder f;
+  SpringsPlan plan(0, pulls(60));
+  plan.fails = 7;
+  EXPECT_THROW(go(f.at, plan), std::runtime_error);
+  EXPECT_EQ(drawn(f.at, plan).size(), 8u);
+  plan.fails = -1;
+  EXPECT_EQ(go(f.at, plan).worked_out, 53u);
+}
+
+TEST(Run, AListThatCannotBeReadIsNotTakenForAnEmptyOne) {
+  const Folder f;
+  const SpringsPlan plan(0, pulls(10));
+  const fs::path file = List(f.at, plan.start()).file();
+  fs::create_directories(file);  // where a file should be
+  EXPECT_THROW(List(f.at, plan.start()), std::runtime_error);
+  fs::remove(file);
+  std::ofstream(file) << "something else altogether, and longer than a head";
+  const auto size = fs::file_size(file);
+  EXPECT_THROW(List(f.at, plan.start()), std::runtime_error);
+  EXPECT_EQ(fs::file_size(file), size);
 }
 
 }  // namespace

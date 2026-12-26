@@ -97,6 +97,7 @@ table BakeProgress {
   begin: long;
   step: long;
   before: uint;        // steps that are still to be worked out before the first of them, as it settles
+  own_time: bool;      // it goes by a time of its own, as in a layer that plays slowly: which sample a picture needs `bake` knows
 }
 table BuildReply {
   outcome: Outcome;
@@ -133,6 +134,7 @@ table BakeReply {
   differed: uint;      // those of them that gave something else than the store has: 0 on a sound machine of the same kind
   device: string;
   job_seconds: double;
+  waits_for: string;   // the simulation at which another daemon was still at work when this job left off; empty: none
 }
 
 // render: frames of a built package, raw, to `<out>/frames/<frame, 6 digits>.rgba` (RGBA8,

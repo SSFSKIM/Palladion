@@ -565,7 +565,7 @@ _FLICKS = 705_600_000  # a second (core/timing.py)
 
 def _progress(b) -> dict:
     """A simulation, as a reply has it (jobs.fbs BakeProgress)."""
-    return {"node": b.Node(), "called": (b.Called() or b"").decode(), "done": b.Done(), "of": b.Of(), "begin": b.Begin(), "step": b.Step(), "before": b.Before()}
+    return {"node": b.Node(), "called": (b.Called() or b"").decode(), "done": b.Done(), "of": b.Of(), "begin": b.Begin(), "step": b.Step(), "before": b.Before(), "own_time": bool(b.OwnTime())}
 
 
 def _reached(b: dict, samples: int) -> float:
@@ -573,8 +573,9 @@ def _reached(b: dict, samples: int) -> float:
 
 
 def _needed(b: dict, until: Fraction | None) -> int:
-    """How many of its samples a picture `until` seconds into the scene needs, with what lies just after it."""
-    return b["of"] if until is None else min(b["of"], max(math.ceil((until * _FLICKS - b["begin"]) / b["step"]), 0) + 1)
+    """How many of its samples a picture `until` seconds into the scene needs, with what lies just after it. Of one that goes by a time of
+    its own only the daemon knows (`BakeRequest.until` is the scene's): all of them, as far as can be said here."""
+    return b["of"] if until is None or b["own_time"] else min(b["of"], max(math.ceil((until * _FLICKS - b["begin"]) / b["step"]), 0) + 1)
 
 
 @dataclass
@@ -711,15 +712,17 @@ class Runner:
         if not self._build(wire, package, show=show, watched=watched):
             return False
         job = self.report["jobs"][-1]
-        due = [b for b in job.get("bakes", ()) if b["done"] < _needed(b, until)]
-        if not due:
+        there = job.get("bakes", ())
+        if all(b["done"] >= _needed(b, until) for b in there):
             return True
         ok = self._bake(package, until)
+        if ok and [b["done"] for b in self.report["jobs"][-1]["bakes"]] == [b["done"] for b in there]:
+            return True  # the package has them all already
         return self._build(wire, package, show=show, watched=False) and ok  # what there is of one that failed is shown, too
 
     def _bake(self, package: Path, until: Fraction | None) -> bool:
         """Works out the simulations of a package. The job makes room for others now and then, so it is asked until it is done."""
-        began, told, steps, differed, hinted = time.monotonic(), 0.0, 0, 0, False
+        began, told, steps, differed, hinted, waited = time.monotonic(), 0.0, 0, 0, False, set()
         while True:
             b = flatbuffers.Builder(256)
             sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
@@ -740,6 +743,9 @@ class Runner:
                                          "whole": bool(r.Whole()), "device": (r.Device() or b"").decode(), "job_seconds": round(r.JobSeconds(), 6)})
             if r.Whole() or not (o and o.Ok()):
                 break
+            if (busy := (r.WaitsFor() or b"").decode()) and busy not in waited:
+                waited.add(busy)
+                print(f"palladion: another run is working out this same {busy}; what it leaves is taken up from there", file=sys.stderr)
             if (now := time.monotonic()) - told > 9 and now - began > 9:
                 told = now
                 print("palladion: working out " + ", ".join(f"{x['called']}, {x['before'] * x['step'] / _FLICKS:.1f} s of its settling to go" if x["before"] else

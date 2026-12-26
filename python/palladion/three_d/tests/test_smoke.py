@@ -78,6 +78,19 @@ def test_what_comes_out_changes_and_is_the_copys_own():
     assert a.sends is not b.sends and p.of("Bake")[1].Gives(0) != p.of("Bake", 1)[1].Gives(0)
 
 
+def test_a_copy_goes_round_and_comes_off_what_was_copied_with_it():
+    s = P.Scene()
+    box, lid = P.Box(), P.Sphere(radius=.1)
+    both = P.Group(box, lid, P.Smoke(box, touches=lid))
+    s.add(both, both.copy().shift((5, 0, 0)))
+    p = Package(s)
+    named = []
+    for k in range(2):
+        vent, body = p.reads(p.of("Bake", k)[1])
+        named.append((vent.Of(0), body.Node()))
+    assert len({n for pair in named for n in pair}) == 4
+
+
 def test_a_thing_of_the_scene_carries_only_the_mouth():
     ship = P.Group(P.Box())
     smoke = P.Smoke((0, 0, 2))
