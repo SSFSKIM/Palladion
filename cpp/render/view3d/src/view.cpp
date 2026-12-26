@@ -1211,8 +1211,12 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
     s.error = "clouds are not drawn yet by what draws this view";
     return s;
   }
-  if (air && (apple || !airy)) {
-    s.error = has_lines(*f.source) ? "lines in space are drawn by Vulkan alone as yet" : "light and mist in the air are not drawn yet by what draws this view";
+  if (apple && has_lines(*f.source)) {
+    s.error = "lines in space are drawn by Vulkan alone as yet";
+    return s;
+  }
+  if (air && !airy) {
+    s.error = "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
   if (apple && f.source->scene3 && has_layers(*f.source->scene3)) {
@@ -2605,7 +2609,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
   add(i, false, false);
-  if (shaded && !metal) add(i, false, true), add(i, true, true);  // a Mac draws no light or mist in the air yet
+  if (shaded && (lit || !metal)) add(i, false, true), add(i, true, true);  // of a Mac's forms the lit one alone asks the air (air_needs_lit)
   if (metal && layers == Layers::TileMemory && !r.add_implementation(tile_step::member(i, storage), &error)) throw std::logic_error(error);
   add(i, true, false);
   if ((!clean || *edges == kEdgeContrasts[0]) && !r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);

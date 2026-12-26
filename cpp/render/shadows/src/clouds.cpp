@@ -195,6 +195,8 @@ void add_kind(Registry& r) {
   require(r.add_kind(std::move(k), &error));
   Implementation i;
   i.kind = kind, i.id = "clouds", i.classes = {gpu::DeviceClass::VulkanCore};
+  if (!Many) i.classes.push_back(gpu::DeviceClass::AppleTile);  // as many.cpp's product
+  const auto classes = i.classes;
   i.forms = {form, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {form}, {view3d::kCloudShadeForm}}};
   i.exec.modules = {shaders::clouds()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{shaders::clouds(), Many ? "csCloudsMany" : "csClouds", Many ? "many_lamps.clouds" : "shadows.clouds"}};
@@ -204,7 +206,7 @@ void add_kind(Registry& r) {
     return std::vector<std::vector<A>>{{0, rest_room(c) * 4}};
   };
   require(r.add_implementation(std::move(i), &error));
-  require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {"clouds"}, &error));
+  for (const auto cls : classes) require(r.prefer(kind, cls, {"clouds"}, &error));
 }
 }  // namespace
 
