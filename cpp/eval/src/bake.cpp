@@ -268,6 +268,11 @@ void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::s
 
 void sample_step(const schema::BakedTrackData& data, schema::PropertyId property, std::int64_t local,
                  std::span<double> out, bool hold) {
+  if (data.first() != 0 || (data.jumps() && data.jumps()->size())) {
+    local = std::max<std::int64_t>(local - data.first() * data.step(), 0);
+    if (const auto* jumps = data.jumps(); jumps && !hold)
+      hold = std::binary_search(jumps->begin(), jumps->end(), std::uint32_t(std::min<std::int64_t>(local / data.step(), 0xFFFFFFFF)));
+  }
   sample_step(std::span<const double>(data.values()->data(), data.values()->size()), data.dims(), data.step(),
               property, local, out, hold);
 }
