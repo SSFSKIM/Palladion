@@ -211,7 +211,7 @@ The preset decides, and nothing of the job.
 | preset | layers | why |
 |---|---|---|
 | `master-1080p` | on | a video is up to 2.5 times as fast. One that keeps nothing is as fast as before, or 1 to 2% slower after one that did. The daemon holds 2 to 6 GiB more until it rests; a still of it goes through `engine.parts2d` and has the film's bytes |
-| `master-4k` | on | the same: `painted` 2.7 s for 3.7, a pan over 24 painted layers 8.3 for 16.6 ("Many layers, and 4K"). The daemon holds up to 3 GiB more |
+| `master-4k` | on | the same: `painted` 2.5 s for 3.9, a pan over 24 painted layers 9.5 for 17.7, a push into 20 9.2 for 11.7 ("Many layers, and 4K"). The daemon holds up to 3 GiB more |
 | `preview` | off | a picture drawn without layers takes 7 to 10 ms for 19 to 24, an engine's first at 4K 25 for 125, and it is the exact drawing. Its difference from the film, 5 codes in 0.08% of the pixels, is none that an author sees |
 
 **The rows that decide** (2026-12-25, f7e8816d68): delivered files at 1080p on an L4, five runs each, 13 threads and a window of 16 as the daemon has them, layers off to on. Seconds are the median and the range. `pan` is fourteen drawn layers with three walking figures between them, `painted` twelve layers of washes and forms with soft edges and grain.
@@ -282,6 +282,20 @@ The daemon again, after the limit counts what parts can take and parts have that
 - **What it cured:** as measured before the two changes, `push20` took 5.7 to 7.9 s at 1080p for 3.9, and 24 to 26 s at 4K for 10.4. A limit of 2 GB counted the new way still took 6.9 s at 1080p.
 - **The daemon holds** at most 15.8 to 16.6 GiB for 12.8 to 14.1 without layers, and gives it up to a film that asks: `hub_gear` at 4K gave the same file each time, right after the others.
 - The graphics clock was not held.
+
+**Again on the 52nd's branch** (the same day, fd92f1ebb6), with what it has of `c4/world-store`, `c4/kept-soft` and `c12/n4-rule`; made the same way:
+
+| film | 1080p, off | on | 4K, off | on |
+|---|---|---|---|---|
+| `pan24` | 6.4 to 9.1 | 3.3 to 3.6 | 17.7 | 9.5 |
+| `push20` | 4.3 to 6.9 | 4.4 to 4.9 | 11.7 | 9.2 |
+| `push8` | 1.35 | 1.09 | 3.45 | 2.67 |
+| `painted` | 1.72 | 1.09 | 3.88 | 2.53 |
+| `orbits` | 4.89 | 4.23 | 12.6 | 11.6 |
+| `raindrop`, `illustration`: keep nothing | 2.88, 0.352 | 2.96, 0.360 | –, 0.775 | –, 0.778 |
+| `hub_gear` last: lit 3D, keeps nothing | | | 85.7 | 86.0 |
+
+No film was refused, and each gave one file in all its runs with the same setting. The daemon held at most 15.8 GiB for 13.4. The clock fell to 885 MHz of 2040 for most of it, so these seconds compare with each other and not with the table above. So `master-4k` keeps layers.
 
 ## What is worth keeping (2026-12-25)
 
