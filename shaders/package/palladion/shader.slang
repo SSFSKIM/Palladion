@@ -483,6 +483,9 @@ public static const uint kReadsUv = 1u;
 public static const uint kReadsUv2 = 2u;
 public static const uint kReadsColor = 4u;
 public static const uint kReadsValue = 8u;
+// Of a painted surface whose code draws its own edges a pixel wide, by `at.pixel` or an Amount: it is asked at one place a pixel. Else
+// where its answers change within a pixel it is asked at up to 16 of its places, and the picture is their mean.
+public static const uint kAskedOnce = 16u;
 
 // A normal, and how much the ones it stands for differ inside the pixel: the mean square of their angle to it, over all
 // directions. A polished surface whose spread is left out sparkles.
@@ -501,8 +504,8 @@ public struct MaterialPoint {
     public bool front;                             // the side the triangle faces
     public float2 uv, uvX, uvY;                    // kReadsUv
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
-    public float4 color;                           // kReadsColor
-    public float value;                            // kReadsValue
+    public float4 color, colorX, colorY;           // kReadsColor
+    public float value, valueX, valueY;            // kReadsValue
     public float3 base;                            // the surface's own `color=`, linear
     public float frame;                            // the metres that the picture's height covers at this distance: a pattern of a
                                                    // width that is a share of it looks alike near and far, in a preview and a master
@@ -799,9 +802,9 @@ public Answer mixedAnswers(Answer a, Answer b, float w) {
 // For the engine: the mean of what one surface answers at several places of a pixel. Of a drawing's colour and of light there is no
 // middle: that of which there is more stands, for all.
 public struct AnswersMean {
-    internal float3 shown, light;
-    internal float2 covers;
-    internal float places;
+    public float3 shown, light;
+    public float2 covers;
+    public float places;
     public __init() { shown = light = 0.0, covers = 0.0, places = 0.0; }
     [mutating] public void add(Answer a) {
         if (a.light) light += a.colour * a.share, covers.y += a.share;

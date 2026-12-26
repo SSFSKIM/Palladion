@@ -118,9 +118,12 @@ Point3 surface_point(std::uint32_t k, std::uint32_t reads) {
   at = kPointUv2;
   if (reads & 2) put({k == 1 ? 1 : r.unit(), k == 1 ? 1 : r.unit(), side() * step, side() * step, side() * step, side() * step});
   at = kPointColor;
-  if (reads & 4) put({r.unit(), r.unit(), r.unit(), k % 2 ? 1 : r.unit()});
+  if (reads & 4) {
+    put({r.unit(), r.unit(), r.unit(), k % 2 ? 1 : r.unit()});
+    for (int c = 0; c < 8; ++c) put({k % 2 && c % 4 == 3 ? 0 : side() * kSteps[(k / 4) % 4]});
+  }
   at = kPointValue;
-  if (reads & 8) put({k ? 10 * side() : 0});
+  if (reads & 8) put({k ? 10 * side() : 0, side() * kSteps[(k / 4) % 4], side() * kSteps[(k / 4) % 4]});
   at = kPointTangent;
   if (reads & 1 && k % 2) {
     put3(made_unit(across(unit(), bent)));

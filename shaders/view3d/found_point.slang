@@ -32,11 +32,15 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     }
     if ((reads & kReadsColor) != 0u) {
         uint* colours = t.vertices + head.color;
-        at.color = cornerColour(colours, t.at.x) * w.x + cornerColour(colours, t.at.y) * w.y + cornerColour(colours, t.at.z) * w.z;
+        const float4 a = cornerColour(colours, t.at.x), b = cornerColour(colours, t.at.y), c = cornerColour(colours, t.at.z);
+        at.color = a * w.x + b * w.y + c * w.z;
+        at.colorX = (b - a) * wx.y + (c - a) * wx.z, at.colorY = (b - a) * wy.y + (c - a) * wy.z;
     }
     if ((reads & kReadsValue) != 0u) {
         uint* values = t.vertices + head.value;
-        at.value = dot(w, float3(asfloat(values[t.at.x]), asfloat(values[t.at.y]), asfloat(values[t.at.z])));
+        const float3 v = asfloat(uint3(values[t.at.x], values[t.at.y], values[t.at.z]));
+        at.value = dot(w, v);
+        at.valueX = (v.y - v.x) * wx.y + (v.z - v.x) * wx.z, at.valueY = (v.y - v.x) * wy.y + (v.z - v.x) * wy.z;
     }
     if ((reads & kReadsUv) != 0u && (head.across != 0u || head.tangent != 0u)) {
         const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y), c = cornerTangent(head, t.vertices, t.at.z);

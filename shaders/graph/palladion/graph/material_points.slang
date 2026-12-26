@@ -62,7 +62,7 @@ public float3 throughFlat(uint* from) { return fromOctahedral(from[2] & 0xffffff
 
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
-    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 2u : 0u) + ((reads & kReadsValue) != 0u ? 1u : 0u);
+    return 13u + ((reads & kReadsUv) != 0u ? 5u : 0u) + ((reads & kReadsUv2) != 0u ? 4u : 0u) + ((reads & kReadsColor) != 0u ? 6u : 0u) + ((reads & kReadsValue) != 0u ? 3u : 0u);
 }
 // Where a point's record goes: the first surface of a pixel, or another by its place among the others.
 public static const uint kOfRest = 1u << 31;
@@ -114,8 +114,13 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
         to[n] = asuint(at.uv2.x), to[n + 1u] = asuint(at.uv2.y), to[n + 2u] = halves(at.uv2X.x, at.uv2X.y), to[n + 3u] = halves(at.uv2Y.x, at.uv2Y.y);
         n += 4u;
     }
-    if ((reads & kReadsColor) != 0u) to[n] = halves(at.color.x, at.color.y), to[n + 1u] = halves(at.color.z, at.color.w), n += 2u;
-    if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value);
+    if ((reads & kReadsColor) != 0u) {
+        to[n] = halves(at.color.x, at.color.y), to[n + 1u] = halves(at.color.z, at.color.w);
+        to[n + 2u] = halves(at.colorX.x, at.colorX.y), to[n + 3u] = halves(at.colorX.z, at.colorX.w);
+        to[n + 4u] = halves(at.colorY.x, at.colorY.y), to[n + 5u] = halves(at.colorY.z, at.colorY.w);
+        n += 6u;
+    }
+    if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value), to[n + 1u] = asuint(at.valueX), to[n + 2u] = asuint(at.valueY);
 }
 
 // On a flat tile the normal is constant. In its place keep the changes in
@@ -138,19 +143,28 @@ public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
         at.tangent = float4(fromOctahedral(octahedral(at.tangent.xyz)), at.tangent.w > 0.0 ? 1.0 : at.tangent.w < 0.0 ? -1.0 : 0.0);
     }
     if ((reads & kReadsUv2) != 0u) at.uv2X = heldHalves(at.uv2X.x, at.uv2X.y, none), at.uv2Y = heldHalves(at.uv2Y.x, at.uv2Y.y, none);
-    if ((reads & kReadsColor) != 0u) at.color = float4(heldHalves(at.color.x, at.color.y, none), heldHalves(at.color.z, at.color.w, none));
+    if ((reads & kReadsColor) != 0u) {
+        at.color = float4(heldHalves(at.color.x, at.color.y, none), heldHalves(at.color.z, at.color.w, none));
+        at.colorX = float4(heldHalves(at.colorX.x, at.colorX.y, none), heldHalves(at.colorX.z, at.colorX.w, none));
+        at.colorY = float4(heldHalves(at.colorY.x, at.colorY.y, none), heldHalves(at.colorY.z, at.colorY.w, none));
+    }
     return at;
 }
 
 // ---- Where a pixel is asked again -----------------------------------------------------------------------------------------
 // A surface's answer at one place of a pixel is not the pixel's where an edge that the author drew goes through it. bends.slang
 // finds those pixels, and their points are worked out again at up to 16 places within what the surface covers of the pixel; the
-// mean is their answer. The run of such points is marked kAgain, with whose material it is, and says which of its list; two
-// words each: where the point is, and what againWord has.
+// mean is their answer. The run of such points is marked kAgain, with whose material it is, and says which of its list: kAgainWords
+// each, where the point is, what againWord has, and the pixel's own answer (seenWord).
+//
+// First come the four places that lie farthest out. Where they answer as the pixel's middle did, no edge goes through it, and that is all:
+// so it is beside every edge. The other twelve of those pixels where they don't are shared out among the group's threads.
+public static const uint kAgainWords = 3u, kOuterPlaces = 4u, kInnerPlaces = 12u;
 
-// The four samples that see the surface, where the place of its point is, as packS has it (surfaces.slang), and whether four places are
-// enough, as where the answers bend a little.
-public uint againWord(uint samples, uint at, bool few) { return samples | at << 4 | (few ? 1u << 7 : 0u); }
+// The four samples that see the surface, where the place of its point is, as packS has it (surfaces.slang), and whether its two answers
+// part: then all places are asked.
+public uint againWord(uint samples, uint at, bool parts) { return samples | at << 4 | (parts ? 1u << 7 : 0u); }
+public bool againParts(uint word) { return (word >> 7 & 1u) != 0u; }
 static const float2 kFourSamples[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
 float2 pointOfWord(uint word) {
     const uint at = word >> 4 & 7u;
@@ -159,20 +173,34 @@ float2 pointOfWord(uint word) {
         if (at != 0u ? k == at - 1u : (word >> k & 1u) != 0u) sum += kFourSamples[k];
     return sum / float(at != 0u ? 1u : max(countbits(word & 15u), 1u));
 }
-// Which of the 16 are asked: a sample stands for its quarter of the pixel.
-public uint againPlaces(uint word) {
-    uint places = 0u;
-    [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
-        if ((word >> k & 1u) != 0u) places |= 15u << 4u * k;
-    return (word >> 7 & 1u) != 0u ? places & 0x4182u : places;  // of each quarter the one next to its sample
-}
-// The way to place `k` from the surface's point, in pixels. No two are in one sixteenth of the pixel's width or height.
-public float2 againWay(uint word, uint k) {
-    const float2 cell = float2(uint2(k >> 2 & 1u, k >> 3) * 2u + uint2(k & 1u, k >> 1 & 1u));
+// The outer place `k`, and the inner ones, by the quarter of the pixel that each lies in and which it is there.
+public uint outerPlace(uint k) { return 5u * k; }
+public uint innerPlace(uint k) { return 4u * (k / 3u) + ((k / 3u) ^ (k % 3u + 1u)); }
+// Whether the surface has it: a sample stands for its quarter of the pixel.
+public bool againHas(uint word, uint place) { return (word >> (place >> 2) & 1u) != 0u; }
+// The way there from the surface's point, in pixels. No two are in one sixteenth of the pixel's width or height.
+public float2 againWay(uint word, uint place) {
+    const float2 cell = float2(uint2(place >> 2 & 1u, place >> 3) * 2u + uint2(place & 1u, place >> 1 & 1u));
     return (cell + float2(cell.y + 0.5, 3.5 - cell.x) / 4.0) / 4.0 - pointOfWord(word);
 }
-// How much finer than the pixel one of them is.
-public float againFiner(uint word) { return (word >> 7 & 1u) != 0u ? 0.5 : 0.25; }
+// The bit `n` of those that are set, from the lowest.
+public uint bitAt(uint2 bits, uint n) {
+    const uint low = countbits(bits.x);
+    uint word = n < low ? bits.x : bits.y, at = n < low ? 0u : 32u, left = n < low ? n : n - low;
+    [ForceUnroll] for (uint half = 16u; half != 0u; half >>= 1) {
+        const uint below = countbits(word & ((1u << half) - 1u));
+        if (left >= below) left -= below, word >>= half, at += half;
+        else word &= (1u << half) - 1u;
+    }
+    return at;
+}
+public uint bitsBelow(uint2 bits, uint at) { return at < 32u ? countbits(bits.x & ((1u << at) - 1u)) : countbits(bits.x) + countbits(bits.y & ((1u << (at - 32u)) - 1u)); }
+// A mean on its way from one thread to another.
+public uint4 packedMean(AnswersMean m) { return uint4(halves(m.shown.x, m.shown.y), halves(m.shown.z, m.light.x), halves(m.light.y, m.light.z), halves(m.covers.x, m.covers.y)); }
+public void addPacked(inout AnswersMean m, uint4 v) {
+    const float2 a = fromHalves(v.x), b = fromHalves(v.y), c = fromHalves(v.z);
+    m.shown += float3(a, b.x), m.light += float3(b.y, c), m.covers += fromHalves(v.w);
+}
 // What no pixel's own answer tells: a line much thinner than a pixel lies between their middles, and one that comes and goes as the
 // camera moves is the worst there is. So a point is asked at a second place of its pixel too, only to see whether the answers part. The
 // place is another for each of four by four pixels, so that a line of a quarter of a pixel's width, whichever way it runs, is met by one
@@ -196,12 +224,15 @@ public uint seenWord(float4 seen) {
     const uint4 u = uint4(saturate(seen) * 255.0 + 0.5);
     return u.x | u.y << 8 | u.z << 16 | u.w << 24;
 }
+public float4 ofSeenWord(uint w) { return float4(uint4(w, w >> 8, w >> 16, w >> 24) & 255u) / 255.0; }
 // The point a part of a pixel aside, on the surface's plane. What an author reads of the pixel's size stays the pixel's.
 public MaterialPoint pointAside(MaterialPoint at, float2 way, float finer) {
     at.position += at.positionX * way.x + at.positionY * way.y;
     at.own += at.ownX * way.x + at.ownY * way.y;
     at.normal = normalize(at.normal + at.normalX * way.x + at.normalY * way.y);
     at.uv += at.uvX * way.x + at.uvY * way.y, at.uv2 += at.uv2X * way.x + at.uv2Y * way.y;
+    at.color += at.colorX * way.x + at.colorY * way.y, at.value += at.valueX * way.x + at.valueY * way.y;
+    at.colorX *= finer, at.colorY *= finer, at.valueX *= finer, at.valueY *= finer;
     at.positionX *= finer, at.positionY *= finer, at.ownX *= finer, at.ownY *= finer;
     at.normalX *= finer, at.normalY *= finer;
     at.uvX *= finer, at.uvY *= finer, at.uv2X *= finer, at.uv2Y *= finer;
@@ -263,8 +294,12 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
     }
     if ((reads & kReadsUv2) != 0u)
         at.uv2 = asfloat(uint2(from[n], from[n + 1u])), at.uv2X = fromHalves(from[n + 2u]), at.uv2Y = fromHalves(from[n + 3u]), n += 4u;
-    if ((reads & kReadsColor) != 0u) at.color = float4(fromHalves(from[n]), fromHalves(from[n + 1u])), n += 2u;
-    if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]);
+    if ((reads & kReadsColor) != 0u) {
+        at.color = float4(fromHalves(from[n]), fromHalves(from[n + 1u]));
+        at.colorX = float4(fromHalves(from[n + 2u]), fromHalves(from[n + 3u])), at.colorY = float4(fromHalves(from[n + 4u]), fromHalves(from[n + 5u]));
+        n += 6u;
+    }
+    if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]), at.valueX = asfloat(from[n + 1u]), at.valueY = asfloat(from[n + 2u]);
     at = completed(at, *view, look);
     if ((from[8] & kTileFootprint) != 0u) {
         at.positionX = at.normalX, at.positionY = at.normalY;

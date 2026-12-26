@@ -58,7 +58,7 @@ std::vector<std::uint32_t> values_of(const schema::Composition& composition, std
 std::vector<std::uint32_t> lamps_of(const schema::Composition& composition, std::uint32_t node);
 
 /// What an ISurfaceMaterial's or an IPaintedSurface's `reads` asks for (shaders/package/palladion/shader.slang, kReads*).
-enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8 };
+enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 4, kReadsValue = 8, kAskedOnce = 16 };
 /// And in BakedShader.reads what of the light a painted surface's code looks at.
 enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22 };
 /// And there, of either kind: its code can return an opacity below 1 (Material.withOpacity).

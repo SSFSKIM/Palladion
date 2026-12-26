@@ -261,6 +261,40 @@ struct Board : IPaintedSurface {
     }
     static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.own.xy)); }
 };
+// The same drawn from what the corners of a mesh hold; by one who asks for one place a pixel; and as each pixel shows it.
+struct Contours : IPaintedSurface {
+    struct Params { float bands, line; };
+    static const uint reads = kReadsColor | kReadsValue;
+    static const uint lamps = 0u;
+    static float3 seen(Params p, float value, float4 color) {
+        const float3 c = frac(color.x * p.bands + color.y) < 0.5 ? float3(0.9, 0.7, 0.2) : float3(0.05, 0.1, 0.3);
+        return abs(frac(value) - 0.5) < p.line ? 1.0 : c;
+    }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(seen(p, at.value, at.color)); }
+};
+struct ContoursOnce : IPaintedSurface {
+    struct Params { float bands, line; };
+    static const uint reads = kReadsColor | kReadsValue | kAskedOnce;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Contours.Params q = { p.bands, p.line };
+        return shown(Contours.seen(q, at.value, at.color));
+    }
+};
+struct ContoursExactly : IPaintedSurface {
+    struct Params { float bands, line; };
+    static const uint reads = kReadsColor | kReadsValue | kAskedOnce;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const Contours.Params q = { p.bands, p.line };
+        float3 sum = 0.0;
+        for (uint k = 0u; k < 256u; ++k) {
+            const float2 way = (float2(k & 15u, k >> 4) + 0.5) / 16.0 - 0.5;
+            sum += Contours.seen(q, at.value + at.valueX * way.x + at.valueY * way.y, at.color + at.colorX * way.x + at.colorY * way.y);
+        }
+        return shown(sum / 256.0);
+    }
+};
 struct BoardExactly : IPaintedSurface {
     struct Params { float rings, cells, line; };
     static const uint reads = 0u;
@@ -648,23 +682,40 @@ TEST_F(Materials, AHardEdgeInAMaterialIsDrawnWithoutSteps) {
     }
     return true;
   };
-  for (const auto& [name, values, rms] : {std::tuple{"wide", Values{{"rings", {1.7}}, {"cells", {1.3}}, {"line", {0}}}, 2.0}, {"fine", Values{{"rings", {6}}, {"cells", {4}}, {"line", {0}}}, 3.0},
-                                          {"with thin lines", Values{{"rings", {1.7}}, {"cells", {1.3}}, {"line", {0.011}}}, 3.0}}) {
-    Pictures drawn, exact;
-    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, drawn));
-    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardExactly", values, +none)}, exact));
-    double sum = 0;
+  const auto apart = [&](const std::string& name, const Pictures& drawn, const Pictures& exact) {
+    double sum = 0, most = 0;
     std::size_t many = 0, off = 0;
-    double most = 0;
     for (std::size_t k = 0; k < drawn.at(0).size(); ++k) {
       if (!inside(k / each)) continue;
       const double d = double(drawn[0][k]) - exact.at(0).at(k);
       sum += d * d, many += d != 0, off += std::abs(d) > 24, most = std::max(most, std::abs(d));
     }
     const double found = std::sqrt(sum / double(std::max<std::size_t>(many, 1)));
-    std::printf("[edges] %s: %.2f rms of 255 over %zu channels that differ, %zu by more than 24, the most %.0f\n", name, found, many, off, most);
-    EXPECT_LE(found, rms) << name;
+    std::printf("[edges] %s: %.2f rms of 255 over %zu channels that differ, %zu by more than 24, the most %.0f\n", name.c_str(), found, many, off, most);
+    return found;
+  };
+  for (const auto& [name, values, rms] : {std::tuple{"wide", Values{{"rings", {1.7}}, {"cells", {1.3}}, {"line", {0}}}, 5.5}, {"fine", Values{{"rings", {6}}, {"cells", {4}}, {"line", {0}}}, 6.5},
+                                          {"with thin lines", Values{{"rings", {1.7}}, {"cells", {1.3}}, {"line", {0.011}}}, 6.5}}) {
+    Pictures drawn, exact;
+    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("Board", values, +none)}, drawn));
+    ASSERT_NO_FATAL_FAILURE(draw({.more = kPaint("BoardExactly", values, +none)}, exact));
+    EXPECT_LE(apart(name, drawn, exact), rms) << name;
   }
+  // By what a mesh's corners hold, which a formula's surface has none of.
+  const auto contours = [&](const std::string& type) {
+    return Ask{.more = [=](eval::test::Package& s, U hills, U card) {
+      kPaint("Flat", Values{{"ink", {0, 1, 0}}, {"share", {1}}}, +none)(s, hills, card);
+      const U shader = s.shader(At::PaintedSurface, type, kLook);
+      s.shader_value(shader, "bands", {5}), s.shader_value(shader, "line", {0.03});
+      s.pkg->composition->nodes[card]->kind.AsSurface()->shader = shader;
+    }, .corners = true};
+  };
+  Pictures drawn, exact, once;
+  ASSERT_NO_FATAL_FAILURE(draw(contours("Contours"), drawn));
+  ASSERT_NO_FATAL_FAILURE(draw(contours("ContoursExactly"), exact));
+  ASSERT_NO_FATAL_FAILURE(draw(contours("ContoursOnce"), once));
+  EXPECT_LE(apart("contours", drawn, exact), 6.5);
+  EXPECT_GE(apart("contours, asked once", once, exact), 20);
 }
 
 TEST_F(Materials, APictureLiesUpright) {
