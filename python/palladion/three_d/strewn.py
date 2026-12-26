@@ -25,7 +25,8 @@ from palladion.rows import Rows, of_a_row
 
 _MOST_PARTS = 64  # that move each by itself
 _TRIES = 64  # candidates a row, before a count is said not to fit
-_OURS = {"place": "place on it", "turn": "turn on it", "normal": "normal on it", "size": "size on it"}
+_GIVEN = ("uv", "value", "color", "chance", "grown", "size")
+_OURS = {"place": "place on it", "turn": "turn on it", "normal": "normal on it"}
 
 
 def _refuse(code: str, message: str, fix: str | None = None):
@@ -294,6 +295,11 @@ def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, wher
 def _wanted(thing, parts: list[_Part], d: _Dealt, where) -> np.ndarray:
     """Whom `where` leaves."""
     names = {"place": d.place, "normal": d.normal, "chance": d.chance[:, :1], **{n: a for n, a in _laid(parts, d).items()}}
+    for p in parts:  # the numbers of a simulation, as they are at its first moment
+        if len(parts) == 1 and p.node.shape is not None and p.node.shape.names:
+            c = p.node.shape.constant
+            at = shapes.moment(p.node.shape.samples[0])["values"][c.vertices[c.indices[d.triangle]]]
+            names |= {n: np.einsum("ni,ni->n", d.shares, at[..., i])[:, None] for i, n in enumerate(p.node.shape.names)}
     params, asked = [], {}
 
     class Candidate:
@@ -393,7 +399,8 @@ def quaternion_of(x, y, z) -> tuple:
 
 def _by_samples(part: _Part, triangle: np.ndarray, shares: np.ndarray, way: np.ndarray) -> tuple:
     """Of places on a mesh whose points are data over time, in its own space, moments by rows by 3: where they are, how fast they
-    go there (None where it goes straight from one moment to the next), the normals, and the way across, laid by the triangle."""
+    go there (None where it goes straight from one moment to the next), the normals, the way across, laid by the triangle, and the
+    values of its points."""
     shape, node = part.node.shape, part.node
     c = shape.constant
     tri = c.vertices[c.indices]  # which points
@@ -402,7 +409,7 @@ def _by_samples(part: _Part, triangle: np.ndarray, shares: np.ndarray, way: np.n
     corner = name[c.indices].reshape(-1)
     held = name[c.indices[triangle]]
     mixed = lambda a: np.einsum("ni,nij->nj", shares, a[mine])  # noqa: E731
-    out: tuple = [], [], [], []
+    out: tuple = [], [], [], [], []
     by = None
     for sample in shape.samples:
         m = shapes.moment(sample)
@@ -418,6 +425,8 @@ def _by_samples(part: _Part, triangle: np.ndarray, shares: np.ndarray, way: np.n
             n = np.stack([np.bincount(corner, each[:, k], len(c.vertices)) for k in range(3)], 1)
             n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
             out[2].append(np.einsum("ni,nij->nj", shares, n[held]))
+        if "values" in m:
+            out[4].append(mixed(m["values"]))
         q = p[mine]
         a, b = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
         if by is None:
@@ -436,8 +445,9 @@ class OnRows(Rows):
 
     _rates = {"its speed": "its place"}
 
-    def __init__(self, thing, count, *, gap, where, up, along, seed, source, unit, columns: dict):
-        parts = _parts(thing)
+    def __init__(self, thing, count, *, gap, where, up, along, offset, seed, source, unit, columns: dict):
+        self._up, self._along, self._offset, self._stated = up, along, offset, set(columns)
+        parts = self._parts = _parts(thing)
         d = _dealt(thing, parts, count, gap, where, seed)
         self.lies_on, self.stood = tuple(p.node for p in parts), d.place
         ours, first = _laid(parts, d), np.cumsum([0] + [len(p.corners) for p in parts])
@@ -467,16 +477,18 @@ class OnRows(Rows):
         if any(p.formula for p in parts):
             a, b = self._along_slopes(parts, d, uv, ways)
             ours |= {"its u and v": uv, "its slopes": np.stack([a, b], 1)}
-        self._parts, self._up, self._along = parts, up, along
-        self._stated = set(columns)
-        made = {_OURS[n]: f for n, f in (("place", self._place), ("normal", self._normal), ("turn", self._turn), ("size", self._size))}
+        made = {_OURS[n]: f for n, f in (("place", self._place), ("normal", self._normal), ("turn", self._turn))}
+        # How large one is said to be is how large it is on the thing as it stands now; it grows with the thing.
+        said = columns.pop("size", None)
+        made |= {"grown": self._grown, "size": lambda r: r.grown if said is None else _times(self._read("size said"), r.grown)}
+        if said is not None:
+            columns["size said"] = said
         # A name that the author states is theirs; ours of that name is what theirs may read.
         given = {n if n not in columns else f"{n} of the thing": a for n, a in ours.items()}
         self._make(len(d.part), None, {**given, **made, **{n: (lambda r, n=n: getattr(r, f" {n}")) for n in _OURS if n not in columns}, **columns},
                    sampled, source, unit)
 
-    @staticmethod
-    def _over_samples(thing, parts, d: _Dealt, first, *still) -> tuple:
+    def _over_samples(self, thing, parts, d: _Dealt, first, *still) -> tuple:
         """The places, the speeds, the normals and the ways across at each moment of the samples, for `Rows._make`."""
         moving = [k for k, p in enumerate(parts) if p.node.shape is not None]
         node = parts[moving[0]].node
@@ -487,16 +499,20 @@ class OnRows(Rows):
             if (n.shape.step, len(n.shape.samples)) != (step, count) or n.base("sample_time") is not time and n.base("sample_time") != time:
                 _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): its parts are data over time with moments of their own each: make rows on each by itself.")
         place, normal, way = (np.broadcast_to(a.astype(np.float32), (count, *a.shape)).copy() for a in still)
-        speed = None
+        speed, carried = None, {}
         for k in moving:
             mine = np.flatnonzero(d.part == k)
             if len(mine):
-                p, v, n, w = _by_samples(parts[k], d.triangle[mine] - first[k], d.shares[mine], still[2][mine])
+                p, v, n, w, values = _by_samples(parts[k], d.triangle[mine] - first[k], d.shares[mine], still[2][mine])
                 place[:, mine], normal[:, mine], way[:, mine] = p, n, w
                 if v is not None:
                     speed = np.zeros_like(place) if speed is None else speed
                     speed[:, mine] = v
-        out = {"its place": place, "its normal": normal, "its way": way, **({} if speed is None else {"its speed": speed})}
+                for i, name in enumerate(node.shape.names if len(moving) == 1 else ()):
+                    if name.isidentifier() and name not in (*_OURS, *_GIVEN, *self._stated):
+                        carried[name] = np.zeros((count, len(d.part), 1), np.float32)
+                        carried[name][:, mine] = values[..., i: i + 1]
+        out = {"its place": place, "its normal": normal, "its way": way, **({} if speed is None else {"its speed": speed}), **carried}
         return Fraction(FLICKS_PER_SECOND, step), out, None, node.read("sample_time")
 
     @staticmethod
@@ -560,7 +576,11 @@ class OnRows(Rows):
         return got
 
     def _place(self, r) -> tuple:
-        return self._own()[0]
+        place = self._own()[0]
+        off = self._offset(r) if callable(self._offset) else self._offset
+        if not is_expr(off) and off == 0:
+            return place
+        return tuple(add(p, mul(mul(off, r.grown), n)) for p, n in zip(place, self._read(_OURS["normal"]), strict=True))
 
     def _normal(self, r) -> tuple:
         return _unit(self._own()[1], (0.0, 0.0, 1.0))
@@ -586,7 +606,8 @@ class OnRows(Rows):
             x = _unit(level(self._way_said(self._along, r, "along")), x)
         return quaternion_of(x, _cross(z, x), z)
 
-    def _size(self, r):
+    def _grown(self, r):
+        """How much its part has grown since that line."""
         part = self.table.read("its part") if len(self._parts) > 1 else None
         grown = []
         for p in self._parts:
@@ -594,6 +615,10 @@ class OnRows(Rows):
             c = [tuple(A[i][j] for i in range(3)) for j in range(3)]
             grown.append(abs(_dot(_cross(c[0], c[1]), c[2])) / float(abs(np.linalg.det(p.stands[:3, :3]))))
         return _by_part(part, list(range(len(grown))), grown) ** (1 / 3)
+
+
+def _times(v: tuple, by) -> tuple:
+    return tuple(mul(c, by) for c in v)
 
 
 def _beside(z) -> tuple:
@@ -646,7 +671,7 @@ def in_the_copies(rows: OnRows, node, by: dict) -> dict:
     return out
 
 
-def on(thing, count=None, *, gap=None, where=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
+def on(thing, count=None, *, gap=None, where=None, up=None, along=None, offset=0.0, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
     from palladion.mobject.handle import Mobject
 
     if not isinstance(thing, Mobject):
@@ -660,7 +685,7 @@ def on(thing, count=None, *, gap=None, where=None, up=None, along=None, seed: in
     if where is not None and not callable(where):
         raise TypeError("Rows.on(where=...): a function of a row that gives a condition or a share, where=lambda r: r.normal[2] > .8")
     return OnRows(thing, None if count is None else int(count), gap=None if gap is None else float(gap), where=where, up=up, along=along,
-                  seed=int(seed), source=source, unit=unit, columns=columns)
+                  offset=offset, seed=int(seed), source=source, unit=unit, columns=columns)
 
 
 __all__ = ["OnRows", "in_the_copies", "on"]

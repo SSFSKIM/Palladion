@@ -260,7 +260,7 @@ class Rows:
         return self
 
     @staticmethod
-    def on(thing, count=None, *, gap=None, where=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> Rows:
+    def on(thing, count=None, *, gap=None, where=None, up=None, along=None, offset=0.0, seed: int = 0, source=None, unit=None, **columns) -> Rows:
         """Rows that lie on a thing, strewn over it by its area, and stay on it as it moves, turns, grows and bends:
 
             hairs = P.Rows.on(bear, 60_000, tint=lambda r: P.interpolate_color(LIGHT, DARK, r.chance))
@@ -271,15 +271,17 @@ class Rows:
         `thing` is a solid, a mesh, a model or a part of it, a formula's surface, or a group of them, as it stands at this line.
         `gap`: how near two may come; without a count as many as fit. `where`: a condition, or a share from 0 to 1.
         By itself each stands along the normal, turned at random about it: `up=` is another way to stand, and `along=` the way its
-        x lies, `along=P.IN` combs downwards. Both are a direction, or a function of the row, which may follow the time. `seed`
-        deals anew; the first of a larger count are always the same ones.
+        x lies, `along=P.IN` combs downwards. Both are a direction, or a function of the row, which may follow the time.
+        `offset=.02` lifts them off it. `seed` deals anew; the first of a larger count are always the same ones.
 
-        A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1), `size` (how much the thing has grown
-        since this line), and the `value` and `color` that the thing has there. The other columns are as in `Rows`, and one
-        of these names takes the place of ours, which it may read: `place=lambda r: r.place + .02 * r.normal`."""
+        A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1), `grown` (how much the thing has grown
+        since this line), the `value` and `color` that the thing has there, and the values of a `P.Mesh.from_samples` by their
+        names, `r.foam`. The other columns are as in `Rows`. `size=` says how large each is on the thing as it stands now: it
+        grows with it. A `place=`, `turn=` or `normal=` of yours takes the place of ours, which it may read:
+        `place=lambda r: r.place + r.chance * r.normal`."""
         from palladion.three_d.strewn import on
 
-        return on(thing, count, gap=gap, where=where, up=up, along=along, seed=seed, source=source, unit=unit, **columns)
+        return on(thing, count, gap=gap, where=where, up=up, along=along, offset=offset, seed=seed, source=source, unit=unit, **columns)
 
     def _make(self, count, numbers, columns: dict, sampled, source, unit) -> None:
         given = dict(columns)

@@ -102,10 +102,21 @@ def test_up_and_along():
 
 
 def test_a_stated_column_may_read_ours():
-    rows = P.Rows.on(P.Sphere(), 5, place=lambda r: r.place + .5 * r.normal, size=lambda r: 2 * r.size, far=lambda r: r.place[0])
+    rows = P.Rows.on(P.Sphere(), 5, place=lambda r: r.place + .5 * r.normal, size=lambda r: 2 + 0 * r.chance, far=lambda r: r.place[0])
     assert np.linalg.norm(of(rows, "place", 0)) == pytest.approx(1.5, abs=2e-3)
     assert of(rows, "size", 0) == pytest.approx(2)
     assert of(rows, "far", 0) == pytest.approx(of(rows, "place", 0)[0])
+
+
+def test_their_size_and_their_offset_grow_with_it():
+    ball = P.Sphere()
+    rows = P.Rows.on(ball, 5, size=lambda r: .5 + r.chance, offset=.1)
+    fixed = P.Rows.on(ball, 5, size=lambda r: 1 / r.grown)
+    before = of(rows, "size", 1)
+    ball.scale(3)
+    assert of(rows, "size", 1) == pytest.approx(3 * before)
+    assert np.linalg.norm(of(rows, "place", 1)) == pytest.approx(3.3, abs=6e-3)
+    assert of(fixed, "size", 1) == pytest.approx(1)
 
 
 def test_what_lies_there_comes_along():
@@ -150,7 +161,7 @@ def test_they_lie_on_a_mesh_by_samples(sliding, tmp_path, monkeypatch):
     at = lambda t: np.stack([x + .3 * t, y, .2 * np.sin(3 * x + 5 * t)], 1)  # noqa: E731
     k = np.arange(19 * 20).reshape(19, 20)[:, :-1].ravel()
     faces = np.concatenate([np.stack([k, k + 1, k + 21], 1), np.stack([k, k + 21, k + 20], 1)])
-    cloth = P.Mesh.from_samples(10, np.array([at(t / 10) for t in range(8)]), faces, sliding=sliding).shift(P.OUT)
+    cloth = P.Mesh.from_samples(10, dict(place=np.array([at(t / 10) for t in range(8)]), foam=np.array([3 * y + t for t in range(8)])), faces, sliding=sliding).shift(P.OUT)
     rows = P.Rows.on(cloth, 50)
     c = {c.name: k for k, c in enumerate(rows.table.columns)}
     got = rows.table.samples[0].values
@@ -159,7 +170,9 @@ def test_they_lie_on_a_mesh_by_samples(sliding, tmp_path, monkeypatch):
     for t in (0, 5):
         s = places[t]
         np.testing.assert_allclose(s[:, 2], .2 * np.sin(3 * (s[:, 0] - .03 * t) + .5 * t), atol=4e-3)
+    assert (got["foam"].reshape(8, 50) == pytest.approx(3 * places[..., 1] + np.arange(8)[:, None], abs=1e-3))
     np.testing.assert_allclose(places[:, :, 1], np.broadcast_to(places[0, :, 1], (8, 50)), atol=1e-4)  # each stays on its triangle
+    assert (P.Rows.on(cloth, 50, where=lambda r: r.foam > 0).stood[:, 1] > 0).all()
     s = P.Scene()
     s.add(cloth, P.Copies(P.Cone(.02, .1), rows))
     s.wait(1)

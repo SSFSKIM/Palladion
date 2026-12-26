@@ -282,7 +282,8 @@ def block(c: Constant, place: np.ndarray, speed: np.ndarray | None, normal: np.n
 
 
 def moment(sample: Written) -> dict[str, np.ndarray]:
-    """What `block` wrote, in the order it keeps the points: `place`, and `speed` and `normal` where it has them."""
+    """What `block` wrote, in the order it keeps the points: `place`, and `speed`, `normal` and `values`, n by how many, where it
+    has them."""
     path = kept.get(sample.digest)
     data = np.fromfile(path if path is not None else store().get("sha256:" + sample.digest), np.uint8)
     head = data[: HEAD.itemsize].view(HEAD)[0]
@@ -305,6 +306,10 @@ def moment(sample: Written) -> dict[str, np.ndarray]:
         flat = np.where((z < 0)[:, None], (1 - np.abs(xy[:, ::-1])) * np.where(xy >= 0, 1, -1), xy)
         m = np.column_stack([flat, z])
         out["normal"] = m / np.linalg.norm(m, axis=1, keepdims=True)
+    if count := int(head["values"]):
+        top = 255 if head["value_form"] == 1 else 65535
+        low, high = head["value_low"][:count], head["value_high"][:count]
+        out["values"] = low + part("values_at", "u1" if top == 255 else "<u2", count).astype(np.float32) * ((high - low) / top)
     return out
 
 
