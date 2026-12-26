@@ -26,6 +26,7 @@ from palladion.mobject.copying import SHADOW
 from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
+from palladion.timeline.stepped import Stepped
 
 from .drawn import One
 from .face import ACROSS, AHEAD
@@ -50,6 +51,9 @@ LESS = .2
 APART = 2.2
 #: How far to each side of a change both views are there, in radians, and in how much of that the upper one comes; then the lower one goes.
 OVER, COMES = .06, .65
+#: How long that takes at most, in seconds, and how much farther than the middle of the change, as a share of it, a head turns before it begins: one that
+#: sways there does not go to and fro between the two.
+LASTS, STAYS = .25, .1
 
 
 class Head(Acting):
@@ -109,16 +113,14 @@ class Head(Acting):
         self._tall = [high / size(s) * (1 - (LESS * math.sin(s.at) ** 2 if s.view.form.side else 0)) for s in seen]
         super().__init__(key=key, **layer)
         self._shown, self._comes = self._own(Pair()), self._own(ValueTracker(0.0))
-        self._which_change, self._change_comes = self._own(Pair()), self._own(ValueTracker(-1.0))  # which change of view it is in, and how far: `_going_over`
+        self._which_change, self._change_comes = self._own(Pair()), self._own(ValueTracker(-1.0))  # which change of view it is in, and how far: `_goes_over`
         if body is not None:
             self._put_body(body, [(s.view._under, s.M, s.t) for s in seen])
         for i, v in enumerate(self.views):
             v._head = weakref.ref(self)
             one = One(v)
             super().add(one)
-            goes, much = self._is_there(i)
-            one.visible = X.eq(held(self._shown, self._comes), float(i)) | goes
-            one.node.layer_opacity = much
+            one.visible, one.node.layer_opacity = self._is_there(i)
         for n in self._where:
             self._places[n] = Spot(self, n, self._rest(n))
         self._bind()
@@ -192,7 +194,7 @@ class Head(Acting):
         for (_, before), (edge, _) in reversed([*zip([self._edges[-1], *self._edges[:-1]], self._edges)] if self._edges else ()):
             which = X.where(X.lift(round_) < edge, before, which)
         hold(self._shown, self._comes, fold(which))
-        hold(self._which_change, self._change_comes, fold(self._going_over(round_)))
+        self._goes_over(round_)
         turn, stands = self._standing(Turn(yaw, pitch, roll), yaw, pitch)
         at, stands = self._kept("at", turn.x, turn.y), self._kept("stands", *stands)
         self._turn_body(Turn(yaw, pitch, roll, *at), stands)
@@ -244,23 +246,41 @@ class Head(Acting):
     def _nearness(self, row: np.ndarray, yaw):
         return X.sampled(X.SampledTable(-math.pi, math.pi, row[:, None]), yaw, 0) if isinstance(yaw, X.Expr) else float(np.interp(yaw, ROUND, row))
 
-    def _going_over(self, yaw):
-        """Which change of view the head is in, and how far: twice its number, and 0 to 1 from the view before it to the one after; -1 in none."""
-        out = -1.0
+    def _goes_over(self, yaw) -> None:
+        """Which change of view the head is in, and how far that is: twice its number, and 0 to 1 from the view before it to the one after; -1 in none.
+        A head that turns through it goes over from the one to the other in `LASTS`, and sooner where it is through sooner. One that stops in it shows the
+        nearer view, for two paintings half and half are none."""
+        is_, turned = -1.0, -1.0
         for k, (at, *_) in enumerate(self._met):
             past = X.mod(X.lift(yaw) - at + math.pi, 2 * math.pi) - math.pi
-            out = X.where((past > -OVER) & (past < OVER), 2.0 * k + (past + OVER) / (2 * OVER), out)
-        return out
+            on = (past > -OVER) & (past < OVER)
+            is_, turned = X.where(on, 2.0 * k + X.where(past < 0, 0.0, 1.0), is_), X.where(on, 2.0 * k + (past + OVER) / (2 * OVER), turned)
+        now, comes = self._which_change.node, self._change_comes.node
+        write(comes, "value", (fold(is_), fold(turned)))
+
+        def step(was, dt: float) -> tuple:
+            to = comes.read("value", 1)
+            first = 2.0 * X.floor(to / 2)  # the change it is in
+            far, been = to - first, was.value[0] - first
+            here = (been > -.01) & (been < 1.01) & (was.value[1] > .5)
+            been = X.where(here, been, X.where(far < .5, 0.0, 1.0))
+            goal = X.where(been < .5, X.where(far > .5 + STAYS, 1.0, 0.0), X.where(far < .5 - STAYS, 0.0, 1.0))
+            been = been + X.clip(goal - been, -dt / LASTS, dt / LASTS)
+            return X.where(to < 0, -1.0, first + X.clip(been, X.maximum(0.0, 2 * far - 1), X.minimum(1.0, 2 * far))), 1.0
+
+        now._stepped = Stepped(lambda dt: [(now, lambda was: step(was, dt))], hold=True)
 
     def _is_there(self, view: int) -> tuple:
-        """Whether a view is there with the one beside it, and how much of it is."""
-        now, there, much = held(self._which_change, self._change_comes), X.lift(0.0) > 1.0, 1.0
+        """Whether a view is there, and how much of it is."""
+        now, there, much = held(self._which_change, self._change_comes), X.eq(held(self._shown, self._comes), float(view)), 1.0
         for k, (_, i, j) in enumerate(self._met):
-            if view in (i, j):
-                on = (now >= 2.0 * k) & (now <= 2.0 * k + 1)
-                come = now - 2.0 * k if view == j else 2.0 * k + 1 - now
-                # The one that lies above comes on over the other, and only then does that go: nothing is ever seen through.
-                there, much = there | on, X.where(on, X.smoothstep(come, over=(0, COMES) if view == max(i, j) else (0, 1 - COMES)), much)
+            on = (now >= 2.0 * k) & (now <= 2.0 * k + 1)
+            if view not in (i, j):
+                continue
+            come = now - 2.0 * k if view == j else 2.0 * k + 1 - now
+            # The one that lies above comes on over the other, and only then does that go: nothing is ever seen through.
+            its = X.smoothstep(come, over=(0, COMES) if view == max(i, j) else (0, 1 - COMES))
+            there, much = X.where(on, its > 0, there), X.where(on, its, much)
         return there, much
 
     def _behind(self, how: Spring, turn: Turn) -> tuple:

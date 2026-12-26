@@ -27,6 +27,12 @@ SQUARES = 128
 #: From the coarsest picture of them to the finest: how many squares are one there, how often the two are moved, over how many of its squares they are looked at
 #: together and how far a move is evened out, and how much the places count that are known: they say where to look, and what is painted has the last word.
 STEPS = (8, 14, 2.0, 1.6, 1.0), (4, 10, 2.0, 1.4, 1.0), (2, 7, 2.0, 1.2, .5), (1, 4, 2.0, 1.2, .1)
+#: By how much of itself a part of a drawing is pulled apart or pressed together at the most, half of the way to the other: where that has nothing like it, and
+#: where the two are the same there; and how far apart two colours are that are not alike. A head may stop on the way, so where two drawings have little in
+#: common each keeps its own shape.
+PULLS, ALIKE = (.25, .6), .15
+#: At how many places each way the way back from where a drawing lies is begun.
+TRIED = 72
 #: How many squares the way from a drawing to the other is told on: it is smooth.
 TOLD = 48
 #: How far a place that is known in both takes its surroundings along, as a share of the picture's side.
@@ -65,21 +71,30 @@ class Lies(NamedTuple):
         return (points + self.way.weights(points) @ self.moved) @ self.M.T + self.t
 
     def back(self, places: np.ndarray, often: int = 7) -> tuple[np.ndarray, np.ndarray]:
-        """The places of the drawing that lie there, or as near to there as any does, and how far they are off."""
+        """The places of the drawing that lie there, or as near to there as any does, and how far they are off. A form that turns away presses what is near
+        its edge nearly flat, so it is begun at the nearest of many places of the drawing, and no step is taken that leads farther off."""
+        from scipy.spatial import cKDTree
+
         z = (places - self.t) @ np.linalg.inv(self.M).T
-        p, size = z.copy(), float(np.ptp(z, axis=0).max())
+        low, high = z.min(0), z.max(0)
+        size = float((high - low).max())
+        many = np.stack(np.meshgrid(*(np.linspace(a - .2 * size, b + .2 * size, TRIED) for a, b in zip(low, high))), -1).reshape(-1, 2)
+        p = many[cKDTree(many + self.way.weights(many) @ self.moved).query(z)[1]]
         off = z - p - self.way.weights(p) @ self.moved
-        on = np.arange(len(p))  # what is not there yet
+        on, much = np.arange(len(p)), np.ones(len(p))  # what is not there yet, and how much of a step it takes
         for _ in range(often):
             j = np.eye(2) + self.way.slopes(p[on]) @ self.moved  # n x along x and along y x where that goes
             (a, b), (c, d) = (j[:, 0, 0], j[:, 0, 1]), (j[:, 1, 0], j[:, 1, 1])
-            xx, xy, yy, (rx, ry) = a * a + b * b + .02, a * c + b * d, c * c + d * d + .02, off[on].T
+            xx, xy, yy, (rx, ry) = a * a + b * b + 1e-3, a * c + b * d, c * c + d * d + 1e-3, off[on].T
             x, y = a * rx + b * ry, c * rx + d * ry
-            step = np.stack([yy * x - xy * y, xx * y - xy * x], 1) / (xx * yy - xy * xy)[:, None]
-            step *= np.minimum(1, .15 * size / np.maximum(np.hypot(*step.T), 1e-12))[:, None]
-            p[on] += step
-            off[on] = z[on] - p[on] - self.way.weights(p[on]) @ self.moved
-            on = on[np.abs(step).max(1) > 1e-4 * size]
+            step = np.stack([yy * x - xy * y, xx * y - xy * x], 1) / (xx * yy - xy * xy)[:, None] * much[on, None]
+            step *= np.minimum(1, .1 * size / np.maximum(np.hypot(*step.T), 1e-12))[:, None]
+            to = p[on] + step
+            left = z[on] - to - self.way.weights(to) @ self.moved
+            nearer = np.hypot(*left.T) < np.hypot(*off[on].T)
+            p[on[nearer]], off[on[nearer]] = to[nearer], left[nearer]
+            much[on] = np.where(nearer, 1, much[on] / 3)
+            on = on[np.hypot(*off[on].T) > 1e-4 * size]
             if not len(on):
                 break
         return p, off
@@ -166,7 +181,25 @@ def met(first: Sequence, second: Sequence, marks: Sequence[tuple] = (), outline:
             if marks:
                 here = np.stack([ndimage.map_coordinates(c, ((at + .5) / k - .5).T[::-1], order=1, mode="nearest") for c in v[::-1]], 1)
                 v = v + sure * np.moveaxis(pull[k // 2::k, k // 2::k] @ (shares @ (to / k - here)), -1, 0)[::-1]
-    return Met(Smooth(low, cell, np.moveaxis(v[::-1], 0, -1) * cell))
+    one, two = (np.stack([ndimage.map_coordinates(c, g + s * v, order=1, mode="nearest") for c in f]) for f, s in ((a, -1), (b, 1)))
+    same = np.exp(-(ndimage.gaussian_filter(np.linalg.norm(one - two, axis=0), 3) / ALIKE) ** 2)
+    return Met(Smooth(low, cell, np.moveaxis(_eased(v, PULLS[0] + same * (PULLS[1] - PULLS[0]))[::-1], 0, -1) * cell))
+
+
+def _eased(v: np.ndarray, most: np.ndarray) -> np.ndarray:
+    """The way to go with nothing pulled apart or pressed together by more than this `most`."""
+    from scipy import ndimage
+
+    for wide in (2, 2, 3, 3, 4, 4, 6, 6, 8, 8, 12, 12):
+        (a, b), (c, d) = (np.gradient(u) for u in v)
+        half, off = (a * a + b * b + c * c + d * d) / 2, a * d - b * c
+        pulls = np.sqrt(half + np.sqrt(np.maximum(half * half - off * off, 0)))  # the most in any direction
+        if (pulls < 1.05 * most).all():
+            break
+        much = ndimage.maximum_filter(np.clip(pulls / most - 1, 0, .5) * 2, 2 * wide + 1)
+        much = ndimage.gaussian_filter(much, wide, mode="nearest")
+        v = np.stack([u + much * (ndimage.gaussian_filter(u, wide, mode="nearest") - u) for u in v])
+    return v
 
 
 def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hides: Callable | None = None, takes: Callable | None = None,
@@ -373,6 +406,17 @@ def rows(verbs, points: np.ndarray, way) -> np.ndarray:
     ends, of = np.unique(on, return_inverse=True)
     w, s = way.weights(points[ends]), way.slopes(points[ends])
     return w[of] + np.einsum("nd,ndk->nk", points - points[on], s[of])
+
+
+def in_order(verbs, points: np.ndarray, others: np.ndarray) -> np.ndarray:
+    """Which of the points of an outline with the same curves goes with each of these. In a mirror picture an outline goes round the other way, and begins
+    elsewhere on it."""
+    V, n = fb.PathVerb, len(points) - 1
+    out = [np.arange(n + 1)]
+    if [*verbs[:1], *verbs[-1:]] == [V.MoveTo, V.Close] and all(v == V.CubicTo for v in verbs[1:-1]) and np.allclose(points[0], points[-1]):
+        out += [(at - np.arange(n + 1)) % n for at in range(0, n, 3)]
+    p, q = points - points.mean(0), others - others.mean(0)
+    return min(out, key=lambda to: np.linalg.norm(p - q[to]))
 
 
 def _fewer(a: np.ndarray, k: int) -> np.ndarray:

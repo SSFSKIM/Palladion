@@ -42,7 +42,7 @@ from .face import BACK, BROWS, EYES, LOWER, OPENING, OPENS, Drawn, Features, Ink
 from .form import Alike, Form, Turn, _none, leaning
 from .gaze import ABOUT, FOLLOWS, GAZE, LIDS, STEADY, is_share
 from .lining import lining
-from .meets import rows
+from .meets import in_order, rows
 from .neck import ALONG, BENDS, LATE, Stand, UnderJaw
 from .parts import Bent, bend, bent_by, map_of, outline_of, outlines
 from .places import Follow
@@ -712,7 +712,8 @@ class Face(Acting):
             same = self._alike(whose, k, b)
             if same is not None and whose != "mouth":
                 met.append(side)
-                add(side, True, theirs, on, same[2][:, on], there(same[3]) - rest)
+                to = in_order(verbs, rest, there(same[3]))
+                add(side, True, theirs, on, same[2][to][:, on], there(same[3][to]) - rest)
             elif same is not None:
                 met.append(side)
                 to, mine = self._along(name).on(b.view._along(name), b.swapped)
