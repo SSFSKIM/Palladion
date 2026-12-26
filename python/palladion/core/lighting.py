@@ -456,7 +456,7 @@ def _seen(order: list[tuple[N.Node, int]]) -> tuple[np.ndarray, float]:
         inherited.append((n.embedding or above[0], n.domain or above[1]))
         try:
             place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
-        except (_Unknown, RecursionError, TypeError):
+        except (_Unknown, RecursionError, TypeError, ValueError):
             place = None
         places.append(place)
         copied.append(_rows_of(order, n, parent, copied, places))

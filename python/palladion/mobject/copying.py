@@ -242,7 +242,7 @@ def _copy_handle(handle, memo: dict):
     _note_shared(handle, memo)
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
-        if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
+        if name in ("_members_view", "_slot_owner", "_cut_view", "_bent_in"):  # no cached views or external slot links
             continue
         if name == "_fill_said":  # by the timeline's statements of the original (`animate.fills`)
             continue
