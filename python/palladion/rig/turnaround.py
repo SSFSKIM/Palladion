@@ -219,9 +219,9 @@ class Head(Acting):
             does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), self._tall[i],
                         (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if own and s.shoulders else s.other_way(stands[1])))
             v._lay(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
-        for v, much in zip(self.views, near):
-            v._bend_features()
-            v._go(much)
+        for s, much in zip(self._sides, near):
+            s.view._bend_features()
+            s.view._go(much, s.other_way(lean))
         seen = held(self._shown, self._comes)
         for n in self._where:
             at, has = None, []

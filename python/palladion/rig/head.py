@@ -36,7 +36,7 @@ from palladion.mobject.vmobject import VMobject
 from palladion.timeline.stepped import Stepped
 
 from .bend import TOLERANCE, Bendable, bendables, cubics
-from .ending import ENDS, Ending, ended, ending, narrowed
+from .ending import ENDS, Ending, ended, ending
 from .expressions import EXPRESSIONS
 from .face import BACK, BROWS, EYES, LOWER, OPENING, OPENS, Drawn, Features, Ink, Line, Piece, Run
 from .form import Alike, Form, Turn, _none, leaning
@@ -60,6 +60,8 @@ _V = fb.PathVerb
 #: What a face is called in its own poses, and the numbers these have besides the shapes of its features: how far the head has turned, to
 #: positive x, up and counterclockwise; how far the lids are down; where the eyes look, from -1 to 1 of what they can.
 ALONE, NUMBERS = "face", {"turn": 0.0, "nod": 0.0, "tilt": 0.0, "blink": 0.0, "look x": 0.0, "look y": 0.0}
+#: How fast an eye on the far side gets narrower on the way to a view from the side, half of which has none of it.
+NARROWS = 2.4
 #: How far an eye turns, aside and up, when `look` is 1.
 ASIDE, UP = .62, .48
 #: A head drawn from farther aside than this, in radians, has its features told as they are drawn: the middle of the face is nearly its edge.
@@ -645,8 +647,8 @@ class Face(Acting):
 
     def _part_of(self, *key) -> Pair:
         """A value of this view's or of one beside it by so much as it goes there (`_go`), worked out once for all that reads it: `("left", what, sides, c)` what
-        is left of a value of its own that goes to those `sides`; `("to", side, whether the other's, what, c)`; `("much", side, x or y)`, and as
-        `Ending` counts it, `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`."""
+        is left of a value of its own that goes to those `sides`; `("to", side, whether the other's, what, c)`; `("much", side, x or y)`; `("flat", side, what,
+        c)`, what of it is aside and goes as it gets narrower, None for a place itself; and as `Ending` counts it, `("all", ...)` and `("ahead", ...)` like `"to"`, and `("steps", side, x or y)`."""
         if key not in self._shared:
             self._shared[key] = self._own(Pair())
         return self._shared[key]
@@ -655,8 +657,8 @@ class Face(Acting):
         """The value of a way of bending or of a feature, whatever is beside it."""
         return self._ways[what][1][c] if what in self._ways else self._pairs[what, c]
 
-    def _go(self, near: Sequence) -> None:
-        """`near`: how much of the way it goes to each of the views beside it."""
+    def _go(self, near: Sequence, lean=0.0) -> None:
+        """`near`: how much of the way it goes to each of the views beside it; `lean`: how far its upright line is tilted."""
         for (kind, *key), v in self._shared.items():
             if kind in ("much", "steps"):
                 side, k = key
@@ -666,6 +668,12 @@ class Face(Acting):
                 what, sides, c = key
                 left, raw = 1.0 - sum((near[k] for k in sides), 0.0), self._raw(what, c).node
                 value = left * raw.read("value", 0), left * raw.read("value", 1)
+            elif kind == "flat":
+                side, what, c = key
+                x, y = ((1.0 - c, float(c)) if what is None else (self._raw(what, c).node.read("value", k) for k in (0, 1)))
+                u, v_ = (1.0, 0.0) if _none(lean) else (X.cos(lean), X.sin(lean))
+                far = X.minimum(1.0, NARROWS * near[side]) * (u * x + v_ * y)
+                value = far * u, far * v_
             else:
                 side, others, what, c = key
                 b, much = self._next_views[side], near[side] if kind == "to" else 1.0 if kind == "all" else self._endings[side].steps(near[side])
@@ -729,11 +737,12 @@ class Face(Acting):
             elif self._on_skin in b.toward:
                 toward, others, what = b.toward[self._on_skin]
                 w, its = rows(verbs, rest, toward), rows(verbs, rest, self._ways[self._on_skin][0])
-                if whose != "mouth" and b.view.features.aside:  # on the far side of the face
-                    x = np.concatenate([p[3][:, 0] for p in self._pieces[whose.removesuffix(" look")]])
-                    thin = narrowed(rest, (x.min() + x.max()) / 2)
-                    w, its, less = thin @ w, thin @ its, 2 * (thin - np.identity(len(rest)))
-                    add(side, False, whose, live, less @ matrix[:, live], less @ rest)
+                if whose != "mouth" and b.view.features.aside:  # on the far side of the face: it gets narrower and has no width where that comes
+                    of = whose.removesuffix(" look")
+                    _, white, middle, at, _ = self._pieces[of][0]  # all of an eye together, to the middle of its white
+                    w, its = (np.tile(rows(white, at, way).mean(0), (len(rest), 1)) for way in (toward, self._ways[self._on_skin][0]))
+                    columns.append(np.c_[np.tile(middle[:, self._live[of]].mean(0), (len(rest), 1)), -matrix[:, live], at.mean(0) - rest])
+                    values += [self._part_of("flat", side, name_, c) for name_, on_ in ((of, self._live[of]), (whose, live), (None, (0, 1))) for c in on_]
                 add(side, others, what, range(len(toward) - 2), w[:, 2:], w[:, :2])
                 add(side, False, self._on_skin, range(len(self._ways[self._on_skin][1])), -its)
         own = [self._part_of("left", whose, tuple(met), c) if met else self._pairs[whose, c] for c in live]

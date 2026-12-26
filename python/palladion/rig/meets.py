@@ -107,6 +107,7 @@ class Toward:
 
     def __init__(self, across: Smooth, A: np.ndarray, b: np.ndarray, rest: Smooth, other, M: np.ndarray, t: np.ndarray, own: np.ndarray, others: np.ndarray):
         self.across, self.A, self.b, self.rest, self.other, self.M, self.t = across, A, b, rest, other, M, t
+        self.off: Smooth | None = None  # how far each place is from any that the other drawing has there
         #: Where the two change places, half of the way: what is left of the drawing's own values, and these.
         self.halfway = own / 2, np.concatenate([np.eye(2) / 2, others @ M.T / 2])
 
@@ -135,9 +136,11 @@ class Toward:
 
 
 class Met(NamedTuple):
-    """How far from one another two pictures have the same place, half of the way to each: at `v` before a place the one has what the other has at `v` past it."""
+    """How far from one another two pictures have the same place, half of the way to each: at `v` before a place the one has what the other has at `v` past it.
+    `same`: how alike the two are there, 0 to 1, laid on each other so."""
 
     v: Smooth
+    same: Smooth
 
     def half(self, places: np.ndarray, way: int) -> np.ndarray:
         """The places between those of one picture, the first with `way` 1, and those of the other."""
@@ -183,7 +186,8 @@ def met(first: Sequence, second: Sequence, marks: Sequence[tuple] = (), outline:
                 v = v + sure * np.moveaxis(pull[k // 2::k, k // 2::k] @ (shares @ (to / k - here)), -1, 0)[::-1]
     one, two = (np.stack([ndimage.map_coordinates(c, g + s * v, order=1, mode="nearest") for c in f]) for f, s in ((a, -1), (b, 1)))
     same = np.exp(-(ndimage.gaussian_filter(np.linalg.norm(one - two, axis=0), 3) / ALIKE) ** 2)
-    return Met(Smooth(low, cell, np.moveaxis(_eased(v, PULLS[0] + same * (PULLS[1] - PULLS[0]))[::-1], 0, -1) * cell))
+    v = _eased(v, PULLS[0] + same * (PULLS[1] - PULLS[0]))
+    return Met(Smooth(low, cell, np.moveaxis(v[::-1], 0, -1) * cell), Smooth(low, cell, same[..., None]))
 
 
 def _eased(v: np.ndarray, most: np.ndarray) -> np.ndarray:
@@ -220,7 +224,7 @@ def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hi
     if within is not None:
         on = within[0] + within[1] * (on - within[0])
     to = 2 * on - at
-    same, _ = other.back(to)
+    same, off = other.back(to)
     Mi = np.linalg.inv(its.M)
     M, t = Mi @ other.M, Mi @ (other.t - its.t)
     # Where they change places, the other's place is where that is to be, though the other turns away before it: what is left goes on top.
@@ -233,6 +237,7 @@ def toward(its: Lies, other: Lies, between: Met, way: int, about: np.ndarray, hi
     q = out.same(p)
     left = (to - other.there(q)) @ Mi.T
     out.rest = Smooth(low, cell, ndimage.gaussian_filter(grid(left), (.7, .7, 0), mode="nearest"))
+    out.off = Smooth(low, cell, np.linalg.norm(off, axis=1).reshape(size[1], size[0], 1))
     return out
 
 
