@@ -287,6 +287,10 @@ class Posed(Posable, Layer):
         as that lay when it was drawn. None where it doesn't. `lamp`: a node `core.FormLamp`."""
         return None
 
+    def _side_of(self, how) -> object:
+        """From which side that was drawn, of something that is drawn from several: a lamp is at another place for each (`_lamp`)."""
+        return None
+
     def _size_seen(self):
         """How large a length of its own is in the scene."""
         a, b, c, d = (self.node.read_world(i) for i in (0, 1, 4, 5))

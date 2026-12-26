@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -11,6 +12,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401
 from palladion.rig.pose import Pose
+from palladion.rig.reads import now
 from palladion.rig.stances import AROUND, own_stance, stance
 
 from .test_figure import place, values, watched
@@ -263,3 +265,52 @@ def test_a_turn_counts_as_much_as_a_figure_is_wide() -> None:
     b = c.between[next(iter(c.between))]
     assert 0 < AROUND < 1 and b.view != 0
     assert own_stance(g.skeleton, {}).stands["hips"] == STANDS["hips"]
+
+
+@pytest.mark.parametrize("size", [1.0, .4])
+def test_a_lamp_goes_round_a_figure_that_turns(size) -> None:
+    """For a drawing from the front a lamp at our right is before a figure that has turned to our right."""
+    g, still = turner(), SimpleNamespace(read_world=lambda i: float(i in (0, 5)))
+    lamp = SimpleNamespace(far=True, parent=still, read=lambda _, k: (1.0, .3, .2)[k])
+    hats = {"side": P.Rectangle(width=.6, height=.3), "quarter": P.Circle(radius=.3), "front": P.Triangle().scale(.4)}  # of other points, so each is a drawing by itself
+    g.add(P.Drawings({n: h.move_to((*side("head", turn), 0)) for (n, h), turn in zip(hats.items(), (math.pi / 2, .8, 0))}), on="head", name="hat").scale(size)
+    for turn, wanted in ((0.0, {"front": (1, .3, .2), "side": (.2, .3, -1)}), (math.pi / 2, {"side": (1, .3, .2), "front": (-.2, .3, 1)})):
+        g.set_pose({"turn": turn})._settle()
+        for n, want in wanted.items():
+            own = np.array(now([1.0 * v for v in g._lamp(hats[n]._bent.how, lamp)], "a lamp"), float)
+            assert np.allclose(own / np.linalg.norm(own), want / np.linalg.norm(want), atol=1e-6), (turn, n)
+    assert len({g._side_of(h._bent.how) for h in hats.values()}) == 3
+
+
+def test_a_foot_steps_and_never_goes_into_the_ground(pld_ir, tmp_path) -> None:  # noqa: F811
+    g = sitter("sit")
+    far = {n: (x + 1.2 * (n in ("knee", "foot", "toe")), y) for n, (x, y) in SEATED.items()}
+    g.drawn("far", {**far, "hips": (.4, .8), "chest": (.45, 1.7), "neck": (.5, 2.1), "head": (.57, 2.3)})
+    s = P.Scene(fps=24)
+    s.add(g)
+    s.play(P.Act(g, {1.0: "far"}, push=0))
+    s.play(P.Act(g, {1.0: g.rest}, push=0))
+    frames, at = played(s, g, tmp_path, pld_ir, "left foot", "right foot", "left toe", "right toe")
+    assert min(at[f"{a} toe"][:, 1].min() for a in ("left", "right")) > -1e-3
+    first, second = at["left foot"][:24], at["right foot"][:24]
+    assert first[:, 1].max() > .17 and second[:, 1].max() > .17, "each lifts"
+    moves = np.abs(np.diff(first[:, 0])) > 5e-3, np.abs(np.diff(second[:, 0])) > 5e-3
+    assert np.count_nonzero(moves[0] & moves[1]) < .4 * np.count_nonzero(moves[0] | moves[1]), "one after the other"
+    assert np.allclose(at["left foot"][-1], STANDS["right foot"], atol=1e-6)
+
+
+def test_what_one_stance_says_the_others_say_too() -> None:
+    g = sitter("sit", "bend")
+    sit, bend = g.pose("sit"), g.pose("bend")
+    says = {c for c in sit if isinstance(c[1], str) and c[1] != "soft"}
+    assert says == {c for c in bend if isinstance(c[1], str) and c[1] != "soft"} and ("right foot", "reach") in says
+    assert g._stances["sit"].rest["right foot"] == SEATED["foot"]
+
+
+def test_a_foot_is_told_by_its_toes_and_a_knee_by_its_foot() -> None:
+    g = P.Rig(joints=STANDS, chains=CHAINS, sides=("leg",), profile="right")
+    g.drawn("sit", {"hips": (-.5, .8), "chest": (-.45, 1.7), "toe": (.42, 0)})
+    st = g._stances["sit"]
+    assert np.allclose(st.rest["right foot"], (.12, .15))
+    hip, knee, foot = (np.array(st.rest[f"right {n}"]) for n in ("hip", "knee", "foot"))
+    assert np.linalg.norm(knee - hip) == pytest.approx(math.dist(STANDS["right hip"], STANDS["right knee"])) and knee[0] > .5 * (hip + foot)[0]

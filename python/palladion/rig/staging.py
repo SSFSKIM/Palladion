@@ -14,6 +14,7 @@ from palladion.expr import call_site
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
+from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
 from .chain import Chain
@@ -76,6 +77,7 @@ class Stages:
         self._moved_by: dict[tuple, tuple] = {}  # of a way of bending in a stance: the joints it goes by, and how far past the last of them
         self._views: Views | None = None  # where its joints are in depth, of one that is drawn from other sides too
         self._flat: dict[str, tuple] = {}  # where they are in the plane in which it is posed, and how far turned
+        self._sides: dict[tuple, float] = {}  # of a way of bending: how far the figure is turned in the drawing that it bends
         self._facing: Pair | None = None  # the sine and the cosine of its turn
         self._went: tuple | None = None  # how far it has gone over the paper on its feet, and how far on these alone
         self._found: dict[tuple, Over] = {}  # of a part and two of its stances: how its drawings go over into one another
@@ -362,6 +364,8 @@ class Stages:
         part, laid = it.part, {}
         for n, st in zip(it.names, it.stances):
             laid[st] = self._bends_in([part._ones[n]], on, round, self._stance(st), it)
+            if self._views is not None:
+                self._sides[laid[st][0]] = self._views.of(self._stance(st))
         chooser = self._choosers[name] = Chooser(self, it.stances)
         for n, st in zip(it.names, it.stances):
             one = part._ones[n]
@@ -449,6 +453,8 @@ class Stages:
         from .figure import _poses
 
         self._columns[new] = Joined(way, [to for _, to, *_ in towards], _poses(way), [halves for *_, halves in towards]), out
+        if how in self._sides:
+            self._sides[new] = self._sides[how]
         self._bend([(h, d) for h, d, _ in paths], new)
 
     def _off_there(self, mark: str) -> tuple:
@@ -504,6 +510,30 @@ class Stages:
             place = root + gone[0] + forward * sine + v.across[j] * cosine + x, p.y - at[1] + gone[1] - DOWN * (forward - v.forward(j)) * cosine + y
             out[j] = Placed(*put("place", j, place), *put("angle", j, (s.profile * p.turn * sine,)))
         return out
+
+    def _side_of(self, how) -> object:
+        return self._sides.get(how)
+
+    def _lamp(self, how, lamp) -> tuple | None:
+        """As the figure is turned, a lamp is elsewhere for a drawing from one side than it was as that was drawn: turned about what carries the figure, by how far it is turned
+        from there. So the light of two sides agrees where the one takes the other's place."""
+        view = self._sides.get(how)
+        if view is None or (TURN, "view") not in self._said:
+            return super()._lamp(how, lamp)
+        a, b, c, d, x, y = (self.node.read_world(i) for i in (0, 1, 4, 5, 12, 13))
+        det = a * d - b * c
+        det = X.where(abs(det) > 1e-12, det, 1.0)
+        if lamp.far:
+            u, v, w = (lamp.read("translation", k) for k in range(3))
+            la, lb, lc, ld = (lamp.parent.read_world(i) for i in (0, 1, 4, 5))
+            u, v, middle = la * u + lc * v, lb * u + ld * v, (0.0, 0.0)
+        else:
+            u, v, w = lamp.read_world(12) - x, lamp.read_world(13) - y, lamp.read_world(14)
+            middle = tuple(self._places[self.skeleton.root].node.read("translation", i) for i in (0, 1))
+        aside, up, near = (d * u - c * v) / det - middle[0], (a * v - b * u) / det, w / self._size_seen()
+        by = self._turned_to() - view
+        k, s = X.cos(by), X.sin(by)
+        return fold(k * aside - s * near + middle[0]), fold(up), fold(s * aside + k * near)
 
     def _of_a_side(self, part: Mobject, on, it: Staged | None = None) -> None:
         """Of two limbs the one that is nearer to us is before the body: where a figure turns round, what is on the one has the place in the order of painting that

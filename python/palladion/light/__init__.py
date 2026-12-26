@@ -967,7 +967,7 @@ def _turn_lamps(core, node, paint: FormPaint, made: dict) -> None:
         return
     for light in (c for c in paint.children if isinstance(c, FormLight)):
         lamp = light.lamp
-        if (key := (id(by), id(lamp))) not in made:
+        if (key := (id(by), id(lamp), by._side_of(bent.how))) not in made:
             place = by._lamp(bent.how, lamp)
             if place is None:
                 return

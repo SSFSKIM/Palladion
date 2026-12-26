@@ -197,9 +197,9 @@ def _numbers(w: Toward) -> tuple:
 def _as_way(numbers: tuple, other) -> Toward:
     """The way again, toward a drawing that bends by `other`."""
     smooth, A, b, M, t, own, others = numbers
-    out = object.__new__(Toward)
-    out.across, out.rest, out.off = (Smooth.told(*s) for s in smooth)
-    out.A, out.b, out.M, out.t, out.other, out.ear, out.flat, out.halfway = A, b, M, t, other, None, None, (own, others)
+    across, rest, off = (Smooth.told(*s) for s in smooth)
+    out = Toward(across, A, b, rest, other, M, t, own, np.zeros((0, 2)))
+    out.off, out.halfway = off, (own, others)
     return out
 
 
