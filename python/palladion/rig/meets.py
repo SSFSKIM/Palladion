@@ -99,7 +99,7 @@ class Toward:
     def __init__(self, across: Smooth, A: np.ndarray, b: np.ndarray, rest: Smooth, other, M: np.ndarray, t: np.ndarray, own: np.ndarray, others: np.ndarray):
         self.across, self.A, self.b, self.rest, self.other, self.M, self.t = across, A, b, rest, other, M, t
         self.off: Smooth | None = None  # how far each place is from any that the other drawing has there
-        self.opened = slice(0), 1.0  # which of the other's values open its mouth, and how much of those it has beside the rest (`head.Face._opens_by`)
+        self.opened = slice(0), 1.0  # which of the other's values open its mouth, and how much of those it has beside the rest (`view.View.opens_by`)
         self.alone: dict = {}  # how far off the paths of the drawing are, by their numbers, that are drawn by themselves and go somewhere of their own (`twins.onto`)
         self.goes: set[int] = set()  # those of them that are gone where the two change, a lock back to its root
         self.ear = None  # what of the drawing goes behind the rest (`edge.Ear`), and how what is no painting goes there

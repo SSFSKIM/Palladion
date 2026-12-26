@@ -20,7 +20,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Form as FormNode
-from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, SoftPicture, StopList
+from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, Group, ImagePaint, PaintUse, Path, SoftPicture, StopList
 from palladion.core.nodes import Flex, Grid, Morph
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
@@ -995,24 +995,37 @@ def settle(core, nets: dict) -> None:
 
 def _turn_lamps(core, node, paint: FormPaint, made: dict) -> None:
     """A form says how a drawing lies as it was drawn. On what a figure turns out of that plane, a head, the lamps come from where they are for it as it is
-    turned (`Posed._lamp`): the light stays where it is and the head goes round in it, whichever of its drawings shows."""
+    turned (`Posed._lamp`): the light stays where it is and the head goes round in it, whichever of its drawings shows. Such a lamp lies under the figure and
+    stands for the one that is there."""
     bent = node.__dict__.get("bent")
     by = None if bent is None else bent.by()
-    if by is None:
+    if by is None or (turns := by._lamp(bent.how)) is None:
         return
     for light in (c for c in paint.children if isinstance(c, FormLight)):
         lamp = light.lamp
         if (key := (id(by), id(lamp))) not in made:
-            place = by._lamp(bent.how, lamp)
-            if place is None:
-                return
+            place, unit = _lamp_in(lamp, by.node, made)
             by.node.add(own := FormLamp(far=lamp.far))
-            own.translation, own.gain, own.fill_color = place, lamp.read("gain"), lamp.fill_color
+            (own.translation, farther), own.gain, own.fill_color = turns(place, lamp.far), lamp.read("gain"), lamp.fill_color
             if not lamp.far:
-                own.reach = lamp.read("reach") / by._size_seen() * by._lamp_farther()
+                own.reach = lamp.read("reach") * unit * farther
             bring(core.root, by.node, own)
             made[key] = own
         light.lamp = made[key]
+
+
+def _lamp_in(lamp: FormLamp, node, made: dict) -> tuple[tuple, object]:
+    """Where a lamp is in a node's space, or its direction there, turned and as long as it was; and what a length of the lamp's own space is in that. It is what
+    the engine finds for a lamp and what it shines on (`SceneEvaluator::lamp_in`), whatever they lie under and if they are in layers of the scene that stand apart."""
+    if (key := ("beside", id(lamp))) not in made:
+        # A place where nothing of the lamp's own is, and one before that by a unit: what that is in the other space no transform says of a scene with depth.
+        made[key] = Group(), Group()
+        lamp.parent.add(*made[key])
+        made[key][1].translation = 0.0, 0.0, 1.0
+    zero, one = made[key]
+    unit = one.read_place(2, node) - zero.read_place(2, node)
+    at = tuple(lamp.read_place(k, node) for k in range(3))
+    return (tuple((a - zero.read_place(k, node)) / unit for k, a in enumerate(at)) if lamp.far else at), unit
 
 
 def _share(nodes: list) -> None:

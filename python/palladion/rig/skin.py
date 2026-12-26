@@ -91,7 +91,7 @@ class Pull:
     two. Its pose is the way it goes, (x, y): a chin that drops, a cheek that is blown up."""
 
     def __init__(self, at: Sequence[float], wide: float | tuple[float, float]):
-        self.at, self.wide = np.array(tuple(at)[:2], dtype=float), np.broadcast_to(np.asarray(wide, dtype=float), 2)
+        self.at, self.wide = np.array(tuple(at)[:2], dtype=float), float(wide) if np.ndim(wide) == 0 else np.asarray(wide, dtype=float)
         if not np.all(self.wide > 0):
             raise ValueError(f"wide: a pull reaches some way, not {wide!r}")
 
@@ -106,11 +106,11 @@ class Pull:
 
     def weights(self, points) -> np.ndarray:
         d = np.asarray(points, dtype=float).reshape(-1, 2) - self.at
-        return np.exp(-(d * d / self.wide ** 2).sum(1))[:, None]
+        return np.exp(-(d * d).sum(1) / (self.wide * self.wide) if isinstance(self.wide, float) else -(d * d / self.wide ** 2).sum(1))[:, None]
 
     def slopes(self, points) -> np.ndarray:
         d = np.asarray(points, dtype=float).reshape(-1, 2) - self.at
-        return (-2 * d / self.wide ** 2 * self.weights(points))[:, :, None]
+        return (-2 * d / (self.wide * self.wide) * self.weights(points))[:, :, None]
 
 
 class Swung(NamedTuple):

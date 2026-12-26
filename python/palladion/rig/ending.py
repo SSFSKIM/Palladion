@@ -49,12 +49,12 @@ class Ending(NamedTuple):
 
 def ending(view, side: int) -> Ending:
     """The opening of the view beside this one at `side`, that is seen from the side."""
-    b, form = view._next_views[side], view.form
-    _, _, matrix, at, _ = b.view._piece_of("mouth", OPENS)
-    (_, _, own, mine, _), (_, _, to, its, _) = (v._piece_of("mouth", "mouth inside") for v in (view, b.view))
+    b, other, form = view.beside[side], view.next(side), view.form
+    _, _, matrix, at, _ = other.piece_of("mouth", OPENS)
+    (_, _, own, mine, _), (_, _, to, its, _) = (v.piece_of("mouth", "mouth inside") for v in (view, other))
     # Which place of the one mouth and of the other each of its points goes with: the middle of the upper or of the lower lip, and its front.
     lips = np.r_[np.ones(LOWER, int), np.zeros(len(at[OPENING]) - LOWER, int)]
-    here, there = (v._along("mouth inside").at_the(.5)[lips] for v in (view, b.view))
+    here, there = (v.along("mouth inside").at_the(.5)[lips] for v in (view, other))
     out, back = OPENING.stop - 1, OPENING.stop - 4
     size = np.linalg.norm(at[out] - at[back])
     way = b.M @ (at[out] - at[back]) / size

@@ -211,6 +211,8 @@ class Stroke(NamedTuple):
 #: What the head is seen in of which the mouth is seen from the side: all but the opening before its lips. Of its outline as cubics: the opening, from far off
 #: below it in to the lips and out again above, and how many points of that go with the lower lip.
 OPENS, OPENING, LOWER = "before the lips", slice(6, 22), 8
+#: The edge of the upper lip over that opening, which a face that is one view of a head has none of: there the line of its skin goes on round the lips (`view.View`).
+LIP = "upper lip's edge"
 
 
 class Run(NamedTuple):
@@ -395,10 +397,9 @@ class Features:
             raise ValueError("mouth: three places or more, from the corner on the left of the drawing to the one on its right" +
                              (", of which one is the edge of the face" if self.aside else ""))
         self.pieces: list[Piece] = []
-        self.outlines: dict = {}  # of what draws each as they were drawn, which copies of a face have in common (`head.Face._bend_features`)
         self._size: dict[str, np.ndarray] = {}
         self._shrink: dict[str, dict] = {}
-        self._jaw, self._open, self._closed, self.high, self.opens = {}, set(), set(), 1.0, None
+        self._jaw, self._open, self._closed, self.high, self.opens, self.opens_in_head = {}, set(), set(), 1.0, None, None
         #: How far aside of its middle, in halves of the eye, an iris stands that looks straight ahead.
         self.ahead = AHEAD * math.copysign(1, math.sin(form.view[0])) if form.side else 0.0
         tall = max((np.linalg.norm(np.subtract(b[-1], b[0])) for b in brows.values()), default=0.0) if form.side else 0.0
@@ -546,15 +547,15 @@ class Features:
         self._size[part] = np.array([high, high])
         press = lambda w, cut=cut: np.array(w)[cut] * thick  # noqa: E731
 
-        def ends(s) -> tuple:
+        def ends(s, round_by=(.30, .36)) -> tuple:
             """Seen from the side: the front of the open mouth, the two places by which that goes in between the lips, and the way each lip goes round
-            to the edge of the face, the upper one and the lower."""
+            to the edge of the face, the upper one and the lower, rounded by so much."""
             u, l = s["upper"][front], s["lower"][front]
             tall = u[1] - l[1]
             o = float(np.clip(tall / (.6 * high), 0, 1))
             o, into = o * o * (3 - 2 * o), np.array([-way * .08 * tall, 0])
-            # The skin's own lips are drawn there, so between them it goes straight out (`skin.Jaw`), rounded by a little.
-            round_ = [np.array([p, p + (.30 * w, y * .08), p + (.75 * w, y * .45), p + (w, y)]) for p, y in ((u, .06 * high * o), (l, -.06 * high * o))
+            up, down = round_by
+            round_ = [np.array([p, p + (.30 * w, y * .08), p + (.75 * w, y * .45), p + (w, y)]) for p, y in ((u, up * high * o), (l, -down * high * o))
                       for w in (way * (max(way * (edge - p[0]), 0) + .30 * high),)]
             return into + (3 * u + l) / 4, into + (u + 3 * l) / 4, round_
 
@@ -584,15 +585,18 @@ class Features:
         if aside is None:
             self._add("chin fold", part, lambda s: Stroke(s["chin"], press([.0, .6, .0]) * s["s"].get("chin", 0.0)), made, ink.fold)
         else:  # it opens the edge of the face: all of the head is seen but what lies before the open lips, which go round to that edge
+            tip = lambda s: Stroke(ends(s)[2][0], np.array([1, .8, .5, 0]) * thick * (np.ptp(ends(s)[2][0][:, 1]) > 0))  # noqa: E731
+            self._add(LIP, part, tip, made, ink.line)
             far = 6 * float(max(self.form.radii))
             verbs = [_V.MoveTo, *[_V.LineTo] * 3, *[_V.CubicTo] * 3, *[_V.LineTo] * 3, _V.Close]
 
-            def seen(m) -> np.ndarray:
-                a, b, (up, low) = ends(m)
+            def seen(m, *round_by) -> np.ndarray:
+                a, b, (up, low) = ends(m, *round_by)
                 return np.array([(-way * far, -far), (way * far, -far), (way * far, low[3, 1]), low[3], low[2], low[1], m["lower"][front], b, a, m["upper"][front], up[1], up[2], up[3],
                                  (way * far, up[3, 1]), (way * far, far), (-way * far, far)])
 
-            self.opens = Piece(OPENS, part, Alike(verbs, {n: seen(m) for n, m in made.items()}, self.form), ink.mouth)
+            # As one view of a head it has the skin's own lips drawn there, so between them it goes nearly straight out (`skin.Jaw`).
+            self.opens, self.opens_in_head = (Piece(OPENS, part, Alike(verbs, {n: seen(m, *by) for n, m in made.items()}, self.form), ink.mouth) for by in ((), ((.06, .06),)))
 
     def __deepcopy__(self, memo) -> "Features":
         return self  # never changed
@@ -638,10 +642,10 @@ class Features:
         w["shut"] = w["shut"] + blink
         return w
 
-    def comes_to(self, part: str, much: float) -> list[tuple[dict, np.ndarray]]:
+    def comes_to(self, part: str, much: float, but: str = "") -> list[tuple[dict, np.ndarray]]:
         """Where the outlines of a part come to on the form in each of its shapes, `much` of it: the pose, and the places in the head's own space. An
-        eye's with its lids up, down and shut as well; its iris is seen in it alone."""
-        ways, out = [p.draws for p in self.pieces if p.part == part and isinstance(p.draws, Alike)], []
+        eye's with its lids up, down and shut as well; its iris is seen in it alone. `but`: a piece that isn't there."""
+        ways, out = [p.draws for p in self.pieces if p.part == part and p.name != but and isinstance(p.draws, Alike)], []
         for n in (None, *ways[0].names[1:]):
             told = {k: much * (k == n) for k in ways[0].names[1:]}
             each = [self._lids(dict(told), up, shut, np) for up, shut in ((0, 0), (1, 0), (-1, 0), (0, 1))] if part.endswith("eye") else [told]

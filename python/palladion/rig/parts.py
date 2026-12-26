@@ -158,9 +158,12 @@ class Bent:
 
     def posed(self, path: VMobject) -> np.ndarray:
         """The path's points at this line, in the path's own coordinates."""
-        out = np.array(path._pts, dtype=float)
-        p = self.by()._posed(self.how, out[:, :2] @ self.M.T + self.t, path)
-        out[:, :2] = (p - self.t) @ np.linalg.inv(self.M).T
+        out, by = np.array(path._pts, dtype=float), self.by()
+        if (moved := by._moved(path)) is not None:
+            out[:, :2] += moved
+        else:
+            p = by._posed(self.how, out[:, :2] @ self.M.T + self.t, path)
+            out[:, :2] = (p - self.t) @ np.linalg.inv(self.M).T
         return out
 
 

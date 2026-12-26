@@ -282,19 +282,16 @@ class Posed(Posable, Layer):
         there, and how much higher than what the light has there. `holds`: whether that drawing covers a place, whatever is laid on it or lies behind."""
         return []
 
-    def _lamp(self, how, lamp) -> tuple | None:
-        """Where a lamp is, or its direction, for what it bends in the way `how`, in its own coordinates, if it turns that out of the plane it was drawn in:
-        as that lay when it was drawn. None where it doesn't. `lamp`: a node `core.FormLamp`."""
+    def _lamp(self, how) -> Callable[[Sequence, bool], tuple] | None:
+        """Where a lamp is for what is bent in the way `how` as that lay when it was drawn, if it is turned out of the plane it was drawn in; None where it is not. It is
+        asked with where the lamp is now, or its direction where it is far, x, y and towards the viewer in the figure's own coordinates, and whether it is far, and
+        gives that place and how much farther off it is than the lamp, by which a near one's reach is the larger."""
         return None
 
-    def _lamp_farther(self) -> float:
-        """How much farther off than it is `_lamp` has a near lamp, whose reach is then as much larger."""
-        return 1.0
-
-    def _size_seen(self):
-        """How large a length of its own is in the scene."""
-        a, b, c, d = (self.node.read_world(i) for i in (0, 1, 4, 5))
-        return X.sqrt(X.maximum(abs(a * d - b * c), 1e-12))
+    def _moved(self, path) -> np.ndarray | None:
+        """How far each of the points a path was drawn by is now from there, in the path's own coordinates, where its place on the drawing does not say it
+        (`_posed`); None where it does."""
+        return None
 
     def _stuff(self, path) -> str | None:
         """What a path of it is, for light on it that isn't told: one of `light.STUFFS`."""
