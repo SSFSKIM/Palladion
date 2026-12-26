@@ -3241,7 +3241,7 @@ void VkBackend::watch() {
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan", guard ? kGuardedStallBound : trialStallBound())) {
+        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan", guard ? kGuardedStallBound : kStallBound)) {
             if (marksOn) reportMarks();
             stallAbort("%s", line);
         }

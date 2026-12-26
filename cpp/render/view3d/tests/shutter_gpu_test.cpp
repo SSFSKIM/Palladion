@@ -57,11 +57,6 @@ struct Drawer {
     }();
     EXPECT_EQ(out.size(), std::size_t(width) * height * 4);
     out.resize(std::size_t(width) * height * 4);
-    if (const char* to = std::getenv("PLD_DUMP_DIR")) {  // trial: every picture, in the order in which they are drawn
-      static int n = 0;
-      std::FILE* file = std::fopen((std::string(to) + "/" + std::to_string(n++) + ".rgba").c_str(), "wb");
-      std::fwrite(out.data(), 1, out.size(), file), std::fclose(file);
-    }
     return out;
   }
   std::vector<std::uint8_t> of(const std::shared_ptr<const scene::FrameDescription>& frame, U steps, bool two_views, const char* transform) {

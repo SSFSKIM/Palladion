@@ -7,7 +7,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <functional>
 #include <span>
 #include <string>
@@ -23,8 +22,6 @@ namespace palladion::gpu::detail {
 constexpr std::chrono::seconds kStallBound{20};
 // Under DeviceOptions::guard every access is checked, and a submission can take a hundred times as long.
 constexpr std::chrono::seconds kGuardedStallBound{10 * kStallBound};
-// trial: PLD_STALL, for a software driver, which compiles within a submission
-inline std::chrono::seconds trialStallBound() { const char* e = std::getenv("PLD_STALL"); return e ? std::chrono::seconds(std::atoi(e)) : kStallBound; }
 
 // The CPU time this process has consumed, all its threads (ns).
 uint64_t processCpuNs();
@@ -96,7 +93,7 @@ public:
     // `waitNs` is the process's run-queue wait now (processRunWaitNs), read with `cpuNs`, or kNoRunWait where it was not
     // read or the read failed. The first observation after the stall began is the start of the interval it is judged
     // over (judged()); one without a wait leaves the wait unknown for the rest of the stall.
-    bool observe(uint64_t progress, bool outstanding, Clock::time_point now, Clock::duration bound = trialStallBound(),
+    bool observe(uint64_t progress, bool outstanding, Clock::time_point now, Clock::duration bound = kStallBound,
                  uint64_t cpuNs = processCpuNs(), uint64_t waitNs = kNoRunWait) {
         const Clock::duration gap = seen_ ? now - last_ : Clock::duration{};
         const bool wasOutstanding = outstanding_;
@@ -166,7 +163,7 @@ public:
     // One observation. `deviceEnded`: the newest serial the device has ended. True once the bound is reached (for a
     // stall that reads starved, kStarvedBoundFactor times the bound), with the abort's line written to `line`.
     bool observe(const DeliveryProgress& p, uint64_t deviceEnded, Clock::time_point now, char* line, size_t size,
-                 const char* api, Clock::duration bound = trialStallBound(), uint64_t cpuNs = processCpuNs());
+                 const char* api, Clock::duration bound = kStallBound, uint64_t cpuNs = processCpuNs());
     // Delivered in the last whole window of kRateWindow before now (delivery's rate), and since that window ended.
     uint64_t lastWindow() const { return lastWindow_; }
     // The periodic line, from the same wake (only where deliveryLinesAsked()): once `every` has passed since the last
