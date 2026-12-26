@@ -29,6 +29,11 @@ class Limb:
     fingers: dict | None = field(default=None, compare=False)
 
     @property
+    def ends(self) -> bool | str:
+        """What its end does: "hand", it turns by itself, as a hand that closes on things; True, it is a bone that turns; False, a mere point."""
+        return "hand" if self.to is None and self.fingers and len(self.fingers) > 1 and not self.level and not self.stands else self.to is None
+
+    @property
     def side(self):
         first = self.name.split(" ")[0]
         return first if first in SIDES else None

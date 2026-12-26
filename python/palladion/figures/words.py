@@ -190,7 +190,7 @@ class SolidControls(Controls):
             self.pairs["hands"] = self.hands
         self.sees = sees  # whether it has eyes and a head to look with
         #: Limbs that are put somewhere.
-        self.more = dict(limbs or {})  # those that this figure alone has, and whether the end of each is a bone that turns
+        self.more = dict(limbs or {})  # those that this figure alone has, and what the end of each does (`limbs.Limb.ends`)
         if both := self.more.keys() & {*self.hands, *self.feet, *BODY, *self.places, *self.drawings, "gaze", "face", "hands"}:
             raise ValueError(f"the card calls a limb {sorted(both)[0]!r}, which poses have as something else")
         self.limbs = (*self.hands, *self.feet, *self.more)
@@ -340,7 +340,7 @@ class SolidControls(Controls):
             v.pop("at"), v.pop("by", None)
             out[name, ("off",)] = 1.0
         if name not in self.hands:
-            self._parts(name, v, ("at", "by", "holds", *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("bends",) if name in self.more else ())))
+            self._parts(name, v, ("at", "by", "holds", *(("turn", "nod", "tilt") if self.more.get(name, True) else ()), *(("fingers", "palm") if self.more.get(name) == "hand" else ()), *(("bends",) if name in self.more else ())))
         if "bends" in v:
             out |= {(name, ("bends", i)): x for i, x in enumerate(_way(f"{name}: bends", v.pop("bends"), name.split(" ")[0]))}
         for k in ("fingers", "palm"):
