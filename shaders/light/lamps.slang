@@ -97,6 +97,7 @@ static const uint kLampSphere = 5u;
 
 static const uint kLampTwoSided = 1u;  // of a Rectangle
 static const uint kLampCone = 2u;      // of a Sphere: it is held to a cone
+static const uint kLampWithinFrom = 8u;  // over the flags: one more than the number of the see-through draw that it stands in
 static const uint kLampLessMatte = 4u, kLampLessMirrored = 8u;  // one of the two parts gets only the share `less` of its light
 
 // One lamp, 64 bytes; lamps.h's LampRecord. A sky's height above the horizon is along +Z.

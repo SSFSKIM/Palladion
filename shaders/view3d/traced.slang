@@ -79,7 +79,7 @@ static const uint kRows = 16u;
 // Samples come in units, one for each pixel of every kRows-th part of the rows: how many a row has once `units` of them are done.
 uint samplesBy(uint units, uint row, uint height) { return (units + kRows - 1u - row * kRows / height) / kRows; }
 
-static const uint kLampCasts = 1u << 31;  // of a lamp's flags: things are in its way
+static const uint kLampCasts = 1u << 7;  // of a lamp's flags: things are in its way
 static const uint kMostSteps = 256u;  // paths end by chance long before
 // Which numbers of a sample say what.
 static const uint kPlace = 0u, kMoment = 1u, kLens = 2u, kSteps = 4u, kEachStep = 4u;

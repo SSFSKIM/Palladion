@@ -56,6 +56,49 @@ struct Film : eval::test::Package {
   }
 };
 
+// A pane alone under a sun.
+struct Pane : Film {
+  std::shared_ptr<const scene::OpenedScene> open(double opacity, double lux, bool shadows) {
+    base(camera(), P::Translation, constant({0, 0, 9}));
+    const auto sun = light();
+    pkg->composition->nodes[sun]->kind.AsLight()->casts_shadows = shadows;
+    base(sun, P::Illuminance, constant({lux}));
+    block({0, 0, 0}, {2, 2, .02}, opacity);
+    t().root = frames(1);
+    const auto built = eval::test::build(*this);
+    EXPECT_TRUE(built);
+    ir::Diagnostics d;
+    return built ? scene::OpenedScene::open(built->file, d) : nullptr;
+  }
+};
+// Light that a pane's near side has taken doesn't come to its far one: it shows as one does that takes no light away, under
+// a sun as much fainter.
+TEST(ShadowFrames, APanesFarSideGetsWhatItsNearOneLetsBy) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  const auto shown = [&](double opacity, double lux, bool shadows) {
+    std::array<int, 3> middle{};
+    const auto scene = Pane().open(opacity, lux, shadows);
+    EXPECT_TRUE(scene);
+    if (!scene) return middle;
+    sky::test::FramesAsk ask{320, 180, 1};
+    ask.deliver = [&](std::uint32_t, std::span<const std::uint8_t> rgba) {
+      for (int c = 0; c < 3; ++c) middle[std::size_t(c)] = rgba[std::size_t(4 * (90 * 320 + 160) + c)];
+    };
+    EXPECT_EQ(sky::test::make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask).failure, "");
+    return middle;
+  };
+  for (const double a : {.2, .35, .6}) {
+    const auto got = shown(a, 4, true), want = shown(a, 4 * (1 + (1 - a) * (1 - a)) / (2 - a), false), all = shown(a, 4, false);
+    std::printf("[shadows] a pane of %.2f: %d, for %d; were all of the light to come to both sides, %d\n", a, got[1], want[1], all[1]);
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(got[c], want[c], 1);
+    EXPECT_GT(all[1], want[1] + 2);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(ShadowFrames, TheSameBytesBehindGlassWhoeverDraws) {
   const auto scene = Film().open();
   ASSERT_TRUE(scene);

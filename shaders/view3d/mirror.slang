@@ -102,7 +102,9 @@ struct MirrorTable {
     // What a package's shaders make of the surfaces that wear one, as Lit has it; with VIEW_MATERIALS.
     uint4* materialRest;
     DescriptorHandle<Texture2D<uint4>> materialFirst;
-    uint materialRoom, none;
+    uint materialRoom;
+    uint roundSize;      // LitRound's size and knots
+    uint4* knots;
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
 };
 struct Mirror {
@@ -204,7 +206,7 @@ Asking askingOf(uint2 p, Surface f) {
     Look d;
     bool leans, alone;
     float open;
-    const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, 0u };
+    const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
     Round round = roundIn(at, int2(p), f, false, 0.0);  // which can't say that nothing stands in a narrow lobe's way
     Scattering s = scatteringOf(camera(), nullptr, f, int2(p), d, leans, open, alone);
 #ifdef VIEW_MATERIALS
@@ -503,7 +505,7 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
         // What is not in the view gets its light from all round by one ray: a matte way or a mirrored one, as the two count.
         float mirrors = 1.0;
         if (inView) {
-            const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, 0u };
+            const LitRound at = { table()->roundRest, table()->part, table()->a, table()->b, table()->roundRoom, table()->roundSize, table()->knots };
             const float4 arrives = leantSky(roundIn(at, p, shown, false, 0.0).part, shown.normal.z, m.s.normal.z);
             light += round * lobe.matte * (c.overhead.rgb * arrives.x + c.horizon.rgb * arrives.y + c.ground.rgb * arrives.z + fill * arrives.w);
             if (shines <= 0.0) {
