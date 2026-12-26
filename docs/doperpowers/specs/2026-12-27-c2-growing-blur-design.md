@@ -1,0 +1,38 @@
+# C2: a blur whose width grows over the picture
+
+Child of `2026-12-23-c2-paints-groups-effects-design.md` (its sections 2 and 5: a soft effect's picture at the blur's own resolution, drawn by the card where it changes). Written by `light-transport`, 2026-12-26, after the Palladion-advisor's first point on soft pictures and `C2-rigs`' figures for cast shadows. Status: designed, not built.
+
+## What it is for
+
+A shadow is crisp where its caster stands and soft where it ends; a lock's shadow is crisp at the hairline; a reflection on a floor, a mist, a far part of a flat scene lose their edges with distance. Today each has one width all over, or two whole pictures faded over each other by hand, which shows both edges at once.
+
+**The primitive:** `SoftPicture` gets a growth: its width at a point `p` of the source's space is `blur_sigma * max(0, a + g . p)`, three numbers that animate like any other. It is what the point that is looked at gathers from (a receiver's width), which is what a shadow, a reflection and a lens out of focus all are.
+
+**What else it opens:** any glow, blur, inner shadow or softened group whose softness runs along it: tilted focus over a map or a page, a title that comes into focus from the left, smoke that thins out, a ground's marks that lose their edges toward the horizon.
+
+**Where it ends:** the width is affine in the source's plane. A shadow that climbs a wall is two pieces, each clipped to its side and with its own three numbers. A width given by a picture (depth, a painted mask) needs no other pictures and no other mix, only another rule for which parts of them are made; it is left for when somebody has a scene for it.
+
+## What a rig asks for (`C2-rigs`, 2026-12-26)
+
+- A figure's shadow under a near lamp: 0 at the foot to 60–100 pixels of sigma at the head over 500–900 pixels at 1080p, linear along the shadow, constant across. Under the sun .005 of the length.
+- A lock's shadow on a brow: 0 to 5–15 pixels at its tip.
+
+## Design
+
+- **[binding: the picture, and what is kept] It is a mix of two neighbouring widths out of a fixed ladder.** The ladder's steps are a factor of the square root of 2 apart, counted from a fixed width in the source's units, so that a growth that animates, or a camera that pushes, asks for the same pictures. At a point the two steps beside its width are mixed by the width's logarithm. Against the true Gaussian a straight edge is then off by at most 1.2 codes of 255 (mixed by variance 2.1; with steps of 2 it would be 4.6 and 8.0). The mix is continuous in the point and in the three numbers, so nothing pops.
+- **A step is made only where it is read:** the strip of the source's plane whose widths lie within a step of it, and the reach of its own blur round that. The strip's length goes with the width and so does a cell, so a step has about as many cells along the growth as the next: a shadow of 900 by 200 pixels with 0 to 100 of sigma is some 60 thousand cells in 14 steps, against 2 million pixels of a frame, and no more at 4K.
+- **At the crisp end** the ladder stops at half a pixel of the output, the narrow picture that a blur of that size has today. The foot of a shadow is then as crisp as a hard edge looks.
+- **Each step is a picture as they are now** (`CellsJob` with its window): kept by its name where it rests, drawn by `engine.soft2d` where it changes, the processor's where that refuses. New is only that a paint reads two of a list and mixes them, on the processor (the definition) and in the kernels, by the same integers.
+- **What a tile is told** comes from the steps that can be read in it.
+
+## Shown when it is built
+
+1. Against a numeric convolution with the growing width: a straight edge along, across and aslant of the growth, a corner, a disc, at growths up to a sigma of a third of the length: 2 codes at most from 1.25 pixels of width on, and what the narrow pictures allow below.
+2. A push, a turn and an animated growth: no pixel steps by more than it does with one width.
+3. The card's cells and frames are the processor's, bit for bit.
+4. A growth of 0 is today's blur, byte for byte, and costs what it does.
+5. The scholar with a lamp's shadow by the rig, looked at in motion; its processor time a frame within half a millisecond of the same shadow with one width.
+
+## Order
+
+Schema and description (`blur_growth`, one field), the processor's paint and its tests against the convolution, the ladder's windows, the kernels, tiles, then `P.CastShadow` and the rigs' forms with `C2-rigs`.
