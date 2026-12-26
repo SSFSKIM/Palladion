@@ -1,7 +1,6 @@
 #include "palladion/graph/instance.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <bit>
 #include <cstring>
 #include <deque>
@@ -16,9 +15,6 @@
 #include "palladion/graph/registry.h"
 #include "palladion/scene/encoder.h"
 
-namespace palladion::gpu {
-extern thread_local const GraphLabels* probeLabels;  // PROBE
-}
 namespace palladion::graph {
 
 const char* name(NeededInput::Verdict v) {
@@ -3821,8 +3817,7 @@ class Build {
       // anew, and this is made again over them.
       const Form* form = ctx_.registry->form(P.products[site.index].form);
       if (form && (form->names_inputs || form->lies_as_inputs)) continue;
-      static const bool rootsOnly = std::getenv("PLD_KEEP_ROOTS") != nullptr;  // PROBE
-      d.kept = d.carried || root || (!ctx_.keep_roots_only && !rootsOnly && !member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
+      d.kept = d.carried || root || (!ctx_.keep_roots_only && !member.count(s) && site.last_segment >= 0 && site.last_segment < last_seg);
     }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
@@ -3951,8 +3946,7 @@ class Build {
     }
     std::vector<std::uint32_t> slot_of;
     std::vector<std::uint8_t> cut_slot;
-    static const bool noReuse = std::getenv("PLD_NO_REUSE") != nullptr;  // PROBE
-    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot, ctx_.placed_by_lifetime || noReuse);
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot, ctx_.placed_by_lifetime);
     // The recycled groups hold, component by component, no more storage than one batch of each group, its largest: reuse
     // and the recycling check agree. Reuse pools by descriptor and component, not by group, so a group's next batch may
     // take storage another group released; what it may not do is take storage of its own beyond that. A disagreement is
@@ -4030,9 +4024,7 @@ class Build {
     }
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
     // needOf, a lower bound, only for an instance made to inspect.
-    gpu::probeLabels = &u.labels;  // PROBE
     u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
-    gpu::probeLabels = nullptr;
     u.reservation.stream = 0;
     std::set<gpu::Surface*> bound;
     for (std::uint32_t s = 0; s < g.slots.size(); ++s) {

@@ -3,10 +3,11 @@
 //   pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW [OVERFLOW [poison|guard]]]]]
 //       FRAMES: first-last or a,b,c. GROUP: one of sky.h's qualities for all the kinds, "-" for the engine's own, or "exact.<rays>" (tests/exact.h).
 //       OVERFLOW: the frame, by the order they are begun in, that is made too small and drawn again; "-": none.
-//       poison, guard: the device's options of those names.
+//       poison, guard: the device's options of those names. $PALLADION_GPU_ADAPTER names the device.
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -49,6 +50,7 @@ int main(int argc, char** argv) try {
   const std::string mode = argc > 11 ? argv[11] : "";
   require(mode.empty() || mode == "poison" || mode == "guard", "poison or guard, not " + mode);
   options.validation = options.guard = mode == "guard", options.poison = mode == "poison", options.rays = true;
+  if (const char* asked = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = asked;
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
   require(device->facts().rays.enabled, gpu::rayRefusal(device->facts()));

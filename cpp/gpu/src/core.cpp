@@ -7552,97 +7552,6 @@ Completion DeviceImpl::answer(Serial serial) const {
     return c;
 }
 
-// PROBE, not to be landed: what the placement would take of each graph asked about.
-}  // namespace
-}  // namespace palladion::gpu::detail
-namespace palladion::gpu {
-thread_local const GraphLabels* probeLabels = nullptr;
-}
-namespace palladion::gpu::detail {
-namespace {
-static void probeLives(const PassGraph& g, BackendImpl& backend, DeviceClass cls, Api api) {
-    static const bool on = std::getenv("PALLADION_GPU_LIVES_LOG") != nullptr;
-    if (!on) return;
-    Hash128 key;
-    auto base = Memo::process().get(g, api, &key);
-    if (!base->invalid.empty()) return;
-    static std::mutex m;
-    static std::set<std::pair<Hash128, uint64_t>> seen;
-    uint64_t kept = 0, structures = 0, images = 0, sizes = 0;
-    std::vector<Life> both;
-    for (size_t s = 0; s < g.slots.size(); ++s) {
-        const SlotDecl& sd = g.slots[s];
-        if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Scratch || base->slots[s].firstPass < 0) continue;
-        const uint64_t b = sd.kind == SlotKind::Texture ? alignUp(std::max(backend.footprint(sd.texture).bytes, textureBytes(sd.texture))) : alignUp(sd.bytes);
-        sizes = shapeMix(sizes, b);
-        if (sd.kind == SlotKind::Structure) structures += b;
-        else if (sd.kept || sd.carried) kept += b;
-        if (shares(sd)) both.push_back({base->step[size_t(base->slots[s].firstPass)], base->step[size_t(base->slots[s].lastPass)], b, 1});
-    }
-    {
-        std::lock_guard<std::mutex> l(m);
-        if (!seen.insert({key, sizes}).second) return;
-    }
-    std::vector<LifeClass> of(g.slots.size(), LifeClass::Apart);
-    for (size_t s = 0; s < of.size(); ++s)
-        if (shares(g.slots[s])) of[s] = LifeClass::Frame;
-    const auto t0 = std::chrono::steady_clock::now();
-    auto at = layoutOf(g, base, [&](const SlotDecl& sd) -> Life {
-        if (sd.kind != SlotKind::Texture) return {0, 0, alignUp(sd.bytes), kAlign};
-        if ((sd.texture.usage & kTexTransient) && cls == DeviceClass::AppleTile) return {};
-        const TextureFootprint fp = backend.footprint(sd.texture);
-        return {0, 0, alignUp(std::max(fp.bytes, textureBytes(sd.texture))), std::max<uint64_t>(fp.align, kAlign)};
-    }, std::move(of), true);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    std::set<std::vector<uint64_t>> places;
-    for (size_t s = 0; s < g.slots.size(); ++s)
-        if (g.slots[s].kind == SlotKind::Texture && at->offset[s] != kApart) {
-            std::vector<uint64_t> k{at->offset[s]};
-            for (uint64_t v : textureWords(g.slots[s].texture)) k.push_back(v);
-            ++images, places.insert(k);
-        }
-    const auto MB = [](uint64_t b) { return double(b) / 1e6; };
-    const auto &b = at->block[0][0], &t = at->block[0][1];
-    std::fprintf(stderr,
-                 "LIVES %zu segments %zu lists %zu passes %zu slots | bytes: %u apart %.1f placed %.1f live %.1f | textures: %u apart %.1f placed %.1f live %.1f "
-                 "| both live %.1f | kept %.1f structures %.1f | steps %u waits %u -> %u begins %zu | images %zu places %zu | %.2f ms\n",
-                 g.segments.size(), g.lists.size(), g.passes.size(), g.slots.size(), b.slots, MB(b.apart), MB(b.bytes), MB(b.live), t.slots, MB(t.apart), MB(t.bytes),
-                 MB(t.live), MB(pack(both).live), MB(kept), MB(structures), base->step.empty() ? 0 : base->step.back(), at->waitsApart, at->waits, at->derived->begins.size(),
-                 images, places.size(), ms);
-    if (std::getenv("PALLADION_GPU_LIVES_LOG")[0] < '2') return;
-    uint32_t steps = 0, peak = 0;
-    for (const Life& l : both) steps = std::max(steps, l.last + 1);
-    uint64_t most = 0;
-    for (uint32_t x = 0; x < steps; ++x) {
-        uint64_t now = 0;
-        for (const Life& l : both) now += l.first <= x && x <= l.last ? l.bytes : 0;
-        if (now > most) most = now, peak = x;
-    }
-    const auto name = [&](int p) { return probeLabels && p >= 0 && size_t(p) < probeLabels->passes.size() ? probeLabels->passes[size_t(p)] : std::to_string(p); };
-    int atPeak = 0;
-    for (size_t p = 0; p < g.passes.size(); ++p)
-        if (base->step[p] == peak) { atPeak = int(p); break; }
-    std::string text = "PEAK step " + std::to_string(peak) + " " + std::to_string(MB(most)) + " MB, pass " + std::to_string(atPeak) + " " + name(atPeak) + "\n";
-    for (size_t s = 0; s < g.slots.size(); ++s) {
-        const SlotDecl& sd = g.slots[s];
-        if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Scratch) continue;
-        const bool t = sd.kind == SlotKind::Texture;
-        const uint64_t bytes = t ? textureBytes(sd.texture) : sd.bytes;
-        if (bytes < 4000000) continue;
-        const int f = base->slots[s].firstPass, l = base->slots[s].lastPass;
-        if (f < 0) continue;
-        char b[256];
-        std::snprintf(b, sizeof b, "SLOT %5.1f MB %s%s passes %d-%d at %.1f ", MB(bytes), base->step[f] <= peak && peak <= base->step[l] ? "PEAK " : "     ",
-                      sd.kept ? "kept" : sd.carried ? "carried" : t ? "texture" : sd.kind == SlotKind::Structure ? "structure" : "bytes", f, l,
-                      at->offset[s] == kApart ? -1. : MB(at->offset[s]));
-        text += b;
-        if (t) std::snprintf(b, sizeof b, "%ux%ux%u f%u ", sd.texture.width, sd.texture.height, sd.texture.samples, unsigned(sd.texture.format)), text += b;
-        text += (probeLabels && s < probeLabels->slots.size() ? probeLabels->slots[s] : std::string("?")) + " [" + name(f) + " .. " + name(l) + "]\n";
-    }
-    std::fputs(text.c_str(), stderr);
-    if (std::getenv("PALLADION_GPU_LIVES_LOG")[0] == '3' && g.passes.size() > 60) std::_Exit(0);  // the figures alone: nothing is drawn
-}
-
 std::shared_ptr<const Layout> DeviceImpl::layoutFor(const PassGraph& g) {
     Hash128 key;
     std::shared_ptr<const Derivation> base = Memo::process().get(g, api_, &key);
@@ -7681,7 +7590,6 @@ std::shared_ptr<const Layout> DeviceImpl::layoutFor(const PassGraph& g) {
 }
 
 Reservation DeviceImpl::need(const PassGraph& g) {
-    probeLives(g, *backend_, class_, api_);
     Reservation r = needOf(g, class_);
     r.textures = 0;
     const std::shared_ptr<const Layout> at = layoutFor(g);

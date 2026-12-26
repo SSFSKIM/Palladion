@@ -600,8 +600,8 @@ class Engine {
   std::map<std::string, Fits, std::less<>> fits_;  // under eM_
   // By what a frame's sizes are learned by, its shot's name and the forms of its products: whether the last such frame was
   // good as first drawn. The next then keeps nothing for a retry but its roots (graph::InstanceContext::keep_roots_only),
-  // so that the rest shares memory, where the device's slots do. A shot's first frame, and the first after one that was drawn again, keep it all,
-  // unless no second would then fit beside it.
+  // so that the rest shares memory, where the device's slots do. A shot's first frame, and the first after one that was
+  // drawn again, keep it all, unless no second would then fit beside it.
   using Shape = std::pair<std::string, std::set<std::string>>;
   static Shape shapeOf(const Described& d);
   static constexpr std::size_t kShapes = 1024;

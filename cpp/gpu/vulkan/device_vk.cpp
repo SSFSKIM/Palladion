@@ -1266,7 +1266,6 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.limits.textureBorder = opt.textureBorder.value_or(props.vendorID == 0x10DE ? uint64_t(1) << 32 : 0);
     F.limits.maxTextureExtent = props.limits.maxImageDimension2D;
     for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = props.limits.maxComputeWorkGroupCount[i];
-    if (const char* v = std::getenv("PLD_GROUPS")) for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = uint32_t(std::atoll(v));  // PROBE: figures of a frame that is not drawn
     F.limits.maxDrawIndexValue = want.f2.features.fullDrawIndexUint32
                                      ? kMaxDrawIndexValue
                                      : std::min(props.limits.maxDrawIndexedIndexValue, kMaxDrawIndexValue);
