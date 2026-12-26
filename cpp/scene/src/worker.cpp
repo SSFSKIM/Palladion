@@ -527,8 +527,9 @@ struct Worker::State {
   std::int64_t first_alike(std::int64_t frame, const eval::Shutter& shutter) const;
   /// The light from all round of a frame `d` whose 3D draws are `drawn` and whose origin is at `at` in the world; null
   /// where a key view cannot be described.
+  /// `alone`: of an instant whose light is found there for all that it shows: all of it counts as still, and no key view is named.
   std::shared_ptr<const Around> around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
-                                          const std::array<double, 3>& at, std::int64_t frame);
+                                          const std::array<double, 3>& at, std::int64_t frame, bool alone = false);
 
   /// Runs step s of Impl::order at t in scene ss: a geometry step N1 has the input list of
   /// through the memo, any other as it is; and marks what the step makes the kept records read.
@@ -965,7 +966,7 @@ std::int64_t Worker::State::first_alike(std::int64_t frame, const eval::Shutter&
 }
 
 std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d, std::span<const detail::Drawn3> drawn,
-                                                       const std::array<double, 3>& at, std::int64_t f) {
+                                                       const std::array<double, 3>& at, std::int64_t f, bool alone) {
   const detail::AroundTimes& times = o.around->times(o);
   const std::size_t which = times.stretch_at(f);
   const detail::AroundTimes::Stretch& stretch = times.stretches()[which];
@@ -977,6 +978,14 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
     return out;
   };
   auto out = std::make_shared<Around>();
+  if (alone) {  // the light of one instant, found there for all that it shows
+    out->still.resize(d.scene3->draw_count);
+    d.scene3->each_draw([&](std::uint32_t i, const Draw3& draw) { out->still[i] = draw.domain == schema::RadiometricDomain::SceneReferred; });
+    out->reach = d.scene3->sent.places.empty() ? float(times.reach()) : d.scene3->sent.near;
+    out->sky = times.sky();
+    out->hash = around_hash(*out);
+    return out;
+  }
   out->still = still_in(*d.scene3, drawn);
   out->reach = d.scene3->sent.places.empty() ? float(times.reach()) : d.scene3->sent.near;
   out->sky = times.sky();
@@ -1213,7 +1222,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (d && !own.has_errors()) {
       s.drew = w.drawn(), s.origin = w.origin();
       if (!s.bare && lit_around(s.o, *d->scene3)) {
-        d->around = s.around_of(*d, s.drew, s.origin, s.first_alike(frame, shutter));
+        d->around = s.around_of(*d, s.drew, s.origin, alone ? frame : s.first_alike(frame, shutter), alone != nullptr);
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }

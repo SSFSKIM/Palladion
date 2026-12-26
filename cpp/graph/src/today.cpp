@@ -268,7 +268,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     std::pair<std::vector<Input>, std::vector<Input>> out;
     const TodayRoots::FirstView* first = taken && *taken ? &**taken : nullptr;
     std::vector<NodeRef> shares;
-    if (roots.shares) shares = roots.shares(b, seen, step, whole, nearest.value_or(1), first);
+    if (roots.shares) shares = roots.shares(b, seen, step, whole, nearest.value_or(1), nearest.has_value(), first);
     for (const NodeRef n : shares) out.first.push_back(Input::of(n));
     if (roots.around)
       if (const auto n = roots.around(b, seen, step, whole && !pair, nearest.value_or(1), nearest.has_value(), first)) out.second.push_back(Input::of(*n));

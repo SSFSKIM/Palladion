@@ -79,6 +79,7 @@ std::shared_ptr<const LitAt> LitScenes::Impl::make(const scene::LightScene& scen
     if (std::ranges::none_of(out->casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) out->casters.clear();
   }
   if (d->around && registry->kind(sky::kSkyLight)) out->sky = sky::Lit::of(d, *out->preset, mesh_bytes);
+  if (out->sky && !out->sky->asks()) out->sky.reset();
 
   regions::Producers data;
   std::shared_ptr<const shapes::Residents> samples;
@@ -114,6 +115,7 @@ std::shared_ptr<const LitAt> LitScenes::Impl::make(const scene::LightScene& scen
       return rays::FrameData::Mesh{m, m.place};
     });
   const std::array read_by{data.view->residents(), samples ? samples->set() : nullptr};
+  out->formulas = brought.formulas, out->samples = samples;
   out->residents = store->join(read_by);
   out->context = std::make_shared<const regions::FrameContext>(d, settings, std::move(resources), std::move(data));
   return out;
@@ -157,6 +159,11 @@ std::span<const graph::Input> Instants::formulas(const std::shared_ptr<const Lit
     }
   }
   return *of.formulas;
+}
+
+std::optional<graph::NodeRef> Instants::copies(const std::shared_ptr<const LitAt>& at) {
+  formulas(at);
+  return made_[at].copies;
 }
 
 graph::NodeRef Instants::surfaces(const std::shared_ptr<const LitAt>& at) {

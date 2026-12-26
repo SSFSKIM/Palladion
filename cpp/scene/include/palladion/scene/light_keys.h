@@ -68,6 +68,10 @@ class LightKeys {
 
   /// For a frame of the scene; of frames known to be one picture (OpenedScene::runs) the first is to be asked, for all.
   LightKeysOf of(std::int64_t frame) const;
+  /// And for a key frame: the pairs coarser than the level at which it is the first time one, from which its own light is found as a
+  /// frame's is. None for a key of the coarsest level, which asks for all. Of two key frames that make a pair, the one that has
+  /// more of these is the finer.
+  LightKeysOf coarser(std::int64_t key) const;
   /// The frames of the coarsest level, ascending, each once.
   std::vector<std::int64_t> coarsest() const;
 
@@ -78,11 +82,13 @@ class LightKeys {
   };
   const std::vector<Span>& spans() const { return spans_; }
   std::int64_t apart() const { return apart_; }
+  double sixtieths() const { return sixtieths_; }  // of a second, that a frame lasts
 
  private:
   std::int64_t named(std::int64_t frame) const;  // of a rest's last frame, its first
   std::vector<Span> spans_;                      // ascending; neighbours share a frame, but across a jump
   std::int64_t apart_ = 16;
+  double sixtieths_ = 1;
 };
 
 }  // namespace palladion::scene

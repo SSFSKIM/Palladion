@@ -18,7 +18,7 @@ class OpenedScene;
 struct LightScene {
   /// Of one step: the camera, a pinhole; the scene-referred surfaces, opaque in full but for what they let through, each with
   /// its entity; the lamps that throw shadows, each white and of strength 1, with its entity; and the Around, if the frame has
-  /// one. No sky, fill, card, air, 2D or finish.
+  /// one, as if all of it stood still, without views from other times. No sky, fill, card, air, 2D or finish.
   std::shared_ptr<const FrameDescription> seen;
   Vec3d origin{};  // its own, in the world
 };

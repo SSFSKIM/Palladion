@@ -385,6 +385,7 @@ NodeRef add_key(GraphBuilder& b, NodeRef surfaces, std::span<const NodeRef> shar
 namespace {
 std::vector<Input> rows_of(GraphBuilder& b, const scene::FrameDescription& d, U step, std::span<const Seen> keys) {
   std::vector<Input> out;
+  const graph::Sized of_no_picture(b);  // as every reader of a table has it: the one of the instant that it is of
   for (const auto& w : works_there(copied_there(d, step, keys))) out.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
   return out;
 }
@@ -415,6 +416,7 @@ void register_kept(Registry& r) {
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_kept: " + error); };
   const auto form = [&](const char* id, std::initializer_list<const char*> names, bool lies) {
     Form f;
+    if (r.form(id)) return;  // whoever goes on from it was there first (register_sky), and says the same of it
     f.id = id, f.lies_as_inputs = lies;
     for (const char* name : names) {
       Component c;

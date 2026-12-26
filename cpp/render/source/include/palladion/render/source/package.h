@@ -205,6 +205,13 @@ class InSteps final {
   std::map<std::tuple<std::string, std::string, std::uint32_t, std::uint64_t>, std::string> white_;  // shot, file, line and entity: the node's name
 };
 
+// Where a frame's place among its scene's key instants is (scene/light_keys.h).
+struct KeySource {
+  std::shared_ptr<const scene::LightScenes> scenes;
+  std::int64_t frame = 0;  // of frames that are one picture the first
+};
+class LitScenes;
+
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
 // CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
 // closed-form fixture's (tests/closedform.cpp). Any thread.
@@ -221,9 +228,11 @@ class FrameMaker final {
   // `resources`: the content that the description names by hash. `brought`: the code of its own that it is drawn by.
   // `alone`: the job draws nothing else, so the frame makes what it reads of kept layers for itself (coverage2d/frame_parts.h).
   // `beside`: how many frames share what the device holds for this one, a view and the frame that shows it among them.
+  // `keys`: where the instants are found that its light is read from; null, or a registry without render/kept's kinds: it finds all of
+  // its light itself.
   std::shared_ptr<loop::Described> make(
       std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&, std::span<const ir::Hash> drawn)>& describe,
-      regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1) const;
+      regions::ResourceFn resources, const Brought& brought, bool alone = false, std::uint32_t beside = 1, const KeySource* keys = nullptr) const;
 
   // Tells whoever asked what the views of a scene that it draws leave out (InSteps::white).
   void tell_white(const scene::OpenedScene& scene) const;
@@ -239,6 +248,7 @@ class FrameMaker final {
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
+  bool light_from_keys() const { return lit_ != nullptr; }
 
  private:
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
@@ -261,6 +271,7 @@ class FrameMaker final {
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
   std::shared_ptr<cuts::Faced> cuts_;
+  std::shared_ptr<const LitScenes> lit_;  // the instants that its light is read from; null: none is
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;

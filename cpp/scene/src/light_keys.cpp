@@ -13,6 +13,7 @@ namespace palladion::scene {
 
 LightKeys::LightKeys(std::int64_t frames, double frames_a_second, std::vector<Cut> cuts, std::span<const Rest> rests, const LightKeyRules& rules) {
   if (frames < 1 || !(frames_a_second > 0)) throw std::invalid_argument("the light's key frames: a scene of no frames, or of no rate");
+  sixtieths_ = 60 / frames_a_second;
   apart_ = std::int64_t(1) << std::max(2, int(std::lround(std::log2(std::max(rules.apart * frames_a_second / 60, 1.)))));
   std::vector<Rest> long_ones;
   for (const Rest& r : rests)
@@ -80,6 +81,12 @@ LightKeysOf LightKeys::of(std::int64_t frame) const {
       out.at[out.levels++] = {named(before), named(after), float(double(frame - before) / double(after - before))}, coarser = now;
     if (by == apart_ >> (kLightLevels - 1)) break;
   }
+  return out;
+}
+
+LightKeysOf LightKeys::coarser(std::int64_t key) const {
+  LightKeysOf out = of(key);
+  if (out.levels && out.at[out.levels - 1].before == out.at[out.levels - 1].after) out.at[--out.levels] = {};
   return out;
 }
 

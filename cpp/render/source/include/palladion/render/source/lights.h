@@ -38,9 +38,10 @@ struct LitAt {
   std::array<std::uint32_t, 2> size{};                       // the frame's, and the margin on each side
   std::shared_ptr<const graph::ResolvedPreset> preset;       // the job's, at that size and sharp
   std::vector<rays::Scenes> casters;                         // by view3d::share_nodes; none: nothing is in any lamp's way
-  /// What its light from all round is asked by, to be copied for each graph; none: no such light falls on it. The views from
-  /// other times that it reads are laid out for `preset` too.
+  /// What its light from all round is asked by, to be copied for each graph; none: no such light falls on it, or nothing is in its way.
   std::optional<sky::Lit> sky;
+  std::shared_ptr<const exprnodes::Package> formulas;        // Brought::formulas
+  std::shared_ptr<const shapes::Residents> samples;          // of its shapes over time; none without
   std::shared_ptr<const regions::FrameContext> context;      // of every node of it
   std::shared_ptr<const loop::ResidentSet> residents;
 };
@@ -69,6 +70,7 @@ class Instants final {
   /// Its surfaces given as a formula, its copies, and what its camera sees of all: each once in the graph.
   std::span<const graph::Input> formulas(const std::shared_ptr<const LitAt>&);
   graph::NodeRef surfaces(const std::shared_ptr<const LitAt>&);
+  std::optional<graph::NodeRef> copies(const std::shared_ptr<const LitAt>&);  // its engine.copies, where it has some
   /// By view3d::share_nodes, for shadows::add_shares.
   std::span<const shadows::CastScenes> scenes(const std::shared_ptr<const LitAt>&);
 

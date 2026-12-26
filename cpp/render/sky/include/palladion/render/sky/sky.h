@@ -112,6 +112,10 @@ class Lit {
   /// frame with copies, the view's engine.copies.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
                                     const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {}, std::optional<Goes> goes = {});
+  bool asks() const { return all_ != nullptr; }  // whether anything is in the way of this light at all
+  /// What arrives at every surface of a view that many frames go on from, moving or not, by a key view's rays: a kKeyLight
+  /// over `surfaces`, for the frame's one step. None where nothing is in any light's way.
+  std::optional<graph::NodeRef> whole(graph::GraphBuilder&, graph::NodeRef surfaces);
   /// mirror.h's node, for the opaque surfaces of a view of which `add` made `around`; none where nothing in the frame is polished
   /// enough. `formulas`: the frame's surfaces given as a formula. `shares`: the view's products of its lamps' shares. `light`: the step whose light it is; `whole`: as `add` had it.
   /// `casters`: by view3d::share_nodes, the scenes of what throws these lamps' shadows, opaque and not, where there are. All of a frame's views read the record

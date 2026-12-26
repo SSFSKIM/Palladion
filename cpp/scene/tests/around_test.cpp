@@ -249,7 +249,8 @@ TEST(SceneLightScene, ItHoldsWhatRaysMeetAndNothingElse) {
     const auto frame = w.describe(f, {1}, d);
     ASSERT_TRUE(frame);
     EXPECT_EQ(x->seen->scene3->draw_count, frame->scene3->draw_count);
-    EXPECT_EQ(x->seen->around->hash, frame->around->hash) << f;
+    EXPECT_TRUE(x->seen->around->keys.empty() && x->seen->around->moving.empty()) << f;
+    EXPECT_EQ(x->seen->around->still, std::vector<std::uint8_t>(x->seen->scene3->draw_count, 1)) << f;
     EXPECT_EQ(x->seen->scene3->draw(1).entity, frame->scene3->draw(1).entity);
     EXPECT_EQ(a.at(f), x) << "described once";
   }

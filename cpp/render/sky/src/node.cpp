@@ -707,6 +707,12 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
                {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied, kept});
 }
 
+std::optional<NodeRef> Lit::whole(GraphBuilder& b, NodeRef surfaces) {
+  if (!all_) return std::nullopt;
+  if (!all_at_) all_at_ = rays::add_scene(b, *all_);
+  return b.add(kKeyLight, {Value::of(through_hash(*d_->scene3)), Value::f32(d_->around->sky ? d_->around->reach : -d_->around->reach)}, {{Input::of(surfaces)}, {Input::of(*all_at_)}});
+}
+
 namespace {
 std::shared_ptr<const rays::FrameData> rays_of(const std::shared_ptr<const rays::Casters>& casters, const std::shared_ptr<const view3d::FrameData>& data) {
   return std::make_shared<const rays::FrameData>(std::vector{casters}, data->residents(), [&](U draw) {
@@ -741,7 +747,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
   };
   if (all_at_) {
     std::vector<std::pair<std::shared_ptr<const rays::Casters>, NodeRef>> own{{all_, *all_at_}};
-    if (moving_ && still_) own.emplace_back(moving_, *moving_at_), own.emplace_back(still_, *still_at_);
+    if (moving_ && still_ && moving_at_) own.emplace_back(moving_, *moving_at_), own.emplace_back(still_, *still_at_);
     for (const auto& [casters, node] : own) {
       regions::Producers data;
       data.view = view, data.rays = rays_of(casters, view), data.rows = rows;
@@ -818,12 +824,13 @@ void register_sky(Registry& r) {
   };
   if (!r.form(kept::kLightKeptForm)) {  // whoever comes first says it: kept.h's
     std::vector<Component> of;
-    for (const char* name : {"asked", "shares", "shares rest", "knots", "round", "round rest"}) {
+    for (const char* name : {"asked", "shares", "shares_rest", "knots", "round", "round_rest"}) {
       Component c;
       c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = 4;
+      if (!of.empty()) c.defined_by = "asked";
       of.push_back(c);
     }
-    require(r.add_form({kept::kLightKeptForm, of, "", false}, &error));
+    require(r.add_form({kept::kLightKeptForm, of, "", true}, &error));
   }
   for (const auto& [id, form, preferred] : {Kind{kKeyLight, Form::Key, kKeyQuality}, Kind{kSkyNow, Form::Moving, kQualities[0]}, Kind{kSkyLight, Form::Frame, kQualities[0]}, Kind{kSkyLightOfKey, Form::Frame, kKeyQuality}}) {
     const bool key = form == Form::Key;

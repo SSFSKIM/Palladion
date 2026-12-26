@@ -17,6 +17,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
+#include "palladion/render/kept/nodes.h"
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/mix.h"
@@ -216,6 +217,13 @@ std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::Regist
   if (!base.kind(rays::kSceneRays)) return nullptr;
   graph::Registry r(base);
   traced::register_traced(r);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_light_keys(const graph::RegistrySnapshot& base) {
+  if (!base.kind(rays::kSceneRays) || base.kind(kept::kLightKept)) return nullptr;
+  graph::Registry r(base);
+  kept::register_kept(r);
   return r.freeze();
 }
 

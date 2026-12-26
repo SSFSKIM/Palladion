@@ -88,7 +88,7 @@ struct TodayRoots {
     std::vector<NodeRef> shares;
     std::uint32_t step = 0;
   };
-  std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> shares{};
+  std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest, const FirstView* first)> shares{};
   /// What those shares, asked `whole`, go through within the shutter at the surfaces that answer light by colours of their own: a node for
   /// each, or none where nothing goes past (cpp/render/shadows, engine.lamp_changes).
   std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, std::span<const Input> shares)> changes{};
