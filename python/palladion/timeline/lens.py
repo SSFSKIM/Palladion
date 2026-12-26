@@ -57,13 +57,18 @@ class _When:
 
     def after(self, play) -> bool:
         """Whether `play`, which changes who stands for whom, has done it: it does as it begins, or at its end
-        (`Lens.late`). At one time that nothing puts in order it comes before all but its like, and what starts as a copy."""
+        (`Lens.late`). At one time that nothing puts in order it comes before all but its like, what starts as a copy, and
+        what only says something (`x.animate(run_time=0).set_order(...)`) and is written before it."""
         got = self._after.get(id(play))
         if got is None:
             if self.lens.late(play):
                 return play is not self.item and self.lens.over(play, self.item, need=True)
             got = None if play is self.item else self.lens.begun(play, self.item)
-            got = self._after[id(play)] = not _takes_as_it_was(self.lens, self.item) if got is None else got
+            if got is None:
+                listed = self.lens.compiler.listed
+                got = not _takes_as_it_was(self.lens, self.item) and not (
+                    play is not self.item and only_says(self.item) and listed(self.item) < listed(play))
+            self._after[id(play)] = got
         return got
 
     def there(self, h) -> bool:
@@ -661,6 +666,14 @@ def _takes_as_it_was(lens, item) -> bool:
     from palladion.morph.morphing import Morphing
 
     return bool(lens.swaps(item)) or isinstance(item, Morphing) and item._reshapes is None
+
+
+def only_says(item) -> bool:
+    """Whether `item` changes nothing but what is said of an object: its `z_index`, its order, whether it shows."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    return type(item) is AnimationBuilder and not item._layout_calls and bool(item._said()) and not any(
+        v._ops or v._paint or v._values or v.__dict__.get("_cast_ends") for v in item._views.views.values())
 
 
 def _within(group, item) -> tuple | None:

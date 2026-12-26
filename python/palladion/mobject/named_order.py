@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from palladion.ir.diagnostics import DiagnosticError
+
 from .making_order import SEQ
 
 HELD = "_beside_said"  # the attribute of a node that holds it
@@ -48,14 +50,14 @@ class Beside:
         """What a copy says, which is ordered by the copy of what was copied with it."""
         from .plain_reads import HOOK
 
-        holder = {} if HOOK[0] is None else HOOK[0].facts.holder
-
         def copied(h):
-            seen = set()
-            while id(h) not in memo and id(h) in holder and id(h) not in seen:  # what took its place in the film
-                seen.add(id(h))
-                h = holder[id(h)]
-            return memo.get(id(h))
+            if id(h) in memo or HOOK[0] is None:
+                return memo.get(id(h))
+            facts = HOOK[0].facts
+            try:
+                return memo.get(id(facts.members.name(h, facts)))  # what took its place in the film
+            except DiagnosticError:  # several did, all at once
+                return None
 
         its = [copied(m) for m in self.its]
         return self if not its or None in its else replace(self, by=copied(self.by) or its[0], its=tuple(its))

@@ -23,7 +23,7 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from .along import Along
 from .facts import WHOLE, Facts, own_z
-from .lens import _bound, _operands
+from .lens import _bound, _operands, only_says
 from .members import WhichOne, swaps, which
 
 CODE = "PLAY_READ_UNKNOWN"
@@ -307,16 +307,13 @@ def _bystander(item) -> bool:
     from palladion.animation.indication import Circumscribe, Flash, FocusOn, ShowPassingFlashWithThinningStrokeWidth
     from palladion.animation.specialized import Broadcast
     from palladion.layout.avoidance import Rechoose
-    from palladion.mobject.animate import AnimationBuilder
     from palladion.narration.narration import Narration
 
     from .animation import Hold, Wait
 
-    if type(item) is AnimationBuilder and not item._layout_calls and item._said() and not any(
-            v._ops or v._paint or v._values or v.__dict__.get("_cast_ends") for v in item._views.views.values()):
-        return True  # a `z_index`, an order or whether it shows, which `Facts` keep
-    return isinstance(item, (Narration, Wait, Hold, _add.Add, _add._Say, _remove.Remove, Flash, Circumscribe, Broadcast, Rechoose,
-                             ShowPassingFlashWithThinningStrokeWidth, FocusOn))
+    return only_says(item) or isinstance(item, (  # what is said `Facts` keep
+        Narration, Wait, Hold, _add.Add, _add._Say, _remove.Remove, Flash, Circumscribe, Broadcast, Rechoose,
+        ShowPassingFlashWithThinningStrokeWidth, FocusOn))
 
 
 def _paints_only(item) -> bool:
