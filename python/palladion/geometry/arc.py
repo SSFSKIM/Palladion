@@ -636,6 +636,8 @@ class Dot(Circle):
     @classified(expression=("point", "radius"), inert=("stroke_width", "fill_opacity", "color"))
     def __init__(self, point=ORIGIN, radius: float = DEFAULT_DOT_RADIUS, stroke_width: float = 0,
                  fill_opacity: float = 1.0, color=None, **kwargs) -> None:
+        if isinstance(point, (int, float, Expr)):
+            as_middle(point, type(self).__name__)
         super().__init__(arc_center=point, radius=radius, stroke_width=stroke_width, fill_opacity=fill_opacity,
                          color=color, **kwargs)
         self._at_plot_point(point)

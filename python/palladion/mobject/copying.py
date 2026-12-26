@@ -339,6 +339,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     from palladion.mobject.owner import LayoutOwner
     from palladion.mobject.layer import line_scale, widen
     from palladion.mobject.slots import copy_slot, shifted
+    from palladion.mobject.turn_to import detached
     from palladion.mobject.typeset import Typeset
     from palladion.mobject.values import fold, is_expr
 
@@ -350,6 +351,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     family = _prepare(handle, memo, family)
     before = {id(h) for h in family if id(h) in memo}
     new = _copy_handle(handle, memo)
+    detached(handle, new)
     for orig in family:
         if orig.node is None:
             continue

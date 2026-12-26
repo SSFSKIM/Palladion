@@ -79,7 +79,7 @@ class Halo(_Shining):
         if is_expr(core) or not core:
             _refuse(f"{what}(lamp={lamp!r}): the share of its radius that its bright middle takes, a number above 0 and up to 1")
         node = Density(kind="halo", core=core, key=key, type_name=what)
-        node.translation, node.scale = tuple(as_point(center, "center")), (r, r, r)
+        node.translation, node.scale = tuple(as_middle(center, what)), (r, r, r)
         node.strength = _strength(strength, what)
         if opacity is not None:
             node.opacity = opacity

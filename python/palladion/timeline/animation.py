@@ -109,10 +109,17 @@ class _ScoreList(list):
 
 class _Anchor:
     """A point of the timeline: `cue + .5` and `fade.end - .4` are the points that many
-    seconds after and before it. Reading a new anchor is harmless; editing one retained by
+    seconds after and before it, and `walk.start + .3*(walk.end - walk.start)` is where three tenths of
+    `walk` are over (`_Span`). Reading a new anchor is harmless; editing one retained by
     .at/.until is not."""
 
-    later = 0  # seconds after the word or the edge it names
+    _later = 0  # seconds after the word or the edge it names
+    _shares = ()  # `(item, share)`: and that share of how long the item lasts
+
+    @property
+    def later(self):
+        """How many seconds after the word or the edge it names it is."""
+        return self._later + sum(share * _lasts(item) for item, share in self._shares)
 
     def __add__(self, seconds):
         return self._moved(seconds, 1)
@@ -123,6 +130,12 @@ class _Anchor:
         return self._moved(seconds, -1)
 
     def _moved(self, seconds, sign: int):
+        if isinstance(seconds, _Span):
+            return self._made(self._later + sign * seconds.later, (*self._shares, *((x, sign * k) for x, k in seconds.shares)))
+        if sign < 0 and isinstance(self, TimePoint) and isinstance(seconds, TimePoint) and self.item is seconds.item:
+            whole = (self.which == "end") - (seconds.which == "end")
+            return _Span((*(((self.item, Fraction(whole)),) if whole else ()), *self._shares, *((x, -k) for x, k in seconds._shares)),
+                         self._later - seconds._later)
         if isinstance(seconds, _Anchor):
             raise TypeError(f"{self!r} {'+' if sign > 0 else '-'} {seconds!r}: only seconds are added to or taken from "
                             "a point of the timeline. The time between two points is not known until the scene is "
@@ -131,12 +144,18 @@ class _Anchor:
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float, Fraction)) or not math.isfinite(seconds):
             raise TypeError(f"{self!r} {'+' if sign > 0 else '-'} {seconds!r}: only a number of seconds is added to or "
                             "taken from a point of the timeline")
+        return self._made(self._later + sign * Fraction(seconds), self._shares)
+
+    def _made(self, later, shares):
         made = _copy.copy(self)
-        made.__dict__["later"] = self.later + sign * Fraction(seconds)
+        made.__dict__.update(_later=later, _shares=shares)
         return made
 
     def _said(self, name: str) -> str:
-        return name if not self.later else f"{name} {'+' if self.later > 0 else '-'} {abs(float(self.later)):g}"
+        for item, share in self._shares:
+            of = type(item).__name__
+            name += f" {'+' if share > 0 else '-'} {abs(float(share)):g}*({of}.end - {of}.start)"
+        return name if not self._later else f"{name} {'+' if self._later > 0 else '-'} {abs(float(self._later)):g}"
 
     def __setattr__(self, name, value):
         if name in self.__dict__:
@@ -146,6 +165,57 @@ class _Anchor:
     def __delattr__(self, name):
         _guard_score(f"{type(self).__name__}.{name}")
         super().__delattr__(name)
+
+
+class _Span:
+    """`walk.end - walk.start`, how long `walk` lasts, and a share of it: `.3*(walk.end - walk.start)`, which a point of the
+    timeline is moved by."""
+
+    def __init__(self, shares: tuple, later):
+        self.shares, self.later = shares, later
+
+    def __mul__(self, by):
+        if isinstance(by, bool) or not isinstance(by, (int, float, Fraction)) or not math.isfinite(by):
+            raise TypeError(f"{by!r} of the time between two points: a share of it is a number, `.3*(walk.end - walk.start)`")
+        by = Fraction(by)
+        return _Span(tuple((x, by * k) for x, k in self.shares), by * self.later)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, by):
+        return self * (1 / Fraction(by)) if isinstance(by, (int, float, Fraction)) and by else NotImplemented
+
+    def __repr__(self) -> str:
+        return " + ".join([f"{float(k):g} of how long {type(x).__name__} lasts" for x, k in self.shares] + [f"{float(self.later):g} s"] * bool(self.later))
+
+
+def _lasts(item) -> Fraction:
+    """How many seconds `item` lasts, where its lengths are numbers."""
+    from palladion.core.timing import FLICKS_PER_SECOND
+
+    if isinstance(item, _Group):
+        at = last = Fraction(0)
+        for x in vars(item).get("_as_written", (item.items,))[0]:  # with its delays as words, not as waits (`delays.settle`)
+            if x._at is not None or x._until is not None:
+                raise _unknown(item, f"holds a {type(x).__name__} that waits for a moment of the timeline")
+            end = at + Fraction(x._delay or 0) + _lasts(x)
+            last = max(last, end)
+            at = last if isinstance(item, Sequential) else at
+        return last
+    if getattr(item, "entry", None) is not None:
+        return Fraction(item.entry["media"]["duration_flicks"], FLICKS_PER_SECOND)
+    if not hasattr(item, "length"):
+        raise _unknown(item, "lasts as long as its words do, which have not been spoken yet")
+    kind, seconds, *_ = item.length
+    if kind != "fixed":
+        raise _unknown(item, "stretches")
+    return Fraction(seconds)
+
+
+def _unknown(item, why: str) -> Exception:
+    return ValueError(f"a share of the time from the start of a {type(item).__name__} to its end: it {why}, and how long it lasts is found "
+                      "with the whole timeline. Give a number of seconds in place of the share, or give it a run_time= that is a "
+                      "number")
 
 
 class TimePoint(_Anchor):
@@ -199,6 +269,11 @@ def _pin(item, name: str, point, late):
     point = _point(point, item, what)
     if late is not None:
         _seconds(late, f"{what}(late=...)")
+    for x, _ in getattr(point, "_shares", ()):
+        if x is item:
+            raise ValueError(f"{what}: an item cannot be anchored to itself")
+        if "length" in vars(x):  # (one that is counted when it is first read is not read here)
+            _lasts(x)
     setattr(item, f"_{name}", point)
     vars(item)["_waits"] = {**item._waits, name: (.5 if late is None else late, call_site())}
     return item
@@ -388,12 +463,15 @@ class Item:
         for it in made.values():
             for name in ("_at", "_until"):
                 point = getattr(it, name)
+                shares = tuple((made.get(id(x), x), k) for x, k in getattr(point, "_shares", ()))
                 if isinstance(point, TimePoint) and id(point.item) in made:
-                    setattr(it, name, TimePoint(made[id(point.item)], point.which) + point.later)
+                    setattr(it, name, TimePoint(made[id(point.item)], point.which)._made(point._later, shares))
                 elif isinstance(point, NarrationCue) and id(point.narration) in made:
-                    pin = _copy.copy(point)
+                    pin = point._made(point._later, shares)
                     pin.narration = made[id(point.narration)]
                     setattr(it, name, pin)
+                elif shares:
+                    setattr(it, name, point._made(point._later, shares))
         return new
 
     def _copy_tree(self, made: dict):

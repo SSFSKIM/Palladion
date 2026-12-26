@@ -21,13 +21,14 @@ from . import stepping as _stepping
 from .frame import (Turned, _quaternion_of, _turn_in_space, _unit, add, affine_vector, along_axes, in_plane, is_live, less, linear_of,
                     matmul3, matrix, matrix_quaternion, mul, multiplied, quaternion_matrix, solid, turned)
 from .membership import owner_of, scene_linear
-from .stepping import CALL
+from .stepping import CALL, TRACING
 from .values import as_point, fold, is_expr
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 
 _TOL = 1e-12
+_ALWAYS = "write `x.always.turn_to(value)` at a line, which turns it as the value says at each instant"
 _HALF = 1e-9  # of a whole turn: within it a half turn goes counterclockwise
 
 
@@ -66,6 +67,8 @@ def so_far(h) -> Way:
     """How `h` is turned as it stands authored, counted from how it was made. What an owner draws, and nothing has turned by itself,
     is turned as that is."""
     while (way := h.__dict__.get("_turn")) is None:
+        if (why := h.__dict__.get("_turn_unknown")) is not None:
+            raise NotImplementedError(*why)
         if (h := owner_of(h)) is None:
             return Way()
     return way
@@ -108,15 +111,28 @@ def _flat(h) -> bool:
     return not any(solid(c.node) for c in h._carriers() if c.node is not None)
 
 
-def copied(state, real, new) -> None:
-    """`new` is a copy of `real` as the plays before this line have left it."""
-    turned = state.turned.get(id(real)) if real.node is not None else any(id(c) in state.turned for c in real._carriers())
-    if turned and id(real) not in state.redrawn:
-        try:
-            new._turn = now(real, state)
-        except NotImplementedError as e:
-            new._turn = None
-            new._turn_unknown = e
+def detached(real, new) -> None:
+    """`new`, a copy of `real`, leaves what holds that, and is turned as it was in there."""
+    while real is not None and not real.__dict__.keys() & {"_turn", "_turn_unknown"}:
+        real = owner_of(real)
+    if real is not None:
+        new.__dict__.update({k: v for k, v in real.__dict__.items() if k in ("_turn", "_turn_unknown")})
+
+
+def copied(state, family, memo) -> None:
+    """Of the copies that `memo` has of `family`, which stand as the plays before this line have left it: how each is turned so far."""
+    for real in family if state.turned else ():
+        new = memo.get(id(real))
+        if new is None or new is real or id(real) in state.redrawn:
+            continue
+        above, turned = real, False
+        while above is not None and not turned:
+            turned, above = id(above) in state.turned, owner_of(above)
+        if turned or real.node is None and any(id(c) in state.turned for c in real._carriers()):
+            try:
+                new._turn = now(real, state)
+            except NotImplementedError as e:  # said where it is asked for
+                new._turn, new._turn_unknown = None, e.args
 
 
 # -- where a thing stands ----------------------------------------------------------------------------
@@ -182,8 +198,6 @@ def _lead(h, state=None) -> _Lead | None:
                                       "whole is turned is not known then: turn it by an angle, `rotate(angle)`")
         parts = whole
     part = h if any(m is h for m in parts) else parts[0]
-    if (why := h.__dict__.get("_turn_unknown")) is not None and h.__dict__.get("_turn") is None:
-        raise NotImplementedError(*why.args)
     return _Lead(part, _between(so_far(h), _lies(part)))
 
 
@@ -202,7 +216,7 @@ def now(h, state=None) -> Way:
     """How `h` is turned at this line of the script."""
     if state is None or (lead := _lead(h, state)) is None or (stands := state.state(lead.part)) is lead.part:
         return so_far(h)
-    if _mirrored(stands) != _mirrored(lead.part):
+    if None not in (sides := (_mirrored(stands), _mirrored(lead.part))) and sides[0] != sides[1]:
         raise NotImplementedError(f"turn_to(...) of {h!r}: a play has mirrored it since it was made, and which way round it was made is not "
                                   "known then: turn it by an angle, `rotate(angle)`")
     return _then(lead.rest, _lies(stands))
@@ -259,7 +273,7 @@ def _matrix(q) -> np.ndarray:
 def turn(h, to, about_point=None, about_edge=None):
     """`h.turn_to(...)` at a line of the script."""
     if _IN_CALL and (call := CALL.get()) is not None:
-        call.refuse_edit(h, "the turn", "Write `x.always.turn_to(value)`, which goes by the value at each instant.")
+        call.refuse_edit(h, "the turn", f"Write {_ALWAYS[6:]}.")
     _ready(h)
     to, state = _asked(to), at_line.script()
     way = now(h, state)
@@ -293,14 +307,16 @@ def record(view, to, about_point=None, about_edge=None) -> None:
     h, views = view._real, view._vs
     _ready(h)
     to, state = _asked(to), at_line.script()
+    if TRACING.traces:
+        raise TypeError(f"`turn_to` in an updater's function: {_ALWAYS}")
     if _live(to):
         raise TypeError("`.animate.turn_to` by a value that follows something: an animation ends at a turn that stands. Write "
                         "`x.always.turn_to(value)` at a line, and play what the value follows (`tracker.animate.set_value(...)`)")
     if (lead := _lead(h, state)) is None:
         return
-    part, way = lead.part, now(h, state)
+    part = lead.part
     stands = part if state is None else state.state(part)
-    if _live(way) or _live(lead.rest) or _live(_lies(stands)):
+    if _live(lead.rest) or _live(_lies(stands)) or _live(way := now(h, state)):
         raise NotImplementedError(f"`.animate.turn_to` of {h!r}, whose turn follows a value: play what that follows "
                                   "(`tracker.animate.set_value(...)`)")
     before = [op for v in views.views.values() if v._real is part for op in v._ops]

@@ -108,6 +108,8 @@ def decimal_number(number: float = 0, num_decimal_places: int = 2, mob_class=Non
     if mob_class is None:
         mob_class = MathTex
     s = num_string(number, num_decimal_places, include_sign, group_with_commas)
+    if isinstance(mob_class, type) and issubclass(mob_class, MathTex):
+        s = s.replace(",", "{,}")  # between figures: TeX sets a comma as the end of a clause, with a space after it
     if show_ellipsis:
         s += "\\dots"
     if unit is not None:
