@@ -236,7 +236,7 @@ def test_things_stand_in_the_light_of_the_sky_over_water_unless_it_says_otherwis
     s.to_wire()
     assert s.sky.node.casts_shadows
     lit = pl.Scene()
-    lit.add(pl.Sea(wind=2), pl.Group(pl.Sphere(), pl.Lamp(direction=(-.8, .5, .3))))
+    lit.add(pl.Sea(wind=2), pl.Group(pl.Sphere(), pl.Mobject(Light(kind="directional"))))
     lit.wait(.1)
     lit.to_wire()
     assert lit.sky is None
