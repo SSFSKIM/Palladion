@@ -20,6 +20,12 @@
 
 static const uint GLOW_CELL = 4u, GLOW_WORDS = 3u;
 
+// How much of what lies `over` the level glows of a thing that is lit (`soft`: how much of the light is such a thing's). A sunlit wall
+// or floor is 1 or 2 over it and a lamp 10 to 100: beginning as its square, the first hardly glows, however large it is, and leaves dark
+// words before it dark, while a lamp keeps nearly all.
+static const float GLOW_KNEE = 4.0;
+float glowBegins(float over) { return over * over / (over + GLOW_KNEE); }
+
 // `light`: display-linear, white at 1, exposure in it. `level`: above which it glows; 0, all of it does. Red, green and blue are
 // bloom's, the fourth is halation's, which only what is above white gives.
 // A channel that is no number gives none: one such pixel would light the whole frame.
@@ -28,11 +34,11 @@ float3 glowNumbers(float3 v) {
     if (abs(v.x) + abs(v.y) + abs(v.z) <= 65504.0) return v;  // nearly always; false where one of them is no number
     return float3(glowChannel(v.x), glowChannel(v.y), glowChannel(v.z));
 }
-float4 glowOf(float3 light, float level) {
+float4 glowOf(float3 light, float level, float soft = 0.0) {
     const float3 l = glowNumbers(light);
     const float m = max(max(l.x, l.y), l.z);
     if (!(m > level)) return float4(0.0);
-    return float4(l * ((m - level) / m), max(m - max(level, 1.0), 0.0));
+    return float4(l * (lerp(m - level, glowBegins(m - level), soft) / m), max(m - max(level, 1.0), 0.0));
 }
 
 // What of a light veils the picture: what is shown brighter than white, by how much of it is, as the light that it is. `shown`: as
