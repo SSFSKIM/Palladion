@@ -183,7 +183,7 @@ inline void agree_on_given(const std::function<World(std::uint64_t, bool)>& rand
         if (meeting) {
           OverlayOptions rough = options;
           rough.max_level = 1;
-          const LayersGiven look = give_layers(w, over, {gives}, 1, std::vector<double>(24 * 16, 100), 2, rough);
+          const LayersGiven look = give_layers(w, over, {{gives, 0.3}}, 1, std::vector<double>(24 * 16, 100), 2, rough);
           for (std::size_t p = 0; p < look.by_ray.size(); ++p)
             if (look.by_ray[p] != 0) all.push_back(int(p));
           met += all.empty() ? 0 : 1;
@@ -192,7 +192,7 @@ inline void agree_on_given(const std::function<World(std::uint64_t, bool)>& rand
         const auto start = std::chrono::steady_clock::now();
         LayersGiven given;
         try {
-          given = give_layers(w, over, {gives}, cells, std::vector<double>(24 * 16, enough), 2, options, only.data());
+          given = give_layers(w, over, {{gives, 0.3}}, cells, std::vector<double>(24 * 16, enough), 2, options, only.data());
         } catch (const Refused& why) {
           std::printf("seed %llu refused: %s\n", static_cast<unsigned long long>(seed), why.what());
           continue;
@@ -206,7 +206,7 @@ inline void agree_on_given(const std::function<World(std::uint64_t, bool)>& rand
           for (int side = few; side <= 4 * few && off; side *= 4) {
             double sum[4] = {}, squares[4] = {};
             for (int b = 0; b < batches; ++b) {
-              const auto v = given_by_points(w, over, gives, {p % 24 + double(part % cells) / cells, p / 24 + double(part / cells) / cells}, 1.0 / cells, side, side == few ? lens : 2 * lens, random);
+              const auto v = given_by_points(w, over, {gives, 0.3}, {p % 24 + double(part % cells) / cells, p / 24 + double(part / cells) / cells}, 1.0 / cells, side, side == few ? lens : 2 * lens, random);
               for (std::size_t q = 0; q < 4; ++q) sum[q] += v[q] / (cells * cells) / batches, squares[q] += std::pow(v[q] / (cells * cells), 2) / batches;
             }
             off = false;

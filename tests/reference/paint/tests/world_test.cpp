@@ -60,7 +60,7 @@ TEST(World, WhatEachPlaceGives) {
     p.width = p.height = 9;
     return p;
   }();
-  const auto given = [&](const Picture& over) { return give_layers(w, over, {gives}, 2, std::vector<double>(81, 1e-4), 2).of.front(); };
+  const auto given = [&](const Picture& over) { return give_layers(w, over, {{gives, 0.3}}, 2, std::vector<double>(81, 1e-4), 2).of.front(); };
   // White covers three tenths of a pixel and gives there what white does, not what the pixel's grey would.
   w.layers = {still(picture({box(-20, -20, 4.3, 20)}))};
   auto of = given(none);

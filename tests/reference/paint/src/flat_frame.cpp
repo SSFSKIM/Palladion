@@ -246,11 +246,12 @@ BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneE
   for (std::size_t p = 0; p < pixels; ++p)
     if (only == nullptr || only[p] != 0) enough[p] = tolerance_codes / 255 * slope(encoded(std::max(0.0, std::min({out.light[p * 3], out.light[p * 3 + 1], out.light[p * 3 + 2]}))));
   std::vector<Gives> gives;
-  for (const auto& of : finish.gives)
-    gives.push_back([&of, e = finish.exposure](const std::array<double, 3>& light) {
-      const auto v = of({e * light[0], e * light[1], e * light[2]});
-      return Rgba{v[0], v[1], v[2], v[3]};
-    });
+  for (std::size_t g = 0; g < finish.gives.size(); ++g)
+    gives.push_back({[&of = finish.gives[g], e = finish.exposure](const std::array<double, 3>& light) {
+                       const auto v = of({e * light[0], e * light[1], e * light[2]});
+                       return Rgba{v[0], v[1], v[2], v[3]};
+                     },
+                     g < finish.from.size() ? finish.from[g] / finish.exposure : 0});
   LayersGiven given = give_layers(b.world, flat.picture(), gives, finish.cells, enough, std::max(1.0, finish.exposure), options, only);
   out.instants = std::max(out.instants, given.moments);
   for (LayersGiven::Means& of : given.of) out.given.push_back({std::move(of.mean), std::move(of.change), std::move(of.off), std::move(of.parts)});

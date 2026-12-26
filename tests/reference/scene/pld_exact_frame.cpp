@@ -424,15 +424,15 @@ int run(int argc, char** argv) {
     if (finish) {
       const scene::Finish& f = *finish;
       const auto lit = [](const std::array<double, 3>& h) { return scene::Vec{h[0], h[1], h[2]}; };
-      reference::UnderFinish under{.exposure = f.exposure, .gives = {}, .cells = scene::cells_for(ask.height)};
+      reference::UnderFinish under{.exposure = f.exposure, .gives = {}, .from = {}, .cells = scene::cells_for(ask.height)};
       if (itself && (f.bloom > 0 || f.halation > 0)) under.gives.push_back([&](const std::array<double, 3>& h) {
         const scene::Vec g = scene::gives_bloom(lit(h), f.bloom_from);
         return std::array{g.x, g.y, g.z, scene::gives_halation(lit(h), f.bloom_from)};
-      });
+      }), under.from.push_back(f.bloom_from);
       if (itself && f.glare > 0) under.gives.push_back([&](const std::array<double, 3>& h) {
         const scene::Vec e = scene::gives_glare(lit(h), lit(h));
         return std::array{e.x, e.y, e.z, 0.0};
-      });
+      }), under.from.push_back(1);
       const reference::BeforeFinish b = layers || !exact ? reference::draw_before_finish(package->container(), *evaluator, frame, shutter, ask.width, ask.height, under, ask.tolerance, wanted, ask.threads)
                                                          : reference::draw_before_finish(package->container(), *evaluator, times_of(many), ask.width, ask.height, under, ask.tolerance, wanted, ask.threads);
       if (itself) drawing = {.width = ask.width, .height = ask.height, .rgb = {}, .bent = {}, .error = {}, .instants = b.instants, .layers = b.layers, .traced = b.traced, .traced_departure = b.traced_departure};

@@ -80,7 +80,10 @@ struct WorldImage {
 WorldImage draw_layers(const World& world, OverlayOptions options = {}, const std::uint8_t* only = nullptr);
 
 /// What a finish asks of each place and moment (flat_frame.h): four numbers by the light that is seen there.
-using Gives = std::function<Rgba(const std::array<double, 3>& light)>;
+struct Gives {
+  std::function<Rgba(const std::array<double, 3>& light)> of;
+  double from = 0;  // all four are 0 where no channel is above this
+};
 /// Their means over the pixels and the shutter.
 struct LayersGiven {
   struct Means {

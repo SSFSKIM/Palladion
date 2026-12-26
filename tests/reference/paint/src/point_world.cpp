@@ -447,7 +447,7 @@ std::array<double, 4> given_by_points(const World& w, const Picture& over, const
         const double code = v[k] > 0.0031308 ? 1.055 * std::exp(std::log(v[k]) / 2.4) - 0.055 : 12.92 * v[k];
         if (c.a > 0 || o > 0) v[k] = lit(o + (1 - c.a) * code);
       }
-      return gives(v);
+      return gives.of(v);
     };
     for (Three& h : half) h = light_at(w, s, int(std::floor(q.x)), int(std::floor(q.y)), &q, side, random, 1);
     const Rgba both = given({0.5 * (half[0][0] + half[1][0]), 0.5 * (half[0][1] + half[1][1]), 0.5 * (half[0][2] + half[1][2])}), a = given(half[0]), b = given(half[1]);

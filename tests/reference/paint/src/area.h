@@ -406,6 +406,8 @@ struct Stack {
   std::vector<Row> divides;
   /// Whether more changes in a cell than the sheets do and by those lines (null: nowhere).
   std::function<bool(P2 middle)> varies;
+  /// Whether nothing comes of a cell in which no sheet lies (null: that isn't known).
+  std::function<bool(P2 middle)> nothing;
   bool through = false;       // the three t are asked for, with 1 as alpha; or else c, and one less t, which is then one for all
   bool fades(P2 low, P2 high) const {
     double most = -INFINITY;
@@ -988,7 +990,7 @@ struct Window {
                          : squares            ? by_squares(w, t, level, mix, periods, least)
                                               : w.varies && constant(w.covering)
                                                   // What changes is itself of small cells, which a rule that asked for more would only find: halving them tells what is left.
-                                                  ? integral(t, level, mix, 0, 2, 10 * w.loose * enough, 1, 12)
+                                                  ? integral(t, level, mix, 0, 1, 10 * w.loose * enough, 1, 12)
                                                   : integral(t, level, mix, periods, points(level), w.loose * (periods > 0 && among() ? 20 * enough : w.near ? 5 * enough : enough), least);
             sum = sum + part;
             if (w.cells > 1) {
@@ -1082,6 +1084,11 @@ struct Window {
           if (fading)
             for (std::size_t n = 0; n < w.left.size(); ++n)
               if (const auto& s = stack->sheets[n]; s.nearness) w.left[n] = s.left(at(*s.nearness, w.middle));
+          if (rays && w.candidates.empty() && stack->nothing && stack->nothing(w.middle)) {
+            out[i] = {}, w.parts.assign(std::size_t(w.cells) * std::size_t(w.cells), {});
+            put_parts(i);
+            return;
+          }
           w.varies = rays && stack->varies && stack->varies(w.middle);
           if (!plain) {
             const bool boxed = !constant(w.candidates);

@@ -110,6 +110,7 @@ class Spreading {
     std::size_t capture = kNone;          // a piece whose own light and cover are asked for in place of all
     std::size_t gives = 0;
     std::vector<std::uint8_t> varies;     // by pixel
+    std::vector<double> most;             // what no channel of its light is above, where nothing in it is sharp and nothing on a plane
     std::vector<std::uint8_t> sharp;      // by drawing on a plane (in slanted_) and pixel: it is taken from its edges
     std::vector<Rgba> square;             // and by square of the pixel, where it isn't
     std::vector<Slant::Even> even;
@@ -220,6 +221,8 @@ std::unique_ptr<Spreading::Now> Spreading::at(double s, const Halved& h) {
 
   if (now.order) now.stack.divides = now.order->divides(near);
   now.stack.by_ray = [this](P2 middle, P2 q, const std::vector<Stack::Turn>& of) { return point(middle, q, of); };
+  if (!now.order)
+    now.stack.nothing = [this](P2 middle) { return line_->capture == kNone && line_->most[std::size_t(middle.x)] <= gives_[line_->gives].from; };
   now.stack.varies = [](P2 middle) { return line_->capture == kNone && line_->varies[std::size_t(middle.x)] != 0; };
   OverlayOptions options;
   options.threads = 1;
@@ -293,13 +296,21 @@ void Spreading::squares_of(Line& l, std::size_t n, int i, const Halved& h) const
 void Spreading::prepare(Line& l, const std::uint8_t* wanted, const Halved& h) const {
   const std::size_t w = std::size_t(width_), each = std::size_t(l.squares) * std::size_t(l.squares);
   l.varies.assign(w, 0);
+  l.most.assign(w, std::max({behind_[0], behind_[1], behind_[2]}));
   l.sharp.assign(slanted_.size() * w, 0);
   l.square.resize(slanted_.size() * w * each), l.even.resize(l.square.size());
   for (const std::size_t k : uprights_) {
     const Layer& of = set_.layers[k];
     if (!(of.blurred > 0)) continue;
-    for (std::size_t i = 0; i < w; ++i)
-      if (wanted[i] != 0 && l.varies[i] == 0) l.varies[i] = !of.lit->even(l.now->backs[k], 0.5 * of.of->blur, int(i), l.j, h[Cells]);
+    const double some = of.of->opacity * of.of->brightness;
+    for (std::size_t i = 0; i < w; ++i) {
+      if (wanted[i] == 0) continue;
+      if (l.varies[i] == 0) l.varies[i] = !of.lit->even(l.now->backs[k], 0.5 * of.of->blur, int(i), l.j, h[Cells]);
+      // From the back: a colour over what is behind it is between the two.
+      const auto [most, over] = of.lit->most(l.now->backs[k], 0.5 * of.of->blur, int(i), l.j, h[Cells]);
+      double& v = l.most[i];
+      v = of.of->blend == Blend::Plus ? v + some * most : of.of->blend == Blend::Multiply ? v * std::max(1.0, 1 + some * most) : std::max(v, of.of->brightness * over);
+    }
   }
   for (std::size_t n = 0; n < slanted_.size(); ++n) {
     const auto& now = l.now->slants[slanted_[n]];
@@ -467,7 +478,7 @@ Rgba Spreading::point(P2 middle, P2 q, const std::vector<Stack::Turn>& of) const
     if (!(c == std::array<double, 3>{0, 0, 0} && t == std::array<double, 3>{1, 1, 1}))
       for (std::size_t k = 0; k < 3; ++k) v[k] = area::decoded(c[k] + t[k] * area::encoded(v[k]));
   }
-  return gives_[l.gives](v);
+  return gives_[l.gives].of(v);
 }
 
 Spreading::Drawn Spreading::render(const Halved& h, const std::vector<std::uint8_t>& wanted) {
@@ -543,7 +554,7 @@ Spreading::Drawn Spreading::render(const Halved& h, const std::vector<std::uint8
         to.resize((kParts + 1) * values_);
         const auto give = [&](std::size_t n, const std::array<double, 3>& v) {
           for (std::size_t g = 0; g < gives_.size(); ++g) {
-            const Rgba c = gives_[g](v);
+            const Rgba c = gives_[g].of(v);
             const double u[4] = {c.r, c.g, c.b, c.a};
             for (std::size_t q = 0; q < 4; ++q) to[n * values_ + g * 4 + q] += u[q] / (double(each) * moments);
           }

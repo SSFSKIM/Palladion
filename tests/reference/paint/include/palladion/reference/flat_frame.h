@@ -41,6 +41,7 @@ struct UnderFinish {
   /// Each makes four numbers of h, what is seen at one place and moment, E in it. Their means over the shutter are asked for, by
   /// `cells` by `cells` parts of each pixel.
   std::vector<std::function<std::array<double, 4>(const std::array<double, 3>& h)>> gives;
+  std::vector<double> from;  // by `gives`, if anything: all four are 0 where no channel of h is above this
   int cells = 1;
 };
 struct BeforeFinish {

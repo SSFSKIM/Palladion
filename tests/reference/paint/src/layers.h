@@ -47,6 +47,7 @@ struct Sums {
   std::once_flag once;
   std::vector<double> v;  // kSide rows of kSide + 1 by four; empty where all are `same`
   Rgba same;
+  double most = 0, over = 0;  // the largest channel of any cell, and that over its cover
   std::atomic<std::uint64_t> used = 0;
 };
 
@@ -113,6 +114,14 @@ class Lit {  // a layer's picture as light
     return around == nullptr || around->alike;
   }
 
+  // What no channel of it is above at any point of the pixel; and what none is above over its cover.
+  std::array<double, 2> most(const Affine& back, double radius, int i, int j, int level) const {
+    std::array<double, 2> out{0, 0};
+    if (const Around* around = about(back, Disc(back, radius, cells_.cell(level).x), i, j, level); around != nullptr)
+      for (const auto& of : around->held) out = {std::max(out[0], of->most), std::max(out[1], of->over)};
+    return out;
+  }
+
  private:
   static std::int64_t tile_of(double v) { return std::int64_t(std::floor(v / kSide)); }
   // The tiles about a pixel's discs, most often those about the pixel before it: threads don't meet at the lock for each.
@@ -171,7 +180,13 @@ class Lit {  // a layer's picture as light
       area::Tile drawn;
       cells_.draw(drawn, level, tx * kSide, ty * kSide, kSide);
       s.same = drawn.same;
-      if (drawn.v.empty()) return;
+      const auto told = [&](const Rgba& c) {
+        const double large = std::max({c.r, c.g, c.b});
+        s.most = std::max(s.most, large);
+        if (large > 0) s.over = std::max(s.over, c.a > 0 ? large / c.a : INFINITY);
+      };
+      if (drawn.v.empty()) return told(drawn.same);
+      std::for_each(drawn.v.begin(), drawn.v.end(), told);
       s.v.assign(std::size_t(kSide) * (kSide + 1) * 4, 0);
       for (std::size_t y = 0; y < std::size_t(kSide); ++y)
         for (std::size_t x = 0; x < std::size_t(kSide); ++x) {
