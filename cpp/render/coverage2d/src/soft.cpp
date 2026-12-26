@@ -764,7 +764,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
   std::vector<DrawnPicture> out;
   if (!frame.view || !frame.overlay.at(step)) return out;
   const scene::OverlayStep& s = *frame.overlay[step];
-  Placed one;
+  Placed one;  // its nets stay from draw to draw: all the shapes of a figure may lie on one
   size_t group = 0;
   uint32_t hidden = 0;  // draws before this one lie in a group that lets nothing through
   for (size_t at = 0; at < s.draws.size(); ++at) {
@@ -772,7 +772,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
     for (; group < s.groups.size() && s.groups[group].first <= at; ++group)
       if (s.groups[group].opacity == 0) hidden = std::max(hidden, s.groups[group].last);
     if (!scene::needs_pictures(*d) || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
-    one = {};
+    one.edges.clear(), one.forms.clear(), one.gradients.clear(), one.pictures.clear();
     try {
       paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
     } catch (const std::exception&) {  // who draws it says why
