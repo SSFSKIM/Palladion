@@ -296,10 +296,9 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "        pldLasts = asfloat(pldPush.points[pldNext]);\n"
          "        pldLight = pldPush.points + (pldNext + 1u);\n"
          "    }\n") +
-         "    if (pldAgain) {\n" +
-         of("        if (answer.light) answer.colour *= pldExposure;\n", "") +
-         "        if (!pldInner) pldParts = pldParts || answersPart(seenAnswer(answer, " + of("1.0", "pldExposure") + "), ofSeenWord(pldOwn));\n"
-         "        pldMean.add(answer" + of("", ", pldExposure, at.normal") + ");\n"
+         "    if (pldAgain) {\n"
+         "        if (!pldInner) pldParts = pldParts || answersPart(seenAnswer(answer, pldExposure), ofSeenWord(pldOwn));\n"
+         "        pldMean.add(answer, pldExposure" + of("", ", at.normal") + ");\n"
          "    } else if (pldRound == 0u) {\n"
          "        pldOne = answer;\n"
          "    } else {\n"

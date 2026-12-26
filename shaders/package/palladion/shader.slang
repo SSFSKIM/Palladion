@@ -809,8 +809,8 @@ public struct AnswersMean {
     public float2 covers;
     public float places;
     public __init() { shown = light = 0.0, covers = 0.0, places = 0.0; }
-    [mutating] public void add(Answer a) {
-        if (a.light) light += a.colour * a.share, covers.y += a.share;
+    [mutating] public void add(Answer a, float exposure) {
+        if (a.light) light += a.colour * a.share * exposure, covers.y += a.share;
         else shown += a.colour * a.share, covers.x += a.share;
         places += 1.0;
     }
