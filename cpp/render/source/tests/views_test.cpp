@@ -180,7 +180,7 @@ class Views : public ::testing::TestWithParam<const char*> {
     parts.rays = device->facts().rays.enabled;
     parts.overlay = GetParam(), parts.layers = true;
     parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), loop::register_finish(r); };
-    const auto registry = make_registry(device->deviceClass(), parts);
+    const auto registry = add_world(*make_registry(device->deviceClass(), parts));
     const auto preset = make_preset("preview", *registry, *device, [&](schema::PresetT& p) {
       p.settings->output_width = size.width, p.settings->output_height = size.height, p.settings->shutter_steps = size.steps, p.settings->shutter_angle = 360;
     });
