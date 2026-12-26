@@ -66,7 +66,7 @@ void see(VSOut i, bool front, uint coverage) {
     const DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     if (culled(i.faces, front)) return;
     if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
-    const uint m = buildMask(int2(i.pos.xy), i.draw, coverage, dp);
+    const uint m = buildMask(int2(i.pos.xy), coverage, dp);
     if (m == 0u) return;
     bool shown;
     const float4 seen = seeColour(i, front, m, shown);
@@ -103,15 +103,16 @@ FilmOut film(VSOut i, bool front, uint coverage, bool keeps) {
     // They are blended into the coded colours of what is opaque. A pixel that shows the background, whose light is of the
     // other kind, has its films in its list.
     const float z = depthAt(dp, float2(p) + 0.5);
+    const float near = touching(z, dp.slope);
     uint m = 0u;
     bool listed = false;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float behind = loadMS(gScene.opaqueDepth, p, int(s));
-        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) >= behind) m |= 1u << s;
+        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) + near >= behind) m |= 1u << s;
         if (behind == 0.0) listed = true;
     }
 #else
-    const uint m = buildMask(p, i.draw, coverage, dp);
+    const uint m = buildMask(p, coverage, dp);
     const bool listed = false;
 #endif
     if (m == 0u) discard;

@@ -13,7 +13,7 @@ void buildCard(CardVSOut i, bool front, uint coverage) {
     DepthPlane dp;
     dp.at = float3(float2(p) + 0.5, z.x);
     dp.slope = z.yz;
-    uint m = buildMask(p, draw, coverage, dp);
+    uint m = buildMask(p, coverage, dp);
     if (m == 0) return;
     CardMap cm = cardMapIn(i.xa, i.xb, i.ya, i.yb, i.wa, i.wb, i.cxy, i.cw);
     float4 c = cardColour<kLightsDynamic>(i.glyph, p, cm, i.anchor, i.world, front);  // cards are few pixels: one entry point

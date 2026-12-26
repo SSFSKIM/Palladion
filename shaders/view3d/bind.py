@@ -308,19 +308,14 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n' + replace(abuf, """    uint od = loadMS(gBuild.opaqueDraw, p, s);
     if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
-    return zs > zo || (zs == zo && draw + 1u > od);""", """#ifdef VIEW_GLASS
-    const float code = loadMS(gBuild.opaqueDraw, p, s).w;
-    uint od = code == 0.0 ? 0u : drawOf(code) + 1u;
+    return zs >= zo;""", """#ifdef VIEW_GLASS
+    uint od = loadMS(gBuild.opaqueDraw, p, s).w == 0.0 ? 0u : 1u;
 #else
     uint od = loadMS(gBuild.opaqueDraw, p, s);
 #endif
     float zo = loadMS(gBuild.opaqueDepth, p, s);
     if (od == 0u) return zo == 0.0;  // elsewhere the view is not drawn: engine.surfaces.wide's `open`
-#ifdef VIEW_IDS
-    return zs > zo || (zs == zo && draw > drawn(od));
-#else
-    return zs > zo || (zs == zo && draw + 1u > od);
-#endif""")
+    return zs >= zo;""")
     abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
     # VulkanCore keeps a fragment in four words, a card's with its element and opacity where a surface's has slopes.
     at = abuf.index("// Appends the node of a fragment")

@@ -17,25 +17,25 @@ struct BuildParams {
 };
 ParameterBlock<BuildParams> gBuild;
 
-// Whether a translucent sample at depth zs of draw `draw` lies in front of the opaque surface at
-// that sample: nearer (reversed Z: greater), or at equal depth the later draw (snapshot.fbs: at equal
-// depth the later draw is in front). The one comparison between the two kinds of surface: the
-// resolve puts the opaque surface behind every fragment the build kept.
-bool inFrontOfOpaque(float zs, uint draw, int2 p, int s) {
+// Whether a translucent sample whose depth is `zs`, or as much more as counts as touching (tier1_depth.slang), lies in front of the
+// opaque surface at that sample: nearer (reversed Z: greater), or as near. The one comparison between the two kinds of
+// surface: the resolve puts the opaque surface behind every fragment the build kept.
+bool inFrontOfOpaque(float zs, int2 p, int s) {
     uint od = loadMS(gBuild.opaqueDraw, p, s);
     if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
-    return zs > zo || (zs == zo && draw + 1u > od);
+    return zs >= zo;
 }
 
-// The samples of `coverage` at pixel p where a fragment of `draw` with depth plane dp is in front of
+// The samples of `coverage` at pixel p where a fragment with depth plane dp is in front of
 // the opaque surface.
-uint buildMask(int2 p, uint draw, uint coverage, DepthPlane dp) {
+uint buildMask(int2 p, uint coverage, DepthPlane dp) {
     float zc = depthAt(dp, float2(p) + 0.5);
+    const float near = touching(zc, dp.slope);
     uint m = 0;
     for (int s = 0; s < 4; ++s) {
         float zs = sampleDepthAt(zc, dp.slope, uint(s));
-        if (((coverage >> uint(s)) & 1u) != 0 && inFrontOfOpaque(zs, draw, p, s)) m |= 1u << uint(s);
+        if (((coverage >> uint(s)) & 1u) != 0 && inFrontOfOpaque(zs + near, p, s)) m |= 1u << uint(s);
     }
     return m;
 }
