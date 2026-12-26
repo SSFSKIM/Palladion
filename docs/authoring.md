@@ -1051,7 +1051,7 @@ scene.play(marble.animate.set(grain=.3))
 A painter chooses the colour of the shade as freely as that of the light. `P.PaintedMaterial` gives a 3D surface such colours, each going over into the next at an edge, and the light and shadow of the scene say where:
 
 ```python
-sun = P.Mobject(Light(kind="directional", casts_shadows=True))   # from palladion.core import Light
+sun = P.Lamp(direction=(-.8, -.5, .6))
 scene.add(sun, P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun)))                      # shade and light follow from one colour
 scene.add(P.Cube(color="#3f8fc4", material=P.PaintedMaterial(shade="#463e73")))                # or from the thing's own `color=`
 wall.material = P.PaintedMaterial(["#6a5c90", "#8f7cab", "#c79db4", "#ffd9a6", "#ffeec4"],      # or all are yours, the deepest first
