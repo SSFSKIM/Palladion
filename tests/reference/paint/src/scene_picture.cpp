@@ -1575,23 +1575,11 @@ Picture without_the_unused(Picture p) {
 }
 
 // `made` makes the same picture whose sums are held at white, or not. What lies over a finish ends at white, what lies under it doesn't.
-// `at_rest`: all of it lies under it.
 template <class Made>
-Parted parted(Made&& made, bool at_rest) {
+Parted parted(Made&& made) {
   Maker above = made(false), under = made(true);
   if (above.out.draws.size() != under.out.draws.size()) throw std::logic_error("a picture that is not held at white has other drawings");
   const auto from = std::ptrdiff_t(above.over_finish());
-  if (at_rest) {
-    // There light that something fixed to the frame adds is held at the brighter of white and what is below it, and no other is.
-    for (auto d = under.out.draws.begin() + from; d != under.out.draws.end(); ++d) {
-      bool adds = d->paint.bright > 1;
-      for (std::uint32_t g = d->group; g != 0; g = under.out.groups[g].parent) adds = adds || under.out.groups[g].blend == Blend::Plus || under.out.groups[g].bright > 1;
-      if (adds) under.refuse(d->node, "light added by what is fixed to the frame, while a finish that may move is at rest");
-    }
-    Picture nothing;
-    nothing.width = under.out.width, nothing.height = under.out.height;
-    return {std::move(under.out), std::move(nothing)};
-  }
   above.out.draws.erase(above.out.draws.begin(), above.out.draws.begin() + from);
   under.out.draws.erase(under.out.draws.begin() + from, under.out.draws.end());
   above.out.traced.clear(), above.out.traced_times = 0;  // the other tells of them
@@ -1599,7 +1587,7 @@ Parted parted(Made&& made, bool at_rest) {
 }
 }  // namespace
 
-Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene, int width, int height, bool at_rest) {
+Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene, int width, int height) {
   const standing::Layers layers(package, evaluator, scene);
   return parted([&](bool above_white) {
     Maker m = maker(package, evaluator, scene);
@@ -1607,11 +1595,11 @@ Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& 
     m.make(width, height);
     if (!m.in_world.empty()) m.refuse(m.in_world.front(), "a layer in the world, in a picture of one instant");
     return m;
-  }, at_rest);
+  });
 }
 
 Before before_the_camera(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter,
-                         int width, int height, bool under_finish, bool at_rest) {
+                         int width, int height, bool under_finish) {
   Before out;
   const std::vector<std::int64_t> steps = evaluator.step_times(frame, shutter);
   const std::int64_t start = evaluator.grid().frame_start(frame);
@@ -1631,7 +1619,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
         return m;
       };
       if (under_finish) {
-        Parted p = parted(made, at_rest);
+        Parted p = parted(made);
         out.flat.push_back(std::move(p.under)), out.fixed.push_back(std::move(p.over));
       } else {
         out.flat.push_back(std::move(made(false).out));
@@ -1797,7 +1785,7 @@ Before before_the_camera(const ir::Container& package, const eval::SceneEvaluato
     all[k].ground = g;
   }
   if (under_finish) {
-    Parted p = parted(flat_made, at_rest);
+    Parted p = parted(flat_made);
     p.under.traced = std::move(flat_ones.out.traced), p.under.traced_times = flat_ones.out.traced_times;  // the layers' among them
     flat_ones.out = std::move(p.under);
     out.fixed.push_back(std::move(p.over));

@@ -43,8 +43,6 @@ struct UnderFinish {
   std::vector<std::function<std::array<double, 4>(const std::array<double, 3>& h)>> gives;
   std::vector<double> from;  // by `gives`, if anything: all four are 0 where no channel of h is above this
   int cells = 1;
-  /// Every word is at rest in this frame, whose scene has the bend above white alone: what is fixed to the frame lies in the picture, under the bend.
-  bool at_rest = false;
 };
 struct BeforeFinish {
   int width = 0, height = 0;

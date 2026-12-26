@@ -1183,7 +1183,7 @@ def test_a_frame_without_3d_on_pq(tmp_path):
 
 
 def test_a_caption_over_what_is_above_white(tmp_path):
-    # In a frame with a finish it lies over what has been bent; in one without, a finish that is at rest there among them, on the light as it was, and what is still above white bends.
+    # In a scene that has a finish at some time it lies over what has been bent, in a frame where that is at rest too; in one that has none, on the light as it was, and what is still above white bends.
     size, lamp = (32, 18), float(encoded(4.0))
     later = lambda scene: [scene.camera.animate(run_time=1).set(exposure=1)]
     for pq, distance, words, play in itertools.product((False, True), (None, 20), ({}, dict(exposure=1e-6)), (None, later)):
@@ -1200,7 +1200,7 @@ def test_a_caption_over_what_is_above_white(tmp_path):
                 seen = np.fromfile(bent, "f4").reshape(-1, size[0], 3)
                 bent.unlink()
             light = lambda code: ((code + .055) / 1.055) ** 2.4 * np.ones((1, 1, 3))
-            if words:
+            if words or play:
                 below = light(np.minimum(finish_alone(light(lamp), pq), encoded(1000 / 203) if pq else 1))
                 expected = encoded(light((1 - cover) * encoded(below)))
             else:

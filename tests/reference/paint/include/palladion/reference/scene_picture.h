@@ -29,14 +29,14 @@ struct Before {
   std::vector<Picture> flat;                  // with those: what lies on them, one picture; else each step's, whole
 };
 /// `under_finish`: the picture is for a finish to be laid on (docs/doperpowers/specs/2026-12-26-c4-finish.md), and no sum in it is held
-/// at white; else a finish is refused. `at_rest`: as UnderFinish has it (flat_frame.h).
+/// at white; else a finish is refused.
 Before before_the_camera(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame,
-                         const eval::Shutter& shutter, int width, int height, bool under_finish = false, bool at_rest = false);
+                         const eval::Shutter& shutter, int width, int height, bool under_finish = false);
 /// A frame without 3D under a finish, and what lies over that: the drawings fixed to the frame, but for those painted before one that isn't.
 struct Parted {
   Picture under, over;
 };
-Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene, int width, int height, bool at_rest = false);
+Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene, int width, int height);
 
 /// The overlay of a frame with 3D: its Screen content alone. A mode other than Normal and Plus that would meet the 3D
 /// is refused; so is Screen content in scene light. Its background is the scene's, for whoever wants it. `above_white`: under a

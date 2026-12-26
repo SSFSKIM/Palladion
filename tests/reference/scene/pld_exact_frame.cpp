@@ -430,7 +430,7 @@ int run(int argc, char** argv) {
     if (has_finish) {
       const scene::Finish& f = *finish;
       const auto lit = [](const std::array<double, 3>& h) { return scene::Vec{h[0], h[1], h[2]}; };
-      reference::UnderFinish under{.exposure = f.exposure, .gives = {}, .from = {}, .cells = scene::cells_for(ask.height), .at_rest = f == scene::Finish{}};
+      reference::UnderFinish under{.exposure = f.exposure, .gives = {}, .from = {}, .cells = scene::cells_for(ask.height)};
       if (itself && (f.bloom > 0 || f.halation > 0)) under.gives.push_back([&](const std::array<double, 3>& h) {
         const scene::Vec g = scene::gives_bloom(lit(h), f.bloom_from);
         return std::array{g.x, g.y, g.z, scene::gives_halation(lit(h), f.bloom_from)};
