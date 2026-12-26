@@ -26,24 +26,27 @@ Vec bent_through(const Vec& v, const Vec& h, double eta);
 class Facets {
  public:
   Facets(double alpha, double eta);
-  struct Way {
-    Vec to;             // unit; above the face where it is mirrored
-    double weight = 0;  // the value over the density; 0 where the slopes keep it
-    double kept = 0;    // that before what is lost is shared: of light that comes this way it is shared by e(-to)
-  };
-  Way way(const Vec& v, Pair slope, double choice) const;
-  /// Of a way to `to`, on either side: how densely it is chosen; and how much goes there, f |n·to|.
-  double density(const Vec& v, const Vec& to) const { return of(v, to).density; }
+  /// A way on, unit, above the face where it is mirrored, each as often as light goes there. `next()` gives pairs of numbers.
+  template <class F>
+  Vec way(const Vec& v, F&& next) const {
+    for (;;) {
+      const Pair slope = next(), choice = next();
+      const Way w = one(v, slope, choice.a);
+      if (choice.b < w.kept) return w.to;  // else the slopes keep it, and what they keep is shared as the rest is
+    }
+  }
+  /// How much goes to `to`, on either side: f |n·to|, over all of which it is 1.
   double value(const Vec& v, const Vec& to) const;
   /// What one meeting sends on, of all that comes along -v: e(v).
   double sent(double cosine) const;
   double alpha() const { return alpha_; }
 
  private:
-  struct Of {
-    double density = 0, much = 0;  // much: the value before what is lost is shared
+  struct Way {
+    Vec to;
+    double kept;  // what the slopes let by
   };
-  Of of(const Vec& v, const Vec& to) const;
+  Way one(const Vec& v, Pair slope, double choice) const;
   double smith(const Vec& w) const;  // Λ
   double slopes(const Vec& h) const;  // D
   Vec seen_slope(const Vec& v, Pair p) const;

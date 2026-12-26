@@ -1759,17 +1759,15 @@ struct Stage::Lamplit {
 Vec Stage::glints(const Lamplit& at, const Vec& g, const Vec& n, const Vec& v, const Facets& f, int sides, Draws& next) const {
   const Frame frame(n);
   const Vec own = frame.in(v), up = frame.in(g);
-  struct Of {
-    double density = 0, value = 0;
-  };
-  // Of a direction in that frame: by itself, and as one that came out on the wrong side of the triangle and was turned over.
+  // How much goes in a direction of that frame, and as densely it is chosen: by itself, and as one that came out on the wrong side of the
+  // triangle and was turned over.
   const auto of = [&](const Vec& w) {
-    Of out;
+    double out = 0;
     const double over = dot(up, w);
     const bool back = over > 0;
     if (over == 0 || !(sides & (back ? 1 : 2))) return out;
     for (const Vec& from : {w, w - up * (2 * over)})
-      if (from.z != 0 && (from.z > 0) == back) out.density += f.density(own, from), out.value += f.value(own, from);
+      if (from.z != 0 && (from.z > 0) == back) out += f.value(own, from);
     return out;
   };
   const auto comes = [&](const Vec& way, double reach, const Lamp& lamp) {
@@ -1798,7 +1796,6 @@ Vec Stage::glints(const Lamplit& at, const Vec& g, const Vec& n, const Vec& v, c
     return left * open;
   };
   Vec out;
-  Facets::Way lobe{};
   Vec to;
   for (const Lamp& lamp : world_.lamps) {
     if (!lamp.lights.body(at.body)) continue;
@@ -1806,16 +1803,15 @@ Vec Stage::glints(const Lamplit& at, const Vec& g, const Vec& n, const Vec& v, c
     if (!from.some()) continue;
     Vec here;
     const Shining::Way w = from.toward(next());
-    if (const Of one = of(frame.in(w.to)); one.value > 0) here += comes(w.to, w.reach, lamp) * (one.value * w.light * (w.density > 0 ? share(w.density, one.density) : 1));
+    if (const double much = of(frame.in(w.to)); much > 0) here += comes(w.to, w.reach, lamp) * (much * w.light * (w.density > 0 ? share(w.density, much) : 1));
     if (from.wide()) {
       if (to == Vec{}) {  // one direction of the face's own for all the lamps
-        lobe = f.way(own, next(), next().a), to = lobe.to;
+        to = f.way(own, next);
         if (const double over = dot(up, to); (to.z > 0) != (over > 0)) to = to - up * (2 * over);
         to = unit(to);
       }
-      if (lobe.weight > 0)
-        if (const auto met = from.met(frame.out(to)))
-          if (const Of one = of(to); one.density > 0) here += comes(met->to, met->reach, lamp) * (one.value / one.density * met->light * share(one.density, met->density));
+      if (const auto met = from.met(frame.out(to)))
+        if (const double much = of(to); much > 0) here += comes(met->to, met->reach, lamp) * (met->light * share(much, met->density));
     }
     out += here * lamp.color * (from.cone() * lamp.specular);
   }
@@ -1834,10 +1830,9 @@ Stage::Turned Stage::turned(const Face& face, const Vec& g, const Vec& n, const 
     if (const double over = dot(g, to); returns ? over < 0 : over > 0) to = to - g * (2 * over);
     return Turned{unit(to), left, returns, false};
   };
-  // What a dull face leaves of a way, which light goes the other way round than one who looks.
-  const auto leaves = [&](const Facets::Way& w, double ratio) {
-    if (!light) return w.weight;
-    return w.kept > 0 ? w.kept / facets(alpha, w.to.z > 0 ? ratio : 1 / ratio).sent(std::fabs(w.to.z)) : 0;
+  // Light goes through a dull face the other way round than one who looks, who shares what the slopes keep by the side that is looked from.
+  const auto leaves = [&](const Vec& from, const Vec& to, double ratio) {
+    return light ? facets(alpha, ratio).sent(from.z) / facets(alpha, to.z > 0 ? ratio : 1 / ratio).sent(std::fabs(to.z)) : 1;
   };
   if (glass.sheet && !(glass.alpha > 0)) {
     const Sheeted sheet = sheeted(nv, eta, glass.through);
@@ -1846,8 +1841,8 @@ Stage::Turned Stage::turned(const Face& face, const Vec& g, const Vec& n, const 
     if (!back && !(next().a < by)) return {-v, sheet.through / (1 - by), false, true};
     if (!(alpha > 0)) return out(n * (2 * nv) - v, true, sheet.back / by);
     const Frame frame(n);
-    const Facets::Way w = facets(alpha, kMirror).way(frame.in(v), next(), 0);
-    return out(frame.out(w.to), true, sheet.back * (leaves(w, kMirror) / by));
+    const Vec own = frame.in(v), to = facets(alpha, kMirror).way(own, next);
+    return out(frame.out(to), true, sheet.back * (leaves(own, to, kMirror) / by));
   }
   if (glass.sheet) {
     // Between its two faces, at one place, a way goes to and fro until it comes out of one of them.
@@ -1861,16 +1856,12 @@ Stage::Turned Stage::turned(const Face& face, const Vec& g, const Vec& n, const 
         Lamplit here = *lamps;
         here.left = here.left * left, *lamps->sum += here.left * glints(here, g * up, outer, from, facets(for_lamps, ratio), turn ? 2 : 1, next);
       }
-      const Pair slope = next();
-      const Facets::Way w = facets(alpha, ratio).way(frame.in(from), slope, next().a);
-      const double much = leaves(w, ratio);
-      if (!(much > 0)) return {-v, {}, false, false};
-      left = left * much;
-      const Vec to = frame.out(w.to);
-      const bool mirrored = w.to.z > 0;
+      const Vec own = frame.in(from), goes = facets(alpha, ratio).way(own, next), to = frame.out(goes);
+      left = left * leaves(own, goes, ratio);
+      const bool mirrored = goes.z > 0;
       if (turn ? !mirrored : mirrored) return out(to, dot(to, n) > 0, left);
       if (turn) up = -up;
-      const double longer = 1 / std::max(std::fabs(w.to.z), 1e-12);
+      const double longer = 1 / std::max(std::fabs(goes.z), 1e-12);
       left = left * Vec{std::pow(glass.through.x, longer), std::pow(glass.through.y, longer), std::pow(glass.through.z, longer)};
       if (!(largest(left) > 0)) return {-v, {}, false, false};
       if (turn >= 16) {
@@ -1886,9 +1877,8 @@ Stage::Turned Stage::turned(const Face& face, const Vec& g, const Vec& n, const 
     const bool returns = next().a < fresnel(nv, eta);
     return out(returns ? n * (2 * nv) - v : bent_through(v, n, eta), returns, {1, 1, 1});
   }
-  const Pair slope = next();
-  const Facets::Way w = facets(alpha, eta).way(frame.in(v), slope, next().a);
-  return out(frame.out(w.to), w.to.z > 0, Vec{1, 1, 1} * leaves(w, eta));
+  const Vec own = frame.in(v), to = facets(alpha, eta).way(own, next);
+  return out(frame.out(to), to.z > 0, Vec{1, 1, 1} * leaves(own, to, eta));
 }
 
 void Stage::track(const Ray& start, const Face* first, const Eye& from, const Asked& asked, const Point& point, std::uint32_t pair, Track& out) const {

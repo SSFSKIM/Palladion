@@ -44,28 +44,24 @@ TEST(ExactClear, ADullFaceLosesNothing) {
       const Facets f(alpha, eta);
       for (const double c : {1.0, 0.6, 0.2}) {
         const Vec v{std::sqrt(1 - c * c), 0, c};
-        // By its own ways all of it is sent on.
         const Point point(7, 0);
         constexpr std::uint32_t kMany = 1 << 17;
-        double all = 0, beside = 0;
+        // Over all directions its values are one, and its own ways lie as these say: by what is mirrored, how far down they go and aside.
+        std::array<double, 4> ways{}, values{};
+        const auto add = [](std::array<double, 4>& to, const Vec& l, double much) { to[0] += much, to[1] += l.z > 0 ? much : 0, to[2] += l.z * much, to[3] += l.x * much; };
+        std::uint32_t pair = 0;
         for (std::uint32_t k = 0; k < kMany; ++k) {
-          const Facets::Way w = f.way(v, point.pair(0, k, kMany), point.pair(1, k, kMany).a);
-          all += w.weight / kMany;
-          if (w.weight > 0) beside = std::max(beside, std::fabs(f.value(v, w.to) / f.density(v, w.to) / w.weight - 1));
+          pair = 3;
+          add(ways, f.way(v, [&] { return point.pair(pair++, k, kMany); }), 1.0 / kMany);
         }
-        EXPECT_NEAR(all, 1, 4e-3) << alpha << " " << eta << " " << c;
-        EXPECT_LT(beside, alpha < 0.01 ? 1e-5 : 1e-8) << alpha << " " << eta << " " << c;
         if (alpha < 0.2) continue;
-        // And the densities, over all directions, are those of the ways.
-        double dense = 0, value = 0;
         for (std::uint32_t k = 0; k < kMany; ++k) {
           const Pair p = point.pair(2, k, kMany);
-          const double z = 1 - 2 * p.a, s = std::sqrt(1 - z * z), turn = 2 * kPi * p.b;
+          const double z = 2 * p.a - 1, s = std::sqrt(1 - z * z), turn = 2 * kPi * p.b;
           const Vec to{s * std::cos(turn), s * std::sin(turn), z};
-          dense += f.density(v, to) * 4 * kPi / kMany, value += f.value(v, to) * 4 * kPi / kMany;
+          add(values, to, f.value(v, to) * 4 * kPi / kMany);
         }
-        EXPECT_NEAR(value, 1, 0.02) << alpha << " " << eta << " " << c;
-        EXPECT_LT(dense, 1.02);
+        for (std::size_t k = 0; k < 4; ++k) EXPECT_NEAR(ways[k], values[k], 0.02) << alpha << " " << eta << " " << c << ", " << k;
       }
     }
 }
@@ -196,12 +192,13 @@ TEST(ExactClear, InEvenLightItIsNotSeen) {
       expect(seen(Stage(w)), kOne, "a ball, " + what, 2e-3);
       // A cube in which light that comes in by one face may never leave by the next, a drop in it and a hollow in that.
       w.bodies = {clear_of(box_of("cube", {-1, -1, -1}, {1, 1, 1}), 2.42, roughness), clear_of(ball_of("drop", {0.2, 0.1, 0}, 0.7), 1.333, roughness), clear_of(ball_of("hollow", {0.1, 0, 0.1}, 0.4), 1, roughness)};
-      expect(seen(Stage(w)), kOne, "one in another, " + what, 2e-3, 0.03);
+      expect(seen(Stage(w)), kOne, "one in another, " + what, 2e-3);
       w.bodies = {clear_of(box_of("shell", {-1, -1, -1}, {1, 1, 1}), 1.5, roughness, kOne, 0, true)};
       expect(seen(Stage(w)), kOne, "a shell, " + what, 2e-3);
-      // And a mirror beside a ball mirrors nothing of it.
+      if (!all_light) continue;
+      // And a mirror beside a ball mirrors nothing of it. (By the page's own rules what stands in a mirror that is seen through it is black.)
       w.bodies = {clear_of(ball_of("ball", {}, 1), 1.5, roughness), sheet_of("mirror", {0, 0, -1.2}, 5)};
-      w.bodies[1].color = kOne, w.bodies[1].metalness = 1, w.bodies[1].roughness = 0.05, w.steps = 1;
+      w.bodies[1].color = kOne, w.bodies[1].metalness = 1, w.bodies[1].roughness = 0.05;
       expect(seen(Stage(w)), kOne, "a ball on a mirror, " + what, 4e-3);
     }
 }

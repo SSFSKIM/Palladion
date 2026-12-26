@@ -70,32 +70,26 @@ Vec Facets::seen_slope(const Vec& v, Pair p) const {
   return unit({alpha_ * h.x, alpha_ * h.y, std::max(1e-12, h.z)});
 }
 
-Facets::Way Facets::way(const Vec& v, Pair slope, double choice) const {
+Facets::Way Facets::one(const Vec& v, Pair slope, double choice) const {
   const Vec h = seen_slope(v, slope);
   const double c = dot(v, h), own = 1 + smith(v);
   const bool back = choice < fresnel(c, eta_);
   const Vec to = back ? h * (2 * c) - v : bent_through(v, h, eta_);
-  if (back ? !(to.z > 0) : !(to.z < 0)) return {to, 0, 0};
-  const double kept = own / (own + smith(to));
-  return {to, kept / sent(v.z), kept};
+  return {to, (back ? to.z > 0 : to.z < 0) ? own / (own + smith(to)) : 0};
 }
 
-Facets::Of Facets::of(const Vec& v, const Vec& to) const {
-  if (!(v.z > 0) || to.z == 0) return {};
+double Facets::value(const Vec& v, const Vec& to) const {
+  if (!(v.z > 0) || to.z == 0) return 0;
   const bool back = to.z > 0;
   Vec h = back ? v + to : -(v + to * eta_);
-  if (!(dot(h, h) > 0)) return {};
+  if (!(dot(h, h) > 0)) return 0;
   h = unit(h);
   if (h.z < 0) h = -h;
   const double c = dot(v, h), l = dot(to, h);
-  if (!(c > 0) || (back ? !(l > 0) : !(l < 0))) return {};
+  if (!(c > 0) || (back ? !(l > 0) : !(l < 0))) return 0;
   const double f = fresnel(c, eta_), own = 1 + smith(v), seen = slopes(h) / (own * v.z);
   const double density = back ? f * seen / 4 : (1 - f) * seen * c * eta_ * eta_ * -l / std::pow(c + eta_ * l, 2);
-  return {density, density * own / (own + smith(to))};
-}
-double Facets::value(const Vec& v, const Vec& to) const {
-  const Of o = of(v, to);
-  return o.much > 0 ? o.much / sent(v.z) : 0;
+  return density > 0 ? density * own / (own + smith(to)) / sent(v.z) : 0;
 }
 
 const Facets& facets(double alpha, double eta) {
