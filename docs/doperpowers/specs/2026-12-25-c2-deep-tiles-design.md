@@ -52,7 +52,7 @@ Groups, by folding's own rules (`groups.h`), so that nothing goes which folding 
 
 **What it costs**, one thread on `palladion-eng6`, unoptimized: 31 ms for the limpet at 1080p, 58 ms at 4K, 2.3 ms for `Anime_Girl`. `bin::build` takes 52 and 87 ms for the limpet now. That was the prototype. As built, `bin::build` with the walk takes 58–70 ms for the limpet at 1080p and 106–115 ms at 4K, and 4–5 ms for `Anime_Girl` where the boxes' form takes 1.2 ms. It walks each verb by itself where `near8` takes eight groups at once.
 
-**When it runs:** where the boxes' tiles come to more than `kDeepFrame` times the frame's, or where the boxes' form is refused for any reason. Both ways give the same bytes, so the number can be moved at any time.
+**When it runs:** where the boxes' form is refused for any reason, or as good as sure to be: where its tiles come to more than `kDeepFrame` (100) times the frame's. Both ways give the same bytes, so the number can be moved at any time.
 
 **What has to stay true for the bytes to stay equal** (also in `seen.h`):
 
@@ -70,7 +70,7 @@ A path tile is addressed today by its place in the draw's box. In a step with th
 - P3 carries the winding from one run of a row to the next.
 - P4 is unchanged.
 
-These are a second form of the same kernels, made from one source. A step without the walk runs those of today, so its speed cannot change. One form is less to keep: it takes over if ordinary frames lose less than about 3 % by it on the L4 (see Measured).
+These are a second form of the same kernels, made from one source. A step without the walk runs those of today, so its speed cannot change. One form would be less to keep, and was to take over if ordinary frames lost less than about 3 % by it on the L4; they lose far more (see Measured).
 
 Every promise is then smaller for the same reason: path tiles, entries, segments, and of a folding step the covers, pixels, heads and chunks. For the limpet at 1080p that is about 0.64 M × 24 bytes and at most 3.2 M segments of 16 bytes, against a limit of 128 MB.
 
@@ -113,18 +113,47 @@ A step that the loop leaves to the CPU by choice (few points) is not counted.
 
 ## The CPU executor
 
-On the Mac the CPU takes the coverage of every step, and it spends the same seconds on the hidden draws. The walk is written for both: `seen.h` knows nothing of the GPU. Once the passes use it, the CPU executor skips the same tiles.
+On the Mac the CPU takes the coverage of every step. This section said that it spends its seconds on the hidden draws, and that it should skip the walk's tiles. **Measured, it doesn't, so the walk isn't used there.** Its tiles have cut their lists by folding's rules since groups came, so a hidden draw costs it only its segments by tile and an entry in the lists. One frame of the limpet at 1080p, one thread of `palladion-eng6`, 1,084 ms:
+
+| Phase | ms | what a hidden draw costs there |
+|---|---|---|
+| segments by tile, of all draws | 72 | its share |
+| lists by tile | 17 | its share |
+| tiles: folding, keys, coverage | 922 | folding's pass over the entries, about 1 % |
+| packing | 36 | nothing |
+
+So all of it is under a tenth, and the walk itself would take a third to a half of that. At 4K it is 5 %.
+
+The time goes to edges that are in the record: 493,000 of them, a shape in a tile each, with 15 million pairs of edge and pixel row and 9.6 million sample masks. Of the touched pixels in tiles with groups only 6 % lie under an opaque draw at 1080p, because the outlines of a blend are less than a pixel apart; at 4K it is 43 %. A record that dropped a draw's pixels where an opaque one above holds them would save that much and no more, for the CPU and for P6 alike, and it would be another record.
+
+What was done is to make an edge cheaper (`c2/cpu-seen`): one tile's edge is divided once and stepped from row to row, an edge's side tests for the pixels of a row share their products, and windings are counted in binary, a word for a digit of all 64 samples. The bytes, ids and keys are the same. The limpet takes 20 % less at 1080p and 16 % less at 4K, `Anime_Girl` 7 %, and the 1080p frames of the reference videos 1–3 % (at 4K the busy host hid the difference). `pld-n5-cpu-times` measures it, with a digest of all that is written.
 
 ## Measured
 
-MEASURED
+One L4 with nobody beside it, the head `4a9dde6e49`, medians. "Boxes" is the form without the walk, "walk" the one with it. The host's numbers are one thread's, for one step.
+
+| Step | tiles of paths, boxes / walk | card, boxes / walk | host, boxes / walk |
+|---|---|---|---|
+| `linearity_native@1203`, 1080p | 173 / 139 | 78 / 97 us | 0.26 / 0.51 ms |
+| `linearity_native@2163`, 1080p | 933 / 571 | 119 / 166 us | 0.16 / 0.47 ms |
+| the same, 4K | 2,872 / 1,391 | 219 / 316 us | 1.1 / 1.9 ms |
+| `recap_native@604`, 1080p | 1,291 / 1,067 | 124 / 146 us | 0.35 / 1.8 ms |
+| `Anime_Girl`, 1080p | 209,503 / 87,203 | 1.78 / 1.78 ms | 3.4 / 10.1 ms |
+| the same, 4K | 797,054 / 302,322 | 4.48 / 4.50 ms | 5.3 / 18.0 ms |
+| the limpet, 1080p | refused / 619,958 | – / 39.6 ms | – / 159 ms |
+| the same, 4K | refused / 1,381,095 | – / 57.4 ms | – / 266 ms |
+
+- **The limpet's film** (540 frames at 1080p, 421 of them drawn) is encoded in **21.4 s**, 100 s before, and no frame leaves the card. `Anime_Girl`'s takes 5.3 s.
+- **Two forms stay.** The walk's kernels take 17 to 44 % longer on ordinary frames, far over the 3 % at which one form was to do for both.
+- **The walk is for what doesn't fit, not for speed.** At 26 boxes a tile (`Anime_Girl`) finding a run costs the card what the fewer tiles save, and the host takes three times as long. So `kDeepFrame` went from 24 to 100, where the boxes' form is all but sure to be refused for its depth.
+- **What the limpet's 40 ms on the card are:** 24 ms the levels, 5 ms the folding, 4 ms the covers, 3 ms the laying out, 2 ms its pixels. The same step from the processor's records takes 19 ms, because they hold only what each level uses; that is where the next gain on the card lies (item 5).
 
 ## Order of work
 
 1. The line that says so. **Done**, #1026.
 2. `seen.h` and its test: 600 random group scenes against the records that the oracle folds. **Done.**
 3. The runs in P0–P5, `foldAny`, and the covers' estimated room. **Done.** Together they put the limpet on the card at 1080p and 4K; none does it alone.
-4. The CPU executor reads the walk.
+4. The CPU executor. **Done** another way: its time isn't in hidden draws (above).
 5. Estimated room for ordinary folding steps too: they also use a fraction of what is proven.
 6. Windows, when a drawing asks.
 

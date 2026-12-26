@@ -29,7 +29,10 @@ static_assert(G2_GRID == kGrid && (1 << G2_TILE_GRID_BITS) == kTile*kGrid);
 // their largest frame 10 MB.
 constexpr U kMostTileSegments = 32768, kMostWorkWords = 1u<<25;
 constexpr U kMostSeenWords = 1u<<26;  // of a step with the walk, whose deepest tiles that kernel never gets
-constexpr U kDeepFrame = 24;           // boxes over a tile of the frame on average, from which on the walk of seen.h is shorter
+// Boxes over a tile of the frame on average, from which on the walk of seen.h is taken at once. The walk saves the
+// card nothing and costs the host more, so this is only where the boxes' form would be refused for its depth
+// anyway: a drawing's deepest tile has four to six times the average, and that form ends at 512.
+constexpr U kDeepFrame = 100;
 constexpr U kMostRoughWords = 1u<<28;  // of the cover slot, where part of it is sized by what frames need
 constexpr U kMostCoverWords = 1u<<27;  // of the slot that groups add, which scratch memory backs only while a step has some
 static_assert(G2_MOST_LEVELS == kMostLevels);
@@ -1134,7 +1137,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     u.draws.push_back(d);
     if (!walk) summary.draw(U(u.draws.size())-1,d,p,!members.empty() && members[at].clips);
     if (look == See::Auto && u.bounds.path_tiles > kDeepFrame*U(tiles)) {
-      // Deep enough that the walk is the shorter way (seen.h). Its steps are laid out for folding.
+      // As good as refused (kDeepFrame). The walk's steps are laid out for folding.
       if (plain) return build(frame,step,width,height,resources,tolerance,kept,lanes,soft,resident,layers,fold,window,above,See::Always,rough);
       walk = true;
     }

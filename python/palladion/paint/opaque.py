@@ -6,7 +6,24 @@ from __future__ import annotations
 import numpy as np
 
 SEEN = 2  # of 255: what is less is empty
+BLOCK = 32  # pixels that are left out of a picture's empty margin at a time
 MOST = 160  # squares along the picture's longer side, by which the outline goes
+
+
+def trimmed(alpha: np.ndarray) -> tuple[int, int, int, int] | None:
+    """The part of a picture beyond which it is empty: its left, top, right and bottom. Some of the margin stays, so that its edges are empty in the
+    small sizes too that are drawn of it, and whole blocks of pixels go, for those are means of such blocks. One pixel of what shows nothing, and None
+    where it is the whole picture."""
+    shows = alpha > 0
+    if not shows.any():
+        return (0, 0, 1, 1) if alpha.size > 1 else None
+    box = []
+    for axis in (1, 0):
+        n, at = shows.shape[axis], np.flatnonzero(shows.any(1 - axis))
+        room = max(shows.shape) // BLOCK + 2
+        box.append((max(at[0] - room, 0) // BLOCK * BLOCK, min(-(-(at[-1] + 1 + room) // BLOCK) * BLOCK, n)))
+    (left, right), (top, bottom) = box
+    return None if (right - left, bottom - top) == shows.shape[::-1] else (int(left), int(top), int(right), int(bottom))
 
 
 def outline(alpha: np.ndarray) -> list[np.ndarray] | None:

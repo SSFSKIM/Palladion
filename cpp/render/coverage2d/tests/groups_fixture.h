@@ -47,6 +47,10 @@ inline Wide judge_blend(uint32_t mode, const Wide& d, const Wide& s) {
     r[3] = d[3];
     return r;
   }
+  if (mode == BLEND_PLUS_LIGHTER) {
+    for (size_t k = 0; k < 4; ++k) r[k] = std::min(1., d[k] + s[k]);
+    return r;
+  }
   if (mode == BLEND_ATOP) {
     for (size_t k = 0; k < 3; ++k) r[k] = s[k] * d[3] + d[k] * (1 - s[3]);
     r[3] = d[3];
@@ -334,7 +338,7 @@ inline Scene random_scene(uint32_t seed) {
   const bool any = n(2);
   const auto mode = [&]() -> uint32_t {
     if (n(3)) return BLEND_NORMAL;
-    return any ? uint32_t(n(18)) : std::array{BLEND_SCREEN, BLEND_MULTIPLY, BLEND_ATOP, BLEND_EXCLUSION}[size_t(n(4))];
+    return any ? uint32_t(n(BLEND_MODES)) : std::array{BLEND_SCREEN, BLEND_MULTIPLY, BLEND_ATOP, BLEND_EXCLUSION}[size_t(n(4))];
   };
   int left = 3 + n(9);
   const auto fill = [&](auto&& self, int depth) -> void {

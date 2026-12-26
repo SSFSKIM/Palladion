@@ -222,7 +222,7 @@ struct Paint {
 };
 
 enum class Blend : std::uint8_t { Normal, Plus, Screen, Multiply, Darken, Lighten, Overlay, SoftLight, Atop,
-                                  ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity };
+                                  ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity, PlusLighter };
 
 /// What is composited alone, on nothing, and then laid down as one picture. Group 0 is the frame.
 struct Group {

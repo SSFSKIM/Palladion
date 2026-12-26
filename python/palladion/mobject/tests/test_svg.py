@@ -70,6 +70,20 @@ def test_parts_are_found_by_what_the_file_calls_them(fox) -> None:
     assert "g #arm layer 'left arm'" in tree and "path #smile  " not in tree and "hidden" in tree
 
 
+def test_the_tree_says_the_sizes_the_parts_say_themselves(fox) -> None:
+    fox["arm"].rotate(.5), fox["hand"].scale(1.3), fox.shift(P.RIGHT)
+    turn = P.ValueTracker(0)
+    fox["box"].add_updater(lambda m: m.move_to([turn.get_value(), 0, 0]))
+    tree = fox.parts()
+    lines = str(tree).splitlines()
+    for m, line in zip([fox, *tree], lines, strict=True):
+        try:
+            x, y = (float(v) for v in m.get_center()[:2])
+            assert line.endswith(f"  {float(m.width):.3g} x {float(m.height):.3g} at ({x:.3g}, {y:.3g})"), line
+        except (TypeError, ValueError):
+            assert line.endswith("  ")
+
+
 def test_a_part_moves_with_what_holds_it_and_alone(fox) -> None:
     assert 4 <= fox.height < 4.1  # a clip cuts what is seen, and no box
     arm, hand = fox["arm"], fox["hand"]

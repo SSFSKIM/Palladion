@@ -904,7 +904,7 @@ C4 blend(uint32_t named, const C4& d, const C4& s) {
   }
   const uint32_t as = s[3], ab = d[3], both = mul_fixed(as, ab);
   C4 more{};
-  if (BLEND_FURTHER(mode) && mode != BLEND_DIFFERENCE && mode != BLEND_EXCLUSION) {
+  if (BLEND_FURTHER(mode) && mode != BLEND_DIFFERENCE && mode != BLEND_EXCLUSION && mode != BLEND_PLUS_LIGHTER) {
     // A colour held lower has fewer steps than its alpha, and a group's opacity rounds the two apart. So one that comes
     // within a step of its alpha is white: burnt by none it stays so, and a little less than white would turn black.
     const uint32_t up = above ? ABOVE_BITS : 0, step = above ? 1u << ABOVE_BITS : 0;
@@ -923,7 +923,7 @@ C4 blend(uint32_t named, const C4& d, const C4& s) {
       constexpr uint32_t kEven = ~((1u << ABOVE_BITS) - 1);
       cs = std::min(over << ABOVE_BITS, as & kEven), cb = std::min(under << ABOVE_BITS, ab & kEven);
       const uint32_t left = under - (cb >> ABOVE_BITS);
-      rest = over - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN ? left : mul_fixed(left, kOne - as + cs));
+      rest = over - (cs >> ABOVE_BITS) + (mode == BLEND_SCREEN || mode == BLEND_PLUS_LIGHTER ? left : mul_fixed(left, kOne - as + cs));
     }
     // Below an added light the colour may be more than its alpha.
     const uint32_t in = std::min(cb, ab), own = std::min(cs, as);
@@ -957,11 +957,11 @@ C4 blend(uint32_t named, const C4& d, const C4& s) {
         t = mul_fixed(t, ab);
       }
     }
-    t = t + mul_fixed(cs, kOne - ab) + mul_fixed(cb, kOne - as);
+    t = mode == BLEND_PLUS_LIGHTER ? std::min(cs + cb, kOne) : t + mul_fixed(cs, kOne - ab) + mul_fixed(cb, kOne - as);
     if (above && mode != BLEND_MULTIPLY) t = ((t + (1u << ABOVE_BITS >> 1)) >> ABOVE_BITS) + rest;
     r[k] = std::min(t, kOne);
   }
-  r[3] = as + mul_fixed(kOne - as, ab);
+  r[3] = mode == BLEND_PLUS_LIGHTER ? std::min(as + ab, kOne) : as + mul_fixed(kOne - as, ab);
   return r;
 }
 
