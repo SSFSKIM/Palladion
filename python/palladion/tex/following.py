@@ -121,13 +121,18 @@ class TrackerRegisters:
     node whose base value is the two expressions, and what follows reads it. The
     trackers, in the order they are evaluated, are `trackers`; each is labelled with
     its register's name and has no key, so two numbers' registers never share an
-    identity."""
+    identity.
+
+    They are worked out at the opening of the film's frame (`Node.at_opening`): the number is one
+    number in a frame, however fast it counts, whatever the shutter and in a layer of any time,
+    and what moves it as a whole still moves within the frame."""
 
     def __init__(self):
         self.trackers: list[Tracker] = []
 
     def __call__(self, name: str, a, b):
         t = Tracker(label=name)
+        t.at_opening = True
         t.value = (a, b)
         self.trackers.append(t)
         return t.read("value", 0), t.read("value", 1)
@@ -294,7 +299,7 @@ class ChoiceEncoding:
                 continue
             left, right = min(b[0] for b in inks) - pen, max(b[2] for b in inks) - pen
             wide = left + right if after is None else items[found[after][0]].origin[0] - pen
-            if after == ("unit",) and wide > left + right + 0.1:
+            if after == ("unit",) and wide > left + right + 0.1 and composition.source.startswith("{"):  # TeX's
                 wide = left + right
             cells[g] = Cell(*(round(v, 5) * em for v in (  # a font's own numbers have three places
                 wide, left, min(b[1] for b in inks), right, max(b[3] for b in inks))))

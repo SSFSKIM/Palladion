@@ -13,7 +13,7 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - the same packages with the loop's other 2D function (PALLADION_2D=tier0), from the same daemon: `frame` draws its
   video's frames too, under keys of their own, and neither function takes a chunk of the other's;
 - requests for several packages in turn, twice, from the daemon that drew all the others: a new daemon's bytes;
-- a 4K video is encoded in strips (NVENC): most of its pictures, each close to the lossless one, also after one of
+- a 4K video is encoded in cells (NVENC): most of its pictures, each close to the lossless one, also after one of
   its chunks is made again by itself;
 - a job the loop does not have yet, and a renderer or a 2D function nobody knows: refused by name;
 - the next daemon finds the last one's pipelines, of another project too and though that one was killed; one whose file was
@@ -187,13 +187,13 @@ def main() -> int:
             time.sleep(0.02)
         return its, p, log
 
-    def ends(p: subprocess.Popen) -> str:
+    def ends(p: subprocess.Popen, limit: float = 15) -> str:
         """Empty where the daemon ends by itself and in order."""
         try:
-            return "" if p.wait(15) == 0 else f"exit {p.returncode}"
+            return "" if p.wait(limit) == 0 else f"exit {p.returncode}"
         except subprocess.TimeoutExpired:
             p.kill()
-            return "still there after 15 s"
+            return f"still there after {limit} s"
 
     def pixels(video: Path, width: int = width, height: int = height) -> np.ndarray:
         data = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgba",
@@ -355,10 +355,10 @@ def main() -> int:
                 near = [float(v) for v in re.findall(r"psnr_y:(\S+)", table.read_text())]
                 shown.append(frame_md5(tight))
                 last = listing["chunks"][-1]
-                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and counts.count(8) > len(counts) // 2 and
+                hold(len(files) > 1 and len(near) == len(counts) == lengths["shapes"] and sum(n > 2 for n in counts) > len(counts) // 2 and
                      min(near) > 40 and result["encode"]["kept"] == (last["first"] if again else 0) and
                      (not again or shown[0][:last["first"]] == shown[1][:last["first"]]),
-                     f"at 4K, {bits} bits, {counts.count(8)} of {len(counts)} pictures are made of strips, in {len(files)} chunks, "
+                     f"at 4K, {bits} bits, {sum(n > 2 for n in counts)} of {len(counts)} pictures are made of cells, in {len(files)} chunks, "
                      f"{result['encode']['kept']} frames of them kept: {min(near):.1f} dB at least")
                 shutil.rmtree(files[-1].parent)
         for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),

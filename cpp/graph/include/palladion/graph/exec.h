@@ -715,6 +715,7 @@ struct Judgement {
   /// What the frame needed of capacities that held it (Verdict::needs), each once, at its largest.
   std::uint8_t needed_count = 0;
   std::array<Overflow, kMax> needs{};
+  std::optional<Overflow> less;  // smaller()'s, the first
   /// A figure the GPU found above what the executable promised of it (Executable::fits): the first reported.
   struct Exceeded {
     FigureName what;
@@ -738,6 +739,13 @@ struct Judgement {
         return;
       }
     if (needed_count < kMax) needs[needed_count++] = {capacity, demand};
+  }
+  /// `needed`, where that is what shows only once the product is made: it is right as it is, and made again at `demand` of
+  /// this capacity it takes less memory. The frame isn't made again for that. A loop that stores the product is told which
+  /// one it is (Verdict::smaller).
+  void smaller(std::uint32_t capacity, std::uint64_t demand) {
+    needed(capacity, demand);
+    if (!less) less = {capacity, demand};
   }
   void overflowed(std::uint32_t capacity, std::uint64_t demand) {
     for (std::uint8_t k = 0; k < count; ++k)

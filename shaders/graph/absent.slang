@@ -1,7 +1,7 @@
 // graph-check's absent arm (C12 N3, Sizes::absent; cpp/graph/check/kinds.cpp's register_lifetime): a pane laid over a
 // picture where the frame has one. Its colours are multiples of 1/256, each sum rounded once, so the CPU gives the same
 // words.
-import testops;
+import testops; import palladion.gpu.push;
 
 float q8(uint h) { return float(h & 255u) * (1.0 / 256.0); }
 
@@ -23,7 +23,7 @@ void csPane(uint3 t : SV_DispatchThreadID) {
 }
 
 struct PanedPush {
-    float4* glass;
+    [MayBeNull] float4* glass;  // pane
     uint2 extent;
     uint pane;  // 0: none
     uint pad;

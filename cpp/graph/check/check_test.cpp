@@ -1425,6 +1425,10 @@ TEST_P(Trace, TheDefinedArmRuns) { defined_arm(ex_); }
 // GraphCheck.TableAPassWritesAsItIsRecorded's arm on the trace device: its runs complete, the sum cut into chunks.
 TEST_P(Trace, TheTableArmRuns) { table_arm(ex_); }
 
+// GraphCheck.ProductsMadeAheadOfTheirFrame's arm on the trace device: the pack is one unit that captures nothing, and the
+// frame after it reads what it made.
+TEST_P(Trace, TheOnlyArmRuns) { only_arm(ex_); }
+
 // GraphCheck.AFrameWithoutAnOwnSlot's arm on the trace device: its runs complete, with the passes and slots of the member
 // that declares none.
 TEST_P(Trace, TheAbsentArmRuns) { absent_arm(ex_); }
