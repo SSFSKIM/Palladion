@@ -30,8 +30,36 @@ struct ArrivesAt : IArriving {
 #ifdef VIEW_LAYERS
 static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
 #endif
-static const float kBentBelow = 0.4;
-static float sApart;  // of the Scattering that scatteringOf gave last: how much of the square of its width the turning normals are
+// What is polished and bent within a pixel sends the mean of what its places send, each by its own normal. A wider lobe instead
+// (widthInPixel) would find lamps where none of the pixel's normals does: a wire or a little ball would shine by a third too much.
+static const float kBentBelow = 0.4;  // the widest that is asked
+#ifndef BENT_PLACES
+#define BENT_PLACES 4
+#endif
+struct Bent {  // the Scattering that scatteringOf gave last
+    TurningNormal turns;  // `apart` 0: it isn't bent, or not polished
+    float width;          // its own, without that
+    uint places;          // that are to be asked for; 1: it alone, whose width holds how it turns
+    float spread;         // how far they lie from the pixel's middle, of the whole way: 0 where one is about to do, so that no line shows there
+    // What the normal is more at a place, told from the pixel's middle.
+    float3 leans(float2 at) { return turns.x * at.x + turns.y * at.y; }
+    // How far a place's share of the pixel's normals lies apart.
+    float apart() { return turns.apart * (1.0 - spread * spread * (1.0 - lerp(1.0 / float(places * places), 1.0 / float(places), turns.round))); }
+};
+static Bent sBent;
+// `s` as it is at a place of the pixel; false where that looks away from the eye.
+bool bentTo(Scattering s, float2 at, out Scattering o) {
+    o = s;
+    const float3 n = s.normal + sBent.leans(at);
+    if (!(dot(n, s.toEye) > 1e-3 * length(n))) return false;
+    o.normal = normalize(n), o.nv = viewCosine(o.normal, o.toEye);
+    return true;
+}
+// The `i`th place of `n`, 4 or 8 or so: no two in one row or column of n.
+float2 placeIn(uint i, uint n) {
+    const uint turned = reversebits(i) >> (32u - firstbithigh(n));
+    return (float2(float(i), float(turned)) + .5) / float(n) - .5;
+}
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
 // nor of one whose shader has said its picture, `alone`: that is d.emission, light or, with a w of 0, as it is shown.
@@ -84,23 +112,28 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
     Scattering s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, toEye, specularOf(d));
     // The highlight of what is polished and bent is as wide as the pixel's own normals lie apart too, or it would come and go as
     // the thing moves. A rough one's is wider than that but where the thing is a few pixels large.
-    sApart = 0.0;
+    sBent = (Bent)0, sBent.places = 1u;
     float narrow = s.width;
 #ifdef VIEW_LAYERS
     if (sLayers.coat > 0.0) narrow = min(narrow, sLayers.coatRoughness * sLayers.coatRoughness);
 #endif
     if (narrow < kBentBelow) {
         const Placed place = placeOf(chunk);
-        sApart = turnsInPixel(cornersOf(f.triangle, chunk, place), place, float2(p) + f.place, pictureSize()) * saturate(4.0 - 4.0 / kBentBelow * narrow);
+        TurningNormal t = turningAt(cornersOf(f.triangle, chunk, place), place, float2(p) + f.place, pictureSize());
+        // Of a part of the pixel as much less.
+        const float side = sqrt(.25 * float(countbits(f.samples))) * (dot(place.normal(cornersOf(f.triangle, chunk, place).normal(float3(1.0 / 3.0))), f.normal) < 0.0 ? -1.0 : 1.0);
+        t.x *= side, t.y *= side, t.apart *= side * side * saturate(4.0 - 4.0 / kBentBelow * narrow);
+        sBent.turns = t;
+        const float much = t.apart / (narrow * narrow);
+        if (much > .25) sBent.places = BENT_PLACES, sBent.spread = smoothstep(.25, 1.0, much);
     }
 #ifdef VIEW_MATERIALS
-    s.width = widthInPixel(s.width, sApart, spread);
-#else
-    s.width = widthInPixel(s.width, sApart, 0.0);
+    s.width = widthInPixel(s.width, 0.0, spread);
 #endif
+    sBent.width = s.width, s.width = widthInPixel(s.width, sBent.turns.apart, 0.0);
 #ifdef VIEW_LAYERS
     sHeld = layersHeld(normal, f.normal, turned);
-    sHeld.apart = sApart;
+    sHeld.apart = sBent.turns.apart;
 #endif
     return s;
 }
@@ -117,11 +150,32 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
     ArrivesAt arriving = { lit, f, p, leans };
     if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
-    return float4(roundHalf3(litLight(lit, s,
+    const uint places = sBent.places;
+    const float apart = sBent.apart(), spread = sBent.spread;
+    Scattering one = s;
 #ifdef VIEW_LAYERS
-                                       sHeld,
+    Layers over = sHeld;
 #endif
-                                       f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
+    float3 light = 0.0;
+    float some = 0.0;
+    [loop] for (uint i = 0u; i < places; ++i) {
+        if (places != 1u) {
+            const float2 at = placeIn(i, places) * spread;
+            if (!bentTo(s, at, one)) continue;
+            one.width = widthInPixel(sBent.width, apart, 0.0);
+#ifdef VIEW_LAYERS
+            const float3 leans = sBent.leans(at), along = sHeld.along - one.normal * dot(one.normal, sHeld.along);
+            over.coatNormal = normalize(sHeld.coatNormal + leans), over.along = along * rsqrt(max(dot(along, along), 1e-12)), over.apart = apart;
+#endif
+        }
+        light += litLight(lit, one,
+#ifdef VIEW_LAYERS
+                          over,
+#endif
+                          f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving);
+        some += 1.0;
+    }
+    return float4(roundHalf3(some > 1.0 ? light / some : light), 1.0);
 }
 
 // Of a pixel whose four samples see one surface, or nothing: what litSamples gives of each. False for another pixel.

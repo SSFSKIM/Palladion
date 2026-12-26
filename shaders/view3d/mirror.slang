@@ -232,6 +232,7 @@ struct Asking {
     float3 at, across, down;  // where the rays begin: on the surface, off itself; and over which part of the pixel
     bool moves;       // in the shutter
     bool lone;        // a mirror's own: `alone`
+    float bare;       // the width of its lobe, which `s` has as wide as what is bent within the pixel is
 };
 Asking askingOf(uint2 p, Surface f) {
     Asking o = (Asking)0;
@@ -274,8 +275,14 @@ Asking askingOf(uint2 p, Surface f) {
 #endif
     // Of what is bent within the pixel its own gloss counts: a thin wire mirrors its neighbours, however wide its lobe is taken.
     Scattering bare = s;
-    bare.width = sqrt(max(s.width * s.width - sApart, 4e-6));
-    o.weight = polished(bare, lobe), o.lone = alone(bare.width);
+    bare.width = sBent.width;
+#ifdef VIEW_LAYERS
+    if (sHeld.coat > 0.0) {
+        Layers held = sHeld;
+        held.apart = 0.0, bare.width = layersOver(bare, held).coat.width;
+    }
+#endif
+    o.weight = polished(bare, lobe), o.lone = alone(bare.width), o.bare = bare.width;
     if (o.weight <= 0.0) return o;
     if (leans) round.part = leantSky(round.part, f.normal.z, s.normal.z);
     o.s = s, o.lobe = lobe, o.flat = f.flat, o.round = round;
@@ -836,7 +843,18 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     const uint moment = v.moves ? g.frame->alone : momentOf(u.i * 5u);
     float3 way, share, sent = 0.0;
     const float2 lobe = u.next(), place = u.next() - .5;
-    if (!wayOf(m, v.s, lobe, way, share, o.density)) {
+    if (v.bare < v.s.width) {  // a place's own way; what others make of it is the pixel's
+        Scattering there;
+        if (!bentTo(v.s, place, there) && !bentTo(v.s, -place, there)) there = v.s;
+        there.width = v.bare;
+        if (!wayOf(mirrorsOf(there, v.flat), there, lobe, way, share, o.density)) {
+            o.density = 0.0;
+            return o;
+        }
+        const float its = o.density;
+        shareOf(m, v.s, way, o.density);
+        if (o.density <= 0.0) o.density = its;
+    } else if (!wayOf(m, v.s, lobe, way, share, o.density)) {
         o.density = 0.0;
         return o;
     }
@@ -844,8 +862,9 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     float3 from = v.at + aside;
     Hit hit = hitOf(from, way, moment, v.s.width);
     // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
-    // met as near as that is asked for from the pixel's own place.
-    if (hit.far * hit.far < dot(aside, aside)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
+    // met as near as that is asked for from the pixel's own place. Beside a corner where two things meet it lies inside of the other.
+    const float far2 = hit.far * hit.far, aside2 = dot(aside, aside);
+    if (far2 < aside2 || far2 < 1024.0 * aside2 && fromBehind(hit, way)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, v.lone, share, moment, u);
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);

@@ -123,6 +123,17 @@ struct Met {
     Layers over;        // what lies over it
 #endif
 };
+// Whether a ray met the back of its triangle, as one does that begins inside of a solid.
+bool fromBehind(Hit h, float3 way) {
+    uint* things = MET_WORDS + MET_THINGS;
+    const uint id = things[3u * h.draw];
+    const Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * h.draw + 1u]);
+    const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
+    uint* corners = mesh.indices + chunk.indices + 3u * h.triangle;
+    const float3 a = words3(mesh.vertices + 6u * corners[0]), b = words3(mesh.vertices + 6u * corners[1]) - a, c = words3(mesh.vertices + 6u * corners[2]) - a;
+    const float3x3 turn = float3x3(h.placed);
+    return dot(cross(mul(turn, b), mul(turn, c)), way) * (determinant(turn) < 0.0 ? -1.0 : 1.0) > 0.0;
+}
 // What a ray met, as the eye would see it from where the ray began. `wide`: the ray's width there.
 Met metAt(Hit h, float3 from, float3 way, float wide) {
     Met o;
