@@ -10,12 +10,12 @@
 //      and which of them touch each pixel; "name many" does so for the few tiles with more of them than its memory holds;
 //   3. "areas" finds which of them is nearest at each place, and of whom each surface has its light: of the pixel's own
 //      samples that see it, or of the nearest that does;
-//   4. "store" stores the pixel as the resolve does: four parts, each first of the surface that its sample sees, which add
-//      up to the areas.
+//   4. "store" stores the mean of the areas as the pixel's, and leaves its samples what they see (edges_store.slang).
 //
 // Nothing is lit again, and shaded only what no sample near sees, so the passes are the same for every kind of view: they
-// read its triangles, and which of them its samples see at which depth, and work on what it has stored. What is folded over the samples later lies over the
-// parts as over any pixel's.
+// read its triangles, and which of them its samples see at which depth, and work on what it has stored. What a later pass folds
+// over the samples, glass and cards, lets the areas' mean through as it does the samples, unless it ends in the pixel: then the pixel is as
+// four samples have it (resolve_pixel.slang, areasBehind).
 //
 // A frame that differs nowhere pays the first two alone. The pools are sized as a view's others are: a frame that needs more is
 // drawn again, and never drawn otherwise. What a pixel gets follows from the frame alone, whatever order the threads work in.
