@@ -133,7 +133,7 @@ def _settle(compiler, node, course, updaters: list) -> None:
             got.append(t.read("value"))
         return got
 
-    course.shut([(mark(a), None if b is None else mark(b)) for a, b in course.shuts])
+    course.shut([(mark(a), *((None, None) if b is None else (mark(b), (b - .5) * seconds))) for a, b in course.shuts])
     course.reseat()
     course.rows.table.begins = Begins(course.rows.table)
 
@@ -246,12 +246,14 @@ def _seen(node) -> Expr:
 def _refuse_bent(compiler, course) -> None:
     """Refuses a path whose shape an animation changes while things flow along it, or before that: Python has the shape it was made
     with."""
+    from palladion.morph.transform import Transform
+
     shown = None
     for way in course.ways:
         writers = [] if way.node is None else [(it, True) for it in compiler.writers(way.node, "geometry")] if hasattr(compiler, "authors") else []
         for it in getattr(compiler, "items", ()) if way.node is not None else ():
-            if not getattr(it, "animations", None) and hasattr(it, "replaces") and any(h is not None and h.node is way.node for h in _bends(it)):
-                writers.append((it, type(it).__name__ == "Transform"))  # any other leaves another object in its place, which has its own shape
+            if not getattr(it, "animations", None) and hasattr(it, "replaces") and any(h.node is way.node for h in _bends(it)):
+                writers.append((it, type(it) is Transform))  # any other leaves another object in its place, which has its own shape
         for w, stays in writers:
             interval = compiler.intervals.get(id(w))
             if interval is not None:
@@ -268,8 +270,12 @@ def _refuse_bent(compiler, course) -> None:
 
 
 def _bends(item) -> list:
-    """The objects whose shapes an animation changes into one another."""
-    return [h for pair in item.replaces() for h in pair] + ([item.mobject, item.target_mobject] if hasattr(item, "target_mobject") and item.replaces() else [])
+    """The objects in whose place an animation draws one shape that becomes another."""
+    from palladion.morph.transform import Transform
+
+    found = [h for pair in item.replaces() for h in pair if h is not None]
+    target = getattr(item, "target_mobject", None)
+    return found if not found or target is None or type(item) is Transform else [*found, target]
 
 
 def _shown(node, frames: dict) -> list:

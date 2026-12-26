@@ -83,7 +83,8 @@ def _as_left(found: list[Way], state) -> None:
             continue
         if (now := state.state(of)) is not of and its[0].points is not None and not alike(its, _of_object(now)):
             _refuse(f"a play before this line gave {its[0].said} another shape, and things flow along the points it was made with.",
-                    "Let them flow along `line.copy()`, which has the shape it has now and need not be on the scene.")
+                    "Let them flow along what has that shape, the `target` of a `Transform(line, target)` or else `line.copy()`; it need not be on "
+                    "the scene.")
 
 
 def alike(a: list[Way], b: list[Way]) -> bool:

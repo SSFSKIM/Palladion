@@ -514,7 +514,9 @@ class Course:
     def _share(self, c):
         """Of the line as it is now, of which a value may make one part longer and not another."""
         if any(t.way.formula is not None for t in self.tracks):
-            return getattr(c, "found")[2] / X.maximum(self._way(c).own, 1e-300)
+            w = self._way(c)
+            there = w.own > 1e-9 * w.long  # of a line that is as long as nothing, by its measure
+            return X.where(there, getattr(c, "found")[2] / X.where(there, w.own, 1.0), getattr(c, "gone so far")[2] / w.length)
         return self._on("share", c)
 
     def _distance(self, c):
@@ -696,10 +698,10 @@ class Course:
 
         if not self.full:
             there = X.logical_and(there, X.logical_not(under_way(0.0, 1e-6)))
-        for k, (_, opened) in enumerate(self.gates):  # what left while it was shut is not seen, up to its end
+        for k, (_, opened, at) in enumerate(self.gates):  # what left while it was shut is not seen, up to its end
             left = X.logical_not(under_way(getattr(w, f"shut {k}"), -1e-6 if self.full else 1e-6))
             if opened is not None:
-                left = X.logical_and(left, under_way(getattr(w, f"opened {k}"), 1e-6))
+                left = X.logical_and(left, X.logical_or(X.time() < at, under_way(getattr(w, f"opened {k}"), 1e-6)))
             there = X.logical_and(there, X.logical_not(left))
         return there
 
@@ -785,12 +787,13 @@ class Course:
         return t
 
     def shut(self, gates: list) -> None:
-        """`gates`: from where to where on the way gone none has left, by group of ways; the second None where it stays shut."""
+        """`gates`: from where to where on the way gone none has left, by group of ways, and from when on they leave again; the last two None
+        where it stays shut."""
         if not gates and not self.gates:
             return
         self.gates = gates
         for k, gate in enumerate(gates):
-            for name, by in zip((f"shut {k}", f"opened {k}"), gate, strict=True):
+            for name, by in zip((f"shut {k}", f"opened {k}"), gate[:2], strict=True):
                 if by is not None:
                     C.put(self.roads, name, formula=[_among(X.param(0), [by[g] for g in self.group])])
         with of_a_row():
