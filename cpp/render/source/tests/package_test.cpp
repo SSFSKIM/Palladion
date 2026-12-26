@@ -490,7 +490,10 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   EXPECT_FALSE(unasked.contains("engine.scene_rays") || unasked.contains("engine.lamp_shares"));
   const auto [too, same] = graph_of(p, gpu::DeviceClass::AppleTile, true);
   EXPECT_EQ(too, "");
-  EXPECT_EQ(same, nodes);
+  auto uncleaned = nodes;  // the edges' passes are Vulkan's
+  uncleaned.erase("engine.surfaces.drawn"), uncleaned.erase(view3d::kLitClean);
+  uncleaned.insert({"engine.surfaces", view3d::kLit});
+  EXPECT_EQ(same, uncleaned);
   const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");
   EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));

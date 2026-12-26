@@ -68,4 +68,4 @@
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 # 69 (likewise): groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
 version = 69
-fingerprint = "TODO"
+fingerprint = "7f1889e2a35372ec00437e2041f31b937dbf19f3e2a5153857b5eb58e874e398"
