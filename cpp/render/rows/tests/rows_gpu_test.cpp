@@ -277,7 +277,7 @@ TEST_F(RowsOnTheGpu, AFormulaReadsFunctionsOfOneNumber) {
   std::vector<double> curve, other;
   for (int k = 0; k < 40; ++k) curve.push_back(std::sin(k * .4)), curve.push_back(k * .25 - 3);
   for (int k = 0; k < 7; ++k) other.push_back(k * k * .1), other.push_back(-k);
-  const std::uint32_t a = s.ref(sampled_function(-3, 3, 2, curve)), b = s.ref(sampled_function(-1, 2, 2, other));
+  const std::uint32_t a = s.resource(sampled_function(-3, 3, 2, curve)), b = s.resource(sampled_function(-1, 2, 2, other));
   const auto of = [&](std::uint32_t r, std::uint32_t component, eval::E x) {
     return s.b.sampled(std::make_shared<const eval::SampledTable>(*eval::sampled_table(s.resources[r])), r, x, component);
   };
