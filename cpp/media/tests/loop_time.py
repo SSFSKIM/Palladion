@@ -9,9 +9,9 @@ then the same video again (`again`). No frame or chunk is kept between the two (
         [--packages film,shot,titled] [--paths today,default,default-8] [--cold-driver] [--kept-pipelines DIR]
 
 A package made beforehand goes in as NAME=FILE.pldn (perf/c11/film.py's eleven minutes: long=film.pldn).
-A daemon finds the pipelines that others of this user made. --cold-driver gives each a place of its own with none, so that
-`first` compiles every pipeline; --kept-pipelines gives all of them one of their own, where all but the first find them. Under
-a host hold: it takes none itself. Needs palladion, palladiond and pld-ir built in release. Writes DIR/loop-time.json: for every run the
+A daemon finds the pipelines that others of this user made. --cold-driver gives each a place of its own with none and
+switches NVIDIA's own cache off, so that `first` compiles every pipeline; --kept-pipelines gives all of them one of their own,
+where all but the first find them. Under a host hold: it takes none itself. Needs palladion, palladiond and pld-ir built in release. Writes DIR/loop-time.json: for every run the
 command's wall time, the plan's and the jobs' own seconds, and the frames drawn beside the frames of the video.
 """
 
@@ -102,6 +102,9 @@ def main() -> int:
                                **PATHS[path.split("-")[0]]}
                         if a.cold_driver or a.kept_pipelines:
                             env["XDG_CACHE_HOME"] = str(runtime / "user" if a.cold_driver else a.kept_pipelines.resolve())
+                        if a.cold_driver:  # whatever this shell says of the driver's own cache
+                            env.pop("__GL_SHADER_DISK_CACHE_PATH", None)
+                            env["__GL_SHADER_DISK_CACHE"] = "0"
                         try:
                             for turn in ("first", "again"):
                                 t = time.perf_counter()
