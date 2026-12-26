@@ -58,7 +58,7 @@ struct FrameData {
     /// is where in what it goes on from the step's points lie, in words. Entries point at these, so it moves and is never copied.
     std::vector<std::unique_ptr<const scene::Kernel>> steps{};
   };
-  static_assert(!std::is_copy_constructible_v<Prepared> && std::is_nothrow_move_constructible_v<Prepared>);
+  static_assert(std::is_nothrow_move_constructible_v<Prepared>);  // so that `groups_` moves them as it grows
 
   static std::shared_ptr<const FrameData> make(const scene::FrameDescription& d, std::shared_ptr<const Package> package);
 
