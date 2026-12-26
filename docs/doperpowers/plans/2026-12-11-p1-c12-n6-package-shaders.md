@@ -430,6 +430,23 @@ The page is `docs/doperpowers/specs/2026-12-25-shader-in-space.md` (palladion-ar
   So where something glows a mean of materials is hardly better than nothing, and two pieces are enough. Open: a pixel with a silhouette and a material's edge in it (three pieces), with whoever weighs a pixel's pieces by their areas.
 - **What it opens:** pictures, lettering and maps as materials, at any distance, by code that knows nothing of pixels.
 
+**Built for painted surfaces (2026-12-26, `c12/n6-edges`).** Simpler than planned: no further points are made. A point has its changes to the next pixels, so the kernel round the author's code works out the places aside itself (`pointAside`, `arrivingAside`: position, uv, normals, and each amount of light with its slope), in the loop that it had; `at.pixel` stays the pixel's. The loop costs the first asking nothing.
+
+- *First asking* (`engine.materials.lit`, "materials"): each point is asked in its middle and at a second place (`probeWay`, by 4 by 4 pixels). It leaves a word a pixel (`writeAsked`): where its record is, whether the two answers part by 8 codes, and then the second one.
+- *Where answers bend* (`shaders/view3d/bends.slang`): 8 by 8 pixels a group, which see four more on each side. Listed is what is 4 codes off the line between its neighbours on the same surface (up to 24 codes at 4 places, else at 16), what has two answers, and what lies on a thin line. A pixel has met a line where its second answer is no neighbour's, or where it is unlike both its sides; pixels within two of such, or between two of them within four, are on it. Without the last rule a board with lines .3 of a pixel wide stood at 9.66; with it at 9.77.
+- *Materials' edges*: the same kernel over the lists (`kAgain` runs), the mean of the shown colours.
+- A shader too dear for 16 places is asked once, and never refused for it.
+- On `C9`'s bar (the board, rings and lines, 480x270, 48 frames of a slow orbit, `perf/c11/stretch.py compare`, against 1024 places a pixel): **8.30 asked once, 9.77 now at the worst place, 9.88 over the frame.** An error of 16 places is not seen: with every miss put right by hand the worst place is 9.86.
+- Price before the last changes, palladion-l4, 1080p, one step, `engine.materials.lit` in ms, once / the second place alone / with the comparison / all: ball 3.1 / 3.8 / 4.4 / 6.5, church 2.5 / 3.0 / 3.5 / 4.3, street 2.8 / 3.4 / 3.9 / 8.0, board 1.4 / 1.4 / 1.8 / 1.8. The street's marks are far away and all pattern.
+
+Still to do: the price (fewer places where eight steps of a shutter are asked anyway, each step at places of its own; types without a hard step, found out by the build, without the second place); `at.value` and `at.color` have no changes to the next pixel yet, so a contour drawn from a mesh's value is not found within a pixel; see-through fragments; the author's option to be asked once; then the trial's switch `PLD_EDGES` in `materials.cpp` goes.
+
+*The lit half, on what the 52nd brought (`C4`'s edges):* `shaders/view3d/edges_store.slang`'s `Mix` stores a part of a pixel as the mean of several lights and, beside it, what their pictures' mean is more or less than that light's picture: so a pixel may hold any number of pieces with exact shares. A surface whose answers fall in two groups gets two records and a share; the lit kernel shades it twice there and stores such a mix. It needs the look's numbers (`finished.slang`) where it lights. The first asking, the comparison and the lists are the ones above, with a pixel's place in the word where there is no record.
+
+### M17: a texture is read through a type of the engine's (asked 2026-12-26 by progress-explainer for Phase 2; root spec `P2`)
+
+`Tex2D`, `Tex2DUint` and `Sampler` are names for bare handles, and authors call `SampleLevel` and `Load` on them. Phase 2 needs a place of its own in every read (textures larger than the card's memory, loaded in parts; perhaps a path tracer in CUDA). So before `X1` and `X6` are published: a struct with the handle and methods of the same names, which compiles as a field of `Params` (tried by them for SPIR-V and CUDA); `cpp/shaderc` learns it as a field's type; authors' text stays. To decide with it: which other methods (`SampleGrad` with an author's own widths, `Gather`, `GetDimensions`); what isn't offered can come later, what is offered has to stay.
+
 ## A table along a surface
 
 `expr.sampled(table, x)` in a `ParametricSurface`'s position, with `x` depending on `u` or `v`, is worked out on the GPU by both evaluators (`cpp/render/expr`, `columns.h`). What was decided:
