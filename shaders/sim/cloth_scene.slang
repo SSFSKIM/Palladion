@@ -98,9 +98,10 @@ struct Push {
 #define G (*P.g)
 
 // No kernel loops over a number from memory without a ceiling: a wrong one must give a wrong cloth and not a card that hangs.
+// What a tile has at most is what tiles.h says, and as many as a group's memory holds.
 Tile tileAt(uint i) {
     Tile t = G.tiles[i];
-    t.own = min(t.own, 64), t.rim = min(t.rim, 192), t.tris = min(t.tris, 1023), t.hins = min(t.hins, 1023);
+    t.own = min(t.own, 64), t.rim = min(t.rim, 256 - t.own), t.tris = min(t.tris, 1023), t.hins = min(t.hins, 1023);
     t.otris = min(t.otris, 256), t.oedges = min(t.oedges, 256);
     return t;
 }
