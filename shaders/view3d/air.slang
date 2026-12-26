@@ -77,6 +77,7 @@ struct BodySeen {
     float2 first, inScale;  // to px
     float there(float s) { return add + times * s; }
     float back(float s) { return times > 0.0 ? (s - add) / times : s; }
+    float4 back(float4 s) { return times > 0.0 ? (s - add) / times : s; }
     float edge(float k) { const float u = lerp(ends.x, ends.y, k / float(slabs)); return deep ? 1.0 / u : u; }
     float2 placeOf(float s) { const float3 h = rest + s * per; return ((deep ? h.xy / max(h.z, 1e-20) : h.xy) - first) * inScale; }
     // How it has grown at the end of slab k, or by the distance s in it, from what it was at its beginning. A walk of its own is one slab.
@@ -205,31 +206,31 @@ struct AirRun {
     float h2, h;   // the half chord
     float p, w;    // of a Halo
     float gain;
-    float run(float s) {
+    vector<float, N> run<let N : int>(vector<float, N> s) {
         if (kind == AIR_HAZE) {
             if (w == 0.0) return gain * s * p;
-            const float z = mid + k * s;
-            return gain * (z < 0.0 ? z : 1.0 - exp(-z)) * p;
+            const vector<float, N> z = mid + k * s;
+            return gain * select(z < 0.0, z, 1.0 - exp(-z)) * p;
         }
-        const float u = clamp(k * (s - mid), -h, h);
+        const vector<float, N> u = clamp(k * (s - mid), -h, h);
         // A Ball is (1 - r^2)^2, and a Halo 1 / (r^2 + a^2) times ((1 - r^2) / (1 + a^2))^3, which is what is left of the
         // first of these when three terms of its series about the rim are taken off: so it has no edge there to see.
-        const float v = u * u, ball = u * (h2 * h2 + v * (v * 0.2 - h2 * (2.0 / 3.0)));
+        const vector<float, N> v = u * u, ball = u * (h2 * h2 + v * (v * 0.2 - h2 * (2.0 / 3.0)));
         if (kind == AIR_HALO) return gain * (atan(u / p) / p - w * (u + w * (u * (h2 - v * (1.0 / 3.0)) + w * ball)));
         return gain * ball;
     }
-    // Where it has run to `amount` since s0, which lies before.
-    float reach(float s0, float amount) {
+    // Where it has run to `amount` since s = 0, where its sum is `from`.
+    float2 reach(float from, float2 amount) {
         if (kind == AIR_HAZE) {
-            if (w == 0.0) return s0 + amount / max(gain * p, 1e-20);
-            const float v = (run(s0) + amount) / (gain * p);
-            return ((v < 0.0 ? v : -log(max(1.0 - v, 1e-12))) - mid) / k;
+            if (w == 0.0) return amount / max(gain * p, 1e-20);
+            const float2 v = (from + amount) / (gain * p);
+            return (select(v < 0.0, v, -log(max(1.0 - v, 1e-12))) - mid) / k;
         }
         // Along its chord every ball's sum is one curve, whose inverse this is within 0.0026. A halo borrows it.
-        const float low = run(mid - h / k), y = saturate((run(s0) + amount - low) / max(-2.0 * low, 1e-20));
-        const float c = pow(max(min(y, 1.0 - y), 1e-9), 1.0 / 3.0);
-        const float t = c * (0.48488733 + c * (c * 0.24898433 - 0.01885822));
-        return mid + (y < 0.5 ? 2.0 * t - 1.0 : 1.0 - 2.0 * t) * h / k;
+        const float low = run(float1(mid - h / k)).x;
+        const float2 y = saturate((from + amount - low) / max(-2.0 * low, 1e-20)), c = pow(max(min(y, 1.0 - y), 1e-9), 1.0 / 3.0);
+        const float2 t = c * (0.48488733 + c * (c * 0.24898433 - 0.01885822));
+        return mid + select(y < 0.5, 2.0 * t - 1.0, 1.0 - 2.0 * t) * h / k;
     }
 };
 // `way`: the line of sight, sideways for one along the view. False where it misses it. `end`: how far one looks.
@@ -339,9 +340,9 @@ struct AirShare {
     bool covers;           // then what of it is seen, of what hides itself
     float middle, wide;    // of a light with an outline: evenly over so long a way; 0: no such light
     float dims;            // the mist that comes to lie before it from its first to its last, which leaves less of the last to be seen
-    float of(float v, float depth) { return depth > 1e-3 ? (1.0 - exp(-depth * v)) / (1.0 - exp(-depth)) : v; }
-    float before(float s) {
-        const float v = wide > 0.0 ? saturate((s - middle) / wide + 0.5) : saturate((run.run(min(s, end)) - from) / all);
+    float4 of(float4 v, float depth) { return depth > 1e-3 ? (1.0 - exp(-depth * v)) / (1.0 - exp(-depth)) : v; }
+    float4 before(float4 s) {
+        const float4 v = wide > 0.0 ? saturate((s - middle) / wide + 0.5) : saturate((run.run(min(s, end)) - from) / all);
         return of(covers ? of(v, all) : v, dims);
     }
 };
@@ -392,16 +393,13 @@ float airHides(BodySeen seen, AirFront front, AirShare of) {
             if (!(cover > 0.0)) continue;
             r = seen.body.record(p), reach = airReach(seen.body.range, r);
         }
+        // Its eight places, from where it begins to its end: how far on they are, and how much of its cover has come.
         uint low[BODY_INNER], high[BODY_INNER];
         bodyBits(r, low, high);
-        float last = of.before(seen.back(reach.x)), hidden = 0.0, covered = 0.0;
-        [ForceUnroll] for (uint k = 0u; k <= BODY_INNER; ++k) {
-            const bool inner = k < BODY_INNER;
-            const float share = of.before(seen.back(inner ? lerp(reach.x, reach.y, float(low[k] & 1023u) / 1023.0) : reach.y));
-            const float now = inner ? float(low[k] >> 10 & 127u) / 127.0 : 1.0;
-            hidden += (share - last) * 0.5 * (covered + now), last = share, covered = now;
-        }
-        sum += cover * (hidden + 1.0 - last);
+        const uint4 a = uint4(0u, low[0], low[1], low[2]), b = uint4(low[3], low[4], low[5], 1023u | 127u << 10);
+        const float4 near = of.before(seen.back(lerp(reach.x, reach.y, float4(a & 1023u) / 1023.0))), far = of.before(seen.back(lerp(reach.x, reach.y, float4(b & 1023u) / 1023.0)));
+        const float4 come = float4(a >> 10 & 127u) / 127.0, whole = float4(b >> 10 & 127u) / 127.0;
+        sum += cover * (0.5 * (dot(float4(near.yzw, far.x) - near, come + float4(come.yzw, whole.x)) + dot(far.yzw - far.xyz, whole.xyz + whole.yzw)) + 1.0 - far.w);
     }
     return sum;
 }
@@ -499,13 +497,13 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             } else {
                 AirRun r;
                 if (!airRun(l, line, q, s, way, r)) continue;
-                grows.run = r, grows.from = r.run(0.0);
-                amount = min(r.run(s) - grows.from, covers ? 80.0 : 1e30), grows.all = amount;
+                const float2 ends = r.run(float2(0.0, s));
+                grows.run = r, grows.from = ends.x;
+                amount = min(ends.y - ends.x, covers ? 80.0 : 1e30), grows.all = amount;
                 if (!(amount > 0.0)) continue;
                 gone = 1.0 - exp(-amount), sent = (covers ? gone : amount) * l.colour;
-                if (asks)
-                    at = covers ? float2(r.reach(0.0, -log(1.0 - 0.2113249 * gone)), r.reach(0.0, -log(1.0 - 0.7886751 * gone)))
-                                : float2(r.reach(0.0, 0.2113249 * amount), r.reach(0.0, 0.7886751 * amount));
+                const float2 two = float2(0.2113249, 0.7886751);
+                if (asks) at = r.reach(ends.x, covers ? -log(1.0 - two * gone) : two * amount);
             }
             // What covers, from the last to the first: mists, and after them the bodies, which come first of all that covers. How a body
             // is asked is long, so each question of one is written once, whoever has it.
@@ -551,8 +549,8 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                 } else {
                     AirRun c;
                     if (!airRun(other, row[j], q, s, way, c)) continue;
-                    const float from = c.run(0.0);
-                    more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
+                    const float4 sum = c.run(float4(0.0, at, s));
+                    more = clamp(sum.yz - sum.x, 0.0, sum.w - sum.x);
                 }
                 before += more;
                 if (plains) plain += more;
