@@ -93,6 +93,53 @@ def test_colour_by_a_coordinate(tmp_path):
 WIDE = (32, 18)
 
 
+def at_x(picture, x, half):
+    """The pixels of the middle row whose middle lies nearest x, of a picture `half` units wide on each side."""
+    w = picture.shape[1]
+    return picture[picture.shape[0] // 2, int((x / half + 1) / 2 * w)]
+
+
+def test_colour_by_a_scale(tmp_path):
+    from palladion.core.scales import ColorScale
+    red, blue, green = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0)
+    scale = ColorScale(((red, 0.0), (red, 0.5), (blue, 0.5), (blue, 1.0)), ratio=True, missing=green)
+    scale.value = (0.1, 10.0)  # by ratio the middle is 1
+    s = Surface(**SHEET, key="sheet", color_by=ColorBy("x", scale.stops))
+    s.color_scale, s.roughness, s.base_color = scale, 1.0, (0.0, 0.0, 0.0)
+    c = camera()
+    c.vertical_fov = 2 * math.atan(0.5)  # 3 units high, and 5.33 wide
+    _, picture, _ = draw(tmp_path, Group(scale), s, sun(), c, size=WIDE)
+    lit = encoded(2 / math.pi)
+    for x, want in {-1.0: green, 0.05: red, 0.9: red, 1.1: blue, 2.5: blue}.items():
+        assert np.allclose(at_x(picture, x, 8 / 3), np.array(want) * lit, atol=1e-4), x
+
+
+def test_a_mesh_by_samples(tmp_path, monkeypatch):
+    # A small sheet that comes up a unit in half a second, slowly at both ends, and turns from black to white.
+    import palladion as P
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    square, faces = np.array([(-.5, -.5, 0), (.5, -.5, 0), (.5, .5, 0), (-.5, .5, 0)]), [(0, 1, 2), (0, 2, 3)]
+    for sliding in (False, True):
+        sheet = P.Mesh.from_samples(2, dict(place=np.stack([square, square + (0, 0, 1)]), velocity=np.zeros((2, 4, 3)), foam=np.array([[0.0] * 4, [1.0] * 4])), faces,
+                                    sliding=sliding, exact=True, color_by="foam", palette=["#000000", "#ffffff"], color_range=(0, 1), roughness=1.0)
+        c = camera()
+        c.vertical_fov = 2 * math.atan(1 / 3)  # a unit above and below the middle at the sheet's first height
+        for frame in (0, 8, 59):
+            _, picture, record = draw(tmp_path, sheet, sun(), c, size=(36, 36), options=("--frame", str(frame)))
+            w = min(frame / 30, 1)
+            z = w if sliding else w * w * (3 - 2 * w)
+            white = w ** 3  # half way in OKLab from black to white
+            assert np.allclose(picture[18, 18], encoded(white * 2 / math.pi) if frame else 0, atol=1e-3), (sliding, frame)
+            if frame:
+                light = np.where(picture <= 0.04045, picture / 12.92, ((picture + 0.055) / 1.055) ** 2.4)
+                assert math.sqrt(light[:, :, 0].sum() / (white * 2 / math.pi)) == pytest.approx(18 * 3 / (3 - z), rel=2e-3), (sliding, frame)
+    for blob in (tmp_path / "blobs").rglob("*"):
+        if blob.is_file():
+            blob.chmod(0o644), blob.unlink()
+    run, picture, _ = draw(tmp_path, sheet, sun(), c)
+    assert picture is None and "--blobs" in run.stderr
+
+
 def square(color=(1.0, 0.0, 0.0), opacity=1.0, key="square"):
     s = Square(side_length=2.0, key=key)
     s.set_fill(color, opacity=opacity)

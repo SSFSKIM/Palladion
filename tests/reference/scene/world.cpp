@@ -182,16 +182,40 @@ Vec from_oklab(const Vec& c) {
 }  // namespace
 
 Vec Palette::color(double value, const Vec& base) const {
-  const double at = high > low ? std::clamp((value - low) / (high - low), 0.0, 1.0) : value > high ? 1 : 0;
+  double at;
+  std::size_t k = 0;  // the first stop past it
+  if (!scale) {
+    at = high > low ? std::clamp((value - low) / (high - low), 0.0, 1.0) : value > high ? 1 : 0;
+    while (k < stops.size() && stops[k].place <= at) ++k;
+  } else {
+    constexpr double kMost = 1e30;
+    const auto number = [](double v) { return std::fabs(v) <= kMost; };
+    const bool one_side = !scale->by_ratio || low == high || (low > 0) == (high > 0);
+    const bool placed = number(value) && number(low) && number(high) && one_side && (low == high || !scale->by_ratio || (low != 0 && high != 0 && (value == 0 || (value > 0) == (low > 0))));
+    if (!placed) return scale->none ? base * (1 - share) + decode(*scale->none) * share : base;
+    if (low == high) {
+      at = 0.5;
+      while (k < stops.size() && stops[k].place <= at) ++k;
+    } else {
+      // By ratio 0 lies beyond the end that is nearer to it.
+      at = !scale->by_ratio ? (value - low) / (high - low) : value == 0 ? (std::fabs(low) < std::fabs(high) ? 0 : 1) : std::log(value / low) / std::log(high / low);
+      at = std::clamp(at, 0.0, 1.0);
+      const float v = float(value);
+      const auto reached = [&](double place) {
+        const float number = float(scale->by_ratio ? low * std::pow(high / low, place) : low + place * (high - low));
+        return high > low ? v >= number : v < number;
+      };
+      while (k < stops.size() && reached(stops[k].place)) ++k;
+    }
+  }
   const auto in_space = [&](const Vec& c) { return space == Space::Encoded ? c : space == Space::Linear ? decode(c) : to_oklab(decode(c)); };
-  std::size_t k = 0;
-  while (k < stops.size() && stops[k].place <= at) ++k;  // the first past it
   Vec c;
   if (k == 0 || k == stops.size()) c = decode(stops[k ? k - 1 : 0].color);
   else {
-    const double t = (at - stops[k - 1].place) / (stops[k].place - stops[k - 1].place);
+    const double t = std::clamp((at - stops[k - 1].place) / (stops[k].place - stops[k - 1].place), 0.0, 1.0);
     c = in_space(stops[k - 1].color) * (1 - t) + in_space(stops[k].color) * t;
     c = space == Space::Encoded ? decode(c) : space == Space::Linear ? c : from_oklab(c);
+    if (scale) c = {std::clamp(c.x, 0.0, 1.0), std::clamp(c.y, 0.0, 1.0), std::clamp(c.z, 0.0, 1.0)};  // who takes it as an encoded colour has the same
   }
   return base * (1 - share) + c * share;
 }

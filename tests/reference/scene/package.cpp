@@ -1,7 +1,9 @@
 #include "package.h"
+#include "moving.h"
 
 #include <atomic>
 #include <bit>
+#include <fstream>
 #include <regex>
 #include <stdexcept>
 #include <utility>
@@ -13,6 +15,7 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/skin.h"
 #include "palladion/eval/tables.h"
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
@@ -581,12 +584,27 @@ Vec mean_of(const Image& image) {
   return weight > 0 ? sum / weight : Vec{};
 }
 
-Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node) {
+/// `nodes` as the material is.
+Palette palette_of(const schema::ColorBy& by, double share, const schema::ScenePackage& package, std::uint32_t node, const std::vector<eval::EvaluatedNode>& nodes) {
   Palette p{.low = by.low(), .high = by.high(), .share = std::clamp(share, 0.0, 1.0)};
-  switch (by.interpolation()) {
+  const auto& all = *package.composition()->nodes();
+  const schema::ColorScale* scale = by.scale() < all.size() ? all.Get(by.scale())->kind_as_ColorScale() : nullptr;
+  if (by.scale() != 0xFFFFFFFFu && !scale) throw std::runtime_error("a surface coloured by a scale that is none");
+  switch (scale ? scale->interpolation() : by.interpolation()) {
     case schema::Interpolation::Encoded: p.space = Palette::Space::Encoded; break;
     case schema::Interpolation::Linear: p.space = Palette::Space::Linear; break;
     case schema::Interpolation::OkLab: p.space = Palette::Space::OkLab; break;
+  }
+  if (scale) {
+    const eval::EvaluatedNode& of = nodes[by.scale()];
+    const auto held = [](const std::array<double, 4>& v) { return Vec{std::clamp(v[0], 0.0, 1.0), std::clamp(v[1], 0.0, 1.0), std::clamp(v[2], 0.0, 1.0)}; };
+    p.low = of[PropertyId::ScaleRange][0], p.high = of[PropertyId::ScaleRange][1];
+    p.scale = Palette::Scale{.by_ratio = scale->spacing() == schema::ScaleSpacing::Ratio, .none = of[PropertyId::Opacity][0] != 0 ? std::optional(held(of[PropertyId::FillColor])) : std::nullopt};
+    for (std::uint32_t k = scale->stops() + 1; k < all.size(); ++k)
+      if (all.Get(k)->parent() == std::int64_t(scale->stops()))
+        p.stops.push_back({std::max(std::clamp(nodes[k][PropertyId::StopOffset][0], 0.0, 1.0), p.stops.empty() ? 0.0 : p.stops.back().place), held(nodes[k][PropertyId::FillColor])});
+    if (p.stops.empty()) throw std::runtime_error("a surface coloured by a scale without colours");
+    return p;
   }
   for (const schema::PaletteStop* s : *by.palette()) p.stops.push_back({s->place(), {s->color().x(), s->color().y(), s->color().z()}});
   if (by.automatic()) {
@@ -744,11 +762,6 @@ bool draws_flat(schema::NodeKind k) {
   return k == schema::NodeKind::Path2D || k == schema::NodeKind::Text || k == schema::NodeKind::Equation || k == schema::NodeKind::Glyph;
 }
 /// Of what draws in 2D.
-/// Whether a ColorScale gives the colour, where the schema has them.
-bool by_scale(const auto& by) {
-  if constexpr (requires { by.scale(); }) return by.scale() != UINT32_MAX;
-  return false;
-}
 bool shows_ink(const eval::EvaluatedNode& e) {
   return e.visible && e.geometry.kind != eval::NodeGeometry::Kind::None && eval::opacity_shows(e.opacity) &&
          (e.paints || eval::fill_shows(e[PropertyId::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(e), e[PropertyId::StrokeOpacity][0]));
@@ -858,6 +871,16 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
 }
 
 struct Reader::Kept {
+  /// Of a mesh whose points move, as it was at the last instant read.
+  struct Moved {
+    double along = -1;
+    std::vector<float> bent;
+    std::shared_ptr<const Shape> shape;
+    std::map<std::uint32_t, std::shared_ptr<const ShapeAt>> samples;  // those beside that instant
+    std::vector<std::uint8_t> divided;                                // the skin whose last stage divides faces, with that worked out
+  };
+  std::map<std::uint32_t, Moved> moves;  // by node
+  std::shared_ptr<const Shape> moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices);
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
   Shaders::Kept shaders;
   std::map<std::uint32_t, std::shared_ptr<const SkyPicture>> skies;  // by node
@@ -892,6 +915,59 @@ struct Reader::Kept {
   std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const Drawn>> sheets;  // by node and part of it
   std::shared_ptr<const Laid> overlay, fixed;
 };
+
+std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices) {
+  const schema::Surface& surface = *package.package()->composition()->nodes()->Get(node)->kind_as_Surface();
+  Moved& kept = moves[node];
+  const bool bends = now.bent != nullptr;
+  if (kept.shape && (bends ? kept.bent == *now.bent : kept.along == now.along)) return kept.shape;
+  const auto bytes = evaluator.resource(now.resource);
+  if (!bytes) throw std::runtime_error("a mesh whose points move, which the package does not hold");
+  const schema::ShapeMesh& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(bytes->data());
+  const schema::ColorBy* by = surface.color_by();
+  Posed posed;
+  if (bends) {
+    const auto held = package.resource(surface.source_as_SkinnedMesh()->skin()->index());
+    const schema::SkinData* skin = flatbuffers::GetRoot<schema::SkinData>(held.data());
+    if (const auto* stages = skin->stages(); stages && stages->size() && stages->Get(stages->size() - 1)->divide()) {
+      if (kept.divided.empty()) kept.divided = eval::divided_skin(*skin).skin;
+      skin = flatbuffers::GetRoot<schema::SkinData>(kept.divided.data());
+    }
+    std::vector<float> places;
+    eval::pose_skin(*skin, *now.bent, places);
+    for (std::size_t k = 0; k + 2 < places.size(); k += 3) posed.places.push_back({places[k], places[k + 1], places[k + 2]});
+    if (posed.places.size() != mesh.points()) throw std::runtime_error("a skin of other points than its mesh");
+    kept.bent = *now.bent;
+  } else {
+    const schema::SampledMesh& of = *surface.source_as_SampledMesh();
+    const std::uint32_t first = std::uint32_t(now.along), last = first + 1 < of.samples()->size() && now.along > first ? first + 1 : first;
+    std::map<std::uint32_t, std::shared_ptr<const ShapeAt>> beside;
+    for (const std::uint32_t k : {first, last}) {
+      if (const auto had = kept.samples.find(k); had != kept.samples.end()) beside[k] = had->second;
+      if (beside[k]) continue;
+      const schema::Blob& blob = *package.package()->blobs()->Get(of.samples()->Get(k)->points());
+      static const char* hex = "0123456789abcdef";
+      std::string name;
+      for (const std::uint8_t b : *blob.digest()->bytes()) name += hex[b >> 4], name += hex[b & 15];
+      const std::string path = choices.blobs + "/sha256/" + name.substr(0, 2) + "/" + name;
+      std::ifstream file(path, std::ios::binary | std::ios::ate);
+      if (!file) throw std::runtime_error("the points of a mesh that changes over time are not at " + path + " (--blobs)");
+      std::vector<std::uint8_t> data(std::size_t(file.tellg()));
+      if (data.size() != blob.size()) throw std::runtime_error(path + " is not of the size that the package says");
+      file.seekg(0);
+      if (!file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()))) throw std::runtime_error("cannot read " + path);
+      beside[k] = std::make_shared<const ShapeAt>(read_shape(data, mesh.points(), by && by->value() == schema::SurfaceValue::Vertex ? by->of() : 0));
+    }
+    kept.samples = std::move(beside);
+    posed = between(*kept.samples.at(first), *kept.samples.at(last), now.along - first, eval::FrameGrid::seconds(of.sample_step()), of.between() == schema::ShapeBetween::Carried);
+  }
+  if (by && by->value() != schema::SurfaceValue::Vertex) {
+    posed.values.clear();
+    for (const Vec& p : posed.places) posed.values.push_back(p[int(by->value())]);
+  }
+  kept.along = now.along;
+  return kept.shape = shape_of(mesh, posed);
+}
 
 Reader::Reader(const ir::Container& package, const eval::SceneEvaluator& evaluator, const Choices& choices)
     : package_(package), evaluator_(evaluator), choices_(choices), kept_(std::make_unique<Kept>()) {}
@@ -1196,17 +1272,20 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
         if (!cut_by[i].empty() && below[i].copies != ~0u) not_drawn("copies that a cutter cuts open");
-        if (surface.source_type() == schema::SurfaceSource::SampledMesh) not_drawn("mesh that changes over time");
-        if (surface.source_type() > schema::SurfaceSource::SampledMesh) not_drawn("surface of a kind this renderer does not know");
-        if (surface.color_by() && by_scale(*surface.color_by())) not_drawn("surface coloured by a scale");
-        const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
-        if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
+        if (surface.source_type() > schema::SurfaceSource::SkinnedMesh) not_drawn("surface of a kind this renderer does not know");
+        const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel, moving = e.geometry.kind == eval::NodeGeometry::Kind::Shape;
+        if (moving && below[i].copies != ~0u) not_drawn("copies of a mesh whose points move");
+        if (!formula && !moving && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         if (const schema::ParametricSurface* p = surface.source_as_ParametricSurface(); formula && p) {
           if (!kept_->graph) kept_->open(package);
           const auto made = [&](std::uint32_t k) { return k < kept_->facts.size() && kept_->facts[k].made; };
           if (made(p->x()) || made(p->y()) || made(p->z()) || (surface.color_by() && surface.color_by()->value() == schema::SurfaceValue::Formula && made(surface.color_by()->formula())))
             not_drawn("surface whose formula reads numbers that a shader makes");
         }
+        if (moving && !cut_by[i].empty()) not_drawn("mesh whose points move that a cutter cuts open");
+        // Where a point of it lay at rest is said nowhere, which such a material may ask.
+        if (moving && surface.shader() < nodes.size() && nodes.Get(surface.shader())->kind_as_Shader() && nodes.Get(surface.shader())->kind_as_Shader()->point() == schema::ShaderPoint::Matter)
+          not_drawn("mesh whose points move, of a material that is told where it lies at rest");
         const bool layered = m[PropertyId::Coat][0] > 0 || m[PropertyId::Anisotropy][0] > 0 || largest(vec(m[PropertyId::Sheen])) > 0 || surface.strand();
         if (surface.strand() && world.surfaces != Surfaces::Defined) not_drawn("hair, whose matte part and mirror are not drawn apart");
         if (surface.inside() != 0xFFFFFFFFu && !gone) {  // by its skin already, cut or not
@@ -1263,7 +1342,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (body.clear && grouped[i]) not_drawn("clear body in a group that shows as one picture");
         if (!drawn) break;
         const schema::ColorBy* by = surface.color_by();
-        if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i);
+        if (by) body.palette = palette_of(*by, m[PropertyId::ColorByShare][0], *package.package(), i, then);
         body.node = i, body.place = place;
         body.cut_by.assign(cut_by[i].begin(), cut_by[i].end()), body.solid = leader != 0xFFFFFFFFu && !gone && !body_of.contains(leader);
         if (const auto first = body_of.find(leader); first != body_of.end()) body.with = first->second;
@@ -1313,7 +1392,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         }
         if (gone) body.opacity = 0, body.lines.reset();
         if (formula) formulas.push_back({i, world.bodies.size()});  // once the camera is known
-        else {
+        else if (moving) {
+          body.shape = kept_->moved(package, evaluator, i, e.geometry, choices);
+          if (by && !body.shape->colors.empty()) throw Refused("a palette on a mesh with colours of its corners");
+        } else {
           const bool numbers = by && by->value() != schema::SurfaceValue::Vertex;
           std::shared_ptr<const Shape>& kept = kept_->meshes[{e.geometry.resource, by ? i : ~0u}];
           if (!kept) {
@@ -1323,12 +1405,15 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
             auto shape = shape_of(mesh);
             // The format refuses the two together, and does not say how they would mix.
             if (by && !shape->colors.empty()) throw Refused("a palette on a mesh with colours of its corners");
-            if (by)  // a coordinate in the surface's own space, or the mesh's numbers
+            if (by || (mesh.values() && mesh.values()->size()))  // a coordinate in the surface's own space, or the mesh's numbers, which a shader reads too
               for (std::uint32_t k = 0; k < shape->points.size(); ++k)
                 shape->values.push_back(numbers ? shape->points[k][int(by->value())] : (*mesh.values())[k]);
             kept = std::move(shape);
           }
           body.shape = kept;
+        }
+        if (!formula) {
+          const std::shared_ptr<const Shape>& kept = body.shape;
           if ((body.anisotropy > 0 || body.strand) && kept->tangents.size() != kept->points.size()) {
             refuse(body.strand ? "hair on a mesh without tangents" : "gloss drawn out one way on a mesh without tangents");
             break;

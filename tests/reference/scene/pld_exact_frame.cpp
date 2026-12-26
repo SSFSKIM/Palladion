@@ -91,6 +91,7 @@ const char* kUsage =
     "  --cards-mirror        every 2D thing in the world is a drawing, which surfaces mirror, and none an annotation, which\n"
     "                        they do not: the package does not tell them apart, so without this both are refused where\n"
     "                        surfaces mirror what stands about them\n"
+    "  --blobs DIR           the blob store with the points of meshes that change over time (PALLADION_BLOB_ROOT, or where the SDK has it)\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
 
@@ -258,6 +259,7 @@ int run(int argc, char** argv) {
     } else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches), least_stated = true;
     else if (a == "--unchecked") unchecked = true;
     else if (a == "--only") only = next();
+    else if (a == "--blobs") choices.blobs = next();
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
     else if (a == "--shutter") {
@@ -300,6 +302,14 @@ int run(int argc, char** argv) {
   if (!parts.empty()) {
     if (!file.empty() || out.empty()) throw std::invalid_argument("--finish-of takes a directory, and --out another");
     return finish_of_parts(parts, out, ask.threads);
+  }
+  if (choices.blobs.empty()) {  // as palladion_materializer.blobstore finds it
+    const auto said = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };
+    choices.blobs = said("PALLADION_BLOB_ROOT");
+    if (choices.blobs.empty()) {
+      const std::string home = said("PALLADION_HOME"), data = said("XDG_DATA_HOME");
+      choices.blobs = (!home.empty() ? home : (!data.empty() ? data : said("HOME") + "/.local/share") + "/palladion") + "/blobs";
+    }
   }
   if (file.empty() || (out.empty() && !motion) || frame < 0 || ask.width < 1 || ask.height < 1 || angle < 1 || angle > 360 || instants < 1)
     throw std::invalid_argument("needs a package, --frame, --size and --out");

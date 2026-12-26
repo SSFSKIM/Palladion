@@ -65,6 +65,8 @@ struct Choices {
   /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until
   /// c12/card-pictures.
   bool card_paths = false;
+  /// Where the files lie that a package names by what they hold: the points of meshes that change over time.
+  std::string blobs;
   /// Every card is a drawing, which mirrors: a package does not tell it from an annotation, which does not.
   bool cards_mirror = false;
   /// The frame's finish is laid on by whoever asked (finish_of), so it is not among what isn't drawn.

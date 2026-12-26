@@ -37,7 +37,7 @@ class Formula {
   virtual bool has(double, double) const { return true; }
 };
 
-/// A colour by a number (package.fbs ColorBy).
+/// A colour by a number (package.fbs ColorBy, ColorScale).
 struct Palette {
   enum class Space : std::uint8_t { Encoded, Linear, OkLab } space = Space::OkLab;
   struct Stop {
@@ -46,6 +46,12 @@ struct Palette {
   };
   std::vector<Stop> stops;
   double low = 0, high = 1, share = 1;
+  /// Of a ColorScale: how a number's place is found, which numbers have none, and that a number at a stop is told from it in 32 bits.
+  struct Scale {
+    bool by_ratio = false;
+    std::optional<Vec> none;  // sRGB-encoded, over the base where a number has no place; without it the base alone
+  };
+  std::optional<Scale> scale;
   /// Linear, `share` of the way from `base`, not held to any range.
   Vec color(double value, const Vec& base) const;
 };
