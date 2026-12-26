@@ -141,10 +141,9 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
     FusedForm two = loop::fused_output(o);
-    two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    form(std::move(two), 1);
+    form(two, 1);
     for (auto cls : kClasses)
-      if (raster) form(raster_output(o, cls), 2);
+      if (raster && two.runs_on(cls)) form(raster_output(o, cls), 2);
   }
   if (codes)
     for (FusedForm& f : shutter_codes(r, with)) {
