@@ -141,3 +141,26 @@ def test_what_has_no_meaning_is_refused(ask):
         ask()
     with pytest.raises(TypeError):
         P.Rows.on(P.Sphere())
+
+
+@pytest.mark.parametrize("sliding", [False, True])
+def test_they_lie_on_a_mesh_by_samples(sliding, tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path))
+    x, y = (a.ravel() for a in np.meshgrid(np.linspace(-1, 1, 20), np.linspace(-1, 1, 20)))
+    at = lambda t: np.stack([x + .3 * t, y, .2 * np.sin(3 * x + 5 * t)], 1)  # noqa: E731
+    k = np.arange(19 * 20).reshape(19, 20)[:, :-1].ravel()
+    faces = np.concatenate([np.stack([k, k + 1, k + 21], 1), np.stack([k, k + 21, k + 20], 1)])
+    cloth = P.Mesh.from_samples(10, np.array([at(t / 10) for t in range(8)]), faces, sliding=sliding).shift(P.OUT)
+    rows = P.Rows.on(cloth, 50)
+    c = {c.name: k for k, c in enumerate(rows.table.columns)}
+    got = rows.table.samples[0].values
+    assert ("its speed" in c) == (not sliding)
+    places = got["its place"].reshape(8, 50, 3)
+    for t in (0, 5):
+        s = places[t]
+        np.testing.assert_allclose(s[:, 2], .2 * np.sin(3 * (s[:, 0] - .03 * t) + .5 * t), atol=4e-3)
+    np.testing.assert_allclose(places[:, :, 1], np.broadcast_to(places[0, :, 1], (8, 50)), atol=1e-4)  # each stays on its triangle
+    s = P.Scene()
+    s.add(cloth, P.Copies(P.Cone(.02, .1), rows))
+    s.wait(1)
+    s.to_wire()

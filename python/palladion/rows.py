@@ -240,6 +240,7 @@ class Rows:
     columns are in: the storyboard lists them, and nothing drawn depends on them. `rows["depth"]` names a column, for
     `scene.claim(..., about=rows["depth"])`."""
 
+    _rates = _RATES
     lies_on: tuple = ()  # the surfaces that its places are on (`on`)
 
     def __init__(self, count: int | None = None, *, numbers=None, source=None, unit=None, **columns):
@@ -357,7 +358,7 @@ class Rows:
         if both := [n for n in moved if n in arrays or n in self._formulas]:
             _refuse(f"Rows.from_samples: {both[0]!r} is among the samples and a column beside them.")
         moments, table, values = len(next(iter(moved.values()))), self.table, {}
-        rate_of = {of: name for name, of in _RATES.items() if name in moved and of in moved}
+        rate_of = {of: name for name, of in self._rates.items() if name in moved and of in moved}
         for name, a in moved.items():
             a = _formed("place" if rate_of.get("place") == name else name, a.reshape(moments, self.count, -1))
             if rate_of.get("turn") == name and moved["turn"].reshape(moments, self.count, -1).shape[2] == 1:

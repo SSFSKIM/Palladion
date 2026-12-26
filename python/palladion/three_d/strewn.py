@@ -7,13 +7,15 @@ is a formula: the place in the space of its part, and where that part is at each
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 from typing import NamedTuple
 
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Surface
+from palladion.core import Surface, shapes
 from palladion.core.lighting import _Start, _Unknown
+from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import call_site
 from palladion.mobject import at_line
 from palladion.mobject.bending import _cross, _dot, _inverse
@@ -389,8 +391,50 @@ def quaternion_of(x, y, z) -> tuple:
     return _unit(best)
 
 
+def _by_samples(part: _Part, triangle: np.ndarray, shares: np.ndarray, way: np.ndarray) -> tuple:
+    """Of places on a mesh whose points are data over time, in its own space, moments by rows by 3: where they are, how fast they
+    go there (None where it goes straight from one moment to the next), the normals, and the way across, laid by the triangle."""
+    shape, node = part.node.shape, part.node
+    c = shape.constant
+    tri = c.vertices[c.indices]  # which points
+    mine = tri[triangle]
+    name = np.arange(len(c.vertices)) if c.shares is None else c.shares  # whose normals are one
+    corner = name[c.indices].reshape(-1)
+    held = name[c.indices[triangle]]
+    mixed = lambda a: np.einsum("ni,nij->nj", shares, a[mine])  # noqa: E731
+    out: tuple = [], [], [], []
+    by = None
+    for sample in shape.samples:
+        m = shapes.moment(sample)
+        p = m["place"].astype(np.float64)
+        out[0].append(mixed(p))
+        if shape.carried and "speed" in m:
+            out[1].append(mixed(m["speed"]))
+        if "normal" in m:
+            out[2].append(mixed(m["normal"]))
+        else:
+            q = p[tri]
+            each = np.repeat(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), 3, 0)
+            n = np.stack([np.bincount(corner, each[:, k], len(c.vertices)) for k in range(3)], 1)
+            n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+            out[2].append(np.einsum("ni,nij->nj", shares, n[held]))
+        q = p[mine]
+        a, b = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+        if by is None:
+            aa, ab, bb, aw, bw = ((x * y).sum(1) for x, y in ((a, a), (a, b), (b, b), (a, way), (b, way)))
+            det = np.maximum(aa * bb - ab * ab, 1e-300)
+            by = ((aw * bb - bw * ab) / det)[:, None], ((bw * aa - aw * ab) / det)[:, None]
+        w = by[0] * a + by[1] * b
+        out[3].append(w / np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-300))
+    if len(out[1]) != len(out[0]):
+        out[1].clear()
+    return tuple(np.array(a, np.float32) if a else None for a in out)
+
+
 class OnRows(Rows):
     """What `Rows.on` gives."""
+
+    _rates = {"its speed": "its place"}
 
     def __init__(self, thing, count, *, gap, where, up, along, seed, source, unit, columns: dict):
         parts = _parts(thing)
@@ -415,7 +459,10 @@ class OnRows(Rows):
         normals /= np.where(long > 0, long, 1)
         if len(parts) > 1:
             ours["its part"] = d.part.astype(np.int32)
-        if any(not p.formula for p in parts):
+        sampled = None
+        if any(p.node.shape is not None for p in parts):
+            sampled = self._over_samples(thing, parts, d, first, places, normals, ways)
+        elif any(not p.formula for p in parts):
             ours |= {"its place": places, "its normal": normals, "its way": ways}
         if any(p.formula for p in parts):
             a, b = self._along_slopes(parts, d, uv, ways)
@@ -426,7 +473,31 @@ class OnRows(Rows):
         # A name that the author states is theirs; ours of that name is what theirs may read.
         given = {n if n not in columns else f"{n} of the thing": a for n, a in ours.items()}
         self._make(len(d.part), None, {**given, **made, **{n: (lambda r, n=n: getattr(r, f" {n}")) for n in _OURS if n not in columns}, **columns},
-                   None, source, unit)
+                   sampled, source, unit)
+
+    @staticmethod
+    def _over_samples(thing, parts, d: _Dealt, first, *still) -> tuple:
+        """The places, the speeds, the normals and the ways across at each moment of the samples, for `Rows._make`."""
+        moving = [k for k, p in enumerate(parts) if p.node.shape is not None]
+        node = parts[moving[0]].node
+        step, count = node.shape.step, len(node.shape.samples)
+        time = node.base("sample_time")
+        for k in moving[1:]:
+            n = parts[k].node
+            if (n.shape.step, len(n.shape.samples)) != (step, count) or n.base("sample_time") is not time and n.base("sample_time") != time:
+                _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): its parts are data over time with moments of their own each: make rows on each by itself.")
+        place, normal, way = (np.broadcast_to(a.astype(np.float32), (count, *a.shape)).copy() for a in still)
+        speed = None
+        for k in moving:
+            mine = np.flatnonzero(d.part == k)
+            if len(mine):
+                p, v, n, w = _by_samples(parts[k], d.triangle[mine] - first[k], d.shares[mine], still[2][mine])
+                place[:, mine], normal[:, mine], way[:, mine] = p, n, w
+                if v is not None:
+                    speed = np.zeros_like(place) if speed is None else speed
+                    speed[:, mine] = v
+        out = {"its place": place, "its normal": normal, "its way": way, **({} if speed is None else {"its speed": speed})}
+        return Fraction(FLICKS_PER_SECOND, step), out, None, node.read("sample_time")
 
     @staticmethod
     def _along_slopes(parts, d: _Dealt, uv, ways) -> tuple:

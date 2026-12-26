@@ -459,6 +459,31 @@ P.run(scene)
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
 
+### Strew things over a thing
+
+`P.Rows.on(thing, count)` gives rows that lie on a solid, a mesh, a model, a formula's surface or a group of them, and stay on it as it moves, grows, bends or changes shape: hair, scales, grass, trees, rivets, drops, lights, brush strokes.
+
+```python
+import palladion as P
+from palladion import expr as X
+
+scene = P.Scene()
+hill = P.ParametricSurface(lambda u, v: (u, v, .5 * X.sin(.9 * u + X.time()) * X.cos(.8 * v)), u_range=(-4, 4), v_range=(-3, 3), color=P.GREEN_E)
+trees = P.Rows.on(hill, 260, gap=.22, up=P.OUT, size=lambda r: r.size * (.7 + .6 * r.chance), where=lambda r: r.normal[2] > .85)
+wood = P.Copies(P.Cone(.08, .35, color=P.TEAL).shift(.17 * P.OUT), trees)
+ball = P.Sphere(radius=.7).move_to((0, 0, 1.8))
+hairs = P.Rows.on(ball, 9000, up=lambda r: r.normal + 1.1 * P.IN, tint=lambda r: P.interpolate_color(P.MAROON_A, P.MAROON_D, r.chance))
+fur = P.Copies(lambda r: P.Cone(.012, .24, color=r.tint).shift(.12 * P.OUT), hairs)
+scene.add(hill, wood, ball, fur)
+scene.play(ball.animate.shift(P.RIGHT), run_time=2)
+P.run(scene)
+```
+
+- **How many:** a count, or `gap=`, how near two may come, or both. A gap alone gives as many as fit. `where=` is a condition on the row, or a share from 0 to 1. Try a film with 300 and make it with 60,000: the first ones stay the same. `seed=` deals anew.
+- **How they stand:** along the normal, turned at random. `up=P.OUT` keeps trees upright on a slope, `up=lambda r: r.normal + P.IN` combs fur down, and `along=` says which way each one's x lies. What is copied stands on its own origin, so shift a cone up by half its height.
+- **What a row has:** `place`, `normal`, `turn`, `uv`, `chance` (its own number from 0 to 1), `size` (how much the thing has grown), and the thing's `value` and `color` there. State one of them and it takes the place of ours: `place=lambda r: r.place + .02 * r.normal`.
+- **They go by the thing alone:** add both to the scene and move the thing. They lie on it as it stands at that line, so make the rows after it has its shape.
+
 ### Bend all of it at once
 
 `town.bent_by(f, stiff=[...])` bends whatever a group holds. `f(x, y, z)` gives the place where what is at x, y, z goes; say it once, and ground, houses, trees and signs follow:
