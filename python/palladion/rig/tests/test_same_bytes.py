@@ -37,6 +37,12 @@ one = film("a lit head that turns", turning)
 one[1].play(P.Act(turning, {.3: {"happy": 1, "turn": 1.5}, .8: {"angry": 1, "turn": -.4, "nod": -.1}}))
 written(one)
 
+# The tip of a nose that nobody says is looked for between an eye and the mouth, and this view shows two eyes, one higher than the other.
+eyes = {"right": ((.12, .05), (.3, .24)), "left": ((.62, .22), (.2, .24))}
+aslant = P.Face(P.Ellipse(width=2, height=2.6, fill_color="#eab38a", fill_opacity=1, stroke_width=0), eyes=eyes, brows={s: [(x + .1 * k, y + .25) for k in range(-2, 3)][::way] for (s, ((x, y), _)), way in zip(eyes.items(), (1, -1))},
+                mouth=[(.25, -.45), (.45, -.5), (.62, -.45)], view=1.05)
+written(film("a nose that is looked for", P.Head(aslant, view(1.55)).set(turn=1.2)))
+
 # A woman drawn from three quarters and from the side: her cheek becomes the line of her nose, lips and jaw, an ear and a lock are gone or go on.
 woman = P.Head(art.view(45), art.view(90), mirrored=False).set(turn=.8)
 profile = film("a head goes over into its profile", woman)
@@ -72,8 +78,7 @@ def test_a_film_is_the_same_bytes_in_every_process() -> None:
         assert p.returncode == 0, err[-2000:]
         return out.splitlines()
 
-    # Not by 4 or 16 threads: how two drawings lie on each other (`morph.laid`) is another in its last digits then.
-    said = [says(p) for p in [process(seed, threads) for seed, threads in ((1, 1), (2, 7), (3, 2), (4, 1), (5, 1), (6, 3))]]
-    assert len(said[0]) == 6
+    said = [says(p) for p in [process(seed, threads) for seed, threads in ((1, 1), (2, 7), (3, 2), (4, 4), (5, 16), (6, 3))]]
+    assert len(said[0]) == 7
     for films in zip(*said, strict=True):
         assert len(set(films)) == 1, films

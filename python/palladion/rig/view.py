@@ -367,8 +367,8 @@ class View:
 
     def feature_by(self, whose: str, k: int) -> tuple[np.ndarray, list[Pair]]:
         """What moves the points of a feature's piece, and by which values. Where a view beside it has the same piece it goes into that one's shape, of a mouth
-        that is seen from the side into the half of it. Else it goes with the skin that it lies on, where there is some, and out of sight where that view has none
-        of all the feature."""
+        that is seen from the side into the half of it. Else it goes with the skin that it lies on, where both have some, and where that view has none of all the
+        feature it is gone before the two change."""
         (_, verbs, matrix, rest, name), live = self.pieces[whose][k], self.live[whose]
         if name == CUT:
             of = ENDS if self.features.opens is None else OPENS
@@ -408,7 +408,7 @@ class View:
                 add(side, False, whose, live, -own[edge][:, live])
             else:
                 all_ = None  # the places that say how all of it goes with the skin, where that is one way
-                if whose == "mouth" and not its.features.pieces:  # it goes out of sight past the edge of the face, where its front is
+                if whose == "mouth" and theirs not in its.pieces:  # it goes out of sight past the edge of the face, where its front is
                     front = self.along("mouth inside").at_the(.5) if self.features.aside else slice(None)
                     _, inner, middle, at, _ = self.piece_of("mouth", "mouth inside")
                     all_ = inner, at, front
@@ -420,7 +420,7 @@ class View:
                         flat *= np.clip(np.minimum(i, OPENING.stop - OPENING.start - 1 - i) / 3, 0, 1)[:, None]
                     columns.append(flat)
                     values += [self._part_of("shut", side, what_, c) for what_, those in ((whose, live), (None, (0, 1))) for c in those]
-                elif whose != "mouth" and (its.features.aside or not its.features.pieces):  # on the far side of the face: it gets narrower and has no width where that comes
+                elif whose != "mouth" and (its.features.aside or theirs not in its.pieces):  # on the far side of the face: it gets narrower and has no width where that comes
                     of = whose.removesuffix(" look")
                     _, white, middle, at, _ = self.pieces[of][0]  # all of an eye together, to the middle of its white
                     all_ = white, at, slice(None)
@@ -635,33 +635,35 @@ class View:
     def moved(self, path) -> np.ndarray:
         """`Posed._moved`: a path that is drawn by itself goes to its like in the view beside, and an ear behind the cheek, which where they lie does not say. So it
         is read by what bends the path itself."""
-        node = path.node
+        node, shape = path.node, next(shape for h, shape, *_ in self.art[path._bent.how[1]] if h is path)
         outline = np.asarray(node.terms[0][0], float)
         goes = sum((np.asarray(m, float) @ now(values, f"where {path!r} is").reshape(-1, 2) for m, values in node.terms[1:]), np.zeros_like(outline))
-        return as_drawn(path._pts[:, :2], node.verbs, node.pieces, outline, goes)
+        return as_drawn(path._pts[:, :2], shape, outline, goes)
 
 
-def as_drawn(points: np.ndarray, verbs, pieces: np.ndarray, outline: np.ndarray, goes: np.ndarray) -> np.ndarray:
-    """How far the `points` of curves go, four each, of which every one was cut into so many `pieces` in the `outline` with these `verbs`, whose points go `goes`. A
-    handle goes as that of the piece at its end does, which is the shorter the shorter the piece is."""
-    pieces = np.asarray(pieces, int)
-    four, last = _four(verbs).reshape(-1, 4), np.cumsum(pieces) - 1
-    first = last - pieces + 1
+def as_drawn(points: np.ndarray, shape: Bendable, outline: np.ndarray, goes: np.ndarray) -> np.ndarray:
+    """How far the `points` of curves go, four each, that were cut as `shape` into an `outline` whose points go `goes`: the ends as that has them, and the handles so
+    that the curve is as near to all of its pieces as one can be."""
+    pieces, four = np.asarray(shape.pieces, int), _four(shape.verbs).reshape(-1, 4)
+    last = np.cumsum(pieces) - 1
+    first, of = last - pieces + 1, np.repeat(np.arange(len(pieces)), pieces)
+    s = np.linspace(0, 1, 8)[1:-1]
+    basis = lambda t: np.stack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3], -1)  # noqa: E731
+    a, b = shape.cuts.T
+    on, wide = basis(a[:, None] + s * (b - a)[:, None]), (b - a)[:, None, None]  # places on each piece, along the curve it is of
+    ends = np.stack([goes[four[first, 0]], goes[four[last, 3]]], 1)
+    left = basis(s) @ goes[four] - on[:, :, [0, 3]] @ ends[of]
+    normal, right = np.zeros((len(pieces), 2, 2)), np.zeros((len(pieces), 2, 2))
+    inner = on[:, :, 1:3]
+    np.add.at(normal, of, wide * inner.transpose(0, 2, 1) @ inner)
+    np.add.at(right, of, wide * inner.transpose(0, 2, 1) @ left)
+    out = np.concatenate([ends[:, :1], np.linalg.solve(normal, right), ends[:, 1:]], axis=1)
     quads = np.asarray(points, float).reshape(-1, 4, 2)
     if len(quads) == len(pieces):
-        of = np.arange(len(quads))
-    else:  # one that only closes the outline may be in the one and not in the other
-        ends = np.concatenate([outline[four[first, 0]], outline[four[last, 3]]], axis=1)
-        of = np.array([np.abs(ends - (*q[0], *q[3])).sum(1).argmin() for q in quads])
-    out = np.empty_like(quads)
-    for (a, b, c), piece in (((0, 0, 1), four[first[of]]), ((3, 3, 2), four[last[of]])):
-        at, inner = piece[:, a], piece[:, c]
-        way = quads[:, c] - quads[:, b]
-        long = np.maximum((way ** 2).sum(1), 1e-300)
-        share = np.clip(((outline[inner] - outline[at]) * way).sum(1) / long, 1e-3, 1)  # how much of the curve the piece is
-        out[:, a] = goes[at]
-        out[:, c] = goes[at] + (goes[inner] - goes[at]) / share[:, None]
-    return out.reshape(-1, 2)
+        return out.reshape(-1, 2)
+    # One that only closes the outline may be in the one and not in the other.
+    at = np.concatenate([outline[four[first, 0]], outline[four[last, 3]]], axis=1)
+    return out[[int(np.abs(at - (*q[0], *q[3])).sum(1).argmin()) for q in quads]].reshape(-1, 2)
 
 
 def _sum(row: np.ndarray, values: Sequence[tuple], i: int):

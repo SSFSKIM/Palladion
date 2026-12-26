@@ -22,7 +22,7 @@ from palladion.rig.reads import now
 from palladion.runner.measure import DaemonMeasure
 
 from . import test_meets
-from .test_meets import outline, within
+from .test_meets import within
 from .test_turnaround import view
 
 SCENES = Path(__file__).parents[4] / "perf/tools/rigs"
@@ -140,7 +140,8 @@ def test_the_edge_of_a_face_is_one_line_and_opens_with_its_lips(face) -> None:
         v = h.views[int(np.argmin([abs((s.at - math.radians(degrees) + math.pi) % (2 * math.pi) - math.pi) for s in h._sides]))]
         skin, r = [(h_, shape) for h_, shape, *_ in v._as.art[v._on_skin]], v.form.radii[0]
         lies = [dense(h_) for h_, _ in skin]
-        edge = lies[max(range(len(skin)), key=lambda i: np.prod(np.ptp(skin[i][1].points, axis=0)))]
+        head = max(range(len(skin)), key=lambda i: np.prod(np.ptp(skin[i][1].points, axis=0)))
+        edge = lies[head]
         off = lambda q: float(np.linalg.norm(edge - q, axis=1).min()) / r  # noqa: E731
         for k, (h_, verbs, _, rest, name) in enumerate(v._as.pieces.get("mouth", ())):
             if v._lips is not None and name in ("mouth inside", CUT):  # the lips' fronts are on the edge, and the line along each ends there
@@ -149,7 +150,9 @@ def test_the_edge_of_a_face_is_one_line_and_opens_with_its_lips(face) -> None:
                 far = max(map(off, p[[6, 7] if name == CUT else v._as.along(name).at_the(.5)]))
                 if far > ENDS_ON:
                     wrong.append(f"{degrees} degrees: {name} is {far:.3f} off the edge of the face")
-        for (h_, shape), p in zip(skin, lies):
+        for n, ((h_, shape), p) in enumerate(zip(skin, lies)):
+            if n < head and within(p, edge).all():  # an ear that has gone behind the face
+                continue
             if (wide := sliver(all_along(shape.verbs, shape.points), p)) is not None and max(map(off, p)) > ENDS_ON:
                 wrong.append(f"{degrees} degrees: a part of the skin is {wide:.2f} as wide as it was drawn")
         for whose, them in v._as.pieces.items():
@@ -160,9 +163,9 @@ def test_the_edge_of_a_face_is_one_line_and_opens_with_its_lips(face) -> None:
 
 
 def dense(h_) -> np.ndarray:
-    """Places all along a path as it is now."""
-    t, p = np.linspace(0, 1, 24)[:, None], outline(h_).reshape(-1, 4, 2)
-    return np.concatenate([(1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * c + t ** 3 * d for a, b, c, d in p])
+    """Places all along a path as it is drawn now, in the coordinates of its view."""
+    p = sum(np.asarray(m, float) @ now([1.0 * v for v in by], "a head").reshape(-1, 2) for m, by in h_.node.terms)
+    return all_along(h_.node.verbs, p) @ h_._bent.M.T + h_._bent.t
 
 
 def sliver(was: np.ndarray, now_: np.ndarray) -> float | None:

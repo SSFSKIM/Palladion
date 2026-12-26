@@ -38,7 +38,7 @@ from palladion.mobject.values import fold
 from palladion.mobject.vmobject import VMobject
 from palladion.timeline.stepped import Stepped
 
-from .bend import TOLERANCE, Bendable, bendables, cubics, widths_cut
+from .bend import TOLERANCE, Bendable, bendables, cubics
 from .expressions import EXPRESSIONS
 from .face import BACK, BROWS, EYES, Drawn, Features, Ink, Line, Piece
 from .form import Alike, Form, Turn, _none, leaning
