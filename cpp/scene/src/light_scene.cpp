@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <future>
@@ -121,7 +122,12 @@ struct LightScenes::Impl {
     constexpr double kFar = std::numeric_limits<double>::infinity();
     const OpenedScene::Impl& o = scene->impl();
     const std::int64_t t0 = o.evaluator->step_times(from, shutter).front(), t1 = o.evaluator->step_times(to, shutter).front();
-    std::optional<eval::EvaluatedScene> then;  // at t0, for the box of what has another shape at another time
+    // The scene at three instants of the span, for the box of what has another shape at another time.
+    std::array<std::optional<eval::EvaluatedScene>, 3> then;
+    const auto box_at = [&](std::uint32_t node, std::size_t k) {
+      if (!then[k]) then[k] = o.e->evaluate(t0 + (t1 - t0) / 2 * std::int64_t(k));
+      return then[k]->nodes[node].local_bounds;
+    };
     auto out = std::make_shared<Strays>();
     for (const Mover& m : movers) {
       if (!within(m.any, t0, t1)) continue;
@@ -129,6 +135,7 @@ struct LightScenes::Impl {
       eval::Seen seen{m.node};
       Strays::One one{m.node, p.entity, m.lamp, kFar, {}, {}};
       eval::Bounds box;
+      bool bends = false;
       if (m.lamp) {
         // Its corners and what lies one length before it, since a turn moves its light too. Of one far away its direction alone.
         seen.turned_alone = p.light == schema::LightKind::Directional;
@@ -137,20 +144,32 @@ struct LightScenes::Impl {
       } else if (p.copied >= 0) {
         one.why = "how far its copies go is not known";
       } else if (within(m.shape, t0, t1)) {
-        one.why = "its shape changes";
+        // Seen at three instants alone, which is a figure and no proof: what changes its shape faster than that and back is small beside it.
+        bends = true;
+        for (std::size_t k = 0; k < then.size(); ++k)
+          if (const eval::Bounds b = box_at(m.node, k); !b.empty())
+            for (std::size_t j = 0; j < 3; ++j) box.min[j] = std::min(box.min[j], b.min[j]), box.max[j] = std::max(box.max[j], b.max[j]);
+        if (box.empty()) one.why = "its shape changes";
       } else if (!m.shape.always && m.shape.at.empty()) {
         box = o.resident.nodes[m.node].local_bounds;
       } else {
-        if (!then) then = o.e->evaluate(t0);
-        box = then->nodes[m.node].local_bounds;
+        box = box_at(m.node, 0);
       }
       if (one.why.empty()) {
         const eval::Goes g = over.goes(seen, box, t0, t1, std::uint32_t(std::clamp<std::int64_t>((to - from) / 2, kParts / 2, kParts)));
-        if (!g.present || (g.does == eval::Does::Rests && g.always)) continue;
+        if (!g.present || (!bends && g.does == eval::Does::Rests && g.always)) continue;
         one.why = g.why;
         if (g.does != eval::Does::Unknown) {
           one.box = seen.turned_alone ? eval::Bounds{} : g.box;
           one.astray = g.astray;
+          if (bends) {
+            // A point of it may be anywhere that it reaches: as far from another as its box is long.
+            const auto at = over.places(seen, t0, t0);
+            const eval::Bounds whole = at ? eval::held(*at, box) : g.box;
+            double square = 0;
+            for (std::size_t j = 0; j < 3; ++j) square += (whole.max[j] - whole.min[j]) * (whole.max[j] - whole.min[j]);
+            one.astray += std::sqrt(square), one.why = "its shape changes";
+          }
           if (!g.always) {
             // All that it reached lies as near as it ever goes to a place where one end shows it, if one alone does. If both do, it was gone
             // in between, and if none does, it was there.
