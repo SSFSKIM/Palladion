@@ -14,6 +14,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/light/lamps.h"
+#include "palladion/render/rays/met.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
@@ -66,18 +67,6 @@ static_assert(sizeof(ShowPush) == shaders::push::traced_show::g::size && sizeof(
 view3d::Takes taken_by(const scene::Scene3& s) {
   return view3d::takes_of(s, [](const scene::Draw3&) { return true; });
 }
-// Which work's values some copies have of their own look, each once, in the order of the draws.
-std::vector<std::shared_ptr<const eval::RowWork>> looks_of(const scene::Scene3& s) {
-  std::vector<std::shared_ptr<const eval::RowWork>> out;
-  for (const auto& placed : s.runs)
-    for (const scene::Draw3& draw : placed.run->draws)
-      if (draw.copied && draw.copied->looks && std::ranges::find(out, draw.copied->looks->hash, [](const auto& w) { return w->hash; }) == out.end()) out.push_back(draw.copied->looks);
-  return out;
-}
-// met.slang's, after a copied draw's Chunk.
-struct OwnLook {
-  U first = 0, rows = 1, work = ~0u, own[4] = {~0u, ~0u, ~0u, ~0u};
-};
 bool shows_some(const scene::Scene3& s) {
   return std::ranges::any_of(s.runs, [](const auto& p) { return p.run->display; });
 }
@@ -131,7 +120,7 @@ Places places(const Node& n, const view3d::FrameData& view) {
   p.bytes = even(p.lobes + light::lobe_table().size_bytes());
   if (n.params[kThrough].hash != ir::Hash{}) p.takes = p.bytes, p.bytes = even(p.bytes + taken_by(s).bytes());
   if (const std::size_t words = reach_of(s).size()) p.reach = p.bytes, p.bytes = even(p.bytes + words * sizeof(U));
-  p.things = p.bytes, p.bytes += 4 * sizeof(U) * s.draw_count + (sizeof(view3d::abi::Chunk) + sizeof(OwnLook)) * view.view3d.list->copied.size();  // no draw is after two others
+  p.things = p.bytes, p.bytes += rays::met::bytes(view);
   return p;
 }
 
@@ -220,43 +209,7 @@ void put(const CpuContext& c) {
   if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
   if (const auto reach = reach_of(s); !reach.empty()) std::memcpy(to + at.reach, reach.data(), reach.size() * sizeof(U)), f.reach = U(at.reach / 4);
   f.things = U(at.things / 4);
-  std::vector<U> things(3 * std::size_t(s.draw_count));
-  const auto& next = regions::FrameContext::from(c.frame).producers.rays->scenes.at(0)->next;
-  const auto& first = view.triangle_ids().first;
-  std::vector<std::uint8_t> follows(s.draw_count);
-  for (const U k : next)
-    if (k < s.draw_count) follows[k] = 1;
-  for (U i = 0; i < s.draw_count; ++i) {
-    things[3 * i] = i < first.size() ? first[i] : 0, things[3 * i + 2] = U(things.size());
-    if (!follows[i])
-      for (U k = next.at(i); k < s.draw_count; k = next[k]) things.push_back(k);
-  }
-  const auto looks = looks_of(s);
-  if (!view.view3d.list->copied.empty())
-    for (const auto& copied : view3d::Copies::of_frame(c.frame, view).draws) {
-      auto chunk = copied.draw.chunk;
-      const auto& list = *view.view3d.list;
-      chunk.looks = (U(std::ranges::upper_bound(list.runs, chunk.draw) - list.runs.begin()) - 1) << view3d::abi::kRunFrom | list.flags[chunk.draw];
-      things.at(3 * std::size_t(chunk.draw) + 1) = U(things.size());
-      const auto put_words = [&](const auto& of) {
-        const std::size_t from = things.size();
-        things.resize(from + sizeof of / sizeof(U));
-        std::memcpy(things.data() + from, &of, sizeof of);
-      };
-      put_words(chunk);
-      OwnLook own;
-      const scene::Copied& as = *s.draw(chunk.draw).copied;
-      const auto& instances = regions::FrameContext::from(c.frame).producers.rays->scenes.at(0)->copies;
-      if (const auto first = std::ranges::find(instances, chunk.draw, [](const rays::CopiesOf& o) { return o.index & 0xffffff; }); as.looks && first != instances.end()) {
-        own.first = first->first, own.rows = first->rows;
-        own.work = U(std::ranges::find(looks, as.looks->hash, [](const auto& w) { return w->hash; }) - looks.begin());
-        const rows::Layout of = rows::layout_of(*as.looks);
-        for (std::size_t k = 0; k < as.own.size(); ++k)
-          if (as.own[k] != ~0u) own.own[k] = U(of.kept.at(as.own[k]));
-      }
-      put_words(own);
-    }
-  if (things.size() * sizeof(U) > at.bytes - at.things) throw std::logic_error("all the light: more draws than it has room for");
+  const std::vector<U> things = rays::met::things(c.frame, view, *regions::FrameContext::from(c.frame).producers.rays->scenes.at(0));
   std::memcpy(to + at.things, things.data(), things.size() * 4);
   std::memcpy(to, &f, sizeof f);
 }
@@ -372,8 +325,8 @@ NodeRef add_view(GraphBuilder& b, const scene::FrameDescription& d, const Things
   const U all = std::max(samples, 4u) * kRows, each = units_each(width, height), steps = U(scene::scene3_steps(d));
   const bool shown = shows_some(*d.scene3);
   const ir::Hash through = taken_by(*d.scene3).hash;
-  std::vector<Input> rows, before;
-  for (const auto& w : looks_of(*d.scene3)) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  const std::vector<Input> rows = rays::met::add_looks(b, *d.scene3);
+  std::vector<Input> before;
   for (U first = 0, k = 0; first < all && k < std::max(sums, 1u); first += each, ++k)
     before = {Input::of(b.add(kLightSum,
                               {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(steps / 2), Value::of(through), Value::boolean(shown), Value::u32(first), Value::u32(std::min(each, all - first))},

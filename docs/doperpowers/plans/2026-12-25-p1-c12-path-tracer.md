@@ -1,6 +1,6 @@
 # The path tracer in the engine: thin and right first, then a third of a second a frame
 
-> Leaf plan of `C12` ([below-package design](../specs/2026-12-11-below-package-design.md), 4.13; `B12`, `B14`). Led by `C12-film-light`. Asked for by the owner (2026-12-25), cut in two steps by Palladion-advisor, agreed by palladion-e4. What is known of speed and picture is in [study 11](../ledgers/2026-12-25-film-light-study.md). Status: step one started 2026-12-25, on the 51st's line with `c5/surface-light-52`.
+> Leaf plan of `C12` ([below-package design](../specs/2026-12-11-below-package-design.md), 4.13; `B12`, `B14`). Led by `C12-film-light`. Asked for by the owner (2026-12-25), cut in two steps by Palladion-advisor, agreed by palladion-e4. What is known of speed and picture is in [study 11](../ledgers/2026-12-25-film-light-study.md). Status: step one runs from the command line for pictures (2026-12-26), for the 52nd.
 
 **What for.** All the light, followed to its end, drawn from an ordinary package. It proves the core on frames of seconds and minutes before the interfaces are published, it is the engine's highest level of light, and what is learned from it becomes the fast form.
 
@@ -37,15 +37,38 @@ The loop's own next row, "What many frames read is made ahead of them, by work o
 
 **From the command line** as `palladion frame|sheet|render|storyboard|keys … --light all [--light-samples N]` (1,024 where nothing is said). It is the frame loop's alone and has no stand-in: what can't be followed fails the job with `ALL_LIGHT_UNSUPPORTED` and names everything in the frame that stands in the way. Fills are left out. The sample count is in the picture's key and in no product's, so more samples go on from where fewer ended.
 
-**What is refused** (2026-12-26), with how many of the wide set's twelve films have it at all in the frames tried: **REFUSED_TABLE**
+**What is refused, and what comes next** (2026-12-26). The wide set's twelve films, built on the 52nd's schema and asked for at frames 60, 200, 240 and 400: two are drawn. Ten are refused in every frame tried, all for one thing alone, *a surface with a shader of the package*. So that comes next; cards, text in the world and mist, which were to come first, stand in the way of none of those frames. It needs the work cut into waves: trace, then each author's shader over its hits, then scatter, with the kernels that the view's surfaces run today (`engine.materials`), whose points are told the camera's line of sight and have to take a ray's own.
+
+| Refused by name | Where it stands in the way |
+|---|---|
+| a surface with a shader of the package | 10 of the 12 films |
+| light or mist in the air | `church_window`, `street_lamps` |
+| lines on a surface | `ripple` |
+| drawings or text on cards in the world; layers in the world | none of those tried |
+| a sky that is a picture; a surface that changes its shape while the shutter is open; a lamp that stands in a thing beside more than 64 lamps | none of those tried |
+| clear solids that bend light | not in the schema yet: they come with `scratch/clear-solids`' form |
+
+Copies that have a colour, a finish or a glow of their own are met with it, by the path tracer and the mirrored rays alike (`rays/met.h`, `met.slang`): the paper dragon of the wide set showed that both gave every copy the first one's.
 
 **How many samples** an author never states. The frame ends where the error it states, seen through the look and at the size of the picture, is under what an eye finds; that error is itself a function of package and time, so the bytes stay the same. Step one takes a count; the rule comes with slice 2's sums, each of which reads the one before.
 
 **Slices**
-1. The two kinds and their kernel on Vulkan; a program that draws a package's frame; `classroom` against `C9`.
-2. Each sum by itself: stop, go on, an edit in between, the same bytes; the longest dispatch and submission by timestamps, L4.
-3. The shutter (8 moments), a moving label, a camera that moves; `gearbox`, `diorama`; the pictures for the owner.
-4. Asked for from the command line as `--shutter-angle` is: a picture first, then a film. Metal after `c5/lit-metal-sky`.
+1. *Done.* The two kinds and their kernel on Vulkan; a program that draws a package's frame (`pld-traced-frames`); `classroom` against `C9`: over 43,200 pixels, 480x270 and 16,384 samples, squares of 8x8 pixels differ by .64 codes rms, 1.96 at the 99th percentile and 2.57 at most; the mean by .54, of which `C9` states .33 as its own look's.
+2. *Done.* Each sum by itself: the same bytes in one work or in parts, at every window tried, on a poisoned store, with an edit in between, stopped and gone on from (`TracedFrames.TheSameBytesHoweverASumIsMade`; the loop's rules in `trace_test.cpp`, `*Sum*`). A part's length on an L4 below.
+3. The shutter, a moving label, a camera that moves; `gearbox`, `diorama`: *drawn and looked at*; the pictures go to the owner through Palladion-advisor.
+4. From the command line: *pictures done*. A film next: chunks, the runner's flags, `master`. Metal after `c5/lit-metal-sky`.
+
+**Times on an L4** (`palladion-l4`, alone under `~/locks/measure` with `mark.sh --guard`, 1920x1080, 1,024 samples a pixel, one still; clock and power are means while the card was busy; the scene's structures and the read-back are in the time):
+
+| Sums a part | classroom | gearbox | diorama |
+|---|---|---|---|
+| 4 | 16.3 s (1,651 MHz, 70.5 W) | | |
+| 8 | 14.7 s (1,566 MHz, 71.5 W) | 11.9 s (1,626 MHz, 72.1 W) | 8.5 s (1,658 MHz, 70.6 W) |
+| **16** | 14.4 s (1,515 MHz, 71.6 W) | 11.3 s (1,578 MHz, 70.9 W) | 7.3 s (1,537 MHz, 69.2 W) |
+| 32 | 14.2 s (1,535 MHz, 71.7 W) | 11.3 s (1,572 MHz, 71.5 W) | 7.2 s (1,482 MHz, 71.0 W) |
+| 64 | 13.4 s (1,563 MHz, 71.1 W) | | |
+
+A frame is 2,048 sums there, so one is 4 to 7 ms, and a part of 16 is 60 to 120 ms: that is what an edit waits for. It is what the engine takes.
 
 ## Step two: the study's form on the same kernels
 

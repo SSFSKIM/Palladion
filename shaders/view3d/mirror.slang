@@ -35,6 +35,7 @@
 #define MET_WORDS words()
 #define MET_THINGS g.frame->things
 #define MET_TAKES g.frame->takes
+#define MET_ROWS table()->rows
 #include "view3d/met.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
@@ -98,6 +99,7 @@ struct MirrorTable {
     uint4* materialRest;
     DescriptorHandle<Texture2D<uint4>> materialFirst;
     uint materialRoom, none;
+    uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
 };
 struct Mirror {
     MirrorFrame* frame;
