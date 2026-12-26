@@ -924,3 +924,26 @@ def test_what_is_in_a_turned_hand_far_from_the_middle_of_a_scene_is_taken_where_
     assert gone[round(1.7 * FPS):round(2.55 * FPS)].max() < .012, gone.round(3)  # she holds it still, and it is as still as he takes it
     assert gone.max() < .08, ' '.join(f'{v:.3f}' for v in gone)
     assert np.allclose(p[-1], far + (-.15, -.6, 1.3), atol=1e-2)
+
+
+def test_what_is_only_planned_or_posed_leaves_a_hold_as_it_is(file):
+    top, made = 1.0, []
+    for plans in (False, True):
+        s, girl, ball = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Sphere(radius=.035).move_to((-.2, -.42, top + .035))
+        s.add(girl, P.Box(1.6, .7, .04).move_to((0, -.6, top - .02)), ball)
+        s.play(P.Act(girl, {.9: {"right hand": {"at": ball, "holds": ball}}}))
+        if plans:  # not played
+            girl.set_pose({"jawOpen": .1})
+            P.Act(girl, {.5: {"right hand": {"at": (-.2, -.4, top + .3)}}, 1.0: {"right hand": {"at": (-.1, -.42, top + .035), "holds": None}}})
+        s.play(P.Act(girl, {.8: {"right hand": {"at": (-.2, -.4, top + .3)}}}))
+        made.append(_closed(girl))
+    assert np.allclose(*made)
+    girl.set_pose({"right hand": {"at": (-.1, -.4, top + .2), "holds": None}})
+    assert not np.any(np.abs(_closed(girl)) > 1e-9) and girl._starts([])["right hand", ("fitted",)] == 0
+
+
+def test_what_only_seems_near_is_not_in_a_hands_way(file):
+    s, girl, ball = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Sphere(radius=.035).move_to((-.2, -.4, 1.2))
+    s.add(girl, ball, P.Box(6, .1, .1).rotate(.785, axis=P.OUT).move_to((-.2, 1.1, 1.2)))
+    s.play(P.Act(girl, {.9: {"right hand": {"at": ball, "holds": ball}}}))
+    assert min(_closed(girl)) > .1
