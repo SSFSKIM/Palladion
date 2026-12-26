@@ -99,7 +99,7 @@ std::array<double, 4> SurfaceImage::at(double u, double v) const {
       for (std::size_t k = 0; k < 256; ++k) a[k] = decode(double(k) / 255);
       return a;
     }();
-    if (kind == Kind::Color || kind == Kind::Emission) return {light[t[0]], light[t[1]], light[t[2]], t[3] / 255.0};
+    if (kind == Kind::Color || kind == Kind::Emission || kind == Kind::ThroughColor) return {light[t[0]], light[t[1]], light[t[2]], t[3] / 255.0};
     if (kind != Kind::Normal) return {t[0] / 255.0, t[1] / 255.0, t[2] / 255.0, t[3] / 255.0};
     const Vec n = unit({t[0] / 127.5 - 1, t[1] / 127.5 - 1, t[2] / 127.5 - 1});  // of odd parts of 255: never of no length
     return {n.x, n.y, n.z, 1};
@@ -484,6 +484,7 @@ struct Stage::Spot {
   double nv = 0;  // n·v, at least kLeastFacing
   Vec from;     // `v` where the mirrored lobe is sampled from: above the surface
   Vec f0, matte;
+  Vec through;     // `matte` for what falls on the other side of a sheet
   Vec bounce;      // B(v)
   const Lobe* kept = nullptr;
   std::optional<Lobe> own;  // or one of its own
@@ -825,6 +826,12 @@ Vec Stage::gathered(const Spot& from, const Vec& along, double density, const Po
     if (!any) return light + left * world_.sky.from(s.frame.out(l));
     if (display) return light + left * y.color / world_.camera.exposure();  // white at 1 after the exposure
     light += left * y.emission * glows;
+    if (largest(y.through) > 0) {  // on by one of a sheet's sides, about as often as each sends
+      const double past = largest(y.through) / (largest(y.through) + largest(y.matte) + largest(y.f0));
+      const bool other = point.pair(k++).a < past;
+      left = left / (other ? past : 1 - past);
+      if (other) y = other_side(y);
+    }
     if (!world_.lamps.empty()) {
       const Vec mirrored = y.lobe().direction(y.from, point.pair(k++));
       const double by = y.lobe().density(y.from, mirrored);
@@ -864,6 +871,11 @@ Vec Stage::gathered(const Spot& from, const Vec& along, double density, const Po
 
 Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Search& search, int steps) const {
   Vec out;
+  if (largest(s.through) > 0) {
+    Search plain;
+    plain.ways = search.ways, plain.parted = search.parted;
+    out += shade(other_side(s), point, k + 4096, plain, steps);
+  }
   const std::uint32_t even_pair = k++, mirrored_pair = k++;
   if (!world_.lamps.empty()) {
     const Vec way = s.lobe().direction(s.from, point.pair(mirrored_pair, 0, search.ways));
@@ -1045,7 +1057,8 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   s.eye = eye, s.body = hit.body, s.at = p + g * (1e-9 * (1 + largest(p))), s.g = g, s.kept = lobes_[hit.body].get();
   s.color = body.palette ? body.palette->color(value, body.color) : shape.colors.empty() ? body.color : body.color * mixed(shape.colors);
   s.emission = body.emission;
-  double metalness = body.metalness;
+  double metalness = body.metalness, through = std::clamp(body.through, 0.0, 1.0);
+  Vec past = held(body.through_color);
   for (const SurfaceImage& i : body.images) {
     using Kind = SurfaceImage::Kind;
     if (i.kind == Kind::Cut || i.kind == Kind::Normal) continue;
@@ -1054,6 +1067,8 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
     else if (i.kind == Kind::Emission) s.emission = s.emission * Vec{t[0], t[1], t[2]};
     else if (i.kind == Kind::Occlusion) s.shaded = 1 - i.strength * (1 - t[0]);
     else if (i.kind == Kind::MetalRoughness) s.own.emplace(std::clamp(body.roughness * t[1], 0.0, 1.0), *widths_), metalness *= t[2];
+    else if (i.kind == Kind::Through) through *= t[3];
+    else if (i.kind == Kind::ThroughColor) past = past * Vec{t[0], t[1], t[2]};
   }
   if (body.lines)
     if (const double ink = inked(body, hit, eye); ink > 0) {
@@ -1063,7 +1078,13 @@ Stage::Spot Stage::spot(const Meeting& hit, const Vec& v, const Eye& eye) const 
   // The matte part alone takes it as stated: brighter than white, or outside sRGB's primaries (made_of).
   if (body.display_referred) s.color = held(s.color);
   s.emission = {std::max(s.emission.x, 0.0), std::max(s.emission.y, 0.0), std::max(s.emission.z, 0.0)};
-  if (!body.display_referred) made_of(s, n, v, std::clamp(metalness, 0.0, 1.0));
+  if (body.display_referred) return s;
+  made_of(s, n, v, std::clamp(metalness, 0.0, 1.0));
+  if (through > 0 && world_.surfaces != Surfaces::Mirror) {
+    const double even = through * (1 - std::clamp(metalness, 0.0, 1.0));
+    s.through = (body.through_own ? past * s.color : past) * (world_.surfaces == Surfaces::Matte ? Vec{1, 1, 1} * through : not_mirrored(s) * even);
+    s.matte = s.matte * (1 - through);
+  }
   return s;
 }
 
@@ -1075,6 +1096,20 @@ Stage::Spot Stage::spot(const Card& card, const Vec& at, const Vec& color, const
   return s;
 }
 
+Vec Stage::not_mirrored(const Spot& s) {
+  const Vec one{1, 1, 1};
+  const Lobe::Sent sent = s.lobe().sent(s.nv);
+  return one - (s.f0 * (sent.all - sent.edge) + one * sent.edge);
+}
+
+Stage::Spot Stage::other_side(const Spot& s) const {
+  Spot o = s;
+  o.at = s.at - s.g * (2e-9 * (1 + largest(s.at))), o.g = -s.g, o.frame = Frame(-s.frame.z);
+  o.v = o.from = {0, 0, 1}, o.nv = 1;
+  o.matte = s.through, o.through = o.f0 = o.bounce = o.emission = {};
+  return o;
+}
+
 void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness) const {
   s.frame = Frame(n);
   s.v = s.frame.in(v);
@@ -1084,7 +1119,7 @@ void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness) const
   const Vec one{1, 1, 1};
   s.f0 = one * (0.04 * (1 - metalness)) + held(s.color) * metalness;
   const Lobe::Sent sent = s.lobe().sent(s.nv);
-  s.matte = s.color * (1 - metalness) * (one - (s.f0 * (sent.all - sent.edge) + one * sent.edge));
+  s.matte = s.color * (1 - metalness) * not_mirrored(s);
   const double root = std::sqrt(sent.all);
   const auto bounce = [&](double f0) { return 1 + f0 * (1 / sent.all - 1) * root / (1 - f0 * (1 - root)); };
   s.bounce = {bounce(s.f0.x), bounce(s.f0.y), bounce(s.f0.z)};

@@ -261,6 +261,34 @@ TEST(ExactScene, ATiltedPlaneUnderTheSky) {
   }
 }
 
+TEST(ExactScene, ASheetSendsOnWhatFallsOnItsOtherSide) {
+  const Sky sky{{0.2, 0.4, 0.8}, {0.7, 0.6, 0.5}, {0.1, 0.08, 0.05}};
+  const Vec past{0.9, 0.7, 0.4};
+  for (const Paper& p : {kGloss, kMixed})
+    for (const bool own : {false, true}) {
+      const Vec n = slanted(50, 1.0);
+      const Frame f(n);
+      const Vec v = unit(Vec{0.3, -0.5, 0.6}), sun = unit(Vec{0.2, 0.4, -0.7});
+      World w;
+      Body plane = quad("plane", {}, f.x * 50, f.y * 50);
+      plane.color = p.color, plane.metalness = p.metalness, plane.roughness = p.roughness;
+      plane.through = 0.4, plane.through_color = past, plane.through_own = own;
+      w.bodies = {plane};
+      w.sky = sky;
+      w.lamps = {{.color = {1, 0.9, 0.7}, .to = f.out(sun), .lux = 0.5}};
+      w.camera = looking(f.out(v), 1e-6);
+      const auto a = p.answer(v);
+      const auto in = [&](const Vec& l) { return sky.from(f.out(l)); };
+      Vec before, behind = w.lamps[0].color * (0.5 * -sun.z);
+      p.around([&](const Vec& l, double solid) { before += in(l) * (l.z * solid), behind += in(-l) * (l.z * solid); });
+      const Vec leaves{a.matte.x / p.color.x, a.matte.y / p.color.y, a.matte.z / p.color.z};
+      const Vec want = p.under(v, in) - a.matte * before * (0.4 / kPi) + leaves * (own ? past * p.color : past) * behind * (0.4 / kPi);
+      expect_everywhere(w, want, "metalness " + std::to_string(p.metalness) + (own ? ", its own colour" : ""), 0.02);
+      w.all_light = true;
+      expect_everywhere(w, want, "all the light, metalness " + std::to_string(p.metalness), 0.05);
+    }
+}
+
 TEST(ExactScene, ASunWithAWidth) {
   for (const double across : {0.0, 0.0093, 0.4})
     for (const Paper& p : {kGloss, kMetal, Paper{{0.7, 0.7, 0.7}, 1, 0.12}}) {

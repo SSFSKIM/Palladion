@@ -267,8 +267,8 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
     case schema::SurfaceMapKind::CoatNormal:
     case schema::SurfaceMapKind::Anisotropy:
     case schema::SurfaceMapKind::Sheen: throw Refused("an image of a surface's white gloss, coat, drawn-out gloss or sheen");
-    case schema::SurfaceMapKind::Translucency:
-    case schema::SurfaceMapKind::TranslucentColor: throw Refused("an image of the light that a thin sheet lets through");
+    case schema::SurfaceMapKind::Translucency: out.kind = Kind::Through; break;
+    case schema::SurfaceMapKind::TranslucentColor: out.kind = Kind::ThroughColor; break;
     default: throw Refused("an image of a kind this renderer does not know");
   }
   const auto wrap = [](schema::Spread s) {
@@ -627,7 +627,6 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         if (m[PropertyId::Coat][0] > 0) not_drawn("clear coat");
         if (m[PropertyId::Anisotropy][0] > 0) not_drawn("gloss drawn out one way");
         if (largest(vec(m[PropertyId::Sheen])) > 0) not_drawn("sheen of a cloth");
-        if (m[PropertyId::Translucency][0] > 0) not_drawn("thin sheet that light goes through");
         if (surface.strand()) not_drawn("hair");
         if (surface.bend()) not_drawn("surface that is bent");
         if (surface.lights_others() != 1) not_drawn("surface that throws other light than it shows");
@@ -641,7 +640,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
                   .roughness = m[PropertyId::Roughness][0],
                   .emission = vec(m[PropertyId::Emission]),
                   .double_sided = surface.double_sided(),
-                  .casts_shadows = surface.casts_shadows()};
+                  .casts_shadows = surface.casts_shadows(),
+                  .through = m[PropertyId::Translucency][0],
+                  .through_color = vec(m[PropertyId::TranslucentColor]),
+                  .through_own = surface.own_through()};
         body.opacity = m.opacity, body.fade = fade, body.cut = surface.cut();
         for (std::uint32_t k = 0; surface.maps() && k < surface.maps()->size(); ++k)
           body.images.push_back(image_of(*surface.maps()->Get(k), m.paints->maps.at(k), [&](const ir::Hash& h) -> std::shared_ptr<const Image>& { return kept_->images[h]; }, evaluator));

@@ -52,7 +52,7 @@ struct Image {
 
 /// An image's place on a surface and what it does there (package.fbs SurfaceMap).
 struct SurfaceImage {
-  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut } kind = Kind::Color;
+  enum class Kind : std::uint8_t { Color, MetalRoughness, Normal, Occlusion, Emission, Cut, Through, ThroughColor } kind = Kind::Color;
   enum class Wrap : std::uint8_t { Pad, Reflect, Repeat } wrap_u = Wrap::Pad, wrap_v = Wrap::Pad;
   std::shared_ptr<const Image> image;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // from the image's unit square to (u, v)
@@ -115,6 +115,11 @@ struct Body {
   double metalness = 0, roughness = 0.5;
   Vec emission;
   bool double_sided = false, casts_shadows = true;
+  // A thin sheet: of what it scatters evenly the share that goes on through it, in this colour, of the surface's own colour there
+  // or alone.
+  double through = 0;
+  Vec through_color{1, 1, 1};
+  bool through_own = true;
   std::vector<SurfaceImage> images;  // color, metalness, roughness, emission and opacity are held to their range after them
   std::optional<SurfaceLines> lines;
   double fade = 1;                   // the part of `opacity` that fades lines too: not stated of the surface but of all above it
@@ -295,6 +300,10 @@ class Stage {
   };
   /// With so many mirrored steps, of World::steps.
   Vec shade(const Spot& spot, const Point& point, std::uint32_t pair, const Search& search, int steps) const;
+  /// A sheet's place from its other side: what falls there and is seen from this one.
+  Spot other_side(const Spot& spot) const;
+  /// What of an even light a surface's mirrored part leaves to its matte one.
+  static Vec not_mirrored(const Spot& spot);
   /// Puts the cards that `ray` meets, or those of them that surfaces mirror, as far as `end` to what it met, and all in the order in which it is seen.
   void put_cards(const Ray& ray, double end, bool mirrored, std::vector<Met>& met) const;
   /// What shows of `met` towards `v`: `opacity` is a card's too, and with `display` only the spot's colour counts. False
