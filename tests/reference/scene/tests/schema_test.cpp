@@ -38,9 +38,13 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"Node", {"parent", "key", "type_name", "kind", "properties", "blend", "part", "isolate", "label",
                 "id", "embedding", "domain", "shown_frame", "own_time", "at_opening",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
-                "order_by", "world"}},
-      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt"}},
-      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
+                "order_by", "world", "cut_by"}},
+      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
+                   "body", "body_with",  // of what a Cutter leaves, which is refused
+                   "closed", "closed_box"}},
+      {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high",
+                   "scale",  // refused
+                   "of"}},   // of a SampledMesh, which is refused
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
@@ -60,7 +64,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"LineWidth", {"Frame", "Space"}},
       {"LineCap", {"Butt", "Round", "Square"}},
       {"LightKind", {"Directional", "Environment", "Rectangle", "Sky", "Fill", "Ball"}},
-      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource"}},
+      {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
       {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
       {"Interpolation", {"Encoded", "Linear", "OkLab"}},
@@ -72,7 +76,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "SampledField", "Density", "FrameFinish", "Lines",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "SampledField", "Density", "FrameFinish", "Lines",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode", "Rig"}},  // refused
       {"PropertyId",

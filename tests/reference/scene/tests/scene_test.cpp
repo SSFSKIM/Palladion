@@ -972,12 +972,12 @@ TEST(ExactScene, WhatSurfacesSendOn) {
   for (const double high : {0.6, 0.05}) {  // half the reach; and so near that the least share holds
     const auto [open, up] = kept(high);
     w.bodies.resize(1), w.bodies.push_back(pane(high, {}, 1));
-    expect_code(one_code(w), color * even(open, up), high > 0.1 ? "under a lid" : "under a near one", 0.3);
+    expect_everywhere(w, color * even(open, up), high > 0.1 ? "under a lid" : "under a near one", 0.03);
     // A stated fill beside it gets the same lift.
     w.fill.radiance = {0.2, 0.3, 0.1};
     Vec stated;
     for (const auto c : {&Vec::x, &Vec::y, &Vec::z}) stated.*c = w.fill.radiance.*c * open / (1 - 0.9 * color.*c * (1 - open));
-    expect_code(one_code(w), color * (even(open, up) + stated), "with a stated fill", 0.3);
+    expect_everywhere(w, color * (even(open, up) + stated), "with a stated fill", 0.03);
     w.fill.radiance = {};
   }
   // To a mirror it comes by the way that it sees, under the lid as much less; and never under three tenths of what is even.
@@ -999,7 +999,7 @@ TEST(ExactScene, ASkyThatNothingKeepsOff) {
   World w;
   w.sky = {{0.3, 0.4, 0.5}, {0.3, 0.4, 0.5}, {}}, w.sky_kept_off = false;
   w.bodies = {floor_of({{1, 1, 1}, 0, 1}), pane(0.5, {}, 1)}, w.camera = looking(slanted(10), 1e-6);
-  for (const Surfaces s : {Surfaces::Matte, Surfaces::Mirror}) w.surfaces = s, expect_everywhere(w, w.sky.overhead, "a sky that casts nothing", 0.05);
+  for (const Surfaces s : {Surfaces::Matte, Surfaces::Mirror}) w.surfaces = s, w.bodies[0].roughness = s == Surfaces::Matte, expect_everywhere(w, w.sky.overhead, "a sky that casts nothing", 0.05);
 }
 
 TEST(ExactScene, WhiteGlossByItsShare) {

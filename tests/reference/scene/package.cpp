@@ -689,6 +689,11 @@ bool draws_flat(schema::NodeKind k) {
   return k == schema::NodeKind::Path2D || k == schema::NodeKind::Text || k == schema::NodeKind::Equation || k == schema::NodeKind::Glyph;
 }
 /// Of what draws in 2D.
+/// Whether a ColorScale gives the colour, where the schema has them.
+bool by_scale(const auto& by) {
+  if constexpr (requires { by.scale(); }) return by.scale() != UINT32_MAX;
+  return false;
+}
 bool shows_ink(const eval::EvaluatedNode& e) {
   return e.visible && e.geometry.kind != eval::NodeGeometry::Kind::None && eval::opacity_shows(e.opacity) &&
          (e.paints || eval::fill_shows(e[PropertyId::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(e), e[PropertyId::StrokeOpacity][0]));
@@ -1086,6 +1091,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         bool drawn = true;
         const auto not_drawn = [&](const char* kind) { refuse(kind), drawn = false; };
         if (grouped[i]) not_drawn("surface in a group that shows as one picture");
+        if (cut_open[i]) not_drawn("surface that a cutter cuts open");
+        if (surface.source_type() == schema::SurfaceSource::SampledMesh) not_drawn("mesh that changes over time");
+        if (surface.source_type() > schema::SurfaceSource::SampledMesh) not_drawn("surface of a kind this renderer does not know");
+        if (surface.color_by() && by_scale(*surface.color_by())) not_drawn("surface coloured by a scale");
         const bool formula = e.geometry.kind == eval::NodeGeometry::Kind::Kernel;
         if (!formula && e.geometry.kind != eval::NodeGeometry::Kind::Mesh) not_drawn("surface of a kind this renderer does not know");
         const bool layered = m[PropertyId::Coat][0] > 0 || m[PropertyId::Anisotropy][0] > 0 || largest(vec(m[PropertyId::Sheen])) > 0 || surface.strand();
@@ -1330,6 +1339,18 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     if (!choices.cards_mirror && (choices.mirror_steps || choices.all_light))
       for (scene::Card& c : world.cards) c.mirrored = false;
   });
+  // One that shuts the camera in is seen from within.
+  for (std::size_t b = 0; b < world.bodies.size() && eye >= 0; ++b) {
+    const std::uint32_t node = of_node[b];
+    const schema::Surface& surface = *nodes.Get(node)->kind_as_Surface();
+    if (!surface.closed() || surface.double_sided() || below[node].copies != ~0u) continue;
+    eval::Bounds box = now.nodes[node].local_bounds;
+    if (const auto* whole = surface.closed_box(); whole && whole->size() == 6)
+      for (std::uint32_t k = 0; k < 3; ++k) box.min[k] = whole->Get(k), box.max[k] = whole->Get(k + 3);
+    const eval::EvaluatedNode& c = now.nodes[std::size_t(eye)];
+    const auto from = eval::eye_box(c, c.world, nodes.Get(std::uint32_t(eye))->kind_as_Camera()->projection(), {scene.frame_size()->x(), scene.frame_size()->y()});
+    if (eval::holds_eye(box, now.nodes[node].world, from)) world.bodies[b].double_sided = true;
+  }
   if (eye < 0 && !(world.bodies.empty() && world.air.empty() && lined.empty())) throw std::runtime_error("a scene with surfaces and no camera");
   for (const std::uint32_t i : lined) {
     const schema::Lines& of = *nodes.Get(i)->kind_as_Lines();

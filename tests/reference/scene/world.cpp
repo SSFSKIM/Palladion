@@ -967,32 +967,33 @@ Vec Stage::filled(const Spot& s, std::uint64_t seed) const {
   if (world_.all_light || s.round() || !(largest(s.matte) > 0) || !fill.some()) return {};
   std::optional<Fill::Sent> sent;
   if (!fill.places.empty()) sent = fill.sent(s.at);
-  // The answer is no sum over directions but follows from two of them: how much of even light arrives, and from where. They are
-  // asked in four parts, until what the answers of the parts say beside that of all is little; what they say of its bend is
-  // taken off.
+  // The answer is no sum over directions but follows from two of them: how much of even light arrives, and from where. From a few
+  // directions it is wrong in the mean too, so what twice as many change is added, by a number of doublings that is drawn by
+  // lot, and as many times as it is seldom drawn: in the mean that is the answer of directions without end.
   struct Sums {
     double open = 0, ways = 0;
     Vec lost;
   };
-  std::array<Sums, 4> parts;
-  constexpr std::uint32_t kLeast = 4, kMost = 256;
-  for (std::uint32_t had = 0, ways = kLeast, turn = 0;; had = ways, ways *= 2, ++turn) {
-    Sums all;
-    for (std::size_t q = 0; q < parts.size(); ++q) {
-      const Point point(seed, 0);
-      for (std::uint32_t j = 0; j < ways - had; ++j) {
-        const Vec l = s.toward_dull(point.pair(std::uint32_t(4 * turn + q + 1), j, ways - had));
-        const double gives = around(s, s.way(l)).fill;
-        parts[q].open += gives, parts[q].lost += s.frame.out(l) * (1 - gives), parts[q].ways += 1;
-      }
-      all.open += parts[q].open, all.lost += parts[q].lost, all.ways += parts[q].ways;
+  const auto asked = [&](std::uint32_t pair, std::uint32_t from, std::uint32_t to, std::uint32_t of) {
+    Sums out;
+    for (std::uint32_t j = from; j < to; ++j) {
+      const Vec l = s.toward_dull(Point(seed, 0).pair(pair, j, of));
+      const double gives = around(s, s.way(l)).fill;
+      out.open += gives, out.lost += s.frame.out(l) * (1 - gives), out.ways += 1;
     }
-    const auto answer = [&](const Sums& a) { return fill.even(sent ? &*sent : nullptr, a.open / a.ways, s.frame.z - a.lost * (1.5 / a.ways), s.sends); };
-    const Vec whole = answer(all);
-    Vec mean;
-    for (const Sums& p : parts) mean += answer(p) / 4;
-    if (largest(mean - whole) <= 0.01 * largest(whole) || ways >= kMost) return whole + (whole - mean) / 3;
-  }
+    return out;
+  };
+  const auto answer = [&](const Sums& a) { return fill.even(sent ? &*sent : nullptr, a.open / a.ways, s.frame.z - a.lost * (1.5 / a.ways), s.sends); };
+  constexpr std::uint32_t kFew = 4, kMost = 10;
+  const double on = std::exp2(-1.5), lot = Point(seed, 0).pair(3).a;
+  std::uint32_t times = 0;
+  double often = 1 - on, below = often;  // of this many doublings, and of so many or fewer
+  while (lot >= below && times < kMost) ++times, often *= on, below += often;
+  if (times == kMost) often /= 1 - on;  // it stands for all that are more
+  const std::uint32_t half = kFew << times;
+  const Sums first = asked(2, 0, half, 2 * half), second = asked(2, half, 2 * half, 2 * half);
+  const Sums both{first.open + second.open, first.ways + second.ways, first.lost + second.lost};
+  return answer(asked(1, 0, kFew, kFew)) + (answer(both) - (answer(first) + answer(second)) / 2) / often;
 }
 
 namespace {
