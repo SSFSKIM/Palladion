@@ -95,3 +95,22 @@ Times on an L4 at 1080p, medians of 12 rounds, in ms, the day before and now (`l
 | 20 heaps, half | 28.9 to 9.46 | 49.1 to 11.6 | 4.43 to 2.71 |
 
 The forms ask the balls at every other corner of the cells; the light leaves out empty cells with nothing beside them and those that no way leads out of, crosses gaps in one step and stops where no sun is seen. The card didn't hold its clocks (1,245 MHz at the lowest, by its 72 W).
+
+## 2026-12-26, later: what makes one look real
+
+Judged by fresh eyes that didn't know which of 18 pictures were ours (nine clouds of the engine's, nine crops of photographs, one size and one compression, order by lot). Each judge named what gave the clouds away, and that was mended:
+
+| what the judge saw | what it was | what was done |
+|---|---|---|
+| crumbs along the outline, and nothing in the body | heads of all sizes added up along the first surface | each size is put on the surface that the one before made (`cloudGrow`) |
+| the same edge all round; "a round lobe out of focus" | an edge that had stopped growing was smooth and wide | it dries out: holes as deep as the edge is wide, at two sizes, pulled about by eddies |
+| bare walls below a fringed cap, towers like a vase | heads were lower wherever a side leaned over, and stacks got wider upward | lower only at the base; stacks get wider downward; a head's height by what it stands on, size by size |
+| a belly instead of a base, with a bright rim | a base rounded over a third of a head; the page's light behind an edge taken from right behind it | flat, dark, a little ragged; the light that is thrown forward comes from round about |
+| a small cloud like cotton, or like clay | too thin, too soft (an optical depth of 250 over its width) | 400, and an edge of .07 of a head |
+| an anvil like a wing | one smooth wedge | eleven strands of uneven length that bend, torn into threads |
+
+The rim was measured: with the sun out, the walk against paths traced to the end (320 px, 300 paths, sky brighter than the ground), 99 of 100 blocks were within 15.9 codes seen from below and 18.6 from above. With .6 of the light behind an edge taken from round about (the sky's mean and first moment): 10.6 and 12.
+
+Against traced paths, the shapes of today at a side sun (400 px, 400 to 500 paths, so some of it is noise): a heap 9.8, a tower 9.9 codes RMS over the cloud, mean -5 and -6: the parts beside the lit ones are a little too dark, by up to some 25 codes in patches. Side by side the walked one has a little more contrast; nobody would call either the wrong one. Shorter cells of light make it less (a heap's are as long as its form's, a tower's twice); that is the next gain.
+
+A cloud that grows was looked at as a film of 10 s, 30 frames a second: no frame changes more than those beside it (but for the video's own key frames), and heads go up with what carries them.

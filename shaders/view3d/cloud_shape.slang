@@ -36,6 +36,7 @@ struct Push {
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
 static const float kNear = 0.3, kRise = 0.5, kTear = 1.3;  // over what part of a lump balls share a place; of a head's height, where the surface was; and how deep it is torn, in lumps
+static const float kFan = 10.0;    // in lumps: how far against the wind the place is from which a sheet's streaks spread
 static const float kStands = 1.5;  // a head of its whole height stands on what is so wide for its size
 static const uint kBlock = 8u, kThreads = kBlock * kBlock * kBlock, kMost = 1024u;
 groupshared uint gsCount;
@@ -108,6 +109,12 @@ Cell soft(float3 p, uint many) {  // a cloud of soft balls, which fill each othe
     }
     return {sum > 0.0 ? min(sum, 1.0) : -max(away - 1.0, 0.0) / kFree, 0xffff0000u};
 }
+// How far the pattern at a place of a sheet is moved, so that it is drawn out along the wind, and spreads as from one place against it.
+float3 streaks(Form h, float3 at) {
+    const float2 side = float2(-h.wind.y, h.wind.x);
+    const float on = dot(at.xy, h.wind), down = max(on, 0.0);
+    return float3(h.wind * (0.85 * on) + side * (dot(at.xy, side) * down / (down + kFan * h.lump)), 0.0);
+}
 Cell made(Form h, float3 p, Said o, float3 moved) {
     float under = -o.common, torn = o.lumpsTorn.y, base = p.z - h.floor;
     if (h.lump > 0.0) {
@@ -119,16 +126,15 @@ Cell made(Form h, float3 p, Said o, float3 moved) {
             const float grows = saturate(1.5 * wide.x - 0.25 + 0.5 * (high - 0.5) + 0.3 * out.z - 0.2 * dot(out.xy, h.wind));
             torn = saturate(torn + h.torn * smoothstep(0.75, 0.15, grows) * lerp(1.0, 0.6, high) * (1.0 - o.sheet));
             float2 a = cloudBillows(g.noise, g.linear, q);
-            if (o.sheet > 0.01) {
-                const float3 drawn = at - float3(h.wind, 0.0) * (0.85 * dot(at.xy, h.wind));
-                a = lerp(a, cloudBillows(g.noise, g.linear, drawn * (1.6 * tile) + float3(0.4, 0.2, 0.9) + h.seed), o.sheet);
-            }
+            const float3 shift = o.sheet > 0.01 ? streaks(h, at) : float3(0);
+            if (o.sheet > 0.01) a = lerp(a, cloudBillows(g.noise, g.linear, (at - shift) * (1.6 * tile) + float3(0.4, 0.2, 0.9) + h.seed), o.sheet);
             const float much = o.lumpsTorn.x * lerp(1.0, 0.5, cloudBase(base / h.billow, out.z)) * lerp(0.7, 1.1, grows);
             const float3 drawn = float3(h.wind, 0.0) * sqrt(0.85 * o.sheet);
             float size = h.lump, heads = kHigh * much * cloudRound(torn);
+            const float busy = kBusy * cloudBusy(g.noise, g.linear, at / h.billow + float(CLOUD_HEADS) * h.seed);
             // Heads wider than what they stand on would break it up.
             for (uint k = 0u; size > 1.5 * h.billow; ++k, size *= 0.5, heads *= kLower)
-                cloudGrow(g.noise, g.linear, at + h.seed * (size * float(CLOUD_HEADS)), under, out, size, heads * min(kStands * o.wide / size, 1.0), kRise, 1.0, drawn, k);
+                cloudGrow(g.noise, g.linear, at - o.sheet * shift + h.seed * (size * float(CLOUD_HEADS)), under, out, size, heads * (k != 0u ? busy : 1.0) * min(kStands * o.wide / size, 1.0), kRise, 1.0, drawn, k);
             under += 0.5 * h.billow - a.y * cloudThreads(torn) * kTear * h.lump * much * min(o.wide / h.lump, 1.0);  // the walk's heads take away
             const float rim = 0.35 * h.lump;
             base = 1.4 * base + ((a.y - 0.5) + (wide.y - 0.5)) * 0.2 * h.lump;
@@ -206,7 +212,7 @@ void form<let kGrows : int>(uint3 group, uint3 t, uint i) {
         const Came came = cameAt((o.z * kAcross + o.y) * kAcross + o.x, 0.5 * (float3(t) + 0.5) - float3(o));
         // A sheet's billows are drawn out along the wind into threads.
         const float3 from = float3(at) + 0.5 + h.low - came.billows;
-        g.moved.Store(to, float4(came.billows + float3(h.wind, 0.0) * (0.85 * came.sheet * dot(from.xy, h.wind)), 0.0));
+        g.moved.Store(to, float4(came.billows + came.sheet * streaks(h, from), 0.0));
     }
 }
 [shader("compute")]

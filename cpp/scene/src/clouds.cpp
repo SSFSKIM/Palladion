@@ -172,14 +172,19 @@ void storm(Builder& b, float wide, float high, std::array<float, 2> way) {
     const float radius = wide * lot(.09f, .15f), x = lot(-.1f, .1f), y = lot(-.1f, .1f), up = lot(.98f, 1.05f);
     b.ball(tower, head + V{x * wide, y * wide, high * up - .6f * radius} + risen, radius, 1, 1, 0, 1, 0, risen);
   }
-  const float length = wide * lot(1.3f, 1.9f), fan = lot(.3f, .5f), wave = lot(0, 2 * kPi);
-  constexpr int kRim = 34, kSheet = 187;
+  const float length = wide * lot(1.1f, 1.6f), fan = lot(.55f, .85f), wave = lot(0, 2 * kPi);
+  constexpr int kRim = 34, kSheet = 187, kFlare = 30;
   // Half as thick as this at each place down the wind: a wedge, thickest at the tower, flat above.
-  const float deep = high * lot(.11f, .16f);
+  const float deep = high * lot(.075f, .105f);
   const auto half = [&](float on) { return mix(deep, .012f * high, std::pow(on, .7f)); };
   constexpr float kTop = .975f;
+  for (int k = 0; k < kFlare; ++k) {  // the tower opens into it on all sides
+    const float t = 2.39996f * float(k) + lot(-.3f, .3f), far = std::sqrt((float(k) + .5f) / float(kFlare)), radius = wide * lot(.07f, .12f);
+    const V out = V{std::cos(t), std::sin(t), 0} * (wide * mix(.08f, .3f, far));
+    b.ball(ice, head + out * on_way + V{0, 0, high * mix(.76f, .91f, far) - .4f * radius}, radius, lot(.7f, .9f), 1, 0, 1, 0, out * (on_way - 1));
+  }
   for (int k = 0; k < 2 * kRim; ++k) {  // against the wind and to its sides the sheet has a thick, lumpy rim
-    const float t = kPi * (.45f + 1.1f * (float(k / 2) + lot(0, 1)) / float(kRim)), far = wide * lot(.24f, .42f) * (1 + .15f * std::sin(3 * t + wave));
+    const float t = kPi * (.45f + 1.1f * (float(k / 2) + lot(0, 1)) / float(kRim)), far = wide * lot(.28f, .5f) * (1 + .15f * std::sin(3 * t + wave));
     const float radius = wide * lot(.05f, .1f), up = lot(.9f, .945f), flat = lot(.4f, .65f);
     const V out = wind * (std::cos(t) * far * .8f) + side * ((k & 1 ? -1.15f : 1.15f) * std::sin(t) * far);
     b.ball(ice, head + out * on_way + V{0, 0, high * up}, radius, flat, .9f, 0, .9f, 0, out * (on_way - 1));

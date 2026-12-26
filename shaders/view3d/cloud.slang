@@ -72,6 +72,7 @@ static const float kRagged = 1.5, kKept = 0.4;  // where it is torn, for the dep
 static const float kDownFray = 0.5;    // of the last unevenness and of the heads: how much there is at its base
 static const float kFrayed = 3.0, kRags = 27.0;  // the billows a tile of either is long
 static const float kLow = 4.0;         // and in billows: as high its base reaches
+static const float kBare = 0.25, kBusy = 1.15, kQuiet = 48.0;  // how much of the smaller heads some domes have, and the others, of kHigh; and the billows a tile of that is long
 static const float kFine = 0.05;       // in billows: there is nothing smaller
 static const float kFree = 0.35;       // of a way that the form or the noise says is far: how much of it is safe
 float2 cloudBillows(DescriptorHandle<Texture2D<float4>> noise, DescriptorHandle<SamplerState> linear, float3 p) {  // p in tiles
@@ -92,13 +93,17 @@ float4 cloudHeads(DescriptorHandle<Texture2D<float4>> noise, DescriptorHandle<Sa
                           noise.SampleLevel(linear, (at + float2(uint2(b % CLOUD_TILES_ACROSS, b / CLOUD_TILES_ACROSS) * CLOUD_RIM)) * kCloudNoiseTexel, 0.0), z - k);
     return float4(v.x, v.yzw * 2.0 - 1.0);
 }
+// How busy a cloud is about p, in billows, 0 to 1: here a dome is bare, there it is all small heads.
+float cloudBusy(DescriptorHandle<Texture2D<float4>> noise, DescriptorHandle<SamplerState> linear, float3 p) {
+    return lerp(kBare / kBusy, 1.0, smoothstep(0.3, 0.7, cloudBillows(noise, linear, p / kQuiet + float3(0.9, 0.35, 0.55)).x));
+}
 // A place that lies `under` a surface which faces `out` there: the same once heads of a size stand on it. `high`: how high for
-// their size; `rise`: of that, where the surface was; `seen`, 0 to 1: how much of them is; `drawn`: along it they are so much
-// longer. All lengths as p's.
+// their size; `rise`: of that, where the surface was; `seen`, 0 to 1: how much of them is; `drawn`: along it p has them drawn out.
+// All lengths as p's.
 void cloudGrow(DescriptorHandle<Texture2D<float4>> noise, DescriptorHandle<SamplerState> linear, float3 p, inout float under, inout float3 out,
                float size, float high, float rise, float seen, float3 drawn, uint which) {
     const float3 on = p + out * clamp(under, -size, 0.2 * size);  // where on that surface; from a little below on, what lies there has its own
-    const float4 h = cloudHeads(noise, linear, (on - drawn * dot(on, drawn)) / (size * float(CLOUD_HEADS)) + float3(0.37, 0.71, 0.13) * float(which));
+    const float4 h = cloudHeads(noise, linear, on / (size * float(CLOUD_HEADS)) + float3(0.37, 0.71, 0.13) * float(which));
     under += (lerp(kHeadsMean, h.x, seen) - rise) * high * size;
     float3 slope = h.yzw * (2.0 * high * seen);
     slope -= drawn * dot(slope, drawn), slope -= out * dot(slope, out);
@@ -137,7 +142,7 @@ struct CloudShapes {
             const float4 m = mood.SampleLevel(linear, at, 0.0);
             torn = lerp(m.x, m.z, t), thin = lerp(m.y, m.w, t), thin *= thin;
         }
-        const float heads = kHigh * kLower * kLower * kLower * cloudRound(torn), threads = cloudThreads(torn);
+        const float heads = kBusy * kHigh * kLower * kLower * kLower * cloudRound(torn), threads = cloudThreads(torn);
         const float most = c.soft * (1.0 + kTornSoft * torn * torn), eaten = (1.0 + 0.5 * kLower) * heads + kFray * (1.0 - threads) + kDownSoft * most * (1.0 + kRagged * (1.0 - kKept) * threads);
         if (q > eaten) return float2(thin, (q - eaten) * kFree * billow);
         // The heads of the form get smaller ones on them. None stands farther out than the form.
@@ -152,7 +157,7 @@ struct CloudShapes {
             p -= lerp(moved.SampleLevel(linear, of * one, 0.0).xyz, moved.SampleLevel(linear, next * one, 0.0).xyz, t);
         }
         p = p * c.billows + c.seed, wide *= c.billows;
-        const float down = cloudBase((g.z - c.floor) * c.billows, out.z), high = heads * lerp(1.0, kDownFray, down), one = cloudSeen(wide, 1.0), two = cloudSeen(wide, 0.5), last = cloudSeen(wide, 0.25);
+        const float down = cloudBase((g.z - c.floor) * c.billows, out.z), high = heads * cloudBusy(noise, linear, p) * lerp(1.0, kDownFray, down), one = cloudSeen(wide, 1.0), two = cloudSeen(wide, 0.5), last = cloudSeen(wide, 0.25);
         if (one > 0.0) cloudGrow(noise, linear, p, under, out, 1.0, high, 1.0, one, float3(0), 3u);
         else under -= (1.0 - kHeadsMean) * high;
         if (two > 0.0) cloudGrow(noise, linear, p, under, out, 0.5, kLower * high, 1.0, two, float3(0), 4u);
