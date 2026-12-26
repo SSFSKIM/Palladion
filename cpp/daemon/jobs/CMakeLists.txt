@@ -51,7 +51,7 @@ add_dependencies(pld_daemon_jobs_wire pld_daemon_jobs_generated)
 target_include_directories(pld_daemon_jobs_wire INTERFACE "${_gen}")
 target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
-pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/frame_keys.cpp src/mixed.cpp src/plan_ahead.cpp
+pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/frame_keys.cpp src/mixed.cpp src/plan_ahead.cpp src/film_looks.cpp
   src/exposure.cpp src/loop_request.cpp src/kept_pipelines.cpp src/pictures_present.cpp src/pictures_loop.cpp src/png.cpp src/box_filter.cpp src/caption.cpp
   DEPS pld_view3d_meter pld_scene pld_package_source pld_coverage2d_frame pld_loop_engine pld_loop_sinks pld_media_clip
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks)
@@ -110,7 +110,7 @@ target_include_directories(pld_daemon_session_build_test PRIVATE "${CMAKE_SOURCE
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
 pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp tests/plan_ahead_test.cpp
-  tests/kept_pipelines_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph
+  tests/kept_pipelines_test.cpp tests/film_looks_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph
   pld_exprnodes_layout pld_package_source)  # as frame_keys.h includes it
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h

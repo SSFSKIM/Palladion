@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "chunk_path.h"
+#include "film_looks.h"
 #include "loop_request.h"
 #include "mixed.h"
 #include "palladion/media/footage.h"
@@ -400,22 +401,9 @@ class LoopChunks final : public ChunkPath {
     if (by.pipelines->complete()) return nullptr;
     const std::int64_t closest = m_.format.rate.num / std::int64_t(m_.format.rate.den) / 6;
     const auto scenes = std::make_shared<LastScene>(a_.q.roots.blobs);
-    Film looked = film(by, engine, kind, nullptr);
-    for (const ChunkSupply::Stretch& s : from.film()) {
-      if (!s.mixed.empty()) {
-        ChunkFile middle;
-        middle.count = 1, middle.mixed = s.mixed.subspan(s.mixed.size() / 2, 1);
-        append(looked, middle, brought, scenes, {});
-        continue;
-      }
-      source::Shot shot = shot_of(s.package, brought, scenes, {});
-      shot.frames = loop::places_to_look(s.count, closest);
-      for (std::size_t k = 0; k < shot.frames.size(); ++k) {
-        shot.frames[k] += s.first;
-        std::memcpy(shot.keys.emplace_back().bytes.data(), &k, sizeof k);  // none is taken for another
-      }
-      looked.source->append({std::move(shot)}, {});
-    }
+    const FilmLooks looks = film_looks(from.film(), closest, [&](std::uint32_t package) { return shot_of(package, brought, scenes, {}); });
+    const Film looked = film(by, engine, kind, nullptr);
+    looked.source->append(looks.shots, looks.passages);
     const std::uint32_t positions = looked.source->positions();
     return std::make_unique<loop::PipelinesAhead>(engine, job_of(by, looked, positions, sink), positions,
                                                   std::max(std::thread::hardware_concurrency() / 4, 1u));
