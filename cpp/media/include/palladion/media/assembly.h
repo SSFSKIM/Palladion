@@ -26,6 +26,13 @@ struct Stem {
     double gainDb = 0;                // on top of what the whole mix gets
     int64_t fadeIn = 0, fadeOut = 0;  // Flicks, linear
     std::string name;                 // for messages; `file` when empty
+    struct Level {
+        int64_t at = 0;    // Flicks from `start`
+        double level = 1;  // a factor
+        bool operator==(const Level&) const = default;
+    };
+    using Levels = std::vector<Level>;  // straight from one to the next, held before the first and after the last; none: 1
+    Levels levels = {}, passage = {};   // its own, and what a film's passage leaves of its picture: both count
     bool effect = false;              // a sound effect: heard in the mix, and no part of what its gain is worked out from
 };
 
@@ -82,11 +89,12 @@ bool encodeSound(const Mix&, const std::string& output, std::string* error,
 struct AssemblyRequest {
     // The encoded chunks in order, each closed (its first frame a key frame, nothing in it referring outside it, its
     // frames in presentation order) and of one codec, size and set of codec parameters. For an .mp4 HEVC elementary
-    // streams (Annex B), which get the tags of `output_transform`; for an .mkv files that ffmpeg reads.
+    // streams (Annex B), which get the tags of `output_transform` and `bits`; for an .mkv files that ffmpeg reads.
     std::vector<std::string> chunks;
     uint64_t frames = 0;          // of all of them together
     Rate rate;
     ir::OutputTransform output_transform = ir::OutputTransform::Srgb;  // of the chunks' samples; an .mkv is sRGB
+    uint32_t bits = 8;            // of each, in an .mp4
     std::string sound;            // encodeSound's; empty: no audio track
     uint64_t soundSamples = 0;    // its length at 48 kHz (Mix::frames)
     std::string output;           // .mp4 or .mkv; written beside it and renamed over it at the end

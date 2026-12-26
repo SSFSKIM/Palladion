@@ -20,7 +20,7 @@ TEST(Finish, AFrameThatAsksForNoneHasNoNodeOfIt) {
     const std::array<float, 2> size{64, 64};
     const NodeRef light = b.add("engine.composite", {Value::f32s(std::array<float, 3>{}), Value::f32s(size), Value::u32(0)}, {{Input::absent()}, {Input::absent()}});
     std::optional<NodeRef> overlay, source;
-    if (fixed) overlay = b.add("engine.overlay2d", {Value::of(ir::Hash{}), Value::f32s(size)});
+    if (fixed) overlay = b.add("engine.overlay2d", {Value::of(ir::Hash{}), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
     if (f.spreads()) source = add_finish_source(b, light, f);
     const NodeRef shown = add_finish(b, light, source, overlay, f, {.above_white = above_white}, effect ? [](NodeRef x) { return x; } : std::function<NodeRef(NodeRef)>{});
     b.picture(shown);

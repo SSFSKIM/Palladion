@@ -8,6 +8,7 @@
 #include "around.h"
 #include "corpus.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/cutting.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -226,6 +227,87 @@ TEST(SceneAround, HolesThatWanderMoveAThing) {
     EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
     EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, kind == S::SurfaceMapKind::Color}));
     if (kind == S::SurfaceMapKind::Color) EXPECT_EQ(keys_of(*d[90]->around), keys_of(*d[0]->around)) << "a colour that wanders is another key view";
+  }
+}
+
+// Nor is a body still while its cutter moves, for it changes its shape; where both rest, a key view has them. A frame drawn
+// alone says what the film's does (AFrameSaysTheSameWhoeverDescribesIt).
+TEST(SceneAround, ACutterThatSweepsMovesItsBody) {
+  for (const bool names : {true, false}) {
+    Room s;
+    const auto n = s.thing(-3, 0, 1);
+    S::NodeKindUnion k;
+    k.Set(S::CutterT{});
+    const auto cutter = s.add(std::move(k), 0, "HalfSpace");
+    s.base(cutter, P::Translation, constant({0, 0, 3}));
+    s.slide(cutter, 60, 60, {0, 0, 3}, {0, 0, 1});
+    if (names) s.pkg->composition->nodes[n]->cut_by = {cutter};
+    const auto o = s.open(180);
+    const auto d = all(o);
+    EXPECT_EQ(d[0]->around->still, (std::vector<std::uint8_t>{1, 1}));
+    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, !names}));
+    EXPECT_EQ(d[179]->around->still, (std::vector<std::uint8_t>{1, 1}));
+    EXPECT_EQ(keys_of(*d[0]->around) == keys_of(*d[179]->around), !names);
+    const auto& seen = *d[0]->around->keys.at(0).seen->scene3;
+    ASSERT_EQ(seen.cutters.size(), 1u);
+    EXPECT_EQ(seen.draw(1).cut_by, names ? std::vector<std::uint32_t>{0} : std::vector<std::uint32_t>{});
+    ir::Diagnostics why;
+    EXPECT_EQ(Worker(o).describe(90, {1}, why)->digest, d[90]->digest);
+  }
+}
+
+// A cutter that goes along with its body, through a tree that turns and moves, lies in it the same in every frame, to far less
+// than binary32 tells; one that slides ever so slowly is seen to.
+TEST(SceneCutters, WhatGoesAlongLiesTheSame) {
+  for (const bool slides : {false, true}) {
+    Room s;
+    const auto car = s.group(), n = s.thing(300, 20, 1);
+    auto& nodes = s.pkg->composition->nodes;
+    nodes[n]->parent = std::int32_t(car);
+    s.base(car, P::Scale, constant({.37, .37, .37}));
+    s.tween(car, P::Rotation, s.span(0, 60), constant({0, 0, 0, 1}), constant({0, 0, 1, 0}));
+    s.tween(car, P::Translation, s.span(60, 60), constant({0, 0, 0}), constant({900, 5, 0}));
+    S::NodeKindUnion k;
+    k.Set(S::CutterT{});
+    const auto cutter = s.add(std::move(k), n, "HalfSpace");
+    s.base(cutter, P::Rotation, constant({.5, .5, .5, .5}));
+    if (slides) s.slide(cutter, 0, 120, {0, 0, 0}, {.0001, 0, 0});
+    nodes[n]->cut_by = {cutter};
+    const auto o = s.open(120);
+    Worker w(o);
+    std::optional<CutterPlace> first;
+    for (std::int64_t f = 0; f < 120; f += 7) {
+      ir::Diagnostics why;
+      const auto d = w.describe(f, {2}, why);
+      ASSERT_TRUE(d) << messages(why);
+      const Draw3& body = d->scene3->draw(1);
+      const auto now = into_cutter(d->scene3->cutters[0], body, 0);
+      ASSERT_TRUE(now);
+      if (!first) first = now;
+      EXPECT_EQ(cutters_slide(*d), slides) << f;
+      for (std::size_t i = 0; i < 12 && !slides; ++i) EXPECT_NEAR((*now)[i], (*first)[i], 1e-12) << f << ", " << i;
+    }
+  }
+}
+
+// Of a body that several surfaces bound each changes the cut faces that the first has.
+TEST(SceneAround, APartThatMovesMovesItsBody) {
+  for (const bool joined : {true, false}) {
+    Room s;
+    const auto first = s.thing(-3, 0, 1), second = s.thing(-3, 0, 2);
+    S::NodeKindUnion k;
+    k.Set(S::CutterT{});
+    const auto cutter = s.add(std::move(k), 0, "HalfSpace");
+    auto& nodes = s.pkg->composition->nodes;
+    for (const auto n : {first, second}) nodes[n]->cut_by = {cutter}, nodes[n]->kind.AsSurface()->double_sided = false;
+    nodes[first]->kind.AsSurface()->body = true;
+    if (joined) nodes[second]->kind.AsSurface()->body_with = first;
+    s.slide(second, 60, 60, {-3, 0, 2}, {-3, 0, 3});
+    const auto d = all(s.open(180));
+    EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, !joined, 0}));
+    EXPECT_EQ(d[179]->around->still, (std::vector<std::uint8_t>{1, 1, 1}));
+    // What has no face where it is cut shows its inside, whatever its material says.
+    for (const std::uint32_t n : {1u, 2u}) EXPECT_EQ(d[90]->scene3->draw(n).double_sided, n == 2 && !joined);
   }
 }
 

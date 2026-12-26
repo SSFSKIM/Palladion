@@ -61,6 +61,28 @@ def test_paper_has_a_size_and_lies_across_a_group_or_at_a_point() -> None:
     assert np.allclose(corners(P.Square(2, fill_color=P.ImagePaint(picture(), width=3, height=3))), [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5]])
 
 
+def test_a_part_of_a_picture_is_taken_as_if_it_were_the_whole(tmp_path, monkeypatch) -> None:
+    from palladion.three_d.tests.gltf_maker import png
+
+    sheet = np.dstack([picture(30, 40), np.full((30, 40), 255, np.uint8)])
+    monkeypatch.setattr("palladion.files.beside", lambda site: tmp_path / "scene.py")
+    (tmp_path / "sheet.png").write_bytes(png(sheet))
+    one = P.ImagePaint("sheet.png", crop=(10, 4, 20, 10), width=3)
+    assert (one.pixels == sheet[4:14, 10:30]).all() and one.ratio == 2 and one.scale == (3, 1.5)  # from the upper left
+    assert not one.pixels.flags.writeable and one.pixels.base is None  # nothing of the rest is kept
+    assert one == P.ImagePaint(sheet, crop=(10.2, 3.8, 20, 10), width=3) != P.ImagePaint(sheet, crop=(11, 4, 20, 10), width=3)
+    shape = P.Square(2, fill_color=P.ImagePaint(sheet, crop=(0, 0, 40, 20)), fill_opacity=1)
+    assert np.allclose(corners(shape), [[-2, -1], [2, -1], [-2, 1]])
+    assert P.ImagePaint(picture(4, 4, 255), crop=(0, 0, 2, 4), color=P.RED).pixels.shape == (4, 2, 4)
+    ball = P.Sphere(color=P.ImagePaint(sheet, crop=(10, 4, 20, 10)))
+    assert (ball.node.maps[0].paint.node.pixels == sheet[4:14, 10:30]).all()
+    for wrong in ((0, 0, 4), (0, 0, 0, 4), (-1, 0, 4, 4), 3, "a"):
+        with pytest.raises(ValueError, match="x, y, width and height in pixels"):
+            P.ImagePaint(sheet, crop=wrong)
+    with pytest.raises(ValueError, match="40 pixels wide and 30 high"):
+        P.ImagePaint("sheet.png", crop=(30, 0, 20, 10))
+
+
 def test_a_picture_in_one_colour() -> None:
     dark = np.zeros((2, 2, 3), np.uint8)
     dark[0] = 255
@@ -252,3 +274,46 @@ def test_drawings_and_a_tracings_file_are_looked_for_there_too(tmp_path, monkeyp
         said["look"]("no-*.png")
     assert [said["to"](f"{d.name[:3]}.svg") for d in folders] == [d / f"{d.name[:3]}.svg" for d in folders]
     assert said["to"]("new.svg") == lib / "new.svg"
+
+
+def _in_the_middle() -> np.ndarray:
+    out = np.zeros((900, 900, 4), np.uint8)
+    out[300:600, 350:500] = 200, 120, 60, 255
+    return out
+
+
+def test_what_is_empty_about_a_painting_is_not_in_the_package() -> None:
+    whole = _in_the_middle()
+    photo = P.ImageMobject(whole, height=3)
+    kept = photo.node.fill_paint.node.pixels
+    assert kept.size < .25 * whole.size and kept[..., 3].sum() == whole[..., 3].sum()
+    assert not any(e.any() for e in (kept[:30, :, 3], kept[-30:, :, 3], kept[:, :30, 3], kept[:, -30:, 3]))  # and empty about it in its small sizes too
+    assert np.array_equal(photo.get_pixel_array(), whole) and np.allclose((photo.width, photo.height), 3)
+    # Each pixel is where it was: the corners of what is left are the whole picture's own there.
+    a, b, c, d, x, y = photo.node.fill_paint.place
+    h, w = kept.shape[:2]
+    top, left = 300 - np.argmax(kept[..., 3].any(1)), 350 - np.argmax(kept[..., 3].any(0))
+    assert (b, c) == (0, 0) and np.allclose((x, y + d), photo.at_pixel(left, top)[:2]) and np.allclose((x + a, y), photo.at_pixel(left + w, top + h)[:2])
+    # One that is painted to its edges and one that has little about it stay as they are; of nothing one pixel is enough.
+    for some in (picture(30, 40), np.pad(picture(400, 400, 255), ((9, 9), (9, 9), (0, 0)))):
+        assert P.ImageMobject(some).node.fill_paint.node.pixels.shape[:2] == some.shape[:2]
+    none = P.ImageMobject(np.zeros((300, 200, 4), np.uint8), height=3)
+    assert none.node.fill_paint.node.pixels.shape == (1, 1, 4) and np.allclose((none.width, none.height), (2, 3))
+
+
+def test_a_picture_goes_part_of_the_way_to_a_colour_on_its_own_pixels() -> None:
+    near = P.ImageMobject(_in_the_middle(), height=3).set_opacity(.8)
+    far = near.copy().fade_to("#3b2145", .42).shift((1, 0, 0)).move_to((1, 2, 0)).rotate(.3)
+    plain = near.copy().move_to((1, 2, 0)).rotate(.3)
+    film, = far.submobjects
+    assert film.node.fill_paint.node.pixels is far.node.fill_paint.node.pixels is near.node.fill_paint.node.pixels
+    assert film.node.fill_paint.node.tinted and film.node.fill_paint.place == far.node.fill_paint.place == pytest.approx(plain.node.fill_paint.place)
+    assert (film.node.base("opacity"), film.node.base("fill_opacity")) == (.42, .8) and np.allclose(far.get_center(), plain.get_center())
+    # It fades with the picture and has its colour under any other, as the picture has.
+    far.set_opacity(1).set_color(P.RED)
+    assert np.allclose(film.node.base("fill_color"), np.array([0x3b, 0x21, 0x45]) / 255) and film.node.base("fill_opacity") == 1
+    assert len(far.fade_to(P.BLACK, .2).get_family()) == 3  # once more, over both
+    s = P.Scene()
+    s.add(near, far)
+    s.play(P.FadeOut(far))
+    assert len(s.to_wire()) < 1.4 * near.node.fill_paint.node.pixels.size

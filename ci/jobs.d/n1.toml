@@ -47,3 +47,14 @@ hosts = ["mini"]
 timed = true
 run = 'bash cpp/scene/tools/m4/mini.sh "$PALLADION_ARTIFACTS"'
 timeout = 120
+
+[[job]]
+# A formula's arithmetic in binary32 (shaders/formula): what a kernel computes against the processor, word for word, on
+# every executor of the host. In no group: it runs when named, for a change of that directory, of the shader tool or of a
+# driver. PALLADION_FORMULA_EVERY=all takes every float (6 minutes on the mini) and PALLADION_GPU_COST=1 says what each
+# function costs (cpp/gpu/tests/formula_gpu_test.cpp).
+name = "formula-words"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_formula_gpu_test "$PALLADION_ARTIFACTS"'
+timeout = 15

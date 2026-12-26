@@ -121,7 +121,7 @@ def test_random_changes_of_a_layout_and_its_items(seed, pld_ir, tmp_path):
 
 
 @pytest.mark.parametrize("by", ["a line", "a play"])
-def test_an_items_turn_in_a_layout_stretched_before_is_refused_a_read_where_only_the_film_knows_it(by, pld_ir, tmp_path):
+def test_an_items_turn_in_a_layout_stretched_before_is_read_as_it_is_drawn(by, pld_ir, tmp_path):
     a, arrow = P.Rectangle(width=.6, height=.3, fill_opacity=1, stroke_width=0), P.Arrow(LEFT, RIGHT)
     s = P.Scene(fps=10)
     s.add(row := P.Flex(a, arrow))
@@ -129,9 +129,11 @@ def test_an_items_turn_in_a_layout_stretched_before_is_refused_a_read_where_only
     arrow.scale(.7)
     row.stretch(.5, 0)
     a.shift(.2 * UP)
-    said = box(a)
+    before = box(a)
     s.wait(.1)
     a.rotate(P.PI / 2) if by == "a line" else s.play(a.animate.rotate(P.PI / 2), run_time=.2)
-    assert box(a) is None
+    after = box(a)
     s.wait(.1)
-    assert drawn_at(_run(s, tmp_path, pld_ir.exe), said, 2)
+    ev = _run(s, tmp_path, pld_ir.exe)
+    assert drawn_at(ev, before, 2)
+    assert drawn_at(ev, after, len(ev.frames) - 1)

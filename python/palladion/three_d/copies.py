@@ -7,6 +7,7 @@ import numpy as np
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group
 from palladion.expr import call_site
+from palladion.mobject.cuts import refuse_copied
 from palladion.mobject.frame import add
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.membership import to_scene
@@ -15,7 +16,7 @@ from palladion.mobject.values import point
 from palladion.rows import Row, Rows, of_a_row
 
 
-_WORDS = {"place": ({"place"}, (3,), "a point a row"), "turn": ({"turn"}, (4,), "an angle about z, or quaternion(angle, axis)"),
+_WORDS = {"place": ({"place"}, (3,), "a point a row"), "turn": ({"turn"}, (4,), "an angle about z, what P.turn gives, or a 3 by 3 rotation matrix"),
           "size": ({"number"}, (1, 3), "one number a row, or one along each axis"),
           "shown": ({"number", "whole"}, (1,), "true or false"), "which": ({"number", "whole"}, (1,), "a whole number a row, from 0")}
 _LATER = {"delay": "how long after the others each begins", "speed": "how fast each one's time runs"}
@@ -91,6 +92,8 @@ class Copies(Owner):
         if len(things) > 1 and "which" not in names:
             _refuse("COPIES_INVALID", f"Copies: {len(things)} things, and no column says which of them a row is.",
                     "Give the rows which=, whole numbers from 0.")
+        for m in things:
+            refuse_copied(m)
         self.rows = rows
         node = CopiesNode(rows.table, key=key, type_name="Copies", **{name: name for name in _WORDS if name in names})
         super().__init__(node, *(m if m.node is not None else _One(Group(type_name="Thing"), m) for m in things))
@@ -105,6 +108,7 @@ class Copies(Owner):
     def __len__(self) -> int:
         return len(self.rows)
 
+    _FOLLOWS = ("rows",)
     _spread = False
 
     def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:

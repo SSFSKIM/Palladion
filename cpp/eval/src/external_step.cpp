@@ -71,7 +71,7 @@ std::vector<ExternalClipPlan> plan_external(const S::ScenePackage& pkg) {
     for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
       const S::Clip& cl = *tr.clips()->Get(c);
       const S::StepClip* st = cl.content_as_StepClip();
-      if (!st || st->source() == S::StepSource::Traced) continue;
+      if (!st || st->source() == S::StepSource::Traced || st->source() == S::StepSource::Planned) continue;
       ExternalClipPlan x;
       x.clip = StepClipPlan{t, c, tr.node(), tr.property(), st->order()};
       if (solved && cl.interval() < solved->size()) {
@@ -645,6 +645,8 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
               why = "it asks how a layer is seen (Seen), which a step answers only for a read that the package declares";
             if (!why && key.channel == S::ReadChannel::PlaceIn)
               why = "it asks for the place of one node in another (PlaceIn), which a step answers only for a read that the package declares";
+            if (!why && key.channel == S::ReadChannel::RigNumber)
+              why = "it asks for a number of a rig (RigNumber), which a step answers only for a read that the package declares";
             if (!why)  // the rules validate_expressions holds a declared read to (validate.h)
               switch (read_rule(comp, key.node, key.channel, key.property, key.frame)) {
                 case ReadRule::Fine: break;
@@ -755,7 +757,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
         Piece& pc = pieces[call.due[q2]];
         const StepClipPlan& p = pc.plan->clip;
         const auto& values = e.step_samples[std::size_t(pc.clip->store)].values;
-        const bool mixed = !pc.clip->copies && p.property != S::PropertyId::Rotation;  // held: never mixed
+        const bool mixed = !pc.clip->copies && !is_turn(p.property);  // held: never mixed
         const std::int64_t j = req.due[q2].j;
         for (std::uint32_t c = 0; c < pc.dims; ++c) {
           const double v = reply.values[q2][c];

@@ -1,5 +1,6 @@
 // What engine.lamp_shares gave a frame, beside the same light asked with many rays a surface: for its tests and
 // measurements (cpp/render/shadows/tests/world.h). Lambert's light on the draws' plain colours is all the shading here.
+import palladion.gpu.push;
 #include "trace.slang"
 #ifdef MOVES
 uint* copies() { return nullptr; }
@@ -24,7 +25,7 @@ struct CheckPush {
     Seen* seen;
     uint4* others;  // Surfaces::rest
     uint* rest0;    // LampShares', of two nodes at most
-    uint* rest1;
+    [MayBeNull] uint* rest1;  // null with one: `where` names no lamp of a second then
     uint where, room, row, column;  // the first: LampShares'; or with kMany, of engine.many_lamps in `many`, `rest0` and `rest1`, each lamp's place in the scene
     CastScene glass;
     CastScene scene;

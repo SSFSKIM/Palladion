@@ -375,7 +375,7 @@ def test_a_traced_updater_forced_through_the_bake_gives_its_traced_values(pld_ir
         assert ev.prop("d", "translation", k) == traced.prop("d", "translation", k), k
 
 
-def test_a_turn_given_as_a_matrix_bakes_as_the_turn_and_a_lean_is_refused_by_name(pld_ir, tmp_path):
+def test_a_turn_given_as_a_matrix_bakes_as_the_turn_and_a_lean_leans_on(pld_ir, tmp_path):
     turns = []  # Python state, so the updater bakes
 
     def film(edit):
@@ -401,8 +401,9 @@ def test_a_turn_given_as_a_matrix_bakes_as_the_turn_and_a_lean_is_refused_by_nam
     a, b = (golden.Evaluated(pld_ir, film(f), tmp_path, f.__name__) for f in (matrix, said))
     for k in range(6):
         np.testing.assert_allclose(a.points("d", k), b.points("d", k), atol=1e-9)
-    with pytest.raises(UpdaterRefused, match="the updater leans.*leans or mirrors it aslant.*`rotate`"):
-        film(leans)
+    ev = golden.Evaluated(pld_ir, film(leans), tmp_path, "leans")
+    for k in range(5):
+        np.testing.assert_allclose(ev.points("d", k + 1)[:, :2], ev.points("d", k)[:, :2] @ [[1, 0], [.1, 1]], atol=1e-9)
 
 
 # -- acceptance 5: a time-varying read raises -----------------------------------------------------
