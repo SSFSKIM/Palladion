@@ -545,7 +545,7 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
     for k in range(3):
         np.add.at(normal, F[cut][:, k], np.cross(P[F[cut][:, 1]] - P[F[cut][:, 0]], P[F[cut][:, 2]] - P[F[cut][:, 0]]))
     normal = _unit(normal[np.unique(F[cut])])
-    for other in meshes:
+    for other in (*meshes, *file.apart):
         o = K.meshes[other]
         if other == mesh or other in card.clear or other in card.inside or file.looks.get(other, {}).get("alpha"):
             continue
@@ -562,9 +562,10 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
         n = f"cloth: {other}"
         A, meta = _bared(file, other)
         K.hide(n, A, meta)
-        unseen[n] = A, meta
         some = min(1, max((int(q["levels"]) for q in meta["stages"] if q["kind"] == "subdivide"), default=0))
-        meets.append((n, None, some))
+        if other not in file.apart:  # those are met as the scene's own solids that they are
+            unseen[n] = A, meta
+            meets.append((n, None, some))
         if whole and close.any():
             Q, T, _ = _as_it_stands(file, n, some)
             holds.append((Q, T, _led_by(o, B, legs) if not some else None))
@@ -578,8 +579,9 @@ def dressed(plain, name: str, says: dict, spaced, meshes) -> Worn:
     return Worn(name, mesh, keep, cloth, guide, meets, unseen, draft)
 
 
-def put_on(node, worn: Worn, bent, says: dict) -> None:
-    """Has the points of a surface be the garment's, worked out. `bent(skin, triangles, levels)` gives a surface that the rig bends and nobody sees."""
+def put_on(node, worn: Worn, bent, says: dict, solids=()) -> None:
+    """Has the points of a surface be the garment's, worked out. `bent(skin, triangles, levels)` gives a surface that the rig bends and nobody sees;
+    `solids` are the script's own that go with its bones."""
     from palladion import expr as X
     from palladion.core import bakes, shapes
     from palladion.three_d.cloth import HEMS, Fabric, _hemmed, _nodes
@@ -598,4 +600,4 @@ def put_on(node, worn: Worn, bent, says: dict) -> None:
     pins = [bakes.Pin(g.held, guide, on=bakes.On(g.among, g.shares, g.far), type_name="Pin")] if len(g.held) else []
     settle = says.get("settle")
     node.cloth = bakes.Cloth(g.flat, g.points, fabric.numbers, float(says.get("inertia", 1)), 1.5 if settle is None else float(settle), layers=_hemmed(g.points, g.faces, hem, g.sewn), pins=pins,
-                             touches=(*(bent(*m) for m in worn.meets), *(_nodes(says.get("touches")) or ())), draft=worn.draft, faces=g.faces, area=g.area, apart=True, from_rest=True)
+                             touches=(*(bent(*m) for m in worn.meets), *solids, *(_nodes(says.get("touches")) or ())), draft=worn.draft, faces=g.faces, area=g.area, apart=True, from_rest=True)

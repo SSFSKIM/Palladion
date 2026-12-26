@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 _LONG, _SHORT = 4 / 3, 4 / 5  # of the spacing: what is split and what is drawn together
+_STEP, _NONE = .5, .05
 
 
 @dataclass
@@ -155,15 +156,15 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         return E, of, count, line, long
 
     def stays() -> np.ndarray:
-        """Points where lines end, meet or turn."""
+        """Points where lines turn, 1, and where they end or meet, 2."""
         n = len(P)
         many = np.bincount(L.reshape(-1), minlength=n) if len(L) else np.zeros(n, int)
-        out = (many != 2) & (many > 0)
+        out = 2 * ((many != 2) & (many > 0))
         if len(L):
             way = _unit(P[L[:, 1]] - P[L[:, 0]])
             total = np.zeros((n, 3))
             np.add.at(total, L[:, 0], way), np.add.at(total, L[:, 1], -way)
-            out |= (many == 2) & (np.linalg.norm(total, axis=1) > .8)  # by more than some 45 degrees
+            out += (many == 2) & (np.linalg.norm(total, axis=1) > .8)  # by more than some 45 degrees
         return out
 
     def split() -> bool:
@@ -200,12 +201,14 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         n = len(P)
         on = np.zeros(n, int)
         on[L.reshape(-1)] = 1
-        on[stays()] = 2
+        on += stays()
         a, b = E.T
         # Which end stays: that on a line, else the first; both on lines only along one.
         flip = on[b] > on[a]
         keep, gone = np.where(flip, b, a), np.where(flip, a, b)
         may = (long < _SHORT * spacing) & (on[gone] < 2) & ((on[gone] == 0) | line)
+        may |= (long < _STEP * spacing) & (on[gone] == 2) & line  # a turn within less than that is a step of the line that was cut, no corner
+        may |= long < _NONE * spacing
         if not may.any():
             return False
         near = [np.concatenate([a, b]), np.concatenate([b, a])]
@@ -301,7 +304,7 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         nonlocal P
         E, _, _, _, _ = table()
         n = len(P)
-        fixed = stays()
+        fixed = stays() > 0
         lined = np.zeros(n, bool)
         lined[L.reshape(-1)] = True
 
@@ -341,6 +344,9 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         spread()
     for _ in range(6):
         if not turn(rng):
+            break
+    for _ in range(12):  # what the last steps have laid upon each other
+        if not (np.linalg.norm(P[F] - P[np.roll(F, 1, 1)], axis=2) < 2 * _NONE * spacing).any() or not draw_together(rng):
             break
 
     N = np.zeros_like(P)

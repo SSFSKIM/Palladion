@@ -247,7 +247,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 s = _freed(worn[w.mesh])
             else:
                 s = Surface(mesh=_NONE, uvs=np.zeros(6), key=w.name if w.keep else w.mesh, type_name="Mesh")
-            garments.put_on(s, w, bent, says[w.name])
+            garments.put_on(s, w, bent, says[w.name], [t.node for of in getattr(F.file, "parts", {}).values() for t in of if _has_skin(t.node)])
             if w.mesh not in worn:
                 _look(F.file, s, w.mesh, 0, w.mesh in F.card.clear, F.card.inside)
             s.double_sided = True
@@ -1468,7 +1468,8 @@ class Figure(Hands, Posable, SpaceHandle):
             told.setdefault(_LIDS, 0.0)
         goes_along = {w[1] for _, w in told if isinstance(w, tuple) and w[0] == "along"}
         goals = {g: self._place(g, t, g in goes_along) for g in dict.fromkeys(_goals(told)) if not isinstance(g.at, str)}
-        seats = tuple(dict.fromkeys(n for n in (getattr(g.at.of, "node", None) for (part, w) in told if part == "hips" and isinstance(w, tuple) and w[0] == "on" and isinstance((g := w[1]).at, Follows)) if n is not None and _has_skin(n)))
+        on = [w[1].at.of for part, w in told if part == "hips" and isinstance(w, tuple) and w[0] == "on" and isinstance(w[1].at, Follows)]
+        seats = tuple(dict.fromkeys(n for of in on if (n := getattr(of, "node", None)) is not None and _has_skin(n)))
         for n in self._itself.node.children:
             if n.__dict__.get("cloth") is not None:
                 n.cloth.met = seats

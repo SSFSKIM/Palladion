@@ -1092,7 +1092,7 @@ class Figure:
         above = B[bones[0]]["parent"]
         was = S.matrix(above)[:, :3, :3] @ B[above]["rest"][:3, :3].T
         shares = dict(self.card.body.get("twist", {}))
-        side = "left" if bones[0] == self.card.side(self.card.body["arm"], "left") else "right"
+        side = "left" if bones[0] == self.card.side(self.card.body.get("arm", ""), "left") else "right"
         shares = {self.card.side(k, side): v for k, v in shares.items()} if usual[1] > 0 else {}
         done, low = shares.get(bones[1], .5 if usual[1] > 0 and not shares else 0.0), False
         for x in chain[::-1]:
