@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion.core import nodes as N
-from palladion.core.lighting import KEY, _facing, _grid, _in_picture, _Start, _Unknown, first_lit
+from palladion.core.lighting import KEY, _facing, _grid, _in, _in_picture, _Start, _Unknown, first_lit
 from palladion.core.tables import Copies
 from palladion.expr import Expr, Op
 from palladion.ir import schema_fb as fb
@@ -348,7 +348,7 @@ def _things(order) -> list[tuple[N.Surface, np.ndarray, np.ndarray]]:
         domains.append(n.domain or (domains[parent] if parent >= 0 else 0))
         copied.append(isinstance(n, Copies) or (parent >= 0 and copied[parent]))
         try:
-            place = start.placed(n) if parent < 0 else places[parent] @ start.placed(n)
+            place = start.placed(n) if parent < 0 else _in(places[parent], start.placed(n))
         except (_Unknown, RecursionError, TypeError):
             place = None
         places.append(place)
