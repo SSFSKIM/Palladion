@@ -34,6 +34,9 @@ from .materials import refuse_beside
 _CELLS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 16, 18, 20, 24, 30, 36, 40, 45, 48, 60)  # what a turn or a unit is divided by
 
 
+_SAMPLES = 65535 * 64  # how many one surface can have (cpp/render/expr abi.h kMaxSamplesPerStep)
+
+
 @dataclass(frozen=True)
 class SurfaceLines:
     """The thin lines of a `ParametricSurface`, `lines=P.SurfaceLines((10, 36), color=P.GREY_B)`: how many cells they divide it
@@ -104,7 +107,7 @@ def _line(e, known: dict) -> tuple[float, float, float] | None:
 def _on_folds(components, ranges, faces: tuple[int, int]) -> tuple[int, int]:
     """`faces`, or up to twice as many along a way whose tables have corners, so that a line of the grid lies on every entry: a
     fold is sharp where one does, and as wide as a face where it falls between two. As they are where no such number does it, or
-    the place in the table moves, or is no straight function of u or v alone."""
+    the place in the table moves, or is no straight function of u or v alone, or the surface would have more samples than one can."""
     at: tuple[list, list] = ([], [])  # where the entries lie, from 0 to 1 along each way
     seen, stack, known = set(), list(components), {}
     while stack:
@@ -125,7 +128,9 @@ def _on_folds(components, ranges, faces: tuple[int, int]) -> tuple[int, int]:
     out = list(faces)
     for way in (0, 1):
         inside = np.concatenate(at[way]) if at[way] else np.zeros(0)
-        out[way] = next((n for n in range(faces[way], 2 * faces[way] + 1) if np.all(np.abs(n * inside - np.round(n * inside)) < 1e-7)), faces[way])
+        more = next((n for n in range(faces[way], 2 * faces[way] + 1) if np.all(np.abs(n * inside - np.round(n * inside)) < 1e-7)), faces[way])
+        if (more + 1) * (out[1 - way] + 1) <= _SAMPLES:
+            out[way] = more
     return out[0], out[1]
 
 

@@ -117,6 +117,7 @@ def test_a_folded_surface_has_a_line_of_its_grid_on_every_entry():
     assert samples(lambda u, v: 2 * u + 1, u_range=(0, 3)) == (13, 11)  # 6 of them
     assert samples(lambda u, v: v, v_range=(.5, 6.5)) == (11, 13)  # half a stretch at either end
     assert samples(lambda u, v: v, resolution=(5, 21), **along_v) == (6, 22)  # it has them already
+    assert samples(lambda u, v: v, entries=1101, resolution=2000, v_range=(0, 1100)) == (2001, 2001)  # 2,200 would be more than one can have
     # As it was said: a smooth table, more entries than twice the faces, a place that moves, that both move, or that no even grid meets.
     tracker = P.ValueTracker(0)
     for place, kw in ((lambda u, v: v, dict(corners=False)), (lambda u, v: v, dict(entries=40)), (lambda u, v: v + tracker.live.get_value(), {}),

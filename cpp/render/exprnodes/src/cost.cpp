@@ -84,7 +84,8 @@ std::vector<graph::Count> counts_of(std::span<const Work> surfaces) {
     units[1] = sat_add(units[1], extent(Pass::Fixup, l, side));
     units[2] = sat_add(units[2], folds);
     evaluations = sat_add(evaluations, sat_mul(sat_mul(l.count, l.steps), operations));
-    scan = sat_add(scan, sat_mul(sat_mul(sat_add(sat_mul(s, l.steps), folds), group), s));
+    // Of the folds' threads those of the last two lines each way look (expr_folds.slang), no more than two for each of the seam's.
+    scan = sat_add(scan, sat_mul(sat_mul(sat_add(sat_mul(s, l.steps), std::min(folds, sat_mul(2 * s, l.steps))), group), s));
     worst_scan = std::max(worst_scan, sat_mul(group, s));
     deepest = std::max(deepest, operations);
   }

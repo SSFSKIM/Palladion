@@ -61,7 +61,7 @@ std::uint64_t tape_run(const std::vector<std::uint32_t>& w, std::uint32_t a, std
   return n;
 }
 
-/// A surface's folds. One whose place has no tape is left out: it is lit as smooth across.
+/// A surface's folds. One whose place has no tape, for it holds more than 64 values at a time, is left out: it is lit as smooth across.
 std::vector<Surface::Fold> folds_in(const eval::Graph& graph, std::span<const std::uint32_t> outputs) {
   std::vector<Surface::Fold> out;
   std::set<std::tuple<std::uint32_t, double, double, std::uint32_t>> met;  // a table's columns are read at one place
@@ -209,22 +209,28 @@ void put_folds(std::vector<std::uint32_t>& to, const Surface* surface, const sce
   const std::uint32_t samples[2] = {k.u_samples, k.v_samples}, words[2] = {(k.u_samples + 31) / 32, (k.v_samples + 31) / 32};
   const std::size_t at = to.size();
   to.resize(at + std::size_t(l.steps) * (words[0] + words[1]), 0);
-  if (!surface || k.params.size() < std::size_t(l.steps) * k.leaf_count) return;
+  if (!surface || surface->leaf_count != k.leaf_count || k.params.size() < std::size_t(l.steps) * k.leaf_count) return;  // node.cpp refuses it
   for (std::uint32_t step = 0; step < l.steps; ++step)
     for (const Surface::Fold& f : surface->folds) {
       const std::uint32_t n = samples[f.axis];
       const float a = k.domain[2 * f.axis], b = k.domain[2 * f.axis + 1];
       std::uint32_t* const bits = &to[at + std::size_t(step) * (words[0] + words[1]) + (f.axis ? words[0] : 0)];
+      std::vector<float> places(n);
       for (std::uint32_t first = 0; first < n; first += std::uint32_t(expr::kTapePlaces)) {
         expr::TapePlaces own, other;
         other.fill(k.domain[2 - 2 * f.axis]);  // where along the other way is the same
         for (std::uint32_t i = 0; i < own.size(); ++i) own[i] = a + (b - a) * (float(std::min(first + i, n - 1)) / float(n - 1));  // as the evaluators have it
         const auto x = expr::run_tape_over(f.tape, f.axis ? other : own, f.axis ? own : other, std::span(k.params).subspan(std::size_t(step) * k.leaf_count, k.leaf_count))[0];
-        for (std::uint32_t i = 0; i < own.size() && first + i < n; ++i) {
-          const float place = (x[i] - f.from) * f.scale, entry = std::round(place);
-          const float rounded = std::min(0x1p-21f * (f.last + std::abs(x[i]) * f.scale), .25f);
-          if (entry >= 0 && entry <= f.last && std::abs(place - entry) <= rounded) bits[(first + i) / 32] |= 1u << ((first + i) % 32);
-        }
+        for (std::uint32_t i = 0; i < own.size() && first + i < n; ++i) places[first + i] = (x[i] - f.from) * f.scale;
+      }
+      // A line lies on an entry where its place is that one's but for rounding, that of the place or of the parameter that it was
+      // worked out from, which a place says nothing of (v - 1000). So a share of a cell is asked for, too, or of a stretch of
+      // the table where that is less: too small to see, and a quarter of the way to where a side is evaluated.
+      for (std::uint32_t i = 0; i < n; ++i) {
+        const float place = places[i], entry = std::round(place);
+        const float rounded = 0x1p-21f * (f.last + std::abs(place));
+        const float cell = std::min(i ? std::abs(place - places[i - 1]) : INFINITY, i + 1 < n ? std::abs(places[i + 1] - place) : INFINITY);
+        if (entry >= 0 && entry <= f.last && std::abs(place - entry) <= std::max(std::min(rounded, .25f), 0x1p-8f * std::min(cell, 1.f))) bits[i / 32] |= 1u << (i % 32);
       }
     }
 }

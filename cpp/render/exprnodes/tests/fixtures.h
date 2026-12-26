@@ -298,6 +298,14 @@ inline std::vector<SurfaceCase> folded_surfaces() {
     const E z = b.loop(3, {b.constant(0)}, [&](E, std::span<const E> s) { return std::vector<E>{0.5 * s[0] + b.sampled(folded_table(teeth), 0, u)}; })[0];
     return std::array{u, v, z};
   }));
+  c.push_back(folded_case("a fan whose folds run into one point", 9, 25, {0, 1, 0, 6}, [&](auto& b, E u, E v) {
+    const E turn = v * (kTau / 14);
+    return std::array{u * pe::cos(turn), u * pe::sin(turn), u * b.sampled(folded_table(teeth), 0, v)};
+  }));
+  c.push_back(folded_case("a strip far along its parameter", 6, 11, {0, 1, 100, 101}, [&](auto& b, E u, E v) {
+    const E place = 10.0 * (v - 100.0);
+    return std::array{u, place, b.sampled(folded_table({0, .8, .3, .9, .1, 0, .5, .2, .9, .4, .7}), 0, place)};
+  }));
   c.push_back(folded_case("a strip that moves", 25, 4, {0, 6, 0, 1}, [&](auto& b, E u, E v) {
     return std::array{u, v, b.sampled(folded_table(teeth), 0, u - b.time())};
   }, {0.0f, 0.1f, 0.25f, 1.0f}));
@@ -307,7 +315,7 @@ inline std::vector<SurfaceCase> folded_surfaces() {
   return c;
 }
 /// Those of them on whose lines every entry lies.
-inline constexpr std::size_t kFoldedOnLines = 8;
+inline constexpr std::size_t kFoldedOnLines = 10;
 
 /// Every surface of the corpus.
 inline std::vector<SurfaceCase> corpus_cases() {

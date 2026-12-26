@@ -218,14 +218,22 @@ class Reference {
       const auto program = eval::Program::compile(graph, place, 2, error);
       if (!program) return false;
       const std::uint32_t lines = f.axis ? gv_ : gu_;
-      for (std::uint32_t s = 0; s < steps_; ++s)
+      for (std::uint32_t s = 0; s < steps_; ++s) {
+        std::vector<double> places;
         for (std::uint32_t i = 0; i < lines; ++i) {
           const double params[2] = {f.axis ? 0.4 : parameter(0, i), f.axis ? parameter(1, i) : 0.4};
           std::array<eval::Dual, 1> v;
           program->evaluate(eval::Point{step_[s].time, params, step_[s].reads}, v);
-          const double at = (v[0].v - t.domain_min) / (t.domain_max - t.domain_min) * (t.count() - 1), entry = std::round(at);
-          if (entry >= 0 && entry < t.count() && std::abs(at - entry) < 1e-6 * t.count()) on_[f.axis][std::size_t(s) * lines + i] = true;
+          places.push_back((v[0].v - t.domain_min) / (t.domain_max - t.domain_min) * (t.count() - 1));
         }
+        for (std::uint32_t i = 0; i < lines; ++i) {
+          double cell = 1;
+          if (i) cell = std::min(cell, std::abs(places[i] - places[i - 1]));
+          if (i + 1 < lines) cell = std::min(cell, std::abs(places[i + 1] - places[i]));
+          const double entry = std::round(places[i]);
+          if (entry >= 0 && entry < t.count() && std::abs(places[i] - entry) < std::max(1e-6 * t.count(), cell / 256)) on_[f.axis][std::size_t(s) * lines + i] = true;
+        }
+      }
     }
     return true;
   }

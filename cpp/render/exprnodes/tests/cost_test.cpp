@@ -32,7 +32,7 @@ TEST(ExprCost, ASideIsEvaluatedAndNoMore) {
                                        {kGroupsSeam, 2 * (4'096 + 16), std::nullopt},
                                        {kGroupsFolds, 2 * (4'096 + 16) + 2 * 4'096, std::nullopt},
                                        {kEvaluations, 3 * 2 * 512 * 512 * 100, 64 * 100},
-                                       {kSeamScan, 64 * 16 * (2 * 16 + 2 * 4'096), 64 * 16},
+                                       {kSeamScan, 64 * 16 * (2 * 16 + 2 * 2 * 16), 64 * 16},
                                        {kDepth, 100, 100, true}}));
 }
 
