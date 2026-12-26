@@ -416,6 +416,9 @@ int run(int argc, char** argv) {
   std::vector<std::shared_ptr<const scene::Over>> flat_fixed;
   const auto& of_scene = *package->container().package()->composition()->nodes();
   const bool has_world_layers = std::any_of(of_scene.begin(), of_scene.end(), [](const auto* n) { return n->world() && n->world()->size(); });
+  // A flat pixel's channels are off together, and the way to other primaries takes them as what is another in each: where all three are off alike
+  // by so much less at most (Rec. 2020's red, 0.63 0.33 0.04 of them).
+  constexpr double kAlike = 1.42;
   bool has_finish = false;  // of its own, and not one that changes nothing, by which it comes to PQ
   // `itself`: the frame, with what its finish spreads; else another look at some of it.
   const auto flat_of = [&](int many, const std::vector<std::uint8_t>& some, bool itself) {
@@ -444,7 +447,7 @@ int run(int argc, char** argv) {
       u->width = ask.width, u->height = ask.height, u->cells = under.cells, u->half_tan = b.half_tan;
       for (std::size_t i = 0; i < pixels * 3; ++i) {
         const double light = b.light[i], off = b.error[i], code = scene::encode(light);
-        u->value.push_back(float(light)), u->value_error.push_back(float(off));
+        u->value.push_back(float(light)), u->value_error.push_back(float(pq ? kAlike * off : off));
         p.value.push_back(float(code)), p.error.push_back(float(255 * std::max(scene::encode(light + off) - code, 0.0)));
       }
       for (std::size_t i = 0; i < pixels; ++i) p.samples.push_back(some.empty() || some[i]);
@@ -492,10 +495,10 @@ int run(int argc, char** argv) {
     scene::Picture p{.width = ask.width, .height = ask.height, .value = drawn.rgb, .error = drawn.error};
     if (pq) {
       const auto u = std::make_shared<scene::Unfinished>();
-      u->width = ask.width, u->height = ask.height;
+      u->width = ask.width, u->height = ask.height, u->cells = scene::cells_for(ask.height);
       for (std::size_t i = 0; i < pixels * 3; ++i) {
         const double code = double(p.value[i]), light = scene::decode(code);
-        u->value.push_back(float(light)), u->value_error.push_back(float(scene::decode(code + double(p.error[i]) / 255) - light));
+        u->value.push_back(float(light)), u->value_error.push_back(float(kAlike * (scene::decode(code + double(p.error[i]) / 255) - light)));
       }
       p.unfinished = u, drawn.bent.clear();  // that is an ordinary screen's
     }
@@ -697,7 +700,7 @@ int run(int argc, char** argv) {
     else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
     else j.key("shutter").obj().kv("steps", 1).end();
     j.kv("look", looks[l].name()).kv("look_definition", looks[l].definition()).kv("primaries", choices.primaries == scene::Primaries::Srgb ? "srgb" : "rec2020").kv("look_at", ask.look_at == scene::LookAt::Place ? "place" : "pixel");
-    if (pq) j.kv("output", "pq").kv("primaries_of_picture", ask.only.empty() ? "rec2020" : "srgb: before the finish, held at white");
+    if (pq) j.kv("output", "pq").kv("primaries_of_picture", ask.only.empty() ? "rec2020" : flat ? "srgb: before the finish" : "srgb: before the finish, held at white");
     if (!flat || says_finish) {
       j.key("finish").obj().kv("is", says_finish ? ask.only.empty() ? "finish-1" : "not laid on a part of the frame: --finish-of" : reading.undrawn.contains("finish") || choices.leave_out.contains("finish") ? "left out" : "none");
       if (says_finish) {
