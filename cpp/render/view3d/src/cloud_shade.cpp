@@ -357,7 +357,7 @@ void register_cloud_shades(Registry& r) {
   };
   require(r.add_kind(std::move(k), &error));
   Implementation i;
-  i.kind = kCloudShade, i.id = "clouds.shade", i.classes = {gpu::DeviceClass::VulkanCore};
+  i.kind = kCloudShade, i.id = "clouds.shade", i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.forms = {kCloudShadeForm, "", {std::vector<std::string>{kCloudShapesForm, kCloudsGrownForm}, std::vector<std::string>{kCloudNoiseForm}}};
   i.exec.modules = {shaders::cloud_shade()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{shaders::cloud_shade(), "csCloudShade", "clouds.shade"}, gpu::ComputePipelineDesc{shaders::cloud_shade(), "csSmaller", "clouds.shade.smaller"}};
@@ -377,7 +377,7 @@ void register_cloud_shades(Registry& r) {
   };
   i.exec.sizes = sizes, i.exec.cpu = cpu, i.exec.record = record;
   require(r.add_implementation(std::move(i), &error));
-  require(r.prefer(kCloudShade, gpu::DeviceClass::VulkanCore, {"clouds.shade"}, &error));
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) require(r.prefer(kCloudShade, cls, {"clouds.shade"}, &error));
 }
 
 }  // namespace palladion::render::view3d

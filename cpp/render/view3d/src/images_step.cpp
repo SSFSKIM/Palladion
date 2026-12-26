@@ -32,7 +32,7 @@ Module of(const Module& plain) {
       {view_lit_left(), view_lit_left_images()}, {view_lit_left_around(), view_lit_left_around_images()},
       {view_lit_left_materials(), view_lit_left_materials_images()}, {view_lit_left_materials_around(), view_lit_left_materials_around_images()},
       {view_see_air(), view_see_air_images()}, {view_shade_air(), view_shade_air_images()}, {view_shade_cards_air(), view_shade_cards_air_images()},
-      {view_lit_air(), view_lit_air_images()}, {view_opaque_lit_air(), view_opaque_lit_air_images()}, {view_lit_see_air(), view_lit_see_air_images()},
+      {view_lit_air(), view_lit_air_images()}, {view_opaque_lit_air(), view_opaque_lit_air_images()}, {view_lit_see_air(), view_lit_see_air_images()}, {view_lit_see_metal_air(), view_lit_see_metal_air_images()},
       {view_lit_around_air(), view_lit_around_air_images()}, {view_opaque_lit_around_air(), view_opaque_lit_around_air_images()},
       {view_opaque_shade_air(), view_opaque_shade_air_images()},
       {view_lit_materials_air(), view_lit_materials_air_images()}, {view_opaque_lit_materials_air(), view_opaque_lit_materials_air_images()},
@@ -50,7 +50,8 @@ Module in_air(const Module& plain) {
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_see(), view_see_air()}, {view_cards(), view_cards_air()}, {view_shade(), view_shade_air()}, {view_shade_cards(), view_shade_cards_air()},
       {view_opaque_shade(), view_opaque_shade_air()}, {view_lit(), view_lit_air()}, {view_opaque_lit(), view_opaque_lit_air()},
-      {view_lit_see(), view_lit_see_air()}, {view_lit_materials_see(), view_lit_materials_see_air()}, {view_lit_cards(), view_lit_cards_air()}, {view_lit_around(), view_lit_around_air()},
+      {view_lit_see(), view_lit_see_air()}, {view_lit_materials_see(), view_lit_materials_see_air()}, {view_lit_cards(), view_lit_cards_air()},
+      {view_lit_see_metal(), view_lit_see_metal_air()}, {view_lit_cards_metal(), view_lit_cards_metal_air()}, {view_lit_around(), view_lit_around_air()},
       {view_opaque_lit_around(), view_opaque_lit_around_air()}, {view_lit_materials(), view_lit_materials_air()},
       {view_opaque_lit_materials(), view_opaque_lit_materials_air()}, {view_lit_materials_around(), view_lit_materials_around_air()},
       {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_air()}, {view_shaded_lists(), view_shaded_lists_air()},

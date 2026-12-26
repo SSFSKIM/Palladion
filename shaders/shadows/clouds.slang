@@ -1,4 +1,3 @@
-//! targets spirv
 // How much of each lamp arrives once the clouds have kept theirs: the lamps' shares, or all of the light where nothing else is in
 // its way, times what every cloud lets by to the place (shadows.h, engine.lamp_shares.clouds).
 //
