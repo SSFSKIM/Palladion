@@ -188,7 +188,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     geom = replace(geom, "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     worn = ("    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
     geom = replace(geom, *worn)
-    geom = replace(geom, "return float4(d.base.rgb * alpha, alpha);", "return float4(underShade(d.base.rgb) * alpha, alpha);")
+    geom = replace(geom, "return float4(d.base.rgb * alpha, alpha);", "return float4(underShade(d.base.rgb, true) * alpha, alpha);")
     geom = replace(geom, "sceneRadiance<NL>(d, i.world, i.nrm, front) * alpha", "underShade(sceneRadiance<NL>(d, i.world, i.nrm, front)) * alpha")
     # A view of engine.lit3d lights what is transparent as it lights the rest.
     emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
@@ -216,7 +216,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("through", (here / "through.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
     opaque = replace(opaque, *worn)
-    opaque = replace(opaque, "roundHalf3(d.base.rgb)", "roundHalf3(underShade(d.base.rgb))")
+    opaque = replace(opaque, "roundHalf3(d.base.rgb)", "roundHalf3(underShade(d.base.rgb, true))")
     opaque = replace(opaque, "roundHalf3(sceneRadiance<NL>(d, i.world, i.nrm, front))", "roundHalf3(underShade(sceneRadiance<NL>(d, i.world, i.nrm, front)))")
     opaque += """
 struct CutOut {

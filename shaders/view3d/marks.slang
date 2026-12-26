@@ -22,7 +22,7 @@ struct MarkLook {
     uint bits;         // kMark...
 };
 static const uint kMarkColours = 1u, kMarkMetals = 2u, kMarkRoughens = 4u, kMarkGlows = 8u, kMarkCoats = 16u, kMarkSheer = 32u, kMarkMultiplies = 64u, kMarkShades = 128u,
-                  kMarkPictured = 256u, kMarkFromScene = 512u, kMarkFront = 1024u, kMarkBack = 2048u;
+                  kMarkPictured = 256u, kMarkFromScene = 512u, kMarkFront = 1024u, kMarkBack = 2048u, kMarkCoatRoughens = 4096u;
 
 // What they do to a surface together, one after another: each of its numbers x becomes x * a + b.
 struct Marked {
@@ -30,13 +30,15 @@ struct Marked {
     float2 metal, rough, coat, coatRough;
     float glowTimes;
     float3 glow;
-    float bare;                    // how much of it no paint covers
-    float3 shade;                  // what is left of the light that leaves it
+    float bare, clear;             // how much of what is seen there no paint is; and how much none gives a colour, a sheer one's too
+    float covers;                  // of a place, once painted, that is seen and not seen through
+    float3 shade;                  // what is left of the light that leaves it; and of what is display-linear already
+    float3 shadeShown;
     bool any;
 };
 PER_PIXEL Marked unmarked() {
     Marked o;
-    o.times = 1.0, o.plus = 0.0, o.metal = o.rough = o.coat = o.coatRough = float2(1.0, 0.0), o.glowTimes = 1.0, o.glow = 0.0, o.bare = 1.0, o.shade = 1.0, o.any = false;
+    o.times = 1.0, o.plus = 0.0, o.metal = o.rough = o.coat = o.coatRough = float2(1.0, 0.0), o.glowTimes = 1.0, o.glow = 0.0, o.bare = o.clear = o.covers = 1.0, o.shade = o.shadeShown = 1.0, o.any = false;
     return o;
 }
 // A colour with their paint on it. `lit`: it is one of light already, and so is what is given back.
@@ -45,11 +47,14 @@ PER_PIXEL float2 laidOver(float2 x, float share, float v) { return float2(x.x * 
 
 // A place on a draw, in its own space and in the scene (from where the view's places are counted): `normal`, the smooth one that its corners
 // say, outwards; `x` and `y`: how far a pixel or a ray reaches there. `front`: it is seen from the side that the normal looks to.
+// `pane`: how much of the place is seen before any paint, of glass less than 1. Paint on it is the more of what is seen there, the clearer
+// the glass is, and by that its numbers count beside the glass's.
 struct MarkSpot {
     float3 at, normal, x, y;
 };
-PER_PIXEL Marked marksAt(MarkList* list, MarkSpot own, MarkSpot scene, bool front, bool shown) {
+PER_PIXEL Marked marksAt(MarkList* list, MarkSpot own, MarkSpot scene, bool front, float pane) {
     Marked o = unmarked();
+    o.covers = pane;
     CutterPlace* entry = (CutterPlace*)(list + 1);
     for (uint k = 0u; k < list->count; ++k, entry = entry + 4u) {
         const MarkLook look = *(MarkLook*)(entry + 1);
@@ -70,20 +75,39 @@ PER_PIXEL Marked marksAt(MarkList* list, MarkSpot own, MarkSpot scene, bool fron
         }
         if (share <= 0.0) continue;
         o.any = true;
-        const float left = 1.0 - share;
         if ((look.bits & kMarkShades) != 0u) {
-            o.shade *= left + (shown ? c : toLight(c)) * share;
+            o.shade *= 1.0 - share + toLight(c) * share, o.shadeShown *= 1.0 - share + c * share;
             continue;
         }
+        if ((look.bits & (kMarkSheer | kMarkMultiplies)) == 0u) {
+            const float seen = share + (1.0 - share) * o.covers;
+            share /= seen, o.covers = seen;
+        }
+        const float left = 1.0 - share;
         if ((look.bits & kMarkColours) != 0u) {
             if ((look.bits & kMarkMultiplies) != 0u) o.times *= left + c * share, o.plus *= left + c * share;
-            else o.times *= left, o.plus = o.plus * left + c * share;
+            else o.times *= left, o.plus = o.plus * left + c * share, o.clear *= left;
         }
         if ((look.bits & kMarkMetals) != 0u) o.metal = laidOver(o.metal, share, look.metalness);
         if ((look.bits & kMarkRoughens) != 0u) o.rough = laidOver(o.rough, share, look.roughness);
-        if ((look.bits & kMarkCoats) != 0u) o.coat = laidOver(o.coat, share, look.coat), o.coatRough = laidOver(o.coatRough, share, look.coatRoughness);
+        if ((look.bits & kMarkCoats) != 0u) o.coat = laidOver(o.coat, share, look.coat);
+        if ((look.bits & kMarkCoatRoughens) != 0u) o.coatRough = laidOver(o.coatRough, share, look.coatRoughness);
         if ((look.bits & kMarkGlows) != 0u) o.glowTimes *= left, o.glow = o.glow * left + look.emission * share;
         if ((look.bits & (kMarkSheer | kMarkMultiplies)) == 0u) o.bare *= left;
     }
+    return o;
+}
+// What of them lies, lit as paint is, on a surface that gives a picture of its own and takes no light (lit.slang, see_through.slang): so much
+// of what is seen, of this base colour, as stated, this metalness and this roughness. What they give off comes on top of it all.
+struct MarkedPaint {
+    float covers, metal, rough;
+    float3 base;
+};
+PER_PIXEL MarkedPaint paintOf(Marked m) {
+    MarkedPaint o;
+    o.covers = 1.0 - m.clear;
+    const float by = 1.0 / max(o.covers, 1e-6);
+    // What one that is sheer doesn't state is there plain paint's too.
+    o.base = m.plus * by, o.metal = saturate(m.metal.y * by), o.rough = saturate((m.rough.y + 0.5 * max(m.rough.x - m.clear, 0.0)) * by);
     return o;
 }

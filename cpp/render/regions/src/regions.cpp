@@ -215,6 +215,7 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
     for (const auto& d : placed.run->draws) {
       if (d.kind == scene::Draw3::Kind::Kernel && d.kernel.params.size() > d.kernel.leaf_count) return false;
       if (d.kind == scene::Draw3::Kind::Shape && scene::shape_steps(*d.shape) > 1) return false;
+      if (!camera && held(d.model) && std::ranges::any_of(d.marks, [](const auto& m) { return m.into.size() > 1; })) return false;  // paint that moves over what holds still
       if (d.copied && (camera || !held(d.model) || scene::rows_move(d))) return false;  // where they stand is known on the GPU alone
       if (!camera && held(d.model)) continue;
       if (d.kind != scene::Draw3::Kind::Mesh || !posed(d.model)) return false;

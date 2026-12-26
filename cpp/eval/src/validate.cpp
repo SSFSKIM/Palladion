@@ -1725,11 +1725,22 @@ bool check_marks(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         if (t >= nodes->size()) invalid(" lies on node " + std::to_string(t) + ", which there is not");
     };
     if (m->on()) named(m->on()->only()), named(m->on()->but());
-    if (const schema::TimeAnchor* at = m->laid_at();
-        at && (at->kind() > schema::TimeAnchorKind::MAX ||
-               ((at->kind() == schema::TimeAnchorKind::IntervalStart || at->kind() == schema::TimeAnchorKind::IntervalEnd) && at->index() >= intervals) ||
-               (at->kind() == schema::TimeAnchorKind::Cue && at->index() >= cues)))
-      invalid(" is laid at an interval or a cue that the timing does not have");
+    const auto unknown = [&](const schema::TimeAnchor* at) {
+      return at && (at->kind() > schema::TimeAnchorKind::MAX ||
+                    ((at->kind() == schema::TimeAnchorKind::IntervalStart || at->kind() == schema::TimeAnchorKind::IntervalEnd) && at->index() >= intervals) ||
+                    (at->kind() == schema::TimeAnchorKind::Cue && at->index() >= cues));
+    };
+    if (unknown(m->laid_at())) invalid(" is laid at an interval or a cue that the timing does not have");
+    const auto surface = [&](std::uint32_t t) { return t < nodes->size() && nodes->Get(t)->kind_type() == schema::NodeKind::Surface; };
+    const auto way = [](const flatbuffers::Vector<double>* v) { return v && v->size() == 12 && std::ranges::all_of(*v, [](double x) { return std::isfinite(x); }); };
+    if (m->laid())
+      for (const schema::LaidOn* l : *m->laid())
+        if (!surface(l->on()) || !way(l->way())) invalid(" says how node " + std::to_string(l->on()) + " stood, which is no Surface, or not by twelve numbers");
+    if (m->taken())
+      for (const schema::TakenAlong* t : *m->taken())
+        if (!t->on() || !t->on()->size() || !std::ranges::all_of(*t->on(), surface) || unknown(t->since()) || unknown(t->until()) ||
+            (t->way() ? !way(t->way()) : t->by() >= nodes->size() || nodes->Get(t->by())->kind_type() != schema::NodeKind::SurfaceMark))
+          invalid(" is taken along by what is no SurfaceMark and no twelve numbers, with what is no Surface, or at a moment that the timing does not have");
     if (n.blend() != schema::BlendMode::Normal && n.blend() != schema::BlendMode::Multiply)
       invalid(std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()) + "; a mark lies over what is below it or multiplies it");
     if (m->sides() > schema::MarkSides::MAX) invalid(" lies on no side there is");

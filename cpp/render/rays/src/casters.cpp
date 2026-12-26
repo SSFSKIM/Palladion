@@ -198,7 +198,7 @@ scene::Pose Places::at(std::uint32_t moment) const {
 }
 
 bool Casters::blocks(const scene::Draw3& d) {
-  if (d.translucent && d.material.base_color[3] < kFaint) return false;
+  if (d.translucent && d.material.base_color[3] < kFaint && std::ranges::none_of(d.marks, [&](const scene::DrawMark& m) { return scene::stops_light(d, m); })) return false;
   return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
 }
 

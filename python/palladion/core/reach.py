@@ -483,8 +483,18 @@ class Reached:
                 self.need(e.on, ALL)
         if isinstance(n, N.SurfaceMark) and n.sticks:  # where its things stood as it was laid
             t = self._moment(n.laid_at or T.SCENE_START)
-            for m in n.on or self._under(self.core.root):
-                self._need_seen(n, m, t, inside=n.on is not None)
+            told = {id(of.on) for of in n.laid_on}
+            if not told or not told.issuperset(id(m) for top in n.on or (self.core.root,) for m in self._under(top) if isinstance(m, N.Surface)):
+                for m in n.on or self._under(self.core.root):
+                    self._need_seen(n, m, t, inside=n.on is not None)
+            for taken in n.taken:  # and what moved both, from its start to its end
+                if taken.way is None:
+                    start, end = self._moment(taken.start), self._moment(taken.end)
+                    for t in {start, end, end if end == ALL else max(end - 1, 0)}:
+                        self._need_seen(n, taken.by or n, t)
+        if isinstance(n, N.SurfaceMark):  # what it states it states at every frame, or what it lies on would show there
+            self._ever(n, N.SurfaceMark.base_color, N.SurfaceMark.metalness, N.SurfaceMark.roughness, N.SurfaceMark.emission,
+                       N.SurfaceMark.coat, N.SurfaceMark.coat_roughness)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface):

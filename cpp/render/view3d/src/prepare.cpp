@@ -432,7 +432,7 @@ std::byte* put_marks(const scene::Draw3& d, const scene::Vec3d& origin, size_t s
     abi::MarkLook look{{m.color[0], m.color[1], m.color[2]}, m.opacity, {m.emission[0], m.emission[1], m.emission[2]}, std::clamp(m.metalness, 0.F, 1.F), std::clamp(m.roughness, 0.F, 1.F), m.coat, m.coat_roughness, 0};
     ir::turn_to_light(look.emission);
     for (float& e : look.emission) e = float(std::max(e, 0.F) * exposure);
-    look.bits = (m.colors ? abi::kMarkColours : 0) | (m.metals ? abi::kMarkMetals : 0) | (m.roughens ? abi::kMarkRoughens : 0) | (m.glows ? abi::kMarkGlows : 0) | (m.coats ? abi::kMarkCoats : 0) |
+    look.bits = (m.colors ? abi::kMarkColours : 0) | (m.metals ? abi::kMarkMetals : 0) | (m.roughens ? abi::kMarkRoughens : 0) | (m.glows ? abi::kMarkGlows : 0) | (m.coats ? abi::kMarkCoats : 0) | (m.coat_roughens ? abi::kMarkCoatRoughens : 0) |
                 (m.sheer ? abi::kMarkSheer : 0) | (m.multiplies ? abi::kMarkMultiplies : 0) | (m.shades ? abi::kMarkShades : 0) | (m.image ? abi::kMarkPictured : 0) | (on.from_scene ? abi::kMarkFromScene : 0) |
                 (m.sides != schema::MarkSides::Back ? abi::kMarkFront : 0) | (m.sides != schema::MarkSides::Front ? abi::kMarkBack : 0);
     put(look), put(mark_shape(m));

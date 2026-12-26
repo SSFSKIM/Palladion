@@ -894,7 +894,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
   return out;
 }
 
-RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t user) {
+RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t user, bool looks) {
   const auto& nodes = *comp.nodes();
   RowSources out;
   std::set<std::pair<std::uint32_t, std::uint32_t>> met;
@@ -911,6 +911,7 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     table(t);
     const S::Table& of = *nodes[t]->kind_as_Table();
     if (c >= size_of(of.columns()) || !met.insert({t, c}).second) return;
+    out.sampled = out.sampled || of.columns()->Get(c)->source() == S::ColumnSource::Sampled;
     if (of.columns()->Get(c)->source() == S::ColumnSource::Formula) take(of.columns()->Get(c)->formula());
   };
   const S::Copies* copies = nodes[user]->kind_as_Copies();
@@ -923,7 +924,7 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     for (const std::uint32_t k : cloud_columns(c)) column(c.table(), k);
   }
   std::vector<char> below(nodes.size(), 0);
-  for (std::uint32_t i = user + 1; copies && i < nodes.size(); ++i) {  // parents precede children
+  for (std::uint32_t i = user + 1; copies && looks && i < nodes.size(); ++i) {  // parents precede children
     const std::int32_t up = nodes[i]->parent();
     below[i] = up >= std::int32_t(user) && (std::uint32_t(up) == user || below[std::size_t(up)]);
     if (!below[i] || !nodes[i]->kind_as_Surface()) continue;

@@ -99,6 +99,111 @@ def test_it_is_laid_at_the_line_that_made_it_or_moved_it_last(scene) -> None:
     assert by["first"][1].Sticks() and not by["slides"][1].Sticks()
 
 
+def lain(comp, m) -> dict:
+    """How the things stood as it was laid, where that is said: a 3 x 4 matrix by key."""
+    return {(comp.Nodes(m.Laid(k).On()).Key() or b"").decode(): m.Laid(k).WayAsNumpy().reshape(4, 3).T for k in range(m.LaidLength())}
+
+
+def test_what_is_edited_at_the_moment_of_laying_takes_it_along(scene) -> None:
+    box = P.Box(key="box")
+    m = P.Mark(P.RED, on=box, at=(0, -1, 0), width=.2, key="m")
+    scene.add(box, m)
+    box.shift(2 * P.RIGHT)
+    scene.play(box.animate.shift(P.UP))
+    late = P.Mark(P.RED, on=box, at=(2, 0, 0), width=.2, key="late")
+    scene.add(late)
+    box.shift(P.UP)
+    scene.wait(.1)
+    comp, by = written(scene)
+    assert np.allclose(lain(comp, by["m"][1])["box"], np.eye(3, 4))  # and not at x = 2, where the film has it from its start
+    assert np.allclose(lain(comp, by["late"][1])["box"][:, 3], (2, 1, 0))  # though it is at y = 2 by the moment
+
+
+def test_a_play_of_both_moves_it_once(scene) -> None:
+    box, other = P.Box(key="box"), P.Box(key="other")
+    m = P.Mark(P.RED, on=[box, other], at=(0, -1, 0), width=.2, key="m")
+    both = P.Group(box, m)
+    scene.add(both, other)
+    scene.play(m.animate.shift(.1 * P.OUT))
+    scene.play(both.animate.shift(P.RIGHT))
+    both.shift(P.UP)
+    scene.play(P.Rotate(both, 1))
+    scene.play(P.FadeOut(both, shift=P.DOWN))
+    comp, by = written(scene)
+    n, m, _ = by["m"]
+    steps = [m.Taken(k) for k in range(m.TakenLength())]
+    assert [[(comp.Nodes(t.On(k)).Key() or b"").decode() for k in range(t.OnLength())] for t in steps] == [["box"]] * 4
+    assert [t.WayIsNone() for t in steps] == [True, False, True, True]
+    assert np.allclose(steps[1].WayAsNumpy().reshape(4, 3).T, [(1, 0, 0, 0), (0, 1, 0, 1), (0, 0, 1, 0)])
+    assert steps[1].Since().Index() == steps[1].Until().Index() and steps[0].Until().Kind() == fb.TimeAnchorKind.IntervalEnd
+    assert all(comp.Nodes(t.By()).Key() == b"m" for t in steps if t.WayIsNone())
+    alone = fb.ScenePackage.GetRootAs(container.read(scene.to_wire(at=2.5)).ir, 0).Composition()
+    assert alone.TracksLength()
+
+
+def test_a_play_that_moves_each_its_own_way_is_a_move_of_the_mark(scene) -> None:
+    box = P.Box(key="box")
+    m = P.Mark(P.RED, on=box, at=(0, -1, 0), width=.2, key="m")
+    scene.add(box, m)
+    scene.play(P.Group(box, m).animate.arrange(P.RIGHT))
+    assert not written(scene)[1]["m"][1].TakenLength()
+
+
+def test_an_edit_of_both_before_the_film_leaves_it_where_it_is(scene) -> None:
+    box = P.Box(key="box")
+    m = P.Mark(P.RED, on=box, at=(0, -1, 0), width=.2, key="m")
+    box.shift(2 * P.RIGHT)
+    both = P.Group(m, box)
+    both.rotate(math.pi / 2).shift(P.UP)
+    scene.add(both)
+    comp, by = written(scene)
+    way, mark = lain(comp, by["m"][1])["box"], linear_of(m.node).astype(float)
+    at = np.array(m.get_center()) - way[:, 3]
+    assert np.allclose(way[:, :3].T @ at, (0, -.5, 0)) and np.allclose(way[:, :3].T @ mark[:, 2], P.DOWN)
+
+
+def test_a_copy_of_both_has_it_where_the_original_has(scene) -> None:
+    box = P.Box(key="box")
+    m = P.Mark(P.RED, on=box, at=(0, -1, 0), width=.2, key="m")
+    both = P.Group(box, m)
+    scene.add(both)
+    scene.play(box.animate.shift(2 * P.RIGHT))
+    scene.play(both.animate.shift(P.UP))
+    other = both.copy()
+    other[0].node.key, other[1].node.key = "box 2", "m 2"
+    scene.add(other)
+    scene.play(both.animate.shift(P.UP), other.animate.shift(P.DOWN))
+    comp, by = written(scene)
+    _, m, _ = by["m 2"]
+    assert keys(comp, m) == {"box 2"} and np.allclose(lain(comp, m)["box 2"], np.eye(3, 4))
+    assert [comp.Nodes(m.Taken(k).By()).Key() for k in range(m.TakenLength())] == [b"m", b"m 2"]  # once as the original went, once by itself
+    assert {(comp.Nodes(m.Taken(k).On(0)).Key()) for k in range(m.TakenLength())} == {b"box 2"}
+
+
+def test_where_a_mark_goes_may_follow_a_value(scene) -> None:
+    box = P.Box(key="box")
+    scene.add(box, P.Mark(P.RED, on=box, at=(P.time(), -1, 0), facing=P.DOWN, width=.2, sticks=False))
+    assert len(written(scene)[1]) == 1
+
+
+def test_over_copies_it_is_thrown_from_where_it_stands(scene) -> None:
+    pair = P.Copies(P.Box(), P.Rows(place=[(0., 0., 0.), (3., 0., 0.)]))
+    m = P.Mark(P.RED, on=pair, at=(0, -2, 0), facing=P.DOWN, width=.2, sticks=False)
+    assert np.allclose(m.get_center(), (0, -2, 0))
+    with pytest.raises(DiagnosticError, match="copies"):
+        P.Mark(P.RED, on=pair, at=(0, -2, 0), width=.2)
+
+
+def test_what_a_sheer_one_states_later_it_states_in_every_frame(scene) -> None:
+    box = P.Box(key="box")
+    m = P.Mark(None, on=box, facing=P.UP, sheer=True, coat=1, key="m")
+    scene.add(box, m)
+    scene.wait(1)
+    scene.play(m.animate.set(roughness=.1))
+    comp = fb.ScenePackage.GetRootAs(container.read(scene.to_wire(at=.5)).ir, 0).Composition()
+    assert fb.PropertyId.Roughness in {comp.Tracks(k).Property() for k in range(comp.TracksLength())}
+
+
 def test_what_it_lies_on_and_is_made_of(scene) -> None:
     a, b = P.Box(key="a"), P.Group(P.Box(key="b"), P.Sphere(key="c").shift(3 * P.UP))
     scene.add(a, b, P.Mark("#9a8f86", on=[a, b[1]], facing=P.LEFT, sheer=True, coat=1, blend="multiply", side="both", soft=.1, key="wet"),

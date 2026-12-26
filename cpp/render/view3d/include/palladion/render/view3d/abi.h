@@ -181,7 +181,7 @@ struct MarkList {
 };
 // What is painted onto a surface (shaders/view3d/marks.slang).
 inline constexpr std::uint32_t kMarkColours = 1, kMarkMetals = 2, kMarkRoughens = 4, kMarkGlows = 8, kMarkCoats = 16, kMarkSheer = 32, kMarkMultiplies = 64,
-                               kMarkShades = 128, kMarkPictured = 256, kMarkFromScene = 512, kMarkFront = 1024, kMarkBack = 2048;
+                               kMarkShades = 128, kMarkPictured = 256, kMarkFromScene = 512, kMarkFront = 1024, kMarkBack = 2048, kMarkCoatRoughens = 4096;
 struct MarkLook {
   float color[3], opacity, emission[3], metalness, roughness, coat, coat_roughness;
   std::uint32_t bits;
@@ -206,15 +206,17 @@ struct RayCuts {
   std::uint32_t count, shape[4];
   std::uint32_t next;  // what is left of the surface takes this: a draw's word without cutters
   std::uint32_t marks, first;  // so many RayMarks, from so many bytes behind this on
+  float pane;
+  std::uint32_t pad[3];
   CutterPlace places[4];
 };
-static_assert(sizeof(RayCuts) == 224);
+static_assert(sizeof(RayCuts) == 240);
 struct RayMark {
   CutterPlace to;
   MarkShape shape;
   SurfaceImage image;
   std::uint64_t mesh;
-  std::uint32_t indices, bits;  // 1: it has an image; 2: on a sheet; 4: from the scene
+  std::uint32_t indices, bits;  // 1: it has an image; 2: on a sheet; 4: from the scene; 8, 16: on its front, its back
   float opacity;
   std::uint32_t pad[3];
 };

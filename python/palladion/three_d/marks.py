@@ -14,6 +14,7 @@ from palladion.expr import call_site
 from palladion.mobject import at_line
 from palladion.mobject.frame import is_live, standing
 from palladion.mobject.handle import Mobject, own_nodes
+from palladion.mobject.slots import after
 from palladion.mobject.values import as_point
 from palladion.paint.images import ImagePaint
 from palladion.paint.node import shaded
@@ -22,6 +23,7 @@ from palladion.theme import constants as C
 from palladion.theme.colors import color as _color
 from palladion.theme.colors import srgb_to_linear
 
+from . import laid
 from .coloring import SpaceHandle, SurfaceHandle
 from .emission import give, renew
 from .images import lay, shine
@@ -114,12 +116,12 @@ class Mark(SpaceHandle):
         if opacity is not None:
             node.opacity = opacity
         place, z = self._found(things, at, facing, size)
-        if any(place):
+        if is_live(*place) or any(place):
             node.translation = tuple(place)
         node.rotation, node.angle, _, _ = standing(np.stack([*_across(z, up), z], 1))
         super().__init__(node)
         self.set_blend(blend)
-        self._laid()
+        self._lay(things)
 
     # -- what it is given ------------------------------------------------------------------------------------------------
     @staticmethod
@@ -177,8 +179,11 @@ class Mark(SpaceHandle):
                 _refuse("Mark(at=...): " + ("its place follows a value" if things else "without on= it lies on every solid") + ", so which way it faces is not known here.",
                         "Say facing= too.")
             return p, z
+        from .copies import Copies
         from .strewn import in_scene, nearest, parts_of
 
+        if z is not None and any(isinstance(m, Copies) for h in things for m in h.get_family()):
+            return p, z  # which copy is nearest isn't asked: it is thrown from there
         corners, normals = in_scene([p for h in things for p in parts_of(h, f"Mark(on={h!r}, at=...)", "marks", 1 << 30, "MARK_INVALID")])
         (t,), (shares,), _ = nearest(p.astype(float)[None], corners)
         if z is None:
@@ -207,13 +212,17 @@ class Mark(SpaceHandle):
         renew(self.node)
 
     def _frame_edit(self, L, about, v) -> None:
+        node, was = self.node, self.node.__dict__.get("laid")
         super()._frame_edit(L, about, v)
-        self._laid()
+        if was is not None:
+            self._lay(was.things)
+            # Its things may be moved by the same edit.
+            after(lambda carriers: setattr(node, "laid", laid.again(was, node.laid, L, about, v, carriers)))
 
-    def _laid(self) -> None:
+    def _lay(self, things) -> None:
         """It lies on things as they stand at this line."""
-        state = at_line.script()
-        self.node.laid_line = None if state is None else state._scene()._plays[-1].end
+        if self.node.sticks:
+            self.node.laid = laid.laid(self.node, things)
 
     def _reveal(self, start, end) -> list:
         _later(f"Create({self!r}): a mark is not drawn on bit by bit yet.", "FadeIn(mark) brings it on.")
@@ -244,16 +253,6 @@ def _across(z: np.ndarray, up) -> tuple:
 
 def holds_surface(n) -> bool:
     return isinstance(n, Surface) or any(map(holds_surface, n.children))
-
-
-def lie(compiler) -> None:
-    """Once every clip is written: the moments from which the scene's marks go along with what they lie on."""
-    stack = [compiler.core.root]
-    while stack:
-        n = stack.pop()
-        stack.extend(n.children)
-        if isinstance(n, SurfaceMark) and n.sticks and (line := n.__dict__.get("laid_line")) is not None:
-            n.laid_at = compiler.point(line, n.site)[0]
 
 
 __all__ = ["Mark"]

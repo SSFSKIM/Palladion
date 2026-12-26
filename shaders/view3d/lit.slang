@@ -81,14 +81,12 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
             d.emission = float4(r.emitted, r.shown ? 0.0 : 1.0), alone = true;
 #ifdef VIEW_IMAGES
             if (sMarked.any) {  // its picture, with paint on it that is lit as paint is
-                d.emission.rgb = r.shown ? painted(sMarked, d.emission.rgb, false) : toLight(fromLight(d.emission.rgb) * sMarked.times);
-                const float covers = 1.0 - sMarked.bare;
-                if (!r.shown && covers > 0.0) {
-                    const float by = 1.0 / covers;
+                d.emission.rgb = r.shown ? painted(sMarked, d.emission.rgb, false) : toLight(fromLight(d.emission.rgb) * sMarked.times) + sMarked.glow;
+                const MarkedPaint on = paintOf(sMarked);
+                if (!r.shown && on.covers > 0.0) {
                     Look paint = d;
-                    paint.base.rgb = toLight(sMarked.plus * by), paint.params = float4(saturate(sMarked.metal.y * by), paint.params.yz, 0.0);
-                    paint.emission = float4(sMarked.glow * by, saturate(sMarked.rough.y * by));
-                    sPainted = covers;
+                    paint.base.rgb = toLight(on.base), paint.params = float4(on.metal, paint.params.yz, 0.0), paint.emission = float4(0.0, 0.0, 0.0, on.rough);
+                    sPainted = on.covers;
 #ifdef VIEW_LAYERS
                     sHeld = layersHeld(normal, f.normal, turned);
 #endif
@@ -128,9 +126,12 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
 #else
     if (alone)
 #endif
-        return float4(roundHalf3(underShade(d.emission.rgb)), d.emission.w);
+        return float4(roundHalf3(underShade(d.emission.rgb, d.emission.w == 0.0)), d.emission.w);
 #endif
-    if (!f.lit) return float4(roundHalf3(underShade(d.base.rgb)), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
+    if (!f.lit) {
+        const bool light = ownLight(chunkOf(SHADED, f.triangle).looks);
+        return float4(roundHalf3(underShade(d.base.rgb, !light)), light ? 1.0 : 0.0);
+    }
     ArrivesAt arriving = { lit, f, p, leans };
     if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
     float3 light = litLight(lit, s,

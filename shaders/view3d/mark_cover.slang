@@ -16,10 +16,21 @@ struct MarkShape {       // view3d/abi.h's
 PER_PIXEL float markEdge(float inside, float wide, float soft) {
     return soft > wide ? saturate(inside / soft) : saturate(inside / max(wide, 1e-30) + 0.5);
 }
+// How much there is, from its middle to `y` off it, of one that is `half` wide to either side, its edges fading over `soft` of that.
+PER_PIXEL float markUpTo(float y, float half, float soft) {
+    const float whole = max(half - soft, 0.0), at = min(abs(y), half), faded = max(at, whole);
+    const float o = min(at, whole) + ((half - whole) * (half - whole) - (half - faded) * (half - faded)) / (2.0 * max(soft, 1e-30));
+    return y < 0.0 ? -o : o;
+}
+// Of a stretch `wide` about `at`, the part between both edges: it may be wider than the mark.
+PER_PIXEL float markAcross(float at, float half, float wide, float soft) {
+    if (wide < 1e-3 * half) return markEdge(half - abs(at), wide, soft);  // where the difference would be rounding
+    return saturate((markUpTo(at + 0.5 * wide, half, soft) - markUpTo(at - 0.5 * wide, half, soft)) / max(wide, 1e-30));
+}
 PER_PIXEL float markWithin(MarkShape s, float3 q, float3 x, float3 y) {
     const float3 wide = max(abs(x) + abs(y), 1e-7 * abs(q));
-    float o = markEdge(s.far - q.z, wide.z, 0.0) * markEdge(q.z - s.near, wide.z, 0.0);
-    if (s.half.x > 0.0) o *= markEdge(s.half.x - abs(q.x), wide.x, s.soft) * markEdge(s.half.y - abs(q.y), wide.y, s.soft);
+    float o = saturate(markEdge(s.far - q.z, wide.z, 0.0) + markEdge(q.z - s.near, wide.z, 0.0) - 1.0);
+    if (s.half.x > 0.0) o *= markAcross(q.x, s.half.x, wide.x, s.soft) * markAcross(q.y, s.half.y, wide.y, s.soft);
     return o;
 }
 // The cosine of the angle between a normal and the way that the mark faces, in the mark's space; 0 where it is flattened.

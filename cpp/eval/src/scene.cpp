@@ -459,6 +459,8 @@ class Preparer {
   bool pictures_seen();
   void groups();
   void lamp_reach();
+  void below(std::span<const std::uint32_t> top, std::vector<bool>& in, bool to) const;
+  std::vector<bool> things(const S::Things* t) const;
   bool marks(const S::ScenePackage& pkg);
   void rows();
   void layers(const S::ScenePackage& pkg);
@@ -926,6 +928,24 @@ bool Preparer::run() {
   return !e_.unbaked.empty() || e_.step_stage || e_.check_layouts(d_);
 }
 
+/// All of `top`, and what is below them, is `to` in `in`. Parents precede their children.
+void Preparer::below(std::span<const std::uint32_t> top, std::vector<bool>& in, bool to) const {
+  std::vector<bool> under(in.size());
+  for (const std::uint32_t t : top)
+    if (t < in.size()) under[t] = true;
+  for (std::size_t i = 0; i < in.size(); ++i) {
+    if (const std::int32_t up = e_.nodes[i].parent; up >= 0 && under[std::size_t(up)]) under[i] = true;
+    if (under[i]) in[i] = to;
+  }
+}
+/// By node: those of `only`, or all, but for those of `but`, each with what is below it.
+std::vector<bool> Preparer::things(const S::Things* t) const {
+  std::vector<bool> in(e_.nodes.size(), !t || !t->only());
+  if (t && t->only()) below({t->only()->data(), t->only()->size()}, in, true);
+  if (t && t->but()) below({t->but()->data(), t->but()->size()}, in, false);
+  return in;
+}
+
 /// What lies painted on which surface (package.fbs SurfaceMark), once every node and track is there.
 bool Preparer::marks(const S::ScenePackage& pkg) {
   using P = S::PropertyId;
@@ -943,7 +963,23 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
     SceneEvaluator::Impl::Mark mark;
     mark.node = i;
     const auto* sv = pkg.baked() ? pkg.baked()->solved() : nullptr;
-    if (m->laid_at()) mark.laid_at = moment_of(*m->laid_at(), pkg, sv && sv->size() ? std::span<const S::SolvedInterval>(sv->Get(0), sv->size()) : std::span<const S::SolvedInterval>{});
+    const auto instant = [&](const S::TimeAnchor* at) {
+      return at ? e_.grid.frame_start(moment_of(*at, pkg, sv && sv->size() ? std::span<const S::SolvedInterval>(sv->Get(0), sv->size()) : std::span<const S::SolvedInterval>{})) : 0;
+    };
+    const auto way = [](const flatbuffers::Vector<double>& v) {
+      std::array<double, 12> out;
+      std::ranges::copy(v, out.begin());
+      return out;
+    };
+    mark.laid_at = instant(m->laid_at());
+    for (std::uint32_t k = 0; m->laid() && k < m->laid()->size(); ++k) mark.laid.push_back({m->laid()->Get(k)->on(), way(*m->laid()->Get(k)->way())});
+    std::ranges::sort(mark.laid);
+    for (std::uint32_t k = 0; m->taken() && k < m->taken()->size(); ++k) {
+      const S::TakenAlong& t = *m->taken()->Get(k);
+      auto& to = mark.taken.emplace_back(SceneEvaluator::Impl::Mark::Taken{instant(t.since()), instant(t.until()), t.by(), {}, {t.on()->begin(), t.on()->end()}});
+      if (t.way()) to.way = way(*t.way());
+      std::ranges::sort(to.on);
+    }
     mark.sticks = m->sticks(), mark.sheer = m->sheer(), mark.multiplies = nodes.Get(i)->blend() == S::BlendMode::Multiply, mark.sides = m->sides();
     if (from.size()) mark.size = {from.size()->x(), from.size()->y()};
     mark.near = from.near(), mark.far = from.far(), mark.full = from.full(), mark.none = from.none(), mark.soft = m->soft();
@@ -953,15 +989,8 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
       mark.states[k] = p.base.states(id) || p.track[id] >= 0;
     }
     mark.states[0] = mark.states[0] || !p.maps.empty();
-    // Those of `only`, or all, but for those of `but`, each with what is below it. Parents precede their children.
     const S::Things* on = m->on();
-    std::vector<char> in(count, !on || !on->only());
-    for (std::uint32_t j = 0; on && j < count; ++j) {
-      const std::int32_t up = e_.nodes[j].parent;
-      if (up >= 0) in[j] = in[std::size_t(up)];
-      if (on->only() && std::ranges::find(*on->only(), j) != on->only()->end()) in[j] = 1;
-      if (on->but() && std::ranges::find(*on->but(), j) != on->but()->end()) in[j] = 0;
-    }
+    const std::vector<bool> in = things(on);
     bool any = false;
     for (std::uint32_t j = 0; j < count; ++j) {
       NodePrep& s = e_.nodes[j];
@@ -970,11 +999,11 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
         if (on && on->only()) refuse(i, " lies below what is copied, and is to lie on " + node_name(j) + ", which is not part of the same copy: marks by the rows of a table are not drawn yet");
         continue;
       }
-      if (mark.sticks && (s.skin || s.bend || (s.shape && s.shape->blocks.size() > 1) || (s.surface && s.surface_varies)))
+      if (mark.sticks && (s.skin || s.bend || (s.shape && s.shape->blocks.size() > 1) || s.form_varies))
         refuse(i, " sticks to " + node_name(j) + ", whose shape changes, and what sticks to such a thing is not drawn yet; sticks=False lays it where the thing passes");
       if (mark.sticks && s.copied >= 0 && p.copied < 0) {  // which row it lies on is told by the place alone, so none may go another way than the rest
         const NodePrep::CopiesPrep& rows = *e_.nodes[std::size_t(s.copied)].copies;
-        bool moves = timed(rows.outputs) || reads(rows.outputs) || !rows.tables.empty();
+        bool moves = rows.moves;  // and not by what colours them
         for (std::int32_t k = std::int32_t(j); k != s.copied; k = e_.nodes[std::size_t(k)].parent)
           for (const P id : kTransformProps) moves = moves || e_.nodes[std::size_t(k)].track[std::size_t(id)] >= 0 || e_.nodes[std::size_t(k)].base[std::size_t(id)].program;
         if (moves) refuse(i, " sticks to the copies of " + node_name(j) + ", which go their own ways or change, and what sticks to such copies is not drawn yet; put it below what is copied, or let it slide with sticks=False");
@@ -983,7 +1012,7 @@ bool Preparer::marks(const S::ScenePackage& pkg) {
       s.marks.push_back(std::uint32_t(e_.marks.size()));
       if ((mark.states[4] || mark.states[5]) && s.domain != S::RadiometricDomain::DisplayReferred) {
         if (s.shader >= 0) refuse(i, " has a coat and lies on " + node_name(j) + ", whose material a shader gives, and a coat on such a surface is not drawn yet");
-        s.overlaid = e_.overlaid = true;
+        s.coated = e_.overlaid = true;
       }
     }
     if (!any && on && on->only()) refuse(i, " lies on nothing that is a surface, and only surfaces take a mark yet");
@@ -997,15 +1026,6 @@ void Preparer::lamp_reach() {
   const auto& nodes = *comp_->nodes();
   LampReach& r = e_.lamp_reach;
   const std::size_t count = e_.nodes.size();
-  const auto below = [&](std::span<const std::uint32_t> top, std::vector<bool>& in, bool to) {
-    std::vector<bool> under(count);
-    for (const std::uint32_t t : top)
-      if (t < count) under[t] = true;
-    for (std::size_t i = 0; i < count; ++i) {
-      if (const std::int32_t up = e_.nodes[i].parent; up >= 0 && under[std::size_t(up)]) under[i] = true;
-      if (under[i]) in[i] = to;
-    }
-  };
   const auto take = [&](std::vector<bool> in) {
     if (std::ranges::all_of(in, [](bool b) { return b; })) return -1;
     const auto at = std::ranges::find(r.sets, in);
@@ -1016,12 +1036,6 @@ void Preparer::lamp_reach() {
     const S::Light* l = nodes.Get(i)->kind_as_Light();
     if (!l || !ir::is_lamp(l->kind()) || !(l->lights() || l->casts() || e_.nodes[i].stands_in >= 0)) continue;
     if (r.of.empty()) r.of.resize(count);
-    const auto things = [&](const S::Things* t) {
-      std::vector<bool> in(count, !t || !t->only());
-      if (t && t->only()) below({t->only()->data(), t->only()->size()}, in, true);
-      if (t && t->but()) below({t->but()->data(), t->but()->size()}, in, false);
-      return in;
-    };
     r.of[i].lights = take(things(l->lights()));
     if (!l->casts_shadows()) continue;  // nothing is in its way, so nothing is told apart by that
     std::vector<bool> casts = things(l->casts() ? l->casts() : l->lights());
@@ -1658,6 +1672,8 @@ void Preparer::rows() {
             columns.push_back(column), made->look_of.push_back({v, S::PropertyId::ShaderElement});
     if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
     follows(i, *made);
+    const RowSources by = row_sources(*comp_, e_.graph, i, false);
+    made->moves = by.sampled || timed(by.outputs) || reads(by.outputs);
     e_.nodes[i].copies = std::move(made);
   }
 }
@@ -2309,6 +2325,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   std::vector<std::uint32_t> every = all;
   every.insert(every.end(), bent.begin(), bent.end());
   p.surface_varies = varies(every);
+  p.form_varies = varies(outputs) || varies(bent);
   p.surface_time = timed(every);
   p.surface_reads = reads_of(e_.graph, every);
 

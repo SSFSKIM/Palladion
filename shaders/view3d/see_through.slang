@@ -18,7 +18,7 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
     d.base.rgb = surfaceColour(d, i.value);
     wearAt(d, i);
     holdMaterial(d);
-    if ((d.meta.x & kFlagDisplay) != 0u) return float4(underShade(d.base.rgb), d.base.a);
+    if ((d.meta.x & kFlagDisplay) != 0u) return float4(underShade(d.base.rgb, true), d.base.a);
 #ifdef VIEW_LIT_THROUGH
     shadingAt(int2(i.pos.xy), i.draw, m);
 #endif
@@ -34,15 +34,13 @@ float4 seeColour(VSOut i, bool front, uint m, out bool shown) {
             float3 e = r.emitted;
 #ifdef VIEW_IMAGES
             if (sMarked.any) {  // as scatteringOf has it (lit.slang)
-                e = r.shown ? painted(sMarked, e, false) : toLight(fromLight(e) * sMarked.times);
-                const float covers = 1.0 - sMarked.bare;
-                if (!r.shown && covers > 0.0) {
-                    const float by = 1.0 / covers;
-                    d.base.rgb = toLight(sMarked.plus * by), d.params = float4(saturate(sMarked.metal.y * by), d.params.yz, 0.0);
-                    d.emission = float4(sMarked.glow * by, saturate(sMarked.rough.y * by));
-                    e += covers * sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
+                e = r.shown ? painted(sMarked, e, false) : toLight(fromLight(e) * sMarked.times) + sMarked.glow;
+                const MarkedPaint on = paintOf(sMarked);
+                if (!r.shown && on.covers > 0.0) {
+                    d.base.rgb = toLight(on.base), d.params = float4(on.metal, d.params.yz, 0.0), d.emission = float4(0.0, 0.0, 0.0, on.rough);
+                    e += on.covers * sceneRadiance<kLightsDynamic>(d, i.world, i.nrm, front);
                 }
-                e = underShade(e);
+                e = underShade(e, r.shown);
             }
 #endif
             return float4(select(e >= 0.0, min(e, 65024.0), float3(0.0)), d.base.a);

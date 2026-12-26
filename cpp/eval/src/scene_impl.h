@@ -539,6 +539,7 @@ struct NodePrep : SourcePrep {
   struct CopiesPrep : RowsUse {
     std::uint32_t table = kNone;
     std::shared_ptr<const RowAsk> places;
+    bool moves = false;  // where they are, how large and which show may change
     /// What the surfaces below it have by the row, one for all of them: null for nothing. The k-th value wanted is a
     /// surface's property, or the ShaderElement of a value of its shader.
     std::shared_ptr<const RowAsk> looks;
@@ -584,6 +585,7 @@ struct NodePrep : SourcePrep {
   std::shared_ptr<const Program> surface;
   std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach, and its bend's; likewise the next two
   bool surface_varies = false;
+  bool form_varies = false;  // but for the number that its colour follows
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
   /// Where the points of a surface of any source go (package.fbs Surface.bend), over the place where they are at rest; and the
@@ -627,6 +629,7 @@ struct NodePrep : SourcePrep {
     float width = 0;
   };
   std::optional<LinesPrep> lines;
+  bool coated = false;    // a mark that may have a coat lies on it
   bool overlaid = false;  // a Surface that states what lies over it or how its gloss is drawn out (Coat to SheenRoughness), or an image of it
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
@@ -1258,6 +1261,15 @@ struct SceneEvaluator::Impl {
   struct Mark {
     std::uint32_t node = 0;
     std::int64_t laid_at = 0;  // the instant
+    /// package.fbs LaidOn and TakenAlong, at instants.
+    std::vector<std::pair<std::uint32_t, std::array<double, 12>>> laid;
+    struct Taken {
+      std::int64_t since = 0, until = 0;
+      std::uint32_t by = 0;
+      std::optional<std::array<double, 12>> way;
+      std::vector<std::uint32_t> on;  // ascending
+    };
+    std::vector<Taken> taken;
     bool sticks = true, sheer = false, multiplies = false;
     S::MarkSides sides = S::MarkSides::Front;
     std::array<double, 2> size{};  // 0: it has no edge and no picture

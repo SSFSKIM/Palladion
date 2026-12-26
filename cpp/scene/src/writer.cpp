@@ -458,13 +458,21 @@ Writer::Marks3 Writer::marks(const Scene& sc, std::uint32_t i) {
   struct Order {
     bool shades;
     double z;
+    std::vector<std::pair<double, std::uint32_t>> scene;  // its place in the scene's order: of all that hold it, from the first, and of itself
     std::uint32_t k;
     auto operator<=>(const Order&) const = default;
+  };
+  const auto number = [](double v) { return std::isnan(v) ? 0 : v; };
+  const auto placed = [&](std::uint32_t j) {
+    std::vector<std::pair<double, std::uint32_t>> way;
+    for (std::int32_t at = std::int32_t(j); at >= 0; at = prep(std::uint32_t(at)).parent) way.push_back({number(node(sc, std::uint32_t(at))[P::PaintRank][0]), std::uint32_t(at)});
+    std::ranges::reverse(way);
+    return way;
   };
   std::vector<Order> order;
   for (const std::uint32_t k : prep(i).marks) {
     const auto& of = e_.marks[k];
-    if (const EvaluatedNode& n = node(sc, of.node); n.visible) order.push_back({of.multiplies && !of.sticks, std::isnan(n[P::ZIndex][0]) ? 0 : n[P::ZIndex][0], k});
+    if (const EvaluatedNode& n = node(sc, of.node); n.visible) order.push_back({of.multiplies && !of.sticks, number(n[P::ZIndex][0]), placed(of.node), k});
   }
   std::ranges::sort(order);
   for (const Order& at : order) {
@@ -482,7 +490,7 @@ Writer::Marks3 Writer::marks(const Scene& sc, std::uint32_t i) {
     m.color = three(P::BaseColor), m.emission = three(P::Emission);
     if (!p.base.states(std::size_t(P::BaseColor)) && p.track[std::size_t(P::BaseColor)] < 0 && !p.maps.empty()) m.color = {1, 1, 1};
     m.metalness = f32(n[P::Metalness][0]), m.roughness = f32(n[P::Roughness][0]), m.coat = f32(clamp01(n[P::Coat][0])), m.coat_roughness = f32(clamp01(n[P::CoatRoughness][0]));
-    if (of.sheer) m.colors = of.states[0], m.metals = of.states[1], m.roughens = of.states[2], m.glows = of.states[3], m.coats = of.states[4] || of.states[5];
+    if (of.sheer) m.colors = of.states[0], m.metals = of.states[1], m.roughens = of.states[2], m.glows = of.states[3], m.coats = of.states[4], m.coat_roughens = of.states[5];
     m.size = {f32(of.size[0]), f32(of.size[1])}, m.near = f32(of.near), m.far = f32(of.far), m.soft = f32(of.soft);
     m.full = f32(std::cos(of.full)), m.none = f32(std::cos(of.none));
     if (!p.maps.empty()) {
@@ -502,8 +510,15 @@ void Writer::lay_marks(const Scene& sc, Marks3& m) const {
     const std::uint32_t both = holds_both(e_, of.node, m.node);
     const bool copies = m.marks[x].from_scene;
     const std::uint32_t on = copies ? std::uint32_t(prep(m.node).copied) : m.node;
-    eval::Mat4 into = of.sticks ? o_.laid.at({m.which[x], m.node}) : among(e_, local, on, both);
-    into = eval::multiply(eval::inverse(among(e_, local, of.node, both)), into);
+    eval::Mat4 into;
+    const OpenedScene::Impl::Lain* lain = nullptr;
+    if (of.sticks) {
+      const auto& all = o_.laid.at({m.which[x], m.node});
+      const std::int64_t now = e_.seen_by(sc, of.node).time;
+      lain = &*std::prev(std::upper_bound(all.begin() + 1, all.end(), now, [](std::int64_t t, const auto& l) { return t < l.since; }));
+    }
+    if (lain && lain->still) into = lain->way;
+    else into = eval::multiply(eval::inverse(among(e_, local, of.node, both)), lain ? lain->way : among(e_, local, on, both));
     if (copies) into = eval::multiply(into, eval::inverse(world(at(sc, on), Reader::W9)));
     CutterPlace p = exact_of(into);
     if (!std::ranges::all_of(p, [](double v) { return std::isfinite(v); })) p = {};  // flattened: it is nowhere
@@ -529,6 +544,13 @@ void Writer::put_marks(const Scene& sc, Marks3&& m, Draw3& d) const {
     return false;
   });
   d.marks = std::move(m.marks);
+  if (prep(m.node).coated && !d.layers && std::ranges::any_of(d.marks, [](const DrawMark& x) { return x.mark->coats || x.mark->coat_roughens; })) d.layers = layers_over(node(sc, m.node));
+}
+
+std::shared_ptr<const SurfaceLayers> Writer::layers_over(const EvaluatedNode& n) {
+  const auto& sheen = n[P::Sheen];
+  return std::make_shared<const SurfaceLayers>(SurfaceLayers{f32(n[P::Coat][0]), f32(n[P::CoatRoughness][0]), f32(n[P::Anisotropy][0]), f32(n[P::AnisotropyTurn][0]),
+                                                             {f32(sheen[0]), f32(sheen[1]), f32(sheen[2])}, f32(n[P::SheenRoughness][0])});
 }
 
 void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const {
@@ -3922,11 +3944,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   }
   if (p.lines && p.lines->color[3] > 0 && d.kind == Draw3::Kind::Kernel)
     d.lines = SurfaceLines{p.lines->u, p.lines->v, p.lines->color, p.lines->width, {f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))}};
-  if (p.overlaid && p.domain != S::RadiometricDomain::DisplayReferred) {
-    const auto& sheen = n[P::Sheen];
-    d.layers = std::make_shared<const SurfaceLayers>(SurfaceLayers{f32(n[P::Coat][0]), f32(n[P::CoatRoughness][0]), f32(n[P::Anisotropy][0]), f32(n[P::AnisotropyTurn][0]),
-                                                                   {f32(sheen[0]), f32(sheen[1]), f32(sheen[2])}, f32(n[P::SheenRoughness][0])});
-  }
+  if (p.overlaid && p.domain != S::RadiometricDomain::DisplayReferred) d.layers = layers_over(n);
   d.vertex_colors = p.vertex_colors;
   d.translucent = alpha < 1.0f;
   const bool unlit = p.domain == S::RadiometricDomain::DisplayReferred;

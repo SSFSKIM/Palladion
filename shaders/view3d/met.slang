@@ -26,9 +26,9 @@ struct Hit {
 };
 float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }  // of a fill, what a thing at `t` does
 #ifdef GLASS
-uint takes(uint draw, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
+uint takes(uint draw, uint triangle, float2 corner, float3 at, float3 way, float3x4 placed, float wide) {
     const uint word = MET_WORDS[MET_TAKES + draw];
-    return imaged(word) ? takenAt(uint64_t(MET_WORDS), word, triangle, corner, at, placed, wide) : word;
+    return imaged(word) ? takenAt(uint64_t(MET_WORDS), word, triangle, corner, at, placed, wide, way) : word;
 }
 #endif
 RayDesc rayOf(float3 from, float3 way, float end) {
@@ -48,7 +48,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     q.TraceRayInline(scene, RAY_FLAG_NONE, moment, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), width * q.CandidateTriangleRayT());
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), width * q.CandidateTriangleRayT());
             if (take >= kTakesAll) q.CommitNonOpaqueTriangleHit();
             else some = some || take != 0u;
         }
@@ -75,7 +75,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
         while (l.Proceed())
             if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
                 const float at = l.CandidateTriangleRayT();
-                const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
+                const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
                 took = min(took + take, kTakesAll);
                 filled += uint(-log2(max(1.0 - (1.0 - lets(take)) * (1.0 - leaves(at, reach)), 1e-6)) * float(kTakes) + .5);
             }
@@ -143,6 +143,7 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     const float3 b = place.way(c.pb - c.pa), e = place.way(c.pc - c.pa), n = cross(b, e) * place.side;
     const float area = max(dot(n, n), 1e-30);
     const bool front = dot(n, way) < 0.0;
+    c.front = front;  // place.mirrored is false: `n` looks out of a mirrored one too
     o.flat = n * ((front ? 1.0 : -1.0) / sqrt(area));
     if (d.meta.w != 0u) d.base.rgb = surfaceColour(d, dot(d.base.rgb, c.point(w)) + d.params.y);
     float3 normal = place.normal(c.normal(w)), leant;
@@ -158,11 +159,12 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     o.bent = sqrt(.5 * (dot(turnsX, turnsX) + dot(turnsY, turnsY)));
     normal = normalize(normal);
     if (!front) normal = -normal;
-    d.base.rgb = underShade(d.base.rgb), d.emission.rgb = underShade(d.emission.rgb);
     holdMaterial(d);
-    o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = d.base.rgb;
+    o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = underShade(d.base.rgb, true);
     const float3 at = from + way * h.far;
     o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, specularOf(d));
+    const float3 shade = underShade(float3(1.0));  // of all that it sends, what it mirrors too
+    o.s.emitted *= shade, o.s.diffuse *= shade, o.s.f0 *= shade, o.s.f90 *= max(shade.r, max(shade.g, shade.b));
     o.shut = d.params.z;
     const float3 large = abs(at);
     o.from = at + o.flat * (8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, h.far)) + 1e-5 * h.far);

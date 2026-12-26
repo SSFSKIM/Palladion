@@ -973,6 +973,11 @@ class _Emitter:
         """The light whose picture stands behind the scene."""
         return next((n for n in self.nodes if isinstance(n, N.Light) and n.picture is not None and not n.unseen), None)
 
+    @functools.cached_property
+    def marked(self) -> bool:
+        """Whether anything is painted onto surfaces, which then say whether they are closed though both their sides are drawn."""
+        return any(isinstance(n, N.SurfaceMark) for n in self.nodes)
+
     # -- helpers -------------------------------------------------------------------
     def string(self, s: str) -> int:
         off = self._strings.get(s)
@@ -1299,7 +1304,7 @@ class _Emitter:
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
             fb.SurfaceAddDoubleSided(b, n.double_sided)
-            if n.shuts and not n.double_sided:
+            if n.shuts and not n.double_sided or n.double_sided and self.marked and (n.shuts or n.bounds_body()):
                 fb.SurfaceAddClosed(b, True)
                 if around is not None:
                     fb.SurfaceAddClosedBox(b, around)
@@ -1517,6 +1522,7 @@ class _Emitter:
         maps = self.maps(n, fb.SurfaceMarkStartMapsVector) if n.maps else None
         on = None if n.on is None else self.things(n, f"what {_named(n)} lies on", n.on, None)
         laid = self.moment(n.laid_at, n, "laid")
+        lain, taken = self.laid_on(n), self.taken_along(n)
         fb.ThrownStart(b)
         if n.size is not None:
             fb.ThrownAddSize(b, fb.CreateVec2(b, *n.size))
@@ -1538,7 +1544,40 @@ class _Emitter:
             fb.SurfaceMarkAddMaps(b, maps)
         fb.SurfaceMarkAddSoft(b, n.soft)
         fb.SurfaceMarkAddSides(b, n.SIDES[n.sides])
+        if lain is not None:
+            fb.SurfaceMarkAddLaid(b, lain)
+        if taken is not None:
+            fb.SurfaceMarkAddTaken(b, taken)
         return fb.SurfaceMarkEnd(b)
+
+    def laid_on(self, n: N.SurfaceMark):
+        """How what it lies on stood as it was laid, where that is said; else None."""
+        b, each = self.b, []
+        for of in n.laid_on:
+            way = b.CreateNumpyVector(np.asarray(of.way, np.float64))
+            fb.LaidOnStart(b)
+            fb.LaidOnAddOn(b, self.node_index[id(of.on)])
+            fb.LaidOnAddWay(b, way)
+            each.append(fb.LaidOnEnd(b))
+        return self.vector(fb.SurfaceMarkStartLaidVector, each) if each else None
+
+    def taken_along(self, n: N.SurfaceMark):
+        """What moves both it and what it lies on; else None."""
+        b, each = self.b, []
+        for t in n.taken:
+            way = None if t.way is None else b.CreateNumpyVector(np.array(t.way[:3].T.reshape(-1), np.float64))
+            on = b.CreateNumpyVector(np.asarray([self.node_index[id(m)] for m in t.on], np.uint32))
+            start, end = (self.moment(at, n, "taken along") for at in (t.start, t.end))
+            fb.TakenAlongStart(b)
+            fb.TakenAlongAddSince(b, fb.CreateTimeAnchor(b, *start))
+            fb.TakenAlongAddUntil(b, fb.CreateTimeAnchor(b, *end))
+            fb.TakenAlongAddOn(b, on)
+            if way is not None:
+                fb.TakenAlongAddWay(b, way)
+            else:
+                fb.TakenAlongAddBy(b, self.node_index[id(n if t.by is None else t.by)])
+            each.append(fb.TakenAlongEnd(b))
+        return self.vector(fb.SurfaceMarkStartTakenVector, each) if each else None
 
     def things(self, n: N.Node, what: str, *lists) -> int:
         """Of nodes by `only` and by `but`, each None or empty where it has none."""

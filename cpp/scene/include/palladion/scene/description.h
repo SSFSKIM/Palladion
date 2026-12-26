@@ -569,7 +569,7 @@ struct ShaderCall;
 struct Mark {
   std::array<float, 3> color{}, emission{};
   float opacity = 1, metalness = 0, roughness = .5F, coat = 0, coat_roughness = 0;
-  bool colors = true, metals = true, roughens = true, glows = true, coats = true;  // which of them it changes: all, but of a sheer one what it states
+  bool colors = true, metals = true, roughens = true, glows = true, coats = true, coat_roughens = true;  // which of them it changes: all, but of a sheer one what it states
   bool sheer = false, multiplies = false;
   bool shades = false;  // it multiplies the light that leaves the surface
   schema::MarkSides sides = schema::MarkSides::Front;
@@ -638,6 +638,8 @@ struct Draw3 {
 /// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
+/// Whether what is painted there stops light that the pane lets by: paint, not what is sheer or multiplies.
+inline bool stops_light(const Draw3& d, const DrawMark& m) { return d.glass && !m.mark->sheer && !m.mark->multiplies && m.mark->opacity > 0; }
 /// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) {
   return !d.cut_by.empty() || std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });

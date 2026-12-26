@@ -24,9 +24,10 @@ bool lets(const scene::Draw3& d, const scene::SurfaceMap& m) {
 std::vector<const scene::DrawMark*> stops(const scene::Draw3& d) {
   std::vector<const scene::DrawMark*> out;
   for (const scene::DrawMark& m : d.marks)
-    if (d.glass && !m.mark->sheer && !m.mark->multiplies && m.mark->opacity > 0) out.push_back(&m);
+    if (scene::stops_light(d, m)) out.push_back(&m);
   return out;
 }
+float pane_of(const scene::Draw3& d) { return d.shared_fade > 0 ? std::min(d.material.base_color[3] / d.shared_fade, 1.F) : 0; }
 }  // namespace
 
 U takes(float opacity) {
@@ -62,10 +63,10 @@ Takes takes_of(const scene::Scene3& s, const std::function<bool(const scene::Dra
     for (const scene::DrawMark* m : stopping) {
       const scene::Mark& of = *m->mark;
       ++out.marks;
-      painted.u32(U(out.words.size())).u32(word).f32(of.opacity * d.shared_fade).f32s(of.size).f32(of.near).f32(of.far).f32(of.soft).f32(of.full).f32(of.none).u32(U(d.sheet) | U(m->from_scene) << 1);
+      painted.u32(U(out.words.size())).u32(word).f32(of.opacity).f32(pane_of(d)).f32s(of.size).f32(of.near).f32(of.far).f32(of.soft).f32(of.full).f32(of.none).u32(U(d.sheet) | U(m->from_scene) << 1 | U(of.sides) << 2);
       painted.count(m->into).raw(m->into.data(), sizeof(scene::CutterPlace) * m->into.size()).present(of.image.has_value());
       if (m->from_scene) painted.raw(s.origin.data(), sizeof s.origin);
-      if (of.image) painted.hash(of.image->image).raw(of.image->to_image.data(), sizeof of.image->to_image).u32(U(of.image->wrap_u)).u32(U(of.image->wrap_v)).u32(of.image->pixelated);
+      if (of.image) painted.hash(of.image->image).raw(of.image->to_image.data(), sizeof of.image->to_image).u32(U(of.image->wrap_u)).u32(U(of.image->wrap_v)).u32(U(of.image->pixelated) | U(of.image->alpha) << 1);
     }
     for (const U c : d.cut_by) {
       const scene::Cutter& cutter = s.cutters.at(c);
@@ -120,7 +121,7 @@ void Takes::put(const FrameData* f, U step, std::byte* base, std::size_t at) con
         ++r.count;
       }
       r.next = told(cuts[n].next, U(i));
-      r.first = U(mark_at - to);
+      r.first = U(mark_at - to), r.pane = pane_of(d);
       const auto stopping = stops(d);
       for (std::size_t m = 0; m < d.marks.size(); ++m)
         if (std::ranges::find(stopping, &d.marks[m]) != stopping.end()) f->put_ray_mark(U(i), U(m), step, base + mark_at), mark_at += sizeof(abi::RayMark), ++r.marks;
@@ -137,8 +138,8 @@ void FrameData::put_ray_mark(U draw, U which, U step, std::byte* to) const {
   const scene::Draw3& d = source->scene3->draw(draw);
   const scene::DrawMark& m = d.marks[which];
   abi::RayMark r{};
-  r.to = mark_place(m, source->scene3->origin, step), r.shape = mark_shape(*m.mark), r.opacity = m.mark->opacity * d.shared_fade;
-  r.bits = (m.mark->image && m.mark->image->alpha ? 1u : 0u) | (d.sheet ? 2u : 0u) | (m.from_scene ? 4u : 0u);
+  r.to = mark_place(m, source->scene3->origin, step), r.shape = mark_shape(*m.mark), r.opacity = m.mark->opacity;
+  r.bits = (m.mark->image && m.mark->image->alpha ? 1u : 0u) | (d.sheet ? 2u : 0u) | (m.from_scene ? 4u : 0u) | (m.mark->sides != schema::MarkSides::Back ? 8u : 0u) | (m.mark->sides != schema::MarkSides::Front ? 16u : 0u);
   if (r.bits & 1u) {
     const auto on = std::ranges::lower_bound(view3d.images, draw, {}, &PreparedView::Images::draw);
     const U entry = on->first + before_marks(d) + 4 * which + 4;
@@ -146,7 +147,7 @@ void FrameData::put_ray_mark(U draw, U which, U step, std::byte* to) const {
     const auto& t = m.mark->image->to_image;
     r.image = {{t[0], t[2], t[4]}, 1, {t[1], t[3], t[5]}, image->bits, residents()->handle(image->place), image->sampler};
   }
-  if (d.kind == scene::Draw3::Kind::Mesh && !m.from_scene) {
+  if (d.kind == scene::Draw3::Kind::Mesh) {
     const Mesh mesh = this->mesh(draw);
     r.mesh = residents()->address(mesh.place), r.indices = U(mesh.index_offset / 4);
   }

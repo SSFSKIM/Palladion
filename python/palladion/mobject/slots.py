@@ -12,6 +12,8 @@ layout or its flow, where a path is drawn at its own points."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import numpy as np
 
 from .frame import add, affine_vector, authored, mul
@@ -52,6 +54,29 @@ def shifted(handle) -> tuple:
     v, at = handle.__dict__.get("_shifted", (None, None))
     now = _stands(handle)
     return now if v is None or _apart(at, now) else v
+
+
+_LATER: list = [None]
+
+
+@contextmanager
+def edited_together(carriers):
+    """Around an edit of all of `carriers`: what one of them goes by another of them for (a mark by what it lies on) is asked `after`
+    each has been edited."""
+    was, _LATER[0] = _LATER[0], []
+    try:
+        yield
+        later = _LATER[0]
+    finally:
+        _LATER[0] = was
+    for ask in later:
+        ask(carriers)
+
+
+def after(ask) -> None:
+    """Calls `ask(carriers)` once the edit under way has reached all that it edits; not at all where it edits one object alone."""
+    if _LATER[0] is not None:
+        _LATER[0].append(ask)
 
 
 def note_edit(handle, edit, v=None, L=None) -> None:

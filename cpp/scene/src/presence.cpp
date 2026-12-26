@@ -478,6 +478,9 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   std::vector<char> above(count, 0);
   if (e_.view_group != eval::kWorldFrame)
     for (std::int32_t m = std::int32_t(e_.view_group); m >= 0; m = e_.nodes[std::size_t(m)].parent) above[std::size_t(m)] = 1;
+  std::vector<char> holds_mark(count, 0);  // marks lie over one another in the scene's order, though nothing else that is drawn goes by it
+  for (const auto& mark : e_.marks)
+    for (std::int32_t m = e_.nodes[mark.node].parent; m >= 0; m = e_.nodes[std::size_t(m)].parent) holds_mark[std::size_t(m)] = 1;
   const std::uint32_t slots = std::uint32_t(ever_.size());
   std::vector<std::int32_t> opacity_of(slots, -1);
   std::uint32_t items = slots;
@@ -515,7 +518,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = present_[n];
       continue;
     }
-    if (places) need[j] = placed(n);
+    if (places) need[j] = holds_mark[n] ? all : placed(n);
     if (step.kind == Kind::Paint ||
         (step.kind == Kind::Property && (step.property == P::Visible || step.property == P::LayerOpacity)))
       need[j] = present_[n];

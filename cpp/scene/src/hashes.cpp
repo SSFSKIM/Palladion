@@ -192,7 +192,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
     put(std::uint64_t(d.marks.size())), byte(d.sheet), put(d.shared_fade);
     for (const DrawMark& on : d.marks) {
       const Mark& m = *on.mark;
-      byte((m.colors ? 1u : 0u) | (m.metals ? 2u : 0u) | (m.roughens ? 4u : 0u) | (m.glows ? 8u : 0u) | (m.coats ? 16u : 0u) | (m.sheer ? 32u : 0u) | (m.multiplies ? 64u : 0u) | (m.shades ? 128u : 0u));
+      byte(m.coat_roughens), byte((m.colors ? 1u : 0u) | (m.metals ? 2u : 0u) | (m.roughens ? 4u : 0u) | (m.glows ? 8u : 0u) | (m.coats ? 16u : 0u) | (m.sheer ? 32u : 0u) | (m.multiplies ? 64u : 0u) | (m.shades ? 128u : 0u));
       byte(unsigned(m.sides)), byte((on.from_scene ? 1u : 0u) | (m.image ? 2u : 0u));
       put(m.color), put(m.emission), put(m.opacity), put(m.metalness), put(m.roughness), put(m.coat), put(m.coat_roughness), put(m.size);
       put(m.near), put(m.far), put(m.soft), put(m.full), put(m.none), vec(on.into);

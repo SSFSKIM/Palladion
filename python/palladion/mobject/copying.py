@@ -208,6 +208,8 @@ def _name(memo: dict) -> None:
                 n.edged = edged.under(memo)
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
                 n._palladion_lamp = memo.get(id(lamp), lamp)
+            if (laid := n.__dict__.get("laid")) is not None:
+                n.laid = laid.under(memo, n, SHADOW[0] > 0)
             for name in n.NAMES:
                 use = getattr(n, name)
                 if isinstance(use, tuple):

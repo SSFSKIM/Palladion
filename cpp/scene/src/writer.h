@@ -522,6 +522,7 @@ class Writer {
   void lay_marks(const Scene& sc, Marks3& m) const;
   /// The same with its places once each where they are one, on `d`; without those that lie wholly off it.
   void put_marks(const Scene& sc, Marks3&& m, Draw3& d) const;
+  static std::shared_ptr<const SurfaceLayers> layers_over(const EvaluatedNode& n);
   Pose pose(const Scene& sc, std::uint32_t i) const;
   /// What a Copies' draws share: its rows worked out once for the frame, their looks at its instant alone.
   struct Rows3 {

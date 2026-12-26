@@ -647,7 +647,13 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> cutters;
   /// Where a surface lay when a mark that sticks to it was laid (eval's Impl::marks), by the mark's place there and the surface: from its
   /// own space to that of what holds both, or, of one that lies on what is copied, from the Copies'.
-  std::map<std::pair<std::uint32_t, std::uint32_t>, eval::Mat4> laid;
+  /// One entry for each time that what holds of it changes, by when it does; one that lies `still` has the way to the mark's own space.
+  struct Lain {
+    std::int64_t since;
+    bool still;
+    eval::Mat4 way;
+  };
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<Lain>> laid;
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
   /// Of those that are Clouds: its rows, and the cloud of them at the age 1, for one whose rows never change, else null; where all of it ever is, if its Age isn't 1 for good or its node says so; and of rows that move by samples

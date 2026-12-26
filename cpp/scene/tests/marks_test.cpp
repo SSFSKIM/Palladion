@@ -87,7 +87,7 @@ TEST(SceneMarks, OneSticksFromTheMomentItWasLaid) {
       const auto d = at(o, w, 30);
       ASSERT_EQ(d->scene3->draw(0).marks.size(), 1u);
       then = asked(d->scene3->draw(0), 0, {0, 0, 0});
-      EXPECT_NEAR(then[1], -.5, 1e-9);
+      near(then, {0, -.5, 0}, .06);  // of a frame's way
     }
     for (const std::int64_t f : {0, 12, 45, 65}) {
       const auto d = at(o, w, f);
@@ -114,11 +114,93 @@ TEST(SceneMarks, WhatHoldsBothMovesBoth) {
     ASSERT_TRUE(o);
     Worker w(o);
     for (const std::int64_t f : {0, 17, 59}) {
-      const Draw3& on = at(o, w, f)->scene3->draw(0);
+      const auto d = at(o, w, f);
+      const Draw3& on = d->scene3->draw(0);
       ASSERT_EQ(on.marks.size(), 1u) << f;
       near(asked(on, 0, {0, 0, 0}), {-.5, 0, 0});
     }
   }
+}
+
+// What the package says of how a thing stood goes before the moment. And a play that moves the thing and the mark alike, each by its own
+// track, moves the mark once: it lies still on the thing meanwhile, and what moves it alone after that does so from there. Of two things
+// one stays: over that one it goes.
+TEST(SceneMarks, WhatMovesBothAlikeMovesItOnce) {
+  Painted s;
+  const auto box = s.thing(0, 2), stays = s.thing(0, 0, 3);
+  const auto m = s.mark(0, {box, stays});
+  const auto both = s.span(10, 20), own = s.span(40, 10), at_once = s.span(60, 0);
+  for (const auto& [n, y, x] : {std::tuple{box, 0., 2.}, {m, 0., 0.}}) s.tween(n, P::Translation, both, constant({x, y, 0}), constant({x + 4, y, 0}));
+  s.tween(m, P::Translation, own, constant({4, 0, 0}), constant({4, 1, 0}));
+  s.tween(box, P::Translation, at_once, constant({6, 0, 0}), constant({6, 0, 5})), s.tween(m, P::Translation, at_once, constant({4, 1, 0}), constant({4, 1, 5}));
+  auto& of = s.of(m);
+  const auto said = [&](std::uint32_t on, std::vector<double> way) {
+    auto l = std::make_unique<S::LaidOnT>();
+    l->on = on, l->way = std::move(way);
+    of.laid.push_back(std::move(l));
+  };
+  said(box, {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0});  // it was at 0 at the line, and at 2 by the time
+  const auto taken = [&](std::uint32_t span, std::optional<std::vector<double>> way) {
+    auto t = std::make_unique<S::TakenAlongT>();
+    t->since = std::make_unique<S::TimeAnchor>(S::TimeAnchorKind::IntervalStart, span), t->until = std::make_unique<S::TimeAnchor>(S::TimeAnchorKind::IntervalEnd, span);
+    t->on = {box};
+    if (way) t->way = *way;
+    else t->by = m;
+    of.taken.push_back(std::move(t));
+  };
+  taken(both, {}), taken(at_once, std::vector<double>{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 5});
+  const auto o = s.open(80);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  for (const std::int64_t f : {0, 10, 17, 30, 35, 50, 59, 60, 79}) {
+    const auto d = at(o, w, f);
+    SCOPED_TRACE(f);
+    ASSERT_EQ(d->scene3->draw(0).marks.size(), 1u);
+    near(asked(d->scene3->draw(0), 0, {0, 0, 0}), {0, f >= 50 ? -1. : 0., 0}, 1e-6);
+  }
+  near(asked(at(o, w, 30)->scene3->draw(1), 0, {0, 0, 0}), {-4, 3, 0});
+}
+
+// Things are left out with all that they hold, whatever is named beside them.
+TEST(SceneMarks, WhatIsLeftOutIsLeftOutWhole) {
+  Painted s;
+  const auto wall = s.thing(0, 0), group = s.group(), door = s.thing(group, 1);
+  const auto m = s.mark(0, {wall, door});
+  s.of(m).on->but = {group};
+  const auto o = s.open(3);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  const auto d = at(o, w, 1);
+  EXPECT_EQ(d->scene3->draw(0).marks.size(), 1u);
+  EXPECT_TRUE(d->scene3->draw(1).marks.empty());
+}
+
+// Of two with one z index the later in the scene's order is on top, which a paint rank says from its moment on.
+TEST(SceneMarks, ARankOrdersThemFromItsMoment) {
+  Painted s;
+  const auto box = s.thing(0, 0);
+  const auto b = s.mark(0, {box}), a = s.mark(0, {box});
+  s.base(b, P::PaintRank, constant({3})), s.base(a, P::PaintRank, constant({2})), s.base(b, P::Opacity, constant({.25})), s.base(a, P::Opacity, constant({.75}));
+  s.tween(a, P::PaintRank, s.span(10, 0), constant({4}), constant({4}));
+  const auto o = s.open(20);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  EXPECT_EQ(at(o, w, 5)->scene3->draw(0).marks.back().mark->opacity, .25f);
+  EXPECT_EQ(at(o, w, 15)->scene3->draw(0).marks.back().mark->opacity, .75f);
+}
+
+// A coat that is hidden leaves the thing without one, in the film as in the frame alone.
+TEST(SceneMarks, OnlyACoatThatShowsIsOne) {
+  Painted s;
+  const auto box = s.thing(0, 0), m = s.mark(0, {box});
+  s.base(m, P::Coat, constant({1}));
+  s.base(m, P::Visible, constant({0}));
+  s.tween(m, P::Visible, s.span(10, 0), constant({1}), constant({1}));
+  const auto o = s.open(20);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  EXPECT_FALSE(at(o, w, 5)->scene3->draw(0).layers);
+  EXPECT_TRUE(at(o, w, 15)->scene3->draw(0).layers);
 }
 
 // One over the seam of two that then part: each keeps its half.
@@ -197,6 +279,7 @@ TEST(SceneMarks, WhatIsNotStatedIsPlainPaints) {
     const Draw3 on = at(o, w, 0)->scene3->draw(0);
     const Mark& got = *on.marks.at(0).mark;
     EXPECT_TRUE(got.colors && got.coats);
+    EXPECT_EQ(got.coat_roughens, !sheer);
     EXPECT_EQ((std::array<bool, 3>{got.metals, got.roughens, got.glows}), (std::array<bool, 3>{!sheer, !sheer, !sheer}));
     EXPECT_EQ(got.metalness, 0);
     EXPECT_EQ(got.roughness, .5f);

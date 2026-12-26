@@ -94,11 +94,12 @@ PER_PIXEL bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.N
 PER_PIXEL bool isCut(uint flags) { return isHoled(flags) || isOpened(flags); }  // not all its samples show
 // What is painted onto the surface that wearImages was asked of last. A path that shades several forgets it before each.
 static Marked sMarked = unmarked();
+static float sUnpainted = 1.0;  // its opacity before that
 PER_PIXEL void forgetMarks() { sMarked = unmarked(); }
-PER_PIXEL float3 underShade(float3 light) { return light * sMarked.shade; }
+PER_PIXEL float3 underShade(float3 light, bool shown = false) { return light * (shown ? sMarked.shadeShown : sMarked.shade); }
 #else
 PER_PIXEL void forgetMarks() {}
-PER_PIXEL float3 underShade(float3 light) { return light; }
+PER_PIXEL float3 underShade(float3 light, bool shown = false) { return light; }
 PER_PIXEL bool hasImages(uint flags) { return false; }
 PER_PIXEL bool leansBy(uint flags) { return false; }
 PER_PIXEL bool isCut(uint flags) { return false; }
@@ -233,6 +234,24 @@ PER_PIXEL void wearMarks(inout Look d, Marked m, bool lit) {
     d.params.w *= m.bare;  // paint mirrors as most things do
     d.emission = float4(d.emission.rgb * m.glowTimes + m.glow, saturate(d.emission.w) * m.rough.x + m.rough.y);
 }
+// What is painted there. `stated`: how opaque the surface is by itself; `pane`: that, of glass, but for what fades its paint too; else 0.
+PER_PIXEL Marked marksOn(Look d, ImageHead head, Placed place, DrawRec* draws, Corners t, float3 w, float3 wx, float3 wy, float stated, out float pane) {
+    MarkList* list = (MarkList*)(entriesOf(d, draws) + pastImages(d, head) + (head.bits >> 31) + ((d.meta.x & kFlagOpened) != 0u ? 1u + (head.bits >> kHeadCuts & 7u) : 0u));
+    const MarkSpot own = { t.point(w), t.normal(w), t.point(wx), t.point(wy) };
+    const MarkSpot scene = { place.point(own.at), place.normal(own.normal), place.way(own.x), place.way(own.y) };
+    pane = saturate(stated * list->glass);
+    return marksAt(list, own, scene, t.front != place.mirrored, pane > 0.0 ? pane : 1.0);
+}
+// By how much paint makes another triangle of the draw more opaque where that is seen, at `p` as wearImages has it.
+PER_PIXEL float paintStops(Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size) {
+    const ImageHead head = *(ImageHead*)entriesOf(d, draws);
+    if ((d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u || (head.bits & kHeadMarks) == 0u) return 1.0;
+    float3 wx, wy;
+    const float3 past = sharesAt(t, p, size, wx, wy);
+    float pane;
+    const Marked m = marksOn(d, head, place, draws, t, nearestIn(past, wx, wy), wx, wy, d.base.a, pane);
+    return pane > 0.0 ? m.covers / pane : 1.0;
+}
 // `d` gets what its images say at `p`, in pixels of a picture of `size`; params.z the share of the light from all
 // sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
 PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners t, float3 past, float3 wx, float3 wy, out float3 normal);
@@ -361,16 +380,13 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
     }
     if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
 #ifdef VIEW_IMAGES
+    sUnpainted = d.base.a;
     if ((head.bits & kHeadMarks) != 0u) {
-        MarkList* list = (MarkList*)(entriesOf(d, draws) + pastImages(d, head) + (head.bits >> 31) + ((d.meta.x & kFlagOpened) != 0u ? 1u + (head.bits >> kHeadCuts & 7u) : 0u));
-        const MarkSpot own = { t.point(w), t.normal(w), t.point(wx), t.point(wy) };
-        const bool lit = (d.meta.x & LOOK_SHOWN) == 0u;
-        const MarkSpot scene = { place.point(own.at), place.normal(own.normal), place.way(own.x), place.way(own.y) };
-        sMarked = marksAt(list, own, scene, t.front != place.mirrored, !lit);
-        if (sMarked.any) wearMarks(d, sMarked, lit);
+        float pane;
+        sMarked = marksOn(d, head, place, draws, t, w, wx, wy, stated, pane);
+        if (sMarked.any) wearMarks(d, sMarked, (d.meta.x & LOOK_SHOWN) == 0u);
         // Paint hides what lies behind a pane, and goes as the pane goes: what an image leaves out has none, and what fades takes it along.
-        const float pane = saturate(stated * list->glass);
-        if (pane > 0.0) d.base.a *= (1.0 - (1.0 - pane) * sMarked.bare) / pane;
+        if (pane > 0.0) d.base.a *= sMarked.covers / pane;
     }
 #endif
 #ifdef VIEW_LAYERS
@@ -378,7 +394,7 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
 #ifdef VIEW_IMAGES
     if (sMarked.any) {
         sLayers.coat = saturate(sLayers.coat) * sMarked.coat.x + sMarked.coat.y, sLayers.coatRoughness = saturate(sLayers.coatRoughness) * sMarked.coatRough.x + sMarked.coatRough.y;
-        sLayers.sheen *= sMarked.bare;
+        sLayers.sheen *= sMarked.bare, sLayers.anisotropy *= sMarked.bare;
     }
 #endif
     if (sLayers.anisotropy > 0.0) {  // no way at all is the first one

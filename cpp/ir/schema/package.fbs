@@ -1364,8 +1364,8 @@ table Surface {
   body_with:uint = 4294967295 (id: 13);
   /// Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
   /// double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
-  /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
-  /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
+  /// own space at some shutter step. From outside, an opaque one looks the same either way. Where double_sided is set it only
+  /// tells a SurfaceMark that this is no sheet; and nothing of how many sides are drawn is changed for the copies of a surface below a Copies, which show their outsides alone.
   closed:bool (id: 14);
   /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
   /// lowest corner and then its highest. None: the box round the surface itself.
@@ -1398,9 +1398,11 @@ table Cutter { shape:CutterShape (id: 0); }
 /// properties are a Surface's (MARK_INVALID names those that it has) and its colour is BaseColor times its Color map; its
 /// cover is Opacity times that map's alpha, and what its source leaves of it.
 ///
-/// Which point of a surface is asked: where it lay when the mark was laid, `laid_at`, so that the mark goes along with whatever it
-/// lies on; or, where it doesn't `stick`, where it lies now. What holds both, the node next above the mark and the surface, counts
-/// as of now in both cases, and so does the mark's own transform below that.
+/// Which point of a surface is asked: where it lay when the mark was laid, `laid_at` or what `laid` says of it, so that the mark goes
+/// along with whatever it lies on; or, where it doesn't `stick`, where it lies now. What holds both, the node next above the mark and
+/// the surface, counts as of now in both cases, and so does the mark's own transform below that. What moves the mark and the surface
+/// alike, each by tracks of its own, is among `taken`, in their order: the mark lies still on it meanwhile, and from the end on the
+/// surface counts as having lain where that motion took it.
 ///
 /// A mark covers what it lies on, in the order: those that don't stick and multiply last, then by ZIndex, then by the scene's order.
 /// Paint is whole: what it doesn't state is that of plain paint, Metalness 0, Roughness 0.5, no Coat, no Emission. One that is
@@ -1429,6 +1431,11 @@ union MarkSource { Thrown, Along, Everywhere }
 /// Of a sheet, a Surface that bounds no body and isn't closed: the side that faces the mark, the other, where the picture is mirrored as
 /// ink that has come through, or both. Of a body the outward side counts always, seen from either.
 enum MarkSides : ubyte { Front = 0, Back = 1, Both = 2 }
+/// A Surface as it stood in the space of what holds it and the mark: `way`, twelve numbers, the columns of its map, the last its place.
+table LaidOn { on:uint (id: 0); way:[double] (id: 1); }
+/// The Surfaces `on`, and how what moves them moves: as the node `by` does, the mark itself or another SurfaceMark, below what holds it and
+/// the surface; or by `way`, as LaidOn has it, where that is at one moment, `since` and `until` being the same.
+table TakenAlong { since:TimeAnchor (id: 0); until:TimeAnchor (id: 1); on:[uint] (id: 2); by:uint = 4294967295 (id: 3); way:[double] (id: 4); }
 table SurfaceMark {
   on:Things (id: 0);                   // the Surfaces among them; absent: every one of its own space
   source:MarkSource (id: 2);
@@ -1439,6 +1446,8 @@ table SurfaceMark {
   shader:uint = 4294967295 (id: 7);
   soft:double (id: 8);                 // how far its edge fades inwards, in units of the node's space
   sides:MarkSides (id: 9);
+  laid:[LaidOn] (id: 10);              // of those that `laid_at` doesn't say
+  taken:[TakenAlong] (id: 11);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }

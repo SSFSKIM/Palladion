@@ -59,6 +59,51 @@ void open_cloud(OpenedScene::Impl& o, std::uint32_t i) {
   o.clouds.emplace(i, std::move(use));
 }
 
+/// Where each surface was as a mark that sticks to it was laid, and what moved both since (Impl::laid): by the scene at those moments alone,
+/// of which nothing is kept but the places asked for.
+void lay_marks(OpenedScene::Impl& o) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  using Asked = std::pair<std::uint32_t, std::uint32_t>;  // a node, and what holds it
+  std::map<std::int64_t, std::map<Asked, eval::Mat4>> asked;
+  const auto each = [&](const auto& at) {
+    for (const std::uint32_t i : o.parts3.nodes)
+      for (const std::uint32_t k : e.nodes[i].marks) {
+        const auto& mark = e.marks[k];
+        if (!mark.sticks) continue;
+        const std::uint32_t both = holds_both(e, mark.node, i);
+        // A mark that isn't in what is copied lies on the copies where the Copies' own space has them.
+        const std::int32_t copies = e.nodes[mark.node].copied == e.nodes[i].copied ? -1 : e.nodes[i].copied;
+        const auto stated = [](const std::array<double, 12>& w) { return eval::Mat4{w[0], w[1], w[2], 0, w[3], w[4], w[5], 0, w[6], w[7], w[8], 0, w[9], w[10], w[11], 1}; };
+        const auto said = std::ranges::lower_bound(mark.laid, i, {}, [](const auto& l) { return l.first; });
+        eval::Mat4 way = copies < 0 && said != mark.laid.end() && said->first == i ? stated(said->second) : at(mark.laid_at, copies >= 0 ? std::uint32_t(copies) : i, both);
+        std::vector<OpenedScene::Impl::Lain> lain{{std::numeric_limits<std::int64_t>::min(), false, way}};
+        for (const auto& t : mark.taken) {
+          if (!std::ranges::binary_search(t.on, i)) continue;
+          if (t.way) {
+            way = eval::multiply(stated(*t.way), way);
+          } else {
+            const std::uint32_t over = holds_both(e, t.by, i);
+            const eval::Mat4 still = eval::inverse(at(t.since, t.by, over));
+            if (t.by == mark.node) lain.push_back({t.since, true, eval::multiply(still, way)});
+            way = eval::multiply(eval::multiply(at(std::max(t.until - 1, t.since), t.by, over), still), way);  // before what else is done at its end
+          }
+          lain.push_back({t.until, false, way});
+        }
+        std::ranges::stable_sort(lain, {}, &OpenedScene::Impl::Lain::since);
+        o.laid.insert_or_assign(std::pair{k, i}, std::move(lain));
+      }
+  };
+  each([&](std::int64_t t, std::uint32_t node, std::uint32_t above) {
+    asked[t].try_emplace({node, above});
+    return eval::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  });
+  for (auto& [t, places] : asked) {
+    const eval::EvaluatedScene then = e.evaluate(t);
+    for (auto& [of, way] : places) way = among(e, [&](std::uint32_t j) -> const eval::Mat4& { return then.nodes[j].local; }, of.first, of.second);
+  }
+  each([&](std::int64_t t, std::uint32_t node, std::uint32_t above) { return asked.at(t).at({node, above}); });
+}
+
 /// The paint order's skeleton, its segments and the tables its movers are placed by (Impl::paint_list), laid out as
 /// eval::paint_in_order walks the resident scene, its `moves` nodes cut out. Beside a node no frame paints (a Source, or
 /// what stands beside a node of one) nothing is laid: a mover's list there is Impl::kNoTable.
@@ -382,17 +427,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     if (e.holds_density(i)) o.densities.push_back(i);
     if (p.density.cloud) open_cloud(o, i);
   }
-  std::map<std::int64_t, eval::EvaluatedScene> then;  // the moments at which marks were laid
-  for (const std::uint32_t i : o.parts3.nodes)
-    for (const std::uint32_t k : e.nodes[i].marks) {
-      const auto& mark = e.marks[k];
-      if (!mark.sticks) continue;
-      auto at = then.find(mark.laid_at);
-      if (at == then.end()) at = then.emplace(mark.laid_at, e.evaluate(mark.laid_at)).first;
-      // A mark that isn't in what is copied lies on the copies where the Copies' own space has them.
-      const std::int32_t copies = e.nodes[mark.node].copied == e.nodes[i].copied ? -1 : e.nodes[i].copied;
-      o.laid.emplace(std::pair{k, i}, detail::among(e, [&](std::uint32_t j) -> const eval::Mat4& { return at->second.nodes[j].local; }, copies >= 0 ? std::uint32_t(copies) : i, detail::holds_both(e, mark.node, i)));
-    }
+  detail::lay_marks(o);
   std::vector<char> ages(o.clouds.empty() ? 0 : count, 0);  // whose Age isn't 1 for good
   for (const auto& [i, cloud] : o.clouds) ages[i] = o.resident.nodes[i][schema::PropertyId::Age][0] != 1;
   for (std::uint32_t s = 0; !o.clouds.empty() && s < e.order.size(); ++s)

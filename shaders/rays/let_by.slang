@@ -28,6 +28,8 @@ struct RayCuts {  // view3d/abi.h's
     uint next;  // what is left of the surface takes this: a word without cutters
     uint marks;  // what is painted onto it, as many RayMarks from `first` bytes behind this on
     uint first;
+    float pane;  // of a painted one, how opaque it is by itself, but for what fades its paint too
+    uint pad[3];
     CutterPlace places[4];
 };
 struct RayMark {  // view3d/abi.h's: of a mark whose paint stops light
@@ -40,9 +42,10 @@ struct RayMark {  // view3d/abi.h's: of a mark whose paint stops light
     float opacity;
     uint pad[3];
 };
-static const uint kRayMarkPictured = 1u, kRayMarkSheet = 2u, kRayMarkFromScene = 4u;
-// How much of a place paint leaves free.
-float bareAt(RayMark* marks, uint count, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
+static const uint kRayMarkPictured = 1u, kRayMarkSheet = 2u, kRayMarkFromScene = 4u, kRayMarkFront = 8u, kRayMarkBack = 16u;
+// How much of a place paint leaves free. `way`: the ray's, in the mesh's space, where it stands for an eye, which sees a sheet from one of
+// its sides; 0 where it brings light, which paint on either stops.
+float bareAt(RayMark* marks, uint count, uint triangle, float2 corner, float3 at, float3x4 placed, float wide, float3 way) {
     float bare = 1.0;
     for (uint k = 0u; k < count; ++k) {
         const RayMark m = marks[k];
@@ -57,13 +60,19 @@ float bareAt(RayMark* marks, uint count, uint triangle, float2 corner, float3 at
         if (share > 0.0 && uint64_t(m.mesh) != 0u) {
             uint* corners = m.mesh + m.indices + 3u * triangle;
             const float3 w = float3(1.0 - corner.x - corner.y, corner);
-            float3 n = 0.0;
+            float3 n = 0.0, p[3];
             [ForceUnroll] for (uint c = 0u; c < 3u; ++c) {
                 float* v = (float*)(m.mesh + 6u * corners[c]);
-                n += w[c] * float3(v[3], v[4], v[5]);
+                n += w[c] * float3(v[3], v[4], v[5]), p[c] = float3(v[0], v[1], v[2]);
+            }
+            if (scene) {  // as Placed.normal has it
+                const float3 a = placed._m00_m10_m20, b = placed._m01_m11_m21, d = placed._m02_m12_m22;
+                n = (n.x * cross(b, d) + n.y * cross(d, a) + n.z * cross(a, b)) * (dot(cross(a, b), d) < 0.0 ? -1.0 : 1.0);
             }
             const float leans = markLeans(m.to, n);
-            share *= markFacing(m.shape, (m.bits & kRayMarkSheet) != 0u ? abs(leans) : leans);
+            const bool sheet = (m.bits & kRayMarkSheet) != 0u, front = dot(cross(p[1] - p[0], p[2] - p[0]), way) < 0.0;
+            if (sheet && any(way != 0.0) && (m.bits & ((leans > 0.0) == front ? kRayMarkFront : kRayMarkBack)) == 0u) continue;
+            share *= markFacing(m.shape, sheet ? abs(leans) : leans);
         }
         if (share > 0.0 && (m.bits & kRayMarkPictured) != 0u) share *= markPicture(m.image, m.shape, q, x, y).a;
         bare *= 1.0 - share;
@@ -120,7 +129,8 @@ uint takenByImages(uint64_t base, uint word, uint triangle, float2 corner, float
 // `placed`: from the mesh to the scene.
 // `wide`: how far the rays that share an answer are apart there. As far as it is less than a texel each asks the image
 // itself; past that, what the image says of its smaller copies, or a mesh of leaves far off would be noise.
-uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
+// `way`: bareAt's.
+uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide, float3 way = 0.0) {
     if ((word >> 30) == 3u) {
         RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
         for (uint c = 0u; c < cuts->count; ++c) {
@@ -129,10 +139,12 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, 
         }
         word = cuts->next;
         if (cuts->marks != 0u) {  // painted, it stops what the paint does and of the rest what it stops itself
-            const float bare = bareAt((RayMark*)((uint64_t)cuts + cuts->first), cuts->marks, triangle, corner, at, placed, wide);
+            // As a view shows it: the paint goes where an image leaves the surface out, and fades as it does.
+            const float bare = bareAt((RayMark*)((uint64_t)cuts + cuts->first), cuts->marks, triangle, corner, at, placed, wide, way);
             const uint own = imaged(word) ? takenByImages(base, word, triangle, corner, at, placed, wide) : word;
-            if (bare < 0.002) return kTakesAll;
-            return min(own + uint(-log2(bare) * float(kTakes) + 0.5), kTakesAll);
+            if (bare == 1.0 || !(cuts->pane > 0.0)) return own;
+            const float all = (own >= kTakesAll ? 1.0 : 1.0 - lets(own)) * (1.0 - (1.0 - cuts->pane) * bare) / cuts->pane;
+            return all > 0.998 ? kTakesAll : uint(-log2(1.0 - all) * float(kTakes) + 0.5);
         }
         if (!imaged(word)) return word;
     }

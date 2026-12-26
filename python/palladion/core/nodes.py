@@ -2605,6 +2605,27 @@ class Camera(Node):
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
 
 
+@dataclass(frozen=True, eq=False)
+class LaidOn:
+    """How `on`, a surface, stood as a mark was laid on it, in the space of what holds both: `way` has the columns of its map, three
+    numbers each, the last its place (package.fbs LaidOn)."""
+
+    on: Node
+    way: tuple[float, ...]
+
+
+@dataclass(frozen=True, eq=False)
+class TakenAlong:
+    """From `start` to `end`, points of the timing, a mark goes with the surfaces `on`, by what moves them all: as it moves itself, or as
+    `by` does, a mark, or by `way` where that is at one moment (package.fbs TakenAlong)."""
+
+    start: object
+    end: object
+    on: tuple[Node, ...]
+    way: object = None  # a 4 x 4 matrix
+    by: Node | None = None
+
+
 class SurfaceMark(Node):
     """Something painted onto surfaces, which draws nothing itself (package.fbs SurfaceMark). Its picture lies in x and y of its node,
     `size` wide and high about the origin, and what it is painted on faces +z; without a size it has no edge and no picture. It counts
@@ -2627,6 +2648,8 @@ class SurfaceMark(Node):
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
     laid_at: object = None
+    laid_on: tuple[LaidOn, ...] = ()  # of those that the moment doesn't say
+    taken: tuple[TakenAlong, ...] = ()
     # What the words on images and qualities (three_d/images.py) ask of a surface: its picture's places are the mark's own.
     mesh, uvs, sides_stated, color_by = None, (), True, None
 

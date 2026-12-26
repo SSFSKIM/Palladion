@@ -196,8 +196,10 @@ class RowTable {
 struct RowSources {
   std::vector<std::uint32_t> outputs;
   std::vector<std::uint32_t> tables;
+  bool sampled = false;  // one of those columns is by samples
 };
-RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t user);
+/// Without `looks`: of where the rows are, how large, which show and what each is, and of nothing that its surfaces have by the row.
+RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t user, bool looks = true);
 
 /// What has to be worked out for every row, and in which order, so that some columns have values: for who works out all
 /// rows at once, on a GPU.
