@@ -286,6 +286,13 @@ severity = "error"
 summary = "An object is ordered beside one it cannot stand beside (itself, one it holds, one that holds it, one that is ordered by it in turn, or anything that is not 2D content of the picture), or its order picks none of the objects it lists."
 fix = "Name a 2D object outside it that is not itself ordered by it, and change the order by steps; the message says which of these it is."
 
+# -- Names that the build places (package.fbs Names).
+
+[NAMES_INVALID]
+severity = "error"
+summary = "Names on things cannot be placed as stated: a name has no words or leads to no place, a place is given in two ways or in none, one of the things named does not exist, or the area they are to stand in is none. The message says which."
+fix = "Give each name its words and one place at least: a part, a point of one, or a live point of the frame."
+
 [FLOW_INVALID]
 severity = "error"
 summary = "Things cannot flow along a line as stated (P.Flow): what is given as the line draws none, or an animation changes its shape; where they begin, how fast they go or how wide the way is has no value they could have; or they would lie on one another. The message names what was given."

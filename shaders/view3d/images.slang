@@ -207,8 +207,7 @@ struct ScaleColours {
 PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size, out float3 normal) {
     float3 wx, wy, w = sharesAt(t, p, size, wx, wy);
     const float3 past = w;
-    w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
-    w /= max(w.x + w.y + w.z, 1e-30);
+    w = nearestIn(w, wx, wy);
     normal = 0.0;
 
     SurfaceImage* entry = entriesOf(d, draws);
