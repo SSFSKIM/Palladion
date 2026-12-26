@@ -171,6 +171,7 @@ TEST(Image, APlanesHatchAveragesLightAndItsGrainAveragesNumbers) {
   });
   const scene::Affine2d map{1, 0, 0, 1, 0, 0};
   const auto numbers = place_image({hatch}, false, map, images.resources(), store, true);
+  ASSERT_TRUE(numbers);
   scene::Draw2 d;
   scene::PictureUse use;
   use.image = hatch, use.place = map;
@@ -186,6 +187,16 @@ TEST(Image, APlanesHatchAveragesLightAndItsGrainAveragesNumbers) {
     EXPECT_NEAR(grain_at(*numbers, p)[0], .5, .003);
     EXPECT_NEAR(image_at(placed[0], {1, 1, 1, 1}, p)[0] * 0x1p-24 * 255, 187.52, .5) << height;
   }
+  // White at a third opacity beside opaque black: a quarter of white's light, at two thirds alpha.
+  use.image = images.add(128, 64, [](uint32_t x, uint32_t) { return x & 1 ? Pixel{1, 1, 1, 1. / 3} : Pixel{0, 0, 0, 1}; });
+  d.picture = std::make_shared<scene::PictureUse>(use);
+  paint_image(d, map, 128, 64, images.resources(), store, placed, &plane);
+  ASSERT_EQ(placed.size(), 2u);
+  PixelPlace p{};
+  p.leans = true, p.at = {63.5f, 31.5f, {8, 0, 0, 4}};
+  const auto c = image_at(placed[1], {1, 1, 1, 1}, p);
+  EXPECT_NEAR(c[3] * 0x1p-24, 2. / 3, .001);
+  EXPECT_NEAR(c[0] * 0x1p-24, .5371 * 2 / 3, .001);
 }
 
 TEST(Image, AStretchedPartOfABentPictureKeepsItsPixels) {
