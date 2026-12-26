@@ -287,10 +287,10 @@ def test_the_worst_status():
 
 
 def test_the_flags_that_reach_a_shot():
-    flags = main_flags(["--lint", "--no-cache", "--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--sheet",
+    flags = main_flags(["--lint", "--no-cache", "--size", "640x360", "--look", "soft", "--shutter-angle", "180", "--light", "quick", "--sheet",
                         "--at", "3", "--out", "x"])
     assert run._shot_flags(flags) == ["--lint", "--no-cache", "--preset", "preview", "--size", "640x360",
-                                      "--look", "soft", "--shutter-angle", "180"]
+                                      "--look", "soft", "--shutter-angle", "180", "--light", "quick"]
     assert run._shot_flags(main_flags(["--encode", "--sink", "readback", "--cache-write"])) == ["--preset", "preview"]
     assert run._shot_flags(main_flags(["--all"])) == ["--lint", "--dump", "--sheet", "--render", "--preset", "preview"]
 
