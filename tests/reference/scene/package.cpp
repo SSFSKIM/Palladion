@@ -1,4 +1,5 @@
 #include "package.h"
+#include "made_grids.h"
 #include "moving.h"
 
 #include <atomic>
@@ -300,46 +301,6 @@ SurfaceImage image_of(const schema::SurfaceMap& map, const eval::EvaluatedPaint&
 eval::PackageResources resources_of(const ir::Container& package) {
   return {.bytes = [&package](std::uint32_t r) { return package.resource(r); }, .count = std::uint32_t(package.resources.size())};
 }
-
-/// A package's graph in which each number that a shader makes is one that is known: its grid holds this instant's.
-struct GridsMade {
-  eval::Graph graph;
-  std::vector<eval::NodeFacts> facts;
-  template <class Numbers>  // of a field's node and its column
-  GridsMade(const eval::Graph& from, const schema::ScenePackage& package, Numbers&& numbers) : graph(from) {
-    const auto& nodes = *package.composition()->nodes();
-    std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const eval::GridField>> grids;
-    for (auto& [index, reading] : graph.fields) {
-      if (!reading || !reading->field->made(reading->column)) continue;
-      const std::uint32_t node = package.composition()->column_reads()->Get(index)->table();
-      std::shared_ptr<const eval::GridField>& grid = grids[{node, reading->column}];
-      if (!grid) {
-        const schema::SampledField& field = *nodes.Get(node)->kind_as_SampledField();
-        schema::ColumnDataT data;
-        data.doubles = *numbers(node, reading->column);
-        flatbuffers::FlatBufferBuilder of_data, of_field;
-        of_data.Finish(schema::ColumnData::Pack(of_data, &data));
-        schema::SampledFieldT still;
-        for (const schema::FieldAxis* a : *field.axes()) still.axes.emplace_back(a->UnPack());
-        auto& c = still.columns.emplace_back(field.columns()->Get(reading->column)->UnPack());
-        c->source = schema::ColumnSource::Constant, c->maker = 0xFFFFFFFFu, c->least.clear(), c->greatest.clear();
-        c->data = std::make_unique<schema::ResourceRef>(0);
-        of_field.Finish(schema::SampledField::Pack(of_field, &still));
-        struct Held {
-          flatbuffers::DetachedBuffer data, field;
-          std::optional<eval::GridField> grid;
-        };
-        auto held = std::make_shared<Held>(Held{of_data.Release(), of_field.Release(), {}});
-        held->grid.emplace(*flatbuffers::GetRoot<schema::SampledField>(held->field.data()), eval::PackageResources{.bytes = [&d = held->data](std::uint32_t) { return std::span<const std::uint8_t>(d.data(), d.size()); }, .count = 1});
-        grid = std::shared_ptr<const eval::GridField>(held, &*held->grid);
-      }
-      reading = std::make_shared<const eval::FieldReading>(eval::FieldReading{grid, 0, reading->component});
-    }
-    std::string error;
-    facts = eval::validate(graph, error);
-    if (!error.empty()) throw std::runtime_error(error);
-  }
-};
 
 /// The package's shaders, with the values that `nodes` gives them at an instant.
 struct Shaders {
@@ -1865,8 +1826,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     std::optional<GridsMade> grids;
     if (reads_made) try {
         Shaders shaders{*package.package(), now.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads};
-        grids.emplace(*kept_->graph, *package.package(), [&](std::uint32_t field, std::uint32_t column) { return made.emplace_back(shaders.made_numbers(field, column)), shaders.made_numbers(field, column); });
-        graph = &grids->graph, facts = grids->facts;
+        grids.emplace(*kept_->graph, outputs, *package.package(), [&](std::uint32_t field, std::uint32_t column) { return shaders.made_numbers(field, column); });
+        graph = &grids->graph, facts = grids->facts, outputs = grids->outputs, made = grids->read;
       } catch (const Refused& e) {
         out.undrawn[e.what()].push_back(world.bodies[at].name);
         world.bodies[at].shape = std::make_shared<Shape>();
