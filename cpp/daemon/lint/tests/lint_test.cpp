@@ -12,6 +12,7 @@
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/lint/moments.h"
 #include "scene_build.h"
+#include "shape_build.h"
 
 namespace et = palladion::eval::test;
 namespace ir = palladion::ir;
@@ -841,6 +842,27 @@ TEST(Lint, ASilenceIsToldWhereOnlyAShaderMovesAndSaysSo) {
   }
 }
 
+TEST(Lint, ACutThatGoesThroughABodyIsMotion) {
+  const auto cut = [](double to, bool recoloured) {
+    return quiet(9, [&](et::Package& p) {
+      p.camera();
+      const std::uint32_t mesh = p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0));
+      S::NodeKindUnion k;
+      k.Set(S::CutterT{});
+      const std::uint32_t cutter = p.add(std::move(k), 0, "HalfSpace");
+      p.pkg->composition->nodes[mesh]->cut_by = {cutter}, p.pkg->composition->nodes[mesh]->kind.AsSurface()->body = true;
+      p.base(mesh, P::CutColor, constant({1, 0, 0}));
+      const std::uint32_t all = p.frames(10 * kSecond), rest = p.elastic(0);
+      p.t().intervals[p.t().root]->children.push_back(p.seq({all, rest}));
+      p.tween(cutter, P::Translation, all, constant({0, 0, 0}), constant({0, 0, to}));
+      p.tween(mesh, P::CutColor, all, constant({1, 0, 0}), constant({1, recoloured ? 1.0 : 0.0, 0}));
+    });
+  };
+  EXPECT_EQ(codes(cut(1, false)), "");
+  EXPECT_EQ(codes(cut(0, true)), "");
+  EXPECT_EQ(codes(cut(0, false)), "DEAD_AIR");
+}
+
 TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
   const auto under = [](double outer, double inner) {
     et::Package p;
@@ -916,6 +938,22 @@ TEST(Lint, AShortPauseASceneWithoutSpeechAndAMovingOneAreNotDeadAir) {
   auto wordless = [](et::Package& p) { p.pkg->composition->narrations[0]->words.clear(); };
   EXPECT_EQ(et::messages(quiet(7.8, wordless)), "");
   EXPECT_NE(et::messages(quiet(7.8)), "");
+}
+
+// Water that a data file moves is no rest, though its record stays the same; once it is held it is one.
+TEST(Lint, AMeshWhosePointsAreDataOverTimeMovesAsItsSamplesDo) {
+  const auto still = [](const auto& seconds) {
+    et::Sheet s;
+    s.along(et::expr({seconds(s.b).id}));
+    const auto built = et::build(s);
+    EXPECT_TRUE(built && built->container);
+    const auto e = et::evaluator(*built);
+    std::int64_t frames = 0;
+    for (const lint::Stretch& r : lint::stills(*built->container, *e, {0, 170}, 1)) frames += r.last - r.first + 1;
+    return frames;
+  };
+  EXPECT_EQ(still([](auto& b) { return b.time(); }), 0);
+  EXPECT_EQ(still([](auto& b) { return b.constant(1.5); }), 171);
 }
 
 // A square, and a dot shown only in the frames [from, from + length) of ten seconds, in which "Half" is

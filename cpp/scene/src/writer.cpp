@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
+#include "palladion/eval/inside.h"
 #include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/trail.h"
 #include "palladion/scene/compose.h"
@@ -340,6 +341,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   if (finish_) {
     auto f = std::make_shared<Finish>();
     static_cast<eval::FinishNumbers&>(*f) = *finish_;
+    if (!d->scene3->shows() && e_.draws_3d()) f->beside_3d();
     if (fixes()) f->fixed = take_over_finish(d->overlay, [&](std::uint32_t entity) { return fixed(entity); }, &f->earlier);
     f->hash = finish_hash(*f);
     d->finish = std::move(f);
@@ -388,7 +390,7 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
   return r;
 }
 
-Pose Writer::pose(const Scene& sc, std::uint32_t i) const {
+eval::Mat4 Writer::placed(const Scene& sc, std::uint32_t i) const {
   const std::int32_t over = prep(i).copied;
   eval::Mat4 m = world(at(sc, over >= 0 ? std::uint32_t(over) : i), Reader::W9);
   if (over >= 0) {  // the Copies' own, from where its places are counted
@@ -396,6 +398,12 @@ Pose Writer::pose(const Scene& sc, std::uint32_t i) const {
     std::copy_n(prep(std::uint32_t(over)).copies->places->placing->origin.data(), 3, from.data() + 12);
     m = eval::multiply(m, from);
   }
+  return m;
+}
+static CutterPlace exact_of(const eval::Mat4& m) { return {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10], m[12], m[13], m[14]}; }
+
+Pose Writer::pose(const Scene& sc, std::uint32_t i) const {
+  const eval::Mat4 m = placed(sc, i);
   Pose p;
   for (std::size_t k = 0; k < 16; ++k) p.turn[k] = f32(m[k]);
   p.turn[12] = p.turn[13] = p.turn[14] = 0;
@@ -430,9 +438,19 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
   const eval::NodePrep::CopiesPrep& c = *prep(rows.node).copies;
   auto out = std::make_shared<Copied>();
   out->child = prep(i).child;
-  constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission};
-  for (std::uint32_t k = 0; k < c.look_of.size(); ++k)
-    if (c.look_of[k].first == i) out->own[std::size_t(std::find(ids.begin(), ids.end(), c.look_of[k].second) - ids.begin())] = k, out->looks = rows.looks;
+  constexpr std::array ids{P::BaseColor, P::Metalness, P::Roughness, P::Emission, P::Opacity};
+  const std::int32_t shader = prep(i).shader;
+  for (std::uint32_t k = 0; k < c.look_of.size(); ++k) {
+    const auto [node, property] = c.look_of[k];
+    if (node == i) {
+      out->own[std::size_t(std::find(ids.begin(), ids.end(), property) - ids.begin())] = k, out->looks = rows.looks;
+    } else if (shader >= 0 && property == P::ShaderElement && prep(node).parent == shader) {
+      const auto [first, size] = o_.shaders->words(std::uint32_t(shader), node);
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x});
+      out->looks = rows.looks;
+    }
+  }
+  std::ranges::sort(out->params, {}, &Copied::Param::word);
   return out;
 }
 
@@ -445,7 +463,8 @@ void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& 
 static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<const double> along) {
   const eval::NodePrep::ShapePrep& of = *p.shape;
   Shape out;
-  out.mesh = p.geometry.resource, out.step = f32(double(of.step) / double(eval::kFlicksPerSecond)), out.carried = of.carried;
+  out.mesh = p.geometry.resource, out.step = f32(double(of.step) / double(eval::kFlicksPerSecond)), out.carried = of.carried, out.uv_area = of.uv_area;
+  if (p.shader >= 0) out.value = p.shape_value;
   out.rest = of.blocks.front();
   out.points = of.points, out.vertices = of.vertices, out.triangles = of.triangles;
   std::vector<std::size_t> which;  // of `samples`
@@ -493,6 +512,8 @@ bool Writer::sees_sky(const Scene& sc) const {
 
 void Writer::sections_at(const Scene& sc) {
   for (std::uint32_t i : own3_) poses3_.push_back(pose(sc, i));
+  if (!o_.cutters.empty())
+    for (std::uint32_t i : own3_) exacts3_.push_back(prep(i).cut_by.empty() ? CutterPlace{} : exact_of(placed(sc, i)));
   if (boxes_) {
     boxes3_.resize(own3_.size());
     for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
@@ -530,8 +551,17 @@ void Writer::sections_at(const Scene& sc) {
       sky3_.push_back({reach, {eye[12], eye[13], eye[14]}});
     }
     camera_steps_.push_back(step);
-    light_->add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
+    light_->add(sc.time, origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); },
                 [&](std::uint32_t i) -> const eval::Mat4& { return world(at(sc, i), Reader::W9); });
+    for (std::size_t c = 0; c < o_.cutters.size(); ++c) {
+      const std::uint32_t i = o_.cutters[c];
+      cutters3_[c].place.push_back(node(sc, i).visible ? pose(sc, i) : Pose{});
+      cutters3_[c].exact.push_back(node(sc, i).visible ? exact_of(placed(sc, i)) : CutterPlace{});
+    }
+    eyes3_.push_back(eval::eye_box(n, world(at(sc, cam), Reader::W9), p.projection, e_.frame_size));
+    hold(eye3_, eyes3_.back());
+    for (Around3& c : closed3_)
+      if (const std::uint32_t i = own3_[c.own]; !c.in) c.in = eval::holds_eye(prep(i).closed_in(node(sc, i)), world(at(sc, i), Reader::W9), eyes3_.back());
   }
 }
 
@@ -3413,12 +3443,18 @@ const Standing<T>* Writer::shared(Standing<T>& held, SharedStanding<T>& all, Wor
   return &held;
 }
 
+/// Run3::serial of a run that frames share.
+static std::uint64_t next_serial() {
+  static std::atomic<std::uint64_t> serials{0};
+  return ++serials;
+}
+
 const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
   if (ctx_.held3.empty()) return nullptr;
   const auto holds = [&](std::int64_t t0, std::int64_t t1, std::int64_t& from, std::int64_t& to) { return o_.parts3.holds(x, t0, t1, from, to); };
   return shared(ctx_.held3[x], ctx_.resident->shared3[x], ctx_.counts->runs3, times_.back(), holds, [&]() -> std::optional<std::shared_ptr<const Shown3>> {
     BlockArray<Draw3> draws;
-    std::vector<Drawn3> drawn;
+    Shown3 shown;
     const Parts3::Part& p = o_.parts3.parts[x];
     draws.reserve(p.end - p.begin);
     const Scene& sc = *scenes_[0];
@@ -3429,6 +3465,7 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
       std::optional<Draw3> d = draw3d(sc, i);
       if (!d) continue;
       d->model.push_back(pose(sc, i));
+      if (!d->cut_by.empty()) d->exact.push_back(exact_of(placed(sc, i)));
       if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
       if (const auto& g = node(sc, i).geometry; d->kind == Draw3::Kind::Shape) d->shape = g.bent ? bent_at(prep(i), {&g.bent, 1}) : shape_at(prep(i), {&g.along, 1});
       if (const std::int32_t over = prep(i).copied; over >= 0) {
@@ -3443,13 +3480,48 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         c->below = {mat4f(below(sc, i, std::uint32_t(over)))};
         d->copied = std::move(c);
       }
-      if (boxes_) drawn.push_back({i, node(sc, i).local_bounds});
+      if (boxes_) shown.drawn.push_back({i, node(sc, i).local_bounds});
+      if (prep(i).closed && !d->copied) {
+        shown.closed.push_back({std::uint32_t(draws.size()), prep(i).closed_in(node(sc, i)), world(at(sc, i), Reader::W9)});
+        if (shown.closed.size() % Shown3::kTogether == 1) shown.around.emplace_back();
+        hold(shown.around.back(), eval::world_bounds(shown.closed.back().local, shown.closed.back().world));
+      }
       draws.push_back(std::move(*d));
     }
-    static std::atomic<std::uint64_t> serials{0};
     if (draws.empty()) return nullptr;
-    return std::make_shared<const Shown3>(Shown3{make_run3(std::move(draws), {}, nullptr, ++serials), std::move(drawn)});
+    shown.run = make_run3(std::move(draws), {}, nullptr, next_serial());
+    return std::make_shared<const Shown3>(std::move(shown));
   });
+}
+
+std::shared_ptr<const Run3> Writer::seen_run3(std::uint32_t x, const Shown3& shown, std::shared_ptr<const Run3> run) {
+  std::vector<std::uint32_t> in;
+  for (std::size_t b = 0; b < shown.around.size(); ++b)
+    if (eval::meet(shown.around[b], eye3_))
+      for (std::size_t k = b * Shown3::kTogether, end = std::min(k + Shown3::kTogether, shown.closed.size()); k < end; ++k) {
+        const Closed3& c = shown.closed[k];
+        if (std::ranges::any_of(eyes3_, [&](const eval::Bounds& eye) { return eval::holds_eye(c.local, c.world, eye); })) in.push_back(c.draw);
+      }
+  if (in.empty()) return run;
+  Inside3& held = ctx_.inside3[x];
+  if (held.is(run->serial, in)) return held.run;
+  std::shared_ptr<const Run3> made;
+  {
+    SharedInside3& all = ctx_.resident->inside3[x];
+    std::lock_guard lock(all.mutex);
+    if (!all.last.is(run->serial, in)) {
+      BlockArray<Draw3> draws(run->draws.begin(), run->draws.end());
+      BlockArray<Hash> leaves(run->leaves.leaves.begin(), run->leaves.leaves.end());
+      PathHasher hasher;
+      for (const std::uint32_t k : in) draws[k].double_sided = true, hasher.add(draws[k], &leaves[k]);
+      hasher.finish();
+      all.last = {run->serial, in, make_run3(std::move(draws), std::move(leaves), nullptr, next_serial())};
+    }
+    made = all.last.run;
+  }
+  const Run3* const at = made.get();
+  held = {run->serial, std::move(in), {std::make_shared<std::shared_ptr<const Run3>>(std::move(made)), at}};  // its own hold, as shared()'s
+  return held.run;
 }
 
 const Standing<CardContent>* Writer::shared_card(const Scene& s0, std::size_t k) {
@@ -3499,6 +3571,7 @@ void Writer::tier1_opening(const Scene& s0) {
         if (at == rows3_.end()) at = rows3_.insert(at, rows3(s0, std::uint32_t(over)));
         copied3_.push_back({i, std::uint32_t(runs3_.size()), std::uint32_t(draws.size()), std::uint32_t(at - rows3_.begin()), {}});
       }
+      if (prep(i).closed && prep(i).copied < 0) closed3_.push_back({std::uint32_t(own3_.size())});
       own3_.push_back(i);
       draws.push_back(std::move(*d));
     }
@@ -3514,6 +3587,8 @@ void Writer::tier1_opening(const Scene& s0) {
   }
   for (const std::uint32_t i : o_.densities)
     if (auto a = density(s0, i)) airs3_.push_back(i), t.densities.push_back(std::move(*a));
+  if (!light_) light_.emplace(e_, o_.lights, ctx_.all_light);
+  light_->open([&](std::uint32_t i) -> const EvaluatedNode& { return node(s0, i); });
 }
 
 void Writer::tier1_first() {
@@ -3522,9 +3597,11 @@ void Writer::tier1_first() {
     const auto& c = node(*scenes_[0], e_.background_of)[S::PropertyId::FillColor];
     background_ = {f32(c[0]), f32(c[1]), f32(c[2])};
   }
-  poses3_.clear();
+  poses3_.clear(), exacts3_.clear();
   boxes3_.clear();
   drawn_.clear();
+  for (Around3& c : closed3_) c.in = false;
+  eyes3_.clear(), eye3_ = {};
   for (Kernel3& kd : kernels3_) kd.params.clear();
   for (Shape3& s : shapes3_) s.along.clear(), s.bent.clear();
   for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
@@ -3532,14 +3609,15 @@ void Writer::tier1_first() {
   for (Placed& p : cards3_) p.per_step.clear();
   for (Density& a : scene3_->densities) a.pose.clear();
   camera_steps_.clear();
+  cutters3_.assign(o_.cutters.size(), {});
+  for (std::size_t c = 0; c < cutters3_.size(); ++c) cutters3_[c].shape = prep(o_.cutters[c]).cutter;
   sky3_.clear();
   for (Run& r : runs3_)
     if (r.part >= 0 && !r.shared)
-      if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.drawn = &shown->drawn;
+      if (const auto& shown = shared_run3(std::uint32_t(r.part))->made) r.shared = {shown, shown->run.get()}, r.shown = shown.get();
   shows3_ = !scene3_->cards.empty() || !scene3_->densities.empty() || sees_sky(*scenes_[0]) || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
-  if (light_) light_->clear();
-  else light_.emplace(e_, o_.lights);
+  light_->clear();
   // Nothing needs these two to be the opening's, so they cost no evaluation there: every place in the frame counts from the
   // one origin, and the exposure is one number.
   const Scene& s0 = *scenes_[0];
@@ -3591,15 +3669,21 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (boxes_) {
     std::size_t j = 0;
     for (const Run& r : runs3_)
-      if (r.shared) drawn_.insert(drawn_.end(), r.drawn->begin(), r.drawn->end());
+      if (r.shared) drawn_.insert(drawn_.end(), r.shown->drawn.begin(), r.shown->drawn.end());
       else for (std::size_t k = 0; k < r.draws.size(); ++k, ++j) drawn_.push_back({own3_[j], boxes3_[j]});
   }
+  auto closed = closed3_.begin();
   for (Run& r : runs3_) {
-    if (r.shared) continue;
+    if (r.shared) {
+      r.shared = seen_run3(std::uint32_t(r.part), *r.shown, std::move(r.shared));
+      continue;
+    }
     r.leaves = BlockArray<Hash>(r.draws.size(), BlockAllocator<Hash>(memory));
     for (std::size_t j = 0; j < r.draws.size(); ++j) {
       Draw3& d = r.draws[j];
       // The steps are one where the view-relative matrices are, as the snapshot stores them (collapse).
+      const CutterPlace* const exact = d.cut_by.empty() ? nullptr : exacts3_.data() + at;
+      if (closed != closed3_.end() && closed->own == at) d.double_sided = (closed++)->in;
       const Pose* own = poses3_.data() + at++;
       bool held = true;
       if (m > 1) {
@@ -3611,6 +3695,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       model.reserve(steps);
       for (std::size_t k = 0; k < steps; ++k) model.push_back(own[k * n]);
       d.model = std::move(model);
+      if (exact) {  // which may tell steps apart where the poses don't
+        for (std::size_t k = 0; k < m; ++k) d.exact.push_back(exact[k * n]);
+        if (std::ranges::all_of(d.exact, [&](const CutterPlace& p) { return p == d.exact[0]; })) d.exact.resize(1);
+      }
       hasher.add(d, &r.leaves[j]);
     }
     ++ctx_.counts->runs3.written;
@@ -3643,6 +3731,13 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     }
   }
   if (!t.runs.empty() || !t.densities.empty()) t.origin = origin_;
+  if (!t.runs.empty()) {
+    for (Cutter& c : cutters3_)
+      if (std::ranges::all_of(c.place, [&](const Pose& p) { return same_bits(p, c.place[0]); })) c.place.resize(1);
+    for (Cutter& c : cutters3_)
+      if (std::ranges::all_of(c.exact, [&](const CutterPlace& p) { return p == c.exact[0]; })) c.exact.resize(1);
+    t.cutters = std::move(cutters3_);
+  }
   for (Density& a : t.densities)
     if (std::ranges::all_of(a.pose, [&](const Pose& p) { return same_bits(seen_from(p, origin_), seen_from(a.pose[0], origin_)); })) a.pose.resize(1);
   for (std::size_t c = 0; c < t.cards.size(); ++c) {
@@ -3674,6 +3769,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     }
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
+    t.sent = std::move(light.sent);
     if (e_.sky_picture >= 0 && !light.picture.dark()) {
       const eval::NodePrep::SkyImage& of = *prep(std::uint32_t(e_.sky_picture)).sky_image;
       SkyPicture& sky = t.picture.emplace(SkyPicture{of.image, of.seen, {}, std::move(light.picture)});
@@ -3714,6 +3810,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   d.material.roughness = f32(n[P::Roughness][0]);
   d.material.specular = f32(std::max(n[P::Specular][0], 0.0));
   d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
+  if (d.material.emission != Vec3{} && p.shader < 0) d.material.throws = p.lights_others;
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};
@@ -3723,6 +3820,11 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   }
   if (p.lines && p.lines->color[3] > 0 && d.kind == Draw3::Kind::Kernel)
     d.lines = SurfaceLines{p.lines->u, p.lines->v, p.lines->color, p.lines->width, {f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))}};
+  if (p.overlaid && p.domain != S::RadiometricDomain::DisplayReferred) {
+    const auto& sheen = n[P::Sheen];
+    d.layers = std::make_shared<const SurfaceLayers>(SurfaceLayers{f32(n[P::Coat][0]), f32(n[P::CoatRoughness][0]), f32(n[P::Anisotropy][0]), f32(n[P::AnisotropyTurn][0]),
+                                                                   {f32(sheen[0]), f32(sheen[1]), f32(sheen[2])}, f32(n[P::SheenRoughness][0])});
+  }
   d.vertex_colors = p.vertex_colors;
   d.translucent = alpha < 1.0f;
   const bool unlit = p.domain == S::RadiometricDomain::DisplayReferred;
@@ -3734,6 +3836,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.translucent = d.translucent || m.alpha;
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
   }
+  d.translucent = d.translucent || p.lets_through;
   if (p.shader >= 0) {
     d.material.emission = {0, 0, 0};
     d.shader = worn(n, p, std::uint32_t(p.shader));
@@ -3743,12 +3846,21 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
     d.material.metalness = 0;
     d.material.roughness = 0;
-    d.material.specular = 1;
+    d.material.specular = 1, d.material.throws = 1;
     d.material.emission = {0, 0, 0};
   }
   d.double_sided = p.double_sided;
-  d.casts_shadows = p.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred;
-  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
+  if (!p.cut_by.empty()) {
+    d.double_sided |= !p.body && p.body_with == eval::kNone;  // opened without a face, it is seen from inside
+    for (const std::uint32_t c : p.cut_by) d.cut_by.push_back(std::uint32_t(std::ranges::lower_bound(o_.cutters, c) - o_.cutters.begin()));
+    const std::uint32_t first = p.body_with != eval::kNone ? p.body_with : i;
+    const auto joint = std::ranges::lower_bound(o_.joints, first);
+    d.body = p.body, d.joint = joint != o_.joints.end() && *joint == first ? std::uint32_t(joint - o_.joints.begin()) + 1 : 0;
+    const auto& rgb = n[P::CutColor];
+    if (p.body && (p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0)) d.cut_color = Vec3{f32(rgb[0]), f32(rgb[1]), f32(rgb[2])};
+  }
+  d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
+  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
   return d;
 }
 
@@ -3767,6 +3879,15 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   a.amount = f32(std::max(n[P::Strength][0], 0.) * of);
   a.shape[0] = a.kind == Density::Kind::Haze ? p.density.height : p.density.core;
   a.entity = p.entity;
+  if (a.kind == Density::Kind::Shader) {
+    a.color = {}, a.amount = f32(clamp01(n[P::Strength][0]) * opacity), a.shape[0] = float(p.density.divide);
+    a.boxed = p.density.boxed, a.low = p.density.low, a.high = p.density.high;
+    if (!(a.amount > 0)) return std::nullopt;
+    a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    });
+    return a;
+  }
   if (!(a.amount > 0) || (!a.covers && a.color == Vec3{})) return std::nullopt;  // a NaN shows nothing
   return a;
 }

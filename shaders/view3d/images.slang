@@ -4,31 +4,28 @@
 // The colours of a lit surface go in as stated and come out as light.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
-// corners hold, and one follows for each kind in meta.x and then in its own `kinds`, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
+// corners hold, and one follows for each kind in meta.x and then in its own furtherKinds, in the order of the kinds, one for the lines, one for what lies over it, and those of the
+// cutters that take part of it away. A draw without images has the first one, too, where kFlagMore or kFlagOpened is set.
 #pragma once
 #include "palladion/light_colour.slang"
-#include "corners.slang"
+#include "corner_values.slang"
+#include "cutter.slang"
 #include "surface_image.slang"
+#ifdef VIEW_LAYERS
+#include "light/layers.slang"
+#endif
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
-static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepare.h)
+static const uint kFlagOpened = 4096u;  // likewise: cutters take part of it away
+static const uint kWearsShader = 8192u;   // of meta.x
+static const uint kFirstImageFrom = 14u, kImagesARecord = 5u;  // of meta.x, above every flag: the record (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
-enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6 };
+enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5, Specular = 6, Coat = 7, CoatNormal = 8, Anisotropy = 9, Sheen = 10 };
 
-struct ImageHead {
-    uint uv[2];          // the corners' u and v, in words from `skin`: two sets
-    uint tangent;        // likewise four a corner
-    uint color;          // and linear r, g, b and opacity at each corner, or 0
-    uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
-    uint* skin;          // what lies on a mesh, whose points may be the frame's own
-    uint value;          // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
-    uint bits;           // kHead..., from kHeadStride on in 8 bits how many words those are apart, and from kHeadKinds on 1 << the kind
-                         // of each of its images whose kind comes after Cut, for which a look's flags have no room
-    float scale, shift;  // which make its place in the colours of it
+struct CutterShapes {
+    uint shape[4];  // package.fbs, CutterShape
+    uint pad[8];
 };
-static const uint kHeadLines = 1u;  // SurfaceLines come after the images
-static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
-static const uint kHeadStride = 8u, kHeadKinds = 16u;
 
 struct SurfaceLines {
     float3 color;        // in linear light
@@ -38,67 +35,70 @@ struct SurfaceLines {
     uint pad[3];
 };
 
+// What lies over it and how its gloss is drawn out, as stated (cpp's scene::SurfaceLayers).
+struct SurfaceLayers {
+    float coat, coatRoughness, anisotropy, turn;
+    float3 sheen;
+    float sheenRoughness;
+    uint pad[4];
+};
+#ifdef VIEW_LAYERS
+// The same at a place, with its images: 0 everywhere of a surface that states none.
+struct LayersHere {
+    float coat, coatRoughness;
+    float3 coatNormal;  // in the scene, not yet unit; 0: the surface's own before an image leans it
+    float3 sheen;
+    float sheenRoughness;
+    float anisotropy;
+    float3 along;       // the way in which its gloss is drawn out, in the scene
+    float turns;        // Layers.turns
+    float3 own;         // the surface's normal before an image leans it, not yet unit; 0 where none does
+    float3 up;          // the same, from which the coat's leans
+};
+static LayersHere sLayers = {};
+// Held, for a surface shaded with `normal`; `turned`: its normal as an image or its corners have it was turned about for that.
+Layers layersHeld(float3 normal, float3 own, bool turned) {
+    Layers o;
+    o.coat = saturate(sLayers.coat), o.coatRoughness = saturate(sLayers.coatRoughness);
+    o.sheen = saturate(sLayers.sheen), o.sheenRoughness = clamp(sLayers.sheenRoughness, 0.01, 1.0);
+    o.coatNormal = own;
+    if (any(sLayers.coatNormal != 0.0)) {
+        // Leant from `own`, which is of all of the pixel that is on the surface, and not from the one triangle's: a level image is no image.
+        const float side = turned ? -1.0 : 1.0;
+        o.coatNormal = normalize(own + side * (normalize(sLayers.coatNormal) - normalize(sLayers.up)));
+    }
+    const float3 along = sLayers.along - normal * dot(normal, sLayers.along);
+    const float size2 = dot(along, along);
+    o.anisotropy = size2 > 1e-8 ? saturate(sLayers.anisotropy) : 0.0;
+    o.along = size2 > 1e-8 ? along * rsqrt(size2) : 0.0, o.turns = sLayers.turns;
+    return o;
+}
+#endif
+PER_PIXEL SurfaceImage* entriesOf(Look d, DrawRec* draws) { return (SurfaceImage*)draws + kImagesARecord * (d.meta.x >> kFirstImageFrom); }
+
+// What cuts holes into a draw: an image, cutters. The raster of triangles' numbers (ids.slang), which is made once, asks too.
+PER_PIXEL bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool isOpened(uint flags) { return (flags & kFlagOpened) != 0u; }
+
 // Whether a package's shader gives its material, whose record engine.materials holds (prepare.h, kWearsShader): of a look
-// without images, whose first entry's place the bit takes.
-bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u && (d.meta.x >> kFirstImageFrom & 1u) != 0u; }
+// without images.
+bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u && (d.meta.x & kWearsShader) != 0u; }
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
 #ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
 PER_PIXEL bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
 PER_PIXEL bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
-PER_PIXEL bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool isCut(uint flags) { return isHoled(flags) || isOpened(flags); }  // not all its samples show
 #else
 PER_PIXEL bool hasImages(uint flags) { return false; }
 PER_PIXEL bool leansBy(uint flags) { return false; }
 PER_PIXEL bool isCut(uint flags) { return false; }
 #endif
 
-PER_PIXEL float2 cornerUv(ImageHead h, uint i, uint set) {
-    if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);
-    uint* at = h.skin + h.uv[set] + 2u * i;
-    return float2(asfloat(at[0]), asfloat(at[1]));
-}
-PER_PIXEL float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
-// The way in which u grows, and the side on which v does.
-PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
-    if (h.across != 0u) {  // from the samples on both sides
-        const uint x = i % h.across;
-        const uint a = x > 0u ? i - 1u : i, b = x + 1u < h.across ? i + 1u : i;
-        const float3 way = words3(vertices + 6u * b) - words3(vertices + 6u * a);
-        // A range given backwards turns the image and not the normal, which is by the formula's own parameters.
-        const uint y = i / h.across, c = y > 0u ? i - h.across : i, d = y + 1u < h.down ? i + h.across : i;
-        const float3 other = words3(vertices + 6u * d) - words3(vertices + 6u * c);
-        const float side = dot(cross(words3(vertices + 6u * i + 3u), way), other) < 0.0 ? -1.0 : 1.0;
-        return float4(way / max(length(way), 1e-30), side);
-    }
-    uint* at = h.skin + h.tangent + 4u * i;
-    return float4(asfloat(at[0]), asfloat(at[1]), asfloat(at[2]), asfloat(at[3]));
-}
-
-// The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
-// s are linear in the place.
-PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
-    const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
-    const float3 n = float3(dot(t.bc, to), dot(t.ca, to), dot(t.ab, to));
-    const float s = 1.0 / (n.x + n.y + n.z);
-    const float3 nx = float3(t.bc.x, t.ca.x, t.ab.x) * (2.0 / size.x), ny = float3(t.bc.y, t.ca.y, t.ab.y) * (-2.0 / size.y);
-    const float3 w = n * s;
-    wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
-    return w;
-}
-// The shares at the place of the triangle that is nearest in the picture to a place `w` just outside of it, where the middle of a
-// pixel may lie that sees it. Setting to nothing the shares below nothing would slide it along a long thin triangle, by as much of
-// the triangle's length as it lies outside by of its width.
-PER_PIXEL float3 nearestIn(float3 w, float3 wx, float3 wy) {
-    [ForceUnroll] for (uint i = 0u; i < 3u; ++i) {
-        const float2 up = float2(wx[i], wy[i]);  // the way in which this share grows
-        w += (up.x * wx + up.y * wy) * (max(-w[i], 0.0) / max(dot(up, up), 1e-30));
-    }
-    w = max(w, 0.0);  // past a corner
-    return w / max(w.x + w.y + w.z, 1e-30);
-}
 // Past a few images a pixel the smallest copy is read whatever the number.
 PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
+
+static const float2 kSamplePlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
 
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
@@ -106,8 +106,7 @@ PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
 PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
-    static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
@@ -126,10 +125,72 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const uint block = ((pixel.x ^ pixel.y) & 1u) * 2u + (pixel.y & 1u);
     uint cover = 0u;
     for (uint s = 0u; s < 4u; ++s) {
-        const float3 w = t.shares(float2(pixel) + kSamples[s], size);
+        const float3 w = t.shares(float2(pixel) + kSamplePlaces[s], size);
         const float2 over = nonuniform(m.image).SampleGrad(nonuniform(m.sampler), imageAt(m, a + b * w.y + c * w.z), dx, dy).rg;
         const float some = (float((s ^ turn & 3u) * 4u + (block ^ turn >> 2)) + 0.5) / 16.0;
         if (lerp(over.r, over.g, far) >= lerp(m.strength, some, far)) cover |= 1u << s;
+    }
+    return cover;
+}
+
+// The way in which u grows at a place, `along`, and the side on which v does, as an image that leans a surface needs them. All in the
+// scene, so that a surface that is stretched unevenly leans as far as another.
+struct CornerFrame {
+    float3 up, along;  // unit
+    float side;
+};
+// The three corners' ways, by the set `set` of u and v where they have none and the triangle says one.
+PER_PIXEL void cornerWays(ImageHead head, Corners t, uint set, out float4 a, out float4 b, out float4 c) {
+    if (hasTangents(head)) a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y), c = cornerTangent(head, t.vertices, t.at.z);
+    else a = b = c = triangleTangent(head, t, set);
+}
+PER_PIXEL CornerFrame cornerFrame(ImageHead head, Corners t, Placed place, float3 w, uint set) {
+    float4 a, b, e;
+    cornerWays(head, t, set, a, b, e);
+    const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
+    CornerFrame o;
+    o.up = normalize(place.normal(upright));
+    o.along = place.way(on);
+    o.along -= o.up * dot(o.up, o.along);
+    o.along /= max(length(o.along), 1e-30);
+    o.side = (a.w + b.w + e.w < 0.0 ? -place.side : place.side);  // most of the three: at a pole no way says one
+    return o;
+}
+// The image's two ways, by u and v: what it says of a direction goes along them, however it lies.
+PER_PIXEL float2 alongImage(SurfaceImage m, float2 way) {
+    const float2 right = m.u.xy / max(length(m.u.xy), 1e-30), upwards = m.v.xy / -max(length(m.v.xy), 1e-30);
+    return right * way.x + upwards * way.y;
+}
+PER_PIXEL float3 leantBy(SurfaceImage m, CornerFrame f, float3 lean) {
+    const float2 by = alongImage(m, lean.xy) * m.strength;
+    return f.along * by.x + cross(f.up, f.along) * (f.side * by.y) + f.up * lean.z;
+}
+// Where a pixel covers many of the image's normals their mean is short by as much as they differ, and the surface as much
+// rougher (Toksvig). A little is left out: 8 bits do not hold a length of one.
+PER_PIXEL float roughenedBy(SurfaceImage m, float3 lean, float2 dx, float2 dy, float roughness) {
+    const float2 texels = texelsOf(m);
+    const float covers = max(length(dx * texels), length(dy * texels));
+    const float r = clamp(length(lean) + 0.01, 0.1, 1.0), held = saturate(roughness), rough = held * held;
+    const float wider = min(2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0), 0.18);  // as widthInPixel's
+    return wider > 0.0 ? sqrt(sqrt(min(rough * rough + wider, 1.0))) : roughness;
+}
+
+// Which of a pixel's four samples see the triangle, of a draw that cutters take part of away.
+PER_PIXEL uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
+    SurfaceImage* entry = entriesOf(d, draws);
+    const ImageHead head = *(ImageHead*)entry;
+    entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + countbits(furtherKinds(head)) + (head.bits & kHeadLines) + (head.bits >> 31);  // the last for SurfaceLayers
+    const CutterShapes shapes = *(CutterShapes*)entry;
+    CutterPlace* places = (CutterPlace*)(entry + 1);
+    float3 wx, wy;
+    sharesAt(t, float2(pixel) + 0.5, size, wx, wy);
+    const float3 px = t.pa * wx.x + t.pb * wx.y + t.pc * wx.z, py = t.pa * wy.x + t.pb * wy.y + t.pc * wy.z;
+    uint cover = 15u;
+    for (uint c = 0u; c < (head.bits >> kHeadCuts & 7u) && cover != 0u; ++c) {
+        const CutterPlace to = places[c];
+        const CutterTakes takes = cutterTakes(shapes.shape[c], to, t.pa, t.pb, t.pc, px, py);
+        for (uint s = 0u; s < 4u; ++s)
+            if ((cover >> s & 1u) != 0u && takes.at(to.into(t.point(t.shares(float2(pixel) + kSamplePlaces[s], size))))) cover &= ~(1u << s);
     }
     return cover;
 }
@@ -168,7 +229,7 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
     const float3 w = nearestIn(past, wx, wy);  // a pixel's centre may lie outside of what it sees
     normal = 0.0;
 
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     if ((head.bits & kHeadSky) != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
         const SurfaceImage m = entry[1];
@@ -176,7 +237,7 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
         return false;
     }
     if (head.value != 0u) {
-        const uint apart = head.bits >> kHeadStride & 255u;
+        const uint apart = head.bits >> kHeadStride & 0xffu;
         const float3 n = float3(asfloat(t.vertices[head.value + apart * t.at.x]), asfloat(t.vertices[head.value + apart * t.at.y]),
                                 asfloat(t.vertices[head.value + apart * t.at.z]));
         const float at = saturate(dot(n, w) * head.scale + head.shift) * 255.0;
@@ -193,7 +254,17 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
     uint have = 2u;
     float2 uv = 0.0, ux = 0.0, uy = 0.0;
     // The cut's entry is the last of the flags' kinds, and nothing here reads it.
-    const uint told = d.meta.x >> 2 & kImageKinds, more = head.bits >> kHeadKinds;
+    const uint told = d.meta.x >> 2 & kImageKinds, more = furtherKinds(head);
+#ifdef VIEW_LAYERS
+    float2 drawnTo = float2(1.0, 0.0);
+    float sinTurn = 0.0, cosTurn = 1.0;
+    if ((head.bits & kHeadLayers) != 0u) {
+        const SurfaceLayers l = *(SurfaceLayers*)(entry + 1 + countbits(told) + countbits(more) + (head.bits & kHeadLines));
+        sLayers.coat = l.coat, sLayers.coatRoughness = l.coatRoughness, sLayers.sheen = l.sheen, sLayers.sheenRoughness = l.sheenRoughness;
+        sLayers.anisotropy = l.anisotropy;
+        sinTurn = sin(l.turn), cosTurn = cos(l.turn);
+    }
+#endif
     for (uint kinds = more == 0u ? told & ~kCutKind : told | more; kinds != 0u; kinds &= kinds - 1u) {
         const SurfaceImage m = *++entry;
         if ((kinds & ~(kinds - 1u)) == kCutKind) continue;
@@ -217,26 +288,12 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
                 break;
             case ImageKind::Normal: {
                 const float3 lean = c.rgb * 2.0 - 1.0;
-                const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y),
-                             e = cornerTangent(head, t.vertices, t.at.z);
-                // In the scene, so that a surface that is stretched unevenly leans as far as another.
-                const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
-                const float3 up = normalize(place.normal(upright));
-                float3 along = place.way(on);
-                along -= up * dot(up, along);
-                along /= max(length(along), 1e-30);
-                const float side = a.w * place.side;
-                // The image's two ways, by u and v: it leans along them, however it lies.
-                const float2 right = m.u.xy / max(length(m.u.xy), 1e-30), upwards = m.v.xy / -max(length(m.v.xy), 1e-30);
-                const float2 by = (right * lean.x + upwards * lean.y) * m.strength;
-                normal = along * by.x + cross(up, along) * (side * by.y) + up * lean.z;
-                // Where a pixel covers many of the image's normals their mean is short by as much as they differ, and
-                // the surface as much rougher (Toksvig). A little is left out: 8 bits do not hold a length of one.
-                const float2 texels = texelsOf(m);
-                const float covers = max(length(dx * texels), length(dy * texels));
-                const float r = clamp(length(lean) + 0.01, 0.1, 1.0), held = saturate(d.emission.w), rough = held * held;
-                const float wider = min(2.0 * (1.0 - r) / r * m.strength * m.strength * saturate(covers - 1.0), 0.18);  // as widthInPixel's
-                if (wider > 0.0) d.emission.w = sqrt(sqrt(min(rough * rough + wider, 1.0)));
+                const CornerFrame f = cornerFrame(head, t, place, w, have);
+                normal = leantBy(m, f, lean);
+#ifdef VIEW_LAYERS
+                sLayers.own = f.up;
+#endif
+                d.emission.w = roughenedBy(m, lean, dx, dy, d.emission.w);
                 leans = true;
                 break;
             }
@@ -250,11 +307,30 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
             case ImageKind::Specular:
                 d.params.w = specularOf(d) * c.a - 1.0;
                 break;
+#ifdef VIEW_LAYERS
+            case ImageKind::Coat:
+                sLayers.coat *= c.r, sLayers.coatRoughness *= c.g;
+                break;
+            case ImageKind::CoatNormal: {
+                const float3 lean = c.rgb * 2.0 - 1.0;
+                const CornerFrame f = cornerFrame(head, t, place, w, have);
+                sLayers.coatNormal = leantBy(m, f, lean), sLayers.up = f.up;
+                sLayers.coatRoughness = roughenedBy(m, lean, dx, dy, sLayers.coatRoughness);
+                break;
+            }
+            case ImageKind::Anisotropy: {
+                drawnTo = alongImage(m, c.rg * 2.0 - 1.0), sLayers.anisotropy *= c.b;
+                break;
+            }
+            case ImageKind::Sheen:
+                sLayers.sheen *= c.rgb, sLayers.sheenRoughness *= c.a;
+                break;
+#endif
             default: break;
         }
     }
     if ((head.bits & kHeadLines) != 0u) {  // a formula's, whose u and v are one set
-        const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(told) + countbits(more));
+        const SurfaceLines l = *(SurfaceLines*)(entriesOf(d, draws) + 1 + countbits(told) + countbits(more));
         const float2 a = cornerUv(head, t.at.x, 0u), b = cornerUv(head, t.at.y, 0u) - a,
                      c = cornerUv(head, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from
@@ -265,5 +341,25 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
         d.base.rgb = lerp(d.base.rgb, l.color, (along + across - along * across) * l.opacity);
     }
     if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
+#ifdef VIEW_LAYERS
+    sLayers.sheen = toLight(sLayers.sheen);
+    if (sLayers.anisotropy > 0.0) {  // no way at all is the first one
+        const CornerFrame f = cornerFrame(head, t, place, w, 0u);
+        // How far the corners' ways turn from this pixel to the next, as an even spread of so wide an angle.
+        float4 ways[3];
+        cornerWays(head, t, 0u, ways[0], ways[1], ways[2]);
+        const float3 a = ways[0].xyz, b = ways[1].xyz, c = ways[2].xyz;
+        // By how long the way is here: about a pole, which has none, its corners' run together as they do to the middle of a ring.
+        const float3 on = a * w.x + b * w.y + c * w.z;
+        const float size2 = max(dot(on, on), 1e-30);
+        float3 ax = a * wx.x + b * wx.y + c * wx.z, ay = a * wy.x + b * wy.y + c * wy.z;
+        ax -= on * (dot(ax, on) / size2), ay -= on * (dot(ay, on) / size2);
+        sLayers.turns = min(max(dot(ax, ax), dot(ay, ay)) / (12.0 * size2), 0.5);
+        const float held = dot(drawnTo, drawnTo);  // short where a pixel covers an image's different ways
+        if (held < 1e-4) drawnTo = float2(1.0, 0.0);
+        else sLayers.turns = max(sLayers.turns, saturate(0.98 - held) * 0.5);
+        sLayers.along = f.along * (drawnTo.x * cosTurn - drawnTo.y * sinTurn) + cross(f.up, f.along) * (f.side * (drawnTo.x * sinTurn + drawnTo.y * cosTurn));
+    }
+#endif
     return leans;
 }

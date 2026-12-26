@@ -696,26 +696,46 @@ static std::vector<std::uint8_t> packed(const S::ScenePackageT& made) {
   return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
 
+static bool gives(const S::Composition& comp, std::uint32_t view) {
+  const auto* given = view_of(comp, view)->given();
+  return given && given->size();
+}
+
 std::vector<std::uint8_t> given_scene(const S::ScenePackage& pkg, std::uint32_t node) {
   const std::unique_ptr<S::ScenePackageT> made(pkg.UnPack());
   std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> given;
   for (const S::ViewGiven* g : *view_of(*pkg.composition(), node)->given()) given.emplace_back(g->tracker(), std::vector<std::uint32_t>(g->value()->outputs()->begin(), g->value()->outputs()->end()));
   Giving(*made->composition, given);
   made->composition->nodes[node]->kind.AsFootage()->view->given.clear();
-  // What was worked out in steps for the scene's own values the build has worked out for these too.
+  // What was worked out for the scene's own values the build has worked out for these too.
   if (made->baked) {
     for (auto& own : made->baked->given)
       if (own->view == node)
-        made->baked->tracks = std::move(own->tracks), made->baked->morphs = std::move(own->morphs), made->baked->trails = std::move(own->trails), made->baked->color_ranges = std::move(own->color_ranges);
-    made->baked->given.clear();
+        made->baked->tracks = std::move(own->tracks), made->baked->morphs = std::move(own->morphs), made->baked->trails = std::move(own->trails), made->baked->color_ranges = std::move(own->color_ranges),
+        made->baked->sent_light = std::move(own->sent_light);
+    std::erase_if(made->baked->given, [&](const auto& of) { return gives(*pkg.composition(), of->view); });
+    if (const Tree t(*pkg.composition()); t.space_of(*view_of(t.comp, node)) != kNone) {  // it gives nothing now, and is the first to be asked for its Space
+      auto own = std::make_unique<S::GivenBakesT>();
+      own->view = node, own->sent_light = std::move(made->baked->sent_light);
+      made->baked->given.insert(made->baked->given.begin(), std::move(own));
+    }
   }
   return packed(*made);
+}
+
+std::vector<std::uint32_t> views_of_spaces(const S::Composition& comp) {
+  std::vector<std::uint32_t> out, had;
+  const Tree t(comp);
+  for (std::uint32_t i = 0; i < t.count; ++i)
+    if (const S::View* v = view_of(comp, i); v && !gives(comp, i))
+      if (const std::uint32_t room = t.space_of(*v); room != kNone && std::ranges::find(had, room) == had.end()) out.push_back(i), had.push_back(room);
+  return out;
 }
 
 std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, std::uint32_t node, ir::Diagnostics& d) {
   const S::Composition& comp = *pkg.composition();
   const S::View& v = *view_of(comp, node);
-  if (v.given() && v.given()->size()) {
+  if (gives(comp, node)) {
     const std::vector<std::uint8_t> there = given_scene(pkg, node);
     return view_scene(*S::GetScenePackage(there.data()), node, d);
   }
@@ -733,6 +753,11 @@ std::optional<std::vector<std::uint8_t>> view_scene(const S::ScenePackage& pkg, 
     to.nodes.push_back(std::make_unique<S::NodeT>());
     to.nodes.back()->kind.Set(S::GroupT{});
     to.nodes.back()->parent = to.nodes[group]->parent;
+  }
+  if (room != kNone && made->baked) {  // what surfaces send on is a room's own
+    auto& given = made->baked->given;
+    const auto its = std::ranges::find_if(given, [&](const auto& of) { return !gives(comp, of->view) && t.space_of(*view_of(comp, of->view)) == room; });
+    made->baked->sent_light = its != given.end() ? std::move((*its)->sent_light) : nullptr;
   }
   if (room != kNone) {  // it is an ordinary group there, with its background, whatever is seen in it
     to.nodes[room]->properties.clear();

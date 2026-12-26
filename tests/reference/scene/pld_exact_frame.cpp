@@ -57,9 +57,7 @@ const char* kUsage =
     "  --finer N             a formula surface's triangles N times closer than 0.01 pixel asks (1)\n"
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
     "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look\n"
-    "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
-    "  --fill-lean G         how far an automatic fill leans against the lamps (0.5; engines before c5/fill-way: 0)\n"
-    "  --sky-sent-on B       how much of a sky's mean is a fill (0.5; engines before c5/light-50: 0)\n"
+    "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
@@ -121,11 +119,7 @@ int run(int argc, char** argv) {
     else if (a == "--only") only = next();
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
-    else if (a == "--fill-lean") choices.fill_lean = std::stod(next());
-    else if (a == "--sky-sent-on") {
-      choices.sky_sent_on = std::stod(next());
-      if (!(choices.sky_sent_on >= 0 && choices.sky_sent_on <= 1)) throw std::invalid_argument("--sky-sent-on takes 0 to 1");
-    } else if (a == "--shutter") {
+    else if (a == "--shutter") {
       const std::string s = next();
       exact = s == "exact", steps = exact ? 0 : std::stoi(s);
       if (!exact && steps < 1) throw std::invalid_argument("--shutter takes a number of steps, or exact");
@@ -423,7 +417,7 @@ int run(int argc, char** argv) {
   if (!flat && ask.look_at == scene::LookAt::Place) j.key("look_bias").obj().kv("mean", picture.look_bias).kv("most", picture.look_bias_most).end();
   j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
   if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
-  else j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on).kv("color_past_range", "matte");
+  else j.kv("fill_reach", choices.fill_reach ? *choices.fill_reach : all.stages.empty() ? 1.2 : all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("color_past_range", "matte");
   std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
   for (const auto& stage : all.stages)
     for (const scene::Body& b : stage->world().bodies) {

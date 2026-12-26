@@ -26,6 +26,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
+// `kReach` is below 0 where there is no sky, and only what stands within it is looked for.
 // Parameters: of a key view's node the first two; of what moves without the last two; of a frame's all.
 enum : U { kThrough, kReach, kValues, kStep, kWhole, kOpacity, kAlone, kDivide, kBy, kFrom, kPlaces };
 enum Port : U { Seen, Scenes, Keys, Now, NowSeen, Copied };  // a frame's has all, the others two
@@ -358,7 +359,7 @@ void put_values(const scene::FrameDescription& d, U step, bool whole, bool open,
   const scene::Around& a = *d.around;
   f.mask = moments_of(step, U(scene::scene3_steps(d)), whole);
   f.reach = a.reach;
-  f.flags = (moved ? kMoved : 0) | (open ? kOpen : 0);
+  f.flags = (moved ? kMoved : 0) | (open ? kOpen : 0) | (a.sky ? 0 : kNoSky);
   if (moved) {
     const auto boxes = boxes_at(d, step);
     f.boxes = U(boxes.size());
@@ -498,7 +499,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   const auto camera = [&](U at) { return view3d::surface_camera(views[std::min<std::size_t>(at, views.size() - 1)], view.width, view.height, margin); };
   f.camera = camera(step), f.by = 1;
   if (form == Form::Key) {
-    f.mask = (1u << kMoments) - 1, f.reach = n.params[kReach].f[0];
+    f.mask = (1u << kMoments) - 1, f.reach = std::abs(n.params[kReach].f[0]), f.flags = n.params[kReach].f[0] < 0 ? kNoSky : 0;
   } else {
     const bool alone = n.params[kAlone].u != 0, open = form == Form::Frame && n.inputs[Keys].empty() && !alone && !d.around->keys.empty();
     put_values(d, step, n.params[kWhole].u != 0, open, form == Form::Moving || !n.inputs[Now].empty(), f);
@@ -544,7 +545,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
   if (n.params[kThrough].hash != ir::Hash{}) {
     f.through = U(even(after.size()));
     after.resize(f.through);
-    taken_by(*d.scene3).put(&view, to, sizeof f + after.size() * 4);
+    taken_by(*d.scene3).put(&view, step, to, sizeof f + after.size() * 4);
   }
   std::memcpy(to, &f, sizeof f);
   std::memcpy(to + sizeof f, after.data(), after.size() * 4);
@@ -632,7 +633,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     if (moving_ && !moving_at_) moving_at_ = still_ ? rays::add_scene(b, *moving_) : all;
     if (still_ && !still_at_) still_at_ = moving_ ? rays::add_scene(b, *still_) : all;
     // Without one of the two nobody asks it.
-    now = Moving{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->reach), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_), Value::u32(by_)},
+    now = Moving{b.add(kSkyNow, {Value::of(through), Value::f32(d_->around->sky ? d_->around->reach : -d_->around->reach), values(false), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_), Value::u32(by_)},
                        {{Input::of(surfaces)}, {Input::of(all), Input::of(moving_at_.value_or(all)), Input::of(still_at_.value_or(all))}}),
                  surfaces, step};
     now_.emplace(surfaces.index, *now);
@@ -650,7 +651,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
           k.formulas.push_back(Input::of(view3d::add_copies(b, *k.seen, (settings_.output_width + divide_ - 1) / divide_, (settings_.output_height + divide_ - 1) / divide_, 0)));
         k.surfaces = b.add(view3d::key_surfaces(divide_), {Value::of(k.seen->view->hash), Value::of(k.seen->scene3->hash), Value::u32(0)}, {k.formulas});
         k.scene = rays::add_scene(b, *k.casters);
-        k.light = b.add(kKeyLight, {Value::of(through_hash(*k.seen->scene3)), Value::f32(d_->around->reach)},
+        k.light = b.add(kKeyLight, {Value::of(through_hash(*k.seen->scene3)), Value::f32(d_->around->sky ? d_->around->reach : -d_->around->reach)},
                         {{Input::of(*k.surfaces)}, {Input::of(*k.scene)}});
       }
     }
@@ -673,7 +674,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     }
   }
   return b.add(kSkyLight,
-               {Value::of(through), Value::f32(d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
+               {Value::of(through), Value::f32(d_->around->sky ? d_->around->reach : -d_->around->reach), values(true), Value::u32(step), Value::boolean(whole), Value::f32(opacity), Value::boolean(alone), Value::u32(divide_),
                 Value::u32(by_), Value::u32(from), Value::of(places)},
                {{Input::of(surfaces)}, {Input::of(all)}, keys, moving, seen, copied});
 }
@@ -722,12 +723,13 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
   }
   for (const Key& k : keys_) {
     if (!k.light) continue;
+    const bool shaped = samples && std::ranges::any_of(k.seen->scene3->runs, [](const auto& placed) { return placed.run->sampled; });
     // Of the frame's set of meshes too, whose places it holds.
     struct {
       ir::Hash seen;
       const void *residents, *formulas, *samples;
       U width, height, divide, pad;
-    } what{k.seen->digest, view->residents().get(), formulas.get(), samples ? samples->set().get() : nullptr, settings_.output_width, settings_.output_height, divide_, 0};
+    } what{k.seen->digest, view->residents().get(), formulas.get(), shaped ? samples->set().get() : nullptr, settings_.output_width, settings_.output_height, divide_, 0};
     const auto data = kept.get(hash_of(&what, sizeof what), [&] {
       schema::PresetSettingsT small = settings_;
       small.output_width = (small.output_width + divide_ - 1) / divide_, small.output_height = (small.output_height + divide_ - 1) / divide_;
@@ -737,7 +739,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       data.rays = rays_of(k.casters, data.view), data.rows = rows;
       if (!data.view->view3d.list->copied.empty()) data.copies = view3d::Copies::of(data.view, 0);
       if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas);
-      if (samples) data.shapes = shapes::FrameData::make(*k.seen->scene3, samples);
+      if (shaped) data.shapes = shapes::FrameData::make(*k.seen->scene3, samples);
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });
     for (const NodeRef n : {*k.surfaces, *k.light}) out.emplace(hash_of_node(n), data);

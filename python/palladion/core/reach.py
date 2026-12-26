@@ -112,6 +112,8 @@ def of_frame(core, at) -> Reached | None:
     if core.background_of is not None:
         reached.need(core.background_of, ALL)
     reached.run()
+    if any(id(t) in reached.nodes for n in core._names for t in n.trackers()):
+        return None  # what hides a name's place, and where the others go, is planned over every frame that shows them
     return reached
 
 
@@ -404,7 +406,7 @@ class Reached:
         if n.parent is not None:  # that of one with time of its own as it is drawn: where this is read, as it is then (`_need_seen`)
             for at in self._drawn(n.parent) if n.keeps_time() else (t,):
                 self.need(n.parent, at)
-        self._read(n, [x for v in n._props.values() for x in _exprs(v)], t, t)
+        self._read(n, [x for v in n.written(n._props).values() for x in _exprs(v)], t, t)
         self._read(n, _exprs(*(v for v in (getattr(n, "points", None), getattr(n, "components", None))
                                if isinstance(v, tuple))), t, t)
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
@@ -505,6 +507,9 @@ class Reached:
         if n.layout_item:
             self._read(n, _exprs(n.layout_item), ALL, ALL)
         for o, _ in n.order_by:  # its place, and whether what holds it shows
+            for at in self._drawn(o):
+                self.need(o, at)
+        for o in n.cut_by:  # where it stands, and whether it shows
             for at in self._drawn(o):
                 self.need(o, at)
         if n.avoid is not None:

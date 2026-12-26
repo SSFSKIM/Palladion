@@ -49,7 +49,7 @@ from types import MappingProxyType
 import numpy as np
 
 from palladion import expr as X
-from palladion.core.nodes import CAPS, JOINS, _Path2D
+from palladion.core.nodes import CAPS, JOINS, Cutter, CutterPlace, _Path2D
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color,
                                     srgb_to_linear)
@@ -263,7 +263,8 @@ def drawn(handle) -> list:
 def is_solid(handle) -> bool:
     """Whether what `handle` draws is lit surfaces alone, which hide one another by depth."""
     def solid(n) -> bool:
-        return hasattr(type(n), "base_color") or bool(n.children) and all(map(solid, n.children))
+        drawn = [c for c in n.children if not isinstance(c, (Cutter, CutterPlace))]
+        return hasattr(type(n), "base_color") or bool(drawn) and all(map(solid, drawn))
 
     return handle.node is not None and solid(handle.node)
 
@@ -417,6 +418,8 @@ class StyleMixin:
         elif self._material():
             self._set_material(name, value)
             self._paint_written(["opacity"] if name == "fill_opacity" else [])
+        elif isinstance(self.node, CutterPlace):  # it is not drawn, whatever its colours
+            self._style[name] = value
         elif self.node is not None and not self._owns_members():
             raise NotImplementedError(f"{type(self).__name__}: a {self.node.type_name} node has no {name} the "
                                       "package draws: paint the shapes it holds instead")
@@ -902,7 +905,7 @@ class StyleMixin:
         a flame, a spark, a line that glows where it crosses another (`blend="plus"`). It multiplies light as lamps and cameras
         do, so 2 is twice the light and not twice the number of a colour. Above 1 is for what stands in the world (`at_distance`),
         and for what lies flat on the frame where the camera has a finish (`scene.camera.set(bloom=1)`); without one a flat
-        drawing has no light over white, and the build refuses the number. In a plain group each member is given it, and an
+        drawing has no light over white, and the build refuses the number. It ends at 19,000, where a star or an arc is a `PointSource`. In a plain group each member is given it, and an
         arrow's tip with its shaft; what is a drawing of its own (a layer, axes, an equation) has it over what its parts have."""
         from .effects import _number
 

@@ -207,6 +207,59 @@ TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   }
 }
 
+TEST(Shutter, WhatHasNoSizeAtAnEndGoesOnAsItWentWhereItHasOne) {
+  const Meshes meshes;
+  // By its sizes at eight steps and where it stands, where a view at step 5 has a corner of it at steps 4 and 7.
+  struct Case {
+    const char* what;
+    std::array<scene::Vec3, 8> sizes;
+    float x[8];
+    scene::Vec3 from, to;  // the corner {1, 1, 1}, there
+  };
+  const scene::Vec3 none{}, one{1, 1, 1};
+  const Case cases[] = {
+      {"comes, and grows along x alone", {none, none, none, none, none, {.5f, 1, 1}, {.8f, 1, 1}, one}, {}, {.2f, 1, 1}, {1, 1, 1}},
+      {"comes, and along x it was nothing just before", {none, none, none, none, none, {.2f, 1, 1}, {.6f, 1, 1}, one}, {}, {0, 1, 1}, {1, 1, 1}},
+      {"comes as it is, on its way", {none, none, none, none, none, one, one, one}, {0, 0, 0, 0, 0, 2, 2.5f, 3}, {2.5f, 1, 1}, {4, 1, 1}},
+      {"goes after the view", {one, one, one, one, one, one, none, none}, {0, 0, 0, 0, 1, 2, 9, 9}, {2, 1, 1}, {5, 1, 1}},
+      {"is there at the view alone", {none, none, none, none, none, one, none, none}, {0, 0, 0, 0, 0, 2, 0, 0}, {3, 1, 1}, {3, 1, 1}},
+      {"a flat one comes", {none, none, none, none, none, {.5f, 1, 0}, {.8f, 1, 0}, {1, 1, 0}}, {}, {.2f, 1, 0}, {1, 1, 0}},
+      {"shrinks to nothing", {one, one, one, one, {.6f, .6f, .6f}, {.4f, .4f, .4f}, {.2f, .2f, .2f}, none}, {}, {.6f, .6f, .6f}, {}},
+      {"shrinks to nothing before the end", {one, one, one, one, {.6f, .6f, .6f}, {.3f, .3f, .3f}, none, none}, {}, {.6f, .6f, .6f}, {}},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {10, 10};
+    v.steps = {{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -10, 1}, schema::Projection::Orthographic, 0, 10, .1f, 100.f}};
+    b.view(v);
+    scene::Draw3 d;
+    d.mesh = meshes.cube;
+    for (std::size_t k = 0; k < 8; ++k) d.model.push_back(scene::Mat4{c.sizes[k][0], 0, 0, 0, 0, c.sizes[k][1], 0, 0, 0, 0, c.sizes[k][2], 0, c.x[k], 0, 0, 1});
+    d.material = {{1, 1, 1, 1}, 0, .5f, {}};
+    b.draw3(d);
+    const auto frame = b.finish();
+    const auto motion = prepare_motions(*frame, 100, 100, std::array{ViewPart{5, 4, 7}}).front();
+    const auto ends = prepare_ends(*frame, 100, 100, std::array{0u}, ViewPart{5, 4, 7});
+    ASSERT_EQ(motion.size(), 1u);
+    const scene::Vec3 now = c.sizes[5];
+    const float px[4] = {50 + 10 * (now[0] + c.x[5]), 50 - 10 * now[1], (100.f - (10 - now[2])) / 99.9f, 1};
+    for (int e = 0; e < 2; ++e) {
+      const scene::Vec3 want = e ? c.to : c.from;
+      for (int row = 0; row < 2; ++row) {
+        double moved = 0;
+        for (int k = 0; k < 4; ++k) moved += double(motion[0].end[e][row][k]) * px[k];
+        const double there = row ? 50 - 10 * want[1] : 50 + 10 * want[0];
+        EXPECT_NEAR(px[row] + moved, there, 2e-3) << e << ' ' << row;
+        double corner = 0;
+        for (int k = 0; k < 4; ++k) corner += double(ends[0].end[e][row][k]);
+        EXPECT_NEAR(corner, there, 2e-3) << "its corners', " << e << ' ' << row;
+      }
+    }
+  }
+}
+
 TEST(Shutter, TheMarginHoldsWhatComesIn) {
   const Meshes meshes;
   const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
@@ -225,6 +278,35 @@ TEST(Shutter, TheMarginHoldsWhatComesIn) {
   EXPECT_LE(margin(1), 1.5f * px + 16);
   EXPECT_EQ(margin(.01f), 16u);
   EXPECT_EQ(margin(12), 128u) << "never more than the widest";
+}
+
+TEST(Shutter, WhatAViewDoesNotShowNeedsNoMargin) {
+  const Meshes meshes;
+  const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
+  TestStore store(*d);
+  // A camera that hardly moves, in perspective, and a cube that is there at some of the eight steps; the views see 2 and 5.
+  const auto margin = [&](const std::array<float, 8>& sizes) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    for (int k = 0; k < 8; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -.0005f * float(k), 0, 0, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+    b.view(v);
+    b.origin({0, 0, 9});  // the camera's place, as a described scene has it
+    scene::Draw3 cube;
+    cube.mesh = meshes.cube;
+    for (const float s : sizes) cube.model.push_back(scene::Mat4{s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 2, 1, 0, 1});
+    cube.material = {{1, 1, 1, 1}, 0, .5f, {}};
+    b.draw3(cube);
+    schema::PresetSettingsT s;
+    s.output_width = 1920, s.output_height = 1080, s.shutter_steps = 8, s.samples_3d = 4;
+    const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+    return ShutterData(std::make_shared<const FrameData>(b.finish(), s, resources, store)).margin;
+  };
+  EXPECT_EQ(margin({1, 1, 1, 1, 1, 1, 1, .999f}), 16u);
+  EXPECT_EQ(margin({1, 1, 0, 0, 0, 0, 1, 1}), 16u) << "in neither view";
+  EXPECT_EQ(margin({0, 0, 0, 1, 1, 0, 0, 0}), 16u) << "between the two";
+  EXPECT_EQ(margin({1, 1, 1e-4f, 1, 1, 1e-4f, 1, 1}), 16u) << "hidden by a very small scale";
+  EXPECT_EQ(margin({0, 0, 0, 0, 0, 1, 1, 1}), 16u) << "in the second view";
 }
 
 // Every pass of the shutter's members, and of the composite's, is recorded over the shapes that a frame gives them, and none

@@ -62,12 +62,12 @@ bool whole(const eval::EvaluatedNode& n) {
 std::uint64_t look(const eval::EvaluatedNode& n) {
   if ((n.geometry.kind == K::None && !whole(n)) || !n.visible || !eval::opacity_shows(n.opacity)) return 0;
   if (n.geometry.kind == K::Trail && !n.geometry.last) return 0;  // nothing traced yet
-  const bool solid = n.geometry.kind == K::Mesh || n.geometry.kind == K::Kernel;
+  const bool solid = n.geometry.kind == K::Mesh || n.geometry.kind == K::Kernel || n.geometry.kind == K::Shape;
   const double width = eval::stroke_width(n);
   if (!solid && !eval::fill_shows(n[P::FillOpacity][0]) && !eval::stroke_shows(width, n[P::StrokeOpacity][0])) return 0;
   std::uint64_t h = mix(mix(std::uint64_t(n.geometry.kind), n.opacity), width);
   for (double v : n.world) h = mix(h, v);
-  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
+  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::CutColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
     for (double v : n[p]) h = mix(h, v);
   if (n.paints) {
@@ -84,7 +84,7 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
     static_assert(sizeof n.geometry.resource.bytes == sizeof w);
     std::memcpy(w, n.geometry.resource.bytes.data(), sizeof w);
     for (std::uint64_t v : w) h = mix(h, v);
-    h = mix(mix(h, n.geometry.first), n.geometry.last);
+    h = mix(mix(mix(h, n.geometry.first), n.geometry.last), n.geometry.along);
     if (n.geometry.head) h = mix(mix(h, n.geometry.head_point[0]), n.geometry.head_point[1]);
   }
   return h | 1;
@@ -144,7 +144,9 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     else if (nodes[i]->part() == S::Part::Content)  // nobody sees a clip's or a mask's ink, only what it leaves
       children[std::size_t(up)].push_back(i);
     if (in_part[i] || fades[i]) acts.push_back(i);
-    if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light) view.push_back(i);
+    if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light ||
+        nodes[i]->kind_type() == S::NodeKind::Cutter)
+      view.push_back(i);
   }
 
   const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
@@ -156,7 +158,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     std::vector<std::uint64_t> out(n);
     std::uint64_t seen_from = 0;
     for (std::uint32_t i : view) {
-      if (nodes[i]->kind_type() == S::NodeKind::Light && !s.nodes[i].visible) {  // an unlit lamp, whatever it does
+      if (nodes[i]->kind_type() != S::NodeKind::Camera && !s.nodes[i].visible) {  // an unlit lamp, or what cuts nothing, whatever it does
         seen_from = mix(seen_from, std::uint64_t(0));
         continue;
       }

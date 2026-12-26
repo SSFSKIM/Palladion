@@ -109,6 +109,8 @@ constexpr PropertyInfo kRows[] = {
     {P::CutColor, "cut_color", 3, {0, 0, 0}},
     {P::LightShadowed, "light_shadowed", 1, {0}},
     {P::PlaneTurn, "plane_turn", 4, {0, 0, 0, 1}},
+    {P::Glare, "glare", 1, {0}},
+    {P::Vignette, "vignette", 1, {0}},
 };
 
 constexpr bool in_order() {
@@ -123,7 +125,7 @@ static_assert(std::size(kRows) == std::size_t(schema::PropertyId::MAX) + 1, "eve
 
 const PropertyInfo* property_info(schema::PropertyId id) {
   const auto i = std::size_t(id);
-  return i < std::size(kRows) ? &kRows[i] : nullptr;
+  return i < std::size(kRows) && !kRows[i].name.empty() ? &kRows[i] : nullptr;
 }
 
 std::span<const PropertyInfo> properties() { return kRows; }

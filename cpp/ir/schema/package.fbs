@@ -136,7 +136,8 @@ enum PropertyId : ushort {
   Bloom = 64,         // 1: the share of the light that a lens scatters, at most 1. Base 0
   BloomFrom = 65,     // 1: the light above which it does, white being 1; 0, and below, is all light. Base 1
   Halation = 66,      // 1: how much of the light above white comes back red through the film. Base 0
-  Contrast = 67,      // 1: a power of the light about ContrastAround. Base 1
+  Contrast = 67,      // 1: how steep the picture is about ContrastAround. Below 1 a power of the light about it. Above 1, of each channel's sRGB
+                      // code as a share t of the brightest code, t / (1 - t) goes to this power, times what leaves ContrastAround. Base 1
   ContrastAround = 68, // 1: the light that keeps its place under it, over 0. Base 0.18
   Saturation = 69,    // 1: base 1
   TintDarks = 70,     // 3: added to the dark part, sRGB-encoded; of either sign. Base 0
@@ -167,6 +168,9 @@ enum PropertyId : ushort {
   PlaneTurn = 88,     // 4: a quaternion, as Rotation's: how the plane of an entry on one (WorldLayer.plane) is turned about its
                       // anchor, from the card that faces the layout's camera there, in that camera's axes: x right, y up,
                       // z back towards the eye. Base 0, 0, 0, 1
+  Glare = 89,         // 1: the veil that light far above white lays over the picture, by the angle from it: 1 is an eye's. Base 0
+  Vignette = 90,      // 1: how much darker the picture is towards its corners: light is multiplied by 1 - Vignette s, no less than 0,
+                      // s = t t (3 - 2 t) of t = (q - 0.35) / 1.55 held to [0, 1], q = (x/w)^2 + (y/h)^2 for half the frame's sides w and h. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -926,6 +930,7 @@ enum ShaderPoint : ubyte {
                         // (PaintUse). It is told the point in its own space, which PaintUse.place takes to the user's
                         // coordinates (its unit is User), and in the user's box as PaintUnit.Box has it, and never where
                         // on the screen it is. Not in what a SoftPicture shows, or on an in-world card
+  AlongRay = 6,         // IAlongRay: what a line of sight meets of something in space, light and cover (Density.shader)
 }
 
 /// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -941,7 +946,8 @@ enum ReachUnit : ubyte { Frame = 0, Pixel = 1 }
 
 /// The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two. Or, for a
 /// Field1, Field2 or Field3 of it, a column of the SampledField that `node` is. A texture may be the frame that a Footage
-/// stands at too, `node` being the Footage.
+/// stands at too, `node` being the Footage; and a Tex2D a table: a constant column of a SampledField with two axes, each of
+/// whose places is a texel that holds its numbers as they are.
 /// Whether an image holds colours or numbers is the field's own mark, so it is in the source.
 table ShaderTexture {
   field:string (id: 0);
@@ -1229,6 +1235,7 @@ table ShapeSample {
   points:uint (id: 0);          // an index into ScenePackage.blobs
   low:Vec3 (id: 1);             // the box round its places
   high:Vec3 (id: 2);
+  fastest:Vec3 (id: 3);         // of Carried, no point goes faster along x, y and z here, units a second; absent: they stand
 }
 
 /// What a point does between two samples. Carried: it is a point of the thing itself, and goes along the curve that has
@@ -1237,7 +1244,7 @@ table ShapeSample {
 enum ShapeBetween : ubyte { Carried = 0, Mixed = 1 }
 
 /// A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
-/// it lies along its samples is the node's SampleTime, or the scene's time where that is absent; before the first and
+/// it lies along its samples is the node's SampleTime, which has to be there; before the first and
 /// after the last it holds still. A frame reads the samples round its moments and no other.
 table SampledMesh {
   mesh:ResourceRef (id: 0);     // a ShapeMesh
@@ -1245,6 +1252,8 @@ table SampledMesh {
   sample_step:long (id: 2);     // flicks from one sample to the next, over 0
   between:ShapeBetween (id: 3);
   values:[string] (id: 4);      // the names of the numbers that every block has at each point, 4 at most, unique
+  uv_area:float (id: 5);        // how much of its mesh's u and v a square unit of it has at the first sample, over all of it:
+                                // by it light that falls through its images asks their smaller copies; 0: not told
 }
 
 /// A figure's rig: what moves its bones and its skins, as steps over numbers. A definition, as a Table is: it draws nothing.
@@ -1343,7 +1352,8 @@ table Surface {
   /// A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
   /// is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
   /// colour that a Fill sees. Not on display-referred
-  /// content, nor beside color_by, maps or opacity below 1; a mesh has what the type `reads`.
+  /// content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
+  /// (ShaderValue), and one that can answer an opacity below 1 (its Baked row says so) makes a surface that throws no shadow.
   shader:uint = 4294967295 (id: 8);
   /// What it throws over what it shows: its Emission, seen as it is stated, times this in the light that others get of it, matte
   /// and by rough mirrors (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "What a thing shows and what it throws").
@@ -1353,7 +1363,41 @@ table Surface {
   /// mirrored way towards the root by `scale_tilt`, in radians, as the scales of a hair tilt.
   strand:bool (id: 10);
   scale_tilt:double = 0.035 (id: 11);
+  /// It bounds a body, which lies where the surface winds around a point more than zero times, in the surface's own space:
+  /// where a Cutter takes part of it away, the face that is left is filled. Else it is a sheet, whose back shows there.
+  body:bool (id: 12);
+  /// Of a Surface that bounds a body only together with others, as a model's skin in two materials or the faces of a
+  /// polyhedron do: the first of them, which states `body` and names none itself; else 0xFFFFFFFF. Their triangles taken
+  /// together then wind around the body, and its cut faces look as the first says. The same Cutters act on all of them
+  /// (CUT_INVALID). While the first is not drawn, the first that is stands for it: the
+  /// faces look as that one says, by its own BaseColor.
+  body_with:uint = 4294967295 (id: 13);
+  /// Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
+  /// double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
+  /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
+  /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
+  closed:bool (id: 14);
+  /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
+  /// lowest corner and then its highest. None: the box round the surface itself.
+  closed_box:[double] (id: 15);
 }
+
+/// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
+/// place, turn, size and skew, all animated, wherever in the tree the node stands. One that is not visible, or is flattened
+/// to nothing, takes nothing away.
+///
+/// What is left of a body is the closure of what lies in it and in none of its Cutters. A cut face has the body's
+/// Roughness, Metalness and Opacity, its CutColor and no images, and looks towards the Cutter. It glows as the skin does: by
+/// the body's Emission times the mean of its Emission image, and where CutColor is stated by that times the largest of the three. Where a point lies in several
+/// bodies that one Cutter cuts, the one of the smallest volume shows there: the volume of its shape at that instant, times its
+/// transform's determinant at the frame; of equal ones the later in the paint order.
+enum CutterShape : ubyte {
+  HalfSpace = 0,  // z > 0
+  Box = 1,        // |x|, |y|, |z| < 1/2
+  Ball = 2,       // |p| < 1/2
+  Cylinder = 3,   // x^2 + y^2 < 1/4, |z| < 1/2
+}
+table Cutter { shape:CutterShape (id: 0); }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
 
@@ -1441,13 +1485,13 @@ table Things {
 struct SkyCap { direction:Vec3; half_angle:double; level:double; }
 
 /// What the camera's lens, its film and the developing do to the whole picture (docs/doperpowers/specs/
-/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Exposure, and it
+/// 2026-12-23-c4-one-camera-design.md, "The finish in a package"): its numbers are its properties Bloom to Vignette, and it
 /// states no other. It draws nothing. A composition has one at most, which Composition.finish names, a root or directly
 /// under the root of all; it holds nothing (FINISH_INVALID).
 ///
 /// Its values are those at the frame's own instant, whatever the shutter, and those at the middle of the shutter in a frame
 /// with a layer in the world, as all else there. In this order: Exposure, on the light of 3D before its look and on what is
-/// drawn, the background with it, as light; bloom and halation; contrast, saturation and the tints; Composition.effects; the
+/// drawn, the background with it, as light; bloom, halation and glare; the vignette; contrast, saturation and the tints; Composition.effects; the
 /// grain. All but what is fixed to the frame, which is laid over the finished picture (`over`).
 table FrameFinish {
   /// The nodes whose flat drawings, with those under them, are fixed to the frame, in order, each once: outside the view
@@ -1511,18 +1555,33 @@ table Light {
 /// Cone and Shaft are light alone, which goes along the node's local +Z from 0 to 1 and ends there softly. Cone: round that axis,
 /// from the radius `core`, a lamp's, to 1, and as much weaker as it is wider; a beam where `core` is 1. Shaft: a window's, from
 /// -1 to 1 along +X and +Y, with sides that are soft over `core` of that.
-enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4 }
+/// Shader: what a shader of the package draws, for each line of sight between two distances. Its light is in cd/m2, or what is
+/// shown where the domain is DisplayReferred; Strength times Opacity, up to 1, is how much of it there is. It covers by what the
+/// shader lets through.
+/// Point: a point of light, a star or a far lamp. It is
+/// drawn as a Ball 5 of 1080 parts of the frame's height across, times its scale, and Strength is the light that comes from it to the camera, not
+/// how bright it is where it is: 1 is, in a lens of 22.6 degrees, as bright in its middle as its LightColor says. From 10000 on
+/// it grows instead. So it is the same at every distance and size of the picture, and in a longer lens the same light on a smaller
+/// piece of the sky. A drawing may lie under it, which stands for it in a scene without a camera or with layers in the world, where
+/// the Point is nothing; in any other the drawing is.
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Point = 5, Shader = 6 }
 
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 /// mode Screen does. A mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 /// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
-/// It casts no shadow, nothing casts one on it, and no 2D content is under it.
+/// It casts no shadow, nothing casts one on it, and no 2D content is under it but a Point's.
 table Density {
   kind:DensityKind (id: 0);
   covers:bool (id: 1);     // a mist; a Haze always
   core:double = 0.1 (id: 2);  // Halo: over 0; Cone and Shaft: up to 1 too
   height:double (id: 3);   // Haze: metres, or 0: as thick everywhere
+  /// Of a Shader: the Shader node, an AlongRay; the box in the node's own space outside which it is nothing, both or neither, and
+  /// then it is everywhere; and over how much of the picture's side a line of sight is asked for each pixel: 1, 0.5 or 0.25.
+  shader:uint = 4294967295 (id: 4);
+  low:Vec3 (id: 5);
+  high:Vec3 (id: 6);
+  detail:double = 1 (id: 7);
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -1616,8 +1675,9 @@ table ColumnRead {
 
 /// Copies of what its children draw, one for each row of a Table that is there. A copy is the child its row says, sized,
 /// then turned, then put at its place, in this node's space. What moves a child moves it in every copy alike. A Surface
-/// below it may say its BaseColor, Metalness, Roughness and Emission by expressions of the row (a Column leaf without a
-/// row): those are each copy's own. The columns are those of its table, 0xFFFFFFFF for none.
+/// below it may say its BaseColor, Metalness, Roughness, Emission and Opacity by expressions of the row (a Column leaf without a
+/// row), and a Shader that surfaces below it alone wear its values: those are each copy's own. One with an Opacity of its own
+/// throws no shadow. The columns are those of its table, 0xFFFFFFFF for none.
 table Copies {
   table:uint (id: 0);             // the node
   place:uint = 4294967295 (id: 1);  // a Place 3 wide; none: this node's origin
@@ -1698,7 +1758,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density, FrameFinish, Footage,
+  Density, FrameFinish, Footage, Cutter,
   Rig,
 }
 
@@ -1879,6 +1939,10 @@ table Node {
   /// It is for a Tracker, and for a Group that holds nothing but trackers and such groups: any other node has a place, which
   /// what is around it can move within a frame, and is PACKAGE_INVALID.
   at_opening:bool = false (id: 21);
+  /// Cutters that act on this node and all below it, beside those named above it. At most four act on one Surface. Refused by
+  /// name (CUT_INVALID, CUT_UNSUPPORTED): one that is no Cutter or is named twice, and what is drawn in 2D below the node.
+  /// A Density below it is not cut: the glow of a solid stays that of the whole one.
+  cut_by:[uint] (id: 22);
 }
 
 /// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
@@ -2056,9 +2120,10 @@ table WarpClip {
 }
 
 /// Who computes a StepClip's samples (C3 AD13): the step stage from its `step` (Traced), or
-/// the builder at the stage's callouts (the external form below). Shipped values never
-/// change meaning.
-enum StepSource : ubyte { Traced = 0, External = 1, Marked = 2, MarkedWithEntryCalls = 3 }
+/// the builder at the stage's callouts (the external form below); or, of a Planned one, which
+/// stands on a Tracker that a NamePlace or a Name of Composition.names gives, the plan of names. It
+/// has no step, no reads and order 0. Shipped values never change meaning.
+enum StepSource : ubyte { Traced = 0, External = 1, Marked = 2, MarkedWithEntryCalls = 3, Planned = 4 }
 
 /// The state a read the builder declares or queries is taken in, at frame k (the stage
 /// plan's head rule 3): Left, the left limit at k; Capture, k with its zero-length writes
@@ -2346,6 +2411,57 @@ table Claim {
 
 // ---------------------------------------------------------------- package
 
+/// Where names stand round the things that they are the names of.
+enum NameStand : ubyte {
+  /// In two columns, left and right of `around`, each level with its place or as near as the others allow. While the
+  /// thing leaves the frame no room for them, as Beside.
+  Margins = 0,
+  Beside = 1,  // near its place, on a short leader, and with it
+  On = 2,      // centred on its place, without a leader
+}
+
+/// What a name leads to, in one of two ways: a point of a node, which what stands before it hides; or a place in the frame
+/// that Trackers give, for what is no solid. None is 0xFFFFFFFF.
+table NamePlace {
+  node:uint = 4294967295 (id: 0);   // it goes with this node. Its own surfaces and those below it hide it only from behind
+  point:Vec3 (id: 1);               // in the node's own space; absent: the build finds one on those surfaces, for the eye to meet
+  at:uint = 4294967295 (id: 2);     // a Tracker: x and y in the frame
+  there:uint = 4294967295 (id: 3);  // a Tracker: above 0 where it can be seen; and, of On, the radius round it that the words
+                                    // have to lie in, no matter how large at 0. Absent: always, and no matter
+  /// Trackers whose values the build writes, each by a track of one Planned StepClip.
+  end:uint = 4294967295 (id: 4);    // x and y in the frame: where a leader ends
+  seen:uint = 4294967295 (id: 5);   // how much it is seen, 0 to 1; and how much it is in the frame
+  copy:uint = 4294967295 (id: 6);   // where `node` is a Copies: the row whose copy alone is meant, without a `point`
+}
+
+table Name {
+  /// What draws the words: its box, which their place doesn't change, is their size, and while it shows they are needed.
+  words:uint = 4294967295 (id: 0);
+  /// Trackers whose values the build writes, as those of a place.
+  at:uint = 4294967295 (id: 1);     // x and y in the frame of the middle of the words
+  show:uint = 4294967295 (id: 2);   // the side that they run to from their leader, 1 right, -1 left, 0 for both; how much they show, 0 to 1
+  places:[NamePlace] (id: 3);       // one at least
+}
+
+/// Names that the build places, over the whole of the time in which they are needed, clear of each other, of those of the
+/// entries before this one and of `around`, so that each stands calmly. One that comes on elsewhere, or changes at a cut,
+/// is nowhere drawn between its two places, inside a frame's shutter neither (BakedTrackData.jumps). What shows is the plan's: a name whose place is
+/// hidden goes in time and comes back after it, but for one so short that it would only flash. What hides a place is the
+/// scene's surfaces, each by its opacity then: not what a shader draws in space, nor 2D content on a card.
+///
+/// The plan sees every value that it writes at 1. So the opacity of a surface may follow one; a camera, where a
+/// named node stands or a Tracker of a place that does is refused.
+table Names {
+  names:[Name] (id: 0);             // the first has the first choice
+  around:[uint] (id: 1);            // nodes, with all below them
+  stand:NameStand (id: 2);
+  keeps_hidden:bool (id: 3);        // a name whose place is hidden stays where it is
+  area:[double] (id: 4);            // x and y of the lowest and of the highest corner of what the words stay in
+  gap:double (id: 5);               // between two names
+  buff:double (id: 6);              // between a margin and the thing
+  fade:double (id: 7);              // seconds in which a name goes
+}
+
 table Composition {
   nodes:[Node] (id: 0);
   expr:ExprGraph (id: 1);
@@ -2401,11 +2517,13 @@ table Composition {
   /// opaque: the path's fill opacity doesn't count, nor whether the path shows. 0xFFFFFFFF (the default) is none. Refused at
   /// validation (PACKAGE_INVALID) where it is no Path2D.
   background_of:uint = 4294967295 (id: 18);
+  /// The names that the build places, in the order in which it does: a later entry keeps clear of the earlier ones.
+  names:[Names] (id: 19);
   /// The scene's camera; absent: the first Camera node in node order.
-  camera:uint = 4294967295 (id: 19);
+  camera:uint = 4294967295 (id: 20);
   /// Of a view's scene, as the engine makes it from the scene's (View), and in no package: the eye that layers were laid out
   /// for and that a Seen read asks for. Such a scene names no finish.
-  laid_for:Eye (id: 20);
+  laid_for:Eye (id: 21);
 }
 
 /// What a frame is seen by: a Camera, and the Group whose transform is that camera's in the frame. Absent: none.
@@ -2613,15 +2731,22 @@ struct SentLightKey { of:SentLightOf; node:uint; }  // the Lamp's, the Shine's; 
 
 /// What the scene's surfaces send on of its light, over every bounce, measured by the build from what the camera sees
 /// (cpp/eval sent_light.h). A surface at x that faces n gets from each light, times that light, in each colour
-///   sum over the places k of w_k (a + b . n),   w_k = v_k / sum v,   v_k = p_k / (1 + p_k |x - place_k|^2)^4,   p_k = 1 / (12 reach_k^2)
-/// with (a, b) the four numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly between.
+///   min(o / .1, 1) sum over the places k of w_k (a + A / o b . t - (1 - A) c),   w_k = v_k / sum v,   v_k = p_k max(1 - p_k |x - place_k|^2, 0)^3,   p_k = 1 / (4.5 reach_k)^2
+/// (where none reaches, v_k = p_k / (1 + p_k |x - place_k|^2)^4), with (a, b, c) the five numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly
+/// between. o is how open it is, 1, less where something stands nearer than `near`, and A = o / (1 - .9 m (1 - o)) what one whose
+/// matte color is m keeps of even light, as what stands there sends light on too. t is by which way that light comes: n, less 3/2 of the
+/// mean of the ways of even light, each by what is kept off along it. No sum comes under a tenth of A times that of the a, so that its
+/// colour stays the place's; and a mirror's, a + b . the way it sees, not under three tenths of it.
 table SentLight {
   places:[Vec3] (id: 0);         // in the world, at most 64
   reaches:[float] (id: 1);       // of each, above 0
   lights:[SentLightKey] (id: 2);
   frames:[long] (id: 3);         // the moments, ascending. Of two that are neighbours the first holds until the second
-  numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a and b
+  numbers:ResourceRef (id: 4);   // a ColumnData of singles: by moment, then light, then place, then colour, then a, b and c
   near:double = 1.2 (id: 5);     // above 0: what stands nearer to a surface than this keeps some of it off
+  /// Of each stretch in which nothing that they follow moves its first and its last frame, ascending and apart. There the
+  /// numbers keep still until the last one ends, and the way from a moment to the next is even in the time that is left.
+  rests:[long] (id: 6);
 }
 
 /// What a field of a shader's Params holds.
@@ -2662,7 +2787,8 @@ table BakedShader {
                                  // light its code looks at: together, open, around, rest, highlight, shine
   codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
   /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
-  /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+  /// in additions, and reads of a texture; of an AlongRay for as often as a line of sight asks it. What a frame's cost is planned
+  /// with; no pixel depends on it.
   operations:ulong (id: 6);
   texture_reads:ulong (id: 7);
   /// Of a type that runs in several passes, each reading what the one before it wrote (IFramePasses, IDataPasses): its own
@@ -2682,13 +2808,15 @@ table ShaderBuild {
 }
 
 /// What the build bakes for a view that gives a tracker another value (View.given): the scene's own bakes of these kinds, worked
-/// out once more with that value. In place of the scene's in what that view shows.
+/// out once more with that value. In place of the scene's in what that view shows. And for one that sees a Space (Group.space), the
+/// first of those that give nothing: what the surfaces there send on of its light, for every view that sees it.
 table GivenBakes {
   view:uint (id: 0);  // the Footage
   tracks:[BakedTrack] (id: 1);
   morphs:[MorphBake] (id: 2);
   trails:[BakedTrail] (id: 3);
   color_ranges:[ColorRange] (id: 4);
+  sent_light:SentLight (id: 5);
 }
 
 /// What the build bakes (FD3): absent in the wire form.

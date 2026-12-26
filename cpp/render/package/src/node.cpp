@@ -494,7 +494,7 @@ void add_shaders(Registry& r, std::shared_ptr<const Package> package) {
     i.kind = i.id = i.group = kind;
     i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
     i.forms = {form, "", {}};
-    if (picture) i.forms.inputs.push_back({regions::kPicture, regions::kPackagePicture});
+    if (picture) i.forms.inputs.push_back(regions::picture_forms());
     i.forms.inputs.push_back(texel_forms());
     const auto shared = std::make_shared<const Impl>(std::move(im));
     if (kind == kPackagePaint) {
@@ -537,6 +537,7 @@ void each_call(const scene::FrameDescription& d, F&& f) {
     f(c);
   };
   for (const auto& c : scene::material_calls(*d.scene3)) visit(visit, c);
+  for (const auto& c : scene::space_calls(*d.scene3)) visit(visit, c);
   for (const auto& c : scene::paint_calls(d)) visit(visit, c);
   for (const auto& c : d.effects) visit(visit, c);
 }

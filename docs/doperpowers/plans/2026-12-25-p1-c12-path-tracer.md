@@ -1,0 +1,92 @@
+# The path tracer in the engine: thin and right first, then a third of a second a frame
+
+> Leaf plan of `C12` ([below-package design](../specs/2026-12-11-below-package-design.md), 4.13; `B12`, `B14`). Led by `C12-film-light`. Asked for by the owner (2026-12-25), cut in two steps by Palladion-advisor, agreed by palladion-e4. What is known of speed and picture is in [study 11](../ledgers/2026-12-25-film-light-study.md). Status: step one runs from the command line for pictures (2026-12-26), for the 52nd.
+
+**What for.** All the light, followed to its end, drawn from an ordinary package. It proves the core on frames of seconds and minutes before the interfaces are published, it is the engine's highest level of light, and what is learned from it becomes the fast form.
+
+## Step one: slow and right
+
+**What has to be true**
+- `classroom` 300 agrees with `C9`'s exact picture of all the light (`--light all --look-at place`, 480x270) within the errors that both state. That scene closes the step: a room, most of whose light is thrown back. `gearbox` and `diorama` 300 are drawn the same way and not tuned on.
+- A frame of several seconds goes to the card in submissions of 0.1 to 0.25 s, no dispatch longer than one of them. Stopped, asked for again, and with an edit drawn in between, it gives the same bytes. An edit waits for one submission at most.
+- The picture states its own error. (*Open:* the sum holds what it takes, `Told.squares` and `parts`; nothing reduces and reports it yet.)
+- A label over it, a moving one and a moving camera under the shutter are looked at, and the pictures go to the owner (design, section 9, 6a).
+- Nothing in the package is made for it. What it can't draw yet it refuses by name.
+
+**The form**
+- *Two kinds.* `engine.light_sum` holds, for each quarter of a pixel, the light found so far, how much of the quarter shows light at all, what is shown as written, and the squares of the parts' means. Its one input of its own kind is the sum before it; its parameters say which samples it adds. It is data, and shared. `engine.traced3d` makes the 3D view's product of the last sum, in the form the composite reads today (`y10.v2`, a quarter a sample), so labels, look, output and the overlay's steps are what they are.
+- *A partial frame is a product:* the key of a sum ends in its range of samples. The total is in no key, so more samples go on from where fewer ended. How many samples a pixel has is in the product, which its readers divide by: a sum may some day pass by the pixels that are sure enough (below, "How many samples"), and no interface moves for it.
+- *A sample* stands for a quarter, a moment of the shutter and, once the lens is on `main`, a place on it. Its numbers come from the view's hash, the pixel and the sample's index, so a still stretch is one picture and no kernel is told a frame's number.
+- *What a ray meets* is `metAt`'s (`shaders/view3d/met.slang`, cut from the mirrored rays by 3d-light): the raster's own looks, places, images and holes, made into `lamps.slang`'s `Scattering`. That record is `B14`'s description of scattering; the mirrored rays, the measured fill and the path tracer read the one function. A package's shader at a hit is added there.
+- *Transport:* at each surface one lamp by what it brings and one way along matte or mirrored light, each weighed against the other; what is see-through is passed by chance; a path ends by chance once it carries little. So the mean is right and only noise is left. No fill, no share of a sky sent on; a stated fill is left out and said, as `C9` does.
+- *The numbers* are Sobol's first two dimensions scrambled in Owen's way, a pair for each choice of a path (`shaders/common/palladion/even_numbers.slang`): right in the mean after every sample, and nearer than chance.
+- *Bounds:* a node's samples are counted in units, one for each pixel of a sixteenth of the rows, so one node of a 4K picture may add a part of a sample. Each node adds about a million samples in one dispatch, whatever the picture's size. That is the bound: Vulkan has none by default. How many sums a part has is measured below.
+
+**What the core didn't do** (read from the code, 2026-12-25; this is what the step was meant to find)
+- *One frame's units are one submission.* A chain of sums in one graph goes out as one submission of seconds. No edit gets in between, nothing in it can be kept before its end, so a stop loses all, and past 20 s the watchdog ends the daemon.
+- *All products of an attempt are held together*, 5 to 8 GB for a long chain.
+- The daemon runs one device job at a time beside a video, and no client can stop a running one.
+
+**How it is cured: a part of a frame is a position of its own.** A frame's sum is made in parts of a few sums each. A source (`source::SumsSource`) gives each part a position in the job's stream; it goes on from the sum that the part before left in the store and leaves its own. Only the last part of a frame has a picture to give. The loop has four rules for it, none of which names light:
+- a product whose form is `for_later` is stored though nobody in its own graph's end wants it (`graph::Form`);
+- within a chain of them, the older ones make room first once a later one is stored and trusted, and the newest is let go last, when nothing else gives room;
+- reading ahead pins no sum that a described position already goes on from;
+- a source may ask which sum of a chain already stands (`Engine::standing`), so that a picture asked for again, or with more samples, begins there.
+
+The loop's own next row, "What many frames read is made ahead of them, by work of its own", replaces the source's positions without a trace: graphs, keys and bytes are the same under both. The form with several graphs a frame (`M4`) is not needed for this.
+
+**From the command line** as `palladion frame|sheet|render|storyboard|keys … --light all [--light-samples N]` (1,024 where nothing is said). It is the frame loop's alone and has no stand-in: what can't be followed fails the job with `ALL_LIGHT_UNSUPPORTED` and names everything in the frame that stands in the way. Fills are left out. The sample count is in the picture's key and in no product's, so more samples go on from where fewer ended.
+
+**What is refused, and what comes next** (2026-12-26). The wide set's twelve films, built on the 52nd's schema and asked for at frames 60, 200, 240 and 400: two are drawn. Ten are refused in every frame tried, all for one thing alone, *a surface with a shader of the package*. So that comes next (below); cards, text in the world and mist, which were to come first, stand in the way of none of those frames.
+
+| Refused by name | Where it stands in the way |
+|---|---|
+| a surface with a shader of the package | 10 of the 12 films |
+| light or mist in the air | `church_window`, `street_lamps` |
+| lines on a surface | `ripple` |
+| drawings or text on cards in the world; layers in the world | none of those tried |
+| a sky that is a picture; a surface that changes its shape while the shutter is open; a lamp that stands in a thing beside more than 64 lamps | none of those tried |
+| drawings that move over 3D that moves, while the shutter is open | labels that go with a moving camera, asked for with blur: one view stands under all of the overlay's steps, so a label's edge would show light of an instant when it wasn't there. It needs a sum for each step (a frame's memory times the steps, one chain after another), and comes with the film |
+| clear solids that bend light | not in the schema yet: they come with `scratch/clear-solids`' form |
+
+Copies that have a colour, a finish or a glow of their own are met with it, by the path tracer and the mirrored rays alike (`rays/met.h`, `met.slang`): the paper dragon of the wide set showed that both gave every copy the first one's.
+
+**Authors' shaders where a ray lands** (planned 2026-12-26, for the 53rd; agreed with `C12-package-shaders`). What a material written as a shader answers there is said on its page (`2026-12-25-materials-exactly.md`, which comes with `c5/placed-light`): asked as from the camera, with `v` back along the ray, a pixel as wide as at the length of the whole path, `...X` and `...Y` a 1,024th of it; `lightOnly` and its opacity count as answered; a lamp's light is stopped by the surface's own opacity alone; a painted surface is a matte one of its own `BaseColor`, and at the eye's own points it is told `Arriving`.
+- *The primitive is points that somebody writes, answered by the authors' kernels:* `materials::Asked`, for whoever has places to ask about. All the light first; the mirrored rays next, which show such a thing in its plain colour today; `C12-package-shaders`' further points inside a pixel; the measured fill in the place of its interpreter; clear solids.
+- *A written point* is `writeMaterialPoint`'s words and two more: the way that it is seen along, with a bit that says the eye's own, and how wide a pixel is there, across that way. A word of `MaterialView` says that a view's points are such, so it is one uniform branch in the kernel round an author's code and no second module in a package. `completed` takes the way and the width from there; a word of the view says how many steps go to a pixel.
+- *In waves.* A place in memory (a slot) belongs to one sample of the node, and holds all of its path between two waves: where it met the thing, which way it came, the triangle's normal and the point's, what it still carries, what it has found. One kernel follows each path through surfaces of the engine's until it ends or meets a shader; then it writes the point, puts its slot on that material's list and on the list of those that wait. The authors' kernels answer, a record a slot. The next wave takes up those that wait. At the end one kernel adds the slots to the pixels' sums in the samples' order. So the order in which the card puts slots on the lists changes no byte, and a frame without such a surface keeps its one dispatch and its bytes.
+- *How many waves:* a fixed number in a node's passes, each sized by the GPU, so an empty one costs its barriers. What it leaves out is the light that has met more authors' surfaces than that: with 48 a hundred-thousandth where four fifths come back each time, half a hundredth in a room that is nine tenths white. To be measured: what an empty wave costs, and how the samples of a node trade against it.
+- *A shader that is dear* is cut in slabs, as a view's are, each within the bound on a dispatch.
+- *Judged by* the exact renderer's `materials` scene with all the light, by a scene where a shader answers just what an engine's surface has (the same picture, but for the record's rounding), and by the ten films of the wide set.
+
+**How many samples** an author never states. The frame ends where the error it states, seen through the look and at the size of the picture, is under what an eye finds; that error is itself a function of package and time, so the bytes stay the same. Step one takes a count; the rule comes with slice 2's sums, each of which reads the one before.
+
+**Slices**
+1. *Done.* The two kinds and their kernel on Vulkan; a program that draws a package's frame (`pld-traced-frames`); `classroom` against `C9`: over 43,200 pixels, 480x270 and 16,384 samples, squares of 8x8 pixels differ by .64 codes rms, 1.96 at the 99th percentile and 2.57 at most; the mean by .54, of which `C9` states .33 as its own look's.
+2. *Done.* Each sum by itself: the same bytes in one work or in parts, at every window tried, on a poisoned store, with an edit in between, stopped and gone on from (`TracedFrames.TheSameBytesHoweverASumIsMade`; the loop's rules in `trace_test.cpp`, `*Sum*`). That holds within a process. Between processes `classroom` at 1080p, drawn 25 times on an L40S beside others, had one code of difference in 1 to 3 of its two million pixels in 11 of them, and once in ten on an L4: always the same few pixels and the same two values, and some far apart always together. So a structure for rays seems not to be built bit for bit the same twice by the driver (not proven). Asking again where a ray goes through an edge changed nothing. A part's length on an L4 below.
+3. The shutter, a camera that moves; `gearbox`, `diorama`: *drawn and looked at*; a moving label over them without blur alone (see what is refused); the pictures go to the owner through Palladion-advisor.
+4. From the command line: *pictures done*. A film next: chunks, the runner's flags, `master`. Metal after `c5/lit-metal-sky`.
+
+**Times on an L4** (`palladion-l4`, alone under `~/locks/measure` with `mark.sh --guard`, 1920x1080, 1,024 samples a pixel, one still; clock and power are means while the card was busy; the scene's structures and the read-back are in the time):
+
+| Sums a part | classroom | gearbox | diorama |
+|---|---|---|---|
+| 4 | 16.3 s (1,651 MHz, 70.5 W) | | |
+| 8 | 14.7 s (1,566 MHz, 71.5 W) | 11.9 s (1,626 MHz, 72.1 W) | 8.5 s (1,658 MHz, 70.6 W) |
+| **16** | 14.4 s (1,515 MHz, 71.6 W) | 11.3 s (1,578 MHz, 70.9 W) | 7.3 s (1,537 MHz, 69.2 W) |
+| 32 | 14.2 s (1,535 MHz, 71.7 W) | 11.3 s (1,572 MHz, 71.5 W) | 7.2 s (1,482 MHz, 71.0 W) |
+| 64 | 13.4 s (1,563 MHz, 71.1 W) | | |
+
+A frame is 2,048 sums there, so one is 4 to 7 ms, and a part of 16 is 60 to 120 ms: that is what an edit waits for. It is what the engine takes.
+
+## Step two: the study's form on the same kernels
+
+Four mirrored rays a pixel in one sharp view, lamps in closed form, matte light kept in cells and key views, a denoiser: a third of a second a frame at 1080p on an L4 for polished metal, by the study's own kernels.
+
+- **What of the one view is read as it is:** its surfaces (`engine.surfaces` of the shutter's middle, `c12/one-view`), the next surface behind each pixel's nearest, and its margin. The light goes out in `engine.lit3d.wide`'s form over those surfaces. The shutter's lookup and `engine.lens` (`c12/lens`) then read it like any lit view, and motion blur and the lens cost this step nothing. What is new to them is one picture more, what is mirrored apart from the rest, with where it stands; and the lamps' mirrored part by quarters of a pixel. Both are agreed with C12-lens-3d before they are built.
+- **The denoiser: Intel's network with its published weights (Apache 2.0), run by kernels of our own.** The same bytes twice on one host then hold as for every kernel here, it runs on Metal too, it needs no second allocator and no hand-over between CUDA and Vulkan in the middle of a frame, and the weights are bytes in the lockfile. Intel's library stays the judge of our kernels, and is the way out if they can't come near its time: 39 to 117 ms a frame for three pictures at 1080p on an L4. The card's matrix instructions are tried first, on one plain layer of the network beside Intel's library on an L4, since they decide the time; under a third of its speed, the way out is chosen before the whole network is ported. Its next, smaller network is taken when it is released.
+- **It closes** when the clock and the kitchen reach the study's scores (7.86 / 4.85 and 9.12 / 7.94 whole / worst place) and time, and three scenes that weren't tuned on theirs.
+
+## Later, with what it should bring
+- The sum kept on disk, so that a crash costs minutes and no hours: with `C12`'s store.
+- Ray-tracing pipelines with reordering for incoherent paths: not measured here; a third less time in one report on an RTX 5090.

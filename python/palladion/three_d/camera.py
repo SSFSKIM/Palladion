@@ -167,7 +167,7 @@ class Camera(FrameCamera, Mobject):
     drawings the camera looks level along +y, and up is +z.
 
     What its lens, its film and the developing do to the whole picture: `bloom` (bright light glows round itself), `halation`
-    (a red rim round what is brighter than white), `contrast`, `saturation`, `tint_darks` and `tint_lights` (a colour for the
+    (a red rim round what is brighter than white), `glare` (a veil over everything from a blinding light), `vignette` (darker corners), `contrast`, `saturation`, `tint_darks` and `tint_lights` (a colour for the
     dark and for the light parts), `grain` and `exposure` (in stops: -1 is half the light). `scene.camera.set(bloom=1, grain=1)`
     are the natural amounts, 0 is none and 2 twice that. What `fix_in_frame()` holds is under none of them. A film takes
     them for all its scenes, `P.Film(..., grain=1)`.
@@ -362,8 +362,14 @@ class Camera(FrameCamera, Mobject):
         The light above which `bloom` acts: 1 is white, so that paper does not glow and a lamp does. 0 is all light, a haze.""")
     halation = finish.word("halation", """
         A red rim round what is brighter than white, as film has it: 1 is natural.""")
+    glare = finish.word("glare", """
+        The veil that a light far brighter than white lays over all of the picture, as in an eye: a flash, a star, a welding arc.
+        1 is what an eye sees. It goes by how bright the light is and how large, so a lamp's is hardly there.""")
+    vignette = finish.word("vignette", """
+        Darker corners, as a lens has them, which lead the eye to the middle: 1 takes four tenths of the light in the corners,
+        a seventh in the middle of a side, and nothing from the inner half. Over 1.5 it is plainly an effect.""")
     contrast = finish.word("contrast", """
-        1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter.""")
+        1 leaves it. More darkens what is darker than `contrast_around` and lightens what is lighter, but nothing to white.""")
     contrast_around = finish.word("contrast_around", """
         The light that keeps its place under `contrast`: 0.18, a middle grey. Near 1 white paper stays white, and every colour
         below it deepens.""")
@@ -381,6 +387,9 @@ class Camera(FrameCamera, Mobject):
         `scene.camera.animate.set(exposure=-12)` is a fade to black. What is fixed to the frame, as a caption, stays as it is.
         A run with `--at 4 --measure-exposure=clock` prints the exposure that brings `clock` to a middle grey. While none
         is stated, `--at` says so of a lit frame more than two stops from one; stating 0 ends that.""")
+    finish = property(lambda self: self._finish.name, lambda self, v: self.set(finish=v), doc="""
+        All of these words at once, by a name: "film" is a soft glow, a little more contrast
+        and colour, darker corners and grain, for a lit 3D scene. A word said with it or after it goes by what it says. None: no finish.""")
 
     def _quantity(self, name: str):
         self._posed = True
@@ -735,6 +744,7 @@ class Camera(FrameCamera, Mobject):
     def set(self, **values) -> Camera:
         if self._played("set", **values):
             return self
+        values = self._finish.opened(values)
         values = {n: _with(v, {id(t.node): t for t in self._makes(n)}, lambda t: fold(t.base)) for n, v in values.items()}
         up = None if "up" not in values else self._upward(values["up"])
         if up is not None and "roll" in values:
@@ -854,7 +864,6 @@ class Camera(FrameCamera, Mobject):
         steps = self._join()
         if self._came is not None and steps is not None:
             self._count(steps)
-        self._finish.write(self._scene.core, self._own_moves())
 
     def _reach_out(self) -> None:
         """What is drawn is no nearer than `near` and no farther than `far`. Where none of them is said, nothing is too far, and
@@ -1260,6 +1269,35 @@ class Camera(FrameCamera, Mobject):
         words.always.next_to(self._sight(p, edge), np.array([*side, 0.0]), buff=buff)
         return words
 
+    def labels(self, names, *, around=None, within=None, beside: bool = False, on: bool = False, hidden_opacity: float = 0.0,
+               font_size: float | None = None, color=None, gap: float = .14, buff: float = .35, edge: bool = True,
+               key: str | None = None):
+        """Names on things in space, which stand clear of one another and of the thing, move calmly while the camera and the
+        things move, and go while their part is hidden:
+
+            names = scene.camera.labels({heart["aorta"]: "Aorta", heart["apex"]: "Apex"})
+            scene.play(P.FadeIn(names))                     # one after another; or names["Aorta"], as the voice comes to it
+            scene.play(heart.animate.rotate(200 * P.DEGREES, axis=P.OUT), run_time=8)
+
+        `names` is `{part: words}`, or a list of such pairs. A part is a thing of the scene, or a part of one, whose leader the
+        build ends on a point of it that is seen; a point of a thing, `skull.point_at((x, y, z))`; a point of the world, which
+        may follow what moves; a place that says itself when it is seen; or several of these in a tuple, for a leader to each.
+        Words are text, or any flat object. The first ones have the first choice where there isn't room for all.
+
+        They stand in two columns left and right of `around` (what is named, whole, unless it is given), each about level with
+        its part; where that has no room, or with `beside=True`, each stands beside its part; with `on=True` on it, with no
+        leader. `within` is the area they stay in, `gap` the least room between two, `buff` that between a column and the thing.
+        A name whose part is hidden goes, and comes back with it; with `hidden_opacity=.35` it stays, that faint.
+        `names["Aorta"].seen` is a value, 1 while the part is seen and 0 while it is hidden. `edge=False` leaves out the dark
+        (behind dark words, light) edge that keeps them readable on the thing.
+
+        All of a shot is planned when the scene is built: of an edit of the camera's way comes a new plan, in which a name may
+        stand elsewhere. Of two calls the later one's names keep clear of the earlier one's."""
+        from .labels import FONT_SIZE, Labels
+
+        return Labels(self, names, around=around, within=within, beside=beside, on=on, hidden_opacity=hidden_opacity,
+                      font_size=FONT_SIZE if font_size is None else font_size, color=color, gap=gap, buff=buff, edge=edge, key=key)
+
 
 def _as_they_start(moves, scene) -> tuple:
     from palladion.timeline.order import as_they_start  # with it comes the narration, which only a scene handed over needs
@@ -1394,6 +1432,7 @@ class CameraMove(Animation):
         if self._by and ("look_at" in values or "at" in values):
             self._refuse_two()
         view = self._view
+        values = view._finish.opened(values, played=True)
         values = {n: self._as_it_is(v, view._makes(n)) for n, v in values.items()}
         if values.get("focus") is not None:
             self._note_focus("camera.focus = {:g}", values["focus"])

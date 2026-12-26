@@ -11,7 +11,9 @@
 #include "palladion/eval/bake.h"
 #include "palladion/eval/color_range.h"
 #include "palladion/eval/lights.h"
+#include "palladion/eval/sent_light.h"
 #include "palladion/eval/morph_bake.h"
+#include "palladion/eval/names.h"
 #include "palladion/eval/opened_package.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
@@ -139,7 +141,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
                    count(baked->morphs()) || count(baked->trails()) || count(baked->color_ranges()) || count(baked->given()) ||
-                   count(baked->shaders()) || baked->shader_build()))) {
+                   count(baked->shaders()) || baked->shader_build() || baked->sent_light()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -214,7 +216,7 @@ eval::PathPointsMemo redraw_points_memo(PackageBuild& build) {
 }
 }  // namespace
 
-std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics) {
+std::optional<PackageBuild::Closed> PackageBuild::closed(Diagnostics& diagnostics) {
   // Resources: keep the referenced ones (a stage may have replaced what referred to
   // one), hash, sort by hash, merge equal ones, and rewrite every reference.
   const std::size_t count = resources_.size();
@@ -257,21 +259,39 @@ std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics
   each_resource_ref(ir, [&](std::uint32_t& index) { index = remap[index]; });
   std::unique_ptr<schema::ScenePackageT> closed(schema::GetScenePackage(ir.data())->UnPack());
   closed->resources.clear();
-  std::vector<std::span<const std::uint8_t>> resources;
-  std::vector<Hash> sorted_hashes;
   for (std::uint32_t old : kept) {
     auto entry = std::make_unique<schema::ResourceEntryT>();
     entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hash(old).bytes));
     entry->size = resources_[old].size();
     closed->resources.push_back(std::move(entry));
-    resources.push_back(resources_[old]);
-    sorted_hashes.push_back(hash(old));
   }
   ir = pack(*closed, ir.size());
+  return Closed{std::move(ir), std::move(kept)};
+}
+
+std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics) {
+  const std::optional<Closed> c = closed(diagnostics);
+  if (!c) return std::nullopt;
+  std::vector<std::span<const std::uint8_t>> resources;
+  std::vector<Hash> hashes;
+  for (const std::uint32_t old : c->kept) resources.push_back(resources_[old]), hashes.push_back(*hashes_[old]);
   BuiltPackage out;
-  out.ir_hash = canonical_hash(*schema::GetScenePackage(ir.data()));
+  out.ir_hash = canonical_hash(*schema::GetScenePackage(c->ir.data()));
   out.package_hash = package_hash(out.ir_hash);
-  out.file = serialize_container(ir, resources, sorted_hashes, kFlagBuilt, out.package_hash);
+  out.file = serialize_container(c->ir, resources, hashes, kFlagBuilt, out.package_hash);
+  return out;
+}
+
+std::optional<PackageBuild::Standing> PackageBuild::standing(Diagnostics& diagnostics) {
+  std::optional<Closed> c = closed(diagnostics);
+  if (!c) return std::nullopt;
+  Standing out;
+  out.ir = std::move(c->ir);
+  out.container.ir = out.ir;
+  out.container.flags = kFlagBuilt;
+  out.container.verified = Verify::Full;  // the hashes are of these bytes
+  for (const std::uint32_t old : c->kept)
+    out.container.resources.push_back({*hashes_[old], 0, resources_[old].size(), resources_[old].data()});
   return out;
 }
 
@@ -436,7 +456,8 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && generated && sounds && footage && springs && steps;
+  const bool names = eval::check_names(build.view(), diagnostics);
+  return expressions && names && tracks && resources && narrations && generated && sounds && footage && springs && steps;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -524,12 +545,9 @@ bool step_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
                 eval::ExternalOutcome* outcome) {
   // An external one too: bake_steps runs it through `callout`, or refuses it by name without one.
   if (eval::plan_steps(build.view()).empty() && eval::plan_external(build.view()).empty()) return true;
-  const auto so_far = build.closed_so_far(diagnostics);
+  const auto so_far = build.standing(diagnostics);
   if (!so_far) return false;
-  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-  if (!package) return false;
-  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  auto bakes = eval::bake_steps(*package, threads, diagnostics, nullptr, callout, outcome);
+  auto bakes = eval::bake_steps(so_far->container, threads, diagnostics, nullptr, callout, outcome);
   if (!bakes) return false;
   auto& tracks = baked(build).tracks;
   for (eval::Bake& b : *bakes) {
@@ -572,12 +590,9 @@ bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
   if (!levels) return false;
   if (!levels->empty()) baked(build).morphs.clear();
   for (const std::vector<std::uint32_t>& level : *levels) {
-    const auto so_far = build.closed_so_far(diagnostics);
+    const auto so_far = build.standing(diagnostics);
     if (!so_far) return false;
-    std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-    if (!package) return false;
-    package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-    auto bakes = eval::bake_morphs(*package, level, diagnostics);
+    auto bakes = eval::bake_morphs(so_far->container, level, diagnostics);
     if (!bakes) return false;
     auto& out = baked(build).morphs;
     for (eval::MorphBaked& b : *bakes) {
@@ -591,17 +606,39 @@ bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
+/// The names that the build places (names.h), on the package with every bake that moves anything: adds the samples of their
+/// planned step clips to `baked.tracks`.
+bool names_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+  const auto* names = build.view().composition()->names();
+  if (!names || !names->size()) return true;
+  const auto so_far = build.standing(diagnostics);
+  if (!so_far) return false;
+  auto bakes = eval::bake_names(so_far->container, threads, diagnostics);
+  if (!bakes) return false;
+  auto& tracks = baked(build).tracks;
+  std::erase_if(tracks, [&](const auto& t) {
+    return std::ranges::any_of(*bakes, [&](const eval::Bake& b) { return b.track == t->track && b.clip == t->clip; });
+  });
+  for (eval::Bake& b : *bakes) {
+    auto t = std::make_unique<schema::BakedTrackT>();
+    t->track = b.track;
+    t->clip = b.clip;
+    t->data = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(b.data)));
+    tracks.push_back(std::move(t));
+  }
+  std::sort(tracks.begin(), tracks.end(),
+            [](const auto& a, const auto& b) { return std::pair(a->track, a->clip) < std::pair(b->track, b->clip); });
+  return true;
+}
+
 /// The ranges of surfaces coloured by value (color_range.h), on the package with every other bake: writes
 /// `baked.color_ranges`, by node.
 bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
   const std::vector<std::uint32_t> nodes = eval::plan_color_ranges(build.view());
   if (nodes.empty()) return true;
-  const auto so_far = build.closed_so_far(diagnostics);
+  const auto so_far = build.standing(diagnostics);
   if (!so_far) return false;
-  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-  if (!package) return false;
-  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const auto ranges = eval::bake_color_ranges(*package, nodes, diagnostics);
+  const auto ranges = eval::bake_color_ranges(so_far->container, nodes, diagnostics);
   if (!ranges) return false;
   auto& out = baked(build).color_ranges;
   out.clear();
@@ -613,21 +650,46 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
 /// the package with every bake.
 bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   if (!eval::may_misplace_lamps(build.view())) return true;
+  const auto so_far = build.standing(diagnostics);
+  if (!so_far) return false;
+  return eval::check_lamps(so_far->container, diagnostics);
+}
+
+/// What the surfaces send on of the scene's light (sent_light.h), on the package with every other bake: writes `baked.sent_light`.
+bool sent_light(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+  if (!eval::wants_sent_light(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  return eval::check_lamps(*package, diagnostics);
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.threads = threads});
+  if (!sent) return false;
+  if (sent->places.empty()) return true;
+  auto out = std::make_unique<schema::SentLightT>();
+  for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
+  out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
+  for (const auto& r : sent->rests) out->rests.insert(out->rests.end(), r.begin(), r.end());
+  for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
+  schema::ColumnDataT numbers;
+  numbers.singles.resize(3 * eval::SentLight::kNumbers * sent->numbers.size());
+  std::memcpy(numbers.singles.data(), sent->numbers.data(), numbers.singles.size() * sizeof(float));
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(schema::ColumnData::Pack(fbb, &numbers));
+  out->numbers = std::make_unique<schema::ResourceRef>(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+  baked(build).sent_light = std::move(out);
+  return true;
 }
 
-/// What the bakes above are for each view that gives a tracker another value (view_scene.h), and that its scene can be shown: writes
-/// `baked.given`.
+/// What the bakes above are for each view that gives a tracker another value (view_scene.h), and that its scene can be shown; and
+/// what surfaces send on in each Space that a view sees: writes `baked.given`.
 bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
   std::vector<std::uint32_t> views;
   for (std::uint32_t i = 0; i < build.object().composition->nodes.size(); ++i)
     if (const auto* f = build.object().composition->nodes[i]->kind.AsFootage(); f && f->view && !f->view->given.empty()) views.push_back(i);
-  if (views.empty()) return true;
+  std::vector<std::uint32_t> lit;
+  if (eval::wants_sent_light(build.view())) lit = eval::views_of_spaces(*build.view().composition()), lit.insert(lit.end(), views.begin(), views.end());
+  if (views.empty() && lit.empty()) return true;
   const auto name = [](std::uint32_t i) { return "node " + std::to_string(i) + " (Footage): "; };
   const bool external = !eval::plan_external(build.view()).empty();
   const bool any = build.object().baked && (!build.object().baked->tracks.empty() || !build.object().baked->morphs.empty() || !build.object().baked->trails.empty() || !build.object().baked->color_ranges.empty());
@@ -674,6 +736,23 @@ bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads
     }
   }
   baked(build).given = std::move(all);
+  for (const std::uint32_t i : lit) {
+    const auto bytes = eval::view_scene(build.view(), i, diagnostics);
+    if (!bytes) return false;
+    PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
+    baked(own).sent_light = nullptr;
+    if (!sent_light(own, diagnostics, threads)) return false;
+    auto sent = std::move(baked(own).sent_light);
+    if (sent) {
+      const auto b = own.resource(sent->numbers->index());
+      *sent->numbers = schema::ResourceRef(build.add_resource({b.begin(), b.end()}));
+    }
+    auto& given = baked(build).given;
+    auto of = std::ranges::find_if(given, [&](const auto& g) { return g->view == i; });
+    if (of == given.end()) of = given.insert(of, std::make_unique<schema::GivenBakesT>()), (*of)->view = i;
+    (*of)->sent_light = std::move(sent);
+  }
+  if (views.empty()) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   const auto opened = eval::OpenedPackage::open(so_far->file, diagnostics, eval::OpenedPackage::Bytes::Known);
@@ -712,19 +791,18 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
   if (!uprights(build, diagnostics, false, /*last=*/true)) return false;
+  if (!names_bakes(build, diagnostics, threads)) return false;
   if (!color_ranges(build, diagnostics)) return false;
   if (!lamps(build, diagnostics)) return false;
+  if (!sent_light(build, diagnostics, threads)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
   if (!build.deferred_choices.empty()) {
-    const auto so_far = build.closed_so_far(diagnostics);
+    const auto so_far = build.standing(diagnostics);
     if (!so_far) return false;
-    std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-    if (!package) return false;
-    package->verified = Verify::Full;  // its hashes were computed from these bytes just now
     std::vector<std::uint32_t> unchecked;  // not yet bound by the typeset stage: still owed
-    if (!eval::check_deferred_choices(*package, build.deferred_choices, diagnostics, &unchecked)) return false;
+    if (!eval::check_deferred_choices(so_far->container, build.deferred_choices, diagnostics, &unchecked)) return false;
     build.deferred_choices = std::move(unchecked);  // finish() refuses a build that leaves one unchecked
   }
   return given_bakes(build, diagnostics, threads);

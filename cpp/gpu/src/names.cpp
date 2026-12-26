@@ -54,6 +54,7 @@ const char* mutationName(Mutation m) {
         case Mutation::Carried: return "carried";
         case Mutation::Upload: return "upload";
         case Mutation::TransferWait: return "transfer-wait";
+        case Mutation::QueueMemory: return "queue-memory";
         case Mutation::CompletionAsVisibility: return "completion-as-visibility";
     }
     return "unknown";

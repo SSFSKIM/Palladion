@@ -462,7 +462,7 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   if (may_pass_white(step)) return nullptr;  // light past white is more than a kept part's words hold
   bool strokes = false;
   for (const Draw2* d : step.draws) {
-    if (d->geometry.kind == GeometryRef::Kind::Whole || shader_of(*d)) return nullptr;  // a picture is read as the frame reads it, and a shader is told how large a pixel is
+    if (shader_of(*d)) return nullptr;  // a shader is told how large a pixel is
     strokes = strokes || d->stroke;
   }
   // How large its space is in the frame as it was laid out, so in numbers that no movement of the camera is in.

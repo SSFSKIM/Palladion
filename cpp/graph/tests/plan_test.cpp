@@ -1320,7 +1320,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
                      "today 2d with ids 3edc7531b72b9af3 d4df78110947fdb2",
-                     "today 3d at one step with ids 0529345d17f1e2df 30f5ff9f93de4156",
+                     "today 3d at one step with ids 1bf1414697dd5473 2f825981cccd9510",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
   // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
@@ -1328,7 +1328,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
 // plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "4cdba786654b959e");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "2005080a33c6a6ae");
 }
 
 // A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
@@ -1616,10 +1616,10 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `abreast_bytes` joined the tuning the same way.
   // `engine.view3d`'s stored view without its depth is another form of the registry (its part moved).
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view 1547400e6241f657 key 1547400eab33b9b7a4681a60c57b364c 49dfa3ab5efa9ca4",
-                     "today 3d at eight steps c29eef332ae15c8f key c29eef33ab33b9b7a4681a60c57b364c 4cdba786654b959e",
-                     "partial repeat afd99156a836a0b5 key afd99156ab33b9b7a4681a60c57b364c ba4a1a267be2d654",
-                     "other frames, still 373907566b37022b key 373907563f4f26fda4681a60f848a93c 839c7032862f8dd7",
+                     "moving overlay, one view 0aaefb35e6a2472f key 0aaefb35f5002531a4681a60767178dd 30be879c0d88fc7f",
+                     "today 3d at eight steps f90e00e8d4f4929b key f90e00e8f5002531a4681a60767178dd 2005080a33c6a6ae",
+                     "partial repeat 83a715f1eda5192d key 83a715f1f5002531a4681a60767178dd 963440574792f343",
+                     "other frames, still 373907566b37022b key 373907565368d06ea4681a60f848a93c 839c7032862f8dd7",
                  }));
 }
 

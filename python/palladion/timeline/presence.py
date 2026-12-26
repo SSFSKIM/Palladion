@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from functools import cmp_to_key, reduce
 from operator import mul
 
-from palladion.core import Camera, Morph, Node, Surface, object_of
+from palladion.core import Camera, Density, Morph, Node, Surface, object_of
 from palladion.core import rigs
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
@@ -1682,8 +1682,8 @@ class PresenceMixin:
         the build's solve where the compile can read one, else the one the tree proves; a
         step whose frame neither gives keeps its instant (`canonical`). `skip_equal` leaves
         out a number equal to the value before it."""
-        if prop == "paint_rank" and isinstance(n, FrameFinish):
-            return  # it is the whole picture's, and is painted nowhere among the rest
+        if isinstance(n, FrameFinish):  # it stands among the others and is not painted
+            return
         two = getattr(type(n), prop).components == 2  # a tracker's
         setattr(n, prop, (base, 0.0) if two else base)
         frames = self._rank_frames([ev for ev, _ in steps])
@@ -2447,11 +2447,11 @@ def _changes(target, memo: dict) -> bool:
 
 
 def _materials(nodes) -> list:
-    """The shaders that surfaces among `nodes` are made of, those that paths among them are painted with, and what a camera's roll
+    """The shaders that surfaces among `nodes` are made of and that draw things in space, those that paths among them are painted with, and what a camera's roll
     is found by (`Upright`)."""
     from palladion.core import Shader
 
-    worn = [n.shader for n in nodes if isinstance(n, Surface) and n.shader is not None]
+    worn = [n.shader for n in nodes if isinstance(n, (Surface, Density)) and n.shader is not None]
     return worn + [u.node for n in nodes for u in (getattr(n, "fill_paint", None), getattr(n, "stroke_paint", None))
                    if u is not None and isinstance(u.node, Shader)] + [
         x for n in nodes if isinstance(n, Camera) and n.upright is not None for x in n.upright.nodes()]
