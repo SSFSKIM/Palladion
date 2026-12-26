@@ -142,33 +142,34 @@ struct Cut {
     }
   }
 
-  size_t all_runs() const {  // with those that let groups through
-    size_t out = runs.size();
-    for (size_t k = 0; k < s.groups.size(); ++k)
-      if (laid[k]) out += size_t(s.groups[k].clipped) + (s.groups[k].mask != schema::MaskKind::None);
-    return out;
-  }
-
-  void leave(size_t group) {  // and those in it
-    for (size_t k = group; k < s.groups.size() && s.groups[k].first < s.groups[group].last; ++k) laid[k] = 0;
+  size_t mattes(size_t group) const { return size_t(s.groups[group].clipped) + (s.groups[group].mask != schema::MaskKind::None); }
+  // Those that begin before draw `end` are drawn. Whether any was laid.
+  bool leave(size_t end) {
+    bool any = false;
+    for (size_t k = 0; k < s.groups.size() && s.groups[k].first < end; ++k) any = any || laid[k], laid[k] = 0;
+    return any;
   }
 
   void find() {
     find_groups();
     for (;;) {
-      find_draws();
-      const auto below = std::ranges::find_if(s.groups, [&](const scene::DrawGroup& g) { return laid[size_t(&g - s.groups.data())] && g.first < bar; });
-      if (below != s.groups.end()) {
-        leave(size_t(below - s.groups.begin()));
-        continue;
-      }
+      do find_draws();
+      while (leave(bar));
       find_runs();
-      if (all_runs() <= kMostRuns) return;
-      const auto lowest = std::ranges::find(laid, 1);
-      if (lowest == laid.end()) break;
-      leave(size_t(lowest - laid.begin()));
+      size_t all = runs.size();  // with those that let groups through
+      for (size_t k = 0; k < s.groups.size(); ++k) all += laid[k] ? mattes(k) : 0;
+      if (all <= kMostRuns) return;
+      // From the front, up to the piece that takes the last: what lies below is one run with it, and in no group.
+      size_t taken = 0, deep = 0, outer = 0, run = runs.size();
+      for (auto p = pieces.rbegin(); taken < kMostRuns; ++p) {
+        if (p->kind == LayerStack::Piece::Run) --run, ++taken;
+        else if (p->kind == LayerStack::Piece::Start) --deep;
+        else if (taken += mattes(p->at); deep++ == 0) outer = p->at;
+      }
+      if (leave(deep ? s.groups[outer].last : runs[run].last)) continue;
+      bar = runs[run].last, find_runs();
+      return;
     }
-    bar = runs[runs.size() - kMostRuns].last, find_runs();
   }
 };
 
@@ -307,13 +308,14 @@ Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int w
       const auto close = [](Level& l) {
         if (l.left == 0 && l.points == std::array<float, 4>{}) l.open = 0;
       };
-      std::vector<Level> levels(1);
+      std::array<Level, kMostLaid + 1> levels;
+      size_t deep = 0;
       size_t next = stack.pieces.size();
       for (size_t j = stack.paints.size();; --j) {
         for (; next && stack.pieces[next - 1].at == j; --next) {
           const LayerStack::Piece& p = stack.pieces[next - 1];
           if (p.kind == LayerStack::Piece::Run) {
-            Level& l = levels.back();
+            Level& l = levels[deep];
             if (!(l.open > 0)) continue;
             const auto v = shown(p.run);
             for (size_t k = 0; k < 3; ++k) l.color[k] += l.left * v[k];
@@ -321,7 +323,7 @@ Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int w
             for (size_t k = 0; k < 4; ++k) l.points[k] *= 1.f - v[4 + k];
             close(l);
           } else if (p.kind == LayerStack::Piece::End) {
-            Level in;
+            Level& in = levels[++deep] = {};
             in.seen = p.fade, in.let.fill(p.fade);
             for (const auto& by : {p.clip, p.mask}) {
               if (!by) continue;
@@ -331,11 +333,9 @@ Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int w
               in.seen *= light ? lit : v[3];
               for (size_t k = 0; k < 4; ++k) in.let[k] *= light ? lit : v[4 + k];
             }
-            levels.push_back(in);
           } else {
-            const Level in = levels.back();
-            levels.pop_back();
-            Level& l = levels.back();
+            const Level& in = levels[deep--];
+            Level& l = levels[deep];
             for (size_t k = 0; k < 3; ++k) l.color[k] += l.left * (std::min(in.color[k], 1.f) * in.seen);
             l.left *= 1.f - (1.f - in.left) * in.seen;
             for (size_t k = 0; k < 4; ++k) l.points[k] *= 1.f - (1.f - in.points[k] * in.open) * in.let[k];
@@ -343,7 +343,7 @@ Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int w
           }
         }
         if (!j) break;
-        Level& l = levels.back();
+        Level& l = levels[deep];
         if (!(l.open > 0)) continue;
         const Paint& p = stack.paints[j - 1];
         const auto v = stack.pictures[p.gradient].layer->at(int(x), int(y));

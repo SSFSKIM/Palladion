@@ -98,7 +98,9 @@ struct StepLayers {
 // A group with layers among its draws is laid too, as a picture of its own: from the front again, up to its start, and then
 // what a clip, a mask and its fade let through of it goes on what is over it. The clip's shape and what the mask holds are
 // runs of their own, that lie nowhere. Not laid, and so within a run whole, is one that blends otherwise than normally, one
-// that holds a draw or a group that does, a clip that would cut each draw, and what lies more than kMostLaid deep.
+// that holds a draw or a group that does, a clip that would cut each draw, and what lies more than kMostLaid deep. Of two
+// edges that meet in a pixel, of a clip, a mask and what they let through, each counts by itself, as between a layer and
+// what lies on it, where draws of one run share their places in the pixel; and a mask by light counts the same all over it.
 inline constexpr uint32_t kMostRuns = 8, kMostLaid = 2;
 struct LayerStack {
   // What lies between the layers, the lowest first: a run, or where a group starts or ends.

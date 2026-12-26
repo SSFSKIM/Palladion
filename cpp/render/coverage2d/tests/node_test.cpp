@@ -484,6 +484,17 @@ TEST(CoverageNode, AStepWithKeptLayersIsLaidOfItsRuns) {
   for (uint32_t i = 0; i < kMostRuns; ++i) lowest.under.push_back(i), lowest.draws.push_back(i ? 1 : 5);
   lowest.layers = kMostRuns;
   EXPECT_EQ(found(many), lowest);
+  // Of many groups the front ones are laid, as far as runs go: here a run and a mask each.
+  many.clear();
+  std::vector<scene::DrawGroup> shots;
+  for (uint32_t i = 0; i < 40; ++i) {
+    shots.push_back({.first = 3 * i, .last = 3 * i + 3, .mask_first = 3 * i + 2, .mask = schema::MaskKind::Alpha});
+    many.push_back(over), many.push_back(one), many.push_back(one);
+  }
+  const Found front = found(many, shots);
+  EXPECT_EQ(front.layers, 3u);
+  EXPECT_EQ(front.ends, 6u);
+  EXPECT_EQ(front.under, (std::vector<uint32_t>{0, 1, 2, 3}));
 }
 
 // Of layers that would take more than a frame's share of memory the largest are drawn in the frame, whoever drew before.
