@@ -44,7 +44,7 @@ from .pose import Controls, Pose
 from .posed import Posed
 from .reads import Pair, by_itself, now, write
 from .sees import Sees
-from .sheet import Sheet, in_reach, lying
+from .sheet import Sheet, in_reach
 from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, hanging
 from .skin import Added
 from .spring import Spring, following
@@ -180,7 +180,7 @@ class Rig(Sees):
 
         `on`: what it can lie on, by itself the figure's own body, head and arms: names of its parts, joints and chains, and any other object, `on=["head", "coat", cushion]`. It lies on what
         faces up of it. What it lay before as it was drawn, a scarf before the chest, it isn't held by until it has been off it once. `ground`: how high the floor is; True: where the
-        figure's soles are as the film begins; False: none. `rub`: how much it takes to pull it along, 0 slides, 1.5 is wool on hair; `limp`: how far it hangs there by its whole weight, 1 as cloth
+        figure's soles are as the film begins; False: none. `rub`: how much it takes to pull it along, 0 slides, .4 is hair, 1.5 wool on hair; `limp`: how far it hangs there by its whole weight, 1 as cloth
         and rope, 0 as a tail that keeps its bend; `thick`: how far from its middle it lies on things, as wide as it is drawn unless given."""
         family = set(map(id, self.get_family()))
         # A copy of the figure lies on its own parts, and on the same other things.
