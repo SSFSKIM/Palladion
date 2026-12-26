@@ -1,6 +1,6 @@
 # Light through a window, behind leaves, into a hollow: what an author writes (C2)
 
-Child of `C2`, beside `2026-12-24-c2-light-authoring.md` (the words of a lamp) and `2026-12-24-c2-form-light-design.md` (the engine). Written by `C2-shapes-svg`, 2026-12-26, before it is built. The engine's half is `C2-rigs`' branch `c2/own-shadows`: a flat thing takes a lamp's light by its picture (`FormCaster.picture`).
+Child of `C2`, beside `2026-12-24-c2-light-authoring.md` (the words of a lamp) and `2026-12-24-c2-form-light-design.md` (the engine). Written by `C2-shapes-svg`, 2026-12-26, before it was built; built the same day on `c2/light-through`, and brought up to that. The engine's half is `C2-rigs`' branch `c2/own-shadows`: a flat thing takes a lamp's light by its picture (`FormCaster.picture`).
 
 ## Purpose
 
@@ -50,16 +50,18 @@ pot.set_light(flame, form={"#3a2418": P.Hollow(1.2)})       # the dark ellipse i
 - What is left of a lamp's light in the dark part is nothing: the shade's own light and the other lamps are what one sees there. A shadow of `set_light(shadow=.9)` is another thing, and unchanged.
 - `P.Lamp` for solids will have the same two words with the same meaning (3d-light's lamps cast a real one's shadow already, and what is given here is the one that isn't in the scene).
 
-**`P.Flat(height=0)`** is the form of a wall, a floor, a sheet of paper: level, so high over the picture or behind it. Without it a rectangle swells like a cushion, and the light through a window lies on it as on one.
+**`P.Flat(height=0)`** is the form of a wall, a floor, a sheet of paper: level, so high over the picture or behind it. Without it a rectangle swells like a cushion, and the light through a window lies on it as on one. Its borders are calm unless its stuff is said: brush marks are as large as what they are on, and a wall's would tear up what falls on it. A wall that is lit in one group with what stands before it is no part of that body.
 
 **`P.Hollow(depth)`** is the form of an opening: what is drawn goes in there, so deep, with a floor that is round. Two things follow from the depth and the opening's half width `w`, and nothing is typed for them:
 
 - its rim throws its shadow into it, from the side of each lamp (its own outline turned over, `depth` above the floor);
-- light from all round, and a lamp's as far as it is a broad one, comes in only through the opening: `w^2 / (w^2 + depth^2)` of it reaches the middle of the floor. That takes the place of a number an author would guess for `set_light(share=)`, which overrules it.
+- light from all round, and a lamp's as far as it is a broad one, comes in only through the opening: `w^2 / (w^2 + depth^2)` of it reaches the middle of a round one's floor, and for any other shape what the opening is of all that the place there looks out on. That takes the place of a number an author would guess for `set_light(share=)`, which counts instead where it is said.
 
-What lies wholly on a hollow and is drawn after it in the same drawing is in it, and takes both from it: a tongue in a mouth. A face's own mouth is a hollow by itself, and the three numbers it has now (.4, .5 and .7 of the light for its inside, tongue and teeth) go if the depth gives as good a picture.
+What lies wholly on a hollow and is drawn after it in the same drawing is in it, and takes both from it.
 
-**A thing that capsules can't hold** needs no word. A part or what `casts=` names throws its shadow by up to eight capsules in its outline. Where these leave more than a little of it bare, or fill what is open in it, as with a fern, a railing, a hand with spread fingers or a wheel, it throws its own picture instead.
+**A mouth.** Tried on a laughing head under a lamp that goes round it: the lips' shadow alone leaves the inside too light when the lamp looks into the mouth, and the shares alone (.4, .5, .7 for the inside, the tongue and the teeth) leave out the shadow that the lower lip throws on the tongue. So the shares stay the numbers that are said, and the depth follows from each by the formula above turned round, by half of how wide the mouth opens: each part takes the lips' shadow from that high. Not in a drawing seen from the side, where the mouth is open to the front.
+
+**A thing that capsules can't hold** needs no word. A part or what `casts=` names throws its shadow by up to eight capsules in its outline. Where these leave more than a little of it bare, or fill what is open in it, as with a fern, a railing, a hand with spread fingers or a wheel, it throws its own picture instead: where the capsules differ from it by more than .35 of its area (a triangle's by .23, a hand's with its fingers spread by .4, a fern's by .8). It lies .04 of its size over what is under it. A limb of a figure keeps its capsules, since they bend with it.
 
 ## Not in the first build
 
