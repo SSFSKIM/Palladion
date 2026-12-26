@@ -14,9 +14,37 @@ Recommended as the form at every level. The faster one beside it is the same wit
 
 ## How far from the exact picture
 
-@@STILLS@@
+One frame of each scene at 960 × 540, on the body alone, averaged over 9 × 9 pixels: the distance in OKLab × 100 (1 is about what an eye tells side by side). Shares from the *first* pose of the film, as a build makes them, not from the pose drawn. The last column is two halves of the exact picture against each other: below about half of it nothing can be told.
 
-@@MOTION@@
+| Scene | today: no inside | screen spread | nothing kept (`bare`) | **the form** | exact halves |
+|---|---|---|---|---|---|
+| `face`: her face by a candle, curls' shadows | 2.00 | 1.74 | 1.68 | **.38** | .07 |
+| the same at 1920 × 1080 | 2.14 | | | **.42** | .10 |
+| `hand@cut`: fingers before a flame | 36.8 | 35.5 | 17.2 | **.38** | .19 |
+| `tip`: a fingertip that fills the picture | 5.5 | 4.1 | 3.9 | **.25** | .07 |
+| `candle`: lit by its own flame | 30.2 | 19.6 | 20.9 | **.45** | .28 |
+| `jade`: a carved dragon, sun from behind | 12.0 | 10.7 | 8.2 | **.53** | .10 |
+| `marble`: a bust and a block, hard sun | 1.33 | .74 | .73 | **.16** | .05 |
+| `leaf`: blades .33 mm thick, sun behind | 21.1 | 21.1 | .57 | **.22** | .06 |
+| `tissue`: folds with vessels in them | 6.6 | 5.2 | 4.0 | **.48** | .06 |
+| `fish`: fins, bones, bent by swimming | 14.6 | 14.4 | 2.5 | **.41** | .04 |
+| `grapes`: 100 copies of one | 6.1 | 4.7 | 4.7 | **.19** | .07 |
+
+By eye, at normal size: I could not tell the form from the exact picture in any of the ten. Enlarged two to four times one finds: ribs that lie deeper under a fish's skin are missing (the outer ones and the spine are there), the edge of a hair's shadow on skin is a trace too soft in green and blue, marble's folds (eyes, the corner of the mouth) are a trace too bright, and the lashes' line at the eyelid.
+
+**In motion**, 24 frames a second, 32 to 48 frames, 9 × 9 pixels. How much the *error* changes from a frame to the next says whether something shimmers; beside it how much the exact light itself changes there.
+
+| Film | error, mean | its worst frame | the error's change: mean, 99th | the exact light's own change: mean, 99th |
+|---|---|---|---|---|
+| `face`, she turns and acts | .37 | .39 | .23, 1.4 | 1.93, 11.2 |
+| `hand@cut`, the fingers move | .62 | .91 | .31, 1.4 | 1.98, 12.3 |
+| `tip` | .41 | 1.00 | .28, 1.3 | 2.69, 21.1 |
+| `candle`, the flame flickers | 1.25 | 1.30 | .17, 1.2 | .46, 1.7 |
+| `tissue`, a lamp and the camera move | .51 | .53 | .11, .65 | .54, 5.3 |
+| `marble`, wires' shadows swing over it | .19 | .20 | .07, 1.2 | .14, 1.3 |
+| `leaf`, one sways, its shadow crosses the others | .20 | .20 | .04, .33 | .27, 2.2 |
+
+The exact films have 512 ways a pixel, so part of the first three columns is *their* grain (all of it for the candle's foot and much of the hand's). I looked at each as a time slice, one line of pixels through all frames, and at single frames: no flicker, no steps as a shadow passes over places, no crawling. Jade, fish and grapes were filmed with an earlier number of entries only (.79, .36, .30, no shimmer either). The first five films were drawn before the last change to the corners' factors.
 
 ## Cost
 
@@ -32,8 +60,8 @@ Recommended as the form at every level. The faster one beside it is the same wit
    - all scaled up together when they would be more than 16,384.
    Each place gets 8 **spots** in its area, as far from each other as they go, where the lamps will be asked.
 2. **Groups.** Four coarser levels, each about a sixth of the one below (`Kept.level`); every group has a parent and an area.
-3. **Shares.** From each place's spots, walks as defined (in by the cosine, van de Hulst's albedo from the place's colour, out where they meet the surface), each ending at the place nearest to its end that faces the same way. That gives a row of weights by colour. The row is told by at most 256 entries: it starts with the coarsest groups and opens, again and again, the one that is told worst (`thin`). A group's light is the mean over its area, so what is told wrong is how far its members' weights are from their areas. *The number of entries matters more than the number of walks:* with 96 the shaded side of a backlit hand was too bright (.85; the near side of a group sends the most, and there it is often the darkest), with 256 it is .31.
-4. **What comes out, finer than the places.** Rims, folds and what lies just under the skin are finer than the places on the side where light comes *out*, where no fine light tells of them. So at the mesh's own corners (no nearer than `r`/2.5) 8,192 more walks count how much comes from near and how much from far (`1 − e^(−(d/D)²)`, `D` = 1.5 `ℓ` + `r`), and each corner keeps two factors by colour: its own number over what the picture would read there from the places (`relief` in [`ways.py`](ways.py)). A nail's rim, knuckles and a fish's bones come back by this. Numbers from walks are drawn to their neighbours' mean by as much as chance explains their difference (`sure`).
+3. **Shares.** From each place's spots, walks as defined (in by the cosine, van de Hulst's albedo from the place's colour, out where they meet the surface), each ending at the place nearest to its end that faces the same way. That gives a row of weights by colour. The row is told by at most 256 entries: it starts with the coarsest groups and opens, again and again, the one that is told worst (`thin`). A group's light is the mean over its area, so what is told wrong is how far its members' weights are from their areas. *The number of entries matters more than the number of walks:* with 96 the shaded side of a backlit hand was too bright (.85 off; the near side of a group sends the most, and there it is often the darkest), with 256 it is .38 off. A group's size over its distance counts as well (`+ .3 · part · (size/distance)²`), however even its shares are: half of it may lie in shadow, as a leaf's far side does. 384 million walks a body, shared among its places.
+4. **What comes out, finer than the places.** Rims, folds and what lies just under the skin are finer than the places on the side where light comes *out*, where no fine light tells of them. So at the mesh's own corners (no nearer than `r`/2.5) 8,192 more walks count how much comes from near and how much from far (`1 − e^(−(d/D)²)`, `D` = 1.5 `ℓ` + `r`; what comes from a side that faces away is far), measured from where the walk begins, and each corner keeps two factors by colour: its own number over what the picture would read there from the *places' own walks of the same kind* (not from their rows, whose groups would put their own error into it) (`relief` in [`ways.py`](ways.py)). A nail's rim, knuckles and a fish's bones come back by this. Numbers from walks are drawn to their neighbours' mean by as much as chance explains their difference (`sure`).
 
 Everything here is at rest and depends on the shape, the inside and, for the distances, on the cameras. It is keyed by those, so a film that is drawn again finds it.
 
@@ -55,10 +83,10 @@ Why the fine part is a difference: the kept light already holds everything wide.
 
 ### What depends on what
 
-- **A body that bends** (points move, triangles stay): shares stay as found at rest. A face that acts for two seconds, a hand that closes, a fish that swims: @@BEND@@. Areas that stretch 2 : 1 are within that.
+- **A body that bends** (points move, triangles stay): shares stay as found at rest. A face that acts for two seconds, a hand that closes, a fish that swims: shares from the first pose instead of the drawn one cost .06 to .20 on a face (.33 → .39 to .53, with an earlier number of entries), .07 on a fish, and nothing that can be measured on a hand (.87 and .85).. Areas that stretch 2 : 1 are within that.
 - **A body that changes its shape altogether** (melts, grows, swells): find shares at a few times and take the mean of what comes out by time, `B = (1−u) B_a + u B_b`; the places are the same ones, so this costs a second exchange and nothing else. @@MELT@@ The build's rule: compare the straight way through the body at the places (one ray in) with that at rest; where the median over `ℓ` has changed by more than a third, add a time. A body that grows evenly, by its matrix, needs none of it: the way grows along.
 - **A mesh given anew in each frame** (liquids, marching cubes) has no triangles that stay, so nothing can be kept. It is drawn by steps 4 and 5 alone with the found light in place of the difference (way `bare` in `ways.py`). That is right for a leaf and wrong for a candle (table above). So the build says by a word that such a body is told without what comes from its hidden sides, and doesn't refuse.
-- **Which space.** Everything at build (places, distances, walks, `Matter`'s places) is in metres in the space the body was *made* in, `at_rest` of its surface: an SDK solid is a unit mesh that its node stretches, an imported model many parts under one scale. In a frame the places go through the surface's matrix or its points like any vertex, and a way is longer in the scene by `|det(M · at_rest⁻¹)|^(1/3)`: that factor goes on `ℓ` in steps 4 and 5, and the shares need nothing, since they are parts of light and have no length. A body stretched unevenly by its matrix is one that changes its shape (above).
+- **Which space.** Everything at build (places, distances, walks, `Matter`'s places) is in metres in the space the body was *made* in: `RestSize · (at_rest · place)` of its surface, since an SDK solid is a unit mesh that its node stretches and an imported model many parts under one scale. A `RestSize` that changes in time is a change of shape, on all three axes alike too: a larger body of the same stuff lets less through. In a frame the places go through the surface's matrix or its points like any vertex, and a way is longer in the scene by `|det(M · (RestSize · at_rest)⁻¹)|^(1/3)`, `M` from the surface's own space: that factor goes on `ℓ` in steps 4 and 5, and the shares need nothing, since they are parts of light and have no length. A body stretched unevenly by its matrix is one that changes its shape (above).
 - **A body in several surfaces** that share one `Inside` (a face and its scalp, a hull and its caps) is ONE closed body: the walks meet all their triangles, go out through any, and the places, rows and factors number through all. In `kept.slang` that is one list of triangles for the body and, for each, the surface it is of.
 - **`Inside` that changes in time.** *Light of its own* only: shares stay, one more number a place at each time. *Colour or way*: shares at a few times as above, the times where the way has changed by a third or the albedo's distance from 1 by a third, at most eight; a body that asks for more is refused by name (`inside changes too fast to find its light`). Not run.
 - **`Inside` by place** (`Matter`, the one road for it). The definition takes the numbers of `x`, the seen place, for the whole way; the shares do so too, with each place's own numbers, and a pixel's texture multiplies at the end. With a shader for places, the walks ask `Matter` where the way *is*: fly by the greatest density in the body and at each stop count a meeting with probability density/greatest (delta tracking). It costs nothing in a frame, since the shares hold it; at build it is one call of `Matter` a stop, so the build's walks take as much longer as that function takes beside a ray (not measured). Take it whenever the inside has a shader of places: rust in wax or a dark core in jade is not seen otherwise. The fine part and the other side keep the numbers of `x`.

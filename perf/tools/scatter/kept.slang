@@ -19,9 +19,11 @@ uint nearestPlace(float3 rest, float3 n, uint first, float side, uint m, uint ce
 #ifdef BUILD
 RWStructuredBuffer<uint> acc;        // places of this batch x places x 3, in 1 / a.x
 RWStructuredBuffer<uint> lost;
+#define LANES 64
 [shader("compute")][numthreads(64, 1, 1)]
 void csRows(uint3 id : SV_DispatchThreadID) {  // P.n walks from the place's spots; b.w: the thing; a.y first place, a.z how many places the thing has, a.w places in the batch
-    uint r = id.x; if (r >= uint(P.a.w)) return; uint i = uint(P.a.y) + r; Place pl = places[i]; Obj o = objs[pl.obj]; Rng q = start(i, 7, P.seed); float3 al = albedo(pl.colour, o.mfp.w); uint S = uint(P.b.z), N = uint(P.a.z), first = uint(o.pts.x);
+    uint r = id.x / LANES; if (r >= uint(P.a.w)) return; uint i = uint(P.a.y) + r;  // many threads a place: a dispatch of 256 threads alone would leave the card nearly idle
+    Place pl = places[i]; Obj o = objs[pl.obj]; Rng q = start(i, 7 + id.x % LANES * 64, P.seed); float3 al = albedo(pl.colour, o.mfp.w); uint S = uint(P.b.z), N = uint(P.a.z), first = uint(o.pts.x);
     for (uint k = 0; k < P.n; ++k) {
         uint4 sp = spotsAt[i * S + (k + P.pass) % S]; Spot y = spot(sp.x, asfloat(sp.yz)); Exit e = walk(pl.obj, o, y.p, y.g, y.n, al, q); if (!e.ok) { InterlockedAdd(lost[0], 1); continue; }
         Spot x = spot(e.tri, e.bary); float3 a = R[F[e.tri].x], g = normalize(cross(R[F[e.tri].y] - a, R[F[e.tri].z] - a)); uint j = nearestPlace(x.rest, g, first, P.b.x, uint(P.b.y), uint(o.pts.w)); if (j == 0xffffffff) { InterlockedAdd(lost[0], 1); continue; }
