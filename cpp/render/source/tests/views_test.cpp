@@ -435,7 +435,7 @@ TEST_P(Views, AnotherScenesPackageIsShownAsItsOwnFilmShowsIt) {
   ASSERT_NO_FATAL_FAILURE(draw({own}, {}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, itself));
   const Workers full = around(1), part = around(.5);
   ASSERT_NO_FATAL_FAILURE(draw({full}, {}, [&](const Blur& b) { return std::vector{described(full, 0, b)}; }, shown));
-  EXPECT_EQ(apart(itself.at(0), shown.at(0), 0), "");
+  EXPECT_EQ(apart(itself.at(0), shown.at(0), 1), "");  // it is rounded once more on its way
   ASSERT_NO_FATAL_FAILURE(draw({own}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, half));
   ASSERT_NO_FATAL_FAILURE(draw({part}, {}, [&](const Blur& b) { return std::vector{described(part, 0, b)}; }, small));
   Picture middle;
