@@ -511,7 +511,9 @@ class PaintScenes {
       scene::View view;
       view.frame_size = {640, 400};
       db.view(view);
-      db.overlay_step(std::move(all));
+      scene::DrawGroup fade;  // only a step with a group is laid tile by tile from all of its paints together
+      fade.last = uint32_t(all.size()), fade.first = 1, fade.opacity = .9f;
+      db.overlay_step(std::move(all), std::nullopt, std::nullopt, {fade});
       out.push_back({"pools of light", db.finish(), 640, 400});
     }
     // What pixels 0, 4, 8, 12 and 16 of a tile do not show: stripes of as many pixels, and what ramps come to on one another.
@@ -537,7 +539,9 @@ class PaintScenes {
       scene::View view;
       view.frame_size = {96, 64};
       db.view(view);
-      db.overlay_step(std::move(all));
+      scene::DrawGroup fade;
+      fade.last = uint32_t(all.size()), fade.first = 0, fade.opacity = .9f;
+      db.overlay_step(std::move(all), std::nullopt, std::nullopt, {fade});
       out.push_back({ramps ? "ramps on one another" : "stripes of four pixels", db.finish(), 96, 64});
     }
     {  // forms and solids, and no paint but these; whole tiles lie in a form

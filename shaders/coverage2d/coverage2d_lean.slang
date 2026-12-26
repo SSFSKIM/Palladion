@@ -46,8 +46,9 @@ bool mayBeSoft(Row row) {
         return all(turn <= 0.5f);
     }
     const float reach = asfloat((what & 15u) == PAINT_RADIAL ? g.paints[row.more() + PLACE_REACH] : row.more());
-    const float2 list = asfloat(*(uint2*)(g.paints + (row.at() + LIST_NARROW)));
-    return 32.0f * reach <= list.x || (8.0f * reach <= list.x && 2.0f * reach * list.y <= 0.00048828125f);
+    uint* list = g.paints + row.at();
+    const float narrow = asfloat(list[LIST_NARROW]);
+    return 32.0f * reach <= narrow || (8.0f * reach <= narrow && 2.0f * reach * asfloat(list[LIST_BEND]) <= 0.00048828125f);
 }
 
 // The texel rows of an image that a tile sees: two stretches of the copy where a border of what repeats lies in the tile.
