@@ -51,6 +51,15 @@ class Image(NamedTuple):
     alpha: bool = False
 
 
+class Inside(NamedTuple):
+    """Of a material that light goes through (KHR_materials_transmission, _volume and _ior), what is behind its faces."""
+
+    ior: float
+    thick: float  # about how many metres; 0 of one sheet that stands for a wall
+    tint: tuple  # linear, what white light has become `after` so many metres
+    after: float  # infinite where nothing is lost on the way
+
+
 class Material(NamedTuple):
     name: str | None = None
     color: tuple = (1.0, 1.0, 1.0)  # linear
@@ -62,6 +71,7 @@ class Material(NamedTuple):
     images: tuple = ()
     uv_sets: tuple = ()  # the numbers of the coordinates they lie by
     cut: float = 0.0  # the alpha of the colour's image under which it has holes
+    inside: Inside | None = None  # it is clear, and `color` is what its faces do to light that goes through
 
 
 class Piece(NamedTuple):
@@ -698,10 +708,11 @@ class _File:
                 image = self._image(self._dict(holder, slot, at), kind, f"{at}.{slot}", uv_sets, called)
                 if image is not None:
                     images.append(image._replace(alpha=kind == "color" and mode == "BLEND"))
+        inside = self._inside(pbr, ext, images, called, at)
         for x in ext:
-            if not isinstance(ext[x], dict):
-                raise GltfError(f"{at}.extensions.{x} is not an object")
             kind = x.removeprefix("KHR_materials_")
+            if kind in ("transmission", "volume") or kind == "ior" and inside is not None:
+                continue  # a volume that no light gets into is not seen
             if kind in _LAYERS:
                 amount, given, none = _LAYERS[kind]
                 found = (self._numbers(ext[x], amount, 3, given, at) if isinstance(given, tuple)
@@ -737,8 +748,59 @@ class _File:
                        held(self._number(pbr, "roughnessFactor", 1.0, at)),
                        tuple(max(0.0, c * strength) for c in light),
                        m.get("doubleSided") is True, tuple(images), tuple(uv_sets), cut)
+        if inside is not None:
+            out = self._clear(out, inside, called)
         self._materials[key] = out
         return out
+
+    def _inside(self, pbr: dict, ext: dict, images: list, called: str, at: str) -> Inside | None:
+        """What a material's extensions say of the light that goes through it; None where nothing, or little, does. One that lets
+        half of it through or more is taken for clear, as a solid is clear or matte."""
+        for x in ext:
+            if not isinstance(ext[x], dict):
+                raise GltfError(f"{at}.extensions.{x} is not an object")
+        through, volume, bends = (ext.get(f"KHR_materials_{x}", {}) for x in ("transmission", "volume", "ior"))
+        amount = min(max(self._number(through, "transmissionFactor", 0.0, at), 0.0), 1.0)
+        if "transmission" in self.without or not amount:
+            return None
+        if "transmissionTexture" in through and "textures" not in self.without:
+            worn = self._image(self._dict(through, "transmissionTexture", at), "transmission", f"{at}.extensions.KHR_materials_transmission", [], called)
+            amount *= 1.0 if worn is None else float(worn.pixels[..., 0].mean()) / 255
+        # Light goes into no metal, and one that is said by an image is taken by its mean.
+        metal = self._number(pbr, "metallicFactor", 1.0, at)
+        for image in images:
+            if image.kind == "metal_rough":
+                metal *= float(image.pixels[..., 2].mean()) / 255
+        if "metallicRoughnessTexture" in pbr and not any(i.kind == "metal_rough" for i in images):
+            metal = 0.0
+        if metal >= 0.5:
+            return None
+        if amount < 0.5:
+            self._note(self.left, "slightly clear materials", called)
+            return None
+        if amount < 0.98:
+            self._note(self.left, "partly clear materials", called)
+        thick = max(self._number(volume, "thicknessFactor", 0.0, at), 0.0)
+        after = self._number(volume, "attenuationDistance", math.inf, at) if "attenuationDistance" in volume else math.inf
+        if not after > 0:
+            raise GltfError(f"{at}.extensions.KHR_materials_volume.attenuationDistance is {after:g}, and a way is longer than 0")
+        ior = self._number(bends, "ior", 1.5, at)
+        return Inside(min(max(ior, 1.0), 4.0) if ior else 1.5, thick,
+                      tuple(min(max(c, 0.0), 1.0) for c in self._numbers(volume, "attenuationColor", 3, (1, 1, 1), at)), after)
+
+    def _clear(self, m: Material, inside: Inside, called: str) -> Material:
+        """`m` as a clear solid's, which has one colour and one roughness all over: the means of its images."""
+        from palladion.core.lighting import mean_light
+
+        color, rough = m.color, m.roughness
+        for image in m.images:
+            if image.kind == "color":
+                color = tuple(float(c * k) for c, k in zip(color, mean_light(image.pixels, False), strict=True))
+            elif image.kind == "metal_rough":
+                rough *= float(image.pixels[..., 1].mean()) / 255
+        if m.images or any(m.emission):
+            self._note(self.left, "images and light of their own on clear materials", called)
+        return m._replace(color=color, roughness=rough, metalness=0.0, emission=(0.0, 0.0, 0.0), images=(), uv_sets=(), cut=0.0, inside=inside)
 
     def _image(self, use: dict, kind: str, at: str, uv_sets: list, called: str) -> Image | None:
         """What a material's texture puts on it; None for one that is not read, which `lacks` then names."""

@@ -27,6 +27,8 @@ from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, WHITE
 
 from . import shapes
+from .clear import ROUGHNESS, ClearParts, clear_of
+from .clear import refuse as refuse_clear
 from .coloring import SurfaceHandle, surface_look
 from .shapes import Shape
 
@@ -93,20 +95,28 @@ class _Closed(SurfaceHandle):
         return self
 
 
+def _inked(color, ink, clear):
+    """The colour a solid is given: the one stated, or `ink`, unless it is a clear one, which has none."""
+    return ink if color is None and clear is None else color
+
+
 class Solid(_Closed):
     """A mesh drawn moved, turned and stretched: what the solids below are. `color`, `roughness` and `metalness` are each one
     for all of it or an `ImagePaint`; `normal` and `occlusion` are images (`three_d/images.py`). `material` is a
-    `ShaderMaterial` in place of them all."""
+    `ShaderMaterial` in place of them all, and so is `clear`: `clear="glass"`, "water", "ice" or "ruby", or a `P.Clear`, makes it
+    a clear solid that bends what is seen through it. Where such solids lie in one another the smaller one rules: water in a
+    glass is a body that reaches a hair into the glass, and `clear="air"` is a bubble. A matte thing in water is a little
+    darker than in air, as in nature."""
 
     _closes = (False, False)
 
     def __init__(self, shape, *, place=(0., 0., 0.), turn=(0., 0., 0., 1.), size=(1., 1., 1.), color=None, default=BLUE,
-                 opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, material=None,
+                 opacity=None, metalness=0.0, roughness=ROUGHNESS, normal=None, occlusion=None, material=None, clear=None,
                  casts_shadows: bool = True, glow=None, key: str | None = None):
         what = type(self).__name__
         node = Surface(mesh=shape.mesh, uvs=shape.uvs, casts_shadows=casts_shadows, key=key, type_name=what.lstrip("_"))
         surface_look(node, what, material=material, color=color, default=default, metalness=metalness, roughness=roughness,
-                     normal=normal, occlusion=occlusion, closes=shape.closes)
+                     normal=normal, occlusion=occlusion, clear=clear, closes=shape.closes)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -134,8 +144,8 @@ def _even(n: int) -> int:
 class Dot3D(Sphere):
     """A small ball that marks a point of the scene."""
 
-    def __init__(self, point=C.ORIGIN, radius=0.08, color=WHITE, **kwargs):
-        super().__init__(point, radius, color=color, **kwargs)
+    def __init__(self, point=C.ORIGIN, radius=0.08, color=None, **kwargs):
+        super().__init__(point, radius, color=_inked(color, WHITE, kwargs.get("clear")), **kwargs)
 
 
 class Box(Solid):
@@ -259,7 +269,7 @@ class _Tip(_Rod):
     _GROWS = (True, True, True)
 
 
-class Solids(Owner):
+class Solids(ClearParts, Owner):
     """An object made of several solids: a reveal draws them on one after another, itself nothing."""
 
     def _has_own_points(self) -> bool:
@@ -270,12 +280,12 @@ class Line3D(_Rod):
     """A round rod from `start` to `end`, `thickness` its radius, as in Manim. Its ends may follow what moves:
     `Line3D(a.live.get_center(), b.live.get_center())`. `Create` draws it on."""
 
-    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, color=WHITE, *, resolution=None, **kwargs):
+    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, color=None, *, resolution=None, **kwargs):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
         a, _, turn, length, _ = _between(start, end, what)
         super().__init__(shapes.standing(shapes.cylinder, _sides(resolution, r, what)), place=a, turn=turn, size=(r, r, length),
-                         color=color, **kwargs)
+                         color=_inked(color, WHITE, kwargs.get("clear")), **kwargs)
 
     def get_start(self):
         return _end(self, 0.)
@@ -292,9 +302,9 @@ class Arrow3D(Solids):
     its base. Both ends may follow what moves; the cone keeps its size, but on an arrow shorter than two cones it
     shrinks with it. `arrow.rod` and `arrow.tip` are its parts."""
 
-    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, height=0.3, base_radius=0.08, color=WHITE, *,
+    def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, height=0.3, base_radius=0.08, color=None, *,
                  resolution=None, key: str | None = None, **kwargs):
-        what = type(self).__name__
+        what, color = type(self).__name__, _inked(color, WHITE, kwargs.get("clear"))
         r, h, w = (_size(v, what, n) for v, n in ((thickness, "thickness"), (height, "height"),
                                                   (base_radius, "base_radius")))
         a, b, turn, length, v = _between(start, end, what)
@@ -423,7 +433,8 @@ class Extrusion(Solid):
             shape = shapes.extruded(pieces, float(d) if r else 1.0, r, max(2, math.ceil(shapes.sides_for(r) / 4)) if r else 0)
         except ValueError as e:
             _refuse(f"{what}(outline=...): {e}")
-        super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d), color=ink if color is None else color,
+        super().__init__(shape, place=(*middle, z), size=(1.0, 1.0, 1.0 if r else d),
+                         color=_inked(color, ink, kwargs.get("clear")),
                          **kwargs)
 
 
@@ -434,7 +445,7 @@ class _Turned(Solid):
 class _Sweep(_Closed):
     """The side of a solid of revolution whose angle follows a value: a stretch of the profile without corners, turned."""
 
-    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, material, casts_shadows, key):
+    def __init__(self, arc, angle, n: int, color, opacity, metalness, roughness, material, clear, casts_shadows, key):
         def at(powers, t):
             out = powers[-1]
             for c in powers[-2::-1]:
@@ -444,7 +455,7 @@ class _Sweep(_Closed):
         node = Surface(lambda u, v: (mul(at(arc.x, v), X.cos(u * angle)), mul(at(arc.x, v), X.sin(u * angle)), at(arc.y, v)),
                        u_range=(0, 1), v_range=(-1, 1), samples=(n + 1, arc.sides + 1), casts_shadows=casts_shadows,
                        key=key, type_name="Sweep")
-        surface_look(node, "SolidOfRevolution", material=material, color=color, default=BLUE, metalness=metalness, roughness=roughness)
+        surface_look(node, "SolidOfRevolution", material=material, color=color, default=BLUE, metalness=metalness, roughness=roughness, clear=clear)
         if opacity is not None:
             node.opacity = opacity
             _see_through(node, opacity)
@@ -462,7 +473,7 @@ class SolidOfRevolution(Solids):
     another."""
 
     def __init__(self, profile, axis=C.OUT, angle=C.TAU, *, about_point=C.ORIGIN, color=None, opacity=None, resolution=None,
-                 metalness: float = 0.0, roughness: float = 0.5, material=None, casts_shadows: bool = True,
+                 metalness: float = 0.0, roughness: float = ROUGHNESS, material=None, clear=None, casts_shadows: bool = True,
                  key: str | None = None):
         what = type(self).__name__
         turn = fold(angle)
@@ -494,7 +505,11 @@ class SolidOfRevolution(Solids):
         pieces = _pieces(lines, what, "profile")
         far = max(float(line.points[:, 0].max()) for line, _ in lines)
         n = _even(_sides(resolution, far, what))
-        look = dict(color=ink if color is None else color, material=material, opacity=opacity, metalness=metalness, roughness=roughness,
+        if clear is not None and is_expr(turn) and not (clear := clear_of(clear)).thin:
+            refuse_clear(f"{what}(angle=..., clear=...): while its angle follows a value it is drawn as its sides and its two ends, each a sheet, "
+                         "and there is no inside that light could go through",
+                         "Give the angle as a number and bring the solid in by FadeIn or GrowFromCenter, or show a matte one while it sweeps.")
+        look = dict(color=_inked(color, ink, clear), material=material, clear=clear, opacity=opacity, metalness=metalness, roughness=roughness,
                     casts_shadows=casts_shadows)
         try:
             parts = self._swept(pieces, turn, n, look) if is_expr(turn) else [

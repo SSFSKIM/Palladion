@@ -8,6 +8,8 @@ from palladion.core import Surface
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.colors import color as _color
 
+from .clear import ROUGHNESS
+from .clear import refuse_beside as refuse_beside_clear
 from .coloring import SurfaceHandle, surface_look
 from .materials import refuse_beside
 
@@ -31,18 +33,23 @@ class Mesh(SurfaceHandle):
     `color_by=numbers`, one for each vertex, by those: a temperature, a pressure, a probability.
     `vertex_colors` gives each vertex a colour of its own, a name or red, green and blue from 0 to 1, or all of them as an
     array of n x 3; what lies between the vertices is mixed. `color` tints them.
-    `material` is a `ShaderMaterial`, which gives all of its look."""
+    `material` is a `ShaderMaterial`, which gives all of its look.
+    `clear="ruby"`, or a `P.Clear`, makes it a clear solid that bends what is seen through it, in place of a colour. The mesh is then the
+    skin of a body, closed all round: small holes are filled, and one that is inside out is turned. One sheet that stands for a
+    pane or a bubble is `clear=P.Clear("glass", thin=True)`."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
-                 color_range=None, vertex_colors=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
-                 casts_shadows: bool = True, material=None, key: str | None = None):
+                 color_range=None, vertex_colors=None, uvs=None, opacity=None, metalness=0.0, roughness=ROUGHNESS, normal=None, occlusion=None, double_sided: bool = False,
+                 casts_shadows: bool = True, material=None, clear=None, key: str | None = None):
         if material is not None and vertex_colors is not None:
             refuse_beside(type(self).__name__, "vertex_colors", material)
+        if clear is not None and vertex_colors is not None:
+            refuse_beside_clear(type(self).__name__, "vertex_colors", clear)
         own = None if color_by is None or isinstance(color_by, str) or callable(color_by) else color_by
         node = Surface(values=own, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="Mesh", uvs=uvs)
         surface_look(node, type(self).__name__, material=material, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
-                     color_range=color_range, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+                     color_range=color_range, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, clear=clear)
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)

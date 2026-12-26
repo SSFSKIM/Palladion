@@ -48,7 +48,7 @@ _PAINT_READS = frozenset({
     "get_color", "get_colors", "get_fill_color", "get_fill_colors", "get_fill_opacity", "get_fill_opacities",
     "get_stroke_color", "get_stroke_colors", "get_stroke_width", "get_stroke_opacity", "get_stroke_opacities",
     "get_opacity", "get_brightness", "get_sheen_direction", "get_sheen_factor", "get_style", "color", "fill_color",
-    "stroke_color"})
+    "stroke_color", "clear"})
 _BOX_READS = frozenset({
     "get_gradient_start_and_end_points", "get_critical_point", "get_edge_center", "get_corner", "get_center",
     "get_bounding_box", "get_top", "get_bottom", "get_right", "get_left", "get_zenith", "get_nadir",

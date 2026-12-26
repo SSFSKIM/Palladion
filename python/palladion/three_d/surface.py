@@ -22,6 +22,7 @@ from palladion.core.nodes import surface_counts
 from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.theme.colors import color as _color
 
+from .clear import ROUGHNESS
 from .coloring import SurfaceHandle, refuse_checkerboard, refuse_lines, surface_look
 from .materials import refuse_beside
 
@@ -79,11 +80,14 @@ class ParametricSurface(SurfaceHandle):
     `lines=` are thin lines of constant u and of constant v on it: (10, 36) divides it into 10 cells along u and 36 along v,
     True into as many as fit its shape, and a `P.SurfaceLines` says their colour and width too. A surface coloured by value has them, one of a stated colour has none, and `lines=False` takes them away.
     `material=` is a `ShaderMaterial`, which gives all of its look.
+    `clear="water"`, or a `P.Clear`, makes it a clear solid that bends what is seen through it, in place of a colour. A closed one, a
+    ball or a ring, has a thickness of its own; an open one, the top of a pool, says a length after which light has the tint,
+    `clear=P.Clear("water", after=2)`, or that it is a thin sheet, `P.Clear("glass", thin=True)`.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
-                 color_range=None, lines=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = True,
-                 casts_shadows: bool = True, material=None, key: str | None = None, checkerboard_colors=None):
+                 color_range=None, lines=None, metalness=0.0, roughness=ROUGHNESS, normal=None, occlusion=None, double_sided: bool = True,
+                 casts_shadows: bool = True, material=None, clear=None, key: str | None = None, checkerboard_colors=None):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         if material is not None and lines:
@@ -94,7 +98,7 @@ class ParametricSurface(SurfaceHandle):
                        casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
         surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
                      palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, normal=normal,
-                     occlusion=occlusion)
-        if material is None:
+                     occlusion=occlusion, clear=clear, lines=lines)
+        if material is None and clear is None:
             node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
         super().__init__(node)

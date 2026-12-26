@@ -18,7 +18,7 @@ fix = "Give a surface one image each for color, roughness, metalness, normal, oc
 [SURFACE_CLEAR_INVALID]
 severity = "error"
 summary = "A clear solid cannot be drawn as stated: an index or a depth outside its bounds, a formula without a depth, or a colour by value, lines, images, colours at the vertices or a shader's material on it."
-fix = "Give clear= an index from 1 to 4 (glass 1.5, water 1.33), a depth over 0 where the surface is a formula's, and one colour for the whole body."
+fix = "Write clear=\"glass\", or P.Clear(ior=1.5, tint=\"#d8f0e4\", after=2): an index from 1 to 4, one colour for the whole body, and the length after which light has it."
 
 [SURFACE_LINES_INVALID]
 severity = "error"

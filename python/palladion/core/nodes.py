@@ -2179,6 +2179,7 @@ class ClearBody:
     ior: float = 1.5     # glass; air is 1, a bubble in another
     depth: float = 0.0   # in the scene's units; 0: a mesh's own mean thickness
     thin: bool = False   # one sheet stands for a wall with two faces
+    own: bool = False    # `depth` is a function's own mean thickness, by its own numbers: the package has it as large as its node makes it
 
 
 class Surface(Node):

@@ -17,6 +17,8 @@ from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
+from .clear import ROUGHNESS, Clear, clear_of, make_clear, make_plain, refuse_look, said_clear
+from .clear import refuse_beside as refuse_beside_clear
 from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
@@ -130,8 +132,16 @@ class SurfaceHandle(SpaceHandle):
 
     def _free(self, name: str) -> None:
         super()._free(name)
+        if name == "clear":
+            return
+        if self.node.clear is not None:
+            refuse_beside_clear(self._called(), name, self.node._clear_said)
         if self.node.shader is not None and name != "material":
             refuse_beside(type(self).__name__, name, self.node.shader)
+
+    def _called(self) -> str:
+        """What a refusal calls it."""
+        return type(self).__name__
 
     def _set_shine(self, name: str, value) -> None:
         self._free(name)
@@ -152,6 +162,8 @@ class SurfaceHandle(SpaceHandle):
             raise NotImplementedError("a surface keeps the number it is coloured by while the scene plays: give it `color_by=` a function "
                                       "of u and v that reads a `ValueTracker`, and animate that")
         _guard_edit(self)
+        if self.node.clear is not None:
+            refuse_beside_clear(self._called(), "color_by", self.node._clear_said)
         if self.node.shader is not None:
             refuse_beside(type(self).__name__, "color_by", self.node.shader)
         if self.node.color_by is None:
@@ -215,6 +227,31 @@ class SurfaceHandle(SpaceHandle):
     def material(self, value) -> None:
         self._free("material")
         wear_material(self.node, type(self).__name__, value)
+
+    @property
+    def clear(self) -> Clear | None:
+        """What it is as a clear solid (`P.Clear`), glass, water or a gem, or None. Setting one puts it in the place of the colours, the
+        images and the shine that it had; None gives it back its colour. Its tint and its roughness are animated,
+        `gem.animate.set(clear="sapphire")`."""
+        return self._said_clear()
+
+    @clear.setter
+    def clear(self, value) -> None:
+        self._set_clear(value)
+
+    def _said_clear(self) -> Clear | None:
+        return said_clear(self.node)
+
+    def _set_clear(self, value) -> None:
+        self._free("clear")
+        if value is None:
+            make_plain(self.node, type(self).__name__)
+        else:
+            make_clear(self.node, self._called(), clear_of(value), own=self._own_thickness())
+
+    def _own_thickness(self) -> float | None:
+        """The mean way through it, where it is a formula's surface whose maker knows that."""
+        return None
 
     @property
     def casts_shadows(self) -> bool:
@@ -285,8 +322,17 @@ def _value(node, color_by, what: str) -> str:
 
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
-                 roughness=0.5, normal=None, occlusion=None, closes=(False, False)) -> None:
-    """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
+                 roughness=ROUGHNESS, normal=None, occlusion=None, clear=None, lines=None, own_thickness=None, closes=(False, False)) -> None:
+    """What `node` is made of: a `ShaderMaterial`, or a clear solid, or its colour and how it shines, each a number or an image."""
+    if clear is not None:
+        refuse_look(what, clear, {
+            "material": material is not None, "color": color is not None, "color_by": color_by is not None, "palette": palette is not None,
+            "color_range": color_range is not None, "lines": bool(lines), "roughness": roughness is not ROUGHNESS,
+            "metalness": isinstance(metalness, ImagePaint) or frame.is_live(metalness) or metalness != 0.0, "normal": normal is not None,
+            "occlusion": occlusion is not None})
+        make_clear(node, what, clear_of(clear), own=own_thickness,
+                   plain=("height" if default == "height" else srgb_to_linear(_color(default)), 0.0, float(ROUGHNESS)))
+        return
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
         finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, closes=closes)

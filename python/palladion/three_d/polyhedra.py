@@ -15,7 +15,9 @@ from palladion.mobject.frame import is_live
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE
 
-from .shapes import Shape
+from .clear import clear_of
+from .clear import refuse as refuse_clear
+from .shapes import Shape, join
 from .solids import Dot3D, Line3D, Solid, Solids
 
 _PIXEL = 0.01  # of a stroke's width, in the scene's units: Manim's
@@ -145,18 +147,30 @@ class Face(Solid):
     """One flat face of a body."""
 
     def __init__(self, corners: np.ndarray, what: str, number: int, **look):
-        middle = corners.mean(0)
-        p = corners - middle
-        area = np.cross(p, np.roll(p, -1, 0)).sum(0) / 2
-        size, reach = float(np.linalg.norm(area)), float(np.abs(p).max())
-        if size < 1e-9 * reach * reach or not size:
-            _refuse(f"{what}: face {number} has no area: its corners lie on one line")
-        normal = area / size
-        if np.abs(p @ normal).max() > 1e-3 * reach:
-            _refuse(f"{what}: the corners of face {number} do not lie in one plane: split it into triangles")
-        super().__init__(Shape(p, _triangles(p, normal, what, number), np.tile(normal, (len(p), 1))), place=middle, key=f"face.{number}",
-                         **look)
+        shape = _flat(corners, what, number)
+        super().__init__(shape, place=corners.mean(0), key=f"face.{number}", **look)
         self.node.double_sided = True  # a body may be open, or see-through, and its faces listed either way round
+
+
+class _Body(Solid):
+    """All the faces of a body as one skin, which a clear one has."""
+
+    def __init__(self, corners: np.ndarray, faces: list, what: str, **look):
+        parts = [(corners[f], *_flat(corners[f], what, k)[1:]) for k, f in enumerate(faces)]
+        super().__init__(Shape(*join(*parts)), key="body", **look)
+
+
+def _flat(corners: np.ndarray, what: str, number: int) -> Shape:
+    """A flat face about its middle."""
+    p = corners - corners.mean(0)
+    area = np.cross(p, np.roll(p, -1, 0)).sum(0) / 2
+    size, reach = float(np.linalg.norm(area)), float(np.abs(p).max())
+    if size < 1e-9 * reach * reach or not size:
+        _refuse(f"{what}: face {number} has no area: its corners lie on one line")
+    normal = area / size
+    if np.abs(p @ normal).max() > 1e-3 * reach:
+        _refuse(f"{what}: the corners of face {number} do not lie in one plane: split it into triangles")
+    return Shape(p, _triangles(p, normal, what, number), np.tile(normal, (len(p), 1)))
 
 
 def _triangles(p: np.ndarray, normal: np.ndarray, what: str, number: int) -> np.ndarray:
@@ -197,9 +211,28 @@ class Polyhedron(Solids):
                 if (b, a) not in edges:
                     edges[a, b] = None
         self.vertex_coords, self.faces_list = corners, faces
-        self.faces = Solids(Group(key="faces", type_name="Faces"), *(Face(corners[f], what, k, **look) for k, f in enumerate(faces)))
+        clear = look["clear"] = None if look.get("clear") is None else clear_of(look["clear"])
+        made = (Face(corners[f], what, k, **look) for k, f in enumerate(faces)) if clear is None or clear.thin else [_Body(corners, faces, what, **look)]
+        self.faces = Solids(Group(key="faces", type_name="Faces"), *made)
+        if clear is not None:  # its corners show where they are asked for
+            graph_config = {"vertex_config": {"opacity": 0}, **(graph_config or {})}
         self.graph = Skeleton(corners, list(edges), graph_config or {}, what)
         super().__init__(Group(key=key, type_name=what), self.faces, self.graph)
+
+    @property
+    def clear(self):
+        """What its faces are as a clear solid (`P.Clear`), or None: said where the body is made, `P.Octahedron(clear="diamond")`, and
+        later changed for another."""
+        return self.faces.clear
+
+    @clear.setter
+    def clear(self, value) -> None:
+        value = None if value is None else clear_of(value)
+        if value is not None and not value.thin and any(isinstance(f, Face) for f in self.faces._submobjects):
+            what = type(self).__name__
+            refuse_clear(f"{what}: it was made of single faces, each a sheet, and there is no inside that light could go through",
+                         f'Say it where it is made, {what}(..., clear="diamond"): it is then one body, with one face for all.')
+        self.faces.clear = value
 
     @property
     def edges(self) -> list:
