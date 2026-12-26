@@ -78,6 +78,8 @@ struct KeepPictures {
   uint64_t room = uint64_t(1) << 30;  // bytes of that memory they may take; the others go with the frame too
 };
 
+class ProcessorFrame;
+
 class FrameData {
  public:
   // Any store may be missing: strokes are then expanded, tiles drawn, paths
@@ -140,6 +142,7 @@ class FrameData {
   Slot* slot(const ir::Hash& step) const;
   const StepData& draw(Slot&, const regions::FrameContext&) const;
   const FrontData& lay_out(Slot&, const regions::FrameContext&) const;
+  void tell_refusal(const Slot&, const ProcessorFrame&) const;
 
   std::shared_ptr<const scene::FrameDescription> frame_, all_;  // all_: with that last step; null where there is none
   std::shared_ptr<OutlineStore> outlines_;

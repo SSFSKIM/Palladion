@@ -8,8 +8,8 @@ fix = "Move or simplify one of the shapes slightly: curves that double back on t
 
 [PAINT_INVALID]
 severity = "error"
-summary = "A paint names a node that is no gradient, SoftPicture, ImagePaint, FieldPaint or FormPaint, a gradient names a node that is no list of stops, a stop lies outside a list, or a SoftPicture is of a node that draws nothing or holds its own user, or a FieldPaint's numbers, or a Form's, a FormLight's or an Edge's, do not fit together, or a FormPaint's base is no gradient, ImagePaint or FieldPaint, or lies at rest under a FormPaint that does not."
-fix = "Point fill_paint and stroke_paint at a LinearGradient, a RadialGradient, a SoftPicture, an ImagePaint, a FieldPaint or a FormPaint, a gradient's stops at a StopList, and put every GradientStop, and nothing else, directly under a StopList. Give a picture a source that draws in 2D and does not hold the path painted with it; only a tinted one has an inverse. Put every FieldSet directly under a FieldPaint, whose grain is an ImagePaint. Give a Form four values a mark and pieces that name those marks, put every FormLight directly under a FormPaint, and name a FormLamp and a StopList in it. Point a FormPaint's base at a LinearGradient, a RadialGradient, an ImagePaint or a FieldPaint, and a path's edge at an Edge, which holds its EdgePlaces and a StopList alone."
+summary = "A paint names a node that is no gradient, SoftPicture, ImagePaint, FieldPaint or FormPaint, a gradient names a node that is no list of stops, a stop lies outside a list, or a SoftPicture is of a node that draws nothing or holds its own user, or a FieldPaint's numbers, or a Form's, a FormLight's or an Edge's, do not fit together, or a FormPaint's base is no gradient, ImagePaint or FieldPaint, or lies at rest under a FormPaint that does not, or its shadow's caster draws nothing in 2D or has no Form."
+fix = "Point fill_paint and stroke_paint at a LinearGradient, a RadialGradient, a SoftPicture, an ImagePaint, a FieldPaint or a FormPaint, a gradient's stops at a StopList, and put every GradientStop, and nothing else, directly under a StopList. Give a picture a source that draws in 2D and does not hold the path painted with it; only a tinted one has an inverse. Put every FieldSet directly under a FieldPaint, whose grain is an ImagePaint. Give a Form four values a mark and pieces that name those marks, put every FormLight directly under a FormPaint, and name a FormLamp and a StopList in it. Point a FormPaint's base at a LinearGradient, a RadialGradient, an ImagePaint or a FieldPaint, and a path's edge at an Edge, which holds its EdgePlaces and a StopList alone. Name as a FormCaster's node one that draws in 2D, and give it a Form unless a FormPaint fills that node."
 
 [PAINT_UNSUPPORTED]
 severity = "error"
@@ -76,8 +76,8 @@ fix = "Correct it in the file if it should be seen."
 
 [SVG_FONT_SUBSTITUTED]
 severity = "warning"
-summary = "A text's fonts are not among those given; it is set in the one named, whose letters may have another width."
-fix = "Add the font, or convert the text to outlines before exporting."
+summary = "A text's typeface is neither in the file nor here; it is set in the one named, whose letters are as wide or nearly."
+fix = "Convert the text to outlines where the typeface is installed, before exporting, if it has to be that one."
 
 [SVG_CHARACTER_MISSING]
 severity = "warning"

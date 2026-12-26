@@ -333,6 +333,12 @@ struct Package : Scene {
     base(i, S::PropertyId::LightSoftness, constant({softness}));
     return i;
   }
+  /// `node` shades what `paint` lights, with `form`, or without one with that of its own fill (package.fbs FormCaster).
+  S::FormCasterT& cast(std::uint32_t paint, std::uint32_t node, std::uint32_t form = 0xFFFFFFFFu, double raise = 0) {
+    auto& c = pkg->composition->nodes[paint]->kind.AsFormPaint()->casters.emplace_back(std::make_unique<S::FormCasterT>());
+    c->node = node, c->form = form, c->raise = raise;
+    return *c;
+  }
   /// An Edge as wide as `softness`, or as wide at each of `places` (x, y, a share of it); `path` has it (package.fbs).
   std::uint32_t edge(double softness, const std::vector<std::array<double, 3>>& places = {}, std::uint32_t parent = 0) {
     S::NodeKindUnion k;

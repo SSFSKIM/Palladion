@@ -23,7 +23,7 @@ import numpy as np
 
 from palladion import expr as X
 
-from .skeleton import SIDES, Moves, Reach, Skeleton, _list
+from .skeleton import HIPS as HALF, SHOULDERS, SIDES, Moves, Reach, Skeleton, _list
 from .stance import Stance, breathing
 
 #: Rows of the table a step: what lies between two is right to a thousandth of what the walk moves a joint by.
@@ -40,8 +40,12 @@ LONGEST = 1.15
 SETS_OFF = 1.0
 #: The seconds in which it goes there.
 SHIFT = .7
-#: How far a shoulder and a hip go forwards when the body is turned about its back by a radian, in legs.
-SHOULDERS, HIPS = .19, .08
+#: How far an open hand hangs from a level forearm.
+HANGS = .30
+#: How much farther apart the feet of a figure stand that is seen from the side: nearer, and its two legs are one thick one.
+ASIDE = 1.8
+#: How far a hip goes back as the shoulders are turned by a radian, in legs: the hips turn half as far, the other way.
+HIPS = HALF / 2
 
 
 @dataclass(frozen=True)
@@ -62,12 +66,14 @@ class Gait:
     curve: float = 0.0  #: a rounded back, from the hips to the neck; below 0 the chest is out
     head: float = 0.0  #: the head's own bow
     nod: float = .03  #: and its going up and down in a step
-    swing: float = .46  #: the arms' swing, to either side of `arms`
-    arms: float = -.02  #: where they swing about
-    elbow: float = .24  #: the bend the elbows keep
-    flex: float = .42  #: how much more they bend in front
+    swing: float = .36  #: the arms' swing, to either side of `arms`
+    arms: float = -.10  #: where they swing about: an arm goes farther back than forwards, and before him the elbow leads
+    elbow: float = .22  #: the bend the elbows keep
+    flex: float = .34  #: how much more they bend in front
     drag: float = .13  #: how much later the elbow comes than the shoulder, and the hand than the elbow
     twist: float = .30  #: the shoulders' turn about the back; the hips turn half as far the other way
+    uneven: float = .12  #: how much more the left arm swings than the right one, which bends more: no two arms do quite the same
+    fist: float = 0.0  #: 1 for hands that are closed: of a hand that has a drawing called "fist", that one is seen
 
     def but(self, **changes) -> "Gait":
         return replace(self, **changes)
@@ -86,30 +92,30 @@ USUAL = NATURAL.pushed(1.3)
 GAITS: dict[str, Gait] = {
     "usual": USUAL,
     "natural": NATURAL,
-    "proud": Gait(stride=.80, pace=1.7, lift=.17, toes_up=.5, bounce=.045, lean=-.03, rock=.03, curve=-.16, head=-.10, swing=.62,
-                  elbow=.30, flex=.50, twist=.36),
+    "proud": Gait(stride=.80, pace=1.7, lift=.17, toes_up=.5, bounce=.045, lean=-.03, rock=.03, curve=-.16, head=-.10, swing=.60,
+                  elbow=.20, flex=.36, twist=.36, arms=-.06),
     "tired": Gait(stride=.50, pace=1.25, double=.34, lift=.05, toes_up=.12, toes_off=.55, bounce=.075, low=.28, crouch=.045, lean=.13,
                   rock=.05, curve=.42, head=.30, nod=.09, swing=.20, arms=.10, elbow=.10, flex=.12, drag=.24, twist=.16),
     "sneaky": Gait(stride=.66, pace=1.05, double=.10, lift=.34, toes_up=-.30, toes_off=1.0, bounce=.05, low=.30, crouch=.17, lean=.30,
                    rock=.07, curve=.34, head=-.30, nod=.04, swing=.30, arms=.55, elbow=1.25, flex=.30, drag=.10, twist=.30),
     "happy": Gait(stride=.72, pace=2.1, double=.12, lift=.22, toes_up=.55, toes_off=1.1, bounce=.115, low=.24, lean=.02, rock=.05,
-                  curve=-.08, head=-.06, nod=.07, swing=.78, elbow=.45, flex=.75, drag=.17, twist=.44),
-    "strut": Gait(stride=.76, pace=1.65, lift=.17, toes_up=.50, bounce=.075, lean=-.08, rock=.05, curve=-.12, head=-.02, nod=.06, swing=.68, arms=.04,
-                  elbow=.42, flex=.36, drag=.20, twist=.54),
+                  curve=-.08, head=-.06, nod=.07, swing=.70, elbow=.20, flex=.36, drag=.17, twist=.44, arms=-.06),
+    "strut": Gait(stride=.76, pace=1.65, lift=.17, toes_up=.50, bounce=.075, lean=-.08, rock=.05, curve=-.12, head=-.02, nod=.06, swing=.66, arms=-.02,
+                  elbow=.24, flex=.24, drag=.20, twist=.54),
     "march": Gait(stride=.70, pace=2.0, double=.18, lift=.36, toes_up=.22, toes_off=.55, bounce=.03, lean=-.01, rock=.01, curve=-.15, head=-.05,
-                  nod=.01, swing=.80, elbow=.06, flex=.14, drag=.02, twist=.12),
+                  nod=.01, swing=.80, elbow=.06, flex=.14, drag=.02, twist=.12, uneven=0.0, fist=1.0),
     "stomp": Gait(stride=.80, pace=2.3, double=.16, lift=.25, toes_up=.30, toes_off=.75, bounce=.10, low=.15, crouch=.03, lean=.20, rock=.05,
-                  curve=.14, head=-.02, nod=.08, swing=.60, arms=.05, elbow=1.05, flex=.22, drag=.04, twist=.44),
+                  curve=.14, head=-.02, nod=.08, swing=.60, arms=.05, elbow=1.05, flex=.22, drag=.04, twist=.44, fist=1.0),
     "shy": Gait(stride=.38, pace=1.6, double=.30, lift=.045, toes_up=.10, toes_off=.45, bounce=.025, lean=.03, rock=.015, curve=.26, head=.30,
                 nod=.03, swing=.08, arms=.16, elbow=.62, flex=.05, drag=.08, twist=.09),
     "old": Gait(stride=.34, pace=1.25, double=.40, lift=.035, toes_up=.06, toes_off=.38, bounce=.03, crouch=.07, lean=.20, rock=.03, curve=.62,
                 head=-.30, nod=.05, swing=.12, arms=.18, elbow=.55, flex=.06, drag=.12, twist=.10),
     "hurried": Gait(stride=.88, pace=2.7, double=.08, lift=.17, toes_up=.42, toes_off=1.0, bounce=.05, lean=.17, rock=.03, curve=.08, head=-.10,
-                    nod=.04, swing=.52, elbow=1.20, flex=.30, drag=.06, twist=.36),
+                    nod=.04, swing=.52, elbow=1.20, flex=.30, drag=.06, twist=.36, fist=1.0),
     "jog": Gait(stride=.98, pace=2.7, double=-.20, lift=.30, toes_up=.18, toes_off=1.0, bounce=.10, low=.30, crouch=.03, lean=.14, rock=.04,
-                curve=.02, head=-.04, nod=.05, swing=.58, arms=.04, elbow=1.35, flex=.28, drag=.07, twist=.38),
+                curve=.02, head=-.04, nod=.05, swing=.58, arms=.04, elbow=1.35, flex=.28, drag=.07, twist=.38, fist=1.0),
     "run": Gait(stride=1.35, pace=2.9, double=-.36, lift=.42, toes_up=.22, toes_off=1.15, bounce=.13, low=.32, crouch=.04, lean=.26,
-                rock=.05, curve=.05, head=-.10, nod=.05, swing=.85, arms=.05, elbow=1.45, flex=.35, drag=.06, twist=.50),
+                rock=.05, curve=.05, head=-.10, nod=.05, swing=.85, arms=.05, elbow=1.45, flex=.35, drag=.06, twist=.50, fist=1.0),
 }
 
 
@@ -249,13 +255,16 @@ class _Part:
         return x, y if s.over is None else y + _through(*s.over, u)
 
     def _foot(self, side: int, q: np.ndarray) -> tuple[np.ndarray, ...]:
-        """The foot of a side through q: how far its ankle is from its place at rest (x, y), its pitch, counterclockwise, and how
-        far it is in time from the ground, in steps."""
+        """The foot of a side through q: how far its ankle is from its place at rest (x, y), its pitch, counterclockwise, how
+        far it is in time from the ground, in steps, and how far its toes are bent from it. They stay flat on the ground while the heel comes
+        up, trail as the foot folds away, and are held up as it lands."""
         f, a = self.walk.sole, self.a.feet[side]
         x, y, tilt, roll, air = a.x + 0 * q, a.y + 0 * q, a.slope + 0 * q, 0 * q, 0 * q
+        toes = 0 * q
         for s in self.swings[side]:
             before = (q >= s.off - s.took) & (q < s.off)
             roll[before] = np.minimum(roll[before], 0) + s.leave * _smooth((q[before] - s.off + s.took) / s.took) ** 1.2
+            toes[before] = -roll[before]
             up = (q >= s.off) & (q < s.on)
             u = (q[up] - s.off) / (s.on - s.off)
             x[up], y[up] = self._way(s, u)
@@ -263,16 +272,23 @@ class _Part:
             # A foot first folds away behind, then opens towards the ground.
             roll[up] = _through([0, .22, .62, .86, 1], [s.leave, s.leave * s.behind, s.leave * .12, s.land, s.land], u)
             air[up] = np.minimum(q[up] - s.off, s.on - q[up])
+            toes[up] = _through([0, .3, .8, 1], [-s.leave, .3 * s.leave, .5 * s.land, .3 * s.land], u)
             after = q >= s.on
             x[after], y[after], tilt[after] = s.b
             roll[after] = s.land * np.clip(1 - (q[after] - s.on) / .2, 0, 1) ** 2
+            toes[after] = .3 * roll[after]
         # The sole turns about the heel while the toes are up and about the ball while the heel is. In the air it goes from
         # the one to the other with its pitch, smoothly.
-        about = np.where(roll > 0, -f.heel, f.ball)
+        ball, over = self.walk.ball  # which is as high over the ground as the joint of the toes, where there is one
+        about, over = np.where(roll > 0, -f.heel, ball), np.where(roll > 0, 0.0, over)
         c, s = np.cos(roll), np.sin(roll)
-        ax, ay = self.facing * (about - about * c - f.ankle * s), -about * s + f.ankle * c
+        ax, ay = self.facing * (about - about * c - (f.ankle - over) * s), over - about * s + (f.ankle - over) * c
+        if self.walk.ground is None and self.walk.toes[side] is not None and ball > 0:  # no toe goes under the ground, however the foot hangs over it
+            free = y + ay + ball * s - (f.ankle - self.walk.ball[1]) * c - self.walk.ball[1]
+            least = -np.arcsin(np.clip(free / ball, 0, 1)) - roll
+            toes = np.maximum(toes, least)
         c, s = np.cos(tilt), np.sin(tilt)
-        return x + c * ax - s * ay, y + s * ax + c * ay - f.ankle, self.facing * roll + tilt, air
+        return x + c * ax - s * ay, y + s * ax + c * ay - f.ankle, self.facing * roll + tilt, air, self.facing * toes
 
     # -- the body --------------------------------------------------------------------------
     def _gait(self, q) -> Gait:
@@ -316,11 +332,11 @@ class _Part:
         hips = [stood(a.hips[i], b.hips[i]) for i in (0, 1)]
         tops, feet = [], []
         for side, (hip, _, foot) in enumerate(walk.legs):
-            fx, fy, pitch, air = self._foot(side, q)
-            feet.append((fx, fy, pitch))
+            fx, fy, pitch, air, toes = self._foot(side, q)
+            feet.append((fx, fy, pitch, toes))
             hip, foot = walk.of.rest[hip], walk.of.rest[foot]
             reach = (1 - SOFT * slack) * walk._long(side) - .001 * L * slack
-            across = foot[0] + fx - (hip[0] + x + (-1 if side == 0 else 1) * walk.hips * L * turned)
+            across = foot[0] + fx - (hip[0] + x + (-1 if side == 0 else 1) * walk.hips * L * (2 * np.sin(turned / 2) if walk.of.profile else turned))
             top = foot[1] + fy + np.sqrt(np.maximum(reach * reach - across * across, (DEEP * reach) ** 2)) - (hip[1] - root[1]) - hips[side]
             tops.append(top + .5 * L * _smooth(air / .3))
         ground = self._along(self.heights, a.y, b.y, q) if walk.ground is not None else np.zeros_like(q)
@@ -337,18 +353,24 @@ class _Part:
             out[f"{name} knee"] = np.where(q < self.closed / 2, a.knees[i] + (w - a.knees[i]) * go, b.knees[i] + (w - b.knees[i]) * stop) if n else \
                 stood(a.knees[i], b.knees[i])
             out[f"{name} hip"] = hips[i]
-            out[f"{name} foot x"], out[f"{name} foot y"], out[f"{name} foot turn"] = feet[i]
+            out[f"{name} foot x"], out[f"{name} foot y"], out[f"{name} foot turn"], out[f"{name} toes"] = feet[i]
 
         step = 2 * math.pi * q
         settle = -.6 * g.lean * walks * _smooth((q - n) / .8) * _smooth((self.end - q) / 1.2)  # back over the feet, and past
         out["lean"] = -w * (held_on * g.lean + manner * g.rock * np.cos(step - .2 * math.pi) + settle)
         out["curve"] = -w * held_on * g.curve
-        out["twist"] = turned
+        out["twist"], out["about"] = turned, self.way * turned
         for name, sign in zip(SIDES, (self.way, -self.way)):  # an arm goes with the leg across from it
-            out[f"{name} arm"] = sign * g.swing * rest * to_fro() + w * held_on * g.arms
-            out[f"{name} elbow"] = w * (held_on * g.elbow + g.flex * rest * (.5 + .5 * sign * w * to_fro(g.drag)))
-            out[f"{name} hand"] = sign * .35 * g.swing * rest * to_fro(2 * g.drag)
+            more = 1 + (.5 if name == "left" else -.5) * g.uneven
+            late = g.drag + .25 * g.uneven * (name == "left")
+            out[f"{name} arm"] = sign * more * g.swing * rest * to_fro() + w * held_on * g.arms
+            out[f"{name} elbow"] = w * (held_on * g.elbow * (2 - more) + g.flex * (2 - more) * rest * (.5 + .5 * sign * w * to_fro(late)))
+            # The hand trails behind the forearm on the way, and one that isn't closed hangs from it as it comes up.
+            up = np.sin(np.clip(w * (out[f"{name} arm"] + out[f"{name} elbow"]), 0, .5 * math.pi))
+            out[f"{name} hand"] = sign * .4 * g.swing * rest * to_fro(.35 + 1.5 * late) - w * rest * (1 - g.fist) * HANGS * up
+        out["fist"] = g.fist * walks * _smooth(2 * q) * _smooth(2 * (self.closed + .2 - q))
         out["head"] = -w * (held_on * g.head + manner * g.nod * np.cos(step - .75 * math.pi))
+        out["neck"] = w * manner * g.rock * np.cos(step - .55 * math.pi)  # the upper back goes the other way after the lower one
         for name in ("loin", "chest", "neck", "head", "left arm", "right arm", "left elbow", "right elbow"):
             out[name] = out.get(name, 0.0) + stood(a.body.get(name, 0.0), b.body.get(name, 0.0))
         return out
@@ -402,21 +424,24 @@ class Limbs:
         #: How far the hips go to and fro with the shoulders' turn, in legs; none where the legs have one joint for both.
         self.hips = HIPS if self.legs[0][0] != self.legs[1][0] else 0.0
         self.leg = min(self._long(side) for side in (0, 1))
+        #: The joint of each side's leg after the foot, about which its toes bend; none where the leg ends at the foot.
+        self.toes = tuple(next((j for c, js in s.chains.items() if hip in js or knee in js for a, j in zip(js, js[1:]) if a == foot), None)
+                          for hip, knee, foot in self.legs)
 
     def _long(self, side: int) -> float:
         return sum(math.hypot(*self.of.bone(j)) for j in self.legs[side][1:])
 
     def still(self) -> dict[str, float]:
         """The numbers of a walk (`Walk.rows`) for the figure as it was drawn, its feet held by nothing."""
-        out = dict.fromkeys(("x", "y", "slack", "held", "lean", "curve", "twist", "loin", "chest", "neck", "head"), 0.0) | {"still": 1.0}
+        out = dict.fromkeys(("x", "y", "slack", "held", "lean", "curve", "twist", "about", "fist", "loin", "chest", "neck", "head"), 0.0) | {"still": 1.0}
         for name, leg in zip(SIDES, self.legs):
-            out |= dict.fromkeys((f"{name} {n}" for n in ("hip", "foot x", "foot y", "foot turn", "arm", "elbow", "hand")), 0.0)
+            out |= dict.fromkeys((f"{name} {n}" for n in ("hip", "foot x", "foot y", "foot turn", "toes", "arm", "elbow", "hand")), 0.0)
             out[f"{name} knee"] = float(self.of.bends(leg[2]))
         return out
 
     def said(self, row, m=X, *, alive=None, much: float = 1.0) -> Moves:
         """What a walk's numbers at a moment add to a pose; `alive`, the scene's seconds, lets the figure breathe, so `much`."""
-        s, turn, swing, shift, reaches = self.of, {}, {}, {}, []
+        s, turn, swing, shift, twist, reaches = self.of, {}, {}, {}, {}, []
         spine = [j for j in s.find(self.back) if s.parent[j]] if self.back else []
         for k, j in enumerate(spine):
             swing[j] = row["curve"] * (1 / len(spine)) + (row["lean"] + row["loin"] if k == 0 else row["neck"] if k == 1 else 0.0)
@@ -426,18 +451,26 @@ class Limbs:
             (turn if own else swing)[top if own else mid] = sign * (row[f"{name} arm"] - .7 * row["lean"] - .5 * row["curve"])
             turn[mid], turn[end] = sign * row[f"{name} elbow"], sign * row[f"{name} hand"]
             if own:
-                shift[top] = ((sign if name == "left" else -sign) * SHOULDERS * self.leg * row["twist"], 0.0)
+                if (first := self.arms[0][0]) in s.carries:
+                    twist[first] = s.profile * row["twist"] if s.profile else row["about"]
+                if not s.profile or first not in s.carries:  # one who faces us goes as if half turned to where it goes
+                    shift[top] = ((sign if name == "left" else -sign) * SHOULDERS * self.leg * row["twist"], 0.0)
                 if s.parent[top] in spine:
                     turn[s.parent[top]] = row["chest"]
         if len(spine) > 1:  # the head looks where it looked: it takes back most of what the back does
             turn[spine[-1]] = turn.get(spine[-1], 0.0) + row["head"] - .8 * row["lean"] - .9 * row["curve"]
-        for name, (hip, _, foot) in zip(SIDES, self.legs):
+        for name, (hip, _, foot), toes in zip(SIDES, self.legs, self.toes):
             x, y = s.rest[foot]
+            if toes is not None:
+                turn[toes] = row[f"{name} toes"] * s.side[toes]
             reaches.append(Reach(foot, (x + row[f"{name} foot x"], y + row[f"{name} foot y"]), weight=row["held"], bend=row[f"{name} knee"],
                                  soft=SOFT * row["slack"], turn=row[f"{name} foot turn"] * s.side[foot], cut=-math.pi))
             if self.hips:
-                shift[hip] = ((-1 if name == "left" else 1) * s.side[hip] * HIPS * self.leg * row["twist"], row[f"{name} hip"])
-        out = Moves(turn, swing, {}, shift, tuple(reaches), (row["x"], row["y"]))
+                about = s.profile and self.legs[0][0] in s.carries
+                if about:
+                    twist[self.legs[0][0]] = -.5 * s.profile * row["twist"]
+                shift[hip] = (0.0 if about else (-1 if name == "left" else 1) * s.side[hip] * HIPS * self.leg * row["twist"], row[f"{name} hip"])
+        out = Moves(turn, swing, {}, shift, tuple(reaches), (row["x"], row["y"]), twist)
         if alive is not None and self.back:
             out = out + breathing(s, alive, much * row["still"], back=self.back, arms=self.arm_chains, m=m)
             # The hips are never still either, over feet that are.
@@ -476,7 +509,13 @@ class Walk(Limbs):
                  legs: str | None = None, arms: str | None = None, back: str | None = None, facing: str | None = None, row: dict | None = None):
         super().__init__(of, legs, arms, back)
         self.ground, self._row = ground, row
-        self.sole = sole or sole_of(self.leg)
+        self.sole = f = sole or sole_of(self.leg)
+        #: How far before the ankle the foot rolls off the ground, and how high over that; where its toes begin, if it has any.
+        self.ball = f.ball, 0.0
+        if self.toes[0] is not None:
+            (x, y), (a, b) = of.rest[self.toes[0]], of.rest[self.legs[0][2]]
+            if abs(x - a) > .3 * f.ball and f.ball > 0:
+                self.ball = abs(x - a), min(max(f.ankle - (b - y), 0.0), .8 * f.ankle)
         self.stance, self.parts = stand if begins is ... else begins, ()
         self._go(by, gait, falls, first, facing, stand)
 
@@ -542,7 +581,7 @@ class Walk(Limbs):
         if len(gaits) != len(falls) - 1:
             raise ValueError(f"{len(gaits)} gaits for {len(falls) - 1} steps: give one, or one a step")
         for k, (far, g) in enumerate(zip(np.abs(np.diff(falls)), [*gaits[1:], gaits[-1]])):  # what it lands on leaves in the next step
-            if g.double >= 0 and far > (most := farthest(g, self.leg, self.sole)):
+            if g.double >= 0 and far > (most := farthest(g, self.leg, Sole(self.sole.ankle - self.ball[1], self.sole.heel, self.ball[0]))):
                 raise ValueError(f"step {k + 1} goes {far:g} far, and these legs reach {most:.3g} when the foot behind stays down for {g.double:g} of the "
                                  f"next step: {'a shorter `stride`' if as_many else 'more steps'}, a smaller `double`, or a run")
         facing = {None: 0, "right": 1, "left": -1}[facing] or self.of.profile or (1 if falls[-1] >= 0 else -1)
@@ -600,7 +639,8 @@ class Walk(Limbs):
         else:
             ahead, apart = None, [s.side[leg[2]] for leg in self.legs]
             knees = tuple(.25 * side for side in apart)  # they bend towards us, and a little out
-        feet = tuple(self._down(side, place + .5 * how.apart * L * apart[side], facing) for side in (0, 1))
+        wide = how.apart * (ASIDE if s.profile else 1.0)
+        feet = tuple(self._down(side, place + .5 * wide * L * apart[side], facing) for side in (0, 1))
         at = [s.rest[leg[2]][0] + d.x - place for leg, d in zip(self.legs, feet)]
         x = how.over * (at[k] - at[1 - k]) / 2
         lift = .5 * how.hip * L * (.35 if s.profile else 1.0) * (self.hips > 0)

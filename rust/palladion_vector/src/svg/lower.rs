@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use kurbo::{Affine, BezPath, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Rect, Shape as _, Vec2};
 
+use super::colors::*;
 use super::document::*;
 use super::noise;
 use crate::shape::{FillRule, Op, Region, combine};
@@ -146,6 +147,8 @@ const MOST: usize = 2_000_000;
 const USES: usize = 200_000;
 /// Pixels of a document's noises, which take a second for ten million.
 const GRAINS: u64 = 1 << 27;
+/// Pixels of a document's pictures that filters may change, each time counted.
+const PIXELS: u64 = 1 << 28;
 /// Dashes of one stroke.
 const DASHES: f64 = 200_000.0;
 
@@ -155,7 +158,9 @@ impl Document {
             let (refused, altered) = (Vec::new(), Vec::new());
             let size = |n: &Node| 1 + if let Kind::Path(p) = &n.kind { p.outline.elements().len() } else { 0 };
             let left = USES + self.nodes.iter().map(size).sum::<usize>();
-            let mut l = Lower { doc: self, refused, altered, made: 0, left, noises: HashMap::new(), noise: 0, limited: false };
+            let noises = HashMap::new();
+            let baked = Baked { left: PIXELS, made: HashMap::new() };
+            let mut l = Lower { doc: self, refused, altered, made: 0, left, noises, noise: 0, baked, limited: false };
             let mut items = l.node(self.root, Affine::IDENTITY);
             // Else it is lowered again without what it hides (parts.rs).
             if !(l.limited && hides(&items)) {
@@ -179,11 +184,13 @@ struct Lower<'a> {
     noises: HashMap<Vec<u8>, Noise>,
     /// Counted against [`GRAINS`].
     noise: u64,
+    /// The pictures of files whose own pixels a filter has changed.
+    baked: Baked,
     limited: bool,
 }
 
-struct Noise {
-    plan: noise::Plan,
+pub(super) struct Noise {
+    pub(super) plan: noise::Plan,
     /// [`Lower::noise`] when it was first asked for.
     before: u64,
 }
@@ -284,13 +291,6 @@ impl Lower<'_> {
         }
         if items.is_empty() {
             return items;
-        }
-        if !drawn(node.blend) {
-            return self.refuse(format!("blend mode {}", node.blend), id);
-        }
-        if node.blend == Blend::PlusLighter {
-            let what = "plus-lighter: adds light, and no alpha where nothing lies below";
-            self.altered.push(Remark { what: what.into(), node: id });
         }
         let clip = match node.clip.as_ref().map(|u| doc.clip_region(&doc.clips(u, id))) {
             None => None,
@@ -497,7 +497,7 @@ impl Lower<'_> {
                 if let Input::Result(at) = input {
                     let alpha = match &p.primitive {
                         P::Composite(c) => nth == 1 && matches!(c.operator, C::In | C::Out),
-                        P::ColorMatrix(filter::ColorMatrix::Matrix(m)) => constant(m),
+                        P::ColorMatrix(filter::ColorMatrix::Matrix(m)) => constant(m) && m[15..18] == [0.0; 3],
                         P::Offset(_) | P::GaussianBlur(_) | P::ComponentTransfer(_) => read[i] == Read::Alpha,
                         _ => false,
                     };
@@ -545,8 +545,7 @@ impl Lower<'_> {
                 P::Merge(_) => (0..p.inputs.len()).map(input).reduce(merge).unwrap_or_default(),
                 P::Blend(v) if v.mode == filter::BlendMode::Normal => merge(input(1), input(0)),
                 P::Blend(v) => {
-                    let blend = mode(v.mode).ok_or_else(|| format!("blend mode {}", v.mode.keyword()))?;
-                    let above = vec![Item::Group(Group { blend, ..group(id, input(0)) })];
+                    let above = vec![Item::Group(Group { blend: mode(v.mode), ..group(id, input(0)) })];
                     let items = merge(input(1), above);
                     vec![Item::Group(Group { isolate: true, ..group(id, items) })]
                 }
@@ -560,7 +559,8 @@ impl Lower<'_> {
                     if graded(&items) && matches!(v, filter::ColorMatrix::Matrix(m) if m[18] >= 100.0) {
                         remark("the hard outline of a soft picture");
                     }
-                    let (items, near) = tinted(id, items, v, linear).ok_or("feColorMatrix")?;
+                    let mut brush = Brush { baked: &mut self.baked, noises: &self.noises, by: format!("{v:?} {linear}") };
+                    let (items, near) = tinted(id, region, items, v, linear, &mut brush).ok_or("feColorMatrix")?;
                     if near {
                         remark("a colour matrix on layers that mix, applied to each");
                     }
@@ -572,8 +572,9 @@ impl Lower<'_> {
                     let through = |c: [f32; 3]| [0, 1, 2].map(|i| transferred(of[i], c[i]));
                     if read[i] == Read::All && of.iter().any(|f| !matches!(f, filter::TransferFunction::Identity)) {
                         let lines = of.iter().all(|f| straight(f));
-                        let (made, near) = repainted(items, &through, linear, lines).ok_or("feComponentTransfer")?;
-                        // A ramp takes the function at 16 places between two stops.
+                        let mut brush = Brush { baked: &mut self.baked, noises: &self.noises, by: format!("{of:?} {linear}") };
+                        let (made, near) = repainted(items, &through, linear, lines, &mut brush).ok_or("feComponentTransfer")?;
+                        // A ramp has a short slope for a step.
                         let steps = of.iter().any(|f| matches!(f, filter::TransferFunction::Discrete(t) if t.len() > 1));
                         if near || steps && ramps(&made) {
                             let what = "a function of each colour on layers that mix or a ramp, applied to their colours";
@@ -666,10 +667,10 @@ impl Lower<'_> {
 }
 
 pub(super) const BLACK: Color = Color { r: 0, g: 0, b: 0 };
-const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+pub(super) const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 
 /// Whether the matrix gives one colour, whatever it is given.
-fn constant(m: &[f32; 20]) -> bool {
+pub(super) fn constant(m: &[f32; 20]) -> bool {
     (0..3).all(|row| m[5 * row..5 * row + 4] == [0.0; 4])
 }
 
@@ -755,27 +756,36 @@ impl Pixels {
         Rect::new(0.0, 0.0, self.size[0], self.size[1])
     }
 
-    /// The format has no alpha.
+    /// The file has no alpha.
     pub fn opaque(&self) -> bool {
-        self.media_type == "image/jpeg"
+        self.media_type == "image/jpeg" || self.media_type == "image/png" && opaque_png(&self.data)
     }
 }
 
+/// Whether a PNG file is of a kind without alpha and names no colour as clear.
+fn opaque_png(data: &[u8]) -> bool {
+    let kind = data.strip_prefix(b"\x89PNG\r\n\x1a\n").and_then(|d| d.get(17));
+    let mut rest = data.get(8..).unwrap_or_default();
+    while let [a, b, c, d, name @ ..] = rest {
+        match name.get(..4) {
+            Some(b"IDAT") => return matches!(kind, Some(0 | 2 | 3)),
+            Some(b"tRNS") => return false,
+            _ => {}
+        }
+        rest = name.get(u32::from_be_bytes([*a, *b, *c, *d]) as usize + 8..).unwrap_or_default();
+    }
+    false
+}
+
 /// A group that does nothing to its items.
-fn group(node: NodeId, items: Vec<Item>) -> Group {
+pub(super) fn group(node: NodeId, items: Vec<Item>) -> Group {
     let (place, blend) = (Affine::IDENTITY, Blend::Normal);
     Group { node, place, clip: None, mask: None, opacity: 1.0, blend, isolate: false, hidden: false, items }
 }
 
-/// The modes the 2D function has.
-fn drawn(blend: Blend) -> bool {
-    use Blend::*;
-    matches!(blend, Normal | PlusLighter | Screen | Multiply | Darken | Lighten | Overlay | SoftLight)
-}
-
-fn mode(m: filter::BlendMode) -> Option<Blend> {
+fn mode(m: filter::BlendMode) -> Blend {
     use filter::BlendMode as F;
-    Some(match m {
+    match m {
         F::Normal => Blend::Normal,
         F::Screen => Blend::Screen,
         F::Multiply => Blend::Multiply,
@@ -783,12 +793,20 @@ fn mode(m: filter::BlendMode) -> Option<Blend> {
         F::Lighten => Blend::Lighten,
         F::Overlay => Blend::Overlay,
         F::SoftLight => Blend::SoftLight,
-        _ => return None,
-    })
+        F::ColorDodge => Blend::ColorDodge,
+        F::ColorBurn => Blend::ColorBurn,
+        F::HardLight => Blend::HardLight,
+        F::Difference => Blend::Difference,
+        F::Exclusion => Blend::Exclusion,
+        F::Hue => Blend::Hue,
+        F::Saturation => Blend::Saturation,
+        F::Color => Blend::Color,
+        F::Luminosity => Blend::Luminosity,
+    }
 }
 
 /// A colour of a filter; `linear` where its numbers are of linear light.
-fn rgb(c: filter::Color, linear: bool) -> Color {
+pub(super) fn rgb(c: filter::Color, linear: bool) -> Color {
     let code = |v: f32| {
         let v = f64::from(v).clamp(0.0, 1.0);
         let v = match linear {
@@ -801,7 +819,7 @@ fn rgb(c: filter::Color, linear: bool) -> Color {
     Color { r: code(c.r), g: code(c.g), b: code(c.b) }
 }
 
-fn flood(node: NodeId, region: Rect, color: filter::Color, opacity: f32) -> Vec<Item> {
+pub(super) fn flood(node: NodeId, region: Rect, color: filter::Color, opacity: f32) -> Vec<Item> {
     let opacity = f64::from(color.a * opacity);
     let (place, blend, paint) = (Affine::IDENTITY, Blend::Normal, Ground::Color(rgb(color, false)));
     let (outline, ink) = (region.to_path(0.1), Ink::Fill(FillRule::NonZero));
@@ -811,7 +829,7 @@ fn flood(node: NodeId, region: Rect, color: filter::Color, opacity: f32) -> Vec<
 
 /// What of a rectangle the items leave free, in one colour. It is kept as a picture until the filter is done:
 /// [`turn`] has the reason.
-fn complement(node: NodeId, region: Rect, items: Vec<Item>, color: Color, by: f64) -> Vec<Item> {
+pub(super) fn complement(node: NodeId, region: Rect, items: Vec<Item>, color: Color, by: f64) -> Vec<Item> {
     if region.is_zero_area() || items.is_empty() {
         let [r, g, b] = [color.r, color.g, color.b].map(|v| f32::from(v) / 255.0);
         return flood(node, region, filter::Color { r, g, b, a: 1.0 }, if region.is_zero_area() { 0.0 } else { by as f32 });
@@ -881,7 +899,7 @@ pub(super) fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
     plain.then_some((g.place, &g.items))
 }
 
-fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
+pub(super) fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
     if by <= 0.0 {
         return Vec::new();
     }
@@ -994,7 +1012,7 @@ fn ramps(items: &[Item]) -> bool {
 }
 
 /// Opaque or clear at every point.
-fn hard(items: &[Item]) -> bool {
+pub(super) fn hard(items: &[Item]) -> bool {
     shows(items).all(|item| match item {
         Item::Draw(d) => {
             let paint = match &d.paint {
@@ -1078,7 +1096,7 @@ pub(super) fn extent(items: &[Item]) -> Option<Rect> {
     shows(items).filter_map(one).reduce(|a, b| a.union(b))
 }
 
-fn common(a: Rect, b: Rect) -> Option<Rect> {
+pub(super) fn common(a: Rect, b: Rect) -> Option<Rect> {
     let r = Rect::new(a.x0.max(b.x0), a.y0.max(b.y0), a.x1.min(b.x1), a.y1.min(b.y1));
     (r.x1 > r.x0 && r.y1 > r.y0).then_some(r)
 }
@@ -1170,165 +1188,6 @@ fn blurred(node: NodeId, items: Vec<Item>, sigma: [f32; 2], linear_light: bool) 
         content = inner.to_vec();
     }
     Ok(faded(node, shown(node, place, all, Soft { content, sigma, linear_light, tint, inverse: false }), opacity))
-}
-
-/// A colour matrix whose alpha needs the alpha alone, and whether the result is only near. One applied to a stack
-/// of layers is one applied to each, since a layer's share of a pixel is a matter of alpha, as long as the layers mix
-/// in the matrix's own light and no colour is cut off at full strength.
-fn tinted(node: NodeId, items: Vec<Item>, matrix: &filter::ColorMatrix, linear: bool) -> Option<(Vec<Item>, bool)> {
-    use filter::ColorMatrix as M;
-    let turn = |keep: [f32; 9], cos: [f32; 9], sin: [f32; 9], degrees: f32| {
-        let (s, c) = degrees.to_radians().sin_cos();
-        let mut m = M::IDENTITY;
-        (0..9).for_each(|i| m[i / 3 * 5 + i % 3] = keep[i] + c * cos[i] + s * sin[i]);
-        m
-    };
-    const LUMA: [f32; 9] = [0.213, 0.715, 0.072, 0.213, 0.715, 0.072, 0.213, 0.715, 0.072];
-    const REST: [f32; 9] = [0.787, -0.715, -0.072, -0.213, 0.285, -0.072, -0.213, -0.715, 0.928];
-    const TURN: [f32; 9] = [-0.213, -0.715, 0.928, 0.143, 0.140, -0.283, -0.787, 0.715, 0.072];
-    let m = match matrix {
-        M::Matrix(m) => *m,
-        M::Saturate(s) => turn(LUMA, REST.map(|v| v * s), [0.0; 9], 0.0),
-        M::HueRotate(by) => turn(LUMA, REST, TURN, *by),
-        M::LuminanceToAlpha => return None,
-    };
-    if m == M::IDENTITY || matches!(matrix, M::Saturate(1.0) | M::HueRotate(0.0)) {
-        return Some((items, false));
-    }
-    if m[15..18] != [0.0; 3] || m[19] != 0.0 {
-        return None;
-    }
-    let (items, near) = if constant(&m) {
-        let color = rgb(filter::Color { r: m[4], g: m[9], b: m[14], a: 1.0 }, linear);
-        // What drawing programs write to get a shape without its soft edges and its opacity.
-        if m[18] >= 100.0 {
-            return Some((recolored(&items, color, true), false));
-        }
-        (recolored(&items, color, false), false)
-    } else {
-        if [m[3], m[8], m[13]] != [0.0; 3] {
-            return None;
-        }
-        let of = |v: [f32; 3], row: usize| (0..3).map(|i| m[5 * row + i] * v[i]).sum::<f32>() + m[5 * row + 4];
-        repainted(items, &|c| [0, 1, 2].map(|row| of(c, row)), linear, true)?
-    };
-    (m[18] <= 1.0).then(|| (faded(node, items, m[18].into()), near))
-}
-
-/// The colour of a matrix that turns the alpha round and gives everything one colour, and its strength.
-fn turned(matrix: &filter::ColorMatrix, linear: bool) -> Option<(Color, f64)> {
-    let filter::ColorMatrix::Matrix(m) = matrix else { return None };
-    let round = m[15..18] == [0.0; 3] && m[18] == -m[19] && m[19] > 0.0 && m[19] <= 1.0;
-    let color = rgb(filter::Color { r: m[4], g: m[9], b: m[14], a: 1.0 }, linear);
-    (round && constant(m)).then_some((color, m[19].into()))
-}
-
-/// The items with every colour put through `f`, in linear light or encoded values, and whether that is only near, as it
-/// is where colours mix and `f` is no line.
-fn repainted(
-    mut items: Vec<Item>,
-    f: &impl Fn([f32; 3]) -> [f32; 3],
-    linear: bool,
-    line: bool,
-) -> Option<(Vec<Item>, bool)> {
-    let cut_off = std::cell::Cell::new(!line);
-    let through = |c: Color| {
-        let [r, g, b] = f([c.r, c.g, c.b].map(|v| light(v, linear)));
-        let over = [r, g, b].iter().any(|v| !(-0.01..=1.01).contains(v));
-        cut_off.set(cut_off.get() || over);
-        rgb(filter::Color { r, g, b, a: 1.0 }, linear)
-    };
-    if !mapped(&mut items, &through) {
-        return None;
-    }
-    // Layers mix in encoded values, a blurred picture in its own light.
-    let near = !hard(&items) && mixes(&items, &|light| cut_off.get() || light != linear);
-    Some((items, near))
-}
-
-fn straight(f: &filter::TransferFunction) -> bool {
-    use filter::TransferFunction as T;
-    match f {
-        T::Table(t) => t.len() <= 2,
-        T::Discrete(t) => t.len() <= 1,
-        T::Gamma { exponent, .. } => *exponent == 1.0,
-        T::Identity | T::Linear { .. } => true,
-    }
-}
-
-/// A function of `feComponentTransfer`.
-fn transferred(f: &filter::TransferFunction, v: f32) -> f32 {
-    use filter::TransferFunction as T;
-    match f {
-        T::Identity => v,
-        T::Table(t) | T::Discrete(t) if t.is_empty() => v,
-        T::Table(t) => {
-            let last = t.len() - 1;
-            let at = v * last as f32;
-            let from = (at as usize).min(last);
-            t[from] + (at - from as f32) * (t[(from + 1).min(last)] - t[from])
-        }
-        T::Discrete(t) => t[((v * t.len() as f32) as usize).min(t.len() - 1)],
-        T::Linear { slope, intercept } => slope * v + intercept,
-        T::Gamma { amplitude, exponent, offset } => amplitude * v.powf(*exponent) + offset,
-    }
-}
-
-/// Whether colours mix in the items in a light that `wrong` names (true: linear).
-fn mixes(items: &[Item], wrong: &impl Fn(bool) -> bool) -> bool {
-    let soft = |item: &Item| match item {
-        Item::Draw(d) => match &d.paint {
-            Ground::Soft(s) if s.tint.is_none() => wrong(s.linear_light) || mixes(&s.content, wrong),
-            _ => false,
-        },
-        Item::Group(g) => mixes(&g.items, wrong),
-    };
-    (shows(items).nth(1).is_some() && wrong(false)) || shows(items).any(soft)
-}
-
-/// The number of an sRGB code, or that of its light.
-fn light(code: u8, linear: bool) -> f32 {
-    let v = f32::from(code) / 255.0;
-    match linear {
-        false => v,
-        true if v <= 0.04045 => v / 12.92,
-        true => ((v + 0.055) / 1.055).powf(2.4),
-    }
-}
-
-/// Puts every colour of the items through `f`. False where something in them blends, and the colours don't add.
-fn mapped(items: &mut [Item], f: &impl Fn(Color) -> Color) -> bool {
-    items.iter_mut().all(|item| match item {
-        Item::Group(g) => g.blend == Blend::Normal && mapped(&mut g.items, f),
-        Item::Draw(d) => {
-            match &mut d.paint {
-                Ground::Color(c) => *c = f(*c),
-                Ground::Pixels(Pixels { tint: Some(c), .. }) => *c = f(*c),
-                Ground::Pixels(_) => return false,
-                Ground::Soft(Soft { tint: Some(c), .. }) => *c = f(*c),
-                Ground::Soft(s) => return d.blend == Blend::Normal && mapped(&mut s.content, f),
-                Ground::Gradient(g) => g.stops = finer(&g.stops).map(|s| Stop { color: f(s.color), ..s }).collect(),
-            }
-            d.blend == Blend::Normal
-        }
-    })
-}
-
-/// The same ramp with stops between its stops, which a map of colours that is no line needs.
-fn finer(stops: &[Stop]) -> impl Iterator<Item = Stop> {
-    const PARTS: u32 = 16;
-    let between = |a: Stop, b: Stop| {
-        let parts = if a.offset < b.offset && a.color != b.color { PARTS } else { 1 };
-        (0..parts).map(move |i| {
-            let t = f64::from(i) / f64::from(parts);
-            let mix = |p: f64, q: f64| p + (q - p) * t;
-            let code = |p: u8, q: u8| mix(p.into(), q.into()).round() as u8;
-            let color = Color { r: code(a.color.r, b.color.r), g: code(a.color.g, b.color.g), b: code(a.color.b, b.color.b) };
-            Stop { offset: mix(a.offset, b.offset), color, opacity: mix(a.opacity, b.opacity) }
-        })
-    };
-    let pairs: Vec<Stop> = stops.windows(2).flat_map(|w| between(w[0], w[1])).collect();
-    pairs.into_iter().chain(stops.last().copied())
 }
 
 /// `items` where `by` is.

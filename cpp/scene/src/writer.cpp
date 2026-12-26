@@ -197,6 +197,8 @@ bool finite_draws(std::span<const Draw2> draws) {
       const FormUse& f = *d.form;
       if (!std::all_of(f.base.begin(), f.base.end(), share) || !std::all_of(f.lights.begin(), f.lights.end(), [&](const FormLight& l) { return shares(*l.stops); }))
         return false;
+      for (const FormCaster& c : f.casters)
+        if (!std::all_of(c.place.begin(), c.place.end(), within) || !within(c.rise)) return false;
       if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
       if (f.surface) {
         const Draw2 under = surface_draw(*f.surface, {});
@@ -1089,10 +1091,11 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     using Shape = FormPiece::Shape;
     const eval::EvaluatedPaint::Form& from = *g.form;
     const std::vector<double>& marks = from.marks->points;
+    const auto mark_of = [](const std::vector<double>& of, std::size_t m) { return std::array{of[4 * m], of[4 * m + 1], of[4 * m + 2], of[4 * m + 3]}; };
     std::vector<FormPiece> pieces;
     for (const auto& q : *from.pieces) {
       if (!q.there(marks)) continue;
-      const auto mark = [&](std::uint32_t m) { return std::array{marks[4 * m], marks[4 * m + 1], marks[4 * m + 2], marks[4 * m + 3]}; };
+      const auto mark = [&](std::uint32_t m) { return mark_of(marks, m); };
       FormPiece p;
       p.shape = q.shape == S::FormShape::Capsule ? Shape::Capsule : q.shape == S::FormShape::Swell ? Shape::Swell : Shape::Picture;
       p.from = p.to = mark(q.from), p.flat = q.flat;
@@ -1110,16 +1113,28 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     for (const auto& l : from.lights)
       if (!l.stops.empty() && l.gain > l.cut)  // the rest are nowhere
         f.lights.push_back({stops_of(l.stops, l.interpolation, l.premultiplied), l.from, l.to, l.far, l.add, l.lamp, l.at, l.softness, l.gain, l.cut, l.far ? 0 : l.reach, l.rim_from, l.rim_to, l.grain,
-                            l.on_base, l.factor, l.sheen});
+                            l.on_base, l.factor, l.sheen, l.shadowed});
     if (from.base) {
       Draw2 under;
       if (!painted_by(under, *from.base, g.color, i, f.base[3], from.base_at_rest ? nullptr : posed)) under.color = {};
       f.surface = std::make_shared<const FormSurface>(FormSurface{under.paint, under.color, under.gradient, under.picture, under.field, from.base_at_rest && under.paint != PaintKind::Solid});
       f.base = {}, f.shade = from.shade, f.shade_sheen = from.shade_sheen;
     }
+    if (std::any_of(f.lights.begin(), f.lights.end(), [](const FormLight& l) { return l.shadowed > 0; }))
+      for (const auto& c : from.casters) {
+        std::vector<FormPiece> bodies;
+        for (const auto& q : *c.pieces)
+          if (q.shape == S::FormShape::Capsule && q.there(c.marks->points))
+            bodies.push_back({.from = mark_of(c.marks->points, q.from), .to = mark_of(c.marks->points, q.to), .flat = q.flat});
+        if (!bodies.empty()) f.casters.push_back({scene::make_form(0, std::move(bodies)), c.place, c.rise, c.alpha});
+      }
+    if (f.casters.empty())
+      for (FormLight& l : f.lights) l.shadowed = 0;
+    else
+      f.shadow_reach = from.shadow_reach, f.shadow_softness = from.shadow_softness, f.shadow_lift = from.shadow_lift, f.shadow_spread = from.shadow_spread;
     if (!from.strokes.is_zero()) {
       f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
-      f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
+      f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share, f.torn = from.torn;
     }
     for (std::size_t k = 0; k < 2; ++k) {
       if (posed) f.place[4 + k] -= (*posed)[k];

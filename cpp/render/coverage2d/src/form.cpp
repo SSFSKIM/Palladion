@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "form.h"
+#include "palladion/eval/scene.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/soft.h"
@@ -68,6 +69,18 @@ struct Bounds {
   }
 };
 
+// How far apart two ways in the plane are.
+double between(const std::array<double, 2>& a, const std::array<double, 2>& b, const std::array<double, 2>& c, const std::array<double, 2>& d) {
+  const auto off = [](const auto& p, const auto& from, const auto& to) {
+    const double x = to[0] - from[0], y = to[1] - from[1], l = x * x + y * y;
+    const double t = l > 0 ? std::clamp(((p[0] - from[0]) * x + (p[1] - from[1]) * y) / l, 0., 1.) : 0;
+    return std::hypot(p[0] - from[0] - t * x, p[1] - from[1] - t * y);
+  };
+  const auto side = [](const auto& p, const auto& from, const auto& to) { return (to[0] - from[0]) * (p[1] - from[1]) - (to[1] - from[1]) * (p[0] - from[0]); };
+  if (side(a, c, d) * side(b, c, d) < 0 && side(c, a, b) * side(d, a, b) < 0) return 0;
+  return std::min({off(a, c, d), off(b, c, d), off(c, a, b), off(d, a, b)});
+}
+
 uint32_t word(double v) { return std::bit_cast<uint32_t>(float(v)); }
 bool fits(uint32_t w) { return std::fabs(std::bit_cast<float>(w)) < 0x1p30f; }
 }  // namespace
@@ -79,7 +92,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   const scene::FormUse& f = *d.form;
   const float a = d.color[3] * d.opacity;
-  Paint p{{a, a, a, a}, d.entity, uint32_t(d.blend) << 4};
+  Paint p{{a, a, a, a}, d.entity, PAINT_BLENDS(uint32_t(d.blend))};
   const auto nothing = [&] {  // it stays in the records, and paints nothing
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
@@ -111,7 +124,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   if (f.surface) {
     if (f.surface->at_rest && !net) throw std::invalid_argument("coverage2d: a form's surface at rest without a net");
     out.under = paint_draw(scene::surface_draw(*f.surface, d), px, width, height, resources, store, to);
-    out.under->what &= ~(15u << 4);
+    out.under->what &= ~PAINT_BLEND_BITS;
     w[FORM_UNDER] = 1;
     for (size_t k = 0; k < 3; ++k) real(FORM_SHADE + k, f.shade[k]);
     real(FORM_SHADE + 3, f.shade_sheen);
@@ -122,25 +135,58 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     return nothing();
   };
   double far = 0;  // the longest way to a stroke's middle, in pixels
+  const double stroke_share = eval::EvaluatedPaint::share_of_way(f.stroke_share, f.torn);
   if (!f.strokes.is_zero() && f.stroke_reach > 0) {
     if (!store.images().extent({f.strokes, f.strokes_u, f.strokes_v}, resources).opaque) throw std::invalid_argument("coverage2d: strokes' numbers in an image with alpha");
-    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
+    if (auto of = place_image({f.strokes, f.strokes_u, f.strokes_v, true}, false, after(net ? net->frame : px, f.strokes_place), resources, store.images())) {
       w[FORM_STROKES] = 1 + uint32_t(to.pictures.size() * (PICTURE_WORDS / 4));
       to.pictures.push_back(std::move(*of));
       const Affine2d& m = net ? net->frame : px;
       for (size_t k = 0; k < 4; ++k) real(FORM_WAY + k, m[k] * f.stroke_reach * 255 / 127);
       far = widths(m[0], m[1], m[2], m[3])[0] * f.stroke_reach * (net ? 1.5 : 1.01);
-      real(FORM_SHARE, f.stroke_share);
+      real(FORM_SHARE, stroke_share);
+      if (f.torn > 0) real(FORM_TORN, f.torn), real(FORM_TORN_PER, 1 / (1 - .9 * f.torn));
+      real(FORM_WAY_WIDE, std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * f.stroke_reach * 255 / 127);
     }
   }
   far = std::min(far, 4096.);
   real(FORM_FAR, far);
 
+  // What shades it: each capsule where it is round, and in the form's plane its marks and how far its shadow's edge lies from them.
+  struct Cast {
+    std::array<double, 2> from, to;
+    double wide;
+    std::array<double, CAST_WORDS> w{};
+    double stretch = 1;
+  };
+  std::vector<Cast> casts;
+  const bool shaded = std::ranges::any_of(f.lights, [](const auto& l) { return l.shadowed > 0; }) && fits(word(f.shadow_lift)) && !(f.shadow_reach > 0 && !fits(word(1 / (.6 * f.shadow_reach))));
+  const double soft = std::max(f.shadow_softness, widths(t[0], t[1], t[2], t[3])[0]);
+  real(FORM_CAST_PIXEL, std::sqrt(std::fabs(t[0] * t[3] - t[1] * t[2])) / soft);
+  if (shaded)
+    for (const scene::FormCaster& c : f.casters) {
+      const auto q = inverse(c.place);
+      if (!q || !c.form) continue;
+      const double s = std::sqrt(std::fabs(c.place[0] * c.place[3] - c.place[1] * c.place[2])), stretch = widths(c.place[0], c.place[1], c.place[2], c.place[3])[0] / s;
+      for (const scene::FormPiece& p : c.form->pieces) {
+        if (p.shape != Shape::Capsule) continue;
+        const auto on = [&](const auto& m) { return std::array{c.place[0] * m[0] + c.place[2] * m[1] + c.place[4], c.place[1] * m[0] + c.place[3] * m[1] + c.place[5]}; };
+        const auto in = [&](const auto& m) { return std::array{s * (m[0] - (*q)[4]), s * (m[1] - (*q)[5]), (s * m[2] + c.rise) / p.flat, s * m[3]}; };
+        const auto a = in(p.from), b = in(p.to);
+        Cast one{on(p.from), on(p.to), (std::max(a[3], b[3]) + .5 * soft) * stretch};
+        for (size_t k = 0; k < 4; ++k) one.w[CAST_TURN + k] = s * (*q)[k], one.w[CAST_FROM + k] = a[k], one.w[CAST_BY + k] = b[k] - a[k];
+        const double square = one.w[CAST_BY] * one.w[CAST_BY] + one.w[CAST_BY + 1] * one.w[CAST_BY + 1] + one.w[CAST_BY + 2] * one.w[CAST_BY + 2];
+        if (square > 1e-12 * std::max({1e-12, a[3] * a[3], b[3] * b[3]}) && fits(word(1 / std::sqrt(square)))) one.w[CAST_PER] = 1 / std::sqrt(square);
+        one.w[CAST_HIGH] = 1 / p.flat, one.w[CAST_ALPHA] = c.alpha, one.w[CAST_SPREAD] = f.shadow_spread / soft, one.stretch = stretch;
+        if (std::ranges::all_of(one.w, [](double v) { return fits(word(v)); })) casts.push_back(one);  // else almost edge-on
+      }
+    }
+
   // The pieces that count, by cells over what the draw shows.
   const auto& pieces = f.form->pieces;
   std::vector<Bounds> all(pieces.begin(), pieces.end());
   // Pictures of heights are alike everywhere: one cell for all.
-  int shift = std::ranges::all_of(pieces, [](const auto& p) { return p.shape == Shape::Picture; }) ? 16 : 4;
+  int shift = std::ranges::all_of(pieces, [](const auto& p) { return p.shape == Shape::Picture; }) && casts.empty() ? 16 : 4;
   const auto cells_over = [&](int s) {
     return std::array{int((*box)[0]) >> s, int((*box)[1]) >> s, int((*box)[2]) >> s, int((*box)[3]) >> s};
   };
@@ -198,23 +244,28 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     spread(size_t(wide), tall, 1, wide);
   }
   w[FORM_CORNER] = uint32_t(x0 * cell), w[FORM_CORNER + 1] = uint32_t(y0 * cell), w[FORM_COLUMNS] = uint32_t(columns), w[FORM_ROWS] = uint32_t(rows), w[FORM_SHIFT] = uint32_t(shift);
-  w.resize(FORM_HEADER + 2 * size_t(columns) * rows);
+  // Two words a cell from w[at], by the bits it has in `of`, `groups` of them; `more` cells lie around the form's there.
+  const auto cells = [&](size_t at, const std::vector<uint64_t>& of, size_t groups, int more, std::vector<uint32_t>& list) {
+    const uint64_t* before = nullptr;
+    for (int cy = 0; cy < rows; ++cy)
+      for (int cx = 0; cx < columns; ++cx) {
+        const uint64_t* bits = of.data() + (size_t(cy + more) * (columns + 2 * more) + cx + more) * groups;
+        uint32_t* c = w.data() + at + 2 * (size_t(cy) * columns + cx);
+        if (before && std::equal(bits, bits + groups, before)) c[0] = c[-2], c[1] = c[-1];  // often the same as the one before
+        else {
+          c[0] = uint32_t(list.size());
+          for (size_t g = 0; g < groups; ++g)
+            for (uint64_t left = bits[g]; left; left &= left - 1) list.push_back(uint32_t(64 * g) + uint32_t(std::countr_zero(left)));
+          c[1] = uint32_t(list.size()) - c[0];
+        }
+        before = bits;
+      }
+  };
+  const size_t in_cells = 2 * size_t(columns) * rows;
+  w.resize(FORM_HEADER + in_cells);
   w[FORM_LIST] = uint32_t(w.size());
   std::vector<uint32_t> list;
-  const uint64_t* before = nullptr;
-  for (int cy = 0; cy < rows; ++cy)
-    for (int cx = 0; cx < columns; ++cx) {
-      const uint64_t* bits = in.data() + (size_t(cy + reach) * wide + cx + reach) * groups;
-      uint32_t* c = w.data() + FORM_HEADER + 2 * (size_t(cy) * columns + cx);
-      if (before && std::equal(bits, bits + groups, before)) c[0] = c[-2], c[1] = c[-1];  // often the same as the one before
-      else {
-        c[0] = uint32_t(list.size());
-        for (uint32_t i = 0; i < pieces.size(); ++i)
-          if (bits[i / 64] >> (i % 64) & 1) list.push_back(i);
-        c[1] = uint32_t(list.size()) - c[0];
-      }
-      before = bits;
-    }
+  cells(FORM_HEADER, in, groups, reach, list);
   w.insert(w.end(), list.begin(), list.end());
   w.resize((w.size() + 3) / 4 * 4);
 
@@ -246,6 +297,66 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     real(at + PIECE_ROUND, b.round), real(at + PIECE_ROUND_PER, .5 / b.round);
   }
 
+  // For each lamp whose light is shaded, by cells, the capsules that may stand between it and a place there.
+  std::vector<uint32_t> casts_at(f.lights.size());
+  if (!casts.empty()) {
+    const double unit = widths(t[0], t[1], t[2], t[3])[0], near = unit * (.7072 * cell + 1 + 1.4143 * far * std::clamp(stroke_share, 0., 1.)), many = widths(placed[0], placed[1], placed[2], placed[3])[0];
+    const size_t of = (casts.size() + 63) / 64;
+    std::vector<uint64_t> bits;
+    std::vector<uint32_t> names;
+    for (size_t k = 0; k < f.lights.size(); ++k) {
+      const scene::FormLight& l = f.lights[k];
+      if (!(l.shadowed > 0)) continue;
+      size_t same = 0;
+      while (same < k && !(casts_at[same] && f.lights[same].far == l.far && f.lights[same].lamp == l.lamp)) ++same;
+      if (same < k) {
+        casts_at[k] = casts_at[same];
+        continue;
+      }
+      bits.assign(size_t(columns) * rows * of, 0);
+      for (size_t i = 0; i < casts.size(); ++i) {
+        const Cast& c = casts[i];
+        const double most = f.shadow_reach > 0 ? f.shadow_reach * (1 + .5 * f.shadow_spread * c.stretch) + c.wide + near : INFINITY;  // how far off it is seen
+        int cx0 = 0, cy0 = 0, cx1 = columns - 1, cy1 = rows - 1;
+        if (std::isfinite(most)) {
+          const auto px = [&](const std::array<double, 2>& m, size_t a) { return placed[a] * m[0] + placed[2 + a] * m[1] + placed[4 + a]; };
+          const double more = (most + c.wide) * many + cell;  // farther off where the lamp is inside of it
+          const auto range = [&](size_t a, int corner, int count) {
+            const double lo = std::min(px(c.from, a), px(c.to, a)) - more, hi = std::max(px(c.from, a), px(c.to, a)) + more;
+            return std::array{int(std::clamp(std::floor(lo / cell) - corner, 0., double(count))), int(std::clamp(std::floor(hi / cell) - corner, -1., double(count - 1)))};
+          };
+          const auto x = range(0, x0, columns), y = range(1, y0, rows);
+          cx0 = x[0], cx1 = x[1], cy0 = y[0], cy1 = y[1];
+        }
+        for (int cy = cy0; cy <= cy1; ++cy)
+          for (int cx = cx0; cx <= cx1; ++cx) {
+            const double mx = (x0 + cx + .5) * cell, my = (y0 + cy + .5) * cell;
+            const std::array at{t[0] * mx + t[2] * my + t[4], t[1] * mx + t[3] * my + t[5]};
+            std::array way{l.lamp[0] - (l.far ? 0 : at[0]), l.lamp[1] - (l.far ? 0 : at[1])};
+            const double length = std::hypot(way[0], way[1]);
+            double upto = l.far ? INFINITY : length;
+            if (std::isfinite(most)) upto = std::min(upto, most);
+            else if (l.far) upto = std::hypot(c.from[0] - at[0], c.from[1] - at[1]) + std::hypot(c.to[0] - at[0], c.to[1] - at[1]) + c.wide + near;
+            for (double& v : way) v = length > 0 ? v * (upto / length) : 0;
+            if (between(at, {at[0] + way[0], at[1] + way[1]}, c.from, c.to) <= (c.wide + .5 * f.shadow_spread * upto * c.stretch + near) * 1.0001) bits[(size_t(cy) * columns + cx) * of + i / 64] |= uint64_t(1) << (i % 64);
+          }
+      }
+      casts_at[k] = uint32_t(w.size());
+      w.resize(w.size() + in_cells);
+      cells(casts_at[k], bits, of, 0, names);
+    }
+    w[FORM_CAST_LIST] = uint32_t(w.size());
+    w.insert(w.end(), names.begin(), names.end());
+    w.resize((w.size() + 3) / 4 * 4);
+    w[FORM_CASTERS] = uint32_t(w.size());
+    w.resize(w.size() + CAST_WORDS * casts.size());
+    for (size_t i = 0; i < casts.size(); ++i)
+      for (size_t k = 0; k < CAST_WORDS; ++k) real(w[FORM_CASTERS] + CAST_WORDS * i + k, casts[i].w[k]);
+    real(FORM_CAST, 1 / soft), real(FORM_CAST + 3, f.shadow_lift);
+    const double per = f.shadow_reach > 0 ? 1 / (.6 * f.shadow_reach) : 0;
+    real(FORM_CAST + 1, per > 0 ? 1 / .6 : 1), real(FORM_CAST + 2, per);
+  }
+
   w[FORM_LIGHTS] = uint32_t(w.size()), w[FORM_COUNT] = uint32_t(f.lights.size());
   for (const scene::FormLight& l : f.lights) {
     if (!l.stops || !(l.from < l.to)) throw std::invalid_argument("coverage2d: a light without stops, or with ends out of order");
@@ -263,12 +374,13 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
     const double per = 1 / (l.to - l.from);
     real(at + LIGHT_PER, per), real(at + LIGHT_START, -l.from * per);
     real(at + LIGHT_PLAIN, std::min(2. * double(stops->fine), std::ldexp(1, -int(stops->bits))));
-    w[at + LIGHT_WHAT] = (l.far ? LIGHT_FAR : 0) | (l.add ? LIGHT_ADD : 0) | (l.on_base ? LIGHT_ON_BASE : 0) | stops->bits << 8;
+    w[at + LIGHT_WHAT] = (l.far ? LIGHT_FAR : 0) | (l.add ? LIGHT_ADD : 0) | (l.on_base ? LIGHT_ON_BASE : 0) | (casts_at[out.lists.size()] ? LIGHT_SHADED : 0) | stops->bits << 8;
     if (l.on_base) {
       if (!f.surface) throw std::invalid_argument("coverage2d: a light on a surface that a form hasn't");
       for (size_t k = 0; k < 3; ++k) real(at + LIGHT_FACTOR + k, l.factor[k]);
       real(at + LIGHT_FACTOR + 3, l.sheen);
     }
+    if (casts_at[out.lists.size()]) real(at + LIGHT_SHADOWED, l.shadowed), w[at + LIGHT_CAST] = casts_at[out.lists.size()];
     out.lists.push_back(stops);
   }
   if (!fine) return fail();

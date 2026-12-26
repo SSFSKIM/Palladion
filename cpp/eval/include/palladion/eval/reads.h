@@ -297,7 +297,7 @@ inline constexpr schema::PropertyId kSetProps[] = {schema::PropertyId::FieldWeig
 /// The same of a FormPaint, of its Form (whose marks are its geometry step's), of each FormLight under it, and of a FormLamp.
 inline constexpr schema::PropertyId kFormPaintProps[] = {schema::PropertyId::FillColor, schema::PropertyId::Opacity, schema::PropertyId::Shade};
 inline constexpr schema::PropertyId kFormProps[] = {schema::PropertyId::FormMelt};
-inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness};
+inline constexpr schema::PropertyId kLightProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LightAt, schema::PropertyId::LightSoftness, schema::PropertyId::LightShadowed};
 inline constexpr schema::PropertyId kLampProps[] = {schema::PropertyId::LightGain, schema::PropertyId::LampReach, schema::PropertyId::FillColor};
 /// The same of an Edge and of each EdgePlace under it.
 inline constexpr schema::PropertyId kEdgeProps[] = {schema::PropertyId::EdgeSoftness, schema::PropertyId::Grain};
@@ -388,6 +388,16 @@ inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
   if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
     for (const schema::SurfaceMap* m : *s->maps())
       if (m->paint()) out.push_back(m->paint());
+  return out;
+}
+/// The FormPaints that a path may fill with, itself or by an alternate.
+inline std::vector<const schema::PaintUse*> fill_forms(const schema::Composition& comp, const schema::Node& n) {
+  std::vector<const schema::PaintUse*> out;
+  if (const schema::Path2D* path = n.kind_as_Path2D())
+    each_drawing(*path, [&](const auto& drawing) {
+      const schema::PaintUse* use = drawing.fill_paint();
+      if (use && use->node() < comp.nodes()->size() && comp.nodes()->Get(use->node())->kind_as_FormPaint()) out.push_back(use);
+    });
   return out;
 }
 /// The Shader node that gives a surface's material (package.fbs Surface.shader); 0xFFFFFFFF for none, and for any other node.

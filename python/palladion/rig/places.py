@@ -16,6 +16,8 @@ from palladion import expr as X
 
 #: How long after a moment a control that shows nothing then is where it is needed next, in seconds.
 AT_ONCE = 1e-4
+#: How long what changes at once takes to: it is there at its moment.
+STEP = 1e-3
 
 
 class Follow:
@@ -25,6 +27,11 @@ class Follow:
         self.point = x, y
         self._by = tuple(id(v) if isinstance(v, X.Expr) else float(v) for v in self.point)  # there is one object of an expression
 
+    @property
+    def still(self) -> bool:
+        """A place of the scene, that nothing moves."""
+        return not any(isinstance(v, X.Expr) for v in self.point)
+
     def __eq__(self, other) -> bool:
         return isinstance(other, Follow) and other._by == self._by
 
@@ -32,7 +39,7 @@ class Follow:
         return hash(self._by)
 
     def __repr__(self) -> str:
-        return "a point that moves"
+        return "({:g}, {:g})".format(*self.point) if self.still else "a point that moves"
 
 
 def is_place(what) -> bool:
@@ -40,13 +47,30 @@ def is_place(what) -> bool:
     return what in ("reach", "at x", "at y") or isinstance(what, tuple) and what[0] in ("on", "by x", "by y")
 
 
-def told(name: str, at, by, own: Callable) -> dict:
-    """The controls that a pose's `{"at": at, "by": by}` says of `name`; `own(point)`: whether a point is the posed figure's, which its poses
-    know by its name."""
+def target(at, own: Callable, live: bool = False):
+    """What a pose's `at` means: a point of the posed figure by its name, or a `Follow`, of a place of the scene too. `live`: an object is
+    followed, and not its place at this line."""
     from palladion.mobject.handle import Mobject
     from palladion.mobject.values import as_point, fold
 
     from .points import Place
+
+    if isinstance(at, Place):
+        at = at.name if own(at) else at.live.get_center()
+    if isinstance(at, str):
+        return at
+    if isinstance(at, Mobject):
+        at = at.__dict__.get("_real", at)  # the object, not a chain's view of it, which is read as the chain begins
+        at = (at.live if live else at).get_center()
+    else:
+        at = as_point(at, "at")
+    return Follow(*(fold(k) for k in at[:2]))
+
+
+def told(name: str, at, by, own: Callable) -> dict:
+    """The controls that a pose's `{"at": at, "by": by}` says of `name`; `own(point)`: whether a point is the posed figure's, which its poses
+    know by its name."""
+    from palladion.mobject.values import as_point, fold
 
     def plain(v, what: str) -> list[float]:
         p = [fold(k) for k in as_point(v, what)[:2]]
@@ -57,14 +81,9 @@ def told(name: str, at, by, own: Callable) -> dict:
     if at is None:
         return {(name, "reach"): 0.0}
     dx, dy = (0.0, 0.0) if by is None else plain(by, "by")
-    if not isinstance(at, str):
-        if isinstance(at, Place):
-            at = at.name if own(at) else at.live.get_center()
-        if not isinstance(at, str):
-            at = [fold(k) for k in (at.get_center() if isinstance(at, Mobject) else as_point(at, "at"))[:2]]
-            if not any(isinstance(k, X.Expr) for k in at):
-                return {(name, "reach"): 1.0, (name, "at x"): float(at[0]) + dx, (name, "at y"): float(at[1]) + dy}
-            at = Follow(*at)
+    at = target(at, own)
+    if isinstance(at, Follow) and at.still:
+        return {(name, "reach"): 1.0, (name, "at x"): float(at.point[0]) + dx, (name, "at y"): float(at.point[1]) + dy}
     return {(name, "reach"): 1.0, (name, ("on", at)): 1.0, (name, ("by x", at)): dx, (name, ("by y", at)): dy}
 
 
@@ -107,7 +126,7 @@ class Share:
 
     def __init__(self, own, all):  # noqa: A002
         self.own, self.all = own, all
-        self.times, self.values = own.times, own.values
+        self.times, self.values, self.first = own.times, own.values, own.first
 
     def __call__(self, t):
         return self.own(t) / sum(w(t) for w in self.all)
@@ -136,20 +155,22 @@ SAG = .2
 
 class Round:
     """The way of a hand's place, one of its two numbers: between two places it goes in an arc round the shoulder, as an arm does, by
-    `arc`; at 0 straight. `x` and `y`: the two numbers' own ways."""
+    `arc`; at 0 straight. `x` and `y`: the two numbers' own ways. `rests`: the moments until which it stands though no two poses say so."""
 
-    def __init__(self, x, y, about, arc: float, which: int):
+    def __init__(self, x, y, about, arc: float, which: int, rests=()):
         from .pose import Way, _slopes
 
         self.own, self.about, self.which = (x, y), np.asarray(about, float), which
-        self.times, self.values = self.own[which].times, self.own[which].values
+        self.times, self.values, self.first = (getattr(self.own[which], n) for n in ("times", "values", "first"))
         p = np.stack([x.values, y.values], 1) - self.about
         far, turn = np.hypot(*p.T), np.unwrap(np.arctan2(p[:, 1], p[:, 0]))
         self.round = [Way(self.times, v, _slopes(self.times, v)) for v in (far, turn)]
         # How much of the way round the shoulder it takes, at each moment that has a place.
         t = self.times[:-1, None] + np.diff(self.times)[:, None] * np.linspace(0, 1, 17)
         off = np.hypot(*(self._round(t, k) - self.own[k](t) for k in (0, 1))).max(1)
-        much = np.minimum(1.0, SAG * np.hypot(*np.diff(p, axis=0).T) / np.maximum(off, 1e-12))
+        go = np.hypot(*np.diff(p, axis=0).T)
+        much = np.minimum(1.0, SAG * go / np.maximum(off, 1e-12))
+        much[(go < 1e-9) & [t in rests for t in self.times[1:].tolist()]] = 1.0  # between two ways, which are whole
         self.much = float(arc) * np.minimum(np.r_[much, 1.0], np.r_[1.0, much])
 
     def __call__(self, t):
@@ -161,4 +182,4 @@ class Round:
         return self.about[which] + far * (np.sin(turn) if which else np.cos(turn))
 
 
-__all__ = ["Follow", "is_place", "shared", "through", "told"]
+__all__ = ["Follow", "is_place", "shared", "target", "through", "told"]
