@@ -859,11 +859,22 @@ class Figure:
         over = ramp * ramp + np.maximum(a - 1.4, 0.0)
         return _rolled(-(.65 * over / a)[:, None] * bend) @ F, way
 
+    def _by_turns(self, values) -> list:
+        """The limbs that only this figure has, one that goes to a place on another after that, as a hose does that is fast to an arm: `[(name, chain, the bones that its places go with)]`."""
+        B, rows, out = self.rig.bones, [], []
+        for name, chain in self.chains.items():
+            on = {self.card.places[w[1].at][0] for (at, w) in values if at == name and isinstance(w, tuple) and w[0] == "on" and isinstance(w[1].at, str) and w[1].at in self.card.places}
+            rows.append((name, chain, {b for bone in on if bone for b in (bone, *limbs.above(bone, B))}))
+        while rows:
+            k = next((k for k, (_, chain, after) in enumerate(rows) if not any(after & set(c.limb.bones) for i, (_, c, _) in enumerate(rows) if i != k)), 0)  # two that go to each other: as they come
+            out.append(rows.pop(k))
+        return out
+
     def _others(self, out, values, n, steps={}, hung=None):
         """Puts the limbs that only this figure has (`limbs.py`) where poses have them."""
         S, B, placed = self._so_far(out, n), self.rig.bones, set()
         full = lambda v: np.broadcast_to(np.asarray(v, float), (n,))  # noqa: E731
-        for name, chain in self.chains.items():
+        for name, chain, after in self._by_turns(values):
             limb = chain.limb
             goals = [(w[1], full(v)) for (at, w), v in values.items() if at == name and isinstance(w, tuple) and w[0] == "on"]
             first, last = limb.bones[0], limb.bones[-1]
@@ -879,7 +890,7 @@ class Figure:
                     placed |= {first}
             if not goals and not limb.stands:
                 continue
-            if limbs.above(first, B) & placed:  # it hangs from another that has been put somewhere
+            if (limbs.above(first, B) | after) & placed:  # it hangs from another that has been put somewhere, or goes to a place on one
                 S = self._so_far(out, n)
             placed |= set(limb.bones)
             hangs, above = S.matrix(first)[:, :3, 3], B[first]["parent"]

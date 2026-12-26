@@ -156,3 +156,12 @@ def test_a_copy_goes_by_itself(pld_ir, tmp_path):  # noqa: F811
     s.add(f, g)
     s.play(P.Act(g, {.4: {"swing": 1.0}}))
     assert abs(float(f["hook"].get_center()[0])) < 1e-6 and float(g["hook"].get_center()[0]) > 2.5
+
+
+def test_a_hose_is_fast_at_both_ends():
+    f = P.Figure.made("arm", {"post": (0, 0, 0), "h 1": ("post", (.1, 0, .4)), "h 2": ("h 1", (.1, -.2, .3)), "boom": ("post", (0, 0, .5)), "stick": ("boom", (0, -.45, .95)), "hook": ("stick", (0, -.95, .6))},
+                      limbs={"hose": {"bones": ("h 1", "h 2"), "to": (.05, -.45, .7)}, "hook": {"bones": ("boom", "stick", "hook")}}, places={"elbow": ("stick", .05, -.45, .7)}, stands={"hose": {"at": "elbow"}}, own={"swing": ["post turn.z 1"]})
+    F = f.plain
+    S = F.rig(F.said(dict(F.pose({"swing": .7, "hook": {"at": (-.3, -.6, .5)}}).items()), 1), 1)
+    B, end = F.rig.bones, np.array((.05, -.45, .7, 1))
+    assert np.allclose(*((S.matrix(b) @ B[b]["back"] @ end)[0, :3] for b in ("h 2", "stick")), atol=1e-6)
