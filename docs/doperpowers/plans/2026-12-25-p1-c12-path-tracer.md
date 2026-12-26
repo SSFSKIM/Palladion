@@ -77,7 +77,7 @@ Copies that have a colour, a finish or a glow of their own are met with it, by t
 3. The shutter, a camera that moves; `gearbox`, `diorama`: *drawn and looked at*; a moving label over them without blur alone (see what is refused); the pictures go to the owner through Palladion-advisor.
 4. From the command line: *pictures done*. A film next: chunks, the runner's flags, `master`. Metal after `c5/lit-metal-sky`.
 
-**Times of the form that states its error:** not measured alone yet. Beside others' work on an L4 (2,025 MHz, 65 to 67 W), 1920x1080, one still: `gearbox` 2.2 s for 4 codes and 7.5 s for 2 (162 and 550 samples a pixel in the mean), `diorama` 1.7 s and 5.1 s (251 and 785), `classroom` 25 s and 114 s (3,001 and 13,163). A first picture on a machine whose shader cache is empty waits about 45 s more for the kernels.
+**Times of the form that states its error:** not measured alone yet, nor since it states nine tenths of the spread. While it stated eight tenths, so with about a fifth fewer samples than now, beside others' work on an L4 (2,025 MHz, 65 to 67 W), 1920x1080, one still: `gearbox` 2.2 s for 4 codes and 7.5 s for 2 (162 and 550 samples a pixel in the mean), `diorama` 1.7 s and 5.1 s (251 and 785), `classroom` 25 s and 114 s (3,001 and 13,163). A first picture on a machine whose shader cache is empty waits about 45 s more for the kernels.
 
 **Times on an L4 of the form before it**, every pixel with as many samples (`palladion-l4`, alone under `~/locks/measure` with `mark.sh --guard`, 1920x1080, 1,024 samples a pixel, one still; clock and power are means while the card was busy; the scene's structures and the read-back are in the time):
 
