@@ -557,7 +557,7 @@ FusedForm composed(FusedOutput o) {
   for (gpu::ComputePipelineDesc p : pass::pipelines(o, module, f.id)) f.exec.pipelines.push_back(std::move(p));
   if (linear(o)) {  // over a stored view in squares, right behind those, as fused_output has it
     f.exec.modules.push_back(squares);
-    f.exec.pipelines.push_back({squares, bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", f.id + ".stored"});
+    f.exec.pipelines.push_back(gpu::ComputePipelineDesc{squares, bits_of(o) == 10 ? "csSquareBlocks10" : "csSquareBlocks", f.id + ".stored"});
   }
   const std::size_t pipelines = f.exec.pipelines.size();
   add_pipelines(f.exec, f.id);
