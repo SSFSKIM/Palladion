@@ -6,7 +6,8 @@
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
 //       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
-//       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays.
+//       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays. PLD_PRESET=<name>: another than
+//       "preview"; a master evaluates formulas by kernels of their own.
 //       MIRROR: one of mirror.h's qualities. BESIDE=0: what is mirrored is not shared with the frames beside each; else their records are kept
 //       from frame to frame, and each makes the one that is new to it.
 //       PLD_LEAST: goes through FRAMES so many times and counts the least of each frame's times, on a card that others use too.
@@ -59,8 +60,10 @@ TEST(Package, Times) {
   const auto number = [&](std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(args[k])) : otherwise; };
   const std::string group = args.size() > 5 ? args[5] : "";
   source::Parts parts;
+  const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
-  parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = source::brought_by(scene).rows;
+  parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
+  const char* const named = std::getenv("PLD_PRESET");
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
     s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
@@ -75,10 +78,10 @@ TEST(Package, Times) {
       else if (mirror) line->implementations = {mirror};
     }
   };
-  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", change, parts);
+  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, named ? named : "preview", change, parts);
   if (const auto shaders = source::brought_by(scene).shaders) {
     job.registry = source::add_shaders(*job.registry, shaders);
-    job.preset = source::make_preset("preview", *job.registry, *dev, change);
+    job.preset = source::make_preset(named ? named : "preview", *job.registry, *dev, change);
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
   }
   if (scene->may_finish()) {
