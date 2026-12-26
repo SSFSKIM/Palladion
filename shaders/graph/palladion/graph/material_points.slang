@@ -145,19 +145,20 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
 
 // ---- What arrives at a point of a painted surface: 10 words, and 4 for each lamp that its shader names ---------------------
 //
-// The tenth says where a second of these is, 0 for none: how many words past the first point of all. There, before it, is a float
-// `w`. A shadow goes past in the shutter: the first is what arrives while the lamp gives the least, the second while it gives the
-// most, and what is seen is the mean of what the author's code makes of the one and of the other, (1 - w) of the first and w of the
-// second. What it makes of the mean light would be a tone that was there at no moment.
+// The tenth says where a further one of these is, 0 for none: how many words past the first point of all. There, before it, is a float.
+// A shadow goes past in the shutter, and what is seen is the mean of what the author's code makes of the light at each moment; of the mean
+// light it would make a tone that was there at none. So there is one for the while in which the lamp gives least, one for that in which it
+// gives most, and one for between, whose steps are as wide as the light goes meanwhile. The float says how much of the mean of all so far,
+// itself with them, each is.
 
-public static const uint kArrivingWords = 10u, kSecondWord = 9u;
+public static const uint kArrivingWords = 10u, kNextWord = 9u;
 public uint arrivingWords(uint lamps) { return kArrivingWords + 4u * lamps; }
 // `at`'s lights as the frame has them, exposed; the lamps' `facing` is not written.
 // All but the lamps that a shader names, each of which is written as it is found: a kernel would keep a list in its slowest memory.
-public void writeArriving(uint* to, Arriving at, uint second) {
+public void writeArriving(uint* to, Arriving at, uint next) {
     to[0] = halves(at.together.value, at.together.slope.x), to[1] = halves(at.together.slope.y, at.open.value), to[2] = halves(at.open.slope.x, at.open.slope.y);
     to[3] = sharedExponent(at.around), to[4] = sharedExponent(at.rest), to[5] = sharedExponent(at.highlight);
-    to[6] = sharedExponent(at.unshaded), to[7] = halves(at.shine.value, at.shine.slope.x), to[8] = halves(at.shine.slope.y, 0.0), to[kSecondWord] = second;
+    to[6] = sharedExponent(at.unshaded), to[7] = halves(at.shine.value, at.shine.slope.x), to[8] = halves(at.shine.slope.y, 0.0), to[kNextWord] = next;
 }
 // `facing`: of where the light is asked, which counts where that is a place of the shader's own.
 public void writeArrivingLamp(uint* to, uint k, Amount arrives, float3 light, float3 toLamp, float facing) {
