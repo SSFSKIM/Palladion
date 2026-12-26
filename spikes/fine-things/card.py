@@ -48,7 +48,7 @@ class Card:
         c = z["cam"]
         s.scale = float(np.ptp(z["p"].reshape(-1, 3), 0).max())
         s.g = dict(eye=c["at"], tan_=c["tan"], right=c["right"], up=c["up"], ahead=c["ahead"], width=960, height=540, lamps=len(z["lamps"]), overhead=z["sky"][0] * z["exposure"], horizon=z["sky"][1] * z["exposure"], ground=z["sky"][2] * z["exposure"],
-                   points=k, strands=n, seed=0, skin=z["skin"], samples=1, roughness=z["roughness"], tilt=z["tilt"], specular=1., exposure=1., most=200, part=0, rows=0, row=0, scale=s.scale, spare0=0., spare1=0., spare2=0.)
+                   points=k, strands=n, seed=0, skin=z["skin"], samples=1, roughness=z["roughness"], tilt=z["tilt"], specular=1., exposure=1., most=200, part=0, rows=0, row=0, scale=s.scale, spare0=0., spare1=0., lampPlaces=1)
 
     def structure(s):
         z, us = s.z, U.acceleration_structure_build_input
@@ -65,7 +65,7 @@ class Card:
         lows.append((1, s.build(i1)))
         i = device.create_acceleration_structure_instance_list(len(lows))
         for k, (n, low) in enumerate(lows):
-            i.write(k, dict(transform=spy.float3x4.identity(), instance_id=n, instance_mask=255, instance_contribution_to_hit_group_index=0, flags=spy.AccelerationStructureInstanceFlags.none, acceleration_structure=low.handle))
+            i.write(k, dict(transform=spy.float3x4.identity(), instance_id=n, instance_mask=1 << n, instance_contribution_to_hit_group_index=0, flags=spy.AccelerationStructureInstanceFlags.none, acceleration_structure=low.handle))
         s.kept += [lows, i]
         s.have["gScene"] = s.build(i.build_input_instances())
         return s

@@ -1,32 +1,13 @@
 // What stands near each point of a strand, found once by rays in the body's own space, and kept with the strand: it moves with it.
+// Two fits of the same form: what lets light through of the strands themselves, and of the cells' picture of them. Where they
+// differ (a strand at the outside of a coat or beside a gap; the cells spread the coat over it), the cells' light is put right by it.
 #include "truth.slang"
 #include "body.slang"
-RWStructuredBuffer<float4> gNearOut;
-// How much more or less of a point's ways end near by than the cells have it, and how far the mean of those ways is from the cells':
-// strands at the outside of a coat, or beside a gap, see strands on one side alone, and the cells spread them over the gap.
-RWStructuredBuffer<float4> gFitOut;
+RWStructuredBuffer<float4> gNearOut, gFitOut;
 static const uint kRays = 48u;
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csNear(uint3 t : SV_DispatchThreadID) {
-    const uint i = t.x + g.row;
-    if (i >= g.strands * g.points) return;
-    const uint s = i / g.points, k = i % g.points, piece = s * (g.points - 1u) + min(k, g.points - 2u);
-    const float3 p = lerp(gP[i].xyz, gP[k + 1u < g.points ? i + 1u : i - 1u].xyz, .02);
-    Random r = randomOf(i, 3u, 1u);
-    const float turn = r.one(), lift = r.one();
-    float3 ways[kRays];
-    float lets[kRays];
-    float4 here = 1e-3, held = 1e-3;
-    [loop] for (uint j = 0; j < kRays; ++j) {
-        const float z = 1.0 - 2.0 * (float(j) + lift) / float(kRays), a = 2.0 * PI * frac(turn + .61803399 * float(j)), c = sqrt(max(1.0 - z * z, 0.0));
-        ways[j] = float3(c * cos(a), c * sin(a), z);
-        lets[j] = reaches(p, ways[j], 0.0, g.spare0, int(piece)) ? 1.0 : 0.0;
-        const float cells = open(p, ways[j], g.spare0) ? through(p, ways[j], 0.0, g.spare0) : 0.0;
-        here += (1.0 - lets[j]) * float4(ways[j], 1.0), held += (1.0 - cells) * float4(ways[j], 1.0);
-    }
-    gFitOut[i] = float4(here.xyz / here.w - held.xyz / held.w, clamp(here.w / held.w, 0.0, 2.0));
-    // The likeliest (x, way) for these answers, held near an open place by a little: Newton's steps on a sum that bends one way.
+// The likeliest (way, x) of exp(-exp(x - way . d)) for these answers from 0 to 1, held near an open place by a little: Newton's
+// steps on a sum that bends one way.
+float4 fitted(float3 ways[kRays], float lets[kRays]) {
     float4 b = float4(0, 0, 0, -.5);
     [loop] for (uint n = 0; n < 8u; ++n) {
         float4 up = -.35 * (b - float4(0, 0, 0, -.5));
@@ -34,8 +15,7 @@ void csNear(uint3 t : SV_DispatchThreadID) {
         [loop] for (uint j = 0; j < kRays; ++j) {
             const float4 x = float4(-ways[j], 1.0);
             const float m = exp(clamp(dot(b, x), -8.0, 5.0)), q = 1.0 - exp(-m);  // q: how likely something is in the way
-            // open: log likelihood -m; shut: log(1 - e^-m)
-            const float first = lets[j] > .5 ? -m : m * exp(-m) / max(q, 1e-6);
+            const float first = lets[j] * -m + (1.0 - lets[j]) * m * exp(-m) / max(q, 1e-6);
             const float w = m * m * exp(-m) / max(q, 1e-6);  // Fisher's
             up += x * first;
             h[0] += x * (x.x * w), h[1] += x * (x.y * w), h[2] += x * (x.z * w), h[3] += x * (x.w * w);
@@ -56,5 +36,25 @@ void csNear(uint3 t : SV_DispatchThreadID) {
         b += step * min(1.0, 2.0 / max(big, 1e-6));
         if (big < .01) break;
     }
-    gNearOut[i] = clamp(b, -8.0, 8.0);
+    return clamp(b, -8.0, 8.0);
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csNear(uint3 t : SV_DispatchThreadID) {
+    const uint i = t.x + g.row;
+    if (i >= g.strands * g.points) return;
+    const uint s = i / g.points, k = i % g.points, piece = s * (g.points - 1u) + min(k, g.points - 2u);
+    const float3 p = lerp(gP[i].xyz, gP[k + 1u < g.points ? i + 1u : i - 1u].xyz, .02);
+    Random r = randomOf(i, 3u, 1u);
+    const float turn = r.one(), lift = r.one();
+    float3 ways[kRays];
+    float lets[kRays], cells[kRays];
+    [loop] for (uint j = 0; j < kRays; ++j) {
+        const float z = 1.0 - 2.0 * (float(j) + lift) / float(kRays), a = 2.0 * PI * frac(turn + .61803399 * float(j)), c = sqrt(max(1.0 - z * z, 0.0));
+        ways[j] = float3(c * cos(a), c * sin(a), z);
+        lets[j] = reaches(p, ways[j], 0.0, g.spare0, int(piece)) ? 1.0 : 0.0;
+        cells[j] = open(p, ways[j], g.spare0) ? through(p, ways[j], 0.0, g.spare0) : 0.0;
+    }
+    gNearOut[i] = fitted(ways, lets);
+    gFitOut[i] = fitted(ways, cells);
 }

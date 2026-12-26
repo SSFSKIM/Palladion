@@ -40,6 +40,8 @@ for name in sys.argv[1].split(","):
             b = Body(c, across, n) if n else Body.nested(c, across)
             b.rounds = n
         a = b.seen(w, h, 16, which)
+        if mode == "first":
+            print(f"{name}, lamps in 16 places: {beside(b.seen(w, h, 16, which, lampPlaces=4), np.load(f)['light'])}")
         z = np.load(f)["light"]
         print(f"{name}, {mode}: {beside(a, z)}", flush=True)
         if mode == "strands":

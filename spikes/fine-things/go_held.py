@@ -20,7 +20,7 @@ for name in sys.argv[1].split(","):
     b = Body(c, across, rounds) if rounds else Body.nested(c, across)
     places, held = room(N, 48), room(N * 4, 16)
     c.run(kp, (N,), dict(rows=N), gPlaces=places)
-    c.run(kh, (N,), dict(rows=N), gAt=places, gHeld=held, **b.have)
+    c.run(kh, (N,), dict(rows=N, part=1), gAt=places, gHeld=held, **b.have)
     out, done, per, start = room(N * 40, 16), 0, 4, time.time()
     while time.time() - start < sec:
         t = time.time()

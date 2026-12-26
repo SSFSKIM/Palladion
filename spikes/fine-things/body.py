@@ -6,7 +6,7 @@ import slangpy as spy
 
 from card import FM, Card, U, buf, device, kernel, room
 
-K = {n: kernel("body.slang", n) for n in ("csLook", "csRows", "csSplat", "csCells", "csHalf", "csList", "csOwn", "csRound", "csFrom", "csMove", "csSky")}
+K = {n: kernel("body.slang", n) for n in ("csLook", "csRows", "csSplat", "csCells", "csHalf", "csList", "csOwn", "csRound", "csFrom", "csMove", "csSky", "csSmooth")}
 T = spy.TextureUsage
 linear = device.create_sampler(min_filter=spy.TextureFilteringMode.linear, mag_filter=spy.TextureFilteringMode.linear, mip_filter=spy.TextureFilteringMode.linear, address_u=spy.TextureAddressingMode.clamp_to_edge, address_v=spy.TextureAddressingMode.clamp_to_edge, address_w=spy.TextureAddressingMode.clamp_to_edge)
 
@@ -21,6 +21,7 @@ def volume(size, levels=1):
 
 class Body:
     def __init__(s, card, across=160, rounds=6, coarse=None):
+        start = time.time()
         s.c, z, s.rounds = card, card.z, rounds
         p = z["p"].reshape(-1, 3)
         lo, hi = p.min(0), p.max(0)
@@ -29,9 +30,10 @@ class Body:
         size = [(x + 3) // 4 * 4 for x in size]
         s.h, s.size = h, size
         s.grid = {"from": [float(x) for x in lo - 3 * h], "cell": h, "size": size, "levels": 4}
-        s.look = room(33 * 129, 20)
+        s.look = room(5 * 33 * 129, 20)
         s.rows = room(33, 68)
         card.run(K["csLook"], (129, 33), gLookOut=s.look)
+        card.run(K["csSmooth"], (129, 33, 4), gLookOut=s.look)
         card.run(K["csRows"], (33,), gLook=s.look, gRowOut=s.rows)
         pieces = card.strands * (card.points - 1)
         n = size[0] * size[1] * size[2]
@@ -60,30 +62,35 @@ class Body:
         s.near, kn = room(card.strands * card.points, 16), kernel("near.slang", "csNear")
         for a in range(0, card.strands * card.points, 1 << 16):
             card.run(kn, (min(1 << 16, card.strands * card.points - a),), dict(row=a, spare0=2 * h), gNearOut=s.near, gFitOut=s.fit, **have)
-        s.far = volume(size)
+        s.own = []
         s.light, s.way = [], []
         for k in range(L + 1):
             a, b = volume(size), volume(size)
             a2, b2 = volume(size), volume(size)
             parts = [(x, min(1 << 17, s.active - x)) for x in range(0, s.active, 1 << 17)]
+            own = volume(size)
+            s.own.append(own)
             if k < L:
                 for x, m in parts:
-                    card.run(K["csOwn"], (m,), dict(rows=m, row=x, part=k), gLightOut=a, gWayOut=b, gList=list_, gFarOut=s.far, **have)
+                    card.run(K["csOwn"], (m,), dict(rows=m, row=x, part=k), gLightOut=a, gWayOut=b, gList=list_, gOwnOut=own, **have)
             if coarse is not None:
                 for x, m in parts:
                     card.run(K["csFrom"], (m,), dict(rows=m, row=x, part=k), gLightIn=a, gLightOut=a2, gWayOut=b2, gList=list_, gCoarse=coarse.grid, gCoarseLight=coarse.light[k], gCoarseWay=coarse.way[k], **have)
                 a, b, a2, b2 = a2, b2, a, b
             for i in range(rounds):
+                begun = time.time()
                 for x, m in parts:
-                    card.run(K["csRound"], (m,), dict(rows=m, row=x, part=k), gLightIn=a, gWayIn=b, gLightOut=a2, gWayOut=b2, gList=list_, **have)
+                    card.run(K["csRound"], (m,), dict(rows=m, row=x, part=k), gLightIn=a, gWayIn=b, gOwnIn=own, gLightOut=a2, gWayOut=b2, gList=list_, **have)
                 a, b, a2, b2 = a2, b2, a, b
+                s.round = min(getattr(s, "round", 9.), time.time() - begun)
             s.light.append(a)
             s.way.append(b)
         while len(s.light) < 4:
+            s.own.append(volume([4, 4, 4]))
             s.light.append(volume([4, 4, 4]))
             s.way.append(volume([4, 4, 4]))
-        s.have = have | dict(gLight=s.light, gWay=s.way, gFar=s.far, gNear=s.near, gFit=s.fit, gSky=s.sky)
-        print(f"{z['name']}: cells {size} of {h * 1000:.2f} mm, {s.active} in use", flush=True)
+        s.have = have | dict(gLight=s.light, gWay=s.way, gOwn=s.own, gNear=s.near, gFit=s.fit, gSky=s.sky)
+        print(f"{z['name']}: cells {size} of {h * 1000:.2f} mm, {s.active} in use, {time.time() - start:.2f} s; a round {1000 * s.round:.1f} ms", flush=True)
 
     @staticmethod
     def nested(card, across=160, rounds=(32, 12, 6)):

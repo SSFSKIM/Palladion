@@ -31,7 +31,12 @@ void csHeld(uint3 t : SV_DispatchThreadID) {
     if (t.x >= g.rows) return;
     const Place p = gAt[t.x];
     const float3 in = (p.at - gGrid.from) / (gGrid.cell * float3(gGrid.size)), c = colourAt(p.strand, p.along);
-    gHeld[t.x * 4u] = gLight[0].SampleLevel(gLinear, in, 0.0), gHeld[t.x * 4u + 1u] = gWay[0].SampleLevel(gLinear, in, 0.0);
+    float4 light = gLight[0].SampleLevel(gLinear, in, 0.0), way = gWay[0].SampleLevel(gLinear, in, 0.0);
+    float3 e, b;
+    across(p.way, p.v, e, b);
+    light.w = gOwn[0].SampleLevel(gLinear, in, 0.0).y * nearLets(atPoint(gNear, p.strand, p.along), normalize(gLamps[0].at - p.at));
+    if (g.part == 1u) putRight(light, way, atPoint(gNear, p.strand, p.along), atPoint(gFit, p.strand, p.along), p.way, e, b, false);
+    gHeld[t.x * 4u] = light, gHeld[t.x * 4u + 1u] = way;
     gHeld[t.x * 4u + 2u] = float4(strandLit(p.at, p.way, p.v, c, atPoint(gNear, p.strand, p.along), atPoint(gFit, p.strand, p.along), 1u), 0.0), gHeld[t.x * 4u + 3u] = float4(strandLit(p.at, p.way, p.v, c, atPoint(gNear, p.strand, p.along), atPoint(gFit, p.strand, p.along), 2u), 0.0);
 }
 
@@ -66,7 +71,7 @@ void csFields(uint3 t : SV_DispatchThreadID) {
     float along;
     mainWay(c, m.way, 3u, along);
     float3 o = 0.0;
-    if (g.part == 0u) o = light.w;
+    if (g.part == 0u) o = gOwn[0].SampleLevel(gLinear, in, 0.0).x;
     if (g.part == 1u) o = light.rgb;
     if (g.part == 2u) o = length(h.side);
     if (g.part == 3u) o = sqrt(h.spread);

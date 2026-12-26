@@ -11,7 +11,8 @@ ConstantBuffer<Grid> gGrid;
 SamplerState gLinear;
 
 // ---- the look's table -----------------------------------------------------------------------------------------------
-static const uint kCos = 33u, kTurns = 129u;
+static const uint kCos = 33u, kTurns = 129u, kSmooth = 5u;  // and as light from a lamp of a width has it: its turns spread by .15 a step
+static const float kSpread = .15;
 struct LookCell { float w0, w1, w2, m1, m2; };
 struct LookRow {
     // Of the parts 0 to 2: what each sends back, and the means of the cosine of the turn, once, twice and three times; with the loss' lengths.
@@ -31,6 +32,33 @@ void csLook(uint3 t : SV_DispatchThreadID) {
     const StrandCell c = strandCell(strandOf(g.roughness, g.tilt, g.specular), max(float(t.y) / float(kCos - 1u), 1e-3), PI * float(t.x) / float(kTurns - 1u));
     LookCell o = { c.about.x, c.about.y, c.about.z, c.inside.x, c.inside.y };
     gLookOut[t.y * kTurns + t.x] = o;
+}
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void csSmooth(uint3 t : SV_DispatchThreadID) {  // t.z: which, from 1 on
+    if (t.x >= kTurns || t.y >= kCos) return;
+    float sum[5] = { 0, 0, 0, 0, 0 }, all = 0.0;
+    const float s = kSpread * float(t.z + 1u) * float(kTurns - 1u) / PI;
+    for (int k = -int(ceil(3.5 * s)); k <= int(ceil(3.5 * s)); ++k) {
+        int x = abs(int(t.x) + k) % int(2u * (kTurns - 1u));
+        if (x >= int(kTurns)) x = int(2u * (kTurns - 1u)) - x;
+        const LookCell c = gLookOut[t.y * kTurns + uint(x)];
+        const float y = exp(-.5 * float(k * k) / (s * s));
+        sum[0] += y * c.w0, sum[1] += y * c.w1, sum[2] += y * c.w2, sum[3] += y * c.w1 * c.m1, sum[4] += y * c.w2 * c.m2, all += y;
+    }
+    LookCell o = { sum[0] / all, sum[1] / all, sum[2] / all, sum[3] / max(sum[1], 1e-20), sum[4] / max(sum[2], 1e-20) };
+    gLookOut[((t.z + 1u) * kCos + t.y) * kTurns + t.x] = o;
+}
+LookCell mixed(LookCell a, LookCell b, float f) { LookCell o = { lerp(a.w0, b.w0, f), lerp(a.w1, b.w1, f), lerp(a.w2, b.w2, f), lerp(a.m1, b.m1, f), lerp(a.m2, b.m2, f) }; return o; }
+LookCell lookAt(float cosine, float turned, float spread) {
+    const float x = cosine * float(kCos - 1u), y = turned / PI * float(kTurns - 1u), z = min(spread / kSpread, float(kSmooth) - 1.0);
+    const uint i = min(uint(x), kCos - 2u), j = min(uint(y), kTurns - 2u), k = min(uint(z), kSmooth - 2u);
+    LookCell of[2];
+    [ForceUnroll] for (uint q = 0; q < 2u; ++q) {
+        const uint at = ((k + q) * kCos + i) * kTurns + j;
+        of[q] = mixed(mixed(gLook[at], gLook[at + 1u], y - float(j)), mixed(gLook[at + kTurns], gLook[at + kTurns + 1u], y - float(j)), x - float(i));
+    }
+    return mixed(of[0], of[1], z - float(k));
 }
 [shader("compute")]
 [numthreads(1, 1, 1)]
@@ -112,6 +140,7 @@ void csSplat(uint3 t : SV_DispatchThreadID) {
         }
     }
 }
+StructuredBuffer<float4> gNear, gFit;
 [shader("compute")]
 [numthreads(4, 4, 4)]
 void csCells(uint3 t : SV_DispatchThreadID) {
@@ -142,8 +171,9 @@ void csHalf(uint3 t : SV_DispatchThreadID) {
 // So each of a strand's points has a number and a way of its own for that: near things let exp(-exp(x - way . d)) of the light
 // from d through.
 static const float kNear = 2.0;
-StructuredBuffer<float4> gNear, gFit;
 float nearLets(float4 near, float3 d) { return exp(-exp(near.w - dot(near.xyz, d))); }
+
+float moreNear(float4 near, float4 cells, float3 d) { return min((1.0 - nearLets(near, d)) / max(1.0 - nearLets(cells, d), .02), 3.0); }
 
 struct Cell {
     float3 xx, xy;    // the density by way, to the unit of a cell's length
@@ -187,8 +217,11 @@ RWStructuredBuffer<uint> gListOut;
 RWStructuredBuffer<Atomic<uint>> gCount;
 RWTexture3D<float4> gLightOut, gWayOut;
 Texture3D<float4> gLight[4], gWay[4];
-RWTexture3D<float4> gFarOut;          // of each lamp's light, what arrives from beyond a strand's near
-Texture3D<float4> gFar;
+// Of each lamp, what arrives: all the way, and from beyond a strand's near. (Kept as a sum of what is in the way, which goes evenly
+// from cell to cell where the light falls off within one, it was further from the truth: too dark in every scene.)
+RWTexture3D<float4> gOwnOut;
+Texture3D<float4> gOwn[4];
+Texture3D<float4> gOwnIn;
 Texture3D<float4> gLightIn, gWayIn;   // the lamp's own, of the round before
 
 [shader("compute")]
@@ -234,6 +267,18 @@ void csMove(uint3 t : SV_DispatchThreadID) {
     gMoveOut[cell] = float4(inside > 0 && best < 4.0 * gGrid.cell ? to / gGrid.cell : 0.0, inside > 0 ? 1.0 : 0.0);
 }
 // The way to a place of a lamp and the light from there.
+float3 lampBrings(Lamp l, float3 at) {  // the light from all of it, by its places at three by three points of Gauss
+    if (l.kind != 2u) return l.light;
+    const float3 n = cross(l.x, l.y);
+    float sum = 0.0;
+    [ForceUnroll] for (int k = 0; k < 9; ++k) {
+        const int2 q = int2(k % 3, k / 3) - 1;
+        const float3 to = l.at + l.x * (.77459667 * float(q.x)) + l.y * (.77459667 * float(q.y)) - at;
+        const float r = rsqrt(dot(to, to));
+        sum += (q.x == 0 ? 4.0 / 9.0 : 5.0 / 18.0) * (q.y == 0 ? 4.0 / 9.0 : 5.0 / 18.0) * max(-dot(to, n), 0.0) * r * r * r;
+    }
+    return l.light * (4.0 * sum);
+}
 float3 lampFrom(Lamp l, float3 at, float2 of, out float3 brought, out float far) {
     far = 1e6, brought = l.light;
     if (l.kind != 2u) return l.at;
@@ -258,22 +303,18 @@ void csOwn(uint3 t : SV_DispatchThreadID) {
     const uint3 cell = uint3(w, w >> 10, w >> 20) & 1023u;
     const float3 p = placeOf(cell);
     const Lamp l = gLamps[g.part];
-    float arrives = 0.0, beyond = 0.0;
+    float2 sum = 0.0;
     for (uint k = 0; k < 4u; ++k) {
         float3 brought;
         float far;
         const float3 to = lampFrom(l, p, kPlaces[k], brought, far);
-        if (l.casts == 0u) arrives += .25, beyond += .25;
-        else {
-            if (open(p, to, far)) arrives += .25 * through(p, to, 0.0, far);
-            if (open(p + to * kNear * gGrid.cell, to, far)) beyond += .25 * through(p, to, kNear, far);
-        }
+        if (l.casts == 0u) { sum += .25; continue; }
+        if (open(p, to, far)) sum.x += .25 * through(p, to, 0.0, far);
+        if (open(p + to * kNear * gGrid.cell, to, far)) sum.y += .25 * through(p, to, kNear, far);
     }
-    gLightOut[cell] = float4(0, 0, 0, arrives);
+    gLightOut[cell] = float4(0, 0, 0, sum.x);
     gWayOut[cell] = 0.0;
-    float4 all = gFarOut[cell];
-    all[g.part] = beyond;
-    gFarOut[cell] = all;
+    gOwnOut[cell] = float4(sum, 0.0, 0.0);
 }
 
 // What of the sky arrives, all the way (0) and from beyond a strand's near (1), with the means of its ways.
@@ -355,16 +396,15 @@ float3 mainWay(Cell c, float3 t, uint n, out float along) {
     along = clamp(form(c, t, t) / c.all, 0.3333, 1.0);  // halves near nothing are coarse
     return t;
 }
-// A normal's weight on the sines from -1 to 1, for one as wide as those and wider too.
-float4 cutNormal(float4 x, float4 square) {
-    const float4 r = rsqrt(square), g = exp(-.5 * x * x / square) * (.39894228 * r), t = min(.70710678 * r, 9.0);
-    const float4 inside = sqrt(1.0 - exp(-1.2732395 * t * t));  // erf(t), within .006
-    return g / inside;
+float4 erf4(float4 x) { const float4 a = min(abs(x), 9.0); return sign(x) * sqrt(1.0 - exp(-a * a * (1.2732395 + .147 * a * a) / (1.0 + .147 * a * a))); }  // within .00013
+// A normal's weight on the sines from -1 to 1, for one as wide as those and wider too. x: from its middle; at: the sine asked for.
+float4 cutNormal(float4 x, float at, float4 square) {
+    const float4 r = rsqrt(square), g = exp(-.5 * x * x / square) * (.39894228 * r), t = .70710678 * r, middle = at - x;
+    return g / max(.5 * (erf4((1.0 - middle) * t) + erf4((1.0 + middle) * t)), 1e-4);
 }
 // One more round from strand to strand, for a lamp: each cell asks for what the others send it, more often along its strands'
 // cone, where most of it is.
-static const uint kTurns8 = 8u, kLevels4 = 8u;
-static const float kLevel[4] = { -1.15034938, -.31863936, .31863936, 1.15034938 };  // the middles of a normal's quarters
+static const uint kWays = 32u;
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csRound(uint3 t3 : SV_DispatchThreadID) {
@@ -393,18 +433,17 @@ void csRound(uint3 t3 : SV_DispatchThreadID) {
     float3 much = 0.0;
     float4 ways = 0.0;
     float sum = 0.0;
-    const uint n = kTurns8 * kLevels4;
+    const uint n = kWays;
     for (uint k = 0; k < n; ++k) {
         float3 d;
         float over;  // the solid angle that this way stands for
         if (sky) {
             d = skyWay(k, n), over = 4.0 * PI / float(n);
         } else {
-            // Levels by quarters of a cut normal about the lamp's cone; each has a turn of its own.
-            const uint q = k / kTurns8;
+            // As a spiral over the band of a cut normal about the lamp's cone: each way at a height and a turn of its own.
             const float low = -1.0 - middle, high = 1.0 - middle, r = rsqrt(wide2) * .70710678;
-            const float e0 = erf1(low * r), e1 = erf1(high * r), u = lerp(e0, e1, (float(q) + .5) / float(kLevels4));
-            const float s = clamp(middle + unerf(u) / r, -.99, .99), cc = sqrt(1.0 - s * s), a = 2.0 * PI * (float(k % kTurns8) + (float(q) + .5) / float(kLevels4)) / float(kTurns8);
+            const float e0 = erf1(low * r), e1 = erf1(high * r), u = lerp(e0, e1, (float(k) + .5) / float(n));
+            const float s = clamp(middle + unerf(u) / r, -.99, .99), cc = sqrt(1.0 - s * s), a = 2.0 * PI * frac(.61803399 * float(k) + .25);
             d = ax[0] * (cc * cos(a)) + ax[1] * (cc * sin(a)) + t * s;
             const float density = exp(-.5 * (s - middle) * (s - middle) / wide2) * rsqrt(wide2) * .39894228 * 2.0 / max(e1 - e0, 1e-6);
             over = 2.0 * PI / density / float(n);
@@ -438,12 +477,12 @@ void csRound(uint3 t3 : SV_DispatchThreadID) {
                     const float sl = dot(to, ty), x = sv + sl;
                     const float3 both = v + to, off = both - ty * x;
                     const Parts4 own = partsOf(row, loss, dot(side, to - ty * sl) * rsqrt(max(1.0 - sl * sl, 1e-3)), 1.0);
-                    const float4 m = cutNormal(x + lean, wide + stray * dot(off, off) + dot(sideX, ty) * dot(sideX, ty) + dot(sideY, ty) * dot(sideY, ty));
-                    sends = (own.of[0] * m[0] + own.of[1] * m[1] + own.of[2] * m[2] + own.of[3] * m[3]) * lit * light.w;
+                    const float4 m = cutNormal(x + lean, sv, wide + stray * dot(off, off) + dot(sideX, ty) * dot(sideX, ty) + dot(sideY, ty) * dot(sideY, ty));
+                    sends = (own.of[0] * m[0] + own.of[1] * m[1] + own.of[2] * m[2] + own.of[3] * m[3]) * lit * gOwnIn.SampleLevel(gLinear, met, 0.0).x;
                 }
                 const float mean = dot(way.xyz, ty), spread = clamp(way.w - mean * mean, 0.0, .3333);
                 const Parts4 held = partsOf(row, loss, side, (way.xyz - ty * mean) * rsqrt(max(1.0 - way.w, .05)));
-                const float4 m = cutNormal(sv + mean + lean, wide + spread / max(1.0 - 9.0 * spread * spread, .02) + stray * cv * cv);
+                const float4 m = cutNormal(sv + mean + lean, sv, wide + spread / max(1.0 - 9.0 * spread * spread, .02) + stray * cv * cv);
                 sends += (held.of[0] * m[0] + held.of[1] * m[1] + held.of[2] * m[2] + held.of[3] * m[3]) * light.rgb;
                 got += sends * (exp(-dark) * (1.0 - lost) / (2.0 * PI));
                 dark += thick;
@@ -485,36 +524,80 @@ float3 answers(Strand look, StrandSeen seen, LookRow row, float3 loss, Held h, f
     return sum;
 }
 
+// Near strands send light from where they are, not from where the cells have them: a light that is held so, put right for that.
+void putRight(inout float4 light, inout float4 way, float4 near, float4 fit, float3 t, float3 e, float3 b, bool sky) {
+    float whole_ = 0.0;
+    float3 mean_ = 0.0;
+    if (sky) {
+        const float3 six[3] = { t, e, b };
+        [ForceUnroll] for (uint q = 0; q < 3u; ++q) {
+            const float a1 = max(1.0 + 3.0 * dot(way.xyz, six[q]), 0.0) * moreNear(near, fit, six[q]) / 6.0, a2 = max(1.0 - 3.0 * dot(way.xyz, six[q]), 0.0) * moreNear(near, fit, -six[q]) / 6.0;
+            whole_ += a1 + a2, mean_ += six[q] * (a1 - a2);
+        }
+        way.xyz = mean_ / max(whole_, 1e-6);
+    } else {
+        const Held h = heldAt(light, way, t);
+        const float c = sqrt(1.0 - h.middle * h.middle), sure = min(length(h.side), 1.0);
+        const float3 to = h.side / max(sure, 1e-6);
+        const float s2 = sure * sure;
+        [ForceUnroll] for (uint q = 0; q < 6u; ++q) {
+            const float3 d = (e * cos(PI / 3.0 * float(q)) + b * sin(PI / 3.0 * float(q)));
+            const float x = dot(d, to), two = 2.0 * x * x - 1.0;
+            const float a = max(1.0 + 2.0 * sure * x + 2.0 * s2 * s2 * two + 2.0 * s2 * s2 * s2 * s2 * sure * x * (2.0 * two - 1.0), 0.0) / 6.0 * moreNear(near, fit, d * c + t * h.middle);
+            whole_ += a, mean_ += d * a;
+        }
+        way.xyz = t * h.middle + mean_ / max(whole_, 1e-6) * sqrt(max(1.0 - clamp(way.w, 0.0, 1.0), .02));
+    }
+    light.rgb *= whole_;
+}
+
 // ---- a strand in them ---------------------------------------------------------------------------------------------
 // What a strand at p sends to v, over its width.
-float3 strandLit(float3 p, float3 t, float3 v, float3 colour, float4 near, float4 fit, uint which) {
+// `for_`: how many strands it stands for. What it has of its own fades as the mean of so many does.
+float3 strandLit(float3 p, float3 t, float3 v, float3 colour, float4 near, float4 fit, uint which, float for_ = 1.0) {
     const Strand look = strandOf(g.roughness, g.tilt, g.specular);
-    const float3 loss = strandLoss(look, colour), in = (p - gGrid.from) / (gGrid.cell * float3(gGrid.size));
+    const float3 in = (p - gGrid.from) / (gGrid.cell * float3(gGrid.size));
+    float stray = 0.0;
+    if (for_ > 1.0) {
+        // What is near it stays its own: those that are seen stand freer than the mean of their cell.
+        const float own = rsqrt(for_);
+        const Cell c = cellAt(p, 0.0);
+        colour = lerp(gC.SampleLevel(gLinear, in, 0.0).rgb / max(c.all, 1e-6), colour, own);
+        float along;
+        const float3 mean = mainWay(c, t, 3u, along);
+        stray = .5 * (1.0 - along) * (1.0 - 1.0 / for_);
+        t = normalize(lerp(mean, t, own));
+    }
+    const float3 loss = strandLoss(look, colour);
     float3 e, b, sum = 0.0;
     across(t, v, e, b);
-    const StrandSeen seen = strandSeen(look, dot(v, t));
+    StrandSeen seen = strandSeen(look, dot(v, t));
+    seen.along += stray * dot(v - t * dot(v, t), v - t * dot(v, t)) * 2.0;
     const LookRow row = rowAt(seen.cosine);
-    const float4 beyond = gFar.SampleLevel(gLinear, in, 0.0);
     for (uint k = 0; k <= g.lamps; ++k) {
         float4 light = gLight[k].SampleLevel(gLinear, in, 0.0), way = gWay[k].SampleLevel(gLinear, in, 0.0);
         if (k < g.lamps && (which & 1u) != 0u) {
             const Lamp l = gLamps[k];
-            const uint n = l.kind == 2u ? 4u : 1u;
+            const uint n = g.lampPlaces;  // a lamp as one way, spread by as much as it is wide; or in many, to try that against
             float3 one = 0.0;
             for (uint i = 0; i < n * n; ++i) {
                 float3 brought;
                 float far;
                 const float3 to = lampFrom(l, p, (float2(i % n, i / n) + .5) / float(n), brought, far);
-                const float turned = abs(atan2(dot(to, b), dot(to, e))), x = seen.cosine * float(kCos - 1u), y = turned / PI * float(kTurns - 1u);
-                const uint i0 = min(uint(x), kCos - 2u), j0 = min(uint(y), kTurns - 2u);
-                const float fx = x - float(i0), fy = y - float(j0);
-                const LookCell c00 = gLook[i0 * kTurns + j0], c01 = gLook[i0 * kTurns + j0 + 1u], c10 = gLook[(i0 + 1u) * kTurns + j0], c11 = gLook[(i0 + 1u) * kTurns + j0 + 1u];
-                const float3 a = lerp(lerp(float3(c00.w0, c00.w1, c00.w2), float3(c01.w0, c01.w1, c01.w2), fy), lerp(float3(c10.w0, c10.w1, c10.w2), float3(c11.w0, c11.w1, c11.w2), fy), fx);
-                const float2 m = lerp(lerp(float2(c00.m1, c00.m2), float2(c01.m1, c01.m2), fy), lerp(float2(c10.m1, c10.m2), float2(c11.m1, c11.m2), fy), fx);
-                const float4 along = strandAlong(seen, dot(to, t));
-                one += brought * (l.casts == 0u ? 1.0 : nearLets(near, to)) * (a.x * along.x + a.y * along.y * exp(-loss * m.x) + a.z * along.z * exp(-loss * m.y) + restOf(row.rest, loss) * along.w / (2.0 * PI));
+                if (n == 1u) brought = lampBrings(l, p);
+                const float up = dot(to, t), c2 = max(1.0 - up * up, 1e-4);
+                float along2 = 0.0, about2 = 0.0;
+                if (l.kind == 2u) {
+                    const float3 x = (l.x - to * dot(l.x, to)) / (far * float(n)), y = (l.y - to * dot(l.y, to)) / (far * float(n)), round = cross(t, to);
+                    along2 = (dot(x, t) * dot(x, t) + dot(y, t) * dot(y, t)) / 3.0, about2 = (dot(x, round) * dot(x, round) + dot(y, round) * dot(y, round)) / (3.0 * c2 * c2);
+                }
+                StrandSeen wider = seen;
+                wider.along = seen.along + along2;
+                const LookCell c = lookAt(seen.cosine, abs(atan2(dot(to, b), dot(to, e))), sqrt(about2));
+                const float4 along = strandAlong(wider, up);
+                one += brought * (l.casts == 0u ? 1.0 : nearLets(near, to)) * (c.w0 * along.x + c.w1 * along.y * exp(-loss * c.m1) + c.w2 * along.z * exp(-loss * c.m2) + restOf(row.rest, loss) * along.w / (2.0 * PI));
             }
-            sum += one / float(n * n) * beyond[k];
+            sum += one / float(n * n) * gOwn[k].SampleLevel(gLinear, in, 0.0).y;
         }
         if ((which & 2u) != 0u) {
             const float3 luma = float3(.2627, .6780, .0593);
@@ -534,10 +617,7 @@ float3 strandLit(float3 p, float3 t, float3 v, float3 colour, float4 near, float
                 }
                 first = far * got, firstMuch = got;
             }
-            // Near strands send light from where they are.
-            light.rgb *= fit.w, way.xyz += fit.xyz;
-            const float long_ = length(way.xyz);
-            way.xyz *= min(1.0, .95 / max(long_, 1e-9)), way.w = clamp(way.w, dot(way.xyz, t) * dot(way.xyz, t), 1.0);
+            putRight(light, way, near, fit, t, e, b, k == g.lamps);
             if (k == g.lamps) {
                 const float3 most = light.rgb + first, mean = (way.xyz * dot(light.rgb, luma) + firstWay / max(firstMuch, 1e-9) * dot(first, luma)) / max(dot(most, luma), 1e-9);
                 // Even light, with a side and an end: over the lobes by their means of the sine and the cosine.
@@ -552,17 +632,19 @@ float3 strandLit(float3 p, float3 t, float3 v, float3 colour, float4 near, float
     }
     return sum;
 }
+// A solid's place, matte: the lamps' own light asked by a few rays and through the strands, and what the cells next to it hold.
 float3 solidLit(float3 p, float3 n) {
-    const float3 in = (p + n * gGrid.cell * .5 - gGrid.from) / (gGrid.cell * float3(gGrid.size));
+    const float3 at = (p + n * gGrid.cell * .5 - gGrid.from) / (gGrid.cell * float3(gGrid.size)), in = saturate(at);
     float3 falls = 0.0;
     for (uint k = 0; k <= g.lamps; ++k) {
         const float4 light = gLight[k].SampleLevel(gLinear, in, 0.0), way = gWay[k].SampleLevel(gLinear, in, 0.0);
-        falls += light.rgb * max(.25 + .5 * dot(way.xyz, n), 0.0);
-        if (k < g.lamps) {
+        falls += light.rgb * max(.25 + .5 * dot(way.xyz, n), 0.0) * exp(-4.0 * length(at - in));
+        if (k < g.lamps) for (uint q = 0; q < 16u; ++q) {
             float3 brought;
             float far;
-            const float3 to = lampFrom(gLamps[k], p, .5, brought, far);
-            falls += brought * max(dot(to, n), 0.0) * light.w;
+            const float3 to = lampFrom(gLamps[k], p, (float2(q & 3u, q >> 2) + .5) / 4.0, brought, far);
+            const float up = dot(to, n);
+            if (up > 0.0 && (gLamps[k].casts == 0u || open(p + n * .02 * gGrid.cell, to, far))) falls += brought * up / 16.0 * (gLamps[k].casts == 0u ? 1.0 : through(p, to, .25, far));
         }
     }
     return g.skin * falls / PI;

@@ -14,7 +14,7 @@ struct Args {
     float3 skin; uint samples;
     float roughness, tilt, specular, exposure;
     uint most, part, rows, row;       // most: bounces
-    float scale, spare0, spare1, spare2;
+    float scale, spare0, spare1; uint lampPlaces;
 };
 ConstantBuffer<Args> g;
 StructuredBuffer<float4> gP;          // points of all strands, w the radius
