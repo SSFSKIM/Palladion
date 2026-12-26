@@ -13,10 +13,12 @@ from palladion.mobject.tracker import ValueTracker
 from palladion.timeline.stepped import Stepped
 
 from .chain import Chain
+from .bend import Bendable
 from .drawn import Drawings
-from .parts import dots
+from .meets import rows
+from .parts import Bent, bend, dots, map_of
 from .places import GROUND
-from .passing import Joined, Side, going_over
+from .passing import Joined, Mixture, Side, as_outline, cut, going_over
 from .posed import Posed
 from .pose import TURN
 from .reads import Pair, write
@@ -200,10 +202,58 @@ class Stages:
         if part._row is not None or part._keys is not None:
             raise ValueError(f"{part!r}: drawings of stances are bent by the figure's joints and marks; give them without along= and marks=")
         it = Staged(part, part.names, tuple(n if n in self._stances else None for n in part.names))
-        part._each_by_itself()
+        blend = part._each_by_itself()
         Posed.add(self, part)
         self._staged[name] = it
-        laid = {}
+        if blend:
+            self._add_blended(it, on, name, round)
+        else:
+            self._add_apart(it, on, name, round)
+        c = self._controls
+        c.drawings[name], c.left = it.names, (*c.left, name)
+        every = dict.fromkeys(n for s in self._staged.values() for n in s.names)
+        c.drawings[ALL], c.left = tuple(every), tuple(dict.fromkeys((*c.left, ALL)))
+        self._drawn[name] = part
+        self._ordered()
+        self._unsettled = True
+
+    def _add_blended(self, it: Staged, on, name: str, round) -> None:
+        """Has drawings with the same points be one drawing: each is bent from its own stance, and the points are so much of each as there is of its stance."""
+        from .figure import _Drawn
+
+        part, (A, b) = it.part, map_of(it.part, self)
+        chooser = self._choosers[name] = Chooser(self, it.stances)
+        order = [chooser.names.index(st) for st in it.stances]
+        for n, i in zip(it.names, order):
+            write(part._weights[n].node, "value", (chooser.share_of(i), 0.0))
+        paths = [(h, {n: [cut(c @ A.T + b) for c in curves[n]] for n in it.names}, closed, A @ M, A @ t + b) for h, curves, closed, M, t in part._curves]
+        ways = []
+        for n, st in zip(it.names, it.stances):
+            drawn = [(h, _Drawn(*as_outline(curves[n], closed), M, t, h.node.widths)) for h, curves, closed, M, t in paths]
+            ways.append(self._way_in(drawn, on, round, self._stance(st), it))
+        own = it.names[0]
+        read = lambda v, i: v.node.read("value", i)  # noqa: E731
+        values = [(share, 0.0, 0.0, share) for share in map(chooser.share_of, order[1:])]
+        values = [v for x0, y0, x1, y1 in values for v in ((x0, y0), (x1, y1))]
+        for how, i in zip(ways, order):
+            share = chooser.share_of(i)
+            values += [tuple(read(p, c) for c in (0, 1)) for p in [self._own(Pair(share * read(v, 0), share * read(v, 1))) for v in self._columns[how][1]]]
+        first = np.concatenate([as_outline(curves[own], closed)[1] for _, curves, closed, *_ in paths])
+        goes = [np.concatenate([as_outline(curves[n], closed)[1] for _, curves, closed, *_ in paths]) - first for n in it.names[1:]]
+        way = Mixture(first, goes, [self._columns[how][0] for how in ways])
+        how = self._new_way(on, way, [(0.0, 0.0)] * len(way), set(), st=self._stance(it.stances[0]))
+        self._columns[how] = way, [self._own(Pair(*v)) for v in values]
+        for h, curves, closed, M, t in paths:
+            verbs, points = as_outline(curves[own], closed)
+            others = [as_outline(curves[n], closed)[1] for n in it.names]
+            columns = np.concatenate([*(p - points for p in others[1:]), *(rows(verbs, p, self._columns[w][0]) for p, w in zip(others, ways))], axis=1)
+            shape = Bendable(verbs, points, np.ones(sum(map(len, curves[own])), np.uint32), np.zeros((0, 0)))
+            bend(h, Bent(self, how, M, t), shape, columns, [tuple(read(v, i) for i in (0, 1)) for v in self._columns[how][1]])
+            self._bending.append(h)
+
+    def _add_apart(self, it: Staged, on, name: str, round) -> None:
+        """Has each of a part's drawings be bent from its own stance and go toward the others, and one of them be seen."""
+        part, laid = it.part, {}
         for n, st in zip(it.names, it.stances):
             laid[st] = self._bends_in([part._ones[n]], on, round, self._stance(st), it)
         chooser = self._choosers[name] = Chooser(self, it.stances)
@@ -216,13 +266,6 @@ class Stages:
         for (st, (how, paths, towards)) in laid.items():
             if towards:
                 self._goes_toward(how, paths, [(chooser.names.index(o), way, laid[o][0], halves) for o, (way, halves) in towards.items()], chooser, chooser.names.index(st))
-        c = self._controls
-        c.drawings[name], c.left = it.names, (*c.left, name)
-        every = dict.fromkeys(n for s in self._staged.values() for n in s.names)
-        c.drawings[ALL], c.left = tuple(every), tuple(dict.fromkeys((*c.left, ALL)))
-        self._drawn[name] = part
-        self._ordered()
-        self._unsettled = True
 
     def _over(self, a: tuple, b: tuple, of_a, of_b) -> tuple:
         """How the drawings of two stances go toward each other, each with how both are bent where they are halfway."""
@@ -312,8 +355,8 @@ class Stages:
             if self._went is None:
                 self._went = self._own(Pair()), self._own(Pair())
             went, had = (t.node for t in self._went)
-            forward = s.profile * (at[0] - had.read("value", 0))
-            step = Stepped(lambda dt: [(went, lambda n: (n.value[0] + forward * sine, n.value[1] - DOWN * forward * cosine)), (had, lambda n: (at[0], 0.0))])
+            on = s.profile * (at[0] - had.read("value", 0))
+            step = Stepped(lambda dt: [(went, lambda n: (n.value[0] + on * sine, n.value[1] - DOWN * on * cosine)), (had, lambda n: (at[0], 0.0))])
             went._stepped = had._stepped = step
             gone = went.read("value", 0), at[1] + went.read("value", 1)
         out, root = {}, s.rest[s.root][0]

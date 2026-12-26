@@ -27,7 +27,7 @@ from palladion.mobject.values import as_point, fold
 from .bend import TOLERANCE, Bendable, Marks, _piece, bendables, cubics, widths_cut
 from .chain import Chain
 from .drawings import DrawnKeys, along, changes_at, largest, switched
-from .parts import Bent, bend, bent_by, dots, due, map_of, outline_of, outlines, part_called
+from .parts import Bent, bend, bent_by, dots, due, map_of, outline_of, outlines, part_called, unbent
 from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
@@ -121,18 +121,11 @@ class Drawings(Posed):
         for d in given.values():
             _out_of_its_picture(d)
         #: Why they change places and don't blend; None where they blend.
+        self._curves: list = []  # of drawings that blend, each path of the first: its outlines in every drawing, which of them close, and the map from its coordinates
+        self._given, self._was = given, []  # and its paint as it was drawn
         self.apart = "they have marks" if self._keys is not None else self._pair(given)
         self._ones: dict = {}
-        if self.apart is not None:
-            self._shown, self._comes = self._own(Pair()), self._own(ValueTracker(0.0))
-            if self._keys is None:
-                if self._row is not None:  # its value says which is seen, and nothing else asks for weights
-                    self.trackers = tuple(t for t in self.trackers if not any(t is w for w in self._weights.values()))
-                    self._weights = {}
-            for i, (n, d) in enumerate(given.items()):
-                self._ones[n] = One(d)
-                self.add(self._ones[n])
-                self._ones[n].visible = X.eq(held(self._shown, self._comes), float(i))
+        self._lay_apart()
         if self._keys is not None:
             self._late = self._loose_sets(loose or {})
             for n, d in given.items():
@@ -146,6 +139,20 @@ class Drawings(Posed):
             self._bind()
             self._members_changed()
         self._settle()
+
+    def _lay_apart(self) -> None:
+        """Lays drawings that don't blend over one another, of which one is seen."""
+        given = self._given
+        if self.apart is not None:
+            self._shown, self._comes = self._own(Pair()), self._own(ValueTracker(0.0))
+            if self._keys is None:
+                if self._row is not None:  # its value says which is seen, and nothing else asks for weights
+                    self.trackers = tuple(t for t in self.trackers if not any(t is w for w in self._weights.values()))
+                    self._weights = {}
+            for i, (n, d) in enumerate(given.items()):
+                self._ones[n] = One(d)
+                self.add(self._ones[n])
+                self._ones[n].visible = X.eq(held(self._shown, self._comes), float(i))
 
     def __repr__(self) -> str:
         how = "which blend" if self.apart is None else "bent by marks" if self._keys is not None else f"which change places: {self.apart}"
@@ -241,11 +248,27 @@ class Drawings(Posed):
             figure._settle()
         super()._settle()
 
-    def _each_by_itself(self) -> None:
-        """A figure says from now on which of them is seen, and bends each from the stance that it is drawn in."""
-        if self.apart is None:
-            raise NotImplementedError(f"{self!r}: they have the same paths, and are one drawing between them")
+    def _each_by_itself(self) -> bool:
+        """A figure says from now on which of them is seen, and bends each from the stance that it is drawn in. Whether they have the same points, and stay one drawing
+        between them: that is so much of each."""
         self._staged = True
+        if self.apart is None and not all(len(c) == len(curves[self.names[0]][k]) for _, curves, *_ in self._raw for n in self.names for k, c in enumerate(curves[n])):
+            self._unpair()
+        return self.apart is None
+
+    def _unpair(self) -> None:
+        """Makes drawings that blend, whose outlines only were cut to be as many, drawings by themselves again."""
+        first = self._given[self.names[0]]
+        for (h, curves, _, M, t), paint in zip(self._raw, self._was):
+            node, own = h.node, [(c.reshape(-1, 2) - t) @ np.linalg.inv(M).T for c in curves[self.names[0]]]
+            unbent(h)
+            h._set_points(np.c_[np.concatenate(own), np.zeros(sum(map(len, own)))], breaks=tuple(np.cumsum([len(c) for c in own])[:-1].tolist()))
+            for name, value in paint.items():
+                setattr(node, name, value)
+        self.remove(first)
+        self._paths, self._mixed, self._curves = [], [], []
+        self.apart = "each is bent from the stance it was drawn in"
+        self._lay_apart()
 
     def _write_out(self) -> None:
         if self._staged:
@@ -489,8 +512,11 @@ class Drawings(Posed):
                     return f"path {k} of {first!r} has {_count(len(a), 'outline')} and that of {n!r} {len(b)}" if len(a) != len(b) else \
                         f"an outline of path {k} is closed in one of {first!r} and {n!r} and open in the other"
         self.add(given[first])
+        self._raw = []
         for k, h in enumerate(paths[first]):
             M, t = map_of(h, self)
+            self._raw.append((h, {n: [c for c, _ in shapes[n][k]] for n in self.names}, [c for _, c in shapes[first][k]], M, t))
+            self._was.append({name: h.node.base(name) for name in ("fill_color", "stroke_color", "fill_opacity", "stroke_opacity", "stroke_width")})
             matched = [_matched([shapes[n][k][s][0] for n in self.names], _loop(*o)) for s, o in enumerate(shapes[first][k])]
             curves = {n: [m[i] for m in matched] for i, n in enumerate(self.names)}
             self._blend(k, h, curves, [c for _, c in shapes[first][k]], M, t)
@@ -499,6 +525,7 @@ class Drawings(Posed):
 
     def _blend(self, k: int, h, curves: Mapping, closed: list, M, t) -> None:
         first, *others = self.names
+        self._curves.append((h, curves, closed, M, t))
         own = [(c.reshape(-1, 2) - t) @ np.linalg.inv(M).T for c in curves[first]]
         pts = np.concatenate(own)
         h._set_points(np.c_[pts, np.zeros(len(pts))], breaks=tuple(np.cumsum([len(c) for c in own])[:-1].tolist()))

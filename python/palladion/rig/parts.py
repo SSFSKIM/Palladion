@@ -338,6 +338,15 @@ def _light_stays(node) -> None:
         node.lit = lit.kept(node)
 
 
+def unbent(path: VMobject) -> None:
+    """Has a path that was bent be a plain one again; its outline is the caller's to give."""
+    node = path.node
+    for name in _OUTLINE:
+        node.__dict__.pop(name, None)
+    node.__class__ = Path
+    bent_by(path, None)
+
+
 def bent_by(path: VMobject, by: Bent) -> None:
     path._bent = path.node.bent = by
 

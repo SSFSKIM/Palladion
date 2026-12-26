@@ -32,7 +32,7 @@ from .gaze import GAZE
 from .head import Acting
 from .loose import Stage, bone
 from .paces import Legs
-from .passing import Joined
+from .passing import Joined, Mixture
 from .parts import Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
 from .places import is_place
 from .points import Joint, Mark
@@ -365,16 +365,18 @@ class Rig(Stages, Sees):
         """Has drawings that the figure has already bend from a stance, in a way of their own: the way, and each path with how it was drawn and its outline."""
         paths = [(h, *outline_of(h), *map_of(h, self)) for m in parts for h in outlines(m)]
         paths = [(h, _Drawn(verbs, pts @ M.T + t, M, t, h.node.widths)) for h, verbs, pts, M, t in paths]
+        self._bend(paths, how := self._way_in(paths, on, round, st, own))
+        return how, [(h, d, shape) for (h, d), shape in zip(paths, self._last_shapes)], {}
+
+    def _way_in(self, paths: Sequence[tuple], on, round, st, own) -> tuple:
+        """The way in which what is drawn in a stance bends from there; `paths`: what of it is so."""
         if isinstance(on, str) and on in self._places:
             way, node, turned = OnJoint(st.rest[on]), self._places[on].node, st.turn.get(on, 0.0)
             moves = way.moves((node.read("translation", 0), node.read("translation", 1), node.read("angle") - turned))
-            self._bend(paths, how := self._new_way(on, way, moves, set(), st=st))
+            how = self._new_way(on, way, moves, set(), st=st)
             self._moved_by[how] = (on,), None, turned
-        elif isinstance(on, str):
-            how = self._lay(on, round, self._reaches(paths), paths, (), st, id(own))
-        else:
-            self._bend(paths, how := self._by_marks(on, st))
-        return how, [(h, d, shape) for (h, d), shape in zip(paths, self._last_shapes)], {}
+            return how
+        return self._lay(on, round, self._reaches(paths), (), (), st, id(own)) if isinstance(on, str) else self._by_marks(on, st)
 
     def _size(self) -> float:
         """How large the figure stands at this line, 1 where that follows a value."""
@@ -555,7 +557,7 @@ class Rig(Stages, Sees):
             """Where a joint is in the plane in which the figure is posed, of one that is seen from other sides."""
             if kind == "moved":
                 return keep(kind, name, v)
-            node, n = self._flat[name][kind == "angle"].node, len(v)
+            node, n = self._flat[name][kind == "turn"].node, len(v)
             write(node, "value", (*v, 0.0)[:2])
             return tuple(node.read("value", i) for i in range(n))
 
@@ -925,7 +927,7 @@ def _poses(way) -> list[np.ndarray]:
         return [np.concatenate([m, none[1]]) for m in first] + [np.concatenate([none[0], m]) for m in second]
     if isinstance(way, OnJoint):
         return [way.moved((*way.rest_at, a)) for a in (-.8, .8)]
-    return way.poses() if isinstance(way, (Chain, Joined)) else in_reach(way)
+    return way.poses() if isinstance(way, (Chain, Joined, Mixture)) else in_reach(way)
 
 
 def _far(x, y, less=0.0):

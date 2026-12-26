@@ -11,14 +11,16 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import ImagePaint
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.paint.node import _through
 
-from .bend import Bendable
+from .bend import Bendable, Marks, _piece
 from .light import covered
 from .meets import Lies, Painted, Toward, _picture, _squares, met, toward
 from .parts import all_along
 from .reads import now
+from .sheet import spread
 from .skin import Together
 
 
@@ -147,4 +149,51 @@ class Joined(Together):
         return self._poses
 
 
-__all__ = ["Joined", "Side", "going_over"]
+class Mixture:
+    """The way of drawings that have the same points, each bent by its own way: `goes`, how far places of the first go to where each of the others has them,
+    and `ways`, how each is bent. What lies on the drawing, its light and its grain, goes by it."""
+
+    def __init__(self, places: np.ndarray, goes: Sequence[np.ndarray], ways: Sequence):
+        some = spread(places, 96)
+        self.marks, self.goes, self.ways = Marks({str(i): places[i] for i in some}, loose=1e-3), [g[some] for g in goes], tuple(ways)
+
+    def __len__(self) -> int:
+        return 2 * len(self.goes) + sum(map(len, self.ways))
+
+    def weights(self, points) -> np.ndarray:
+        p = np.asarray(points, float).reshape(-1, 2)
+        goes = [np.zeros_like(p), *(self.marks.weights(p) @ g for g in self.goes)]
+        return np.concatenate(goes[1:] + [w.weights(p + g) for g, w in zip(goes, self.ways)], axis=1)
+
+    def slopes(self, points) -> np.ndarray:
+        p, h = np.asarray(points, float).reshape(-1, 2), 1e-4 * self.marks.spread
+        return np.stack([(self.weights(p + e) - self.weights(p - e)) / (2 * h) for e in (np.array([h, 0]), np.array([0, h]))], axis=1)
+
+    def poses(self) -> list[np.ndarray]:
+        out, at = [], 2 * len(self.goes)
+        for k in range(len(self.goes)):
+            out.append(np.zeros((len(self), 2)))
+            out[-1][2 * k, 0] = out[-1][2 * k + 1, 1] = 1
+        for w in self.ways:
+            for p in w.poses() if hasattr(w, "poses") else ():
+                out.append(np.zeros((len(self), 2)))
+                out[-1][at:at + len(w)] = p
+            at += len(w)
+        return out
+
+
+def cut(curves: np.ndarray, pieces: int = 6) -> np.ndarray:
+    """Each cubic (n x 4 x 2) as so many that are the same curve: enough to bend."""
+    k = np.arange(pieces) / pieces
+    n = len(curves)
+    return _piece(np.repeat(curves, pieces, axis=0), np.tile(k, n), np.tile(k + 1 / pieces, n))
+
+
+def as_outline(curves: Sequence[np.ndarray], closed: Sequence[bool]) -> tuple[np.ndarray, np.ndarray]:
+    """Outlines of cubics as verbs and points."""
+    V = fb.PathVerb
+    verbs = np.concatenate([np.r_[V.MoveTo, np.full(len(c), V.CubicTo), [V.Close] * bool(shut)] for c, shut in zip(curves, closed)]).astype(np.uint8)
+    return verbs, np.concatenate([np.concatenate([c[:1, 0], c[:, 1:].reshape(-1, 2)]) for c in curves])
+
+
+__all__ = ["Joined", "Mixture", "Side", "as_outline", "cut", "going_over"]
