@@ -145,11 +145,12 @@ TEST(Edge, ALongPixelCountsTheRimOnlyWhereItMeetsIt) {
   SoftStore store;
   paint_draw(d, {1, 0, 0, 1, 0, 0}, 600, 600, {}, store, placed);
   ASSERT_EQ(placed.edges.size(), 1u);
-  const auto at = [&](float x) {
+  const auto at = [&](float x, float width = 256) {
     PixelPlace p{};
-    p.leans = true, p.on = p.at = {x - .5f, 255.5f, {256, 0, 0, 4}};
+    p.leans = true, p.on = p.at = {x - .5f, 255.5f, {width, 0, 0, std::min(width, 4.f)}};
     return edge_at(placed.edges[0], {}, 4, p);
   };
+  EXPECT_EQ(at(256, 1)[0], 0u);
   EXPECT_EQ(at(256)[0], 0u);
   EXPECT_EQ(at(256)[3], 1u << 24);
   // Half the taps lie inside and the rest outside. None lies on the rim.
