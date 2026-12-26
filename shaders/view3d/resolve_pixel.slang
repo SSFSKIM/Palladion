@@ -1,6 +1,16 @@
 // What a pixel of a stored view keeps, from its four samples' words. Every resolve ends here: pixels.slang's one thread a
 // pixel, a list's four, and a long list's group.
 #pragma once
+#if !defined(VIEW_GLASS) || defined(VIEW_GIVEN)
+#include "palladion/tile_light.slang"
+// The most that one of a pixel's samples can show, or its light as one: the word of its tile has no less.
+float brightOf(uint4 words[4], float3 shown, float3 lit) {
+    float bright = brightOf(shown, lit);
+    [ForceUnroll] for (uint s = 0; s < 4; ++s)
+        bright = max(bright, brightOf(float3(unpackHalf2(words[s].x), unpackHalf2(words[s].y).x), float3(unpackHalf2(words[s].z), unpackHalf2(words[s].w).x)));
+    return bright;
+}
+#endif
 #ifdef VIEW_GLASS
 #include "glass_pixel.slang"
 #else
@@ -147,7 +157,9 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 }
 #endif
 
-void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, bool again) {
+// `bright`: brightOf of all that the pixel keeps.
+void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, bool again, float bright) {
+    raiseLight(gRes.store, uint2(p), gScene.step[0].size.x, bright);
     gRes.outOW.Store(p, ow);
     // Beside the light its C, less, where there is one. No frame of engine.shutter has such a pixel, and a view of light
     // alone has the coverage for that there (regions/shutter.slang).
@@ -165,7 +177,7 @@ void storeEnd(int2 p, float4 ow, float3 sm, float sent, uint edge, uint front, b
 // Of a pixel whose opaque surfaces are stored by their areas (edges_store.slang) what the layers before them leave of that: the areas' mean is seen
 // through the layers as the samples' is, where they let as much through at each. Where they don't, a layer ends in the pixel, and what lies behind
 // it the samples tell. False: it is as the samples have it.
-bool areasBehind(uint edge, int2 p, float4 left, inout uint4 words[4], inout float4 ow, inout float3 sm) {
+bool areasBehind(uint edge, int2 p, float4 left, inout uint4 words[4], inout float4 ow, inout float3 sm, inout float bright) {
     uint4* had = (uint4*)(gRes.store + 16u * (edge - 1u));
     if ((had[3].w >> 16 & ~7u) != (0xc800u | 8u)) return false;  // place_picture.slang's kGapMark, by area
     if (any(abs(left - left.x) > 1.0 / 512.0)) return false;
@@ -179,10 +191,14 @@ bool areasBehind(uint edge, int2 p, float4 left, inout uint4 words[4], inout flo
     ow = roundHalf4(max(new_ow + left.x * (gRes.outOW.Load(p) - own_ow), 0.0));
     sm = roundHalf3(max(new_s + left.x * (gRes.outS.Load(p).rgb - own_s), 0.0));
     // And as much of what they show beside its picture.
+    float most = 0.0;
     [ForceUnroll] for (uint j = 0; j < 4; ++j) {
         const uint gap = had[j].w & 0xffff0000u;
-        words[j].w = (words[j].w & 0xffffu) | (j == 3u ? gap : 0x80000000u | packHalf2(0.0, left.x * unpackHalf2(gap & 0x7fff0000u).y));
+        const float much = j == 3u ? 0.0 : left.x * unpackHalf2(gap & 0x7fff0000u).y;
+        words[j].w = (words[j].w & 0xffffu) | (j == 3u ? gap : 0x80000000u | packHalf2(0.0, much));
+        most = max(most, much);
     }
+    bright = brightOf(ow.rgb + most, sm);
     return true;
 }
 #endif
@@ -195,13 +211,15 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
     bool differ;
     combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
     uint edge = 0;
+    float bright = brightOf(ow.rgb, sm);
 #ifdef VIEW_IDS
     if (again) {
         const uint before = gRes.outEdge.Load(p);
-        if (before != 0u && left.x > 0.0 && areasBehind(before, p, left, words, ow, sm)) differ = true;
+        if (before != 0u && left.x > 0.0 && areasBehind(before, p, left, words, ow, sm, bright)) differ = true;
     }
 #endif
     if (differ) {
+        bright = max(bright, brightOf(words, ow.rgb, sm));
         uint base = 0;
 #ifdef VIEW_IDS
         // Its own record again, if it has one.
@@ -219,6 +237,6 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false, float4 l
     // The C of its samples (regions/compose_step.slang), where they keep one.
     float sent = 0.0;  // the gap of areas has their place, below 0
     [ForceUnroll] for (uint s = 0; s < 4; ++s) sent += 0.25 * max(unpackHalf2(words[s].w).y, 0.0);
-    storeEnd(p, ow, sm, sent, edge, front, again);
+    storeEnd(p, ow, sm, sent, edge, front, again, bright);
 }
 #endif

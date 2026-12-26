@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <numbers>
 
 #include "palladion/gpu/testkit.h"
@@ -21,9 +22,9 @@ constexpr char kShares[] = "check.shares", kRead[] = "check.read_view", kReadWid
 constexpr U kPattern = 0, kNone = 15, kLamp = 16;  // csShares'
 
 struct Pixel {
-  float samples[4][8], surface[4], count;
+  float samples[4][8], surface[4], count, tile;  // the last the brightest light that its tile says it has
 };
-static_assert(sizeof(Pixel) == 37 * 4);
+static_assert(sizeof(Pixel) == 38 * 4);
 struct SharesPush {
   A rest;
   U size[2], room, which;
@@ -153,6 +154,24 @@ struct Case {
   bool drawn = false;  // its surfaces give their raster
 };
 
+// No sample shows more than its tile says there is (palladion/tile_light.slang), and that is not much more than its brightest does; but `once`
+// is false where a pixel is stored again under what lies over it.
+void its_tiles_are_true(const std::vector<Pixel>& all, U across, bool once) {
+  std::map<U, std::pair<double, double>> tiles;  // what it says, and what there is
+  for (U i = 0; i < all.size(); ++i) {
+    auto& [says, is] = tiles[i / across / kLightTile * ((across + kLightTile - 1) / kLightTile) + i % across / kLightTile];
+    says = all[i].tile;
+    for (const auto& s : all[i].samples) is = std::max(is, std::max({s[0], s[1], s[2]}) + 2.7 * std::max({s[4], s[5], s[6]}));
+  }
+  U lit = 0;
+  for (const auto& [at, tile] : tiles) {
+    lit += tile.second > 0;
+    ASSERT_GE(tile.first, tile.second * (1 - 1e-6)) << "tile " << at;
+    if (once) ASSERT_LE(tile.first, tile.second * 1.011) << "tile " << at;
+  }
+  ASSERT_GT(lit, 0u);
+}
+
 struct Reader {
   gpu::Device& d;
   std::shared_ptr<const RegistrySnapshot> reg;
@@ -233,6 +252,7 @@ struct Reader {
       ASSERT_EQ(bytes.size(), std::size_t(across) * down * sizeof(Pixel));
       out.resize(std::size_t(across) * down);
       std::memcpy(out.data(), bytes.data(), bytes.size());
+      its_tiles_are_true(out, across, !passes.contains("tail"));
       return;
     }
   }

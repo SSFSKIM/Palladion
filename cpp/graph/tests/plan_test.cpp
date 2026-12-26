@@ -1595,7 +1595,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
 /// Again with the look the frame's own, the presets' empty, and a parameter of engine.composite: the preset and the
 /// registry parts moved.
-/// And with y10.v2, a form more: the registry part alone.
+/// And with y10.v3, a form more: the registry part alone.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
