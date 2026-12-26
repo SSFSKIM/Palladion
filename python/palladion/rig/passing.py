@@ -216,14 +216,14 @@ def _painted(side: Side, them: Sequence["Laid"]) -> Callable:
 class Laid(Painted):
     """A path as it is painted; what is an outline with a picture laid in has the picture's colours within that outline."""
 
-    def __init__(self, h, shape):
-        super().__init__(h, shape)
+    def __init__(self, h, shape, by: tuple | None = None):
+        super().__init__(h, shape, by)
         self.inside = False
         use = h.node.fill_paint
         if self.use is None and use is not None and isinstance(use.node, ImagePaint) and use.unit in ("box", "user") and use.node.pixels is not None:
             place = use.placed(h.node)
             if use.unit == "box":
-                x0, y0, x1, y1 = _box(h, shape)
+                x0, y0, x1, y1 = _box(self.by, shape)
                 box = x1 - x0, 0.0, 0.0, y1 - y0, x0, y0
                 place = box if place is None else _through(box, place)
             try:
@@ -254,9 +254,9 @@ def _own(paint) -> tuple:
     return w * c, w * s, -h * s, h * c, x, y
 
 
-def _box(h, shape) -> tuple:
+def _box(by: tuple, shape) -> tuple:
     """The box of an outline as it was drawn, in the path's own coordinates, which is where a picture without a size of its own lies."""
-    p = (all_along(shape.verbs, shape.points) - h._bent.t) @ np.linalg.inv(h._bent.M).T
+    p = (all_along(shape.verbs, shape.points) - by[1]) @ np.linalg.inv(by[0]).T
     return *p.min(0), *p.max(0)
 
 

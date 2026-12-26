@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from dataclasses import dataclass
 from typing import Mapping, NamedTuple, Sequence
 
 import numpy as np
@@ -20,10 +21,10 @@ from palladion.timeline.stepped import Stepped
 from .chain import Chain
 from .bend import Bendable
 from .drawn import Drawings
-from .meets import rows
-from .parts import Bent, bend, dots, map_of
+from .meets import Lies, _picture, rows
+from .parts import Bent, bend, dots, map_of, outline_of, outlines
 from .places import GROUND
-from .passing import Joined, Mixture, Over, Side, as_outline, cut, going_over
+from .passing import Joined, Laid, Mixture, Over, Side, _painted, as_outline, cut, going_over
 from .posed import Posed
 from .pose import TURN
 from .reads import Pair, now, write
@@ -31,6 +32,7 @@ from .skeleton import SIDES, Moves, Placed, Reach, _near
 from .skin import Added, OnJoint
 from .stances import AROUND, Chooser, Stance, _features, _round, _turned, halfway, of_stance, own_stance, pose_of, stance
 from .trunk import Trunk
+from .under import End, Under, hidden_end, squares_of
 from .views import DOWN, FACES, Views
 
 #: What a figure's poses call the drawings of all its parts at once.
@@ -51,6 +53,21 @@ class Staged(NamedTuple):
     part: Drawings
     names: tuple
     stances: tuple
+
+
+@dataclass
+class Ending:
+    """A drawing of a stance that ends at the last joint of a chain, for what may be put on that joint, over it: how it bends, with and without what it goes toward others, its paths, each with how it was drawn and its outline, the
+    last two joints, the chain, how much of its stance there is, and what lies over it."""
+
+    how: tuple
+    bends: tuple
+    paths: Sequence[tuple]
+    joints: tuple[str, str]
+    chain: Chain
+    share: object
+    over: list
+    under: tuple | None = None
 
 
 class Farthest(NamedTuple):
@@ -81,6 +98,7 @@ class Stages:
         self._facing: Pair | None = None  # the sine and the cosine of its turn
         self._went: tuple | None = None  # how far it has gone over the paper on its feet, and how far on these alone
         self._found: dict[tuple, Over] = {}  # of a part and two of its stances: how its drawings go over into one another
+        self._ends: dict[tuple, Ending] = {}  # of a part that lies along a chain, and a stance: how that drawing ends at the last joint
         self._lines: dict[str, tuple] = {}  # a way through joints and marks of any chains, by how it is said
 
     # -- what is said ----------------------------------------------------------------------
@@ -379,8 +397,18 @@ class Stages:
             if over.apart > APART:
                 self._say_missing(name, it, a, b, over)
         for (st, (how, paths, towards)) in laid.items():
+            new, i = how, chooser.names.index(st)
             if towards:
-                self._goes_toward(how, paths, [(chooser.names.index(o), way, laid[o][0], halves) for o, (way, halves) in towards.items()], chooser, chooser.names.index(st))
+                new = self._goes_toward(how, paths, [(chooser.names.index(o), way, laid[o][0], halves) for o, (way, halves) in towards.items()], chooser, i)
+            names, tip, _ = self._moved_by[how]
+            own = self._columns[how][0]
+            own = own.first if isinstance(own, Added) else own
+            if isinstance(own, Chain) and tip is None:
+                # Where one goes over into the other both are of one shape, which the turn of a head doesn't change.
+                share = X.clip(1.0 - 2.0 * sum((chooser.much(i, chooser.names.index(o)) for o in towards), 0.0), 0.0, 1.0) if towards else 1.0
+                self._ends[name, st] = Ending(new, how, paths, names[-2:], own, share * share * (3.0 - 2.0 * share), [])
+        if isinstance(on, str) and on in self._places:
+            self._covers(on, laid)
 
     def _over(self, a: tuple, b: tuple, of_a, of_b) -> tuple:
         """How the drawings of two stances go toward each other, each with how both are bent where they are halfway."""
@@ -456,6 +484,59 @@ class Stages:
         if how in self._sides:
             self._sides[new] = self._sides[how]
         self._bend([(h, d) for h, d, _ in paths], new)
+        return new
+
+    def _covers(self, on: str, part) -> None:
+        """What ends at the joint `on` in a drawing of a stance goes on under what is put there now: it stays under that (`under`). `part`: what goes on the joint whole, or how it is laid
+        for each of the stances it has a drawing for."""
+        if not (ends := {key: e for key, e in self._ends.items() if e.joints[-1] == on}):
+            return
+        if isinstance(part, Mapping):
+            shows = {st: ([Laid(h, shape) for h, _, shape in paths], self._stance(st).rest[on], self._stance(st).turn.get(on, 0.0)) for st, (_, paths, _) in part.items()}
+        else:
+            x, y, turned = self._places[on]._stands()
+            shows = {None: ([p for m in part if not isinstance(m, Posed) for p in self._painted_there(m)], (x, y), turned)}
+        for (_, st), e in ends.items():
+            its, (x, y), turned = shows.get(st) or next(iter(shows.values()))
+            if not its:
+                continue
+            stance = self._stance(st)
+            at = np.array(stance.rest[on], float)
+            c, s = np.cos(a := stance.turn.get(on, 0.0) - turned), np.sin(a)
+            R = np.array([[c, -s], [s, c]])
+            e.over.extend((Lies(OnJoint((0, 0)), np.zeros((3, 2)), R, at - R @ (x, y)), p) for p in its)
+            places = np.concatenate([lies.there(p.shape.points) for lies, p in e.over])
+            way, values = self._columns[e.how]
+            low, cell, size = squares_of(places)
+            drawn = _painted(Side(way, np.zeros((len(way), 2)), ()), [Laid(h, shape) for h, _, shape in e.paths])
+            v, u = np.mgrid[:size[1], :size[0]] + .5
+            squares = np.stack([low[0] + u * cell, low[1] + v * cell], -1).reshape(-1, 2)
+            seen = drawn(squares).reshape(size[1], size[0])
+            much = hidden_end(e.chain.place, e.chain.start, seen, _picture(e.over, low, cell, size)[..., 3], low, cell)
+            if much is None:
+                continue
+            bends, by = self._columns[e.bends]
+            end, joint = End(much, at, bends, squares), self._places[on].node
+            if e.under is None:
+                e.under = e.how[0], sum(h[0] == e.how[0] for h in self._columns)
+            else:  # and more is put there: another end, by other values
+                gone = {id(v) for v in self._columns[e.under][1][len(values):]}
+                self.trackers = tuple(t for t in self.trackers if id(t) not in gone)
+            placed = joint.read("translation", 0), joint.read("translation", 1), joint.read("angle") - stance.turn.get(on, 0.0)
+            goes = end.moves(placed, [tuple(p.node.read("value", i) for i in (0, 1)) for p in by], e.share)
+            self._columns[e.under] = Under(way, end), [*values, *(self._own(Pair(*v)) for v in goes)]
+            if e.how in self._sides:
+                self._sides[e.under] = self._sides[e.how]
+            self._bend([(h, d) for h, d, _ in e.paths], e.under, put=write)
+
+    def _painted_there(self, part: Mobject) -> list[Laid]:
+        """What a part shows that is put on a joint whole, where it is now."""
+        out = []
+        for h in outlines(part):
+            (verbs, points), (M, t) = outline_of(h), map_of(h, self)
+            points = points @ M.T + t
+            out.append(Laid(h, Bendable(verbs, points, np.ones(1, np.uint32), np.zeros((len(points), 3))), (M, t)))
+        return out
 
     def _off_there(self, mark: str) -> tuple:
         """How far a mark is out of its place as the drawings of the stances have it, by how near the figure is to each."""

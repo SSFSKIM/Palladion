@@ -47,6 +47,7 @@ from .spring import Spring, following
 from .staging import ALL, COMES, Stages
 from .stance import answer
 from .trunk import Trunk, _up_from
+from .under import Under
 from .walk import Limbs, Sole
 
 #: How far past a limb's last joint its drawing goes at least, in shares of the bone there, for that joint to bend it.
@@ -227,6 +228,7 @@ class Rig(Stages, Sees):
             if limbs := [m for m in parts if isinstance(m, Limb)]:
                 raise ValueError(f"{limbs[0]!r} bends along a chain, and {on!r} is a point: on= one of {_list(self.skeleton.chains)}")
             self._carry(parts, on)
+            self._covers(on, parts)
         elif isinstance(on, str):
             self._add_bent(parts, on, round)
             self._along_chain.setdefault(on, []).extend(parts)
@@ -505,7 +507,9 @@ class Rig(Stages, Sees):
     def _sheet(self, how) -> Sheet:
         way, values = self._columns[how]
         values = [(v.node.read("value", 0), v.node.read("value", 1)) for v in values]
-        own = way.own if isinstance(way, Joined) else way
+        own = way
+        while isinstance(own, (Joined, Under)):
+            own = own.own
         own = own.first if isinstance(own, Added) else own
         if isinstance(own, Chain):  # a forearm over its own upper arm
             return Sheet(way, values, _poses(way), lambda p: own.place(p)[0])
@@ -940,7 +944,7 @@ def _poses(way) -> list[np.ndarray]:
         return [np.concatenate([m, none[1]]) for m in first] + [np.concatenate([none[0], m]) for m in second]
     if isinstance(way, OnJoint):
         return [way.moved((*way.rest_at, a)) for a in (-.8, .8)]
-    return way.poses() if isinstance(way, (Chain, Joined, Mixture)) else in_reach(way)
+    return way.poses() if isinstance(way, (Chain, Joined, Mixture, Under)) else in_reach(way)
 
 
 def _far(x, y, less=0.0):
