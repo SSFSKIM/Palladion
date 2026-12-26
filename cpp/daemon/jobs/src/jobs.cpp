@@ -107,6 +107,8 @@ Gpu& gpu() {
     o.onError = [](const char* m) {
       if (g.errors.fetch_add(1) < 20) std::fprintf(stderr, "palladiond: backend error: %s\n", m);
     };
+    const std::string kept = kept_pipelines();
+    o.pipelineCache = kept.c_str();
     g.device = rhi::createDevice(backend, o);
     if (!g.device)
       throw JobError(std::string("no ") + rhi::backendName(backend) +
@@ -202,7 +204,7 @@ PackageFacts known_facts(const dl::PackageFrames& pkg) {
 }
 // What only the loop draws in the package, here.
 std::string loop_only_in(const JobRequest& q, const dl::PackageFrames& pkg) {
-  return the_loops_alone(known_facts(pkg), [&] { return loop_traces_rays(q.roots.cache); });
+  return the_loops_alone(known_facts(pkg), [&] { return loop_traces_rays(); });
 }
 
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
@@ -218,6 +220,14 @@ void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
   const std::string_view view = ir::look_view_transform(look);
   if (view.empty()) throw JobError("no look \"" + look.substr(0, 40) + "\": " + std::string(ir::kLookNames));
   settings.view_transform = view;
+}
+
+void set_moving_places(schema::PresetSettingsT& settings, const W::RenderSettings* s) {
+  const std::string asked = s && s->moving_places() ? s->moving_places()->str() : "";
+  if (asked.empty()) return;
+  const ir::MovingPlacesName* const named = ir::moving_places_of(asked);
+  if (!named) throw JobError("no moving places \"" + asked.substr(0, 40) + "\": " + std::string(ir::kMovingPlacesNames));
+  settings.moving_places = named->id;
 }
 
 ir::OutputTransform output_name(const W::RenderSettings* s) {
@@ -238,7 +248,7 @@ rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool open
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
       name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) {
-        set_shutter(p, s), set_look(p, s);
+        set_shutter(p, s), set_look(p, s), set_moving_places(p, s);
         if (opening) eval::choose_shutter(p, 1, 0);
       });
   if (!preset) throw JobError("preset " + name + ": " + error);
@@ -385,7 +395,7 @@ void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
 }
 
 void tell_shadows(const JobRequest& q, const PackageFacts& f, bool by_the_loop, ir::Diagnostics& d) {
-  if (f.casts.empty() || (by_the_loop && loop_traces_rays(q.roots.cache))) return;
+  if (f.casts.empty() || (by_the_loop && loop_traces_rays())) return;
   d.add(ir::code("LAMP_SHADOWS_NOT_DRAWN"), f.casts + ", which these pictures do not show: " +
                                                 (by_the_loop ? "this device traces no rays" : "the present renderer drew them"));
 }
@@ -610,7 +620,7 @@ Painter usual_painter(const JobRequest& q, const dl::PackageFrames& pkg, const W
 
 // Before the present renderer draws what the loop refused: it would leave out the shadows that the loop draws here.
 void keep_shadows(const JobRequest& q, const dl::PackageFrames& pkg) {
-  if (const PackageFacts f = known_facts(pkg); !f.casts.empty() && loop_traces_rays(q.roots.cache))
+  if (const PackageFacts f = known_facts(pkg); !f.casts.empty() && loop_traces_rays())
     throw JobError(f.casts + ", which only the frame loop draws");
 }
 

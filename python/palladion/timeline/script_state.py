@@ -20,6 +20,7 @@ import weakref
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.cuts import counted, is_cutter, without_along
 
 from .facts import WHOLE, Facts, own_z
 
@@ -702,6 +703,7 @@ class ScriptState:
     def _include(self, subjects):
         """A later introduction can bring a control or a foreign updater. Returns what
         `subjects` reach where that holds a part of an equation with no page yet, else None."""
+        from palladion.mobject.samples import AlongSamples
         from palladion.mobject.tracker import ValueTracker
 
         from .presence import _stated_exprs, _subtree
@@ -711,7 +713,7 @@ class ScriptState:
             if h.node is not None and id(h.node) not in self._sources:
                 self._sources[id(h.node)] = h.node
                 self._reads([e for n in _subtree(h.node) for e in _stated_exprs(n)])
-            if isinstance(h, ValueTracker):
+            if isinstance(h, (ValueTracker, AlongSamples)):
                 self.controls[id(h.node)] = h
             if (follow := vars(h).get("_follow")) is not None:
                 self.shows[id(follow.value.node)] = h
@@ -790,7 +792,8 @@ class ScriptState:
                 take([h], self._play)
             if self._marked(h, whole=True, operand=True):
                 return None
-            v = self.state(h).node.base("value")[target.component]
+            v = self.state(h).node.base("value")
+            v = v[target.component] if isinstance(v, tuple) else v  # one number of a field's or a table's moment
             if isinstance(v, X.Expr):
                 v = fold(X.replace_leaves((v,), resolve)[0])
                 if isinstance(v, X.Expr):
@@ -831,6 +834,8 @@ class ScriptState:
         self.pinned.append(real)
 
     def _mark_above(self, h, mark: _Unknown) -> None:
+        if is_cutter(h):  # it stands in no box, that of what it goes along with neither
+            return
         for owner in _owners_above(h):
             self._mark(owner, mark, self.item_unknown if getattr(owner, "LAYS_OUT", False) else None)
 
@@ -1041,14 +1046,14 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         family = reachable([h])
-        if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(family)):
+        if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(counted(h, family))):
             return None
         return self._made_for_read(h, family, {})
 
     def has_updaters(self, h) -> bool:
         from palladion.mobject.membership import reachable
 
-        return any(id(x) in self.updated or "_updaters" in vars(x) for x in _contributors(reachable([h])))
+        return any(id(x) in self.updated or "_updaters" in vars(x) for x in _contributors(counted(h, reachable([h]))))
 
     def updated_since(self, h, since: int, leaf=None, order=None) -> list:
         """The updaters that may have run on what a box of `h` goes by between the line that follows play
@@ -1072,7 +1077,7 @@ class ScriptState:
             return at is not None and not order.no_sooner(at, self._play if item is None else item)
 
         out = []
-        for x in _contributors(reachable([h])):
+        for x in _contributors(counted(h, reachable([h]))):
             on, held = [], False  # what is attached, and whether it is suspended, as its calls and the items leave it
             for play, kind, fn, site, item in (*((0, e.kind, e.fn, e.site, None) for e in _events(x)),
                                                *self._items_on(x)):
@@ -1901,7 +1906,7 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         try:
-            family = reachable([h])
+            family = without_along(h, reachable([h]))
         except ValueError:
             family = []
         for _, mark in self._marks(family):
@@ -1914,7 +1919,7 @@ class ScriptState:
         from palladion.mobject.membership import reachable
 
         try:
-            family = reachable([h])
+            family = without_along(h, reachable([h]))
         except ValueError:
             return True
         if any(whole or mark.fields is None for _, mark in self._marks(family)):
@@ -2218,6 +2223,8 @@ class ScriptState:
             if "_play_site" not in vars(of):
                 return 0.0  # as `since` begins (`expr.time`)
             raise _ValueUnknown("its value follows the seconds since an action, which only the build knows")
+        if e.op == X.STOPS:
+            raise _ValueUnknown("its value goes through stops at moments of the script, and only the build knows when those are")
         if e.op == X.DRAWN:
             raise _ValueUnknown("its value follows a part of a layer that keeps time of its own, which only the build knows")
         raise _ValueUnknown("its value follows what another was a moment ago, which only the build knows")
@@ -2290,7 +2297,7 @@ class ScriptState:
 
         try:
             # A source that wears its target answers from it; its own members say nothing of it.
-            family = _handles(h) if copy_memo is not None else [h] if id(h) in self.worn else reachable([h])
+            family = _handles(h) if copy_memo is not None else [h] if id(h) in self.worn else counted(h, reachable([h]))
         except ValueError:
             if inside_edit:
                 return None

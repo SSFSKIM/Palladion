@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "palladion/shaderc/client.h"
+#include "palladion/shaderc/kernels.h"
 #include "palladion/shaderc/passes.h"
 #include "palladion/shaderc/spirv.h"
 
@@ -339,7 +340,7 @@ TEST(Shaderc, EveryLoopIsCountedToALimit) {
   // Counts that multiply.
   const std::string many = compiled_says(loop("for (int i = 0; i < 1000; ++i)\n  for (int j = 0; j < 1000; ++j)\n   r = r * 0.9 + c * i;"));
   EXPECT_TRUE(many.starts_with("look.slang:8: takes up to ")) << many;
-  EXPECT_NE(many.find("a frame may take seconds"), many.npos) << many;
+  EXPECT_NE(many.find("What a frame takes is not known from that"), many.npos) << many;  // no time is promised or feared
   refused("for (int i = 0; i < 100000; ++i)\n  for (int j = 0; j < 100000; ++j)\n   r = r * 0.9 + c * i;", "and may take 1e+09", 8);
 }
 
@@ -876,7 +877,7 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 3);
   EXPECT_EQ(c.reads, 3u);
-  EXPECT_EQ(c.kernel, "surface_material.v1");
+  EXPECT_EQ(c.kernel, surface_kernel());
   ASSERT_EQ(c.codes.size(), 2u);
   EXPECT_GT(c.operations, 100u);
   EXPECT_GE(c.texture_reads, 21u);
@@ -933,7 +934,7 @@ std::string painted(const std::string& body, const std::string& lamps = "1", con
 }
 
 TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
-  constexpr std::uint32_t kUv = 1, kTogether = 1u << 16, kOpen = 1u << 17, kRest = 1u << 19;
+  constexpr std::uint32_t kUv = 1, kTogether = 1u << 16, kOpen = 1u << 17, kRest = 1u << 19, kBase = 1u << 25;
   const auto r = surface(painted("        const Amount s = 0.2 + 0.8 * light.lamps[0].lit - 0.3 * (1.0 - light.open);\n"
                                  "        return shown(tones(s, 0.1, p.ink, at.base, 0.8, 1.2, float4(0.1, 0.4, 0.6, 0.9), p.x) + at.uv.x * light.rest);", "1", "float x; [Color] float3 ink;", "kReadsUv"), true);
   ASSERT_TRUE(r->compiled);
@@ -941,7 +942,7 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 4);
   EXPECT_EQ(c.lamps, 1);
-  EXPECT_EQ(c.reads, kUv | kOpen | kRest);  // and what of the light it looks at, by itself
+  EXPECT_EQ(c.reads, kUv | kOpen | kRest | kBase);  // and what of the light it looks at, by itself, and whether at its surface's colour
   EXPECT_EQ(c.kernel, "painted_surface.v3");
   EXPECT_EQ(c.codes.size(), 2u);
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);

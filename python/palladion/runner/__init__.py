@@ -260,6 +260,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
+MOVING_PLACES = ("resting", "full", "none")  # the same
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
@@ -308,6 +309,9 @@ def _parser(strict: bool) -> _Parser:
                         "--shutter-steps frames with 3D or a layer in the world have 180 in a video of a master preset on Linux, no others")
     p.add_argument("--shutter-steps", type=_up_to(8), default=0, metavar="N",
                    help="plain steps, 1 to 8, for a certain number of them: over --shutter-angle, or 180 degrees; 1 is no blur")
+    p.add_argument("--moving-places", choices=MOVING_PLACES, default=None,
+                   help="with motion blur, whether the pixel at a bright edge in 3D is developed place by place: only where it "
+                        "moves by little (resting, the default), everywhere (full: smoother streaks for finals, slower) or not (none)")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true",
                    help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
@@ -595,6 +599,7 @@ class Runner:
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
     look: str = ""  # --look, of every picture too; the scene's own when empty
+    moving_places: str = ""  # --moving-places, the preset's when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -741,6 +746,7 @@ class Runner:
     def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int], *, blurred: bool = True) -> int:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
+        places = b.CreateString(self.moving_places)
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
@@ -749,6 +755,7 @@ class Runner:
         J.RenderSettingsAddShutterAngle(b, self.shutter[0] if blurred else 0)
         J.RenderSettingsAddShutterSteps(b, self.shutter[1] if blurred else 0)
         J.RenderSettingsAddLook(b, look)
+        J.RenderSettingsAddMovingPlaces(b, places)
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
@@ -1142,6 +1149,7 @@ class Runner:
         for flag, value in zip(("--shutter-angle", "--shutter-steps"), self.shutter):
             cmd += [flag, str(value)] if value else []
         cmd += ["--look", self.look] if self.look else []
+        cmd += ["--moving-places", self.moving_places] if self.moving_places else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         for r in (self, self.peer, _measuring):  # they ask for nothing meanwhile, and the daemon would wait a while to be sure
@@ -1219,7 +1227,9 @@ class Held:
 
     def __init__(self, command: list[str], environment: dict[str, str], package: Path):
         self.began, self.package = time.perf_counter(), package
-        self._said = tempfile.TemporaryFile("w+")  # shown only if it is the run's
+        # Shown only if it is the run's. A file: at a pipe that nobody reads any more it would end before it has tidied up.
+        self._said = tempfile.TemporaryFile()
+        self._shown, self._rest = 0, b""
         try:
             self._process = subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=self._said, text=True, process_group=0)
@@ -1228,26 +1238,52 @@ class Held:
             raise
 
     def publish(self, package: Path) -> subprocess.CompletedProcess | None:
-        """Gives the word, and waits for its end; `package` is the name its messages should have for its own.
-        None when it failed."""
+        """Gives the word, and waits for its end; `package` is the name its messages should have for its own. What it
+        says of why it takes long is shown as it comes, the rest once it has ended well. None when it failed."""
         p = self._process
         with contextlib.suppress(BrokenPipeError):  # it has failed
             p.stdin.write("publish\n")
             p.stdin.flush()
-        text = p.stdout.read()  # its input stays open: the end of it, if this process goes now, is a refusal still
-        p.wait()
+        over = threading.Event()
+
+        def notes() -> None:
+            while not over.wait(.2):
+                self._show(package)
+
+        shows = threading.Thread(target=notes, daemon=True)
+        shows.start()
+        try:
+            text = p.stdout.read()  # its input stays open: the end of it, if this process goes now, is a refusal still
+            p.wait()
+        finally:
+            over.set()
+            shows.join()
         p.stdout.close()
         with contextlib.suppress(BrokenPipeError):
             p.stdin.close()
         self.failed = p.returncode != EXIT_OK
         if not self.failed:
-            self._said.seek(0)
-            sys.stderr.write(self._said.read().replace(str(self.package), str(package)))
-            sys.stderr.flush()
+            self._show(package, whole=True)
         self._said.close()
         if self.failed:
             return None
         return subprocess.CompletedProcess(p.args, p.returncode, text)
+
+    def _show(self, package: Path, *, whole: bool = False) -> None:
+        """Its notes (`palladion master --hold` marks their lines) since the last call; `whole`: all else it said too."""
+        while data := os.pread(self._said.fileno(), 1 << 16, self._shown):  # it writes at the file's own place
+            self._shown += len(data)
+            self._rest += data
+        end = len(self._rest) if whole else self._rest.rfind(b"\n") + 1
+        kept = b""
+        for line in self._rest[:end].splitlines(keepends=True):
+            if whole or line.startswith(b"note\t"):
+                text = line.removeprefix(b"note\t").decode(errors="replace")
+                sys.stderr.write(text.replace(str(self.package), str(package)))
+            else:
+                kept += line
+        self._rest = kept + self._rest[end:]
+        sys.stderr.flush()
 
     def refuse(self) -> None:
         if self._process.poll() is None:
@@ -1688,7 +1724,7 @@ def runner_of(scene, flags: argparse.Namespace, script_path: Path, out: Path) ->
         return runner
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
-                    look=flags.look or "")
+                    look=flags.look or "", moving_places=flags.moving_places or "")
     if _run is not None and _run[4].first is not None:  # begun by the plays of a scene that is not the one run
         _run[4].first.stop()
         _run[4].first = None

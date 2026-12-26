@@ -35,10 +35,11 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
                        "expr", "tracks", "timing", "cues", "frame_size", "narrations", "reads", "layout_poses", "view_group", "sounds", "claims",
                        "column_reads"}},
       {"Node", {"parent", "key", "type_name", "kind", "properties", "blend", "part", "isolate", "label",
-                "id", "embedding", "domain", "shown_frame", "own_time",  // as evaluated
+                "id", "embedding", "domain", "shown_frame", "own_time", "at_opening",  // as evaluated
                 "provenance", "layout_item", "avoid", "mask_kind",
-                "order_by", "world"}},
-      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt"}},
+                "order_by", "world", "cut_by"}},
+      {"Surface", {"source", "double_sided", "color_by", "lines", "casts_shadows", "maps", "cut", "shader", "lights_others", "strand", "scale_tilt",
+                   "body", "body_with"}},  // of what a Cutter leaves, which is refused,
       {"ColorBy", {"value", "formula", "palette", "interpolation", "automatic", "low", "high"}},
       {"ParametricSurface", {"x", "y", "z", "u_min", "u_max", "v_min", "v_max", "u_samples", "v_samples"}},
       {"MeshResource", {"data"}},
@@ -69,11 +70,11 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"NodeKind",
        {"NONE", "Group", "FlexContainer", "GridContainer", "Tracker", "Camera", "Light", "Surface", "Path2D", "Text", "Equation", "Glyph",
         "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture", "ImagePaint", "Shader", "ShaderValue",
-        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "SampledField", "Density", "FrameFinish",
+        "Table", "FieldPaint", "FieldSet", "Form", "FormLamp", "FormPaint", "FormLight", "RestMesh", "Edge", "EdgePlace", "Copies", "Cutter", "SampledField", "Density", "FrameFinish",
         "Footage",  // its picture, which no package holds, is refused where a surface wears it
         "SubdivMesh", "VolumeField", "PointSplatCloud", "ImplicitExpr", "Sliced4D", "SpaceDescriptor", "AudioStemNode"}},  // refused
       {"PropertyId",
-       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "LightColor", "Strength",
+       {"Translation", "Rotation", "Angle", "Scale", "Opacity", "Visible", "BaseColor", "Metalness", "Roughness", "Emission", "CutColor", "LightColor", "Strength",
         "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "HorizonColor",
         "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
         "LampRadius", "ConeAngle", "ConeSoftness",  // of a Ball

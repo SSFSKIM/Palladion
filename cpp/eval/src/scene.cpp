@@ -816,7 +816,7 @@ bool Preparer::run() {
     if (three_d) {
       e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
       for (std::uint32_t i = 0; i < count; ++i)
-        if (e_.nodes[i].kind == S::NodeKind::Light) e_.snapshot_nodes.push_back(i);
+        if (e_.nodes[i].kind == S::NodeKind::Light || e_.nodes[i].kind == S::NodeKind::Cutter) e_.snapshot_nodes.push_back(i);
     }
   }
   if (!e_.prepare_domains([&](std::uint32_t output, std::uint32_t params, std::uint32_t node) {
@@ -1092,6 +1092,10 @@ bool Preparer::node(std::uint32_t i) {
   p.domain = n.domain() != S::RadiometricDomain::Inherit ? n.domain()
              : parent                                    ? parent->domain
                                                          : S::RadiometricDomain::Inherit;
+  if (parent) p.cut_by = parent->cut_by;
+  if (n.cut_by())
+    for (const std::uint32_t c : *n.cut_by())
+      if (!std::ranges::binary_search(p.cut_by, c)) p.cut_by.insert(std::ranges::upper_bound(p.cut_by, c), c);
   // A node that sets PlanarInWorld itself is an in-world card (its own plane, its own
   // domain); content that inherits the embedding lies on its nearest such ancestor.
   if (p.embedding == S::Embedding::PlanarInWorld)
@@ -1181,6 +1185,10 @@ bool Preparer::node(std::uint32_t i) {
       }
       return true;
     }
+    case S::NodeKind::Cutter:
+      p.cutter = n.kind_as_Cutter()->shape();
+      e_.cutters = true;
+      return true;
     case S::NodeKind::Density: {
       const S::Density& a = *n.kind_as_Density();
       p.density = {a.kind(), a.covers(), a.kind() == S::DensityKind::Ball || a.kind() == S::DensityKind::Haze || a.kind() == S::DensityKind::Shader ? 0 : float(a.core()), float(a.height()), std::uint32_t(std::lround(1 / a.detail())), a.low() != nullptr, {}, {}};
@@ -1424,10 +1432,9 @@ void Preparer::copies() {
     if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
     RowSources from = row_sources(*comp_, e_.graph, i);
     made->time = timed(from.outputs);
-    for (const std::uint32_t t : from.tables)
-      if (!comp_->nodes()->Get(t)->kind_as_Table()->sample_time()) made->sampled_until = std::max(made->sampled_until, e_.rows->table(t)->last());
-    made->time = made->time || made->sampled_until > 0;
     made->outputs = std::move(from.outputs);
+    for (const std::uint32_t t : from.tables)
+      if (e_.rows->table(t)->samples()) made->tables.push_back(t);
     e_.nodes[i].copies = std::move(made);
   }
 }
@@ -1630,6 +1637,7 @@ bool Preparer::geometry(std::uint32_t i) {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
       p.casts_shadows = s.casts_shadows();
+      p.body = s.body(), p.body_with = s.body_with();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       if (const S::SurfaceLines* l = s.lines(); l && s.shader() == 0xFFFFFFFFu)  // a shader gives all of a look
         p.lines = NodePrep::LinesPrep{l->u(), l->v(), {float(l->color()->x()), float(l->color()->y()), float(l->color()->z()), float(l->opacity())}, float(l->width())};
@@ -3262,6 +3270,43 @@ std::shared_ptr<const EvaluatedEdge> edge_now(const EdgePrep& prep, bool& finite
   return e;
 }
 
+/// `take` on the scene that node `i`'s uses see which have these two (PaintPrep::seen_from): `scene`, or a view of it with the
+/// steps run that `each(values, points, place)` tells (each_taken).
+template <class Each, class Take>
+auto taken_at(const SceneEvaluator::Impl& e, const StepScene& scene, std::uint32_t seen_from, bool further_in, Each&& each, Take&& take) {
+  EvaluatedScene& state = scene.state;
+  const std::uint32_t c = scene.reader == state.domain ? kHere : e.taken_from(scene, seen_from, further_in);
+  if (c == kHere) return take(scene);
+  std::vector<std::uint32_t> steps;
+  const auto wants = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId id = {}) {
+    steps.push_back(e.clip_graph->steps().position[step_index(node, kind, id)]);
+  };
+  const auto values = [&](std::uint32_t node, std::span<const S::PropertyId> ids) {
+    for (const S::PropertyId id : ids) wants(node, EvalStep::Kind::Property, id);
+  };
+  each(
+      values, [&](std::uint32_t node) { wants(node, EvalStep::Kind::Geometry); },
+      [&](std::uint32_t node) { values(node, kTransformProps), wants(node, EvalStep::Kind::Property, S::PropertyId::Choice); });
+  return take(StepScene(state.views->scene(c, e.domain(state, scene.reader), steps)));
+}
+
+/// EvaluatedNode::along of a Copies.
+std::shared_ptr<const std::vector<double>> tables_stand(const SceneEvaluator::Impl& e, const NodePrep::CopiesPrep& copies, const StepScene& scene) {
+  constexpr S::PropertyId stands[] = {S::PropertyId::SampleTime};
+  return taken_at(
+      e, scene, copies.seen_from, copies.further_in,
+      [&](auto&& values, auto&&, auto&&) {
+        for (const std::uint32_t t : copies.tables) values(t, stands);
+      },
+      [&](const StepScene& at) {
+        const std::vector<std::uint32_t>& all = e.rows->nodes();
+        auto out = std::make_shared<std::vector<double>>(all.size(), 0.0);
+        for (const std::uint32_t t : copies.tables)
+          (*out)[std::size_t(std::ranges::lower_bound(all, t) - all.begin())] = at.node(t)[S::PropertyId::SampleTime][0];
+        return std::shared_ptr<const std::vector<double>>(std::move(out));
+      });
+}
+
 std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std::uint32_t i, const EvaluatedNode& n,
                                               const StepScene& scene) {
   auto out = std::make_shared<NodePaints>();
@@ -3274,26 +3319,9 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
       g.net = e.nodes[use.rest].net, g.corners = taken.node(use.rest).geometry.path;
     return g;
   };
-  // `take` on the scene that a use sees which has these two; `each(values, points, place)` tells what it takes there.
-  const auto taken = [&](std::uint32_t seen_from, bool further_in, auto&& each, auto&& take) {
-    EvaluatedScene& state = scene.state;
-    const std::uint32_t c = scene.reader == state.domain ? kHere : e.taken_from(scene, seen_from, further_in);
-    if (c == kHere) return take(scene);
-    std::vector<std::uint32_t> steps;
-    const auto wants = [&](std::uint32_t node, EvalStep::Kind kind, S::PropertyId id = {}) {
-      steps.push_back(e.clip_graph->steps().position[step_index(node, kind, id)]);
-    };
-    const auto values = [&](std::uint32_t node, std::span<const S::PropertyId> ids) {
-      for (const S::PropertyId id : ids) wants(node, EvalStep::Kind::Property, id);
-    };
-    each(
-        values, [&](std::uint32_t node) { wants(node, EvalStep::Kind::Geometry); },
-        [&](std::uint32_t node) { values(node, kTransformProps), wants(node, EvalStep::Kind::Property, S::PropertyId::Choice); });
-    return take(StepScene(state.views->scene(c, e.domain(state, scene.reader), steps)));
-  };
   const auto of = [&](const PaintPrep& use) {
-    return taken(
-        use.seen_from, use.further_in, [&](auto&&... each) { each_taken(e.nodes, i, use, each...); },
+    return taken_at(
+        e, scene, use.seen_from, use.further_in, [&](auto&&... each) { each_taken(e.nodes, i, use, each...); },
         [&](const StepScene& at) { return from(use, at); });
   };
   const SourcePrep& drawing = e.nodes[i].drawn(n);
@@ -3301,8 +3329,8 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   if (const auto& use = drawing.stroke_paint) out->stroke = of(*use);
   if (const auto& edge = e.nodes[i].edge) {
     bool finite = true;
-    out->edge = taken(
-        edge->seen_from, edge->further_in,
+    out->edge = taken_at(
+        e, scene, edge->seen_from, edge->further_in,
         [&](auto&& values, auto&& points, auto&&) { each_edge_taken(e.nodes[i], values, points); },
         [&](const StepScene& at) {
           auto now = edge_now(*edge, finite, at);
@@ -3317,8 +3345,8 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   }
   for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
   if (const auto& given = e.nodes[i].shader_values; !given.empty())
-    out->shader = taken(
-        e.nodes[i].shader_from, e.nodes[i].shader_further_in,
+    out->shader = taken_at(
+        e, scene, e.nodes[i].shader_from, e.nodes[i].shader_further_in,
         [&](auto&& values, auto&&, auto&&) {
           for (const std::uint32_t v : given) values(v, kShaderProps);
         },
@@ -3398,6 +3426,7 @@ void SceneEvaluator::Impl::run_step_at(const StepScene& scene, std::size_t s, st
       Bounds box;
       const std::shared_ptr<EvaluatedPath>* points = formulas ? formulas->path(std::uint32_t(s), t, box) : nullptr;
       run_geometry(scene, std::uint32_t(i), t, activation, true, points, &box);
+      if (const auto& c = nodes[i].copies; c && !c->tables.empty()) n.along = tables_stand(*this, *c, scene);
       break;
     }
     case EvalStep::Kind::Gradient:

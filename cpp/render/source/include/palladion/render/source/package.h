@@ -32,6 +32,7 @@ class PictureHistory;
 class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
+namespace palladion::render::cuts { class Faced; }
 namespace palladion::render::exprnodes { class Package; }
 namespace palladion::render::sky { struct KeptViews; }
 namespace palladion::render::view3d { class DrawSets; }
@@ -145,15 +146,16 @@ class SceneWorkers final {
   std::vector<Describer> idle_;
 };
 
-// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, named by content alone: a
+// The strokes' outlines, the packed paths, the blurred pictures and what is known of the kept layers that N5's overlay has made, and the cut faces of solids, named by content alone: a
 // program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an edit's first picture
-// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images), what was not used lately leaving first. The same bytes with or
+// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images; 640 MB for faces), what was not used lately leaving first. The same bytes with or
 // without them.
 struct OverlayStores {
   std::shared_ptr<coverage2d::OutlineStore> outlines;
   std::shared_ptr<coverage2d::bin::PathStore> paths;
   std::shared_ptr<coverage2d::SoftStore> soft;
   std::shared_ptr<coverage2d::LayerStore> layers;
+  std::shared_ptr<cuts::Faced> cuts;
   static OverlayStores make();
   std::size_t bytes() const;  // held now
 };
@@ -227,6 +229,7 @@ class FrameMaker final {
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
   std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
   std::shared_ptr<view3d::DrawSets> draw_sets_;
+  std::shared_ptr<cuts::Faced> cuts_;
   std::shared_ptr<coverage2d::SoftStore> soft_;
   std::shared_ptr<coverage2d::LayerStore> layers_;  // null: the preset's class reads no kept pictures
   std::shared_ptr<coverage2d::PictureHistory> pictures_;

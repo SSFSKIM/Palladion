@@ -155,6 +155,8 @@ class ManimAnimation(HandOver, Animation):
             refuse_lag(type(self).__name__, lag_ratio, self._NO_LAG)
         self.reverse_rate_function, self.name = reverse_rate_function, name
         self.remover, self.introducer = remover, introducer
+        if (introducer or remover) and (unseen := next((m for m in self.mobjects if m._draws_nothing), None)) is not None:
+            raise TypeError(f"{type(self).__name__}({unseen!r}): {unseen._draws_nothing}")
         if suspend_mobject_updating is not None:
             self.suspend_mobject_updating = suspend_mobject_updating
 

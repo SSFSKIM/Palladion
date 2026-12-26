@@ -67,6 +67,31 @@ def test_another_code_or_another_statement_is_not_accepted(script):
     assert [(d["code"], d["line"]) for d in out[3:]] == [("ACCEPTANCE_UNUSED", 1), ("ACCEPTANCE_UNUSED", 2)]
 
 
+def test_the_line_drawn_through_a_text_may_accept_it_too(script):
+    """The finding stands at the text; the author may think of what crosses it, which the message names."""
+    script.write_text("label = Text('x')\nneedle = Line(a, b)  # lint: ok TEXT_STRUCK it sweeps\n")
+    struck = {**found("TEXT_STRUCK", 1), "message": 'Line "needle" (scene.py:2) runs through 1 letter outline(s) of Text "x"'}
+    out = accept([struck], script)
+    assert [d.get("accepted") for d in out] == ["it sweeps"]
+    elsewhere = accept([{**struck, "message": struck["message"].replace(":2)", ":7)")}], script)
+    assert "accepted" not in elsewhere[0] and "reported at scene.py:1:" in elsewhere[1]["message"]
+
+
+def test_a_finding_that_stands_at_the_statement_comes_before_one_that_names_it(script):
+    script.write_text("axes = Axes()  # lint: ok TEXT_STRUCK[*] its own numerals\nlabel = Text('x')\n")
+    own = {**found("TEXT_STRUCK", 1), "message": 'Line runs through 1 letter outline(s) of Text "5"'}
+    label = {**found("TEXT_STRUCK", 2), "message": 'Axes (scene.py:1) runs through 1 letter outline(s) of Text "x"'}
+    assert [d.get("accepted") for d in accept([own, label], script)] == ["its own numerals", None]
+    script.write_text(script.read_text().replace("[*]", ""))
+    assert [d.get("accepted") for d in accept([own, label], script)] == ["its own numerals", None]
+
+
+def test_words_that_are_in_no_message_are_what_is_wrong_not_the_place(script):
+    script.write_text("needle = Line(a, b)  # lint: ok TEXT_STRUCK[nedle] it sweeps\n")
+    out = accept([{**found("TEXT_STRUCK", 1), "message": 'Line "needle" runs through "5"'}], script)
+    assert 'has the words "nedle"' in out[1]["message"] and "move" not in out[1]["message"]
+
+
 @pytest.mark.parametrize("comment, says", [("# lint: ok TEXT_STRUCK", "no reason"), ("# lint: ok TEXT_STRUK typo", "names no"),
                                            ("# lint: ok", "names no code"),
                                            ("# lint: ok TEXT_STRUCK[m it sweeps", "close the bracket"),

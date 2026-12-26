@@ -398,7 +398,7 @@ struct World {
       if (!again) break;
       for (const UnitOutcome& u : outcomes)
         for (const SegmentOutcome& s : u)
-          for (U k = 0; k < s.verdict.count; ++k) capacities.learn(made.capacities[s.verdict.demands[k].first], s.verdict.demands[k].second);
+          for (const auto& [c, demand] : s.verdict.demands) capacities.learn(made.capacities[c], demand);
       times.clear();
       inst = instantiate(ctx);  // a retry would keep what the first attempt made, which lies in a frame that is gone here
     }

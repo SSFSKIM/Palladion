@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 
 namespace palladion::render::sky::test {
@@ -28,7 +30,8 @@ struct FramesAsk {
   std::string group{};  // choose.h's; or "exact.<rays>" (exact.h)
   std::uint32_t workers = 0, window = 0;        // 0: the engine's
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
-  std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
+  std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
+  std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
@@ -57,6 +60,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
     for (auto& line : preset.class_preferences) {
       if (!ask.mirror.empty() && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {ask.mirror};
+      if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
       if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
       if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
     }

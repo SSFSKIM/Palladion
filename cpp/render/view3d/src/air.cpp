@@ -326,7 +326,7 @@ constexpr double kInside = .05, kEverywhere = .25, kGone = .1;  // of a body's s
 constexpr double kAlong = .97;               // the cosine of 14 degrees
 constexpr double kBeside = .5;               // of a body's size, from an eye in it
 constexpr double kHides = .03;               // of a picture 2 high
-constexpr U kMostSlabs = 8;
+constexpr U kMostSlabs = 8, kManySteps = 8;  // of so many each reads a slab by one texel and not by four
 struct Served {
   U step;
   double wide = 1;
@@ -664,11 +664,12 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
     std::memcpy(out, &l, sizeof l), out += sizeof l;
     std::memcpy(rows, &r, sizeof r), rows += sizeof r;
   };
-  const auto way_of = [](const BodyArea& a) {  // air.slang, BodyWay
+  const U steps = U(scene::scene3_steps(d));
+  const auto way_of = [&](const BodyArea& a) {  // air.slang, BodyWay
     abi::AirRow r{};
     const auto put = [&](float (&to)[3], float& with, std::size_t k) { std::ranges::transform(a.way[k], a.way[k] + 3, to, [](double x) { return float(x); }), with = float(a.way[k][3]); };
     put(r.p, r.at, 0), put(r.px, r.inv, 1), put(r.py, r.pad0, 2);
-    r.d[0] = float(a.middle), r.d[1] = float(a.from), r.d[2] = float(a.to), r.pad1 = float(a.slabs);
+    r.d[0] = float(a.middle), r.d[1] = float(a.from), r.d[2] = float(a.to), r.pad1 = float(a.slabs + 16 * (steps >= kManySteps ? step + 1 : 0));
     return r;
   };
   for (U i = 0; i < bodies.size(); ++i) {  // air.slang, airBody

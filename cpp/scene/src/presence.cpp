@@ -482,7 +482,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     const std::uint32_t n = step.node;
     const eval::NodePrep& p = e_.nodes[n];
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
-                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Density &&
+                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Cutter && p.kind != S::NodeKind::Density &&
                         !eval::is_shader(p.kind) && !p.copies && p.kind != S::NodeKind::FrameFinish && p.kind != S::NodeKind::Footage && !above[n] &&
                         std::int32_t(n) != e_.camera;
     if (!screen) {
@@ -584,6 +584,8 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       case Kind::Geometry:
         if (placed || p.samples_curve()) at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
+        if (p.copies)
+          for (std::uint32_t t : p.copies->tables) at(prop_step[std::size_t(t) * K + std::size_t(P::SampleTime)]);
         break;
       case Kind::Content: break;  // the graph's waits, above
       case Kind::Gradient:

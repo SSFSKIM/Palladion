@@ -1,0 +1,61 @@
+{
+  "approval": {"at": "2026-12-23T19:15:24Z", "blob": "sha256:d97afc022289673face58a803e9fdbdd5073d35c3d1a09129e1d62ab7995abb8", "by": "policy:speech-auto"},
+  "blob": "sha256:d97afc022289673face58a803e9fdbdd5073d35c3d1a09129e1d62ab7995abb8",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 6062074200, "sample_rate": 24000, "samples": 206193},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-591e595ef62d7096117f3ec49d5df4e1",
+    "cost": {"amount": "55", "unit": "credits"},
+    "delivered_at": "2026-12-23T19:15:23Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:088829bcd706e361e00311dec080f7c3a0fa8d373a0ee659c536079308a46566",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "pEfZfl0AuwBkBM8ou6ST", "request-id": "xgYxyZqxUbN98kbjNH8U"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "text": "Now wrap it around. Don't stretch it, only bend it. It settles on the rim like thread on a spool, and every piece of it keeps its length.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:088829bcd706e361e00311dec080f7c3a0fa8d373a0ee659c536079308a46566",
+  "size": 412430,
+  "speech": {
+    "alignment_blob": "sha256:39e166c519519895f2f6c64c4ddf11e4f26f7cccdc0d49042cab350361803cda",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 3, "t0": 0, "t1": 147470400, "w": "Now"},
+      {"c0": 4, "c1": 8, "t0": 188395200, "t1": 319636800, "w": "wrap"},
+      {"c0": 9, "c1": 11, "t0": 360561600, "t1": 409248000, "w": "it"},
+      {"c0": 12, "c1": 19, "t0": 433944000, "t1": 753580800, "w": "around."},
+      {"c0": 20, "c1": 25, "t0": 1195992000, "t1": 1368158400, "w": "Don't"},
+      {"c0": 26, "c1": 33, "t0": 1409083200, "t1": 1629936000, "w": "stretch"},
+      {"c0": 34, "c1": 37, "t0": 1670860800, "t1": 1761177600, "w": "it,"},
+      {"c0": 38, "c1": 42, "t0": 1876190400, "t1": 2031422400, "w": "only"},
+      {"c0": 43, "c1": 47, "t0": 2072347200, "t1": 2228284800, "w": "bend"},
+      {"c0": 48, "c1": 51, "t0": 2277676800, "t1": 2391984000, "w": "it."},
+      {"c0": 52, "c1": 54, "t0": 2744078400, "t1": 2842862400, "w": "It"},
+      {"c0": 55, "c1": 62, "t0": 2875320000, "t1": 3113107200, "w": "settles"},
+      {"c0": 63, "c1": 65, "t0": 3145564800, "t1": 3194956800, "w": "on"},
+      {"c0": 66, "c1": 69, "t0": 3219652800, "t1": 3268339200, "w": "the"},
+      {"c0": 70, "c1": 73, "t0": 3317731200, "t1": 3456734400, "w": "rim"},
+      {"c0": 74, "c1": 78, "t0": 3506126400, "t1": 3628900800, "w": "like"},
+      {"c0": 79, "c1": 85, "t0": 3662064000, "t1": 3841992000, "w": "thread"},
+      {"c0": 86, "c1": 88, "t0": 3875155200, "t1": 3923841600, "w": "on"},
+      {"c0": 89, "c1": 90, "t0": 3957004800, "t1": 3973233600, "w": "a"},
+      {"c0": 91, "c1": 97, "t0": 4021920000, "t1": 4316860800, "w": "spool,"},
+      {"c0": 98, "c1": 101, "t0": 4546886400, "t1": 4644964800, "w": "and"},
+      {"c0": 102, "c1": 107, "t0": 4685889600, "t1": 4824892800, "w": "every"},
+      {"c0": 108, "c1": 113, "t0": 4858056000, "t1": 5005526400, "w": "piece"},
+      {"c0": 114, "c1": 116, "t0": 5030222400, "t1": 5071147200, "w": "of"},
+      {"c0": 117, "c1": 119, "t0": 5103604800, "t1": 5152996800, "w": "it"},
+      {"c0": 120, "c1": 125, "t0": 5185454400, "t1": 5366088000, "w": "keeps"},
+      {"c0": 126, "c1": 129, "t0": 5398545600, "t1": 5488862400, "w": "its"},
+      {"c0": 130, "c1": 137, "t0": 5537548800, "t1": 5783803200, "w": "length."}
+    ]
+  },
+  "tier": "final"
+}

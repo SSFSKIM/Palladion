@@ -42,6 +42,8 @@ enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 
 enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22 };
 /// And there, of either kind: its code can return an opacity below 1 (Material.withOpacity).
 inline constexpr std::uint32_t kLetsThrough = 1u << 24;
+/// Likewise: its code looks at the surface's own colour (MaterialPoint.base).
+inline constexpr std::uint32_t kUsesBase = 1u << 25;
 /// The kernel in BakedShader.codes that asks a painted surface where its light is asked (palladion.shader's ILitAtPlace); only one
 /// that says has it. cpp/shaderc's wrapper.h.
 inline constexpr const char* kPlaceKernel = "light_place.v1";

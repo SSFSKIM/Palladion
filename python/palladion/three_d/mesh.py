@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from palladion.core import Surface
+from palladion.core import Surface, meshes
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.colors import color as _color
 
-from .coloring import SurfaceHandle, surface_look
+from .coloring import SurfaceHandle, say_closed, surface_look
 
 
 def _linear(colors) -> np.ndarray:
@@ -31,12 +31,15 @@ class Mesh(SurfaceHandle):
     `color_by=numbers`, one for each vertex, by those: a temperature, a pressure, a probability.
     `vertex_colors` gives each vertex a colour of its own, a name or red, green and blue from 0 to 1, or all of them as an
     array of n x 3; what lies between the vertices is mixed. `color` tints them.
+    Where it is cut open (`cut_by`) a face in the colour `inside` closes it if it bounds a body, which its triangles say: along every
+    edge two run opposite ways, and they face outwards. `closed=` says otherwise.
     `material` is a `ShaderMaterial`, which gives all of its look; it reads `vertex_colors`, and `values`, a number of yours
     for each vertex, where its type asks for them."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
                  color_range=None, vertex_colors=None, values=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None,
-                 emission_strength=1, unlit: bool = False, double_sided: bool = False, casts_shadows: bool = True, material=None, key: str | None = None):
+                 emission_strength=1, unlit: bool = False, double_sided: bool = False,
+                 casts_shadows: bool = True, material=None, closed: bool | None = None, inside=None, key: str | None = None):
         if material is not None and vertex_colors is not None:
             refuse_beside(type(self).__name__, "vertex_colors", material)
         if values is not None and material is None:
@@ -50,4 +53,9 @@ class Mesh(SurfaceHandle):
                      emission=emission, emission_strength=emission_strength, unlit=unlit)
         if opacity is not None:
             node.opacity = opacity
+        node.closed = meshes.BoundsBody(node.mesh)
+        if closed is not None:
+            say_closed(node, type(self).__name__, closed)
         super().__init__(node)
+        if inside is not None:
+            self.inside = inside

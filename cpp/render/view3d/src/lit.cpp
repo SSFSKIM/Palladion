@@ -173,7 +173,7 @@ void uses(PassTemplate& pass, const NodeShape& node) {
   read(pass, node, Shares, kShare, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
   read(pass, node, Mirrored, kMirror, gpu::kStageCompute);
-  read(pass, node, Materials, kMade, gpu::kStageCompute);
+  if (node.kind != kLit && node.kind != kLitClean) read(pass, node, Materials, kMade, gpu::kStageCompute);  // theirs there is `bodies`
 }
 void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, Front, kSeen, stage);
@@ -181,7 +181,7 @@ void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, FrontAround, kRound, stage);
   if (const U port = through_port(node.kind)) read(pass, node, port, kThrough, stage);
 }
-U through_port(std::string_view kind) { return kind == kMaterialLit || kind == kWideMaterialLit || kind == kShutterMaterialGlass ? U(Materials) + 1 : 0; }
+U through_port(std::string_view kind) { return kind == kMaterialLit || kind == kMaterialLitClean || kind == kWideMaterialLit || kind == kShutterMaterialGlass ? U(Materials) + 1 : 0; }
 bool makes_through(std::string_view kind) { return kind == kThroughMaterials || kind == kWideThroughMaterials; }
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
@@ -444,13 +444,20 @@ void register_lit_kind(Registry& r) {
   k.inputs = {view->inputs.at(0), seen, shares, around, mirrored, front, front_shares, front_around, bodies};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
-  NodeKind wide = k, shaded = k;
-  require(r.add_kind(std::move(k), &error));
   PortDecl materials;
   materials.name = lit_step::kMaterialsPort, materials.list = true;
-  shaded.id = kMaterialLit;
   PortDecl through;
   through.name = "through", through.list = true;
+  if (const NodeKind* of = r.kind(kClean))
+    for (const bool made : {false, true}) {
+      NodeKind clean = k;
+      clean.id = made ? kMaterialLitClean : kLitClean, clean.params = of->params;
+      if (made) clean.inputs.insert(clean.inputs.end() - 1, {materials, through});
+      require(r.add_kind(std::move(clean), &error));
+    }
+  NodeKind wide = k, shaded = k;
+  require(r.add_kind(std::move(k), &error));
+  shaded.id = kMaterialLit;
   shaded.inputs.insert(shaded.inputs.end() - 1, {materials, through});
   const NodeKind* surfaces = r.kind(kWideSurfaces);
   wide.id = kWideLit;

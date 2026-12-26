@@ -965,9 +965,9 @@ RayDesc rayOf(float3 from, float3 way, float end) {
 }
 #ifdef GLASS
 // What a candidate takes. Rays that share an answer are about a ninth of a radian apart: 256 over the half sphere.
-uint takes(uint draw, uint triangle, float2 corner, float3x4 placed, float t) {
+uint takes(uint draw, uint triangle, float2 corner, float3 at, float3x4 placed, float t) {
     const uint word = after(g.frame)[g.frame->through + draw];
-    return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, placed, .11 * t) : word;
+    return imaged(word) ? takenAt(uint64_t(g.frame), word, triangle, corner, at, placed, .11 * t) : word;
 }
 void add(inout Layers l, float t, uint take, float reach) {
     ++l.count, l.all = min(l.all + take, kTakesAll);
@@ -993,7 +993,7 @@ Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) {
             const float t = q.CandidateTriangleRayT();
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
             if (take != 0u) add(l, t, take, reach);
         }
     return l;
@@ -1034,7 +1034,7 @@ Met meetAtOnce(CastScene scene, float3 from, float3 way) {
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(), t);
+            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
             if (take == 0u) continue;
             if (take >= kTakesAll) {  // it blocks, as a wall does
                 q.CommitNonOpaqueTriangleHit();

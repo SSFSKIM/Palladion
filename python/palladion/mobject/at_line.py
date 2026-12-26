@@ -226,6 +226,10 @@ def item_of(fn, args, kwargs):
             made = h._list_item(name, args)
         elif isinstance(h, CameraFrame) and callable(getattr(type(cut := h.animate(run_time=0)), name, None)):
             made = getattr(cut, name)(*args, **kwargs)
+        elif isinstance(h, Mobject) and name == "cut_by":
+            from .cuts import line
+
+            made = line(h, args, within=True, **(kwargs or {}))
         elif isinstance(h, Mobject) and hasattr(getattr(type(h), name, None), "_at_line"):
             made = Regrouped if name in _MEMBERS and not h._owns_members() else change(h, name, args, kwargs)
         else:
@@ -248,7 +252,7 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     kwargs = kwargs or {}
     if (own := getattr(handle, "_line_item", None)) is not None:
         return own(name, args, kwargs)
-    if name in getattr(handle, "_FOLLOWS", ()):  # an object given to it is followed, as before the first play
+    if name in getattr(handle, "_LIVE_WORDS", ()):  # an object given to it is followed, as before the first play
         args, kwargs = tuple(map(_live, args)), {k: _live(v) for k, v in kwargs.items()}
     if name not in _NOT_FOLLOWED and _follow_something((*args, *kwargs.values())):
         if (taken := _as_it_is(handle, (args, kwargs))) is None:
@@ -414,7 +418,7 @@ def _each(v, f):
 
 
 # -- a value from here on --------------------------------------------------------------------------
-_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order"} | _MEMBERS | _STANDS
+_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order", "cut_by"} | _MEMBERS | _STANDS
 _CASTS = {"set_shadow", "set_glow", "set_blur"}
 
 
@@ -869,7 +873,13 @@ def _stands(name: str):
     return item
 
 
-_NAMED = {"become": _become, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
+def _cut_by(h, *cutter, **said):
+    from .cuts import line
+
+    return line(h, cutter, **said)
+
+
+_NAMED = {"become": _become, "cut_by": _cut_by, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
           "rotate_about_origin": _rotate_about_origin, "put_at_tip": _put_at_tip, "add_updater": _updaters("AddUpdater"), "remove_updater": _updaters("RemoveUpdater"),
           "clear_updaters": _updaters("ClearUpdaters"), "suspend_updating": _updaters("SuspendUpdating"),
           "resume_updating": _updaters("ResumeUpdating"), **{name: _stands(name) for name in _STANDS}}

@@ -3,6 +3,7 @@
 #include "palladion/eval/tables.h"
 #include "palladion/ir/light_colour.h"
 #include "palladion/render/view3d/abi.h"
+#include "palladion/scene/cutting.h"
 #include "palladion/scene/moments.h"
 #include "palladion/scene/stop_colours.h"
 
@@ -421,17 +422,16 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   }
   const uint32_t first_colour = p.record_count;
   p.record_count += uint32_t(lists.size()) * kColourRecords;
-  uint32_t entries = 0;
+  const uint32_t before_images = p.record_count;
   for (size_t r = 0; r < s.runs.size(); ++r)
-    for (uint32_t i = 0; s.runs[r].run->images && i < s.runs[r].run->draws.size(); ++i)
-      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d)) {
-        const uint32_t first = p.record_count * kImagesARecord + entries;
-        p.images.push_back({s.runs[r].first + i, first});
-        look_at(p, s.runs[r], r, i).meta[0] |= first << kFirstImageFrom;
-        entries += uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0);
+    for (uint32_t i = 0; (s.runs[r].run->images || s.runs[r].run->cut) && i < s.runs[r].run->draws.size(); ++i)
+      if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty()) {
+        p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord});
+        look_at(p, s.runs[r], r, i).meta[0] |= p.record_count << kFirstImageFrom;
+        const uint32_t entries = uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + uint32_t(d.cut_by.size()));
+        p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
       }
-  p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
-  if (entries && p.record_count > (1u << (32 - kFirstImageFrom)) / kImagesARecord) throw std::invalid_argument("view3d: too many images and lines on surfaces");
+  if (p.record_count > before_images && p.record_count > 1u << (32 - kFirstImageFrom)) throw std::invalid_argument("view3d: too many images, lines and cutters on surfaces");
   p.records.resize(size_t(p.steps3d) * p.record_count);
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (const auto& on : p.images) {
@@ -451,7 +451,23 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
         l.from[0] += l.every[0] * lines->part[0], l.every[0] *= lines->part[1] - lines->part[0];
         l.width = float(double(lines->width) / view.frame_size[1] * height);
-        std::memcpy(to + sizeof l, &l, sizeof l);
+        std::memcpy(to += sizeof l, &l, sizeof l);
+      }
+      if (const scene::Draw3& draw = s.draw(on.draw); !draw.cut_by.empty()) {
+        if (draw.cut_by.size() > 4) throw std::invalid_argument("view3d: more than four cutters on a surface");
+        abi::CutterShapes shapes{};
+        auto* const at = to += sizeof shapes;
+        for (size_t c = 0; c < draw.cut_by.size(); ++c) {
+          const scene::Cutter& cutter = s.cutters.at(draw.cut_by[c]);
+          abi::CutterPlace place{{{}, {}, {0, 0, 0, -1}}};
+          if (const auto into = scene::into_cutter(cutter, draw, k)) {
+            shapes.shape[c] = uint32_t(cutter.shape);
+            for (size_t col = 0; col < 4; ++col)
+              for (size_t row = 0; row < 3; ++row) place.rows[row][col] = float((*into)[3 * col + row]);
+          }
+          std::memcpy(to += sizeof place, &place, sizeof place);
+        }
+        std::memcpy(at, &shapes, sizeof shapes);
       }
     }
   for (std::size_t l = 0; l < lists.size(); ++l) {
@@ -626,6 +642,38 @@ bool at_two(const scene::FrameDescription& d) {
   return steps == 2 || (steps == 3 && d.scene3 && d.scene3->middle);
 }
 
+// Where something is at step `end` that a view sees at step `own`, by its matrices at `places` steps. One that shows nowhere at
+// the end comes or goes in between, and its matrix there says nothing of its way: it is carried on, evenly, from the nearest
+// two steps on the view's side that show it, and stands still where one alone does. What would have shrunk to nothing by then,
+// going on so, does have its matrix there.
+template <class Model>
+M4 place_at(const Model& model, uint32_t places, uint32_t own, uint32_t end) {
+  const M4 there = model(end);
+  if (end == own) return there;
+  const double least = scene::kNoSide * scene::largest_side(model(own).m);
+  const auto shows = [&](const M4& m) { return scene::largest_side(m.m) > least; };
+  if (shows(there)) return there;
+  const int64_t back = end < own ? 1 : -1;
+  int64_t near = int64_t(end) + back;
+  while (near != own && !shows(model(uint32_t(near)))) near += back;
+  M4 out = model(uint32_t(near));
+  if (near + back < 0 || near + back >= places) return out;
+  const M4 a = out, b = model(uint32_t(near + back));
+  if (!shows(b)) return out;
+  int gone = 0;  // of its three directions
+  for (int c = 0; c < 4; ++c) {
+    double along = 0, had = 0;
+    for (int r = 0; r < 3; ++r) {
+      out.at(r, c) += (a.at(r, c) - b.at(r, c)) * double((near - int64_t(end)) * back);
+      along += out.at(r, c) * a.at(r, c), had += a.at(r, c) * a.at(r, c);
+    }
+    if (c == 3 || along > 0 || had == 0) continue;
+    for (int r = 0; r < 3; ++r) out.at(r, c) = 0;
+    ++gone;
+  }
+  return gone > 1 ? there : out;
+}
+
 // Where a view's instant and the ends of its part of the shutter have the world in pixels, and a draw in the world.
 struct Way {
   struct Places {
@@ -659,7 +707,7 @@ struct Way {
   Places of_draw(const scene::Scene3& s, const scene::Draw3& d) const {
     const auto model = [&](uint32_t step) { return of(seen_from(d.model[step], s.origin)); };
     if (d.model.size() < 2) return {{model(0), model(0)}};
-    if (!two) return {{model(part.from), model(part.to)}};
+    if (!two) return {{place_at(model, uint32_t(d.model.size()), part.at, part.from), place_at(model, uint32_t(d.model.size()), part.at, part.to)}};
     const scene::Between way(model(0).m, model(uint32_t(d.model.size()) - 1).m);
     return {{M4{way.at(end[0])}, M4{way.at(end[1])}}};
   }
@@ -739,7 +787,7 @@ static uint32_t flags_of(const scene::Draw3& d) {
   if (scene::shows_sky(d)) flags |= kFlagGlass;  // with kFlagDisplay: light of its own, tier1_scene.slang's kOwnLight
   for (const scene::SurfaceMap& m : d.maps)
     if (m.kind <= schema::SurfaceMapKind::Cut) flags |= 1u << kImageKindsFrom << uint32_t(m.kind);
-  return says_more(d) ? flags | kFlagMore : flags;
+  return flags | (says_more(d) ? kFlagMore : 0u) | (d.cut_by.empty() ? 0u : kFlagOpened);
 }
 // Beside a chunk's run.
 static uint32_t chunk_flags(const scene::Draw3& d) { return flags_of(d) | (d.color_by ? kFlagColoured : 0u); }
@@ -843,12 +891,15 @@ std::vector<std::vector<DrawMotion>> prepare_motions(const scene::FrameDescripti
     if (moves && ways.front().two) between.emplace(model(0).m, model(places - 1).m);
     for (size_t k = 0; k < ways.size(); ++k) {
       const Way& way = ways[k];
+      // One that has no size where the view sees it shows nowhere in it, and has no motion: its matrix has no inverse.
+      const auto side = [&](uint32_t step) { return scene::largest_side(model(step).m); };
+      if (moves && !between && side(way.part.at) <= scene::kNoSide * std::max(side(way.part.from), side(way.part.to))) continue;
       M4 now;  // the world to the draw's own
       if (moves && !between) now = inverse(M4{scene::thickened(model(way.part.at).m)});
       for (int e = 0; e < 2; ++e) {
         auto& rows = out[k][i].end[e];
         put_rows<3>({rows[0], rows[1], rows[2]}, way.there[e],
-                    !moves ? identity() : between ? M4{between->way(way.own, way.end[e])} : mul(model(e ? way.part.to : way.part.from), now), way.unview);
+                    !moves ? identity() : between ? M4{between->way(way.own, way.end[e])} : mul(place_at(model, places, way.part.at, e ? way.part.to : way.part.from), now), way.unview);
       }
     }
   });
@@ -920,7 +971,7 @@ DrawList::Part DrawList::part(const scene::Draw3& d) const {
 
 DrawList::Images DrawList::images(uint32_t draw) const {
   constexpr uint32_t kCut = 1u << kImageKindsFrom << uint32_t(schema::SurfaceMapKind::Cut), kAny = (1u << (kImageKindsFrom + 6)) - (1u << kImageKindsFrom) | kFlagMore;
-  return flags[draw] & kCut ? Images::Holes : flags[draw] & kAny ? Images::Some : Images::None;
+  return flags[draw] & (kCut | kFlagOpened) ? Images::Holes : flags[draw] & kAny ? Images::Some : Images::None;
 }
 
 uint32_t DrawList::rows_of(const scene::Draw3& d) {

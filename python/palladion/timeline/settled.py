@@ -22,6 +22,7 @@ from palladion import expr as X
 from palladion.core import Tracker
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
+from palladion.mobject.cuts import counted
 from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
 from palladion.core.properties import LINEAR, UNPLACED
@@ -366,7 +367,7 @@ class Cut:
         # component whose capture could not be proved.
         world = t.channel == "world"
         linear = world and t.component < 12
-        for x in _contributors([h] if world else reachable([h])):
+        for x in _contributors([h] if world else counted(h, reachable([h]))):
             mark = self.state.unknown.get(id(x))
             if mark and mark.fields.keys() & TRANSFORM:
                 if not (linear and not mark.fields.keys() & (TRANSFORM - {"translation"})):
@@ -379,7 +380,10 @@ class Cut:
         elif world:
             value = _world(start, t.component)
         elif t.channel in ("points_box", "anchor_box"):
-            value = plain_reads._box_component(start, t.channel, t.component)
+            whole = id(start), t.channel  # read once for its six components, the edit's start being one state
+            if whole not in self.cache:
+                self.cache[whole] = start, plain_reads._box_groups(start, t.channel)
+            value = plain_reads._box_component(start, t.channel, t.component, self.cache[whole][1])
         else:
             raise _UNKNOWN
         self.cache[t] = value = self._as_found(value)

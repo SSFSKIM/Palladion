@@ -733,6 +733,7 @@ class Job {
     const std::vector<bool> used = pushed_leaves_read(m, with);
     if (!without(used)) return false;
     if (used[kPointOne]) out_->reads |= kLetsThrough;
+    if (std::any_of(used.begin() + kPointBase, used.begin() + kPointFrame, [](bool b) { return b; })) out_->reads |= kUsesBase;
     if (placed_) out_->reads |= kStatesPlace;
     if (const auto from = used.begin() + kPointWords; block.painted && std::any_of(from + out_->lamps * kLampWords, from + kMostLamps * kLampWords, [](bool b) { return b; }))
       return say("reads more of light.lamps than its `lamps`, which is " + std::to_string(out_->lamps) + ": the others would be dark");
@@ -915,6 +916,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   slang::IModule* published = session_->loadModule("palladion/shader", why.writeRef());
   slang::IModule* engine = published ? session_->loadModule("palladion/graph/rounding", why.writeRef()) : nullptr;
   if (engine) engine = session_->loadModule("palladion/graph/material_points", why.writeRef());
+  if (engine) engine = session_->loadModule("palladion/graph/found_points", why.writeRef());
   if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
   // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
   wire::CompileT warm;

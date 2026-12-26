@@ -655,8 +655,8 @@ Err b_atan2(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   Err o;
   o.v = ((std::fabs(X.v) + EX.v) * EY.v + (std::fabs(Y.v) + EY.v) * EX.v) / (gx * gx + gy * gy) +
         inverse_trig_error(r.v);
-  // The cut along the negative x axis: y may change sign where x may be negative.
-  if (EY.v > 0 && std::fabs(Y.v) <= EY.v && X.v - EX.v < 0) o.v += 2 * kPi;
+  // The cut along the negative x axis: y may change sign where x may be negative, and -0 has none in f32 (f32.h).
+  if ((EY.v > 0 || std::signbit(Y.v)) && std::fabs(Y.v) <= EY.v && X.v - EX.v < 0) o.v += 2 * kPi;
   // r' = (x y_d - y x_d) / s over s' >= the least s within reach, the products'
   // joint terms and roundings at the f32 operands' magnitudes included. f32 forms
   // s from two squares, each of which may be flushed to zero (or held subnormal)

@@ -603,7 +603,7 @@ class Node:
             else:
                 parent.children.append(c)
             made[id(n)] = c
-            if c.NAMES or c.order_by:
+            if c.NAMES or c.order_by or c.cut_by:
                 naming.append(c)
             if c.READS:
                 readers.append(c)
@@ -622,6 +622,8 @@ class Node:
                     setattr(c, name, new)
             if c.order_by:  # beside the copy of a node copied with it
                 c.order_by = tuple((made.get(id(o), o), behind) for o, behind in c.order_by)
+            if c.cut_by:  # by the copy of a cutter copied with it
+                c.cut_by = tuple(made.get(id(o), o) for o in c.cut_by)
         for c in readers:
             c.copied(made)
         return out
@@ -657,6 +659,8 @@ class Node:
     # The nodes this one can be drawn beside, each with whether behind it: entry k - 1 is what a
     # value k of `paint_order` picks. Empty (the class's) for one that has only its own place.
     order_by: tuple[tuple[Node, bool], ...] = ()
+    # The Cutters that take part of it and of all below it away (package.fbs Node.cut_by).
+    cut_by: tuple[Node, ...] = ()
 
     def beside(self, node: Node, *, behind: bool = False) -> int:
         """The value of `paint_order` that places the node beside `node`: drawn, with all it holds,
@@ -694,6 +698,12 @@ class Node:
     # innermost `shown_frame` counts, and the `own_time`s go one through the other. A time that depends on itself the
     # build refuses (`EXPR_READ_CYCLE`), and one that is no number (`OWN_TIME_INVALID`).
     own_time = OwnTime(time, "the time in seconds")
+
+    # Whether the node and all it holds are worked out once for each frame of the film, at the frame's opening, whatever
+    # time is around them (package.fbs): one thing in a frame of a film with motion blur. A frame's still is the same with
+    # it, so nothing that is worked out here for a frame asks for it. It is for trackers, and for groups that hold nothing
+    # but trackers: the build refuses it anywhere else (`PACKAGE_INVALID`).
+    at_opening = False
 
     def keeps_time(self) -> bool:
         """Whether it has time of its own."""
@@ -2227,6 +2237,12 @@ class Surface(Node):
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
+    cut_color = Prop(P.CutColor, 3)  # linear, of its cut faces where it is a `body`
+    body = False  # it bounds a body, whose cut faces are filled (package.fbs Surface.body)
+    # Whether it does, for one of which the package says so only where something cuts it (`says_body`): True, False, or what
+    # is asked then (`meshes.BoundsBody`).
+    closed: bool | Callable = False
+    skin = None  # what it bounds a body together with (`bodies.Skin`)
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
@@ -2289,6 +2305,30 @@ class Surface(Node):
                 skin = [None if a is None else a[source] for a in skin]
             self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
             self.uvs, self.uvs2, self.tangents, self.values, self.colors = (None if a is None else a.reshape(-1) for a in skin)
+
+    def alone(self) -> bool:
+        """Whether it bounds a body by itself."""
+        return self.body or bool(self.closed() if callable(self.closed) else self.closed)
+
+    def bounds_body(self) -> bool:
+        """Whether it bounds a body, by itself or with those beside it: the face where it is cut is filled."""
+        if self.skin is None or self.alone():
+            return self.alone()
+        from . import bodies
+
+        return bodies.of(self) is not None
+
+    def says_body(self) -> bool:
+        """Whether the package says so: of what a Cutter acts on, and of what has a colour for its cut faces. The bytes of
+        a scene without either stay what they are, and nothing is asked of its meshes."""
+        if self.body:
+            return True
+        if not self.closed:
+            return False
+        n = self
+        while n is not None and not n.cut_by:
+            n = n.parent
+        return (n is not None or P.CutColor in self._props) and self.alone()
 
     @property
     def resolution(self) -> tuple[int, int]:
@@ -2372,6 +2412,42 @@ class Camera(Node):
     def __init__(self, *children: Node, orthographic: bool = False, **kw):
         super().__init__(*children, **kw)
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
+
+
+class Cutter(Node):
+    """Takes away what lies inside it from the solids whose nodes name it in `cut_by` (package.fbs Cutter), and draws nothing:
+    all with z over 0, or a cube, a ball or a cylinder one unit across about its middle, wherever its node stands."""
+
+    KIND = fb.NodeKind.Cutter
+    SHAPES = {"half space": fb.CutterShape.HalfSpace, "box": fb.CutterShape.Box, "ball": fb.CutterShape.Ball,
+              "cylinder": fb.CutterShape.Cylinder}
+
+    def __init__(self, shape: str = "half space", *children: Node, **kw):
+        if shape not in self.SHAPES:
+            raise ValueError(f"Cutter({shape!r}): one of {', '.join(map(repr, self.SHAPES))}")
+        super().__init__(*children, **kw)
+        self.shape = self.SHAPES[shape]
+
+
+class CutterPlace(Group):
+    """Where a shape stands that cuts others and is not drawn itself: its Cutters lie below it. `mesh` is the shape's, from
+    which its object still tells its place and its size."""
+
+    mesh: tuple | None = None
+    color_by = None
+
+    @classmethod
+    def of(cls, node: Node) -> None:
+        """Makes this place of the node of a shape that was drawn: it keeps where it stands and what follows it."""
+        kept = {p.pid for p in (Node.translation, Node.rotation, Node.angle, Node.skew, Node.scale, Node.visible)}
+        node.__class__ = cls
+        node._props = {pid: v for pid, v in node._props.items() if pid in kept}
+        for name in _SURFACE_ALONE & vars(node).keys():
+            del vars(node)[name]
+
+
+_SURFACE_ALONE = frozenset(("maps", "cut", "whole", "uvs", "uvs2", "tangents", "values", "colors", "body", "closed", "skin", "double_sided",
+                            "color_by", "lines", "casts_shadows", "components", "samples", "u_range", "v_range"))
 
 
 # What an author calls each kind of light.

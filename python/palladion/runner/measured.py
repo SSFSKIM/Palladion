@@ -25,14 +25,18 @@ MOST = 4096  # answers a file keeps; with more, those the last run asked for
 
 @functools.cache
 def _code() -> bytes:
-    """A digest of the Python between the daemon's reply and an answer."""
+    """A digest of the Python between the daemon's reply and an answer, and of what a layout's wire is written by, which
+    its answer isn't named by (`layout.projection.inputs_name`)."""
     from palladion.client import client, layout, wire_fb
+    from palladion.core import nodes, properties, scene
     from palladion.glyphs import structure
+    from palladion.layout import projection
 
     from . import measure
 
     h = hashlib.blake2b(digest_size=16)
-    for file in (wire_fb.__file__, client.__file__, layout.__file__, structure.__file__, measure.__file__, __file__):
+    for module in (wire_fb, client, layout, structure, projection, scene, nodes, properties, measure, sys.modules[__name__]):
+        file = module.__file__
         h.update(hashlib.blake2b(Path(file).read_bytes()).digest())
     return h.digest()
 
