@@ -57,8 +57,8 @@ const std::vector<Step>& steps() {
     const std::vector<Used> seen{{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}};
     const std::vector<Used> keys{{Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}};
     const auto with = [](std::vector<Used> a, const std::vector<Used>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
-    const auto rest = with(seen, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Edge, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
-    const auto own = with(seen, {{Own, Read, true}, {Tiles, ReadWrite}, {Spare, ReadWrite}, {Width, Write}, {Light, ReadWrite}, {Rest, ReadWrite}});
+    const auto rest = with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Edge, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
+    const auto own = with(seen, {{Own, Read, true}, {Tiles, ReadWrite}, {Spare, ReadWrite}, {Width, ReadWrite}, {Light, ReadWrite}, {Rest, ReadWrite}});
     return std::vector<Step>{
         {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, false, Edge},
         {"through", "csThrough", kList + 16, with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
@@ -176,9 +176,15 @@ bool some_glass(const Node& n) { return n.params[kSheer].u != 0; }
 bool some_moves(const Node& n) { return n.params[kMoves].hash != ir::Hash{}; }
 bool some_answer(const Node& n) { return n.params[kAnswers].hash != ir::Hash{}; }
 // Whether kernels that can meet no glass ask all that is opaque behind it, and one alone what it lets by (csClear). An M2 Pro
-// asks that five times as fast.
-bool behind(const Node& n, bool held, const void* frame) {
-  return held && some_glass(n) && !some_moves(n) && clear(taken_by(*regions::FrameContext::from(frame).description->scene3));
+// asks that five times as fast, and an L4 half as fast again.
+bool behind(const Node& n, const void* frame) {
+  return some_glass(n) && clear(taken_by(*regions::FrameContext::from(frame).description->scene3));
+}
+// Whether some of what light goes through moves in the shutter. A surface that asks for itself then asks of that itself too:
+// two rays, of a half of the shutter each, say too little of where a pane has been.
+bool sheer_moves(const Movers& m, const view3d::Takes& taken) {
+  const auto of = [&](U draw) { return draw < taken.words.size() && taken.words[draw] != 0; };
+  return m.copies || std::ranges::any_of(m.draws, of) || std::ranges::any_of(m.shapes, of);
 }
 U variant(const Node& n) { return U(some_glass(n)) + 2 * U(some_moves(n)); }  // of variants()
 std::vector<std::shared_ptr<const gpu::ShaderModule>> variants() { return {shaders::shared_rays(), shaders::shared_rays_glass(), shaders::shared_rays_moves(), shaders::shared_rays_glass_moves()}; }
@@ -208,8 +214,7 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
   Sizes s;
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
   // After what it holds of the pixels' other surfaces, of every surface what glass lets by (shared_rays.slang, letsAt).
-  const bool held = std::ranges::any_of(c.fragment.passes, [](const PassTemplate& p) { return p.cut.has_value(); });
-  const A lets = behind(*c.nodes[0], held, c.frame) ? 4 * (A(c.width) * c.height + rest) : 0;
+  const A lets = behind(*c.nodes[0], c.frame) ? 4 * (A(c.width) * c.height + rest) : 0;
   s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 5 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + lets, 0, 0, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   {
@@ -259,7 +264,9 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own, U cop
     // takes most of the light would leave the picture half as far off again (perf/tools/shadows), and gain a tenth.
     if (clear(taken)) f.apart = kGlassRays;
   }
-  A more = some_moves(n) ? put_after(d, &view, a.step, taken, movers_of(n, d), view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
+  const Movers m = some_moves(n) ? movers_of(n, d) : Movers{};
+  if (some_glass(n) && sheer_moves(m, taken)) f.sheer |= 2;
+  A more = some_moves(n) ? put_after(d, &view, a.step, taken, m, view3d::chunk_draws(view), copies_of(n, c.frame, view, copies), f, c.stream[0].data())
                                : put_after(d, &view, a.step, taken, {}, {}, nullptr, f, c.stream[0].data());
   if (const auto in = insides(*d.scene3, a.lamps); !in.empty()) {
     f.insides = U(sizeof f + more), more += insides_bytes(d.scene3->draw_count);
@@ -325,7 +332,11 @@ void record(RecordContext& c) {
   // Of csFirst too, which looks whether anything translucent is on a way.
   if (more < c.uses.size()) p.glass = e->handle(c.uses[more][0]);
   gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
-  if (s.behind && behind(n, c.tmpl.cut.has_value(), c.frame)) pipeline = c.pipelines[2 * steps().size() + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
+  const auto itself = [&] {
+    const auto& d = *regions::FrameContext::from(c.frame).description;
+    return std::string_view(s.entry) == "csOwn" && some_moves(n) && sheer_moves(movers(d, asked_of(*d.scene3, n).step), taken_by(*d.scene3));
+  };
+  if (s.behind && behind(n, c.frame) && !itself()) pipeline = c.pipelines[2 * steps().size() + 3 * some_moves(n) + std::ranges::count_if(std::span(steps()).first(mine[at]), &Step::behind)];
   const Over over = over_of(s);
   if (over != Over::Whole) {
     A& to = s.part == Of::Edge ? p.edge : s.part == Of::Seen ? p.seen : p.between;
@@ -679,7 +690,7 @@ void register_shadows(Registry& r) {
     for (const U moves : {0u, 2u})
       for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[moves + s.glass], s.entry, std::string("shadows.") + s.name});
     // Step::behind's.
-    for (const auto& [module, entry] : {std::pair{1u, "csClear"}, {0u, "csRestBehind"}, {0u, "csOwnBehind"}})
+    for (const auto& [module, entry] : {std::pair{1u, "csClear"}, {0u, "csRestBehind"}, {0u, "csOwnBehind"}, {3u, "csClear"}, {2u, "csRestBehind"}, {2u, "csOwnBehind"}})
       x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[module], entry, std::string("shadows.behind.") + entry});
     x.plan = plan;
     x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
