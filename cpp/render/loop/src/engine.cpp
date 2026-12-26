@@ -3689,8 +3689,8 @@ void Engine::doSubmit(const Effect& e) {
   s.serial = serial;
   s.value = before;
   s.copies.swap(queuedCopies_);
+  if (options_.onSubmitted) options_.onSubmitted(serial, info);  // before anybody can have seen the last frame done
   inbox_->announce(serial, s);
-  if (options_.onSubmitted) options_.onSubmitted(serial, info);
 }
 
 // ---- Stream-lane effects ------------------------------------------------------------------------------------------
