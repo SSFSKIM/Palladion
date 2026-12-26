@@ -224,3 +224,22 @@ def test_two_hands_bow_a_body_no_further_than_one(file):
     head = lambda pose: F.state(pose).matrix("head")[0, 2, 3]  # noqa: E731
     rest, one, both = head({}), head(A), head(A | B)
     assert one < rest and both > one - .02
+
+
+def _fingers_lie(F, says):
+    """Which way each bone of a right hand's fingers goes in the hand's own frame: along it, to the thumb's side, to where its palm looks."""
+    S, hand = F.state({R: says}), F.hand("right")
+    M = S.matrix(hand.bone)[0, :3, :3] @ F.rig.bones[hand.bone]["rest"][:3, :3].T
+    return {f: np.diff([p for p, _ in [hand.bones_at(S)[i]]][0][1:], axis=0) @ M @ hand.frame * (1, hand.x, 1) for i, f in enumerate(hand.bones)}
+
+
+def test_a_word_for_a_hand_means_the_same_of_all_however_they_were_made(file):
+    F = P.Figure(file, alive=0).plain
+    up = {"at": (-.3, -.3, 1.3), "palm": (0, 1, 0), "fingers": (0, 0, 1)}
+    four = lambda says: {f: v / np.linalg.norm(v, axis=1, keepdims=True) for f, v in _fingers_lie(F, {**up, **says}).items() if f != "thumb"}  # noqa: E731
+    assert all(np.allclose(v, (1, 0, 0), atol=.02) for v in four({"flat": 1}).values())  # its own were a little apart and bent
+    aside = [v[-1, 1] for v in four({"open": 1}).values()]
+    assert aside == sorted(aside, reverse=True) and aside[0] > .1 > -.1 > aside[-1]  # apart, the first to the thumb and the last away from it
+    bends = lambda v: float(np.arccos(np.clip(v[-1, 0], -1, 1)))  # noqa: E731
+    shown, hangs = (np.array([bends(v) for v in four(how).values()]) for how in ({"relaxed": 1}, {"relaxed": 1, "fingers": (0, 0, -1)}))
+    assert (shown > .2).all() and (shown < .8 * hangs).all() and (np.diff(hangs) > 0).all(), (shown, hangs)  # loose, and more so where it hangs, from the first to the last
