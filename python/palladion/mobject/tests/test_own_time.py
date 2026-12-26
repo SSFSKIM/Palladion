@@ -166,6 +166,25 @@ def test_rows_and_fields_that_a_layer_shows_are_where_its_time_has_them(pld_ir) 
     assert near(places(pld_ir, s, "film"), 30 * np.minimum(T, 1))
 
 
+def test_a_column_that_follows_a_part_of_a_layer_leaves_the_rows_at_the_films_time(pld_ir) -> None:
+    """What a row is, is worked out where it is read. Rows whose time follows a part are the layer's."""
+    def film(**how) -> P.Scene:
+        body = P.Dot(key="body").shift(P.RIGHT * X.time())
+        birds = P.Rows.from_samples(2, dict(place=10 * np.arange(4.)[:, None, None] * np.ones((4, 2, 3))),
+                                    glow=lambda r: r.number + body.live.get_center()[0], **{k: v(body) for k, v in how.items()})
+        s = scene(P.Layer(body, P.Dot(key="in").move_to(birds[1].place), P.Dot(key="glow").move_to((birds[1].glow, 0, 0)), delay=.4),
+                  P.Dot(key="out").move_to(birds[1].place), P.Dot(key="seen").move_to((birds[1].glow, 0, 0)))
+        s.wait(2)
+        return s
+
+    s = film()
+    late = np.maximum(T - .4, 0)
+    assert near(places(pld_ir, s, "out"), 20 * np.minimum(T, 1.5)) and near(places(pld_ir, s, "in"), 20 * np.minimum(late, 1.5))
+    assert near(places(pld_ir, s, "glow"), 1 + T - .4) and near(places(pld_ir, s, "seen"), 1 + T - .4)
+    s = film(time=lambda body: body.live.get_center()[0])
+    assert near(places(pld_ir, s, "in"), 20 * np.minimum(late, 1.5)) and near(places(pld_ir, s, "out"), 20 * np.minimum(late, 1.5))
+
+
 def test_a_layer_on_ones_in_one_on_twos(pld_ir) -> None:
     s = scene(P.Layer(runner("ones", frames_held=1), face := runner("later"), unsaid := runner("twos", frames_held=3), frames_held=2))
     unsaid.set(frames_held=None)
@@ -492,13 +511,14 @@ def test_a_copy_of_a_part_alone_is_drawn_as_that_part_is(pld_ir, words) -> None:
 
 # -- one frame, and a scene that says nothing of it ----------------------------------------------------------------------------
 
-def test_one_frame_alone_is_the_films(pld_ir) -> None:
-    def keys(wire, *frames):
-        (pld_ir.tmp / "s.wire").write_bytes(wire)
-        subprocess.run([pld_ir.exe, "build", pld_ir.tmp / "s.wire", "-o", pld_ir.tmp / "s.pldn"], check=True, capture_output=True)
-        out = subprocess.run([pld_ir.exe, "keys", pld_ir.tmp / "s.pldn", *frames], check=True, capture_output=True, text=True).stdout
-        return [json.loads(line)["frame_key"] for line in out.splitlines()]
+def keys(pld_ir, wire, *frames) -> list:
+    (pld_ir.tmp / "s.wire").write_bytes(wire)
+    subprocess.run([pld_ir.exe, "build", pld_ir.tmp / "s.wire", "-o", pld_ir.tmp / "s.pldn"], check=True, capture_output=True)
+    out = subprocess.run([pld_ir.exe, "keys", pld_ir.tmp / "s.pldn", *frames], check=True, capture_output=True, text=True).stdout
+    return [json.loads(line)["frame_key"] for line in out.splitlines()]
 
+
+def test_one_frame_alone_is_the_films(pld_ir) -> None:
     k = P.ValueTracker(0)
     arm = P.Square(.5, key="arm").shift(P.RIGHT)
     hand = P.Dot().shift(P.UP * X.time())
@@ -509,11 +529,35 @@ def test_one_frame_alone_is_the_films(pld_ir) -> None:
     s.play(w.animate.shift(P.UP), late.animate.set(frames_held=3))
     w.set(speed=.5)
     s.wait(1)
-    whole = keys(s.to_wire())
+    whole = keys(pld_ir, s.to_wire())
     assert len(whole) == 30
     for f in (0, 1, 7, 10, 13, 22, 29):
-        assert keys(s.to_wire(at=Fraction(f, FPS)), "--frames", f"{f}:{f + 1}") == [whole[f]]
+        assert keys(pld_ir, s.to_wire(at=Fraction(f, FPS)), "--frames", f"{f}:{f + 1}") == [whole[f]]
     assert s.to_wire() == s.to_wire()
+
+
+def test_one_frame_alone_has_what_the_rows_of_copies_follow_at_the_copies_time(pld_ir) -> None:
+    """Rows that go into a layer, since their time follows a part of it, and that copies outside of it are placed by: their formula
+    is worked out at the film's time, where the tracker it reads is still on its way."""
+    body, k = P.Dot().shift(P.RIGHT * X.time()), P.ValueTracker(0, key="k")
+    birds = P.Rows.from_samples(2, dict(size=1 + np.arange(8.).reshape(4, 2)), place=lambda r: (r.number, k.value, 0), time=body.live.get_center()[0])
+    s = scene(P.Layer(body, P.Dot().move_to((birds[1].size, 0, 0)), delay=.4), P.Copies(P.Cube(1), birds))
+    s.wait(1)
+    s.play(k.animate.set_value(3))
+
+    def tracked(wire) -> list:
+        """The tracker's number at each frame."""
+        (pld_ir.tmp / "s.wire").write_bytes(wire)
+        subprocess.run([pld_ir.exe, "build", pld_ir.tmp / "s.wire", "-o", pld_ir.tmp / "s.pldn"], check=True, capture_output=True)
+        dump, frames = (subprocess.run([pld_ir.exe, say, pld_ir.tmp / "s.pldn"], check=True, capture_output=True, text=True).stdout
+                        for say in ("dump", "evaluate"))
+        it, = (str(n["id"]) for n in json.loads(dump)["composition"]["nodes"] if n.get("key") == "k")
+        return [float.fromhex(json.loads(line)["nodes"][it]["properties"]["value"][0]) for line in frames.splitlines()]
+
+    whole = tracked(s.to_wire())
+    assert len(set(whole[10:20])) == 10
+    for f in (3, 12, 13, 19):
+        assert tracked(s.to_wire(at=Fraction(f, FPS)))[f] == whole[f]
 
 
 def test_a_layer_that_says_nothing_of_it_is_written_as_ever(pld_ir) -> None:

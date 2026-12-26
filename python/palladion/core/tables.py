@@ -258,6 +258,21 @@ def tables_in(exprs) -> list[Table]:
     return out
 
 
+def worked_out(exprs, tables=()) -> tuple[list[Table], list[Expr]]:
+    """What `exprs`, or copies by `tables`, have rows of: the tables, and the formulas of their columns, which are worked out
+    where they are read, at the reader's time."""
+    met: dict[int, Table] = {}
+    formulas: list[Expr] = []
+    todo = [*tables, *tables_in(exprs)]
+    while todo:
+        t = todo.pop()
+        if id(t) not in met:
+            met[id(t)] = t
+            formulas += (own := t.expressions())
+            todo += tables_in(own)
+    return list(met.values()), formulas
+
+
 def _write_copies(emitter, n: Copies) -> tuple[int, int]:
     names = [c.name for c in n.table.columns]
     if missing := [name for name in n.by.values() if name is not None and name not in names]:
