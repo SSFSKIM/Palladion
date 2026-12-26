@@ -1,6 +1,6 @@
 # Simulation, first slice: the bake job, and cloth
 
-The design of `P3`'s first slice. Written 2026-12-25 by `P3-simulation`. For reading by `Palladion-advisor`, `palladion-architecture-design` (the record, and where a cloth doesn't fit [the contract of a bake](2026-12-25-bakes.md)), `C5-3d-content` (what a cloth writes), `C3-Manim-Advisor` (words), `PC-characters-3d` (a body in the way). Status: **read by all of them, their changes in; the solver study runs.**
+The design of `P3`'s first slice. Written 2026-12-25 by `P3-simulation`. For reading by `Palladion-advisor`, `palladion-architecture-design` (the record, and where a cloth doesn't fit [the contract of a bake](2026-12-25-bakes.md)), `C5-3d-content` (what a cloth writes), `C3-Manim-Advisor` (words), `PC-characters-3d` (a body in the way). Status: **read by all of them, their changes in; the solver is chosen (explicit small steps, 2026-12-26, [why](../ledgers/2026-12-25-cloth-study.md)); steps 1 and 2 are done.**
 
 ## What it is for
 
@@ -39,7 +39,7 @@ Settled with `palladion-architecture-design` on 2026-12-25 and written in [the p
 - **`carry`:** in the space of a ship that moves, a point of the cloth feels what is left of the ship's own motion: its acceleration, its turning (Coriolis, centrifugal, the change of the turning) and the way that "down" turns, all times `carry`. The wind is the world's, seen from the ship, times `carry` too: the ship's own way makes wind at 1 and none at 0.
 - **The sample's step** is the film's frame. The solver knows its own middle between two samples, measures how far the drawn curve misses it, and the build says so where a sample more would show.
 - **The spacing comes from the fabric and the thing's own size,** never from the picture: a camera that moves must not start a new run. For a close shot the author says `spacing=`.
-- **At rest it is at rest.** A piece that has not moved by more than a few hundredths of a millimetre for a while, and that nothing given to it disturbs, sleeps: its bytes stay, so the sample is the same blob and the frame is not drawn again. It wakes when a wind, a push, a body or a neighbour moves. The study says at what speed and after how long.
+- **At rest it is at rest.** A sample whose points all lie within .02 mm of the last stored one is that one: the same blob, and the frame is not drawn again. When that has held for a second and nothing given to the run changes, its steps aren't worked out any more; the state stays, and the first change of anything given wakes it. Linen over a table gets there after 6 s, silk after 4.5.
 - **Contact counts at the surface that is drawn.** The card makes a cloth finer between its points ("triangles by the picture", `gpu-driven-rendering`), and a figure's body too. So the distance that contact keeps is the fabric's thickness and what both refined surfaces can lie off the solver's triangles. First rule for a figure, with `PC`: its cage divided once and moved to the places of the limit surface, and a gap of at least half a millimetre.
 
 The solver's own tables, for schema with step 3:
@@ -215,6 +215,7 @@ The method that is taken is the quickest of those that pass by eye and let nothi
 
 ## Open
 
-- Thickness and hems: the producer of the finer points makes them later (`C5`), not the solver.
+- Thickness: the producer of the finer points makes it later (`C5`), not the solver. **A hem, seam, collar or cuff** is the solver's: layers along an edge or a line, as numbers beside the cloth's own (`Palladion-advisor`, 2026-12-25; built in the study). Its words are asked of `C3` with step 5.
+- **Thin cloth passes light.** The fabric's card states how much, so that nylon, silk and paper glow before the sun without the author asking. Needs the surface light of `3d-light`.
 - Whether the final must look like the coarse run. The study says how far the two agree by themselves; if not enough, the coarse run becomes a guide, which the contract allows.
-- Whether a flag needs air that answers it (its own eddies), beyond a wind that turns by itself. With smoke the air is there anyway.
+- Whether a flag needs air that answers it: answered, no. Plain drag with a wind that turns by itself looks better than a flow that the sheet parts (the study).
