@@ -6,7 +6,8 @@
 static const uint kFacesAtMost = 1024u;
 struct Chance { uint s; [mutating] float one() { s = mixed(s); return unit(s); } [mutating] float2 two() { const float a = one(); return float2(a, one()); } };
 
-// What one thing sends that a way ends on: its own light, its lamps each by a ray, and what comes from all round by one; thrown light from the view.
+// What one thing sends that a way ends on: its own light, its lamps each by a ray, and what comes from all round by one, which goes on through
+// clear solids unbent, as the view has it. What lamps throw through them is the view's where it shows the place, and unbent else.
 float3 sentBack(Hit h, float3 from, float3 way, inout Chance by, out bool metal, out Met m) {
     m = metAt(h, from, way, 0.0);
     metal = false;
@@ -15,28 +16,36 @@ float3 sentBack(Hit h, float3 from, float3 way, inout Chance by, out bool metal,
     const uint moment = g.frame->moment;
     metal = dot(lobe.reflected * lobe.bounces, float3(1)) > dot(lobe.matte, float3(1));
     float3 light = m.s.emitted;
+    float3 thrown = 0.0;
+    bool shown = false;
+    if ((table()->has & 4u) != 0u) {
+        const float3 place = inPicture(m.s.position);
+        if (place.z > g.frame->near && inside(place.xy)) {
+            const SeenAt w = g.seen[pixelOf(int2(place.xy))];
+            shown = w.z != 0.0 && w.draw == h.draw && abs(w.z - place.z) < 0.01 * place.z;
+            if (shown) thrown = table()->thrown.Load(int3(int2(place.xy), 0)).rgb;
+        }
+    }
     const uint2 mine = lampsFor(h.draw);
     for (uint k = 0; k < g.frame->lamps; ++k) {
         if (!hasLamp(mine, k)) continue;
         const LampLight one = lampLight<kLitLamps>(m.s, lobe, lamps()[k]);
         if (one.cosine <= 0.0) continue;
         const LampWay to = lampWay(lamps()[k], m.from, by.two());
-        const bool blocked = lampPlace(g.frame->casts[k >> 2], k) != 0u && (dot(to.way, m.flat) <= 0.0 || firstOn(m.from, to.way, 0.0, to.far * 0.9999, moment).far < 1e9);
-        if (!blocked) light += one.total();
+        float3 comes = 1.0;
+        if (lampPlace(g.frame->casts[k >> 2], k) != 0u) {
+            if (dot(to.way, m.flat) <= 0.0) comes = 0.0;
+            else if (shown) comes = firstOn(m.from, to.way, 0.0, to.far * 0.9999, moment).far < 1e9 ? 0.0 : 1.0;
+            else comes = straightThrough(m.from, to.way, to.far * 0.9999, moment);
+        }
+        light += comes * one.total();
     }
     if (!metal) {
         const float2 u = by.two();
         const float r = sqrt(u.x), a = 6.28318531 * u.y;
         const float3 to = normalize(mul(float3(r * cos(a), r * sin(a), sqrt(max(1.0 - u.x, 1e-6))), axesAbout(m.s.normal)));
-        const bool open = dot(to, m.flat) > 0.0 && firstOn(m.from, to, 0.0, 1e6, moment).far >= 1e9;
-        light += (lobe.matte + lobe.reflected * lobe.bounces) * ((open ? skyAlong(to) : float3(0.0)) + fillAbout(m.s.normal));
-    }
-    if ((table()->has & 4u) != 0u) {
-        const float3 place = inPicture(m.s.position);
-        if (place.z > g.frame->near && inside(place.xy)) {
-            const SeenAt w = g.seen[pixelOf(int2(place.xy))];
-            if (w.z != 0.0 && w.draw == h.draw && abs(w.z - place.z) < 0.01 * place.z) light += lobe.matte * table()->thrown.Load(int3(int2(place.xy), 0)).rgb;
-        }
+        const float3 open = dot(to, m.flat) > 0.0 ? straightThrough(m.from, to, 1e6, moment) : float3(0.0);
+        light += (lobe.matte + lobe.reflected * lobe.bounces) * (open * skyAlong(to) + fillAbout(m.s.normal)) + lobe.matte * thrown;
     }
     return light;
 }
