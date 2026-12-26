@@ -170,9 +170,9 @@ def _asked(runner, package, preset: str, size: tuple[int, int], at, thing: str |
     return r if ok else None
 
 
-def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str, nodes: list[int], air: bool = False) -> bool:
+def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str, nodes: list[int]) -> bool:
     """Measures the frame at `at` seconds, on `nodes`, which `thing` names, or, with none, on what the frame is about; and
-    prints the line to paste. `air`: the scene has mist or light in the air (`in_the_air`)."""
+    prints the line to paste."""
     if (r := _asked(runner, package, preset, size, at, thing, nodes)) is None:
         return False
     no = r.None_()
@@ -187,9 +187,7 @@ def measure(runner, package, preset: str, size: tuple[int, int], at, thing: str,
           f"    measured on {what} at {float(at):g} s ({_share(r.Share())} of the frame{away}); the scene has {r.Stated():.1f} there, "
           f"and it stands {_stands(r.Stated() - r.Exposure())} as it is. {alone}"
           f"Under {r.Exposure():.1f}, {_share(r.AboveWhite())} of the frame is above white (light over {r.White():g}) and "
-          f"{_share(r.BelowBlack())} below black (under {r.Black():g})"
-          + ("\n    the mist and the light in the air aren't counted: where they lie before it, judge by the picture" if air else ""),
-          file=sys.stderr, flush=True)
+          f"{_share(r.BelowBlack())} below black (under {r.Black():g})", file=sys.stderr, flush=True)
     return True
 
 
@@ -197,26 +195,8 @@ _FAR = 2.0  # stops: beyond, it is said without being asked for. Nearer, a scene
 _LINES = 360  # a picture so high is measured then: within a tenth of a stop of the whole one, at a small part of its price
 
 
-def _nodes(scene):
-    stack = [getattr(scene, "core", scene).root]
-    while stack:
-        n = stack.pop()
-        yield n
-        stack.extend(n.children)
-
-
-def in_the_air(scene) -> bool:
-    """Whether the scene has mist or light in its air at some time, which the measure leaves out: it takes the light that comes
-    from things. A point of light covers none of them."""
-    from palladion.core import Density
-    from palladion.ir.schema_fb import DensityKind
-
-    return any(isinstance(n, Density) and n.density_kind != DensityKind.Point for n in _nodes(scene))
-
-
 def unstated(scene) -> bool:
-    """Whether the 3D scene is lit, and nothing in the script says with what exposure it is shown. Not where there is mist or
-    light in its air: the picture there isn't as bright or as dark as what is measured."""
+    """Whether the 3D scene is lit, and nothing in the script says with what exposure it is shown."""
     from palladion.core import Camera, Surface
 
     core = getattr(scene, "core", scene)
@@ -225,12 +205,14 @@ def unstated(scene) -> bool:
     camera = scene.__dict__.get("_camera_handle")
     if camera is not None and "exposure" in camera._finish._said:
         return False
-    solid = False
-    for n in _nodes(scene):
+    stack, solid = [core.root], False
+    while stack:
+        n = stack.pop()
         if isinstance(n, Camera) and "exposure" in n.stated_properties():
             return False
         solid = solid or isinstance(n, Surface)
-    return solid and not in_the_air(scene)
+        stack.extend(n.children)
+    return solid
 
 
 def suggest(runner, package, preset: str, at) -> None:
@@ -249,4 +231,4 @@ def suggest(runner, package, preset: str, at) -> None:
           "states it isn't told", file=sys.stderr, flush=True)
 
 
-__all__ = ["Things", "in_the_air", "measure", "suggest", "unstated"]
+__all__ = ["Things", "measure", "suggest", "unstated"]

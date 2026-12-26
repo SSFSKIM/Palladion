@@ -4,7 +4,10 @@
 // What is measured: the things that are named; else what the lens has in focus; else the middle of the frame. In each, a
 // pixel counts by exp(-2 r^2), r being 1 at the ellipse in the box round it all, or in the frame. What shines by itself, a
 // lamp, a flame, a screen, says nothing of the light that falls on things, and counts only where it is named, or where
-// nothing else is seen.
+// nothing else is seen. Mist, clouds and beams count with what is seen in them, for all of that is what the picture shows there.
+//
+// Its limit: what is seen through a glow is left out where it has half of the glow's own light at its middle, whoever sent that.
+// A wide faint Halo before a lit scene takes most of it out.
 //
 // The mean is that of the lightness, the cube root of light (CIE): between the plain mean, which a few highlights decide on
 // polished metal, and the logarithm's, which its black reflections do. On skin, cloth and paper the three agree. Of the steel

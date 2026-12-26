@@ -1949,8 +1949,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 except LookupError as e:
                     print(f"palladion: --measure-exposure={flags.measure_exposure}: {e}", file=sys.stderr)
                     raise _Stop(EXIT_USAGE) from None
-                from .exposure import in_the_air, measure
-                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named, in_the_air(scene)):
+                from .exposure import measure
+                if not measure(runner, package, flags.preset, size, flags.at, flags.measure_exposure, named):
                     status = EXIT_ERROR
             if runner.still and want_encode:
                 print(f"palladion: {runner._lasts_nothing()} and there is no video to make: end it with `scene.wait(1)`, or ask for "

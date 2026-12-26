@@ -146,8 +146,8 @@ endif()
 pld_test(pld_daemon_box_filter_test SOURCES tests/box_filter_test.cpp src/box_filter.cpp)
 target_include_directories(pld_daemon_box_filter_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")  # box_filter.h
 # What a frame's meter becomes: an exposure.
-pld_test(pld_daemon_exposure_test SOURCES tests/exposure_test.cpp DEPS pld_daemon_jobs pld_view3d_meter)
-target_include_directories(pld_daemon_exposure_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")  # exposure.h
+pld_test(pld_daemon_exposure_test SOURCES tests/exposure_test.cpp DEPS pld_daemon_jobs pld_view3d_meter pld_ir_build pld_package_source)
+target_include_directories(pld_daemon_exposure_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # exposure.h
 pld_test(pld_daemon_caption_test SOURCES tests/caption_test.cpp src/caption.cpp)
 target_include_directories(pld_daemon_caption_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")  # caption.h
 
