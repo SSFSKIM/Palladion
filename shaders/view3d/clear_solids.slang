@@ -36,6 +36,11 @@ struct ClearFrame {
     float near;               // along the camera's axis: what lies before it isn't seen
     uint pixels;              // how many the first list holds
     uint pairs, paired;       // of engine.thrown: Pair, so many
+    uint between;             // 1: only every second pixel of every second row is followed at first, and those between where they have to be; with the
+                              // 2nd bit from the second column on, with the 3rd from the second row
+    float straight;           // pixels: so much may the place that lies between be off,
+    float large;              // and where it is enlarged by more than this, what is seen there has to be even,
+    float even;               // to this share of it
     uint cells, parts;        // rays of one: a square of cells over the solid's disc, and each from as many squared parts of the lamp
 };
 struct Solid {  // what the CPU knows of one

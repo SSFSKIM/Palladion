@@ -13,7 +13,10 @@
 //   csSeen    the light that arrives at the view's first surfaces, and what they show
 //   csSofter  that picture softer and softer, for dull faces (VIEW_DULL)
 //   csFill    each solid's fill
-//   csFirst   the pixels that show something clear are listed, each by its first surface
+//   csFirst   the pixels that show something clear are listed, each by its first surface: one of four at first
+//   csFollow  and followed
+//   csBetween the others are listed too, but for those that lie between ways which went through the same faces and end on the same thing: such a
+//             one's way ends between theirs, and has what the view shows there
 //   csFollow  and followed
 //   csAgain   those that ended elsewhere than their neighbours do are listed at more places, and the pixels' other surfaces
 //   csFollow  and followed
@@ -32,6 +35,7 @@ struct SeenAt {        // a pixel's first surface: how much arrives, over what a
     uint draw, normal; // the triangle's own, octahedral, 16 bits an axis
 };
 struct Missed { float3 from; float far; float3 way; uint to; half3 through; uint16_t body; };  // an end that the view doesn't show, and where its light goes
+struct Main { float2 at; half3 through; uint16_t draw; };  // where in the picture a pixel's strongest way ends, how much it brings from there, and whose place that is, in 16 bits; 1: on something even; 0: on what the view doesn't show, or on a metal, which bends it as it likes
 struct ClearTable {
     uint4* frontRest;  // the solids' nearest surfaces, Surfaces
     uint4* seenRest;   // the opaque things'
@@ -51,8 +55,9 @@ struct ClearTable {
     uint64_t* rows;
 };
 // The counts before the lists: how many the first one has, the second, and the ends that were missed; how many of `rest` there are; and then
-// how many of each are held; and last how many rays each of the two lists has sent, for whoever asks what a frame costs.
-static const uint kHead = 12u, kSent = 8u, kMissedCount = 2u, kRestCount = 3u, kRooms = 4u;
+// how many of each are held; and last how many rays each of the two lists has sent, for whoever asks what a frame costs, how many of the first
+// list csFirst has put there, and how many pixels lie between.
+static const uint kHead = 12u, kSent = 8u, kBegun = 10u, kBetweens = 11u, kMissedCount = 2u, kRestCount = 3u, kRooms = 4u;
 struct Clear {
     ClearFrame* frame;
     Shaded* shaded;
@@ -60,11 +65,12 @@ struct Clear {
     uint* lists;       // kHead words, the first list with `pixels`, the second with `listed`
     Body* bodies;
     SeenAt* seen;
-    uint* soft;        // two words a cell: the picture as it is shown, then each level of half the size
+    uint* soft;        // two words a cell: the picture as it is shown, then, for dull faces, each level of half the size
     float4* fills;     // four a solid
     uint* sums;        // Slots, in kUnits of light
     Missed* missed;
     uint* ends;        // two words a pixel: what its first place ended on, 0: it shows nothing clear; and its place in the first list
+    Main* mains;       // by the first list
     uint* groups;      // three words for each of the lists, and one between: its dispatch
     uint pass;         // csSofter's level, csFollow's and csGroups' list
     uint pad;
@@ -269,10 +275,8 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
         }
     }
     g.seen[at] = o;
-#ifdef VIEW_DULL
     const uint2 kept = packHalf4(min(shows, 6e4));
     g.soft[2u * at] = kept.x, g.soft[2u * at + 1u] = kept.y;
-#endif
 }
 uint2 packHalf4(float4 v) { const uint4 h = f32tof16(v); return uint2(h.x | h.y << 16, h.z | h.w << 16); }
 float4 unpackHalf4(uint2 w) { return float4(f16tof32(w.x & 0xffffu), f16tof32(w.x >> 16), f16tof32(w.y & 0xffffu), f16tof32(w.y >> 16)); }
@@ -398,23 +402,103 @@ uint listed(uint entry, bool want) {  // its place there; past the list's end it
     const uint n = WaveActiveCountBits(want), before = WavePrefixCountBits(want);
     uint from = 0u;
     if (n == 0u) return ~0u;
-    if (WaveIsFirstLane()) InterlockedAdd(g.lists[g.pass], n, from);
+    if (WaveIsFirstLane()) InterlockedAdd(g.lists[g.pass == 1u ? 1u : 0u], n, from);
     from = WaveReadLaneFirst(from) + before;
-    const bool fits = want && from < (g.pass == 0u ? g.frame->pixels : g.frame->listed);
-    if (fits) g.lists[kHead + (g.pass == 0u ? 0u : g.frame->pixels) + from] = entry;
+    const bool fits = want && from < (g.pass != 1u ? g.frame->pixels : g.frame->listed);
+    if (fits) g.lists[kHead + (g.pass != 1u ? 0u : g.frame->pixels) + from] = entry;
     return fits ? from : ~0u;
 }
+// Which pixels are followed at first, and how far one is from the next of those, on each side.
+uint2 asideOf(int2 p) { return g.frame->between == 0u ? uint2(0u) : uint2(p + int2(int(g.frame->between >> 1 & 1u), int(g.frame->between >> 2 & 1u))) & 1u; }
+void begun(uint slot) { [ForceUnroll] for (uint k = 0; k < kSums; ++k) { const uint s = sumAt(k, slot); g.sums[s] = g.sums[s + 1u] = g.sums[s + 2u] = 0u; } }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFirst(uint3 t : SV_DispatchThreadID) {
     const bool in = all(t.xy < size());
     const uint at = in ? pixelOf(int2(t.xy)) : 0u;
-    const uint slot = listed(at, in && surfaceCount(fronts(), int2(t.xy)) != 0u);
+    const uint slot = listed(at, in && all(asideOf(int2(t.xy)) == 0u) && surfaceCount(fronts(), int2(t.xy)) != 0u);
     if (!in) return;
     g.ends[2u * at] = 0u, g.ends[2u * at + 1u] = slot;
-    if (slot != ~0u) [ForceUnroll] for (uint k = 0; k < kSums; ++k) { const uint s = sumAt(k, slot); g.sums[s] = g.sums[s + 1u] = g.sums[s + 2u] = 0u; }
+    if (slot != ~0u) begun(slot);
 }
-static const uint kAgain = 1u;  // of `ends`: the pixel asks at more places
+// Of `ends`: the pixel asks at more places; it shows something clear; its way lies between its neighbours'. The others say what it went through and ended on.
+static const uint kAgain = 1u, kShows = 2u, kBetween = 4u, kFlags = 7u;
+
+// What the view shows at a place of the picture that is one draw's; w: whether it does.
+float4 shownAt(float2 q, uint draw) {
+    const float2 c = q - 0.5, f = frac(c);
+    const int2 low = int2(floor(c));
+    float4 sum = 0.0;
+    [ForceUnroll] for (uint k = 0; k < 4u; ++k) {
+        const int2 x = clamp(low + int2(int(k & 1u), int(k >> 1)), int2(0), int2(size()) - 1);
+        const uint at = pixelOf(x);
+        if (shortOf(g.seen[at].draw) != draw || g.seen[at].z == 0.0) continue;
+        const float by = ((k & 1u) != 0u ? f.x : 1.0 - f.x) * ((k >> 1) != 0u ? f.y : 1.0 - f.y) + 1e-4;
+        sum += float4(unpackHalf4(uint2(g.soft[2u * at], g.soft[2u * at + 1u])).rgb, 1.0) * by;
+    }
+    return sum.w > 0.2 ? float4(sum.rgb / sum.w, 1.0) : float4(0.0);
+}
+uint shortOf(uint draw) { return 2u + draw % 65534u; }
+// The way of a pixel that isn't followed, from those on both sides of it: one pair of them, or two crosswise. `to`: the pixel's own. False: it has to be followed.
+struct Lies { Main to; uint ends; float3 off; };  // off: how much less what the view shows at the neighbours' ends is than at its own, by what each brings
+int2 pairOf(uint2 aside, uint k) { return aside.x != 0u && aside.y != 0u ? int2(1, k == 0u ? 1 : -1) : int2(aside); }
+bool followedAt(int2 q, uint own, out Main m) {
+    m = (Main)0;
+    if (any(q < 0) || any(q >= int2(size()))) return false;
+    const uint at = pixelOf(q), ends = g.ends[2u * at], slot = g.ends[2u * at + 1u];
+    if ((ends & kShows) == 0u || (own != 0u && (ends & ~kFlags) != own) || slot == ~0u) return false;
+    m = g.mains[slot];
+    return true;
+}
+bool liesBetween(int2 p, out Lies o) {
+    o = (Lies)0;
+    const uint2 aside = asideOf(p);
+    const uint pairs = aside.x & aside.y;
+    float2 at[2] = { 0.0, 0.0 };
+    float3 through = 0.0, shown = 0.0;
+    [loop] for (uint k = 0; k <= pairs; ++k) {
+        const int2 d = pairOf(aside, k);
+        Main a, b, a2, b2;
+        if (!followedAt(p - d, o.ends, a)) return false;
+        o.ends = g.ends[2u * pixelOf(p - d)] & ~kFlags;
+        if (!followedAt(p + d, o.ends, b) || a.draw != b.draw || a.draw == uint16_t(0) || (k != 0u && a.draw != o.to.draw)) return false;
+        o.to.draw = a.draw;
+        through += 0.5 * (float3(a.through) + float3(b.through));
+        if (a.draw == uint16_t(1)) continue;
+        const float2 way = b.at - a.at;
+        at[k] = 0.5 * (a.at + b.at);
+        if (followedAt(p - 3 * d, o.ends, a2) && followedAt(p + 3 * d, o.ends, b2) && a2.draw == a.draw && b2.draw == a.draw) {
+            const float2 bend = (a.at + b.at - a2.at - b2.at) / 16.0;
+            if (dot(bend, bend) > g.frame->straight * g.frame->straight) return false;
+            at[k] += bend;
+        } else if (dot(way, way) > 64.0 * g.frame->straight * g.frame->straight) return false;
+        const float4 sa = shownAt(a.at, a.draw), sb = shownAt(b.at, a.draw);
+        if (sa.w == 0.0 || sb.w == 0.0) return false;
+        if (dot(way, way) * g.frame->large * g.frame->large < float(4 * dot(d, d)) && bright(abs(sa.rgb - sb.rgb)) > g.frame->even * bright(sa.rgb + sb.rgb)) return false;
+        shown += 0.5 * (float3(a.through) * sa.rgb + float3(b.through) * sb.rgb);
+    }
+    const float by = pairs != 0u ? 0.5 : 1.0;
+    o.to.through = half3(through * by);
+    if (o.to.draw == uint16_t(1)) return true;
+    if (pairs != 0u && dot(at[0] - at[1], at[0] - at[1]) > 4.0 * g.frame->straight * g.frame->straight) return false;
+    o.to.at = pairs != 0u ? 0.5 * (at[0] + at[1]) : at[0];
+    const float4 here = shownAt(o.to.at, o.to.draw);
+    o.off = through * by * here.rgb - shown * by;
+    return here.w != 0.0;
+}
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csBetween(uint3 t : SV_DispatchThreadID) {
+    const int2 p = int2(t.xy);
+    const bool in = all(t.xy < size()) && any(asideOf(p) != 0u) && surfaceCount(fronts(), p) != 0u;
+    const uint at = in ? pixelOf(p) : 0u;
+    Lies l;
+    const bool between = in && surfaceAt(fronts(), p, 0u).samples == 15u && liesBetween(p, l);
+    if (between) InterlockedAdd(g.lists[kBetweens], 1u);
+    const uint slot = listed(at, in && !between);
+    if (between) g.ends[2u * at] = l.ends | kShows | kBetween;
+    if (slot != ~0u) g.ends[2u * at + 1u] = slot, begun(slot);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csAgain(uint3 t : SV_DispatchThreadID) {
@@ -422,15 +506,17 @@ void csAgain(uint3 t : SV_DispatchThreadID) {
     uint own = 0u, at = 0u, count = 0u, samples = 0u;
     bool again = false;
     if (all(t.xy < size())) {
-        at = pixelOf(p), own = g.ends[2u * at] & ~kAgain;
+        at = pixelOf(p), own = g.ends[2u * at];
         if (own != 0u) {
             count = surfaceCount(fronts(), p), samples = surfaceAt(fronts(), p, 0u).samples;
             again = g.frame->all != 0u;
+            const bool between = (own & kBetween) != 0u;
+            own &= ~kFlags;
             [loop] for (uint k = 0; k < 8u && !again; ++k) {
                 const int2 q = p + int2[8](int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, -1), int2(1, -1), int2(-1, 1))[k];
-                if (all(q >= 0) && all(q < int2(size()))) again = (g.ends[2u * pixelOf(q)] & ~kAgain) != own;
+                if (all(q >= 0) && all(q < int2(size()))) again = (g.ends[2u * pixelOf(q)] & ~kFlags) != own;
             }
-            again = again && countbits(samples) > 1u;
+            again = again && countbits(samples) > 1u && !between;
             if (again) InterlockedOr(g.ends[2u * at], kAgain);
         }
     }
@@ -454,8 +540,9 @@ static const uint kThreads = 32u, kRow = 32768u;
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void csGroups() {
-    const uint most = g.pass == 0u ? g.frame->pixels : g.pass == 1u ? g.frame->listed : g.frame->missed;
-    const uint n = (min(g.lists[g.pass], most) + kThreads - 1u) / kThreads;
+    const uint most = g.pass == 1u ? g.frame->listed : g.pass == 2u ? g.frame->missed : g.frame->pixels, all = min(g.lists[g.pass == 3u ? 0u : g.pass], most);
+    if (g.pass == 0u) g.lists[kBegun] = all;
+    const uint n = (all - (g.pass == 3u ? g.lists[kBegun] : 0u) + kThreads - 1u) / kThreads;
     g.groups[4u * g.pass] = min(n, kRow), g.groups[4u * g.pass + 1u] = (n + kRow - 1u) / kRow, g.groups[4u * g.pass + 2u] = 1u;
     if (g.pass == 2u) g.lists[kRooms] = g.frame->pixels, g.lists[kRooms + 1u] = g.frame->listed, g.lists[kRooms + 2u] = g.frame->missed, g.lists[kRooms + 3u] = g.frame->room;
 }
@@ -472,11 +559,14 @@ struct Going {
 };
 static const uint kFor = 1u << 31, kAsked = 1u << 30;  // kAsked, in in_: the lamps on this way have been asked for
 static const uint kStack = 5u;
+// Which of the four kinds of weak ways a pixel follows: each two neighbours of a row or a column, and each two that are followed at first, differ.
+uint kindOf(int2 p) { const int2 k = p ^ p >> 1; return uint(k.x & 1) | uint(k.y & 1) << 1; }
 struct Walk {
     Going q[kStack];
     uint n, to, toShared, done, budget, body;
     uint passed, last, seen, tree, phase, phases;  // passed, last: the lamps that it met, and what its strongest way ended on
     float least, shared, main;
+    Main ended;                // of the strongest way
 #ifdef VIEW_DULL
     float foot, wide;
 #endif
@@ -548,15 +638,15 @@ struct Walk {
         const Surface f = surfaceAt(fronts(), p, k);
         const Chunk chunk = chunkOf(SHADED, f.triangle);
         body = solidOf(chunk.draw);
-        n = 0u, done = 0u, light = side = 0.0, passed = last = seen = 0u, main = 0.0, tree = 1u;
+        n = 0u, done = 0u, light = side = 0.0, passed = last = seen = 0u, main = 0.0, tree = 1u, ended = (Main)0;
 #ifdef VIEW_DULL
         foot = wide = 0.0;
 #endif
-        const bool own = g.pass == 0u;
+        const bool own = g.pass != 1u;
         budget = own ? g.frame->faces : g.frame->places, least = own ? g.frame->least : g.frame->leastThere, shared = k == 0u ? g.frame->shared : 0.0;
         to = k != 0u ? sumOfOther(f.index) : sumAt(own ? kOwn : kOthers, slot), toShared = sumAt(own ? kShared : kSharedOthers, slot);
         phases = own || g.frame->more == 4u ? 3u : 1u;
-        phase = own ? uint(p.x & 1) | uint(p.y & 1) << 1 : g.frame->more == 4u ? place - 1u : uint(place - 1u != uint(firstbitlow(f.samples)));
+        phase = own ? kindOf(p) : g.frame->more == 4u ? place - 1u : uint(place - 1u != uint(firstbitlow(f.samples)));
         // Where the pixel's line of sight meets the triangle's plane.
         const Placed stands = placeOf(chunk);
         const Corners c = cornersOf(f.triangle, chunk, stands);
@@ -625,7 +715,7 @@ struct Walk {
         foot += wide * min(far, 1e4);
 #endif
         if (!some) {
-            if (strength > main) main = strength, last = mixed(seen + 5u);
+            if (strength > main) main = strength, last = mixed(seen + 5u), ended = (Main)0, ended.draw = uint16_t(1);
             add(b.through * skyAlong(b.way));
             return n > 0u;
         }
@@ -636,7 +726,7 @@ struct Walk {
         }
         const Met m = metAt(x, b.from, b.way, dull ? 0.0 : 0.001 * x.far);
         if (m.shown) {
-            if (strength > main) main = strength, last = mixed(seen + mixed(x.draw + 9u));
+            if (strength > main) main = strength, last = mixed(seen + mixed(x.draw + 9u)), ended = (Main)0;
             add(b.through * toLight(m.colour));
             return n > 0u;
         }
@@ -646,7 +736,7 @@ struct Walk {
             const SurfaceCamera eye = *camera();
             const float pixel = eye.perspective != 0.0 ? eye.pixel * place.z : eye.pixel, r = foot / max(pixel, 1e-9);
             if (r > 0.7) {
-                if (strength > main) main = strength, last = mixed(seen + 9u);  // what lies behind is soft: its edges are none of the pixel's
+                if (strength > main) main = strength, last = mixed(seen + 9u), ended = (Main)0, ended.draw = uint16_t(1);  // what lies behind is soft: its edges are none of the pixel's
                 float4 v = 0.0;
                 if (place.z > g.frame->near && all(place.xy > -r) && all(place.xy < float2(size()) + r)) v = lerp(softly(place.xy, r * kCore), softly(place.xy, r * kSkirt), kPart);
                 add(b.through * (v.w > 0.3 ? v.rgb / v.w : m.s.emitted + fill(b.way)));
@@ -654,7 +744,8 @@ struct Walk {
             }
         }
 #endif
-        if (strength > main) main = strength, last = mixed(seen + mixed(x.draw + 9u));
+        const bool strongest = strength > main;
+        if (strongest) main = strength, last = mixed(seen + mixed(x.draw + 9u)), ended = (Main)0;
         Lobe lobe = lobeOf(m.s);
         const float glint = dot(lobe.reflected * lobe.bounces, float3(1)), mattes = dot(lobe.matte, float3(1));
         // A thing that mostly mirrors: the way goes on from it. Its lamps are asked below by the closed form.
@@ -679,6 +770,7 @@ struct Walk {
                 arrives += float3(w.lamps) * by, round += float3(w.round) * by, share += float(w.share) * by, sum += by;
             }
             if (sum > 0.2) {
+                if (strongest && !metal) ended.at = place.xy, ended.through = half3(min(b.through, 6e4)), ended.draw = uint16_t(shortOf(x.draw));
                 add(b.through * ((arrives + round) * lobe.matte + (metal ? float3(0.0) : round * lobe.reflected * lobe.bounces)) / sum);
                 if (m.s.width < 0.5 && share > 0.0) {
                     lobe = shapedLobe(m.s);
@@ -711,16 +803,17 @@ float3 reflectFrom(float3 way, float3 normal, float3 flat) {
 [shader("compute")]
 [numthreads(kThreads, 1, 1)]
 void csFollow(uint3 t : SV_DispatchThreadID) {
-    const uint at = t.y * kRow * kThreads + t.x, most = g.pass == 0u ? g.frame->pixels : g.frame->listed;
-    if (at >= min(g.lists[g.pass], most)) return;
-    const uint entry = g.lists[kHead + (g.pass == 0u ? 0u : g.frame->pixels) + at], pixel = entry & 0xffffffu;
+    const bool own = g.pass != 1u;
+    const uint at = t.y * kRow * kThreads + t.x + (g.pass == 3u ? g.lists[kBegun] : 0u), most = own ? g.frame->pixels : g.frame->listed;
+    if (at >= min(g.lists[own ? 0u : 1u], most)) return;
+    const uint entry = g.lists[kHead + (own ? 0u : g.frame->pixels) + at], pixel = entry & 0xffffffu;
     Walk w;
-    w.begins(entry, g.pass == 0u ? at : g.ends[2u * pixel + 1u]);
+    w.begins(entry, own ? at : g.ends[2u * pixel + 1u]);
     [loop] for (uint turn = 0; turn < 80u && w.step(); ++turn) {}  // a fixed end, whatever the budget says
     const uint sent = WaveActiveSum(min(w.done, w.budget));
-    if (WaveIsFirstLane()) InterlockedAdd(g.lists[kSent + g.pass], sent);
+    if (WaveIsFirstLane()) InterlockedAdd(g.lists[kSent + (own ? 0u : 1u)], sent);
     addTo(w.to, w.light), addTo(w.toShared, w.side);
-    if (g.pass == 0u) g.ends[2u * pixel] = ((w.passed + w.last) & ~kAgain) | 2u;
+    if (own) g.ends[2u * pixel] = ((w.passed + w.last) & ~kFlags) | kShows, g.mains[at] = w.ended;
 }
 // Of an end that the view doesn't show the lamps are asked by rays, and what comes from all round is the solid's fill.
 [shader("compute")]
@@ -743,18 +836,21 @@ void csMissed(uint3 t : SV_DispatchThreadID) {
 
 // ---- the whole ----------------------------------------------------------------------------------------------------------------
 // What the neighbours followed for a pixel: each of the four kinds of ways from the nearest pixels that follow it. One that found a
-// lamp alone counts for less among several.
-float3 neighbours(int2 p) {
+// lamp alone counts for less among several. For a pixel that lies between, from those followed at first, which stand twice as far apart.
+float3 neighbours(int2 p, bool between) {
     float3 sum[4] = { 0.0, 0.0, 0.0, 0.0 };
     float n[4] = { 0.0, 0.0, 0.0, 0.0 };
-    [ForceUnroll] for (int y = -2; y <= 2; ++y) [ForceUnroll] for (int x = -2; x <= 2; ++x) {
-        const int2 q = p + int2(x, y);
+    const uint2 aside = asideOf(p);
+    const uint turns = between ? 16u : 25u;
+    [loop] for (uint turn = 0; turn < turns; ++turn) {
+        const int2 d = between ? int2(turn & 3u, turn >> 2) * 2 - 2 - int2(aside) : int2(turn % 5u, turn / 5u) - 2, far = abs(d);
+        const int2 q = p + d;
         if (any(q < 0) || any(q >= int2(size()))) continue;
         const uint at = pixelOf(q);
-        if (g.ends[2u * at] == 0u) continue;
-        const uint k = uint(x & 1) | uint(y & 1) << 1;
+        if ((g.ends[2u * at] & (kShows | kBetween)) != kShows) continue;
+        const uint k = kindOf(q);
         const float3 v = sumIn(sumAt(kShared, g.ends[2u * at + 1u]));
-        const float w = float((3 - abs(x)) * (3 - abs(y))) / (1.0 + 4.0 * bright(v));
+        const float w = float(between ? (4 - far.x) * (4 - far.y) : (3 - far.x) * (3 - far.y)) / (1.0 + 4.0 * bright(v));
         sum[k] += v * w, n[k] += w;
     }
     float3 all = 0.0;
@@ -769,7 +865,18 @@ void csJoin(uint3 t : SV_DispatchThreadID) {
     const uint at = pixelOf(p), ends = g.ends[2u * at], slot = g.ends[2u * at + 1u];
     float3 light = 0.0;
     if (ends != 0u) {
-        light = sumIn(sumAt(kOwn, slot)) + neighbours(p);
+        if ((ends & kBetween) != 0u) {
+            Lies l;
+            const uint2 aside = asideOf(p);
+            const uint pairs = aside.x & aside.y;
+            if (liesBetween(p, l)) light = l.off;
+            [loop] for (uint k = 0; k <= pairs; ++k) {
+                const int2 d = pairOf(aside, k);
+                light += (sumIn(sumAt(kOwn, g.ends[2u * pixelOf(p - d) + 1u])) + sumIn(sumAt(kOwn, g.ends[2u * pixelOf(p + d) + 1u]))) * (pairs != 0u ? 0.25 : 0.5);
+            }
+            light = max(light, 0.0);
+        } else light = sumIn(sumAt(kOwn, slot));
+        light += neighbours(p, (ends & kBetween) != 0u);
         const uint samples = surfaceAt(fronts(), p, 0u).samples;
         if ((ends & kAgain) != 0u) {
             const float3 others = sumIn(sumAt(kOthers, slot)), shared = sumIn(sumAt(kSharedOthers, slot));

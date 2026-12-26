@@ -1,5 +1,5 @@
 // Of the sky's two tools (cpp/render/sky/tests/frames_main.cpp, times_main.cpp) what makes them pld-clear-frames and pld-clear-times:
-//   CLEAR=24.12.2.0.20.20   engine.clear by this quality (clear.h, clear_group), whether or not the engine has it
+//   CLEAR=24.12.2.0.20.20.1.50   engine.clear by this quality (clear.h, clear_group), whether or not the engine has it
 //   EXACT=1024              or by so many ways a pixel, taken at random and each followed to its end
 //   THROWN=64.2             and engine.thrown by this one of the engine's
 #include <cstdlib>
@@ -20,11 +20,11 @@ std::string asked(const char* name) {
 }
 ClearQuality quality_of(const std::string& text) {
   ClearQuality q{};
-  U* const to[] = {&q.faces, &q.places, &q.more, &q.all, &q.least, &q.shared};
+  U* const to[] = {&q.faces, &q.places, &q.more, &q.all, &q.least, &q.shared, &q.between, &q.straight};
   std::istringstream parts(text);
   std::size_t k = 0;
   for (std::string part; std::getline(parts, part, '.') && k < std::size(to); ++k) *to[k] = U(std::stoul(part));
-  if (clear_group(q) != text) throw std::invalid_argument("CLEAR=" + text + ": six numbers, faces.places.more.all.least.shared");
+  if (clear_group(q) != text) throw std::invalid_argument("CLEAR=" + text + ": eight numbers, faces.places.more.all.least.shared.between.straight");
   return q;
 }
 
@@ -34,7 +34,7 @@ const bool kSet = [] {
     sky::test::also_registered = [=](graph::Registry& r) {
       constexpr U kEach = 4;
       const ExactKernels kernels{check::clear_exact(), check::clear_exact_images(), check::clear_exact_dull(), check::clear_exact_dull_images(), exact.empty() ? 0 : U(std::stoul(exact)) / kEach};
-      ClearQuality q = exact.empty() ? quality_of(quality) : ClearQuality{kEach, kEach, 2, 0};
+      ClearQuality q = exact.empty() ? quality_of(quality) : ClearQuality{kEach, kEach, 2, 0, 20, 20, 0};
       std::string why;
       if ((!exact.empty() || !r.implementation(kClear, clear_group(q))) && !r.add_implementation(clear_implementation(q, exact.empty() ? ExactKernels{} : kernels), &why)) throw std::logic_error(why);
     };

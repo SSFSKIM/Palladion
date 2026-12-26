@@ -23,9 +23,11 @@ struct ClearFrame {
   float near;
   U pixels;
   U pairs, paired;
+  U between;
+  float straight, large, even;
   U cells, parts;
 };
-static_assert(sizeof(ClearFrame) == 112);
+static_assert(sizeof(ClearFrame) == 128);
 struct Solid {
   U draw, triangles;
   float ior, depth;
