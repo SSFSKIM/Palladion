@@ -1864,8 +1864,9 @@ Vec Stage::glints(const Lamplit& at, const Vec& g, const Vec& n, const Vec& v, c
   };
   // By which sides of the face a lamp counts here (the definition's "What a lamp is for", and "The glow of what it stands in"). None where
   // the surface whose way it is, or a clear body that mirrored it, is none of those that it lights. A clear body that isn't lit mirrors
-  // nothing of it and shows the eye none, but lets it through to others. To a surface light that a body doesn't stand in the way of has
-  // come straight already, as if that weren't there; and one that the lamp stands in is never there for it. What the camera sees of a lamp
+  // nothing of it and shows the eye none, but lets it through to others. To a surface the light of a
+  // lamp comes as if what doesn't stand in its way weren't there (lamps_by_themselves), but for what that mirrors; and what the lamp stands in
+  // is never there for it. What the camera sees of a lamp
   // that stands in something is that, through glass too.
   const auto its_sides = [&](const Lamp& lamp) -> int {
     const std::size_t of_lamp = std::size_t(&lamp - world_.lamps.data());

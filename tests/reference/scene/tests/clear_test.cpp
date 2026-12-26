@@ -418,7 +418,20 @@ TEST(ExactClear, WhatALampIsFor) {
     w.lamps[0].casts = {}, w.bodies[0].casts_shadows = false;
     is(bare * (steps ? 1 + back : 1), "a pane in no light's way");
     w.bodies[0].casts_shadows = true;
+    // A black one that casts none, below that which does, takes nothing of the light that comes bent through the other.
+    w.bodies.push_back(clear_of(box_of("black", {-40, -40, -0.5}, {40, 40, -0.4}), 1.5, 0, {}, 0.001)), w.bodies[2].casts_shadows = false;
+    is(bare * lets * (steps ? 1 + f : 1), "a black pane in no light's way, under another");
+    w.bodies.pop_back();
   }
+  // An upright pane that the lamp isn't for throws none of its light back on the floor before it.
+  const Body ground = matte(sheet_of("floor", {0, 0, -1}, 40), kOne * 0.5);
+  w.steps = 0, w.lamps[0].to = unit({0.6, 0, 0.8}), w.thrown.many = 1 << 18, w.thrown.radius = 0.1;
+  w.camera = looking(unit({0.1, 0, 1}), 0.1, 0.3, {1.3, 0, -1}), w.bodies = {ground};
+  const Vec alone = seen(Stage(w), 1 << 12).radiance;
+  w.bodies = {clear_of(box_of("pane", {1, -4, -1.5}, {1.1, 4, 5}), 1.5), ground};
+  EXPECT_GT(seen(Stage(w, 8), 1 << 12).radiance.x, 1.02 * alone.x);
+  w.lamps[0].lights = but_pane;
+  expect(seen(Stage(w, 8), 1 << 12), alone, "a floor before a pane that the lamp isn't for", 1e-6);
 }
 
 TEST(ExactClear, ALampsHousingIsSeenThroughIt) {
@@ -479,6 +492,16 @@ TEST(ExactClear, WhatBendsNothingIsNotThere) {
       EXPECT_NEAR(m.radiance.x, bare.radiance.x, 4 * std::hypot(m.error.x, bare.error.x) + 1e-6) << (thin ? "a sheet over " : "a solid over ") << (polished ? "a mirror" : "a floor");
       EXPECT_GT(bare.radiance.x, 0.1);
     }
+  }
+  // And one that is dyed dyes what is mirrored through it, however that is asked for.
+  w = even(kOne);
+  w.camera = looking(unit({0.6, 0, 0.8}), 0.02, 0.05, {0, 0, -1});
+  Body mirror = sheet_of("mirror", {0, 0, -1}, 40);
+  mirror.color = kOne, mirror.metalness = 1, mirror.roughness = 0.05;
+  w.bodies = {clear_of(box_of("solid", {-40, -40, 0}, {40, 40, 0.1}), 1, 0, kOne * 0.5, 0.1), mirror};
+  for (const int steps : {0, 1}) {
+    w.steps = steps;
+    expect(seen(Stage(w), 1 << 14), kOne * std::pow(0.5, 1 / 0.8), "a mirror under what is dyed, " + std::to_string(steps) + " steps", 5e-3);
   }
 }
 
