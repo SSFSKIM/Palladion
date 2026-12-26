@@ -149,7 +149,7 @@ static const uint kOnly = 0u, kCensus = 1u, kDraw = 2u;
 [shader("compute")]
 [numthreads(256,1,1)]
 void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (failed()) return;
+  if (elsewhere(group.x) || failed()) return;
 #if BATCHED
   const uint tile = gWork[at(R_DENSE,1u,group.x,3u)]&0xffffffu;
 #else

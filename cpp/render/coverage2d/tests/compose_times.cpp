@@ -131,9 +131,9 @@ int main(int argc, char** argv) try {
         if (k) continue;
         const auto& u = front->upload;
         std::printf("{\"file\": \"%s\", \"height\": %u, \"front_refusal\": \"%s\", \"draws\": %zu, \"paths\": %zu, "
-                    "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
+                    "\"path_bytes\": %llu, \"work_bytes\": %llu, \"verbs\": %u, \"chords\": %u, \"tile_segments\": %u, \"path_tiles\": %u, \"incidences\": %u, \"entries\": %u, \"table_bytes\": %zu, \"first_us\": %.0f}\n",
                     name.c_str(), size.height, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
-                    4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, 4 * u.table_words(), least);
+                    4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, u.bounds.path_tiles, u.bounds.incidences, u.bounds.max_entries, 4 * u.table_words(), least);
       }
       std::printf("{\"file\": \"%s\", \"height\": %u, \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, least, named);
     }

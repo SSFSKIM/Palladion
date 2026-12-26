@@ -19,7 +19,9 @@ struct FinePush {
   uint4* tiles;   // and a record a tile
   uint* pattern;
   uint* cover;  // of a step with groups (bin_layout.h)
-  uint width, height, hard, fault, writeIds, zero;
+  uint width, height;
+  uint hard;  // bit 0: of the tiles left to the last kernel. From bit 16 on, in how many parts a list is drawn (0: at once), and before that which this is
+  uint fault, writeIds, zero;
   DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<FinePush> g;
@@ -31,6 +33,8 @@ struct FinePush {
 #define gDraws g.draws
 uint cU(uint i) { return g.constants[i]; }
 uint at(uint region, uint stride, uint i, uint j) { return cU(C_REG+2u*region)+i*stride+j; }
+// Whether a group of a list is another part's. A GPU that stops a long dispatch is given a list in several.
+bool elsewhere(uint group) { return (g.hard >> 16u) != 0u && group % (g.hard >> 16u) != (g.hard >> 1u & 0x7fffu); }
 bool failed() {
   uint e = 0u;
   [ForceUnroll] for (uint i=0u; i<6u; ++i) e |= g.report[K_ERROR+i];

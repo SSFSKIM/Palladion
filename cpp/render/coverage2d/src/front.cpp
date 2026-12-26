@@ -127,7 +127,8 @@ constexpr char kLayerWords[] = "words";  // the capacity of a layer's node
 // illustration frame on the L4 at held clocks (2026-12-22, g-dispatch.md),
 // and twenty times that on the Mac, where no pass of these has been timed.
 Cost price(Kernel k, gpu::DeviceClass device_class) {
-  const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? 20 : 1;
+  static const uint64_t trial = std::getenv("PLD_FRONT_SCALE") ? std::strtoull(std::getenv("PLD_FRONT_SCALE"), nullptr, 10) : 20;  // TRIAL
+  const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? trial : 1;
   const auto cost = [&](uint64_t fixed_ns, uint64_t unit_ps, std::vector<std::pair<const char*, uint64_t>> counts) {
     Cost c;
     c.fixed = Cost::Fs::fs(fixed_ns * 1'000'000 * scale);
@@ -709,6 +710,8 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
   e->end();
 }
 
+U in_parts(const Upload&, gpu::DeviceClass) { static const U n = std::getenv("PLD_FRONT_PARTS") ? U(std::strtoul(std::getenv("PLD_FRONT_PARTS"), nullptr, 10)) : 1; return n; }  // TRIAL
+
 void record(RecordContext& c, const Options& o) {
   const bool pictures = c.nodes.front()->kind->id == kLayersKind, several = pictures || c.nodes.front()->kind->id == kCardsKind || c.nodes.front()->kind->id == kPartsKind;
   if (c.tmpl.name == kReportPass && !pictures) {
@@ -772,20 +775,27 @@ void record(RecordContext& c, const Options& o) {
       }
       e->dispatch(pipeline, &p, sizeof p, groups);
     } else {
-      const bin::FinePush p{at[Constants], at[Draws], at[Work], at[Report], at[Pixels], at[Tiles], at[Constants] + sizeof u.constants, at[Cover],
+      bin::FinePush p{at[Constants], at[Draws], at[Work], at[Report], at[Pixels], at[Tiles], at[Constants] + sizeof u.constants, at[Cover],
                             d.width, d.height, U(s.kernel == FineAny), o.front_fault, U(at[Ids] != 0), 0, at[Ids]};
       const U tiles = u.constants[C_TX] * u.constants[C_TY];
+      const auto list = [&](const Role role, uint64_t args) {
+        const U parts = in_parts(u, c.device.deviceClass());
+        for (U k = 0; k < parts; ++k) {
+          p.hard = (p.hard & 1) | k << 1 | (parts > 1 ? parts << 16 : 0);
+          e->dispatchIndirect(pipeline, &p, sizeof p, use[role], own[role] + args);
+        }
+      };
       switch (s.kernel) {
-        case FineOne: e->dispatchIndirect(pipeline, &p, sizeof p, use[Report], own[Report] + 4 * K_ARGS); break;
-        case FineBatch: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], own[Work] + 4ull * u.constants[C_REG + 2 * R_DENSE]); break;
-        case FineAny: e->dispatchIndirect(pipeline, &p, sizeof p, use[Report], own[Report] + 4 * K_HARD); break;
+        case FineOne: list(Report, 4 * K_ARGS); break;
+        case FineBatch: list(Work, 4ull * u.constants[C_REG + 2 * R_DENSE]); break;
+        case FineAny: list(Report, 4 * K_HARD); break;
         case FoldTiles:
         case FlatIds: e->dispatch(pipeline, &p, sizeof p, tiles); break;
         case FoldDeep: e->dispatch(pipeline, &p, sizeof p, (tiles + 7) / 8); break;
-        case CoverDraws: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], own[Work] + 4ull * u.constants[C_REG + 2 * R_ARGS]); break;
+        case CoverDraws: list(Work, 4ull * u.constants[C_REG + 2 * R_ARGS]); break;
         case CoverPixels: e->dispatchIndirect(pipeline, &p, sizeof p, use[Report], own[Report] + 4 * K_PIXELS); break;
-        case CoverDeep: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], own[Work] + 4ull * u.constants[C_REG + 2 * R_ARGS] + 24); break;
-        case LayTiles: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], own[Work] + 4ull * u.constants[C_REG + 2 * R_ARGS] + 12); break;
+        case CoverDeep: list(Work, 4ull * u.constants[C_REG + 2 * R_ARGS] + 24); break;
+        case LayTiles: list(Work, 4ull * u.constants[C_REG + 2 * R_ARGS] + 12); break;
         default: e->dispatch(pipeline, &p, sizeof p, (tiles + 63) / 64);
       }
     }
