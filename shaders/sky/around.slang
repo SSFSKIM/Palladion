@@ -274,15 +274,6 @@ struct Spot {
         return at + across * o.x + down * o.y + lift;
     }
 };
-float3 sight(SurfaceCamera c, float2 px) { return c.perspective != 0.0 ? c.ahead + c.across * px.x + c.down * px.y : c.ahead; }
-// At grazing angles the pixel's strip on the surface has no end: 1 / .06 of the pixel is the longest.
-void sides(SurfaceCamera c, float3 way, float depth, float3 flat, out float3 across, out float3 down) {
-    const float scale = c.perspective != 0.0 ? depth : 1.0;
-    const float into = 1.0 / min(dot(way, flat), -.06 * length(way));
-    across = c.across * scale, down = c.down * scale;
-    across -= way * (dot(across, flat) * into);
-    down -= way * (dot(down, flat) * into);
-}
 Spot spotOf(uint2 p, Surface s) {
     const SurfaceCamera c = g.frame->camera;
     // The view's own pixel has its middle where this one has, and is `by` times smaller.
