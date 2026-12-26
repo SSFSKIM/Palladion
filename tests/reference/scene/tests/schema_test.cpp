@@ -49,7 +49,7 @@ TEST(ExactSceneSchema, EveryFieldIsKnown) {
       {"MeshResource", {"data"}},
       {"MeshData", {"positions", "normals", "indices", "values", "colors",
                     "uvs", "uvs2", "tangents"}},  // of Surface.maps
-      {"Camera", {"projection", "frame_distance"}},
+      {"Camera", {"projection", "frame_distance", "upright"}},
       {"Light", {"kind", "angular_size", "width", "height", "two_sided", "casts_shadows", "automatic", "mean_color", "area", "middle", "reach", "stands_in",
                  "lights", "casts", "picture", "unseen", "caps"}},  // of the picture the rest
       {"Lines", {"table", "place", "line", "dots", "closed", "width_in", "cap", "covers", "casts_shadows", "most_smear", "width", "color", "light", "shown", "start", "end", "along"}},
@@ -90,7 +90,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "ShaderElement", "ShaderReach", "Order", "FieldOffset", "FieldSoftness", "FieldWeight", "FormMelt", "LampReach", "LightGain", "LightAt",
         "LightSoftness", "WorldChoice", "Distance", "Brightness", "EdgeSoftness", "Grain", "SampleTime", "Strength", "Shade",
         "Bloom", "BloomFrom", "Halation", "Contrast", "ContrastAround", "Saturation", "TintDarks", "TintLights", "FilmGrain", "Exposure",
-        "CutColor", "LightShadowed", "PlaneTurn", "Glare", "Vignette"}},
+        "CutColor", "LightShadowed", "PlaneTurn", "Age", "Glare", "Vignette"}},
   };
   for (const auto& [name, names] : known) EXPECT_EQ(values(name), names) << name;
 }
