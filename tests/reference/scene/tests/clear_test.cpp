@@ -20,11 +20,15 @@ TEST(ExactClear, FacesAndSheets) {
       const double c = std::sqrt((k + 0.5) / kMany);
       out += fresnel(c, eta) / kMany, in += fresnel(c, 1 / eta) / kMany;
     }
-    EXPECT_NEAR(out, outside, 6e-6), EXPECT_NEAR(in, inside, 6e-6), EXPECT_NEAR(in, 1 - (1 - outside) / (eta * eta), 6e-6);
+    EXPECT_NEAR(out, outside, 6e-6);
+    EXPECT_NEAR(in, inside, 6e-6);
+    EXPECT_NEAR(in, 1 - (1 - outside) / (eta * eta), 6e-6);
   }
   const Sheeted clear = sheeted(1, 1.5, {1, 1, 1}), half = sheeted(1, 1.5, {0.5, 0.5, 0.5});
-  EXPECT_NEAR(clear.through.x, 0.92308, 5e-6), EXPECT_NEAR(clear.through.x + clear.back.x, 1, 1e-14);
-  EXPECT_NEAR(half.through.y, 0.46098, 5e-6), EXPECT_NEAR(half.back.y, 0.04922, 5e-6);
+  EXPECT_NEAR(clear.through.x, 0.92308, 5e-6);
+    EXPECT_NEAR(clear.through.x + clear.back.x, 1, 1e-14);
+  EXPECT_NEAR(half.through.y, 0.46098, 5e-6);
+    EXPECT_NEAR(half.back.y, 0.04922, 5e-6);
   // Snell's law, there and back.
   const Vec v = unit({0.6, 0.2, 0.5}), n{0, 0, 1}, l = bent_through(v, n, 1.5);
   EXPECT_NEAR(std::hypot(l.x, l.y) * 1.5, std::hypot(v.x, v.y), 1e-14);
