@@ -113,15 +113,15 @@ struct EngineTestPeer {
     if (here) e.destroy(std::move(o));
   }
   static void evict(Engine& e) { e.evictProducts(); }
-  // Whether what each of the next `n` positions of the job's one stream wants is noted down.
-  static bool described(Engine& e, JobId job, std::uint32_t n, std::uint32_t positions) {
+  // Whether all before `from` is committed, and what each of the `n` positions from there on wants is noted down.
+  static bool described(Engine& e, JobId job, std::uint32_t from, std::uint32_t n) {
     std::uint32_t head = 0;
     e.read([&](const Core& c) { head = c.committed(job, 0); });
     std::set<std::uint32_t> of;
     std::lock_guard l(e.eM_);
     for (const auto& [key, want] : e.wants_)
-      if (std::get<0>(want.at) == job && std::get<2>(want.at) >= head) of.insert(std::get<2>(want.at));
-    return of.size() >= std::min(n, positions - head);
+      if (const std::uint32_t at = std::get<2>(want.at); std::get<0>(want.at) == job && at >= from && at < from + n) of.insert(at);
+    return head >= from && of.size() == n;
   }
   /// The stored products of chains that are for later (graph::Form::for_later) and wanted by a described position: how many of its chain
   /// were made before each, and whether somebody holds it.
@@ -3736,11 +3736,17 @@ TEST(TraceLoop, ASurfaceUnderAViewTakenOverIsNotStored) {
 TEST(TraceLoop, AViewThatComesBackIsPublishedAtItsSecondSight) {
   constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 11, kPositions = 3 * kApart + 1;
   static_assert((kApart - 1) * kSteps > 64);
-  // The memory is as long as two windows of what is described at the time, so no frame ends before the window ahead of it is
-  // described: on a slow host that was less, and the view was forgotten and drawn again.
+  // The memory is as long as two windows of what is described at the time, so no frame ends before the one window is: on a
+  // slow host that was less, and the view was forgotten and drawn again.
   ShotRig w;
+  std::set<std::uint32_t> over;  // positions whose own work has ended; the GPU's thread alone has them
   w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
-    if (segs.front().pos) within(5s, [&] { return EngineTestPeer::described(*w.r.engine, 1, kWindow, kPositions); });  // the first is described alone
+    std::uint32_t from = 0;
+    while (over.contains(from)) ++from;
+    if (from)  // the first is described alone
+      EXPECT_TRUE(within(20s, [&] { return EngineTestPeer::described(*w.r.engine, 1, from, std::min(kWindow, kPositions - from)); })) << from;
+    for (const SubmittedSegment& s : segs)
+      if (!s.producer) over.insert(s.pos);
     return Decision{};
   };
   const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
