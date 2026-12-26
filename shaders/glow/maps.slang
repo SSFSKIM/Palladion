@@ -31,7 +31,7 @@ struct Maps {
 };
 struct Push {
     Maps* maps;
-    uint64_t pad;
+    uint asks, pad;  // whether there is a scene
     DescriptorHandle<RaytracingAccelerationStructure> scene;
 };
 [[vk::push_constant]] ConstantBuffer<Push> p;
@@ -48,6 +48,7 @@ void csMapArgs() {
 }
 
 float meets(float3 from, float3 way, uint mask, float near, float far) {
+    if (p.asks == 0) return 1e30;
     RayDesc r;
     r.Origin = from, r.Direction = way, r.TMin = near, r.TMax = far;
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;

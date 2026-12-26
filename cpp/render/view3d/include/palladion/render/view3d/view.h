@@ -153,6 +153,8 @@ struct FrameData final {
   std::uint64_t smooth() const { return store_->sampler({}); }
   // Likewise the records of a draw's images that let light through, for a kernel that asks rays (takes.h, Takes::put).
   void put_ray_images(std::uint32_t draw, std::byte* to) const;
+  /// And that of one of its images alone, by its place among the draw's.
+  void put_ray_image(std::uint32_t draw, std::size_t map, std::byte* to) const;
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
   // one that has it later finds the numbers as they are.
   ChunkRange opaque() const { return range(0, 1); }

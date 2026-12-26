@@ -185,6 +185,10 @@ struct Casters {
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
+    std::optional<scene::Vec3d> origin{};  // what places are counted from: without it the frame's
+    /// By draw, the mask of the rays that meet it: these moments stand for something else then, and `moments` has to be 1. Two that
+    /// differ in it are in no structure together.
+    std::span<const std::uint8_t> marks{};
   };
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.

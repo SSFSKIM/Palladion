@@ -178,7 +178,7 @@ Tree tree_of(std::span<const Key> keys, U bits, const Room& room) {
 }
 
 std::vector<Key> keys_of(std::span<const Triangle> triangles, std::span<const abi::Body> bodies, Glowing& out) {
-  U bits = 1;
+  U bits = 8;  // shining.cpp's
   for (const abi::Body& b : bodies) bits = std::max(bits, b.bits);
   std::vector<Key> keys;
   for (const Triangle& t : triangles) {
@@ -208,7 +208,7 @@ std::vector<Key> keys_of(std::span<const Triangle> triangles, std::span<const ab
 
 Glowing glowing(std::span<const Triangle> triangles, std::span<const abi::Body> bodies, std::span<const std::array<V, 3>> others, const Room& room, U rays) {
   Glowing out;
-  U bits = 1;
+  U bits = 8;  // shining.cpp's
   for (const abi::Body& b : bodies) bits = std::max(bits, b.bits);
   out.tree = tree_of(keys_of(triangles, bodies, out), bits, room);
   const Tree& tree = out.tree;

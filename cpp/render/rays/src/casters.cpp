@@ -120,7 +120,7 @@ struct Alike {
 };
 template <class F>
 Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map<std::uint32_t, Streams>& streams,
-            const std::function<std::size_t(const ir::Hash&)>& bytes, F&& takes) {
+            const std::function<std::size_t(const ir::Hash&)>& bytes, std::span<const std::uint8_t> marks, F&& takes) {
   // Whether a group ends with this mesh: a chance as large as its part of a whole group, thrown by its own hash.
   const auto ends = [&](const ir::Hash& mesh, std::size_t size) {
     std::uint32_t thrown;
@@ -140,12 +140,12 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
     if ((mesh && !solid(draw)) || draw.copied || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = mesh && bytes ? bytes(draw.mesh) : 0;
     if (size > kTogether / 4) continue;
-    std::uint64_t sort = 0;  // of a surface: which can lie together
+    std::uint64_t sort = marks.empty() ? 0 : std::uint64_t(marks[i]) << 56;  // and of a surface: which can lie together
     if (!mesh) {
       if (!has_triangles(draw)) continue;
       const Streams& at = streams.at(i);
       if (at.alone) continue;
-      sort = (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
+      sort |= (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
     }
     std::uint64_t words[sizeof(scene::Pose) / 8], hash = draw.model.size() ^ sort << 8;
     std::memcpy(words, draw.model.data(), sizeof words);
@@ -214,8 +214,9 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::vector<const scene::Draw3*> draws;
   draws.reserve(d->scene3->draw_count);
   d->scene3->each_draw([&](std::uint32_t, const scene::Draw3& draw) { draws.push_back(&draw); });
-  const scene::Vec3d& origin = d->scene3->origin;
+  const scene::Vec3d origin = choice.origin.value_or(d->scene3->origin);
   if (!choice.only.empty() && choice.only.size() != draws.size()) throw std::invalid_argument("rays: a choice of other draws than the frame's");
+  if (!choice.marks.empty() && (choice.marks.size() != draws.size() || moments != 1)) throw std::invalid_argument("rays: marks of other draws than the frame's, or with moments");
   if (draws.size() > (1u << 24)) throw std::length_error("rays: more draws than an instance's 24 bits name");
   auto out = std::make_shared<Casters>();
   out->moments = moments;
@@ -245,7 +246,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::vector<std::uint8_t> apart(draws.size());
   for (const scene::Lamp& l : d->scene3->lamps)
     for (const std::uint32_t i : l.stands_in) apart.at(i) = 1;
-  const Alike same = alike(draws, streams, choice.bytes, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
+  const Alike same = alike(draws, streams, choice.bytes, choice.marks, [&](std::uint32_t i) { return takes(i) && !apart[i]; });
   std::size_t moving = 0;
   for (const scene::Draw3* draw : draws) moving += asked(*draw) && draw->model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
@@ -322,7 +323,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
         p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
         p.rows = l.rows, p.child = c.child, p.work = work;
-        p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
+        p.index = i | std::uint32_t(choice.marks.empty() ? mask : choice.marks[i]) << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
       }
       continue;
@@ -344,7 +345,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       name();
       std::uint32_t ordinal = 0;
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());
-      p.index = i | mask << 24;
+      p.index = i | std::uint32_t(choice.marks.empty() ? mask : choice.marks[i]) << 24;
       p.what = (first + ordinal) | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
       // At rest from one step to the next, it is one instance.
       if (Placed* last = out->placed.size() > from ? &out->placed.back() : nullptr;

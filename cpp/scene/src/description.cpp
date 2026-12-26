@@ -331,6 +331,7 @@ void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}
 void DescriptionBuilder::fill(Within<FillValue> f) { scene3_->fill = std::move(f); }
 
 void DescriptionBuilder::sent(ir::SentAround s) { scene3_->sent = std::move(s); }
+void DescriptionBuilder::glow(Glow g) { scene3_->glow = std::move(g); }
 void DescriptionBuilder::draw_lamps(std::vector<ir::DrawLamps> rows, std::vector<std::uint16_t> of) { scene3_->draw_lamps = std::move(rows), scene3_->lamps_of = std::move(of); }
 
 void DescriptionBuilder::draw3(Draw3 d) { run3_.push_back(std::move(d)); }

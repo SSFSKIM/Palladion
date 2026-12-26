@@ -230,6 +230,11 @@ struct World {
   std::shared_ptr<const rows::Package> tables;   // of the frames' copies
   std::shared_ptr<const ir::Blobs> blobs;        // of the frames' meshes whose points are data over time
   bool ids = false;                              // with an ids root on it
+  // A graph of the test's own, without the scene for rays or who asks it: its picture, what its nodes read of the frame, and
+  // what an implementation called "cast" has read back into each of its slots.
+  std::function<NodeRef(GraphBuilder&)> picture;
+  std::function<void(regions::Producers&)> produce;
+  std::function<void(U slot, std::span<const std::byte>)> back;
   /// Of the last frame: its instances, first attempt first, and each pass's name and nanoseconds where it was timed.
   std::vector<Instance> attempts;
   std::vector<std::pair<std::string, A>> times;
@@ -273,6 +278,25 @@ struct World {
   void make(Made& m, loop::ResidentStore& meshes, const std::shared_ptr<const scene::FrameDescription>& desc,
             const regions::ResourceFn& resources, std::shared_ptr<const exprnodes::Package> formulas, U camera, bool streams, U moments,
             bool output = false) const {
+    const auto lowered = [&](GraphBuilder& b) {
+      auto built = b.build();
+      ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
+      m.graph = std::make_shared<const Graph>(std::move(*built.graph));
+      m.canonical = std::make_shared<const Canonical>(canonical(*m.graph));
+      Lowered plan = lower(m.canonical->shape, *preset, *registry);
+      ASSERT_TRUE(plan.plan) << plan.error;
+      m.plan = plan.plan;
+    };
+    if (picture) {
+      GraphBuilder b(*registry);
+      b.picture(picture(b));
+      ASSERT_NO_FATAL_FAILURE(lowered(b));
+      regions::Producers producers;
+      producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
+      produce(producers);
+      m.context = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
+      return;
+    }
     Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
     const auto casters = Casters::of(desc, steps, moments, choice);
@@ -286,13 +310,7 @@ struct World {
     b.picture(cast);
     if (ids) b.root(RootKind::Ids, cast);
     if (output) b.root(RootKind::Output, b.add(kHits, {}, {{Input::of(cast)}}));
-    auto built = b.build();
-    ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
-    m.graph = std::make_shared<const Graph>(std::move(*built.graph));
-    m.canonical = std::make_shared<const Canonical>(canonical(*m.graph));
-    Lowered lowered = lower(m.canonical->shape, *preset, *registry);
-    ASSERT_TRUE(lowered.plan) << lowered.error;
-    m.plan = lowered.plan;
+    ASSERT_NO_FATAL_FAILURE(lowered(b));
 
     std::vector<ir::Hash> named;
     std::map<U, U> place_of;
@@ -350,6 +368,7 @@ struct World {
       for (const auto& [id, demand] : demanded(outcomes, attempts.back())) capacities.learn(id, demand);
       inst = retry(attempts.back(), outcomes, ctx);
     }
+    if (!m.casters) return;
     std::map<U, const Casters::Part*> parts;  // by an instance's index
     const auto part = [&](const auto& p) { parts[p.index & 0xFFFFFF] = &m.casters->parts[m.casters->structures[p.what & 0xFFFFFF].part]; };
     std::ranges::for_each(m.casters->placed, part), std::ranges::for_each(m.casters->copies, part);
@@ -408,7 +427,9 @@ struct World {
               unit.graph.slots[s].kind != gpu::SlotKind::Bytes || inst.works[site.index].implementation != "cast")
             continue;
           const auto bytes = raw->readback(s);
-          if (site.component == 2) {
+          if (back) {
+            back(site.component, bytes);
+          } else if (site.component == 2) {
             ask->hits.resize(ask->rays.size());
             if (!ask->hits.empty()) std::memcpy(ask->hits.data(), bytes.data(), ask->hits.size() * sizeof(Hit));
           } else {

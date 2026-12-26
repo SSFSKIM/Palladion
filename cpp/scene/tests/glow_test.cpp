@@ -49,14 +49,14 @@ struct Made {
     EXPECT_EQ(error, "");
     ir::Diagnostics d;
     scene = OpenedScene::open(built->file, d, {});
-    EXPECT_TRUE(scene) << messages(d);
+    EXPECT_TRUE(scene) << eval::test::messages(d);
   }
   std::shared_ptr<const FrameDescription> at(std::int64_t frame, U steps = 1) const {
     Worker w(scene);
     ir::Diagnostics d;
     auto out = w.describe(frame, {steps}, d);
-    EXPECT_TRUE(out) << messages(d);
-    if (out) EXPECT_EQ(messages(validate_description(*out, steps)), "");
+    EXPECT_TRUE(out) << eval::test::messages(d);
+    if (out) EXPECT_EQ(eval::test::messages(validate_description(*out, steps)), "");
     return out;
   }
   const eval::Glows::Body* body(U node) const {
@@ -99,7 +99,7 @@ TEST(GlowBodies, WhatKeepsItsPlaceToOneAnotherAndStandsNearIsOne) {
   EXPECT_NE(m.body(a), m.body(far)) << "too far off to hide it from all sides";
   EXPECT_EQ(m.body(far)->frame, cart);
   EXPECT_EQ(m.body(still), m.body(beside));
-  EXPECT_EQ(m.body(still)->frame, eval::kWorldFrame);
+  EXPECT_EQ(m.body(still)->frame, ~0u);
   EXPECT_EQ(m.body(own)->frame, own) << "it turns by itself";
   EXPECT_LE(m.glows->cells, ir::kMostGlowCells);
   for (const auto& body : m.glows->bodies) {

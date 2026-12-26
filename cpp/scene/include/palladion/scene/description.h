@@ -1087,6 +1087,7 @@ class DescriptionBuilder {
   void environment(const Vec3& e);
   void fill(Within<FillValue> f);
   void sent(ir::SentAround s);
+  void glow(Glow g);
   /// Scene3's draw_lamps and lamps_of.
   void draw_lamps(std::vector<ir::DrawLamps> rows, std::vector<std::uint16_t> of);
   /// The next draw, in one run with those before it since the last run3().

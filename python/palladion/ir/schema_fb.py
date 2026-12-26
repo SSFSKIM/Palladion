@@ -13735,6 +13735,179 @@ def SentLightEnd(builder):
 
 
 
+# What gives off light and stands together: surfaces that keep their place to one another through the whole film (cpp/eval
+# glows.h). Its light is added up in cells that rest in its own frame: what turns and moves with `frame`, unscaled, from
+# `low` on.
+class GlowBody(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 48
+
+    # GlowBody
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GlowBody
+    def Frame(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # GlowBody
+    def Bits(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # GlowBody
+    def Low(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 8)
+        return obj
+
+    # GlowBody
+    def Side(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(32))
+    # GlowBody
+    def Light(self): return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(40))
+
+def CreateGlowBody(builder, frame, bits, low_x, low_y, low_z, side, light):
+    builder.Prep(8, 48)
+    builder.PrependFloat64(light)
+    builder.PrependFloat64(side)
+    builder.Prep(8, 24)
+    builder.PrependFloat64(low_z)
+    builder.PrependFloat64(low_y)
+    builder.PrependFloat64(low_x)
+    builder.PrependUint32(bits)
+    builder.PrependUint32(frame)
+    return builder.Offset()
+
+
+class GlowSurface(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 8
+
+    # GlowSurface
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GlowSurface
+    def Node(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # GlowSurface
+    def Body(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+
+def CreateGlowSurface(builder, node, body):
+    builder.Prep(4, 8)
+    builder.PrependUint32(body)
+    builder.PrependUint32(node)
+    return builder.Offset()
+
+
+# The scene's glowing bodies, found by the build. In an order that puts near ones beside each other.
+class Glows(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Glows()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGlows(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GlowsBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Glows
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Glows
+    def Bodies(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 48
+            obj = GlowBody()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Glows
+    def BodiesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Glows
+    def BodiesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # Glows
+    def Surfaces(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 8
+            obj = GlowSurface()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Glows
+    def SurfacesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Glows
+    def SurfacesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # Glows
+    def Cells(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Glows
+    def Pieces(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def GlowsStart(builder):
+    builder.StartObject(4)
+
+def GlowsAddBodies(builder, bodies):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(bodies), 0)
+
+def GlowsStartBodiesVector(builder, numElems):
+    return builder.StartVector(48, numElems, 8)
+
+def GlowsAddSurfaces(builder, surfaces):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(surfaces), 0)
+
+def GlowsStartSurfacesVector(builder, numElems):
+    return builder.StartVector(8, numElems, 4)
+
+def GlowsAddCells(builder, cells):
+    builder.PrependUint32Slot(2, cells, 0)
+
+def GlowsAddPieces(builder, pieces):
+    builder.PrependUint32Slot(3, pieces, 0)
+
+def GlowsEnd(builder):
+    return builder.EndObject()
+
+
+
 # A field of a shader's Params, as the compiler read it.
 class ShaderField(object):
     __slots__ = ['_tab']
@@ -14452,8 +14625,18 @@ class Baked(object):
             return obj
         return None
 
+    # Baked
+    def Glows(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Glows()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def BakedStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(13)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -14520,6 +14703,9 @@ def BakedAddShaderBuild(builder, shaderBuild):
 
 def BakedAddSentLight(builder, sentLight):
     builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(sentLight), 0)
+
+def BakedAddGlows(builder, glows):
+    builder.PrependUOffsetTRelativeSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(glows), 0)
 
 def BakedEnd(builder):
     return builder.EndObject()

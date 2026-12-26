@@ -11,9 +11,9 @@
 struct Shine {              // a draw that gives off light; cpp/render/glow's
     float* vertices;
     uint* indices;
-    RayImage* image;        // what its light is multiplied by, or null
+    uint64_t image;         // of a RayImage: what its light is multiplied by, or 0 (Metal allows no pointer to textures here)
     float* light;           // of copies that have their own: three a row, or null
-    uint* takes;            // from where its word names images and cutters
+    uint* takes;            // what draws let by (view3d/takes.h), a word each, which name images and cutters from there on
     float* rows;            // of copies: twelve a row, or null
     uint* which;            // and which child each row shows
     float own[12];          // to its body's own frame: from the mesh, or from where the rows' matrices lead
@@ -22,7 +22,7 @@ struct Shine {              // a draw that gives off light; cpp/render/glow's
     float part;             // of it that reaches others: lights_others times its opacity
     uint first, triangles;  // its triangles' numbers over all of these, row after row
     uint body, child;
-    uint take;              // what it lets by (view3d/takes.h)
+    uint draw;              // whose word that is, where `takes` is not null
     uint flags;
     uint every;             // one triangle of so many stands for them: a mesh so fine that all of them would be too many
     uint pad;
@@ -271,14 +271,15 @@ void csPieces(uint3 id: SV_DispatchThreadID) {
         const float3 v = float3(s->light[3 * f.row], s->light[3 * f.row + 1], s->light[3 * f.row + 2]);
         if (all((asuint(v) & 0x7F800000u) != 0x7F800000u)) light = (s->flags & kTurns) != 0 ? v : toLight(v);
     }
-    if (s->image != nullptr) light *= pictured(s->image, f, by.yz, length(cross(f.corner[1] - f.corner[0], f.corner[2] - f.corner[0])) / 2, wide);
+    if (s->image != 0) light *= pictured((RayImage*)s->image, f, by.yz, length(cross(f.corner[1] - f.corner[0], f.corner[2] - f.corner[0])) / 2, wide);
     if ((s->flags & kTurns) != 0) light = toLight(light);
     light *= s->part;
-    if (imaged(s->take)) {  // holes, and what an image leaves of it
+    const uint word = s->takes != nullptr ? s->takes[s->draw] : 0u;
+    if (imaged(word)) {  // holes, and what an image leaves of it
         const float3 p = vertexOf(s, f.at.x) * by.x + vertexOf(s, f.at.y) * by.y + vertexOf(s, f.at.z) * by.z;
         float3x4 placed;
         placed[0] = float4(s->own[0], s->own[1], s->own[2], s->own[3]), placed[1] = float4(s->own[4], s->own[5], s->own[6], s->own[7]), placed[2] = float4(s->own[8], s->own[9], s->own[10], s->own[11]);
-        light *= 1 - lets(takenAt(uint64_t(s->takes), s->take, f.number, by.yz, p, placed, wide));
+        light *= 1 - lets(takenAt(uint64_t(s->takes), word, f.number, by.yz, p, placed, wide));
     }
     Piece p;
     for (uint c = 0; c < 3; ++c) { const float3 v = pointBy(body.place, q[c]); p.corner[3 * c] = v.x, p.corner[3 * c + 1] = v.y, p.corner[3 * c + 2] = v.z; }

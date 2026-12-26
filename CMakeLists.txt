@@ -60,6 +60,8 @@ set(PALLADION_DIRECTORIES
   shaders/media                                     # K7
   shaders/view3d                                    # N4 3D producer (C12)
   shaders/rays                                      # C5
+  shaders/cells                                     # C5
+  shaders/glow                                      # C5
   shaders/shadows                                   # C5 shadows
   shaders/sky                                       # C5 light from all round
   shaders/light                                     # C5 lamps
