@@ -916,11 +916,18 @@ TEST_F(Materials, AShadowThatHardlyMovesIsDrawnAsOneThatStands) {
     ASSERT_NO_FATAL_FAILURE(draw(ask, out[moves]));
   }
   std::size_t edge = 0, other = 0;
-  for (std::size_t k = 0, each = out[0].at(0).size() / (kWide * kHigh); k + 2 < out[0][0].size(); k += each) {
-    const std::uint8_t *a = out[0][0].data() + k, *b = out[1].at(0).data() + k;
-    const int off = std::max({std::abs(int(a[0]) - int(b[0])), std::abs(int(a[1]) - int(b[1])), std::abs(int(a[2]) - int(b[2]))});
-    edge += a[2] > 40 && a[2] < 215, other += off > 100;
-  }
+  const std::size_t each = out[0].at(0).size() / (kWide * kHigh);
+  for (U y = 1; y + 1 < kHigh; ++y)
+    for (U x = 1; x + 1 < kWide; ++x) {
+      const std::uint8_t* b = out[1].at(0).data() + (std::size_t(y) * kWide + x) * each;
+      int least = 255;  // from what the one that stands has here or beside it
+      for (U n = 0; n < 9; ++n) {
+        const std::uint8_t* a = out[0][0].data() + (std::size_t(y + n / 3 - 1) * kWide + x + n % 3 - 1) * each;
+        least = std::min(least, std::max({std::abs(int(a[0]) - int(b[0])), std::abs(int(a[1]) - int(b[1])), std::abs(int(a[2]) - int(b[2]))}));
+        edge += n == 4 && a[2] > 40 && a[2] < 215;
+      }
+      other += least > 60;
+    }
   std::printf("[materials] %zu pixels at the edges, %zu of another colour under a shadow that hardly moves\n", edge, other);
   EXPECT_GT(edge, 40u);
   EXPECT_LE(other, 8u);
