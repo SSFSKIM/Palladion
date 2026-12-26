@@ -176,11 +176,15 @@ class Posable(Mobject):
         """The pose with all that follows from what it says for controls that it doesn't name."""
         return pose
 
+    def _spelled(self, moments: list) -> list:
+        """An act's poses at their moments with those that follow from one of them, a sigh's (`breath`)."""
+        return moments
+
     # What an act asks of it.
     def _starts(self, poses: Sequence[Pose]) -> Pose:
         """Where it stands at this line, of all that an act of these poses may move."""
         hands = {c[0] for p in poses for c, v in p.items() if c[1] == "reach" and v}
-        return self._pose_of({c for p in poses for c in p} | {c for c in self._all_said() if c[0] in hands and is_place(c[1])})
+        return self._pose_of(dict.fromkeys([*(c for p in poses for c in p), *(c for c in self._all_said() if c[0] in hands and is_place(c[1]))]))  # in one order in every run
 
     def _elsewhere(self, start: Pose, poses: Sequence[Pose]) -> Pose | None:
         """Where the script has come to the act and it stands elsewhere than at `start`: where it stands."""
@@ -286,10 +290,10 @@ class Posed(Posable, Layer):
     def _sheet(self, name) -> Sheet:
         raise NotImplementedError
 
-    @property
-    def bends_by_sheet(self) -> bool:
-        """Whether its outlines go as its sheets do to the last bit, and not about so."""
-        return True
+    def _by_itself(self, how) -> Sequence | None:
+        """None where what is bent by `how` goes as its sheet does to the last bit. What goes about so, or moves on what does, has here where it
+        comes to in all that it does: a ring of places round it, as it lies on the sheet, for each of some poses of that. Empty: nobody knows."""
+        return None
 
     def _bind(self) -> None:
         for j in self._places.values():
@@ -313,7 +317,7 @@ class Posed(Posable, Layer):
     # -- its pose ------------------------------------------------------------------------
     def get_pose(self) -> Pose:
         """The pose at this line, every control in numbers, and of the hands that are at places where these are."""
-        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1]) and "has" not in (c[1], c[1][0]) and c[1] != "level"]
+        rest, said = self.rest, [c for c in self._all_said() if is_place(c[1]) and "has" not in (c[1], c[1][0]) and c[1] not in ("level", "tip x", "tip y")]
         points = [(n, on[1]) for n, on in said if on[0] == "on"]
         places = [*said, *((n, w) for n, what in said if what == "reach" for w in ("at x", "at y")), *((n, (w, p)) for n, p in points for w in ("by x", "by y"))]
         whole = self._pose_of(dict.fromkeys((*rest, *places)))

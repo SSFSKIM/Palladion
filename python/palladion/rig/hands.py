@@ -23,6 +23,7 @@ from palladion import expr as X
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point
+from palladion.timeline.stepped import Stepped
 
 from . import holding
 from .grips import CURLS, HANDS
@@ -30,11 +31,13 @@ from .grips import GRIPS as PARTS
 from .holding import GRIP, KEEP, Hands, Steps, moved, turned
 from .places import AT_ONCE, Follow, is_place
 from .pose import Pose, depth
-from .reads import Pair, now, write
+from .reads import Pair, _script, now, write
 from .skeleton import SIDES
 
 #: Where what a hand is on is painted, in a pose's `lies`, as a number: in the hand, before all of it, behind all of it (`between`).
 LIES = {"in": 0.0, "before": 1.0, "behind": -1.0}
+#: How far from the middle of what a hand holds, as the hand has that, is what of it goes to a place.
+TIP = "tip x", "tip y"
 #: How long a hand that has taken something takes to be turned by that alone, in seconds.
 LEVEL = .18
 #: How long a hand stays with what another has just taken from it, in seconds.
@@ -67,7 +70,7 @@ class DrawnHands(Hands):
         """Says what a hand is that takes things: `girl.hand("right hand", palm=(.1, 1.6), over=thumb)`. `palm`, `fingers`, `pinch`: where in the
         picture what it holds lies in it, what it touches with its fingers' tips, and what it holds between two of them, on the figure as it was drawn;
         `{"at": cup}` puts its palm on the cup then. `over`: the parts of its drawings that lie over what it holds, a thumb, the fingers that close on it;
-        for several drawings each its own. `holds`: which of its drawings it has things in, unless a pose says one; else "hold", "fist" or "pinch", by the thing.
+        for several drawings each its own. `girl["right palm"]` is from then on where its palm is: a rope drawn to that goes where the hand has it. `holds`: which of its drawings it has things in, unless a pose says one; else "hold", "fist" or "pinch", by the thing.
         Fingers that are chains of the figure curl by the same words: `drawn` is as which of them they were drawn, and `curls` 1 where they
         curl to the left of the way they point, -1 to the right; to where the palm is unless it is given."""
         it = self._itself
@@ -87,6 +90,9 @@ class DrawnHands(Hands):
         it._grips[name] = Grip(parts, parts.get("palm"), over, holds, drawn, curls)
         it._controls.parts_of[name] = tuple(parts)
         it._unsettled = True
+        its = name.removesuffix("hand") + "palm" if name.endswith("hand") else f"{name} palm"
+        if "palm" in parts and its not in it._places and its not in it.skeleton.chains and its not in it._drawn:
+            it.mark({its: (x + parts["palm"][0], y + parts["palm"][1])}, on=name)
         return self
 
     def _way_drawn(self, name: str) -> float:
@@ -159,7 +165,7 @@ class DrawnHands(Hands):
         if not holding._ANY[0]:
             return []
         it = self._itself
-        return [(of, n) for of in sorted(holding._HELD, key=lambda h: h.nth) for n, (f, h) in enumerate(of.hands, 1) if h == name and f() is it]
+        return [(of, n) for of in holding.all_held() for n, (f, h) in enumerate(of.hands, 1) if h == name and f() is it]
 
     def _since_taken(self, name: str) -> tuple | None:
         """What a hand's turn is told against since it last took something, and how far the middle of that is from its joint, as the hand is turned."""
@@ -220,7 +226,8 @@ class DrawnHands(Hands):
             k = much * (1.0 - has)
             out = out[0] - k * (c * part[0] - s * part[1]), out[1] - k * (s * part[0] + c * part[1])
         if not (isinstance(has, float) and has == 0) and (kept := self._since_taken(name)) is not None:
-            dx, dy = self._from_scene(*self._aside(c, s, kept[1], kept[2]))
+            tip = [self._says(name, k) for k in TIP]  # a place on what it holds goes there, and not the middle of that
+            dx, dy = self._from_scene(*self._aside(c, s, *(k if isinstance(d, float) else k + d for k, d in zip(kept[1:], tip))))
             out = out[0] - has * dx, out[1] - has * dy
         return out
 
@@ -249,7 +256,13 @@ class DrawnHands(Hands):
             got = it._on_held[name, on] = it._own(Pair())
         how = of.aside(it, name)
         p = [a + b for a, b in zip(of.seen(how, on.point), turned(how[1], (*by, 0.0)))]
-        write(got.node, "value", (p[0], p[1]))
+        if any(f() is it for o in holding.rides_on(of) for f, _ in o.hands):
+            # It lies on what this figure has, and would lead the hand by the hand itself: that is where it was in the frame before (`Held._kept`).
+            if _script() is None:  # as the film begins
+                got.node.value = it._beside_now(of, name, on, of.aside_now(it, name), {})
+            got.node._stepped = Stepped(lambda dt, n=got.node, p=(p[0], p[1]): [(n, lambda s: p)], hold=True)
+        else:
+            write(got.node, "value", (p[0], p[1]))
         got.node._says_now = lambda: it._beside_now(of, name, on, of.aside_now(it, name), {})
         return self._inwards((got.node.read("value", 0), got.node.read("value", 1)), captured=False, live=True)
 
@@ -298,8 +311,11 @@ class DrawnHands(Hands):
     # -- in an act -------------------------------------------------------------------------
     def _starts(self, poses: Sequence[Pose]) -> Pose:
         hands = [("holds", c[1]) for c in self._all_said() if c[0] == "holds"] + self._of_hands(poses)
-        bare = [Pose({c: v for c, v in p.items() if not _takes(c)}, p.of, p.figure) for p in poses]
+        bare = [Pose({c: v for c, v in p.items() if not _takes(c) and c[1] != LETS}, p.of, p.figure) for p in poses]
         start = super()._starts(bare)
+        # How the hands are held that let go of something: from that they open.
+        lets = {c[0] for p in poses for c in p if _takes(c) or c[1][0] == "round"}
+        hands += [c for c in self._all_said() if c[0] in lets and isinstance(c[1], tuple) and c[1][0] in ("drawing", "along")]
         if not hands:
             return start
         more = self._pose_of(dict.fromkeys(hands))
@@ -310,24 +326,118 @@ class DrawnHands(Hands):
         base, of, figure = super()._ways_through, start.of, start.figure
         plain, takes = self._takes_apart(keys)
         has = self._in_hands(start, when)
+        takes = self._uses(plain, takes, start, has)
         fresh = self._says_all(plain, start, takes, has)
+        begins = dict(begins or {})
+        rounds = self._rounds(plain, start, takes, begins)
+        closes = self._closes(plain, takes, [], start, has, begins, rounds) if rounds and not takes and not has else {}
+        begins, fresh = begins | closes, fresh or bool(rounds)
         if not takes and not has:
-            return base({t: Pose(says, of, figure) for t, says in plain.items()} if fresh else keys, start, overlap=overlap, begins=begins, **how)
+            self._all_used()
+            return base({t: Pose(says, of, figure) for t, says in plain.items()} if fresh else keys, start, overlap=overlap, begins=begins, stops={*closes}, **how)
         given = self._given_away(takes, has, when)
-        begins = self._stays_until(plain, given, begins or {})
-        closes = self._closes(plain, takes, given, start, has, begins)
+        begins = self._stays_until(plain, given, begins)
+        closes = self._closes(plain, takes, given, start, has, begins, rounds)
         begins |= closes
         stops = {(t, hand) for t, hand, _ in takes} | {*closes}
         through = lambda plain: base({t: Pose(says, of, figure) for t, says in plain.items()}, start, overlap=overlap, begins=begins, stops=stops, **how)  # noqa: E731
         steps = self._through_hands(plain, takes, start, through, self._lateness(plain, start, overlap), when)
+        self._all_used()
         return through(plain) | steps
 
-    def _closes(self, plain: dict, takes: list, given: list, start: Mapping, has: Mapping, begins: dict) -> dict:
-        """Has a hand whose drawings or fingers can close on what it takes, or helps another hold, just before it is there, and open as it lets go, unless a
-        pose of the act says how it is held then. When these begin."""
-        out = {}
-        for hand, of, t, lets in sorted(self._on_things(plain, takes, given, has, begins), key=lambda e: e[2]):
-            if hand not in self._controls.drawings or (how := self._grip_for(hand, of)) is None:
+    def _uses(self, plain: dict, takes: list, start: Mapping, has: Mapping) -> list:
+        """Takes out of poses what of a thing in a hand goes to their places and which way that then looks, `_tips`, `{(hand, seconds): (the place on it or
+        None, an angle or None)}`. And has one hand hold what several do in one pose, the one that had it or the first: the others are on it and go with it,
+        until they let go. The takings that are left."""
+        self._tips, self._lets = {}, {(hand, t) for t, hand, what in takes if what is None}
+        for t, says in plain.items():
+            for hand in dict.fromkeys(c[0] for c in says if c[1] == "aims" or c[1][0] == "tip"):
+                on = next((c[1][1] for c in list(says) if c[0] == hand and c[1][0] == "tip" and says.pop(c) > .5), None)
+                self._tips[hand, t] = on, says.pop((hand, "aims"), None)
+                if self._tips[hand, t][1] is not None:
+                    says.setdefault((hand, "turn"), 0.0)
+        if not takes:
+            return takes
+        out, mine, on = [], dict(has), {}  # who holds what, and how the others were last on it
+        rows = lambda says, hand, of: {c: v for c, v in says.items() if c[0] == hand and c[1][0] in ("on", "by x", "by y") and c[1][1] in self._on_it(says, hand, of)}  # noqa: E731
+        for t in sorted(plain):
+            says = plain[t]
+            told = {hand: None if what is None else holding.holding(what.of) for u, hand, what in takes if u == t}
+            for of in dict.fromkeys([*mine.values(), *(o for o in told.values() if o is not None)]):
+                holder = next((h for h, o in mine.items() if o is of), None)
+                holder = holder if told.get(holder, of) is of else None
+                has_ = [h for h, o in told.items() if o is of]
+                holder = holder if holder in has_ or not has_ else has_[0]
+                for hand in self.skeleton.ends:
+                    if hand == holder or mine.get(hand) is of:
+                        continue
+                    if t == min(plain) and (was := rows(start, hand, of)) and start.get((hand, "reach")):
+                        on.setdefault((hand, of), was)
+                    if hand in has_:
+                        told.pop(hand)
+                    if says.get((hand, "reach")):
+                        if its := rows(says, hand, of):
+                            on[hand, of] = its
+                        elif (hand in has_ or (hand, t) in self._lets) and (hand, of) in on:  # both say where the thing goes
+                            plain[t] = says = {c: v for c, v in says.items() if not (c[0] == hand and c[1] in ("at x", "at y"))} | on[hand, of]
+                        else:
+                            on.pop((hand, of), None)
+            out += [(u, hand, what) for u, hand, what in takes if u == t and hand in told]
+            for hand, of in told.items():
+                mine = {h: o for h, o in mine.items() if h != hand and o is not of} | ({} if of is None else {hand: of})
+        return out
+
+    def _all_used(self) -> None:
+        for (hand, t), _ in self._tips.items():
+            raise ValueError(f"{hand!r}: `with` a place on a thing, and `aims`, are said of what the hand holds, and at {t:g} s it holds nothing yet: say them in a pose after "
+                             "the one that takes it")
+
+    def _rounds(self, plain: dict, start: Mapping, takes: list, begins: dict) -> list:
+        """Has a hand that a pose puts round something be round it until a pose says another thing or None, or it takes something, and says when that begins
+        and ends. `[(hand, the thing, when it is there, when it leaves it)]`, before the act's first second for what it was round already."""
+        out = []
+        for hand in dict.fromkeys(c[0] for says in (start, *plain.values()) for c in says if c[1][0] == "round"):
+            it = next((c[1][1] for c, v in start.items() if c[0] == hand and c[1][0] == "round" and v > .5), None)
+            since, last = -1.0, 0.0
+            for t in sorted(plain):
+                said = [c for c in plain[t] if c[0] == hand and c[1][0] == "round"]
+                to = next((c[1][1] for c in said if plain[t][c] > .5), None) if said else it
+                if not said and isinstance(it, holding.Hold) and (hand, "reach") in plain[t]:
+                    to = None  # it had hold of that for as long as it was there
+                for c in said:
+                    del plain[t][c]
+                if not said and any(u == t and h == hand and what is not None for u, h, what in takes):
+                    to = None
+                if to != it:
+                    if it is not None:
+                        lets = t if to is None else max(last, t - LEAVES)
+                        out.append((hand, it, since, lets))
+                        if to is not None:
+                            begins.setdefault((t, hand), lets)
+                    it, since = to, t
+                last = t if (hand, "reach") in plain[t] else last
+            if it is not None and (since >= 0 or out):
+                out.append((hand, it, since, math.inf))
+        for hand, what, t, lets in out:
+            c = hand, ("round", what)
+            if t >= 0:
+                plain[t][c], begins[t, c] = 1.0, max(t - CLOSES, 0.0)
+            if lets < math.inf:
+                plain.setdefault(lets + CLOSES, {})[c], begins[lets + CLOSES, c] = 0.0, lets
+        return out
+
+    def _closes(self, plain: dict, takes: list, given: list, start: Mapping, has: Mapping, begins: dict, rounds: list = ()) -> dict:
+        """Has a hand whose drawings or fingers can close on what it takes or comes to be `round`, or helps another hold, just before it is there, and open as
+        it lets go, unless a pose of the act says how it is held then. When these begin."""
+        out, them = {}, [(hand, of, t, lets, False) for hand, of, t, lets in self._on_things(plain, takes, given, has, begins)]
+        for hand, of, t, lets, along in sorted([*them, *((hand, what, t, lets, True) for hand, what, t, lets in rounds)], key=lambda e: e[2]):
+            if hand not in self._controls.drawings or (how := self._grip_for(hand, of, along)) is None:
+                continue
+            if t < 0:  # it has been closed since before the act
+                if lets < math.inf and all(abs(start.get(c, self._at_rest(c)) - v) < 1e-9 for c, v in how.items()) and not any(
+                        c in says for u, says in plain.items() if u <= lets + CLOSES for c in how):
+                    plain.setdefault(lets + CLOSES, {}).update({c: self._at_rest(c) for c in how})
+                    out |= {(lets + CLOSES, c): lets for c in how}
                 continue
             said = sorted(u for u, says in plain.items() if any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] in ("drawing", "along") for c in says))
             before = max((u for u in said if u <= t), default=None)
@@ -348,6 +458,9 @@ class DrawnHands(Hands):
             if what is not None:
                 ends = [u for u, h, _ in takes if h == hand and u > t] + [u for h, u in given if h == hand and u > t]
                 out.append((hand, holding.held(what.of), t, min(ends, default=math.inf)))
+        for hand, of in has.items():
+            if ends := [u for u, h, _ in takes if h == hand] + [u for h, u in given if h == hand]:
+                out.append((hand, of, -1.0, min(ends)))
         for hand in dict.fromkeys(c[0] for says in plain.values() for c in says if c[1] == "reach"):
             helps, last = None, 0.0
             for t in sorted(u for u, says in plain.items() if (hand, "reach") in says):
@@ -369,8 +482,9 @@ class DrawnHands(Hands):
                 out.append((hand, *helps, math.inf))
         return out
 
-    def _grip_for(self, hand: str, of) -> dict | None:
-        """How a hand is held that has a thing, as controls, by how large that is beside the hand."""
+    def _grip_for(self, hand: str, of, along=False) -> dict | None:
+        """How a hand is held that has a thing, as controls, by how large that is beside the hand. `along`: that it is `round`, which may be long whatever its
+        size says, a wheel by its rim."""
         names, grip = self._controls.drawings[hand], self._grips.get(hand, Grip())
         name, much = grip.holds, 1.0
         if hand in self._controls.rows and name is None:
@@ -378,6 +492,8 @@ class DrawnHands(Hands):
         if name is None:
             long = self._hand_long(hand) * self._size()
             thin, wide = (min(of.box), max(of.box)) if of.box else (.5 * long, .5 * long)
+            if along and wide > 2.0 * long:
+                thin = 0.0
             kind = "small" if wide < .4 * long else "stick" if thin < .3 * long and wide > 3 * thin else "thing"
             name = next((n for n in HOLDS[kind] if n in names), None)
             if name is None:
@@ -420,6 +536,7 @@ class DrawnHands(Hands):
             holds.setdefault(hand, []).append((t, what is not None))
         for hand in mine:
             said = {c[1] for says in (start, *plain.values()) for c in says if c[0] == hand and (c[1] in ("points", "lies") or isinstance(c[1], tuple) and c[1][0] == "with")}
+            said |= {"points" for (h, _), (_, way) in self._tips.items() if h == hand and way is not None}
             has_ = holds.get(hand) or start.get((hand, "level")) or start.get((hand, "has"))
             if not said and not has_:
                 continue
@@ -485,6 +602,40 @@ class DrawnHands(Hands):
         if after >= 0:
             then = min((t for t in plain if t > after and (hand, "reach") in plain[t]), default=math.inf)
             plain.setdefault(after + min(LEVEL, .5 * (then - after)) if after else 0.0, {})[hand, "level"] = 1.0
+        self._tipped(plain, hand, of, start, after, until, holding.pose(lies))
+
+    def _tipped(self, plain: dict, hand: str, of, start: Mapping, after: float, until: float, lies: tuple) -> None:
+        """Has them say what of the thing is put at their places, a place on it for as long as no pose names a part of the hand or lets go, and how the hand is
+        turned where that is to look some way."""
+        tips = {t: self._tips.pop((hand, t)) for h, t in list(self._tips) if h == hand and after < t <= until}
+        tip = [start.get((hand, k), 0.0) if after < 0 else 0.0 for k in TIP]
+        points = {k: start.get((hand, k), 0.0) if after < 0 else 0.0 for k in ("points", "way")}  # which it goes on doing until a pose says otherwise
+        if not tips and not any(tip):
+            return
+        for t in sorted(t for t in plain if after < t <= until):
+            says, (on, way) = plain[t], tips.get(t, (None, None))
+            ends = on is None and ((hand, t) in self._lets or (hand, ("with", "wrist")) in says)
+            if on is not None:
+                tip = [float(a - b) for a, b in zip(holding.moved(lies, on.on(of)), holding.moved(lies, of.middle()))][:2]
+            elif ends:
+                tip = [0.0, 0.0]
+            if way is not None and math.hypot(*tip) < 1e-9:
+                raise ValueError(f"{hand!r}: `aims` is the way from the middle of what it holds to a place on that, so say which: `\"with\"` a point of the scene on it as it is now, "
+                                 "or a part of it")
+            if (hand, "reach") in says or on is not None or ends:
+                says |= dict(zip(((hand, k) for k in TIP), tip))
+                if after >= 0:
+                    plain[after].setdefault((hand, TIP[0]), tip[0]), plain[after].setdefault((hand, TIP[1]), tip[1])  # it takes it by the middle all the same
+            if way is not None:
+                points = {"points": 1.0, "way": way - math.atan2(tip[1], tip[0]) + self._way_drawn(hand)}
+                says |= {(hand, k): v for k, v in points.items()}
+            elif (hand, "points") in says:
+                points = {k: says.get((hand, k), v) for k, v in points.items()}
+            elif points["points"] and (ends or on is not None):
+                says[hand, "points"] = points["points"] = 0.0
+            elif points["points"] and (hand, "reach") in says:
+                says |= {(hand, k): v for k, v in points.items()}
+        self._turns_shortly(plain, start, hand)
 
     def _value_of(self, way, t):
         return way.at(t) if isinstance(way, Steps) else super()._value_of(way, t)
@@ -494,12 +645,16 @@ class DrawnHands(Hands):
         if takes and is_view(self):
             raise NotImplementedError(f"{self._itself!r}: in an `.animate` a hand takes nothing and lets nothing go: say `holds` in an act, `P.Act(figure, {{.8: {{{takes[0][1]!r}: ...}}}})`")
         has = self._in_hands(self._all_said())
-        start = self._starts([pose]) if takes or has or any(c[1] in ("points", "lies", "level", "has") or c[1][0] == "with" for c in (*pose, *self._all_said()) if c[0] != "holds") else None
+        takes = self._uses(plain, takes, self._starts([pose]) if takes else {}, has)
+        start = self._starts([pose]) if takes or has or any(c[1] in ("points", "lies", "level", "has") or c[1][0] in ("with", "round") for c in (*pose, *self._all_said()) if c[0] != "holds") else None
         if start is None:
+            self._all_used()
             return super()._placed_whole(pose)
         self._says_all(plain, start, takes, has)
-        self._closes(plain, takes, [], start, has, {})
+        self._closes(plain, takes, [], start, has, {}, self._rounds(plain, start, takes, {}))
+        plain = {0.0: {c: v for t in sorted(plain) for c, v in plain[t].items()}}
         steps = self._through_hands(plain, takes, start, lambda plain: self._at_once_through(plain, start), lambda hand, t: 0.0) if takes or has else {}
+        self._all_used()
         return {**super()._placed_whole(Pose(plain[0.0], pose.of, pose.figure)), **{c: float(w.values[-1]) for c, w in steps.items()}}
 
     def _at_once_through(self, plain: Mapping, start: Pose) -> dict:
@@ -574,6 +729,10 @@ def _above(skeleton, joint: str) -> list[str]:
 
 def _of(shape: Mapping, finger: str, i: int) -> float:
     return shape[finger][i]
+
+
+#: What a pose says that has a hand let go of what it is round.
+LETS = "round", None
 
 
 def _takes(c) -> bool:

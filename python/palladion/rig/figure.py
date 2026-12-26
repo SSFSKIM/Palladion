@@ -27,6 +27,7 @@ from palladion.timeline.stepped import Stepped
 
 from . import holding
 from .bend import TOLERANCE, Marks, bendables, widths_cut
+from .breath import Breathes
 from .chain import Chain
 from .drawn import Drawings
 from .gaze import GAZE
@@ -45,7 +46,7 @@ from .sheet import Sheet, in_reach
 from .skeleton import SIDES, Moves, Placed, Reach, Skeleton, _cos, _list, _sin, hanging
 from .skin import Added
 from .spring import Spring, following
-from .stance import answer
+from .stance import answer, filled
 from .trunk import Trunk, _up_from
 from .walk import Limbs, Sole
 
@@ -55,7 +56,7 @@ END = .25
 HINGES, NEAR = ("elbow", "knee"), .3
 
 
-class Rig(DrawnHands, Sees):
+class Rig(DrawnHands, Breathes, Sees):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -575,13 +576,16 @@ class Rig(DrawnHands, Sees):
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
         s, posed = self.skeleton, {c: read(v) for c, v in self._said.items() if c[0] in self.skeleton.rest}
         pose, own, row = Moves.said(posed), Moves(), None
-        if self._steps or self.alive and self._stands_alive():
+        told = self._directed()
+        if self._steps or (self.alive or told) and self._stands_alive():
             limbs = self.limbs
-            if self.alive and self._breath is None:
-                self._breath = tuple(self._own(by_itself(v, 0.0)) for v in (X.time(), self.alive))
-            clock, much = map(read, self._breath) if self.alive else (None, 0.0)
+            if (self.alive or told) and self._breath is None:
+                self._breath = tuple(self._own(by_itself(v, 0.0)) for v in (X.time(), self.alive or 1.0))
+            clock, much, full = self._breathes(*self._breath) if told else (*(map(read, self._breath) if self.alive else (None, 0.0)), None)
             row = limbs.still() | {n: read(v) for n, v in self._steps.items()}
             own = limbs.said(row, alive=clock, much=much)
+            if full is not None and limbs.back:
+                own = own + filled(s, full, back=limbs.back, arms=limbs.arm_chains)
         if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
             own = own + answer(self.skeleton, (pose + own).turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
         out = pose + own

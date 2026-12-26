@@ -179,7 +179,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             from .view import emit
 
             emit(scene, compiler)
-            if "palladion.figures.stage" in sys.modules:
+            if (stage := sys.modules.get("palladion.figures.stage")) is not None and any(isinstance(f, stage.Figure) for f in stage.holding._FIGURES):
                 from palladion.figures import glints
 
                 glints.settle(core)  # by the camera and the lamps as they are now
@@ -661,6 +661,7 @@ class Compiler(PresenceMixin):
             constant_points.check(self)  # the live reads of points served as constant geometry (V3)
             self._settle_forms()
             self._check_conditioning()
+            self.still_order()
             self._stand()
             own_time.lower(self)  # what stands on the layer itself is outside its time
             self.trackers()
@@ -795,6 +796,8 @@ class Compiler(PresenceMixin):
             from palladion.rig import holding
 
             holding.place(self)
+        if (between := sys.modules.get("palladion.rig.between")) is not None and between.ROUND[0]:
+            between.place_round(self.core)
         place(self)
 
     def _root_children(self) -> tuple[list, set]:

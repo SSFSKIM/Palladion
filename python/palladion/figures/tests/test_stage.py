@@ -9,6 +9,7 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.figures import stage, vrm
 from palladion.figures.words import HANDS
 from palladion.rig.reads import current_value, now
+from palladion.rig.tests.test_figure import girl as drawn_girl
 from palladion.rig.tests.test_figure import values
 
 from .test_figures import small
@@ -151,6 +152,25 @@ def test_hands_take_carry_put_down_and_hand_over(file, pld_ir, tmp_path):  # noq
     assert np.allclose(at[:12], home) and np.allclose(at[round(1.45 * FPS)], raised, atol=2e-3)
     assert np.allclose(at[round(2.4 * FPS)], there, atol=2e-3)
     assert np.allclose(at[-1], (-.2, -.67, 1.2), atol=2e-3)
+
+
+def test_a_solid_figure_and_a_drawn_one_hand_a_thing_to_each_other(file, pld_ir, tmp_path):  # noqa: F811
+    """The solid one stands before the picture that the other is drawn in; the thing goes from hand to hand and back, and is put down."""
+    s, solid, drawn = P.Scene(fps=FPS), P.Figure(file, alive=0), drawn_girl()
+    solid.rotate(-np.pi / 2, axis=(1, 0, 0), about_point=(0, 0, 0)).shift((-.9, 0, 0))
+    drawn.scale(.35, about_point=P.ORIGIN).shift((.08, .25, 0))
+    cup = P.Box(.05, .08, .05, key="cup").move_to((-1.1, 1.15, .35))
+    s.add(drawn, solid, cup)
+    mid, near, end = (-.62, 1.15, .4), (-.2, 1.1), (-.6, 1.1, .4)
+    R = "right hand"
+    s.play(P.Act(solid, {.6: {R: {"at": cup, "with": "wrist", "holds": cup}}, 1.2: {R: {"at": mid}}, 2.3: {R: {"at": "right side"}}}),
+           P.Act(drawn, {1.8: {R: {"at": cup, "holds": cup}}, 2.6: {R: {"at": near}}}))
+    assert np.allclose(cup.get_center()[:2], near, atol=2e-3)
+    s.play(P.Act(drawn, {.6: {R: {"at": mid[:2]}}, 1.6: {R: {"at": None}}}), P.Act(solid, {1.1: {"left hand": {"at": cup, "with": "wrist", "holds": cup}}, 2: {"left hand": {"at": end, "holds": None}}}))
+    s.wait(.2)
+    assert [(f() is solid, h) for f, h in cup.__dict__["_lent"].hands] == [(True, R), (False, R), (True, "left hand")]
+    at = np.array([[float.fromhex(v) for v in r["cup"]["world"][12:15]] for r in values(s, tmp_path, pld_ir)])
+    assert np.linalg.norm(np.diff(at, axis=0), axis=1).max() < .14 and np.allclose(at[-1], end, atol=3e-3)
 
 
 def test_a_second_hand_goes_with_what_the_first_holds_and_both_tilt_it(file, pld_ir, tmp_path):  # noqa: F811

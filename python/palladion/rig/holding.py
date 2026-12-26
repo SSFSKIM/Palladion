@@ -77,6 +77,36 @@ class Thing:
     def __repr__(self) -> str:
         return repr(self.of)
 
+    @property
+    def box(self) -> tuple | None:
+        return _box(self.of)
+
+
+class Hold(Thing):
+    """What a hand is closed on for as long as it is there (`{"at": rail, "hold": 1}`)."""
+
+
+class Spot:
+    """A place on what a hand holds: a part of that, or a point of the scene on it as it is at the line of the script where it is asked."""
+
+    def __init__(self, at):
+        from palladion.mobject.values import as_point, fold
+
+        self.at = at.__dict__.get("_real", at) if hasattr(at, "live") else tuple(fold(v) for v in as_point(at, "with"))
+        self._by = tuple(id(v) if isinstance(v, X.Expr) else v for v in self.at) if isinstance(self.at, tuple) else id(self.at)
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Spot) and other._by == self._by
+
+    def __hash__(self) -> int:
+        return hash(self._by)
+
+    def on(self, of: "Held") -> np.ndarray:
+        """Where on the thing that is, in the thing's own place."""
+        if not isinstance(self.at, tuple) and held(self.at) is of:
+            return of.own(self.at.get_center)
+        return np.array(moved(back(of.now()), tuple(now(self.at if isinstance(self.at, tuple) else self.at.get_center(), "a place on a thing").tolist())))
+
 
 PLAY = 1000.0  # the takings of a play are numbered from this times its place in the script on, by their seconds
 
@@ -490,7 +520,7 @@ class Hands:
         out, has = [], dict(has)
         rows = [(t, 1, hand, None if what is None else holding(what.of)) for t, hand, what in takes]
         if when is not None and when.play is not None:
-            for of in {*has.values(), *(of for *_, of in rows if of is not None)}:
+            for of in dict.fromkeys([*has.values(), *(of for *_, of in rows if of is not None)]):
                 rows += [(when.own(w.seconds(t)), 0, None, of) for w, said in of.meant.items() if w is not when and w.play == when.play for f, _, t in said if f() is not self._itself]
         for t, _, hand, of in sorted(rows, key=lambda e: e[:2]):
             out += [(h, t) for h, o in has.items() if o is of and h != hand and of is not None]
@@ -662,13 +692,31 @@ def held(thing) -> Held | None:
 
 def of_point(point) -> Held | None:
     """What is known of the thing, some hand's now or then, that a point goes with."""
-    if not _ANY[0]:
-        return None
-    for e in X.leaves(*(v for v in point if isinstance(v, X.Expr))):
+    return next(_gone_with(point), None) if _ANY[0] else None
+
+
+def _gone_with(values):
+    for e in X.leaves(*(v for v in values if isinstance(v, X.Expr))):
         t = e.owner if e.op == X.Op.Read else None
         if t is not None and t.channel != "property" and (h := getattr(t, "group", None) or getattr(t.node, "_palladion_owner", None)) is not None and (got := held(h)) is not None:
-            return got
-    return None
+            yield got
+
+
+def all_held() -> list[Held]:
+    """All that hands have now or then, in the order in which the scripts came to it."""
+    return sorted(_HELD, key=lambda h: h.nth)
+
+
+def rides_on(of: Held) -> list[Held]:
+    """The things that hands have now or then by which the own place of one goes: the tray that a cup stands on."""
+    out, found = [of], [of]
+    while found:
+        thing = found.pop().thing()
+        said = [e for h in thing.get_family() if h.node is not None for _, es in h.node.authored_exprs() for e in es]
+        for other in _gone_with(said):
+            if all(other is not o for o in out):
+                out.append(other), found.append(other)
+    return out[1:]
 
 
 def holding(thing) -> Held:

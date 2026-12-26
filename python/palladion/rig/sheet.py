@@ -80,6 +80,11 @@ class Nets:
         return self._of[key][0]
 
 
+def changes(node) -> bool:
+    """Whether a path ever has another outline than the one it was given, in its own coordinates: it bends, or is drawn anew."""
+    return isinstance(getattr(node, "points", None), tuple) or node.clips("geometry")
+
+
 @dataclass
 class Lying:
     """A path of a figure as that was drawn: `M`, `t` take its coordinates to the figure's, and `verbs`, `points` are its outline in
@@ -332,4 +337,4 @@ def in_reach(marks: Marks) -> list[np.ndarray]:
     return [np.eye(len(marks))[k][:, None] * (np.array(way) * marks.spread / 4) for k in range(len(marks)) for way in ((1, 0), (0, 1))]
 
 
-__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "bring", "cuts", "in_reach", "lying", "ride", "settle", "spread"]
+__all__ = ["Lying", "Nets", "Sheet", "Ways", "at_rest", "bring", "changes", "cuts", "in_reach", "lying", "ride", "settle", "spread"]

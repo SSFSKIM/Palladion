@@ -992,6 +992,9 @@ class ScriptState:
         self._publish(settled, None, clock)
         self._acting = (), None
         self._answers.clear()
+        for leaf in acting:
+            if (then := getattr(leaf.item, "_has_played", None)) is not None:
+                then()
 
     def _clocked(self, play, order):
         """The order of a play that knows its second of the scene too, where something in it is `.at` one."""

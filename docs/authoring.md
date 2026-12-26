@@ -902,13 +902,37 @@ P.run(scene)
 - **`girl["right hand"]`** is a point: read it, turn it (`.animate.set_angle`), follow it, put another thing on it. `.reach(point)` puts a hand or a foot there and keeps it there, `.release()` lets go. In a pose, `{"right hand": {"at": "mouth"}}` is a hand at a place, and `{"right hand": {"at": boy["left hand"]}}` one that stays on another figure's. Its `turn` there is told against the forearm, `{"at": "mouth", "turn": 20*D}`.
 - `{"right arm": {"stretch": .7}}` in a pose is an arm that comes towards us: its bones are that long.
 - **Put a figure together in any order**: a part stays where it is seen and goes with the figure from there, one that was moved, posed or goes by a value too.
-- `alive=1` lets her breathe and shift her weight by herself.
+- `alive=1` lets her breathe and shift her weight by herself. **How she breathes** is said in poses: `{"breath": "slow"}`, `"quick"`, `"shallow"`, `"heavy"` or `"held"` from then on, until `"usual"`; and once, at a moment of an act, `{1.4: {"breath": "sigh"}}`, `"gasp"` or `"deep"`, or less of one, `{"sigh": .5}`. In numbers, `{"every": 2, "much": 1.5}`: seconds a breath, and how deep.
 - What hangs comes after: `loose={"tail": P.Spring(1.7, .25)}` for a chain, a braid, a sash. `P.Spring(2, .3).follow(x.value)` is the same for anything else.
 - **`P.Drawings({"open": hand, "fist": fist})`** is several drawings of one part, shown one at a time or, where they have the same paths, blended: `on="right hand"`, then `{"right hand": "fist"}` in a pose. Draw a hand `"relaxed"` first and a `"fist"` beside it: a run, a march and a stomp close it by themselves (`fist=0` leaves it open), and a pose that says `"open"` goes over that. `P.Drawings(..., along="turn")` is one value along a row of views, `P.Drawings("art/splash/*.png", height=2.4)` a row of files. `marks=` names the same places in each, by which one bends toward the next.
 - **`P.Face(head, eyes=..., brows=..., mouth=...)`** is a head that turns and a face that acts, on places you read off the drawing: `P.Act(face, {.2: {"surprised": 1, "nod": 5*D}, 1.4: "happy"})`.
 - **She looks at things**: `{"gaze": {"at": bird, "head": .3}}` in a pose, of a face or of a figure that wears one, at a point, a place by its name or an object, which she then follows. The eyes are there in two or three frames and the head comes after, `head` of the way, the eyes giving back what it takes on. She goes on looking until another pose says a gaze; `{"gaze": None}` ends it. By itself it is `face.animate.look_at(bird)`. `{"look": (.2, 0)}` moves the irises by themselves, 1 being the edge of the eye: for a last correction, not to aim.
 - **A face is still between its changes.** Lids take .16 seconds, brows .3, a mouth .4, a head .6, just before the pose's moment, but a turn that goes on through a pose doesn't stop there. `within={"brows": .1}` changes one of these, `within=float("inf")` has it move all the time.
 - **`overlap={"eyes": -.1, "mouth": .06}`**: the eyes a tenth of a second before the rest, the mouth after.
+
+### Things in drawn hands
+
+They are taken, carried, handed over and put down in the words of solid figures. Say once where a hand has things, as places in the picture, and which part of its drawing lies over them:
+
+```python
+smith.hand("right hand", palm=(2.1, 1.4), over={"fist": fingers, "hold": thumb})                  # a part for each of its drawings, or one for all
+
+scene.play(P.Act(smith, {.8: {"right hand": {"at": mug, "holds": mug}},                           # closes on it as it comes
+                         1.6: {"right hand": {"at": "mouth", "with": rim, "turn": 40*D}},         # the mug's rim goes to the mouth, tipped
+                         2.8: {"right hand": {"at": offered, "turn": 0}}, 4.4: {"right hand": {"at": None}}}),
+           P.Act(boy, {3.6: {"right hand": {"at": mug, "holds": mug}},                            # and it is the boy's
+                       4.6: {"right hand": {"at": table_top, "holds": None}}, 5.2: {"right hand": {"at": None}}}))
+```
+
+- **While a hand holds a thing, `at` says where the thing goes**, level as it was taken; `turn` tips it. What stands on it goes along: a mug on a tray may be taken from it by any hand and put back. Move nothing by hand at the same time, and put things down with `"holds": None` before the hand goes elsewhere.
+- **`"with": tip`**, a point on the thing as it is now or a part of it, has that go to the places instead of the thing's middle: a pen's point, a cup's rim. `"aims": "down"` is the way from the middle to it. Both last until `"with": "palm"` or `"holds": None`.
+- **Two hands:** `{"right hand": {"at": tray, "by": (-.5, 0), "holds": tray}, "left hand": {"at": tray, "by": (.5, 0), "holds": tray}}`; say it of both wherever it goes, or send only the first and leave the other where it is on it.
+- **From one to another, drawn or solid:** the taker says `"holds"`, the giver nothing; a giver waits until it is taken.
+- **A hand closes and opens by itself**, on its drawings `"hold"`, `"fist"` or `"pinch"` by the size of the thing, or with fingers that are chains; `hand(..., holds="hold")` or the pose itself, `{"at": mug, "holds": mug, "fist": 1}`, says which.
+- **`"round": rope`** closes a hand round what it doesn't carry, a rope, a rail, a rein, until `"round": None`; the palm goes behind it and the fingers before it. A rope drawn to `smith["right palm"].live.get_center()` goes where the hand has it. `{"at": rail, "hold": 1}` is the same for as long as the hand is there.
+- **Which way a hand points:** `"fingers": "up"`, `"forward"`, `{"down": 1, "in": .3}`, whatever its forearm does. `"with": "fingers"` or `"pinch"` puts these on the place and not the palm, once `hand(fingers=, pinch=)` has said where they are.
+- **What lies before what:** a thing in a hand is painted over the palm and under the parts of `over=`. `"lies": "before"` or `"behind"` puts it before or behind the whole hand. `sword.set_order(in_front_of=girl["body"])` puts a thing between any two parts of a figure, at any moment, and `sword.set_order()` back where it was.
+- A `ReachWarning` names the hand, the second and how far it stops short. Lean the figure (`"chest"`, `{"hips": {"shift": ...}}`) or bring the thing nearer.
 
 ### Your own drawings, traced or painted
 
@@ -1379,7 +1403,7 @@ P.ShaderMaterial("look.slang", "Hatched", lamps=sun, ink="#2b2a33", paper="#f4ec
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |
 | **On screen** | |
-| lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |
+| lay one thing over another | `z_index=1`, `.set_z_index(-1)`, `.set_order("front")` or `"back"`, `.set_order(in_front_of=other)` or `behind=`, at any moment; else what comes on later lies on top, and what comes back lies under what still lies over it |
 | show something at once | `scene.add(mob)` between plays, `P.Add(mob)` in one |
 | hide a thing, and show it or a part of it again | `eq.set_opacity(0)`, then `eq[0].animate.set_opacity(1)`; a shape made without a fill stays an outline, until `set_fill(opacity=1)` |
 | fade by a value | `dot.set_opacity(v.value)`, then animate `v`; a play that sets the opacity itself holds only while it plays |

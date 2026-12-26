@@ -65,10 +65,13 @@ class _Number:
         return {self._IT: self.value}
 
     def _starts(self, poses) -> Pose:
-        return self._pose_of({c for p in poses for c in p})
+        return self._pose_of(dict.fromkeys(c for p in poses for c in p))
 
     def _elsewhere(self, start: Pose, poses) -> None:
         return None
+
+    def _spelled(self, moments: list) -> list:
+        return moments
 
     def _ways_through(self, keys, start, **how) -> dict:
         return act(keys, start, **how)
@@ -261,7 +264,7 @@ class Act(Animation):
         # Where its hands are now goes into the ways themselves: another act, made before this one or after it, may have put them on points
         # that this one's poses don't name, and they come from those.
         hands = {c[0] for c in self._start if c[1] == "reach"}
-        if places := {c for c in said if is_place(c[1]) and c[0] in hands}:
+        if places := [c for c in said if is_place(c[1]) and c[0] in hands]:
             stand = self._rig._pose_of(places)
             if any(abs(v - self._start.get(c, 0.0)) > 1e-12 for c, v in stand.items()):
                 self._goes_from(Pose({**self._start, **stand}, self._start.of, self._start.figure), state)
@@ -269,6 +272,16 @@ class Act(Animation):
         self._off = {c: v - self._start.get(c, 0.0) for c, v in at.items() if abs(v - self._start.get(c, 0.0)) > 1e-12}
         self._take({c for c in self._stay if c in self._off})
         self.__dict__["_known"] = True
+        from .misses import misses
+
+        self.__dict__["_short"] = misses(self)
+
+    def _has_played(self) -> None:
+        """The script has come past the play that the act is in: a hand that stopped short as all else was before is said to if it does as all is now."""
+        if short := self.__dict__.pop("_short", None):
+            from .misses import misses, warn
+
+            warn(self, misses(self, short))
 
     def _goes_from(self, stand: Pose, state) -> None:
         """Its ways from where the figure stands as it begins, elsewhere than when it was made: they may take longer. The act is as long as they take
@@ -430,7 +443,7 @@ def _said(rig, poses, fps: float) -> list[_Said]:
                 raise
             out.append(_Said(t + float(gone / fps) if gone else t, p, begins, float(frames / fps), n))
             gone += frames
-    return out
+    return rig._spelled(out)
 
 
 def _until_the_next(them: list) -> list[tuple]:
