@@ -46,6 +46,8 @@ _WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "
 _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
                     fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light, fb.NodeKind.Density,
                     fb.NodeKind.Tracker))
+_DRAWS_NOTHING = frozenset((fb.NodeKind.Camera, fb.NodeKind.Light, fb.NodeKind.Tracker))  # of those
+NO_LENS = 'Solids have no lens yet: put a picture that is soft already behind them, `P.Box(16, .1, 9, color=P.ImagePaint("soft.png"))`'
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 _LEAST = .02  # of an object's own size: under it a blur gets smaller with it, for a picture has some size
 _DRAWS = 8
@@ -660,6 +662,8 @@ def _refuse(h, kind: str) -> None:
                          f"in a `P.Layer(...)`, which has one, or say it of each member")
     if h.node.KIND in _SOLID:
         if kind != "glow" or h.node.KIND != fb.NodeKind.Surface:
+            if kind == "blur" and h.node.KIND not in _DRAWS_NOTHING:
+                raise NotImplementedError(f"{h!r}: a blur is of what is drawn in 2D. {NO_LENS}")
             raise NotImplementedError(f"{h!r}: a {kind} is of what is drawn in 2D")
         from palladion.three_d.air import refuse_glow
 
