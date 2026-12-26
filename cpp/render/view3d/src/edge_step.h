@@ -13,12 +13,12 @@
 //      samples that see it, or of the nearest that does;
 //   4. "shade" shades the surfaces that are narrower than a pixel at their own places, for the samples meet such a one at one
 //      height or pass it by;
-//   5. "store" stores the pixel as the resolve does: four parts, each first of the surface that its sample sees, which add
-//      up to the areas.
+//   5. "store" stores the mean of the areas as the pixel's, and leaves its samples what they see (edges_store.slang).
 //
 // Nothing else is lit or shaded again, but what no sample near sees, so the passes are the same for every kind of view: they
-// read its triangles, and which of them its samples see at which depth, and work on what it has stored. What is folded over the
-// samples later lies over the parts as over any pixel's. For a lens (lens.h), which looks a view's pixels up one by one, a cleaned
+// read its triangles, and which of them its samples see at which depth, and work on what it has stored. What a later pass folds
+// over the samples, glass and cards, lets the areas' mean through as it does the samples, unless it ends in the pixel: then the pixel is as
+// four samples have it (resolve_pixel.slang, areasBehind). For a lens (lens.h), which looks a view's pixels up one by one, a cleaned
 // pixel's record goes on with its surfaces, each with its light, its share and its depth (shaders/view3d/edge_surfaces.slang).
 //
 // A frame that differs nowhere pays the first two alone. The pools are sized as a view's others are: a frame that needs more is

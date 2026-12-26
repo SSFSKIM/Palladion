@@ -412,12 +412,12 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
 }
 
 namespace {
-// How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it a picture has them
-// by area. A video has not: on an L4 at 1080p areas take .5 to .9 ms of a frame, where the rest takes 1.3 to 2.2, and every edge 1.1 to 1.5.
+// How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it a picture that is
+// itself the product, one of a master preset, has them by area, and one drawn to look at a film shows what the film does. A video has not: on an L4 at 1080p areas take .5 to .9 ms of a frame, where the rest takes 1.3 to 2.2, and every edge 1.1 to 1.5.
 // There those kinds are left out, and none of their kernels made.
 void set_edges(schema::PresetT& p, const W::RenderSettings* s, bool video) {
   const std::string asked = s && s->edges() ? s->edges()->str() : "";
-  ir::Edges edges = video ? ir::Edges::samples : finished(s) ? ir::Edges::every : ir::Edges::areas;
+  ir::Edges edges = !video && finished(s) ? ir::Edges::every : ir::Edges::samples;
   if (!asked.empty()) {
     const ir::EdgesName* const named = ir::edges_of(asked);
     if (!named) throw JobError("no edges \"" + asked.substr(0, 40) + "\": " + std::string(ir::kEdgesNames));
