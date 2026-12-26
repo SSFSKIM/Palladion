@@ -2655,6 +2655,7 @@ class CutterPlace(Group):
 
 
 _SURFACE_ALONE = frozenset(("maps", "cut", "whole", "uvs", "uvs2", "tangents", "values", "colors", "body", "closed", "skin", "double_sided",
+                            "shuts", "closed_box", "sides_stated",
                             "color_by", "color_scale", "lines", "casts_shadows", "components", "samples", "u_range", "v_range"))
 
 
