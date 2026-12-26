@@ -233,18 +233,16 @@ uint4 formAt(uint* table, uint4* places, Row row, PixelPlace place, uint4 under)
     // Back through the net to the output's pixels.
     const float det = p.turn.x * p.turn.w - p.turn.y * p.turn.z, size = abs(det);
     // On a plane a pixel of the output covers so much of the drawing's frame, and so much of that of the strokes' picture. A shadow's
-    // edge is no harder than the pixel is wide (form.cpp has that of the frame's pixel), up to PLANE_MOST of the frame's: `hard`, its
-    // softness as it is laid out over that.
-    float covers = 1.0f, spans = size, hard = 1.0f;
+    // edge, of which `edge_pixel` lies in the pixel, is no narrower than that: `hard` is its softness as form.cpp has it over that which
+    // it needs there, for a pixel as large as PLANE_MOST by PLANE_MOST of the frame's at most.
+    float covers = 1.0f, spans = size, hard = 1.0f, edge_pixel = asfloat(w[FORM_CAST_PIXEL]);
     if (LEANS(place)) {
         const float4 on = place.on.turn, all_ = place.at.turn;
         covers = abs(on.x * on.w - on.y * on.z);
         spans = max(abs(all_.x * all_.w - all_.y * all_.z), asfloat(0x35800000u));
-        if (w[FORM_CASTERS] != 0u) {
-            const float held = min(1.0f, PLANE_MOST * inverse(ellipseOf(on).most));
-            const float most = ellipseOf(through(on, turn)).most * held;
-            hard = inverse(max(1.0f, most * asfloat(w[FORM_CAST])));
-        }
+        edge_pixel = edge_pixel * min(covers * inverseRoot(covers + asfloat(0x21800000u)), PLANE_MOST);
+        hard = inverse(max(edge_pixel, 1.0f));
+        edge_pixel = edge_pixel * hard;
     }
     // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
     // pixels and one, where they are read as one. Two of them are told apart, for between their middles may lie another light than
@@ -278,8 +276,6 @@ uint4 formAt(uint* table, uint4* places, Row row, PixelPlace place, uint4 under)
             }
         }
     }
-    float edge_pixel = asfloat(w[FORM_CAST_PIXEL]);  // how much of a shadow's edge lies in one of the output's pixels
-    if (LEANS(place)) edge_pixel = (edge_pixel * (covers * inverseRoot(covers + asfloat(0x21800000u)))) * hard;
     // What the own normal gains along the form's axes, less its part along itself.
     const float2 self = ((own.g.x * own.c.xy + own.g.y * own.c.yz) * per) * per;
     Surface surface = { float3(0.0f), 0.0f, 0.0f };

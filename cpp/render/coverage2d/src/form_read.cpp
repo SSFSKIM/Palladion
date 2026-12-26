@@ -180,18 +180,14 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
   // Back through the net to the output's pixels.
   const float det = turn[0] * turn[3] - turn[1] * turn[2], size = std::fabs(det);
   // On a plane a pixel of the output covers so much of the drawing's frame, and so much of that of the strokes' picture. A shadow's
-  // edge is no harder than the pixel is wide (form.cpp has that of the frame's pixel), up to PLANE_MOST of the frame's: `hard`, its
-  // softness as it is laid out over that.
-  const auto& on = place.on.turn;
-  float covers = 1, spans = size, hard = 1;
+  // edge, of which `edge_pixel` lies in the pixel, is no narrower than that: `hard` is its softness as form.cpp has it over that which it
+  // needs there, for a pixel as large as PLANE_MOST by PLANE_MOST of the frame's at most.
+  float covers = 1, spans = size, hard = 1, edge_pixel = real(FORM_CAST_PIXEL);
   if (place.leans) {
-    const auto& through = place.at.turn;
-    covers = std::fabs(on[0] * on[3] - on[1] * on[2]), spans = std::max(std::fabs(through[0] * through[3] - through[1] * through[2]), 0x1p-20f);
-    if (w[FORM_CASTERS]) {
-      const float held = std::min(1.f, PLANE_MOST * inverse(ellipse_of(on).most));
-      const float wide = ellipse_of(reads::through(on, {real(FORM_TURN), real(FORM_TURN + 1), real(FORM_TURN + 2), real(FORM_TURN + 3)})).most * held;
-      hard = inverse(std::max(1.f, wide * real(FORM_CAST)));
-    }
+    const auto &on = place.on.turn, &all = place.at.turn;
+    covers = std::fabs(on[0] * on[3] - on[1] * on[2]), spans = std::max(std::fabs(all[0] * all[3] - all[1] * all[2]), 0x1p-20f);
+    edge_pixel = edge_pixel * std::min(covers * inverse_root(covers + 0x1p-60f), PLANE_MOST);
+    hard = inverse(std::max(edge_pixel, 1.f)), edge_pixel = edge_pixel * hard;
   }
   // The strokes in the pixel, as numbers of their picture, and for what is torn how far their hairs are apart, and their middles, in
   // pixels and one, where they are read as one. Two of them are told apart, for between their middles may lie another light than at
@@ -223,8 +219,6 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       }
     }
   }
-  // How much of a shadow's edge lies in one of the output's pixels.
-  const float edge_pixel = place.leans ? (real(FORM_CAST_PIXEL) * (covers * inverse_root(covers + 0x1p-60f))) * hard : real(FORM_CAST_PIXEL);
   // What the own normal gains along the form's axes, less its part along itself.
   const float bx = ((own.x * own.xx + own.y * own.xy) * per) * per, by = ((own.x * own.xy + own.y * own.yy) * per) * per;
   const Surface own_colour(under ? *under : C4{});
@@ -288,6 +282,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       const float gx = q * (near * (lx + own.x * lz)) - turns * (per * (own.xx * lx + own.xy * ly) + bx * q0);
       const float gy = q * (near * (ly + own.y * lz)) - turns * (per * (own.xy * lx + own.yy * ly) + by * q0);
       const float sx = real(FORM_TURN) * gx + real(FORM_TURN + 1) * gy, sy = real(FORM_TURN + 2) * gx + real(FORM_TURN + 3) * gy;
+      const auto& on = place.on.turn;
       const float slope = place.leans ? length(on[0] * sx + on[1] * sy, on[2] * sx + on[3] * sy) : length(sx, sy);
       const float edge = inverse(std::max(std::max(v(LIGHT_SOFTNESS), 0.f), std::max(slope * 0x1p-10f, 0x1p-20f)));
       const ColourList& colours = *form.lists[k];

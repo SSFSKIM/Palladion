@@ -58,7 +58,7 @@
 # And how bright a flat draw may be: scene_impl.h overlay_light, which both use.
 # A Ball, and lamps for some things: the realizer names the draws that a lamp stands in and which lamps are for which draw and
 # card, as the writer's tier1 does.
-frame_snapshot.cpp	TODO
+frame_snapshot.cpp	f43219ab9780e5d679749615992dc3d6
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 static_path.cpp	37e057fe09b147004a6b972eba05d861
@@ -87,8 +87,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # C7 (schema 65, varies.cpp written with it): an ImagePaint waits for its Footage's SampleTime (kFootageProps, given_by), and a
 # shader that reads one does by the list of its fields'.
 # C2 read (schema 70): a form's light waits for its casters' fades, fills and places, and for their forms, which
-# PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on.
-read_graph	03cb9dbbe12663e5f1c4bebd71daf0c0
+# PictureWaits carries to varies.cpp and still.cpp as its lamps'; and a paint's step for the form that they lie on. Of a lamp or a caster
+# on another sheet (reads.h sheets_of) each place up to its own, which PictureWaits carries alike.
+read_graph	15ce82256edd2257d340456675b93bd5
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
