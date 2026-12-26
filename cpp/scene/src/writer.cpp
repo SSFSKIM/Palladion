@@ -3109,17 +3109,21 @@ void Writer::layer(std::size_t k) {
       }))
     return;
   std::vector<LayerRule::Listed> nodes;
+  const std::span<const Draw2* const> drawn = steps_.back()->draws;
   std::uint32_t at = 0;
   for (const Kept::Piece& p : ctx_.kept[k]->pieces) {
     if (!(p.id & Kept::kRunPiece)) {
-      nodes.push_back({std::uint32_t(p.id & ~(Kept::kExactPiece | Kept::kApartPiece)), at, p.size, (p.id & Kept::kApartPiece) != 0});
+      nodes.push_back({std::uint32_t(p.id & ~(Kept::kExactPiece | Kept::kApartPiece)), at, p.size, (p.id & Kept::kApartPiece) != 0, LayerRule::kind_of(drawn.subspan(at, p.size))});
     } else {
       const std::size_t run = std::size_t(p.id & ~Kept::kRunPiece);
       const std::vector<std::uint32_t>& ends = ctx_.resident->runs[run].get()->ends;
       std::size_t n = std::size_t(std::upper_bound(ends.begin(), ends.end(), p.start) - ends.begin());
       for (std::uint32_t d = p.start; d < p.start + p.size; ++n) {
         const std::uint32_t to = std::min(ends[n], p.start + p.size);
-        if (to > d) nodes.push_back({o_.run_nodes[o_.run_starts[run] + n], at + d - p.start, to - d});
+        const std::size_t k = o_.run_starts[run] + n;
+        const auto own = drawn.subspan(at + d - p.start, to - d);
+        const bool whole = d == (n ? ends[n - 1] : 0) && to == ends[n];
+        if (to > d) nodes.push_back({o_.run_nodes[k], at + d - p.start, to - d, false, whole ? ctx_.layers->kind_of_resident(k, own) : LayerRule::kind_of(own)});
         d = to;
       }
     }

@@ -16,6 +16,7 @@
 // all that it shows holds still in its own space, whenever it is blurred, smeared, or worth kLeastSeen reads; and
 // a layer in the frame where it is worth WorkerOptions::layer_least.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -85,9 +86,10 @@ class SharedLayers {
 /// The frames about the one asked over which nothing changes, kept until a frame past them asks.
 struct Held {
   Stretch frames;
-  std::int64_t asked = 0;  // of a stretch that is empty
-  bool known = false;
+  std::int64_t asked = 0, moves_to = 0;  // where it moves: in each of these frames
   const Stretch& about(const StillTimes& times, const eval::Shutter& shutter, std::int64_t frame);
+  /// The first frame after the one asked of which something else may be told.
+  std::int64_t until() const { return std::max(frames.end, moves_to); }
 };
 
 /// Which of a scene's cards show for long enough what they show that a picture of it is kept (Card::still).
@@ -123,8 +125,12 @@ class LayerRule {
   struct Listed {
     std::uint32_t node = 0, first = 0, count = 0;
     bool apart = false;  // laid down as no walk of the tree places it: drawn
+    std::uint16_t is = 0;  // what the runs ask of the draws, and their geometry (LayerRule::kind_of)
     bool operator==(const Listed&) const = default;
   };
+  static std::uint16_t kind_of(std::span<const Draw2* const> draws);
+  /// The same of what a resident node draws, the `k`-th of Impl::run_nodes, which is one for the whole scene. `draws`: all of them.
+  std::uint16_t kind_of_resident(std::size_t k, std::span<const Draw2* const> draws);
   /// `step` with its layers in place of their draws; null where it has none. `sc`: the scene at the step's instant.
   /// `check`: a picture that was found is made again and compared.
   std::shared_ptr<const OverlayStep> layered(const std::shared_ptr<const OverlayStep>& step, std::span<const Listed> listed,
@@ -169,9 +175,9 @@ class LayerRule {
   struct Memo {
     bool known = false;
     std::vector<Listed> listed;
-    std::vector<std::uint16_t> drawn;  // by draws of the list: what the runs ask of them, and their geometry
     Stretch frames;
     std::vector<std::pair<const StillTimes*, Held*>> moving;
+    Stretch moves;  // frames in which each of `moving` does
     struct Widened {
       std::uint32_t space;
       bool in_view;
@@ -181,6 +187,7 @@ class LayerRule {
     std::vector<Found> runs;
   };
   const Stretch& noted(const StillTimes& times, Held& held, std::int64_t frame);  // about(), for the memo that is being made
+  bool all_move(std::int64_t frame);  // memo_.moving
   bool holds(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame);  // memo_, whose list is `all` from here on
   void find_runs(std::span<const Listed> all, const OverlayStep& step, const Scene& sc, std::int64_t frame);
   const Above& above(std::int32_t m, std::int64_t frame);
@@ -228,6 +235,7 @@ class LayerRule {
   std::vector<Above> above_;
   std::vector<Widens> widens_;
   Memo memo_;
+  std::vector<std::uint16_t> resident_kinds_;  // kind_of_resident's, one above each; 0: not asked yet
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {
