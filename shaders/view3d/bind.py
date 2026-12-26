@@ -253,8 +253,13 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
 """)
     plain = replace(plain, "    o.cover = coverAt(i.triangle, i.pos);\n", "    o.cover = culled(i.faces, front) ? 0u : coverAt(i.triangle, i.pos);\n")
-    emit("view_opaque", plain)
-    emit("view_opaque_lamps", whole + plain)
+    # Metal shades an unlit view in the raster's fragments: relaxed math (gpu/push.slang), for they end as colour. The functions
+    # named hold mirrored.slang's `precise`, which is for Vulkan's kernels to agree; without wholeRadiance it is in the entries.
+    # Safe stay which samples are covered and how deep a layer lies.
+    def relaxed(text, exact="wholeRadiance", kept="coverAt"):
+        return text.replace('[shader("fragment")]', f'[RelaxedMathWhere("{exact} wearAt", "{kept}")] [shader("fragment")]')
+    emit("view_opaque", relaxed(plain, "fsOpaque fsOpaqueFacing fsOpaqueL0 fsOpaqueL1 fsOpaqueL2 fsCut"))
+    emit("view_opaque_lamps", relaxed(whole + plain))
     # The views of engine.shutter: one target, the draw's number in its alpha.
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
@@ -299,7 +304,7 @@ T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
     # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers; that of a lit view
     # holds triangle numbers on both, as does a view with card pictures.
     ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
-    variants("build_metal", whole + build)
+    variants("build_metal", relaxed(whole + build))
     variants("card_build_metal", whole + cards)
     gated = cards
     cards = cards[:cards.index("// Metal: the node")]
