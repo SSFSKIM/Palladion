@@ -812,6 +812,16 @@ class ExprEvaluator(object):
     Kernel = 1
 
 
+# Where 3D moves under an open shutter, whether each of a pixel's four places goes through the look by itself where their light
+# differs (root I4, "The picture at a place of the pixel"): `resting`: where things go less than two pixels
+# meanwhile, the less the more of them; `full`: everywhere; `none`: nowhere, what the look sees is the pixel's mean. In all three light
+# is averaged over the shutter first, and what rests is as in a frame without motion blur.
+class MovingPlaces(object):
+    resting = 0
+    full = 1
+    none = 2
+
+
 class Tier0Mode(object):
     Hybrid64 = 0
     Mask64 = 1
@@ -19591,8 +19601,15 @@ class PresetSettings(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 360
 
+    # PresetSettings
+    def MovingPlaces(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def PresetSettingsStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def PresetSettingsAddOutputWidth(builder, outputWidth):
     builder.PrependUint32Slot(0, outputWidth, 0)
@@ -19620,6 +19637,9 @@ def PresetSettingsAddTier0Mode(builder, tier0Mode):
 
 def PresetSettingsAddShutterAngle(builder, shutterAngle):
     builder.PrependUint32Slot(8, shutterAngle, 360)
+
+def PresetSettingsAddMovingPlaces(builder, movingPlaces):
+    builder.PrependUint8Slot(9, movingPlaces, 0)
 
 def PresetSettingsEnd(builder):
     return builder.EndObject()
