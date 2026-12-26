@@ -7,6 +7,7 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "../src/lives.h"
 #include "builder.h"
 #include "sync_model.h"
 
@@ -39,6 +40,8 @@ struct Config {
     bool rays = false;
     // Every frame has a share of the queue's memory (gpu.h, "The queue's memory"), so recordings in flight use the same bytes.
     bool queue = false;
+    // Slots of one graph share memory (gpu.h, "Slots that share memory").
+    bool share = false;
 };
 inline const Config kVulkan{sc::Api::Vulkan, false}, kVulkanTransfer{sc::Api::Vulkan, true}, kMetal{sc::Api::Metal, false};
 inline const char* nameOf(const Config& c) {
@@ -104,7 +107,7 @@ public:
         o.transferQueue = c.transfer;
         o.reclaimThread = c.reclaimThread;
         o.rays = c.rays;
-        o.queueMemory = c.queue;
+        o.queueMemory = c.queue, o.shareMemory = c.share;
         o.budgets.frame = 1024 * KiB, o.budgets.resident = 256 * KiB, o.budgets.derived = 256 * KiB;
         o.budgets.surface = 256 * KiB;
         const DeviceClass cls = c.api == sc::Api::Metal ? DeviceClass::AppleTile : DeviceClass::VulkanCore;
@@ -131,6 +134,7 @@ public:
     Device& d() { return t_->device(); }
     bool rays() const { return cfg_.rays; }
     bool queue() const { return cfg_.queue; }
+    bool share() const { return cfg_.share; }
     TraceDevice& trace() { return *t_; }
 
     std::shared_ptr<Frame> admit(std::vector<std::shared_ptr<Surface>> surfaces = {}) {
@@ -261,12 +265,16 @@ private:
         const SlotDecl& sd = seg.graph->slots[s];
         const uint64_t bytes = sd.kind == SlotKind::Texture ? textureBytes(sd.texture) : sd.bytes;
         std::vector<int> out;
-        const bool here = seg.inQueue && (*seg.inQueue)[s];
+        const bool here = (seg.inQueue && (*seg.inQueue)[s]) || (cfg_.share && sd.own == Ownership::FrameLocal);
         for (uint64_t at = 0; at == 0 || (here && at < bytes); at += 256)
             out.push_back(resource(seg.slotPlace[s].buffer, seg.slotPlace[s].offset + at));
         return out;
     }
     void deaths(std::vector<sc::Command>& out, const detail::SegmentRec& seg, bool dropped, int passId);
+    void begins(std::vector<sc::Command>& out, const detail::SegmentRec& seg, const detail::Dep& dep, uint32_t pass, int passId);
+    void takenOver(const detail::SegmentRec& seg);
+    // Whether texture slot `s` begins in a pass's own barrier (Derivation::begins).
+    static bool beginsLater(const detail::SegmentRec& seg, uint32_t s) { return std::ranges::count(seg.derived->begins, s) != 0; }
     bool chance(int percent) { return allRun_ || int(std::uniform_int_distribution<int>(0, 99)(rng_)) < percent; }
     void passOps(std::vector<sc::Command>& out, const detail::SegmentRec& seg, uint32_t pass, int passId,
                  const std::vector<uint64_t>& pinned);
@@ -418,7 +426,8 @@ inline void Harness::deaths(std::vector<sc::Command>& out, const detail::Segment
     for (uint32_t p = 0; p < g.passes.size(); ++p)
         for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
             const uint32_t s = g.uses[i].slot;
-            if ((*seg.inQueue)[s] && g.slots[s].kind == SlotKind::Texture && (!g.pieces || (p >= first && p < last))) dead.insert(s);
+            if ((*seg.inQueue)[s] && !beginsLater(seg, s) && g.slots[s].kind == SlotKind::Texture && (!g.pieces || (p >= first && p < last)))
+                dead.insert(s);
         }
     size_t told = 0;
     for (const TraceDevice::QueueHead& h : t_->queueHeads())
@@ -434,6 +443,59 @@ inline void Harness::deaths(std::vector<sc::Command>& out, const detail::Segment
     c.barrier.srcStages = c.barrier.dstStages = sc::vk::AllCommands;
     c.barrier.srcAccess = c.barrier.dstAccess = sc::vk::MemoryRead | sc::vk::MemoryWrite;
     out.push_back(c);
+}
+
+// The same of the textures that begin in pass `pass`'s barrier, whose memory others of the graph had: behind the barrier's
+// first scope and before its second, which is the pass's and not all commands'.
+inline void Harness::begins(std::vector<sc::Command>& out, const detail::SegmentRec& seg, const detail::Dep& dep, uint32_t pass, int passId) {
+    const detail::PassSync& ps = seg.derived->passes[pass];
+    size_t told = 0;
+    for (const TraceDevice::QueueHead& h : t_->begins())
+        if (h.recording == seg.recording && h.pass == pass) told += h.dead.size();
+    EXPECT_EQ(told, ps.beginCount) << "the backend was not told of every texture that begins there";
+    if (cfg_.api != sc::Api::Vulkan) return;
+    const bool full = dep == detail::kFullDep;
+    sc::Command c;
+    c.kind = sc::Command::Sync;
+    c.barrier.srcStages = full ? sc::vk::AllCommands : vkStages(dep.srcStages);
+    c.barrier.srcAccess = full ? sc::vk::MemoryRead | sc::vk::MemoryWrite : vkAccess(dep.srcAccess);
+    c.barrier.dstStages = sc::vk::Transition, c.barrier.dstAccess = sc::vk::TransitionWrite;
+    if (c.barrier.srcStages) out.push_back(c);
+    for (uint32_t i = 0; i < ps.beginCount; ++i)
+        for (int part : resourcesOf(seg, seg.derived->begins[ps.firstBegin + i])) {
+            sc::Command w;
+            w.op.resource = part, w.op.write = true, w.op.pass = passId;
+            w.op.stage = sc::vk::Transition, w.op.access = sc::vk::TransitionWrite;
+            out.push_back(w);
+        }
+    c.barrier.srcStages = sc::vk::Transition, c.barrier.srcAccess = sc::vk::TransitionWrite;
+    c.barrier.dstStages = full ? sc::vk::AllCommands : vkStages(dep.dstStages);
+    c.barrier.dstAccess = full ? sc::vk::MemoryRead | sc::vk::MemoryWrite : vkAccess(dep.dstAccess);
+    if (c.barrier.dstStages) out.push_back(c);
+}
+
+// A texture whose memory another slot of its graph had before begins behind that one's passes, in a pass's barrier: set up at
+// the head of a submission or of the recording, it would be written over before its first use.
+inline void Harness::takenOver(const detail::SegmentRec& seg) {
+    const PassGraph& g = *seg.graph;
+    std::vector<int> first(g.slots.size(), -1), last(g.slots.size(), -1);
+    for (uint32_t p = 0; p < g.passes.size(); ++p)
+        for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
+            const uint32_t s = g.uses[i].slot;
+            if (first[s] < 0) first[s] = int(p);
+            last[s] = int(p);
+        }
+    std::map<int, int> usedLast;  // resource -> the last pass of the slot that is over soonest there
+    for (uint32_t s = 0; s < g.slots.size(); ++s)
+        if (last[s] >= 0 && detail::shares(g.slots[s]))
+            for (int r : resourcesOf(seg, s)) {
+                const auto [it, fresh] = usedLast.emplace(r, last[s]);
+                if (!fresh) it->second = std::min(it->second, last[s]);
+            }
+    for (uint32_t s = 0; s < g.slots.size(); ++s) {
+        if (last[s] < 0 || g.slots[s].kind != SlotKind::Texture || !detail::shares(g.slots[s]) || beginsLater(seg, s)) continue;
+        for (int r : resourcesOf(seg, s)) EXPECT_GE(usedLast[r], first[s]) << "texture slot " << s << " is set up before another has its memory";
+    }
 }
 
 // The Readback slots whose last write lies in a segment of submission `serial`: what the host reads in that segment's
@@ -508,7 +570,8 @@ inline sc::Program Harness::program() {
             e.submission.waits.push_back({eventOf.at(w.serial), vkStages(w.stages)});
         auto& cmds = e.submission.commands;
         auto lay = [&](const std::vector<detail::Command>& list, const detail::SegmentRec* seg) {
-            for (const detail::Command& c : list) {
+            for (size_t i = 0; i < list.size(); ++i) {
+                const detail::Command& c = list[i];
                 if (c.kind == detail::Command::BeginEncoder) {
                     sc::Command b;
                     b.kind = sc::Command::BeginEncoder;
@@ -516,6 +579,9 @@ inline sc::Program Harness::program() {
                 } else if (c.kind == detail::Command::Barrier) {
                     barrier(c.barrier, cmds);
                     if (c.barrier.queue) deaths(cmds, *seg, c.barrier.dep != detail::kFullDep, ++passIds);
+                    size_t next = i;
+                    while (c.barrier.begins && list[next].kind != detail::Command::Pass) ++next;
+                    if (c.barrier.begins) begins(cmds, *seg, c.barrier.dep, list[next].pass, ++passIds);
                 } else if (c.kind == detail::Command::Upload) {
                     op(cmds, resource(rec->uploads[c.pass].range, 0), kStageCopy, true, 0, ++passIds);
                 } else {
@@ -525,6 +591,7 @@ inline sc::Program Harness::program() {
         };
         lay(rec->head, nullptr);
         for (const detail::SegmentRec& seg : rec->segments) {
+            if (cfg_.share && cfg_.api == sc::Api::Vulkan && cfg_.mutation == Mutation::None) takenOver(seg);
             for (const auto& list : seg.lists) lay(list, &seg);
             lay(seg.end, &seg);
         }

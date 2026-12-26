@@ -4,10 +4,13 @@
 
 #include "backends.h"
 #include "core.h"
+#include "lives.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace palladion::gpu {
 
@@ -55,6 +58,7 @@ const char* mutationName(Mutation m) {
         case Mutation::Upload: return "upload";
         case Mutation::TransferWait: return "transfer-wait";
         case Mutation::QueueMemory: return "queue-memory";
+        case Mutation::SharedMemory: return "shared-memory";
         case Mutation::CompletionAsVisibility: return "completion-as-visibility";
     }
     return "unknown";
@@ -267,7 +271,34 @@ Reservation needOf(const PassGraph& g, DeviceClass c) {
     return r;
 }
 
-std::unique_ptr<Device> Device::create(const DeviceOptions& options, std::string* error) {
+Reservation leastOf(const PassGraph& g, DeviceClass c) {
+    Reservation r = needOf(g, c);
+    std::vector<uint32_t> first(g.slots.size(), ~0u), last(g.slots.size(), 0);
+    for (uint32_t p = 0; p < g.passes.size(); ++p)
+        for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount && i < g.uses.size(); ++i)
+            if (const uint32_t s = g.uses[i].slot; s < g.slots.size()) first[s] = std::min(first[s], p), last[s] = p;
+    std::vector<int64_t> change[2];
+    for (auto& v : change) v.assign(g.passes.size() + 1, 0);
+    for (size_t s = 0; s < g.slots.size(); ++s) {
+        const SlotDecl& d = g.slots[s];
+        if (!detail::shares(d) || first[s] == ~0u) continue;
+        const uint64_t b0 = slotBytes(d, c), b = b0 ? detail::alignUp(b0) : 0;
+        const bool texture = d.kind == SlotKind::Texture;
+        (texture ? r.textures : r.scratch) -= b;
+        change[texture][first[s]] += int64_t(b), change[texture][last[s] + 1] -= int64_t(b);
+    }
+    for (int k = 0; k < 2; ++k) {
+        int64_t now = 0, most = 0;
+        for (int64_t x : change[k]) most = std::max(most, now += x);
+        (k ? r.textures : r.scratch) += uint64_t(most);
+    }
+    return r;
+}
+
+std::unique_ptr<Device> Device::create(const DeviceOptions& given, std::string* error) {
+    DeviceOptions options = given;
+    if (const char* v = std::getenv("PALLADION_GPU_FILL_LIVES"); v && *v) options.fillLives = uint32_t(std::strtoul(v, nullptr, 0));
+    if (const char* v = std::getenv("PALLADION_GPU_SHARE_MEMORY"); v && *v) options.shareMemory = *v != '0';
     if (std::string why = detail::mutationRefusal(options); !why.empty()) {
         if (error) *error = why;
         return nullptr;

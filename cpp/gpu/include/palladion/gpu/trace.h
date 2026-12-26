@@ -148,6 +148,9 @@ public:
         std::vector<uint64_t> dead;
     };
     std::vector<QueueHead> queueHeads() const;
+    // Every pass whose own barrier began textures in memory that others of the recording had before (gpu.h, "Slots that
+    // share memory"), told as a head is.
+    std::vector<QueueHead> begins() const;
     // What the backend's allocation behind a live resident byte range was made as (ResidentUsage::Index: the kind the
     // Vulkan backend gives index usage); none for a range with no live allocation (refused, or freed).
     std::optional<ResidentUsage> usageOf(const ResidentRange&) const;

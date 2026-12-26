@@ -5105,15 +5105,17 @@ TEST(Budget, NeedIsNeverBelowNeedOfWhenADriversFootprintIsSmallerThanTheTexels) 
     const PassGraph g = b.build();
     const Reservation of = needOf(g, f.d().deviceClass());
     EXPECT_EQ(f.d().need(g).textures, of.textures) << "the trace device's footprint is the texture's bytes";
-    f.t->scriptFootprint(4 * KiB);
-    const Reservation n = f.d().need(g);
+    const auto scripted = [&](uint64_t bytes) {  // a device of its own: one keeps what it has placed
+        Fixture other;
+        other.t->scriptFootprint(bytes);
+        return other.d().need(g);
+    };
+    const Reservation n = scripted(4 * KiB);
     EXPECT_GE(n.textures, of.textures);
     EXPECT_EQ(n.scratch, of.scratch);
     EXPECT_EQ(n.stream, of.stream);
     EXPECT_EQ(n.readback, of.readback);
-    f.t->scriptFootprint(64 * KiB);
-    EXPECT_EQ(f.d().need(g).textures, 64 * KiB) << "a larger footprint is counted whole";
-    f.t->scriptFootprint(0);
+    EXPECT_EQ(scripted(64 * KiB).textures, 64 * KiB) << "a larger footprint is counted whole";
 }
 
 // ---- The border no texture lies across (DeviceLimits::textureBorder) -------------------------------------------------

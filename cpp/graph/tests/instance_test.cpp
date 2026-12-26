@@ -148,7 +148,7 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
 // readbacks still belong to their original steps.
 TEST(ShutterStorage, ViewsShareOnlyDeadScratchAndConsumeInOrder) {
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
-    World w(true, cls);
+    World w(true, cls, {}, false);
     w.width = 3840;
     w.height = 2160;
     const Graph g = built(today_3d(*w.snapshot(), 8));
@@ -289,7 +289,7 @@ Reserved reserved(const std::string& id, std::uint32_t slot, std::uint32_t width
   for (const bool declare : {false, true}) {
     ExecOptions o;
     if (declare) o.wrap = lifetime_local(id, slot);
-    World w(true, DeviceClass::AppleTile, o);
+    World w(true, DeviceClass::AppleTile, o, false);
     w.width = width;
     w.height = height;
     const Graph g = make(*w.snapshot());
@@ -825,6 +825,7 @@ struct Tap {
     std::uint64_t refusalShortfall() const override { return in->refusalShortfall(); }
     std::uint32_t lists() const override { return in->lists(); }
     std::uint32_t segments() const override { return in->segments(); }
+    std::uint32_t sharedSlots() const override { return in->sharedSlots(); }
     gpu::List* list(std::uint32_t i) override {
       if (lists_.size() <= i) lists_.resize(i + 1);
       gpu::List* l = in->list(i);
@@ -5827,7 +5828,7 @@ TEST(Snapshots, AnImplementationRegisteredAgainUnderItsNameIsNeverGivenAnotherRe
 // ---- Reservations are the device's need; the plan never sees the device -------------------------------------------
 
 TEST(Reservation, EachUnitReservesItsDevicesNeedAndThePlanIsTheSameOnEveryDevice) {
-  World w(true);
+  World w(true, DeviceClass::VulkanCore, {}, false);
   const Graph g = built(today_3d(*w.snapshot(), 2, true, true));
   const ResolvedPreset pr = w.preset({}, 2);
   // The plan is lowered with no device at all (lower's signature takes none, nor does its memo key), once.
@@ -8458,8 +8459,8 @@ struct Retried {
   Runner run;
   Instantiated first, again;
   std::string error;
-  explicit Retried(std::uint64_t uniforms = 256, std::uint64_t draws = 4096)
-      : w(true, DeviceClass::VulkanCore, options(uniforms, draws)), pr(w.preset({}, 2)),
+  explicit Retried(std::uint64_t uniforms = 256, std::uint64_t draws = 4096, bool shares = false)
+      : w(true, DeviceClass::VulkanCore, options(uniforms, draws), shares), pr(w.preset({}, 2)),
         g(built(today_3d(*w.snapshot(), 2))), p(plan_of(g, pr, w.r)), res(w.td->device(), Answer::Keep), run(*w.td) {
     ctx = w.context(g, p.canonical, *p.plan, pr, res);
   }
@@ -8514,10 +8515,12 @@ std::uint64_t by_the_total(const Unit& u, const gpu::Frame& f) {
 // A pool that overflowed is sized again, and the frame has bytes free, but not of its kind or not together: they are no
 // room for the pool, so the frame grows by more than its free bytes leave short.
 TEST(Growth, CoversAPoolTheFramesFreeBytesDoNotHold) {
-  Retried r;
-  ASSERT_NO_FATAL_FAILURE(r.go(40000));
-  EXPECT_GT(growth(r.unit(), r.frame()), 2 * by_the_total(r.unit(), r.frame()));
-  EXPECT_EQ(r.placed(), "");
+  for (const bool shares : {false, true}) {
+    Retried r(256, 4096, shares);
+    ASSERT_NO_FATAL_FAILURE(r.go(40000));
+    if (!shares) EXPECT_GT(growth(r.unit(), r.frame()), 2 * by_the_total(r.unit(), r.frame()));
+    EXPECT_EQ(r.placed(), "") << shares;
+  }
 }
 
 // A failed segment is made again at the sizes it had: its frame has room for that, and its stream regions, which it

@@ -9,7 +9,7 @@ set(_pld_gpu_prefix_map "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # The backends (M2): Vulkan everywhere (KosmicKrisp on macOS), Metal 4 on macOS.
 find_package(Vulkan REQUIRED)
-set(_pld_gpu_sources src/pass_graph.cpp src/derive.cpp src/core.cpp src/export.cpp src/names.cpp src/watchdog.cpp src/packed_module.cpp
+set(_pld_gpu_sources src/pass_graph.cpp src/derive.cpp src/lives.cpp src/core.cpp src/export.cpp src/names.cpp src/watchdog.cpp src/packed_module.cpp
     vulkan/device_vk.cpp)
 if(APPLE)
   list(APPEND _pld_gpu_sources metal/device_mtl.mm)

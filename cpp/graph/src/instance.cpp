@@ -285,10 +285,11 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 // slot (Fragment::recyclable): declared as above, and a candidate beside the own
 // temporaries, sharing only with slots of its descriptor and its component.
 // `slot_of`, when given, receives per slot of the unit as it was the physical slot it became.
+// `recycled_alone`: the recycled products' slots only, where the device places the rest by lifetime (InstanceContext::placed_by_lifetime).
 void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t>& declared,
                    const std::vector<std::uint32_t>& cut_group, const std::vector<std::uint8_t>& whole,
                    std::vector<std::uint32_t>* slot_of = nullptr,
-                   std::vector<std::uint8_t>* cut_slot = nullptr) {
+                   std::vector<std::uint8_t>* cut_slot = nullptr, bool recycled_alone = false) {
   if (slot_of) {
     slot_of->resize(u.graph.slots.size());
     for (std::uint32_t s = 0; s < slot_of->size(); ++s) (*slot_of)[s] = s;
@@ -297,7 +298,7 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
   auto& g = u.graph;
   const auto candidate = [&](std::uint32_t s) {
     const auto& d = g.slots[s];
-    return (u.slots[s].role == SlotSite::Role::Own || declared[s] == 2) && d.own == gpu::Ownership::FrameLocal &&
+    return ((u.slots[s].role == SlotSite::Role::Own && !recycled_alone) || declared[s] == 2) && d.own == gpu::Ownership::FrameLocal &&
            !d.kept && !d.carried && d.memory == gpu::Memory::Scratch && !(d.texture.usage & gpu::kTexTransient);
   };
   unsigned count = 0;
@@ -4016,7 +4017,7 @@ class Build {
     }
     std::vector<std::uint32_t> slot_of;
     std::vector<std::uint8_t> cut_slot;
-    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot);
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, whole, &slot_of, &cut_slot, ctx_.placed_by_lifetime);
     // The recycled groups hold, component by component, no more storage than one batch of each group, its largest: reuse
     // and the recycling check agree. Reuse pools by descriptor and component, not by group, so a group's next batch may
     // take storage another group released; what it may not do is take storage of its own beyond that. A disagreement is
@@ -4743,9 +4744,10 @@ std::string check_unit_at(const Unit& u, gpu::DeviceClass cls, std::uint32_t* re
     // L5.validate
     if (std::string v = gpu::validate(g, u.labels); !v.empty()) return "L5.validate: " + v;
   }
-  // L5.reservation: against needOf, the device-free lower bound every device's need meets (a reservation sized by
-  // Device::need passes it by construction; this catches an implementation's reserve below its stream bytes).
-  const gpu::Reservation need = gpu::needOf(g, cls);
+  // L5.reservation: against leastOf, the device-free lower bound every device's need meets, a share of the queue's memory
+  // counted with its kind (a reservation sized by Device::need passes it by construction; this catches an implementation's
+  // reserve below its stream bytes).
+  const gpu::Reservation need = gpu::leastOf(g, cls);
   const gpu::Reservation& r = u.reservation;
   const auto below = [&](const char* what, std::uint64_t have, std::uint64_t want) {
     return "L5.reservation: the unit reserves " + std::to_string(have) + " bytes of " + what + " for slots of " +

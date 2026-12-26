@@ -104,7 +104,7 @@
 //                       (Unit::continues) runs no CPU work whose every Stream slot is a region the unit it continues
 //                       left written on the frame at the same bytes, by a work handed the same (StreamWrite), and a
 //                       Stream slot of a key the frame holds at other bytes is refused by name in prepare, never written
-//       L5.reservation  each unit's reservation is at least the sum of its slots
+//       L5.reservation  each unit's reservation is at least what its slots need at once
 //       L5.validate     the layer's validate
 //     memoised by the graph's shape and its part and judged annotations (the reservation is checked every time). And
 //     before a unit is recorded (prepare): L5.read, every product it reads from the store is complete or being
@@ -398,6 +398,11 @@ struct InstanceContext {
   bool submitted_whole = false;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
+  /// The device places a graph's slots in memory they share by their lifetimes (gpu.h, "Slots that share memory";
+  /// Device::options().shareMemory). reuse_scratch then gives one slot to a recycled group's products alone, whose order
+  /// is made for it; every other temporary keeps its own, since one for several would live from the first's first use to
+  /// the last's last.
+  bool placed_by_lifetime = false;
   /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work
   /// pass but a Copy or a Fill: each chunk, band and repetition on its own), in place of `timed`'s brackets around a
   /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no

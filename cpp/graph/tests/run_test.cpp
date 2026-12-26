@@ -655,8 +655,8 @@ void register_run_kinds(Registry& r) {
 }
 
 struct Runs : World {
-  explicit Runs(DeviceClass c = DeviceClass::VulkanCore, bool regional = true, bool regional_fused = true)
-      : World(false, c, options(regional, regional_fused)) {
+  explicit Runs(DeviceClass c = DeviceClass::VulkanCore, bool regional = true, bool regional_fused = true, bool shares = true)
+      : World(false, c, options(regional, regional_fused), shares) {
     register_run_kinds(r);
   }
   static ExecOptions options(bool regional, bool regional_fused) {
@@ -1627,7 +1627,7 @@ std::size_t slots_named(const Unit& u, const std::string& role) {
 TEST(CutWrite, TheChunksOfOneCutWholeWriteAreWriteFirstAndTheirSlotIsReused) {
   for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
     SCOPED_TRACE(gpu::className(cls));
-    Runs w(cls);
+    Runs w(cls, true, true, false);  // the graph's own reuse is measured
     register_cut_write_kinds(w.r);
     for (const char* kind : {"t.list.bump", "t.list.fixup"}) {
       const bool fixup = std::string(kind) == "t.list.fixup";

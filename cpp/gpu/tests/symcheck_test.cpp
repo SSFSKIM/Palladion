@@ -98,12 +98,12 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
     // In the queue's memory a graph says whether its segments go apart, and its slots there are of several sizes, so that
     // two graphs' lie over each other in part.
     auto shaped = [&](PassGraph& g, bool apart) {
-        if (!h.queue()) return false;
+        if (!h.queue() && !h.share()) return false;
         for (SlotDecl& s : g.slots)
             if (s.own == Ownership::FrameLocal && s.kind == SlotKind::Bytes && s.memory == Memory::Scratch && !s.kept && !s.carried)
                 s.bytes = 256 * (1 + pick(3));
         g.pieces = apart || coin(50);
-        return !g.pieces;
+        return h.queue() && !g.pieces;
     };
     auto submitSome = [&]() {
         std::vector<size_t> can;
@@ -400,6 +400,17 @@ TEST(SymCheck, EveryHazardIsOrderedOnMetal) { sweep(kMetal); }
 // Frames in flight in the same bytes (gpu.h, "The queue's memory"), graphs of one frame and of several, whole and in pieces.
 TEST(SymCheck, EveryHazardIsOrderedInTheQueuesMemory) {
     for (Config c : {kVulkan, kVulkanTransfer, kMetal}) c.queue = true, sweep(c);
+}
+// Slots of one graph in the same bytes one after another (gpu.h, "Slots that share memory"), in the frame's memory and in
+// the queue's.
+TEST(SymCheck, EveryHazardIsOrderedWhereSlotsShareMemory) {
+    for (Config c : {kVulkan, kVulkanTransfer, kMetal}) {
+        c.share = true, sweep(c);
+        c.queue = true, sweep(c);
+        c.queue = false, c.sync = SyncMode::Oracle, sweep(c, 300);
+    }
+    Config rays = kVulkan;
+    rays.rays = rays.share = true, sweep(rays);
 }
 // The oracle (a full dependency before every pass), the reference the battery compares Derived with, on fewer seeds.
 TEST(SymCheck, EveryHazardIsOrderedUnderTheOracle) {
@@ -816,6 +827,7 @@ void uploadIndexRead(Harness& h) {
 TEST(SymCheckWitness, InList) { EXPECT_EQ(symwitness::run(Mutation::InList), ""); }
 TEST(SymCheckWitness, EarlierList) { EXPECT_EQ(symwitness::run(Mutation::EarlierList), ""); }
 TEST(SymCheckWitness, QueueMemory) { EXPECT_EQ(symwitness::run(Mutation::QueueMemory), ""); }
+TEST(SymCheckWitness, SharedMemory) { EXPECT_EQ(symwitness::run(Mutation::SharedMemory), ""); }
 // The battery runs these in a process whose PALLADION_GPU_MUTATIONS=1 its own mutated devices need: running one leaves
 // the variable as it found it, set or not.
 TEST(SymCheckWitness, RunningOneLeavesTheMutationVariableAsItWas) {
@@ -1213,6 +1225,7 @@ TEST(SymCheckSweep, FindsEachMutation) {
         sweepFinds(kMetal, m);
     }
     for (Config c : {kVulkan, kMetal}) c.queue = true, sweepFinds(c, Mutation::QueueMemory);
+    for (Config c : {kVulkan, kMetal}) c.share = true, sweepFinds(c, Mutation::SharedMemory);
     sweepFinds(kVulkanTransfer, Mutation::TransferWait);
     sweepFinds(kMetal, Mutation::CompletionAsVisibility);
 }

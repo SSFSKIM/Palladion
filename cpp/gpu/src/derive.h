@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -111,6 +112,9 @@ struct PassSync {
     Dep upload;
     bool beginsEncoder = false;             // Metal: the pass opens an encoder of kind `encoder`
     Encoder encoder = Encoder::None;
+    // Of a graph whose slots share memory (lives.h): the textures that begin in this pass's barrier, their memory having
+    // held others (into Derivation::begins).
+    uint32_t firstBegin = 0, beginCount = 0;
     friend bool operator==(const PassSync&, const PassSync&) = default;
 };
 
@@ -123,7 +127,7 @@ struct Obligations {
 
 // What the core needs of each slot, from the shape.
 struct SlotFacts {
-    int32_t firstPass = -1, lastWritePass = -1;
+    int32_t firstPass = -1, lastWritePass = -1, lastPass = -1;
     int32_t lastWriteSegment = -1;  // -1: the graph does not write it
     int32_t firstSegment = -1;
     std::vector<uint32_t> segments;  // the segments that use it, ascending
@@ -145,11 +149,17 @@ struct Derivation {
     std::vector<Dep> segmentHost;
     std::vector<SlotFacts> slots;
     std::vector<uint32_t> listOfPass, segmentOfList;
+    // Per pass: how many passes up to it wait for an earlier one of the graph. Passes of one step may run side by side, so
+    // slots share memory only where one's last step is before the other's first (lives.h).
+    std::vector<uint32_t> step;
+    std::vector<uint32_t> begins;  // slots (PassSync::firstBegin)
     friend bool operator==(const Derivation&, const Derivation&) = default;
 };
 
-// The derivation of one graph for one API, without the memo.
-std::shared_ptr<const Derivation> derive(const PassGraph&, Api);
+// The derivation of one graph for one API, without the memo. `earlier`, where slots share memory: per slot, those that had
+// some of its memory before it. Its first use then waits for all their uses, and so do its later ones, as if every use had
+// been of the slot itself: only the memory is the same, so nothing else could order them.
+std::shared_ptr<const Derivation> derive(const PassGraph&, Api, std::span<const std::vector<uint32_t>> earlier = {});
 
 // The memo, by (shape, API). Thread-safe; one per process.
 class Memo {
@@ -197,6 +207,8 @@ struct Barrier {
     // The dependency a recording begins with before it uses the queue's memory (lowerQueueHead): there the images it
     // has in that memory leave UNDEFINED, inside this dependency.
     bool queue = false;
+    // Textures begin in it (PassSync::firstBegin): there they leave UNDEFINED, inside this dependency.
+    bool begins = false;
     friend bool operator==(const Barrier&, const Barrier&) = default;
 };
 
