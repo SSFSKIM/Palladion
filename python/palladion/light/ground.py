@@ -219,7 +219,7 @@ def outlines(shapes, number: Callable) -> list[tuple]:
     """The places all along what each of some shapes draws, in the scene, those that draw nothing left out."""
     from palladion.mobject.vmobject import VMobject
 
-    t = np.linspace(0, 1, 9)[:, None]
+    t = np.linspace(0, 1, 33)[:, None]  # so fine that a round thing rests on its lowest place, and on no edge
     curve = np.hstack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3])
     out = []
     for m in shapes:

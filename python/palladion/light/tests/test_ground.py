@@ -495,7 +495,7 @@ def test_a_window_that_goes_with_the_room_lights_it_alike(made) -> None:
     moon = P.Lamp(direction=(-.5, .6, .5), through=panes)
     floor, wall, ground = room(moon)
     first = P.VGroup(wall, floor)
-    twin = first.copy().shift(20 * P.RIGHT)
+    twin = first.copy().shift(2 * P.RIGHT)
     P.VGroup(first, moon.through).shift(t.value * P.UP)
     scene = P.Scene()
     scene.add(first, twin)
@@ -511,7 +511,7 @@ def test_a_window_that_goes_with_the_room_lights_it_alike(made) -> None:
         hit = p - lamp * (n @ p + r_) / (n @ lamp)
         drawn = ground.eye.rows @ [*hit, 1]
         assert np.allclose(seen_from(b, picture(b), floor, lamp, x, y + k, at), drawn[:2] / drawn[2] + (0, k), atol=1e-6)
-    assert picture(c).lamp is moon._lamp and np.allclose(seen_from(c, picture(c), twin[0], lamp, 21, 1), (21, 1), atol=1e-6)  # by the eye of its own room
+    assert picture(c).lamp is moon._lamp and np.allclose(seen_from(c, picture(c), twin[0], lamp, 1.2, 1), (1.2, 1), atol=1e-6)  # by the eye of its own room
 
 
 def test_what_a_lamp_of_the_ground_shines_through_stands_before_it(made) -> None:
