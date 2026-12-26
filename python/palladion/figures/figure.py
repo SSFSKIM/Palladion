@@ -1884,7 +1884,8 @@ class _Hand:
         self.side = side
         self.bones = {f: [c.side(b, side) for b in bs] for f, bs in c.fingers.items()} if limb is None else {f: list(bs) for f, bs in limb.fingers.items()}
         at = lambda b: B[b]["rest"][:3, 3]  # noqa: E731
-        self.wrist = wrist = at(c.side(c.body["hand"], side) if limb is None else limb.bones[-1])
+        self.bone, self._rests = c.side(c.body["hand"], side) if limb is None else limb.bones[-1], B
+        self.wrist = wrist = at(self.bone)
         first = {f: at(bs[0]) for f, bs in self.bones.items()}
         row = [f for f in _FOUR if f in first] + sorted(set(first) - {"thumb", *_FOUR}) or list(first)  # the fingers side by side, from the one next to the thumb
         self.knuckles = (first[row[0]] + first[row[-1]]) / 2
@@ -1924,6 +1925,15 @@ class _Hand:
             curls = [T.unit(np.cross(d, over)) for d in self.ways["thumb"]]
             self.axes["thumb"] = [along * x, *curls[1:]] if self.swings else curls
         self.inside = self._inside(self.skin)
+
+    def bones_at(self, S) -> list:
+        """Of a rig that stands so, for one moment: from the wrist along each finger to its end, and how thick that is."""
+        out = []
+        for f, bs in self.bones.items():
+            end, thick = self.flesh[f]
+            last = S.matrix(bs[-1])[0] @ numpy.linalg.solve(numpy.asarray(self._rests[bs[-1]]["rest"], float), numpy.r_[numpy.asarray(end, float), 1.0])
+            out.append((np.array([S.matrix(self.bone)[0, :3, 3], *(S.matrix(b)[0, :3, 3] for b in bs), last[:3]]), float(thick)))
+        return out
 
     def beside(self, angle: float) -> "_Hand":
         """One that goes round a thing to another side."""

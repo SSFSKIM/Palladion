@@ -193,6 +193,23 @@ def round_about(tris, at, way) -> float:
     return min(worst / max(.12 * size, 1e-12), 1.0)
 
 
+def of_bones(chains) -> np.ndarray:
+    """The triangles of tubes round chains of places, `[(k x 3, how thick)]`, closed at their ends: a hand by its bones."""
+    out, a = [], np.linspace(0, 2 * np.pi, 9)
+    for p, r in chains:
+        for u, v in zip(p, p[1:]):
+            if not (long := np.linalg.norm(v - u)) > 1e-9:
+                continue
+            w = (v - u) / long
+            x = np.cross(w, np.eye(3)[np.abs(w).argmin()])
+            x = x / np.linalg.norm(x)
+            ring = r * (np.cos(a)[:, None] * x + np.sin(a)[:, None] * np.cross(w, x))
+            s, e = u + ring, v + ring
+            first, last = np.broadcast_to(u - .7 * r * w, s[1:].shape), np.broadcast_to(v + .7 * r * w, s[1:].shape)
+            out += [np.stack(t, 1) for t in ((s[:-1], s[1:], e[1:]), (s[:-1], e[1:], e[:-1]), (s[1:], s[:-1], first), (e[:-1], e[1:], last))]
+    return np.concatenate(out)
+
+
 def of_box(half) -> np.ndarray:
     """The triangles of a body squared off a little, of what has a size and no skin that is known."""
     u, v = np.meshgrid(np.linspace(-np.pi / 2, np.pi / 2, 17), np.linspace(-np.pi, np.pi, 33), indexing="ij")

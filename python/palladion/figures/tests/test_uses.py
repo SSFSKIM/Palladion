@@ -260,3 +260,23 @@ def test_a_thing_comes_back_to_ones_other_hand_from_where_another_has_it(file, p
     turn = np.array([holding.turned(now_[1], v) for v in np.eye(3)]).T
     M = _frames(values(s, tmp_path, pld_ir), "ring")
     assert np.allclose(M[-1, :3, 3], (.1, -.35, 1.2), atol=5e-3) and np.allclose(_turns(M)[-1], turn, atol=.05)
+
+
+@pytest.mark.parametrize("plays", [1, 2])
+def test_who_takes_a_thing_goes_round_the_hand_that_has_it(file, plays, monkeypatch):
+    """In the same play and in a later one, the taker finds its hold with the giver's hand beside the thing."""
+    s, girl, boy = P.Scene(), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.shift((-.1, 0, 0))  # they stand as one, so that both would have it from the same side
+    ring = P.Torus(.05, .015).move_to((-.2, -.35, 1.15))
+    s.add(girl, boy, ring)
+    seen, find = [], stage._gripped_so
+    monkeypatch.setattr(stage, "_gripped_so", lambda *a, **k: seen.append(a[11]) or find(*a, **k))
+    gives, takes = P.Act(girl, {.6: {R: {"at": ring, "holds": ring}}, 1.2: {R: {"at": (-.1, -.48, 1.2)}}}), {.8 + 1.2 * (plays == 1): {R: {"at": ring, "holds": ring}}}
+    s.play(gives, *([P.Act(boy, takes)] if plays == 1 else []))
+    if plays == 2:
+        seen.clear()
+        s.play(P.Act(boy, takes))
+    fingers = girl.plain.hand("right").bones_at(girl._state_now())
+    assert seen[-1] is not None and len(seen[-1]) == len(skin.of_bones(fingers))
+    near = np.linalg.norm(seen[-1], axis=-1)  # from the ring's middle
+    assert near.min() < .06 and near.max() < .4

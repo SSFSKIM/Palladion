@@ -453,9 +453,13 @@ class Hands:
         """How a hand has a thing that it takes, as it `stands` and the thing lies `there`: the numbers `GRIP`."""
         raise NotImplementedError
 
-    def _fits_there(self, plain: Mapping, hand: str, t: float, there: tuple) -> bool:
-        """Has a hand that takes a thing at a second close on it as that then is, moved so; whether it is held in another way for it."""
+    def _fits_there(self, plain: Mapping, hand: str, t: float, there: tuple, beside=None) -> bool:
+        """Has a hand that takes a thing at a second close on it as that then is, moved so, `beside` the skin of the hand that has it; whether it is held in another way for it."""
         return False
+
+    def _hand_there(self, hand: str, stands):
+        """The skin of a hand as it `stands` then: triangles of the scene, or None where nobody goes round it."""
+        return None
 
     def _brings(self, plain: Mapping, hand: str, of: "Held", grip: list, start: Mapping, after: float, until: float, lies=None, use=None, stands=None) -> list | None:
         """Has the poses of `plain` after a second and until another say how the hand is held that has the thing, which `lies` there so (`IN`), and is in `use` (`USE`): what
@@ -531,18 +535,18 @@ class Hands:
 
         def of_others(of) -> list:
             """What the acts of other figures in the same play say of a thing: `[(a hand's number, the second of this act at which it takes it, its place
-            by this act's seconds)]`."""
+            by this act's seconds, and the skin of that hand then)]`."""
             if when is None:
                 return []
             acts = [(w, plans) for w, plans in of.plans.items() if w is not when and w.play == when.play]
-            return [(n, when.own(w.seconds(t)), lambda s, where=where, w=w: where(w.own(when.seconds(s)))) for w, plans in acts for n, t, where in plans if of.hands[n - 1][0]() is not it]
+            return [(n, when.own(w.seconds(t)), lambda s, where=where, w=w: where(w.own(when.seconds(s))), lambda s, where=where, w=w: where.hand(w.own(when.seconds(s)))) for w, plans in acts for n, t, where in plans if of.hands[n - 1][0]() is not it]
 
         taken = {}  # when a hand took what it has
         told, takes, theirs, since = takes, [], dict(has), {}  # a hand that is said again to hold what it has goes on holding it as it did
         for t, hand, what in told:
             of = None if what is None else holding(what.of)
             comes = late(hand, t)
-            if of is not None and theirs.get(hand) is of and not any(since.get(hand, 0.0) < u <= comes for _, u, _ in of_others(of)):
+            if of is not None and theirs.get(hand) is of and not any(since.get(hand, 0.0) < o[1] <= comes for o in of_others(of)):
                 its = self._on_it(plain[t], hand, of)
                 if any(plain[t][hand, ("on", g)] for g in its):  # it is on what it has in it already, wherever that is
                     plain[t] = {c: v for c, v in plain[t].items() if not (c[0] == hand and isinstance(c[1], tuple) and (c[1][0] == "by" or len(c[1]) > 1 and c[1][1] in its))}
@@ -557,7 +561,7 @@ class Hands:
                 holding(what.of).number(it, hand)
 
         def on_its_way(hand, of, after, until):
-            until = min([until, *(t for _, t, _ in of_others(of) if t > after)])  # by then another has it
+            until = min([until, *(o[1] for o in of_others(of) if o[1] > after)])  # by then another has it
             for t, use in self._brings(plain, hand, of, value(of, hand, GRIP), start, after, until, value(of, hand, IN), value(of, hand, USE), lambda t: ahead.then(late(hand, t), lies)) or ():
                 step(late(hand, t), of, hand, USE, use)
 
@@ -579,7 +583,7 @@ class Hands:
             comes = late(hand, t)
             stands = ahead.then(comes, lies)
             if (old := has.pop(hand, None)) is not None:
-                if not any(u <= comes for _, u, _ in of_others(old)):
+                if not any(o[1] <= comes for o in of_others(old)):
                     lies[old] = on(ahead.at(hand, stands), pose(value(old, hand, IN)))
                     step(comes, old, hand, AT, [*lies[old][0], *lies[old][1]])
                     step(comes, old, hand, LEFT, value(old, hand, TOOK))
@@ -589,24 +593,24 @@ class Hands:
             of = holding(what.of)
             n, number = of.number(it, hand), number_of(of, comes)
             of.takings[when].setdefault(n, []).append(number)
-            if (other := next((h for h, o in has.items() if o is of), None)) is not None and any(taken.get(other, -1.0) < u <= comes for _, u, _ in of_others(of)):
+            if (other := next((h for h, o in has.items() if o is of), None)) is not None and any(taken.get(other, -1.0) < o[1] <= comes for o in of_others(of)):
                 del has[other]  # another figure took it from that one meanwhile, and has it
                 other = None
                 lies.pop(of, None)
             if other is not None:  # out of its other hand
                 there = on(ahead.at(other, stands), pose(value(of, other, IN)))
-                self._fits_there(plain, hand, t, there)
+                self._fits_there(plain, hand, t, there, self._hand_there(other, stands))
                 stands = ahead.then(comes, {**lies, (of, hand): there})  # on it where the other hand has it
                 del has[other]
             else:
-                there = lies.get(of)
+                there, theirs = lies.get(of), None
                 if there is None:  # another figure of this play has it by then
-                    there = next((got for _, _, where in sorted(of_others(of), key=lambda e: -e[1]) if (got := where(comes)) is not None), None)
+                    there, theirs = next(((got, their) for _, _, where, their in sorted(of_others(of), key=lambda e: -e[1]) if (got := where(comes)) is not None), (None, None))
                     if there is not None:
                         stands = ahead.then(comes, {**lies, (of, hand): there})
                 if there is None:
                     there = of.now()
-                elif self._fits_there(plain, hand, t, there):
+                elif self._fits_there(plain, hand, t, there, None if theirs is None else theirs(comes)):
                     stands = ahead.then(comes, {**lies, (of, hand): there})
             hand_at = ahead.at(hand, stands)
             step(comes, of, hand, IN, [x for v in on(back(hand_at), there) for x in v])
@@ -628,6 +632,7 @@ class Hands:
                     return on(ahead.at(hand, ahead.then(s)), pose(row(IN)))
                 return pose(row(AT)) if row(LEFT)[0] > 0 and s >= comes else None
 
+            where.hand = lambda s, hand=hand: self._hand_there(hand, ahead.then(s))
             plans.setdefault(of, []).append((n, comes, where))
         for of, rows in plans.items():
             if when is not None:

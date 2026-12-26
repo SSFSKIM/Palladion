@@ -669,14 +669,20 @@ class Figure(Hands, Posable, SpaceHandle):
                         plain[u] = {k: v for k, v in now_.items() if k[1][0] not in ("fingers", "palm")} | plain.get(u, {})  # as it is turned, until it goes
                         plain[v] = {**loose, **plain.get(v, {})}
 
-    def _fits_there(self, plain, hand: str, t, there: tuple) -> bool:
-        """Has a hand that takes a thing close on it as it is by then, moved so (`there`) from where this line of the script has it."""
+    def _hand_there(self, hand: str, stands):
+        """A hand as it `stands` at a second, by its bones as thick as their skin: what another goes round that takes a thing from it."""
+        F, (_, S, _), (A, b) = self.plain, stands, stands.at
+        shape = F.hand(hand if hand in F.chains else hand.split(" ")[0]) if hand in F.chains or hand in self._controls.hands else None
+        return None if shape is None else skin.of_bones([(np.asarray(p, float), thick) for p, thick in shape.bones_at(S)]) @ A.T + b
+
+    def _fits_there(self, plain, hand: str, t, there: tuple, beside=None) -> bool:
+        """Has a hand that takes a thing close on it as it is by then, moved so (`there`) from where this line of the script has it, and go round the hand that has it (`beside`)."""
         fit, was, said = self._refits.get((hand, t), (None, None, None))
         if fit is None:
             return False
         if was is None:  # it lies on that hand, or did
             says, plain[t] = plain[t], {c: v for c, v in plain[t].items() if c[0] != hand} | {c: v for c, v in said.items() if c[0] == hand}
-            if (now_ := fit(there=there)) is not None:
+            if (now_ := fit(there=there, giver=beside)) is not None:
                 plain[t] |= now_[0]
             elif not any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "held" for c in plain[t]):
                 plain[t] = says
@@ -684,7 +690,7 @@ class Figure(Hands, Posable, SpaceHandle):
             return True
         says, own = plain[t], {c for fits in was for c in fits}
         plain[t] = {c: v for c, v in says.items() if c not in own} | {c: said[c] for c in own if c in said}  # as the pose says it, not as it was fitted before
-        if (now_ := fit(there=there)) is None:
+        if (now_ := fit(there=there, giver=beside)) is None:
             plain[t] = says
             return False
         closed, open_ = now_
@@ -910,13 +916,13 @@ class Figure(Hands, Posable, SpaceHandle):
                 out += [(of, when.own(w.seconds(t))) for w, plans in of.plans.items() if w is not when and w.play == when.play for n, t, _ in plans if of.hands[n - 1][0]() is not self._itself]
         return out
 
-    def _fit(self, hand, shape, t, *more, late, there=None) -> tuple | None:
+    def _fit(self, hand, shape, t, *more, late, there=None, giver=None) -> tuple | None:
         with self._as_at(late(hand, t)):
-            return self._fit_then(hand, shape, t, *more, late, there)
+            return self._fit_then(hand, shape, t, *more, late, there, giver)
 
-    def _fit_then(self, hand, shape, t, takes, got, again, has, start, plain, through, fitted, until, late, there) -> tuple | None:
+    def _fit_then(self, hand, shape, t, takes, got, again, has, start, plain, through, fitted, until, late, there, giver) -> tuple | None:
         """How a hand is that a pose at `t` has take or touch a thing, and as it comes to it (`grasp.py`): its fingers' joints, and where in it the thing sits; None
-        where it isn't fitted to one. `("fitted",)` says of a hand that it is. `there`: how the thing is moved by then, which another hand has had."""
+        where it isn't fitted to one. `("fitted",)` says of a hand that it is. `there`: how the thing is moved by then, which another hand has had, and `giver` the skin of that."""
         F, c, says = self.plain, self._controls, plain[t]
         of = lambda kind: {k[1][1]: v for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == kind}  # noqa: E731
         told, on = {d for d, v in of("drawing").items() if v}, next((g for g, v in of("on").items() if v), None)
@@ -954,7 +960,7 @@ class Figure(Hands, Posable, SpaceHandle):
         if stays:  # it bears the hand
             weight, down, heavy = there, -down, .5
         away = .5 if goal is not None and (goal.at.of is not thing or any(v for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == "by")) else .15  # it is told where
-        beside = self._beside(thing, own, there, 3 * long) if there_ is None else None
+        beside = self._beside(thing, own, there, 3 * long, mine=hand) if there_ is None else None if giver is None else own(giver)
         name = F.card.side(F.card.body["hand"], shape.side) if chain is None else chain.limb.bones[-1]
         best, wrist = None, hand in F.wrists
         tells = on is not None and (wrist or chain is None and (clings or takes is not None and not lies))  # it is told how it is turned, whatever else the body then does, and is so wherever it goes with the thing
@@ -1062,10 +1068,15 @@ class Figure(Hands, Posable, SpaceHandle):
                 out.append(((shoulder - q) @ back, way @ back, (head - q) @ back, up @ back, (upper, lower, room, dear + (round_[2] * (1 - float(back @ stood @ up)) if round_ is not None else 0.0), u)))
         return out
 
-    def _beside(self, thing, own, there, reach: float, has: bool = False):
-        """The skin of what stands near a thing that nobody has in a hand, in the figure's own space: the table that it is on, a wall behind it. None of that, None, nor by a thing that somebody has, unless this one `has` it."""
-        if not has and (its := holding.held(thing)) is not None and its.hands and its.who_now():
-            return None
+    def _beside(self, thing, own, there, reach: float, has: bool = False, mine: str = ""):
+        """The skin of what stands near a thing that nobody has in a hand, in the figure's own space: the table that it is on, a wall behind it. None of that, None. By a thing that somebody has, that one's hand, unless this one `has` it or it is `mine`."""
+        if not has and (its := holding.held(thing)) is not None and its.hands and (who := its.who_now()):
+            f, hand = its.hands[who - 1][0](), its.hands[who - 1][1]
+            if not isinstance(f, Figure) or f is self._itself and hand == mine:
+                return None
+            stands = _Stands((None, f._state_now(), None))
+            stands.at = f._stands_at()
+            return None if (tris := f._hand_there(hand, stands)) is None else own(tris)
         out = []
         for _, tris in self._others(thing):
             tris = own(tris)
