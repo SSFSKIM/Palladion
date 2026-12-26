@@ -513,14 +513,14 @@ CREATURES = {"four-legged": four_legged, "bird": bird, "fish": fish, "snake": sn
 # -- the file ---------------------------------------------------------------------------------------------
 def standing(form: Mapping[str, Any]) -> Body:
     """The body that stands in for ``form``, whose ``card`` says which kind it is, about the form's origin."""
-    b, (x, y, z) = _standing(form), _origin(form)
+    b, (x, y, z) = _standing(form), origin(form)
     if x or y or z:
         b.moved(lambda p: (p[0] - x, p[1] - y, p[2] - z))
     return b
 
 
-def _origin(form: Mapping[str, Any]) -> Vec:
-    """Where the origin is that is a part's middle, about the ground's under the figure."""
+def origin(form: Mapping[str, Any]) -> Vec:
+    """Where the origin is that is a part's middle, about the ground's under the figure: there, too, where nobody said where that part is."""
     if form["origin"].startswith("part:"):
         for p in form["parts"]:
             if p["name"] == form["origin"][5:] and "box" in p:
@@ -538,10 +538,12 @@ def _standing(form: Mapping[str, Any]) -> Body:
         b = CREATURES[kind]()
     points = [p for s in b.skins.values() for p in s.points]
     low, top = ([f(p[k] for p in points) for k in range(3)] for f in (min, max))
-    # A creature fills its room; a person has the height of it, and stands with the hips over its middle.
+    b.spots["ground"] = (0.0, 0.0, low[2])
+    # A creature fills its room; a person is scaled evenly, as the one that is made will be, and stands with the hips over its middle.
     by, middle = [size / (b_ - a_) for size, a_, b_ in zip((wide, deep, high), low, top)], [(a_ + b_) / 2 for a_, b_ in zip(low, top)]
     if kind in bodies.HUMAN_BODIES:
-        by, middle = [by[2]] * 3, b.bones["hips"][1]
+        by, middle = [min(by) if form["exact"] == "room" else by["xyz".index(form["exact"])]] * 3, b.bones["hips"][1]
+        z0 *= by[2] * (top[2] - low[2]) / high  # the ground, or so much of itself below its middle or its top
     b.moved(lambda p: ((p[0] - middle[0]) * by[0], (p[1] - middle[1]) * by[1], (p[2] - low[2]) * by[2] + z0))
     return b
 
@@ -616,8 +618,8 @@ def glb(b: Body, form: Mapping[str, Any]) -> bytes:
     mesh = {"name": bodily[0], "primitives": primitives, **({"extras": {"targetNames": keys}, "weights": [0.0] * len(keys)} if keys else {})}
     nodes.append({"name": bodily[0], "mesh": 0, "skin": 0})
     roots = [i for i, n in enumerate(order) if b.bones[n][0] is None] + [len(nodes) - 1]
-    origin = _origin(form)
-    for name, p in [*((n, (0.0, 0.0, 0.0)) for n in bodily[1:]), *((q["name"], tuple(float(v) - o for v, o in zip(q["box"][0], origin))) for q in sockets)]:
+    about = origin(form)
+    for name, p in [*((n, (0.0, 0.0, 0.0)) for n in bodily[1:]), *((q["name"], tuple(float(v) - o for v, o in zip(q["box"][0], about))) for q in sockets)]:
         roots.append(len(nodes))
         nodes.append({"name": name, "translation": [round(v, 6) + 0.0 for v in _to_gltf(p)]})
     doc: dict[str, Any] = {"asset": {"version": "2.0", "generator": "palladion stand-in"}, "scene": 0, "scenes": [{"nodes": roots}], "nodes": nodes, "meshes": [mesh], "skins": [skin], "materials": materials,
