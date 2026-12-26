@@ -115,7 +115,8 @@ struct Mirror {
     Kept* kept;          // by pixel, and again: csOver reads one of the two and writes the other
     Side* sides;         // by pixel
     uint* tiles;         // a dispatch of those that ask, and from kTilesHead on which they are
-    uint pass;           // csOver's
+    uint pass;           // csOver's; and kHeld
+    uint first;          // the first row of tiles, or group of a list, of a dispatch that is a part of its pass (rays/parts.h)
 };
 // What a pixel's first surface has heard, a mean over its lobe and how sure it is.
 struct Kept {
@@ -152,6 +153,8 @@ struct Ray {
 };
 [[vk::push_constant]] ConstantBuffer<Mirror> g;
 MirrorTable* table() { return (MirrorTable*)g.table; }
+static const uint kHeld = 1u << 31;  // the dispatch has as many groups as it was given, not as many as its list has
+uint passes() { return g.pass & ~kHeld; }
 
 uint* words() { return (uint*)g.frame; }
 SurfaceCamera* camera() { return (SurfaceCamera*)(words() + g.frame->lit); }
@@ -594,7 +597,9 @@ groupshared uint groupRest, groupAsked;
 // The passes after the first go over the tiles of 8 x 8 where something asks.
 static const uint kTilesHead = 4u;
 uint2 tileAt(uint3 group, uint3 thread) {
-    const uint word = g.tiles[kTilesHead + group.x];
+    const uint at = group.x + g.first;
+    if ((g.pass & kHeld) != 0u && at >= g.tiles[0]) return ~0u;  // past the picture
+    const uint word = g.tiles[kTilesHead + at];
     return uint2(word & 0xffffu, word >> 16) * 8u + thread.xy;
 }
 void begin(uint2 p) {
@@ -616,6 +621,7 @@ Side sideOf(Surface f, Asking v) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+    id.y += 8u * g.first, group.y += g.first;
     if (at == 0u) groupAsked = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) begin(id.xy), table()->record->camera = *camera();
@@ -761,6 +767,7 @@ bool listedAt(uint n, out uint2 p, out Surface f, out uint time, out uint times)
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csOwn(uint3 id : SV_DispatchThreadID) {
+    id.x += 64u * g.first;
     uint2 p;
     Surface f;
     uint time, times;
@@ -772,6 +779,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csJoin(uint3 id : SV_DispatchThreadID) {
+    id.x += 64u * g.first;
     uint2 p;
     Surface f;
     uint time, times;
@@ -919,6 +927,7 @@ void findIn(inout Found o, Record* r, inout Sought s, float width, bool beside) 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFind(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+    id.y += 8u * g.first, group.y += g.first;
     if (at == 0u) groupRest = 0u, groupAsked = 0u;
     GroupMemoryBarrierWithGroupSync();
     begin(id.xy);
@@ -974,17 +983,17 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint here = p.y * all.x + p.x;
     const Side side = g.sides[here];
     if (side.draw == 0u) return;
-    Kept* from = g.kept + (g.pass & 1u) * all.x * all.y;
+    Kept* from = g.kept + (passes() & 1u) * all.x * all.y;
     Kept o = from[here];
     const float2 own = unpackHalf2(side.weight);
-    const int apart = 1 << g.pass;
-    if (g.pass < g.frame->overs) {
+    const int apart = 1 << passes();
+    if (passes() < g.frame->overs) {
         const SurfaceCamera v = *camera();
         const float pixel = v.perspective != 0.0 ? v.pixel * side.depth : v.pixel, lobe = g.frame->turns * own.y;
         const float3 at = placeOf(v, int2(p), side.depth), normal = fromOctahedral(side.normal, 16);
         float about, nearest;
         const float2 off2 = offAbout(from, int2(p), side.draw, apart, about, nearest);
-        const float grey = g.pass < g.frame->patches ? about : unpackHalf2(o.other.y).y, unsure = g.frame->chance * g.frame->chance * (off2.x + off2.y) + 1e-12;
+        const float grey = passes() < g.frame->patches ? about : unpackHalf2(o.other.y).y, unsure = g.frame->chance * g.frame->chance * (off2.x + off2.y) + 1e-12;
         float4 other = 0.0;
         float2 near = 0.0;
         float sum = 0.0, squares = 0.0, errors = 0.0, together = 0.0;
@@ -1007,8 +1016,8 @@ void csOver(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
                 other += fromHalves(k.other) * w, near += unpackHalf2(k.near) * w;
                 errors += e * e * w * w, together += e * e * w, sum += w, squares += w * w / max(count, 1e-3);
             }
-        if (sum > 0.0) o.other = halves(other / sum), o.near = packHalf2(near.x / sum, near.y / sum), o.off = packHalf2(sqrt(g.pass < g.frame->patches ? together / sum : errors / (sum * sum)), sum * sum / squares);
+        if (sum > 0.0) o.other = halves(other / sum), o.near = packHalf2(near.x / sum, near.y / sum), o.off = packHalf2(sqrt(passes() < g.frame->patches ? together / sum : errors / (sum * sum)), sum * sum / squares);
     }
-    if (g.pass != 4u) (g.kept + (g.pass + 1u & 1u) * all.x * all.y)[here] = o;
+    if (passes() != 4u) (g.kept + (passes() + 1u & 1u) * all.x * all.y)[here] = o;
     else keep(p, kFirstSurface, float4(fromHalves(o.other).xyz, own.x)), table()->near.Store(int2(p), unpackHalf2(o.near).y);
 }

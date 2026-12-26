@@ -15,6 +15,7 @@
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/rays/rays.h"
+#include "palladion/render/rays/parts.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/copies.h"
@@ -70,7 +71,7 @@ static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) +
 constexpr A kRay = 16, kKept = 16, kSide = 20, kTold = 28;  // bytes of Ray, Kept, Side, Told there
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
-  A pass;
+  U pass, part;
 };
 static_assert(sizeof(Push) == shaders::push::mirror::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kOwnHead = 64;                                   // bytes
@@ -96,8 +97,15 @@ std::vector<U> passes_of(bool tells, bool own) {
 U pass_of(U at, bool tells, bool own) { return passes_of(tells, own).at(at); }
 constexpr U kEntries = Over - First + 1;  // of mirror.slang
 
-Fragment plan(std::span<const NodeShape> nodes, bool own) {
-  constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;
+using By = rays::parts::Over;
+constexpr U kHeld = 1u << 31;  // mirror.slang's
+constexpr const char* kNames[] = {"mirror.first", "mirror.share", "mirror.list", "mirror.own", "mirror.join", "mirror.tell", "mirror.find", "mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16"};
+// The first of a node's passes and csFind go over the picture, the others over a list.
+By over_of(U pass) { return pass == First || pass == Find ? By::Rows : By::List; }
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool own) {
+  constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
+  const U indirect = rays::parts::held(pc.device_class) ? cs : cs | gpu::kStageIndirect;
   const NodeShape& n = nodes.front();
   const bool tells = n.kind != kSkyMirror;
   Fragment f;
@@ -125,7 +133,6 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
     return p;
   };
-  constexpr const char* kNames[] = {"mirror.first", "mirror.share", "mirror.list", "mirror.own", "mirror.join", "mirror.tell", "mirror.find", "mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16"};
   for (const U pass : passes_of(tells, own)) {
     if (pass == WriteAddresses) f.passes.push_back(id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}));
     else if (pass == Clear) f.passes.push_back({"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}});
@@ -156,6 +163,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
         break;
       default: of(Tiles, Read, indirect), of(Means, ReadWrite), of(Sides, Read), gives(ReadWrite); break;
     }
+    rays::parts::tell(p, pc.device_class, over_of(pass));
     f.passes.push_back(std::move(p));
   }
   f.judged = {{"sky mirror", {Report}}};
@@ -221,7 +229,23 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   const A pixels = A(c.width) * c.height, own = own_room(c), rest = tells ? 0 : rest_room(c);
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "sky mirror: the frame has no light from all round";
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, tells ? kRay * q.first * pixels : 16, std::max<A>(kRay * q.own * own, 16), kOwnHead, sizeof(MirrorTable), (tells ? 1 : 2) * kKept * pixels, kSide * pixels, view.slots[view3d::raster_step::kMeshes], 16 + 4 * ((A(c.width) + 7) / 8) * ((A(c.height) + 7) / 8)};
-  if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
+  s.counts = view.counts;
+  // On a Mac, about: a ray that a surface sends, with those that follow it from what it meets.
+  const A tiles = ((A(c.width) + 7) / 8) * ((A(c.height) + 7) / 8), groups = own / 64;
+  const A sent = rays::parts::kRay * (c.nodes[0]->params[kThrough].hash != ir::Hash{} ? 2 : 1) * (2 + 2 * std::min(q.steps, 3u));
+  using rays::parts::kPixel, rays::parts::kFiltered;
+  const auto say = [&](U pass, A many, A pixel) { rays::parts::count(s, kNames[pass - First], many, 64 * pixel); };
+  const A down = (A(c.height) + 7) / 8, across = (A(c.width) + 7) / 8;
+  if (tells) {
+    say(First, down, across * (kPixel + q.first * sent)), say(Share, tiles, kPixel + (1 + q.first) * kFiltered);
+    if (q.own) say(List, tiles, kFiltered);
+    say(Tell, tiles, kPixel);
+  } else {
+    say(Find, down, across * (kPixel + (c.nodes[0]->inputs[Told].size() + c.nodes[0]->inputs[Others].size()) * kFiltered));
+    for (U k = 0; k < 5; ++k) say(Over + k, tiles, kFiltered);
+  }
+  if (q.own) say(OwnRays, groups, kPixel + q.own * sent), say(Join, groups, kPixel + q.own * q.times * kPixel);
+  if (c.dispatch_limit && across > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (std::max(q.first * pixels, pixels + rest) > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
   else if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "sky mirror: a slot exceeds the contiguous byte limit";
   return s;
@@ -354,11 +378,12 @@ void record(RecordContext& c, bool own) {
       if (const U which = n.params[param].u >> 4 * k & 15) (*all)[k] = handle(SlotRef::input(port, std::int32_t(which - 1))), to.has |= 1u << (bit + k);
   const TableRow row = c.table(*e);
   if (!row.bytes.empty()) std::memcpy(row.bytes.data(), &to, sizeof to);
-  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(Rays)), address(SlotRef::own(More)), row.address, address(SlotRef::own(Means)), address(SlotRef::own(Sides)), address(SlotRef::own(Tiles)), pass >= Over ? pass - Over : 0};
+  const By over = over_of(pass);
+  const auto part = rays::parts::part(c, over);
+  const Push p{address(SlotRef::own(Values)), address(SlotRef::own(Addresses)), address(SlotRef::own(Own)), address(SlotRef::own(Rays)), address(SlotRef::own(More)), row.address, address(SlotRef::own(Means)), address(SlotRef::own(Sides)), address(SlotRef::own(Tiles)), (pass >= Over ? pass - Over : 0) | (part[1] ? kHeld : 0), part[0]};
   gpu::Pipeline* pipeline = pipelines[1 + (glass ? kEntries : 0) + (std::min(pass, U(Over)) - First)];
-  if (pass == OwnRays || pass == Join) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Own))].at(0), 0);
-  else if (pass != First && pass != Find) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Tiles))].at(0), 0);
-  else e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+  const U sizes = over == By::Rows ? 0 : c.uses[find(SlotRef::own(pass == OwnRays || pass == Join ? Own : Tiles))].at(0);
+  rays::parts::dispatch(c, *e, pipeline, &p, sizeof p, over, (c.width + 7) / 8, (c.height + 7) / 8, sizes);
   e->end();
 }
 
@@ -400,7 +425,7 @@ void add_members(Registry& r, bool worn) {
         {shaders::mirror_materials(), shaders::mirror_materials_images()}, {shaders::mirror_materials_glass(), shaders::mirror_materials_glass_images()}};
     view3d::images_step::with_images(x, pairs);
     const bool own = quality.own != 0;
-    x.plan = [own](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, own); };
+    x.plan = [own](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, own); };
     x.outputs = [tells](const SizeContext& c) { return std::vector<std::vector<A>>{tells ? std::vector<A>{sizeof(view3d::SurfaceCamera) + kTold * c.width * c.height} : std::vector<A>{0, rest_room(c) * view3d::kMirrorBytes, 0}}; };
     x.sizes = [quality](const SizeContext& c) { return sizes(c, quality); }, x.judge = judge;
     x.cpu = [quality](const CpuContext& c) { put(c, quality); };
