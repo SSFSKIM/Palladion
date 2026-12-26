@@ -1,5 +1,6 @@
 """The edge of a head as it is drawn, which holds where it is while the head turns: what lies beyond it comes round, and the edge stays (`form.Form.edged`).
-Of a head that is drawn turned it is the edge on the far side, a cheek, a face from the side; on the near one its ear stands before the edge.
+Of a head that is drawn turned it is the edge on the far side, a cheek, a face from the side; on the near one its ear stands before the edge. Where such a
+head comes back round to us, that cheek comes in with the face.
 
 **An ear at the edge is beyond it.** The face goes on before it from the temple to the jaw, and as the head turns away to that side the ear goes in behind
 the cheek, as wide as it is, and no part of it is left on that. Where a head is drawn in one, ear and all, the ear is what stands out between two
@@ -24,6 +25,8 @@ EARS, NOTCH = (-.72, .5), .012
 ROUNDS = .45
 #: A view as near as this to straight on, from before or behind, has both ears at its edge.
 STRAIGHT = .4
+#: How far to either side a chin goes over into the jaw, in halves of the head's width, and how high it is, in halves of the head's height below its middle.
+CHIN, LOW = .85, .9
 #: Within how much of an ear's width it all goes behind the cheek: the fold.
 STEP = .12
 
@@ -69,7 +72,8 @@ class Ear(NamedTuple):
 
 
 class Edge:
-    """Of all that is drawn on a head itself: `deep(points)`, how much of the depth of its form a place has, 0 at its edge and beyond, and its `ears`, by side."""
+    """Of all that is drawn on a head itself: `deep(points)`, how much of the depth of its form a place has, 0 at its edge and beyond, and how
+    much more as the head comes round to us; and its `ears`, by side."""
 
     def __init__(self, them: Sequence[tuple], form: Form):
         """`them`: each a path, its outline in the view's coordinates, and the map of its own into those."""
@@ -88,14 +92,20 @@ class Edge:
             if (ear := _ear(inside, side, form, low, cell)) is not None:
                 self.ears[side] = ear
                 inside &= (ear.past(at) <= 0).reshape(inside.shape)
-        # A cell of nothing round it, or what touches the picture's border would have no edge there.
-        far = ndimage.distance_transform_edt(np.pad(inside, 1))[1:-1, 1:-1]
         a = float(form.radii[0])
+        # Round it a cell of nothing, or what touches the picture's border would have no edge there.
+        far = ndimage.distance_transform_edt(np.pad(inside, 1))[1:-1, 1:-1]
         share = 1 - (1 - np.clip((far - .5) * cell / (ROUNDS * a), 0, 1)) ** 2
         if abs(turned) > math.sin(STRAIGHT):  # the near side goes on round, and the one goes over smoothly into the other
             u = np.clip(math.copysign(1, turned) * (at[:, 0] - form.centre[0]).reshape(inside.shape) / a + .5, 0, 1)
             share = 1 - u * u * (3 - 2 * u) * (1 - share)
-        self.deep = Smooth(low, cell, ndimage.gaussian_filter(share, 1, mode="nearest")[..., None])
+        # A chin stands out over the neck and is as deep as the form, but where it is seen from the side; along the jaw that goes over into the edge.
+        chin = form.seen(np.array([(0, -LOW * form.radii[1])]))[0]
+        u, down = np.clip(np.abs(at[:, 0] - chin[0]) / (CHIN * a), 0, 1), np.clip((form.centre[1] - at[:, 1]) / (form.centre[1] - chin[1]), 0, 1)
+        out = max(math.cos(form.view[0]), 0) * ((1 - u * u) ** 2 * down * down * (3 - 2 * down)).reshape(inside.shape)
+        share = 1 - (1 - share) * (1 - out)
+        round_ = (1 - share) * max(math.sin(2 * abs(form.view[0])), 0)  # the cheek of a face from three quarters; from the side its edge is the profile
+        self.deep = Smooth(low, cell, np.stack([ndimage.gaussian_filter(v, 1, mode="nearest") for v in (share, round_)], -1))
 
     def __deepcopy__(self, memo) -> "Edge":
         return self  # it never changes

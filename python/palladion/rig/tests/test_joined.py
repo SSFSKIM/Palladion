@@ -217,12 +217,12 @@ def on_a_joint(*parts) -> P.Rig:
 #: Ways to build a head, each with how many shapes its shadow is drawn from, None: from its own.
 HEADS = {
     "features alone": (lambda: P.Face(**PLACES, **ROUND), None),
-    "features on a skull that is given": (lambda: P.Face(skull(), **PLACES, **ROUND), 15),  # its mouth opens down to the chin's edge
+    "features on a skull that is given": (lambda: P.Face(skull(), **PLACES, **ROUND), 21),  # its mouth opens down to the chin's edge, and turned far a brow comes to the cheek's
     "features on a skull that lies under them": (lambda: P.Layer(skull(), P.Circle(.3, **PLAIN).shift(1.2 * P.UP), P.Face(**PLACES, **ROUND)), 33),
     "something before the features": (lambda: P.Face(**PLACES, **ROUND).add(P.Circle(1, **PLAIN), over=1.05), None),
     "eyes that stand out of a low head": (lambda: P.Face(skull(1.4, -.6), **PLACES, **ROUND), 29),
     "seen from the side": (lambda: P.Face(skull(), eyes={"right": PLACES["eyes"]["right"]}, brows={"right": PLACES["brows"]["right"]}, mouth=[(.6, -.5), (.75, -.52), (.88, -.5)], view=1.57, **ROUND), None),
-    "on a joint, on a skull that is given": (lambda: on_a_joint(P.Face(skull(), **PLACES, **ROUND)), 15),
+    "on a joint, on a skull that is given": (lambda: on_a_joint(P.Face(skull(), **PLACES, **ROUND)), 21),
     "on a joint, over a skull": (lambda: on_a_joint(skull(), P.Circle(.3, **PLAIN).shift(1.2 * P.UP), P.Face(**PLACES, **ROUND)), None),
 }
 

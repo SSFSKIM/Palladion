@@ -14,6 +14,7 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.rig.acting import Act
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.form import Form
+from palladion.rig.head import LAGS
 from palladion.rig.light import covered
 from palladion.rig.reads import now
 from palladion.rig.turnaround import OVER
@@ -180,6 +181,20 @@ def test_what_hangs_is_as_late_in_every_view(pld_ir, tmp_path) -> None:  # noqa:
     behind = film(P.Spring(2.4, .3)) - film(P.Spring(60, 1))
     assert np.abs(behind[0]).max() > .1
     assert np.abs(behind[0] - behind[1]).max() < .25 * np.abs(behind[0]).max()
+
+
+def test_what_hangs_stays_on_a_head_that_spins(pld_ir, tmp_path) -> None:  # noqa: F811
+    """Twice round in half a second: it is behind, and no farther than hair reaches (`LAGS`)."""
+    def film(spring):
+        tuft = P.Dot(radius=.05).move_to((0, 1.75, 0))
+        h, s = P.Head(view(0).add(tuft, over=1.3, loose=spring), mirrored=False), P.Scene(fps=60)
+        s.add(h, P.Dot(key="tuft").move_to(tuft.live.get_center()))
+        s.play(h.animate(run_time=.5, rate_func=P.linear).set(turn=4 * math.pi))
+        return np.array([place(f, "tuft") for f in values(s, tmp_path, pld_ir)])
+
+    round_ = film(P.Spring(200, 1))
+    behind, wide = np.abs(film(P.Spring(2.4, .3)) - round_)[:, 0].max(), np.ptp(round_[:, 0]) / 2
+    assert .5 * wide * LAGS < behind < 1.3 * wide * LAGS
 
 
 def test_a_figure_poses_it_as_a_face(pld_ir, tmp_path) -> None:  # noqa: F811

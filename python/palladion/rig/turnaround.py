@@ -368,7 +368,7 @@ def _meets(seen: tuple) -> np.ndarray:
     out = np.zeros((len(ROUND), len(seen), 2))
     for i, j, half in _neighbours(seen):
         a, b = seen[i], seen[j]
-        both = [n for n in KNOWN[:3] if all(s.own(n) in s.view._shows for s in (a, b))]
+        both = [n for n in KNOWN[:3] if all(s.own(n) in s.view._shows for s in (a, b))]  # in one order, by which their mean is rounded
         if 0 < half <= APART / 2 and both:
             whole = np.mean([b.place(n, a.at + half) - a.place(n, a.at + half) for n in both], axis=0) / 2
             for k, s, way in ((i, a, 1), (j, b, -1)):  # nothing where it is seen from its own side, all of it where they change
@@ -455,6 +455,8 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
             for n, by in onto([p for *_, p in paths[k][what]], twins[k][what], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
                 how, nth, _ = paths[k][what][n]
                 out[k == i][how][0].alone[nth] = by
+                if what == "hair" and n not in twins[k][what]:
+                    out[k == i][how][0].goes.add(nth)
     return out, max((founds[w].apart[0] for w in ("head", "hair") if founds[w] is not None), default=0.0)
 
 

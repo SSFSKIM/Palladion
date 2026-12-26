@@ -7,7 +7,8 @@ from it. It holds for some 25 degrees either way from the view it was drawn in; 
 
 **The edge of what is drawn is where the form turns away from us**, whatever shape it is drawn in: a cheek, a jaw. What is beyond it comes round as
 the head turns, and the edge stays about where it was. So what lies there has no depth, and only what is well within it has all the form's
-(`Form.edged`).
+(`Form.edged`). But where a head drawn turned comes back round to us, its far edge is no longer one: it is the cheekbone and the jaw, and comes in with
+the rest of the face, or that would get the wider the more we see of it.
 
 **What lies on it is told as it is seen from the front**, by which a mouth is as wide on every face. Seen from the side the middle of the
 face is an edge and has no place from there: what lies on a form with `side` is told as it is drawn.
@@ -72,7 +73,7 @@ class Form:
         self._about = self._back @ np.r_[self.neck - self.centre, 0.0]
 
     def __len__(self) -> int:
-        return 4
+        return 4 if self.edge is None else 5
 
     def larger(self, by: float, far: float = 1.0) -> "Form":
         """The form of what lies over it, hair or a hat. What stands out past its rim, as hair does, bends on without a kink. `far`: how deep it is
@@ -82,7 +83,8 @@ class Form:
         return out
 
     def edged(self, deep) -> "Form":
-        """The form of a drawing whose edge is where it turns away. `deep(points)`: how much of its depth places have, 0 at that edge (`edge.Edge`)."""
+        """The form of a drawing whose edge is where it turns away. `deep(points)`: how much of its depth places have, 0 at that edge, and how much more
+        while it comes round to us from the side it was drawn turned to (`edge.Edge`)."""
         out = object.__new__(Form)
         out.__dict__.update(self.__dict__, edge=deep)
         return out
@@ -98,15 +100,16 @@ class Form:
 
     def lower(self, point) -> np.ndarray:
         """How much less deep what is drawn at a place lies than the whole form does there, for its edge is near: a way in the head's own space, of which
-        nothing is seen in the view it was drawn in."""
+        nothing is seen in the view it was drawn in, and how much of that it has again as the head comes round to us (`at`)."""
         p = np.asarray(point, float).reshape(1, 2) - self.centre
         whole = object.__new__(Form)
         whole.__dict__.update(self.__dict__, edge=None)
-        return float(self._depth(p)[0][0] - whole._depth(p)[0][0]) * np.cross(*self._rest)
+        return np.r_[float(self._depth(p)[0][0] - whole._depth(p)[0][0]) * np.cross(*self._rest), self._depth(p, which=1)[0]]
 
-    def _depth(self, p: np.ndarray, raised=()) -> tuple[np.ndarray, np.ndarray]:
+    def _depth(self, p: np.ndarray, raised=(), which: int = 0) -> tuple[np.ndarray, np.ndarray]:
         """How far towards the viewer the form is at places counted from its centre, and how that changes along x and y. It is
-        an ellipsoid's front, but for its rim, where an ellipsoid falls away without end and this meets 0 at a slope."""
+        an ellipsoid's front, but for its rim, where an ellipsoid falls away without end and this meets 0 at a slope. `which`: 1 for how much more it
+        is where it comes round to us."""
         (a, b, c), k = self.radii, self.upright
         x, y = p[:, 0] / a, np.abs(p[:, 1] / b)
         up = y ** (k - 1)
@@ -121,7 +124,7 @@ class Form:
         d = d[:, None] * np.stack([2 * x / a, k * up * np.sign(p[:, 1]) / b], 1)
         if self.edge is not None:
             at, h = p + self.centre, 1e-3 * a
-            share = lambda q: np.clip(self.edge(q)[:, 0], 0, 1)  # noqa: E731
+            share = lambda q: np.clip(self.edge(q)[:, which], 0, 1)  # noqa: E731
             more = np.stack([(share(at + e) - share(at - e)) / (2 * h) for e in ((h, 0.0), (0.0, h))], 1)
             s = share(at)
             z, d = z * s, d * s[:, None] + z[:, None] * more
@@ -132,10 +135,13 @@ class Form:
 
     # -- a drawing on it -------------------------------------------------------------------
     def weights(self, points) -> np.ndarray:
-        """The points in the head's own space: x, y and z, for a head that looks straight at us; and 1, for where it is."""
+        """The points in the head's own space: x, y and z, for a head that looks straight at us; and 1, for where it is; and at an edge, how much
+        deeper they are where the head comes round to us."""
         p = np.asarray(points, float).reshape(-1, 2) - self.centre
-        out = np.ones((len(p), 4))
+        out = np.ones((len(p), len(self)))
         out[:, :3] = np.column_stack([p, self._depth(p, self.raised)[0]]) @ self._back.T
+        if self.edge is not None:
+            out[:, 4] = self._depth(p, which=1)[0]
         return out
 
     def slopes(self, points) -> np.ndarray:
@@ -144,7 +150,8 @@ class Form:
         out = np.zeros((len(p), 2, 3))
         out[:, 0, 0] = out[:, 1, 1] = 1
         out[:, :, 2] = d
-        return np.concatenate([out @ self._back.T, np.zeros((len(p), 2, 1))], axis=2)
+        more = [] if self.edge is None else [self._depth(p, which=1)[1][:, :, None]]
+        return np.concatenate([out @ self._back.T, np.zeros((len(p), 2, 1)), *more], axis=2)
 
     def slope(self, points) -> np.ndarray:
         """How the form comes towards the viewer along x and along y at places of the drawing, points x 2: what light on it
@@ -162,8 +169,16 @@ class Form:
     def moves(self, turn: Sequence, m=X) -> list[tuple]:
         """The values, less those of the view it was drawn in."""
         r, at = self.frame(turn, m)
-        return [*((r[0][k] - float(self._rest[0, k]), r[1][k] - float(self._rest[1, k])) for k in range(3)),
-                (at[0] - float(self.centre[0]), at[1] - float(self.centre[1]))]
+        out = [*((r[0][k] - float(self._rest[0, k]), r[1][k] - float(self._rest[1, k])) for k in range(3)),
+               (at[0] - float(self.centre[0]), at[1] - float(self.centre[1]))]
+        return out if self.edge is None else [*out, self.round_(turn, m)]
+
+    def round_(self, turn: Sequence, m=X) -> tuple:
+        """How far what is as deep as 1 goes aside as the head comes round to us, and nowhere as it turns away."""
+        yaw, _, roll, *_ = turn
+        aside = m.sin(yaw)
+        aside = m.minimum(aside, 0.0) if self.view[0] > 0 else m.maximum(aside, 0.0)
+        return aside * m.cos(roll), aside * m.sin(roll)
 
     def moved(self, turn: Sequence) -> np.ndarray:
         return np.array(self.moves(turn, np), float)
@@ -183,9 +198,14 @@ class Form:
         return np.array([[1, 0, d[0]], [0, 1, d[1]]])
 
     def at(self, places, turn: Sequence = Turn(), m=np) -> list[tuple]:
-        """Where places of the head's space are seen."""
+        """Where places of the head's space are seen. A fourth number is how much deeper one lies as the head comes round to us (`edged`)."""
         r, at = self.frame(turn, m)
-        return [tuple(sum((r[i][k] * p[k] for k in (1, 2)), r[i][0] * p[0]) + at[i] for i in (0, 1)) for p in np.asarray(places, float).reshape(-1, 3).tolist()]
+        places = np.asarray(places, float)
+        out = [tuple(sum((r[i][k] * p[k] for k in (1, 2)), r[i][0] * p[0]) + at[i] for i in (0, 1)) for p in places[:, :3].tolist()]
+        if places.shape[1] == 4 and places[:, 3].any():
+            by = self.round_(turn, m)
+            out = [tuple(x + d * k for x, k in zip(p, by)) for p, d in zip(out, places[:, 3].tolist())]
+        return out
 
     def seen(self, front, turn: Sequence = Turn()) -> np.ndarray:
         """Where such places are in the drawing."""

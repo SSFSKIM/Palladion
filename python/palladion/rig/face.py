@@ -607,11 +607,12 @@ class Features:
         """What each feature's outlines are multiplied by: for the parts, and for `"right eye look"` and the other. `pose` as
         `pose.Controls` keeps it, `{(part, ("drawing", name)): how much}`, in numbers or expressions; `look` -1 to 1 to positive
         x and up, `blink` 1 with the lids shut; `tall` how much higher than drawn a mouth opens; `sits`: how far in the head's own space each part is
-        from the form."""
+        from the form, and how much deeper it is as the head comes round to us (`Form.at`)."""
         out, on = {}, self.form.frame(turn, m)
-        first = {p.part: p.draws for p in self.pieces if isinstance(p.draws, Alike)}
+        first, by = {p.part: p.draws for p in self.pieces if isinstance(p.draws, Alike)}, self.form.round_(turn, m)
         for part, draws in first.items():
-            frame = on if sits is None or part not in sits else (on[0], [at + sum(float(v) * k for v, k in zip(sits[part], r)) for at, r in zip(on[1], on[0])])
+            frame = on if sits is None or part not in sits else \
+                (on[0], [at + sum(float(v) * k for v, k in zip(sits[part], (*r, toward))) for at, r, toward in zip(on[1], on[0], by)])
             w = {n: pose.get((part, ("drawing", n)), 0.0) for n in draws.names[1:]}
             if part.endswith("eye"):
                 half = self._size[part]

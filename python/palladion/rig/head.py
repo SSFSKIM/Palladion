@@ -39,7 +39,7 @@ from .bend import TOLERANCE, Bendable, bendables, cubics
 from .edge import Edge
 from .ending import ENDS, Ending, ended, ending
 from .expressions import EXPRESSIONS
-from .face import BACK, BROWS, EYES, LOWER, OPENING, OPENS, Drawn, Features, Ink, Line, Piece, Run
+from .face import BROWS, EYES, LOWER, OPENING, OPENS, Drawn, Features, Ink, Line, Piece, Run
 from .form import Alike, Form, Turn, _none, leaning
 from .gaze import ABOUT, FOLLOWS, GAZE, LIDS, STEADY, is_share
 from .lining import lining
@@ -66,6 +66,8 @@ ALONE, NUMBERS = "face", {"turn": 0.0, "nod": 0.0, "tilt": 0.0, "blink": 0.0, "l
 LAGS = .45
 #: How fast an eye on the far side gets narrower on the way to a view from the side, half of which has none of it.
 NARROWS = 2.4
+#: From where on a lock that goes back to its root is gone, `near` being .5 where the two views change.
+GONE = .44
 #: How far an eye turns, aside and up, when `look` is 1.
 ASIDE, UP = .62, .48
 #: A head drawn from farther aside than this, in radians, has its features told as they are drawn: the middle of the face is nearly its edge.
@@ -84,7 +86,7 @@ CHIN = .45
 #: The line of the skin along open lips, as a piece of the mouth.
 CUT = "along the lips"
 #: The first of the values by which the skin on the head itself goes that are those of an open mouth (`Face._opening`), after the form's own.
-OPENED = 4
+OPENED = 5
 #: How deep what is drawn behind a head lies on its far side, beside what lies before it.
 FAR = -.6
 #: How much there is of a shape of a feature at the most, as an act may go past it.
@@ -530,8 +532,8 @@ class Face(Acting):
         self._given = None
         self._behind, self._under, self._skin, self._drawn_on, self._front = (_plain() for _ in range(5))
         super().add(self._behind, self._under, self._skin, self._drawn_on, self._front)
-        self._middle = self._middles(places)  # in the head's space
-        self._known = self._middle | self._others(places)
+        self._middle = {n: np.r_[p, 0] for n, p in self._middles(places).items()}  # in the head's space, and how much deeper as it comes round to us (`Form.at`)
+        self._known = self._middle | {n: np.r_[p, 0] for n, p in self._others(places).items()}
         self._sits: dict[str, np.ndarray] = {}  # how far each feature is from the form, for it lies on the head as it is drawn (`_edges`)
         for n in self._middle:
             self._places[n] = Spot(self, n, self._rest(n))
@@ -665,11 +667,13 @@ class Face(Acting):
             self._bends(h, how, replace(shape, weights=rows(shape.verbs, shape.points, way)), M, t)
 
     def _sit(self, drawn: Form) -> None:
-        """Has each feature, and each place that is known, go as the skin does that it lies on: near the edge it has little depth."""
+        """Has each feature, and each place that is known, go as the skin does that it lies on: near the edge it has little depth. An eye and its brow have
+        more, as on a round head, or a far eye went no nearer to the edge as the head turns away."""
+        rounder = self.form.edged(lambda q: np.stack([s := np.clip(drawn.edge(q)[:, 0], 0, 1) ** .5, drawn.edge(q)[:, 1] / (1 + s)], 1))
         rest = {n: self.form.at([p])[0] for n, p in self._known.items() if n in self._shows or not n.endswith("eye")}
         rest |= {n: rest["mouth"] for n in rest if n.endswith("corner")} | {n.replace("eye", "brow"): p for n, p in rest.items() if n.endswith("eye")}
         for n, at in rest.items():
-            was, self._sits[n] = self._sits.get(n, 0.0), drawn.lower(at)
+            was, self._sits[n] = self._sits.get(n, 0.0), (rounder if n.endswith(("eye", "brow")) else drawn).lower(at)
             for them in (self._middle, self._known):
                 if n in them:
                     them[n] = them[n] + self._sits[n] - was
@@ -718,6 +722,10 @@ class Face(Acting):
                     if outline:  # one net lies under both
                         h.node.terms = tuple((m, v) for m, (_, v) in zip(outline, h.node.terms))
                     outline[:] = [m for m, _ in h.node.terms]
+                    for k in (k for k, b in enumerate(self._next_views) if how in b.toward and i in b.toward[how][0].goes):
+                        much = self._part_of("much", k, 0).node.read("value", 0)
+                        if h.visible is not False:  # its line would be a thorn at the last
+                            h.visible = much < GONE if h.visible is True else h.visible & (much < GONE)
         if self.features.opens is None and "mouth" in self._pieces:
             self._ends_before([ending(self, k) for k, b in enumerate(self._next_views) if b.view.features.opens is not None])
 
@@ -940,6 +948,8 @@ class Face(Acting):
         if how in self._ways:
             return how
         form = self.form if over == 1 and not behind else self.form.larger(over, FAR if behind else 1.0)
+        if how == (1.0, False, None):
+            form = form.edged(lambda q: np.broadcast_to((1.0, 0.0), (len(q), 2)))  # until it is known what it is drawn like (`_edges`)
         if loose is not None:
             way = Later(form, tips) if tips is not None else Tips(form, self.form)
         else:
@@ -1227,15 +1237,14 @@ class Face(Acting):
             mouth = self.features.values(says, sits=self._sits, m=np).get("mouth") if "mouth" in self._pieces else None
             x, y, *lips = self._jaw(0.0, says, mouth) if self.features.jaw(says) else Swung(0.0, 0.0)  # what little closed lips do is not told apart
             jaw = Swung(float(fold(x)), float(fold(y)), *(tuple(float(fold(v)) for v in lip) for lip in lips))
-            out.setdefault(jaw, []).append(places + self._sits.get(part, 0.0))
+            out.setdefault(jaw, []).append(np.c_[places, np.zeros(len(places))] + self._sits.get(part, 0.0))
         return {jaw: np.unique(np.concatenate(them), axis=0) for jaw, them in out.items()}
 
     def _there(self, at: Sequence[float], jaw: tuple, places: np.ndarray, how: tuple | None = None) -> tuple[np.ndarray, np.ndarray]:
         """What bends it by the way `how`, or what lies on its skin, in a pose, and where places of the head's own space are then."""
         how = self._on_skin if how is None else how
         pose, turn = self._pose(how, at, jaw)
-        rows_, middle = self.form.frame(turn, np)
-        return self._ways[how][0].moved(*pose), places @ np.array(rows_[:2], float).T + np.array(middle, float)
+        return self._ways[how][0].moved(*pose), np.array(self.form.at(places, turn), float)
 
     def _throws(self, path) -> bool:
         """The inside of its hair lies under that and throws nothing."""
