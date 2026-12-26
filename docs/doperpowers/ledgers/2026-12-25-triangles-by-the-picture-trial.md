@@ -198,6 +198,27 @@ What is left of the bodies' errors lies on their outlines, which stay the triang
 
 **Left as it is:** a surface of more than about 10^15 m² or less than 10^-20 m² per unit of u and v (Jupiter in metres by its angles; a molecule in metres) isn't moved and keeps its triangles' look: the normal's length squared is out of the bounds that `surface_place.slang` tests. It costs no picture that was good before. The cure is to divide both slopes by their largest components before the cross product, as the grid's own normals do; it is for the next change of that file.
 
+### Long formulas
+
+2026-12-26. A wind sea of 96 waves took 355 ms a frame for its hits, where 24 waves take 2.4. **It is not the number of operations but how many numbers are held at once.** The graph works out all of x, then y, then z, and what they share (about six numbers a wave, slopes included) is held meanwhile; NVIDIA has 255 registers a thread, and what doesn't fit goes to memory. The evaluation of the grid had the same fault, before the moved hit too.
+
+**The cure:** `expr::lower` puts the operations of each scope in the order that holds the fewest numbers (`cpp/render/expr/src/order.cpp`), for the evaluator's kernels, the hit's, the rows' and the interpreter's tape alike. A sum of waves holds 25 whatever its length. `palladion-l4`, clocks held at 1200/6251 MHz, 1080p, master preset, milliseconds:
+
+| Waves | held before | evaluate, before → after | hits, before → after |
+|---|---:|---:|---:|
+| 24 | 154 | .73 → .45 | 2.4 → 1.65 |
+| 48 | 298 | 1.15 → .83 | 4.2 → 3.2 |
+| 64 | 394 | 1.54 → 1.08 | 6.1 → 5.3 |
+| 80 | 490 | 3.5 → 1.3 | 12.3 → 6.5 |
+| 96 | 586 | 24 → 1.65 | 368 → 10.4 |
+| 128; 192 | | 2.5; 4.9 | 15.0; 22.3 |
+
+The wind sea's frame went from 391 to 20.7 ms, the storm's from 15.4 to 14.4. Pictures are the same bytes on the L4 (these, 19 example scenes, and formulas with jumps, tables, loops, pseudo-random values and a morph). The interpreter has 64 registers and refused 48 waves; it draws them now.
+
+**The limit** (`formula_hits.cpp`): 400 numbers held or 16,384 instructions of the place function, about 190 waves; past it a surface keeps its corners' normals for the whole shot, and pays nothing. **What is left:** a sum by halves over x, y and z that share its terms still holds 93 numbers at 24 waves and 3,039 at 1,000; no script in the repository writes one. Costs now grow with the instructions alone (the hit's kernel has the place function twice), so equal terms as a loop over a table would be the next gain.
+
+**A small sine that is divided.** NVIDIA's own sine is off by about 1e-7 however small its argument, which nothing shows until something divides by it: the slope of sin(r) / r, and so a ripple's normal near its middle, was off by .05 at r = .002 and by up to 12 at .0001. Below 1/32 a sine, tangent or sinh is now its series' first two terms (off by at most 1e-4 there), but only where its value reaches a quotient, power, logarithm or arctangent (`divided_again`, `cpp/render/expr/src/digits.cpp`), in the kernels and the interpreter alike. In every sine it cost 5 to 6 % of a sea of waves, which has no use for it; by this rule the seas keep the same code, and no scene measured is slower. One of the test pictures changes, a ripple with its peak in view: 182 pixels of 1280 × 720, and the dark seam down the peak is gone. The 19 example scenes, the storm, the wind sea and 96 waves are the same bytes.
+
 ## Steps 2 and 3 in the engine
 
 2026-12-26, branch `c12/n4-picture-grid`: the bound (`cpp/eval`, `Misses`), and table, patches and slide for bounded and closed ranges, which an author asks for by `resolution="auto"`. **They stay.** Scenes: `perf/workloads/by_the_picture`; "stated" is the grid somebody would set by hand there: storm 1500 x 1270, ripple and crease 1000 x 1000, sphere and torus 200 x 100, sheet 400 x 200.

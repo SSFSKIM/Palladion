@@ -380,3 +380,56 @@ TEST(Order, OfAFormulaOfTwentyThousandNodes) {
   EXPECT_EQ(lightest_order(l, 0).size(), l.scopes[0].nodes.size());
   std::printf("[order] %zu nodes in %.2f ms\n", l.scopes[0].nodes.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
 }
+
+// Whether each Sin, Cos, Tan, Sinh and Cosh of a formula, in the graph's order, is one whose digits are made visible again.
+std::string divided(const std::function<pe::E(pe::Builder&, pe::E, pe::E)>& of, palladion::ir::Hash* structure = nullptr) {
+  pe::Builder b;
+  const auto u = b.param(0), v = b.param(1), z = of(b, u, v);
+  std::string err, out;
+  const auto l = lower(b.graph, std::vector<std::uint32_t>{u.id, v.id, z.id}, 2, err);
+  EXPECT_TRUE(l) << err;
+  if (structure) *structure = l->structure;
+  for (std::uint32_t x = 0; x < l->graph.nodes.size(); ++x)
+    switch (l->graph.nodes[x].op) {
+      case ExprOp::Sin: case ExprOp::Cos: case ExprOp::Tan: case ExprOp::Sinh: case ExprOp::Cosh: out += l->divided[x] ? '1' : '0'; break;
+      default: break;
+    }
+  return out;
+}
+
+TEST(Divided, OnlyWhatIsDividedAgain) {
+  using E = pe::E;
+  using B = pe::Builder;
+  // Waves in a sum keep the card's own sine, however long the sum, and by halves too.
+  for (const int many : {24, 64, 96})
+    for (const bool halves : {false, true}) {
+      const Lowered l = waves(many, halves);
+      EXPECT_EQ(std::ranges::count(l.divided, 1), 0) << many;
+    }
+  EXPECT_EQ(divided([](B&, E u, E v) { return (pe::sin(u) + pe::cos(v)) / 3.0 * 2.0; }), "00");
+  EXPECT_EQ(divided([](B&, E u, E) { return pe::sin(u) / u; }), "1");
+  EXPECT_EQ(divided([](B& b, E u, E) { return b.op(ExprOp::Tan, u) / u; }), "1");
+  EXPECT_EQ(divided([](B&, E u, E v) { return (1.0 - pe::cos(u)) / u + pe::sin(v); }), "10");
+  EXPECT_EQ(divided([](B&, E u, E v) { return -(pe::sin(u) * 3.0 + v) / 2.0 / u; }), "1");
+  EXPECT_EQ(divided([](B&, E u, E v) { return pe::sin(u) * (v / u + 1.0); }), "1");
+  EXPECT_EQ(divided([](B&, E u, E) { return u / pe::sin(u); }), "1");
+  // What is divided is inside an exponential or a cosine, which are 1 there.
+  EXPECT_EQ(divided([](B&, E u, E) { return pe::exp(pe::sin(u)) / u; }), "0");
+  // Through a loop's states, and only through those.
+  const auto loop = [](bool divides) {
+    return [divides](B& b, E u, E v) {
+      const auto s = b.loop(4, {b.constant(0), b.constant(0)}, [&](E k, std::span<const E> s) {
+        return std::vector<E>{s[0] + pe::sin(u * (k + 1.0)), s[1] + pe::cos(v * (k + 2.0))};
+      });
+      return divides ? s[0] / u + s[1] : s[0] + s[1];
+    };
+  };
+  EXPECT_EQ(divided(loop(false)), "00");
+  EXPECT_EQ(divided(loop(true)), "10");
+  // Two powers of one structure share a kernel, whatever their exponents are.
+  const auto power = [](double e) { return [e](B& b, E u, E) { return pe::sin(u) * pe::pow(u, b.constant(e)); }; };
+  palladion::ir::Hash one, other;
+  EXPECT_EQ(divided(power(2), &one), "1");
+  EXPECT_EQ(divided(power(-1), &other), "1");
+  EXPECT_EQ(one, other);
+}
