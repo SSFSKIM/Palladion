@@ -201,6 +201,10 @@ Piece vsLine(uint vid : SV_VertexID) {
     float x0 = openB ? -vl : ta.x > 0.71 ? -side * ta.y / ta.x - 0.01 : -va;
     float x1 = openC ? vl : tb.x > 0.71 ? -side * tb.y / tb.x + 0.01 : va;
     x0 -= max(abs(o.way.x), abs(o.way.y)) / max(ta.x, 0.71), x1 += max(abs(o.way.z), abs(o.way.w)) / max(tb.x, 0.71);
+    if (min(dot(u0, um), dot(u1, um)) < 0.0) {  // where it turns round, either end is on the other's side too
+        const float more = max(max(abs(o.way.x), abs(o.way.y)), max(abs(o.way.z), abs(o.way.w))) + (openB || openC ? vl : 0.0);
+        x0 -= more, x1 += more;
+    }
     const float from = dot(0.5 * h->size - Bm, um), len = dot(Cm - Bm, um);
     x0 = clamp(x0, from - far, from + far), x1 = clamp(len + x1, from - far, from + far);
     if (aside > far + va) return o;
@@ -345,8 +349,8 @@ Cover covers(Piece i, float2 x) {
     // Where it is at each quarter of the time, on the parabola through the three.
     const float at[5] = { d0, 0.375 * d0 + 0.75 * dm - 0.125 * d1, dm, 0.375 * d1 + 0.75 * dm - 0.125 * d0, d1 };
     const float least = min(min(d0, d1), min(min(at[1], at[3]), dm)), most = max(max(d0, d1), max(max(at[1], at[3]), dm));
-    float p0 = 2.0, p1 = -1.0, nearest = 1e30, near = 0.5 * (t0 + t1);
-    float2 when_[4];
+    float nearest = 1e30, near = 0.5 * (t0 + t1);
+    float2 when_[4], halves[2] = { float2(2.0, -1.0), float2(2.0, -1.0) };
     [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
         const float2 w = float2(max(max(owned[q / 2u].x, l0), max(0.25 * float(q), q >= 2u ? gap.y : 0.0)), min(min(owned[q / 2u].y, l1), min(0.25 * float(q + 1u), q < 2u ? gap.x : 1.0)));
         when_[q] = w;
@@ -355,13 +359,15 @@ Cover covers(Piece i, float2 x) {
         if (min(abs(from), abs(to)) < nearest) nearest = min(abs(from), abs(to)), near = abs(from) < abs(to) ? w.x : w.y;
         if (max(from, to) <= -R || min(from, to) >= R) continue;
         const float2 cross = abs(v) > 1e-3 ? w.x + clamp((float2(-R, R) - from) / v, 0.0, w.y - w.x) : w;
-        p0 = min(p0, min(cross.x, cross.y)), p1 = max(p1, max(cross.x, cross.y));
+        const float2 was = halves[q / 2u];
+        halves[q / 2u] = float2(min(was.x, min(cross.x, cross.y)), max(was.y, max(cross.x, cross.y)));
     }
+    float p0 = min(halves[0].x, halves[1].x), p1 = max(halves[0].y, halves[1].y);
     if (p1 < p0) p0 = p1 = near;
     if (twice && p0 < gap.x) p1 = min(p1, gap.x);
     // One that turns round, or goes through a point, shows as it is in the longer part of that time before the middle or after it.
     float2 then_ = float2(p0, p1);
-    if (bends && p0 < 0.5 && p1 > 0.5) then_ = 1.0 - p0 >= p1 ? float2(p0, 0.5) : float2(0.5, p1);
+    if (bends && p0 < p1) then_ = halves[0].y - halves[0].x >= halves[1].y - halves[1].x ? halves[0] : halves[1];
 #else
     float p0 = t0, p1 = t1;
     if (abs(d1 - d0) > 1e-3) {
