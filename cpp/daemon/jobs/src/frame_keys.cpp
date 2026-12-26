@@ -452,6 +452,7 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
     const bool sun = l->kind() == schema::LightKind::Directional, lamps = ir::is_lamp(l->kind());
     const char* what = !lamps ? (fill || l->casts_shadows() ? " is light from all round, darker where things stand in its way" : nullptr)
                        : caster && l->casts_shadows() ? " is a lamp that casts shadows"
+                       : sun && l->width() != 0 ? " is a window far away"
                        : sun && l->angular_size() != 0 && l->angular_size() != ir::kSunAngularSize ? " is a sun of a stated width" : nullptr;
     if (what) return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + what;
   }

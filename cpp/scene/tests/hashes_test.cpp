@@ -835,6 +835,8 @@ TEST(SceneHashes, LightBeyondStillSunsIsHashedByEachStepsValues) {
   std::vector<std::pair<const char*, void (*)(Scene3&)>> edits = {
       {"angular_size", [](Scene3& s) { s.lamps[1].angular_size = 0.5f; }},
       {"casts_shadows", [](Scene3& s) { s.lamps[1].casts_shadows = false; }},
+      {"a window's width", [](Scene3& s) { s.lamps[1].width = .3f, s.lamps[1].height = .4f; }},
+      {"a window's height", [](Scene3& s) { s.lamps[1].width = .3f, s.lamps[1].height = .5f; }},
       {"kind", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle; }},
       {"width", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].width = 2; }},
       {"height", [](Scene3& s) { s.lamps[1].kind = S::LightKind::Rectangle, s.lamps[1].height = 2; }},

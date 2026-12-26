@@ -58,6 +58,29 @@ LampRecord rectangle(const Matrix& place, double width, double height, bool two_
   return r;
 }
 
+Window window_of(Vec3 toward, double wide, double high) {
+  const D3 to{toward[0], toward[1], toward[2]};
+  const D3 aside = cross(std::abs(to[2]) < .999 ? D3{0, 0, 1} : D3{0, 1, 0}, to);
+  const double length = std::sqrt(dot(aside, aside));
+  Window w;
+  for (int c = 0; c < 3; ++c) w.x[c] = aside[c] / length;
+  w.y = cross(to, w.x);
+  const double a = std::tan(wide / 2), b = std::tan(high / 2), p = std::hypot(1, a), q = std::hypot(1, b);
+  w.half_x = kFarOff * a, w.half_y = kFarOff * b;
+  w.gives = 2 * (a / p * std::atan(b / p) + b / q * std::atan(a / q));  // lighting.py, on_the_axis
+  return w;
+}
+
+LampRecord window(Vec3 toward, double wide, double high, Vec3 colour, double lux, double exposure) {
+  const Window w = window_of(toward, wide, high);
+  LampRecord r;
+  r.kind = kRectangle;
+  for (int c = 0; c < 3; ++c)
+    r.at[c] = float(kFarOff * toward[c]), r.x[c] = float(w.x[c] * w.half_x), r.y[c] = float(w.y[c] * w.half_y);
+  r.light = scaled(colour, lux / w.gives * exposure);
+  return r;
+}
+
 LampRecord with_parts(LampRecord r, float matte, float mirrored) {
   if (matte == 1 && mirrored == 1) return r;
   // The larger goes into the light, and the other part gets less of it.

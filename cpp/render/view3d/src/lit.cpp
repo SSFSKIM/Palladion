@@ -33,7 +33,7 @@ bool has(const scene::Scene3& s, schema::LightKind kind) {
   return std::ranges::any_of(s.lamps, [&](const scene::Lamp& l) { return l.kind == kind; });
 }
 bool has_panel(const scene::Scene3& s) {
-  return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional; });
+  return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind != schema::LightKind::Directional || l.window(); });
 }
 bool needs_lit(const scene::Scene3& s) {
   return s.lamps.size() > kMaxLights || has_panel(s) || reach_bytes(s) || lit_apart(s) || has_layers(s) || std::ranges::any_of(s.lamps, [](const scene::Lamp& l) {
@@ -328,9 +328,10 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
         of.kind == schema::LightKind::Rectangle ? light::rectangle(v->place, of.width, of.height, of.two_sided, much, 1, 1)
         : of.kind == schema::LightKind::Ball
             ? light::ball(v->at, v->radius, {-v->direction[0], -v->direction[1], -v->direction[2]}, v->angle, v->softness, much, 1, 1)
+        : of.window() ? light::window(unit_of(v->direction), of.width, of.height, much, 1, 1)
             : light::directional(l < kMaxLights ? light::Vec3{step.lightDir[l][0], step.lightDir[l][1], step.lightDir[l][2]} : unit_of(v->direction), much, 1, of.angular_size, 1);
     light::LampRecord lamp = light::with_parts(whole, v->diffuse, v->specular);
-    if (lamp.kind == light::kRectangle || lamp.kind == light::kSphere) lamp.flags |= through.of(lamp.at) << light::kWithinFrom;
+    if (!of.window() && (lamp.kind == light::kRectangle || lamp.kind == light::kSphere)) lamp.flags |= through.of(lamp.at) << light::kWithinFrom;
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
@@ -352,7 +353,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   };
   Lit lit;
   lit.camera = camera, lit.lamps = f.view3d.lights;
-  if (has(*f.source->scene3, schema::LightKind::Rectangle)) lit.kinds |= 1u << light::kRectangle;
+  if (has(*f.source->scene3, schema::LightKind::Rectangle) || std::ranges::any_of(f.source->scene3->lamps, &scene::Lamp::window)) lit.kinds |= 1u << light::kRectangle;
   if (has(*f.source->scene3, schema::LightKind::Ball)) lit.kinds |= 1u << light::kSphere;
   const auto cone = [](const scene::LampValue& v) { return v.direction != scene::Vec3{}; };
   if (std::ranges::any_of(f.source->scene3->lamps, [&](const scene::Lamp& l) { return l.kind == schema::LightKind::Ball && std::ranges::any_of(l.value.values, cone); }))

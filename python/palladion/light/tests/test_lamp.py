@@ -245,6 +245,14 @@ def test_one_lamp_says_nothing_of_another(film) -> None:
 
 
 # -- its numbers are its own -----------------------------------------------------------------------------------------------
+def test_a_window_far_away_has_a_width_and_a_height(film) -> None:
+    f = film(scene_of(P.Box(), P.Lamp(direction=(0, 0, 1), angular_size=(17 * P.DEGREES, 25 * P.DEGREES))))
+    far, = f.lights(0)
+    close((f64(far.node["kind"]["value"]["width"]), f64(far.node["kind"]["value"]["height"])), np.radians((17, 25)))
+    with pytest.raises(ValueError, match="window far away"):
+        P.Lamp(direction=(0, 0, 1), angular_size=(.3, 0))
+
+
 def test_every_number_is_said_in_each_way(film) -> None:
     from palladion import expr as X
 

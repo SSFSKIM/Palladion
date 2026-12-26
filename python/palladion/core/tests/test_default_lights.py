@@ -378,6 +378,6 @@ def test_which_lamps_cast_shadows_and_what_fills_them(each):
         t = light(n)
         kinds.append(t.Kind())
         if t.Kind() == fb.LightKind.Directional:
-            casts[n.Key().decode().removeprefix(KEY)] = t.CastsShadows(), t.AngularSize()
+            casts[n.Key().decode().removeprefix(KEY)] = t.CastsShadows(), (t.Width(), t.Height()) if t.Width() else t.AngularSize()
     assert casts == {far.name: (far.casts, pytest.approx(far.wide)) for far in each.lamps}
     assert each.lamps[0].casts and set(kinds) - {fb.LightKind.Directional} <= {fb.LightKind.Fill, fb.LightKind.Sky}

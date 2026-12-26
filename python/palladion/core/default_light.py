@@ -28,14 +28,14 @@ from palladion.ir import schema_fb as fb
 class Far:
     """One far lamp: `round` degrees to the right of the camera's middle place (negative: to its left, 180: opposite), `up`
     degrees above the ground, or with `of_camera` above where the camera stands; the `lux` it gives what faces it; its
-    colour in linear light; how `wide` it looks, in radians; whether it casts shadows."""
+    colour in linear light; how `wide` it looks, in radians, or (wide, high) of a window; whether it casts shadows."""
 
     name: str
     round: float
     up: float
     lux: float
     color: tuple[float, float, float]
-    wide: float
+    wide: float | tuple[float, float]
     casts: bool = True
     of_camera: bool = False
 
@@ -55,9 +55,10 @@ class Set:
 # The lux of "day" are such that a stated colour is drawn as stated, or a little darker, where the main lamp falls on it, in the
 # open and in a room, with what comes from all round and from other things added.
 SETS = {
-    # One strong warm lamp from the side, which shows form, and a cool edge from behind, wide, so that the second shadow that it
-    # throws towards the camera is too soft to be seen.
-    "day": Set((Far("main", -65, 30, 3.2, (1.0, .94, .86), .3), Far("edge", 120, 22, 1.2, (.55, .72, 1.0), .4)),
+    # One strong warm lamp from the side, which shows form, and a cool edge from behind, tall, so that the second shadow that it
+    # throws towards the camera is too soft to be seen. Both are windows: what is polished mirrors them, and a window 17 by 25
+    # degrees large, or a strip of 7 by 34, says how a thing is curved, where a disc says that there is a lamp.
+    "day": Set((Far("main", -65, 30, 3.2, (1.0, .94, .86), (.30, .44)), Far("edge", 120, 22, 1.2, (.55, .72, 1.0), (.12, .59))),
                least=(.2, (.80, .87, 1.0))),
     # Even and nearly white, for colours that are read: the main lamp high behind the subject, an edge from the other side and a
     # soft light beside the camera.
