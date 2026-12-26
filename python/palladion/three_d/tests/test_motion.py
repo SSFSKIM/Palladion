@@ -131,15 +131,22 @@ def test_a_copy_plays_it_with_its_own_parts(robot):  # noqa: F811
     assert np.allclose(r["head"].get_center(), before) and np.allclose(other["head"].get_center(), before + (0, 0, 2))
 
 
-def test_a_part_turned_before_takes_the_files_place(robot):  # noqa: F811
+@pytest.mark.parametrize("stretched", [None, "at a line", "by a play"])
+def test_a_part_turned_before_takes_the_files_place(robot, stretched):  # noqa: F811
     r = robot(wave)
     plain = robot()
     r["left arm"].rotate(1.0)
+    if stretched == "at a line":
+        r["left arm"].stretch(2, 0)
     scene = P.Scene()
     scene.add(r)
     scene.play(P.Rotate(r["left arm"], P.PI / 2, axis=P.RIGHT))
+    if stretched == "by a play":
+        scene.play(r["left arm"].animate.stretch(2, 0))
     scene.play(r.motion("wave"))
-    assert np.allclose(r["left arm/hand"].get_center(), plain["left arm/hand"].get_center(), atol=1e-6)
+    for side in P.LEFT, P.RIGHT, P.UP, P.OUT:
+        assert np.allclose(r["left arm/hand"].get_edge_center(side), plain["left arm/hand"].get_edge_center(side), atol=1e-6)
+    assert scene.to_wire()
 
 
 def test_a_model_hung_on_another_keeps_its_own(robot):  # noqa: F811

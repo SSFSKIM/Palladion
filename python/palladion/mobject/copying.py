@@ -26,6 +26,7 @@ from palladion.core import Node, PaintUse
 from . import stepping as _stepping
 from .stepping import CALL
 from .handle import Mobject, is_view
+from .named_order import HELD, said
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -209,6 +210,8 @@ def _name(memo: dict) -> None:
                     setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)
             if n.order_by:
                 n.order_by = tuple((memo.get(id(o), o), behind) for o, behind in n.order_by)
+            if not SHADOW[0] and (named := said(n)) is not None:
+                setattr(n, HELD, named.in_copy(memo))
 
 
 def _prepare(handle, memo: dict, family=None):
@@ -374,9 +377,16 @@ def own_values(handle, memo: dict, own: bool) -> list:
 
 
 def _alias(real, new, memo: dict):
+    from palladion.paint.node import lights
+
     memo[id(real)] = new
     if real.node is not None and new.node is not None:
         memo[id(real.node)] = new.node
+        if parts := lights(real.node):  # which what goes by its light reads
+            from palladion.three_d.emission import like
+
+            like(new.node, real.node)
+            memo.update(zip(map(id, parts), lights(new.node), strict=True))
 
 
 def _share_declarations(family, memo: dict):
@@ -601,16 +611,9 @@ def _bake(orig, memo: dict, edits: list, held) -> None:
 
     new = memo[id(orig)]
     if new._carries():
-        try:
-            for A, b in edits:
-                new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
-                new._shift_own(point(b))
-        except TypeError as e:
-            if "shear" not in str(e):
-                raise
-            raise TypeError(f"{type(orig).__name__}.copy(): the composed transform of the owners above it and its "
-                            "own node has a shear, which a node's transform cannot hold: copy the outer owner "
-                            "instead") from e
+        for A, b in edits:
+            new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
+            new._shift_own(point(b))
         note_shift(new)
     elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
         for h in held(orig):

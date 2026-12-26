@@ -45,6 +45,8 @@ WHITE = linear_to_srgb(lighting.LAMPS[0][5])  # and its colour
 _MADE = [False]  # whether a lamp was ever made here that solids know
 _PLACING = ("translation", "rotation", "angle", "scale", "skew")
 
+_UNTURNED = {"rotation": (0.0, 0.0, 0.0, 1.0), "angle": 0.0}
+
 _PANEL = "`P.Lamp((-3, -4, 5), size=(2, 1), aim=clock)`"
 _FAR = "`P.Lamp(direction=(-.8, -.5, .6))`"
 _NO_UNITS = f"a lamp without a size= lights drawings, which know no units: strength= says how strong it is. For solids, {_PANEL}"
@@ -221,7 +223,7 @@ class Lamp(Dot):
         if self.far:
             size = now.current("scale")
             now.instead["scale"] = tuple(X.where(_dot(size, size) > 0, v, 1.0) for v in size)
-        much = _larger(linear_of(_Drawn(now, rotation=(0.0, 0.0, 0.0, 1.0), angle=0.0)))  # a turn makes nothing larger
+        much = _larger(linear_of(_Drawn(now, **_UNTURNED)))  # a turn makes nothing larger
         if not self.far and _even(done):
             return None, mul(_larger(done), much)
         M = matmul3(done, linear_of(now))
@@ -650,7 +652,9 @@ class _Place:
     def _larger(self, w=None):
         """How many times its own size the groups that hold it draw it."""
         if w is None and not self.still and all(_still(n, "scale", "skew") for n in self.round):
-            return math.prod(_larger(_base(n, "scale")) for n in self.round)
+            sizes = [linear_of(_Drawn(n, _own, **_UNTURNED)) for n in self.round]
+            if sum(not _even(M) for M in sizes) < 2:  # each by itself then says how much larger, however they turn
+                return math.prod(map(_larger, sizes))
         w = w or self.w
         return _larger((*w[0:3], *w[4:7], *w[8:11]))
 

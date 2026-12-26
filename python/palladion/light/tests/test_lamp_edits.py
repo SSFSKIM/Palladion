@@ -44,7 +44,7 @@ class Story:
     def __init__(self, seed: int):
         rng = self.rng = np.random.default_rng(seed)
         self.log, self.seen, self.frame, self.moved, self.lit = [], [], 0, False, None
-        self.turned, self.stretched, self.lost, self.doing = set(), set(), set(), None
+        self.lost = set()  # whose place no line of the script can tell
         self.look = np.array((.2, .1, .0)), 14., float(rng.uniform(-3, 3)), float(rng.uniform(.5, 1.))
         ball, block = P.Sphere(radius=.2), P.Box(1, 1, .5)
         now = self.now = {"ball": Of(at=self.some()), "block": Of(at=self.some(1.), M=np.eye(3))}
@@ -138,13 +138,12 @@ class Story:
         play began with; None where the script is asked afterwards. `first`: of its chain."""
         rng, held = self.rng, self.held[name]
         single = held[0] if len(held) == 1 else None
-        bends = [w for w in ("turned", "stretched") if any(k in getattr(self, w) for k in held)]  # no node holds a shear
-        lost = any(k in self.lost for k in held)  # the script cannot tell where it is
+        lost = any(k in self.lost for k in held)
         do = str(rng.choice(["shift", "scale", "rotate"] if name == "block" else [
-            "shift", "scale", *["rotate", "flip"] * ("stretched" not in bends), *["stretch"] * ("turned" not in bends),
-            *["arrange"] * (single is None and first and not lost), *["move_to"] * (not lost),
+            "shift", "scale", "rotate", "flip", "stretch", *["arrange"] * (single is None and first and not lost), *["move_to"] * (not lost),
             *["set", "strength", "mirror_in"] * 2 * (name in ("panel", "sun")), *["aim", "aim_at"] * (name == "panel")]))
-        self.doing = {"rotate": "turned", "flip": "turned", "stretch": "stretched", "mirror_in": "lost"}.get(do)
+        if do == "mirror_in" and (played or name not in self.off):
+            self.lost.add(name)
         v = tuple(self.some().tolist())
         first = first and not lost
         about = tuple(self.some().tolist()) if rng.random() < .5 or name == "panel" or not first else None
@@ -237,11 +236,6 @@ class Story:
         return np.linalg.norm(p.at - self.aim(p, now)) > .4 and .05 < self.size(p).min() and self.size(p).max() < 12 and \
             np.linalg.norm(now["sun"].way) > .05 and all(np.abs(o.at).max() < 30 for o in now.values())
 
-    def done(self, name: str, played: bool) -> None:
-        """Keeps what the edit just picked makes of the thing for those after it."""
-        if self.doing and (played or self.doing != "lost"):
-            getattr(self, self.doing).update(self.held[name])
-
     def arranged(self, name: str) -> None:
         for k in self.held[name]:
             self.now[k].at = np.asarray(self.of[k].get_center(), float)
@@ -262,7 +256,6 @@ class Story:
             self.log[-1] += "  # refused"
             return
         call(self.of[name])
-        self.done(name, name not in self.off)
         self.now = now
         if does is None:
             self.arranged(name)
@@ -270,10 +263,9 @@ class Story:
     def play(self) -> None:
         """A chain of one or some edits, and how far one alone has come halfway."""
         name = str(self.rng.choice([k for k in self.of if k not in self.off]))
-        was, edits = [set(getattr(self, w)) for w in ("turned", "stretched", "lost")], []
+        edits = []
         for k in range(self.rng.integers(1, 4)):
             edits.append(self.pick(name, k == 0, True))
-            self.done(name, True)
             if edits[0][2] is None:
                 break
         now, half = copy.deepcopy(self.now), copy.deepcopy(self.now)
@@ -281,7 +273,6 @@ class Story:
             if does is not None:
                 does(now, 1., self.now)
                 if not self.fine(now):
-                    self.turned, self.stretched, self.lost = was
                     return
         said = ".".join(words for words, *_ in edits)
         self.log.append(f"play {name}.animate.{said}")
