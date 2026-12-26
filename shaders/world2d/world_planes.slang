@@ -133,6 +133,12 @@ struct MovingPlane : IMoves {
     }
 };
 
+// The part of a line through `centre` along `ahead` that lies over a plane's picture. Past it there is nothing to read; and on a
+// way of many frames, as of what turns past its edge, a column would be so long that one read of the picture filled it.
+float2 overPicture(uint4* P, float2 centre, float2 ahead) {
+    const float2 low = float2(int2(P[0].xy)) - 1.0f - centre, high = low + float2(16u * P[0].zw) + 2.0f, a = low * ahead, b = high * ahead;
+    return float2(min(a.x, b.x) + min(a.y, b.y), max(a.x, b.x) + max(a.y, b.y));
+}
 // The lines of flags are sharp across the way they go, and a read between two pixels would blur them there: twice, for a line of
 // reads along the way crosses the rows of pixels, and a pixel's own line lies between two of those. So the reads of what goes
 // nearly along the rows of the picture, or its columns, lie on its pixels, and a pixel goes from row to row on its way.
@@ -152,6 +158,8 @@ bool onPixels(MovingPlane m, float2 corner, float grain, inout Path p) {
     }
     if (stray > kStray) return false;
     p.ahead = ahead;
+    const float2 over = overPicture(m.P, p.centre, ahead);
+    if (max(s.x, over.x) < min(s.y, over.y)) s = float2(max(s.x, over.x), min(s.y, over.y));
     const float across = dot(p.centre, side), at = dot(p.centre, ahead);
     p.dr = 1.0f, p.r0 = floor(across + r.x + 0.01f) - 1.0f - across;
     p.rows = uint(ceil(r.y - p.r0 - 0.01f)) + 3u;
@@ -163,6 +171,19 @@ bool onPixels(MovingPlane m, float2 corner, float grain, inout Path p) {
     p.each = min(uint(p.ds), max(2u * kMostReads / (p.rows * p.cols), 1u));
     p.shared = true;
     return true;
+}
+// A path whose reads lie nowhere but over the picture, as finely as so many allow.
+void onlyOver(uint4* P, float grain, inout Path p) {
+    const float2 over = overPicture(P, p.centre, p.ahead);
+    const float from = max(p.s0, over.x), to = min(p.s0 + float(p.cols) * p.ds, over.y);
+    if (!p.shared || !(from < to) || to - from > 0.75f * float(p.cols) * p.ds) return;
+    const uint fits = min(kReads / p.rows, (kSums / p.rows - 1u) * kBlock);
+    const float at = dot(p.centre, p.ahead);
+    p.ds = clamp((to - from) / float(min(fits - 3u, 48u)), 0.5f * grain, p.ds);
+    p.s0 = floor((at + from) / p.ds - 0.499f) * p.ds - at;
+    p.cols = min(uint(ceil((to - p.s0) / p.ds + 0.499f)), fits);
+    p.blocks = (p.cols + kBlock - 1u) / kBlock;
+    p.each = min(max(uint(ceil(p.ds / grain - 0.01f)), 1u), max(kMostReads / (p.rows * p.cols), 1u));
 }
 // The mean over a half of the way of pixel q, from a to b.
 float4 halfWay(Path p, bool whole, float2 o, float2 a, float2 b) {
@@ -189,6 +210,7 @@ void meanOfPlane<let SMEARS : bool>(uint p, uint2 pixel, uint2 corner, uint lane
         const float grain = max(0.5f * min(least, disc.w), 1.0f);
         Path path = pathOf(moves, float2(corner), grain);
         moves.whole = onPixels(moves, float2(corner), grain, path);
+        if (!moves.whole) onlyOver(P, grain, path);
         const float2 back = planeGain(P, 0u, q), on = planeGain(P, 1u, q);
         [loop] for (uint set = 0u; set < ((flags & PLANE_IS_COLOURED) != 0u ? 2u : 1u); ++set) {
             moves.set = set;
