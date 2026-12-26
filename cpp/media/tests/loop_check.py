@@ -46,6 +46,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -173,6 +174,12 @@ def main() -> int:
     def run(*args, env=env) -> subprocess.CompletedProcess:
         return subprocess.run([str(BIN / "palladion"), *map(str, args)], env=env, capture_output=True, text=True)
 
+    def stop(*envs: dict) -> None:
+        """Ends the daemons of these environments, the frame loop's own too, all at once: a queue that stops this gives it 5 s."""
+        for p in [subprocess.Popen([BIN / "palladion", "daemon", "stop"], env=its, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  for e in envs for its in (e, {**e, "PALLADION_FRAME_PATH": "loop"})]:
+            p.wait()
+
     def pid(env) -> int:
         return int(re.search(r"palladiond pid (\d+)", run("daemon", "status", env=env).stdout)[1])
 
@@ -250,6 +257,8 @@ def main() -> int:
         (scratch / name / "scene.py").write_text(text)
         return b.build(scratch / name)
 
+    for s in (signal.SIGTERM, signal.SIGHUP):  # stopped from outside, as by a queue at its limit: its daemons end too
+        signal.signal(s, lambda n, _: sys.exit(128 + n))
     try:
         packages = {"shapes": b.beats("shapes", [(1, 200), (2, 180), (3, 60)]), "meshes": scene("meshes", SOLID + RUN),
                     "both": scene("both", SOLID + BOTH + RUN), "clock": scene("clock", SOLID + CLOCK + RUN),
@@ -588,17 +597,19 @@ def main() -> int:
                 small_loop = of_depth({**unset, "PALLADION_RUNTIME_DIR": its["PALLADION_RUNTIME_DIR"], "PALLADION_LOOP_FRAMES_MB": "1"})
                 hold(small_loop[:2] == (depth, "present") and bool(small_loop[2]) == (depth == 8) and "could ever hold" in small_loop[3],
                      f"a scene that the loop refuses is the present renderer's, in a stream of {depth} bits")
+                stop(its)  # each holds gigabytes
                 for mb in (4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512):  # 8 bits take half of what 10 do
                     own = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / f"rings-{mb}"), "PALLADION_LOOP_RINGS_MB": str(mb)}
                     its_own.append(own)
                     seen[mb] = of_depth(own)
-                    if seen[mb][:2] == (10, "loop"):
-                        break
-                    if seen[mb][1] == "loop":
+                    if seen[mb][:2] == (8, "loop"):
                         p = run("master", packages["sunlit"], *SHARP, "--preset", "master-1080p", "--size", a.size, "--no-cache", "--bits", "10",
                                 "--out", scratch / "no.mp4", env=own)
                         hold(p.returncode == 1 and "ring" in p.stderr and not (scratch / "no.mp4").exists(),
                              f"--bits 10 with no room for it: refused, {p.stderr.strip()[-200:]}")
+                    stop(own)
+                    if seen[mb][:2] == (10, "loop"):
+                        break
                 kinds = [s[:2] for s in seen.values()]
                 hold(kinds == sorted(kinds, key=[(8, "present"), (8, "loop"), (10, "loop")].index) and (8, "loop") in kinds and
                      kinds[-1] == (10, "loop") and all(bool(s[2]) == (s[0] == 8) for s in seen.values()),
@@ -609,6 +620,7 @@ def main() -> int:
         hold(full.returncode == 1 and after.returncode == 0 and p.poll() is None and
              all(w in full.stderr for w in ("scene frame ", "over the resident limit of 256", "view3d.mesh", "without PALLADION_FRAME_PATH=loop")),
              f"meshes with no room: refused by name, and the next request drawn {full.stderr.strip()[-300:]}")
+        stop(its)
         # A new daemon opens the device beside its first job, whatever that is, and once.
         def opened(log: Path) -> tuple[int, int]:
             said = log.read_text()
@@ -739,8 +751,9 @@ def main() -> int:
         measured.update(encoder=encoder, failed=failed)
         (a.out / "loop-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
-        for e in (env, present, *its_own, *({**e, "PALLADION_FRAME_PATH": "loop"} for e in its_own)):
-            subprocess.run([BIN / "palladion", "daemon", "stop"], env=e, capture_output=True)
+        for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(s, signal.SIG_IGN)
+        stop(env, present, *its_own)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtime, ignore_errors=True)
     print(f"{len(failed)} failed" if failed else "all held")
