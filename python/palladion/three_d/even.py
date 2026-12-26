@@ -74,7 +74,23 @@ def parted(points: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarra
     x, y = np.concatenate([a0, a1]), np.concatenate([np.where(same, b0, b1), np.where(same, b1, b0)])
     _, whose = connected_components(coo_matrix((np.ones(len(x)), (x, y)), (len(flat), len(flat))), directed=False)
     _, first, new = np.unique(whose, return_index=True, return_inverse=True)
-    return flat[first], new.reshape(-1, 3)
+    at, F = flat[first], new.reshape(-1, 3)
+    # Walls that also hang together round both ends of the edge still share it: of all but two the triangle there lets go of one of its ends.
+    while True:
+        E, of, count = edges_of(F, len(at))
+        if (count <= 2).all():
+            return at, F
+        order = np.argsort(of.reshape(-1), kind="stable")
+        begin = np.append(0, np.cumsum(count))
+        flat, up = F.reshape(-1).copy(), (F < np.roll(F, -1, 1)).reshape(-1)
+        for e in np.flatnonzero(count > 2):
+            h = order[begin[e]:begin[e + 1]]
+            i, j = np.triu_indices(len(h), 1)
+            best = np.argmax((N[h[i] // 3] * N[h[j] // 3]).sum(1) - 4 * (up[h[i]] == up[h[j]]))
+            for k in np.delete(h, (i[best], j[best])):
+                at = np.append(at, at[flat[k]])
+                flat[k] = len(at) - 1
+        F = flat.reshape(-1, 3)
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -418,8 +434,10 @@ def even(points: np.ndarray, faces: np.ndarray, spacing: float, lines: np.ndarra
         if not needles().any() or not any([draw_together(rng), turn(rng), shave()]):
             break
 
-    apart, F = parted(P, F)  # nor have those that were made
-    P = P[apart]
+    sound = np.linalg.norm(_across(P, F), axis=1) > 1e-3 * spacing**2  # what is as good as a line weighs nothing
+    F, piece = F[sound], piece[sound]
+    apart, F = parted(P, F)  # nor have those that were made more than two at an edge
+    P = P[apart]  # and none is left that no triangle has
     N = np.zeros_like(P)
     across = _across(P, F)
     for k in range(3):

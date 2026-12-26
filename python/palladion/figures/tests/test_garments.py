@@ -82,12 +82,26 @@ def test_what_is_drawn_is_the_garment_as_it_was_made():
     assert np.abs(at - g.drawn).max() < 1e-3
 
 
-def test_its_flat_form_is_as_large_as_it_was_made_and_it_begins_outside_of_what_it_meets():
+def test_its_flat_form_is_as_large_as_it_was_made():
     f, _ = dancer()
     g = f._clothes["skirt"].cloth
     a, b = g.flat[:, 1] - g.flat[:, 0], g.flat[:, 2] - g.flat[:, 0]
     assert np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 == pytest.approx(g.area, rel=.02)
-    assert (np.hypot(*g.points[(g.points[:, 2] > .87) & (g.points[:, 2] < .99)][:, :2].T) > .134).all()
+
+
+def test_what_it_meets_gives_way_to_it_and_not_it_to_that():
+    plain, _ = plain_dancer()
+    got = garments._met(plain.file, "skirt", .03)  # as a body: shut at both ends, and a little wider than what is worn over it
+    P0, F0, _ = garments._shut(got[0]["points"], got[0]["corners"].reshape(-1, 3).astype(int), np.zeros((len(got[0]["points"]), 1)))
+    A = {"points": P0, "corners": F0, "normals": P0}
+    turn = np.linspace(0, 2 * np.pi, 200)
+    wall = np.stack([.19 * np.cos(turn), .19 * np.sin(turn), np.full(200, .7)], 1)  # .22 is the body's width there
+    front = np.array([(0, -.6, .7), (0, 0, .3)])  # and places far from it
+    new = garments._given_way((A, {}), np.concatenate([wall * (1.07, 1.07, 1), front]))[0]
+    assert not garments._inside(new["points"], F0, wall * (1.07, 1.07, 1)).any() and garments._inside(P0, F0, wall * (1.07, 1.07, 1)).all()
+    far = np.linalg.norm(new["points"] - P0, axis=1)
+    assert .015 < far.max() < .03 and (far[np.abs(P0[:, 2] - .7) > .2] == 0).all()
+    assert garments._given_way((A, {}), front)[0] is A
 
 
 def test_what_is_said_of_its_clothes():

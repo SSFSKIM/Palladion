@@ -449,3 +449,23 @@ def test_walls_that_meet_in_one_edge_are_parted():
     E, _, count = edges_of(e.faces[sheet & (np.ptp(e.points[e.faces][:, :, 0], axis=1) > 1e-6)], len(e.points))
     rim = e.points[E[count == 1]].mean(1)
     assert not (np.abs(rim[:, 0]) < .02)[(rim[:, 1] > .05) & (rim[:, 1] < .95)].any()
+
+
+def test_walls_round_both_ends_of_the_edge_they_meet_in_are_parted_too():
+    from palladion.three_d.even import edges_of, parted
+
+    # Three leaves of a book, bound together at the back by a triangle at each end of it.
+    points = np.array([(0, 0, 0), (0, 0, 1), (1, 0, .5), (1, 1, .5), (1, -1, .5)], float)
+    faces = np.array([(0, 1, 2), (1, 0, 3), (1, 0, 4), (0, 2, 3), (0, 2, 4), (1, 3, 2), (1, 4, 2)])
+    at, f = parted(points, faces)
+    assert edges_of(f, len(at))[2].max() == 2 and np.array_equal(at[f], faces)
+
+
+def test_an_even_mesh_has_no_triangle_without_an_area():
+    from palladion.three_d.even import edges_of, even
+
+    points = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (.6, 0, 0)], float)
+    e = even(points, np.array([(0, 1, 2), (0, 2, 3), (4, 1, 5)]), .1)
+    E, _, _ = edges_of(e.faces, len(e.points))
+    assert np.linalg.norm(e.points[E[:, 0]] - e.points[E[:, 1]], axis=1).min() > .01
+    assert len(np.unique(e.faces)) == len(e.points)
