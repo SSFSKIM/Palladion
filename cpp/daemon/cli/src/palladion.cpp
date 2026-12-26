@@ -57,7 +57,8 @@
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build. --hold makes everything and gives the files their names only at the line
 // "publish" on standard input, which stays open; at any other, or at its end before that, the run stops and an earlier
-// video stays (master.h).
+// video stays (master.h). What it says on standard error may wait for its end, but for the lines that begin with "note"
+// and a tab: why it takes long.
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
@@ -789,6 +790,9 @@ int main(int argc, char** argv) {
   }
   try {
     cli::ClientOptions o;
+    o.note = [&](const std::string& what) {
+      std::fprintf(stderr, "%spalladion: %s: %s\n", a.hold ? "note\t" : "", a.command.c_str(), what.c_str());
+    };
     if (!a.package.empty())
       o.roots = cli::Roots::for_project(a.project.empty() ? project_of(a.package) : a.project,
                                         a.package.parent_path(), a.blob_root);

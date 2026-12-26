@@ -265,7 +265,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
     std::ranges::copy(view3d::shares_where(s), f.casts);
   }
   view3d::lit_step::put(view, step, light, c.width, to + sizeof f);
-  if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
+  if (at.takes) taken_by(s).put(&view, step, to, at.takes), f.takes = U(at.takes / 4);
   if (at.stands) {
     f.stands = U(at.stands / 4);
     const std::size_t words = at.sets ? 2 : 1;  // a draw

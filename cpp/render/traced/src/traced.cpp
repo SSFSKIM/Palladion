@@ -231,7 +231,7 @@ void put(const CpuContext& c) {
   const auto table = light::lobe_table();
   std::memcpy(to + at.lobes, table.data(), table.size_bytes());
   f.lobes = U(at.lobes / 4);
-  if (at.takes) taken_by(s).put(&view, to, at.takes), f.takes = U(at.takes / 4);
+  if (at.takes) taken_by(s).put(&view, steps[steps.size() / 2], to, at.takes), f.takes = U(at.takes / 4);
   if (const auto reach = reach_of(s); !reach.empty()) std::memcpy(to + at.reach, reach.data(), reach.size() * sizeof(U)), f.reach = U(at.reach / 4);
   if (const auto& opaque = regions::FrameContext::from(c.frame).producers.rays->scenes; at.casting && !n.inputs[Casters].empty()) {
     const std::vector<U> casting = casting_of(*opaque.at(1), s.draw_count);

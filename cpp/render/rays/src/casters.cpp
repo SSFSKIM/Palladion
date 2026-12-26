@@ -405,7 +405,9 @@ NodeRef add_scene(GraphBuilder& b, const Casters& c) {
   for (const Casters::Node& n : c.nodes) {
     const Casters::Part& p = c.parts[n.parts[0]];
     if (p.mesh) {
-      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(n.hash), Value::boolean(p.opaque), Value::u32(std::uint32_t(p.more.size()) + 1)})));
+      // Only one mesh that stays is made compact: it costs the first frame that has it another round.
+      const bool fleeting = c.description->scene3->draw(p.draw).fleeting;
+      parts.push_back(Input::of(b.add(kMeshRays, {Value::of(n.hash), Value::boolean(p.opaque), Value::u32(fleeting ? 0 : std::uint32_t(p.more.size()) + 1)})));
     } else {
       std::uint32_t count = 0;
       for (const std::uint32_t k : n.parts) count += std::uint32_t(c.parts[k].sheets.size());

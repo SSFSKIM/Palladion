@@ -381,7 +381,7 @@ class Lamp(Dot):
         super()._set_paint(name, value)
         self.__dict__["_plain"] = self.__dict__.get("_plain", True) and name != "fill_color"
 
-    _FOLLOWS = ("aim", "aim_at", "set")  # what goes on following an object said to it after a play (`at_line.change`)
+    _LIVE_WORDS = ("aim", "aim_at", "set")  # what goes on following an object said to it after a play (`at_line.change`)
 
     # -- where it stands ---------------------------------------------------------------------------------------------------
     @property

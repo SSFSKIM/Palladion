@@ -5,13 +5,15 @@ a colour reads of the scene's surfaces; and the looks by name."""
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from contextvars import ContextVar
 
 import numpy as np
 
 from palladion.core import nodes as N
 from palladion.core.tables import NUMBER, ROW, Copies
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.expr import Expr, Op, _Eval
+from palladion.expr import MOMENTS, STOPS, Expr, Op, _Eval
 from palladion.ir import schema_fb as fb
 
 KEY = "palladion.default_light."
@@ -325,20 +327,26 @@ class _Unknown(Exception):
     """A value that the properties as authored do not give."""
 
 
+# Writes a value at moments of the script out in the film's seconds, given the node that has it, where those are known.
+WRITTEN: ContextVar[Callable[[Expr, N.Node | None], Expr] | None] = ContextVar("written", default=None)
+
+
 class _Start(_Eval):
     """The value of an expression at time 0, a property that it reads being as it was authored."""
 
     def __init__(self) -> None:
         super().__init__()
         self.reading: set = set()
-        self.unknown: set[int] = set()
+        self.node: N.Node | None = None  # whose property is being read
+        self.kept: list[Expr] = []  # what `memo` names by its id
+        self.unknown: dict[int, str] = {}  # and why, where that is said
 
     def at_start(self, e: Expr) -> np.float64:
-        """`e`, its operands before it, so that a long sum is not a deep recursion."""
+        """`e`, its operands before it, so that a long sum is not a deep recursion; of a choice only what is chosen."""
         done, stack = set(), [e]
         while stack:
             x = stack[-1]
-            left = [a for a in x.args if id(a) not in done]
+            left = [a for a in (x.args if x.op != Op.Select or x.has_loop else self._chosen(x, done)) if id(a) not in done]
             if left:
                 stack.extend(left)
                 continue
@@ -348,15 +356,34 @@ class _Start(_Eval):
                 continue
             try:
                 self.value(x, None)
-            except _Unknown:  # which an arm not taken may be
-                self.unknown.add(id(x))
+            except _Unknown as why:  # which an arm not taken may be
+                self.unknown[id(x)] = str(why)
         return self.value(e, None)
+
+    def _chosen(self, x: Expr, done: set) -> tuple[Expr, ...]:
+        """What of the choice `x` is needed next: what it goes by, then the arm that this takes."""
+        if id(x.args[0]) not in done:
+            return x.args[:1]
+        try:
+            return x.args[1:2] if self.value(x.args[0], None) != 0 else x.args[2:]
+        except _Unknown:
+            return ()
 
     def value(self, e: Expr, frame) -> np.float64:
         if e.op == Op.Time:
             return np.float64(0.0)
         if e.op in (Op.Param, Op.Column) or id(e) in self.unknown:
-            raise _Unknown
+            raise _Unknown(self.unknown.get(id(e), ""))
+        if e.op in MOMENTS and (written := WRITTEN.get()) is not None:
+            if id(e) not in self.memo:
+                self.kept.append(new := written(e, self.node))
+                self.memo[id(e)] = self.at_start(new)
+            return self.memo[id(e)]
+        if e.op == STOPS:
+            try:
+                return super().value(e, frame)
+            except NotImplementedError as why:  # when its stops are isn't known yet
+                raise _Unknown(str(why)) from None
         if e.op != Op.Read:
             return super().value(e, frame)
         r = e.owner
@@ -372,7 +399,13 @@ class _Start(_Eval):
         values = node._props.get(prop, N.UNSET[prop])
         if not isinstance(values, tuple):
             raise _Unknown
-        return self.at_start(values[k]) if isinstance(values[k], Expr) else np.float64(values[k])
+        if not isinstance(values[k], Expr):
+            return np.float64(values[k])
+        before, self.node = self.node, node
+        try:
+            return self.at_start(values[k])
+        finally:
+            self.node = before
 
     def placed(self, node: N.Node) -> np.ndarray:
         """Its whole transform, 4 x 4."""
@@ -545,7 +578,7 @@ class _OfRow(_Start):
 
     def sample(self):
         """The samples that show the start, which of theirs, and the row's place among those that are there, or None."""
-        along = 0.0 if self.table.along is None else float(_Start().at_start(self.table.along))
+        along = float(_Start().component(self.table, type(self.table).value.pid, 0))
         at = max(math.floor(along * FLICKS_PER_SECOND / self.table.step), 0) if self.table.step > 0 and math.isfinite(along) else 0
         for s in self.table.samples:
             if at < s.count or s is self.table.samples[-1]:

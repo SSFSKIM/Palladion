@@ -76,6 +76,7 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.casts |= d.casts_shadows, r.lit |= scene, r.display |= !scene, r.coloured |= d.color_by.has_value(), r.shaded |= d.shader != nullptr;
     r.layers |= d.layers != nullptr;
     r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z);
+    r.cut |= !d.cut_by.empty();
     if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
     if (d.kind == Draw3::Kind::Kernel) {
       r.formula = true;
@@ -259,7 +260,12 @@ bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1
 std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {
-    for (const Scene3::Placed& p : d.scene3->runs) n = std::max<std::size_t>(n, p.run->steps);
+    for (const Scene3::Placed& p : d.scene3->runs) {
+      n = std::max<std::size_t>(n, p.run->steps);
+      if (!p.run->cut) continue;
+      for (const Draw3& w : p.run->draws)
+        for (const std::uint32_t c : w.cut_by) n = std::max(n, d.scene3->cutters.at(c).place.size());
+    }
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
     for (const Density& a : d.scene3->densities) n = std::max(n, a.pose.size());
   }
@@ -335,6 +341,8 @@ void DescriptionBuilder::run3(std::shared_ptr<const Run3> run) {
   scene3_->add(std::move(run));
 }
 
+void DescriptionBuilder::cutters(std::vector<Cutter> c) { scene3_->cutters = std::move(c); }
+
 void DescriptionBuilder::origin(const Vec3d& at) { origin_ = at; }
 
 void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
@@ -384,6 +392,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   if (!view_) view(View{});
   close_run();
   if (!scene3_->runs.empty() || !scene3_->densities.empty()) scene3_->origin = origin_;
+  if (scene3_->runs.empty()) scene3_->cutters.clear();
   if (scene3_->develops()) scene3_->air_look = view_->look;
   scene3_->hash = scene3_hash(*scene3_);
   d->view = std::move(view_);

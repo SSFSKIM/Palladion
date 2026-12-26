@@ -208,7 +208,7 @@ std::size_t after_bytes(const view3d::Takes& taken, const Movers& m, std::size_t
 
 std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData* view, std::uint32_t step, const view3d::Takes& taken, const Movers& m,
                       std::span<const std::uint32_t> chunks, const view3d::Copies* copies, Frame& f, std::byte* base) {
-  taken.put(view, base, sizeof(Frame));
+  taken.put(view, step, base, sizeof(Frame));
   f.moves = std::uint32_t(sizeof(Frame) + taken.bytes());
   if (!m.any) return taken.bytes();
   std::byte* to = base + f.moves;

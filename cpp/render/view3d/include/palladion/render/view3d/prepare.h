@@ -29,10 +29,12 @@ inline constexpr std::uint32_t kFlagColoured = 1u << 10;
 // Whether its entries say more than its images of the flags' kinds: lines, a colour at each corner, a number there that its colour
 // follows, or an image of a further kind (ImageHead).
 inline constexpr std::uint32_t kFlagMore = 1u << 11;
-// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the first of its entries.
-inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 12;
-// Of a look without entries, whose first one has that place: a package's shader gives its material (images.slang, wearsShader).
-inline constexpr std::uint32_t kWearsShader = 1u << kFirstImageFrom;
+// Whether cutters take part of it away, which its entries tell too.
+inline constexpr std::uint32_t kFlagOpened = 1u << 12;
+// Between the first two and the others, a bit for each kind of image on the surface (schema::SurfaceMapKind); above all, the record that its entries begin in.
+// Whether a package's shader gives its material (images.slang, wearsShader): of a look alone, no chunk says it.
+inline constexpr std::uint32_t kWearsShader = 1u << 13;
+inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 14;
 // Of a look's meta[1]: the surface is in light's way.
 inline constexpr std::uint32_t kCasts = 2;
 inline bool says_more(const scene::Draw3& d) {
@@ -114,7 +116,7 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];  // flags (kFlag...), the kinds of images from kImageKindsFrom on and from kFirstImageFrom on their first entry; mirrored, first entity slot, depth plane record (cards)
+  std::uint32_t meta[4];  // flags (kFlag...), the kinds of images from kImageKindsFrom on and from kFirstImageFrom on the record that their entries begin in; mirrored, first entity slot, depth plane record (cards)
 };
 static_assert(sizeof(DrawRecord) == 240);
 inline constexpr std::uint32_t kImagesARecord = 5;
@@ -145,7 +147,7 @@ struct DrawList {
   std::vector<std::uint32_t> order;
   std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
   std::uint32_t films = 0, films_end = 0, other_films = 0;  // where the films begin and end, and where those of the last part do
-  // Whether a draw has images, and whether one cuts holes into it, which take other pipelines. It keeps its place among the
+  // Whether a draw has images, and whether one, or a cutter, cuts holes into it, which take other pipelines. It keeps its place among the
   // others: of two surfaces at one depth the later one is in front.
   enum class Images : std::uint8_t { None, Some, Holes };
   Images images(std::uint32_t draw) const;
@@ -239,7 +241,7 @@ struct PreparedView {
 
   // Per entry of `steps`: one that is nobody's, so that 0 names none; every card's, and the air's; every card's depth plane, each visible
   // glyph's map, the colours of the surfaces coloured by value, each list once, and the images on surfaces (abi.h,
-  // SurfaceImage), kImagesARecord to a record.
+  // SurfaceImage), kImagesARecord to a record, each draw's from a record's start.
   std::uint32_t record_count = 0;
   std::vector<DrawRecord> records;
   std::uint32_t planes() const { return 1 + draw_count - std::uint32_t(list->meshes.size()) + (air_draw ? 1 : 0); }  // the first card's

@@ -1,7 +1,8 @@
-// A surface's points as an author's material is handed them (C12 N6, M7): engine.materials' first pass writes each in a pool
-// of words, and the kernel round the author's code reads them. A package's code reads this layout, and is drawn by engines
-// built after it: what changes it is another version, in the kernel's name (cpp/shaderc/src/wrapper.cpp). A painted surface's
-// point is followed by what arrives there, for a kernel of a name of its own.
+// A surface's points as an author's material is handed them (C12 N6, M7). engine.materials' first pass lists where each material
+// shows, and the kernel round the author's code finds the point there (found_points.slang). A painted surface's points other
+// kernels read too, so that pass writes each in a pool of words, followed by what arrives there. A package's code reads this
+// layout, and is drawn by engines built after it: what changes it is another version, in the kernel's name
+// (cpp/shaderc/src/wrapper.cpp).
 module material_points;
 import palladion.shader;
 #include "palladion/light_colour.slang"
@@ -19,6 +20,17 @@ public struct MaterialView {
     public uint pad1;
     public float3 scene;
     public uint pad2;
+    // For found_points.slang.
+    public uint heads;    // where the ImageHeads of the draws' looks lie, in words from the draws' words
+    public uint copies;   // the first of the looks that places of copies have
+    public uint through;  // 1: of its see-through fragments
+    public uint none;     // 0
+    public uint lists;    // where the lists of the materials' points begin, in words of the pool, one after another
+    public uint room;     // of each, in points
+    public uint listed;   // how many words from here on each one's number of points
+    public uint pad3;
+    // Of the points that are listed for a material, how many run `n` of them has.
+    public uint packed(uint* counts, uint n) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
 };
 // Of a surface.
 public struct MaterialLook {
@@ -26,14 +38,27 @@ public struct MaterialLook {
     public uint values;    // where its values lie, in words from the first look
     public uint code;      // whose material it is, among the frame's
     public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
-    public uint pad;
+    public uint cut;       // of a cut face kCut, and kInsideGiven
 };
-// Points of one material, one after another.
+static const uint kCut = 1u, kInsideGiven = 2u;
+// Points of one material, one after another. Of a painted surface's, which writeMaterialPoint has written, and of see-through
+// fragments, which writeThrough has: the first one's word in the pool, and how many, to kRunPoints. Of all others, kWholeTile: the
+// first surfaces of all of eight by eight pixels, which nobody lists, by the corner's materialPlace; or kPacked: the so many-th
+// run of the material's list, a materialPlace each, which all tiles fill together, and whose material that is; or, of those that
+// its list has no room for, the first one's word in the pool and how many, a materialPlace each.
 public struct MaterialRun {
-    public uint first;  // in words of the pool
-    public uint count;  // to kRunPoints
+    public uint first;
+    public uint count;
 };
-public static const uint kRunPoints = 64u;
+public static const uint kRunPoints = 64u, kWholeTile = 1u << 31, kPacked = 1u << 30;
+// The surface `k` of a pixel.
+public uint materialPlace(int2 pixel, uint k) { return uint(pixel.x) | uint(pixel.y) << 15 | k << 30; }
+// A see-through fragment: its pixel, the triangle and the samples that see it, the plane it lies on, and its place among them all.
+public static const uint kThroughWords = 5u;
+public void writeThrough(uint* to, int2 pixel, float depth, float3 flat, uint samples, uint triangle, uint index) {
+    to[0] = uint(pixel.x) | uint(pixel.y) << 16, to[1] = asuint(depth), to[2] = octahedral(flat) | samples << 28, to[3] = triangle, to[4] = index;
+}
+public float3 throughFlat(uint* from) { return fromOctahedral(from[2] & 0xfffffffu); }
 
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
 public uint materialPointWords(uint reads) {
@@ -93,6 +118,22 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
     if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value);
 }
 
+// A point that was never written, held to as many bits as one that was. `none` is 0, and no compiler knows it: where the two
+// halves of a pair of words are seen to undo each other a driver leaves both out, and the numbers keep bits that they lose elsewhere.
+float2 heldHalves(float a, float b, uint none) { return fromHalves(halves(a, b) ^ none); }
+public MaterialPoint heldPoint(MaterialPoint at, uint reads, uint none) {
+    at.flatNormal = fromOctahedral(octahedral(at.flatNormal)), at.normal = fromOctahedral(octahedral(at.normal));
+    const float2 a = heldHalves(at.normalX.x, at.normalX.y, none), b = heldHalves(at.normalX.z, at.normalY.x, none), c = heldHalves(at.normalY.y, at.normalY.z, none);
+    at.normalX = float3(a, b.x), at.normalY = float3(b.y, c);
+    if ((reads & kReadsUv) != 0u) {
+        at.uvX = heldHalves(at.uvX.x, at.uvX.y, none), at.uvY = heldHalves(at.uvY.x, at.uvY.y, none);
+        at.tangent = float4(fromOctahedral(octahedral(at.tangent.xyz)), at.tangent.w > 0.0 ? 1.0 : at.tangent.w < 0.0 ? -1.0 : 0.0);
+    }
+    if ((reads & kReadsUv2) != 0u) at.uv2X = heldHalves(at.uv2X.x, at.uv2X.y, none), at.uv2Y = heldHalves(at.uv2Y.x, at.uv2Y.y, none);
+    if ((reads & kReadsColor) != 0u) at.color = float4(heldHalves(at.color.x, at.color.y, none), heldHalves(at.color.z, at.color.w, none));
+    return at;
+}
+
 float3 own(MaterialLook look, float3 way) { return float3(dot(look.own[0].xyz, way), dot(look.own[1].xyz, way), dot(look.own[2].xyz, way)); }
 
 // The rest of a point follows from the view and the look.
@@ -113,6 +154,7 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     at.steps = 1.0;
     at.position += view.scene;
     at.base = float3(look.own[0].w, look.own[1].w, look.own[2].w);
+    at.cut = (look.cut & kCut) != 0u, at.insideGiven = (look.cut & kInsideGiven) != 0u;
     return at;
 }
 // The view's axis: square to a pixel's two ways, of unit length.

@@ -10,12 +10,15 @@ import numpy as np
 
 from palladion import files
 from palladion.core import Group, ImagePaint, PaintUse, Surface
+from palladion.core.bodies import all_bound
 from palladion.core.nodes import SurfaceMap
 from palladion.expr import call_site
 from palladion.mobject.owner import Owner
 from palladion.theme import constants as C
 
 from . import gltf
+from .coloring import say_all_closed
+from .depth import Deep
 from .emission import put
 from .motion import ModelMotion
 from .solids import _Closed
@@ -146,11 +149,21 @@ class ModelSurface(_Named, _Closed):
     _hidden = False  # in the file, by itself or by what it hangs from
 
 
-class ModelPart(_Named, Owner):
+class ModelPart(Deep, _Named, Owner):
     """Several parts and surfaces of a model that move as one."""
 
     def _has_own_points(self) -> bool:
         return False
+
+    @property
+    def closed(self) -> bool:
+        """Whether all that is drawn of it bounds bodies (`SurfaceHandle.closed`). Set, it says so of each mesh, one in several
+        materials as a whole: `model.closed = True` fills one that has a hole, which else is cut as a sheet."""
+        return all_bound([m.node for m in self.get_family() if isinstance(m, ModelSurface)])
+
+    @closed.setter
+    def closed(self, value) -> None:
+        say_all_closed([m for m in self.get_family() if isinstance(m, ModelSurface)], value)
 
 
 def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurface:
@@ -163,6 +176,7 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
         node.specular = m.specular
     for word, value in m.over:
         setattr(node, word, value)
+    node.closed, node.skin = piece.body, piece.together
     if any(m.emission):
         put(node, m.emission, m.strength)
     if m.unlit:
@@ -264,6 +278,7 @@ class Model(ModelPart):
             light["emission"] = emission
         if light:
             self._shines(**light)
+        self._at_rest()
         if found.left:
             from palladion.ir.diagnostics import warn_at
 
@@ -318,6 +333,21 @@ class Model(ModelPart):
             return self._motions.read(i, without)
         except gltf.GltfError as e:
             _refuse("MODEL_INVALID", f"{self._name!r}, animation {name!r}: {e}.")
+
+    def _at_rest(self) -> None:
+        """Tells each surface where it stands in the model as it was brought in."""
+        from palladion.mobject.frame import linear_of
+
+        def below(m, to: np.ndarray) -> None:
+            own = np.eye(4)
+            own[:3, :3], own[:3, 3] = linear_of(m.node).astype(float), [float(c) for c in m.node.base("translation")]
+            to = to @ own
+            if isinstance(m, ModelSurface):
+                m._rest = to
+            for part in m._submobjects:
+                below(part, to)
+
+        below(self, np.eye(4))
 
     def _sized(self, name: str, **sizes) -> None:
         given = {k: v for k, v in sizes.items() if v is not None}

@@ -12,6 +12,9 @@
 //   smooth_normals(positions, triangles, angle)
 //                          core/meshes.py's normals for a mesh to be shaded smooth (smooth.h): (positions, triangles,
 //                          normals, source) as bytearrays, or None where no triangle has an area
+//   body_depth(corners), depths(body, places)
+//                          three_d/depth.py's depth in a body of triangles (eval/depth.h): what the first makes, asked for
+//                          places, gives a bytearray of numbers
 //
 // Refusals are the Python Builder's: its exception classes, and its TypeError for a number out of a field's range.
 #define PY_SSIZE_T_CLEAN
@@ -32,6 +35,7 @@
 
 #include "palladion/pywire/builder.h"
 #include "palladion/pywire/expr_record.h"
+#include "palladion/eval/depth.h"
 #include "palladion/pywire/normals.h"
 #include "palladion/pywire/smooth.h"
 
@@ -646,9 +650,44 @@ PyObject* smooth_normals(PyObject*, PyObject* const* a, Py_ssize_t n) {
   });
 }
 
+constexpr const char* kBody = "palladion.BodyDepth";
+
+PyObject* body_depth(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 1) return PyErr_Format(PyExc_TypeError, "body_depth takes the triangles, nine numbers each");
+  return checked([&]() -> PyObject* {
+    const Numbers<double> corners(a[0], 'd');
+    const auto all = corners.all();
+    std::vector<palladion::eval::BodyDepth::Triangle> triangles(all.size() / 9);
+    for (std::size_t k = 0; k < triangles.size() * 9; ++k) triangles[k / 9][k / 3 % 3][k % 3] = all[k];
+    auto made = std::make_unique<palladion::eval::BodyDepth>(std::move(triangles));
+    PyObject* capsule = PyCapsule_New(made.get(), kBody, [](PyObject* c) {
+      delete static_cast<palladion::eval::BodyDepth*>(PyCapsule_GetPointer(c, kBody));
+    });
+    if (capsule) made.release();
+    return capsule;
+  });
+}
+
+PyObject* depths(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (n != 2) return PyErr_Format(PyExc_TypeError, "depths takes what body_depth made, and the places");
+  return checked([&]() -> PyObject* {
+    const auto* body = static_cast<const palladion::eval::BodyDepth*>(PyCapsule_GetPointer(a[0], kBody));
+    if (!body) return nullptr;
+    const Numbers<double> places(a[1], 'd');
+    const std::size_t count = places.all().size() / 3;
+    PyObject* out = PyByteArray_FromStringAndSize(nullptr, Py_ssize_t(count * sizeof(double)));
+    if (!out) return nullptr;
+    const std::span<double> to(reinterpret_cast<double*>(PyByteArray_AS_STRING(out)), count);
+    Py_BEGIN_ALLOW_THREADS body->at(places.all(), to);
+    Py_END_ALLOW_THREADS return out;
+  });
+}
+
 PyMethodDef module_methods[] = {{"install", install, METH_O, nullptr},
                                 {"unit_normals", as_method<unit_normals>(), METH_FASTCALL, nullptr},
                                 {"smooth_normals", as_method<smooth_normals>(), METH_FASTCALL, nullptr},
+                                {"body_depth", as_method<body_depth>(), METH_FASTCALL, nullptr},
+                                {"depths", as_method<depths>(), METH_FASTCALL, nullptr},
                                 {nullptr, nullptr, 0, nullptr}};
 PyModuleDef definition = {PyModuleDef_HEAD_INIT, "_palladion_wire", nullptr, -1, module_methods, nullptr, nullptr, nullptr, nullptr};
 

@@ -39,9 +39,9 @@ void record(const shutter_step::Named&, gpu::Pipeline*, U first, graph::SlotRef 
 /// The push of a kernel that writes samples at once, from the one that writes a picture.
 shutter_step::Push at_once(const shutter_step::Named&, U first, shutter_step::Push);
 
-/// For two lights, then for one: a kernel for each kind that is written at once, and last the one that reads the picture.
-inline constexpr U kPipelines = 7;
-constexpr U pipeline(U kind, bool one) { return kind + (one ? 3 : 0); }
+/// For each of the node's `forms` by the lights: a kernel for each kind that is written at once; and last the one that reads the picture.
+constexpr U pipelines(U forms) { return 3 * forms + 1; }
+constexpr U pipeline(U kind, U lights) { return kind + 3 * lights; }
 static_assert(tile_sort::kStill == 0 && tile_sort::kAlong == 1 && tile_sort::kAlongGlass == 2);
 void add_pipelines(graph::Executable&, U bits, bool given);
 

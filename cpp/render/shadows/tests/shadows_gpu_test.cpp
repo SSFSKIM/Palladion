@@ -3,6 +3,7 @@
 #include <random>
 #include <span>
 
+#include "palladion/render/cuts/in_frame.h"
 #include "scenes.h"
 #include "surfaces_here.h"
 
@@ -350,6 +351,148 @@ TEST(ShadowsGpu, LightGoesThroughHoles) {
       EXPECT_LT(o.worst, .3);
       EXPECT_GT(o.half, 100u);
     }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+/// The frame with the cut faces that a frame's maker puts in.
+cuts::Faced::Frame faced(const std::vector<scene::Draw3>& draws, std::vector<scene::Cutter> cutters, const std::vector<scene::Lamp>& lamps, U height) {
+  static cuts::Faced all;
+  scene::DescriptionBuilder b;
+  const auto plain = above({}, {});
+  b.view(*plain->view);
+  for (const auto& l : lamps) b.lamp(l);
+  for (auto d : draws) b.draw3(std::move(d));
+  b.cutters(std::move(cutters));
+  return all.of(b.finish(), resources(), height);
+}
+scene::Draw3 opened(const Box& at, std::vector<std::uint32_t> by, U steps = 1) {
+  scene::Draw3 d = box(at, steps);
+  d.body = true, d.cut_by = std::move(by);
+  return d;
+}
+/// Upright, `size` wide and high, at `at`.
+scene::Pose standing(std::array<double, 3> at, std::array<float, 3> size) {
+  scene::Pose p;
+  p.turn = {size[0], 0, 0, 0, 0, size[1], 0, 0, 0, 0, size[2], 0, 0, 0, 0, 1}, p.at = {at[0], at[1], at[2]};
+  return p;
+}
+/// Takes what lies past `x` away.
+scene::Pose past(double x) {
+  scene::Pose p;
+  p.turn = {0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1}, p.at = {x, 0, 0};
+  return p;
+}
+
+// What a cutter took away casts no shadow, and its face does: a box cut by a half space is the smaller box, opaque or of
+// glass, beside a body that is cut nowhere.
+TEST(ShadowsGpu, ACutBodyCastsAsWhatIsLeftOfIt) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const std::vector<scene::Lamp> lamps{sun({.5f, -.3f, 1}, .06f), panel(3, .4f, .4f, .9f)};
+  for (const float alpha : {1.f, .5f}) {
+    const Box whole{{0, 0, .5f}, {.6f, .3f, .3f}, alpha}, rest{{-.2f, 0, .5f}, {.4f, .3f, .3f}, alpha}, other{{-.9f, .6f, .4f}, {.2f, .2f, .2f}, alpha};
+    auto f = faced({box(kFloor), opened(whole, {0}), box(other)}, {{schema::CutterShape::HalfSpace, {past(.2)}}}, lamps, w.ask->height);
+    ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+    const auto cut = w.seen;
+    f = faced({box(kFloor), box(rest), box(other)}, {}, lamps, w.ask->height);
+    ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+    const double off = differs(cut, w.seen);
+    std::printf("[shadows] a cut box, alpha %.1f: %.5f of the pixels apart\n", alpha, off);
+    EXPECT_LT(off, .001);
+    f = faced({box(kFloor), box(whole), box(other)}, {}, lamps, w.ask->height);
+    ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+    EXPECT_GT(differs(cut, w.seen), .01) << "the whole box casts no more than the cut one";
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where the cutter's sides lie in the box's own, nothing is left of them that would cast.
+TEST(ShadowsGpu, ASideInTheBodysOwnSurfaceCastsNothing) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const std::vector<scene::Lamp> lamps{sun({.5f, -.3f, 1}, .06f), panel(3, .4f, .4f, .9f)};
+  const Box whole{{0, 0, .5f}, {.6f, .3f, .3f}}, rest{{-.2f, 0, .5f}, {.4f, .3f, .3f}};
+  auto f = faced({box(kFloor), opened(whole, {0})}, {{schema::CutterShape::Box, {standing({.4, 0, .5}, {.4f, .6f, .6f})}}}, lamps, w.ask->height);
+  ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+  const auto cut = w.seen;
+  f = faced({box(kFloor), box(rest)}, {}, lamps, w.ask->height);
+  ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+  const double off = differs(cut, w.seen);
+  std::printf("[shadows] a box cut to its own sides: %.5f of the pixels apart\n", off);
+  EXPECT_LT(off, .001);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Light falls through a hole that a cylinder drills into a thin plate; two cutters each take their part.
+TEST(ShadowsGpu, LightFallsThroughADrilledPlate) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .06f), panel(3, .4f, .4f, .3f)};
+  const Box plate{{0, 0, .7f}, {.7f, .5f, 1e-3f}};
+  const auto f = faced({box(kFloor), opened(plate, {0, 1})},
+                       {{schema::CutterShape::Cylinder, {standing({-.2, 0, .7}, {.6f, .6f, 1})}}, {schema::CutterShape::Box, {standing({.4, .1, .7}, {.3f, .4f, 1})}}}, lamps, w.ask->height);
+  ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+  for (U j = 0; j < lamps.size(); ++j) {
+    const Off o = off(w, [&](std::array<double, 2> on) {
+      return summed(cast_lamp(lamps[j], 0), on, [&](const double (&v)[3]) {
+        const double t = .7 / v[2], x = on[0] + v[0] * t, y = on[1] + v[1] * t;
+        return std::abs(x) >= .7 || std::abs(y) >= .5 || std::hypot(x + .2, y) < .3 || (std::abs(x - .4) < .15 && std::abs(y - .1) < .2) ? 1. : 0.;
+      }, 96);
+    }, j);
+    std::printf("[shadows] a drilled plate, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", j, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .012);
+    EXPECT_LT(o.worst, .3);
+    EXPECT_GT(o.half, 100u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A cutter in the shutter. Where it goes along a still plate, a frame is told at every step and each step asks for itself:
+// it finds what is left at its own. Where it goes along with a plate that moves, the frame is told at two moments and each
+// ray is of one of eight: what arrives is the mean of theirs.
+TEST(ShadowsGpu, ACutterThatMovesTakesItsPartOfEachMoment) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540;
+  ASSERT_NO_FATAL_FAILURE(w.open(8));
+  constexpr double kSpeed = .5;
+  const std::vector<scene::Lamp> lamps{sun({0, 0, 1}, .03f)};
+  const double r = 2 * std::tan(.015);
+  const auto left_of = [&](double x) { return x = std::clamp(-x / r, -1., 1.), .5 + (x * std::sqrt(1 - x * x) + std::asin(x)) / M_PI; };
+  const auto look = [&](const char* how, U step, auto&& expected) {
+    const Off o = off(w, [&](std::array<double, 2> at) { return expected(at[0]); });
+    std::printf("[shadows] a cutter that moves %s, step %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", how, step, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .012);
+    EXPECT_LT(o.worst, .3);
+  };
+  for (const U step : {1u, 6u}) {
+    scene::Cutter c{schema::CutterShape::HalfSpace, {}};
+    const auto end = [&](U k) { return kSpeed * ((k + .5) / 8 - .5); };
+    for (U k = 0; k < 8; ++k) c.place.push_back(past(end(k)));
+    w.ask->step = step, w.ask->whole = false;
+    const auto f = faced({box(kFloor), opened({{0, 0, 2}, {.5f, 8, 1e-3f}}, {0})}, {c}, lamps, w.ask->height);
+    ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+    look("alone", step, [&](double x) { return left_of(x + .5) + 1 - left_of(x - end(step)); });
+  }
+  for (const U step : {0u, 1u}) {
+    Box plate{{float(-kSpeed / 2), 0, 2}, {.5f, 8, 1e-3f}};
+    plate.speed = float(kSpeed);
+    const auto end = [&](double t) { return kSpeed * (t - .5) + .1; };
+    w.ask->step = step, w.ask->whole = true;
+    const auto f = faced({box(kFloor), opened(plate, {0}, 2)}, {{schema::CutterShape::HalfSpace, {past(end(.25)), past(end(.75))}}}, lamps, w.ask->height);
+    ASSERT_NO_FATAL_FAILURE(w.frame(f.description, f.resources, formulas(f.description)));
+    look("along", step, [&](double x) {
+      double sum = 0;
+      for (U m = 0; m < 8; ++m) sum += left_of(x - end((m + .5) / 8) + .6) + 1 - left_of(x - end((m + .5) / 8));
+      return sum / 8;
+    });
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

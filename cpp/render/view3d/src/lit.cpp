@@ -167,7 +167,7 @@ constexpr U kCone = 1u << 7;   // of Lit::kinds: a ball is held to a cone
 constexpr U kFront = 1u << 8;  // of Lit::kinds: its class 0, and the next bit its class 1
 constexpr U kDrawn = 1u << 11;  // of Lit::kinds: a surface's gloss is drawn out
 constexpr U kApart = 1u << 10;  // of Lit::kinds: what is mirrored of the light from all round is another than the matte parts get
-constexpr U kMany = 1u << 11;  // of Lit::kinds: `many` has the lamps' shares, and not `shares`; and the next bit of the FrontLit's
+constexpr U kMany = 1u << 12;  // of Lit::kinds: `many` has the lamps' shares, and not `shares`; and the next bit of the FrontLit's
 
 // The classes whose nearest surfaces the frame has, in order: a product each in the port.
 std::vector<U> classes(const FrameData& f) {
@@ -197,7 +197,7 @@ void uses(PassTemplate& pass, const NodeShape& node) {
   read_shares(pass, node, Shares, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
   read(pass, node, Mirrored, kMirror, gpu::kStageCompute);
-  read(pass, node, Materials, kMade, gpu::kStageCompute);
+  if (node.kind != kLit && node.kind != kLitClean) read(pass, node, Materials, kMade, gpu::kStageCompute);  // theirs has what is walked through
 }
 void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, Front, kSeen, stage);
@@ -205,7 +205,7 @@ void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
   read(pass, node, FrontAround, kRound, stage);
   if (const U port = through_port(node.kind)) read(pass, node, port, kThrough, stage);
 }
-U through_port(std::string_view kind) { return kind == kMaterialLit || kind == kWideMaterialLit || kind == kShutterMaterialGlass ? U(Materials) + 1 : 0; }
+U through_port(std::string_view kind) { return kind == kMaterialLit || kind == kMaterialLitClean || kind == kWideMaterialLit || kind == kShutterMaterialGlass ? U(Materials) + 1 : 0; }
 bool makes_through(std::string_view kind) { return kind == kThroughMaterials || kind == kWideThroughMaterials; }
 
 std::string refusal(const SizeContext& c, const FrameData& f) {
@@ -490,13 +490,20 @@ void register_lit_kind(Registry& r) {
   k.inputs = {view->inputs.at(0), seen, shares, around, mirrored, front, front_shares, front_around, bodies};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
-  NodeKind wide = k, shaded = k;
-  require(r.add_kind(std::move(k), &error));
   PortDecl materials;
   materials.name = lit_step::kMaterialsPort, materials.list = true;
-  shaded.id = kMaterialLit;
   PortDecl through;
   through.name = "through", through.list = true;
+  if (const NodeKind* of = r.kind(kClean))
+    for (const bool made : {false, true}) {
+      NodeKind clean = k;
+      clean.id = made ? kMaterialLitClean : kLitClean, clean.params = of->params;
+      if (made) clean.inputs.insert(clean.inputs.end() - 1, {materials, through});
+      require(r.add_kind(std::move(clean), &error));
+    }
+  NodeKind wide = k, shaded = k;
+  require(r.add_kind(std::move(k), &error));
+  shaded.id = kMaterialLit;
   shaded.inputs.insert(shaded.inputs.end() - 1, {materials, through});
   const NodeKind* surfaces = r.kind(kWideSurfaces);
   wide.id = kWideLit;

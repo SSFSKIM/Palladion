@@ -461,6 +461,9 @@ public struct MaterialPoint {
     public float3 flatNormal;                      // the triangle's, likewise
     public float3 toEye;                           // unit, back to who sees the point: the camera, or a mirror
     public bool front;                             // the side the triangle faces
+    public bool cut;                               // it lies inside the thing, where that is cut open: `own` is the place there, and
+                                                   // what is read of the mesh is 0
+    public bool insideGiven;                       // then: `inside=` is stated, and `base` is that colour
     public float2 uv, uvX, uvY;                    // kReadsUv
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
     public float4 color;                           // kReadsColor

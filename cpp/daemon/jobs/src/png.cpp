@@ -5,8 +5,11 @@
 #include <atomic>
 #include <bit>
 #include <cstring>
+#include <functional>
+#include <queue>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 
 namespace palladion::daemon::jobs {
 
@@ -112,6 +115,10 @@ constexpr std::array<Code, 288> kSymbol = [] {
                      : Code{reversed(0xC0 + s - 280, 8), 8};
   return t;
 }();
+// The shortest match each length symbol from 257 stands for, and its extra bits.
+constexpr std::array<std::uint32_t, 29> kLength = {3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
+                                                   31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+constexpr std::array<std::uint32_t, 29> kExtra = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
 // A match of 3 to 258 bytes: its length symbol and extra bits together (the distance follows).
 struct Match {
   std::uint32_t bits;
@@ -119,14 +126,11 @@ struct Match {
 };
 constexpr std::array<Match, 259> kMatch = [] {
   std::array<Match, 259> t{};
-  constexpr std::array<int, 29> base = {3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
-                                        31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-  constexpr std::array<int, 29> extra = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
-  for (int n = 3; n <= 258; ++n) {
+  for (std::uint32_t n = 3; n <= 258; ++n) {
     std::size_t s = 28;
-    while (base[s] > n) --s;
+    while (kLength[s] > n) --s;
     const Code c = kSymbol[257 + s];
-    t[std::size_t(n)] = {std::uint32_t(c.bits) | std::uint32_t(n - base[s]) << c.length, std::uint32_t(c.length + extra[s])};
+    t[n] = {std::uint32_t(c.bits) | (n - kLength[s]) << c.length, c.length + kExtra[s]};
   }
   return t;
 }();
@@ -212,6 +216,20 @@ bool opaque(const std::uint8_t* rgba, std::size_t pixels) {
   return all >> 24 == 255;
 }
 
+// Row y less the row above it, after the filter's byte in `row`: taken as the pixels come, then closed up to the channels kept.
+void differences(std::vector<std::uint8_t>& row, const Picture& p, std::uint32_t y) {
+  const std::size_t from = p.stride();
+  const std::uint8_t* cur = p.pixels + y * from;
+  if (y) for (std::size_t i = 0; i < from; ++i) row[1 + i] = std::uint8_t(cur[i] - cur[std::ptrdiff_t(i) - std::ptrdiff_t(from)]);
+  else std::copy_n(cur, from, row.begin() + 1);
+  if (p.channels != p.from)
+    for (std::size_t x = 1; x < p.width; ++x) {
+      std::uint32_t pixel;
+      std::memcpy(&pixel, &row[1 + 4 * x], 4);
+      std::memcpy(&row[1 + 3 * x], &pixel, 4);
+    }
+}
+
 // Every row is the difference from the row above (filter Up), in one deflate block of fixed codes, whose only matches
 // repeat the pixel before. What the engine draws is mostly areas of one colour, so most rows are all zeros and most of
 // the rest are runs; a noisy picture costs at most 9 bits a byte. The file is for looking at soon, not for keeping.
@@ -240,14 +258,7 @@ void encode_band(Band& band, const Picture& p, std::uint32_t first, std::uint32_
       adler.zeros(stride);
       continue;
     }
-    if (y) for (std::size_t i = 0; i < from; ++i) row[1 + i] = std::uint8_t(cur[i] - cur[std::ptrdiff_t(i) - std::ptrdiff_t(from)]);
-    else std::copy_n(cur, from, row.begin() + 1);
-    if (stride != from)
-      for (std::size_t x = 1; x < p.width; ++x) {
-        std::uint32_t pixel;
-        std::memcpy(&pixel, &row[1 + 4 * x], 4);
-        std::memcpy(&row[1 + 3 * x], &pixel, 4);
-      }
+    differences(row, p, y);
     adler.add(std::span(row).first(1 + stride));
     const std::uint8_t* d = row.data();
     const std::size_t n = 1 + stride;
@@ -297,6 +308,111 @@ void encode_band(Band& band, const Picture& p, std::uint32_t first, std::uint32_
   band.crc = crc32(band.bytes);
 }
 
+// Code lengths of at most 15 bits for symbols that come `counts` times, 0 for one that doesn't; two of them at least do.
+std::array<std::uint8_t, 286> fitted(std::array<std::uint64_t, 286> counts) {
+  for (;;) {
+    std::array<std::uint8_t, 286> lengths{};
+    struct Tree {
+      std::uint64_t count;
+      std::uint32_t at;  // a symbol, or 286 + a joint
+      bool operator>(const Tree& o) const { return std::tie(count, at) > std::tie(o.count, o.at); }
+    };
+    std::priority_queue<Tree, std::vector<Tree>, std::greater<>> trees;
+    for (std::uint32_t s = 0; s < 286; ++s)
+      if (counts[s]) trees.push({counts[s], s});
+    std::vector<std::array<std::uint32_t, 2>> joints;
+    while (trees.size() > 1) {
+      const Tree a = trees.top();
+      trees.pop();
+      const Tree b = trees.top();
+      trees.pop();
+      joints.push_back({a.at, b.at});
+      trees.push({a.count + b.count, 285 + std::uint32_t(joints.size())});
+    }
+    std::vector<std::uint32_t> depth(joints.size());
+    std::uint32_t deepest = 0;
+    for (std::size_t j = joints.size(); j-- > 0;)  // a joint stands before those it is part of
+      for (const std::uint32_t at : joints[j]) {
+        if (at >= 286) depth[at - 286] = depth[j] + 1;
+        else lengths[at] = std::uint8_t(std::min(depth[j] + 1, 255u)), deepest = std::max(deepest, depth[j] + 1);
+      }
+    if (deepest <= 15) return lengths;
+    for (std::uint64_t& n : counts) n = n ? n / 2 + 1 : 0;  // flatter
+  }
+}
+
+// The band with codes of its own instead of the fixed ones (RFC 1951, 3.2.7), its bytes otherwise as encode_band's.
+void encode_band_fitted(Band& band, const Picture& p, std::uint32_t first, std::uint32_t end, bool last) {
+  const std::uint32_t channels = p.channels;
+  const std::size_t n = 1 + p.width * channels;
+  std::vector<std::uint16_t> tokens;  // a byte, or 256 + the length of a match
+  tokens.reserve((end - first) * n);
+  std::array<std::uint64_t, 286> counts{};
+  counts[256] = 1;
+  const auto symbol = [](std::size_t m) {  // of a match of m bytes, and its extra bits' number
+    std::uint32_t s = 0;
+    while (s < 28 && kLength[s + 1] <= m) ++s;
+    return s;
+  };
+  band.adler = {};
+  std::vector<std::uint8_t> row(1 + p.stride());
+  row[0] = 2;
+  for (std::uint32_t y = first; y < end; ++y) {
+    differences(row, p, y);
+    band.adler.add(std::span(row).first(n));
+    for (std::size_t i = 0; i < n;) {
+      std::size_t run = i <= channels ? 0 : repeats(row.data(), i, n, channels);
+      if (run < 3) {
+        tokens.push_back(row[i]), ++counts[row[i]], ++i;
+        continue;
+      }
+      i += run;
+      while (run) {
+        std::size_t m = std::min<std::size_t>(run, 258);
+        if (run > m && run - m < 3) m = run - 3;
+        tokens.push_back(std::uint16_t(256 + m)), ++counts[257 + symbol(m)];
+        run -= m;
+      }
+    }
+  }
+  const std::array<std::uint8_t, 286> lengths = fitted(counts);
+  std::array<Code, 286> codes{};
+  for (std::uint32_t length = 1, next = 0; length <= 15; ++length, next <<= 1)
+    for (std::uint32_t s = 0; s < 286; ++s)
+      if (lengths[s] == length) codes[s] = {reversed(next++, int(length)), std::uint8_t(length)};
+  std::array<Match, 259> matches{};
+  for (std::size_t m = 3; m <= 258; ++m) {
+    const std::uint32_t s = symbol(m);
+    const Code c = codes[257 + s];
+    matches[m] = {std::uint32_t(c.bits) | std::uint32_t(m - kLength[s]) << c.length, std::uint32_t(c.length + kExtra[s])};
+  }
+
+  band.bytes.clear();
+  Bits bits(band.bytes);
+  bits.reserve(2048);
+  bits.put(last ? 0b101 : 0b100, 3);  // whether it is the last block; codes of its own
+  bits.put(286 - 257, 5);
+  bits.put(channels - 1, 5);  // the distances up to the only one there is
+  bits.put(19 - 4, 4);
+  for (const int s : {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15}) bits.put(s < 16 ? 4 : 0, 3);  // a length is its 4 bits
+  for (const std::uint8_t l : lengths) bits.put(reversed(l, 4), 4);
+  for (std::uint32_t d = 0; d < channels; ++d) bits.put(reversed(d + 1 == channels, 4), 4);
+  for (const std::uint16_t t : tokens) {
+    bits.reserve(64);
+    if (t < 256) bits.put(codes[t].bits, codes[t].length);
+    else bits.put(matches[t - 256u].bits, matches[t - 256u].length + 1);  // and the distance's one bit, 0
+  }
+  bits.reserve(128);
+  bits.put(codes[256].bits, codes[256].length);
+  if (!last) {
+    bits.put(0, 3);
+    bits.pad();
+    bits.put(0xFFFF0000u, 32);
+  }
+  bits.finish();
+  band.crc = crc32(band.bytes);
+}
+
 // The bands of a picture are fixed by its size, so its bytes are too, whatever threads code it. At 256 KiB of rows a
 // band's own 6 bytes or so are nothing, and a 1080p picture has some thirty to share out; a picture below 512 KiB is
 // one band, coded in less time than the other threads take to wake.
@@ -330,10 +446,14 @@ std::vector<std::uint8_t> encode_png(std::span<const std::uint8_t> pixels, std::
     });
     if (all) picture.channels = 3;
   }
-  each(bands.size(), [&](std::size_t b) { encode_band(bands[b], picture, row(b), row(b + 1), b + 1 == bands.size()); });
-
-  std::uint64_t size = 2 + 4;  // zlib's header and checksum
-  for (const Band& b : bands) size += b.bytes.size();
+  std::uint64_t size = 0;
+  const auto code = [&](const auto& encode) {
+    each(bands.size(), [&](std::size_t b) { encode(bands[b], picture, row(b), row(b + 1), b + 1 == bands.size()); });
+    size = 2 + 4;  // zlib's header and checksum
+    for (const Band& b : bands) size += b.bytes.size();
+  };
+  code(encode_band);
+  if (size + 64 > kSeenBytes) code(encode_band_fitted);
   // A chunk holds 2^31 - 1 bytes. Past about 477 million pixels of noise the picture does not fit its one IDAT.
   if (size > 0x7FFFFFFFu) throw std::length_error("encode_png: the picture is too large for a PNG chunk");
   std::vector<std::uint8_t> out;

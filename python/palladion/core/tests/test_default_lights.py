@@ -98,6 +98,19 @@ def test_clean_mathematics_is_lit_evenly_unless_the_author_says_otherwise():
     assert of() == of(light="clean") != of(light="day")
 
 
+def test_what_stands_where_only_the_engine_knows_is_left_out_with_all_it_holds():
+    """A label at a solid stands so, and the scene stopped with an error of NumPy's."""
+    def lit(name=None):
+        s, ball, group = Scene(), surface(key="ball"), Group(Group(surface()))
+        s.add(Camera(), ball)
+        if name:
+            setattr(group, name, (ball.read_world(12), 0, 0) if name == "translation" else ball.read_world(12))
+            s.add(group)
+        return [toward(n) for n in lamps(s)]
+
+    assert lit("translation") == lit("angle") == lit()
+
+
 def toward(n) -> tuple:
     held = [p for p in (n.Properties(i) for i in range(n.PropertiesLength())) if p.Id() == fb.PropertyId.Rotation]
     if not held:  # as it is unset: straight down

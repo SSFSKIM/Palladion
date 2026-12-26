@@ -105,7 +105,7 @@ TEST(SceneShaders, AFrameWithKeptLayersIsNamedByItsEffectsToo) {
   ir::Diagnostics d;
   const auto o = OpenedScene::open(b->file, d);
   ASSERT_TRUE(o) << messages(d);
-  Worker w(o);
+  Worker w(o, {.layer_least = 0});
   for (const std::int64_t at : {8, 16, 30}) {
     const auto out = w.describe(at, {1}, d, true);
     ASSERT_TRUE(out) << messages(d);

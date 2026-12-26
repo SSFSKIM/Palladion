@@ -2065,7 +2065,8 @@ class PresenceMixin:
                         "trackers. Make one for this scene with its value, `mine = tracker.copy()` before the "
                         f"timeline, and read `mine` (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
-                stack.extend(r.node for r in _reads_in_scene(top, ()))
+                for x in (top, *_bring_tables(self.core.root, (), top)):
+                    stack.extend(r.node for r in _reads_in_scene(x, ()))
                 if isinstance(top, Shader):
                     stack.extend(top.makers())
         from palladion.animation.updaters import refuse_idle
@@ -2453,15 +2454,16 @@ def _reads_in_scene(root: Node, extra) -> list:
     """The read targets of every expression held by the nodes under `root` (their
     authored properties and geometry, and their clips: an updater's step clips read what
     its function reads) and of `extra`."""
-    from palladion.expr import Expr
+    return _read_targets([*extra, *(x for n in _subtree(root) for x in _exprs_of(n))])
 
-    exprs = list(extra)
-    for n in _subtree(root):
-        exprs.extend(_stated_exprs(n))
-        for c in n.clips():
-            for v in (c.start, c.end, c.rate, *c.expr):
-                exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
-    return _read_targets(exprs)
+
+def _exprs_of(n: Node) -> list:
+    """Every expression that `n` holds: as authored, and in its clips."""
+    exprs = _stated_exprs(n)
+    for c in n.clips():
+        for v in (c.start, c.end, c.rate, *c.expr):
+            exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+    return exprs
 
 
 def _at_line(item) -> bool:
@@ -2483,13 +2485,14 @@ def _stated_exprs(n: Node) -> list:
     return exprs
 
 
-def _bring_tables(root: Node, extra) -> None:
-    """Puts on the scene the tables that it reads or copies by, and those that they read: a table draws nothing."""
+def _bring_tables(root: Node, extra, of: Node | None = None) -> list[Node]:
+    """Puts on the scene the tables and the fields that it reads or copies by, and those that they read: they draw nothing.
+    `of`: what is read under this node alone. Gives those it put there."""
     if not row_tables.made:
-        return
-    exprs, tables = list(extra), []
-    for n in _subtree(root):
-        exprs.extend(_stated_exprs(n))
+        return []
+    exprs, tables, brought = list(extra), [], []
+    for n in _subtree(root if of is None else of):
+        exprs.extend(_exprs_of(n))
         if isinstance(n, row_tables.Copies):
             tables.append(n.table)
     seen: set[int] = set()
@@ -2505,8 +2508,15 @@ def _bring_tables(root: Node, extra) -> None:
             while top.parent is not None:
                 top = top.parent
             if top is not root:
+                if top.type_name == "Scene":
+                    raise ReadRefused(
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"this scene reads {_name(t)}, which is on another scene: a scene reads only its own. Give each scene one, "
+                        f"`mine = it.copy()` before the timeline, and read `mine` here", *t.site[:2])
                 root.add(top)
-            exprs.extend(t.expressions())
+                brought.append(top)
+            exprs.extend(_exprs_of(t))
+    return brought
 
 
 def _read_targets(exprs) -> list:

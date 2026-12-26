@@ -16,7 +16,7 @@ struct Params {
     float4 depth;     // and what makes its raster's depth of a distance (view3d::raster_depth)
     float4 time[2];   // each view's instant, and from where to where it is looked up: of the shutter's 0 to 1
     // One look at the mean of a pixel's light is its picture where that light lies no farther apart than this (alike.slang), and wherever
-    // what is seen goes more than `slow` px while the shutter is open: schema::MovingPlaces.
+    // what is seen goes `slow` px or more while the shutter is open: schema::MovingPlaces, 0 for none.
     float apartOnScreen, slow;
     float unused[2];
 };

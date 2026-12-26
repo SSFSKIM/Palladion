@@ -414,8 +414,15 @@ class Camera(FrameCamera, Mobject):
 
     def _plane(self) -> float:
         """How far ahead of the camera the frame lies, on whose plane its units are true and what is flat stands."""
+        from palladion.core.lighting import _Unknown
+
         height = current_theme().frame_y_radius * 2 if self._scene is None else self._scene.core.frame_size[1]
-        ahead = 0.5 * float(height) / math.tan(0.5 * _at_start(self._values["fov"].base))
+        try:
+            angle = _at_start(self._values["fov"].base)
+        except _Unknown as why:
+            _refuse("camera.fov: how far ahead of the camera the frame lies goes by the fov that the film starts with, which is known here "
+                    f"only as it plays. {str(why) or 'Give it a value that is known at 0 s'}")
+        ahead = 0.5 * float(height) / math.tan(0.5 * angle)
         return 20.0 if math.isclose(ahead, 20.0, rel_tol=1e-9) else ahead
 
     def _trackers(self) -> list[ValueTracker]:
@@ -733,9 +740,15 @@ class Camera(FrameCamera, Mobject):
             if layers and self._plane() != 20.0 and "focus_distance" not in self.node.stated_properties():
                 self.node.focus_distance = self._plane()
         if self._to_go is not None:
-            angles = [_at_start(t.base) for t in self._turning()]
-            if self._leans is not None:
-                angles[2:] = [_at_start(self._leans.base) + (angles[2] if len(angles) > 2 else 0.0)]
+            from palladion.core.lighting import _Unknown
+
+            try:
+                angles = [_at_start(t.base) for t in self._turning()]
+                if self._leans is not None:
+                    angles[2:] = [_at_start(self._leans.base) + (angles[2] if len(angles) > 2 else 0.0)]
+            except _Unknown as why:
+                _refuse("camera.travel(...) before the first play goes the way the camera looks as the film starts, which is known here only as "
+                        f"it plays. {str(why) or 'Give the angles as numbers'}")
             starts = self._starts(angles)
             if self._stands is not None:
                 self._stands = tuple(add(p, L.sub(b, a)) for p, a, b in zip(

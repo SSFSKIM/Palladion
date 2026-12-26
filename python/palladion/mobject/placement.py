@@ -34,7 +34,7 @@ from . import manim_math as mm
 from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
 from .membership import (item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
-                         scene_affine, scene_linear, to_scene)
+                         scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
@@ -42,6 +42,7 @@ from .together import Followers, _reads_another, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      settled, split_constant, static)
 from . import handle as _handle
+from .cuts import is_cutter
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -149,8 +150,9 @@ class Placement:
         of `anchors` (or of every point) reduces (`_reads_own`): a handle that gives a box
         counts with no points of its own, and a grouping owner that gives one hides none
         of its members (only a rigid owner reads them through its own geometry)."""
-        family = [m for m in self._geometry_family() if (m._reads_own(anchors) if reads else m._carries())]
-        rigid = {id(m) for m in family if m._owns_members() and m.RIGID}
+        family = [m for m in self._geometry_family() if (
+            m._reads_own(anchors) and (m is self or not is_cutter(m)) if reads else m._carries())]
+        rigid = {id(m) for m in family if m._owns_members() and m.RIGID or m.__dict__.get("_cut_along")}  # or a cutter goes along
         if not rigid:
             return family
 
@@ -202,17 +204,18 @@ class Placement:
         return self._base_box("points") is not None or self._base_box("anchor") is not None
 
     def _boundary_groups(self, carriers: list | None = None) -> list:
-        if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
-            return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
-                    for g in m._placed_groups(True)]
-        return self._all_groups()
+        with steady():
+            if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
+                return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
+                        for g in m._placed_groups(True)]
+            return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
         twice counted twice (as `get_merged_array` counts it)."""
         own = self._placed_groups(False) if self._reads_own(False) else []
         kids, skip = self._geo_kids(skip)
-        return own + [g for s in kids for g in s._all_groups(skip)]
+        return own + [g for s in kids if not is_cutter(s) for g in s._all_groups(skip)]
 
     def _refuse_point_reads(self) -> None:
         """Raises the message of the first handle this read reaches that gives a box and
@@ -411,6 +414,7 @@ class Placement:
         rigid owner draws it) is absent (`None`), not an empty leaf."""
         own = _joined([g for g in (self._placed_groups(False) if self._reads_own(False) else []) if len(g[0])])
         kids, skip = self._geo_kids(skip)
+        kids = [k for k in kids if not is_cutter(k)]
         if not own and not self._geometry_children():
             return Lin(0.0)
         rv = lin_reduce([_end(a, off, dim, take_min) for a, off in own], take_min) if own else None
@@ -423,7 +427,8 @@ class Placement:
     def _reduced(self, take_min: bool, dim: int) -> Lin:
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.reduced(self, take_min, dim)
-        v = self._reduce_across_dimension(take_min, dim)
+        with steady():
+            v = self._reduce_across_dimension(take_min, dim)
         return Lin(0.0) if v is None else v
 
     def reduce_across_dimension(self, reduce_func, dim: int):
@@ -434,7 +439,8 @@ class Placement:
     def length_over_dim(self, dim: int):
         if (own := self._plain_points()) is not None:
             return float(own[:, dim].max()) - float(own[:, dim].min()) if len(own) else 0.0
-        return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
+        with steady():
+            return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
 
     @property
     def width(self):

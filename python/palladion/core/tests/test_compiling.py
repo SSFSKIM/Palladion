@@ -140,7 +140,7 @@ def _in_a_test(cls: type) -> bool:
 
 
 def a_table() -> Table:
-    t = Table(2, numbers=[4, 7], step=100, along=E.time() * 2)
+    t = Table(2, numbers=[4, 7], step=100, time=E.time() * 2)
     t.constant("size", [1.0, 2.0])
     t.sampled("place", 2, "place")
     t.sample({"place": [(0, 0), (1, 1)]}, rows=[0, 1])
@@ -173,6 +173,7 @@ def one_of(cls: type) -> N.Node:
         Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(), N.Density: lambda: N.Density(),
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
+        N.Cutter: lambda: N.Cutter("ball"), N.CutterPlace: lambda: N.CutterPlace(N.Cutter()),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
         TraceNode: lambda: TraceNode([], []), Glass: lambda: Glass(),
         N.GradientStop: lambda: N.GradientStop(), N.StopList: lambda: N.StopList(),

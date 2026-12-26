@@ -60,7 +60,7 @@ class Curve3D(SurfaceHandle):
 
     def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
                  samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, specular: float = 1.0, emission=None, emission_strength=1,
-                 unlit: bool = False, casts_shadows: bool = True, lights_others: float = 1, key: str | None = None):
+                 unlit: bool = False, casts_shadows: bool = True, lights_others: float = 1, inside=None, key: str | None = None):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
         if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
@@ -77,6 +77,8 @@ class Curve3D(SurfaceHandle):
         finish(node, what, metalness=metalness, roughness=roughness, specular=specular, emission=emission, emission_strength=emission_strength, unlit=unlit)
         node.mathematics = "formula" if callable(curve) else "body"
         super().__init__(node)
+        if inside is not None:
+            self.inside = inside
 
     def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
         r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "
@@ -103,7 +105,9 @@ class Curve3D(SurfaceHandle):
             line, at = tubes.bent(line, closed, shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
             shares = np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares)
         self._line = line, r, shapes.sides_for(r), closed, shares
-        return Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
+        node = Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
+        node.closed = True
+        return node
 
     def _of_function(self, fn, t_range, r, samples, look: dict, what: str):
         try:
@@ -201,7 +205,7 @@ class Curve3D(SurfaceHandle):
             part.translation, part.rotation = tuple(piece.place), matrix_quaternion(piece.turn)
             part.scale = (0.0, 0.0, 0.0)
             self._stretches.append((shares[int(piece.first)], shares[int(piece.last)], part))
-        node.mesh = start.mesh
+        node.mesh, node.closed = start.mesh, False  # it is drawn in parts from here on, none of them shut
 
 
 def _at_start(traced, at: np.ndarray) -> np.ndarray | None:
