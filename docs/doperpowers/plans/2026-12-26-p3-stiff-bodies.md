@@ -1,6 +1,6 @@
 # Stiff bodies: the study to be made (P3, step 7)
 
-By `P3-simulation`, 2026-12-26. Follows [the first slice's design](../specs/2026-12-25-simulation-design.md) (step 7) and [the bake job's plan](2026-12-26-p3-bake-job.md). Nothing is built yet; what stands here is what is to be found out, and the way that is tried first.
+By `P3-simulation`, 2026-12-26. Follows [the first slice's design](../specs/2026-12-25-simulation-design.md) (step 7) and [the bake job's plan](2026-12-26-p3-bake-job.md). **The study is made (2026-12-27, [its page](../ledgers/2026-12-27-stiff-study.md)): the way below stands, with rods beside the points and a push that grows with its load; neither rival was needed.** What is built now is under "In the engine"; the rest of this page is what was asked.
 
 ## What it is for
 
@@ -42,3 +42,21 @@ Judged by eye on consecutive frames, and by: how deep the deepest point lies, ho
 ## The author's words, to be settled with `C3-Manim-Advisor`
 
 A first form: `P.Loose(things, of="wood")` around solids, meshes and groups that are in the scene already, after which nobody else says where they are; `touches=` for what stays as it is, `P.push(thing, ...)` or a speed at the start; `thing.break_into(40)` later. Fabrics' way of numbers beneath names holds here too.
+
+## In the engine (2026-12-27, being built)
+
+*What a run gives* is one Table: a row for each body, with the columns place (Place, 3), turn (Turn, 4), speed and spin (Numbers, the rates of the two), a sample a step. Then the renderer learns nothing:
+- a loose solid, mesh or group keeps its node, and its Translation and Rotation are expressions that read its row (`ExprOp.Column` with a fixed row);
+- loose Copies take the four as columns of their own table's, by the same rows.
+
+*What a run reads:* what stays or is moved by the scene (`touches`), as poses with rates at both ends of a step, posed skins included later by the cloth's body path; wind; pushes; and for each loose thing when it is let go. **Until then the scene moves it**, by its own tracks, and it goes on from there with the place, turn and speed that it had: so an animated throw, a hand that drops a cup and a shelf that tips are the same thing.
+
+*Shapes:* a loose thing's shape comes from the meshes that it is drawn with (all solids and meshes below it, in its own space, welded). Things of one mesh share one shape. From the mesh: volume, middle, main axes; balls and rods; a grid of distances (`gas/distances.h`). An open mesh has no inside and is refused by name, or given a thickness by a word. The ball's radius: .02 of the thing's size, at most .45 of its thinnest wall.
+
+*Stuffs* have names with numbers beneath, as fabrics have: how heavy, how much a knock gives back, how it rubs, how it rolls. Wood, oak, stone, brick, glass, steel, brass, rubber, ice, plastic, paper.
+
+*Solver:* `cpp/sim/src/stiff/`, kernels `shaders/sim/stiff_*.slang`, behind the same `Plan`/`Solver` door as cloth and gas; names, kept states, redone steps and bounds of a dispatch as theirs. First on the processor's driver with the guard. The study's program is the reference: the same scenes, the same numbers within what single steps allow.
+
+*Asked of `C3-Manim-Advisor`* (2026-12-27): `P.Loose(things, of=, touches=, held=)` as a group, `release`, `P.Push`, `P.Stuff`, loose Copies.
+
+*Order:* 1 solver with the study's tower, cup, spill, wall as tests; 2 schema (StiffSolver, its parts, what it reads), the job, the table that is given; 3 the words, the guide, scenes on the card; 4 cloth and stiff bodies in one run; 5 broken things; 6 hinges and strings.
