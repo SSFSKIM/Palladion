@@ -110,7 +110,7 @@ POINTWISE_FORMS = {"apply_function": "ApplyPointwiseFunction", "apply_complex_fu
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
 # is copied once: the chain's own record, whose later edits the real one's does not follow.
-VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_only", "_style", "_background", "_pts",
+VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts",
                               "_unfilled", "_fill_said", "_stroke_forms",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
@@ -204,6 +204,8 @@ class AnimationBuilder(Animation):
                 return type(arg)(operand(x) for x in arg)
             return arg
 
+        for v in self._views.views.values():  # it says again whether each has a fill
+            v._real.__dict__.get("_fill_said", {}).pop(self._made_seq, None)
         real = operand(self.mobject)
         for name, _, _ in self._calls:  # a method of its class, whose parts by name an earlier morph has made others
             if not hasattr(type(real), name) and hasattr(type(self.mobject), name):
@@ -215,7 +217,7 @@ class AnimationBuilder(Animation):
         vars(replay)["_made_seq"] = self._made_seq  # the author's line, where `fills` answers
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
         if "_placements" in vars(self):  # where `set(placement=...)` found each is to go
-            vars(replay).update(_placements_again=self._placements, _placements_of=self.mobject)
+            vars(replay).update(_placements_again=(self._placements, self.__dict__.get("_compiler")), _placements_of=self.mobject)
         try:
             for name, args, kwargs in self._calls:
                 getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
@@ -227,6 +229,18 @@ class AnimationBuilder(Animation):
         self._replayed = real
         if "_order" in vars(replay):
             self._order = replay._order
+
+    def _says_anew(self) -> bool:
+        """Whether its calls say other things of the film than they did at the author's line: an object the chain gives an
+        opacity has a fill where it was recorded as having none, or the other way round (a `Transform` before it says,
+        once its members are paired), or it puts back what an earlier play drew as another object."""
+        if "_placements" in vars(self):
+            from . import pose
+
+            if pose.unlike_its_node(self):
+                return True
+        return any(v.__dict__["_unfilled"] == fills(v._real, self._made_seq) for v in self._views.views.values()
+                   if "_unfilled" in v.__dict__ and ("fill_opacity" not in v._paint or v.__dict__.get("_as_filled")))
 
     def _check(self, compiler) -> None:
         """A line's ends (`put_start_and_end_on`, `set_angle`) are read from its own points
@@ -451,10 +465,6 @@ class AnimationBuilder(Animation):
         if name.startswith("_") and name not in IN_PLACE and name != "_paint_each" or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
-        if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
-            from .handle import refuse_read_only
-
-            refuse_read_only(real, f"`.animate.{name}`")
         if name in POINTWISE_FORMS:  # a map of the points: an animation of its own (`_refuse_pointwise`)
             def pointwise(*args, **kwargs):
                 self._refuse_pointwise(name, args)
@@ -732,7 +742,9 @@ class AnimationBuilder(Animation):
             for n in v._real._paint_nodes():
                 if n is not own:
                     out.extend(c for c in v._paint_changes(self, index, count, n)
-                               if (id(n), c.prop) not in written and c.prop in v._drawn_whole)
+                               if (id(n), c.prop) not in written
+                               and ("stroke_opacity" if c.prop == "fill_opacity" and v.__dict__.get("_as_filled")
+                                    else c.prop) in v._drawn_whole)
         if (own := getattr(self.mobjects[0], "_recorded", None)) is not None:  # one that knows better how its values go
             out = own(self, out)
         self._moved = moved(out)
@@ -819,17 +831,15 @@ class _StyleRead:
 class RoleBox(ReadTarget):
     """A handle's live box, distinct from a raw read of its authored node.
 
-    Until Transform publishes a result this reads as an ordinary box.
     The role participates in expression interning, never in the package.
     """
 
     role: object = None
     attachment: bool = False
     epoch: int = 0  # how often the script had changed the role's members (`timeline.regroup`) when it was read
-    then: object = None  # the instant whose finding it is (`timeline.mapped._Before`), where that is not now
 
     def _key(self):
-        return (*super()._key(), id(self.role), self.attachment, self.epoch, id(self.then))
+        return (*super()._key(), id(self.role), self.attachment, self.epoch)
 
     @property
     def group(self):
@@ -895,7 +905,6 @@ class _Views:
         v = object.__new__(cls)
         d = dict(real.__dict__)
         d.pop("_taken_by", None)
-        d.pop("_read_only", None)  # its edits are recorded: a clip on a read-only node is the compile's to refuse
         d.pop("_members_view", None)  # the real handle's bound list: the view binds its own when read
         d.pop("_unfilled", None)  # asked of the real one, at the chain's line (`_View._fills`)
         for k in ("_style", "_background"):
@@ -1732,11 +1741,12 @@ class _View:
         before it leave it."""
         if "_unfilled" not in self.__dict__:
             self.__dict__["_unfilled"] = not self._vs.fills(self._real)
+        self.__dict__["_as_filled"] = _style._SHOWING  # it is given an opacity by what has a fill
         return not self.__dict__["_unfilled"]
 
     def _say_fill(self, filled: bool) -> None:
         filled = filled or not self._stroked()  # hidden, not left to its stroke (`StyleMixin._made_filled`)
-        self.__dict__["_unfilled"] = not filled
+        self.__dict__.update(_unfilled=not filled, _as_filled=_style._SHOWING)
         self._vs.says_fill(self._real, filled, shown=_style._SHOWING)
 
     def _stroked(self) -> bool:
@@ -2092,8 +2102,17 @@ class _View:
 
     def _paint_changes(self, builder: AnimationBuilder, index: int, count: int, node) -> list[Change]:
         """The paint this view recorded, written on `node` (one that draws the handle's
-        paint, `Mobject._paint_nodes`), each from that node's own value at the start."""
-        return _toward_changes(builder, index, count, node, self._paint_targets())
+        paint, `Mobject._paint_nodes`), each from that node's own value at the start. Of a text whose glyphs took other
+        shapes, an opacity goes to the fills of those that have one."""
+        paints = self._paint_targets()
+        if self.__dict__.get("_as_filled") and (glyph := _glyph(self._real, node)) is not None \
+                and glyph.__dict__.get("_fill_said"):
+            said = dict(paints)
+            if not fills(glyph, getattr(builder, "_made_seq", None)):
+                paints = [p for p in paints if p[0] != "fill_opacity"]
+            elif "fill_opacity" not in said and "stroke_opacity" in said:
+                paints = [*paints, ("fill_opacity", said["stroke_opacity"])]
+        return _toward_changes(builder, index, count, node, paints)
 
 
 def fills(real, line: int | None = None) -> bool:
@@ -2103,6 +2122,11 @@ def fills(real, line: int | None = None) -> bool:
     said = real.__dict__.get("_fill_said", {})
     before = [at for at in said if line is None or at < line]
     return said[max(before)] if before else real._made_filled()
+
+
+def _glyph(real, node):
+    """The glyph of the text `real` that `node` draws; None where that is `real` itself."""
+    return next((g for g in vars(real).get("_glyphs") or () if g.node is node), None)
 
 
 def say_fill(real, line: int, filled: bool) -> None:
@@ -2117,18 +2141,17 @@ def _line_of(site) -> str:
 def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = False) -> None:
     """Refuses `item`, which gives `handles` an opacity and was written while they had no fill, where one of
     them has a fill when it plays: that fill would keep the opacity it has."""
-    from palladion.morph.results import Result
-
     both = "`.animate.set_stroke(opacity=...).set_fill(opacity=...)`"
-    for h in handles:
-        if not h._paints() or (steps := compiler.steps_about(h.node, "fill_opacity", item)) is None:
+    for h, node in ((h, n) for h in handles if h._paints() for n in h._paint_nodes()):
+        if (steps := compiler.steps_about(node, "fill_opacity", item)) is None:
             continue  # an updater writes its fill all through the item, whatever the item says of it
+        if (glyph := _glyph(h, node)) is not None and fills(glyph, getattr(item, "_made_seq", None)):
+            continue  # `_View._paint_changes`
         met, after = steps
         if met:
-            held = compiler.held_since(h.node, "fill_opacity", met, at=item)
+            held = compiler.held_since(node, "fill_opacity", met, at=item)
         else:
-            base = {"base": h.paint("fill_opacity")} if isinstance(h, Result) else {}
-            held = compiler.held(h.node, "fill_opacity", at=item, beyond=len(after), **base)
+            held = compiler.held(node, "fill_opacity", at=item, beyond=len(after))
         if met and held is None:
             of = "that shape" if chain and h is not item.mobjects[0] else "it"
             raise NotImplementedError(

@@ -28,6 +28,7 @@
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/rest.h"
+#include "palladion/scene/stop_colours.h"
 #include "compare.h"
 #include "layers.h"
 #include "still.h"
@@ -46,6 +47,9 @@ Vec4 held(const std::array<double, 4>& c, double alpha) {
   const auto in = [](double v) { return f32(v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v); };
   return {in(c[0]), in(c[1]), in(c[2]), f32(alpha)};
 }
+
+/// What a scale gives where a value has no colour, in a scene with such a scale (Impl::colourless): nothing is painted in it.
+bool no_colour(const std::array<double, 4>& c) { return std::isnan(c[0]) || std::isnan(c[1]) || std::isnan(c[2]); }
 
 constexpr eval::Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
@@ -112,11 +116,8 @@ std::optional<GeometryRef> generated(const S::InlinePathT& g) {
 /// A narrowed InlinePath (frame_snapshot.cpp narrowed_path) as a generated Path32.
 std::optional<GeometryRef> generated(const eval::EvaluatedPath& path) { return generated(eval::narrowed_path(path)); }
 
-/// Stroke's miter limit as the writer writes it: read only by a Miter join, its default otherwise.
-float miter_of(const eval::NodePrep& p) {
-  return p.join == S::LineJoin::Miter ? f32(std::min(p.miter_limit, double(std::numeric_limits<float>::max())))
-                                      : S::StrokeT{}.miter_limit;
-}
+/// A stroke of `width` as node source `drawn` states it.
+Stroke stroke_of(float width, const eval::SourcePrep& drawn) { return {width, drawn.join, drawn.cap, drawn.written_miter()}; }
 
 bool finite(std::span<const float> v) {
   return std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); });
@@ -550,7 +551,7 @@ std::shared_ptr<const eval::EvaluatedPath> Writer::drawn_once(const R& r, const 
   // the path's value and exactly what drawn_path reads besides it (the world, the local bounds, the
   // box's half extents, the scene map), by their bits.
   static const std::vector<eval::CutSeam> kNoSeams;  // a path drawn as it is has none
-  if (!prep(i).clipped_curve) {
+  if (!prep(i).clipped(n)) {
     if (seams) *seams = &kNoSeams;
     return drawn_path(e_, r, map, bounds, nullptr, Reader::W4);
   }
@@ -658,7 +659,7 @@ std::optional<GeometryRef> Writer::geometry(const R& r, std::size_t k, const cur
     return generated_at(k, *eval::materialise_trail(*range));
   }
   if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
-  const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
+  const bool clipped = prep(i).clipped(n);  // a plot cut to the view
   if (overlay && !ctx_.oracle && o_.constant_geometry[i]) {
     if (!clipped) return constant_geometry(r).ref;
     if (memos && memos->narrow.on()) return narrowed(r, constant_identity(i), true, map);
@@ -962,7 +963,7 @@ void Writer::lattice(const R& r, std::vector<Draw2>& out, const Scene* scene, st
     d.opacity = f32(clamp01(n.within));
     d.brightness = f32(e_.overlay_light(n.brightness, e_.fixed(d.entity)));
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
-    d.stroke = Stroke{f32(w), prep(i).join, prep(i).cap, miter_of(prep(i))};
+    d.stroke = stroke_of(f32(w), prep(i));
     out.push_back(std::move(d));
   }
 }
@@ -1051,6 +1052,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
   if (use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) light *= (*use)->brightness;
   d.brightness = f32(light_of == LightOf::World ? light : light_of == LightOf::Picture ? clamp01(light) : e_.overlay_light(light, e_.fixed(prep(i).entity)));
   if (!use || !*use) {
+    if (e_.colourless && no_colour(n[color])) return false;
     d.color = held(n[color], alpha);
     return true;
   }
@@ -1406,13 +1408,13 @@ void Writer::content_draws(std::uint32_t i, std::uint32_t source, const Passed& 
     if (prep(source).layered) d.entity = p.entity;
     d.geometry = *geometry;
     d.transform = empty ? Affine2{1, 0, 0, 1, 0, 0} : affine2f(eval::affine2(from.place));
-    d.fill_rule = stroke ? S::FillRule::NonZero : p.fill_rule;
+    d.fill_rule = stroke ? S::FillRule::NonZero : p.drawn(n).fill_rule;
     d.stroke = stroke;
     d.opacity = clip ? 1.0f : f32(clamp01(from.opacity));
     out.push_back(std::move(d));
   };
   if (fills) add(P::FillColor, clip ? 1.0f : f32(clamp01(n[P::FillOpacity][0])), std::nullopt);
-  if (strokes) add(P::StrokeColor, f32(clamp01(n[P::StrokeOpacity][0])), Stroke{f32(width), p.join, p.cap, miter_of(p)});
+  if (strokes) add(P::StrokeColor, f32(clamp01(n[P::StrokeOpacity][0])), stroke_of(f32(width), p.drawn(n)));
 }
 
 template <class Drawn>
@@ -1626,7 +1628,7 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
   // its composed placement differs from that transform in any bit and its cut holds a seam
   // (weld_placed_apart), the draw is written own as at exceptional values: production's transform,
   // scene map and width, so every weld written is placed where the guard tested it.
-  if (place == Place::InView && !by_range && prep(i).clipped_curve &&
+  if (place == Place::InView && !by_range && prep(i).clipped(n) &&
       weld_placed_apart(r, k, *scene, *relative, map)) {
     place = Place::Own;
     by_range = true;
@@ -1665,15 +1667,14 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
     return d;
   };
   if (auto d = fills ? make(P::FillColor, fill) : std::nullopt) {
-    d->fill_rule = prep(i).fill_rule;
+    d->fill_rule = prep(i).drawn(n).fill_rule;
     out.push_back(std::move(*d));
   }
   if (auto made = strokes ? make(P::StrokeColor, stroke) : std::nullopt) {
     Draw2& d = *made;
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
     const bool in_view = place == Place::InView && !stroke_by_range;
-    d.stroke = Stroke{in_view ? 0.0f : f32(stroke_width(r, stroke_by_range ? Reader::W3 : Reader::W7)), prep(i).join,
-                      prep(i).cap, miter_of(prep(i))};
+    d.stroke = stroke_of(in_view ? 0.0f : f32(stroke_width(r, stroke_by_range ? Reader::W3 : Reader::W7)), prep(i).drawn(n));
     if (in_view) d.width_in_view = below;
     if (stroke_by_range && !by_range) {  // production's record: its transform and scene map, each narrowed once
       d.place = Place::Own;
@@ -1806,7 +1807,7 @@ bool Writer::keeps_plain(const R& r, const eval::Mat4& transform) const {
   if (form == eval::RebaseForm::Rebased) return false;
   switch (n.geometry.kind) {
     case NodeGeometry::Kind::Path:
-      if (prep(i).clipped_curve) return false;
+      if (prep(i).clipped(n)) return false;
       break;
     case NodeGeometry::Kind::PathResource:
     case NodeGeometry::Kind::Trail:  // C3 V7: as a resource, its whole polyline's bounds
@@ -1832,7 +1833,7 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
   in.to_scene = eval::affine2(relative);  // the view map, every call: the seams' decisions read it
   std::shared_ptr<const eval::EvaluatedPath> cut;  // a clipped plot's, held while it is read
   if (n.geometry.kind == NodeGeometry::Kind::Path) {
-    if (prep(i).clipped_curve) {
+    if (prep(i).clipped(n)) {
       const std::vector<eval::CutSeam>* seams = nullptr;  // the cut's, held with it
       cut = drawn_once(rn, map, &in.bounds, source_identity(i, k), &seams);
       if (!cut) return false;
@@ -1869,7 +1870,7 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
   in.world = eval::affine2(transform);
   in.fill = fill.has_value();
   in.stroke = stroke.has_value();
-  in.reach = stroke ? stroke_reach(e_, rn, Reader::W2) : 0;
+  in.reach = stroke ? stroke_reach(prep(i).drawn(n), rn, Reader::W2) : 0;
   in.soft = n.paints && n.paints->edge ? n.paints->edge->widest() : 0;
   in.frame_size = e_.frame_size;
   in.form = form_;
@@ -1890,10 +1891,10 @@ bool Writer::rebased_draws(const R& rn, const eval::Mat4& transform, std::vector
     r.scene_map = affine2f(eval::rebased_affine(to_scene, draw.q0));
     r.opacity = opacity;
     if (is_fill) {
-      r.fill_rule = prep(i).fill_rule;
+      r.fill_rule = prep(i).drawn(n).fill_rule;
     } else {
       r.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
-      r.stroke = Stroke{width, prep(i).join, prep(i).cap, miter_of(prep(i))};
+      r.stroke = stroke_of(width, prep(i).drawn(n));
     }
     out.push_back(std::move(r));
   };
@@ -3505,16 +3506,23 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   }
   const auto& base = n[P::BaseColor];
   const auto& emission = n[P::Emission];
+  if (e_.colourless && no_colour(base)) return std::nullopt;
   d.material.base_color = {f32(base[0]), f32(base[1]), f32(base[2]), alpha};
   d.material.metalness = f32(n[P::Metalness][0]);
   d.material.roughness = f32(n[P::Roughness][0]);
-  d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
+  if (!e_.colourless || !no_colour(emission)) d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};
     std::vector<GradientStop> stops;
     for (const auto& [place, rgb] : by.stops) stops.push_back({place, {rgb[0], rgb[1], rgb[2], 1}});
-    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share, p.kernel.value};
+    d.color_by = ValueColor{by.value, by.low, by.high, kept_list(make_stop_list(std::move(stops), by.interpolation, false)), share, p.kernel.value, {}};
+    if (by.scale) {
+      const std::array<double, 4>& range = n.paints->shader[0];
+      d.color_by->low = f32(range[0]), d.color_by->high = f32(range[1]);
+      ValueColor::Scale& s = d.color_by->scale.emplace(by.scale->ratio);
+      for (std::size_t k = 0; k < 3; ++k) s.none[k] = by.scale->none ? float(StopColours::decoded((*by.scale->none)[k])) : f32(base[k]);
+    }
   }
   if (p.lines && p.lines->color[3] > 0 && d.kind == Draw3::Kind::Kernel)
     d.lines = SurfaceLines{p.lines->u, p.lines->v, p.lines->color, p.lines->width, {f32(clamp01(n[P::TrimStart][0])), f32(clamp01(n[P::TrimEnd][0]))}};
@@ -3557,6 +3565,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
   a.kind = Density::Kind(p.density.kind), a.covers = p.density.covers;
   a.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   const auto& color = n[P::LightColor];
+  if (e_.colourless && no_colour(color)) return std::nullopt;
   for (std::size_t c = 0; c < 3; ++c) a.color[c] = std::max(f32(color[c]), 0.f);
   // What a mist lets through is a power of its thickness: a ball that hides all of what lies behind it has no end of it.
   const double opacity = clamp01(n.opacity), of = a.covers && a.kind != Density::Kind::Haze ? -std::log(1 - std::min(opacity, .9999)) : opacity;

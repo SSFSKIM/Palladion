@@ -639,7 +639,7 @@ table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [ComplexHomotopy]
@@ -715,7 +715,7 @@ table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [Create]
@@ -1551,7 +1551,7 @@ table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [Restore]
@@ -2107,11 +2107,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {refused = "MORPH_OWNED_SOURCE"}
+letter = "builds"
 
 number = "builds"
 
-part = {refused = "MORPH_OWNED_SOURCE"}
+part = "builds"
 
 shape = "builds"
 
@@ -2159,7 +2159,7 @@ table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [TransformMatchingShapes]

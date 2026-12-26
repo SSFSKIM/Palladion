@@ -130,7 +130,7 @@ class Page:
         points = [((u - x) * scale, (v - y) * scale) for o in shapes for u, v in o.points]
         path = OutlinePath(verbs, points)
         if isinstance(node, Glyph):
-            path.trim_mode = node.trim_mode
+            path.trim_mode, path.drawings = node.trim_mode, node.drawings
         return path
 
 

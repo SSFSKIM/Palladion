@@ -113,14 +113,15 @@ def _refused(read_of, timeline_of, match: str, *, after=None):
 
 
 @pytest.mark.parametrize("anim, what", [
-    (lambda l, o: [P.ReplacementTransform(l, o)], "ReplacementTransform .*morphs it"),
-    (lambda l, o: [P.ReplacementTransform(o, l)], "ReplacementTransform .*morphs it"),
+    (lambda l, o: [P.ReplacementTransform(l, o)], "ReplacementTransform "),
+    (lambda l, o: [P.ReplacementTransform(o, l)], "ReplacementTransform "),
+    (lambda l, o: [P.Transform(l, o)], "Transform "),
     (lambda l, o: [P.Create(l)], "Create .*writes its trim_"),
     (lambda l, o: [P.Write(l)], "Write .*writes its trim_"),
     (lambda l, o: [P.ApplyPointwiseFunction(lambda p: p + np.array([0.0, 0.1 * p[0] ** 2, 0.0]), l)],
      "ApplyPointwiseFunction .*writes its geometry"),
     (lambda l, o: [P.ApplyWave(l)], "ApplyWave .*writes its geometry"),
-], ids=["morph from it", "morph to it", "Create", "Write", "warp", "wave"])
+], ids=["replaced", "replacing", "Transform", "Create", "Write", "warp", "wave"])
 def test_a_change_of_the_geometry_is_refused_at_the_read(anim, what) -> None:
     text = _refused(_start, anim, CHANGES + what)
     assert REMEDY in text

@@ -74,7 +74,7 @@ class Stands:
             how = {TURNED} if level else {TURNED, TILTED}
             self.rotated.add(id(c.node))
         elif c.prop == "skew":
-            how = {LEANED} if c.form is not None and c.form.flat else {LEANED, DEEP}
+            how = {LEANED} if c.level or c.form is not None and c.form.flat else {LEANED, DEEP}
         elif c.prop == "scale":
             how = {UNEVEN, STRETCHED} if c.stretches or c.form is not None and c.form.general else \
                 {STRETCHED} if c.deepens else set()
@@ -129,6 +129,15 @@ class Stands:
             if how and (w := self._found(item, by, chain, n, how)) is not None:
                 return n, w
         return None
+
+    def unwritten(self, node) -> set:
+        """The properties of `node` that changes so far are yet to write, at length: its clips don't say what they leave."""
+        out = set()
+        for m in self.forms.values():
+            f = m.form
+            if f.node is node and not f.general and self._breaks(m.item, m.by, f.chain, node, f.own, f.above):
+                out |= {"angle", "skew", "scale", *(() if f.flat and not self._leaves_the_plane(f) else ("rotation",))}
+        return out
 
     # -- the changes that are written at length
     def settle(self) -> None:

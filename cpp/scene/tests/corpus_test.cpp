@@ -817,9 +817,247 @@ TEST(SceneCorpus, AGlyphThatChooses) {
   expect_same("glyph-choice", *built);
 }
 
+TEST(SceneCorpus, ObjectsThatChangeTheirShape) {
+  // An object that becomes a triangle, from halfway through it a ring by an arc, and then its own square again, its
+  // drawings with looks of their own, trimmed, moving and warped before; painted by a gradient over its box; a letter
+  // that becomes the triangle and comes back; a dot on the object's box, one on the box of its square alone; and a
+  // group that holds another change and moves.
+  Package s;
+  const auto square = eval::test::unit_square();
+  const auto tri = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 2, 0, 1, 2}));
+  const auto ring = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close, V::MoveTo,
+                                                     V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                                    {-2, -2, 2, -2, 2, 2, -2, 2, -1, -1, 1, -1, 1, 1, -1, 1}));
+  for (const auto n : {tri, ring}) s.base(n, P::Visible, constant({0}));
+  std::vector<std::uint32_t> spans;
+  const auto span = [&](std::int64_t from, std::int64_t length) {
+    const auto iv = s.frames(length);
+    spans.push_back(from ? s.seq({s.frames(from), iv}) : iv);
+    return iv;
+  };
+  const auto progress = [&](std::uint32_t iv) {
+    const auto t = tracker(s);
+    s.tween(t, P::Value, iv, constant({0, 0}), constant({1, 0}));
+    return read(s, t, C::Property, 0, P::Value);
+  };
+  const E zero = s.b.constant(0);
+  const auto straight = [&](E a) { return std::vector<E>{1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}; };
+  const auto one = span(3, 8), two = span(7, 6), home = span(15, 4), letters = span(4, 6);
+  const E a = progress(one), b = progress(two), c = progress(home), l = progress(letters);
+  // By an arc of a quarter turn: c1 = (1 - e^(i b pi/2)) / (1 - i).
+  const E co = cos(b * (std::numbers::pi / 2)), si = sin(b * (std::numbers::pi / 2));
+  const E re = (1.0 - co + si) * 0.5, im = (1.0 - co - si) * 0.5;
+  const std::vector<E> arc = {1.0 - re, zero, zero, 1.0 - re, re, zero, zero, re, -im, zero, zero, -im, im, zero, zero, im};
+  const auto node = std::uint32_t(s.pkg->composition->nodes.size());
+  std::vector<S::PathSourceUnion> k(1);
+  S::PathResourceT own;
+  own.data = std::make_unique<S::ResourceRef>(s.ref(square));
+  k[0].Set(std::move(own));
+  k.push_back(s.captured({node, 1}, {tri}, one, straight(a)));
+  k.push_back(s.captured({node, 2}, {ring}, two, arc));
+  k.push_back(s.captured({node, 3}, {node, 1}, home, straight(c)));
+  s.path_switch(0, std::move(k));
+  styled(s, node);
+  s.base(node, P::Choice, constant({1}));
+  auto& alternates = s.pkg->composition->nodes[node]->kind.AsPath2D()->source.AsPathSwitch()->alternates;
+  for (const std::size_t x : {2, 3}) {
+    alternates[x]->look = std::make_unique<S::PathLookT>();
+    alternates[x]->look->fill_rule = S::FillRule::EvenOdd;
+    alternates[x]->look->join = x == 2 ? S::LineJoin::Round : S::LineJoin::Miter;
+  }
+  alternates[3]->look->dash = std::make_unique<S::DashT>();
+  alternates[3]->look->dash->count = 7;
+  s.tween(node, P::TrimEnd, span(9, 8), constant({0.6}), constant({1}));
+  s.tween(node, P::Translation, span(0, 24), constant({-2, 0, 0}), constant({2, 1, 0}));
+  {
+    S::WarpClipT w;
+    w.map = std::make_unique<S::ExprRefT>();
+    w.map->outputs = {(s.b.param(1) + s.b.param(0) * s.b.param(2) * 0.3).id, s.b.param(2).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(w));
+    s.clip(node, P::Geometry, span(1, 2), std::move(u));
+  }
+  const auto choose = [&](std::uint32_t n, std::int64_t frame, double choice) {
+    s.tween(n, P::Choice, span(frame, 0), eval::test::from_current(), constant({choice}));
+  };
+  for (const auto& [frame, choice] : {std::pair{3, 2.0}, std::pair{7, 3.0}, std::pair{15, 4.0}, std::pair{19, 1.0}})
+    choose(node, frame, choice);
+  s.paint_with(node, true, s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0}),
+               S::PaintUnit::Box);
+  eval::test::HandEquation h = eval::test::three_items(s, true);
+  s.base(h.node, P::Translation, constant({0, -2, 0}));
+  auto& glyph = *s.pkg->composition->nodes[h.glyphs[1]]->kind.AsGlyph();
+  glyph.outlines.push_back(std::make_unique<S::PathAlternateT>());
+  glyph.outlines[0]->source = s.captured({h.glyphs[1], 0}, {tri}, letters, straight(l));
+  choose(h.glyphs[1], 4, 1);
+  choose(h.glyphs[1], 12, 0);
+  for (const std::uint32_t drawing : {eval::kAnyDrawing, 1u}) {
+    const auto dot = s.path(0, square);
+    styled(s, dot);
+    const E x = read(s, node, C::PointsBox, 3);
+    s.pkg->composition->reads.back()->drawing = drawing;
+    s.base(dot, P::Translation, expr({x.id, s.b.constant(3).id, zero.id}));
+    s.base(dot, P::Scale, constant({0.1, 0.1, 1}));
+  }
+  const auto g = s.group();
+  s.tween(g, P::Angle, span(2, 20), constant({0}), constant({1}));
+  const auto between = s.mixture(g, tri, ring, one);
+  styled(s, between);
+  s.tween(between, P::Value, one, constant({0, 0}), constant({1, 0}));
+  spans.push_back(s.frames(24));
+  s.t().root = s.par(spans);
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  expect_same("changes-of-shape", *built);
+}
+
+/// A plot with a pole whose shape changes from frame 3 to 7 (a line, and back at 9), and one that a line becomes then,
+/// beside one whose fill goes over those frames, at rest or under a group that moves: each is cut to the view where its own
+/// drawing is drawn without a fill, and whole while the change runs. Every frame equals the evaluator's in every order, so
+/// no record, cut or picture of one instant stays for another; with a view group too, where the deep zoom's form writes what
+/// a whole plot draws from points near the frame.
+TEST(SceneCorpus, APlotIsCutToTheViewOnlyWhileItStandsAtRest) {
+  for (const auto& [name, moving, camera] : {std::tuple{"plots-at-rest", false, false}, std::tuple{"plots-moved", true, false},
+                                             std::tuple{"plots-under-a-camera", true, true}}) {
+    SCOPED_TRACE(name);
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (camera) s.pkg->composition->view_group = view;
+    if (moving) s.tween(view, P::Translation, span(0, 14), constant({0, 0, 0}), constant({1, 2, 0}));
+    const E t = s.b.param(0), zero = s.b.constant(0);
+    const auto line = s.path(view, eval::test::path_data({V::MoveTo, V::LineTo}, {-1, 0, 1, 1}));
+    s.base(line, P::Visible, constant({0}));
+    const auto during = span(3, 4);
+    const auto pole = [&] {
+      S::ParametricCurveT c;
+      c.x = t.id, c.y = (1.0 / t).id, c.t_min = -4, c.t_max = 4;
+      S::PathSourceUnion u;
+      u.Set(std::move(c));
+      return u;
+    };
+    const auto choose = [&](std::uint32_t n, std::int64_t frame, double choice) {
+      s.tween(n, P::Choice, span(frame, 0), constant({choice}), constant({choice}));
+    };
+    for (const bool into : {false, true}) {
+      const auto n = std::uint32_t(s.pkg->composition->nodes.size());
+      const E a = read(s, n, C::Property, 0, P::Value);
+      std::vector<S::PathSourceUnion> k;
+      k.push_back(pole());
+      const Package::End plot{n, 1}, other{line};
+      k.push_back(s.captured(into ? other : plot, into ? plot : other, during, {1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}));
+      s.path_switch(view, std::move(k));
+      styled(s, n, 0.03, 0);
+      s.tween(n, P::Value, during, constant({0, 0}), constant({1, 0}));
+      s.base(n, P::Choice, constant({into ? 0.0 : 1.0}));
+      choose(n, 3, 2);
+      choose(n, into ? 7 : 9, 1);
+    }
+    const auto filled = s.curve(view, t, 1.0 / t, 0.0, 4);
+    styled(s, filled, 0.03, 0);
+    s.tween(filled, P::FillOpacity, during, constant({0.5}), constant({0}));
+    span.finish(14);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker forth(o), back(o);
+    const auto reach = [&](Worker& w, std::int64_t f) {  // of each draw's points, the farthest
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<float> out;
+      for (const Draw2* x : desc->overlay[0]->draws) {
+        out.push_back(0);
+        for (const Vec2& p : x->geometry.path->points) out.back() = std::max(out.back(), std::fabs(p[1]));
+      }
+      return out;
+    };
+    std::vector<std::vector<float>> at(14);
+    for (std::int64_t f = 0; f < 14; ++f) at[std::size_t(f)] = reach(forth, f);
+    for (std::int64_t f = 13; f >= 0; --f) EXPECT_EQ(reach(back, f), at[std::size_t(f)]) << f;
+    if (camera) continue;
+    const auto cut = [](float y) { return y < 2000; };
+    for (std::size_t f = 0; f < 14; ++f) {
+      SCOPED_TRACE(f);
+      // In paint order: the one that becomes a line, the one a line becomes from frame 3 on, and the filled one's draws.
+      ASSERT_GE(at[f].size(), f < 3 ? 2u : 3u);
+      if (f < 3 || f >= 9) EXPECT_TRUE(cut(at[f][0]));
+      if (f > 3 && f < 7) EXPECT_FALSE(cut(at[f][0]) || cut(at[f][1]));
+      if (f >= 7) EXPECT_TRUE(cut(at[f][1]));
+      EXPECT_EQ(cut(at[f].back()), f < 3 || f >= 7);
+    }
+  }
+}
+
+TEST(SceneCorpus, AClipAndWhatAPictureIsOfThatChangeTheirShape) {
+  // A clip and a square, each of which becomes a ring, drawn by a rule of its own; and the blurred picture of the square,
+  // which shows it as it is drawn there, that rule with it.
+  Package s;
+  Spans span{s, {}};
+  const auto ring = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close, V::MoveTo,
+                                                     V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                                    {-2, -2, 2, -2, 2, 2, -2, 2, -1, -1, 1, -1, 1, 1, -1, 1}));
+  s.base(ring, P::Visible, constant({0}));
+  const auto now = span(4, 0), change = span(4, 8);
+  const auto changing = [&](std::uint32_t parent) {
+    const auto n = std::uint32_t(s.pkg->composition->nodes.size());
+    const E a = read(s, n, C::Property, 0, P::Value), zero = s.b.constant(0);
+    std::vector<S::PathSourceUnion> k(1);
+    S::PathResourceT own;
+    own.data = std::make_unique<S::ResourceRef>(s.ref(eval::test::unit_square()));
+    k[0].Set(std::move(own));
+    k.push_back(s.captured({n, 1}, {ring}, change, {1.0 - a, zero, zero, 1.0 - a, a, zero, zero, a}));
+    s.path_switch(parent, std::move(k));
+    auto& look = s.pkg->composition->nodes[n]->kind.AsPath2D()->source.AsPathSwitch()->alternates[1]->look;
+    look = std::make_unique<S::PathLookT>();
+    look->fill_rule = S::FillRule::EvenOdd;
+    look->join = S::LineJoin::Round;
+    styled(s, n);
+    s.base(n, P::Choice, constant({1}));
+    s.tween(n, P::Choice, now, eval::test::from_current(), constant({2}));
+    s.tween(n, P::Value, change, constant({0, 0}), constant({1, 0}));
+    return n;
+  };
+  const auto g = s.group();
+  s.pkg->composition->nodes[changing(g)]->part = S::Part::Clip;
+  const auto shown = changing(g);
+  s.whole_picture(0, s.soft_picture(shown, {0.2, 0.1}), 0.5);
+  span.finish(16);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("changes-in-groups-and-pictures", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (const auto& [frame, changed] : {std::pair{3, false}, std::pair{4, true}, std::pair{15, true}}) {
+    SCOPED_TRACE(frame);
+    const auto desc = w.describe(frame, {1}, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const auto rule = changed ? S::FillRule::EvenOdd : S::FillRule::NonZero;
+    const auto join = changed ? S::LineJoin::Round : S::LineJoin::Miter;
+    std::size_t pictures = 0;
+    for (const Draw2* x : desc->overlay[0]->draws) {
+      if (!x->picture) {
+        EXPECT_EQ(x->fill_rule, x->stroke ? S::FillRule::NonZero : rule);
+        continue;
+      }
+      ++pictures;
+      const auto& draws = x->picture->soft->content->draws;
+      ASSERT_EQ(draws.size(), 2u);
+      EXPECT_EQ(draws[0].fill_rule, rule);
+      ASSERT_TRUE(draws[1].stroke);
+      EXPECT_EQ(draws[1].stroke->join, join);
+    }
+    EXPECT_EQ(pictures, 1u);
+  }
+}
+
 TEST(SceneCorpus, UnderAZoomingViewGroup) {
   // view_group_scene.h's content (a moving path, a trimmed and dashed path, a curve cut to the
-  // view, a moving warp, a morph with its style, glyphs, a box read in the group's frame) under a
+  // view, a moving warp, a change of shape, glyphs, a box read in the group's frame) under a
   // view group that zooms and pans: every overlay draw carries its scene map; and a lattice.
   Package s;
   const auto view = s.group();

@@ -140,6 +140,34 @@ struct Walker {
     return at ? T.sel(there, v, T.flit(std::nanf(""))) : v;
   }
 
+  /// The nearest whole number modulo 2^32; of what is no number, or endless, 0.
+  V whole_bits(V x) {
+    const V n = T.call(ExprOp::Floor, T.bin(Bin::FAdd, T.sel(endless(x), zero(), x), T.flit(0.5f)));
+    const V size = T.un(Un::FAbs, n), over = T.call(ExprOp::Floor, T.bin(Bin::FMul, size, T.flit(0x1p-32f)));
+    const V bits = T.un(Un::FToU, T.bin(Bin::FSub, size, T.bin(Bin::FMul, over, T.flit(0x1p32f))));
+    return T.sel(T.bin(Bin::FLt, n, zero()), T.bin(Bin::IMul, bits, T.ulit(0xFFFFFFFFu)), bits);
+  }
+  V endless(V x) { return T.bin(Bin::Or, T.un(Un::IsNan, x), T.un(Un::IsInf, x)); }
+  /// The shader module's random(seed, 0, int3(a, b, c)): PCG's three-dimensional hash.
+  V chance(std::uint32_t seed, const Dual* const (&of)[3]) {
+    const std::uint32_t with[3] = {seed, 0, seed * 0x85ebca6bu};
+    V v[3], none;
+    for (int k = 0; k < 3; ++k) {
+      if (of[k]) none = none ? T.bin(Bin::Or, none, endless(of[k]->v)) : endless(of[k]->v);
+      const V n = of[k] ? T.bin(Bin::Xor, whole_bits(of[k]->v), T.ulit(with[k])) : T.ulit(with[k]);
+      v[k] = T.bin(Bin::IAdd, T.bin(Bin::IMul, n, T.ulit(1664525u)), T.ulit(1013904223u));
+    }
+    const auto stir = [&] {
+      const V by[3] = {T.bin(Bin::IMul, v[1], v[2]), T.bin(Bin::IMul, v[2], v[0]), T.bin(Bin::IMul, v[0], v[1])};
+      for (int k = 0; k < 3; ++k) v[k] = T.bin(Bin::IAdd, v[k], by[k]);
+    };
+    stir();
+    for (V& x : v) x = T.bin(Bin::Xor, x, T.bin(Bin::Shr, x, T.ulit(16)));
+    stir();
+    const V share = T.bin(Bin::FMul, T.un(Un::UToF, T.bin(Bin::Shr, v[0], T.ulit(8))), T.flit(0x1p-24f));
+    return T.sel(none, T.flit(std::nanf("")), share);
+  }
+
   V whole(V i, std::uint32_t more) { return T.bin(Bin::IAdd, i, T.ulit(more)); }
   V bits_at(V index) { return T.un(Un::BitsFloat, T.load(Buf::Aux, index)); }
 
@@ -328,6 +356,9 @@ struct Walker {
         case ExprOp::And: r.v = T.bin(Bin::And, A->v, B->v); break;
         case ExprOp::Or: r.v = T.bin(Bin::Or, A->v, B->v); break;
         case ExprOp::Sampled: r = sampled(s, x, *A); break;
+        case ExprOp::Random: r.v = chance(n.index, {A, B, C}); break;
+        case ExprOp::Field:
+        case ExprOp::ScaleColor: break;  // lowering refused it
         case ExprOp::Column: r.v = value_of_table(n.index, A); break;
         case ExprOp::Select:
           r.v = T.sel(A->v, B->v, C->v);

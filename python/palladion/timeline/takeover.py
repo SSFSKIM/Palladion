@@ -12,9 +12,10 @@ the one that had it stops there, and goes on with the rest of what it does.
   leaves with the later.
 
 The engine takes one clip of a property at a time, so one that stops early gets a clip that ends there (`Properties`).
-Clips that are written as they are (a spring, an updater's steps, a warp of points) take no part in this. Nor does what
-changes one object into another: it says itself which of the two is there and what it looks like, so another change of
-either's paint meanwhile is refused (`Properties.refuse`).
+Clips that are written as they are (a spring, an updater's steps, a warp of points) take no part in this. Nor does a
+change of shape, which leaves the paint to what changes it meanwhile (`shapes.py`), nor what fades from one object into
+another: it says itself which of the two is there and what it looks like, so another change of either's paint meanwhile
+is refused (`Properties.refuse`).
 """
 
 from __future__ import annotations
@@ -228,7 +229,10 @@ class Properties:
         self.known = {}  # what `as_one` gave: (id(node), property) -> (how many records there were, them)
 
     def record(self, compiler, c, interval, clip, release, record) -> None:
-        if any(map(_rewrites, c.by or (compiler.current,))):
+        by = c.by or (compiler.current,)
+        if any(getattr(x, "_changes_shape", False) for x in by) and (c.prop != "opacity" or self.made):
+            return  # it sees itself to what else has the paint (`shapes._put`), but for the fades of what pairs with nothing
+        if any(map(_rewrites, by)):
             self.rewritten.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, release))
             return
         self.written.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, clip, release, record))

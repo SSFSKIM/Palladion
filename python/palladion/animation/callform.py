@@ -360,11 +360,11 @@ class Call:
         return self.read(h.node, "visible")[0] != 0
 
     def _require_drawing(self, h, what: str) -> None:
-        """The retired node still has readable properties, but none describe the morph."""
+        """A step cannot sample what a change of shape draws in the object's place."""
         if self.role_change is not None and (start := self.role_change(h)) is not None:
             self.refuse(UpdaterRefused(
                 f"{self.who()} reads {what} of {h!r}, whose drawing changed in a Transform at frame {start}. "
-                "Python cannot sample the displayed morph. Use a live attachment outside the step for its box, "
+                "Python cannot sample a shape between two. Use a live attachment outside the step for its box, "
                 "or drive both the drawing and the step from a common tracker."))
 
     def boxes(self, h, which: str) -> list:
@@ -498,7 +498,7 @@ class Call:
         if h._pts.dtype == object:
             self.refuse(UpdaterRefused(f"{self.who()} reads the points of {h!r}, whose points are expressions, "
                                        "while it steps; the bake reads points that are numbers."))
-        if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in node.clips()):
+        if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in node.clips()) or running.redrawn(self.reads, node):
             self.refuse(self._unserved(f"the points of {h!r}"))
         r = self.view(h)
         if any(ov._ops for ov in r._owner_views()):

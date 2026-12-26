@@ -15,7 +15,7 @@ const Program* Formulas::program_of(std::uint32_t s) const {
   if (step.kind == EvalStep::Kind::Geometry) return p.expr_path.per_instant ? p.expr_path.program.get() : nullptr;
   if (step.kind != EvalStep::Kind::Property || step.property == P::Geometry) return nullptr;
   const std::size_t k = std::size_t(step.property);
-  if (p.track[k] >= 0 || p.morph) return nullptr;  // a morph's style may be its bake's (base_value_of)
+  if (p.track[k] >= 0) return nullptr;
   return p.base[k].program.get();
 }
 
@@ -81,7 +81,7 @@ Formulas::Formulas(const SceneEvaluator::Impl& e, std::span<const EvaluatedNode>
     }
     if (!all) continue;
     if (step.kind == EvalStep::Kind::Property)
-      simple[s] = step.property != P::Geometry && !e.nodes[step.node].morph;
+      simple[s] = step.property != P::Geometry;
     const Program* p = program_of(s);
     if (!p) continue;
     inputs.clear();

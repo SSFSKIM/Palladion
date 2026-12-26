@@ -880,6 +880,9 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     # Apply: detach what moves or leaves, then attach.
     by_id = {**nodes, **{id(n): n for n in on_root}}
     for oid, h in owners.items():
+        # What a play draws under an object is no member, so no handle claims it: it stays (a text beside it may
+        # declare its glyphs only when a later play asks for them, which settles the whole group again).
+        new_children[oid] += [c for c in h.node.children if vars(c).get("_of_a_play") and c.parent is h.node]
         keep = {id(n) for n in new_children[oid]}
         for c in h.node.children:
             if id(c) not in keep and c.parent is h.node:
@@ -896,7 +899,7 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
             n.parent = h.node
         # (node, handle) by the node's id: the node itself rides along, so a copy or a load
         # re-keys the record by the nodes it now holds.
-        h._held_handles = {id(n): (n, _first(reach_by_node, n, h)) for n in new_children[oid]}
+        h._held_handles = {id(n): (n, _first(reach_by_node, n, h)) for n in new_children[oid] if id(n) in parent}
     if root is None:
         return set()
     keep = {id(n) for n in on_root}

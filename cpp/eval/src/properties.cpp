@@ -13,8 +13,8 @@ using P = schema::PropertyId;
 // with no fill (Manim's VMobject), a mid-grey dielectric, a white light of unit
 // strength, a 45-degree perspective camera and an orthographic one 8 units high
 // (Manim's frame), clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no
-// stroke scaling, a path's whole visible range, no dash offset, a morph at its
-// source. Geometry has no components: only a warp clip writes it (C3 AD8). A glyph
+// stroke scaling, a path's whole visible range, no dash offset. Geometry has no
+// components: only a warp clip writes it (C3 AD8). A glyph
 // draws its own item, choice 0 (C3 AD9). A paint rank of 0: node order decides. A lamp of one
 // lumen, a sky white at the horizon and below it. No skew, and the node's own place in the paint order. A layer plain
 // flat, of no distance, as bright as drawn; a lens with no aperture, sharp at 20 units. Visible, Choice, Order and
@@ -48,7 +48,6 @@ constexpr PropertyInfo kRows[] = {
     {P::TrimStart, "trim_start", 1, {0}},
     {P::TrimEnd, "trim_end", 1, {1}},
     {P::DashOffset, "dash_offset", 1, {0}},
-    {P::MorphProgress, "morph_progress", 1, {0}},
     {P::Geometry, "geometry", 0, {}},
     {P::Choice, "choice", 1, {0}, true},
     {P::PaintRank, "paint_rank", 1, {0}},
@@ -94,21 +93,23 @@ constexpr PropertyInfo kRows[] = {
     {P::TintLights, "tint_lights", 3, {0, 0, 0}},
     {P::FilmGrain, "film_grain", 1, {0}},
     {P::Exposure, "exposure", 1, {0}},
+    {P::ScaleRange, "scale_range", 2, {0, 1}},
 };
 
+constexpr std::size_t kGone = 28;  // an id the change of shape left empty (package.fbs PropertyId)
 constexpr bool in_order() {
   for (std::size_t i = 0; i < std::size(kRows); ++i)
-    if (std::size_t(kRows[i].id) != i) return false;
+    if (std::size_t(kRows[i].id) != i + (i >= kGone)) return false;
   return true;
 }
 static_assert(in_order(), "one row per PropertyId, in id order");
-static_assert(std::size(kRows) == std::size_t(schema::PropertyId::MAX) + 1, "every PropertyId has a row");
+static_assert(std::size(kRows) == std::size_t(schema::PropertyId::MAX), "every PropertyId has a row");
 
 }  // namespace
 
 const PropertyInfo* property_info(schema::PropertyId id) {
   const auto i = std::size_t(id);
-  return i < std::size(kRows) ? &kRows[i] : nullptr;
+  return i == kGone || i > std::size(kRows) ? nullptr : &kRows[i - (i > kGone)];
 }
 
 std::span<const PropertyInfo> properties() { return kRows; }

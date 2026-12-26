@@ -2,8 +2,8 @@
 
 The initial placement, explicit foreground and introductions determine order;
 selecting several drawings for one effect does not place them again. The
-threshold (alpha > 0.004) excludes effectively transparent marks. A copy's
-stand-in uses the target's name and a matched piece its source's name.
+threshold (alpha > 0.004) excludes effectively transparent marks. What another
+turns into is seen under its own name from the first frame of the change.
 """
 
 from __future__ import annotations
@@ -31,9 +31,9 @@ def _f32(s: str) -> float:
     return struct.unpack(">f", bytes.fromhex(s.split(":")[1]))[0]
 
 
-def drawn(pld_ir: str, scene, tmp_path, frames: int, names: dict) -> dict:
-    """Frame -> the names drawn there, bottom first (`names` renames an animation's node's
-    key; a node with no name of its own is its type's name and "?")."""
+def drawn(pld_ir: str, scene, tmp_path, frames: int) -> dict:
+    """Frame -> the names drawn there, bottom first (a node with no name of its own is its
+    type's name and "?")."""
     wire, pkg = tmp_path / "scene.wire", tmp_path / "scene.pldn"
     wire.write_bytes(scene.to_wire())
     built = subprocess.run([pld_ir, "build", str(wire), "-o", str(pkg)], capture_output=True, text=True)
@@ -54,16 +54,16 @@ def drawn(pld_ir: str, scene, tmp_path, frames: int, names: dict) -> dict:
                 continue
             n = nodes[ents[d["entity"]]["node"]]
             key = n.get("key")
-            name = names.get(key, key if key is not None and "." not in key else f"{n['type_name']}?")
+            name = key if key is not None else f"{n['type_name']}?"
             if not order or order[-1] != name:
                 order.append(name)
         out[f] = order
     return out
 
 
-def check(pld_ir, scene, tmp_path, expected: list, names: dict | None = None) -> None:
+def check(pld_ir, scene, tmp_path, expected: list) -> None:
     """`expected`: (first frame, last frame, order) runs covering the play."""
-    got = drawn(pld_ir, scene, tmp_path, expected[-1][1], names or {})
+    got = drawn(pld_ir, scene, tmp_path, expected[-1][1])
     want = {f: order for a, b, order in expected for f in range(a, b + 1)}
     runs: list = []  # the frames that differ, a run of one difference on one line
     for f in (f for f in want if got[f] != want[f]):
@@ -86,59 +86,55 @@ def scene_of(*added) -> TL.Scene:
 def test_a_copy_comes_on_at_the_top(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, c=Triangle, b=Circle)
     s = scene_of(h["a"], h["c"])
-    s.timeline = Sequential(TransformFromCopy(h["a"], h["b"], key="k"))
-    check(pld_ir, s, tmp_path, [(0, 30, ["a", "c", "b"])], {"k.morph": "b"})
+    s.timeline = Sequential(TransformFromCopy(h["a"], h["b"]))
+    check(pld_ir, s, tmp_path, [(0, 30, ["a", "c", "b"])])
 
 
 def test_a_copy_of_a_source_added_last_comes_on_above_it(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, c=Triangle, b=Circle)
     s = scene_of(h["c"], h["a"])
-    s.timeline = Sequential(TransformFromCopy(h["a"], h["b"], key="k"))
-    check(pld_ir, s, tmp_path, [(0, 30, ["c", "a", "b"])], {"k.morph": "b"})
+    s.timeline = Sequential(TransformFromCopy(h["a"], h["b"]))
+    check(pld_ir, s, tmp_path, [(0, 30, ["c", "a", "b"])])
 
 
 def test_a_copy_of_a_faded_out_source_comes_on_at_the_top(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, c=Triangle, b=Circle)
     s = scene_of(h["a"], h["c"])
-    s.timeline = Sequential(FadeOut(h["a"]), TransformFromCopy(h["a"], h["b"], key="k"))
-    check(pld_ir, s, tmp_path, [(0, 28, ["a", "c"]), (29, 29, ["c"]), (30, 60, ["c", "b"])], {"k.morph": "b"})
+    s.timeline = Sequential(FadeOut(h["a"]), TransformFromCopy(h["a"], h["b"]))
+    check(pld_ir, s, tmp_path, [(0, 28, ["a", "c"]), (29, 29, ["c"]), (30, 60, ["c", "b"])])
 
 
 def test_a_copy_comes_on_above_what_a_fade_in_brought_on(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, c=Triangle, b=Circle)
     s = scene_of(h["a"])
-    s.timeline = Sequential(FadeIn(h["c"]), TransformFromCopy(h["a"], h["b"], key="k"))
-    check(pld_ir, s, tmp_path, [(0, 1, ["a"]), (2, 29, ["a", "c"]), (30, 60, ["a", "c", "b"])], {"k.morph": "b"})
+    s.timeline = Sequential(FadeIn(h["c"]), TransformFromCopy(h["a"], h["b"]))
+    check(pld_ir, s, tmp_path, [(0, 1, ["a"]), (2, 29, ["a", "c"]), (30, 60, ["a", "c", "b"])])
 
 
 def test_a_copy_of_a_leaf_comes_on_above_an_earlier_copys_result(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, x=Star, c=Triangle, b=Circle)
     s = scene_of(h["a"], h["x"])
-    s.timeline = Sequential(TransformFromCopy(h["x"], h["c"], key="j"), TransformFromCopy(h["a"], h["b"], key="k"))
-    check(pld_ir, s, tmp_path, [(0, 29, ["a", "x", "c"]), (30, 60, ["a", "x", "c", "b"])],
-          {"j.morph": "c", "k.morph": "b"})
+    s.timeline = Sequential(TransformFromCopy(h["x"], h["c"]), TransformFromCopy(h["a"], h["b"]))
+    check(pld_ir, s, tmp_path, [(0, 29, ["a", "x", "c"]), (30, 60, ["a", "x", "c", "b"])])
 
-
-TMS_NAMES = {"k.morph.0": "q", "k.morph.1": "Dot?"}  # Manim repeats q against u and v (a dot keys as a circle)
 
 
 def test_matched_pieces_lie_in_their_sources_place(pld_ir, tmp_path) -> None:
-    """What replaces something takes its place (the core's design page, rule 4), where Manim adds the pieces on top."""
+    """What replaces something takes its place (the core's design page, rule 4), where Manim adds the pieces on top.
+    Manim repeats `q` against `u` and `v` (a dot keys as a circle), so both come out of it."""
     h = keyed(p=Square, q=Dot, c=Triangle, u=Circle, v=Dot)
     s = scene_of(VGroup(h["p"], h["q"]), h["c"])
-    s.timeline = Sequential(TransformMatchingShapes(VGroup(h["p"], h["q"]), VGroup(h["u"], h["v"]), key="k"))
-    check(pld_ir, s, tmp_path, [(0, 1, ["p", "q", "c"]), (2, 28, ["p", "q", "Dot?", "c"]), (29, 29, ["q", "Dot?", "c"]),
-                                (30, 30, ["u", "v", "c"])], TMS_NAMES)
+    s.timeline = Sequential(TransformMatchingShapes(VGroup(h["p"], h["q"]), VGroup(h["u"], h["v"])))
+    check(pld_ir, s, tmp_path, [(0, 1, ["p", "u", "c"]), (2, 28, ["p", "u", "v", "c"]), (29, 30, ["u", "v", "c"])])
 
 
 def test_matched_pieces_lie_under_what_a_fade_in_brought_on(pld_ir, tmp_path) -> None:
     h = keyed(p=Square, q=Dot, c=Triangle, u=Circle, v=Dot)
     g = VGroup(h["p"], h["q"])
     s = scene_of(g)
-    s.timeline = Sequential(FadeIn(h["c"]), TransformMatchingShapes(g, VGroup(h["u"], h["v"]), key="k"))
-    check(pld_ir, s, tmp_path, [(0, 1, ["p", "q"]), (2, 29, ["p", "q", "c"]), (30, 31, ["p", "q", "c"]),
-                                (32, 58, ["p", "q", "Dot?", "c"]), (59, 59, ["q", "Dot?", "c"]),
-                                (60, 60, ["u", "v", "c"])], TMS_NAMES)
+    s.timeline = Sequential(FadeIn(h["c"]), TransformMatchingShapes(g, VGroup(h["u"], h["v"])))
+    check(pld_ir, s, tmp_path, [(0, 1, ["p", "q"]), (2, 29, ["p", "q", "c"]), (30, 31, ["p", "u", "c"]),
+                                (32, 58, ["p", "u", "v", "c"]), (59, 60, ["u", "v", "c"])])
 
 
 # A fade of several subjects alongside a new arrival.
@@ -212,47 +208,45 @@ def test_a_selection_preserves_foreground_and_background(pld_ir, tmp_path) -> No
     check(pld_ir, s, tmp_path, [(0, 28, ["a", "c", "d", "b"]), (29, 30, ["d"])])
 
 
-# -- a copy whose target is off screen (presence's slot cycle) -----------------------------
+# -- a copy whose target is off screen  -----------------------------
 
 def test_a_copy_of_a_source_a_matching_transform_used_up_comes_on_at_the_top(pld_ir, tmp_path) -> None:
-    """B: `d` has `a`'s place, and the copy and `b` take each other's slot."""
+    """B: `d` has `a`'s place, and `b` comes on above both."""
     h = keyed(a=Square, c=Triangle, d=Star, b=Circle)
     s = scene_of(h["a"], h["c"])
-    s.timeline = Sequential(TransformMatchingShapes(h["a"], h["d"], key="j"), TransformFromCopy(h["a"], h["b"], key="k"))
-    check(pld_ir, s, tmp_path, [(0, 1, ["a", "c"]), (2, 28, ["a", "Star?", "c"]), (29, 29, ["Star?", "c"]),
-                                (30, 60, ["d", "c", "b"])], {"k.morph": "b"})
+    s.timeline = Sequential(TransformMatchingShapes(h["a"], h["d"]), TransformFromCopy(h["a"], h["b"]))
+    check(pld_ir, s, tmp_path, [(0, 1, ["a", "c"]), (2, 28, ["a", "d", "c"]), (29, 29, ["d", "c"]),
+                                (30, 60, ["d", "c", "b"])])
 
 
 def test_matched_pieces_lie_under_an_earlier_copys_result(pld_ir, tmp_path) -> None:
-    """C: the copy and `t1` lie above what stands in `x0`'s place."""
+    """C: `t1` lies above what stands in `x0`'s place."""
     h = keyed(x0=Square, x3=Triangle, t1=Dot, t3=Square)
     g0, t2 = VGroup(h["x0"]), VGroup(h["t3"])
     s = scene_of(h["x0"], g0)
-    s.timeline = Sequential(TransformFromCopy(h["x3"], h["t1"], key="j"), TransformMatchingShapes(g0, t2, key="k"),
+    s.timeline = Sequential(TransformFromCopy(h["x3"], h["t1"]), TransformMatchingShapes(g0, t2),
                             FadeIn(h["x3"]))
-    check(pld_ir, s, tmp_path, [(0, 29, ["x0", "t1"]), (30, 59, ["x0", "t1"]), (60, 61, ["t3", "t1"]),
-                                (62, 90, ["t3", "t1", "x3"])], {"j.morph": "t1", "k.morph": "x0"})
+    check(pld_ir, s, tmp_path, [(0, 29, ["x0", "t1"]), (30, 61, ["t3", "t1"]),
+                                (62, 90, ["t3", "t1", "x3"])])
 
 
 def test_a_copy_beside_a_group_stays_above_what_takes_its_place(pld_ir, tmp_path) -> None:
     h = keyed(p=Square, q=Dot, x=Star, c=Triangle, u=Circle, v=Dot)
     g = VGroup(h["p"], h["q"])
     s = scene_of(g)
-    s.timeline = Sequential(TransformFromCopy(h["x"], h["c"], key="j"),
-                            TransformMatchingShapes(g, VGroup(h["u"], h["v"]), key="k"), FadeIn(h["x"]))
-    check(pld_ir, s, tmp_path, [(0, 29, ["p", "q", "c"]), (30, 31, ["p", "q", "c"]), (32, 58, ["p", "q", "Dot?", "c"]),
-                                (59, 59, ["q", "Dot?", "c"]), (60, 61, ["u", "v", "c"]), (62, 90, ["u", "v", "c", "x"])],
-          {"j.morph": "c", **TMS_NAMES})
+    s.timeline = Sequential(TransformFromCopy(h["x"], h["c"]),
+                            TransformMatchingShapes(g, VGroup(h["u"], h["v"])), FadeIn(h["x"]))
+    check(pld_ir, s, tmp_path, [(0, 29, ["p", "q", "c"]), (30, 31, ["p", "u", "c"]), (32, 58, ["p", "u", "v", "c"]),
+                                (59, 61, ["u", "v", "c"]), (62, 90, ["u", "v", "c", "x"])])
 
 
 def test_a_fade_in_of_a_copys_source_comes_on_above_the_copys_result(pld_ir, tmp_path) -> None:
-    """E: the copies and their targets go above the later fade-in of `x`."""
+    """E: the later fade-in of `x` goes above what was copied from it."""
     h = keyed(a=Square, x=Star, c=Triangle, b=Circle)
     s = scene_of(h["a"])
-    s.timeline = Sequential(TransformFromCopy(h["x"], h["c"], key="j"), TransformFromCopy(h["a"], h["b"], key="k"),
+    s.timeline = Sequential(TransformFromCopy(h["x"], h["c"]), TransformFromCopy(h["a"], h["b"]),
                             FadeIn(h["x"]))
-    check(pld_ir, s, tmp_path, [(0, 29, ["a", "c"]), (30, 61, ["a", "c", "b"]), (62, 90, ["a", "c", "b", "x"])],
-          {"j.morph": "c", "k.morph": "b"})
+    check(pld_ir, s, tmp_path, [(0, 29, ["a", "c"]), (30, 61, ["a", "c", "b"]), (62, 90, ["a", "c", "b", "x"])])
 
 
 # -- group effects keep the original placements ---------------------------
@@ -260,8 +254,8 @@ def test_a_fade_in_of_a_copys_source_comes_on_above_the_copys_result(pld_ir, tmp
 def test_a_fade_out_keeps_its_slot_below_a_new_copy(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, c=Triangle, b=Circle)
     s = scene_of(h["a"], h["c"])
-    s.timeline = Sequential(AnimationGroup(TransformFromCopy(h["a"], h["b"], key="k"), FadeOut(h["c"])))
-    check(pld_ir, s, tmp_path, [(0, 28, ["a", "c", "b"]), (29, 30, ["a", "b"])], {"k.morph": "b"})
+    s.timeline = Sequential(AnimationGroup(TransformFromCopy(h["a"], h["b"]), FadeOut(h["c"])))
+    check(pld_ir, s, tmp_path, [(0, 28, ["a", "c", "b"]), (29, 30, ["a", "b"])])
 
 
 def test_parallel_accents_keep_their_subjects_in_place(pld_ir, tmp_path) -> None:

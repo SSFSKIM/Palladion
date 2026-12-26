@@ -29,6 +29,14 @@ _GROUPS = {fb.NodeKind.Group, fb.NodeKind.FlexContainer, fb.NodeKind.GridContain
 _DRAWN = {fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph}  # in the picture's 2D layer
 
 
+def is_flat(n: Node) -> bool:
+    """Whether a node, or a part of it, has a place where one thing lies over another. A value, a shader, a solid and a lamp have
+    none, nor has a `P.Lamp`, whose dot nobody sees, nor a group of such."""
+    if n.KIND in _GROUPS:
+        return not n.children or any(map(is_flat, n.children))
+    return n.KIND in _DRAWN and not any(c.KIND == fb.NodeKind.FormLamp for c in n.children)
+
+
 class _Varies(Exception):
     """Which of two lies higher goes by a `z_index` that follows a value."""
 
@@ -70,6 +78,7 @@ class NamedOrder:
         self.of: dict[int, _Ordered] = {}  # by the node's id
         self.now: dict[int, list] = {}  # node id -> the nodes that took its place
         self.meanwhile: dict[int, tuple] = {}  # the id of a node at an end of a swap that plays -> `(it, what is drawn for it)`
+        self.own: dict[int, tuple] = {}  # node id -> `(what it was told itself, the objects that names)`, while it is what it comes out of
         self.told: list = []  # the nodes of which something was said since the last moment
         self.rows: dict[int, list] = {}  # an owner's id -> its parts, from the back to the front
         self.sent: tuple = (None, 0)  # the last that sent parts to the back, and how many it has sent
@@ -119,6 +128,7 @@ class NamedOrder:
 
     def say(self, nodes, said, things) -> None:
         for n in nodes:
+            self.own.pop(id(n), None)
             if n.casts is None:  # what an object casts goes with it (`effects.gather`)
                 o = self.of[id(n)] = self.of.pop(id(n), None) or _Ordered(n)  # in the order in which they are said
                 o.said, o.things, o.its, o.fresh = said, things, None, True
@@ -135,6 +145,11 @@ class NamedOrder:
         if not source:
             return
         pairs = pairs_of(item, which)
+        if which == "start" and pairs:  # till it is itself (`itself`) it lies where that one lay
+            for n in (n for _, n in pairs if (o := self.of.get(id(n))) is not None and o.said is not None):
+                mine = self.of[id(n)].said, self.of[id(n)].things
+                self.say([n], None, [])
+                self.own[id(n)] = mine
         gone = {id(x): x for n in [*source, *(a for a, _ in pairs)] for x in _subtree(n)}
         whole = {id(a) for a, _ in pairs}  # what each of `tops` is ordered as; a source where it holds these, or none is known
         whole |= {id(n) for n in source if not pairs or any(id(x) in whole for x in _subtree(n))}
@@ -156,6 +171,21 @@ class NamedOrder:
                 self._lies_as(n, o, o.things if o.its is not None else apart)
         if not stays:
             self.now.update((k, out_of(n)) for k, n in gone.items())
+
+    def itself(self, n: Node) -> None:
+        """`n` has turned into itself: what it was told before holds, where nothing else was said of it since."""
+        if (own := self.own.get(id(n))) is not None:
+            self.say([n], *own)
+
+    def stood(self, item, x: Node, n: Node) -> Node:
+        """In whose place `n`, which comes out of `x`, finds it: in `x`'s own, or, where that lies beside another that `n`
+        takes the place of as well, in that one's."""
+        pairs = pairs_of(item, "start")
+        source = {id(a) for h in item.mobjects for a in _drawn(h)} if pairs else ()
+        while (o := self.of.get(id(x))) is not None and o.host is not None and id(o.host[0]) in source and not any(
+                a is o.host[0] and b is not n for a, b in pairs):
+            x = o.host[0]
+        return x
 
     def _lies_as(self, n: Node, o: _Ordered, things: list | None = None) -> None:
         """`n` is ordered as `o` is, unless it was told a place of its own."""
@@ -212,7 +242,7 @@ class NamedOrder:
         while changed and rounds <= len(self.of):  # what the pieces of one object lie beside may order those of another
             changed, rounds = False, rounds + 1
             for o in self.of.values():
-                if o.said is not None and o.its is not None and (o.fresh or len(o.its) > 1 or o.its[0].parent.type_name == "Morphs"):
+                if o.said is not None and o.its is not None and (o.fresh or len(o.its) > 1):
                     changed |= self._moves(o)
         for o in self.of.values():
             if not _same(o.host, o.steps[-1][2] if o.steps else None):
@@ -258,23 +288,7 @@ class NamedOrder:
         return [x for m in self.now[id(n)] for x in self._followed(m, (*seen, n))]
 
     def _host(self, o: _Ordered) -> Node:
-        n = self._end([x for x in o.its if self._there(x)] or o.its, o)
-        shell = n.parent
-        if shell is None or shell.type_name != "Morphs" or any(a is shell for a in _above(o.node)):
-            return n
-        # Of what a Transform draws in a group of its own, the group, where that is the same place: it is no picture of
-        # the author's, and `o` stays when it goes.
-        if id(shell) not in self.here:
-            return shell
-        way = self._way(n)
-        if any(side == 0 for side, _ in way[next((k for k, (_, m) in enumerate(way) if m is shell), len(way)) + 2:]):
-            return n  # among the parts of something else that lies in it
-        there = [*shell.children, *(x.node for x in self.of.values() if x.host is not None and x.node.parent is not shell)]
-        ways = [(x, self._way(x)) for x in there if x.casts is None]
-        inside = [x for x, way in ways if any(m is shell for _, m in way) and all(m is not o.node for _, m in way)]
-        if any(x is n for x in inside) and all((self._over(x, n) < 0) is not o.said.behind for x in inside if x is not n):
-            return shell
-        return n
+        return self._end([x for x in o.its if self._there(x)] or o.its, o)
 
     def _end(self, nodes: list, o: _Ordered) -> Node:
         """Of `nodes`, the one drawn last, or first for one that lies behind them."""
@@ -638,11 +652,13 @@ def _refusal(said, n: Node, why: str, fix: str) -> DiagnosticError:
 
 
 def pairs_of(item, which: str) -> list[tuple]:
-    """Of a morph, `(node, the node that is drawn in its place)` for each pair of shapes, at its start or its end. Of a
-    crossfade too: what comes on at its end is what its copy drew, and by pieces each takes the place of one."""
+    """Of a change of shape in which one object comes in the place of another, at its start or where that one draws it at its
+    end: `(node, the node that is drawn in its place)` for each pair of shapes. Of a crossfade too: what comes on at its end
+    is what its copy drew, and by pieces each takes the place of one."""
     from palladion.morph.fade import FadeTransform, FadeTransformPieces
     from palladion.morph.matching import TransformMatchingShapes
-    from palladion.morph.morphing import Morphing
+
+    from .shapes import leaf_of
 
     if isinstance(item, FadeTransform):
         old, new = (item.mobject, item._copies()[0]) if which == "start" else (item._copies()[0], item.target_mobject)
@@ -651,14 +667,13 @@ def pairs_of(item, which: str) -> list[tuple]:
             return []
         return [(n, m) for x, y in zip(old, new) for n in _drawn(x) for m in _drawn(y)]
     if isinstance(item, TransformMatchingShapes):
-        item = item._morph if item._ready()[0] else None
-    if not isinstance(item, Morphing):
+        item = item._morph
+    shape = vars(item).get("_shape")
+    if shape is None or shape.stays or (shape.drawer == "target") is not (which == "start"):
         return []
-    kept = item._replaced() is item.target_mobject  # a copy of the source is drawn
-    ends = [((p.target if kept else p.source) if which == "start" else p.target, p.node) for p in item._ready()]
-    ends = [(e.handle.node, n) for e, n in ends if e.handle is not None and e.handle.node is not None and not e.point
-            and not (e.faded and which == "end")]
-    return ends if which == "start" else [(n, e) for e, n in ends]
+    its = [(leaf_of(p.source), p.node) if which == "start" else (p.node, leaf_of(p.target)) for p in shape.pairs
+           if p.own and not (p.source if which == "start" else p.target).point]
+    return [(a, b) for a, b in its if a is not None and b is not None]
 
 
 def _others(things: list, stands, into: list) -> list:

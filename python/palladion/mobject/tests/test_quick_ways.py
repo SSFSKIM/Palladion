@@ -12,7 +12,7 @@ import palladion as P
 from palladion import expr as X
 from palladion.core import meshes, nodes
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import VGroup, VMobject, frame, handle, style, values, vmobject
+from palladion.mobject import VGroup, VMobject, frame, style, values, vmobject
 from palladion.mobject.collection import projection
 from palladion.mobject.membership import looking, reading
 from palladion.theme import colors
@@ -353,17 +353,13 @@ def _corners() -> VMobject:
 
 
 @pytest.mark.parametrize("quick", [True, False])
-@pytest.mark.parametrize(("had", "code"), [("played", "BASE_EDIT_AFTER_TIMELINE"), ("read only", "READ_ONLY_HANDLE")])
-def test_a_shape_made_a_second_time_is_an_edit_of_what_an_item_has(monkeypatch, quick, had, code) -> None:
+def test_a_shape_made_a_second_time_is_an_edit_of_what_an_item_has(monkeypatch, quick) -> None:
     """Python lets a script call `__init__` again: the paint it gives is an edit like any other."""
     if not quick:
         monkeypatch.setattr(style, "_own_setters", lambda cls: True)
     m = _corners()
-    if had == "played":
-        P.Scene(fps=10).play(P.Create(m))
-    else:
-        handle.read_only(m, owner=P.Wait(1), why="it is drawn")
-    with pytest.raises(DiagnosticError, match=code) as e:
+    P.Scene(fps=10).play(P.Create(m))
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
         m.__init__(color=P.RED)
     assert e.value.file == __file__
 

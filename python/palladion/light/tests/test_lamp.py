@@ -136,9 +136,7 @@ def test_what_a_lamp_is_follows_from_its_words(film) -> None:
     (dict(at=(0, 0, 3), angular_size=.1), "direction="),
     (dict(at=(0, 0, 3), power=100), "size="),
     (dict(at=(0, 0, 3), casts_shadows=True), "size="),
-    (dict(at=(0, 0, 3), size=(2, 1), strength=1, power=100), "one of"),
     (dict(at=(0, 0, 3), size=(2, 1), illuminance=1, power=100), "one of"),
-    (dict(direction=(1, 0, 0), strength=1, illuminance=100), "one of"),
     (dict(at=(0, 0, 3), size=(2, 1), strength=-1), "from 0"),
     (dict(direction=(1, 0, 0), angular_size=30), "radians"),
 ])
@@ -191,6 +189,38 @@ def test_said_in_units(film) -> None:
                       P.Lamp(direction=(0, 0, 1), illuminance=30)))
     a, b, sun = f.lights()
     close(a.power, 800), close(b.lux((0, 0, 1)), 10, 2e-2), close(sun.illuminance, 30)
+
+
+def test_its_strength_is_a_share_of_what_it_is_made_in(film) -> None:
+    kinds = dict(power=800), dict(illuminance=10), {}
+    lamps = [P.Lamp((k, -6, 6), size=(2, 1), aim=(0, 0, 0), strength=.5, **made) for k, made in enumerate(kinds)]
+    sun, later = P.Lamp(direction=(0, 0, 1), illuminance=30), P.Lamp(direction=(0, 0, 1), strength=.5)
+    assert all(x.strength.base == .5 for x in (*lamps, later)) and sun.strength.base == 1 and sun.illuminance.base == 30
+    later.illuminance = 20  # its strength stays
+    lamps[0].set(power=600, strength=.25)
+    slow = lamps[1].copy()
+    slow.strength = P.stops({0: 0, 1: 1})
+    s = scene_of(P.Box(), *lamps, sun, later, slow)
+    s.play(*(x.animate(rate_func=linear).set(strength=0) for x in (*lamps, sun)))
+    sun.strength = 2
+    s.play(lamps[0].animate(rate_func=linear).set(power=1200, strength=1))
+    s.wait(.25)
+    for lamp, unit in ((lamps[2], "power"), (lamps[0], "illuminance")):
+        for told in (lamp, lamp.animate):
+            with pytest.raises(NotImplementedError, match="film holds that.*strength="):
+                told.set(**{unit: 5})
+    f = film(s)
+    shines = lambda frame: [x.illuminance if x.kind == SUN else x.power if k == 0 else x.lux((0, 0, 0)) for k, x in enumerate(f.lights(frame))]  # noqa: E731
+    close(shines(0), (150, 5, 2, 30, 10, 0), 2e-2), close(shines(2), (75, 2.5, 1, 15, 10, 5), 2e-2)
+    close(shines(4), (0, 0, 0, 60, 10, 10), 5e-2), close(shines(8), (1200, 0, 0, 60, 10, 10), 5e-2)
+
+
+def test_drawings_alone_know_the_units_too(film) -> None:
+    """A lux is the same share of a well exposed picture on a drawing as on a solid."""
+    lamps = P.Lamp(direction=(1, 0, 1), illuminance=8, strength=.5), P.Lamp((0, 0, 4), size=(1, 1), aim=(0, 0, 0), illuminance=8)
+    f = film(scene_of(*(P.Circle(1, color=P.RED, fill_opacity=1).set_light(x) for x in lamps)))
+    forms = [str(n["id"]) for n in f.ev.nodes if n["kind"]["type"] == "FormLamp"]
+    close(sorted(float.fromhex(f.ev.frames[0][k]["properties"]["light_gain"][0]) for k in forms), (1, 2))
 
 
 def test_it_is_a_power_from_then_on(film) -> None:
@@ -699,7 +729,7 @@ def test_seen_in_a_thing_as_it_stands_at_the_line(film) -> None:
     s.add(panel, sun)
     s.wait(.25)
     s.play(s.camera.animate.orbit(.3, .1))
-    with pytest.raises(DiagnosticError, match=r"moved it.*always\.mirror_in"):
+    with pytest.raises(DiagnosticError, match=r"camera is at this line.*always\.mirror_in"):
         P.Lamp((0, 0, 9), size=(1, 1)).mirror_in(face)
     later = P.Lamp((0, 0, 9), size=(1, 1))
     later.always.mirror_in(face, distance=3)

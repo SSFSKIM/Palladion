@@ -347,12 +347,6 @@ def script(case, exe, tmp):
         ev = evaluated(exe, s, tmp, glyph or case.carrier == "row")
     except (*REFUSALS, AssertionError) as e:
         return lines, {"package": dict(status="build_refused", **diagnostic(e))}
-    if case.verb == "Transform":
-        # The source key is now hidden. A held morph is drawn by its own node.
-        [ev.ids["held"]] = [str(n["id"]) for n in ev.nodes if "key" not in n
-                            and ev.frames[-1][str(n["id"])]["geometry"]["kind"] == "Path"
-                            and ev.frames[-1][str(n["id"])]["visible"]]
-        pending[-1][1][0] = "held"
     for cut, watched, observed in pending:
         frame = ev.spans[cut][0]
         want = snapshot(ev, watched, frame)
@@ -399,7 +393,7 @@ def assessment(case, key, cell):
     if case.composition in ("replace", "live_owner"):
         why = "An edited row moves together; the label or next layout needs the new occupant."
     elif case.verb in ("Transform", "ReplacementTransform"):
-        why = "Layout or reuse after a morph is ordinary choreography."
+        why = "Layout or reuse after a change of shape is ordinary choreography."
     elif case.composition in ("same", "channels", "repaint"):
         why = "Authors synchronize movement and paint, or two independent paint channels."
     elif case.composition in ("after_position", "after_fill"):

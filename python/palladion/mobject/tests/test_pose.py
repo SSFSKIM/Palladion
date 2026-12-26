@@ -9,6 +9,7 @@ import pytest
 
 import palladion as P
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
+from palladion.animation.tests.ink import ink
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
@@ -511,6 +512,34 @@ def test_what_a_transform_drew_goes_back_to_where_that_stood(film, which, move):
         np.testing.assert_allclose(middle(ev, key, last), middle(ev, key, 11), atol=1e-4, err_msg=key)
 
 
+@pytest.mark.parametrize("seed", range(8))
+def test_what_a_transform_drew_goes_back_whatever_moved_it(film, seed):
+    rng = random.Random(f"drawn {seed}")
+    a, b, c = square(), square("b").shift(2 * P.RIGHT), square("c").shift(2 * P.RIGHT + P.DOWN)
+    group, scene = P.VGroup(a, P.VGroup(b, c)), P.Scene(fps=10)
+    scene.add(group)
+    x = rng.choice((group, b, group[1]))
+    to = P.VGroup(*(rng.choice((P.Circle, P.Square, P.Triangle))().scale(rng.uniform(.2, .6)).shift(k * P.RIGHT) for k in range(
+        rng.choice((len(x.get_family(recurse=True)) // 2 + 1, 1, 4)) if x is not b else 1)))
+    scene.play(P.Transform(x, (to if x is not b else to[0]).rotate(rng.uniform(-1, 1)).shift(rng.uniform(-2, 2) * P.UP)))
+    scene.wait(.2)
+    home = group.placement
+    moves = [lambda x: x.animate.shift(rng.uniform(-2, 2) * P.RIGHT + P.UP), lambda x: x.animate.scale(rng.choice((.4, 1.7))),
+             lambda x: P.Rotate(x, rng.uniform(-3, 3)), lambda x: P.Rotate(x, 2., about_point=P.ORIGIN),
+             lambda x: x.animate(run_time=0).shift(P.DOWN), lambda x: P.AnimationGroup(P.Rotate(x, 1.), x.animate.scale(.7))]
+    for move in rng.sample(moves, 3):
+        scene.play(move(rng.choice((x, group))))
+    scene.play(group.animate.set(placement=home))
+    scene.wait(.2)
+    ev = film(scene)
+    there, back = (ink(ev, k) for k in (11, len(ev.frames) - 1))
+    assert len(there) == len(back)
+    for (i, p, look), (j, q, now) in zip(there, back):
+        assert i == j
+        np.testing.assert_allclose(q, p, atol=1e-4)
+        np.testing.assert_allclose(now, look, atol=1e-6)
+
+
 @pytest.mark.parametrize("to", ["a text", "another number of parts", "a copy"])
 def test_each_part_that_a_transform_drew_goes_back(film, to):
     a, b = square(), square("b").shift(2 * P.RIGHT)
@@ -524,8 +553,7 @@ def test_each_part_that_a_transform_drew_goes_back(film, to):
     home = group.placement
     if to == "a copy":  # one of its members by itself, too
         scene.play(b.animate.scale(2).shift(P.LEFT))
-        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):  # and then the group says nothing of where it is
-            group.get_center()
+        np.testing.assert_allclose(group.get_center(), [.75, 1, 0], atol=1e-9)
     scene.play(P.Rotate(group, 1., about_point=P.ORIGIN))
     scene.play(group.animate.set(placement=home))
     ev = film(scene)
@@ -581,20 +609,26 @@ def test_a_line_after_it_reads_it_where_it_is(film, move, line):
         np.testing.assert_allclose(middle(ev, "read", last), middle(ev, "new", last), atol=1e-5)
 
 
-def test_a_group_that_a_transform_drew_and_that_took_a_member_since_says_nothing_of_its_place():
+def test_a_group_that_a_transform_drew_and_that_took_a_member_since(film):
     a, b, scene = square(), square("b").shift(2 * P.RIGHT), P.Scene(fps=10)
     group = P.VGroup(a)
     scene.add(group)
     scene.play(P.Transform(group, group.copy().shift(2 * P.UP)))
     np.testing.assert_allclose(group.get_center(), [0, 2, 0], atol=1e-9)
     group.add(b)
-    for read in (group.get_center, lambda: group.placement):
-        with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
-            read()
-    a.become(P.Circle(2.))
+    np.testing.assert_allclose(group.get_center(), [1, 1, 0], atol=1e-9)
+    home = group.placement
+    group.shift(P.LEFT)
+    group.set(placement=home)
+    np.testing.assert_allclose([m.get_center() for m in group], [[0, 2, 0], [2, 0, 0]], atol=1e-9)
     a.add(P.Dot())
-    with pytest.raises(NotImplementedError, match="its members have been changed since"):
-        a.placement  # noqa: B018
+    home = a.placement
+    a.shift(P.LEFT)
+    a.set(placement=home)
+    scene.wait(.2)
+    ev = film(scene)
+    end = len(ev.frames) - 1
+    np.testing.assert_allclose([ev.points(k, end)[:, :2].mean(axis=0) for k in "ab"], [[0, 2], [2, 0]], atol=1e-5)
 
 
 @pytest.mark.parametrize("live", ["a follower", "a line", "a number"])
@@ -627,8 +661,7 @@ def test_a_colour_leaves_where_a_drawn_group_stands_known(paints):
     paints(group[0], scene)
     np.testing.assert_allclose(group.get_center(), [1, 1, 0], atol=1e-9)
     scene.play(group[0].animate.shift(P.UP))
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
-        group.get_center()
+    np.testing.assert_allclose(group.get_center(), [1, 1.5, 0], atol=1e-9)
 
 
 @pytest.mark.parametrize("edit", [lambda b, g: b.stretch(1.5, 0), lambda b, g: b.apply_matrix([[1, .5], [0, 1]]),

@@ -272,6 +272,64 @@ TEST_F(RowsOnTheGpu, EveryColumnIsWhatTheProcessorSays) {
   }
 }
 
+TEST_F(RowsOnTheGpu, AScalesColoursAreTheProcessorsAndChanceIsToTheBit) {
+  constexpr std::uint32_t n = 100000;
+  using Stop = Rows::Stop;
+  const std::vector<Stop> ways{{0, {0, 0, .3}}, {.3, {.1, .6, .8}}, {.55, {.95, .9, .2}}, {1, {.8, 0, 0}}},
+      bands{{.1, {1, 0, 0}}, {.4, {1, 0, 0}}, {.4, {0, 1, 0}}, {.6, {0, 1, 0}}, {.6, {0, 0, 1}}, {.8, {1, 1, 1}}};
+  Rows s;
+  const auto t = s.table(n);
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<double> u(-10, 110);
+  std::vector<float> v(n);
+  for (float& x : v) x = float(u(rng));
+  s.constants(t, "value", Kind::Number, 1, v);
+  const eval::E value = sqrt(s.b.column(s.reads(t, 0))) * 10.0, row = s.b.param(0);  // a tenth of the rows have none
+  std::vector<std::uint32_t> all;
+  for (const auto& stops : {ways, bands})
+    for (const auto mix : {S::Interpolation::Encoded, S::Interpolation::Linear, S::Interpolation::OkLab})
+      for (const auto spacing : {S::ScaleSpacing::Even, S::ScaleSpacing::Ratio}) {
+        const auto scale = s.color_scale(stops, {2, 97}, spacing, spacing == S::ScaleSpacing::Ratio ? std::optional(std::array<double, 3>{.5, .5, .4}) : std::nullopt, mix);
+        all.push_back(std::uint32_t(s.of(t).columns.size()));
+        std::vector<eval::E> c;
+        for (std::uint32_t k = 0; k < 4; ++k) c.push_back(s.scale_color(scale, value, k));
+        s.formula(t, "colour" + std::to_string(all.size()), c, Kind::Color);
+      }
+  const std::size_t colours = all.size();
+  const eval::E at[3] = {row, floor(row / 100.0), s.b.constant(-7)};
+  for (std::size_t k = 1; k <= 3; ++k) all.push_back(std::uint32_t(s.of(t).columns.size())), s.formula(t, "chance" + std::to_string(k), {s.b.random(3000000000u + std::uint32_t(k), {at, k})});
+  const Open o(s);
+  ASSERT_TRUE(o.tables);
+  const auto ask = std::make_shared<const RowAsk>(o.tables->keeping(t, all));
+  std::vector<double> range;  // each scale's own two reads
+  while (range.size() < s.pkg->composition->reads.size()) range.insert(range.end(), {2, 97});
+  RowWork w;
+  const auto got = run(o, ask, instants({0}, range), &w);
+  ASSERT_FALSE(got.empty());
+  const Layout l = layout_of(w);
+  for (std::size_t c = 0; c < all.size(); ++c) {
+    const std::uint32_t width = o.tables->width(t, all[c]);
+    double worst = 0;
+    std::size_t wrong = 0, near_edge = 0;
+    for (std::uint32_t r = 0; r < n; ++r) {
+      double want[4]{};
+      ASSERT_TRUE(o.tables->value(t, all[c], r, {0, range}, {want, width}));
+      for (std::uint32_t k = 0; k < width; ++k) {
+        const std::uint32_t bits = got[l.kept[c] + std::size_t(r) * width + k];
+        const double is = double(std::bit_cast<float>(bits));
+        if (c >= colours) wrong += is != want[k];
+        else if (std::isfinite(want[k]) != number(bits)) ++wrong;
+        else if (std::isfinite(want[k]) && std::fabs(is - want[k]) > .01) ++near_edge;  // the other side of an edge
+        else if (std::isfinite(want[k])) worst = std::max(worst, std::fabs(is - want[k]));
+      }
+    }
+    EXPECT_EQ(wrong, 0u) << c;
+    EXPECT_LE(near_edge, c < colours && c >= colours / 2 ? 12u : 0u) << c;
+    EXPECT_LT(worst, c < colours ? .1 / 1023 : 0x1p-60) << c;
+    std::printf("column %zu: off by %.3f of a step of 10 bits at the most\n", c, worst * 1023);
+  }
+}
+
 TEST_F(RowsOnTheGpu, CopiesStandWhereTheirRowsSay) {
   Everything s(300);
   s.constants(s.t, "size", Kind::Number, 1, [] {
