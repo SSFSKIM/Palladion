@@ -397,6 +397,7 @@ class ShaderPoint(object):
     SurfaceMaterial = 3
     PaintedSurface = 4
     AlongRay = 6
+    Matter = 7
 
 
 # What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
@@ -4494,9 +4495,78 @@ def ShaderSamplerEnd(builder):
 
 
 
+# A field of a shader's Params that is a formula of the shader's own arguments (palladion.shader's Formula1 to Formula4): the rule by
+# which the scene's things go too, so that it is said once. `formula` gives 1 to 4 numbers, of Param 0 to `takes` - 1, which are what the
+# shader asks it at, in order. It reads nothing of the scene: what of it changes with time or with other nodes are its Params from
+# `takes` on, values of the shader as any other, which ShaderValue children give by the name `<field>.given`, element by element. So
+# they are worked out once a frame, in 64 bits, and the formula is one text whatever they do.
+class ShaderFormula(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ShaderFormula()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsShaderFormula(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ShaderFormulaBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ShaderFormula
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ShaderFormula
+    def Field(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ShaderFormula
+    def Takes(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ShaderFormula
+    def Formula(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def ShaderFormulaStart(builder):
+    builder.StartObject(3)
+
+def ShaderFormulaAddField(builder, field):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(field), 0)
+
+def ShaderFormulaAddTakes(builder, takes):
+    builder.PrependUint8Slot(1, takes, 0)
+
+def ShaderFormulaAddFormula(builder, formula):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(formula), 0)
+
+def ShaderFormulaEnd(builder):
+    return builder.EndObject()
+
+
+
 # A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
 # definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
-# another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+# another shader; Surface.shader). Its ShaderValue children give the fields of the type's Params that are numbers; and of a Matter
+# one named `at.seconds` the time of the body, which counts for nothing where the type doesn't look at it.
 #
 # Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
 # nothing should be, since every frame that holds it has a key of its own.
@@ -4656,8 +4726,42 @@ class Shader(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         return o == 0
 
+    # Shader
+    def Formulas(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ShaderFormula()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Shader
+    def FormulasLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Shader
+    def FormulasIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        return o == 0
+
+    # Shader
+    def FormulaKey(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Hash256()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def ShaderStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(12)
 
 def ShaderAddPoint(builder, point):
     builder.PrependUint8Slot(0, point, 0)
@@ -4697,6 +4801,15 @@ def ShaderAddLamps(builder, lamps):
 
 def ShaderStartLampsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def ShaderAddFormulas(builder, formulas):
+    builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(formulas), 0)
+
+def ShaderStartFormulasVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ShaderAddFormulaKey(builder, formulaKey):
+    builder.PrependStructSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(formulaKey), 0)
 
 def ShaderEnd(builder):
     return builder.EndObject()
@@ -6791,7 +6904,8 @@ class Surface(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
-    # A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. Emission
+    # A Shader node of point SurfaceMaterial or PaintedSurface, which gives the look at every point; else 0xFFFFFFFF. (Or of point
+    # Matter: the surface is one that was carved out of it, and its Roughness, Metalness and what the type doesn't give are its own.) Emission
     # is then not read, Metalness and Roughness only for the highlight that a PaintedSurface is told of, and BaseColor is the one
     # colour that a Fill sees. Not on display-referred
     # content, nor beside color_by or maps; a mesh has what the type `reads`. A shader below a Copies may have values of the row
@@ -13444,8 +13558,8 @@ def ShaderCodeEnd(builder):
 
 
 
-# What the build makes of a shader's source, one for each source and type the scene's Shader nodes name, in the order
-# of the first node that names it.
+# What the build makes of a shader's source, one for each source, type and formulas the scene's Shader nodes name, in the order
+# of the first node that names it. A formula is compiled into the code that asks it.
 class BakedShader(object):
     __slots__ = ['_tab']
 
@@ -13492,6 +13606,8 @@ class BakedShader(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # As Params declares them. After them, of a Matter, what its code looks at of what isn't in Params, by names with a dot:
+    # `at.seconds`, a ShaderValue's; and before those of any shader what its formulas are given, `<field>.given`. `inside.way` and `inside.light`, which whoever asks gives as the body states them.
     # BakedShader
     def Fields(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
@@ -13584,8 +13700,18 @@ class BakedShader(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # BakedShader
+    def FormulaKey(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Hash256()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def BakedShaderStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def BakedShaderAddSource(builder, source):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(source), 0)
@@ -13622,6 +13748,9 @@ def BakedShaderAddPasses(builder, passes):
 
 def BakedShaderAddLamps(builder, lamps):
     builder.PrependUint8Slot(9, lamps, 0)
+
+def BakedShaderAddFormulaKey(builder, formulaKey):
+    builder.PrependStructSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(formulaKey), 0)
 
 def BakedShaderEnd(builder):
     return builder.EndObject()

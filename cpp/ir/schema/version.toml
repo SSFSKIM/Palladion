@@ -68,5 +68,9 @@
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
 # 69 (the number is given at the merge): what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
-version = 69
-fingerprint = "e628331f972460c64dd60ccb8afa1aac212a707c914d6604f9d203e4e95b3774"
+# 70 (the number is given at the merge): what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
+#     that Params doesn't declare.
+# 71 (the number is given at the merge): a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and
+#     formula_key, BakedShader.formula_key.
+version = 71
+fingerprint = "45ffe68653fd7d38c9b1df9d23cdb512c2e6707f438dedbd3018c76f4b5bc034"

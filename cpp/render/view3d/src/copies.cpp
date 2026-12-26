@@ -186,7 +186,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
       const eval::RowPlan& plan = out->works[d.values]->ask->plan;
       const rows::Layout l = rows::layout_of(*out->works[d.values]);
       for (const scene::Copied::Param& p : draw.copied->params)
-        out->params.push_back({U(l.kept.at(p.value) + p.component), plan.values[plan.wanted.at(p.value)].width});
+        out->params.push_back({U(l.kept.at(p.value) + p.component), plan.values[plan.wanted.at(p.value)].width | (p.bare ? abi::kBareParam : 0)});
     }
     if (draw.shader) h.own_stride = std::max(h.own_stride, 1 + d.draw.param_count);
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);

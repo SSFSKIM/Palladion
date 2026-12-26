@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -730,6 +732,8 @@ class Build {
     hosted_.assign(Q, 0);
     if (std::string e = choose_hosts(); !e.empty()) return fail(e);
     if (std::string e = units(); !e.empty()) return fail(e);
+    // Before admission, so the layout (including retries) is visible even when it does not fit.
+    if (const char* show = std::getenv("PALLADION_GRAPH_INSTANCE"); show && *show == '1') std::fputs(I_.print().c_str(), stderr);
     // Each chunk emitted, per repetition, of a pass over the bound at its finest chunk (PassCut::over) whose own single
     // dispatch is over the bound (a remainder chunk within it is not one).
     for (const Unit& u : I_.units)

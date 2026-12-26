@@ -482,6 +482,15 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.placed = [&](graph::GraphBuilder& b, std::uint32_t step, bool whole) {
       graph::TodayRoots::Placed out;
       out.how = view3d::PlacesStated;
+      // Per-step views agree on the middle sample's geometry and lights. A wide pair
+      // already integrates one shutter with its motion tables, not a set of sharp steps.
+      const auto steps = scene::scene3_steps(*description);
+      if (!whole && steps > 1) {
+        step = std::uint32_t(steps / 2);
+        out.how |= view3d::PlacesMiddle;
+        out.once = bool(roots.shares) && steps <= 128;
+        if (out.once) out.how |= view3d::PlacesOnce;
+      }
       if (!roots.shares) return out;
       const auto how = shadows::placed::how_of(*description, add_casters(b), step, whole);
       out.how |= view3d::PlacesInShadow | (how.moves ? view3d::PlacesMove : 0u) | (whole ? view3d::PlacesWhole : 0u);

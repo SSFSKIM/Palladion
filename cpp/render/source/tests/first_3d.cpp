@@ -148,6 +148,8 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
       loop::register_finish(r), view3d::register_glow_light(r);
     };
   parts.rays = parts.lit && d.facts().rays.enabled;
+  const auto brought = source::brought_by(scene);
+  parts.rows = brought.rows;
   if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;  // as in tests/warm.cpp
   // No persistent cache. The witness binary embeds its shader pack and colour code.
   const auto change = [&](schema::PresetT& preset) {
@@ -161,7 +163,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     if (mode == "passes") source::rate::time_nodes(preset);
   };
   loop::EngineJob job = source::make_job(d, build, "preview", change, parts);
-  if (const auto shaders = source::brought_by(scene).shaders) {
+  if (const auto& shaders = brought.shaders) {
     job.registry = source::add_shaders(*job.registry, shaders);
     job.preset = source::make_preset("preview", *job.registry, d, change);
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, d, job.pipelines.get());
@@ -244,7 +246,6 @@ int main(int argc, char** argv) try {
                                   "trace|lavapipe|hardware or "
                                   "verify|lavapipe|rate|profile|passes plain|regions [POOL_THREADS WINDOW QUEUE_MS AHEAD] or long plain|kept");
   const U first = number(argv[3]), count = number(argv[4]), steps = number(argv[7]);
-  const media::VideoFormat format{number(argv[5]), number(argv[6]), {30, 1}};
   const std::string_view mode(argv[8]);
   const bool trace = mode == "trace";
   // stored: each view is stored, whatever a frame of one step could do without it. surface, surface-stored: the frames
@@ -268,13 +269,14 @@ int main(int argc, char** argv) try {
                       : (timed || mode == "verify" || mode == "lavapipe") && (arm == "plain" || arm == "regions" || arm == "stored" || arm == "views2" || arm == "views2-" || arm == "given2" || arm == "lit" ||
                                                                                           (timed && arm.starts_with("surface"))),
           "unknown executor or rate arm");
-  require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");
   ir::Diagnostics diag;
   auto scene = scene::OpenedScene::open_file(argv[1], diag);
   for (const auto& item : diag.items()) std::cerr << item.to_json() << '\n';
   require(scene && !diag.has_errors() && !scene->package_hash().is_zero(), "expected a built package");
   const auto& grid = scene->evaluator().grid();
-  require(grid.num() == 30 * grid.den() && std::int64_t(first) + count <= scene->duration(), "wrong frame range or fps");
+  const media::VideoFormat format{number(argv[5]), number(argv[6]), {U(grid.num()), U(grid.den())}};
+  require(media::validate(format).empty() && count >= 3 && steps, "invalid movie settings");
+  require(std::int64_t(first) + count <= scene->duration(), "wrong frame range");
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
   gpu::DeviceOptions options;

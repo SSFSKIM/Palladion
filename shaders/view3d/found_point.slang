@@ -4,7 +4,7 @@
 #pragma once
 #include "corner_values.slang"
 // `chunk`: its triangle's; `position`: its point's, in the view's space; `of`: says what its draw's corners hold.
-MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads) {
+MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads, out float3 ownNormal) {
     const Placed place = placeOf(v, chunk);
     const Corners t = cornersOf(v, s.triangle, chunk, place);
     float3 wx, wy, w = max(sharesAt(t, float2(p) + s.place, float2(v->step[0].size.xy), wx, wy), 0.0);  // the surface's point may lie past its edge
@@ -15,7 +15,8 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
     at.front = t.front != place.mirrored;
     const float side = at.front ? 1.0 : -1.0;
     at.flatNormal = s.flat;
-    const float3 n = place.normal(t.normal(w)) * side;
+    ownNormal = t.normal(w);
+    const float3 n = place.normal(ownNormal) * side;
     const float size = max(length(n), 1e-30);
     at.normal = n / size;
     const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
@@ -44,4 +45,8 @@ MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 p
         if (dot(along, along) > 0.0) at.tangent = float4(normalize(along), a.w * place.side);
     }
     return at;
+}
+MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads) {
+    float3 unused;
+    return pointOf(v, chunk, of, s, position, p, reads, unused);
 }

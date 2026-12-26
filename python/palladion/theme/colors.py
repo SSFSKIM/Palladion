@@ -499,7 +499,7 @@ def color_gradient(reference_colors, length_of_output: int) -> list[ManimColor]:
 def _varies(alpha) -> bool:
     from palladion.expr import Expr
 
-    return isinstance(alpha, Expr) and alpha.has_time
+    return isinstance(alpha, Expr) and (alpha.has_time or alpha.has_param or alpha.has_loop)
 
 
 def _mixed(a, b, alpha) -> LiveColor:

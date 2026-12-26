@@ -85,10 +85,12 @@ struct CopyHead {
   std::uint32_t chunks_at, places_at, own_at, own_stride, params_at, pad[3];
 };
 static_assert(sizeof(CopyHead) == 112);
-/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's.
+/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's, with
+/// kBareParam where it may be infinite or no number (scene::Copied::Param::bare).
 struct CopyParam {
   std::uint32_t at, width;
 };
+inline constexpr std::uint32_t kBareParam = 1u << 31;
 inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
 // copied.slang: where to read where copies stand at some steps.
 struct CopiedPlaces {

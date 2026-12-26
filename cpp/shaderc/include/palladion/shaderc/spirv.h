@@ -79,7 +79,7 @@ struct Given {
   static constexpr double kMostExtent = 32768;  // of a texture or a picture on any device, in texels
 
   bool is_engines(const std::string& file) const {
-    return file.empty() || file.ends_with("pld_wrapper.slang") || std::find(engine_files.begin(), engine_files.end(), file) != engine_files.end();
+    return file.empty() || file.ends_with("pld_wrapper.slang") || file.ends_with("pld_formulas.slang") || std::find(engine_files.begin(), engine_files.end(), file) != engine_files.end();
   }
 };
 

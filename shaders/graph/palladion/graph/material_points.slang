@@ -118,6 +118,14 @@ public void writeMaterialPoint(uint* to, uint reads, uint target, uint look, Mat
     if ((reads & kReadsValue) != 0u) to[n] = asuint(at.value);
 }
 
+// On a flat tile the normal is constant. In its place keep the changes in
+// position along the two axes of a texel. The normal occupies only 28 bits.
+static const uint kTileFootprint = 1u << 31;
+public void tileFootprint(uint* to, float3 x, float3 y) {
+    to[8] |= kTileFootprint;
+    to[10] = halves(x.x, x.y), to[11] = halves(x.z, y.x), to[12] = halves(y.y, y.z);
+}
+
 // A point that was never written, held to as many bits as one that was. `none` is 0, and no compiler knows it: where the two
 // halves of a pair of words are seen to undo each other a driver leaves both out, and the numbers keep bits that they lose elsewhere.
 float2 heldHalves(float a, float b, uint none) { return fromHalves(halves(a, b) ^ none); }
@@ -257,7 +265,33 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
         at.uv2 = asfloat(uint2(from[n], from[n + 1u])), at.uv2X = fromHalves(from[n + 2u]), at.uv2Y = fromHalves(from[n + 3u]), n += 4u;
     if ((reads & kReadsColor) != 0u) at.color = float4(fromHalves(from[n]), fromHalves(from[n + 1u])), n += 2u;
     if ((reads & kReadsValue) != 0u) at.value = asfloat(from[n]);
-    return completed(at, *view, look);
+    at = completed(at, *view, look);
+    if ((from[8] & kTileFootprint) != 0u) {
+        at.positionX = at.normalX, at.positionY = at.normalY;
+        at.normalX = at.normalY = 0.0;
+        at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
+    }
+    return at;
+}
+
+// ---- What a body is made of at a point of its face ------------------------------------------------------------------------
+// The look's colour is the one that is stated for the whole body, and its `lamps`, which such a point has none of, the metal and the
+// roughness of the face, 16 bits each: they are the skin's to say.
+//
+// `at`: the surface's point there, completed; `rest`: where the surface lies in the body at rest, in metres (palladion/eval/shaders.h,
+// AtRest), which turns the point's `own` and the pixel's ways into what an author is told; `depth`: how deep it lies in the body at rest, in metres, which is 0 on its skin.
+public InsidePoint insideOf(MaterialPoint at, float3x4 rest, float seconds, float depth) {
+    InsidePoint o;
+    o.place = mul(rest, float4(at.own, 1.0));
+    const float3 x = mul(rest, float4(at.ownX, 0.0)), y = mul(rest, float4(at.ownY, 0.0));
+    o.width = at.steps * sqrt(max(dot(x, x), dot(y, y)));
+    o.seconds = seconds, o.depth = depth;
+    return o;
+}
+// What is opaque, lit as a surface.
+public Material faceOf(Matter m, MaterialLook look, float3 way, float3 light) {
+    const Matter of = m.over(float3(look.own[0].w, look.own[1].w, look.own[2].w), way, light);
+    return metalRough(of.color, float(look.lamps & 0xffffu) / 65535.0, float(look.lamps >> 16) / 65535.0).emitting(of.light);
 }
 
 // ---- What arrives at a point of a painted surface: what of it its shader looks at, and 4 words for each lamp that it names -------
@@ -306,7 +340,8 @@ public void writeArrivingShare(uint* l, Amount arrives) {
 public struct MaterialNormals { public float3 normal, x, y; };
 public MaterialNormals fromMaterialNormals(uint* point) {
     const float2 a = fromHalves(point[10]), b = fromHalves(point[11]), c = fromHalves(point[12]);
-    const MaterialNormals n = { fromOctahedral(point[9]), float3(a, b.x), float3(b.y, c) };
+    const bool flat = (point[8] & kTileFootprint) != 0u;
+    const MaterialNormals n = { fromOctahedral(point[9]), flat ? float3(0) : float3(a, b.x), flat ? float3(0) : float3(b.y, c) };
     return n;
 }
 public Arriving nothingArrives() {
@@ -346,12 +381,15 @@ public Arriving readArriving(uint* from, uint reads, MaterialNormals n, float ex
 // It lies where what arrives there will: two words for who works that out (shaders/view3d/painted_asks.slang), and then the
 // author's answer as it was given.
 
-public PlacePoint placePointOf(MaterialPoint at, MaterialLook look) {
+// Save the mesh normal where the author's answer will go. Turning a packed
+// world normal back to the mesh would give one mark several normals as it spins.
+public void writePlaceNormal(uint* arriving, float3 n) {
+    arriving[2] = asuint(n.x), arriving[3] = asuint(n.y), arriving[4] = asuint(n.z);
+}
+public PlacePoint placePointOf(MaterialPoint at, uint* arriving) {
     PlacePoint o;
-    // Normals go by the inverse transpose of what places go by, and `look.own` is the inverse for the way back: so its cofactors.
-    const float3 a = look.own[0].xyz, b = look.own[1].xyz, c = look.own[2].xyz, n = at.front ? at.normal : -at.normal;
-    const float3 x = cross(b, c), turned = float3(dot(x, n), dot(cross(c, a), n), dot(cross(a, b), n)) * (dot(a, x) < 0.0 ? -1.0 : 1.0);
-    o.own = at.own, o.normal = turned / max(length(turned), 1e-30);
+    const float3 n = asfloat(uint3(arriving[2], arriving[3], arriving[4]));
+    o.own = at.own, o.normal = n / max(length(n), 1e-30);
     o.uv = at.uv, o.uv2 = at.uv2, o.color = at.color, o.value = at.value;
     return o;
 }

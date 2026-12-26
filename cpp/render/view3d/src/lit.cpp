@@ -198,7 +198,7 @@ bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3
 namespace {
 // Before the reach of the lamps, which comes last.
 Bytes plain_bytes(const FrameData& f) {
-  return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) + (f.view3d.around.empty() ? 0 : sizeof(AroundLight)) +
+  return camera_lamps_bytes(f) + (f.view3d.around.empty() ? 0 : sizeof(AroundLight)) +
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
 }  // namespace
@@ -213,7 +213,8 @@ WholeAt whole_at(const FrameData& f, Bytes records) {
   return out;
 }
 
-void put(const FrameData& f, U k, U light, U width, std::byte* to) {
+Bytes camera_lamps_bytes(const FrameData& f) { return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord); }
+void put_camera_lamps(const FrameData& f, U k, U light, U width, std::byte* to) {
   const auto& cameras = f.source->view->steps;
   const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height, (width - f.width) / 2);
   std::memcpy(to, &camera, sizeof camera);
@@ -236,6 +237,10 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
+}
+void put(const FrameData& f, U k, U light, U width, std::byte* to) {
+  put_camera_lamps(f, k, light, width, to);
+  to += camera_lamps_bytes(f);
   if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
   if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes()), to += table.size_bytes();
   put_reach(*f.source->scene3, to);
@@ -276,6 +281,13 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     return out;
   };
   if (std::ranges::contains(c.tmpl.uses, SlotRef::input(Seen, 0, SurfacesRest), &UseTemplate::slot)) lit.surfaces = surfaces(Seen, 0);  // engine.shutter.glass reads their raster alone
+  if (c.nodes.front()->kind->id == "engine.materials.tiles") {
+    // Only light at the copy's place is shadowed: there are no screen-space shares.
+    if (!in[2].empty()) lit.shares.where = shares_where(*f.source->scene3);
+    std::vector<Bytes> words(kLitWords);
+    std::memcpy(words.data(), &lit, sizeof lit);
+    return words;
+  }
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
@@ -337,12 +349,15 @@ void register_lit_kind(Registry& r) {
   made.name = "first", made.format = gpu::Format::RGBA32Uint, made.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component made_others;
   made_others.name = "rest", made_others.kind = gpu::SlotKind::Bytes, made_others.record_bytes = 16, made_others.defined_by = "first";
-  require(r.add_form({.id = kMaterialsForm, .components = {made, made_others}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component marks, illumination;
+  marks.name = "marks", marks.kind = gpu::SlotKind::Bytes, marks.record_bytes = 8;
+  illumination = marks, illumination.name = "illumination", illumination.defined_by = "marks";
+  require(r.add_form({.id = kMaterialsForm, .components = {made, made_others, marks, illumination}, .rounding = "", .lies_as_inputs = true}, &error));
   Component heads, entries, looks;
   heads.name = "heads", heads.kind = gpu::SlotKind::Bytes, heads.record_bytes = 4;
   entries.name = "entries", entries.kind = gpu::SlotKind::Bytes, entries.record_bytes = 16, entries.defined_by = "heads";
   looks = entries, looks.name = "looks";
-  require(r.add_form({.id = kThroughForm, .components = {heads, entries, looks}, .rounding = "", .lies_as_inputs = true}, &error));
+  require(r.add_form({.id = kThroughForm, .components = {heads, entries, looks, marks, illumination}, .rounding = "", .lies_as_inputs = true}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;
@@ -382,6 +397,9 @@ void register_lit_kind(Registry& r) {
   lit_ports.back().name = "changes";                                                         // shares go through there
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
+  PortDecl earlier;
+  earlier.name = "earlier", earlier.list = true;
+  lit_ports.push_back(earlier);
   PortDecl casts;
   casts.name = "casts", casts.structure = Structure::Records, casts.list = true;
   std::vector<ParamDecl> placed(3);

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <tuple>
@@ -89,6 +90,7 @@ class Check {
           add(ir::code("SHADER_INVALID"), of, "the scene's effect " + std::to_string(k) + " is " + name_of(comp_, of) +
                                                   (s ? s->point() == P::DataTexel ? ", which makes a texture; an effect is a FrameEffect or a FrameFilter"
                                                                                    : s->point() == P::AlongRay ? ", which draws in space; an effect is a FrameEffect or a FrameFilter"
+                                                                                   : s->point() == P::Matter ? ", which is what a body is made of; an effect is a FrameEffect or a FrameFilter"
                                                                                    : ", which is a surface's material; an effect is a FrameEffect or a FrameFilter"
                                                      : ", which is no Shader"));
       }
@@ -164,6 +166,11 @@ class Check {
       }
     if (s.samplers())
       for (const S::ShaderSampler* t : *s.samplers()) once(text(t->field()));
+    if (s.formulas())
+      for (const S::ShaderFormula* f : *s.formulas()) {
+        once(text(f->field()));
+        formula(i, *f);
+      }
     std::set<std::uint32_t> lamps;
     if (s.lamps())
       for (const std::uint32_t l : *s.lamps()) {
@@ -178,16 +185,40 @@ class Check {
       const S::ShaderValue& x = *nodes_.Get(v)->kind_as_ShaderValue();
       const std::string_view f = text(x.field());
       if (f.empty() || x.size() < 1 || x.size() > 4) field(v, f.empty() ? "gives a field without a name" : "gives " + in_quotes(f) + " in " + std::to_string(x.size()) + " numbers; an element has 1 to 4");
-      else if (named.count(f)) field(v, "gives " + in_quotes(f) + ", which its shader has as a texture or a sampler");
+      else if (named.count(f)) field(v, "gives " + in_quotes(f) + ", which its shader has as a texture or a sampler, or as a formula");
       else if (!given.insert({f, x.element()}).second) field(v, "gives " + in_quotes(element_name(f, x.element(), x.element() > 0)) + " a second time");
     }
     if (const std::int64_t row = baked_shader(pkg_, i); row >= 0) against(i, s, *pkg_.baked()->shaders()->Get(std::uint32_t(row)));
   }
 
+  /// A formula stands by itself: of numbers that it is handed, and of nothing in the scene.
+  void formula(std::uint32_t i, const S::ShaderFormula& f) {
+    const std::string what = "gives its formula " + in_quotes(text(f.field())) + " ";
+    const std::uint32_t outputs = f.formula() && f.formula()->outputs() ? f.formula()->outputs()->size() : 0;
+    if (f.takes() < 1 || f.takes() > 4) return field(i, what + std::to_string(f.takes()) + " arguments; it has 1 to 4");
+    if (outputs < 1 || outputs > 4) return field(i, what + std::to_string(outputs) + " outputs; it has 1 to 4");
+    if (!graph_) graph_ = from_schema(comp_.expr());
+    std::vector<std::uint32_t> stack(f.formula()->outputs()->begin(), f.formula()->outputs()->end());
+    std::set<std::uint32_t> seen;
+    while (!stack.empty()) {
+      const std::uint32_t k = stack.back();
+      stack.pop_back();
+      if (k >= graph_->nodes.size()) return field(i, what + "a node of the scene's expressions that there is not");
+      if (!seen.insert(k).second) continue;
+      const ExprNode& n = graph_->nodes[k];
+      if (n.op == ExprOp::Time || n.op == ExprOp::Read || n.op == ExprOp::Column || n.op == ExprOp::Sampled || n.op == ExprOp::Field)
+        return field(i, what + "a " + std::string(op_row(n.op).name) + " leaf: what it goes by of the scene is a value of the shader, `" + std::string(text(f.field())) + kGivenField + "`");
+      if (n.op == ExprOp::Param && n.index >= f.takes() + 1024) return field(i, what + "more than 1024 values of the scene");
+      for (const std::uint32_t o : n.operands()) stack.push_back(o);
+    }
+  }
+
   void surface(std::uint32_t i, const S::Surface& s) {
     const S::Shader* of = s.shader() < nodes_.size() ? nodes_.Get(s.shader())->kind_as_Shader() : nullptr;
     if (!of || !on_surface(of->point()))
-      wrong(i, "has the material of " + name_of(comp_, s.shader()) + (of ? ", whose type is no ISurfaceMaterial and no IPaintedSurface" : ", which is no Shader"));
+      wrong(i, "has the material of " + name_of(comp_, s.shader()) + (of ? ", whose type is no ISurfaceMaterial, no IPaintedSurface and no IMatter" : ", which is no Shader"));
+    if (const std::int64_t row = of && of->point() == P::Matter ? baked_shader(pkg_, s.shader()) : -1; row >= 0 && (pkg_.baked()->shaders()->Get(std::uint32_t(row))->reads() & kGivesWay))
+      add(ir::code("NOT_DRAWN_YET"), i, name_of(comp_, i) + " is carved out of " + name_of(comp_, s.shader()) + ", which says how far light goes in it (`way`): a surface is drawn of what is opaque alone yet, so leave `way` out");
     const char* beside = s.color_by() ? "a colour by value" : s.maps() && s.maps()->size() ? "images" : s.lines() ? "lines of u and v" : nullptr;
     if (beside) wrong(i, std::string("has a shader's material and ") + beside + "; the shader alone gives a surface its colours: read a texture in it, or work the pattern out there");
   }
@@ -204,6 +235,7 @@ class Check {
 
   /// What the scene gives against what the type declares.
   void against(std::uint32_t i, const S::Shader& s, const S::BakedShader& b) {
+    if (ok_ && key_of(s.formula_key()) != formula_key(formulas_of(comp_, i, graph_))) return wrong(i, "has formulas that its code was not built with");
     if (b.point() != s.point()) return wrong(i, std::string("is a ") + S::EnumNameShaderPoint(s.point()) + ", and was built as a " + S::EnumNameShaderPoint(b.point()));
     if (const std::uint32_t names = s.lamps() ? s.lamps()->size() : 0; names != b.lamps())
       wrong(i, "names " + std::to_string(names) + (names == 1 ? " lamp" : " lamps") +
@@ -233,7 +265,8 @@ class Check {
     if (b.fields())
       for (const S::ShaderField* f : *b.fields()) {
         const std::string_view name = text(f->name());
-        fields += (fields.empty() ? "" : ", ") + std::string(name);
+        if (name == kInsideWayField || name == kInsideLightField || name == kInsideRestField) continue;  // whoever asks gives them
+        if (name != kSecondsField && !name.ends_with(kGivenField)) fields += (fields.empty() ? "" : ", ") + std::string(name);
         const std::string is = in_quotes(name) + ", a " + type_name(*f);
         if (f->type() == S::ShaderFieldType::Sampler) {
           if (!samplers.erase(name)) field(i, "gives no sampler for " + is);
@@ -295,7 +328,8 @@ class Check {
       field(node, std::string("gives a ") + what + " for " + in_quotes(f) + ", which " + in_quotes(text(s.type_name())) + "'s Params does not have as one" +
                       (fields.empty() ? "; it has no field" : "; its fields are " + fields));
     };
-    for (const auto& [f, list] : numbers) unknown(list.front().node, f, "value");
+    for (const auto& [f, list] : numbers)
+      if (b.point() != P::Matter || f != kSecondsField) unknown(list.front().node, f, "value");
     for (const auto& [f, t] : textures) unknown(i, f, "texture");
     for (const std::string_view f : samplers) unknown(i, f, "sampler");
   }
@@ -333,6 +367,7 @@ class Check {
   const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes_;
   ir::Diagnostics& d_;
   std::map<std::uint32_t, std::vector<std::uint32_t>> values_;  // per node, its ShaderValue children
+  std::optional<Graph> graph_;                                  // the scene's, once a formula is met
   bool ok_ = true;
 };
 
@@ -354,9 +389,53 @@ std::int64_t baked_shader(const S::ScenePackage& pkg, std::uint32_t node) {
   const auto* rows = pkg.baked() ? pkg.baked()->shaders() : nullptr;
   if (!s || !s->source() || !rows) return -1;
   for (std::uint32_t k = 0; k < rows->size(); ++k)
-    if (const S::BakedShader& b = *rows->Get(k); b.source() && b.source()->index() == s->source()->index() && text(b.type_name()) == text(s->type_name()))
+    if (const S::BakedShader& b = *rows->Get(k); b.source() && b.source()->index() == s->source()->index() && text(b.type_name()) == text(s->type_name()) && key_of(b.formula_key()) == key_of(s->formula_key()))
       return k;
   return -1;
+}
+
+ir::Hash key_of(const S::Hash256* h) {
+  ir::Hash out;
+  if (h) std::ranges::copy(*h->bytes(), out.bytes.begin());
+  return out;
+}
+
+std::vector<FieldFormula> formulas_of(const S::Composition& comp, std::uint32_t node, std::optional<Graph>& whole) {
+  std::vector<FieldFormula> out;
+  const S::Shader* s = comp.nodes()->Get(node)->kind_as_Shader();
+  if (!s || !s->formulas() || !s->formulas()->size()) return out;
+  if (!whole) whole = from_schema(comp.expr());
+  for (const S::ShaderFormula* f : *s->formulas()) {
+    FieldFormula& o = out.emplace_back();
+    o.field = text(f->field()), o.takes = f->takes();
+    o.graph = part_of(*whole, {f->formula()->outputs()->data(), f->formula()->outputs()->size()}, o.outputs, [&](ExprNode& n) {
+      if (n.op == ExprOp::Param && n.index >= o.takes) o.given = std::max(o.given, n.index + 1 - o.takes);
+    });
+  }
+  return out;
+}
+
+ir::Hash formula_key(const std::vector<FieldFormula>& formulas) {
+  if (formulas.empty()) return {};
+  std::vector<std::uint8_t> b;
+  const auto raw = [&](std::string_view s) { b.insert(b.end(), s.begin(), s.end()); };
+  const auto word = [&](std::uint64_t v) {
+    for (int k = 0; k < 8; ++k) b.push_back(std::uint8_t(v >> 8 * k));
+  };
+  raw("palladion.eval.shader-formulas.v1");
+  word(formulas.size());
+  for (const FieldFormula& f : formulas) {
+    word(f.field.size()), raw(f.field), word(f.takes);
+    word(f.outputs.size());
+    for (const std::uint32_t o : f.outputs) word(o);
+    word(f.graph.nodes.size());
+    for (const ExprNode& n : f.graph.nodes) {
+      word(std::uint64_t(n.op)), word(std::uint64_t(n.type)), word(n.a), word(n.b), word(n.c), word(std::bit_cast<std::uint64_t>(n.value)), word(n.index);
+      word(n.args.size());
+      for (const std::uint32_t a : n.args) word(a);
+    }
+  }
+  return ir::blake3(b);
 }
 
 static std::vector<std::uint32_t> led_to(const S::Composition& comp, std::span<const std::uint32_t> from) {
@@ -416,6 +495,8 @@ std::uint32_t field_bits(S::ShaderFieldType type, double given) {
     default: return std::bit_cast<std::uint32_t>(float(given) == 0 ? 0.0f : float(given));  // one zero
   }
 }
+
+std::uint32_t bare_bits(double given) { return std::isnan(given) ? 0x7fc00000u : std::bit_cast<std::uint32_t>(float(given)); }
 
 std::string shader_source_problem(std::span<const std::uint8_t> bytes) {
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());

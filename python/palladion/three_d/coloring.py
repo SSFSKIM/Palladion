@@ -130,7 +130,7 @@ class SurfaceHandle(SpaceHandle):
 
     def _free(self, name: str) -> None:
         super()._free(name)
-        if self.node.shader is not None and name != "material":
+        if self.node.shader is not None and name != "material" and not (self.node.shader.matter and name in ("metalness", "roughness")):
             refuse_beside(type(self).__name__, name, self.node.shader)
 
     def _set_shine(self, name: str, value) -> None:
@@ -286,18 +286,22 @@ def _value(node, color_by, what: str) -> str:
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
                  roughness=0.5, normal=None, occlusion=None, closes=(False, False)) -> None:
-    """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
+    """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image; or a `ShaderMatter`,
+    which says no more than its colour, and how it shines."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
         finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, closes=closes)
         return
+    polished = getattr(getattr(material, "node", None), "matter", False)
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
-              "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
-              "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
+              "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0 and not polished,
+              "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5 and not polished, "normal": normal is not None,
               "occlusion": occlusion is not None}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
     wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
+    if polished:
+        finish(node, what, metalness=metalness, roughness=roughness, normal=None, occlusion=None, closes=closes)
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
 
