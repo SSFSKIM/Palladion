@@ -93,16 +93,18 @@ CopiedPlaces* placesOf(ShadowFrame* f) {
     return (CopiedPlaces*)(uint64_t(moves) + uint64_t(moves->z));
 }
 #endif
-// Where two sheets pass through one another at a slant, a ray that begins behind the other one, a tenth of a pixel off, draws a bright
-// seam. So a sheet's begin a fiftieth off, and by as much more as the triangles beside its own can stand up there, `d` from the
-// middle: twice as far as its smooth normal, `turns` off the flat one, has turned from there on.
-static const float kThinAside = .02;
-float bentUp(float3 d, float3 turns, float side) { return clamp(2.0 * side * dot(turns, d), 0.0, 2.0 * kAside * length(d)); }
+// Towards the eye nothing stands, or the place would not be seen. A ray from the other side, a sheet's or a painted leaf's, goes where
+// nothing is known: a tenth of a pixel on it may be past a second sheet that passes through this one, and draw a bright seam there. So
+// it begins a fiftieth off, straight, and by as much more as the triangles beside its own can stand up there, `d` from the middle: twice
+// as far as the smooth normal, `turns` off the flat one, has turned from there on.
+static const float kPastAside = .02;
+float bentUp(float3 d, float3 turns) { return clamp(2.0 * dot(turns, d), 0.0, 2.0 * kAside * length(d)); }
 // A surface's point, as rays leave it.
 struct Spot {
     float3 at, flat, normal;  // the last as answering() has it
     float off;            // how far from the surface its rays begin: past what the bits of its place are worth
     float3 lift;          // and the way there
+    float past;           // and how far on its other side
     float3 across, down;  // the pixel's two sides on the surface's plane
     Within within;        // and how much of them is its own
     bool both;            // it is asked about a lamp behind it, too, as seen from there: a sheet, or what a shader may light so
@@ -113,9 +115,7 @@ struct Spot {
     }
     // Where the ray from there, `from`, begins, on that side of the surface.
     float3 leaves(float3 from, float side) {
-        from += lift * side;
-        if (sheet) from += flat * (side * bentUp(from - at, normal - flat, -side));
-        return from;
+        return side > 0.0 ? from + lift : from - flat * (past + bentUp(from - at, normal - flat));
     }
 #ifdef MOVES
     uint mover;           // from 1; 0: it stands still; from kCopied on: a copy
@@ -142,7 +142,8 @@ Spot spotOf(ShadowFrame* f, uint2 p, Surface s) {
     o.flat = s.flat, o.normal = answering(s);
     sides(c, way, s.depth, s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), (s.sheet ? kThinAside : kAside) * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    const float bits = kBits * max(max(large.x, large.y), max(large.z, s.depth)), side = sqrt(min(dot(o.across, o.across), dot(o.down, o.down)));
+    o.off = max(bits, kAside * side), o.past = max(bits, kPastAside * side);
     o.lift = lifted(way, s.flat, o.off), o.within = within(s);
     o.sheet = s.sheet, o.both = s.sheet || f->answers != 0u && answersLight(f, s);
 #ifdef MOVES
@@ -179,7 +180,7 @@ Spot spotThen(ShadowFrame* f, Spot s, uint moment) {
         const float3 flat = float3(dot(x, s.flat), dot(y, s.flat), dot(z, s.flat)) * side;
         const float3 normal = float3(dot(x, s.normal), dot(y, s.normal), dot(z, s.normal)) * side;
         if (dot(flat, flat) > 0.0) s.flat = normalize(flat), s.normal = normalize(normal);
-        s.lift = turned(rows, s.lift);
+        s.past *= length(turned(rows, s.lift)) / max(length(s.lift), 1e-30), s.lift = turned(rows, s.lift);
     }
 #endif
     return s;

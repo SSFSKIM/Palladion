@@ -398,7 +398,7 @@ bool ofItsOwn(uint draw) { return draw >> 31 != 0u || (g.frame->flags & kFront) 
 
 // A ray begins as far off its surface as the greater of eight of the last bits that its place is told in and a tenth of a
 // pixel, as the lamps' do (shadows/trace.slang), or it would meet the triangle it leaves.
-static const float kBits = 8.0 / 8388608.0, kAside = .1, kThinAside = .02;
+static const float kBits = 8.0 / 8388608.0, kAside = .1, kPastAside = .02;
 struct Spot {
     float3 at, flat, normal;
     float off;            // that
@@ -427,7 +427,7 @@ Spot spotOf(uint2 p, Surface s) {
     o.within = within(s), o.by = 1.0 / by;
     sides(c, way, s.depth, behind() ? -s.flat : s.flat, o.across, o.down);
     const float3 large = max(abs(o.at), abs(c.origin));
-    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), (behind() ? kThinAside : kAside) * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
+    o.off = max(kBits * max(max(large.x, large.y), max(large.z, s.depth)), (behind() ? kPastAside : kAside) * sqrt(min(dot(o.across, o.across), dot(o.down, o.down))));
     // Between the point and the other side's air there is the sheet alone.
     o.lift = behind() ? s.flat * o.off : lifted(way, s.flat, o.off);
     return o;
