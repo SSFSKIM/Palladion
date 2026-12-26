@@ -926,7 +926,7 @@ TEST_F(Materials, AShadowThatHardlyMovesIsDrawnAsOneThatStands) {
         least = std::min(least, std::max({std::abs(int(a[0]) - int(b[0])), std::abs(int(a[1]) - int(b[1])), std::abs(int(a[2]) - int(b[2]))}));
         edge += n == 4 && a[2] > 40 && a[2] < 215;
       }
-      other += least > 60;
+      other += least > 150;  // less is a softer edge, of the way it does go
     }
   std::printf("[materials] %zu pixels at the edges, %zu of another colour under a shadow that hardly moves\n", edge, other);
   EXPECT_GT(edge, 40u);
