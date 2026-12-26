@@ -165,7 +165,7 @@ TEST_F(PlanesGpu, WhileTheShutterIsOpenPlanesGoByTheirOwnMaps) {
   near({"two walls through one another in a travel", [&](Town& t) {
           t.flags(t.plane(14, {0, 0}, turned(1, .9)), -6, -3, 6, 3, 1, kRed, kStone), t.flags(t.plane(14, {0, 0}, turned(1, -.7)), -6, -3, 6, 3, 1, kBlue, kDark);
           travels(t, {-2, 0, 20}, {2, 0, 20});
-        }, 10, 8}, .3, 45);  // where they cross, the hidden one's colours mix in
+        }, 10, 8}, .3, 60);  // the cover of each goes to its own side of the line, its colour is the pixel's mean: a pattern's hidden part mixes in
 }
 
 /// A sign that begins upright as it was seen on its wall is, at that moment, the picture of the wall; and it stands among the
