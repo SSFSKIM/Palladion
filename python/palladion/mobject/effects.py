@@ -743,7 +743,8 @@ class EffectsMixin:
         `stuff={"#c98a5a": "skin", "#efe7d6": "hair"}`. `shadow`, from 0 to 1, is how much of the lamps the parts of a drawing
         take from those drawn before them: a beard from the chest, an arm from the sleeve. Of a figure each limb and the head
         throw one wherever they go, and of a group its members, each as one, but for a single shape that lies on another.
-        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it. `share` is how much of the light reaches it, 1 unless you say: `mouth.set_light(share=.4)`,
+        `casts=[arm, beard]` says by hand which do, and may name what isn't lit with it; on a floor or a wall, `form=P.Ground(...)`, it names
+        what throws one there. `share` is how much of the light reaches it, 1 unless you say: `mouth.set_light(share=.4)`,
         with no lamp named, says it of what lies in a hollow, before or after all of the figure is lit; its shade gets darker too. `set_light(None)` ends the
         light. What `fox.light` holds may be animated:
         `fox.light.more.animate.set_value(.3)`."""
