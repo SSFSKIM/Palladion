@@ -394,6 +394,8 @@ struct InstanceContext {
   bool keep_roots_only = false;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
+  /// Trial only: each unit has a copy of its graph before that reuse (Unit::apart).
+  bool keep_apart = false;
   /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work
   /// pass but a Copy or a Fill: each chunk, band and repetition on its own), in place of `timed`'s brackets around a
   /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
@@ -737,6 +739,8 @@ struct Unit {
   /// A retry's: the stream regions, by key, the units it continues left written on the frame (L5.stream).
   std::map<std::uint32_t, StreamWrite> written;
   gpu::PassGraph graph;
+  /// Trial only (InstanceContext::keep_apart): the graph before scratch reuse, each slot with storage of its own.
+  std::shared_ptr<const gpu::PassGraph> apart;
   gpu::GraphLabels labels;
   gpu::Bindings bindings;
   gpu::Reservation reservation;

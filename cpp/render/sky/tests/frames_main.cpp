@@ -10,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "depth_count.h"
 #include "frames.h"
 #include "palladion/ir/container.h"
 
@@ -55,6 +56,8 @@ int main(int argc, char** argv) try {
   bool written = true;
   sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
   ask.deliver = [&](U, std::span<const std::uint8_t> b) { written = written && (!out || std::fwrite(b.data(), 1, b.size(), out) == b.size()); };
+  if (std::getenv("PLD_DEPTH"))
+    ask.on_instance = [&](U pos, bool retry, const graph::Instance& i) { sky::test::depth_count(asked[pos], retry, i); };
   const auto made = sky::test::make_frames(*device, workers, asked, ask);
   require(made.failure.empty(), made.failure);
   require(written, "cannot write " + to);

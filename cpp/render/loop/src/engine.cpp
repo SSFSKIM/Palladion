@@ -2854,6 +2854,8 @@ graph::InstanceContext Engine::contextOf(const EngineJob& j, const Described& d)
     };
   c.pipelines = j.pipelines;
   c.device = &dev_;
+  static const bool kApart = std::getenv("PLD_DEPTH") != nullptr;
+  c.keep_apart = kApart;
   return c;
 }
 

@@ -27,6 +27,7 @@ struct FramesAsk {
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
   float angle = 180;  // of a film's shutter
+  std::function<void(std::uint32_t pos, bool retry, const graph::Instance&)> on_instance;  // trial
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
@@ -56,7 +57,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   loop::EngineOptions options;
   options.poolThreads = ask.workers;
   std::mutex m;
-  options.onInstance = [&](loop::JobId, std::uint32_t, bool, const graph::Instance& i) {
+  options.onInstance = [&](loop::JobId, std::uint32_t pos, bool retry, const graph::Instance& i) {
+    if (ask.on_instance) ask.on_instance(pos, retry, i);
     std::uint32_t lit = 0;
     std::uint64_t room = 0;
     for (const graph::Unit& u : i.units) room += u.reservation.total();

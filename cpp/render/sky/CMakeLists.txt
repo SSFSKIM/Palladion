@@ -6,6 +6,7 @@ add_executable(pld-sky-frames tests/frames_main.cpp)
 set(_frames pld_render_sky pld_sky_check_shaders pld_package_source pld_loop_engine pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks
   pld_view3d_raster_outputs pld_view3d)
 target_link_libraries(pld-sky-frames PRIVATE ${_frames})
+target_include_directories(pld-sky-frames PRIVATE "${CMAKE_SOURCE_DIR}/cpp/gpu/src")  # trial: depth_count.h asks the layer's derivation
 set_target_properties(pld-sky-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # What arrives against closed forms, and that it is the same whatever came before.
 pld_test(pld_render_sky_gpu_test SOURCES tests/sky_gpu_test.cpp DEPS pld_render_sky pld_sky_check_shaders pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_reference
