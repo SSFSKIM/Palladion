@@ -314,7 +314,7 @@ class Film:
             m.leave(leave)
             m.put -= set(leave)
             now = [d for d in does if d[2] != "FadeOut" and d[0] == t]
-            for d in sorted(now, key=lambda d: d[1]):
+            for d in now:  # of what begins at one moment the later in the list is the later
                 m.do(d[2], d[3], *d[4])
             if t not in blurred:
                 self.pictures.append((self.frame + t, m.picture()))

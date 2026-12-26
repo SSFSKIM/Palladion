@@ -206,8 +206,7 @@ def test_a_read_is_the_engines_on_grids_of_every_kind(seed, pld_ir, tmp_path):  
         np.testing.assert_array_equal(got, want, err_msg=f"{name} at {t}")
 
 
-@pytest.mark.filterwarnings("ignore:.*moments a second are few:palladion.field.FieldWarning")
-@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("seed", [*range(6), 12])
 def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):  # noqa: F811
     r, rng = random.Random(seed), np.random.default_rng(seed)
     names = r.choice(["x", "yx", "xy", "zyx", "xyz", "zx"])
@@ -218,8 +217,10 @@ def test_what_a_script_reads_is_what_the_film_has_there(seed, pld_ir, tmp_path):
     data = dict(heat=rng.normal(size=(5, *shape)), kind=rng.integers(0, 9, (5, *shape)))
     if r.random() < .6:
         data["velocity"] = rng.normal(size=(5, *shape, len(names)))
-    gas = P.Field.from_samples(12, data, time=r.choice([None, clock.value, X.time() * .5, .1]), wrap=wrap or None,
-                               smooth={"kind": False}, **axes)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", F.FieldWarning)  # that 12 moments a second are few for such a velocity
+        gas = P.Field.from_samples(12, data, time=r.choice([None, clock.value, X.time() * .5, .1]), wrap=wrap or None,
+                                   smooth={"kind": False}, **axes)
     s = P.Scene(fps=8)
     s.add(P.Dot([gas.time, 0, 0]))
     places = rng.uniform(-12, 12, (6, len(names)))
