@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "palladion/eval/loose_curves.h"
+#include "palladion/graph/neighbours.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
@@ -53,10 +54,16 @@ struct Shown {
   // the last place of a product (scene/compose.h).
   ir::Hash key;
   bool has_3d = false;  // it draws in the 3D pass
+  bool beside = false;  // its picture is made from the frames beside it too, which `key` does not say (render/source's reads_beside)
 };
-Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&);
+Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&, const render::source::Blur&);
+// What a picture is cached and drawn once by: `own` itself, unless it is made from the frames beside it (graph/neighbours.h).
+// Then by those too, in the places of graph::kRecordOffsets, one outside the scene (null), or that shares nothing, as the
+// frame itself. So the picture of a still stretch has one name but for its ends.
+using Near = std::array<const Shown*, palladion::graph::kRecordOffsets.size()>;
+ir::Hash named(const Shown& own, const Near&);
 
-// Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description. The curves they draw
+// Each of `frames` under its name, on as many threads as help. Nothing, with the reason, when one has no description. The curves they draw
 // unresolved go to `loose`.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
                                                   std::span<const std::int64_t> frames, const render::source::Blur&, ir::Diagnostics&,
@@ -117,27 +124,34 @@ struct Layers3D {
 Layers3D layers_3d(const schema::ScenePackage&);
 
 // What the frames of a package show, by the shutter that they are drawn under: all of them, or as many as someone has
-// described so far (plan_ahead.h describes while others are drawn). A key once known stays.
+// described so far (plan_ahead.h describes while others are drawn). A key once known stays. A frame is told by what it shows
+// itself, and is known, by its name, once those it is made from are told as well.
 class PlannedFrames {
  public:
   PlannedFrames(std::size_t frames, render::source::Brought by)
-      : brought(std::move(by)), keys_(frames), state_(frames) {}
+      : brought(std::move(by)), keys_(frames), shown_(frames), told_(frames), state_(frames) {}
   const render::source::Brought brought;  // render/source's brought_by
-  // Shown::key of every frame; one that is not known() is not to be read.
+  // The name of every frame; one that is not known() is not to be read.
   std::span<const ir::Hash> keys() const { return keys_; }
   bool known(std::size_t frame) const { return state_[frame].load(std::memory_order_acquire) == kKnown; }
   bool whole() const { return known_.load(std::memory_order_acquire) == keys_.size(); }
   // From any thread, two of the same frame too: both say the same.
-  void tell(std::size_t frame, const ir::Hash& key, std::span<const eval::IncompleteDraw> loose = {});
-  void tell_as_before(std::size_t frame, const ir::Hash& key);  // it shows what the frame before does, which was told
+  void tell(std::size_t frame, const Shown&, std::span<const eval::IncompleteDraw> loose = {});
+  // It shows what the frame before does, which was told, by this caller or before he looked: another may still be at it.
+  void tell_as_before(std::size_t frame, const Shown& before);
+  bool told(std::size_t frame) const { return told_[frame].load() == kKnown; }
+  const Shown& shown(std::size_t frame) const { return shown_[frame]; }  // one that was told
   // The curves drawn unresolved, of the frames that are known; to be said before their keys are told.
   void add(const eval::LooseCurves&);
   eval::LooseCurves loose() const;
 
  private:
+  void name(std::size_t frame);  // if all of it is told
+
   enum : std::uint8_t { kUnknown, kTelling, kKnown };
   std::vector<ir::Hash> keys_;
-  std::vector<std::atomic<std::uint8_t>> state_;
+  std::vector<Shown> shown_;
+  std::vector<std::atomic<std::uint8_t>> told_, state_;  // of shown_, of keys_
   std::atomic<std::size_t> known_{0};
   mutable std::mutex m_;
   eval::LooseCurves loose_;

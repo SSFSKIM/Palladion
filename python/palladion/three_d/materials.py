@@ -41,10 +41,15 @@ def wear_material(node, what: str, material, color=None) -> None:
         return
     if not isinstance(material, (ShaderMaterial, ShaderMatter)) or is_view(material):
         raise TypeError(f"{what}: a material is a P.ShaderMaterial, not {type(material).__name__}; or a P.ShaderMatter, what the surface was carved out of")
+    from .emission import clear
     from .images import tidy
 
+    pictured = any(m.kind == "emission" for m in node.maps)
     node.color_by, node.maps, node.cut, node.lines = None, (), 0.0, None
     tidy(node)
+    if pictured or not material.node.matter:
+        clear(node)
+    node.domain = node.DOMAINS["inherit"]
     node.shader = material.node
     if not material._own and (given := material._bounces):
         node.base_color = tuple(float(v) for v in np.mean([srgb_to_linear(c) for c in given], axis=0))

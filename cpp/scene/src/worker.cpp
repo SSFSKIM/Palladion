@@ -341,6 +341,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     }
     if (geometry_stale) continue;
     if (!bits(x.paint_box, y.paint_box)) return at + "paint box";
+    if (!x.along != !y.along || (x.along && !std::ranges::equal(*x.along, *y.along, same))) return at + "where its tables stand";
     if (x.embedding != y.embedding || x.domain != y.domain) return at + "embedding";
     if ((!exempt && !transform_stale && !same_bounds(x.bounds, y.bounds)) || !same_bounds(x.local_bounds, y.local_bounds))
       return at + "bounds";
@@ -454,6 +455,7 @@ struct Worker::State {
   bool stretch_bound = true;
   bool formulas = true;
   bool memo_gate = true;
+  double layer_least = 0;
   eval::FormulaTable table;             // the formulas' values at the instants expected
   std::vector<std::int64_t> expected;   // those instants
 
@@ -477,7 +479,7 @@ struct Worker::State {
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
         time_steps(options.time_steps), stretch_bound(options.stretch_bound), formulas(options.formulas),
-        memo_gate(options.memo_gate) {
+        memo_gate(options.memo_gate), layer_least(options.layer_least) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -493,7 +495,8 @@ struct Worker::State {
   State(const State&) = delete;
   State& operator=(const State&) = delete;
 
-  static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false);
+  static std::shared_ptr<const FrameDescription> describe_in(State&, std::int64_t frame, const eval::Shutter&, ir::Diagnostics&, bool layers = false, bool cards = false,
+                                                             std::span<const ir::Hash> drawn = {});
   std::shared_ptr<const FrameDescription> oracle(std::int64_t frame, const eval::Shutter&);
   /// The first of the frames that are alike with `frame` and follow one another up to it (OpenedScene::runs). What goes by a
   /// frame's number goes by this one's, so that they stay alike.
@@ -996,14 +999,15 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
 }
 
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                         ir::Diagnostics& diagnostics, bool layers, bool cards) {
-  return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards);
+                                                         ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn) {
+  return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn);
 }
 
 std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std::int64_t frame, const eval::Shutter& shutter,
-                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards) {
+                                                                   ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn) {
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
+  if (layers) o.begin_layers();
   ir::Diagnostics own;
   std::shared_ptr<const FrameDescription> out, layered;
   std::vector<std::int64_t> times;
@@ -1081,8 +1085,8 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
-    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
-    if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
+    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o, s.layer_least);
+    if (layers) s.layers->under(shutter), s.layers->draw(drawn), ctx.layers = s.layers.get();
     if ((layers || cards) && !o.card_roots.empty()) {
       if (!s.cards) s.cards = std::make_unique<detail::StillCards>(o);
       s.cards->under(shutter), ctx.cards = s.cards.get();
@@ -1156,6 +1160,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
         if (!d->around) own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a view of what stands still about it could not be described");
         else d->digest = digest_with(d->digest, *d->around);
       }
+      d->keeps_none = !w.keeps_overlay();
       if (!own.has_errors()) out = std::move(d);
     }
     if (out && (layers || cards)) layered = w.layered(out);
@@ -1186,7 +1191,12 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     }
   }
   for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, {}) = x;
-  return layered ? layered : out;
+  const auto& told = layered ? layered : out;
+  if (ir::self_check() && told && told->keeps_none)
+    for (const auto& step : told->overlay)
+      if (std::ranges::any_of(step->draws, [](const Draw2* q) { return q->picture && q->picture->kept > 0; }))
+        defect(frame, shutter.steps, "a draw reads a kept picture where the frame says none does");
+  return told;
 }
 
 }  // namespace palladion::scene

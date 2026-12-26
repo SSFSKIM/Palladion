@@ -25,6 +25,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from types import FunctionType, MappingProxyType
+from typing import ClassVar
 
 import numpy as np
 
@@ -518,6 +519,7 @@ class Node:
     distance = Prop(P.Distance, 1)  # from the camera, while it stands in the world
     brightness = Prop(P.Brightness, 1)  # multiplies the light of the node and its subtree
     world: tuple[WorldLayer, ...] = ()
+    in_space = False  # draws nothing and has a place in the world (a lamp): it moves and turns as a solid does
 
     # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
     # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
@@ -697,6 +699,12 @@ class Node:
     # innermost `shown_frame` counts, and the `own_time`s go one through the other. A time that depends on itself the
     # build refuses (`EXPR_READ_CYCLE`), and one that is no number (`OWN_TIME_INVALID`).
     own_time = OwnTime(time, "the time in seconds")
+
+    # Whether the node and all it holds are worked out once for each frame of the film, at the frame's opening, whatever
+    # time is around them (package.fbs): one thing in a frame of a film with motion blur. A frame's still is the same with
+    # it, so nothing that is worked out here for a frame asks for it. It is for trackers, and for groups that hold nothing
+    # but trackers: the build refuses it anywhere else (`PACKAGE_INVALID`).
+    at_opening = False
 
     def keeps_time(self) -> bool:
         """Whether it has time of its own."""
@@ -1444,6 +1452,7 @@ class _Path2D(_Shape):
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None
     stroke_paint: PaintUse | None = None
+    bare = False  # written as a group, for it draws nothing (`draws_nothing`)
     # Where its points lay before they were bent, for paints whose unit is "rest".
     rest: RestMesh | None = None
     edge: Edge | None = None  # of its fill
@@ -1461,6 +1470,14 @@ class _Path2D(_Shape):
         if dash is not None and not isinstance(dash, Dash):
             raise TypeError("dash= is a Dash")
         self.dash = dash
+
+    def draws_nothing(self, keep=()) -> None:
+        """Makes it, in what is written, a place that others stand by: a group with its transform, its opacity and its clips, and
+        without what is of a drawing, but the properties `keep` (their ids), which something reads."""
+        kept = keep | {p.pid for name in dir(Group) if isinstance(p := getattr(Group, name), Prop)}
+        self.bare = True
+        self._props = {pid: v for pid, v in self._props.items() if pid in kept}
+        self._clips = [c for c in self._clips if c.prop.pid in kept]
 
 
 class Path(_Path2D):
@@ -1861,9 +1878,68 @@ class Tracker(Node):
 
     KIND = fb.NodeKind.Tracker
     value = Prop(P.Value, 2)
+    # Whether an animation of one that goes by something ends that; else it goes by it again after, as a paint does.
+    takes_over = True
+
+    def planned(self, *, site=None) -> None:
+        """The build's plan of names gives its two numbers, over the whole scene (package.fbs Names): a `Name` or a
+        `NamePlace` handed to `Scene.place_names` has to hold it."""
+        if self._clips:
+            raise ValueError("a planned tracker takes nothing else on its timeline")
+        self._clips.append(Clip(type(self).value, None, "planned", site=site_of(site)))
+
     # True of one that holds a constant which only the compile can find, and that nothing
     # moves: what reads it is not bound to it, and an animation of that stays where it ends.
     found_at_build = False
+
+
+@dataclass(frozen=True)
+class NamePlace:
+    """What a name leads to (package.fbs NamePlace): a point of `node` in the node's own space, or `node` alone, on whose
+    surfaces the build finds one; or `at`, a tracker of x and y in the frame, with `there`, a tracker above 0 where that
+    can be seen. `copy`: of a `Copies` node the row whose copy is meant, else all of them. The build writes the trackers
+    `end` and `seen`."""
+
+    end: Tracker
+    seen: Tracker
+    node: Node | None = None
+    point: tuple | None = None
+    at: Tracker | None = None
+    there: Tracker | None = None
+    copy: int | None = None
+
+
+@dataclass(frozen=True)
+class Name:
+    """A name (package.fbs Name): the node that draws its words, where the build puts the middle of them (`at`), which
+    side they run to and how much they show (`show`), and what it leads to."""
+
+    words: Node
+    at: Tracker
+    show: Tracker
+    places: tuple
+
+
+@dataclass(frozen=True)
+class Names:
+    """Names that the build places clear of each other and of `around` (package.fbs Names). `stand`: "margins", "beside"
+    or "on"; `area`: x and y of its lowest and highest corner."""
+
+    names: tuple
+    area: tuple
+    around: tuple = ()
+    stand: str = "margins"
+    keeps_hidden: bool = False
+    gap: float = .14
+    buff: float = .35
+    fade: float = .3
+    site: tuple = ("<unknown>", 0)
+
+    STANDS = {"margins": fb.NameStand.Margins, "beside": fb.NameStand.Beside, "on": fb.NameStand.On}
+
+    def trackers(self):
+        """Those that the build writes."""
+        return [t for n in self.names for t in (n.at, n.show, *(x for p in n.places for x in (p.end, p.seen)))]
 
 
 class _Container(Node):
@@ -2510,6 +2586,7 @@ class Light(Node):
     color = LightColor(P.LightColor, 3)
     illuminance = Prop(P.Illuminance, 1)
     power = Prop(P.Power, 1)
+    filled = False  # whether the scene fills what this one leaves dark (`lighting.default_lamps`): for the lamps of `P.Lamp`
     radius = Prop(P.LampRadius, 1)
     cone = Prop(P.ConeAngle, 1)
     softness = Prop(P.ConeSoftness, 1)
@@ -2598,7 +2675,28 @@ class Light(Node):
 
 
 DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
-                 "shaft": fb.DensityKind.Shaft, "shader": fb.DensityKind.Shader}
+                 "shaft": fb.DensityKind.Shaft, "cloud": fb.DensityKind.Cloud, "shader": fb.DensityKind.Shader}
+
+
+@dataclass(frozen=True)
+class CloudLook:
+    """What a cloud is like all over (package.fbs CloudOf), in the node's own space: how wide the largest heads on it are, 0 for soft balls;
+    over what depth it comes to its whole thickness; the optical depth of a unit of it; how much of what has stopped growing is torn;
+    whether it ends flat at z = 0; the wind's angle about +Z; and which place of the noise, 0 to 1. `reach`: points of what an
+    author takes for its size; none where nobody knows."""
+
+    heads: float
+    edge: float
+    thick: float
+    ragged: float = 0
+    base: bool = False
+    wind: float = 0
+    seed: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    reach: tuple = ()
+
+    # The columns of its table that it takes by their names, a row a ball: the width of each.
+    COLUMNS: ClassVar = {"place": 3, "radius": 1, "flat": 1, "heads": 1, "torn": 1, "thin": 1, "streaks": 1, "came": 3, "life": 4, "rises": 3, "spreads": 3, "drawn": 1}
+
 
 
 class Density(Node):
@@ -2616,6 +2714,10 @@ class Density(Node):
     - "shader": what `shader`, a Shader node that draws in space, says that a line of sight meets, within `box`, its lowest
       and its highest corner, or everywhere; at the share `detail` of the picture's size, 1, 0.5 or 0.25.
 
+    - "cloud": a ball of mist for each row of `table`, by the columns that CloudLook names, with the heads and the edges that
+      `cloud`, a CloudLook, says. The scene's light falls on it. `detail` as of "shader", and `box` too: where all of it ever is, or
+      None, and the engine finds that. Its `age` is how far its life has come: 0 nothing of it yet, 1 full grown, 2 gone.
+
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
     it is, times `opacity`. The colour is taken as a Light's is, and is a luminance in a lit scene;
@@ -2623,12 +2725,13 @@ class Density(Node):
     colour has the scene's background as it is shown, so that things fade into it."""
 
     KIND = fb.NodeKind.Density
+    NAMES = ("table",)
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
-    strength = Prop(P.Strength, 1)
+    strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
     maps, color_by, shader = (), None, None  # what else a surface's colour may come from
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
-                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, **kw):
+                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, cloud: CloudLook | None = None, table: Node | None = None, **kw):
         if kind not in DENSITY_KINDS:
             raise ValueError(f"Density(kind={kind!r}): it is one of {', '.join(map(repr, DENSITY_KINDS))}")
         for what, stated, of in (("core", core, ("halo", "cone", "shaft")), ("height", height, ("haze",))):
@@ -2641,7 +2744,8 @@ class Density(Node):
             if stated > 1 and kind in ("cone", "shaft"):
                 raise ValueError(f"Density(kind={kind!r}, {what}={stated!r}): up to 1")
         super().__init__(*children, **kw)
-        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "shader")
+        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "cloud", "shader")
+        self.cloud, self.table = cloud, table
         self.shader, self.box, self.detail = shader, box, float(detail)
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)
         if color is not None:
@@ -2689,6 +2793,6 @@ def _markers(markers) -> tuple[int, ...]:
 
 
 __all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
-           "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
+           "Equation", "TextStyle", "Glyph", "Tracker", "Name", "NamePlace", "Names", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
            "Light", "SurfaceLines", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

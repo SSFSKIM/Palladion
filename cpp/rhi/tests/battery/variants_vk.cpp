@@ -26,7 +26,7 @@ public:
         ci.stage.module = vulkan::shaderModule(s.module);
         ci.stage.pName = "csResolve";
         ci.layout = layout_;
-        if (vkCreateComputePipelines(vd, vulkan::pipelineCache(d), 1, &ci, nullptr, &pipeline_) != VK_SUCCESS)
+        if (vkCreateComputePipelines(vd, VK_NULL_HANDLE, 1, &ci, nullptr, &pipeline_) != VK_SUCCESS)
             vulkan::reportError(d, "battery.resolve native_cs: compute pipeline");
     }
     ~NativeComputeResolve() override {

@@ -178,8 +178,8 @@ Bytes boxIn(Bytes b, std::string_view type) {
 // colour tags, in the sets too, whatever the encoder wrote): what ffmpeg writes for the first picture alone.
 bool describe(const Chunk& first, const Mp4Request& q, std::vector<uint8_t>* entry, std::string* error) {
     std::vector<std::string> args = {"-hide_banner", "-nostats", "-loglevel", "error", "-y", "-xerror", "-f", "hevc", "-i",
-                                     "pipe:0", "-c:v", "copy", "-bsf:v", hevcMetadataFilter(videoTags(q.output_transform))};
-    for (const std::string& a : ffmpegTagArgs(videoTags(q.output_transform))) args.push_back(a);
+                                     "pipe:0", "-c:v", "copy", "-bsf:v", hevcMetadataFilter(videoTags(q.output_transform, q.bits))};
+    for (const std::string& a : ffmpegTagArgs(videoTags(q.output_transform, q.bits))) args.push_back(a);
     for (const char* a : {"-tag:v:0", "hvc1", "-f", "mp4"}) args.push_back(a);
     args.push_back("file:" + q.head);
     std::string why;

@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -1064,14 +1066,14 @@ TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
 
 // ---- Works abreast (Fragment::abreast) ------------------------------------------------------------------------
 
-/// t.pool and t.pool_shared ordered abreast.
-ExecOptions pools_abreast() {
+/// t.pool and t.pool_shared ordered abreast; `of_node`: with capacities of each node's own.
+ExecOptions pools_abreast(bool of_node = false) {
   ExecOptions o;
-  o.wrap = [](const std::string& id, Executable& x) {
+  o.wrap = [of_node](const std::string& id, Executable& x) {
     if (id != "t.pool" && id != "t.pool_shared") return;
-    x.plan = [base = x.plan](std::span<const NodeShape> s, const PlanContext& c) {
+    x.plan = [base = x.plan, of_node](std::span<const NodeShape> s, const PlanContext& c) {
       Fragment f = base(s, c);
-      f.abreast = true;
+      f.abreast = true, f.node_capacities = of_node;
       return f;
     };
   };
@@ -1095,8 +1097,9 @@ std::vector<PoolPass> pool_passes(const Instance& in, const Unit& u) {
 }
 
 TEST(Abreast, WorksThatWaitOnNoneOfOneAnotherTakeTheirPassesTogether) {
-  for (const DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
-    World w(false, cls, pools_abreast());
+  for (const auto& [cls, of_node] : {std::pair{DeviceClass::VulkanCore, false}, {DeviceClass::AppleTile, false}, {DeviceClass::VulkanCore, true}}) {
+    SCOPED_TRACE(std::string(gpu::className(cls)) + (of_node ? ", capacities of each node's own" : ""));
+    World w(false, cls, pools_abreast(of_node));
     // Four pools, each over a tint of its own, folded by a stack.
     GraphBuilder b(*w.snapshot());
     const NodeRef f = b.add("t.fill", den1());
@@ -1986,7 +1989,7 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
   const Verdict& v = out[0][1].verdict;
   EXPECT_TRUE(v.retry);
   EXPECT_FALSE(v.reject);  // the frame publishes nothing
-  ASSERT_EQ(v.count, 1u);
+  ASSERT_EQ(v.demands.size(), 1u);
   EXPECT_EQ(v.demands[0].second, 1524u);
   EXPECT_EQ(cutoff(out[0]), std::optional<std::uint32_t>(1));
 
@@ -2055,6 +2058,22 @@ TEST(Verdict, ARetryCarriesNothingThatLiesAsItsInputsDo) {
   const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
   ASSERT_EQ(again.size(), 1u) << e;
   EXPECT_EQ(all_completed(again), "");
+}
+
+// Nor of use to another frame: a kind that keeps such a product from frame to frame isn't registered (Registry), and a plan
+// in which another frame reads one is refused.
+TEST(Verdict, NothingThatLiesAsItsInputsDoIsStored) {
+  for (const bool lies : {false, true}) {
+    ExecOptions o;
+    o.lies_as_inputs = lies;
+    World w(false, DeviceClass::VulkanCore, o);
+    const ResolvedPreset pr = w.preset();
+    const Planned kept = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.2f)}}), pr, w.r);
+    EXPECT_TRUE(kept.plan) << kept.error;
+    const Planned by_offset = plan_of(built(temporal_frame(*w.snapshot(), 4, 1, SceneFrames{0, 10})), pr, w.r);
+    EXPECT_EQ(by_offset.plan != nullptr, !lies) << by_offset.error;
+    if (lies) EXPECT_NE(by_offset.error.find("another frame reads its product, which would be stored for it, and form 't.rgba16'"), std::string::npos) << by_offset.error;
+  }
 }
 
 // ---- A continued unit's CPU work ---------------------------------------------------------------------------------
@@ -4127,6 +4146,169 @@ TEST(Beside, TheRestAreMadeByFewAndNoneIsBegunWhileAFrameWaits) {
   device.let_all();
 }
 
+/// `n` different ones of the set's, as a frame would name them.
+std::vector<gpu::Pipeline*> some_of(const RegistrySnapshot& registry, const Pipelines& set, std::size_t n) {
+  std::vector<gpu::Pipeline*> out;
+  for (const auto& i : registry.implementations())
+    if (const auto* of = set.of(*i))
+      for (gpu::Pipeline* p : *of)
+        if (out.size() < n && std::ranges::find(out, p) == out.end()) out.push_back(p);
+  EXPECT_EQ(out.size(), n);
+  return out;
+}
+
+TEST(Beside, WhatNobodyAsksForIsMadeWhileNobodyDraws) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  std::atomic<bool> idle{false};
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 2, nullptr, [&] { return idle.load(); });
+  ASSERT_TRUE(set) << e;
+  ASSERT_GT(set->size(), 6u);
+  const auto quiet = [] { std::this_thread::sleep_for(std::chrono::milliseconds(150)); };
+  quiet();
+  EXPECT_TRUE(device.await_held(0).empty()) << "one is begun, and somebody draws";
+  // A frame's own are made all the same, and end nothing of that.
+  const std::vector<gpu::Pipeline*> wanted = some_of(*w.snapshot(), *set, 2);
+  const std::set<std::string> labels{wanted[0]->label(), wanted[1]->label()};
+  device.let(labels);
+  EXPECT_EQ(set->await(wanted), "");
+  quiet();
+  EXPECT_TRUE(device.await_held(0).empty());
+  EXPECT_EQ(device.made(), labels);
+  // The drawing over, they come, by as many threads as was said.
+  idle = true;
+  const std::multiset<std::string> under_way = device.await_held(2);
+  EXPECT_EQ(under_way.size(), 2u);
+  // It begins again: those under way end, and no other is begun.
+  idle = false;
+  device.let({under_way.begin(), under_way.end()});
+  while (device.made().size() < 4) std::this_thread::yield();
+  quiet();
+  EXPECT_TRUE(device.await_held(0).empty());
+  device.let_all();
+  idle = true;
+  EXPECT_TRUE(completes(*set));
+}
+
+TEST(Beside, WhatNobodyAsksForIsLetGoOfWithItsSetThoughSomebodyDraws) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  std::atomic<bool> idle{false};
+  const auto plain = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [&] { return idle.load(); });
+  ASSERT_TRUE(plain) << e;
+  // A request's own, of a package's code: nobody has them once it is over.
+  std::vector<std::weak_ptr<int>> its;
+  for (int request = 0; request < 3; ++request) {
+    Registry more(*w.snapshot());
+    const auto code = std::make_shared<int>(request);
+    its.push_back(code);
+    fused(more, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}}, true, nullptr, false, false,
+          [&code](const std::string&, Executable& x) {
+            x.plan = [code, plan = std::move(x.plan)](std::span<const NodeShape> s, const PlanContext& c) { return plan(s, c); };
+          });
+    const auto registry = more.freeze();
+    const auto set = Pipelines::begin(*registry, device, plain.get(), &e, 1);
+    ASSERT_TRUE(set) << e;
+    ASSERT_EQ(set->created(), 1u);
+  }
+  ASSERT_EQ(its.size(), 3u);
+  for (const auto& i : its) EXPECT_TRUE(i.expired()) << "its code is still held";
+  EXPECT_TRUE(device.made().empty());
+  idle = true;
+  device.let_all();
+  EXPECT_TRUE(completes(*plain));
+  EXPECT_EQ(device.created, plain->size()) << "one was made for nobody";
+}
+
+TEST(Beside, WhoWaitsForAllGetsThemHoweverLongOthersDraw) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 2, nullptr, [] { return false; });
+  ASSERT_TRUE(set) << e;
+  std::atomic<bool> told{false};
+  set->settled([&](const std::string&) { told = true; });  // who only listens has nothing made
+  device.let_all();
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  EXPECT_FALSE(told);
+  EXPECT_TRUE(device.made().empty());
+  EXPECT_EQ(set->await_all(), "");
+  EXPECT_TRUE(completes(*set));
+  while (!told) std::this_thread::yield();
+  EXPECT_EQ(device.created, set->size());
+}
+
+TEST(Beside, WhatALaterFrameWillUseIsMadeBesideWhatOneWaitsFor) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [] { return false; });
+  ASSERT_TRUE(set) << e;
+  const std::vector<gpu::Pipeline*> all = some_of(*w.snapshot(), *set, 3);
+  std::promise<std::string> there;
+  set->first(std::span(all).first(1), [&](const std::string& refused) { there.set_value(refused); });
+  EXPECT_EQ(device.await_held(1).size(), 1u);
+  set->later(all);  // one of them is under way
+  EXPECT_EQ(device.await_held(3), (std::multiset<std::string>{all[0]->label(), all[1]->label(), all[2]->label()}));
+  // A frame that comes to one waits for that very creation.
+  std::promise<std::string> came;
+  set->first(std::span(all).last(1), [&](const std::string& refused) { came.set_value(refused); });
+  device.let({all[2]->label()});
+  EXPECT_EQ(came.get_future().get(), "");
+  device.let({all[0]->label(), all[1]->label()});
+  EXPECT_EQ(there.get_future().get(), "");
+  while (device.made().size() < 3) std::this_thread::yield();
+  EXPECT_EQ(device.created, 3u);
+  device.let_all();
+}
+
+TEST(Beside, NothingIsBegunForALaterFrameWhileAnEditsWaits) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  auto set = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [] { return false; });
+  ASSERT_TRUE(set) << e;
+  const std::vector<gpu::Pipeline*> all = some_of(*w.snapshot(), *set, 5);
+  const auto quiet = [] { std::this_thread::sleep_for(std::chrono::milliseconds(150)); };
+  std::promise<std::string> there;
+  set->first(std::span(all).first(1), [&](const std::string& refused) { there.set_value(refused); }, true);
+  EXPECT_EQ(device.await_held(1).size(), 1u);
+  set->later(std::span(all).subspan(1, 2));
+  quiet();
+  EXPECT_EQ(device.await_held(1), std::multiset<std::string>{all[0]->label()}) << "one is begun, and somebody sits there";
+  // Another frame's own are.
+  set->first(std::span(all).subspan(3, 1), [](const std::string&) {});
+  EXPECT_EQ(device.await_held(2), (std::multiset<std::string>{all[0]->label(), all[3]->label()}));
+  device.let({all[0]->label()});
+  EXPECT_EQ(there.get_future().get(), "");
+  EXPECT_EQ(device.await_held(3), (std::multiset<std::string>{all[1]->label(), all[2]->label(), all[3]->label()}));
+  device.let_all();
+  while (device.made().size() < 4) std::this_thread::yield();
+}
+
+// Nor after its set has gone, for the sets that share the makers.
+TEST(Beside, AnEditThatIsGoneHoldsNothingUp) {
+  World w;
+  HoldingDevice device(w.td->device());
+  std::string e;
+  const auto plain = Pipelines::begin(*w.snapshot(), device, nullptr, &e, 1, nullptr, [] { return false; });
+  ASSERT_TRUE(plain) << e;
+  Registry more(*w.snapshot());
+  fused(more, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}});
+  const auto registry = more.freeze();
+  auto own = Pipelines::begin(*registry, device, plain.get(), &e, 1);
+  ASSERT_TRUE(own) << e;
+  const std::vector<gpu::Pipeline*> one = some_of(*w.snapshot(), *plain, 1);
+  own->first(*own->of(*registry->fused_forms().at(0)), [](const std::string&) {}, true);
+  EXPECT_EQ(device.await_held(1).size(), 1u);
+  own.reset();
+  device.let_all();
+  plain->later(one);
+  while (!device.made().contains(one[0]->label())) std::this_thread::yield();
+}
+
 TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
   World w;
   const auto A = w.snapshot();
@@ -4524,7 +4706,7 @@ void check_late_report(LateReport test) {
   ASSERT_EQ(second.retry, overflow);
   ASSERT_FALSE(second.reject);
   if (overflow) {
-    ASSERT_EQ(second.count, 1u);
+    ASSERT_EQ(second.demands.size(), 1u);
     ASSERT_EQ(second.demands[0].second, demand);
   }
   const auto again = retry(*first.instance, outcomes, ctx);
@@ -5045,9 +5227,9 @@ TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
   ASSERT_EQ(u.judged.size(), 1u);
   const Verdict& v = out[0][u.judged[0].segment].verdict;
   EXPECT_TRUE(v.retry);
-  ASSERT_EQ(v.count, 5u);
+  ASSERT_EQ(v.demands.size(), 5u);
   std::set<std::uint64_t> demands;
-  for (std::size_t k = 0; k < v.count; ++k) demands.insert(v.demands[k].second);
+  for (const auto& [capacity, demand] : v.demands) demands.insert(demand);
   EXPECT_EQ(demands, (std::set<std::uint64_t>{100, 101, 102, 103, 104}));
   run.release();
 }
@@ -5090,7 +5272,7 @@ TEST(Judge, ADemandOutsideTheFragmentsCapacitiesIsTerminalNotARetry) {
     run.release();
     if (index == 0) {
       EXPECT_FALSE(v.stray) << where;
-      ASSERT_EQ(v.count, 1u) << where;
+      ASSERT_EQ(v.demands.size(), 1u) << where;
       EXPECT_EQ(v.demands[0].second, 300u) << where;
       EXPECT_TRUE(rt.instance) << where << ": " << rt.error;
       continue;
@@ -5098,7 +5280,7 @@ TEST(Judge, ADemandOutsideTheFragmentsCapacitiesIsTerminalNotARetry) {
     EXPECT_TRUE(v.stray) << where;
     EXPECT_EQ(v.stray_work, u.judged[0].work) << where;
     EXPECT_EQ(v.stray_capacity, 5u) << where;
-    EXPECT_EQ(v.count, 0u) << where << ": no demand is recorded for it";
+    EXPECT_EQ(v.demands.size(), 0u) << where << ": no demand is recorded for it";
     ASSERT_FALSE(rt.instance) << where;
     ASSERT_TRUE(rt.refusal) << where << ": " << rt.error;
     EXPECT_EQ(rt.refusal->kind, Refusal::Kind::Defect) << where;
@@ -5109,27 +5291,28 @@ TEST(Judge, ADemandOutsideTheFragmentsCapacitiesIsTerminalNotARetry) {
   }
 }
 
-// A judge's fixed storage holds kMax distinct capacities. On a fragment of eight, a judge reporting indices 0 to 7 and
-// then 8 fills it before 8 arrives: 8 is kept as dropped, never lost, and the verdict treats it as outside the
-// capacities: the frame is withheld and the retry refuses it by name, typed Defect, with the eight demands recorded.
+// A judge's fixed storage holds kMax distinct capacities. On a fragment of so many, a judge reporting each and then
+// one more fills it before that arrives: it is kept as dropped, never lost, and the verdict treats it as outside the
+// capacities: the frame is withheld and the retry refuses it by name, typed Defect, with all the demands recorded.
 TEST(Judge, AnIndexPastTheJudgesStorageIsKeptAndIsTerminal) {
+  constexpr std::uint32_t kAll = kMaxCapacitiesPerFragment;
   {
     Judgement j;
-    for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
-    j.overflowed(8, 999);
-    j.overflowed(9, 999);
-    EXPECT_EQ(j.count, 8u);
-    EXPECT_EQ(j.dropped, std::optional<std::uint32_t>(8)) << "the first dropped index";
+    for (std::uint32_t c = 0; c < kAll; ++c) j.overflowed(c, 100 + c);
+    j.overflowed(kAll, 999);
+    j.overflowed(kAll + 1, 999);
+    EXPECT_EQ(j.count, kAll);
+    EXPECT_EQ(j.dropped, std::optional<std::uint32_t>(kAll)) << "the first dropped index";
     EXPECT_FALSE(j.fits());
   }
   ExecOptions o;
   o.replace = [](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.tint") return std::nullopt;
-    Implementation i = many_capacities(8, 1);
+    Implementation i = many_capacities(kAll, 1);
     i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) {
       Judgement j;
-      for (std::uint32_t c = 0; c < 8; ++c) j.overflowed(c, 100 + c);
-      j.overflowed(8, 999);
+      for (std::uint32_t c = 0; c < kAll; ++c) j.overflowed(c, 100 + c);
+      j.overflowed(kAll, 999);
       return j;
     };
     return i;
@@ -5151,16 +5334,16 @@ TEST(Judge, AnIndexPastTheJudgesStorageIsKeptAndIsTerminal) {
   ASSERT_EQ(u.judged.size(), 1u);
   const Verdict& v = out[0][u.judged[0].segment].verdict;
   EXPECT_TRUE(v.retry);
-  EXPECT_EQ(v.count, 8u);
+  EXPECT_EQ(v.demands.size(), kAll);
   EXPECT_TRUE(v.stray);
-  EXPECT_EQ(v.stray_capacity, 8u);
+  EXPECT_EQ(v.stray_capacity, kAll);
   const Instantiated rt = retry(*in.instance, out, ctx);
   run.release();
   ASSERT_FALSE(rt.instance);
   ASSERT_TRUE(rt.refusal) << rt.error;
   EXPECT_EQ(rt.refusal->kind, Refusal::Kind::Defect);
   EXPECT_EQ(rt.refusal->node, node_of(p, "t.tint"));
-  EXPECT_NE(rt.error.find("capacity index 8, and its fragment declares 8"), std::string::npos) << rt.error;
+  EXPECT_NE(rt.error.find("capacity index " + std::to_string(kAll) + ", and its fragment declares " + std::to_string(kAll)), std::string::npos) << rt.error;
 }
 
 // Provenance is per index: a fragment of four capacities, c1 demanded this frame (7) and c2 known from history alone
@@ -5259,9 +5442,9 @@ TEST(Judge, AJudgeFillingItsStorageWithValidIndicesRetriesAsUsual) {
   const Verdict& v = out[0][u.judged[0].segment].verdict;
   EXPECT_TRUE(v.retry);
   EXPECT_FALSE(v.stray);
-  ASSERT_EQ(v.count, 8u);
+  ASSERT_EQ(v.demands.size(), 8u);
   std::set<std::uint64_t> demands;
-  for (std::size_t k = 0; k < v.count; ++k) demands.insert(v.demands[k].second);
+  for (const auto& [capacity, demand] : v.demands) demands.insert(demand);
   EXPECT_EQ(demands, (std::set<std::uint64_t>{100, 101, 102, 999, 104, 105, 106, 107}));
   const Instantiated rt = retry(*in.instance, out, ctx);
   run.release();
@@ -5787,21 +5970,24 @@ TEST(Judge, EveryGraphTheRepositoryBuildsIsWellInsideTheJudgesLimits) {
         const Instantiated in = instantiate(ctx);
         ASSERT_TRUE(in.instance) << c.name << ": " << in.error;
         const LimitCounts n = limit_counts(*in.instance);
+        for (const Unit& u : in.instance->units)  // each report has the place of its own capacity in its segment's list
+          for (const JudgedSegment& j : u.judged)
+            for (std::size_t k = 0; k < j.places.size(); ++k)
+              EXPECT_EQ(u.reported.at(j.segment).at(j.places[k]), in.instance->works[j.work].capacities.at(k)) << c.name;
         row = {std::max(row.readbacks, n.readbacks), std::max(row.fragment_caps, n.fragment_caps),
                std::max(row.segment_caps, n.segment_caps)};
       }
       if (cls == DeviceClass::VulkanCore)
         std::printf("judge limits | %-60s | readbacks/point %zu of %zu | capacities/fragment %zu of %zu | "
-                    "capacities/segment %zu of %zu\n",
+                    "capacities/segment %zu\n",
                     c.name.c_str(), row.readbacks, kMaxReadbacksPerPoint, row.fragment_caps, kMaxCapacitiesPerFragment,
-                    row.segment_caps, kMaxCapacitiesPerSegment);
+                    row.segment_caps);
       most = {std::max(most.readbacks, row.readbacks), std::max(most.fragment_caps, row.fragment_caps),
               std::max(most.segment_caps, row.segment_caps)};
     }
   // The ruling: where a real graph comes within 2 of a limit, the storage is raised rather than the graph refused.
   EXPECT_LT(most.readbacks + 2, kMaxReadbacksPerPoint);
   EXPECT_LT(most.fragment_caps + 2, kMaxCapacitiesPerFragment);
-  EXPECT_LT(most.segment_caps + 2, kMaxCapacitiesPerSegment);
 }
 
 // The slot keys' room (instance.h, above SlotSite): no key is 0 or all ones (the layer's reserved whole-frame growth
@@ -6918,6 +7104,8 @@ struct PassModel {
   std::map<std::uint64_t, ModelWords> frame;  // by slot key: what a retry of the last run may carry
   /// By slot key: each Readback root a run completed, as its owner holds it in its segment's hook (it is not kept).
   std::map<std::uint64_t, ModelWords> held;
+  /// By (product, component, part): each piece a run without a cutoff wrote for the store.
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, ModelWords> stored;
   std::uint32_t runs = 0;
   std::vector<std::string> misses;  // the labels of carried slots the frame did not hold
 
@@ -7001,6 +7189,9 @@ struct PassModel {
       if (site.role == SlotSite::Role::Product && !site.shadow && plan->products[site.index].root &&
           g.slots[s].memory == gpu::Memory::Readback && !g.slots[s].kept && site.last_segment >= 0 && before)
         held[g.slots[s].key] = mem[s];
+      if (site.role == SlotSite::Role::Product && !cutoff && std::ranges::find(u.products, site.index) != u.products.end() &&
+          g.slots[s].own == gpu::Ownership::SharedDerived)
+        stored[{site.index, site.component, site.part}] = mem[s];
       if (g.slots[s].kept && before) frame[g.slots[s].key] = std::move(mem[s]);
     }
   }
@@ -7076,6 +7267,7 @@ struct Successive {
   /// Per piece attempt `from` kept of a product asked to be followed (go): its slot's declaration there.
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, gpu::SlotDecl> kept_first;
   std::string error;
+  std::function<void(std::size_t)> next;  // before attempt a's retry
 
   explicit Successive(bool ids) {
     pr = w.preset({}, kSteps);
@@ -7163,6 +7355,7 @@ struct Successive {
       ASSERT_TRUE(cutoff(out[0])) << "attempt " << a + 1 << " fit";
       ASSERT_EQ(*cutoff(out[0]), hit->segment);
       attempts.back().cutoff = hit->segment;
+      if (next) next(a);
       made.push_back(retry(in, out, ctx));
     }
   }
@@ -7274,6 +7467,103 @@ struct Successive {
   }
 };
 
+// A product named alone (InstanceContext::only) over a chain of three judged inputs, the first and the third stored and the
+// second the frame's own: all are made in one unit with one verdict, so where a stage overflows, the later ones, made from
+// what it left, say nothing of their own demands. Each attempt learns one more, and the one that completes stores the bytes
+// that the frame's own instance stores.
+TEST(Successive, APackOverAChainLearnsOneDemandPerAttemptAndEndsWithTheFramesBytes) {
+  constexpr std::array<std::uint32_t, 3> kDemand = {700, 900, 1100};  // of 256
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+    SCOPED_TRACE(gpu::className(cls));
+    World w(false, cls);
+    const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.pool", seed(2)}, {"t.pool_shared", seed(3)},
+                                          {"t.tint_shared", tint(0.3f)}, {"t.tint", tint(0.6f)}});
+    const ResolvedPreset pr = w.preset();
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    std::array<std::uint32_t, 3> stage{};
+    std::uint32_t named = ~0u;
+    for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
+      const std::string& kind = p.plan->nodes[v].shape.kind;
+      if (kind.starts_with("t.pool")) stage[g.nodes()[p.canonical.graph_node[v]].params[0].u - 1] = v;
+      if (kind == "t.tint_shared") named = *p.plan->nodes[v].main;
+    }
+    const std::uint32_t first = *p.plan->nodes[stage[0]].main, third = *p.plan->nodes[stage[2]].main;
+
+    // Runs an instance and its retries, each stage's counter as a GPU would leave it: its demand where every stage before
+    // it fit, and nothing where it was made from what an overflow left. The attempts, and what the last one stored.
+    const auto through = [&](std::vector<std::uint32_t> only) -> std::pair<std::uint32_t, PassModel> {
+      LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+      res.own_unit = [](const ProductRequest&) { return false; };
+      InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+      ctx.only = std::move(only);
+      Runner run(*w.td);
+      PassModel model;
+      model.plan = &*p.plan;
+      std::deque<Instantiated> made;
+      made.push_back(instantiate(ctx));
+      for (std::uint32_t attempts = 1; attempts <= 8; ++attempts) {
+        SCOPED_TRACE("attempt " + std::to_string(attempts));
+        const Instantiated& cur = made.back();
+        EXPECT_TRUE(cur.instance) << cur.error;
+        if (!cur.instance) break;
+        const Instance& in = *cur.instance;
+        EXPECT_EQ(in.only, ctx.only.empty() ? std::nullopt : std::optional(ctx.only));
+        EXPECT_EQ(in.units.size(), 1u) << in.print();
+        EXPECT_EQ(in.units[0].graph.segments.size(), 1u) << "one verdict";
+        EXPECT_EQ(in.units[0].judged.size(), 3u);
+        // The first and the third are of one kind, so of one capacity, whose demand the third raises again.
+        EXPECT_EQ(in.demands.size(), std::min(attempts - 1, 2u));
+        run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
+          bool whole = true;
+          for (const std::uint32_t v : stage)
+            for (const JudgedSegment& j : in.units[ui].judged) {
+              if (j.segment != seg || in.works[j.work].node != v) continue;
+              gpu::BumpCounterWords c;
+              c.capacity = std::uint32_t(in.works[j.work].sizes.slots[1] / 4);
+              c.used = whole ? kDemand[std::size_t(std::ranges::find(stage, v) - stage.begin())] : 0;
+              whole = whole && c.used <= c.capacity;
+              run.words(rec, j.readbacks[0], c);
+            }
+        };
+        std::string e;
+        const std::vector<UnitOutcome> out = run.run(in, ctx, &e);
+        EXPECT_EQ(out.size(), 1u) << e;
+        if (out.size() != 1) break;
+        const std::optional<std::uint32_t> cut = cutoff(out[0]);
+        model.execute(in, 0, cut);
+        if (!cut) {
+          run.release();
+          EXPECT_TRUE(model.misses.empty());
+          return {attempts, std::move(model)};
+        }
+        for (const std::uint32_t q : {first, third, named}) {
+          const auto x = res.find(in.answers[q].key);
+          EXPECT_FALSE(x && x->state() == gpu::ProductState::Complete) << "a unit that failed stores nothing";
+        }
+        made.push_back(retry(in, out, ctx));
+      }
+      run.release();
+      ADD_FAILURE() << "it did not end";
+      return {0, std::move(model)};
+    };
+    const auto [frame_took, frame] = through({});
+    const auto [pack_took, pack] = through({named});
+    EXPECT_EQ(frame_took, 4u) << "each demand is learned by an attempt of its own, and the fourth completes";
+    EXPECT_EQ(pack_took, 4u);
+    std::set<std::uint32_t> products;
+    for (const auto& [piece, words] : pack.stored) {
+      products.insert(std::get<0>(piece));
+      ASSERT_TRUE(frame.stored.contains(piece));
+      EXPECT_FALSE(words.empty());
+      EXPECT_EQ(words, frame.stored.at(piece)) << "product " << std::get<0>(piece);
+    }
+    EXPECT_EQ(products, (std::set<std::uint32_t>{first, third, named}));
+    EXPECT_EQ(pack.stored.size(), frame.stored.size());
+    EXPECT_EQ(w.td->device().errorCount(), 0u);
+  }
+}
+
 /// Two overflows of the view at one step, its node pool and then its store: the second retry carries every view before
 /// the step, which the first retry carried, as the first did. The fold reads four of a view's five pieces, so the
 /// first retry's unit holds the depth only by the carry rule (a product carried and referenced is slotted whole).
@@ -7326,6 +7616,31 @@ TEST(Successive, TwoOverflowsAtDifferentStepsCarryWhatEachRetryHeld) {
     for (std::uint32_t q : mark) ASSERT_NO_FATAL_FAILURE(s.same_bytes(q));
     ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
   }
+}
+
+/// A frame that keeps nothing for a retry (InstanceContext::keep_roots_only) draws every view again after an overflow, to
+/// the same bytes. Each attempt goes by its own: kept from the first retry on, the second carries what that one held; and
+/// one that keeps no more of its own still hands on what it was carried.
+TEST(Successive, AFrameThatKeepsItsRootsAloneIsMadeAgainWhole) {
+  for (const bool ids : {false, true})  // with ids roots, which stay
+    for (const auto& [first, later, views] : {std::tuple{true, true, std::vector<std::uint32_t>{8, 8, 8}}, {true, false, {8, 8, 2}}, {false, true, {8, 5, 5}}}) {
+      SCOPED_TRACE(::testing::Message() << (ids ? "ids, " : "") << "the first " << first << ", the later " << later);
+      Successive s(ids);
+      s.ctx.keep_roots_only = first;
+      s.next = [&, later = later](std::size_t) { s.ctx.keep_roots_only = later; };
+      ASSERT_NO_FATAL_FAILURE(s.go({{3, false}, {6, true}}, {}));
+      EXPECT_EQ(s.views_per_attempt(), views);
+      ASSERT_NO_FATAL_FAILURE(s.same_root_bytes());
+      if (!first) continue;
+      const Unit& u = s.made[0].instance->units[0];
+      std::size_t kept = 0;
+      for (std::uint32_t k = 0; k < u.slots.size(); ++k)
+        if (u.graph.slots[k].kept) {
+          ++kept;
+          EXPECT_TRUE(s.p.plan->products[u.slots[k].index].root) << u.labels.slots[k];
+        }
+      EXPECT_EQ(kept > 0, ids);
+    }
 }
 
 /// The negative control: a product carried into the unit that is neither a root nor read there gets no slot, so the
@@ -7770,47 +8085,267 @@ TEST(HostedProducts, OneInARetryWhoseFrameCompletedHasAUnitOfItsOwn) {
   EXPECT_EQ(quiet.print(), same.instance->print());
 }
 
-// A hosting unit is one segment however many judged points it holds, and its verdict holds sixteen capacities: a frame
-// whose works can report more has a unit for each product, with a verdict each.
-TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreInUnitsOfTheirOwn) {
+// A hosting unit is one segment however many judged points it holds, and one verdict: of hundreds of parts, each with a
+// capacity of its own, in one attempt.
+struct ManyParts {
   World w;
-  std::vector<std::pair<std::string, Params>> mids;
-  for (std::uint32_t k = 0; k <= kMaxCapacitiesPerSegment; ++k) {
-    NodeKind kind = *w.snapshot()->kind("t.pool_shared");
-    Implementation i = *w.snapshot()->implementation("t.pool_shared", "t.pool_shared");
-    kind.id = i.kind = i.id = "t.pool_shared." + std::to_string(k);
-    ASSERT_TRUE(w.r.add_kind(kind));
-    add(w.r, i);
-    line(w.r, kind.id, {kind.id});
-    mids.push_back({kind.id, seed(k)});
-  }
-  const ResolvedPreset pr = w.preset();
-  for (const std::size_t pools : {kMaxCapacitiesPerSegment, kMaxCapacitiesPerSegment + 1}) {
-    SCOPED_TRACE(pools);
-    const Graph g = chain(*w.snapshot(), {mids.begin(), mids.begin() + std::ptrdiff_t(pools)});
-    const Planned p = plan_of(g, pr, w.r);
-    ASSERT_TRUE(p.plan) << p.error;
-    FixedResolver res(w.td->device(), Answer::Publish);
-    const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
-    const Instantiated separate = instantiate(ctx);
-    ASSERT_TRUE(separate.instance) << separate.error;
-    EXPECT_EQ(separate.instance->units.size(), pools + 1);
+  ResolvedPreset pr = w.preset();
+  Graph g;
+  Planned p;
+  FixedResolver res{w.td->device(), Answer::Publish};
+  InstanceContext ctx;
+  static constexpr std::uint32_t kLoose = 128;  // a part that used less is one that made again would be smaller
+
+  ManyParts(std::uint32_t structures, std::uint32_t views, bool own = true) {  // `own`: capacities of each structure's own
+    const auto kind_of = [&](const std::string& id, bool of_node) {
+      NodeKind kind = *w.snapshot()->kind("t.pool_shared");
+      Implementation i = *w.snapshot()->implementation("t.pool_shared", "t.pool_shared");
+      kind.id = i.kind = i.id = id;
+      i.exec.plan = [plan = i.exec.plan, of_node](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = plan(s, c);
+        f.node_capacities = of_node;
+        return f;
+      };
+      i.exec.judge = [judge = i.exec.judge](std::uint32_t point, std::span<const std::span<const std::byte>> words) {
+        Judgement j = judge(point, words);
+        gpu::BumpCounterWords c;
+        std::memcpy(&c, words[0].data(), sizeof c);
+        if (j.fits()) c.used < kLoose ? j.smaller(0, c.used) : j.needed(0, c.used);
+        return j;
+      };
+      if (!w.r.add_kind(kind)) throw std::runtime_error(id);
+      add(w.r, i);
+      line(w.r, id, {id});
+    };
+    kind_of("t.structure", own);
+    for (std::uint32_t k = 0; k < views; ++k) kind_of("t.view." + std::to_string(k), false);
+    pr = w.preset();
+    GraphBuilder b(*w.snapshot());
+    const NodeRef f = b.add("t.fill", den1());
+    std::vector<Input> made;
+    for (std::uint32_t k = 0; k < structures + views; ++k)
+      made.push_back(Input::of(b.add(k < structures ? "t.structure" : "t.view." + std::to_string(k - structures), seed(k), {{Input::of(f)}})));
+    const NodeRef picture = b.add("t.stack", {}, {made});
+    b.picture(picture);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(picture)}}));
+    g = built(b.build());
+    p = plan_of(g, pr, w.r);
+    if (!p.plan) throw std::runtime_error(p.error);
     res.own_unit = [](const ProductRequest&) { return false; };
-    const Instantiated in = instantiate(ctx);
-    if (pools <= kMaxCapacitiesPerSegment) {
-      ASSERT_TRUE(in.instance) << in.error;
-      ASSERT_EQ(in.instance->units.size(), 1u);
-      const Unit& u = in.instance->units[0];
-      EXPECT_EQ(u.graph.segments.size(), 1u);
-      EXPECT_EQ(u.judged.size(), pools);
-      EXPECT_EQ(check_unit(u, w.cls), "");
-      continue;
-    }
-    ASSERT_TRUE(in.instance) << in.error;
-    EXPECT_EQ(in.instance->units.size(), pools + 1);
-    EXPECT_EQ(in.instance->reports.size(), pools);
-    for (const std::string& r : in.instance->reports) EXPECT_NE(r.find("could report 17 capacities"), std::string::npos) << r;
+    ctx = w.context(g, p.canonical, *p.plan, pr, res);
   }
+  std::uint32_t seed_of(const Instance& in, const JudgedSegment& j) const { return in.works[j.work].nodes.front()->params.at(0).u; }
+};
+
+TEST(HostedProducts, AFrameHostsHoweverManyCapacitiesItsPartsHave) {
+  for (const auto& [structures, views] : {std::pair{60u, 8u}, {100u, 8u}, {0u, 65u}}) {
+    SCOPED_TRACE(::testing::Message() << structures << " structures, " << views << " views");
+    ManyParts m(structures, views);
+    const Instantiated in = instantiate(m.ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_EQ(in.instance->units.size(), 1u);
+    const Unit& u = in.instance->units[0];
+    EXPECT_EQ(u.graph.segments.size(), 1u);
+    EXPECT_EQ(u.products.size(), structures + views);
+    EXPECT_EQ(u.judged.size(), structures + views);
+    EXPECT_EQ(u.reported.at(0).size(), structures + views);
+    EXPECT_EQ(check_unit(u, m.w.cls), "");
+    EXPECT_TRUE(in.instance->reports.empty());
+  }
+}
+
+// Parts of one capacity: the largest of their demands is what a retry needs, whichever of them asks for it.
+TEST(HostedProducts, AVerdictTellsTheLargestDemandOfACapacity) {
+  ManyParts m(3, 0, false);
+  const Instantiated in = instantiate(m.ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.at(0);
+  ASSERT_EQ(u.reported.at(0).size(), 1u);
+  Runner run(*m.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t, gpu::Recording& rec) {
+    for (const JudgedSegment& j : u.judged) run.words(rec, j.readbacks[0], over(std::array{500u, 900u, 700u}[m.seed_of(*in.instance, j)], 0));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, m.ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(out[0][0].verdict.demands.size(), 1u);
+  EXPECT_EQ(out[0][0].verdict.demands[0].second, 900u);
+  run.release();
+}
+
+TEST(HostedProducts, OneVerdictHoldsTheDemandsOfHundredsOfParts) {
+  constexpr std::uint32_t kParts = 350;
+  // How many overflow, from the last one back: all of them, more than a byte counts; and the last alone.
+  for (const std::uint32_t over_of : {kParts, 256u, 1u}) {
+    SCOPED_TRACE(::testing::Message() << over_of << " of " << kParts << " overflow");
+    ManyParts m(kParts, 0);
+    const Instantiated in = instantiate(m.ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_EQ(in.instance->units.size(), 1u);
+    const Unit& u = in.instance->units[0];
+    ASSERT_EQ(u.graph.segments.size(), 1u);
+    const auto demand = [](std::uint32_t part) { return 300u + part; };  // of 256
+    const auto fails = [&](std::uint32_t part) { return part >= kParts - over_of; };
+    Runner run(*m.w.td);
+    run.before = [&](std::uint32_t, std::uint32_t, gpu::Recording& rec) {
+      for (const JudgedSegment& j : u.judged) {
+        gpu::BumpCounterWords c;
+        c.capacity = 256, c.used = fails(m.seed_of(*in.instance, j)) ? demand(m.seed_of(*in.instance, j)) : 200;
+        run.words(rec, j.readbacks[0], c);
+      }
+    };
+    run.hook = [&](std::uint32_t unit, std::uint32_t segment, gpu::Recording& rec) {
+      Verdict v = room(u, segment);
+      const auto *const demands = v.demands.data(), *const needs = v.needs.data();
+      using Clock = std::chrono::steady_clock;
+      double best = 1e9;
+      for (int lap = 0; lap < 50; ++lap) {
+        const auto from = Clock::now();
+        judge(*in.instance, unit, segment, rec, v);
+        best = std::min(best, std::chrono::duration<double, std::micro>(Clock::now() - from).count());
+        EXPECT_TRUE(v.demands.data() == demands && v.needs.data() == needs) << "it stays in the room it was given";
+      }
+      std::printf("[ verdict ] %u judged works, %u over: %.1f us\n", kParts, over_of, best);
+    };
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*in.instance, m.ctx, &e);
+    ASSERT_EQ(out.size(), 1u) << e;
+    const Verdict& v = out[0][0].verdict;
+    EXPECT_TRUE(v.retry && v.reject);
+    EXPECT_TRUE(v.needs.empty()) << "what held says nothing where the frame is made again";
+    std::map<std::uint32_t, std::uint64_t> told;
+    for (const auto& [capacity, most] : v.demands) EXPECT_TRUE(told.emplace(capacity, most).second);
+    EXPECT_EQ(told.size(), over_of);
+    for (const JudgedSegment& j : u.judged) {
+      const std::uint32_t part = m.seed_of(*in.instance, j), capacity = in.instance->works[j.work].capacities.at(0);
+      EXPECT_EQ(told.contains(capacity) ? told.at(capacity) : 0, fails(part) ? demand(part) : 0) << part;
+    }
+    // One retry, sized by all of them.
+    const Instantiated rt = retry(*in.instance, out, m.ctx);
+    ASSERT_TRUE(rt.instance) << rt.error;
+    EXPECT_EQ(rt.instance->demands.size(), over_of);
+    run.before = nullptr, run.hook = nullptr;
+    const std::vector<UnitOutcome> again = run.run(*rt.instance, m.ctx, &e);
+    ASSERT_EQ(again.size(), 1u) << e;
+    EXPECT_EQ(all_completed(again), "");
+    EXPECT_EQ(again[0][0].verdict.needs.size(), kParts) << "of one that fits, each is told";
+    run.release();
+    // What it stores is what units of their own store at those sizes, and its picture that of a frame that keeps them.
+    PassModel hosted, apart, kept;
+    hosted.plan = apart.plan = kept.plan = &*m.p.plan;
+    hosted.execute(*in.instance, 0, 0), hosted.execute(*rt.instance, 0);
+    m.ctx.demands = rt.instance->demands;
+    m.res.own_unit = [](const ProductRequest&) { return true; };
+    const Instantiated separate = instantiate(m.ctx);
+    ASSERT_TRUE(separate.instance) << separate.error;
+    ASSERT_EQ(separate.instance->units.size(), kParts + 1);
+    for (std::uint32_t k = 0; k < kParts; ++k) apart.execute(*separate.instance, k);
+    m.res.answer = Answer::Keep;
+    const Instantiated own = instantiate(m.ctx);
+    ASSERT_TRUE(own.instance) << own.error;
+    kept.execute(*own.instance, 0);
+    EXPECT_EQ(hosted.stored.size(), kParts);
+    EXPECT_TRUE(hosted.stored == apart.stored);
+    EXPECT_FALSE(hosted.held.empty());
+    EXPECT_TRUE(hosted.held == kept.held);
+  }
+}
+
+// A product that is right, and that its judge finds to be larger than it has to be, sends nothing round again. The verdict
+// names it for whoever stores it, and only then; and where its unit is made again for another part, it is made so too.
+TEST(HostedProducts, AProductLargerThanItHasToBeIsNamedAndMakesNothingAgain) {
+  constexpr std::uint32_t kParts = 4;
+  const std::array<std::uint32_t, kParts> used = {200, 100, 90, 210};  // of 256; the second and the third would be smaller
+  for (const bool own : {false, true})  // hosted by the frame's unit, and in units of their own
+    for (const Answer answer : {Answer::Publish, Answer::Keep})
+      for (const bool fails : {false, true}) {  // the last part, of one unit
+        if (fails && own) continue;
+        SCOPED_TRACE(::testing::Message() << (own ? "own units, " : "one unit, ") << name(answer) << (fails ? ", one overflows" : ""));
+        ManyParts m(kParts, 0);
+        m.res.answer = answer;
+        m.res.own_unit = [=](const ProductRequest&) { return own; };
+        const Instantiated in = instantiate(m.ctx);
+        ASSERT_TRUE(in.instance) << in.error;
+        const bool stored = answer == Answer::Publish;
+        ASSERT_EQ(in.instance->units.size(), own && stored ? kParts + 1 : 1u);
+        Runner run(*m.w.td);
+        run.before = [&](std::uint32_t ui, std::uint32_t segment, gpu::Recording& rec) {
+          for (const JudgedSegment& j : in.instance->units[ui].judged) {
+            const std::uint32_t part = m.seed_of(*in.instance, j);
+            gpu::BumpCounterWords c;
+            c.capacity = 256, c.used = fails && part == 3 ? 700 : used[part];
+            if (j.segment == segment) run.words(rec, j.readbacks[0], c);
+          }
+        };
+        run.hook = [&](std::uint32_t ui, std::uint32_t segment, gpu::Recording& rec) {
+          Verdict v = room(in.instance->units[ui], segment);
+          const auto* const smaller = v.smaller.data();
+          for (int lap = 0; lap < 3; ++lap) judge(*in.instance, ui, segment, rec, v);
+          EXPECT_TRUE(v.smaller.data() == smaller) << "it stays in the room it was given";
+        };
+        std::string e;
+        const std::vector<UnitOutcome> out = run.run(*in.instance, m.ctx, &e);
+        ASSERT_EQ(out.size(), in.instance->units.size()) << e;
+        std::map<std::uint32_t, std::uint64_t> told;  // by the part's seed
+        std::size_t needs = 0;
+        for (std::uint32_t ui = 0; ui < out.size(); ++ui)
+          for (const SegmentOutcome& s : out[ui]) {
+            needs += s.verdict.needs.size();
+            for (const Verdict::Smaller& x : s.verdict.smaller) {
+              const std::vector<std::uint32_t>& works = in.instance->units[ui].works;
+              const auto w = std::ranges::find(works, x.product, [&](std::uint32_t k) { return *m.p.plan->nodes[in.instance->works[k].node].main; });
+              ASSERT_NE(w, works.end());
+              EXPECT_EQ(in.instance->works[*w].capacities.at(0), x.capacity);
+              EXPECT_TRUE(told.emplace(in.instance->works[*w].nodes.front()->params.at(0).u, x.demand).second);
+            }
+          }
+        EXPECT_EQ(told, stored ? (std::map<std::uint32_t, std::uint64_t>{{1, 100}, {2, 90}}) : (std::map<std::uint32_t, std::uint64_t>{}));
+        if (!fails) {
+          EXPECT_EQ(all_completed(out), "");
+          for (const UnitOutcome& u : out) {
+            EXPECT_FALSE(cutoff(u));
+            for (const SegmentOutcome& s : u) EXPECT_FALSE(s.verdict.retry || s.verdict.reject);
+          }
+          EXPECT_EQ(needs, kParts) << "each part's need, a smaller one's too";
+          run.release();
+          continue;
+        }
+        const Instantiated rt = retry(*in.instance, out, m.ctx);
+        ASSERT_TRUE(rt.instance) << rt.error;
+        std::map<std::uint32_t, std::uint64_t> made;
+        for (const Unit& u : rt.instance->units)
+          for (const std::uint32_t k : u.works)
+            if (const Work& w = rt.instance->works[k]; !w.fragment->judged.empty()) made[w.nodes.front()->params.at(0).u] = w.sizes.slots.at(1) / 4;
+        EXPECT_EQ(made.at(3), 700u);
+        if (stored) EXPECT_EQ(made, (std::map<std::uint32_t, std::uint64_t>{{0, 256}, {1, 100}, {2, 90}, {3, 700}}));
+        run.release();
+      }
+}
+
+// A capacity that several nodes share is sized for all of them: that one's product would be smaller says nothing of the
+// others, so a retry for another reason leaves it alone.
+TEST(HostedProducts, AProductThatWouldBeSmallerDoesNotSizeWhatOthersNeed) {
+  ManyParts m(2, 1, false);  // two of one capacity, and one of another
+  const Instantiated in = instantiate(m.ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.at(0);
+  Runner run(*m.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t, gpu::Recording& rec) {
+    for (const JudgedSegment& j : u.judged) {
+      gpu::BumpCounterWords c;
+      c.capacity = 256, c.used = std::array{250u, 90u, 700u}[m.seed_of(*in.instance, j)];
+      run.words(rec, j.readbacks[0], c);
+    }
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, m.ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_EQ(out[0][0].verdict.smaller.size(), 1u);
+  const Instantiated rt = retry(*in.instance, out, m.ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(rt.instance->demands.size(), 1u);
+  EXPECT_EQ(rt.instance->demands.begin()->second, 700u);
+  run.release();
 }
 
 // A reader may update an input it is handed in place, which a kept product allows. One published is every reader's: the

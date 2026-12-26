@@ -44,14 +44,15 @@ struct ShaderPrep {
   std::uint32_t node = 0;
   /// The call but for what the scene animates: its values, its reach, and what its textures' shaders make.
   ShaderCall fixed;
-  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`.
+  /// The numbers of its fields in order: `size` of them from the ShaderElement of `node`, its component `from` on.
   struct Value {
     std::uint32_t node = 0;
+    std::uint8_t from = 0;
     S::ShaderFieldType type = S::ShaderFieldType::Float;
     std::uint8_t size = 1;
     bool held = false;  // to [low, high]
     double low = 0, high = 0;
-    enum From : std::uint8_t { Scene, Way, Light, Rest } from = Scene;  // or what whoever asks a Matter states of the body (Stated)
+    enum Whose : std::uint8_t { Scene, Way, Light, Rest } whose = Scene;  // or what whoever asks a Matter states of the body (Stated)
     std::uint8_t row = 0;  // of Rest
   };
   std::vector<Value> values;

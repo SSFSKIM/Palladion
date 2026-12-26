@@ -62,15 +62,22 @@
 # 66: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 # 67: a painted surface: ShaderPoint.PaintedSurface, Shader.lamps, BakedShader.lamps.
-# 68 (the number is given at the merge): 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+# 68: a node worked out at the opening of the film's frame (Node.at_opening).
+# 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
+#     of its own (Table.sample_time).
+# 70: 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
 #     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
-# 69 (the number is given at the merge): what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
+#     And where the edges of what moves in 3D are developed place by place: PresetSettings.moving_places (preset.fbs).
+# 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
 #     high and detail.
-# 70 (the number is given at the merge): solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
-# 71 (the number is given at the merge): what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
+# 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
+# 73: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
+#     BakedTrackData.first and jumps.
+# 74: clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
+# 75 (the number is given at the merge): what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
 #     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
 #     and InsideShare with its image, SurfaceMapKind.Inside.
-version = 71
-fingerprint = "c6c2fd45b005d369ed29cb6c73021d736076a4d25691c9673d71010c7d31a42c"
+version = 75
+fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"

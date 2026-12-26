@@ -304,8 +304,10 @@ std::pair<std::vector<Marks>, double> marks_of(const scene::FrameDescription& d,
     V3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
     if (c->shader) lo = {c->low[0], c->low[1], c->low[2]}, hi = {c->high[0], c->high[1], c->high[2]};
     else
-      for (const auto& b : c->cloud->balls)
-        for (std::size_t j = 0; j < 3; ++j) lo[j] = std::min(lo[j], double(b.at[j]) - b.radius), hi[j] = std::max(hi[j], double(b.at[j]) + b.radius);
+      for (const auto& b : c->cloud->balls) {
+        const auto [wide, high] = c->cloud->reach(b);
+        for (std::size_t j = 0; j < 3; ++j) lo[j] = std::min(lo[j], b.at[j] - (j == 2 ? high : wide)), hi[j] = std::max(hi[j], b.at[j] + (j == 2 ? high : wide));
+      }
     for (std::size_t i = 0; i < 8; ++i) k.at[i] = {i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]};
     out.push_back(k), size = std::max(size, length((hi[0] - lo[0]) * m.x + (hi[1] - lo[1]) * m.y + (hi[2] - lo[2]) * m.z));
   }
@@ -483,6 +485,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   a.step = step, a.wide = by.wide;
   a.domain = of.front()->domain, a.divide = 4;
   if (of.front()->shader) a.shader = of.front();
+  else a.shown = of.front()->shape[1], a.clouds.assign(of.begin(), of.end());
   for (const Density* c : of) a.divide = std::min(a.divide, std::clamp(U(c->shape[0]), 1u, 4u));
   a.width = (p.width + a.divide - 1) / a.divide, a.height = (p.height + a.divide - 1) / a.divide;
   a.across = (a.width + kBodySide - 1) / kBodySide, a.tiles = a.across * ((a.height + kBodySide - 1) / kBodySide);
@@ -511,7 +514,8 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
       continue;
     }
     for (const auto& ball : c.cloud->balls) {
-      const Map b{ball.radius * m.x, ball.radius * m.y, ball.radius * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at};
+      const auto [wide, high] = c.cloud->reach(ball);
+      const Map b{wide * m.x, wide * m.y, high * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at};
       const double s = dot(ahead, b.at - e.eye), reach = std::hypot(dot(ahead, b.x), dot(ahead, b.y), dot(ahead, b.z));
       Box box;
       ball_bounds(b, e, box);
@@ -520,7 +524,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
       shows(box);
     }
   }
-  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(everywhere ? near : std::max(near, 1e-5 * double(a.far)));
+  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(everywhere ? near : std::max(near < INFINITY ? near : 0, 1e-5 * double(a.far)));
   // A tile of the body's covers `divide` halves of the air's.
   const U down = a.tiles / a.across;
   std::vector<bool> walked(a.tiles);
@@ -532,9 +536,10 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
         for (U i = px(x) / abi::kAirTile; i <= std::min((px(x + 1) - 1) / abi::kAirTile, columns - 1); ++i) any = any || a.shows[std::size_t(j) * columns + i];
       if (any) walked[std::size_t(y) * a.across + x] = true, a.list.push_back(y * a.across + x);
     }
+  if (a.nothing = a.list.empty(); a.nothing) a.list.push_back(0);  // a pass has to write something
   a.walked = U(a.list.size());
   const bool shared = step && served(d, of, step - 1).step == step;  // the middle of several has one of them before it
-  for (U y = 0; y < down && a.walked; ++y)
+  for (U y = 0; y < down && !a.nothing; ++y)
     for (U x = 0; x < a.across; ++x) {
       if (walked[std::size_t(y) * a.across + x]) continue;
       bool beside = shared;  // another step may ask for any of them
@@ -543,7 +548,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
       if (beside) a.list.push_back(y * a.across + x);
     }
   // Of one that is outside what the walk sees nothing is written: a step that has its edge within the texels round it shows none of it.
-  if (!a.walked || (step == read && by.wide == 1)) return a;
+  if (a.nothing || (step == read && by.wide == 1)) return a;
   // Where the step itself has it, and how its lines of sight lie in the walk's picture.
   const Sight own = sight(at_step(d.view->steps, read), p);
   const auto [marks, size] = marks_of(d, of, own, read);
@@ -560,8 +565,9 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
       continue;
     }
     for (const auto& ball : c->cloud->balls) {
+      const auto [wide, high] = c->cloud->reach(ball);
       Box one;
-      ball_bounds({ball.radius * m.x, ball.radius * m.y, ball.radius * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at}, own, one);
+      ball_bounds({wide * m.x, wide * m.y, high * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at}, own, one);
       shows(one);
     }
   }
@@ -604,14 +610,17 @@ std::array<std::array<double, 4>, 3> air_inverse(const scene::FrameDescription& 
 }
 
 namespace {
-/// The frame's bodies: its clouds that are light in the scene, those that are shown as they are, then each that a shader draws.
+/// The frame's bodies: its clouds that are light in the scene, those that are shown as they are, each by how much of them shows, then each that a shader draws.
 std::vector<std::vector<const Density*>> bodies_of(const scene::Scene3& s) {
   std::vector<std::vector<const Density*>> out;
   for (const auto domain : {schema::RadiometricDomain::SceneReferred, schema::RadiometricDomain::DisplayReferred}) {
-    std::vector<const Density*> all;
-    for (const Density& d : s.densities)
-      if (d.kind == Density::Kind::Cloud && d.domain == domain) all.push_back(&d);
-    if (!all.empty()) out.push_back(std::move(all));
+    const std::size_t first = out.size();  // those that show as much as another are walked with it, so that they lie in each other
+    for (const Density& d : s.densities) {
+      if (d.kind != Density::Kind::Cloud || d.domain != domain) continue;
+      const auto with = std::find_if(out.begin() + std::ptrdiff_t(first), out.end(), [&](const auto& x) { return x[0]->shape[1] == d.shape[1] && x.size() < kBodyClouds; });
+      if (with == out.end()) out.push_back({&d});
+      else with->push_back(&d);
+    }
   }
   for (const Density& d : s.densities)
     if (d.kind == Density::Kind::Shader) out.push_back({&d});

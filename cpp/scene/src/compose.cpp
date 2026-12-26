@@ -103,6 +103,7 @@ std::shared_ptr<const FrameDescription> laid_flat(std::shared_ptr<const FrameDes
   auto out = std::make_shared<FrameDescription>(*d);
   out->world.clear();
   out->overlay = {make_overlay_step(std::move(order), std::move(blocks), over.header)};
+  out->keeps_none = false;  // a layer's own content may be a kept picture
   if (!groups.empty()) out->overlay[0] = with_groups(std::move(out->overlay[0]), std::move(groups));
   if (needs_base(*out)) out->overlay[0] = with_base(std::move(out->overlay[0]), out->view->background);
   seal(*out);

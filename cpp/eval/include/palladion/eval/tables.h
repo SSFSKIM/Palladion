@@ -4,6 +4,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -190,13 +191,13 @@ class RowTable {
   std::unique_ptr<Kept> kept_ = std::make_unique<Kept>();
 };
 
-/// What decides the rows that a Copies draws, beside the tables' own numbers: the expressions of every column that it needs,
+/// What decides the rows that a Copies or a Cloud draws, beside the tables' own numbers: the expressions of every column that it needs,
 /// of what its surfaces have by the row and of its tables' times, and those tables.
 struct RowSources {
   std::vector<std::uint32_t> outputs;
   std::vector<std::uint32_t> tables;
 };
-RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t copies);
+RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t user);
 
 /// What has to be worked out for every row, and in which order, so that some columns have values: for who works out all
 /// rows at once, on a GPU.
@@ -264,17 +265,24 @@ class RowTables {
   static std::optional<RowTables> open(const schema::ScenePackage& package, const Graph& graph, const PackageResources& resources,
                                        std::string& error);
 
-  /// An instant of the scene: its time, and the value of every read there (Point::reads).
+  /// An instant of the scene: its time, the value of every read there (Point::reads), and of each table, in the order of
+  /// `nodes`, the seconds along its samples: its node's SampleTime. Without those each is at the scene's time.
   struct Instant {
     std::int64_t flicks = 0;
     std::span<const double> reads;
+    std::span<const double> along;
   };
+
+  /// The tables' nodes, ascending.
+  const std::vector<std::uint32_t>& nodes() const { return nodes_; }
 
   const RowTable* table(std::uint32_t node) const;
   /// Where the instant lies along the table's samples.
   RowTable::Moment moment(std::uint32_t node, const Instant& at) const;
   /// The values of any column at a row, as many as it is wide; false where there is no such row or it is not there.
   bool value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const;
+  /// take(row, values) of every row that is there: of these columns, one after another.
+  void each(std::uint32_t node, std::span<const std::uint32_t> columns, const Instant& at, const std::function<void(std::uint32_t, std::span<const double>)>& take) const;
   /// What decides the values of a column at every row, a formula's by its graph, its time where it has it, and what it reads.
   ir::Hash key(std::uint32_t node, std::uint32_t column, const Instant& at) const;
   /// What decides which rows are there.
@@ -291,6 +299,7 @@ class RowTables {
   RowAsk keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const;
   /// `ask` at the instants of a shutter's steps.
   static RowWork work(std::shared_ptr<const RowTables> tables, std::shared_ptr<const RowAsk> ask, std::span<const Instant> steps);
+  bool stored(std::uint32_t node, std::uint32_t column) const { return !tables_.at(node).formulas[column]; }  // constants or samples
   schema::ColumnKind kind(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).kinds[column]; }
   std::uint32_t width(std::uint32_t node, std::uint32_t column) const { return tables_.at(node).widths[column]; }
 
@@ -314,7 +323,7 @@ class RowTables {
     std::vector<std::optional<Formula>> formulas;  // by column
     std::vector<schema::ColumnKind> kinds;
     std::vector<std::uint32_t> widths;
-    std::shared_ptr<const Program> along;  // sample_time's
+    std::uint32_t nth = 0;  // among `nodes`
   };
   struct Values;   // what a formula's Column leaves read
   struct Working;  // of one instant: what was worked out for it already, since several leaves lead to one column
@@ -322,6 +331,7 @@ class RowTables {
   ir::Hash key(std::uint32_t node, std::uint32_t column, Working& w) const;
 
   std::map<std::uint32_t, Held> tables_;
+  std::vector<std::uint32_t> nodes_;
   std::vector<schema::ColumnReadT> reads_;
   std::map<std::pair<std::uint32_t, schema::PropertyId>, std::uint32_t> own_;
 };

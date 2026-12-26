@@ -19,7 +19,9 @@ from palladion.theme import constants as C
 from . import gltf
 from .coloring import say_all_closed
 from .depth import Deep
+from .emission import put
 from .motion import ModelMotion
+from .coloring import SpaceHandle
 from .solids import _Closed
 
 # What `without=` may name: what a file can have and is not drawn yet.
@@ -38,6 +40,14 @@ class _Motions:
 
     def __init__(self, names: tuple, read):
         self.names, self.read = names, read
+
+
+class _AsSaved:
+    def __repr__(self) -> str:
+        return "as saved"
+
+
+_AS_SAVED = _AsSaved()  # an emission that nobody states: None takes the file's own away
 
 
 class ModelWarning(UserWarning):
@@ -143,6 +153,8 @@ class ModelSurface(_Named, _Closed):
 class ModelPart(Deep, _Named, Owner):
     """Several parts and surfaces of a model that move as one."""
 
+    _made_at, point_at = SpaceHandle._made_at, SpaceHandle.point_at
+
     def _has_own_points(self) -> bool:
         return False
 
@@ -165,7 +177,9 @@ def _surface(piece: gltf.Piece, name: str, key: str, hidden: bool) -> ModelSurfa
         m.color, 0.0 if hidden else m.opacity, m.metalness, m.roughness)
     node.closed, node.skin = piece.body, piece.together
     if any(m.emission):
-        node.emission = m.emission
+        put(node, m.emission, m.strength)
+    if m.unlit:
+        node.domain = Surface.DOMAINS["display"]
     laid: dict = {}
     for image in m.images:  # one definition for the images that are one picture in one place
         same = id(image.pixels), image.place, image.wrap, image.pixelated
@@ -225,12 +239,16 @@ class Model(ModelPart):
 
     What a file holds and is not drawn yet stops the build, and names what to write to bring the model without it.
     `without=("textures",)` brings each material in its plain colour, with no metal and no light of its own where an image
-    says how much. Its cameras and
-    lamps are not brought: the scene has its own.
+    says how much. Its cameras and lamps are not brought: the scene has its own.
+
+    A part's own light is read and said as any thing's: `robot["eye"].emission`, `robot["eye"].animate.set(emission_strength=6)`.
+    `Model(..., emission_strength=0)` says it of every part that shines, `emission=` and `unlit=True` of all parts. A material that the
+    file calls unlit is; `without=("unlit materials",)` brings it lit.
 
     `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""
 
-    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), key: str | None = None):
+    def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), emission=_AS_SAVED, emission_strength=None,
+                 unlit: bool | None = None, key: str | None = None):
         without = (without,) if isinstance(without, str) else tuple(without)
         if unknown := [w for w in without if w not in _LACKS]:
             raise ValueError(f"Model(without={unknown[0]!r}): one of {', '.join(map(repr, _LACKS))}")
@@ -254,6 +272,11 @@ class Model(ModelPart):
             _refuse("MODEL_INVALID", f"Model({name!r}): it holds nothing that is drawn.")
         self._name, self._motions = Path(name).stem, _Motions(found.motions, found.motion)
         self._sized(name, width=width, depth=depth, height=height)
+        light = {k: v for k, v in (("emission_strength", emission_strength), ("unlit", unlit)) if v is not None}
+        if emission is not _AS_SAVED:
+            light["emission"] = emission
+        if light:
+            self._shines(**light)
         self._at_rest()
         if found.left:
             from palladion.ir.diagnostics import warn_at

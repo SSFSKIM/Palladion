@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -213,7 +214,74 @@ class Loader final : public loop::ResidentLoader {
   const ResourceFn resources_;
 };
 
+class RingLoader final : public loop::ResidentLoader {
+ public:
+  explicit RingLoader(ResourceFn resources) : resources_(std::move(resources)) {}
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    loop::ResidentLayout out;
+    out.bytes = std::uint64_t(verified(bytes(id), "view3d.mesh " + id.hex()).indices()->size()) * sizeof(uint32_t);
+    return out;
+  }
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> dst) const override {
+    const auto& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes(id).data());
+    const auto rings = rings_of({mesh.positions()->data(), mesh.positions()->size()}, {mesh.indices()->data(), mesh.indices()->size()});
+    if (dst.size() != layout.bytes || dst.size() != std::as_bytes(std::span(rings)).size()) throw std::invalid_argument("view3d.mesh " + id.hex() + ": invalid destination");
+    std::memcpy(dst.data(), rings.data(), dst.size());
+  }
+
+ private:
+  std::span<const std::uint8_t> bytes(const ir::Hash& id) const { return resources_ ? resources_(id) : std::span<const std::uint8_t>{}; }
+  const ResourceFn resources_;
+};
+
 }  // namespace
+
+std::vector<uint32_t> rings_of(std::span<const double> positions, std::span<const uint32_t> indices) {
+  // The corners by place, as the raster has them: narrowed, and with one zero.
+  const std::size_t corners = positions.size() / 3;
+  const auto hash = [](std::uint64_t h) { return h ^= h >> 32, h *= 0x9e3779b97f4a7c15u, h ^ h >> 29; };
+  std::size_t room = 16;
+  while (room < 2 * std::max(corners, indices.size())) room *= 2;
+  std::vector<uint32_t> table(room, UINT32_MAX), place(corners);
+  const auto at = [&](uint32_t i) {
+    std::array<uint32_t, 3> p;
+    for (int k = 0; k < 3; ++k) p[k] = std::bit_cast<uint32_t>(float(positions[3 * std::size_t(i) + k]) + 0.f);
+    return p;
+  };
+  for (uint32_t i = 0; i < corners; ++i) {
+    const auto p = at(i);
+    for (std::size_t h = hash(hash(p[0] | std::uint64_t(p[1]) << 32) ^ p[2]) & (room - 1);; h = (h + 1) & (room - 1)) {
+      if (table[h] == UINT32_MAX) table[h] = i;
+      else if (at(table[h]) != p) continue;
+      place[i] = table[h];
+      break;
+    }
+  }
+  // Sides between the same two places lead round: each to the one before it, the first to the last.
+  std::ranges::fill(table, UINT32_MAX);
+  std::vector<uint32_t> out(indices.size());
+  const auto ends = [&](uint32_t side) {
+    const uint32_t first = side / 3 * 3;
+    const auto a = place[indices[side]], b = place[indices[first + (side + 1) % 3]];
+    return std::pair{std::min(a, b), std::max(a, b)};
+  };
+  for (uint32_t side = 0; side < indices.size(); ++side) {
+    const auto e = ends(side);
+    out[side] = side;
+    for (std::size_t h = hash(e.first | std::uint64_t(e.second) << 32) & (room - 1);; h = (h + 1) & (room - 1)) {
+      if (table[h] == UINT32_MAX) table[h] = side;
+      else if (ends(table[h]) != e) continue;
+      else std::swap(out[side], out[table[h]]);
+      break;
+    }
+  }
+  for (uint32_t& side : out) side /= 3;
+  return out;
+}
+
+loop::ResidentRequest mesh_rings(std::vector<ir::Hash> meshes, const ResourceFn& resources) {
+  return {kRingLayout, 1, gpu::ResidentUsage::Bytes, std::move(meshes), std::make_shared<RingLoader>(resources)};
+}
 
 PackedMesh packed_mesh(const loop::ResidentLayout& layout) {
   const Metadata m = metadata(layout);

@@ -112,7 +112,7 @@ def gpu(tmp_path: Path, name: str, text: str) -> tuple[bytes, str]:
     (tmp_path / "brick.slang").write_text(BRICK)
     src = tmp_path / f"{name}.slang"
     src.write_text(text)
-    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(COMMON), str(tmp_path)], SLANGC, SPIRV_VAL, None, True)
+    shaderc.compile_gpu_module(src, tmp_path / "out", "x", [str(MODULES), str(COMMON), str(tmp_path)], SLANGC, SPIRV_VAL, None, True, "cat")
     return (tmp_path / "out" / f"{name}.spv").read_bytes(), (tmp_path / "out" / f"{name}.metal").read_text()
 
 

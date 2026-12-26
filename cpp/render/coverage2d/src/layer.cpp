@@ -5,8 +5,11 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <iterator>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -15,6 +18,7 @@
 #include "palladion/render/coverage2d/frame_parts.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/render/tier0/thread_pool.h"
+#include "resident_pictures.h"
 
 namespace palladion::render::coverage2d {
 
@@ -60,12 +64,24 @@ struct LayerStore::Impl {
     out[10] = uint32_t(n.x), out[11] = uint32_t(n.y);
     return out;
   }
-  using Table = std::map<Name, std::shared_ptr<const LayerFacts>>;
-  void keep(const Name& name, std::shared_ptr<const LayerFacts> facts) {  // under the mutex
+  struct Known {
+    std::shared_ptr<const LayerFacts> facts;
+    std::vector<std::weak_ptr<const PictureWords>> pictures;
+    uint32_t begun = 0;  // how often begun() was asked
+  };
+  using Table = std::map<Name, Known>;
+  Known& keep(const Name& name, Known known) {  // under the mutex
     if (now.size() >= most) before = std::exchange(now, {});
-    now.insert_or_assign(name, std::move(facts));
+    return now.insert_or_assign(name, std::move(known)).first->second;
+  }
+  Known* find(const Name& name) {  // likewise
+    if (const auto it = now.find(name); it != now.end()) return &it->second;
+    const auto old = before.find(name);
+    return old == before.end() ? nullptr : &keep(name, Known(old->second));
   }
   std::mutex mutex;
+  std::condition_variable made;
+  std::set<Name> making;
   size_t most;
   Table now, before;
   std::atomic<uint64_t> laid_out{0};
@@ -79,19 +95,43 @@ uint64_t LayerStore::laid_out() const { return impl_->laid_out; }
 const std::shared_ptr<LayerCells>& LayerStore::cells() const { return impl_->cells; }
 
 std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name) const {
-  const auto key = Impl::of(name);
   std::lock_guard lock(impl_->mutex);
-  if (const auto it = impl_->now.find(key); it != impl_->now.end()) return it->second;
-  const auto old = impl_->before.find(key);
-  if (old == impl_->before.end()) return nullptr;
-  auto facts = old->second;
-  impl_->keep(key, facts);
-  return facts;
+  const Impl::Known* known = impl_->find(Impl::of(name));
+  return known ? known->facts : nullptr;
 }
-void LayerStore::keep(const LayerName& name, std::shared_ptr<const LayerFacts> facts) {
+LayerStore::Pictures LayerStore::begun(const LayerName& name) const {
+  std::lock_guard lock(impl_->mutex);
+  Impl::Known* known = impl_->find(Impl::of(name));
+  if (!known || known->begun >= kBegun) return {};
+  ++known->begun;
+  Pictures out;
+  for (const auto& p : known->pictures)
+    if (auto there = p.lock()) out.push_back(std::move(there));
+  return out;
+}
+std::shared_ptr<const LayerFacts> LayerStore::facts(const LayerName& name, const std::function<std::shared_ptr<const LayerFacts>()>& lay_out) {
+  const auto key = Impl::of(name);
+  for (;;) {
+    if (auto have = facts(name)) return have;
+    std::unique_lock lock(impl_->mutex);
+    if (impl_->now.contains(key) || impl_->before.contains(key)) continue;
+    if (impl_->making.insert(key).second) break;
+    impl_->made.wait(lock, [&] { return !impl_->making.contains(key); });
+  }
+  struct Done {
+    Impl& impl;
+    const Impl::Name& key;
+    ~Done() {
+      { std::lock_guard lock(impl.mutex); impl.making.erase(key); }
+      impl.made.notify_all();
+    }
+  } done{*impl_, key};
+  return lay_out();
+}
+void LayerStore::keep(const LayerName& name, std::shared_ptr<const LayerFacts> facts, const Pictures& pictures) {
   ++impl_->laid_out;
   std::lock_guard lock(impl_->mutex);
-  impl_->keep(Impl::of(name), std::move(facts));
+  impl_->keep(Impl::of(name), {std::move(facts), {pictures.begin(), pictures.end()}, 0});
 }
 
 void LayerStore::share(size_t n, const std::function<void(size_t)>& f) {
@@ -116,24 +156,37 @@ LayerData::~LayerData() = default;
 
 std::shared_ptr<const LayerData> LayerData::make(std::vector<std::shared_ptr<const scene::PictureContent>> contents,
                                                  std::shared_ptr<LayerStore> store, std::shared_ptr<bin::PathStore> paths,
-                                                 std::shared_ptr<SoftStore> soft, std::span<const std::shared_ptr<const LayerData>> from) {
+                                                 std::shared_ptr<SoftStore> soft, std::span<const std::shared_ptr<const LayerData>> from,
+                                                 const LayerResidents* lie, bool whole) {
   std::shared_ptr<LayerData> out(new LayerData);
   out->contents_ = std::move(contents), out->paths_ = std::move(paths);
   out->store_ = store ? std::move(store) : std::make_shared<LayerStore>();
   out->soft_ = soft ? std::move(soft) : std::make_shared<SoftStore>();
+  if (whole) std::ranges::transform(out->contents_, std::back_inserter(out->whole_), [](const auto& c) { return c->hash; });
   for (const auto& other : from) {
     if (!other) continue;
+    out->whole_.insert(out->whole_.end(), other->whole_.begin(), other->whole_.end());
     std::lock_guard lock(other->mutex_);
     for (const auto& s : other->slots_)
       if (s->ready && std::ranges::none_of(out->slots_, [&](const auto& have) { return have->name == s->name; })) out->slots_.push_back(s);
   }
+  if (!lie) return out;
+  std::vector<PaintsWith> pictures;
+  for (const LayerName& n : lie->parts)
+    for (auto& p : out->store_->begun(n)) pictures.push_back({p}), out->begun_.push_back(std::move(p));
+  auto kept = keep_pictures(lie->store, pictures, lie->room);
+  out->residents_ = std::move(kept.set), out->resident_ = std::move(kept.places);
+  for (const auto& s : out->slots_) s->input.upload.paints.reside(out->resident_);  // the frame's others name no set, and make nothing
   return out;
 }
 
+bool LayerData::whole(const ir::Hash& content) const { return std::ranges::find(whole_, content) != whole_.end(); }
+
 std::shared_ptr<const LayerFacts> LayerData::facts(const LayerName& name, const CpuResources& resources) const {
-  if (auto have = store_->facts(name)) return have;
-  const LayerInput* in = build(name, resources);
-  return in ? in->facts : nullptr;
+  return store_->facts(name, [&]() -> std::shared_ptr<const LayerFacts> {
+    const LayerInput* in = build(name, resources);
+    return in ? in->facts : nullptr;
+  });
 }
 
 LayerInput LayerData::lay_out(const LayerName& name, const std::shared_ptr<const scene::PictureContent>& content, const CpuResources& resources,
@@ -190,7 +243,12 @@ const LayerInput* LayerData::build(const LayerName& name, const CpuResources& re
   std::call_once(s->once, [&] {
     const auto known = store_->facts(name);
     s->input = lay_out(name, s->content, resources, *store_->cells(), paths_.get(), soft_.get(), known.get());
-    if (s->input.facts->error.empty()) store_->keep(name, s->input.facts);  // what went wrong here may not again
+    if (s->input.facts->error.empty()) {  // what went wrong here may not again
+      LayerStore::Pictures pictures;
+      for (const PaintTable::Source& of : s->input.upload.paints.sources) pictures.push_back(of.of);
+      store_->keep(name, s->input.facts, pictures);
+    }
+    s->input.upload.paints.reside(resident_);
     std::lock_guard lock(mutex_);
     s->ready = true;
   });
@@ -247,14 +305,23 @@ void register_layers2d(graph::Registry& r, const Options& options) {
 }
 
 namespace {
-// The contents that a frame draws itself, as the parts that it reads would take more than `most` bytes: the next of them;
-// null: the rest fit.
-const ir::Hash* too_much(std::map<ir::Hash, uint64_t>& bytes, uint64_t most) {
+// The contents that a frame draws itself, as the parts that it reads would take more than `most` bytes: each that does
+// alone, and of the rest the lowest, so that they are one run of draws below those that are read, and nearly the same ones
+// from frame to frame. Whether there are any; they are added to `drawn`.
+bool too_much(const std::vector<std::shared_ptr<const scene::PictureContent>>& contents, const std::map<ir::Hash, uint64_t>& bytes, uint64_t most, std::vector<ir::Hash>& drawn) {
   uint64_t all = 0;
   for (const auto& [content, n] : bytes) all += n;
-  return all <= most ? nullptr : &std::ranges::max_element(bytes, {}, [](const auto& b) { return b.second; })->first;
+  const size_t before = drawn.size();
+  for (const bool alone : {true, false})
+    for (const auto& c : contents) {
+      const auto n = bytes.find(c->hash);
+      if (n == bytes.end() || (alone ? n->second <= most : n->second > most || all <= most)) continue;
+      drawn.push_back(c->hash), all -= n->second;
+    }
+  return drawn.size() > before;
 }
-uint64_t part_bytes(const LayerFacts& f) { return 4 * (uint64_t(f.place.first()) + f.words); }
+// The room that they have (LayerData::whole).
+uint64_t part_bytes(const LayerFacts& f) { return 4 * (uint64_t(f.place.first()) + std::max(f.words, f.most_words)); }
 
 // Layers without parts: one of them is not for the front passes.
 FrameReads read_alone(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources, LayerStore& store, bin::PathStore* paths,
@@ -263,7 +330,7 @@ FrameReads read_alone(const scene::FrameDescription& frame, int width, int heigh
   std::vector<std::pair<LayerName, LayerInput>> have;  // what the first pass laid out
   for (;;) {
     auto layers = std::const_pointer_cast<FrameLayers>(frame_layers(frame, width, height, resources, store.cells(), true, drawn, true));
-    if (!layers) return {};
+    if (!layers) return {nullptr, nullptr, nullptr, std::move(drawn)};
     const auto& windows = layers->windows;
     if (have.empty()) {
       have.resize(windows.size());
@@ -284,10 +351,7 @@ FrameReads read_alone(const scene::FrameDescription& frame, int width, int heigh
       if (!in.facts->error.empty() || in.facts->packed) return {std::move(layers), nullptr, nullptr};
       of.push_back(&in), bytes[name.content] += part_bytes(*in.facts);
     }
-    if (const ir::Hash* more = too_much(bytes, most)) {
-      drawn.push_back(*more);
-      continue;
-    }
+    if (too_much(layers->contents, bytes, most, drawn)) continue;
     std::vector<LayerInput> inputs;
     for (LayerInput* in : of) inputs.push_back(std::move(*in));
     auto parts = FrameParts::make(*layers, std::move(inputs));
@@ -295,7 +359,7 @@ FrameReads read_alone(const scene::FrameDescription& frame, int width, int heigh
     uint64_t all = 0;
     for (const FrameParts::Maker& m : parts->makers()) all += m.bytes;
     if (all > most) return {std::move(layers), nullptr, nullptr};
-    return {std::move(layers), nullptr, std::move(parts)};
+    return {std::move(layers), nullptr, std::move(parts), std::move(drawn)};
   }
 }
 }  // namespace
@@ -307,9 +371,9 @@ FrameReads read_layers(const scene::FrameDescription& frame, int width, int heig
   std::vector<ir::Hash> drawn;
   std::shared_ptr<const LayerData> data;  // the first pass's: the others read fewer of its contents, laid out by then
   for (;;) {
-    FrameReads out{frame_layers(frame, width, height, resources, store->cells(), true, drawn), nullptr, nullptr};
+    FrameReads out{frame_layers(frame, width, height, resources, store->cells(), true, drawn), nullptr, nullptr, drawn};
     if (!out.layers) return out;
-    if (!data) data = LayerData::make(out.layers->contents, store, paths, soft);
+    if (!data) data = LayerData::make(out.layers->contents, store, paths, soft, {}, nullptr, true);
     out.data = data;
     std::vector<LayerName> names;  // once each: a product that two nodes read is held once
     const auto add = [&](const StepLayers& s) {
@@ -329,9 +393,7 @@ FrameReads read_layers(const scene::FrameDescription& frame, int width, int heig
       if (!facts || !facts->error.empty()) continue;  // the lowering says what is wrong with it
       bytes[n.content] += part_bytes(*facts);
     }
-    const ir::Hash* more = too_much(bytes, most);
-    if (!more) return out;
-    drawn.push_back(*more);
+    if (!too_much(out.layers->contents, bytes, most, drawn)) return out;
   }
 }
 

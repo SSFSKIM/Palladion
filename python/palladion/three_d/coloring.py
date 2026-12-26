@@ -20,6 +20,7 @@ from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
 from .depth import Deep
+from .emission import renew
 from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
@@ -41,6 +42,18 @@ class SpaceHandle(Mobject):
 
     def _point_groups(self, anchors: bool) -> list:
         return frame.map_points(self.node, self._points(), self._HULL)
+
+    def _made_at(self, p) -> tuple:
+        """The point `p` of it, as it was made, in its node's own space."""
+        return tuple(p)
+
+    def point_at(self, at):
+        """The point `at` of it, in its own space, as it was made: `ball.point_at((0, 0, 1))` is the top of a ball of radius 1,
+        wherever that goes. A point that follows it: `scene.camera.labels({skull.point_at((.2, -.9, 1.1)): "Nasal bone"})`,
+        `P.Line3D(a.point_at((1, 0, 0)), b.point_at((-1, 0, 0)))`."""
+        from .labels import point_at
+
+        return point_at(self, at)
 
     def get_critical_point(self, direction):
         from palladion.mobject.handle import is_view
@@ -130,6 +143,10 @@ class SurfaceHandle(Deep, SpaceHandle):
             self._shares, self.node.components = shares, part
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
                 for t, f in zip(shares, (start, end), strict=True) if f is not None]
+
+    def _copied(self) -> None:
+        super()._copied()
+        renew(self.node)
 
     def _shine(self, name: str):
         image = shone(self.node, name)
@@ -402,23 +419,26 @@ def _value(node, color_by, what: str) -> str:
 
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
-                 roughness=0.5, normal=None, occlusion=None, closes=(False, False)) -> None:
+                 roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
+                 closes=(False, False)) -> None:
     """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image; or a `ShaderMatter`,
-    which says no more than its colour, and how it shines."""
+    which says no more than its colour, how it shines and a light of its own."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
-        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, closes=closes)
+        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, emission=emission,
+               emission_strength=emission_strength, unlit=unlit, closes=closes)
         return
     polished = getattr(getattr(material, "node", None), "matter", False)
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
               "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or not polished and metalness != 0.0,
               "roughness": isinstance(roughness, ImagePaint) or not polished and roughness != 0.5, "normal": normal is not None,
-              "occlusion": occlusion is not None}
+              "occlusion": occlusion is not None,
+              "emission": isinstance(emission, ImagePaint) or not polished and emission is not None, "unlit": unlit}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
     wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))
     if polished:
-        finish(node, what, metalness=metalness, roughness=roughness, normal=None, occlusion=None, closes=closes)
+        finish(node, what, metalness=metalness, roughness=roughness, emission=emission, emission_strength=emission_strength, closes=closes)
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
 
