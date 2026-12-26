@@ -10,11 +10,22 @@ import warnings
 from typing import Callable, Mapping
 
 from palladion.rig.face import EXPRESSIONS
-from palladion.rig.grips import CURLS, GRIPS, HANDS
+from palladion.rig.grips import CURLS, GRIPS
+from palladion.rig.grips import HANDS as DRAWN
 from palladion.rig.pose import Controls, Pose, _number, _told
 from palladion.rig.skeleton import SIDES, _near
 
 from .tape import np
+
+#: How a hand is held (`rig.grips`), of one whose fingers go straight on from it where they are not bent (`figure._Hand`). Loose, by its side, the fingers close a little more from the first to the last, and
+#: the thumb lies beside the first; open, they are a little apart and not quite straight.
+HANDS: dict[str, dict] = {
+    **DRAWN,
+    "relaxed": dict(index=(.20, .30, .14), middle=(.27, .37, .18), ring=(.34, .44, .21), pinky=(.40, .48, .23), thumb=(.04, .34, .22), spread=.02),
+    "open": dict(index=(.0, .10, .06), middle=(.05, .14, .08), ring=(.07, .16, .09), pinky=(.05, .17, .10), thumb=(-.12, -.04, .02), spread=.11),
+}
+#: And a loose one that goes up, its palm shown to somebody.
+RAISED = dict(index=(.05, .16, .09), middle=(.12, .22, .12), ring=(.17, .26, .14), pinky=(.16, .28, .15), thumb=(-.02, .10, .08), spread=.075)
 
 #: The face controls that have two sides: `mouthSmile` is both, `mouthSmileLeft` one. Those of ARKit first, ours after them.
 SIDED = ("eyeBlink", "eyeWide", "eyeSquint", "eyeLookUp", "eyeLookDown", "eyeLookIn", "eyeLookOut", "cheekSquint", "browDown", "browOuterUp", "noseSneer",
