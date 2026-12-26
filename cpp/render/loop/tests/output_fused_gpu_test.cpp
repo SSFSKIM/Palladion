@@ -46,7 +46,7 @@ void producer(Registry& r, const char* kind, const char* form, const char* entry
   i.kind = kind;
   i.id = std::string("check.") + entry;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {form, kIds, {}};
+  i.forms = {form, r.kind(kind)->ids ? kIds : "", {}};
   const auto m = check::check();
   i.exec.modules = {m};
   i.exec.pipelines = {gpu::ComputePipelineDesc{m, entry, i.id}};
