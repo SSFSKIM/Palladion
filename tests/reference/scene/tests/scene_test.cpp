@@ -2300,7 +2300,9 @@ struct Reads : ISurfaceMaterial {
     static Material eval(Params p, MaterialPoint at) {
         if (p.k < 0.5) return Material.lightOnly(float3(p.line.at(at.position.x), p.line.sample(-1), p.line.first + 100.0 * p.line.step + 10000.0 * float(p.line.count)));
         if (p.k < 1.5) return Material.lightOnly(float3(p.solid.at(at.position), p.solid.sample(int3(3, 2, 1)).x));
-        return Material.lightOnly(p.ink.at(at.position.xy));
+        if (p.k < 2.5) return Material.lightOnly(p.ink.at(at.position.xy));
+        if (p.k < 3.5) return Material.lightOnly(float3(p.line.mean(at.position.x, 4.0), p.line.mean(at.position.x, 0.0), 0.0));
+        return Material.lightOnly(p.ink.mean(at.position.xy, float2(7.0, 0.0), float2(0.0, 4.0)));
     }
 };)"}}, "Reads", {{Type::Grid, "line", 1, 1, 1}, {Type::Float, "k", 1, 1}, {Type::Grid, "solid", 2, 1, 3}, {Type::Grid, "ink", 3, 1, 2}});
   line.nearest = false;
@@ -2311,6 +2313,8 @@ struct Reads : ISurfaceMaterial {
   EXPECT_LT(largest(told(0, {5, 0, 0}) - Vec{6, 2, 10 - 200 + 40000}), 1e-2);  // two samples and a half from 10, two apart downwards
   EXPECT_LT(largest(told(1, {1, 0.5, 1}) - Vec{f(1, 0.5, 1), -1, f(3, 2, 1)}), 1e-2);
   EXPECT_LT(largest(told(2, {9, 0, 0}) - Vec{2, 3, 4}), 1e-6);
+  EXPECT_LT(largest(told(3, {7, 0, 0}) - Vec{(1.75 + 3 * 2 + 5) / 4, 3, 0}), 1e-6);  // from 5 to 9
+  EXPECT_LT(largest(told(4, {9, 1, 0}) - Vec{3, 4, 5}), 1e-6);
 }
 
 TEST(ExactScene, TheAirWithAllTheLight) {
