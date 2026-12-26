@@ -18,6 +18,18 @@ uint2 packed4(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w))
 // Where a pixel's look goes in the middle of the shutter's picture, at a time from 0 to 1.
 float2 along(float2 q, float2 back, float2 on, float t) { return q + ((2.0f * t - 1.0f) * (t - 1.0f)) * back + (t * (2.0f * t - 1.0f)) * on; }
 
+// What moves: a layer; or the picture of a plane, which world_planes.slang reads.
+interface IMoves {
+    float2 gains(uint end, float2 q);  // `gain`
+    float4 at(float2 q);               // one of many reads, there in the middle's picture
+};
+struct Layers<let TURNS : bool, let BLURS : bool> : IMoves {
+    uint top;
+    uint mask;  // of `together`
+    float2 gains(uint end, float2 q) { return gain(layerOf(top), end, q); }
+    float4 at(float2 q) { return together<TURNS, BLURS, true>(top, mask, q); }
+};
+
 struct Path {
     float2 centre, ahead;  // the middle of the tile, and the direction of the movement there
     float s0, r0, ds, dr;  // the grid: along it, and across
@@ -26,10 +38,10 @@ struct Path {
     uint steps;            // 2, 4, 8 or 16: into how many parts of the shutter its reads tell it apart
 };
 // The same in all of a tile's lanes. `grain`: px, the finest that can be seen of the layer.
-Path pathOf(uint4* L, float2 corner, float grain) {
+Path pathOf<M : IMoves>(M m, float2 corner, float grain) {
     Path p = {};
     p.centre = corner + 7.5f;
-    const float2 back = gain(L, 0u, p.centre), on = gain(L, 1u, p.centre), chord = on - back;
+    const float2 back = m.gains(0u, p.centre), on = m.gains(1u, p.centre), chord = on - back;
     float2 way = dot(chord, chord) >= 0.25f * max(dot(back, back), dot(on, on)) ? chord : dot(on, on) > dot(back, back) ? on : back;
     const float len = length(way);
     p.ahead = len > 1e-6f ? way * (1.0f / len) : float2(1.0f, 0.0f);
@@ -38,7 +50,7 @@ Path pathOf(uint4* L, float2 corner, float grain) {
     float2 s = float2(1e9f, -1e9f), r = s;
     [ForceUnroll] for (uint i = 0u; i < 4u; ++i) {
         const float2 o = float2((i & 1u) != 0u ? 7.5f : -7.5f, (i & 2u) != 0u ? 7.5f : -7.5f), q = p.centre + o;
-        const float2 a = o + gain(L, 0u, q), b = o + gain(L, 1u, q);
+        const float2 a = o + m.gains(0u, q), b = o + m.gains(1u, q);
         most = max(most, length(a - o) + length(b - o));
         const float3 u = float3(dot(a, p.ahead), dot(o, p.ahead), dot(b, p.ahead)), v = float3(dot(a, side), dot(o, side), dot(b, side));
         s = float2(min(s.x, min(u.x, min(u.y, u.z))), max(s.y, max(u.x, max(u.y, u.z))));
@@ -66,8 +78,8 @@ Path pathOf(uint4* L, float2 corner, float grain) {
     return p;
 }
 
-// The tile's lanes read what their pixels share, of one layer or of neighbours that move alike (`together`).
-void readShared<let TURNS : bool, let BLURS : bool>(uint top, uint mask, Path p, uint lane) {
+// The tile's lanes read what their pixels share, of one layer or of neighbours that move alike.
+void readShared<M : IMoves>(M m, Path p, uint lane) {
     GroupMemoryBarrierWithGroupSync();  // the layer before may still be read from
     const float2 side = float2(-p.ahead.y, p.ahead.x);
     for (uint i = lane; i < p.rows * p.cols; i += 256u) {
@@ -75,7 +87,7 @@ void readShared<let TURNS : bool, let BLURS : bool>(uint top, uint mask, Path p,
         const float2 q = p.centre + (p.r0 + float(row) * p.dr) * side;
         float4 v = float4(0.0f);
         for (uint k = 0u; k < p.each; ++k)
-            v += together<TURNS, BLURS, true>(top, mask, q + (p.s0 + (float(col) + (float(k) + 0.5f) / float(p.each)) * p.ds) * p.ahead);
+            v += m.at(q + (p.s0 + (float(col) + (float(k) + 0.5f) / float(p.each)) * p.ds) * p.ahead);
         sRead[i] = packed4(v * (1.0f / float(p.each)));
     }
     GroupMemoryBarrierWithGroupSync();

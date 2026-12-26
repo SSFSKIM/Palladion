@@ -39,6 +39,9 @@ inline constexpr char kLampSharesKind[] = "engine.lamp_shares";
 /// The same product for the second view of a shutter, at about a quarter of the cost: each surface takes the light of the
 /// first view's where it stood there, and only one that finds none asks rays.
 inline constexpr char kLampSharesFromFirst[] = "engine.lamp_shares.from_first";
+/// How much of each of up to 64 lamps arrives, as one product (view3d/lit.h, kManySharesForm), of a frame that has
+/// view3d::many_lamps: at a price that hangs on how many shadows' edges cross at a place, and not on how many lamps there are.
+inline constexpr char kManyLampsKind[] = "engine.many_lamps";
 /// The product's form, and what its reader takes of it, are view3d/lit.h's.
 using view3d::casting_lamps, view3d::kLampChangesForm, view3d::kLampSharesForm, view3d::kMostNodes, view3d::kNodeLamps;
 
@@ -55,7 +58,17 @@ bool casts(const scene::FrameDescription&);
 struct Rays {
   std::uint32_t shared, own;
 };
-inline constexpr Rays kRays[] = {{2, 16}, {4, 16}, {4, 32}};
+inline constexpr Rays kRays[] = {{2, 16}, {4, 16}, {4, 32}, {2, 8}};
+// The first point of every pixel in a block of 4 x 4 lies on one side of the lamp: one ray alone would darken or lighten a
+// whole soft edge.
+static_assert([] {
+  for (const Rays& r : kRays)
+    if (r.shared != 2 && r.shared != 4) return false;
+  return true;
+}());
+/// A Mac's quick look (the preset "preview"; finished files keep the first). Eight of its own instead of sixteen: a few hundred
+/// pixels of 1080p more than 8 codes off what many rays find, which no eye told from sixteen.
+inline constexpr Rays kQuickRays = kRays[3];
 std::string group_of(const Rays&);  // "shared_rays.2.16"
 
 /// The rays::Scenes of one of these nodes as nodes of the graph; neither where nothing is in its lamps' way.

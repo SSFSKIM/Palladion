@@ -8,9 +8,9 @@
 // same one, and a change of the scene farther off changes no frame.
 //
 // Drawn in every frame as before: what is fixed to the frame or to a scene at rest; a draw whose shape depends on where it
-// stands (a lattice, a curve sampled by its size or cut to the view, one past K5.d's switch); a stroke whose width does not
-// grow with its space; what lies off the plane of a space that leans out of the frame's; and a draw that blends otherwise
-// than normally with what is below its layer.
+// stands (a lattice, a curve sampled by its size or that a frame may cut to the view, one past K5.d's switch); a stroke
+// whose width does not grow with its space; what lies off the plane of a space that leans out of the frame's; and a draw
+// that blends otherwise than normally with what is below its layer.
 //
 // A group (groups.h) goes whole into a picture where all of it holds still. Where that is still in the group's own space,
 // as the group moves or fades, its fade is no part of the picture but the opacity of the one draw. Of any other group what
@@ -61,6 +61,7 @@ struct LayerPictures {
     float area = 0, each = 0;            // of its box
     float soft = 0, soft_each = 0;       // of the band that its outline's softness covers
     float work = 0;
+    float blur = -1;                     // of a blurred picture: its wider side, in units of its space; 0: of one that is narrow at any size
   };
   std::vector<std::shared_ptr<const PictureContent>> contents;  // the lowest first
   std::vector<SoftPaint> paints;

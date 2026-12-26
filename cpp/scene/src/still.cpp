@@ -16,7 +16,7 @@ constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min(), kMax = s
 /// What places a draw in its content's order, and fades its group as a whole.
 constexpr P kOrderProps[] = {P::ZIndex, P::PaintRank, P::LayerOpacity};
 // What of a layer's own node is said beside its picture, and not in it.
-constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P::PaintRank, P::LayerOpacity, P::WorldChoice, P::Distance};
+constexpr P kOfTheLayer[] = {P::Visible, P::Opacity, P::Brightness, P::ZIndex, P::PaintRank, P::LayerOpacity, P::WorldChoice, P::Distance, P::PlaneTurn};
 /// What the linear part of a node's place is made of: a curve is sampled by the scale it stands at in the scene
 /// (run_geometry), and its other places do not reach it.
 constexpr P kLinearProps[] = {P::Rotation, P::Angle, P::Skew, P::Scale, P::Choice};
@@ -103,13 +103,12 @@ void StillFinder::follow(std::uint32_t slot) {
   if (const eval::PictureWaits* w = e_.waits_for_picture(v_.ever_[slot]))
     for (std::uint32_t s : w->steps) take_step(s);
   switch (step.kind) {
-    case Kind::Property:
-      if (p.morph && eval::is_morph_style(step.property)) take_properties(n, std::span<const P>({P::MorphProgress}));
-      break;
+    case Kind::Property: break;
     case Kind::Transform: break;  // what else places it: take_place, whoever takes it
     case Kind::Paint: break;      // likewise
     case Kind::Geometry:
       take_properties(n, kGeometryProps);
+      take_properties(n, std::span<const P>({P::Choice}));
       if (p.samples_curve())
         for (std::int32_t m = std::int32_t(n); m >= 0; m = e_.nodes[std::size_t(m)].parent)
           take_properties(std::uint32_t(m), kLinearProps);
@@ -155,7 +154,8 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
       if (alone_ && s.node == space_ && (s.kind == Kind::Paint || (s.kind == Kind::Property && among(s.property, kOfTheLayer)))) return false;
       return s.kind != Kind::Transform && !(s.kind == Kind::Property && among(s.property, kTransformProps));
     });
-    take_place(n, p.clipped_curve || p.lattice);  // one cut to the view and a lattice are made for where they stand in the scene
+    // One that a frame may cut to the view and a lattice are made for where they stand in the scene.
+    take_place(n, p.clipped_curve || p.lattice);
     take_paint(n, link_);
     for (std::int32_t m = std::int32_t(n); m >= 0 && (alone_ || std::uint32_t(m) != space_); m = e_.nodes[std::size_t(m)].parent) {
       if (std::uint32_t(m) != space_) take_properties(std::uint32_t(m), kOrderProps);

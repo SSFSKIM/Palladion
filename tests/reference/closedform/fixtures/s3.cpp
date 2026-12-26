@@ -19,7 +19,7 @@
 //  swap-pixel-a/b the same inside pixel column 960: the backdrop covers its left half, an opaque
 //                 white overlay the same half (a) or the other (b): dec(0.5 + 0.5 enc(B)) with
 //                 B = 0 / 1, codes 128 / 255. Holds for any 3D sample pattern with samples on
-//                 both sides of the pixel's vertical centre line; the entities (FD5, sample 0)
+//                 both sides of the pixel's vertical centre line; the entities (FD5)
 //                 assume the standard 4x pattern.
 //  *-display      the swap fixtures with a DisplayReferred white quad for the backdrop: the
 //                 O' term of the resolve instead of W' and S'.

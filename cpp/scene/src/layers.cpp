@@ -64,6 +64,12 @@ LayerPictures::Draw cost_of(const Draw2& d, const std::array<double, 4>& box, do
   if (!std::isfinite(area)) return out;
   out.area = float(area), out.each = d.geometry.kind == GeometryRef::Kind::Whole ? .9f : d.form ? 4.f : d.field || d.picture ? 1.f : .6f;
   out.work = float(verbs) * (d.stroke ? .3e-3f : .15e-3f) + (d.form ? .07f : 0);
+  if (d.picture && d.picture->soft && !(d.picture->kept > 0)) {
+    const auto [x, y] = d.picture->soft->sigma;
+    const auto& m = d.picture->place;
+    const bool even = x > 0 && y > 0 && std::max(x, y) <= 16 * std::min(x, y);  // soft.h's kUneven
+    out.blur = even ? float(std::max(x, y) * std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2])) * scale) : 0.f;
+  }
   if (d.edge) {
     double widest = d.edge->places.empty() ? 1 : 0;
     for (const EdgePlace& p : d.edge->places) widest = std::max(widest, p.softness);
@@ -83,7 +89,13 @@ constexpr Stretch kAlways{std::numeric_limits<std::int64_t>::min(), std::numeric
 }  // namespace
 
 double LayerPictures::worth(std::span<const Draw> draws, double grown) {
+  // A blur less than 1.25 pixels wide (soft.h, kKeptAlone) has its picture drawn and blurred on every frame's own pixels: 12 ms
+  // of a thread for a million of them. A wider one's is made once, and counted as it was when it was last that narrow, so that
+  // what draws take never falls where they grow. Pixels as at 1080 rows, for a scene knows no others.
+  constexpr double kNarrow = 1.25 * 1.25 / (1080. * 1920.), kAnew = 34;
   double out = 0;
+  for (const Draw& d : draws)
+    if (d.blur >= 0) out += kAnew * std::min(1., double(d.area) * (d.blur > 0 ? std::min(grown, kNarrow / (double(d.blur) * d.blur)) : grown));
   for (const Draw& d : draws) out += std::min(1., double(d.area) * grown) * d.each + std::min(1., double(d.soft) * grown) * d.soft_each + d.work;
   return out;
 }
@@ -293,10 +305,10 @@ const Stretch& LayerRule::widens(std::uint32_t space, bool in_view, const Overla
 
 LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step, const Scene& sc, std::int64_t frame) {
   const eval::NodePrep& p = e_.nodes[l.node];
-  if (p.lattice || p.clipped_curve || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
+  if (p.lattice || p.clipped_curve || p.copies || l.apart || e_.fixed(p.entity)) return {};  // fixed: it may lie over a finish
   bool strokes = false;
   for (const Draw2* d : step.draws.subspan(l.first, l.count)) {
-    if (d->place == Place::Own || d->brightness > 1) return {};  // a kept part ends at white
+    if (d->place == Place::Own || d->brightness > 1 || shader_of(*d) || (d->picture && d->picture->view)) return {};  // a kept part ends at white, and a shader is told how large a pixel is
     strokes = strokes || d->stroke;
   }
   Standing out{-1, noted(times().links[l.node], links_[l.node], frame)};
@@ -332,9 +344,11 @@ std::array<double, 4> LayerRule::covered(std::uint32_t node, const Affine2d& m, 
   if (!e_.nodes[node].whole || !n.paints || !n.paints->fill) return box_of(n.local_bounds, m, grown);
   const eval::EvaluatedPaint& blurred = *n.paints->fill;
   eval::Bounds all;
+  bool copies = false;  // how far they reach is known where their rows are worked out alone
   const auto below = [&](const auto& self, std::uint32_t x) -> void {
     const eval::NodePrep& p = e_.nodes[x];
     if (x != blurred.source && p.part != S::Part::Content) return;
+    if (copies = copies || p.flat_copies(); copies) return;
     if (p.draws_2d()) {
       const auto own = covered(x, eval::affine2(relative(sc, x, blurred.source)), sc, sc.node(x)[P::StrokeWidth][0] / 2);
       for (std::size_t k = 0; k < 2; ++k) all.min[k] = std::min(all.min[k], own[k]), all.max[k] = std::max(all.max[k], own[k + 2]);
@@ -342,6 +356,7 @@ std::array<double, 4> LayerRule::covered(std::uint32_t node, const Affine2d& m, 
     for (const std::uint32_t c : p.children) self(self, c);
   };
   below(below, blurred.source);
+  if (copies) return {-INFINITY, -INFINITY, INFINITY, INFINITY};
   for (std::size_t k = 0; k < 2; ++k) all.min[k] -= ir::kSoftReach * blurred.sigma[k], all.max[k] += ir::kSoftReach * blurred.sigma[k];
   return box_of(all, composed_affine(m, blurred.place), 0);
 }
@@ -464,10 +479,13 @@ std::shared_ptr<const OverlayStep> LayerRule::kept_content(std::uint32_t node, c
   const OverlayStep& step = *seen.content;
   Stretch still = about(times().world[l].content, world_[l][0], frame);
   if (still.length() <= kReach || all.empty() || !std::ranges::all_of(seen.seen, [](const OverlayHeader& m) { return reads_kept(m.transform); })) return nullptr;
-  if (std::ranges::any_of(all, [&](const Listed& x) { return beside(x.node, sc); })) return nullptr;
+  if (std::ranges::any_of(all, [&](const Listed& x) { return e_.nodes[x.node].copies || beside(x.node, sc); })) return nullptr;
   if (may_pass_white(step)) return nullptr;  // light past white is more than a kept part's words hold
   bool strokes = false;
-  for (const Draw2* d : step.draws) strokes = strokes || d->stroke;
+  for (const Draw2* d : step.draws) {
+    if (shader_of(*d)) return nullptr;  // a shader is told how large a pixel is
+    strokes = strokes || d->stroke;
+  }
   // How large its space is in the frame as it was laid out, so in numbers that no movement of the camera is in.
   const auto laid_size = even_size(laid.affine);
   if (!laid_size) return nullptr;

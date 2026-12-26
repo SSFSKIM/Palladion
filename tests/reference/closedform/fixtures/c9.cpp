@@ -147,6 +147,15 @@ Built edges(const std::vector<Step2D3D>& steps, const Rgb& background) {
         pixel.push_back(std::move(r));
       }
       b.expect.linear.push_back(resolve(pixel, tm));
+      if (steps.size() == 1) {
+        const Rgb behind{srgb_decode(background[0]), srgb_decode(background[1]), srgb_decode(background[2])};
+        Rgb shown = behind;
+        for (const Shape& l : steps[0].lit)
+          if (const double f = fraction(l.at, x, y); f > 0)
+            for (int c = 0; c < 3; ++c) shown[c] += f * (tm(l.color)[c] - behind[c]);
+        const bool labelled = std::ranges::any_of(steps[0].labels, [&](const Shape& l) { return fraction(l.at, x, y) > 0; });
+        b.expect.by_area.push_back(labelled ? b.expect.linear.back() : shown);
+      }
       const Shape* lit = at(steps[0].lit, {x + kSample[0][0], y + kSample[0][1]});
       b.expect.entity.push_back(kit::pixel_entity(over, lit ? lit->entity : 0));
     }

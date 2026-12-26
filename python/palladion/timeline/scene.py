@@ -57,6 +57,7 @@ _made: list = []
 
 
 _PLANE_LINES = ("lattice", "manim")  # `Scene(plane_lines=)`'s values
+_BY_ITSELF = object()  # `Scene(light=)` where nobody says it
 
 
 def scenes() -> list:
@@ -121,7 +122,7 @@ class Scene:
 
     def __init__(self, fps=60, *, theme=None, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, camera=None, sky=None, **gone):
+                 look: str | None = None, fill_light: float | None = None, camera=None, sky=None, light=_BY_ITSELF, **gone):
         """`theme=` is a `P.Theme`, which is the current one from here on (`P.set_theme`).
         `background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
@@ -129,12 +130,15 @@ class Scene:
         another one is refused, naming how to set it on the theme. `plane_lines` is how
         the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
-        Manim's fixed lines for every plane. A scene with surfaces and no lamp gets a set
-        of lamps for its first view (`core/lighting.py`); stating any lamp, or
-        `default_lights=False`, leaves the light to you. `look` is how the light of its
+        Manim's fixed lines for every plane. `light` is how its 3D content is lit, by a
+        name: "day", one strong warm lamp from the side and a cool edge, which a scene that adds no `Light` has without a
+        word; "clean", even and nearly white, which a mathematical surface on a bare page has; "evening", "backlit" or
+        "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
+        are none but those. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
-        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the faint light from all
-        round that is part of that set, and that a scene lit by `P.Lamp`s alone gets beside them. `camera` is a `Camera` to see it by; without one it has its own.
+        "soft"; not given, its film's, else "film". `fill_light` is how many times as strong
+        the light from all round is, what the scene's things throw back and the little more that a named light has: 1 is
+        what the lamps really give, more a painter's choice, 0 none; beside lamps of your own it is there where you say it, or where they are all `P.Lamp`s. `camera` is a `Camera` to see it by; without one it has its own.
         `sky` is what lights the scene from all round and stands behind it, a `SkyPicture`, the name of its file, or a colour:
         `scene.sky`, there throughout and no part of `scene.mobjects`."""
         _refuse_words(gone)
@@ -173,7 +177,8 @@ class Scene:
         frame_height = theme.frame_height
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
-                              key=key, default_lights=default_lights, look=look, fill_light=fill_light)
+                              key=key, default_lights=default_lights and light is not None, look=look, fill_light=fill_light,
+                              light=None if light is _BY_ITSELF else light)
         from palladion.three_d.camera import Camera, default_pose
 
         self.core.default_camera = default_pose
@@ -425,6 +430,8 @@ class Scene:
                 a.length = _length(run_time, "s.play(run_time=)")
             if rate_func is not None:
                 a.rate_func = rate_func
+            if hasattr(a, "_takes"):
+                a.length  # noqa: B018 -- of a camera's move by its pace: what is wrong with that is said at this line
         item = animations[0] if len(animations) == 1 else Parallel(*animations)
         if item._delay is not None:
             item = Sequential(item)
@@ -471,11 +478,11 @@ class Scene:
 
     def _append(self, item, site) -> None:
         from palladion.mobject.handle import take
-        from .animation import _take_tree
-        from .script_state import ScriptState
+        from palladion.timeline.animation import _take_tree
+        from palladion.timeline.script_state import ScriptState
 
         if self._script is not None and self._script.facts.unlisted:
-            from .regroup import list_anew
+            from palladion.timeline.regroup import list_anew
 
             for named in list_anew(self._script, item):
                 self._at_line(named)
@@ -1196,14 +1203,23 @@ class Scene:
         from palladion.mobject.membership import reachable
         from palladion.mobject.spin import stand_apart
 
+        from palladion.mobject import inset
         from palladion.mobject.world import wanted
 
+        from . import whole
+
+        whole.begin(self)
         layers = wanted(self)
         camera = self.camera if layers else self.__dict__.get("_camera_handle")
         if camera is not None:
             camera._begin(layers)
         if camera is not None and camera._posed and not any(m is camera for m in self._handles):
             self._handles.append(camera)  # there from the first frame, as the scene's own camera is
+        if seen_by := inset.cameras(self):
+            self.camera._posed = True  # among several the package names the scene's own
+            self._handles.extend(c for c in seen_by if not any(m is c for m in self._handles))
+            for c in seen_by[1:]:
+                c._begin_beside(self, layers)
         from palladion.mobject.cuts import standing
 
         self._handles += standing(self._handles, self._timeline_handles())  # as is what cuts from where it stands
@@ -1212,6 +1228,8 @@ class Scene:
 
             if isinstance(sky, Sky) and not any(m is sky for m in self._handles):  # else it is an author's own `self.sky`
                 self._handles.insert(0, sky)
+            if (stand := getattr(sky, "_stand", None)) is not None:
+                stand(self.camera)
         with settling():
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare
@@ -1253,6 +1271,9 @@ class Scene:
             for m in handles:
                 if "_casts" in m.__dict__:
                     tie(m)
+            from palladion.three_d.finish import hand_over
+
+            hand_over(self, camera)
         for m in handles:
             refuse_off_plane(m)
 
@@ -1521,15 +1542,17 @@ class _ManimLists:
                 self.members[key] = (h, members, len(h.__dict__.setdefault("_member_log", [])))
 
     def of(self, h) -> list:
-        from palladion.mobject import manim_math as mm
-        from palladion.mobject.handle import _without
-
         got = self.members.get(id(h))
         if got is None:
             return list(h._submobjects)
         members, since = list(got[1]), got[2]
         log = h.__dict__.get("_member_log", ()) if since is not None else ()
-        for op in log[since:] if since is not None else ():
+        if since is None or len(log) <= since:
+            return members
+        from palladion.mobject import manim_math as mm
+        from palladion.mobject.handle import _without
+
+        for op in log[since:]:
             if op[0] == "add":
                 members = mm.list_update(members, mm.remove_list_redundancies(list(op[1])))
             elif op[0] == "add_to_back":

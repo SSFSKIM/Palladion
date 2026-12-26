@@ -8,6 +8,7 @@
 #include <set>
 
 #include "corpus.h"
+#include "table_build.h"
 #include "layers.h"
 #include "palladion/scene/compose.h"
 
@@ -494,6 +495,44 @@ TEST(SceneLayers, ALightLayerIsKeptWhereNothingIsDrawnBesideIt) {
     Worker w(t.scene);
     EXPECT_EQ(layers_of(*described(w, 20, true)->overlay[0]), figure ? (Sizes{5, 5}) : (Sizes{5, 1, 5}));
   }
+}
+
+// A blur of less than a pixel is drawn anew on every frame that moves it, a wider one once.
+TEST(SceneLayers, OneNarrowBlurIsWorthKeepingAndAWideOneIsNot) {
+  for (const double sigma : {.004, .3}) {
+    Package s;
+    Spans span{s, {}};
+    const auto world = s.group(), shape = sheet(s, world);
+    s.pkg->composition->nodes[shape]->part = S::Part::Source;
+    s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+    s.whole_picture(world, s.soft_picture(shape, {sigma, sigma}));
+    const Told t = told(s, span, 40);
+    Worker w(t.scene);
+    EXPECT_EQ(layers_of(*described(w, 20, true)->overlay[0]), sigma < .1 ? Sizes{1} : Sizes{}) << sigma;
+  }
+}
+
+// Copies stand where their rows say, and not where what is copied does: things made far apart may all be copied to one place.
+TEST(SceneLayers, ABlurredPictureOfCopiesReachesWhereTheyStand) {
+  eval::test::Rows s;
+  Spans span{s, {}};
+  const auto world = s.group();
+  s.tween(world, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+  for (int k = 0; k < 60; ++k) {
+    const auto table = s.table(1);
+    s.constants(table, "at", eval::test::Kind::Place, 2, {-20.f * float(k), 0});
+    S::CopiesT c;
+    c.table = table, c.place = 0;
+    S::NodeKindUnion u;
+    u.Set(std::move(c));
+    const auto copies = s.add(std::move(u), world, "Copies");
+    s.pkg->composition->nodes[copies]->part = S::Part::Source;
+    s.base(sheet(s, copies), P::Translation, constant({20. * k, 0, 0}));
+    s.whole_picture(world, s.soft_picture(copies, {0.05, 0.05}));
+  }
+  const auto got = frames_of(told(s, span, 40), "glows of copies");
+  ASSERT_EQ(got.size(), 40u);
+  for (const std::size_t deep : got[10]) EXPECT_LE(deep, 48u) << "deeper than one picture may be";
 }
 
 TEST(SceneLayers, OneThatLiesTooDeepSomewhereIsSeveral) {

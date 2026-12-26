@@ -152,16 +152,21 @@ double srgb_to_linear(double e) { return e <= 0.04045 ? e / 12.92 : std::pow((e 
 
 /// The mean of an image in linear light, by its alpha.
 scene::Vec3 mean_of_image(const ResourceFn& resources, const ir::Hash& id) {
-  const auto bytes = resources(id);
-  flatbuffers::Verifier verifier(bytes.data(), bytes.size(), {.max_depth = 64, .max_tables = 16, .max_size = FLATBUFFERS_MAX_BUFFER_SIZE});
-  if (bytes.empty() || !verifier.VerifyBuffer<schema::ImageData>(nullptr)) return {1, 1, 1};  // who draws it says so
-  const auto* pixels = flatbuffers::GetRoot<schema::ImageData>(bytes.data())->pixels();
-  if (!pixels) return {1, 1, 1};
+  std::span<const std::uint8_t> pixels;
+  const auto made = resources.made(id) ? resources.pixels(id) : nullptr;  // a video's, which is no resource
+  if (made) {
+    pixels = *made;
+  } else {
+    const auto bytes = resources(id);
+    flatbuffers::Verifier verifier(bytes.data(), bytes.size(), {.max_depth = 64, .max_tables = 16, .max_size = FLATBUFFERS_MAX_BUFFER_SIZE});
+    if (bytes.empty() || !verifier.VerifyBuffer<schema::ImageData>(nullptr)) return {1, 1, 1};  // who draws it says so
+    if (const auto* own = flatbuffers::GetRoot<schema::ImageData>(bytes.data())->pixels()) pixels = {own->data(), own->size()};
+  }
   std::array<double, 256> linear;
   for (int k = 0; k < 256; ++k) linear[std::size_t(k)] = srgb_to_linear(k / 255.0);
   std::array<double, 4> sum{};
-  const std::uint8_t* p = pixels->data();
-  for (std::size_t k = 0; k + 4 <= pixels->size(); k += 4) {
+  const std::uint8_t* p = pixels.data();
+  for (std::size_t k = 0; k + 4 <= pixels.size(); k += 4) {
     const double a = p[k + 3];
     for (std::size_t c = 0; c < 3; ++c) sum[c] += a * linear[p[k + c]];
     sum[3] += a;
@@ -330,7 +335,9 @@ struct Faced::Impl {
   scene::Vec3 colour(const Draw3& d, const ResourceFn& resources) {
     if (d.cut_color) return *d.cut_color;
     scene::Vec3 c{d.material.base_color[0], d.material.base_color[1], d.material.base_color[2]};
-    if (d.color_by) {
+    if (d.color_by && d.color_by->scale && d.color_by->scale->edges.empty()) {  // no number has a colour in it
+      for (std::size_t k = 0; k < 3; ++k) c[k] += (d.color_by->scale->none[k] - c[k]) * d.color_by->share;
+    } else if (d.color_by) {
       std::array<double, 3> sum{};
       const auto table = scene::linear_table(*d.color_by->stops, d.color_by->share, d.material.base_color, 256);
       for (const auto& t : table)
@@ -637,10 +644,10 @@ Faced::Frame Faced::of(std::shared_ptr<const scene::FrameDescription> d, Resourc
   scene::seal(*out);
   auto brought = std::make_shared<std::map<ir::Hash, std::shared_ptr<const Bytes>>>();
   for (Mesh& m : added.brings) brought->emplace(m.hash, std::move(m.data));
-  ResourceFn both = [brought, inner = std::move(resources)](const ir::Hash& id) {
+  ResourceFn both = resources.with_bytes([brought, inner = resources](const ir::Hash& id) {
     if (const auto at = brought->find(id); at != brought->end()) return std::span<const std::uint8_t>(*at->second);
     return inner ? inner(id) : std::span<const std::uint8_t>{};
-  };
+  });
   return {std::move(out), std::move(both)};
 }
 

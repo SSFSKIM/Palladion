@@ -152,7 +152,7 @@ struct StoredSquare<let AS : int> : ISquare {
             return DONE;
         }
         StoredPlaces stored;
-        const Mean mean = stepMean(view(), xy, sampleShares(ov), stored);
+        const Mean mean = stepMean(view(), xy, ov, stored);
         light = mean.p;
         return nearEnough(mean, 1.0) ? ONE : APART;
     }

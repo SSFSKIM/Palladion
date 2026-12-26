@@ -14,7 +14,7 @@ pld_library(pld_scene
   SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp src/frame_block.cpp
           src/varies.cpp src/own_times.cpp src/still.cpp src/layers.cpp src/presence.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp src/scene_cache.cpp
           src/math_identity.cpp src/leaf4.cpp src/path_hasher.cpp src/compose.cpp src/compare.cpp src/view_forms.cpp src/readers.cpp src/carry.cpp
-          src/pictures.cpp src/shaders.cpp src/rest.cpp src/around.cpp src/moments.cpp src/cutting.cpp
+          src/pictures.cpp src/shaders.cpp src/rest.cpp src/around.cpp src/moments.cpp src/cutting.cpp src/planes.cpp src/clouds.cpp src/cloud_rows.cpp
   PUBLIC_DEPS pld_ir pld_eval BLAKE3::blake3)  # BLAKE3 public: encoder.h holds its hasher
 pld_scene_private_eval(pld_scene)
 target_link_libraries(pld_scene PRIVATE ${CMAKE_DL_LIBS})  # math_identity.cpp: dlsym, dladdr
@@ -27,7 +27,7 @@ set_target_properties(pld-scene PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BIN
 
 # The key's contract: cases that take the key as a function from a description to a hash
 # (palladion/scene/testing/key_contract.h).
-pld_library(pld_scene_key_contract SOURCES testing/key_contract.cpp testing/package_cases.cpp
+pld_library(pld_scene_key_contract SOURCES testing/key_contract.cpp testing/package_cases.cpp testing/planes_reference.cpp
   DEPS pld_ir_build PUBLIC_DEPS pld_scene GTest::gtest)
 # The package cases build with cpp/eval/tests/'s kit, included from where it is (never edited).
 target_include_directories(pld_scene_key_contract PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
@@ -58,10 +58,15 @@ function(pld_scene_kit target)
 endfunction()
 pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cpp tests/generators_test.cpp
   tests/opening_test.cpp tests/carry_test.cpp tests/pin_traffic_test.cpp tests/redraw_slot_scene_test.cpp
-  tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/shutter_opening_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/density_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/world_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp tests/footage_test.cpp
-  tests/copies_test.cpp tests/sky_picture_test.cpp tests/finish_test.cpp tests/own_times_test.cpp tests/one_number_test.cpp
+  tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/shutter_opening_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/density_test.cpp tests/lines_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/world_test.cpp tests/planes_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp tests/footage_test.cpp
+  tests/copies_test.cpp tests/sky_picture_test.cpp tests/shapes_test.cpp tests/finish_test.cpp tests/own_times_test.cpp tests/one_number_test.cpp tests/view_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_ir_build)
 pld_scene_kit(pld_scene_corpus_test)
+
+# Drawings on planes against the exact renderer's own arithmetic of them (tests/reference/paint), which alone includes both.
+pld_test(pld_scene_planes_judged_test SOURCES tests/planes_judged_test.cpp DEPS pld_scene pld_ir_build pld_reference_paint_scene)
+pld_scene_kit(pld_scene_planes_judged_test)
+target_include_directories(pld_scene_planes_judged_test PRIVATE "${CMAKE_SOURCE_DIR}/tests/reference/paint/src")
 
 # The sparse fixture (D9): glyph tiling with one glyph moving, by cpp/eval/tests/'s tiling writer
 # (glyph_tiling.cpp, compiled from where it is and never edited) and the typesetting library.
