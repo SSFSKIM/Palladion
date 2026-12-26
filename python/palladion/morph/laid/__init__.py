@@ -239,7 +239,8 @@ class _Laying:
             self._fit(np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0), 2.0, .1)
         halfway = lambda w, way: w.moved(self.flow.go(w.p, way / 2))  # noqa: E731
         plain = [[Walk(s, p, size, 96) for p in s.smooth(.07 * size)] for s in (a, b)]  # what is thin comes later
-        pairs = [(one, two, go[1]) for one, two in self._partners(*plain) if (go := together(halfway(one, 1), halfway(two, -1), jumps=not self.whole)) is not None]
+        pairs = [(one, two, go[1]) for one, two in self._partners(*plain)
+                 if (go := together(halfway(one, 1), halfway(two, -1), jumps=not self.whole)) is not None]
         if pairs:
             self._fit(*(np.concatenate(x) for x in zip(*(_ends(*p) for p in pairs))), .5, .02)
         walks = [[Walk(s, p, size) for p in s.lines] for s in (a, b)]
@@ -491,7 +492,9 @@ def _as(self: Laid, low: np.ndarray, cell: float, turned: bool, put_: _Put | Non
     out.turned, out._put, out._sure = turned, put_, self._sure
     own = lambda p, of: put(p) if put_ is None else put_(put(p), .5 if of else -.5)  # noqa: E731  (in its own drawing)
     out.outline = [put(p) for p in self.outline]
-    out.alone = [Alone(p.of ^ turned, own(p.line, p.of ^ turned), own(p.edge, p.of ^ turned), [own(h, p.of ^ turned) for h in p.holes], long(p.away), p.small, put(p.root), p.size) for p in self.alone]
+    for p in self.alone:
+        of = p.of ^ turned
+        out.alone.append(Alone(of, own(p.line, of), own(p.edge, of), [own(h, of) for h in p.holes], long(p.away), p.small, put(p.root), p.size))
     out.apart = self.apart[0], None if self.apart[1] is None else put(self.apart[1])
     return out
 

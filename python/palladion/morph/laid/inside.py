@@ -84,7 +84,7 @@ def alike(one: np.ndarray, two: np.ndarray, k: int = 4, wide: float = 2.5) -> np
     both = (c[..., 3] > .5) & (d[..., 3] > .5)
     if not both.any():
         return np.zeros((n, n))
-    far = c[..., :3] - d[..., :3]
-    far = np.linalg.norm(ndimage.gaussian_filter(far - far[both].mean(0), (wide, wide, 0)), axis=2)
+    far = (c[..., :3] / np.maximum(c[..., 3:], .05) - d[..., :3] / np.maximum(d[..., 3:], .05)) * both[..., None]
+    far = np.linalg.norm(ndimage.gaussian_filter(far - far[both].mean(0) * both[..., None], (wide, wide, 0)), axis=2)
     quiet = ndimage.gaussian_filter((a[0] ** 2).sum(0) + (b[0] ** 2).sum(0), wide) < .15  # nothing is painted there but one colour
     return np.where(quiet, 1, np.clip(2 * (1 - off / chance), 0, 1)) * np.exp(-(far / .2) ** 2) * both
