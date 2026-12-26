@@ -306,6 +306,31 @@ std::array<double, 16> thickened(const std::array<double, 16>& m) {
   return out;
 }
 
+double largest_side(const std::array<double, 16>& m) {
+  double most = 0;
+  for (std::size_t c = 0; c < 3; ++c) {
+    const double *a = &m[4 * c], *b = &m[4 * ((c + 1) % 3)];
+    most = std::max(most, std::hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]));
+  }
+  return most;
+}
+
+bool comes_or_goes(const Scene3& s) {
+  const auto one = [](const auto& places, const auto& turn) {
+    double least = INFINITY, most = 0;
+    for (const auto& p : places) {
+      std::array<double, 16> m;
+      std::ranges::copy(turn(p), m.begin());
+      const double side = largest_side(m);
+      least = std::min(least, side), most = std::max(most, side);
+    }
+    return most > 0 && least <= kNoSide * most;
+  };
+  return std::ranges::any_of(s.runs, [&](const Scene3::Placed& placed) {
+           return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) { return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }); });
+         }) || std::ranges::any_of(s.cards, [&](const Card& c) { return one(c.plane, [](const Mat4& m) -> const auto& { return m; }); });
+}
+
 static Between::Place place_of(const Pose& p) {
   Between::Place out;
   std::ranges::copy(p.turn, out.begin());
@@ -477,12 +502,16 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two)
       }
       run.leaves = from.leaves, run.meshes = from.meshes;
       run.opaque = from.opaque, run.steps = 3, run.reach = from.reach;
-      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images;
+      run.casts = from.casts, run.lit = from.lit, run.display = from.display, run.formula = from.formula, run.sampled = from.sampled, run.coloured = from.coloured, run.images = from.images, run.cut = from.cut;
       run.hash = named(from.hash);
       placed.run = std::make_shared<const Run3>(std::move(run));
     }
     for (Card& c : scene->cards)
       if (c.plane.size() == 2) c.plane.insert(c.plane.begin() + 1, narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8))), c.leaf = named(c.leaf);
+    for (Cutter& c : scene->cutters) {
+      if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8));
+      c.exact.clear();  // so that a body's are not asked for either: they have no middle
+    }
     scene->middle = true;
     scene->hash = named(two.scene3->hash);
     out->scene3 = std::move(scene);

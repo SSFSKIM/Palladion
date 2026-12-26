@@ -9,14 +9,18 @@ from dataclasses import replace
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import ColorBy
+from palladion.core import ColorBy, meshes
+from palladion.core.bodies import Skin
 from palladion.expr import call_site
 from palladion.mobject import frame, stepping
 from palladion.mobject.handle import Mobject
+from palladion.mobject.owner import Owner
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
+from .depth import Deep
+from .emission import renew
 from .images import ImagePaint, finish, lay, lean, shine, shone, uncover, worn
 from .materials import refuse_beside, wear_material, worn_material
 
@@ -30,6 +34,10 @@ class SpaceHandle(Mobject):
     """What has a place and a size in the scene's space. `_points` are its own points, n x 3, before its node's transform."""
 
     _expression_path = True  # a factor that follows a value may scale it: its node's transform takes one
+    # Something that cuts it goes along with it (`mobject/cuts.py`), drawn in its coordinates as an owner's members are.
+    RIGID, KEEPS_MEMBERS_PLACED, LAYS_OUT = True, False, False
+    _member_groups, _member_read, _member_linear = Owner._member_groups, Owner._member_read, Owner._member_linear
+
     _HULL = None  # its outline in closed form (`frame.Hull`), for one whose size or direction follows a value
 
     def _point_groups(self, anchors: bool) -> list:
@@ -72,9 +80,11 @@ class SpaceHandle(Mobject):
         _guard_edit(self)
 
 
-class SurfaceHandle(SpaceHandle):
+class SurfaceHandle(Deep, SpaceHandle):
     """A lit surface. `get_center`, `width`, `depth` and the rest answer from the points it is drawn by; one that
     changes shape answers through `.live`."""
+
+    _deep, _inner = None, False  # by a formula (`depth.py`), and whether its place is one in the object that it is a part of
 
     def _points(self) -> np.ndarray:
         """Its own points, n x 3, before its node's transform."""
@@ -121,6 +131,10 @@ class SurfaceHandle(SpaceHandle):
             self._shares, self.node.components = shares, part
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
                 for t, f in zip(shares, (start, end), strict=True) if f is not None]
+
+    def _copied(self) -> None:
+        super()._copied()
+        renew(self.node)
 
     def _shine(self, name: str):
         image = shone(self.node, name)
@@ -209,6 +223,20 @@ class SurfaceHandle(SpaceHandle):
         self._free("occlusion")
         lean(self.node, type(self).__name__, "occlusion", value, getattr(self, "_closes", (False, False)))
 
+    def _put_cut_color(self, color) -> None:
+        self.node.cut_color, self._style["cut_color"] = srgb_to_linear(color), color
+
+    @property
+    def closed(self) -> bool:
+        """Whether it bounds a body, so that a face closes it where it is cut open (`cut_by`); else it is a sheet, whose back
+        shows there. `closed=True` or `False` says so where the SDK's own answer is wrong."""
+        return self.node.bounds_body()
+
+    @closed.setter
+    def closed(self, value) -> None:
+        _guard_closed(self)
+        say_closed(self.node, type(self).__name__, value)
+
     @property
     def material(self):
         """The `ShaderMaterial` it is made of, or None. Setting one puts it in the place of the colours, the images and the
@@ -251,6 +279,94 @@ def grid_points(node, components=None) -> np.ndarray:
         points = np.stack([np.broadcast_to(np.asarray(over.value(c, None), float), u.shape)
                            for c in (components or node.components)[:3]], 1)
     return points[np.isfinite(points).all(1)]
+
+
+class NotClosedWarning(UserWarning):
+    """CUT_NOT_CLOSED (a registered warning code), at the author's line."""
+
+    def __init__(self, message: str):
+        self.code, self.text = "CUT_NOT_CLOSED", message
+        super().__init__(message)
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.text}"
+
+
+def _guard_closed(h) -> None:
+    from palladion.mobject.at_line import FilmHolds
+    from palladion.mobject.handle import _guard_edit, is_view
+
+    if is_view(h):
+        raise FilmHolds(f"{h._real!r}: whether it is closed holds for the whole film: say closed= where it is made")
+    if _IN_CALL and (call := stepping.CALL.get()) is not None:
+        call.refuse_edit(h, "whether it is closed")
+    _guard_edit(h)
+
+
+def _yes(what: str, value) -> bool:
+    if not isinstance(value, (bool, np.bool_)):
+        raise TypeError(f"{what}(closed={value!r}): True where it bounds a body, False where it is a sheet")
+    return bool(value)
+
+
+def say_all_closed(surfaces: list, value) -> None:
+    """The author says of an object, whose surfaces' handles these are, whether it bounds a body. Those that may bound one
+    together, as the parts of a mesh in several materials, are then one, holes or not, but for those that are one alone."""
+    together: dict = {}
+    for h in surfaces:
+        _guard_closed(h)
+        value = _yes(type(h).__name__, value)
+        if h.node.skin is not None:
+            together.setdefault((id(h.node.parent), id(h.node.skin)), []).append(h)
+    for held in together.values():
+        n = held[0].node
+        if len(held) < len(n.skin.beside(n)):  # a part of them, each for itself
+            continue
+        rest = [h for h in held if not h.node.alone()]
+        if len(rest) < 2 and value:
+            continue
+        said = Skin(n.skin.turns, value)
+        for h in held:
+            h.node.skin = said
+            if not value:
+                h.node.closed = False
+        if value and not said.bodies(n):
+            _warn_not_closed(f"{', '.join(map(repr, rest[:3]))}{' and more' if len(rest) > 3 else ''}, together closed=True",
+                             "together they face inwards or bound no volume, so there is no body where they are cut")
+        done = {id(h) for h in (rest if value else held)}
+        surfaces = [h for h in surfaces if id(h) not in done]
+    for h in surfaces:
+        if not (value and h.node.alone()):
+            say_closed(h.node, type(h).__name__, value)
+
+
+def _warn_not_closed(what: str, why: str) -> None:
+    from palladion.ir.diagnostics import warn_at
+
+    warn_at(NotClosedWarning(f"{what}: {why}"), *call_site())
+
+
+def say_closed(node, what: str, value) -> None:
+    """The author says whether `node` bounds a body, by itself, and is told where it can't."""
+    node.closed, node.skin = _yes(what, value), None
+    if not value:
+        return
+    if node.mesh is not None:
+        found = meshes.volume(*node.mesh[:2])
+    elif any(c.has_time for c in node.components[:3]):
+        return
+    else:
+        from palladion.core.lighting import _grid
+
+        points, sides = _grid(node)
+        if not np.isfinite(points).all():
+            return
+        found = meshes.volume(points, sides)
+    if not found > 0:
+        turned = "list the corners of each face the other way round" if node.mesh is not None else "exchange u and v"
+        _warn_not_closed(f"{what}(closed=True)",
+                         f"it faces inwards, as a room does, so no face would close it where it is cut: {turned}" if found < 0 else
+                         "it bounds no volume, so there is no body where it is cut")
 
 
 def _refuse(message: str):
@@ -304,16 +420,18 @@ def _sampled_range(node, value: str) -> tuple[float, float]:
 
 
 def surface_look(node, what: str, *, material, color, default, color_by=None, palette=None, color_range=None, metalness=0.0,
-                 roughness=0.5, normal=None, occlusion=None, closes=(False, False)) -> None:
+                 roughness=0.5, normal=None, occlusion=None, emission=None, emission_strength=1, unlit: bool = False,
+                 closes=(False, False)) -> None:
     """What `node` is made of: a `ShaderMaterial`, or its colour and how it shines, each a number or an image."""
     if material is None:
         surface_color(node, what, color=color, default=default, color_by=color_by, palette=palette, color_range=color_range, closes=closes)
-        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, closes=closes)
+        finish(node, what, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion, emission=emission,
+               emission_strength=emission_strength, unlit=unlit, closes=closes)
         return
     beside = {"color": isinstance(color, ImagePaint), "color_by": color_by is not None, "palette": palette is not None,
               "color_range": color_range is not None, "metalness": isinstance(metalness, ImagePaint) or metalness != 0.0,
               "roughness": isinstance(roughness, ImagePaint) or roughness != 0.5, "normal": normal is not None,
-              "occlusion": occlusion is not None}
+              "occlusion": occlusion is not None, "emission": emission is not None, "unlit": unlit}
     if (stated := [name for name, is_stated in beside.items() if is_stated]):
         refuse_beside(what, stated[0], material)
     wear_material(node, what, material, srgb_to_linear(_color(default)) if getattr(material, "_own", False) and default != "height" else (0.5, 0.5, 0.5))

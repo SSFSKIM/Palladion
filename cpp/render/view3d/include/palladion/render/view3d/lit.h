@@ -28,6 +28,8 @@
 namespace palladion::render::view3d {
 
 inline constexpr char kLit[] = "engine.lit3d";
+/// And for a frame whose edges are cleaned (view.h, kClean).
+inline constexpr char kLitClean[] = "engine.lit3d.clean";
 
 /// How a node that makes shadows says how much of its lamps arrives (shaders/shadows/arrives.slang).
 ///   light  R32Uint  a pixel's first surface: 10 bits a lamp; all light where it shows nothing
@@ -54,6 +56,14 @@ struct LampShares {
   std::array<Part, kMostNodes> part;
 };
 static_assert(sizeof(LampShares) == 144);
+
+/// Beside a node's shares, what each goes through within the shutter, in two words (shaders/shadows/goes_by.slang): the least share, the
+/// greatest, and for how much of the time it goes from the one to the other. 0 where it does not change, or by what the shares themselves
+/// do not tell of.
+///   first  RG32Uint  a pixel's first surface
+///   rest   8 bytes   the others', by Surface::index
+inline constexpr char kLampChangesForm[] = "lamp_changes.v1";
+enum LampChangesComponent : std::uint32_t { LampChangesFirst, LampChangesRest };
 
 /// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
 std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
@@ -84,16 +94,18 @@ inline constexpr char kWideLit[] = "engine.lit3d.wide";
 /// so that no other frame's kernels have it in them. Each has one port more, `materials`, after engine.lit3d's: a product in
 /// kMaterialsForm made from the same surfaces, or nothing. Of the wide one the three ports before it are always empty.
 inline constexpr char kMaterialLit[] = "engine.lit3d.materials", kWideMaterialLit[] = "engine.lit3d.materials.wide";
+inline constexpr char kMaterialLitClean[] = "engine.lit3d.materials.clean";  // as kLitClean is of kLit
 /// What makes it, of kSurfaces' product and of kWideSurfaces': engine.view3d's port and parameters (a wide one's), the
 /// surfaces, and the textures that shaders of the package make for those materials, in the order of scene::material_calls.
 inline constexpr char kMaterials[] = "engine.materials", kWideMaterials[] = "engine.materials.wide";
 /// And of a frame where some of those shaders are painted surfaces' (ShaderPoint::PaintedSurface), which are told how much light
-/// arrives: the same product. Its ports are kMaterialLit's, those of transparent surfaces and `materials` always empty, and then
+/// arrives: the same product. Its ports are kMaterialLit's, those of transparent surfaces always empty and in the place of `materials`
+/// of a blurred view what each lamp's share goes through within the shutter (kLampChangesForm, a product for each of `shares`); and then
 /// the textures; the wide one has one parameter more, the step whose lamps and sky light it, as kWideLit has.
 inline constexpr char kLitMaterials[] = "engine.materials.lit", kWideLitMaterials[] = "engine.materials.lit.wide";
 /// And of a view's see-through surfaces that wear one, fragment by fragment, whichever of the shaders' points: before the view is lit,
 /// or before its layer of what is see-through (kShutterMaterialGlass), for the lists of either. Their ports are kLitMaterials', of
-/// which `shares`, `around` and `materials` are always empty and those of the nearest transparent surfaces the view's own; of the
+/// which `shares`, `around` and what they go through are always empty and those of the nearest transparent surfaces the view's own; of the
 /// parameters a wide one's last is the step whose light it has. What reads it has a port `through` for it, a product or nothing.
 inline constexpr char kThroughMaterials[] = "engine.materials.through", kWideThroughMaterials[] = "engine.materials.through.wide";
 ///   heads    words     a pixel's first entry, one more than its place; 0: none
@@ -102,12 +114,24 @@ inline constexpr char kThroughMaterials[] = "engine.materials.through", kWideThr
 inline constexpr char kThroughForm[] = "materials.through.v1";
 enum ThroughComponent : std::uint32_t { ThroughHeads, ThroughEntries, ThroughLooks };
 
+/// The last three parameters of all four that are told what light arrives (kLitMaterials, kThroughMaterials and their wide ones), each a
+/// u32 of its shape: how the places are asked that painted surfaces' shaders state for their light (palladion.shader's ILitAtPlace),
+/// zero where none states one. Where something casts, the port `casts`, before `textures`, has the scenes of shadows::CastScenes, each
+/// once, and else nothing. Then of each of share_nodes, four bits each, which of these is in its lamps' way: of what is opaque, and of
+/// what is translucent; kNoScene where none is.
+enum PlacedBits : std::uint32_t { PlacesStated = 1, PlacesInShadow = 2, PlacesMove = 4, PlacesWhole = 8 };
+inline constexpr std::uint32_t kNoScene = 15;
+static_assert(kMostNodes <= 8);
+constexpr std::uint32_t scene_of(std::uint32_t scenes, std::uint32_t node) { return scenes >> (4 * node) & 15; }
 /// The look of each surface that wears a shader, of the others nothing: palladion.shader's Material::packed or
 /// Answer::packed.
 ///   first  RGBA32Uint  a pixel's first surface
 ///   rest   16 bytes    the others', by Surface::index
 inline constexpr char kMaterialsForm[] = "materials.v1";
 enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest };
+
+/// Whether nodes of a kind clean edges.
+inline bool cleans(std::string_view kind) { return kind == kClean || kind == kLitClean || kind == kMaterialLitClean; }
 
 /// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);

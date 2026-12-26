@@ -7,8 +7,10 @@
 - **At each place that a sample sees.** The shader is a function of one place `x` of the surface, one instant and one direction `v` to who sees it. The picture is the mean of what it gives, over the pixel, the lens and the shutter. The code runs again for each; nothing it returns is held over.
 - **A place seen in a mirror is asked too,** with `v` towards the mirror's point, and answers what is mirrored there.
 - **As for a picture 1024 times finer a side** *(choice)*. A shader filters its own detail by what a pixel covers, which an exact picture must not see, and it may divide by it. So the changes to the next pixel (`...X`, `...Y`) are a 1024th of the picture's, never 0, and `steps` is 1024. `pixel` and `frame` are the picture's own: a line that is written as so many pixels wide, or as a share of the picture, is as wide as in the engine's.
-- **The parameters** are those of that instant. `seed` and `random` are the same everywhere.
-- **A texture** is read as the light page reads an image, at full size, linear or nearest as its sampler says: the changes are so small that no smaller copy of it is meant. One that a shader makes (`P.ShaderTexture`) is made as the engine makes it, texel by texel, in 16-bit floats or 8-bit as its format says, and then read so. A field on a grid is read linearly between its nodes.
+- **The parameters** are those of that instant.
+- **`seed`** is one 32-bit number for a shader: made from the bytes of its source and its type's name (`scene::shader_seed`), and from nothing else: the first four bytes, the lowest first, of BLAKE3 over the length of the string `palladion.scene.shader-seed.v1` as 8 bytes and the string, the 32 bytes of the source resource's own hash (BLAKE3 of what it holds), the length of the type's name as 8 bytes, and the name; every length with its lowest byte first. So it is the same at every place and texel, in every pass, at every size and instant, and for every node that wears the shader. What differs from place to place is what the code itself gives `random`: its `cell` and `number`.
+- **A texture** is read as the light page reads an image, at full size, linear or nearest as its sampler says: the changes are so small that no smaller copy of it is meant. One that a shader makes (`P.ShaderTexture`) is made as the engine makes it, texel by texel, in 16-bit floats or 8-bit as its format says, and then read so.
+- **A grid** (`Field1` to `Field3`). Sample `i` of an axis lies at `first + i · step`, so the first and the last of `n` lie on the ends of what is covered, `(n − 1) · step` apart, and not half a cell in. `at(place)` is linear between the two samples round it along each axis (of the nearest one where the column says so), `sample(i)` a sample itself. Past the ends, each axis as the field says: it keeps the end's sample; it runs back, each end's sample once; or it starts again, and then sample `n` is sample 0, so that the period is `n · step`. Between two moments: linear; by a cubic where slopes are given; or carried along a flow, each sample's place first, then mixed. A column of `Light` with an alpha is mixed multiplied by its alpha and divided by it after; one of `Color` is mixed as plain numbers, encoded as they stand and its alpha apart, and made linear after that.
 
 ## What it is told (`MaterialPoint`)
 
@@ -42,7 +44,9 @@ The answer stands for the light page's inputs at `x`, before its rules of holdin
 - `withOpacity(share)`: the surface's opacity at `x` is its own times `share`.
 - `lightOnly(light)`: `L(x, v) = light`, in cd/m2, and no light that arrives is added. It lies in `S`, as all light, and nothing about the surface's matter counts but its opacity.
 
-In what arrives elsewhere the surface counts as the light page has it, by its own opacity alone: a hole that a shader cuts lets no lamp's light through yet *(the engine's rule today; the author is told so)*. An automatic fill's `mean_color` takes the colour stated beside the shader or, unsaid, the mean of the shader's own colours, whatever the code makes of them.
+**Where a ray meets it on the way of light** (all the light, in a mirror or from surface to surface), a material is asked as from the camera: `v` back along the ray, what a pixel covers at the length of the whole path, `lightOnly` and all. What it sends out is its `emission`, or the light of `lightOnly`, which then is all of it; what it hands on is by the matter that it answers there, and its opacity counts as answered. A painted surface has no matter to hand light on with, and what it shows is no light: there it is a matte surface of its own `BaseColor`, which sends out nothing of itself *(choice)*.
+
+In what the engine lets arrive elsewhere the surface counts as the light page has it, by its own opacity alone: a hole that a shader cuts lets no lamp's light through yet *(the engine's rule today; the author is told so)*. An automatic fill's `mean_color` takes the colour stated beside the shader or, unsaid, the mean of the shader's own colours, whatever the code makes of them.
 
 ## What it answers: a painted surface (`IPaintedSurface`)
 
@@ -56,7 +60,7 @@ It is told, beside the point, how much light arrives (`Arriving`, next section),
 
 ## What arrives at a painted surface (`Arriving`)
 
-Numbers in cd/m2 are before the exposure. `Y` is luminance (.2126, .7152, .0722). For lamp `k`: `S_k(x)` its directions as seen from `x`, `R_k(l)` its radiance along `l` by colour (0 behind a one-sided panel; a ball's times its cone's share), `open_k(x, l)` the light page's `open` for it, `c_k` the unit direction to its middle: a sun's direction, the way to a rectangle's centre or a ball's (the light page's `m`). A lamp without a width is one direction, and the integrals become its one term.
+Numbers in cd/m2 are before the exposure. They are worked out where light is, over Rec. 2020's primaries, and told over sRGB's, as the colours that the author writes are: turned back by the inverse, so that `asLight(light.rest)` sends what came in. `Y` is the luminance of the light itself. For lamp `k`: `S_k(x)` its directions as seen from `x`, `R_k(l)` its radiance along `l` by colour (0 behind a one-sided panel; a ball's times its cone's share), `open_k(x, l)` the light page's `open` for it, `c_k` the unit direction to its middle: a sun's direction, the way to a rectangle's centre or a ball's (the light page's `m`). A lamp without a width is one direction, and the integrals become its one term.
 
     E_k(x, m) = ∫ over S_k of R_k(l) · max(m·l, 0) dl                  nothing in the way
     B_k(x, m) = ∫ over S_k of R_k(l) · open_k(x, l) · max(m·l, 0) dl   with everything in the way
@@ -66,7 +70,7 @@ Numbers in cd/m2 are before the exposure. `Y` is luminance (.2126, .7152, .0722)
 - `light = E_k(x, c_k) / π`, by colour: what a white matte surface sends that is square to the lamp's middle.
 - `arrives = Y(B_k(x, s n)) / Y(E_k(x, s n))`, `s = 1` where `n·c_k ≥ 0` and −1 below it; 0 where the denominator is 0. So a surface turned away is asked as if seen from the lamp's side: a leaf has the light on its back, and a closed body stands in its own way. With `s = −1` the rule for ways under the triangle takes `−g` for `g`. A lamp that casts no shadow: 1, or 0 where the denominator is 0.
 - `lit = arrives · clamp(facing, 0, 1)`. For a lamp that is near and large this isn't the light that lands, since `facing` knows its middle alone; what lands is `B_k(x, n) / π`, which is in `together`.
-- One that gives no light at that instant (hidden, or of no power): `arrives` 0, `light` 0, `toLamp = −n`, `facing` −1.
+- One that gives no light at that instant (hidden, or of no power), or that isn't for this surface (`Light.lights`): `arrives` 0, `light` 0, `toLamp = −n`, `facing` −1.
 
 **Of all lamps**
 - `together = Σ_k Y(B_k(x, n)) / max_k Y(E_k(x, c_k))`, over all, named or not. It can be above 1; 0 without a lamp.
@@ -74,9 +78,12 @@ Numbers in cd/m2 are before the exposure. `Y` is luminance (.2126, .7152, .0722)
 - `highlight = Σ_k ∫ over S_k of mirrored(v, l) · B(v) · R_k(l) · open_k(x, l) · max(n·l, 0) dl`, over all, by colour, with the surface's own `BaseColor`, `Metalness` and `Roughness`; of lamps alone, never of the sky or of other things.
 - `shine = Y(highlight) / max_k Y(E_k(x, c_k))`; 0 without a lamp.
 
+**A light's shares for what is matte and what glints** (`LightDiffuse` `d`, `LightSpecular` `g`, from the 52nd; both 1 unless stated): `d_k` multiplies `light`, `rest`, `unshaded` and both sides of `together`; `g_k` multiplies `highlight` and both sides of `shine`, so that a lamp for glints alone makes `shine` what it would be. `around` takes a sky's and a fill's `d`. `arrives` is of the shadow alone and takes neither.
+
 **From all round** (sky, environments and fill, after "What a sky sends on")
 - `around = (1/π) [∫ sky(l) · open(x, l) · max(n·l, 0) dl + fill · lean(n) · ∫ left(x, l) · max(n·l, 0) dl]`, by colour, over the half sphere of `n`: `left` the light page's sum for the fill, `lean(n) = max(0, 1 + g (n·t))` its factor for an automatic one. The share that a coat would mirror is not taken off.
 - `open = Y(around) / Y(the same with nothing in the way)`; 1 where there is no light from all round.
+- With all the light followed from surface to surface (`--light all`), the eye's own points are told the same as otherwise, without a fill: what comes from other surfaces is in none of these numbers *(choice: a step over a noisy number isn't the step over its mean; `around` could take it once it is settled before the shader is asked)*.
 
 ## Where the engine knowingly means something else today
 

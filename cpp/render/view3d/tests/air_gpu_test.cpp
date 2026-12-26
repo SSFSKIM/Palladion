@@ -46,6 +46,12 @@ struct AirShot {
   bool ortho = false;
   U width = 160, height = 90;
   scene::Vec3 ground = kBackground;
+  // Of a blurred frame: how far within the shutter the camera turns and goes, and the first thing in the air goes and turns.
+  U steps = 1;
+  double pan = 0;
+  D3 dolly{}, drift{};
+  double spin = 0;
+  int instant = -1;  // of the steps, this alone
 };
 constexpr double kEye = 9, kFov = .9, kFar = 100, kOrtho = 8.1;  // so that no cube ends right at a sample
 
@@ -84,8 +90,14 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
   v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
   if (std::ranges::any_of(s.air, [](const auto& a) { return a.domain == kScene; })) v.look = schema::Look::Vivid;
   v.exposure_ev100 = float(-std::log2(1.2));  // a radiance of one is one
-  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -float(kEye), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective,
-                     s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar)});
+  const U first = s.instant < 0 ? 0 : U(s.instant), end = s.instant < 0 ? s.steps : first + 1;
+  const auto when = [&](U k) { return s.steps == 1 ? 0 : (k + .5) / s.steps - .5; };
+  for (U k = first; k < end; ++k) {
+    const double t = when(k), c = std::cos(t * s.pan), q = std::sin(t * s.pan);
+    const D3 eye = t * s.dolly + D3{0, 0, kEye};
+    v.steps.push_back({{float(c), 0, float(-q), 0, 0, 1, 0, 0, float(q), 0, float(c), 0, float(-(c * eye[0] + q * eye[2])), float(-eye[1]), float(q * eye[0] - c * eye[2]), 1},
+                       s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar)});
+  }
   b.view(v);
   for (const Cube& c : s.cubes) {
     if (c.card) {
@@ -108,8 +120,26 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     d.translucent = c.colour[3] < 1;
     b.draw3(d);
   }
-  for (const auto& a : s.air) b.density(a);
-  b.overlay_step({});
+  for (auto a : s.air) {
+    if (s.steps > 1) {
+      const auto at = a.pose[0].at;
+      const auto turn = a.pose[0].turn;
+      a.pose.clear();
+      for (U k = first; k < end; ++k) {
+        const double t = a.kind == s.air[0].kind ? when(k) : 0, c = std::cos(t * s.spin), q = std::sin(t * s.spin);
+        scene::Pose p;
+        for (std::size_t j = 0; j < 3; ++j) {
+          const double x = turn[4 * j], z = turn[4 * j + 2];
+          p.turn[4 * j] = float(c * x + q * z), p.turn[4 * j + 1] = turn[4 * j + 1], p.turn[4 * j + 2] = float(c * z - q * x), p.turn[4 * j + 3] = 0;
+          p.at[j] = at[j] + t * s.drift[j];
+        }
+        p.turn[15] = 1;
+        a.pose.push_back(p);
+      }
+    }
+    b.density(a);
+  }
+  for (U k = first; k < end; ++k) b.overlay_step({});
   return b.finish();
 }
 
@@ -445,6 +475,112 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
     EXPECT_LE(most, 64);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// One walk through a cloud serves as many steps of the shutter as it may: against the mean of frames that each have their own.
+TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on VulkanCore alone so far";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  const std::vector<scene::Cloud::Ball> kHeap{{{-1.6f, -.3f, .2f}, 1.5f}, {{0, .2f, -.4f}, 1.9f}, {{1.4f, -.2f, .5f}, 1.4f}, {{.6f, 1.3f, 0}, 1.1f}, {{-.7f, .9f, .8f}, .9f}, {{2.6f, -.5f, -1}, .8f}};
+  const auto heap = [&](float amount = .8f, scene::Vec3 colour = {.9f, .92f, .95f}) { return cloud(kShown, colour, amount, kHeap); };
+  constexpr U kSteps = 8;
+  struct Case {
+    const char* name;
+    AirShot s;
+    U walks;  // at the most
+  };
+  const auto even = density(Kind::Haze, true, kShown, {.6f, .62f, .7f}, .05f, {});
+  for (auto [name, s, walks] : std::vector<Case>{{"at rest", {.cubes = kSolids, .air = {heap()}}, 1},
+                                                 {"it goes by", {.cubes = kSolids, .air = {heap()}, .drift = {1.2, .3, 0}}, 1},
+                                                 {"dense, and turning", {.cubes = with_glass(), .air = {heap(4)}, .spin = .15}, 2},
+                                                 {"turning, a little", {.cubes = with_glass(), .air = {heap(4)}, .spin = .03}, 1},
+                                                 {"dense, one part before another", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, 9, {{{-.6f, 0, 2.5f}, 1}, {{.7f, .1f, -3}, 1.4f}})}, .dolly = {1.5, 0, 0}}, 4},
+                                                 {"wider than the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .3f, {{{-9, 0, 0}, 4}, {{-3, .5f, 1}, 4}, {{4, -.5f, -1}, 4}, {{10, 0, 1}, 4}})}, .dolly = {1.2, 0, 0}}, 4},
+                                                 {"round and round", {.cubes = kSolids, .air = {heap(2)}, .spin = 3}, 8},
+                                                 {"the camera turns, glass and haze", {.cubes = with_glass(), .air = {heap(), even}, .pan = .12}, 1},
+                                                 {"the camera goes past it", {.cubes = kSolids, .air = {heap()}, .dolly = {.8, 0, 0}}, 1},
+                                                 {"the camera goes into it", {.cubes = kSolids, .air = {heap(.3f)}, .dolly = {0, 0, -14}}, 5},
+                                                 {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.1, 0, 0}}, 1}}) {
+    SCOPED_TRACE(name);
+    s.width = 320, s.height = 180, s.steps = kSteps;
+    const auto desc = describe(meshes, s);
+    std::set<U> read;
+    for (U k = 0; k < kSteps; ++k) read.insert(walk_of(*desc, 0, k));
+    EXPECT_LE(read.size(), walks);
+    std::vector<std::uint8_t> blurred, one;
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = kSteps}, blurred));
+    std::vector<double> light(blurred.size());
+    for (U k = 0; k < kSteps; ++k) {
+      s.instant = int(k);
+      ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, s), {.width = s.width, .height = s.height}, one));
+      for (std::size_t i = 0; i < one.size(); ++i) light[i] += linear(one[i] / 255.) / kSteps;
+    }
+    double sum = 0, most = 0;
+    std::size_t far = 0, at = 0;
+    for (std::size_t i = 0; i < light.size(); ++i) {
+      const double by = std::fabs(blurred[i] - 255 * srgb(light[i]));
+      sum += by * by, far += by > 3;
+      if (by > most) most = by, at = i / 4;
+    }
+    const double rms = std::sqrt(sum / (.75 * double(light.size())));
+    std::printf("[air] blurred, %-32s %zu walks; of 255: rms %.3f, most %.1f at %zu,%zu, %zu over 3\n", name, read.size(), rms, most, at % s.width, at / s.width, far);
+    if (const char* to = std::getenv("PLD_AIR_OUT"))
+      if (std::FILE* f = std::fopen((std::string(to) + "/blur-" + std::to_string(read.size()) + "-" + std::string(name).substr(0, 9) + ".ppm").c_str(), "wb")) {
+        std::fprintf(f, "P6 %u %u 255\n", s.width, 2 * s.height);
+        for (std::size_t i = 0; i < light.size(); i += 4) std::fwrite(&blurred[i], 1, 3, f);
+        for (std::size_t i = 0; i < light.size(); ++i)
+          if (i % 4 != 3) std::fputc(int(std::lround(255 * srgb(light[i]))), f);
+        std::fclose(f);
+      }
+    EXPECT_LE(rms, .42);
+    EXPECT_LE(far, s.width * s.height / 100);
+    EXPECT_LE(most, 13);  // beside the edge of what stands in a dense one that turns, or of a dense part before another
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What a step reads of a body is written: by a walk that has a line of sight in it, and in every tile where another step's lines
+// may fall. A body that slips out of the picture, or behind the eye, within the shutter is there for one step and not for another.
+TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
+  const Meshes meshes;
+  const std::vector<scene::Cloud::Ball> ball{{{0, 0, 0}, 1}};
+  auto box = density(Kind::Shader, true, kShown, {1, 1, 1}, 1, placed({}, {1, 1, 1}), 1);
+  box.shader = std::make_shared<scene::ShaderCall>();
+  box.boxed = true, box.low = {-1, -1, -1}, box.high = {1, 1, 1};
+  const double side = kEye * std::tan(kFov / 2) * 16 / 9;  // the picture's, in the plane through the middle
+  U unseen = 0, one = 0, all = 0;
+  const auto look_at = [&](AirShot s) {
+    s.width = 320, s.height = 180, s.steps = 8;
+    const auto desc = describe(meshes, s);
+    std::array<BodyArea, 8> of;
+    for (U k = 0; k < 8; ++k) of[k] = body_areas(*desc, {s.width, s.height}, k).at(0);
+    for (U k = 0; k < 8; ++k) {
+      const BodyArea& walk = of[of[k].step];
+      ASSERT_EQ(walk.step, of[k].step);
+      ASSERT_EQ(walk.list, of[k].list) << k;
+      const bool shows = std::ranges::count(of[k].shows, true);
+      if (shows) ASSERT_GT(walk.walked, 0u) << k;
+      if (shows && of[k].step != k) ASSERT_EQ(walk.list.size(), walk.tiles) << k;
+      unseen += !walk.walked && of[k].step != k, one += shows && of[k].step != k, ++all;
+    }
+  };
+  for (const auto& d : {cloud(kShown, {1, 1, 1}, 1, ball), box})
+    for (double by = -1; by < .5; by += .02)
+      for (const double drift : {.05, .3, -.3}) {
+        AirShot s{.air = {d}, .drift = {drift, 0, 0}};
+        s.air[0].pose[0].at = {side + 1 + by, 0, 0};
+        ASSERT_NO_FATAL_FAILURE(look_at(s)) << by << " " << drift;
+      }
+  for (double by = -.1; by < .1; by += .005) {  // out of the box forwards, by less than a fiftieth of its size
+    AirShot s{.air = {box}, .dolly = {0, 0, -.06}};
+    s.air[0].pose[0].at = {0, 0, kEye + 1 + by};
+    ASSERT_NO_FATAL_FAILURE(look_at(s)) << by;
+  }
+  EXPECT_GT(unseen, 20u);
+  EXPECT_GT(one, 200u);
+  std::printf("[air] of %u steps %u read another's walk, and %u none where that sees nothing\n", all, one, unseen);
 }
 
 // Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.

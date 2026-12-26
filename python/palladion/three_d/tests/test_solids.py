@@ -192,12 +192,12 @@ def test_a_side_of_a_solid_has_the_box_round_all_of_it():
     assert len(swept.submobjects) > 3 and {m.node.closed_box for m in swept.submobjects} == {(-2, -2, 0, 2, 2, 1)}
     tube = P.Curve3D([(0, 0, 0), (2, 0, 0), (2, 3, 0), (2, 3, 1)], thickness=.2)
     low, high = tube._points().min(0), tube._points().max(0)
-    assert tube.node.closed and not tube.node.closed_box
+    assert tube.node.shuts and not tube.node.closed_box
     scene = P.Scene()
     scene.play(P.Create(tube))
     scene.to_wire()
     parts = [tube.node, *(n for n in tube.node.children if n.type_name == "Stretch")]
-    assert len(parts) > 3 and all(n.closed and not n.double_sided for n in parts)
+    assert len(parts) > 3 and all(n.shuts and not n.double_sided for n in parts)
     for n in parts:  # in the tube's space it holds the tube, and is no larger than a turn makes it
         box = np.array(n.closed_box).reshape(2, 3)
         corners = np.array([[box[k >> a & 1][a] for a in range(3)] for k in range(8)])

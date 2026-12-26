@@ -1,0 +1,69 @@
+// A surface's point as a package's shader is handed it (palladion.shader's MaterialPoint), from the triangle that is seen there:
+// for the kernels round the authors' code (found_points.slang), and for find_materials.slang where another pass reads the points
+// too. The includer has scene_types.slang's records, triangles.slang and surfaces.slang.
+#pragma once
+#include "corner_values.slang"
+#include "moved_place.slang"
+// Where in the words of a view's moved hits (`moved`, or null) surface `s` of pixel `p` has its own, and that word, or 0.
+uint movedWord(uint* moved, uint2 size, Surface s, int2 p) {
+    if (moved == nullptr) return 0u;
+    return moved[s.index == kFirstSurface ? uint(p.y) * size.x + uint(p.x) : size.x * size.y + s.index];
+}
+// `chunk`: its triangle's; `position`: its point's, in the view's space; `of`: says what its draw's corners hold, and of a cut face
+// (scene::Draw3::inside_of), in `bits`, how many words past it three rows lie, the way into its body's own space; else 0. `moved`: movedWord's, or 0.
+MaterialPoint pointOf(Shaded* v, Chunk chunk, ImageHead* of, Surface s, float3 position, int2 p, uint reads, uint moved) {
+    const Placed place = placeOf(v, chunk);
+    const Corners t = cornersOf(v, s.triangle, chunk, place);
+    float3 wx, wy, w = sharesAt(t, float2(p) + s.place, float2(v->step[0].size.xy), wx, wy);
+    const bool onto = unpackMoved(moved, w);
+    if (!onto) {  // the surface's point may lie past its edge
+        w = max(w, 0.0);
+        w /= max(w.x + w.y + w.z, 1e-30);
+    }
+    MaterialPoint at = {};
+    at.position = position;
+    at.own = t.point(w);
+    at.front = t.front != place.mirrored;
+    const float side = at.front ? 1.0 : -1.0;
+    at.flatNormal = s.flat;
+    const float3 n = place.normal(t.normal(w)) * side;
+    const float size = max(length(n), 1e-30);
+    at.normal = onto ? s.normal : n / size;
+    const float3 nx = place.normal(t.normal(wx)) * side / size, ny = place.normal(t.normal(wy)) * side / size;
+    at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
+    if (of->bits != 0u) {  // its triangles are too thin to tell a place by
+        let rows = (uint*)of + of->bits;
+        [ForceUnroll] for (uint r = 0u; r < 3u; ++r)
+            at.own[r] = dot(float4(asfloat(rows[4u * r]), asfloat(rows[4u * r + 1u]), asfloat(rows[4u * r + 2u]), asfloat(rows[4u * r + 3u])), float4(at.position, 1.0));
+        at.color = 1.0;
+        return at;
+    }
+    if ((reads & (kReadsUv | kReadsUv2 | kReadsColor | kReadsValue)) == 0u) return at;
+    const ImageHead head = *of;
+    [ForceUnroll] for (uint set = 0u; set < 2u; ++set) {
+        if ((reads & (set == 0u ? kReadsUv : kReadsUv2)) == 0u) continue;
+        const float2 a = cornerUv(head, t.at.x, set), b = cornerUv(head, t.at.y, set) - a, c = cornerUv(head, t.at.z, set) - a;
+        const float2 uv = a + b * w.y + c * w.z, ux = b * wx.y + c * wx.z, uy = b * wy.y + c * wy.z;
+        if (set == 0u) at.uv = uv, at.uvX = ux, at.uvY = uy;
+        else at.uv2 = uv, at.uv2X = ux, at.uv2Y = uy;
+    }
+    if ((reads & kReadsColor) != 0u) {
+        uint* colours = head.skin + head.color;
+        at.color = cornerColour(colours, t.at.x) * w.x + cornerColour(colours, t.at.y) * w.y + cornerColour(colours, t.at.z) * w.z;
+    }
+    if ((reads & kReadsValue) != 0u) {
+        uint* values = t.vertices + head.value;
+        at.value = dot(w, float3(asfloat(values[t.at.x]), asfloat(values[t.at.y]), asfloat(values[t.at.z])));
+    }
+    if ((reads & kReadsUv) != 0u) {
+        float4 a;
+        float3 on;
+        if (hasTangents(head)) {
+            a = cornerTangent(head, t.vertices, t.at.x);
+            on = a.xyz * w.x + cornerTangent(head, t.vertices, t.at.y).xyz * w.y + cornerTangent(head, t.vertices, t.at.z).xyz * w.z;
+        } else a = triangleTangent(head, t, 0u), on = a.xyz;
+        const float3 along = place.way(on);
+        if (dot(along, along) > 0.0) at.tangent = float4(normalize(along), a.w * place.side);
+    }
+    return at;
+}

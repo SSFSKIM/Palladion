@@ -1,0 +1,60 @@
+// Where a surface wears a package's material, found by the kernel round the author's code from what engine.surfaces says of the
+// pixel (surfaces.slang) and the triangle there: no pass writes the points, and none but this kernel reads them. It is written into
+// that kernel when a package is built (cpp/shaderc), so it holds to how the engine's records lie: what changes those is another
+// version, in the kernel's name (cpp/shaderc/src/wrapper.cpp).
+module found_points;
+import palladion.shader;
+import palladion.graph.material_points;
+#include "scene_types.slang"
+#include "triangles.slang"
+#include "surfaces.slang"
+#include "found_point.slang"
+
+// How many points a run has.
+public uint pointsIn(MaterialView* view, MaterialRun run) {
+    if ((run.count & kPacked) != 0u) return view->packed((uint*)view + (view->listed + (run.count & ~kPacked)), run.first);
+    return run.count & ~kWholeTile;
+}
+
+public struct FoundPoint {
+    public MaterialPoint at;  // as readMaterialPoint has it before `completed`
+    public uint target;       // materialTarget, or kOfRest and a place
+    public uint look;
+};
+// Point `i` of a run. `shaded`: the frame's Shaded; `points`: the pool of what the runs list; `draws`: for each draw 1 + its look;
+// `rest`, `k`, `s` and `more`: the view's Surfaces; `moved`: where its hits were moved to, or null (moved_place.slang).
+public FoundPoint foundPoint(uint* shaded, MaterialView* view, uint* points, uint* draws, MaterialRun run, uint i, uint reads,
+                             uint4* rest, DescriptorHandle<Texture2D<uint2>> k, DescriptorHandle<Texture2D<uint2>> s, DescriptorHandle<Texture2D<uint>> more, uint* moved) {
+    FoundPoint o;
+    Surface on;
+    int2 p;
+    if (view->through != 0u) {
+        uint* e = points + (run.first + kThroughWords * i);
+        p = int2(e[0] & 0xffffu, e[0] >> 16);
+        on.samples = e[2] >> 28, on.triangle = e[3];
+        float2 sum = 0.0;
+        [ForceUnroll] for (uint j = 0u; j < 4u; ++j)
+            if ((on.samples >> j & 1u) != 0u) sum += kSurfaceSamples[j];
+        on.place = sum / float(max(countbits(on.samples), 1u));
+        on.depth = asfloat(e[1]), on.flat = throughFlat(e);
+        o.target = kOfRest | e[4];
+    } else {
+        const uint place = (run.count & kWholeTile) != 0u ? run.first + (i & 7u) + (i >> 3 << 15)
+                         : points[((run.count & kPacked) != 0u ? view->lists + view->room * (run.count & ~kPacked) + kRunPoints * run.first : run.first) + i];
+        p = int2(place & 32767u, place >> 15 & 32767u);
+        const Surfaces all = { rest, k, s, more };
+        on = surfaceAt(all, p, place >> 30);
+        o.target = place >> 30 == 0u ? materialTarget(p) : kOfRest | on.index;
+    }
+    Shaded* v = (Shaded*)shaded;
+    const Chunk chunk = chunkOf(v, on.triangle);
+    const uint look = draws[chunk.draw] - 1u;
+    o.look = isCopy(v, on.triangle) ? view->copies + chunk.place : look;
+    // surfacePoint's.
+    const float2 at = float2(p) + on.place;
+    const float3 aside = view->across * at.x + view->down * at.y;
+    const float3 position = view->origin + view->ahead * on.depth + aside * (view->perspective != 0.0 ? on.depth : 1.0);
+    o.at = heldPoint(pointOf(v, chunk, (ImageHead*)(draws + view->heads) + look, on, position, p, reads, view->through != 0u ? 0u : movedWord(moved, uint2(v->step[0].size.xy), on, p)), reads, view->none);
+    if (view->through != 0u) o.at.flatNormal = on.flat;  // which writeThrough has held already
+    return o;
+}

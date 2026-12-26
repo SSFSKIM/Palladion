@@ -145,7 +145,7 @@ def test_materials():
     a, b, c, d = (p.pieces[0].material for p in found.parts)
     assert a == d == gltf.Material() and a.metalness == a.roughness == 1 and not a.double_sided
     assert b == gltf.Material("paint", (.1, .2, .3), .4, 0, .5, (0, 0, 0), True)
-    assert c.opacity == 1 and c.emission == (4, 2, 0) and not found.lacks
+    assert c.opacity == 1 and (c.emission, c.strength) == ((1, .5, 0), 4) and not found.lacks
 
 
 def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():

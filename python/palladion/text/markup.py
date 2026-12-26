@@ -35,11 +35,10 @@ _SIMPLE = {"b": {"weight": "bold"}, "i": {"style": "italic"}, "u": {"underline":
 _ALIASES = {"face": "font_family", "font_size": "size", "font_weight": "weight", "font_style": "style", "fgcolor": "foreground",
             "color": "foreground", "fgalpha": "alpha", "foreground_alpha": "alpha"}
 _SPAN = ("font_family", "size", "weight", "style", "foreground", "alpha", "underline", "underline_color", "overline",
-         "overline_color", "strikethrough", "strikethrough_color", "rise", "font_features")
+         "overline_color", "strikethrough", "strikethrough_color", "rise", "letter_spacing", "font_features")
 _INSTEAD = {
     **dict.fromkeys(("background", "bgcolor", "background_alpha", "bgalpha"),
                     "put a rectangle behind the words: BackgroundRectangle(text.select(\"words\"), color=...)"),
-    "letter_spacing": "write the words as a Text of their own",
     **dict.fromkeys(("font", "font_desc"), "say font_family=, weight=, style= and size= each"),
     **dict.fromkeys(("font_variant", "variant"), 'font_features="smcp" has small capitals, where the face has them'),
     **dict.fromkeys(("font_stretch", "stretch"), "name the narrow or wide font as font_family="),
@@ -119,6 +118,8 @@ class _Reader:
             elif what == "rise":
                 up = self._points(value, wrong) * _POINTS / self.font_size
                 styles.append(lambda s, up=up: s._replace(rise=s.rise + up))
+            elif what == "letter_spacing":
+                styles.append(self._spacing(value, wrong))
             elif what == "font_features":
                 styles.append(lambda s, tags=_features(value, wrong): s._replace(font=_featured(s.font, tags)))
             elif what == "foreground":
@@ -154,6 +155,18 @@ class _Reader:
             raise wrong
         return lambda s: s._replace(size=v)
 
+    def _spacing(self, value: str, wrong):
+        ems = value.endswith("em")
+        v = _number(value[:-2], wrong) if ems else self._points(value, wrong) * _POINTS / self.font_size
+
+        def change(s):
+            by = v if ems else v / s.size
+            if not by > -1:
+                raise wrong
+            return s._replace(spacing=by)
+
+        return change
+
     def _points(self, value: str, wrong) -> float:
         return _number(value[:-2], wrong) if value.endswith("pt") else _number(value, wrong) / 1024
 
@@ -188,6 +201,7 @@ _FORMS = {
     "weight": "a weight by its name, bold, or a number from 1 to 1000",
     "rise": 'points as Manim counts them, "3pt" of the 10 a font_size of 48 has, or 1024ths of one',
     "alpha": '"50%", or a number to 65535',
+    "letter_spacing": 'what is added between two letters, in em of their size, ".05em"; or points as "rise" has them, "1pt"',
     "font_features": 'OpenType features by name, "smcp" or "liga=0, ss01"',
     "underline": "none, single, double or error, which is a wave",
     "overline": "none or single",
@@ -268,8 +282,8 @@ class MarkupText(Text):
 
     The tags are Pango's: `<b> <i> <u> <s> <tt> <big> <small> <sup> <sub>`, and `<span ...>` with `foreground`, `size`
     ("150%", "larger", "x-large"), `font_family`, `weight`, `style`, `underline` ("single", "double", "error"),
-    `overline`, `strikethrough="true"`, a `..._color` for each of the three, `rise`, `alpha` and `font_features`; and Manim's
-    `<gradient from="YELLOW" to="RED">`. Write `&lt;` for < and `&amp;` for &.
+    `overline`, `strikethrough="true"`, a `..._color` for each of the three, `rise`, `letter_spacing` (".05em"),
+    `alpha` and `font_features`; and Manim's `<gradient from="YELLOW" to="RED">`. Write `&lt;` for < and `&amp;` for &.
 
     The rest is as in `P.Text`, of which this is one: `align=`, areas that break it into lines, and
     `text.select("not")`, which finds words without the tags."""
@@ -277,8 +291,9 @@ class MarkupText(Text):
     _TYPE_NAME = "MarkupText"
 
     def __init__(self, text: str, *, font_size: float = 48, color=None, font="", weight=NORMAL, slant=NORMAL,
-                 line_spacing: float = -1, align: str | None = None, gradient=None, disable_ligatures: bool = False,
-                 tab_width: int = 4, z_index: float = 0, key: str | None = None, glyph_trim_mode: str = "proportion",
+                 line_spacing: float = -1, letter_spacing: float = 0, align: str | None = None, gradient=None,
+                 disable_ligatures: bool = False, tab_width: int = 4, z_index: float = 0, key: str | None = None,
+                 glyph_trim_mode: str = "proportion",
                  justify: bool = False, shadow=None, glow=None, blend: str = "normal", brightness=1, **manim):
         if justify:
             manim["justify"] = justify
@@ -292,5 +307,6 @@ class MarkupText(Text):
         words, said = read(self.markup, font_size, disable_ligatures)
         paints = ([Paint(0, len(words), gradient=_gradient("gradient", gradient))] if gradient is not None and words else [])
         self._make(words, said.styles(), paints + said.paints(), said.marks(), font_size=font_size, color=color, font=font,
-                   weight=weight, slant=slant, line_spacing=line_spacing, align=align, disable_ligatures=disable_ligatures,
-                   z_index=z_index, key=key, glyph_trim_mode=glyph_trim_mode, effects=(shadow, glow, blend, brightness), manim=manim)
+                   weight=weight, slant=slant, line_spacing=line_spacing, letter_spacing=letter_spacing, align=align,
+                   disable_ligatures=disable_ligatures, z_index=z_index, key=key, glyph_trim_mode=glyph_trim_mode,
+                   effects=(shadow, glow, blend, brightness), manim=manim)

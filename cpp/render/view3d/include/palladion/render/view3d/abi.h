@@ -22,7 +22,7 @@ struct Run {
   std::uint32_t first, pad;  // the draw of the first of each
 };
 static_assert(sizeof(Run) == 24);
-inline constexpr std::uint32_t kRunFrom = 12;  // of Chunk::looks and places: the run, over the flags of its draw
+inline constexpr std::uint32_t kRunFrom = 13;  // of Chunk::looks and places: the run, over the flags of its draw
 inline constexpr std::uint32_t kMostRuns = 1u << (32 - kRunFrom);
 
 // Per recording only. Handles follow pointers and scalars in both Slang targets.
@@ -143,8 +143,10 @@ struct ImageHead {
   std::uint32_t bits;            // kHead...
   float scale, shift;            // of the number: which make its place in the colours of it
 };
-// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); and how many words the numbers are apart.
-inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadStride = 8;
+// Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); from kHeadCuts on how many cutters
+// take part of the draw away, whose shapes come after those with as many CutterPlaces; and from kHeadStride on how many words the
+// numbers are apart.
+inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadStride = 8;
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
@@ -156,7 +158,14 @@ struct SurfaceLines {  // after the images'
   float width;              // px
   std::uint32_t pad[3];
 };
-static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48);
+struct CutterShapes {
+  std::uint32_t shape[4];  // schema::CutterShape
+  std::uint32_t pad[8];
+};
+struct CutterPlace {
+  float rows[3][4];  // from the draw's own space to the cutter's; one that takes nothing at the step is a half space far off
+};
+static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48 && sizeof(CutterShapes) == 48 && sizeof(CutterPlace) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
   SurfaceImage image;
@@ -166,6 +175,14 @@ struct RayImage {
   float opacity;
 };
 static_assert(sizeof(RayImage) == 80);
+// And the cutters that take part of a surface away: what lies in one of them takes nothing of a ray.
+struct RayCuts {
+  std::uint32_t count, shape[4];
+  std::uint32_t next;  // what is left of the surface takes this: a draw's word without cutters
+  std::uint32_t pad[2];
+  CutterPlace places[4];
+};
+static_assert(sizeof(RayCuts) == 224);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
@@ -186,5 +203,37 @@ struct Resolve {
   std::uint64_t opaque_depth;  // where cards are read as pictures
 };
 static_assert(sizeof(Resolve) == 120);
+
+// edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
+// then an EdgeRing for each mesh and each formula's surface, and the tables of the look.
+struct EdgeFrame {
+  std::uint64_t half;
+  float apart;
+  std::uint32_t look, triangles, pixels, shares, tables;
+  float depth[2], pixel, perspective;
+  std::uint32_t shades;
+  float exposure, peak;
+  std::uint32_t pad;
+};
+static_assert(sizeof(EdgeFrame) == 64);
+struct EdgeRing {
+  std::uint64_t sides;
+  std::uint32_t across, cells;
+};
+static_assert(sizeof(EdgeRing) == 16);
+struct EdgeCounts {
+  std::uint32_t asked[3], cut, room[4];  // of triangles, pixels and shares
+};
+static_assert(sizeof(EdgeCounts) == 32);
+struct Edges {
+  std::uint64_t shaded, frame, tiles, open, many, picked, triangles, parts;
+  std::uint32_t from[2], to[2];
+  std::uint64_t store, ow, s, edge, ids, depth;
+};
+static_assert(sizeof(Edges) == 128);
+struct EdgesStore {
+  std::uint64_t frame, counts, picked, parts, report, store, ow, s, edge;
+};
+static_assert(sizeof(EdgesStore) == 72);
 
 }  // namespace palladion::render::view3d::abi

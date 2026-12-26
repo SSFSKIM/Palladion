@@ -8,13 +8,13 @@ from fractions import Fraction
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Surface, shapes
+from palladion.core import Surface, meshes, shapes
 from palladion.core.meshes import crease_angle, triangles
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.colors import color as _color
 
-from .coloring import SurfaceHandle, surface_look
+from .coloring import SurfaceHandle, say_closed, surface_look
 
 
 def _linear(colors) -> np.ndarray:
@@ -31,17 +31,21 @@ class Mesh(SurfaceHandle):
     or one normal a vertex, as an imported model has them.
     `uvs` (n x 2, v upwards) says where on an image each vertex lies: `color`, `roughness` and `metalness` may each be an
     `ImagePaint`, and `normal` and `occlusion` are.
+    `emission` is light of its own, a colour or an image, times `emission_strength`; `unlit=True` shows its colour as written.
     `opacity` below 1 lets light through; a closed mesh then shows its far side with `double_sided=True`.
     `color_by="height"` (or "x", "y") with `palette` and `color_range` colours it by value, as `ParametricSurface`, and
     `color_by=numbers`, one for each vertex, by those: a temperature, a pressure, a probability.
     `vertex_colors` gives each vertex a colour of its own, a name or red, green and blue from 0 to 1, or all of them as an
     array of n x 3; what lies between the vertices is mixed. `color` tints them.
+    Where it is cut open (`cut_by`) a face in the colour `inside` closes it if it bounds a body, which its triangles say: along every
+    edge two run opposite ways, and they face outwards. `closed=` says otherwise.
     `material` is a `ShaderMaterial`, which gives all of its look; it reads `vertex_colors`, and `values`, a number of yours
     for each vertex, where its type asks for them."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
-                 color_range=None, vertex_colors=None, values=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, double_sided: bool = False,
-                 casts_shadows: bool = True, material=None, key: str | None = None):
+                 color_range=None, vertex_colors=None, values=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, normal=None, occlusion=None, emission=None,
+                 emission_strength=1, unlit: bool = False, double_sided: bool = False,
+                 casts_shadows: bool = True, material=None, closed: bool | None = None, inside=None, key: str | None = None):
         if values is not None and material is None:
             raise TypeError(f"{type(self).__name__}(values=...): numbers for a material to read, and there is none; "
                             "color_by=numbers colours a mesh by them")
@@ -49,10 +53,16 @@ class Mesh(SurfaceHandle):
         node = Surface(values=own, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
                        casts_shadows=casts_shadows, key=key, type_name="Mesh", uvs=uvs)
         surface_look(node, type(self).__name__, material=material, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
-                     color_range=color_range, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion)
+                     color_range=color_range, metalness=metalness, roughness=roughness, normal=normal, occlusion=occlusion,
+                     emission=emission, emission_strength=emission_strength, unlit=unlit)
         if opacity is not None:
             node.opacity = opacity
+        node.closed = meshes.BoundsBody(node.mesh)
+        if closed is not None:
+            say_closed(node, type(self).__name__, closed)
         super().__init__(node)
+        if inside is not None:
+            self.inside = inside
 
     @classmethod
     def from_samples(cls, fps, samples, faces, *, sliding: bool = False, time=None, exact: bool = False, normals: str = "smooth",

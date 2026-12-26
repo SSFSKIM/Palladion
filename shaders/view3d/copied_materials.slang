@@ -60,7 +60,7 @@ void csCopiedMaterials(uint3 t : SV_DispatchThreadID) {
     if (w.own != 0u) {
         const Look l = g.looks[place];
         base = float3(l.base[0], l.base[1], l.base[2]);
-        if ((l.meta[0] & LOOK_SHOWN) == 0u) base = fromLight(base);  // a material is told colours as they are stated
+        if ((l.meta[0] & LOOK_SHOWN) == 0u && !LOOK_TURNS_AT_PIXEL(l.meta[0])) base = fromLight(base);  // a shader is told it as stated
     }
     o.own[0] = float4(a * one, base.x), o.own[1] = float4(b * one, base.y), o.own[2] = float4(c * one, base.z);
     if (w.count != 0u) {

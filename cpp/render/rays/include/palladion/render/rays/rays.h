@@ -38,8 +38,9 @@
 // takes. Without blur a ray may use any mask but 0.
 //
 // Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
-//   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough to be worth
-//                 the frame's one retry that this costs the first time. Or that of several, by all of theirs: as built,
+//   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough. The first
+//                 time its compacted size isn't known, so it is stored as built, and the store is told what it would
+//                 take (graph::Verdict::smaller). Or that of several, by all of theirs: as built,
 //                 since which meshes stand together can change as things come and go.
 //   kSurfaceRays  a formula surface's structures or those of several, one for each step that a moment shows, from their
 //                 places in the product of the node that evaluates them. Small ones that have to be structures of their own
@@ -230,13 +231,15 @@ struct FrameData final {
   /// What the translucent casters of all scenes lie within, at every moment, and a little more; without end where one of
   /// them is a formula surface or has its points from data over time, whose reach the CPU does not know. Where there are none, it holds nothing.
   const regions::Box& translucent_box() const { return translucent_; }
+  /// And what the casters lie within that are not in one place and shape at every moment; without end where some are copies.
+  const regions::Box& moving_box() const { return moving_; }
 
  private:
   std::map<ir::Hash, std::vector<Mesh>> meshes_;
   std::map<ir::Hash, std::vector<std::vector<Sheet>>> sheets_;
   std::map<ir::Hash, std::vector<std::vector<Posed>>> posed_;
   std::map<ir::Hash, std::uint32_t> faces_;
-  regions::Box translucent_;
+  regions::Box translucent_, moving_;
 };
 
 /// The kinds, their forms and their implementations. A formula surface's structures are refitted from kSheetRays', or where

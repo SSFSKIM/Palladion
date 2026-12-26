@@ -29,6 +29,7 @@ set(PALLADION_DIRECTORIES
   cpp/render/shadows                                # C5 shadows
   cpp/render/sky                                    # C5 light from all round
   cpp/render/light                                  # C5 lamps
+  cpp/render/cuts                                   # C5 solids cut open: the faces that are left
   cpp/render/overlay2d                              # N4 2D nodes (C12)
   cpp/render/coverage2d                             # N5 2D function (C12)
   cpp/render/world2d                                # layers in the world (C4)
@@ -60,6 +61,7 @@ set(PALLADION_DIRECTORIES
   shaders/sky                                       # C5 light from all round
   shaders/light                                     # C5 lamps
   shaders/overlay2d                                 # N4 2D nodes (C12)
+  shaders/formula                                   # a formula's arithmetic, for kernels and the processor (N1)
   shaders/coverage2d                                # N5 2D function (C12)
   shaders/world2d                                   # layers in the world (C4)
   shaders/loop                                      # N4 frame loop (C12)

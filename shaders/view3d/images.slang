@@ -4,30 +4,25 @@
 // The colours of a lit surface go in as stated and come out as light.
 //
 // A draw's images are entries among the draws' records (abi.h, ImageHead and SurfaceImage): the first is of what its
-// corners hold, and one follows for each kind in meta.x, in the order of the kinds, and one for the lines. A draw without images has the first one, too, where kFlagMore is set.
+// corners hold, and one follows for each kind in meta.x, in the order of the kinds, one for the lines, and those of the
+// cutters that take part of it away. A draw without images has the first one, too, where kFlagMore or kFlagOpened is set.
 #pragma once
 #include "palladion/light_colour.slang"
-#include "corners.slang"
+#include "corner_values.slang"
+#include "cutter.slang"
 #include "surface_image.slang"
 static const uint kImageKinds = 63u;  // of meta.x >> 2
 static const uint kFlagMore = 2048u;  // of meta.x, and a chunk's: its entries say more than its images
-static const uint kFirstImageFrom = 12u;  // of meta.x, above every flag (prepare.h)
+static const uint kFlagOpened = 4096u;  // likewise: cutters take part of it away
+static const uint kWearsShader = 8192u;   // of meta.x
+static const uint kFirstImageFrom = 14u, kImagesARecord = 5u;  // of meta.x, above every flag: the record (prepare.h)
 static const uint kCutKind = 32u;   // among them, 1 << ImageKind.Cut
 enum ImageKind : uint { Color = 0, MetalRough = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 };
 
-struct ImageHead {
-    uint uv[2];          // the corners' u and v, in words from `skin`: two sets
-    uint tangent;        // likewise four a corner
-    uint color;          // and linear r, g, b and opacity at each corner, or 0
-    uint across, down;   // of a surface given as a formula, the samples of its grid instead; 0 for a mesh
-    uint* skin;          // what lies on a mesh, whose points may be the frame's own
-    uint value;          // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
-    uint bits;           // kHead..., and from kHeadStride on how many words those are apart
-    float scale, shift;  // which make its place in the colours of it
+struct CutterShapes {
+    uint shape[4];  // package.fbs, CutterShape
+    uint pad[8];
 };
-static const uint kHeadLines = 1u;  // SurfaceLines come after the images
-static const uint kHeadSky = 2u;    // the image is a sky's, which is read by the direction from the middle of what shows it
-static const uint kHeadStride = 8u;
 
 struct SurfaceLines {
     float3 color;        // in linear light
@@ -37,72 +32,31 @@ struct SurfaceLines {
     uint pad[3];
 };
 
+PER_PIXEL SurfaceImage* entriesOf(Look d, DrawRec* draws) { return (SurfaceImage*)draws + kImagesARecord * (d.meta.x >> kFirstImageFrom); }
+
+// What cuts holes into a draw: an image, cutters. The raster of triangles' numbers (ids.slang), which is made once, asks too.
+PER_PIXEL bool isHoled(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool isOpened(uint flags) { return (flags & kFlagOpened) != 0u; }
+
 // Whether a package's shader gives its material, whose record engine.materials holds (prepare.h, kWearsShader): of a look
-// without images, whose first entry's place the bit takes.
-bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u && (d.meta.x >> kFirstImageFrom & 1u) != 0u; }
+// without images.
+bool wearsShader(Look d) { return (d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u && (d.meta.x & kWearsShader) != 0u; }
 // Every module that shades is made twice (bind.py, with_images; cpp's images_step.h), and the one without VIEW_IMAGES is for
 // what has none: asking each surface made frames without an image 7 to 10 % slower on an L4.
 #ifdef VIEW_IMAGES  // `flags`: a look's meta.x, or a chunk's
 PER_PIXEL bool hasImages(uint flags) { return (flags & (kImageKinds << 2 | kFlagMore)) != 0u; }  // or what else the entries say
 PER_PIXEL bool leansBy(uint flags) { return (flags >> 2 & 1u << uint(ImageKind.Normal)) != 0u; }
-PER_PIXEL bool isCut(uint flags) { return (flags >> 2 & kCutKind) != 0u; }
+PER_PIXEL bool isCut(uint flags) { return isHoled(flags) || isOpened(flags); }  // not all its samples show
 #else
 PER_PIXEL bool hasImages(uint flags) { return false; }
 PER_PIXEL bool leansBy(uint flags) { return false; }
 PER_PIXEL bool isCut(uint flags) { return false; }
 #endif
 
-PER_PIXEL float2 cornerUv(ImageHead h, uint i, uint set) {
-    if (h.across != 0u) return float2(i % h.across, i / h.across) / float2(h.across - 1u, h.down - 1u);
-    uint* at = h.skin + h.uv[set] + 2u * i;
-    return float2(asfloat(at[0]), asfloat(at[1]));
-}
-PER_PIXEL float4 cornerColour(uint* colours, uint i) { return float4(words3(colours + 4u * i), asfloat(colours[4u * i + 3u])); }
-// The way in which u grows, and the side on which v does.
-PER_PIXEL float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
-    if (h.across != 0u) {  // from the samples on both sides
-        const uint x = i % h.across;
-        const uint a = x > 0u ? i - 1u : i, b = x + 1u < h.across ? i + 1u : i;
-        const float3 way = words3(vertices + 6u * b) - words3(vertices + 6u * a);
-        // A range given backwards turns the image and not the normal, which is by the formula's own parameters.
-        const uint y = i / h.across, c = y > 0u ? i - h.across : i, d = y + 1u < h.down ? i + h.across : i;
-        const float3 other = words3(vertices + 6u * d) - words3(vertices + 6u * c);
-        const float side = dot(cross(words3(vertices + 6u * i + 3u), way), other) < 0.0 ? -1.0 : 1.0;
-        return float4(way / max(length(way), 1e-30), side);
-    }
-    uint* at = h.skin + h.tangent + 4u * i;
-    return float4(asfloat(at[0]), asfloat(at[1]), asfloat(at[2]), asfloat(at[3]));
-}
-
-// The same of a mesh that has none, whose points are the frame's own: its triangle's, by the rule that a mesh's are made by
-// (python/palladion/core/meshes.py, with_tangents). It is laid across the smooth normal where it is used.
-PER_PIXEL float4 triangleTangent(ImageHead h, Corners t, uint set) {
-    const float2 a = cornerUv(h, t.at.x, set), b = cornerUv(h, t.at.y, set) - a, c = cornerUv(h, t.at.z, set) - a;
-    const float side = b.x * c.y - c.x * b.y < 0.0 ? -1.0 : 1.0;
-    const float3 way = ((t.pb - t.pa) * c.y - (t.pc - t.pa) * b.y) * side;
-    return float4(way / max(length(way), 1e-30), side);
-}
-PER_PIXEL bool hasTangents(ImageHead h) { return h.across != 0u || h.tangent != 0u; }
-
-// The corners' shares w = n / s of a place in a picture of `size`, and what they change by from this pixel to the next: n and
-// s are linear in the place, by nx and ny.
-PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy, out float3 n, out float3 nx, out float3 ny) {
-    n = t.products(place, size);
-    const float s = 1.0 / (n.x + n.y + n.z);
-    // Of the corners as they are: these are as small as the triangle is wide, and not as its area, and lose little.
-    const float3 a = t.ca, b = t.cb, c = t.cc;
-    nx = float3(b.y * c.z - b.z * c.y, c.y * a.z - c.z * a.y, a.y * b.z - a.z * b.y) * (2.0 / size.x);
-    ny = float3(b.z * c.x - b.x * c.z, c.z * a.x - c.x * a.z, a.z * b.x - a.x * b.z) * (-2.0 / size.y);
-    const float3 w = n * s;
-    wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
-    return w;
-}
-PER_PIXEL float3 sharesAt(Corners t, float2 place, float2 size, out float3 wx, out float3 wy) {
-    float3 n, nx, ny;
-    return sharesAt(t, place, size, wx, wy, n, nx, ny);
-}
 // Past a few images a pixel the smallest copy is read whatever the number.
 PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.u.xy, by), dot(m.v.xy, by)), -8.0, 8.0); }
+
+static const float2 kSamplePlaces[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
 
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
@@ -110,8 +64,7 @@ PER_PIXEL float2 imageBy(SurfaceImage m, float2 by) { return clamp(float2(dot(m.
 // samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
 // that what lies behind shows through several layers by as much as it should.
 PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
-    static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     const SurfaceImage m = entry[countbits(d.meta.x >> 2 & kImageKinds)];  // the last kind
     const uint set = m.bits & 1u;
@@ -130,10 +83,30 @@ PER_PIXEL uint cutCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 s
     const uint block = ((pixel.x ^ pixel.y) & 1u) * 2u + (pixel.y & 1u);
     uint cover = 0u;
     for (uint s = 0u; s < 4u; ++s) {
-        const float3 at = n + nx * (kSamples[s].x - 0.5) + ny * (kSamples[s].y - 0.5), w = at / (at.x + at.y + at.z);
+        const float3 at = n + nx * (kSamplePlaces[s].x - 0.5) + ny * (kSamplePlaces[s].y - 0.5), w = at / (at.x + at.y + at.z);
         const float2 over = nonuniform(m.image).SampleGrad(nonuniform(m.sampler), imageAt(m, a + b * w.y + c * w.z), dx, dy).rg;
         const float some = (float((s ^ turn & 3u) * 4u + (block ^ turn >> 2)) + 0.5) / 16.0;
         if (lerp(over.r, over.g, far) >= lerp(m.strength, some, far)) cover |= 1u << s;
+    }
+    return cover;
+}
+
+// Which of a pixel's four samples see the triangle, of a draw that cutters take part of away.
+PER_PIXEL uint openCover(Look d, DrawRec* draws, Corners t, uint2 pixel, float2 size) {
+    SurfaceImage* entry = entriesOf(d, draws);
+    const ImageHead head = *(ImageHead*)entry;
+    entry = entry + 1u + countbits(d.meta.x >> 2 & kImageKinds) + (head.bits & kHeadLines);
+    const CutterShapes shapes = *(CutterShapes*)entry;
+    CutterPlace* places = (CutterPlace*)(entry + 1);
+    float3 wx, wy;
+    sharesAt(t, float2(pixel) + 0.5, size, wx, wy);
+    const float3 px = t.pa * wx.x + t.pb * wx.y + t.pc * wx.z, py = t.pa * wy.x + t.pb * wy.y + t.pc * wy.z;
+    uint cover = 15u;
+    for (uint c = 0u; c < (head.bits >> kHeadCuts & 7u) && cover != 0u; ++c) {
+        const CutterPlace to = places[c];
+        const CutterTakes takes = cutterTakes(shapes.shape[c], to, t.pa, t.pb, t.pc, px, py);
+        for (uint s = 0u; s < 4u; ++s)
+            if ((cover >> s & 1u) != 0u && takes.at(to.into(t.point(t.shares(float2(pixel) + kSamplePlaces[s], size))))) cover &= ~(1u << s);
     }
     return cover;
 }
@@ -172,7 +145,7 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
     w /= max(w.x + w.y + w.z, 1e-30);
     normal = 0.0;
 
-    SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom);
+    SurfaceImage* entry = entriesOf(d, draws);
     const ImageHead head = *(ImageHead*)entry;
     if ((head.bits & kHeadSky) != 0u) {  // past its edge a face of the box goes on to where the next one's points lie the same way
         const SurfaceImage m = entry[1];
@@ -255,7 +228,7 @@ PER_PIXEL bool wearImages(inout Look d, Placed place, DrawRec* draws, Corners t,
         }
     }
     if ((head.bits & kHeadLines) != 0u) {  // a formula's, whose u and v are one set
-        const SurfaceLines l = *(SurfaceLines*)((SurfaceImage*)draws + (d.meta.x >> kFirstImageFrom) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
+        const SurfaceLines l = *(SurfaceLines*)(entriesOf(d, draws) + 1 + countbits(d.meta.x >> 2 & kImageKinds));
         const float2 a = cornerUv(head, t.at.x, 0u), b = cornerUv(head, t.at.y, 0u) - a,
                      c = cornerUv(head, t.at.z, 0u) - a;
         // Lines run on past the triangle's edge, or they would break where two meet. Where a triangle is seen so much from

@@ -326,6 +326,10 @@ void register_lit_kind(Registry& r) {
   rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "light";
   // Both are read by the places of the surfaces' records.
   require(r.add_form({.id = kLampSharesForm, .components = {light, rest}, .rounding = "", .lies_as_inputs = true}, &error));
+  Component changes = light, others_change = rest;
+  changes.name = "first", changes.format = gpu::Format::RG32Uint;
+  others_change.record_bytes = 8, others_change.defined_by = "first";
+  require(r.add_form({.id = kLampChangesForm, .components = {changes, others_change}, .rounding = "", .lies_as_inputs = true}, &error));
   Component first;
   first.name = "light", first.format = gpu::Format::RGBA16Float, first.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
   Component a, b, others;
@@ -357,13 +361,20 @@ void register_lit_kind(Registry& r) {
   k.inputs = {view->inputs.at(0), seen, shares, around, front, front_shares, front_around, bodies};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
-  NodeKind wide = k, shaded = k;
-  require(r.add_kind(std::move(k), &error));
   PortDecl materials;
   materials.name = lit_step::kMaterialsPort, materials.list = true;
-  shaded.id = kMaterialLit;
   PortDecl through;
   through.name = "through", through.list = true;
+  if (const NodeKind* of = r.kind(kClean))
+    for (const bool made : {false, true}) {
+      NodeKind clean = k;
+      clean.id = made ? kMaterialLitClean : kLitClean, clean.params = of->params;
+      if (made) clean.inputs.insert(clean.inputs.end() - 1, {materials, through});
+      require(r.add_kind(std::move(clean), &error));
+    }
+  NodeKind wide = k, shaded = k;
+  require(r.add_kind(std::move(k), &error));
+  shaded.id = kMaterialLit;
   shaded.inputs.insert(shaded.inputs.end() - 1, {materials, through});
   const NodeKind* surfaces = r.kind(kWideSurfaces);
   wide.id = kWideLit;
@@ -378,9 +389,15 @@ void register_lit_kind(Registry& r) {
   require(r.add_kind(std::move(wide), &error));
   shaded_wide.id = kWideMaterialLit;
   shaded_wide.inputs = shaded.inputs, shaded_wide.inputs.pop_back();  // nor what is walked through
-  const std::vector<PortDecl> lit_ports(shaded_wide.inputs.begin(), shaded_wide.inputs.end() - 1);  // what makes materials reads none
+  std::vector<PortDecl> lit_ports(shaded_wide.inputs.begin(), shaded_wide.inputs.end() - 1);  // what makes materials reads none, but what the
+  lit_ports.back().name = "changes";                                                         // shares go through there
   require(r.add_kind(std::move(shaded), &error));
   require(r.add_kind(std::move(shaded_wide), &error));
+  PortDecl casts;
+  casts.name = "casts", casts.structure = Structure::Records, casts.list = true;
+  std::vector<ParamDecl> placed(3);
+  placed[0].name = "placed", placed[1].name = "placed_opaque", placed[2].name = "placed_sheer";
+  for (ParamDecl& p : placed) p.type = ParamType::U32, p.shape = true;
   for (const bool wide_view : {false, true}) {
     NodeKind m = *r.kind(wide_view ? kWideSurfaces : kSurfaces);
     m.reuse = Reuse::Frame;  // it names its fragments' triangles by their places in the frame
@@ -388,8 +405,9 @@ void register_lit_kind(Registry& r) {
     m.inputs = lit_ports;
     PortDecl textures;
     textures.name = "textures", textures.list = true;
-    m.inputs.push_back(textures);
+    m.inputs.push_back(casts), m.inputs.push_back(textures);
     if (wide_view) m.params.push_back(lit_as);
+    m.params.insert(m.params.end(), placed.begin(), placed.end());
     require(r.add_kind(std::move(m), &error));
   }
   for (const bool painted : {false, true})
@@ -400,8 +418,10 @@ void register_lit_kind(Registry& r) {
       PortDecl textures;
       textures.name = "textures", textures.list = true;
       m.inputs = painted ? lit_ports : std::vector<PortDecl>{view->inputs.at(0), seen};
+      if (painted) m.inputs.push_back(casts);
       m.inputs.push_back(textures);
       if (painted && wide_view) m.params.push_back(lit_as);
+      if (painted) m.params.insert(m.params.end(), placed.begin(), placed.end());
       require(r.add_kind(std::move(m), &error));
     }
 }

@@ -73,12 +73,13 @@ FrontLit* frontOf(Lit* lit) { return (FrontLit*)(uint64_t(lit) - uint64_t(sizeof
 // Before that, for the kernel that says what arrives at see-through painted surfaces alone: a Lit for each class, whose surfaces
 // and what arrives are the front's.
 Lit* litOfFront(Lit* lit, uint glass) { return (Lit*)(uint64_t(frontOf(lit)) - uint64_t(2u - glass) * uint64_t(sizeof(Lit))); }
+uint sharesPlace(Lit* lit, uint lamp) { return lampPlace(lit->shares.where[lamp >> 2], lamp); }
+LampShareAt sharesOf(Lit* lit, uint place) { return shareOf(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place); }
 // How much of a lamp arrives at surface `at` of pixel `p`; 1 of one that does not cast.
-bool castsShares(Lit* lit, uint lamp) { return lampPlace(lit->shares.where[lamp >> 2], lamp) != 0u; }
+bool castsShares(Lit* lit, uint lamp) { return sharesPlace(lit, lamp) != 0u; }
 float shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
-    const uint place = lampPlace(lit->shares.where[lamp >> 2], lamp);
-    if (place == 0u || !at.lit) return 1.0;
-    return lampArrives(lit->shares.part[(place - 1u) / 3u], lit->shares.room, place, p, at);
+    const uint place = sharesPlace(lit, lamp);
+    return place == 0u || !at.lit ? 1.0 : sharesOf(lit, place).at(p, at);
 }
 // Which lamps are for a thing, a draw's number (light/reach.slang): asked by hasLamp.
 uint2 lampsFor(Lit* lit, uint thing) {

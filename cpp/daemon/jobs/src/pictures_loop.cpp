@@ -94,7 +94,8 @@ class LoopPictures final : public PicturePath {
   }
 
   // The daemon of the loop alone has no other renderer: it says who has. Which entity is where, no shadow changes.
-  [[noreturn]] void refuse_elsewhere(const std::string& why) const {
+  [[noreturn]] void refuse_elsewhere(std::string why) const {
+    if (why.find("could ever hold") != why.npos) why += "; fewer steps of the shutter take less (--shutter-steps 4), and so does a smaller picture";
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
     if (!alone && !opening_ && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
       throw JobError(why + "; the present renderer is not taken in its place, as it draws no shadows of lamps (PALLADION_FRAME_PATH=present takes it)");
@@ -136,16 +137,32 @@ class LoopPictures final : public PicturePath {
 
   using Loose = std::vector<eval::LooseCurves>;  // by the package
 
-  // One frame by the worker that then draws it, which has its values at hand.
+  // One frame under its name.
   std::optional<Shown> describe(std::uint32_t package, std::int64_t frame, ir::Diagnostics& d, Loose& loose) {
+    std::optional<Shown> out = own(package, frame, d, &loose);
+    if (!out || !out->beside) return out;
+    std::array<std::optional<Shown>, graph::kRecordOffsets.size()> read;
+    Near near{};
+    for (std::size_t k = 0; k < near.size(); ++k) {
+      const std::int64_t at = frame + graph::kRecordOffsets[k];
+      if (at < 0 || at >= scene(package)->scene->duration()) continue;
+      if (!(read[k] = own(package, at, d, nullptr))) return std::nullopt;
+      near[k] = &*read[k];
+    }
+    out->key = named(*out, near);
+    return out;
+  }
+
+  // By what it shows itself, from the worker that then draws it, which has its values at hand.
+  std::optional<Shown> own(std::uint32_t package, std::int64_t frame, ir::Diagnostics& d, Loose* loose) {
     ir::Diagnostics said;
     const auto description = scene(package)->describe(frame, by_.blur, said);
     if (!description) {
       for (const ir::Diagnostic& i : said.items()) d.add(*i.code, {}) = i;
       return std::nullopt;
     }
-    add_loose(*description, frame, loose[package]);
-    return shown_by(*scene(package)->scene, *description);
+    if (loose) add_loose(*description, frame, (*loose)[package]);
+    return shown_by(*scene(package)->scene, *description, by_.blur);
   }
 
   std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d, Loose& loose) {

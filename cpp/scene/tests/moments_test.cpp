@@ -236,6 +236,34 @@ TEST(Between, WhatHasNoTurnIsStillSomewhere) {
   EXPECT_NEAR(Between(facing(0), facing(1)).at(8)[0], .5, 1e-12);
 }
 
+TEST(Between, TwoMomentsDoNotTellWhenSomethingComesOrGoes) {
+  // Of the three sizes at the one moment and at the other.
+  const auto tells = [](const Vec3& a, const Vec3& b, bool card = false) {
+    const auto place = [](const Vec3& by) { return Mat4{0, by[0], 0, 0, -by[1], 0, 0, 0, 0, 0, by[2], 0, 3, 0, 0, 1}; };
+    DescriptionBuilder d;
+    d.view(View{});
+    Draw3 still;
+    still.mesh.bytes[0] = 1, still.model = {place({})};  // hidden all the while
+    d.draw3(still);
+    if (card) {
+      d.card({place(a), place(b)}, schema::RadiometricDomain::DisplayReferred, {square(0)});
+    } else {
+      still.model = {place(a), place(b)};
+      d.draw3(still);
+    }
+    return !comes_or_goes(*d.finish()->scene3);
+  };
+  for (const bool card : {false, true}) {
+    EXPECT_FALSE(tells({}, {1, 1, .2f}, card));
+    EXPECT_FALSE(tells({.3f, .3f, .3f}, {}, card));
+    EXPECT_FALSE(tells({1e-4f, 1e-4f, 1e-4f}, {1, 1, 1}, card));
+    EXPECT_FALSE(tells({0, 0, 1}, {1, 1, 1}, card)) << "a line shows as little as a point";
+    EXPECT_TRUE(tells({.05f, .05f, .05f}, {1, 1, 1}, card));
+    EXPECT_TRUE(tells({1, 1, 0}, {1, 1, 1}, card)) << "a flat thing shows";
+    EXPECT_TRUE(tells({}, {}, card));
+  }
+}
+
 TEST(Between, AMiddleStepHasWhatLiesBetween) {
   DescriptionBuilder b;
   View v;

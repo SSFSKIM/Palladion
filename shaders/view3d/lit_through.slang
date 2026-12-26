@@ -8,13 +8,13 @@
 static int2 sPixel;
 static uint sDraw = kNoDraw;
 static uint sSamples = 0u;
+static uint sThing = 0u;  // whose fragment it is, a card's too
 #ifdef VIEW_MATERIALS
 // What a package's material says of it: a normal of its own, in the scene, and how much wider the material's highlight is.
 static float3 sNormal;
 static bool sBent = false;
 static float sSpread = 0.0;
 #endif
-static uint sThing = 0u;  // whose fragment it is, a card's too
 void shadingAt(int2 p, uint draw, uint samples) { sPixel = p, sDraw = sThing = draw, sSamples = samples; }
 void shadingCard(uint card) { sThing = card; }
 

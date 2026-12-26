@@ -111,7 +111,7 @@ from palladion.mobject.copying import SHADOW, _bake, copy_handle, shadowing
 from palladion.mobject.frame import add, authored, frame_of
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import (
-    follow, held, last_held, members_now, owner_of, reachable, register_owner, scene_edits, undone)
+    follow, held, last_held, members_now, owner_of, reachable, reading, register_owner, scene_edits, undone)
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.handle import settling
 from palladion.mobject.placement import OWN_READS_LIVE
@@ -603,7 +603,10 @@ class _Container(LayoutOwner):
         """Before a read of the tree this is in begins, and as it is handed over: an item that began to
         change with a value since it joined (a number animated, a part added to a group) gets the group
         that keeps its room, and one that no longer does gives it up. Whether any did."""
-        changed, stack = False, [measure.chain(self)[-1]]
+        root = measure.chain(self)[-1]
+        if reading.trees and id(root) in reading.trees:
+            return False  # done as this read, or an earlier one of those it is part of, began
+        changed, stack = False, [root]
         while stack:
             c = stack.pop()
             if any(_rooms.needs_room(m) is not isinstance(g := c._group_of(m), _ItemRoom) and (
@@ -646,6 +649,8 @@ class _Container(LayoutOwner):
         Names this container when it is open, else the innermost open one above it, else an
         open one below or beside it."""
         ancestors = measure.chain(self)
+        if reading.trees and id(ancestors[-1]) in reading.trees:
+            return  # solved in this read, so finished
         opened = self._opened()
         if not opened:
             return
