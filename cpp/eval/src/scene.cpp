@@ -2870,7 +2870,7 @@ bool SceneEvaluator::Impl::mark_query_framed_box(std::uint32_t node) const {
 
 double SceneEvaluator::Impl::rig_number(std::uint32_t r, const StepScene& scene) const {
   const RigPrep& rig = *nodes[read_entries[r].node].rig;
-  return rig_row(rig, *rig_parts[r], FrameGrid::seconds(scene.time), scene.reads)[rig.outputs[read_entries[r].component]];
+  return rig_row(rig, *rig_parts[r], FrameGrid::seconds(scene.time), scene.reads, scene.state.told)[rig.outputs[read_entries[r].component]];
 }
 
 double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& scene,
@@ -2925,9 +2925,10 @@ EvaluatedScene SceneEvaluator::Impl::blank_scene(std::int64_t t) const {
   return scene;
 }
 
-EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& activation, std::uint32_t d) const {
+EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& activation, std::uint32_t d, double told) const {
   EvaluatedScene scene = blank_scene(t);
-  if (!domains.empty()) stand_at(scene, t, activation, d);
+  if (!domains.empty()) stand_at(scene, t, activation, d), scene.views->told = told;
+  scene.told = told;
   const StepScene view(scene);  // once, not per step
   for (std::size_t s = 0; s < order.size(); ++s) run_step(view, s, t, activation);
   settle(scene);
@@ -4007,7 +4008,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     local_bounds = p.shape->box(n.geometry.along);
   } else if (p.skin) {
     const RigPrep& rig = *p.skin->rig;
-    n.geometry.bent = bent_by(*p.skin, rig_row(rig, p.skin->part, seconds, scene.reads));
+    n.geometry.bent = bent_by(*p.skin, rig_row(rig, p.skin->part, seconds, scene.reads, scene.state.told));
     local_bounds = bent_box(*p.skin, *n.geometry.bent);
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, scene.reads, p.surface_reads);
@@ -4222,8 +4223,8 @@ std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
   return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;
 }
 EvaluatedScene SceneEvaluator::evaluate(std::int64_t flicks) const { return impl_->evaluate(flicks); }
-EvaluatedScene SceneEvaluator::evaluate_as(std::uint32_t node, std::int64_t flicks) const {
-  return impl_->evaluate(flicks, {}, impl_->domains.empty() ? 0 : impl_->domain_of[node]);
+EvaluatedScene SceneEvaluator::evaluate_as(std::uint32_t node, std::int64_t flicks, double told) const {
+  return impl_->evaluate(flicks, {}, impl_->domains.empty() ? 0 : impl_->domain_of[node], told);
 }
 std::int64_t SceneEvaluator::time_of(std::uint32_t node, const EvaluatedScene& scene) const {
   return impl_->domains.empty() ? scene.time : scene.domains[impl_->domain_of[node]].time;
@@ -4310,11 +4311,11 @@ void SceneEvaluator::release_scratch() const {
   drop(impl_->builder_scratch.mutex, impl_->builder_scratch.free);
 }
 
-std::vector<float> SceneEvaluator::skin_inputs(std::uint32_t node, const EvaluatedScene& scene, double told) const {
+std::vector<float> SceneEvaluator::skin_inputs(std::uint32_t node, const EvaluatedScene& scene) const {
   const NodePrep& p = impl_->nodes[node];
   if (!p.skin) return {};
   const auto [time, reads] = impl_->taken_by(node, scene);
-  return *bent_by(*p.skin, rig_row(*p.skin->rig, p.skin->part, FrameGrid::seconds(time), reads, told));
+  return *bent_by(*p.skin, rig_row(*p.skin->rig, p.skin->part, FrameGrid::seconds(time), reads, scene.told));
 }
 
 std::vector<float> SceneEvaluator::skin_points(std::uint32_t node, std::span<const float> inputs) const {

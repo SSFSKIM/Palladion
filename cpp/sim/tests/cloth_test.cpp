@@ -134,5 +134,19 @@ TEST(ClothPlan, ANamedFabricsStepIsNotItsBends) {
       }
 }
 
+// Two triangles have one hinge, which doesn't tell a bend along the warp from one along the weft.
+TEST(ClothPlan, ASquareOfTwoTrianglesBends) {
+  for (const double turn : {0., .3, .7854}) {
+    ClothMesh m;
+    m.points = 4, m.start = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}, m.faces = {{0, 1, 2}, {0, 2, 3}};
+    for (const F3& f : m.faces)
+      for (const std::uint32_t v : f) m.pattern.push_back({std::cos(turn) * m.start[v][0] - std::sin(turn) * m.start[v][1], std::sin(turn) * m.start[v][0] + std::cos(turn) * m.start[v][1]});
+    const auto folds = folds_of(m, edges_of(m.faces), 8e-6, 6e-6);
+    ASSERT_EQ(folds.size(), 1u);
+    for (const double w : folds[0]) EXPECT_TRUE(std::isfinite(w) && std::abs(w) < .1) << turn << " " << w;
+    EXPECT_GT(std::abs(folds[0][0]), 1e-4);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::sim::cloth

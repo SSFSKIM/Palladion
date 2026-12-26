@@ -762,6 +762,7 @@ EvaluatedScene& DomainViews::scene(std::uint32_t d, const DomainState& at, std::
     view->domain = d;
     view->at = state_of(at.time, activation_of(at));
     view->scene = Lease::take(e_, at.time, activation_of(at), d);
+    view->scene->told = told;
     view->scene->views = std::shared_ptr<DomainViews>(std::shared_ptr<DomainViews>{}, this);  // one set for them all
     view->done.assign(graph.order.size(), 0);
     view->met.assign(graph.order.size(), 0);
@@ -799,7 +800,7 @@ double DomainViews::read(std::uint32_t d, const DomainState& at, std::uint32_t r
 }
 
 void DomainViews::clear() {
-  for (auto& v : views_) Lease::give(e_, std::move(v->scene), v->touched);
+  for (auto& v : views_) v->scene->told = 1, Lease::give(e_, std::move(v->scene), v->touched);
   views_.clear();
 }
 
