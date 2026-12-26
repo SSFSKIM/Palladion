@@ -77,18 +77,19 @@ class Wind(Mobject):
         if is_expr(lumps) or not (math.isfinite(lumps) and lumps > 0):
             _refuse(f"P.Wind(lumps={lumps!r}): metres, a number above 0")
         super().__init__(bakes.Wind(lumps=lumps, only=_nodes(only), exclude=_nodes(exclude), key=key, type_name="Wind"))
-        self._along = tuple(ValueTracker(v) for v in _three(velocity, "velocity"))
-        self.node.velocity = tuple(t.value for t in self._along)
+        # A public name: `.animate` gives a chain its own views of what stands in one.
+        self.along = tuple(ValueTracker(v) for v in _three(velocity, "velocity"))
+        self.node.velocity = tuple(t.value for t in self.along)
         self.gusts = gusts
 
     @property
     def velocity(self):
         """Metres a second, x, y, z."""
-        return tuple(t.get_value() for t in self._along)
+        return tuple(t.get_value() for t in self.along)
 
     @velocity.setter
     def velocity(self, value) -> None:
-        for t, v in zip(self._along, _three(value, "velocity"), strict=True):
+        for t, v in zip(self.along, _three(value, "velocity"), strict=True):
             t.set_value(v)
 
     @property
