@@ -70,6 +70,99 @@ Vec gives_glare(const Vec& n, const Vec& h) {
   return m > 1 ? each(n, [](double v) { return std::max(v, 0.0); }) * (1 - 1 / m) : Vec{};
 }
 
+void Places::put(std::map<Key, Sum>& to, double step, const Sum& of) {
+  Key key;
+  for (int k = 0; k < 3; ++k) {
+    key[std::size_t(k)] = std::int32_t(std::floor(encode(of.x[k] / of.places) / step));
+    key[std::size_t(k) + 3] = std::int32_t(std::floor(encode(of.y[k] / of.places) / step));
+  }
+  Sum& s = to[key];
+  s.places += of.places, s.x += of.x, s.y += of.y;
+}
+namespace {
+constexpr double kStep = 1.0 / 48;
+}
+void Places::add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec>, 2>* halves) {
+  ++many_;
+  put(whole_, kStep, {1, x, y});
+  if (!halves) return put(halves_, kStep, {1, x, y});
+  const auto differ = [](const Vec& a, const Vec& b) { return std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) > 1e-5; };
+  for (const auto& [hx, hy] : *halves) put(halves_, kStep, {0.5, hx * 0.5, hy * 0.5}), told_apart_ |= differ(hx, x) || differ(hy, y);
+}
+void Places::add(const Places& more) {
+  many_ += more.many_, told_apart_ |= more.told_apart_;
+  for (const auto& [_, s] : more.whole_) put(whole_, kStep, s);
+  for (const auto& [_, s] : more.halves_) put(halves_, kStep, s);
+}
+void Places::write(std::vector<float>& to) const {
+  const auto put_all = [&](std::map<Key, Sum> of, double sign) {
+    for (double step = 2 * kStep; of.size() > 96; step *= 2) {
+      std::map<Key, Sum> fewer;
+      for (const auto& [_, s] : of) put(fewer, step, s);
+      of = std::move(fewer);
+    }
+    for (const auto& [_, s] : of) {
+      const Vec x = s.x / s.places, y = s.y / s.places;
+      for (const double v : {sign * s.places / many_, x.x, x.y, x.z, y.x, y.y, y.z}) to.push_back(float(v));
+    }
+  };
+  if (!(many_ > 0)) return;
+  put_all(whole_, 1);
+  if (told_apart_) put_all(halves_, -1);
+}
+
+Shoulder::Shoulder(const std::function<double(double)>& own, const std::function<double(double)>& bright, double peak) {
+  constexpr int kStop = 512, kFrom = -14, kTo = 50;
+  const double most = own(std::exp2(kTo));
+  const bool ends = own(std::exp2(20)) >= most * (1 - 1e-9);
+  double last = std::exp2(kTo);
+  if (ends) {  // the least light that shows as much as any
+    double low = std::exp2(kFrom), high = std::exp2(20);
+    for (int i = 0; i < 200; ++i) {
+      const double middle = std::sqrt(low * high);
+      (own(middle) >= most * (1 - 1e-13) ? high : low) = middle;
+    }
+    last = high;
+  }
+  bool alike = true;
+  for (int i = kFrom * kStop; i <= kTo * kStop; ++i) {
+    const double l = std::exp2(double(i) / kStop);
+    if (l >= last) break;
+    const double u = own(l), v = bright(l);
+    if (alike && std::fabs(u - v) <= 1e-12 * std::max(1.0, u)) {
+      same_ = u;
+      continue;
+    }
+    if (alike) own_.push_back(same_), bright_.push_back(same_);
+    alike = false;
+    if (u > own_.back() && v > bright_.back()) own_.push_back(u), bright_.push_back(v);
+  }
+  if (alike) {
+    same_ = INFINITY;  // a look that knows no screen
+    return;
+  }
+  own_.push_back(ends ? most : peak), bright_.push_back(ends ? bright(last) : 100);
+}
+namespace {
+double between(const std::vector<double>& from, const std::vector<double>& to, double v) {
+  const std::size_t i = std::size_t(std::upper_bound(from.begin(), from.end(), v) - from.begin());
+  if (i == 0) return to.front();
+  if (i == from.size()) return to.back();
+  return to[i - 1] + (to[i] - to[i - 1]) * (v - from[i - 1]) / (from[i] - from[i - 1]);
+}
+}  // namespace
+double Shoulder::up(double s) const { return s <= same_ ? s : std::max(between(own_, bright_, s), s); }
+double Shoulder::down(double h) const { return h <= same_ ? h : between(bright_, own_, h); }
+
+Vec placed(const Shoulder& shoulder, const Finish& f, const Vec& x, const Vec& y, const Vec& comes) {
+  const Vec own = gives_bloom(y, f.bloom_from) * f.bloom + kRed * (f.halation * gives_halation(y, f.bloom_from));
+  const double s = top(x), most = top(own), t = top(comes), a = std::max(shoulder.up(s), top(y));
+  const Vec more = most < t ? comes * (1 - most / t) : s > 0 ? x * ((t - most) / s) : Vec{};
+  const Vec h = (s > 0 ? x * (a / s) : x) + more;
+  const double m = top(h);
+  return m > 0 ? h * (std::max(s + shoulder.down(m) - shoulder.down(a), 0.0) / m) : h;
+}
+
 int cells_for(int height) { return std::max(1, int(std::ceil(5 / (kBloom[0].of_height * height) - 1e-9))); }
 
 Spread spread(const std::vector<float>& of, int n, int width, int height, int cells, double sigma, int threads, const std::vector<float>* error) {
@@ -195,10 +288,7 @@ Added added(const Unfinished& u, const Finish& f, int threads, const std::functi
   };
   const auto channel = [](Vec& v, std::size_t i) -> double& { return i == 0 ? v.x : i == 1 ? v.y : v.z; };
   if (f.bloom > 0) {
-    told(u.taken, pixels * 3, "what its bloom takes"), told(u.taken_error, pixels * 3, "the error of what its bloom takes");
     comes(u.bloom, u.bloom_error, u.bloom_off, 3, kBloom, [&](std::size_t p, std::size_t i, double light, double error) { channel(more[p], i) += f.bloom * light, channel(off[p], i) += f.bloom * error; });
-    for (std::size_t p = 0; p < pixels; ++p)
-      for (std::size_t i = 0; i < 3; ++i) channel(more[p], i) -= f.bloom * double(u.taken[p * 3 + i]), channel(off[p], i) += f.bloom * double(u.taken_error[p * 3 + i]);
   }
   if (f.halation > 0) comes(u.halation, u.halation_error, u.halation_off, 1, kHalation, [&](std::size_t p, std::size_t, double light, double error) { more[p] += kRed * (f.halation * light), off[p] += kRed * (f.halation * error); });
   if (f.glare > 0) {
@@ -270,11 +360,67 @@ Added added(const Unfinished& u, const Finish& f, int threads, const std::functi
   return out;
 }
 
-Finished finished(const Unfinished& u, const Finish& f, int threads, const std::function<Vec(const Vec&)>& glare_look, const Output& output) {
+Finished finished(const Unfinished& u, const Finish& f, int threads, const Screens* solids, const Output& output) {
   const std::size_t w = std::size_t(u.width), pixels = w * std::size_t(u.height);
   told(u.value, pixels * 3, "its picture"), told(u.value_error, pixels * 3, "its picture's error");
-  const Added more = added(u, f, threads, glare_look);
+  const Added more = added(u, f, threads, solids ? solids->bright : std::function<Vec(const Vec&)>{});
+  const bool by_places = solids && f.spreads();
+  std::vector<std::size_t> from(by_places ? pixels + 1 : 0);
+  if (by_places) {
+    told(u.seen_count, pixels, "what its places show"), told(u.seen_from, pixels, "how many its places are");
+    for (std::size_t p = 0; p < pixels; ++p) from[p + 1] = from[p] + std::size_t(u.seen_count[p]);
+    told(u.seen, from[pixels] * Places::kNumbers, "what each of its places shows");
+  } else if (f.bloom > 0) told(u.taken, pixels * 3, "what its bloom takes"), told(u.taken_error, pixels * 3, "the error of what its bloom takes");
   const auto channel = [](Vec& v, std::size_t i) -> double& { return i == 0 ? v.x : i == 1 ? v.y : v.z; };
+  const auto size = [](const Vec& v) { return each(v, [](double x) { return std::fabs(x); }); };
+  /// What a pixel is before the corners, and how far that may be off, by channel.
+  const auto comes_to = [&](std::size_t p) -> std::pair<Vec, Vec> {
+    const Vec x{u.value[p * 3], u.value[p * 3 + 1], u.value[p * 3 + 2]}, x_error{u.value_error[p * 3], u.value_error[p * 3 + 1], u.value_error[p * 3 + 2]};
+    const Vec &t = more.light[p], &t_error = more.error[p];
+    if (!by_places) {
+      if (!(f.bloom > 0)) return {x + t, x_error + t_error};
+      const auto at = [&](const std::vector<float>& v) { return Vec{v[p * 3], v[p * 3 + 1], v[p * 3 + 2]} * f.bloom; };
+      return {x - at(u.taken) + t, x_error + at(u.taken_error) + t_error};
+    }
+    // The mean over the places of how each changes: as they are, and as halves of their points have them.
+    const auto change = [&](const Vec& comes, double brighter, Vec* halves, Vec* squares) {
+      Vec whole, half;
+      double told_half = 0;
+      for (std::size_t k = from[p]; k < from[p + 1]; ++k) {
+        const float* c = &u.seen[k * Places::kNumbers];
+        Vec px{c[1], c[2], c[3]}, py{c[4], c[5], c[6]};
+        if (brighter != 1) {  // the light of what is seen, and what is written alike
+          const double before = solids->shoulder.up(top(px)), after = solids->shoulder.up(top(px) * brighter);
+          px = px * brighter, py = py * (before > 0 ? after / before : 1);
+        }
+        const Vec d = (placed(solids->shoulder, f, px, py, comes) - px) * std::fabs(double(c[0]));
+        if (c[0] < 0) half += d, told_half -= double(c[0]);
+        else {
+          whole += d;
+          if (squares) *squares += d * d / double(c[0]);
+        }
+      }
+      if (halves) *halves = told_half > 0 ? half : whole;
+      return whole;
+    };
+    Vec halves, squares;
+    const Vec whole = change(t, 1, &halves, &squares), bias = (whole - halves) * 0.5, now = x + whole + bias;
+    // What it is off by: by the light that comes; by its own light, which is as if all of it were so much brighter or darker; by which
+    // places were asked, as if they lay by chance; and by what the look of few points may leave.
+    Vec error;
+    const Vec bright = size(change(t + t_error, 1, nullptr, nullptr) - whole), dim = size(change(each(t - t_error, [](double v) { return std::max(v, 0.0); }), 1, nullptr, nullptr) - whole);
+    double part = 0;
+    for (int k = 0; k < 3; ++k)
+      if (x_error[k] > 0) part = std::max(part, x_error[k] / std::max(std::fabs(x[k]), x_error[k]));
+    part = std::min(part, 0.5);
+    const Vec own = part > 0 ? size(x * part + change(t, 1 + part, nullptr, nullptr) - whole) : Vec{};
+    for (std::size_t k = 0; k < 3; ++k) {
+      const int i = int(k);
+      const double spread = std::sqrt(std::max(0.0, squares[i] - whole[i] * whole[i]) / std::max(1.0, double(u.seen_from[p])));
+      channel(error, k) = std::max(bright[i], dim[i]) + std::hypot(std::max(own[i], x_error[i]), spread, bias[i]);
+    }
+    return {now, error};
+  };
   Finished out;
   out.value.resize(pixels * 3), out.error.resize(pixels * 3);
   in_rows(u.height, threads, [&](int y) {
@@ -288,12 +434,13 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const std::
         if (output.bends) c = bent(c, output.peak);
         return each(c, [&](double v) { return 255 * encode(std::clamp(v, 0.0, output.peak)); });
       };
-      const Vec light = Vec{u.value[p * 3], u.value[p * 3 + 1], u.value[p * 3 + 2]} + more.light[p], c = shows(light);
+      const auto [light, light_error] = comes_to(p);
+      const Vec c = shows(light);
       Vec squares;
       for (std::size_t i = 0; i < 3; ++i) {
         // Each channel's error, by what it does to all three.
         Vec by;
-        channel(by, i) = double(u.value_error[p * 3 + i]) + more.error[p][int(i)];
+        channel(by, i) = light_error[int(i)];
         const Vec d = (shows(light + by) - shows(light - by)) * 0.5;
         squares += d * d;
       }

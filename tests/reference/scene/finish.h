@@ -1,12 +1,14 @@
 // The finish: what camera, lens and film do to the whole frame. By C4's page docs/doperpowers/specs/2026-12-26-c4-finish.md
-// alone, as it stood at 1151c65010 (`finish-1`), without grain and dither. A pixel gets the mean over its area of what is spread, as
+// alone, as it stood at f1a5094772 (`finish-1`), without grain and dither. A pixel gets the mean over its area of what is spread, as
 // it has the mean of the picture; it may lie below 0 before that comes. Colours are linear
 // light over sRGB's primaries, 1 is white; a width is a share of the picture's height.
 //
 // It knows nothing of solids or drawings: whoever draws a frame gives the means that `Unfinished` names. Then `finished` is the
 // picture, of a flat frame as of one with solids.
 #pragma once
+#include <array>
 #include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -37,6 +39,29 @@ double gives_halation(const Vec& h, double from);
 /// And to the glare: of the light `n` before the look, where a screen of 100 times white shows `h`.
 Vec gives_glare(const Vec& n, const Vec& h);
 
+/// What the places of a pixel show, x on the output's own screen and y on one of 100 times white, gathered where both are as good as
+/// the same: within a 48th of sRGB's curve in each number, or twice that and so on where they would be more than 96.
+class Places {
+ public:
+  static constexpr std::size_t kNumbers = 7;  // of each: its share of the pixel, x and y; the share below 0 where these are halves
+  /// A place whose light was told by its points; `halves`: by either half of them, where it was.
+  void add(const Vec& x, const Vec& y, const std::array<std::pair<Vec, Vec>, 2>* halves = nullptr);
+  void add(const Places& more);
+  double many() const { return many_; }
+  void write(std::vector<float>& to) const;
+
+ private:
+  using Key = std::array<std::int32_t, 6>;
+  struct Sum {
+    double places = 0;
+    Vec x, y;
+  };
+  static void put(std::map<Key, Sum>& to, double step, const Sum& of);
+  double many_ = 0;
+  bool told_apart_ = false;  // whether halves differ anywhere
+  std::map<Key, Sum> whole_, halves_;
+};
+
 /// A frame before its finish. Each is a mean over a pixel's area and the shutter; an error is the standard error of that mean.
 struct Unfinished {
   int width = 0, height = 0;
@@ -45,6 +70,9 @@ struct Unfinished {
   double half_tan = 0.2;  // c: of half the camera's angle across the picture's height
   std::vector<float> value, value_error;  // RGB: X, the picture with the exposure in it, held to nothing
   std::vector<float> taken, taken_error;  // RGB: the mean of gives_bloom of what an output of the own peak shows. With a bloom
+  // Of a frame with solids and whatever spreads: how many `Places` a pixel has, their numbers one pixel after the other, and how
+  // many places they were gathered from. What a pixel shows then comes of them, and nothing of `taken`.
+  std::vector<float> seen_count, seen, seen_from;
   // With whatever spreads, cells * cells a pixel, row by row: each part's own share of the pixel's mean, so that they sum to it.
   std::vector<float> bloom, halation, glare;                    // of 3, 1 and 3 numbers
   std::vector<float> bloom_error, halation_error, glare_error;  // of the pixel's mean: what is another at each pixel by chance
@@ -68,9 +96,24 @@ struct Finished {
   std::vector<float> value;  // RGB in the output's own primaries by sRGB's curve, which goes on above white, 0 to the peak's
   std::vector<float> error;  // RGB, the standard error in codes: of the pixel itself, and of the light that came to it
 };
-/// The picture on an output, up to what is fixed to the frame. `glare_look`: what a screen of 100 times white shows of
-/// light over sRGB's primaries, by the scene's look; empty in a frame without solids.
-Finished finished(const Unfinished& frame, const Finish& finish, int threads, const std::function<Vec(const Vec&)>& glare_look = {}, const Output& output = {});
+/// What the scene's look shows of a grey light on the output's own screen, `own`, against one of 100 times white, `bright`.
+class Shoulder {
+ public:
+  Shoulder(const std::function<double(double)>& own, const std::function<double(double)>& bright, double peak);
+  double up(double shown) const;    // from the first to the second
+  double down(double shown) const;  // and back
+
+ private:
+  std::vector<double> own_, bright_;
+  double same_ = 0;  // as far as here both show the same
+};
+/// Of a frame with solids.
+struct Screens {
+  Shoulder shoulder;
+  std::function<Vec(const Vec&)> bright;  // what a screen of 100 times white shows of light over sRGB's primaries, by the scene's look
+};
+/// The picture on an output, up to what is fixed to the frame. `solids`: of a frame that has any.
+Finished finished(const Unfinished& frame, const Finish& finish, int threads, const Screens* solids = nullptr, const Output& output = {});
 
 /// What is fixed to the frame at an instant, by its mean over a pixel: sRGB-encoded, premultiplied.
 struct Fixed {
@@ -81,7 +124,7 @@ struct Fixed {
 void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants, double error);
 
 // Its parts, for tests.
-/// What bloom, halation and glare add to each pixel, less what the bloom takes, and how far that may be off.
+/// What bloom, halation and glare bring to each pixel, and how far that may be off. `glare_look`: Screens::bright.
 struct Added {
   std::vector<Vec> light, error;
 };
@@ -92,6 +135,8 @@ struct Spread {
   std::vector<double> light, inside, squares;  // `squares`: with `variance`, one of each number a pixel, how the errors spread
 };
 Spread spread(const std::vector<float>& of, int each, int width, int height, int cells, double sigma, int threads, const std::vector<float>* error = nullptr);
+/// What a place comes to that shows `x`, and `y` on a screen of 100 times white, where `comes` is spread over it: F of the page.
+Vec placed(const Shoulder& shoulder, const Finish& finish, const Vec& x, const Vec& y, const Vec& comes);
 /// What is left of the light at i, j, -1 to 1 across and down the frame.
 double corner(double i, double j, double corners);
 /// Contrast, saturation and the tints, on an output whose brightest is `peak`.
