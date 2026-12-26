@@ -20,6 +20,7 @@ struct ManyGives {
     float light;     // pre-exposed: of a sun its illuminance, of a rectangle its luminance, of a ball the illuminance at one metre
     uint set;
     float2 cone;     // light/lamps.slang's Lamp::y of a ball that is held to one; else 0
+    float2 parts;    // of its light what surfaces scatter, and what they mirror, of all that each could
 };
 struct ManyThing {
     uint2 lights;    // the lamps that light it
@@ -42,6 +43,7 @@ struct Skin {
     float tint;
     uint2 lights;
     bool both;
+    float2 gets;  // of the lamp looked at now, ManyGives::parts
 };
 Skin skinOf(ShadowFrame* f, Surface s, float3 at) {
     const ManyThing t = thingOf(f, s.triangle);
@@ -52,7 +54,7 @@ Skin skinOf(ShadowFrame* f, Surface s, float3 at) {
     o.matte = float(t.looks & 255u) * (1.0 / 255.0), o.mirrors = float(t.looks >> 8 & 255u) * (1.0 / 255.0);
     const float rough = float(t.looks >> 16 & 255u) * (1.0 / 255.0);
     o.width = max(rough * rough, .002), o.tint = float(t.tint & 255u) * (1.0 / 255.0), o.both = (t.tint >> 8 & 1u) != 0u;
-    o.lights = s.lit ? t.lights : 0u;
+    o.lights = s.lit ? t.lights : 0u, o.gets = 1.0;
     return o;
 }
 // What it sends to the eye of light from `way`, for each unit of it: scattered (x) and mirrored (y). `wide`: how much of the
@@ -61,7 +63,7 @@ float2 sends(Skin s, float3 way, float wide) {
     const float3 h = normalize(way + s.toEye);
     const float a = saturate(s.width + .5 * wide), nh = saturate(dot(s.normal, h)), nl = saturate(dot(s.normal, way));
     const float d = nh * nh * (a * a - 1.0) + 1.0, g = 1.0 - saturate(dot(s.toEye, h)), g2 = g * g;
-    return .3183099 * float2(s.matte, s.width * s.width / (d * d) * .5 / max(lerp(2.0 * nl * s.nv, nl + s.nv, s.width), .01) * (s.mirrors + (1.0 - s.mirrors) * g2 * g2 * g));
+    return .3183099 * s.gets * float2(s.matte, s.width * s.width / (d * d) * .5 / max(lerp(2.0 * nl * s.nv, nl + s.nv, s.width), .01) * (s.mirrors + (1.0 - s.mirrors) * g2 * g2 * g));
 }
 // What a cone lets go along `way` from its middle, unit.
 float lets(ManyGives g, float3 way, float3 axis) {
@@ -75,6 +77,7 @@ float lets(ManyGives g, float3 way, float3 axis) {
 float2 partsOf(ShadowFrame* f, uint lamp, CastLamp l, Skin s) {
     if (!hasLamp(s.lights, lamp)) return 0.0;
     const ManyGives g = givesOf(f, lamp);
+    s.gets = g.parts;
     if (s.both && dot(l.kind == kCastSun ? -l.away : l.at - s.at, s.normal) < 0.0) s.normal = -s.normal;
     if (l.kind == kCastSun) {
         const float up = dot(s.normal, -l.away) + max(l.halfU, l.halfV);

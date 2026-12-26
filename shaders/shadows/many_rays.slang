@@ -155,8 +155,9 @@ uint turnOf(uint2 t) { return (t.x & 1u) | (t.y & 1u) << 1 | (t.x >> 1 & 1u) << 
 void askOf<let near : bool>(uint lamp, Spot spot, Skin skin, CastPoint a, inout Asked o) {
     ShadowFrame* f = g.frame;
     ManyLamps* m = manyOf(f);
-    const uint set = givesOf(f, lamp).set;
-    sSkin = skin, sSolid = (m->solids >> set & 1u) != 0u, sGlass = (m->glasses >> set & 1u) != 0u;
+    const ManyGives gives = givesOf(f, lamp);
+    const uint set = gives.set;
+    sSkin = skin, sSkin.gets = max(gives.parts, 1e-3), sSolid = (m->solids >> set & 1u) != 0u, sGlass = (m->glasses >> set & 1u) != 0u;
     if (!sSolid && !sGlass) {  // nothing is ever in its way
         o.arrived += 1.0, o.sent += 1.0, o.shone += .5, o.shines += .5;
         return;

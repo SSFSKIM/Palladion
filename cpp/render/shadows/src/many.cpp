@@ -39,11 +39,12 @@ struct Gives {
   float light;
   U set;
   float cone[2];
+  float parts[2] = {1, 1};
 };
 struct Thing {
   U lights[2], looks, tint;
 };
-static_assert(sizeof(Many) == 48 && sizeof(Gives) == 16 && sizeof(Thing) == 16);
+static_assert(sizeof(Many) == 48 && sizeof(Gives) == 24 && sizeof(Thing) == 16);
 constexpr A kRow = 8 * (2 * kSets + 1);  // many.slang's ManyScenes
 constexpr A kHead = 64;  // bytes: many_rays.slang's kWorkHead
 
@@ -261,6 +262,8 @@ void upload(const CpuContext& c, const Rays& rays) {
     float much = 0;
     for (U k = 0; k < view.view3d.steps3d; ++k)
       if (whole || k == std::min(step, view.view3d.steps3d - 1)) much = std::max(much, counts(view.view3d.lamp_light[std::size_t(k) * lamps + l]));
+    for (float& p : gives[l].parts) p = 0;
+    for (const scene::LampValue& v : lamp.value.values) gives[l].parts[0] = std::max(gives[l].parts[0], v.diffuse), gives[l].parts[1] = std::max(gives[l].parts[1], v.specular);
     const CastLamp& o = cast[std::size_t(kMoments / 2) * lamps + l];
     if (lamp.kind == schema::LightKind::Directional) gives[l].light = much;
     else if (lamp.kind == schema::LightKind::Ball) {
@@ -274,6 +277,9 @@ void upload(const CpuContext& c, const Rays& rays) {
       gives[l].light = area > 0 ? much / (3.14159265f * area * (lamp.two_sided ? 2 : 1)) : 0;
     }
   }
+  for (Gives& g : gives)
+    if (const float most = std::max(g.parts[0], g.parts[1]); most > 0) g.light *= most, g.parts[0] /= most, g.parts[1] /= most;
+    else g.light = 0;
   std::memcpy(base + at.gives, gives.data(), sizeof(Gives) * lamps);
   std::vector<Thing> things(std::size_t(scene.draw_count) + 1);
   scene.each_draw([&](U i, const scene::Draw3& w) { things[i] = thing_of(w, scene, i); });
