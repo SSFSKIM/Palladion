@@ -156,17 +156,18 @@ class Along:
             h.what += new.values()
             h.up.update((i, self._up(x)) for i, x in new.items())
         for h in self.all:
+            its = [x for t in h.its for x in (_draws(change.over[id(t)]) if id(t) in change.over else [t])]
             if (target := change.instead(h.to)) is not None and (
                     by := next(iter(self._tops(each(target)[0], now=False)), None)) is not None and by is not h.to:
                 if id(h.to) in change.over:
                     goes = [x for x in h.its if id(x) in change.over]
                     comes = [t for x in goes for t in each(change.over[id(x)])]
-                    h.its = [x for t in h.its for x in (_draws(change.over[id(t)]) if id(t) in change.over else [t])]
                 else:
                     goes, comes = [next(s for s, t in change.went if t is target)], each(target)
-                    h.its = [x for t in comes for x in _draws(t)]
+                    its = [x for t in comes for x in _draws(t)]
                 h.turn = leaf, self._middle(goes, itself=True), comes
                 h.to, h.at = by, self.where(by)
+            h.its = its
 
     @staticmethod
     def _one(change, a, b) -> bool:

@@ -107,7 +107,7 @@ Steps 1 to 3 are independent of each other, and 4 waits only for its number.
 | 1 to 3, the package's half of 4, and rule 8 | Built, on `c3/core-49`, in the row for the 50th (schema 50, inside that landing's 52) |
 | 4, the words for authors | In progress: a lean on `c3/core-lean`, `set_order(in_front_of=, behind=)` on `c3/core-beside` |
 | 5 | Built on `c3/core-shape`, being joined with the 50th: a row of its own after it, schema 53. [Its page](2026-12-24-c3-change-of-shape.md) comes with it |
-| 6 | The compile's half is built on `c3/core-members`, the half that answers a script's reads is in progress. `attach_to` isn't begun |
+| 6 | Built on `c3/core-members`, `attach_to` and `detach` included: [its page](2026-12-24-c3-members-and-presence.md) |
 | `frames_held` and a time of its own | `C2-rigs`, on `c3/core-49` |
 
 **Next in this part: an edit says what it is when it is made.** Today `x.animate.scale(2).shift(UP)` records what it does to the object's points or numbers, and the code that joins overlapping moves finds out what kind of move that was by trying it on numbers. Recorded as a map about a point, a displacement or a place to reach, the trying goes, and with it the refusals that exist only because the trial can't tell. It follows step 5, which changes the same records.

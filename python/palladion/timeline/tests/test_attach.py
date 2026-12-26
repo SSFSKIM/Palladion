@@ -143,6 +143,56 @@ def test_a_shadow_goes_with_it_and_falls_as_it_did(stage) -> None:
     s.to_wire()  # and is drawn as one with it
 
 
+# -- where the other changes its shape (each way of that is `test_attach_model`'s) -------------------------------------------
+def fades(s, hand, new):
+    s.play(P.FadeTransform(hand, new), run_time=.4)
+
+
+def by_shapes(s, hand, new):
+    s.play(P.TransformMatchingShapes(P.VGroup(hand), P.VGroup(new)), run_time=.4)
+
+
+def along_an_arc(s, hand, new):
+    s.play(P.ReplacementTransform(hand, new, path_arc=1.), run_time=.4)
+
+
+@pytest.mark.parametrize("how", [fades, by_shapes, along_an_arc])
+def test_it_goes_to_what_takes_the_place_of_the_other(how, stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    new = triangle("new", 1, 1)
+    s.wait(.1)
+    cup.attach_to(hand)
+    how(s, hand, new)
+    assert np.allclose(cup.get_center()[:2], [2.5, 2.3])
+    s.play(new.animate.shift(UP), run_time=.1)
+    s.wait(.1)
+    its, = middles(pld_ir, s, tmp_path, "cup")
+    half = np.array([1., 1.8]) + (np.array([.5, -1.5]) * np.tan(.25) if how is along_an_arc else 0.)
+    assert np.allclose(its[[1, 3, 5, 6]], [[-.5, 1.3], half, [2.5, 2.3], [2.5, 3.3]], atol=1e-6)
+
+
+def test_each_part_of_a_group_goes_there_by_itself(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    foot = triangle("foot", -2, -2)
+    g = P.VGroup(foot, hand)
+    s.add(g)
+    s.wait(.1)
+    cup.attach_to(hand)
+    s.play(P.Transform(g, P.VGroup(triangle("a", -2, -3), triangle("b", 1, 1)), lag_ratio=1., rate_func=P.linear), run_time=.4)
+    s.wait(.1)
+    its, = middles(pld_ir, s, tmp_path, "cup")
+    assert np.allclose(its[1:6], [[-.5, 1.3]] * 3 + [[1., 1.8], [2.5, 2.3]], atol=1e-6)
+
+
+def test_what_a_wave_bends_and_leaves_as_it_was(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    s.wait(.1)
+    cup.attach_to(hand)
+    s.play(P.ApplyWave(hand), run_time=.2)
+    its, = middles(pld_ir, s, tmp_path, "cup")
+    assert np.allclose(its, its[0])
+
+
 # -- what is refused ------------------------------------------------------------------------------------------------------
 def follows(s, hand, cup):
     cup.always.next_to(hand, UP)
@@ -172,10 +222,23 @@ def swap(s, hand, cup):
     s.play(P.Swap(hand, cup))
 
 
+def bent(s, hand, cup):
+    cup.attach_to(hand)
+    s.play(P.ApplyPointwiseFunction(lambda p: p * 2, hand))
+
+
+def one_for_two(s, hand, cup):
+    other = triangle("other", 0, -1)
+    s.add(other)
+    cup.attach_to(hand)
+    s.play(P.ReplacementTransform(P.VGroup(cup, other), triangle("new", 2, 1)))
+
+
 @pytest.mark.parametrize("what, why", [
     (follows, "it follows something else in this film"),
     (round_and_round, "only one can go along with the other"), (in_a_row, "each by a way of its own"), (swap, "each by a way of its own"),
-    (item_of_a_layout, "its layout says where it is")],
+    (item_of_a_layout, "its layout says where it is"), (bent, "a bend has no place, turn or size to go by"),
+    (one_for_two, "goes along with .*, and of more that does not")],
     ids=lambda x: x.__name__ if callable(x) else "")
 def test_what_the_build_refuses(what, why, stage) -> None:
     s, hand, cup = stage

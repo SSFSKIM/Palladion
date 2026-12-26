@@ -115,3 +115,51 @@ def test_a_label_goes_to_where_a_target_will_stand_from_the_start_or_later(chang
     s.wait(.2)
     at = drawn_box(Evaluated(pld_ir, s, tmp_path), [label])
     np.testing.assert_allclose(((at[0] + at[2]) / 2, at[1]), (3, 1.3 + P.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER), atol=1e-9)
+
+
+def triangle(name, x, y):
+    return P.Polygon((x, y, 0), (x + 1, y, 0), (x, y + .6, 0), key=name)
+
+
+def middle(p) -> np.ndarray:
+    return (p[:, :2].min(0) + p[:, :2].max(0)) / 2
+
+
+@pytest.mark.parametrize("layer", [False, True])
+def test_a_line_after_a_change_of_shape_on_its_frame_finds_the_new_one(layer, pld_ir, tmp_path) -> None:  # noqa: F811
+    """`become`, a turn and another change, all on one frame: the turn is about the middle that the first gave."""
+    s, a, b = P.Scene(fps=10), triangle("a", -2, 0), triangle("b", 1, 1)
+    whole = P.Layer(a, b) if layer else a
+    s.add(whole)
+    s.wait(.1)
+    a.become(a.copy().shift(P.RIGHT))
+    whole.rotate(1.)
+    at = [np.asarray(x.get_center())[:2] for x in (a, b)]
+    s.play(P.Transform(a, a.copy().shift(P.UP)), run_time=.2)
+    s.wait(.1)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    assert np.allclose(middle(ev.points("a", 1)), at[0], atol=1e-3)
+    assert np.allclose(middle(ev.points("a", 3)), at[0] + [0, 1], atol=1e-3)
+    if layer:
+        assert np.allclose(middle(ev.points("b", 3)), at[1], atol=1e-3)
+
+
+@pytest.mark.parametrize("change", ["become", "Transform", "another outline"])
+def test_a_part_that_changed_its_shape_goes_on_with_its_layer(change, pld_ir, tmp_path) -> None:  # noqa: F811
+    s, a, b = P.Scene(fps=10), triangle("a", -2, 0), triangle("b", 1, 1)
+    whole = P.Layer(a, b)
+    s.add(whole)
+    s.wait(.1)
+    whole.scale(.5)  # the layer was moved before
+    if change == "become":
+        a.become(triangle("n", 2, 1.5))
+    else:
+        s.play(P.Transform(a, triangle("n", 2, 1.5) if change == "Transform" else P.Circle(.4).shift((2, 1, 0))), run_time=.1)
+    whole.rotate(1.).shift(P.UP)
+    s.wait(.1)
+    whole.scale(2.)
+    s.wait(.1)
+    said = [np.asarray(x.get_center())[:2] for x in (a, b)]
+    ev = Evaluated(pld_ir, s, tmp_path)
+    for x, at in zip("ab", said):
+        assert np.allclose(at, middle(ev.points(x, len(ev.frames) - 1)), atol=2e-3)

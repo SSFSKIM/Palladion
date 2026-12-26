@@ -40,8 +40,7 @@ from .seats import _tops as _all_tops
 class Carried:
     """`what`, which `drawn` draws, goes along with `by`, from where `since` begins (None: the film) until `until` does (None: its
     end). `late`: from, or until, where that ends. `its`: all that draws of what it was said to go along with, of which `by` is the
-    first. `over`: `by` took the place of what it went along with before, and `given`, another then took the place of `by`. `node`:
-    the Carrier that stands where `by` does, and `inner` the one in it."""
+    first. `node`: the Carrier that stands where `by` does, and `inner` the one in it."""
 
     what: object
     drawn: Node
@@ -52,11 +51,10 @@ class Carried:
     late: bool = False
     until: object = None
     until_late: bool = False
-    over: bool = False
-    given: bool = False
     node: Node = None
     inner: Node = None
-    turned: list = field(default_factory=list)  # the changes of the shape of `by`
+    turned: list = field(default_factory=list)  # `(the item, `its` then, whether that puts `by` in the place of what it went along
+    # with before, whether another then takes the place of `by`)` for each change of the shape of `by`
     gone: tuple = ()  # what holds how far those took its outline, in its own coordinates, where no node goes that way: x and y, and z
     jump: tuple = (0.0, 0.0)  # how far `by` stands from where it is drawn at first, in the place of the one before
 
@@ -116,10 +114,11 @@ class Carriers:
             if by is not None:
                 self._begin(now, n, h, by, _draws(to), site, item, False)
 
-    def _begin(self, now: dict, n: Node, h, by, its: list, site, item, late: bool, over: bool = False) -> None:
+    def _begin(self, now: dict, n: Node, h, by, its: list, site, item, late: bool) -> Carried:
         self._check(n, h, by, site)
-        now[id(n)] = got = Carried(h, n, by, its, site, item, late, over=over)
+        now[id(n)] = got = Carried(h, n, by, its, site, item, late)
         self.of.setdefault(id(n), []).append(got)
+        return got
 
     @staticmethod
     def _ends(now: dict, n: Node, item, late: bool) -> None:
@@ -142,7 +141,7 @@ class Carriers:
                     raise AttachRefused(f"{_said(change.item)} puts {which(target)} in the place of {which(got.own)}, which goes along "
                                         f"with {which(got.by)}, and of more that does not. Replace each by itself, or end that before "
                                         "(`x.detach()`)", change.item.site)
-                both = by is not got.by or got.over and any(got.since is c.item for c in moment.changes)
+                both = by is not got.by or any(over and x is c.item for x, _, over, _ in got.turned for c in moment.changes)
                 for t in each(target):
                     for n in _tops(t):
                         if id(n) not in now:
@@ -152,8 +151,10 @@ class Carriers:
             elif by is not got.by and got.since is not change.item and change.instead(got.by) is not None and not any(
                     c.went and c.instead(got.own) is not None for c in moment.changes):
                 self._ends(now, got.drawn, change.item, late)
-                got.given = late
-                self._begin(now, got.drawn, got.what, by, its, got.site, change.item, late, over=True)
+                got.turned += [(change.item, got.its, False, True)] if late else []
+                self._begin(now, got.drawn, got.what, by, its, got.site, change.item, late).turned.append((change.item, its, True, False))
+            else:
+                got.its = its
 
     @staticmethod
     def _instead(moment, got: Carried) -> tuple:
@@ -176,7 +177,7 @@ class Carriers:
                 self._ends(now, got.drawn, item, False)
                 self._begin(now, got.drawn, got.what, got.by, got.its, got.site, item, True)
             else:
-                got.turned.append(item)
+                got.turned.append((item, got.its, False, False))
 
     @staticmethod
     def _refuse(h, by, why: str, site) -> None:
@@ -250,11 +251,15 @@ class Carriers:
 
     def _now(self, time: Carried, item) -> bool:
         """Whether `time` goes on as `item` begins."""
-        def begun(play, late: bool) -> bool:
-            lens = self.compiler.lens
-            return play is None or (lens.over(play, item) if late else lens.begun(play, item) is not False)
+        return self.begun(time, item) and not (time.until is not None and self._begun(time.until, time.until_late, item))
 
-        return begun(time.since, time.late) and not (time.until is not None and begun(time.until, time.until_late))
+    def begun(self, time: Carried, item) -> bool:
+        """Whether `time` has begun as `item` does: until then its Carriers leave all as it is."""
+        return self._begun(time.since, time.late, item)
+
+    def _begun(self, play, late: bool, item) -> bool:
+        lens = self.compiler.lens
+        return play is None or (lens.over(play, item) if late else lens.begun(play, item) is not False)
 
     # -- what says where something stands --------------------------------------------------------------------
     def goes_by(self, node: Node) -> list[Node]:
@@ -296,15 +301,13 @@ class Carriers:
         itself, or the change takes no time."""
         c = self.compiler
         for time in (time for times in self.of.values() for time in times):
-            for item, over in (*((x, False) for x in time.turned), *([(time.since, True)] if time.over else []),
-                               *([(time.until, False)] if time.given else [])):
+            for item, its, over, passes in time.turned:  # `passes`: it is where it was at its end, for another stands there
                 c.current = item
-                if (got := c.shapes.beside_the_way(item, {id(x.node) for x in time.its}, time.by.node, over)) is None:
+                if (got := c.shapes.beside_the_way(item, {id(x.node) for x in its}, time.by.node, over)) is None:
                     continue
                 far, beyond, share, clock, brief = got
                 if over:
                     time.jump = far
-                passes = item is time.until  # and is where it was at its end: another stands there
                 if beyond is None or brief and (over or passes):
                     continue
                 time.gone = time.gone or tuple(_none_yet(time.site) for _ in range(2 - self._flat(time.by.node)))
@@ -383,7 +386,7 @@ class Carriers:
         """The moment that `item` begins, or ends (`late`), as an interval of no length; that of the film for None."""
         c = self.compiler
         iv = c.core.timeline if item is None else c.lens.interval(item)
-        return iv if item is not None and iv.max == 0 and not late else self._point(time, iv.end if late else iv.start, item, iv, late)
+        return iv if item is not None and "_attach" in vars(item) else self._point(time, iv.end if late else iv.start, item, iv, late)
 
     def _point(self, time: Carried, edge, item, near, late: bool = False):
         """An interval of no length at `edge`, the start of `near` or its end (`late`). At its frame it comes right after `item`
@@ -391,7 +394,8 @@ class Carriers:
         c, out = self.compiler, self._beat(edge, edge, 0)
         if item is not None:
             c.item_of[id(out)] = item
-        c.turns[id(out)] = item, .5 / self._deep(time)  # what goes along with what goes along finds that as it was before
+        # What goes along with what goes along finds that as it was before; and where an item is over is after where it begins.
+        c.turns[id(out)] = item, .5 * late + .4 / self._deep(time)
         c.brief.add(id(out))
         if late:
             c.ends.add(id(out))

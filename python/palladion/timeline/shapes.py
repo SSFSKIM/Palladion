@@ -1339,7 +1339,7 @@ class Shapes:
         c = self.compiler
         at = c.core.beat(0, label="change of shape", site=item.site)
         c.core.constrain(whole.start, at.start, lo=0, hi=0, label="change of shape", site=item.site)
-        c.item_of[id(at)], c.turns[id(at)] = item, (item, .25)
+        c.item_of[id(at)], c.turns[id(at)] = item, (item, .01)
         c.brief.add(id(at))
         if (got := c._solved_pair(whole, whole)) is not None:
             c.__dict__.setdefault("_span_frames", {})[id(at)] = (got[0][0], got[0][0])
@@ -1456,8 +1456,11 @@ class Shapes:
                 return None
             n, beside = node, self._beginning(node, item)
             while n is not None and n is not c.core.root and n.type_name != "Scene":
-                if hasattr(n, CARRIER):  # what it goes along with says where it stands, once all is written
-                    return None
+                if (time := getattr(n, CARRIER, None)) is not None:
+                    if c.carriers.begun(time, item):  # what it goes along with says where it stands, once all is written
+                        return None
+                    n = n.parent
+                    continue
                 follows = c.followed(n, item)
                 for prop in PLACING:
                     if not hasattr(type(n), prop):
