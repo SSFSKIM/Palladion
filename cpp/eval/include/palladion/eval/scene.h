@@ -208,6 +208,7 @@ struct NodeGeometry {
                    // the scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
+    Shape,         // a SampledMesh: `resource` is its ShapeMesh, and `along` where it stands along its samples
     Trail,         // a StepTrail (C3 V7, trail.h): a range of its polyline (`resource`, Baked.trails'), not
                    // its points: segments `first`..`last` (nothing when `last` is 0), then the head point's
                    // LineTo where `head` is set; drawn by its hash where whole, else materialised
@@ -222,6 +223,7 @@ struct NodeGeometry {
   bool head = false;
   std::array<double, 2> head_point{};
   Bounds window_bounds{};
+  double along = 0;  // Shape: in samples from the first; between two of them the share of the way is its fraction
 };
 
 /// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
@@ -657,6 +659,15 @@ class SceneEvaluator {
   /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
   /// function have one kernel, whatever each reads.
   std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// The points of a surface that is given by a formula, in `scene`: x, y and z of each over its grid, along u first, in its own
+  /// units. None for any other node.
+  std::vector<double> surface_points(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// By which function they are given, whatever it reads, and from which numbers in `scene`: two surfaces of one function, one grid
+  /// and the same numbers have the same points, to the bit. Neither says anything of what colours it.
+  ir::Hash surface_function(std::uint32_t node) const;
+  std::vector<double> surface_points_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Whether it is certain that `node` lies, turns and is as large in the scene at one time as at any other.
+  bool stands_still(std::uint32_t node) const;
 
   /// Whether `node` is a group whose Opacity, with what reaches it from above, fades the picture of what it holds and not
   /// each draw of it (package.fbs Opacity).

@@ -19,6 +19,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shadows/placed.h"
+#include "palladion/render/shapes/faces.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -246,7 +247,7 @@ Layout layout(const FrameData& d, U places, Bytes blocks, Bytes runs, Bytes rest
   l.view = kViewAt;
   l.tables = align(kHead + (2 * codes + kTold) * sizeof(U), 16);
   l.codes_at = U(kTables + 4 * codes + draws);
-  l.heads_at = U(l.codes_at + 2 * looks);  // after the looks' materials the lamps that they name
+  l.heads_at = U(align(l.codes_at + 2 * looks, 4));  // after the looks' materials the lamps that they name; a head has an address in it
   l.insides_at = U(l.heads_at + looks * (sizeof(view3d::abi::ImageHead) / sizeof(U)));  // and of cut faces their Insides
   l.wears_at = U(l.insides_at + looks * sizeof(Inside) / sizeof(U));
   l.looks = align(l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear) + d.fields().size() * sizeof(FrameData::Field), 16);
@@ -611,12 +612,19 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
     view3d::abi::ImageHead head{};
     const scene::Draw3& draw = f.source->scene3->draw(look.draw);
     if (draw.kind == scene::Draw3::Kind::Mesh) {
-      const auto& skin = f.mesh(look.draw).skin;
-      head.uv[0] = skin.uv, head.uv[1] = skin.uv2, head.tangent = skin.tangent, head.color = skin.color, head.value = skin.value, head.stride = 1;
+      const auto mesh = f.mesh(look.draw);
+      head.uv[0] = mesh.skin.uv, head.uv[1] = mesh.skin.uv2, head.tangent = mesh.skin.tangent, head.color = mesh.skin.color, head.value = mesh.skin.value;
+      head.skin = f.residents()->address(mesh.place);
+    } else if (draw.kind == scene::Draw3::Kind::Shape) {
+      const auto place = f.residence->faces.at(draw.shape->mesh);
+      const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
+      head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
+      if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
     }
-    if (draw.inside_of) head.after = l.insides_at + i * U(sizeof(Inside) / sizeof(U)) - (l.heads_at + i * U(sizeof head / sizeof(U)));  // found_point.slang's
+    if (draw.inside_of)  // found_point.slang's
+      head.bits = view3d::abi::kHeadInside, head.value = l.insides_at + i * U(sizeof(Inside) / sizeof(U)) - (l.heads_at + i * U(sizeof head / sizeof(U)));
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;
     const scene::Draw3& body = draw.inside_of ? f.source->scene3->draw(*draw.inside_of) : draw;

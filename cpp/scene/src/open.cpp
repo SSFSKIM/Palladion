@@ -795,6 +795,7 @@ std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_
   epoch = resident_epoch.load(std::memory_order_relaxed);
   h->generation = resident_set;
   h->held3.resize(parts3.parts.size());
+  h->inside3.resize(parts3.parts.size());
   h->held_cards.resize(card_roots.size());
   resident_holds.push_back(h);
   return h;

@@ -102,7 +102,8 @@ void add_boxes(MeterAsk& ask, std::span<const std::uint32_t> named, const schema
     const eval::EvaluatedNode& n = now.nodes[i];
     if (!in[i] || !n.visible || n.geometry.kind == eval::NodeGeometry::Kind::None || n.bounds.empty()) continue;
     // A surface is in the scene whatever it is said to be.
-    const bool surface = n.geometry.kind == eval::NodeGeometry::Kind::Mesh || n.geometry.kind == eval::NodeGeometry::Kind::Kernel;
+    const bool surface = n.geometry.kind == eval::NodeGeometry::Kind::Mesh || n.geometry.kind == eval::NodeGeometry::Kind::Kernel ||
+                         n.geometry.kind == eval::NodeGeometry::Kind::Shape;
     if (surface || n.embedding != schema::Embedding::Screen) {
       WorldBox b;
       for (int a = 0; a < 3; ++a) b.min[a] = n.bounds.min[a] - d.scene3->origin[a], b.max[a] = n.bounds.max[a] - d.scene3->origin[a];

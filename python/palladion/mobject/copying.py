@@ -21,7 +21,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from palladion.core import Node, PaintUse
+from palladion.core import Node, PaintUse, bakes
 
 from . import cuts
 from . import stepping as _stepping
@@ -208,6 +208,9 @@ def _name(memo: dict) -> None:
                 n.edged = edged.under(memo)
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
                 n._palladion_lamp = memo.get(id(lamp), lamp)
+            for simulated in ("cloth", "smoke"):
+                if (said := n.__dict__.get(simulated)) is not None:
+                    setattr(n, simulated, bakes.among(said, memo))
             for name in n.NAMES:
                 use = getattr(n, name)
                 if isinstance(use, tuple):

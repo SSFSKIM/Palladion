@@ -141,9 +141,29 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         if (!std::isfinite(w->wind())) wrong(kDensity, "is a Cloud in a wind whose direction is not finite");
         if (const S::Vec3* v = w->seed(); v && !(share(v->x()) && share(v->y()) && share(v->z()))) wrong(kDensity, "is a Cloud whose seed is not three numbers from 0 to 1");
       }
-      if (cloud_or_shader && a->detail() != 1 && a->detail() != .5 && a->detail() != .25) wrong(kDensity, "has a detail that is not 1, 0.5 or 0.25");
+      const S::GasOf* g = a->gas();
+      const bool gas = a->kind() == S::DensityKind::Gas;
+      if (gas != (g != nullptr)) {
+        wrong(kDensity, gas ? "is a Gas, and nothing says what it is made of" : "states what a Gas is made of, and is none");
+      } else if (gas) {
+        const std::uint32_t blobs = pkg.blobs() ? pkg.blobs()->size() : 0;
+        const auto box = [](const S::Vec3* p, const S::Vec3* q) { return (!p && !q) || (p && q && std::isfinite(p->x() + p->y() + p->z() + q->x() + q->y() + q->z()) && p->x() < q->x() && p->y() < q->y() && p->z() < q->z()); };
+        if (!a->covers()) wrong(kDensity, "is a Gas that covers nothing");
+        if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which a Gas does not have");
+        if (a->shader() != 0xFFFFFFFFu || a->low() || a->high()) wrong(kDensity, "is a Gas and states a shader or a box of its own");
+        if (!g->samples() || !g->samples()->size()) wrong(kDensity, "is a Gas of no moment");
+        if (g->sample_step() <= 0) wrong(kDensity, "is a Gas whose moments are " + std::to_string(g->sample_step()) + " flicks apart");
+        if (!box(g->low(), g->high())) wrong(kDensity, "is a Gas whose box is not from low to high along each axis");
+        for (std::uint32_t k = 0; g->samples() && k < g->samples()->size(); ++k) {
+          const S::GasMoment& m = *g->samples()->Get(k);
+          if (m.bricks() >= blobs) wrong(kDensity, "is a Gas, moment " + std::to_string(k) + " of which is blob " + std::to_string(m.bricks()) + ", which there is not");
+          else if (const auto* role = pkg.blobs()->Get(m.bricks())->role(); !role || role->string_view() != "field") wrong(kDensity, "is a Gas, moment " + std::to_string(k) + " of which is a blob of another role than \"field\"");
+          if (!box(m.low(), m.high())) wrong(kDensity, "is a Gas, moment " + std::to_string(k) + " of which has a box that is not from low to high along each axis");
+        }
+      }
+      if ((cloud_or_shader || gas) && a->detail() != 1 && a->detail() != .5 && a->detail() != .25) wrong(kDensity, "has a detail that is not 1, 0.5 or 0.25");
       if (const bool shader = a->kind() == S::DensityKind::Shader; !shader) {
-        if (!cloud_or_shader && (a->shader() != 0xFFFFFFFFu || a->low() || a->high() || a->detail() != 1)) wrong(kDensity, "states a shader, a box or a detail, which it does not have");
+        if (!cloud_or_shader && !gas && (a->shader() != 0xFFFFFFFFu || a->low() || a->high() || a->detail() != 1)) wrong(kDensity, "states a shader, a box or a detail, which it does not have");
       } else {
         if (!a->covers()) wrong(kDensity, "is drawn by a shader and covers nothing: the shader says what it lets through");
         if (a->core() != S::DensityT().core) wrong(kDensity, "states a core, which what a shader draws does not have");

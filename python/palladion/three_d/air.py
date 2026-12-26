@@ -30,7 +30,7 @@ from .solids import _between, _refuse, _size
 _LAMP = 0.08  # the radius of a halo's bright middle, of its own
 
 
-_SAYS = {"strength": "2 for twice as bright", "density": "3 for three times as dense", "age": "2 for gone; 0 is nothing of it yet"}
+_SAYS = {"strength": "2 for twice as bright", "density": "3 for three times as dense", "amount": "0 for none", "age": "2 for gone; 0 is nothing of it yet"}
 
 
 def _strength(value, what: str, name: str = "strength"):

@@ -589,7 +589,7 @@ class Node:
         and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
-        made, naming, readers = {}, [], []
+        made, naming, readers, simulated = {}, [], [], []
         while stack:  # iterative: a deep tree copies without a frame per level
             n, parent = stack.pop()
             c = object.__new__(type(n))
@@ -608,6 +608,7 @@ class Node:
                 naming.append(c)
             if c.READS:
                 readers.append(c)
+            simulated += [(c, name) for name in ("cloth", "smoke") if vars(c).get(name) is not None]
             stack.extend((ch, c) for ch in reversed(n.children))
         for c in naming:
             for name in c.NAMES:
@@ -627,6 +628,9 @@ class Node:
                 c.cut_by = tuple(made.get(id(o), o) for o in c.cut_by)
         for c in readers:
             c.copied(made)
+        for c, name in simulated:
+            from .bakes import among
+            setattr(c, name, among(vars(c)[name], made))
         return out
 
     def named(self) -> list[Node]:
@@ -2210,6 +2214,10 @@ class Surface(Node):
     ("flat" is what a mesh without any is). A mesh keeps its shape: what should bend or grow over time is a
     function that reads time() or a tracker.
 
+    `double_sided`: both its sides are drawn, else the front of its triangles alone. `shuts`: they shut a space in, facing
+    out (package.fbs Surface.closed), so where that isn't set, a frame whose camera is in the box round it draws both sides. A surface that is a side of
+    something has `closed_box`, the box round the whole in its own space: the lowest corner's numbers, then the highest's.
+
     `casts_shadows` False: it keeps no light out, a lamp's or the sky's. It is seen, and lit, as any other.
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
@@ -2232,8 +2240,14 @@ class Surface(Node):
     maps: tuple[SurfaceMap, ...] = ()
     shader: Node | None = None
     cut = 0.0
+    closed_box: tuple = ()
+    sides_stated = False  # the author said how many sides it has: no look of it changes that
     whole = None  # a function's components from before it was drawn on bit by bit: what the default lamps are fitted to
     uvs = uvs2 = tangents = values = colors = None  # of a mesh, flat arrays
+    # Of a mesh whose points are data over time (`core/shapes.py`): its record, and which of its values `color_by` "vertex" is.
+    # `mesh` and the rest then are its first moment's.
+    shape = shape_value = None
+    sample_time = Prop(P.SampleTime, 1)  # and the seconds along its samples
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
@@ -2252,7 +2266,7 @@ class Surface(Node):
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
                  samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
-                 mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
+                 mesh: tuple | None = None, double_sided: bool = False, shuts: bool = False, color_by: ColorBy | None = None,
                  lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, uvs=None, uvs2=None,
                  tangents=None, values=None, colors=None, **kw):
         if resolution is not None:
@@ -2262,7 +2276,7 @@ class Surface(Node):
             samples = resolution
             _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
-        self.double_sided = bool(double_sided)
+        self.double_sided, self.shuts = bool(double_sided), bool(shuts)
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
@@ -2446,7 +2460,8 @@ class CutterPlace(Group):
             del vars(node)[name]
 
 
-_SURFACE_ALONE = frozenset(("maps", "cut", "whole", "uvs", "uvs2", "tangents", "values", "colors", "body", "closed", "skin", "double_sided",
+_SURFACE_ALONE = frozenset(("maps", "cut", "whole", "uvs", "uvs2", "tangents", "values", "colors", "body", "closed", "skin", "double_sided", "shuts",
+                            "closed_box", "sides_stated",
                             "color_by", "lines", "casts_shadows", "components", "samples", "u_range", "v_range"))
 
 
@@ -2607,7 +2622,7 @@ class Light(Node):
 
 
 DENSITY_KINDS = {"ball": fb.DensityKind.Ball, "halo": fb.DensityKind.Halo, "haze": fb.DensityKind.Haze, "cone": fb.DensityKind.Cone,
-                 "shaft": fb.DensityKind.Shaft, "cloud": fb.DensityKind.Cloud, "shader": fb.DensityKind.Shader}
+                 "shaft": fb.DensityKind.Shaft, "cloud": fb.DensityKind.Cloud, "shader": fb.DensityKind.Shader, "smoke": fb.DensityKind.Gas}
 
 
 @dataclass(frozen=True)
@@ -2649,6 +2664,8 @@ class Density(Node):
     - "cloud": a ball of mist for each row of `table`, by the columns that CloudLook names, with the heads and the edges that
       `cloud`, a CloudLook, says. The scene's light falls on it. `detail` as of "shader", and `box` too: where all of it ever is, or
       None, and the engine finds that. Its `age` is how far its life has come: 0 nothing of it yet, 1 full grown, 2 gone.
+    - "smoke": what the engine works out of `smoke`, a bakes.Smoke, and of the Vents among its children. It lies in the scene and the node
+      where it comes out. `detail` as of "shader".
 
     `strength` is of a light how much of its colour is added where one looks through its middle, times `opacity`; of a mist
     how many times as thick it is as one that hides `opacity` of what lies behind its middle; of a haze how thick a metre of
@@ -2661,9 +2678,10 @@ class Density(Node):
     base_color = LightColor(P.LightColor, 3)  # as a surface's is named, whose words for a colour and a fade it takes
     strength, age = Prop(P.Strength, 1), Prop(P.Age, 1)
     maps, color_by, shader = (), None, None  # what else a surface's colour may come from
+    sample_step = 0  # of smoke, flicks: its run says it (`bakes.settle`)
 
     def __init__(self, *children: Node, kind: str = "ball", covers: bool = False, core: float | None = None,
-                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, cloud: CloudLook | None = None, table: Node | None = None, **kw):
+                 height: float | None = None, color=None, shader=None, box=None, detail: float = 1, cloud: CloudLook | None = None, table: Node | None = None, smoke=None, **kw):
         if kind not in DENSITY_KINDS:
             raise ValueError(f"Density(kind={kind!r}): it is one of {', '.join(map(repr, DENSITY_KINDS))}")
         for what, stated, of in (("core", core, ("halo", "cone", "shaft")), ("height", height, ("haze",))):
@@ -2676,8 +2694,8 @@ class Density(Node):
             if stated > 1 and kind in ("cone", "shaft"):
                 raise ValueError(f"Density(kind={kind!r}, {what}={stated!r}): up to 1")
         super().__init__(*children, **kw)
-        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "cloud", "shader")
-        self.cloud, self.table = cloud, table
+        self.density_kind, self.covers = DENSITY_KINDS[kind], bool(covers) or kind in ("haze", "cloud", "shader", "smoke")
+        self.cloud, self.table, self.smoke = cloud, table, smoke
         self.shader, self.box, self.detail = shader, box, float(detail)
         self.core, self.height = None if core is None else float(core), None if height is None else float(height)
         if color is not None:

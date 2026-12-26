@@ -161,11 +161,14 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
                 contextlib.nullcontext() if at is None else deferring():
             from palladion import light
             from palladion.mobject import cuts
+            from palladion.core import bakes
             from palladion.paint import edge, grain
             from palladion.mobject.effects import gather, settle_shadows
             from palladion.rig import sheet
             from palladion.theme import tokens
 
+            if bakes.made and at is not None:
+                raise NotImplementedError("the frames of a simulation follow from those before them, so the scene is written whole")
             light.place(core, compiler)
             tokens.place(scene)
             edge.place(core, compiler)
@@ -186,6 +189,7 @@ def wire(scene, *, for_build: bool = False, at=None, last: bool = False) -> byte
             if compiler.traces():  # after the camera and the lens have settled every read's node and frame
                 trails.bind_boxes(core.root)
             gather(core)
+            bakes.settle(core)
             moments.settle(compiler)  # last: every clip, and the frames each plays over
             if at is None:
                 cuts.check(compiler)

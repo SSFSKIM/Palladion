@@ -18,6 +18,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/daemon/core/jobs.h"
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/daemon/jobs/jobs.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/ir/diagnostics.h"
@@ -26,6 +27,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "bake_progress.h"
 #include "opened_packages.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -133,6 +135,8 @@ const T& request(const JobRequest& q) {
                    ": the client's source tree and the daemon come from different builds");
   return r;
 }
+
+void register_bake_job(JobRegistry& registry);
 
 fs::path resolve(const JobRequest& q, const flatbuffers::String* p, const char* what);
 flatbuffers::Offset<W::Outcome> outcome(flatbuffers::FlatBufferBuilder& fbb, bool ok, const ir::Diagnostics& d);

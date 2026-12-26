@@ -74,5 +74,14 @@
 #     high and detail.
 # 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
 # 73 (the number is given at the merge): clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
-version = 73
-fingerprint = "7a13f6282fe83a0bd6ac3561fc35fdfd99548bd8c87ce27ee5d937e380970c40"
+# 74 (likewise): a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh,
+#     ColorBy.of, and a Surface's SampleTime.
+# 75 (likewise): a shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that lets
+#     light through (no new fields).
+# 76 (likewise): a surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
+# 77 (likewise): simulations: Bake with its BakeSolver (ClothSolver, ClothPart, Fabric) and what it reads (BakeRead, BakeInput,
+#     BakeWind, BakePin, BakeBody), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
+# 78 (likewise): smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver,
+#     Vent with Heat and Outward, and BakeVent.
+version = 78
+fingerprint = "67b80cbee06fc2c707e0f94e48c981bdf23fd75408df95d785773868175af9b4"

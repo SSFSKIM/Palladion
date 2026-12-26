@@ -36,6 +36,7 @@
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
+#include "bake_progress.h"
 #include "hang_report.h"
 #include "opened_packages.h"
 #include "publish_order.h"
@@ -259,6 +260,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
   ir::Diagnostics d;
   std::optional<ir::BuiltPackage> built;
   std::vector<std::pair<std::string, double>> stage_seconds;
+  std::vector<BakeState> bakes;
   try {
     if (hook) {
       ir::Diagnostics hd;  // the build reports the wire's refusals itself
@@ -268,6 +270,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     o.threads = r.threads();
     o.blob_root = q.roots.blobs;
     o.stage_seconds = &stage_seconds;
+    o.bakes = &bakes;
     const HangReport hang(q.hung);
     built = build_package(q.resources[0], d, o);
   } catch (const RebuildAsked& asked) {
@@ -336,7 +339,9 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     ph = fbb.CreateString(built->package_hash.hex());
     ih = fbb.CreateString(built->ir_hash.hex());
   }
+  const auto progress = detail::progress_of(fbb, bakes);
   W::BuildReplyBuilder br(fbb);
+  br.add_bakes(progress);
   br.add_outcome(oc);
   br.add_stages(stages);
   if (built) {

@@ -664,7 +664,7 @@ std::string contents(const fs::path& path) {
 }
 
 // What opens no device runs beside what does, and nothing that opens one is said not to. What an author waits to see goes
-// beside a video of the loop's; what may be a video itself takes turns with it.
+// beside a video of the loop's; what may be a video itself takes turns with it. A simulation is waited for, and makes room by itself.
 TEST(Jobs, TheLaneOfEachJob) {
   JobRegistry registry;
   register_jobs(registry);
@@ -672,11 +672,11 @@ TEST(Jobs, TheLaneOfEachJob) {
   std::map<Lane, Names> of;
   for (const std::string& name : registry.names()) {
     of[registry.find(name)->lane].push_back(name);
-    EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device) << name;
+    EXPECT_EQ(registry.find(name)->patient != Patient::No, registry.find(name)->lane == Lane::Device && name != "bake") << name;
   }
   EXPECT_EQ(of[Lane::Processor], (Names{"blobs", "build", "dump", "lint", "storyboard"}));
   EXPECT_EQ(of[Lane::Picture], (Names{"frame", "keys", "meter", "pick", "sheet"}));
-  EXPECT_EQ(of[Lane::Device], (Names{"chunk_encode", "chunk_plan", "encode", "render"}));
+  EXPECT_EQ(of[Lane::Device], (Names{"bake", "chunk_encode", "chunk_plan", "encode", "render"}));
 }
 
 /// A slide with an equation and a label over it, as the builder sends it.

@@ -364,6 +364,10 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
     case S::NodeKind::FrameFinish:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
+    case S::NodeKind::Wind:
+    case S::NodeKind::Pin:
+    case S::NodeKind::Vent:
+    case S::NodeKind::Bake:
     case S::NodeKind::Footage:
     case S::NodeKind::AudioStemNode: break;  // nothing drawn of its own
     default: ok = false;

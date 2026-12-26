@@ -424,8 +424,11 @@ P.run(scene)
 
   It goes along with the solid or the model it cuts; that of a `P.Group`, or with `goes_along=False`, stands in the scene. `leave=` names what stays whole. `P.Sphere(inside="#a33a3a")`, `model.set(inside=...)` and `.animate.set(inside=...)` say what colour a solid has inside, else its own; one with a `ShaderMaterial` shows that inside too: [layers, rings, flesh](#a-surface-of-your-own). `cut_by(a, b)` takes away what lies in either, up to four, and a later `cut_by(...)` of the same object takes the place of the one before it, `cut_by(None)` makes it whole, both from that line on; a part's own cut and the group's both act. A model's closed parts are solids too; one whose cut stays hollow has a hole somewhere: `model.closed = True` fills it. An open `Mesh` or `ParametricSurface` is a sheet, cut without a face and shown from both sides, unless you say `closed=True`. A drawing, words, light or mist in the air (`P.Halo`, `P.Haze`) or `P.Copies` cannot be cut yet: name it in `leave=`. A solid's own `glow=` stays that of the whole solid.
 - **How deep a place lies in a solid:** `rock.depth_at(x, y, z)` is how far below its skin, and below 0 how far outside, for numbers or arrays: only what lies inside is drawn by `x, y, z = spots.T; P.Copies(grain, P.Rows(place=spots[rock.depth_at(x, y, z) > .05]))`. The place is counted in the solid as you made it, in metres along its own axes from its middle (from the foot of an extrusion or a `Line3D`, from its own origin a mesh or a model), whatever moves, scales or cuts it later. Of a ball, a box, a cylinder, a cone and a torus it may follow values too, and stand in a formula.
+- **Inside a solid:** a camera in a ball, a box or a tube sees its inside, with nothing said: a room is a `P.Box` with a lamp in it (`P.Box(10, 8, 4)`), and a film may go in through its wall. From outside only the outside is drawn. `double_sided=True` draws both sides always, `double_sided=False` the outside alone, also of a see-through solid. The copies of a solid (`P.Copies`) show their outsides alone.
+- **A painted sky** is a ball round everything: `P.Sphere(radius=400, material=sky, casts_shadows=False)`. Without `casts_shadows=False` it shuts out the sun and every other lamp outside it that throws shadows, the one that is there without a word too; a `Light(kind="sky")` beside it goes without shadows as well. The `sky` is a [material of your own](#a-surface-of-your-own) that ends in `.emitting(colour)`, which is seen as bright as you say. An image, `color=P.ImagePaint("sky.png")`, takes the lamps' light as a wall does, brighter on the side across from the sun, and is seen from inside left for right. For a photograph, or an array of linear light that should also light the scene, take `P.SkyPicture`, described below: it stands behind everything and needs no ball.
 - **Curves and surfaces:** `P.Curve3D(lambda t: (X.cos(t), X.sin(t), t/4), t_range=(0, 12))`, or `P.Curve3D(points)` through the points of a simulation; `P.ParametricSurface(f, u_range=, v_range=)`; `P.Mesh(vertices, faces)`; on axes `ax.plot_surface(lambda x, y: x*y)`. `Create` draws curves, lines, axes and formula surfaces on; a closed solid comes with `GrowFromCenter` or `FadeIn`.
 - **Colour that says something:** a formula's surface is coloured by its height, with thin lines along u and v, until you say otherwise: `color=P.BLUE` gives it one colour and no lines, `lines=(10, 36)` so many cells each way, `lines=False` none, `lines=P.SurfaceLines(color=P.RED, stroke_width=3)` others. `color_by="x"` or `"y"`, or `color_by=lambda u, v: ...`, any number that is a formula of u and v and may follow a value; `palette="viridis"` and `color_range=(low, high)` say which colour a number has. `P.Mesh(vertices, faces, color_by=numbers)` takes a number for each vertex, `vertex_colors=` a colour for each.
+- **A mesh that bends as data says:** `P.Mesh.from_samples(24, points, faces)` draws water, a simulation or any surface you solved yourself ([cloth](#cloth-and-wind) the engine works out): `points` are moments by points by x, y, z, 24 moments a second, and `faces` hold for them all. Between two moments each point goes along a curve, so a frame may lie anywhere between them. Give `dict(place=points, velocity=v, foam=foam)` for more: with the solver's own speeds, a second, motion blur and slow motion are right where things turn or hit, and any other name is a number at each point for `color_by="foam"`. `sliding=True` says that the points are a grid's through which the thing moves, a height field over fixed x and y. `time=.25*X.time()` plays it slowly, `time=tracker.value` holds it or runs it back; after its last moment it stays. For long or large ones give a generator that yields one moment at a time: each is packed and stored as it comes, a million points in 10 to 15 MB. Its place in the scene, its colours and its light are as any mesh's, and with `uvs=` so are its images: `normal=`, and the holes of one with `alpha_cutoff=`; what is asked of its size is answered for the first moment.
 - **An image on a surface:** `P.Sphere(color=P.ImagePaint("earth.jpg"))` wears a picture beside the script, or an array of pixels, once round and upright, its left edge at +x (a map of the Earth that begins at 180° W wants `.rotate(P.PI)`); so do a `Box` on each face, a `Cylinder`, a `Cone`, a `Torus`, a `ParametricSurface` over its domain and a `Mesh` by its `uvs=`. `repeat=(14, 20)` lays it so many times across and up, `angle=` turns it and `offset=` slides it, 1 a whole picture on, and each may follow a value (on a flat shape it does [more](#paper-cloth-a-photograph-on-a-shape)): `P.ImagePaint("stripes.png", repeat=8, offset=(X.time() / 4, 0))`. Where the picture is not opaque the surface lets light through; with `alpha_cutoff=.5` it has holes there instead, as leaves, a fence or lace need: `P.ImagePaint("leaf.png", alpha_cutoff=.5)`. `roughness=` and `metalness=` take one too, white for 1 and black for 0; `normal=P.ImagePaint("bricks_normal.png")` gives a flat wall its joints in the light, and `occlusion=` darkens what lies deep. Afterwards they are said by the same words, `ball.set(roughness=.2)`, `ball.set_color(P.ImagePaint(...))`, and a roughness or metalness that is a number is animated, `ball.animate.set(roughness=.9)`.
 - **A model from a file:** `robot = P.Model("robot.glb", height=2)` reads a glTF file beside the script, 2 high along z, its front towards you. `print(robot.parts())` lists its parts, and `robot["left arm/hand"]` is one of them, an object like any other: `robot["head"].animate.shift(P.OUT)`, `P.Rotate(robot["lid"], P.PI/2, axis=P.RIGHT)`, which turns about its middle, or about `about_point=`. `robot.made_of("paint").set_color(P.RED)` takes all parts in one material of the file. The images on it come with it. A file that has what is not drawn yet, a coat of lacquer or thick glass, stops the build and says what to write to go without. Its own cameras and lamps are not brought. `scene.play(robot.motion("walk", times=3), robot.animate.shift(4*P.RIGHT))` plays an animation of the file, three times over, while the whole of it moves; `print(robot.motions())` lists them. One that bends a body on a skeleton is refused by name: only parts that move as they are can be animated yet.
 - **Numbers and names of axes** (`numbers=True`, `names=`) face the camera and are never hidden, so leave the numbers off where a surface covers the axes.
@@ -495,6 +498,75 @@ P.run(scene)
 - **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
+
+### Cloth and wind
+
+`P.Cloth` is worked out by the engine: say what it is, what holds it, what it touches and what blows, and the folds come by themselves. Lengths are metres, so make things in their real size. A flag:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+pole = P.Cylinder(radius=.03, height=4, color=P.GREY_B)
+flag = P.Cloth(width=3, height=2, fabric="nylon", pinned=(P.LEFT, pole), color="#b03020")
+flag.next_to(pole, P.RIGHT, buff=0, aligned_edge=P.OUT)
+scene.add(P.Wind((7, 0, 0), gusts=.5), pole, flag)
+scene.camera.set(look_at=flag, distance=7)
+scene.wait(6)
+P.run(scene)
+```
+
+And a cloth that falls over a table and lies still:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+floor = P.Box(6, 6, .1, color=P.GREY_D).shift(.05 * P.IN)
+table = P.Cylinder(radius=.5, height=.75, color="#6b4a2f").next_to(floor, P.OUT, buff=0)
+cloth = P.Cloth(width=1.8, depth=1.8, fabric="linen", touches=[table, floor], color="#d9cfb8")
+cloth.next_to(table, P.OUT, buff=.1)
+scene.add(floor, table, cloth)
+scene.camera.set(look_at=table, distance=4, elevation=25 * P.DEGREES)
+scene.wait(3)
+P.run(scene)
+```
+
+- **How it stands:** `width` and `height` stand up with their front to you, `width` and `depth` lie flat. Or give a closed flat shape, or its corners, as its cut, made where it is to lie: `P.Cloth([(0, 0, 0), (2.8, 0, 0), (0, 0, 5.4)], fabric="canvas")` is a sail, `P.Cloth(P.Annulus(.15, .9), fabric="wool")` a skirt laid flat, with its hole for the waist.
+- **`fabric`** says how heavy and how stiff it is, and so how wide its folds are: silk, chiffon, nylon, cotton, linen, wool, denim, canvas, leather, rubber, paper. `print(P.Fabric("silk"))` shows its numbers, and `P.Fabric("silk", weight=.12)` changes one. How it looks is yours, as on any mesh: `color=`, an `ImagePaint` over the whole piece, `roughness=`. Its edges are hemmed as such a fabric is sewn; `hem=0` leaves them raw, `hem=.05` makes them wide.
+- **`pinned`** holds an edge or a corner, `P.LEFT`, `P.LEFT + P.OUT`, or a place on it; with something, `(P.LEFT, pole)`, it goes along with that; a list pins several. A corner and a place hold a small patch, sewn up as on a real sail. A place is counted in the scene as the cloth lies when you pin it; `(0, 0, 1)` and the like are directions wherever the cloth has such an edge. `clew = sail.pin((2.8, 0, 0), to=boom, slack=.05)` ties it on a rope of 5 cm, before the first play; `scene.play(clew.animate.set(slack=.5))` pays the rope out, and `sail.release(clew)` lets go at that line of the story, `sail.release()` everything.
+- **`touches`** names all that it lies on or meets: solids, meshes, surfaces, groups of them, as they move and bend. What isn't named it falls through, the floor too. It meets itself in any case. It has to begin outside of what it touches. Whatever it touches isn't pushed by it.
+- **`P.Wind(velocity, gusts=.3, lumps=1.5)`** blows on every cloth and every smoke in the scene (`only=`, `exclude=`). 2 metres a second stir a curtain, 6 fly a flag, 15 are a storm. Folds that hang behind others lie in their lee. `scene.play(wind.animate.set(velocity=(12, 3, 0)), run_time=2)` turns and freshens it.
+- **On a ship or a cart,** put it in the group that moves: it feels the way as wind, and every start, stop and turn. `inertia=0` leaves that out.
+- **When it begins:** a pinned cloth in a wind has been flying for two seconds already, anything else starts from where you put it. `settle=3` lets it move three seconds before the scene does, so that a tablecloth lies there from the first frame.
+- **What it costs:** it is worked out once, and kept. A colour, a camera or a lamp costs nothing again, and a wind that turns at second 4 works out what follows second 4. `--draft` works it out coarsely in a fraction of the time, for trying out winds, pins and timing: what a wind, a pin and a pull do is right, but what falls and folds by chance falls otherwise in the final, so look at the final before you time anything to a fold. No finished video is made of a draft. Left to itself a cloth has 3,000 to 50,000 points, as close as its fabric folds: 11 mm for cotton, 8 for silk where the piece is small enough. `spacing=` says it, in metres; half of it costs six times as much. For a close shot of a napkin say `spacing=.005`.
+
+### Smoke, steam and dust
+
+`P.Smoke` is worked out by the engine too: say where it comes out, how large that is and of which kind it is, and it rises, rolls and drifts apart by itself. A chimney in the wind:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+ground = P.Box(60, 60, .1, color="#7d8471").shift(.05 * P.IN)
+chimney = P.Cylinder(radius=.6, height=5, color="#8a5a44").next_to(ground, P.OUT, buff=0)
+smoke = P.Smoke((0, 0, 5), radius=.5, kind="wood", touches=ground)
+scene.add(P.Wind((2, 0, 0), gusts=.4), ground, chimney, smoke)
+scene.camera.set(look_at=(4, 0, 5), distance=18, elevation=5 * P.DEGREES)
+scene.wait(4)
+scene.play(smoke.animate.set(amount=0))
+scene.wait(3)
+P.run(scene)
+```
+
+- **Where it comes out:** a place, which is then a round mouth of `radius=` metres that blows upward, or an object, off whose whole skin it comes: `P.Smoke(cup, kind="steam")`. Seen or hidden, so an invisible box over a field sends off its dust. The radius says the size of everything, from a wick's 4 millimetres to a volcano's 50 metres.
+- **`kind`** says how hot, how thick and of which colour it is: `"wood"` grey, `"steam"` white and drying up at its rims, `"oil"` black, hot and heaped, `"dust"` heavy, so that it sinks and creeps, `"incense"` a thin thread. `color=`, `opacity=` and `density=` change how it looks, at no new work.
+- **`amount`, `speed` and `heat`** say what comes out: `amount=1` as the kind has it, `speed` metres a second, a number or `(x, y, z)`, `heat` kelvin above the air. They change in a play, and what is in the air drifts on: `scene.play(smoke.animate.set(amount=0))`. A puff is an amount that goes up and back to 0, a blast one of a tenth of a second at a high speed and heat. `lasts=4` lets half of it be gone after 4 seconds.
+- **`P.Wind`** takes it along, and its gusts tear it: without a wind or with `gusts=0` a column stays regular. **`touches`** names what it goes round and what it can't sink through, the floor too.
+- **In a group** its mouth goes along, and what is in the air stays behind: a ship's smoke trails. `P.Smoke(ship.point_at((0, 0, 3)))` follows a place on it.
+- **When it begins:** it stands there already when it is first seen, up to 8 seconds' worth. `settle=0` lets it begin then.
+- **What it costs:** as cloth, it is worked out once and kept, an edit costs what follows it, and `--draft` shows its large shapes in a fraction of the time. `finest=` is how small the smallest is that it shows, a sixteenth of the radius unless you say it; half of that is about ten times the work. Light it from the side or from behind.
 
 ## Graphs and flowcharts
 
@@ -1033,7 +1105,7 @@ scene.play(marble.animate.set(grain=.3))
 - **`reads = kReadsUv`** gives `at.uv`, and `at.sample(p.picture, p.smooth)` a picture by it; `at.tangentNormal(texel * 2 - 1)` turns a normal map's texel for `withNormal`.
 - **Soft edges, veils, brush strokes:** `.withOpacity(share)` says how much of what is behind a place covers, from 0 to 1, for an `ISurfaceMaterial` and an `IPaintedSurface` (`shown(colour).withOpacity(share)`) alike. Laid over one another in any order, near before far, they are mixed right, and a stroke's picture, its colour from the row and its dry end are one material on `P.Copies`. A surface whose material can do so throws no shadow; what faded in with `FadeIn` or an `opacity=` throws a fainter one.
 - **A drawn edge has to be a pixel wide.** Your code is asked once a pixel, so where one colour stops at another by `step` or `if`, the edge is a staircase that crawls as the camera moves. With `d` the distance to the edge in a unit of your own and `w` how much `d` changes to the next pixel (`length(float2(dot(slope, at.ownX), dot(slope, at.ownY)))` with `slope` its change in `at.own`, 1 long for a distance), write `saturate(0.5 + d / w)`; and let a line thinner than a pixel fade by `resolved`, as the marble does.
-- **Numbers of your own on a mesh:** `reads = kReadsColor` gives `at.color`, the mesh's `vertex_colors=`, and `kReadsValue` gives `at.value`, a number for each vertex from `P.Mesh(vertices, faces, values=numbers, material=...)`; both are mixed between the vertices.
+- **Numbers of your own on a mesh:** `reads = kReadsColor` gives `at.color`, the mesh's `vertex_colors=`, and `kReadsValue` gives `at.value`, a number for each vertex from `P.Mesh(vertices, faces, values=numbers, material=...)`; both are mixed between the vertices. On a mesh whose points are given over time (`P.Mesh.from_samples`) `at.value` is the first of the numbers that each moment names, as it is at that moment.
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
 - It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot move the surface. It is drawn on Linux so far.
 
@@ -1191,6 +1263,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | brighten or darken a lit scene to the right amount | `python3 scene.py --at 4 --measure-exposure=clock` prints the `scene.camera.exposure` for it: [above](#glow-colour-and-grain-of-the-whole-picture) |
 | draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
+| put the camera in a room, or under a painted sky | a `P.Box`; `P.Sphere(radius=400, material=sky, casts_shadows=False)`: [above](#a-scene-in-3d) |
 | make a 3D surface of a material of your own | `P.Sphere(material=P.ShaderMaterial("look.slang", "Marble", grain=.7))`: [above](#a-surface-of-your-own) |
 | fill a part of space by a rule of your own: a nebula, a flame, an electron's cloud | `P.ShaderVolume("space.slang", "Nebula", size=2, density=2)`: [above](#something-in-space-of-your-own) |
 | paint a 3D thing in chosen colours of shade and light | `P.Sphere(material=P.PaintedMaterial("#d96a4a", lamp=sun))`, `P.PaintedMaterial(["#6a5c90", "#c79db4", "#ffeec4"])`: [above](#a-surface-that-is-painted) |

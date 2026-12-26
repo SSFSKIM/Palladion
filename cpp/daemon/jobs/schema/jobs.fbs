@@ -90,6 +90,18 @@ table StageTime {
   name: string;
   seconds: double;
 }
+// A simulation of the scene (package.fbs Bake), as far as it is worked out: `done` of `of` samples, one a `step` Flicks, the
+// first at `begin` in the scene's time.
+table BakeProgress {
+  node: uint;
+  called: string;      // the first thing that it moves, as a script calls it
+  done: uint;
+  of: uint;
+  begin: long;
+  step: long;
+  before: uint;        // steps that are still to be worked out before the first of them, as it settles
+  own_time: bool;      // it goes by a time of its own, as in a layer that plays slowly: which sample a picture needs `bake` knows
+}
 table BuildReply {
   outcome: Outcome;
   package: string;     // the path written
@@ -102,6 +114,30 @@ table BuildReply {
   stages: [StageTime];   // each stage that ran, in order
   write_seconds: double; // writing the .pldn
   job_seconds: double;   // the whole job in the daemon (what the client measures beyond it is the protocol's)
+  bakes: [BakeProgress];  // the scene's simulations: those that aren't whole hold still from their last sample on
+}
+
+// bake: works out the simulations of a built package, each from where the store's list of it ends, and writes what comes of
+// it into the blob store. The package stays as it is: the next build of the same script finds what there is. Pictures are
+// drawn beside it. It makes room after a while where others wait, and the same request again goes on from there.
+// Replay::Yes: what a run's names and samples are is fixed by the package and the host.
+table BakeRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  until: long = 9223372036854775807;  // no further than the scene's time, in Flicks, that is needed
+  seconds: double;     // leaves off after so long; 0: when it is done
+}
+table BakeReply {
+  outcome: Outcome;
+  bakes: [BakeProgress];  // as far as they are now
+  whole: bool;         // there is all that was asked for
+  worked_out: uint;    // steps, by this job
+  repeated: uint;      // steps that were worked out again on the way from the last kept state, and
+  differed: uint;      // those of them that gave something else than the store has: 0 on a sound machine of the same kind
+  device: string;
+  job_seconds: double;
+  waits_for: string;   // the simulation at which another daemon was still at work when this job left off; empty: none
 }
 
 // render: frames of a built package, raw, to `<out>/frames/<frame, 6 digits>.rgba` (RGBA8,

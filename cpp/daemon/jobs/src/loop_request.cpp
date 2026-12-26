@@ -660,6 +660,16 @@ std::atomic<bool> next_video{true};  // whether it is expected to be the loop's
 }
 void loop_makes_videos(bool so) { next_video = so; }
 
-Beside loop_beside() { return loop_state().presence.videos() ? Beside::Now : next_video ? Beside::Soon : Beside::No; }
+namespace {
+std::atomic<std::uint32_t> computing{0};
+}  // namespace
+Computing::Computing()
+    : device(*loop_gpu().device),
+      name(std::string(gpu::backendName(device.facts().backend)) + " " + device.facts().adapter + " " + device.facts().driver) {
+  ++computing;
+}
+Computing::~Computing() { --computing; }
+
+Beside loop_beside() { return loop_state().presence.videos() || computing ? Beside::Now : next_video ? Beside::Soon : Beside::No; }
 
 }  // namespace palladion::daemon::jobs::detail

@@ -121,6 +121,19 @@ struct LoopGpu {
 #endif
 };
 
+/// The loop's device, for a job that computes on it for long beside the frames that others draw (bake.cpp). It is no request
+/// of the loop, which would hold up whoever wants to be alone in it: it has a frame of the device to itself, and holds little.
+/// While there is one, loop_beside is Now.
+class Computing {
+ public:
+  Computing();
+  ~Computing();
+  Computing(const Computing&) = delete;
+  Computing& operator=(const Computing&) = delete;
+  gpu::Device& device;
+  const std::string name;  // the backend, the adapter and its driver
+};
+
 class LoopRequest {
  public:
   enum class For : std::uint8_t { Pictures, Video, Openings };  // the last: pictures without the settings' blur

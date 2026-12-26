@@ -15,6 +15,7 @@ from palladion import expr as E
 from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
                             LinearPath, Morph, ParametricCurve, Path, PathSwitch, SampledCurve, Scene, Surface, Table, Copies, Text,
                             Tracker)
+from palladion.core import bakes
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.core.fields import Axis, SampledField
@@ -189,6 +190,8 @@ def one_of(cls: type) -> N.Node:
         Table: lambda: a_table(), SampledField: lambda: a_field(), Footage: lambda: Footage(clip="gen/clip"),
         Word: lambda: Word(Group(), "speed"),
         Copies: lambda: Copies(Table(1)),
+        bakes.Wind: lambda: bakes.Wind(), bakes.Pin: lambda: bakes.Pin(np.arange(3)), bakes.Vent: lambda: bakes.Vent(),
+        bakes.Bake: lambda: bakes.Bake(Surface(lambda u, v: (u, v, u * v)), [bakes.Wind()], step=1, settle=0),
         ShaderValue: lambda: ShaderValue("tint", 0, 3), FrameFinish: lambda: FrameFinish(),
         Shader: lambda: Shader((("a.slang", "struct A {}"),), "A", textures={"grain": np.zeros((2, 3, 4), np.uint8)}, size=(4, 4)),
     }

@@ -35,6 +35,7 @@
 #include "palladion/daemon/core/item_outline.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion_typeset.h"
+#include "bakes.h"
 #include "shader_stage.h"
 #include "typeset_call.h"
 
@@ -778,6 +779,40 @@ void detail::set_blob_clock_offset(std::chrono::nanoseconds offset) {
   g_memo.clear();
 }
 
+namespace {
+class StoredBlobs final : public ir::Blobs {
+ public:
+  explicit StoredBlobs(std::filesystem::path root) : root_(std::move(root)) {}
+  Held open(const ir::Hash& sha256, bool whole) const override {
+    const std::string hex = sha256.hex();
+    const auto refuse = [&](const std::string& what) { throw std::runtime_error("LOCK_BLOB_MISSING: blob sha256:" + hex + " " + what); };
+    if (root_.empty()) refuse("is read by a frame, and the job was given no blob store");
+    const std::filesystem::path path = blob_path(root_, "sha256:" + hex);
+    if (whole) {
+      std::uint64_t size = 0;
+      std::string error;
+      const auto is = file_sha256_hex(path, size, error);
+      if (!is) refuse("could not be read from the store at " + root_.string() + ": " + error);
+      if (*is != hex) refuse("in the store at " + root_.string() + " hashes to sha256:" + *is + ", not to its id");
+    }
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) refuse("is not in the store at " + root_.string());
+    struct stat st {};
+    void* map = MAP_FAILED;
+    if (::fstat(fd, &st) == 0 && st.st_size > 0) map = ::mmap(nullptr, std::size_t(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
+    ::close(fd);
+    if (map == MAP_FAILED) refuse("could not be read from the store at " + root_.string());
+    const std::size_t n = std::size_t(st.st_size);
+    return {{static_cast<const std::uint8_t*>(map), n}, std::shared_ptr<const void>(map, [n](const void* p) { ::munmap(const_cast<void*>(p), n); })};
+  }
+
+ private:
+  const std::filesystem::path root_;
+};
+}  // namespace
+
+std::shared_ptr<const ir::Blobs> blobs_at(const std::filesystem::path& root) { return std::make_shared<const StoredBlobs>(root); }
+
 bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& d) {
   bool ok = true;
   for (const BlobEntry& e : list_blobs(build.view(), root)) {
@@ -797,6 +832,8 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
                                                 " bytes in the store at " + root.string() + ", and the package says " +
                                                 std::to_string(e.size));
       ok = false;
+    } else if (e.role == "shape" || e.role == "field") {
+      // A film may name some ten thousand of these and 100 GB: each is hashed when a frame first reads it (blobs_at).
     } else {
       // C6-D8: the daemon checks every named blob's digest when it closes the package, so a
       // corrupt blob of the right size is not packaged under the id it no longer hashes to.
@@ -844,6 +881,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   if (!timed("resolve", [&] { return ir::resolve_stage(*build, d); })) return std::nullopt;
   if (!timed("layout", [&] { return layout_stage(*build, d); })) return std::nullopt;
   if (!timed("bake", [&] { return ir::bake_stage(*build, d, options.threads); })) return std::nullopt;
+  if (!timed("bakes", [&] { return detail::bakes_stage(*build, options.blob_root, d, options.bakes); })) return std::nullopt;
   if (!timed("shaders", [&] { return shaders.write(*build, d); })) return std::nullopt;
   if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
   if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;

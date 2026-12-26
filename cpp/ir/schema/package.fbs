@@ -127,10 +127,12 @@ enum PropertyId : ushort {
   LensShift = 58,     // 2: of a Camera, by how much its lens moves the picture, in units of the frame. Base 0
   EdgeSoftness = 59,  // 1: of an Edge, how wide it is, in its user's units; of an EdgePlace, a share of that. Below 0 counts as 0
   Grain = 60,        // 1: how far a grain breaks up an Edge, or the ways between a gradient's colours, from 0 to 1
-  SampleTime = 61,    // 1: of a Table or a SampledField, the seconds along its samples, the first at 0. Unread where it has none. Of a
+  SampleTime = 61,    // 1: of a Table, a SampledField or a Surface of a SampledMesh, the seconds along its samples, the first at 0.
+                      // Unread where one of the first two has none. Of a
                       // Footage, the seconds along it, its first frame at 0; stated nowhere, of one that is a generated
                       // clip's, its slot's own clock (table Footage)
-  Strength = 62,      // 1: of a Density, how much of it there is (Density says of what). Base 1; below 0 counts as 0
+  Strength = 62,      // 1: of a Density, how much of it there is (Density says of what); of a Pin, how firmly it holds, 0: it has let go,
+                      // and at most 1. Base 1; below 0 counts as 0
   Shade = 63,         // 3: of a FormPaint, sRGB-encoded: what the place that no light reaches keeps of its colour. Base 1, 1, 1
   // Of a FrameFinish (which says what they are); every one but BloomFrom, ContrastAround and Exposure is held to 0 and more.
   Bloom = 64,         // 1: the share of the light that a lens scatters, at most 1. Base 0
@@ -165,6 +167,12 @@ enum PropertyId : ushort {
                       // BaseColor times the mean of its colour image, in linear light and weighted by its alpha
   Age = 87,           // 1: of a Density that is a Cloud, how far its life has come: 0, and below, nothing of it yet, 1 full grown, as
                       // CloudOf says it, 2, and above, gone. Base 1
+  // Of what acts on a simulation (Bake).
+  Velocity = 88,      // 3: of a Wind, metres a second in the space it lies in; of a Vent, along its own axes. Base 0
+  Gusts = 89,         // 1: of a Wind, how much of its speed comes and goes in lumps that the air carries along. Below 0 counts as 0. Base 0
+  Slack = 90,         // 1: of a Pin, metres that a point may be from its place before the pin pulls. Below 0 counts as 0. Base 0
+  Heat = 91,          // 1: of a Vent, how much hotter than the air what comes out of it is, kelvin. Base 0
+  Outward = 92,       // 1: of a Vent, metres a second at which it comes out on all sides, away from the skin. Base 0
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -1124,7 +1132,33 @@ table ParametricSurface {
 /// A triangle mesh: a MeshData resource.
 table MeshResource { data:ResourceRef (id: 0); }
 
-union SurfaceSource { ParametricSurface, MeshResource }
+/// The points of a SampledMesh at one moment: a blob that holds a block of palladion/ir/shape_block.h, role "shape".
+table ShapeSample {
+  points:uint (id: 0);          // an index into ScenePackage.blobs
+  low:Vec3 (id: 1);             // the box round its places
+  high:Vec3 (id: 2);
+  fastest:Vec3 (id: 3);         // of Carried, no point goes faster along x, y and z here, units a second; absent: they stand
+}
+
+/// What a point does between two samples. Carried: it is a point of the thing itself, and goes along the curve that has
+/// both samples' places and their speeds. Mixed: the points are a grid's, through which the thing moves, so places are
+/// mixed evenly, and the speeds are the thing's own.
+enum ShapeBetween : ubyte { Carried = 0, Mixed = 1 }
+
+/// A mesh whose points are data over time: water, cloth, a skin, a simulation, a surface that was solved elsewhere. Where
+/// it lies along its samples is the node's SampleTime, which has to be there; before the first and
+/// after the last it holds still. A frame reads the samples round its moments and no other.
+table SampledMesh {
+  mesh:ResourceRef (id: 0);     // a ShapeMesh
+  samples:[ShapeSample] (id: 1);  // one at least
+  sample_step:long (id: 2);     // flicks from one sample to the next, over 0
+  between:ShapeBetween (id: 3);
+  values:[string] (id: 4);      // the names of the numbers that every block has at each point, 4 at most, unique
+  uv_area:float (id: 5);        // how much of its mesh's u and v a square unit of it has at the first sample, over all of it:
+                                // by it light that falls through its images asks their smaller copies; 0: not told
+}
+
+union SurfaceSource { ParametricSurface, MeshResource, SampledMesh }
 
 /// A colour of a palette at a place from 0 to 1: sRGB-encoded, opaque (the surface's Opacity is its alpha).
 struct PaletteStop { place:double; color:Vec3; }
@@ -1142,6 +1176,7 @@ table ColorBy {
   automatic:bool (id: 4);
   low:double (id: 5);
   high:double (id: 6);
+  of:uint (id: 7);                    // of Vertex on a SampledMesh, which of its values; else 0
 }
 
 /// Thin lines of constant u and v on a ParametricSurface, evenly spaced over its domain with both ends: `u` of the
@@ -1208,6 +1243,14 @@ table Surface {
   /// (CUT_INVALID). While the first is not drawn, the first that is stands for it: the
   /// faces look as that one says, by its own BaseColor.
   body_with:uint = 4294967295 (id: 13);
+  /// Its triangles shut a space in, facing out. A frame whose camera is in the box round it draws both its sides, as if
+  /// double_sided were set: some of what the camera sees from, its place and its near plane, is in the box in the surface's
+  /// own space at some shutter step. From outside, an opaque one looks the same either way. Nothing where double_sided is
+  /// set, nor for the copies of a surface below a Copies, which show their outsides alone.
+  closed:bool (id: 14);
+  /// Of a closed one that is a side of something and not all of it: the box round the whole, in this surface's own space, its
+  /// lowest corner and then its highest. None: the box round the surface itself.
+  closed_box:[double] (id: 15);
 }
 
 /// Takes away what lies inside it from the solids whose nodes name it (Node.cut_by). It draws nothing. Its node carries it:
@@ -1366,7 +1409,7 @@ table Light {
 /// shader lets through.
 /// Cloud: mist in heads, billows and threads, which the composition's suns, rectangles, sky and fill light and which shades
 /// itself, but casts no shadow yet. CloudOf says what it is made of.
-enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6 }
+enum DensityKind : ubyte { Ball = 0, Halo = 1, Haze = 2, Cone = 3, Shaft = 4, Cloud = 5, Shader = 6, Gas = 7 }
 
 /// What a Cloud is made of: a ball of mist for each row of a Table that is there, in the node's own space, with heads on the
 /// surface that they have in common (docs/doperpowers/specs/2026-12-24-c12-densities-design.md, "A cloud, exactly"). What a
@@ -1399,10 +1442,26 @@ table CloudOf {
   seed:Vec3 (id: 19);                 // which place of the noise, each 0 to 1
 }
 
+/// What a Gas is made of: how much of it is where, at moments that follow each other (palladion/ir/field_block.h). It lies
+/// in the scene, whose places those are, wherever its node stands: that is where it comes out. Between two of them what is at a place is followed along the flow that they hold, as a SampledField's.
+/// Before the first it is the first and after the last the last.
+table GasOf {
+  samples:[GasMoment] (id: 0);        // one at least
+  sample_step:long (id: 1);           // flicks from one to the next, over 0; the first is at the scene's time 0
+  low:Vec3 (id: 2);                   // where all of them lie; neither: nothing is in any
+  high:Vec3 (id: 3);
+}
+table GasMoment {
+  bricks:uint (id: 0);                // an index into ScenePackage.blobs
+  low:Vec3 (id: 1);                   // where what is in it lies; neither: nothing is
+  high:Vec3 (id: 2);
+  fastest:Vec3 (id: 3);               // the most that anything in it goes along each axis, a second
+}
+
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
 /// Strength times Opacity, is what a line of sight through its whole middle gets, across it where it goes one way; what is DisplayReferred adds as the blend
 /// mode Screen does. A cloud's is what a thick piece of it sends back of even light, up to 1, and one that is DisplayReferred is
-/// lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, Opacity fades it as
+/// lit by nothing and has that colour. Strength is how many times as thick its mist is as CloudOf has it, or a gas its moments, Opacity fades it as
 /// one picture, and by its Age its balls rise, each in its time, and fray away. Another mist hides Opacity of what lies behind its whole middle where Strength is 1, and as much as if it
 /// were Strength times as thick; a Haze is Strength thick for each metre, times Opacity.
 /// It casts no shadow, nothing casts one on it, and no 2D content is under it.
@@ -1418,6 +1477,7 @@ table Density {
   high:Vec3 (id: 6);
   detail:double = 1 (id: 7);  // of a Cloud too
   cloud:CloudOf (id: 8);      // of a Cloud, which has it
+  gas:GasOf (id: 9);          // of a Gas, which has it
 }
 
 /// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
@@ -1525,6 +1585,124 @@ table Copies {
   which:uint = 4294967295 (id: 5);
 }
 
+/// Air that moves, everywhere: how fast is its Velocity, and its Gusts. It draws nothing; what gives way to it is what names it.
+/// It turns by itself, in lumps that go along with it: two things in one wind feel the same gust, one after the other.
+table Wind {
+  lumps:double = 1.5 (id: 0);     // metres, the size of the largest
+}
+
+/// What holds some points of a thing to something, by its Strength and its Slack. It draws nothing, and what it holds, and to
+/// what, stands where it is named (BakePin): so that one pin may let go of several things at once.
+table Pin {}
+
+enum VentForm : ubyte { Ball = 0, Disc = 1, Box = 2 }
+
+/// Where smoke comes out, at its Velocity and its Outward speed, as hot as its Heat, and as thick as its Strength, of what the
+/// solver calls thick: at 0 nothing does. It draws nothing. Its form is filled, in its own space.
+table Vent {
+  form:VentForm (id: 0);
+  size:Vec3 (id: 1);              // a Ball's radius; a Disc's, and half its height along z; half a Box's edges
+  unrest:double = 0.25 (id: 2);   // how much of its speed comes and goes
+}
+
+union BakeSolver { ClothSolver, GasSolver }
+
+/// A simulation: something each of whose moments follows from the one before, worked out once and kept
+/// (docs/doperpowers/specs/2026-12-25-bakes.md). It draws nothing. What is drawn are the nodes that it gives, whose samples are as
+/// an author's own; a frame reads those and never this. The script writes each with one sample, the start, and the build puts
+/// those in their place that have been worked out so far. After the last of them a thing holds still.
+///
+/// Step n leads from moment n - 1 to moment n; `settle` of them come before sample 0, at the moments before `begin`.
+table Bake {
+  solver:BakeSolver (id: 1);      // the numbers that hold for the whole run
+  reads:[BakeRead] (id: 2);       // what of the scene acts on it
+  space:uint = 4294967295 (id: 3);  // the node in whose space the samples lie; 0xFFFFFFFF: the scene
+  carry:double = 1 (id: 4);       // how much of that space's own motion the thing feels, from 0 to 1
+  gravity:Vec3 (id: 5);           // metres a second squared, in the scene
+  begin:long (id: 6);             // flicks of the scene at sample 0
+  step:long (id: 7);              // flicks from one moment to the next, over 0
+  steps:uint (id: 8);             // after sample 0. The build writes it: as many as the scene is long; the script may say 0
+  settle:uint (id: 9);            // before it
+  moments:ubyte = 1 (id: 10);     // into how many equal parts a step is cut, at whose ends the scene is read
+  gives:[uint] (id: 11);          // the nodes that it makes the samples of, as many as its solver has parts
+  metres:double = 1 (id: 15);     // in one of the scene's units: what a solver works with is metres
+  draft:bool (id: 14);            // its points lie further apart than what it is made of asks: a look at its large shapes, of which no finished video is made
+  // Written by the build.
+  run:Hash256 (id: 12);           // the name of the start, by which the store lists what was worked out
+  done:uint (id: 13);             // samples that are there; all are at steps + 1
+}
+
+union BakeInput { BakeWind, BakePin, BakeBody, BakeVent }
+
+/// One thing that a run reads of the scene, at its moments: what it is to the solver says its kind.
+table BakeRead {
+  what:BakeInput (id: 1);
+  to:uint = 4294967295 (id: 2);   // for which of Bake.gives, by its place there; 0xFFFFFFFF: all
+}
+
+table BakeWind { node:uint (id: 0); }  // a Wind
+
+/// Points that are held, each to the place that it has at the first moment, which goes along with a node.
+table BakePin {
+  node:uint (id: 0);              // a Pin
+  points:ResourceRef (id: 1);     // a RowList of points as the mesh counts them, none twice. A point in two pins is the first one's
+  with:uint = 4294967295 (id: 2);  // the node that the places go along with; 0xFFFFFFFF: the run's own space
+}
+
+/// What it can't go through and doesn't move: a Surface, as the scene moves it, whether or not it is seen. Of a mesh that is closed it stays
+/// outside; of an open one on the side on which it is.
+table BakeBody { node:uint (id: 0); }
+
+/// Where something comes out: of the Vent's own form, or out of the skins of Surfaces, as the scene moves them, seen or not.
+table BakeVent {
+  node:uint (id: 0);              // the Vent
+  of:[uint] (id: 1);
+  ahead:double (id: 2);           // seconds: it comes out that long before the Vent is there, so that it stands there already
+}
+
+/// Smoke, steam, dust: a gas that air carries along, and that moves the air by its heat and its weight. What it gives is a Gas.
+table GasSolver {
+  cell:double (id: 0);            // metres: the finest that it is worked out on
+  dark:double = 5 (id: 1);        // the light that one unit of it takes away: an optical depth a metre
+  heavy:double (id: 2);           // how much heavier than the air a unit makes it, of the air's own weight
+  lasts:double (id: 3);           // seconds until half of it is gone; 0: it stays
+  dries:double (id: 4);           // units a second that go wherever it is, so that its thin rims do
+  cools:double = 0.8 (id: 5);     // how much of its heat is left after a second
+  rough:double = 0.05 (id: 6);    // units: how far it may lie off a straight line between two cells before it needs finer ones
+  bricks:uint = 60000 (id: 7);    // of 512 cells, at most: `rough` grows for as long as there are more
+  ground:bool (id: 8);            // nothing goes below z = 0 of its space
+  warm:double = 300 (id: 9);      // the air: kelvin,
+  viscosity:double = 0.000015 (id: 10);  // and square metres a second
+}
+
+/// Cloth: sheets whose every small piece answers to being stretched, sheared and bent as its fabric does.
+table ClothSolver {
+  parts:[ClothPart] (id: 0);      // each with the mesh of that of Bake.gives
+  calm:double (id: 1);            // seconds after the first moment in which nothing goes fast: for one that begins under strain
+}
+
+/// A cloth: its mesh is the ShapeMesh of the node it is for, each 64 of whose points lie together.
+table ClothPart {
+  pattern:ResourceRef (id: 0);    // ColumnData, singles: two for each vertex, its place in the cloth laid flat, in metres, warp along the
+                                  // first; the two sides of a seam, two vertices of a point, may lie apart
+  start:ResourceRef (id: 1);      // ColumnData, singles: three for each point, its place at the first moment
+  fabric:Fabric (id: 2);
+  layers:ResourceRef (id: 3);     // ColumnData, singles: two for each triangle: how many layers lie there, and how many times as stiff they
+                                  // bend, as a hem's or a cuff's; absent: 1 and 1
+}
+
+/// What a fabric is by measure: along the warp and along the weft.
+table Fabric {
+  weight:double (id: 0);          // kg a square metre
+  stretch_warp:double (id: 1);    // N a metre of its width, at twice its length
+  stretch_weft:double (id: 2);
+  shear:double (id: 3);
+  bend_warp:double (id: 4);       // N m: what laboratories call bending rigidity
+  bend_weft:double (id: 5);
+  friction:double (id: 6);        // on itself and on others
+  loss:double (id: 7);            // seconds: how much of a bend's speed is rubbed away
+}
+
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
 table SubdivMesh {}
 table VolumeField {}
@@ -1556,7 +1734,7 @@ union NodeKind {
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
   Shader, ShaderValue, Table, FieldPaint, FieldSet, Form, FormLamp, FormPaint, FormLight, RestMesh,
   Edge, EdgePlace, Copies, SampledField,
-  Density, FrameFinish, Footage, Cutter,
+  Density, FrameFinish, Footage, Cutter, Wind, Pin, Bake, Vent,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that

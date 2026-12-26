@@ -166,24 +166,34 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
 // One of a request's packages, which is not opened where its plan was made here: whoever describes or draws it opens the
 // file, and says so where that is another package's by then. `opened`: it, where it was. Nothing, with the reason, where
 // the file is not what the request says.
-std::optional<ChunkPackage> package_of(const JobRequest& q, const flatbuffers::String* path, const flatbuffers::String* hash,
+// Nor is a video made of a scene whose simulation would stand still from some moment on, nor a `finished` one of a draft.
+std::optional<ChunkPackage> package_of(const JobRequest& q, const flatbuffers::String* path, const flatbuffers::String* hash, bool finished,
                                        ir::Diagnostics& d, std::unique_ptr<dl::PackageFrames>* opened = nullptr) {
+  const auto whole = [&](ChunkPackage p) -> std::optional<ChunkPackage> {
+    if (finished && !p.facts.draft.empty()) {
+      d.add(ir::code("BAKE_DRAFT"), p.facts.draft + " was worked out as a draft, which has its large shapes and not its folds");
+      return std::nullopt;
+    }
+    if (p.facts.unfinished.empty()) return p;
+    d.add(ir::code("BAKE_UNFINISHED"), p.facts.unfinished + ", and from there on it would stand still in the video");
+    return std::nullopt;
+  };
   const fs::path file = resolve(q, path, "package");
   if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt)
-    if (const std::optional<PackageFacts> known = facts_of(*h)) return ChunkPackage{{file, *h}, *known};
+    if (const std::optional<PackageFacts> known = facts_of(*h)) return whole({{file, *h}, *known});
   std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(opened_packages().open(file, d), d);
   if (!pkg || !same_package(hash, pkg->container().package_hash, d)) return std::nullopt;
   ChunkPackage out{{file, pkg->container().package_hash}, facts_of(*pkg)};
   if (opened) *opened = std::move(pkg);
-  return out;
+  return whole(std::move(out));
 }
 
 // A request's list of them.
-std::optional<std::vector<ChunkPackage>> packages_of(const JobRequest& q, const flatbuffers::Vector<flatbuffers::Offset<W::PackageRef>>& refs,
+std::optional<std::vector<ChunkPackage>> packages_of(const JobRequest& q, const flatbuffers::Vector<flatbuffers::Offset<W::PackageRef>>& refs, bool finished,
                                                      ir::Diagnostics& d) {
   std::vector<ChunkPackage> out;
   for (const W::PackageRef* p : refs) {
-    std::optional<ChunkPackage> package = package_of(q, p->path(), p->hash(), d);
+    std::optional<ChunkPackage> package = package_of(q, p->path(), p->hash(), finished, d);
     if (!package) return std::nullopt;
     out.push_back(*std::move(package));
   }
@@ -226,11 +236,11 @@ JobReply chunk_plan_job(const JobRequest& q) {
   if (mixing) {
     if ((r.package() && r.package()->size()) || r.first() || r.end() || !r.packages())
       throw JobError("chunk_plan: frames made of two pictures are of the request's packages, and it names one package, frames of one, or no packages");
-    std::optional<std::vector<ChunkPackage>> all = packages_of(q, *r.packages(), d);
+    std::optional<std::vector<ChunkPackage>> all = packages_of(q, *r.packages(), finished(r.settings()), d);
     if (!all) return refused();
     packages = *std::move(all);
   } else {
-    std::optional<ChunkPackage> package = package_of(q, r.package(), r.package_hash(), d, &pkg);
+    std::optional<ChunkPackage> package = package_of(q, r.package(), r.package_hash(), finished(r.settings()), d, &pkg);
     if (!package) return refused();
     packages.push_back(*std::move(package));
   }
@@ -432,7 +442,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   };
   const auto by_plans = [&] { return short_reply(true, [](auto& b) { b.add_by_plans(true); }); };
   if (!r.packages() || r.packages()->empty()) throw JobError("chunk_encode: the request has parts, and no packages");
-  const std::optional<std::vector<ChunkPackage>> packages = packages_of(q, *r.packages(), d);
+  const std::optional<std::vector<ChunkPackage>> packages = packages_of(q, *r.packages(), finished(r.settings()), d);
   if (!packages) return short_reply(false, [](auto&) {});
   const std::vector<PlanAhead::Part> parts = parts_of(r, *packages);
   if (sink_of(r.sink(), "chunk_encode") != "hardware" || r.cache_write()) return by_plans();
@@ -565,8 +575,8 @@ JobReply chunk_encode_job(const JobRequest& q) {
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
   std::optional<std::vector<ChunkPackage>> packages;
-  if (r.packages() && r.packages()->size()) packages = packages_of(q, *r.packages(), d);
-  else if (std::optional<ChunkPackage> one = package_of(q, r.package(), r.package_hash(), d)) packages.emplace().push_back(*std::move(one));
+  if (r.packages() && r.packages()->size()) packages = packages_of(q, *r.packages(), finished(r.settings()), d);
+  else if (std::optional<ChunkPackage> one = package_of(q, r.package(), r.package_hash(), finished(r.settings()), d)) packages.emplace().push_back(*std::move(one));
   if (!packages) {
     const auto oc = outcome(fbb, false, d);
     W::ChunkEncodeReplyBuilder b(fbb);

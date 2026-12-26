@@ -90,6 +90,11 @@ def scene_script() -> Path | None:
     return path if path.is_file() else None
 
 
+def draft() -> bool:
+    """Whether this process was asked for drafts of the simulations (`--draft`): what makes one asks, while the script runs."""
+    return "--draft" in sys.argv[1:]
+
+
 def script_frames() -> tuple:
     """The calls of the script's own functions that this one is in, the innermost first, where the command line names one of
     the script's things (`--measure-exposure`, runner/exposure.py): each keeps its variables, also once it has returned.

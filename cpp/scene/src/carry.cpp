@@ -45,6 +45,10 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
     case S::NodeKind::SampledField:
+    case S::NodeKind::Wind:
+    case S::NodeKind::Pin:
+    case S::NodeKind::Vent:
+    case S::NodeKind::Bake:
     case S::NodeKind::Footage:
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
