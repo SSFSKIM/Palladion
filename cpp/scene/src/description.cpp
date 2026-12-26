@@ -545,10 +545,11 @@ class Integrity {
       if (c.lamp >= 0 ? !c.picture || std::ranges::none_of(f.lights, [&](const FormLight& l) { return l.which == std::uint32_t(c.lamp); }) : c.inverse && !c.picture)
         fail(in + ".lamp", "from a lamp that no light has, or one or an inverse without a picture");
       if (c.picture) {
+        if (c.over_all && (c.lamp < 0 || c.lies)) fail(in + ".over_all", "of one that lies on the form, or takes every lamp");
         Draw2 by;
         by.paint = PaintKind::Picture, by.picture = c.picture, by.color = {0, 0, 0, 1};
         if (!(c.far >= 0) || !std::isfinite(c.far)) fail(in + ".far", "below 0 or not finite");
-        if (!c.picture->soft || !c.picture->tinted || c.picture->inverse) return fail(in + ".picture", "no blurred picture made to be tinted");
+        if (!c.picture->soft || c.picture->inverse || (!c.picture->tinted && !(c.inverse && c.lamp >= 0))) return fail(in + ".picture", "no blurred picture made to be tinted, nor one with colours that one lamp shines through");
         picture(in, by);
         continue;
       }

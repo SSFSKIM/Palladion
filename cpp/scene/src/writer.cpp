@@ -1046,7 +1046,7 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
 }
 
 namespace {
-constexpr std::array<double, 4> kBlack{0, 0, 0, 1};  // where what covers counts alone, and not its colour (Writer::covers_)
+constexpr std::array<double, 4> kBlack{0, 0, 0, 1};  // where what covers counts alone, and not its colour (Writer::black_)
 }
 
 bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
@@ -1062,7 +1062,7 @@ bool Writer::coloured(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color
   // (EvaluatedPaint::brightness is 1).
   if (use && *use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft) light *= (*use)->brightness;
   d.brightness = covers_ ? 1 : f32(light_of == LightOf::World ? light : light_of == LightOf::Picture ? clamp01(light) : e_.overlay_light(light, e_.fixed(prep(i).entity)));
-  const std::array<double, 4>& own = covers_ ? kBlack : n[color];
+  const std::array<double, 4>& own = black_ ? kBlack : n[color];
   if (!use || !*use) {
     d.color = held(own, alpha);
     return true;
@@ -1076,7 +1076,7 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
   using K = eval::EvaluatedPaint::Kind;
   if (g.kind == K::None) return false;
   if (g.kind == K::Solid) {  // its own alpha and the node's, multiplied as the snapshot's writer does
-    const std::array<double, 4>& c = covers_ ? kBlack : g.color;
+    const std::array<double, 4>& c = black_ ? kBlack : g.color;
     d.color = {f32(c[0]), f32(c[1]), f32(c[2]), f32(g.color[3] * alpha)};
     return true;
   }
@@ -1105,8 +1105,9 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
     using Shape = FormPiece::Shape;
     const eval::EvaluatedPaint::Form& from = *g.form;
     if (covers_) {
-      if (from.base) return painted_by(d, *from.base, kBlack, i, f32(g.color[3] * alpha), from.base_at_rest ? nullptr : posed);
-      d.color = {0, 0, 0, f32(g.color[3] * alpha)};
+      const std::array<double, 4>& c = black_ ? kBlack : g.color;
+      if (from.base) return painted_by(d, *from.base, c, i, f32(g.color[3] * alpha), from.base_at_rest ? nullptr : posed);
+      d.color = {f32(c[0]), f32(c[1]), f32(c[2]), f32(g.color[3] * alpha)};
       return true;
     }
     const std::vector<double>& marks = from.marks->points;
@@ -1147,7 +1148,7 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const std::arra
       if (lamp < 0 ? !shaded : lamp == std::int32_t(lamps.size())) continue;
       if (c.picture) {
         Draw2 by;
-        if (painted_by(by, *c.picture, {0, 0, 0, 1}, i, 1, nullptr) && by.picture) f.casters.push_back({nullptr, c.place, c.rise, c.alpha, by.picture, c.lies, c.far, c.inverse, lamp});
+        if (painted_by(by, *c.picture, {0, 0, 0, 1}, i, 1, nullptr) && by.picture) f.casters.push_back({nullptr, c.place, c.rise, c.alpha, by.picture, c.lies, c.far, c.inverse, lamp, c.over_all});
         continue;
       }
       std::vector<FormPiece> bodies;
@@ -1219,7 +1220,7 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
   if (g.tinted) tint = held(color, alpha);
   const float fade = g.tinted ? f32(g.alpha) : f32(alpha * g.alpha);
   if (!kept || kept->content != content) {  // the oracle's
-    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted, g.inverse), place, tint, fade, g.inverse);
+    paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted, g.inverse, g.shades != eval::EvaluatedPaint::kNone), place, tint, fade, g.inverse);
     return;
   }
   const auto same = [&](const KeptPicture::Blurred& b) {
@@ -1229,7 +1230,7 @@ void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, c
   if (it == kept->blurred.end()) {
     if (kept->blurred.size() >= KeptPicture::kBlurred) kept->blurred.erase(kept->blurred.begin());
     kept->blurred.push_back(
-        {g.sigma, g.interpolation, g.tinted, g.inverse, make_soft_picture(content, g.sigma, g.interpolation, g.tinted, g.inverse)});
+        {g.sigma, g.interpolation, g.tinted, g.inverse, make_soft_picture(content, g.sigma, g.interpolation, g.tinted, g.inverse, g.shades != eval::EvaluatedPaint::kNone)});
     it = kept->blurred.end() - 1;
   }
   paint_with(d, it->paint, place, tint, fade, g.inverse);
@@ -1378,9 +1379,9 @@ std::shared_ptr<const PictureContent> Writer::make_content(const eval::Evaluated
   std::vector<eval::IncompleteDraw> loose;
   struct Within {  // a picture in it is made meanwhile, and gives this one what it has
     std::vector<eval::IncompleteDraw>*&to, *before;
-    bool &covers, covered;
-    ~Within() { to = before, covers = covered; }
-  } restored{content_loose_, std::exchange(content_loose_, &loose), covers_, std::exchange(covers_, g.shades != eval::EvaluatedPaint::kNone)};
+    bool &covers, covered, &black, blackened;
+    ~Within() { to = before, covers = covered, black = blackened; }
+  } restored{content_loose_, std::exchange(content_loose_, &loose), covers_, std::exchange(covers_, g.shades != eval::EvaluatedPaint::kNone), black_, std::exchange(black_, g.shades != eval::EvaluatedPaint::kNone && g.tinted)};
   std::vector<DrawGroup> groups = content_drawn(g.source, sc, kept, out);
   return make_picture_content(std::move(out), std::move(groups), std::move(loose));
 }

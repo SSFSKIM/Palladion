@@ -266,7 +266,10 @@
 #define FLAT_HIGH 6       // how high it lies,
 #define FLAT_STANDS 7     // 1: over the form's plane, 0: over the place that it shades
 #define FLAT_ALPHA 8      // how much of it is there
-#define FLAT_PICTURE 9    // whole: its place in fours of words
+#define FLAT_PICTURE 9    // whole: its place in fours of words, with
+#define FLAT_COLOUR 0x80000000u   // its cells have colours, which what comes through it takes (of an inverse that takes one lamp alone)
+#define FLAT_OVER_ALL 0x40000000u // what is higher than it is as if right under it
+#define FLAT_AT 0x3FFFFFFFu
 #define FLAT_FAR 10       // 1 / the farthest its shadow goes; 0: as far as the lamp has it go
 #define FLAT_INVERSE 11   // 1: it takes what the picture leaves, however far off, else 0
 // A light.

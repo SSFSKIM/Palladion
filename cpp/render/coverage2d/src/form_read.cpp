@@ -90,6 +90,7 @@ struct Reader {
   };
   struct Behind {  // one thing after another
     float left = 1, all = 0, whole = 0;
+    std::array<float, 3> through{1, 1, 1};  // what the colours of glass leave of it, encoded
     void take(float takes, float alpha) { left = left * (1.f - takes), all = all + takes, whole = whole + takes * alpha; }
     Shade shade() const {
       const float taken = 1.f - left;
@@ -97,8 +98,12 @@ struct Reader {
     }
   };
   // Of the one from (lx, ly, lz), or along that where it is `far`: by what takes every lamp, and by the `own_count` flat things from
-  // `own` on that take this one alone (package.fbs FormPaint, FormCaster).
-  std::array<Shade, 2> shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far, uint32_t own, uint32_t own_count) const {
+  // `own` on that take this one alone (package.fbs FormPaint, FormCaster), and what colours these leave of it.
+  struct Shades {
+    Shade every, alone;
+    std::array<float, 3> through{1, 1, 1};
+  };
+  Shades shadow(const uint32_t* cell, float x, float y, float z, float lx, float ly, float lz, bool far, uint32_t own, uint32_t own_count) const {
     const float per = real(FORM_CAST), left = real(FORM_CAST + 1), less = real(FORM_CAST + 2), end = far ? 1.0e30f : 1.f;
     const float vx = far ? lx : lx - x, vy = far ? ly : ly - y, vz = far ? lz : lz - z, across = length(vx, vy);
     std::array<Behind, 2> behind;
@@ -133,21 +138,29 @@ struct Reader {
     const auto flat = [&](uint32_t k, float whole, Behind& to) {
       const uint32_t* c = w + w[FORM_FLATS] + size_t(FLAT_WORDS) * k;
       const auto v = [&](size_t at) { return std::bit_cast<float>(c[at]); };
-      const float high = v(FLAT_HIGH) - v(FLAT_STANDS) * z, back = v(FLAT_INVERSE);  // over the place
+      const uint32_t which = c[FLAT_PICTURE];
+      const float over_it = v(FLAT_HIGH) - v(FLAT_STANDS) * z, high = which & FLAT_OVER_ALL ? std::max(over_it, 0x1p-20f) : over_it, back = v(FLAT_INVERSE);  // over the place
       const bool through = vz > high * 0x1p-12f || v(FLAT_FAR) > 0.f;  // else the way there never comes to it
       if (!(high > 0.f && (through || back > 0.f))) return;
       const float up = std::max(vz, 0.f) * inverse(high), side = across * v(FLAT_FAR);
       const float t = inverse_root((up * up + side * side) + 0x1p-60f), px = x + t * vx, py = y + t * vy;
       const float free = far ? 1.f : std::clamp(2.f - 2.f * t, 0.f, 1.f);  // less where the lamp comes down to it
-      const float shows = coverage_at(pictures[c[FLAT_PICTURE] / (PICTURE_WORDS / 4)], (v(FLAT_TURN) * px + v(FLAT_TURN + 2) * py) + v(FLAT_FROM), (v(FLAT_TURN + 1) * px + v(FLAT_TURN + 3) * py) + v(FLAT_FROM + 1));
+      const PlacedPicture& picture = pictures[(which & FLAT_AT) / (PICTURE_WORDS / 4)];
+      const float pu = (v(FLAT_TURN) * px + v(FLAT_TURN + 2) * py) + v(FLAT_FROM), pv = (v(FLAT_TURN + 1) * px + v(FLAT_TURN + 3) * py) + v(FLAT_FROM + 1);
+      const std::array<float, 4> has = which & FLAT_COLOUR ? colours_at(picture, pu, pv) : std::array{0.f, 0.f, 0.f, coverage_at(picture, pu, pv)};
+      const float shows = has[3];
       const float seen = back + (1.f - 2.f * back) * (through ? shows : 0.f);
       const float over = std::max(std::min(high * per, 1.f), whole);  // from nothing where it touches the place
       const float reaches = std::max(std::clamp(left - (t * across) * less, 0.f, 1.f), std::max(back, whole));
       to.take(v(FLAT_ALPHA) * (((seen * free) * over) * reaches), v(FLAT_ALPHA));
+      if (which & FLAT_COLOUR && through && shows > 0.f) {  // of all that comes, the share that its colours are in
+        const float there = v(FLAT_ALPHA) * free, with = there * shows, share = with * inverse(((1.f - there) + with) + 0x1p-60f), per_shows = inverse(shows);
+        for (size_t i = 0; i < 3; ++i) to.through[i] = to.through[i] * (1.f - share * (1.f - std::min(has[i] * per_shows, 1.f)));
+      }
     };
     for (uint32_t k = 0; k < w[FORM_FLAT_COUNT]; ++k) flat(k, 0, behind[0]);
     for (uint32_t k = own; k < own + own_count; ++k) flat(k, 1, behind[1]);
-    return {behind[0].shade(), behind[1].shade()};
+    return {behind[0].shade(), behind[1].shade(), behind[1].through};
   }
 
   Bump at(uint32_t begin, uint32_t count, float x, float y, float fx, float fy) const {
@@ -264,7 +277,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
     }
     const float turns = torn_per != 0.f ? 1.f : kept;  // what is torn has the form's own slope between its strokes
     uint32_t cast = 0;  // the cells that `shade` is by
-    std::array<Reader::Shade, 2> shade;
+    Reader::Shades shade;
     for (uint32_t k = 0; k < w[FORM_COUNT]; ++k) {
       const uint32_t* l = w + w[FORM_LIGHTS] + size_t(LIGHT_WORDS) * k;
       const auto v = [&](size_t at) { return std::bit_cast<float>(l[at]); };
@@ -278,6 +291,7 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       }
       float share = std::clamp(v(LIGHT_GAIN) * fall - v(LIGHT_CUT), 0.f, 1.f);
       if (v(LIGHT_RIM_PER) != 0.f) share = share * std::clamp(((1.f - nz) - v(LIGHT_RIM)) * v(LIGHT_RIM_PER), 0.f, 1.f);
+      std::array<float, 3> through{1, 1, 1};
       if ((l[LIGHT_WHAT] & LIGHT_SHADED) && share > 0.f) {
         if (l[LIGHT_CAST] != cast) {
           cast = l[LIGHT_CAST];
@@ -289,8 +303,8 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
           const float per_wide = std::max(std::min(torn_per, inverse(length((real(FORM_CAST_PIXEL) * apart) * room, rough * mixed) + 0x1p-20f)), 1.f);
           return of.there * std::clamp((t + rough * grain) * per_wide + .5f, 0.f, 1.f);
         };
-        share = share * (1.f - v(LIGHT_SHADOWED) * takes(shade[0]));
-        if (l[LIGHT_OWN_COUNT]) share = share * (1.f - takes(shade[1]));
+        share = share * (1.f - v(LIGHT_SHADOWED) * takes(shade.every));
+        if (l[LIGHT_OWN_COUNT]) share = share * (1.f - takes(shade.alone)), through = shade.through;
       }
       if (!(share > 0.f)) continue;
       const float q = (nx * lx + ny * ly) + nz * lz, q0 = (-(own.x * per) * lx + -(own.y * per) * ly) + per * lz;
@@ -308,9 +322,12 @@ C4 form_at(const PlacedForm& form, std::span<const PlacedPicture> pictures, uint
       F4 one = edge_colour(list, {v(LIGHT_PER), v(LIGHT_START), v(LIGHT_PLAIN)}, t, wide, rough);
       if (l[LIGHT_WHAT] & LIGHT_ON_BASE)  // as far as what it lies on covers, whose alpha stays
         for (size_t i = 0; i < 3; ++i) one[i] = own_colour.times(v(LIGHT_FACTOR + i), v(LIGHT_FACTOR + 3), i) * (one[3] * sum[3]);
-      const float much = share * kWhole, less = l[LIGHT_WHAT] & LIGHT_ADD ? 1.f : 1.f - much * one[3];
-      for (size_t i = 0; i < 3; ++i) sum[i] = much * one[i] + less * sum[i];
-      if (!(l[LIGHT_WHAT] & (LIGHT_ADD | LIGHT_ON_BASE))) sum[3] = much * one[3] + less * sum[3];
+      const float much = share * kWhole;  // through glass each colour has its own
+      for (size_t i = 0; i < 3; ++i) {
+        const float of = much * through[i], less = l[LIGHT_WHAT] & LIGHT_ADD ? 1.f : 1.f - of * one[3];
+        sum[i] = of * one[i] + less * sum[i];
+      }
+      if (!(l[LIGHT_WHAT] & (LIGHT_ADD | LIGHT_ON_BASE))) sum[3] = much * one[3] + (1.f - much * one[3]) * sum[3];
     }
     const float alpha = what & PAINT_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f), counts = i ? 1.f - first : first;
     for (size_t k = 0; k < 4; ++k) {

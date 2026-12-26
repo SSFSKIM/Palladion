@@ -307,10 +307,19 @@ class PaintScenes {
         entity_ = entities;
         auto shown = std::make_shared<scene::PictureUse>(*by.picture);
         if (!shown->tinted || shown->inverse) shown->soft = scene::make_soft_picture(shown->soft->content, shown->soft->sigma, schema::Interpolation::Encoded, true).picture, shown->tinted = true, shown->inverse = false;
+        const auto own = by.picture->soft;
         const double a = unit() * 6, g = std::exp2(signed_(1));
         const bool lies = pick(2), inverse = !pick(3);
         if (inverse && !pick(4)) shown->soft = scene::make_soft_picture(scene::make_picture_content({}), shown->soft->sigma, schema::Interpolation::Encoded, true).picture;  // of nothing
         f.casters.push_back({nullptr, {g * std::cos(a), g * std::sin(a), -g * std::sin(a), g * std::cos(a), signed_(.5 * unit_), signed_(.5 * unit_)}, lies ? .4 * unit_ * unit() : unit_ * unit(), pick(3) ? 1 : .1 + .9 * unit(), std::move(shown), lies, pick(2) ? .5 * unit_ * unit() : 0, inverse, pick(3) ? -1 : int32_t(pick(uint32_t(f.lights.size())))});
+        scene::FormCaster& made = f.casters.back();
+        if (made.lamp < 0 && pick(2)) made.lamp = int32_t(pick(uint32_t(f.lights.size()))), made.inverse = true;
+        if (made.lamp < 0) continue;
+        made.over_all = !lies && pick(2);
+        if (!made.inverse || !pick(4)) continue;
+        auto glass = std::make_shared<scene::PictureUse>(*made.picture);  // by its colours, one or many, blurred in either light
+        glass->tinted = false, glass->soft = scene::make_soft_picture(own->content, own->sigma, pick(2) ? schema::Interpolation::Linear : schema::Interpolation::Encoded, false, false, true).picture;
+        made.picture = std::move(glass);
       }
       // Each lamp by the first light that it gives, which those that take it alone name.
       for (size_t k = 0; k < f.lights.size(); ++k)

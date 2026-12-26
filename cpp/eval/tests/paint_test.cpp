@@ -414,10 +414,13 @@ TEST(Forms, WhatDoesNotFitTogetherIsRefusedByName) {
   says("as an inverse or from one lamp, and with no picture", [&](Pkg& s, const Made& m) { by(s, m, m.user).height = 1; });
   says("as an inverse or from one lamp, and with no picture", [&](Pkg& s, const Made& m) { by(s, m, m.user).far = 1; });
   says("as far as its fill is there, and that is in the picture", [&](Pkg& s, const Made& m) { flat(s, m, m.user).filled = true; });
-  says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, square(s, s.group())); });
-  says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, false); });
-  says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, true, true); });
-  says("which is no tinted SoftPicture of it", [&](Pkg& s, const Made& m) { by(s, m, m.user).picture = m.form; });
+  says("which is no SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, square(s, s.group())); });
+  says("whose colours are not tinted, and that no one lamp shines through", [&](Pkg& s, const Made& m) { flat(s, m, m.user, false); });
+  says("whose colours are not tinted, and that no one lamp shines through", [&](Pkg& s, const Made& m) { flat(s, m, m.user, false).lamp = m.lamp; });
+  says("whose colours are not tinted, and that no one lamp shines through", [&](Pkg& s, const Made& m) { flat(s, m, m.user, false).inverse = true; });
+  says("", [&](Pkg& s, const Made& m) { auto& c = flat(s, m, m.user, false); c.inverse = true, c.lamp = m.lamp; });  // glass
+  says("which is no SoftPicture of it", [&](Pkg& s, const Made& m) { flat(s, m, m.user, true, true); });
+  says("which is no SoftPicture of it", [&](Pkg& s, const Made& m) { by(s, m, m.user).picture = m.form; });
   says("with a form and with a picture", [&](Pkg& s, const Made& m) { flat(s, m, m.user).form = m.form; });
   says("raised by a number that is not finite", [&](Pkg& s, const Made& m) { flat(s, m, m.user).height = std::nan(""); });
   says("no farther than a length below 0", [&](Pkg& s, const Made& m) { flat(s, m, m.user).far = -1; });
@@ -539,6 +542,7 @@ TEST(Forms, WhatIsPaintedMayStandInItsOwnLight) {
     ASSERT_EQ(f.casters.size(), 5u);  // no light is of the other lamp, and none has a shadow
     const auto &own = f.casters[0], &holder = f.casters[1], &shut = f.casters[2];
     EXPECT_EQ(own.lamp, moon);
+    for (const auto& c : f.casters) EXPECT_TRUE(c.over_all);
     EXPECT_EQ(holder.lamp, candle);
     EXPECT_EQ(f.lights[0].node, moon);
     EXPECT_EQ(f.lights[1].node, candle);

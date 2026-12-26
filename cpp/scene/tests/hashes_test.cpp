@@ -397,7 +397,7 @@ Pre form_use_pre(const FormUse& f) {
       if (!c.picture) continue;
       p.hash(ir::blake3(soft_picture_pre(*c.picture->soft).bytes()));
       for (double v : c.picture->place) p.f64(v);
-      p.u8(std::uint8_t(c.lies | c.inverse << 1)).u32(std::uint32_t(c.lamp)).f64(c.far);
+      p.u8(std::uint8_t(c.lies | c.inverse << 1 | c.over_all << 2)).u32(std::uint32_t(c.lamp)).f64(c.far);
     }
     p.f64(f.shadow_reach).f64(f.shadow_softness).f64(f.shadow_lift).f64(f.shadow_spread);
     for (const FormLight& l : f.lights) p.f64(l.shadowed);

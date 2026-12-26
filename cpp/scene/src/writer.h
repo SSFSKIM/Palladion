@@ -581,7 +581,8 @@ class Writer {
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // draws of an incomplete path, or of a picture with one
   std::vector<eval::IncompleteDraw> incomplete_;                    // what each reads (gather)
   std::vector<eval::IncompleteDraw>* content_loose_ = nullptr;      // where a picture's content is being made: its own
-  bool covers_ = false;  // and it shades a form: a form in it is what it covers
+  bool covers_ = false;  // and it shades a form: a form in it is what it covers,
+  bool black_ = false;   // and whatever covers is black, but where a lamp's light takes its colours
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::vector<SeenLayer> world_;

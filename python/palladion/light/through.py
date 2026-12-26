@@ -10,7 +10,7 @@ import warnings
 
 import numpy as np
 
-from palladion.core import FormCaster, Path, SoftPicture
+from palladion.core import FormCaster, Group, Path, SoftPicture
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
 from palladion.ir import schema_fb as fb
@@ -41,15 +41,37 @@ def screens(through, behind, away, soft, high) -> tuple[tuple[_Screen, ...], Val
 
 
 def _asked(through) -> None:
-    """Says at the author's line what they may have meant and don't get: light by the panes' colours, and through outlines without a fill."""
-    from . import _colour_of, _empty, _shapes
+    """Says at the author's line what they may have meant and don't get: light through outlines without a fill."""
+    from . import _empty, _shapes
 
     shapes = _shapes(through)
     if shapes and all(_empty(m.node) for m in shapes):
         warnings.warn_explicit("through=: nothing here has a fill, so light comes through its lines alone: `P.Square(fill_opacity=1)` is a pane", UserWarning, *call_site())
-    colours = {tuple(round(v, 2) for v in c) for m in shapes if not _empty(m.node) and (c := _colour_of(m.node.base("fill_color")))}
-    if len(colours) > 1 or any(max(c) - min(c) > .02 for c in colours):
-        warnings.warn_explicit("through=: how much this covers counts, and not yet its colours: the light keeps the lamp's own", UserWarning, *call_site())
+
+
+def _plain(screen: _Screen) -> bool:
+    """Whether a lamp that shines through it keeps its own colour: all that is drawn is one grey throughout, as white panes are, and black ones."""
+    from . import _colour_of, _empty
+
+    greys = set()
+    for m in screen.get_family():
+        if (node := m.node) is None or not hasattr(node, "fill_paint"):
+            if node is not None and not isinstance(node, Group):
+                return False  # an image, a film: what has colours of its own
+            continue
+        for part, shows in (("fill", not _empty(node)), ("stroke", _drawn(node, "stroke_width") and _drawn(node, "stroke_opacity"))):
+            if not shows:
+                continue
+            c = _colour_of(node.base(f"{part}_color"))
+            if getattr(node, f"{part}_paint") is not None or node.clips(f"{part}_color") or c is None or max(c) - min(c) > .02:
+                return False
+            greys.add(round(c[0], 2))
+    return len(greys) < 2
+
+
+def _drawn(node, prop: str) -> bool:
+    v = node.base(prop)
+    return is_expr(v) or float(v) != 0 or bool(node.clips(prop))
 
 
 class _Screen(Layer):
@@ -94,13 +116,14 @@ class Stood:
             self.size = 1 - self.away / z
             self.at = x * (1 - self.size), y * (1 - self.size)
         self.root, self.lamp, self.screen, self.made = root, lamp, screen, {}
+        self.plain = screen.word == "behind" or _plain(screen)  # else each colour of it lets that of the light by
         self.soft = lamp.soft.value * _thick(points, screen) / 2  # a Gaussian's width
 
     def takes(self, high: float) -> FormCaster:
         """What takes the light from something `high` over the page: the farther that is from the screen, the softer the light's edge is on it."""
         far = round(max(1 - high / self.away, .1), 2) if self.away > 0 else 1.0
         if far not in self.made:
-            self.root.add(picture := SoftPicture(self.screen.node, tinted=True))
+            self.root.add(picture := SoftPicture(self.screen.node, tinted=self.plain, mix="srgb" if self.plain else "linear"))
             picture.translation, picture.scale = (*self.at, 0.0), (self.size, self.size, 1.0)
             picture.blur_sigma = (self.soft * far,) * 2
             self.made[far] = FormCaster(self.screen.node, picture=picture, height=self.away, lamp=self.lamp._lamp, inverse=self.screen.word == "through")

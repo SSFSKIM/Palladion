@@ -162,7 +162,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
   std::vector<Cast> casts;
   struct Flat {
     std::array<double, FLAT_WORDS> w{};
-    uint32_t picture = 0;
+    uint32_t picture = 0;  // FLAT_PICTURE
     int32_t lamp = -1;
   };
   std::vector<Flat> flats;  // and what is flat, in the order of the lamps that they take alone, those that take all of them first
@@ -175,7 +175,7 @@ Paint paint_form(const scene::Draw2& d, const Affine2d& px, int width, int heigh
       if (q && c.picture) {
         auto of = place_coverage(*c.picture, *q, c.inverse, resources, store);
         if (!of) continue;
-        Flat one{.picture = uint32_t(to.pictures.size() * (PICTURE_WORDS / 4)), .lamp = c.lamp};
+        Flat one{.picture = uint32_t(to.pictures.size() * (PICTURE_WORDS / 4)) | (c.picture->tinted ? 0 : FLAT_COLOUR) | (c.over_all ? FLAT_OVER_ALL : 0), .lamp = c.lamp};
         for (size_t k = 0; k < 6; ++k) one.w[FLAT_TURN + k] = of->to[k];
         one.w[FLAT_HIGH] = c.rise, one.w[FLAT_STANDS] = !c.lies, one.w[FLAT_ALPHA] = c.alpha, one.w[FLAT_FAR] = c.far > 0 ? 1 / c.far : 0, one.w[FLAT_INVERSE] = c.inverse;
         if (!std::ranges::all_of(one.w, [](double v) { return fits(word(v)); })) continue;

@@ -6,7 +6,7 @@ Child of `C2`, beside `2026-12-24-c2-light-authoring.md` (the words of a lamp) a
 
 Light in films has a shape. A window lies across a room and bends over the man who stands in it; blinds stripe a face; sun comes down through leaves that move. Nothing in the frame has to show the window. Today a lamp of ours reaches everything alike, and only the parts of a figure stand in its way.
 
-**The primitive:** a drawing of any kind stands between a lamp and all that the lamp lights, and light goes through where it is, or where it isn't. It opens windows, blinds, foliage, a grille, a lantern's cut sides, a slit, a cloud's shadow over a town, water's net of light on a wall, a projector's slide, a curtain of rain. What bounds it: the drawing is as flat as paper and at one distance; what a wall and a floor get is two lamps' or two drawings' work; coloured glass is not in the first build (below).
+**The primitive:** a drawing of any kind stands between a lamp and all that the lamp lights, and light goes through where it is, or where it isn't. It opens windows, blinds, foliage, a grille, a lantern's cut sides, a slit, a cloud's shadow over a town, water's net of light on a wall, a projector's slide, a curtain of rain. What bounds it: the drawing is as flat as paper and at one distance; what a wall and a floor get is two lamps' or two drawings' work; coloured glass came after the first build (below).
 
 ## Scripts
 
@@ -63,17 +63,17 @@ What lies wholly on a hollow and is drawn after it in the same drawing is in it,
 
 **A thing that capsules can't hold** needs no word. A part or what `casts=` names throws its shadow by up to eight capsules in its outline. Where these leave more than a little of it bare, or fill what is open in it, as with a fern, a railing, a hand with spread fingers or a wheel, it throws its own picture instead: where the capsules differ from it by more than .35 of its area (a triangle's by .23, a hand's with its fingers spread by .4, a fern's by .8). It lies .04 of its size over what is under it. A limb of a figure keeps its capsules, since they bend with it.
 
-## Coloured glass (next, `c2/glass`)
+## Coloured glass (`c2/glass`)
 
 `through=` with a drawing of several colours is what an author will try first (palladion-architecture-design). No field of the package: a caster that names a `lamp` and is `inverse` may name a picture that isn't tinted, and its colours filter that lamp.
 
-- At a place the picture gives a colour `c` and an alpha `a`, premultiplied. As now, `a` of the light comes through. What comes is multiplied by `g`, the picture's own colour `c / a` in linear light, channel by channel; several such things one after another multiply.
-- A light that takes its colour from what it lies on multiplies its factor by `g` before it is encoded and held to 1; one with colours of its own (a palette) multiplies its encoded colour by `g` encoded.
-- The picture is drawn as any blurred picture is, with its colours, and not by what it covers alone; it may not hold what it shades. Its cells are encoded colours; alpha alone keeps the cells and the read it has now. Which of the two is one bit of the flat thing's words.
-- In Python: the picture is tinted where all fills are one grey, white among them (a pane's own white is no colour, and black panes are panes), and has its colours else. The warning goes.
-- **What stands higher than the drawing** (a head that pokes through its blinds, as `away=` is less than the form is high) takes the pattern straight from above, where today it takes all the light and a hard line lies round it: for a thing that takes one lamp, its height over a place is never less than nothing.
+- At a place the picture gives a colour `c` and an alpha `a`, premultiplied and encoded. As without colours, `a` of the light comes through; and of what comes each channel is less by `g = c / a`, the glass's own colour there. Several such things one after another multiply.
+- **What is less is what the lamp adds, not what is there without it:** a lit place is mixed from its shade to its light, and glass takes `g` of that mixing, red, green and blue each. So red glass turns a wall red where the lamp falls and never darkens its shade, for a light by the paint's own colour, for one by a palette and for one that adds alike. (The first design multiplied the lit colour; under red glass that made a blue wall darker than its shade.)
+- The picture is drawn with its colours, each lit form in it by its surface alone, as in one that is tinted; so it may be of the user itself. Its blur mixes in linear light, so that red beside green meets in yellow and not in mud. Alpha alone keeps the cells and the read it had. Which of the two is one bit of the flat thing's words.
+- In Python: the picture is tinted where all that is drawn is one grey throughout, white among them (a pane's own white is no colour, and black panes are panes), and has its colours else, as where a colour is animated or a paint fills it. `behind=` is always tinted.
+- **What stands higher than the drawing** (a head that pokes through its blinds, as `away=` is less than the form is high) takes the pattern straight from above, where before it took all the light and a hard line lay round it: for a thing that takes one lamp and stands above 0, a place's way to it is never less than nothing. An opening's rim, at 0, leaves alone what comes out of it.
 
-What must be true: a church window on a wall and on a head beside the same drawing seen, by eye; the CPU and the shaders agree in the battery with random coloured casters; frames without glass cost what they do now.
+**The primitive:** a lamp's light has a picture. It opens stained glass, a slide or film projector, stage gels and patterns, light under water in its colours, a lantern of coloured paper, the glow of a screen on a face. What bounds it: glass takes light and gives none, one drawing is at one distance, and a thing's own cast shadow has no colours yet (a bottle that stands on the table: it would be a caster that is no inverse, with a word for how clear it is).
 
 ## Not in the first build
 
