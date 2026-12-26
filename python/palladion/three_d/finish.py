@@ -85,7 +85,7 @@ def hand_over(scene, camera) -> None:
     core.lit_finish = {}
     if finish.OF_A_LIT_SCENE and not (said and said._named):
         order = lighting.preorder(core.root)
-        # With what a play brings, of a wire for one frame what later ones do (`runner/early.py`): the whole film has it.
+        # With what a play brings, of a wire for one frame what later ones do (`timeline/later.py`): the whole film has it.
         for h in (*scene._timeline_handles(), *scene.__dict__.get("_left_out", ())):
             if isinstance(node := getattr(h, "node", None), Node) and not any(n is node for n, _ in order):
                 order += [(n, parent + len(order) if parent >= 0 else parent) for n, parent in lighting.preorder(node)]
