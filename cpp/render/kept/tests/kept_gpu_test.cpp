@@ -129,52 +129,58 @@ TEST(LightFromKeys, TheSameBytesWhoeverDraws) {
   }
 }
 
-TEST(LightFromKeys, AsCloseToTheExactPictureAsAFramesOwnLight) {
-  constexpr std::uint32_t kWide = 640, kHigh = 360;
-  struct Of { const char* name; bool lamps, sky; };
-  for (const Of& of : {Of{"both", true, true}, Of{"lamps", true, false}, Of{"sky", false, true}}) {
-    auto workers = std::make_shared<source::SceneWorkers>(Film().open(of.lamps, of.sky));
-    ASSERT_TRUE(workers->scene);
-    gpu::DeviceOptions options = tk::options();
-    options.rays = true;
-    PLD_GPU_OPEN(dev, options);
-    if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    for (const bool film : {false, true}) {
-      std::vector<std::vector<std::uint8_t>> pictures[2];
-      const std::vector<std::int64_t> some{9, 14, 19, 22, 27, 30, 35, 41, 46, 53, 60};
-      for (const bool keys : {false, true}) {
-        auto& to = pictures[keys];
-        to.resize(some.size());
-        FramesAsk ask{.width = kWide, .height = kHigh, .steps = film ? 8u : 1u, .film = film};
-        ask.keys = keys, ask.deliver = [&](std::uint32_t at, std::span<const std::uint8_t> b) { to[at].assign(b.begin(), b.end()); };
-        const FramesMade made = make_frames(*dev, workers, some, ask);
-        ASSERT_EQ(made.failure, "");
-        if (keys) EXPECT_GE(made.read, some.size() - 2);
-      }
-      EXPECT_TRUE(tk::noErrors(*dev));
-      for (std::size_t k = 0; k < some.size(); ++k) {
-        const auto &a = pictures[0][k], &b = pictures[1][k];
-        ASSERT_EQ(a.size(), b.size());
-        std::size_t off = 0, far = 0;
-        double sum = 0;
-        for (std::size_t i = 0; i < a.size(); i += 4) {
-          int d = 0;
-          for (std::size_t c = 0; c < 3; ++c) d = std::max(d, std::abs(int(a[i + c]) - int(b[i + c])));
-          off += d > 3, far += d > 12, sum += d;
-        }
-        std::printf("[kept] %s, %s, frame %lld: %.3f codes apart, %zu pixels by over 3, %zu by over 12\n", of.name, film ? "blurred" : "sharp", (long long)some[k], sum / (kWide * kHigh), off, far);
-        EXPECT_LT(sum / (kWide * kHigh), .4) << some[k];
-        EXPECT_LT(far, kWide * kHigh / 1000) << some[k];
-        if (const char* to = std::getenv("PLD_KEPT_PICTURES"))
-          for (int which = 0; which < 2; ++which) {
-            std::ofstream f(std::string(to) + "/" + of.name + (film ? "-blurred-" : "-sharp-") + std::to_string(some[k]) + (which ? "-keys" : "") + ".ppm", std::ios::binary);
-            f << "P6\n" << kWide << " " << kHigh << "\n255\n";
-            for (std::size_t i = 0; i < a.size(); i += 4) f.write(reinterpret_cast<const char*>(&pictures[which][k][i]), 3);
-          }
-      }
+struct Of {
+  const char* name;
+  bool lamps, sky, film;
+};
+class CloseToOwnLight : public testing::TestWithParam<Of> {};
+TEST_P(CloseToOwnLight, APictureWithLightFromKeys) {
+  const char* size = std::getenv("PLD_KEPT_SIZE");  // of a slow device
+  const std::uint32_t wide = size ? std::uint32_t(std::atoi(size)) : 640, high = wide * 9 / 16;
+  const Of of = GetParam();
+  auto workers = std::make_shared<source::SceneWorkers>(Film().open(of.lamps, of.sky));
+  ASSERT_TRUE(workers->scene);
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  std::vector<std::vector<std::uint8_t>> pictures[2];
+  const std::vector<std::int64_t> some{9, 14, 19, 22, 27, 30, 35, 41, 46, 53, 60};
+  for (const bool keys : {false, true}) {
+    auto& to = pictures[keys];
+    to.resize(some.size());
+    FramesAsk ask{.width = wide, .height = high, .steps = of.film ? 8u : 1u, .film = of.film};
+    ask.keys = keys, ask.deliver = [&](std::uint32_t at, std::span<const std::uint8_t> b) { to[at].assign(b.begin(), b.end()); };
+    const FramesMade made = make_frames(*dev, workers, some, ask);
+    ASSERT_EQ(made.failure, "");
+    std::printf("[kept] %s: %.1f s, %u keys lit, %u views read, %u sky views\n", keys ? "from keys" : "its own", made.seconds, made.light_keys, made.read, made.key_lights);
+    if (keys) EXPECT_GE(made.read, some.size() - 2);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+  for (std::size_t k = 0; k < some.size(); ++k) {
+    const auto &a = pictures[0][k], &b = pictures[1][k];
+    ASSERT_EQ(a.size(), b.size());
+    std::size_t off = 0, far = 0;
+    double sum = 0;
+    for (std::size_t i = 0; i < a.size(); i += 4) {
+      int d = 0;
+      for (std::size_t c = 0; c < 3; ++c) d = std::max(d, std::abs(int(a[i + c]) - int(b[i + c])));
+      off += d > 3, far += d > 12, sum += d;
     }
+    std::printf("[kept] %s, %s, frame %lld: %.3f codes apart, %zu pixels by over 3, %zu by over 12\n", of.name, of.film ? "blurred" : "sharp", (long long)some[k], sum / (wide * high), off, far);
+    EXPECT_LT(sum / (wide * high), .4) << some[k];
+    EXPECT_LT(far, wide * high / 1000) << some[k];
+    if (const char* to = std::getenv("PLD_KEPT_PICTURES"))
+      for (int which = 0; which < 2; ++which) {
+        std::ofstream f(std::string(to) + "/" + of.name + (of.film ? "-blurred-" : "-sharp-") + std::to_string(some[k]) + (which ? "-keys" : "") + ".ppm", std::ios::binary);
+        f << "P6\n" << wide << " " << high << "\n255\n";
+        for (std::size_t i = 0; i < a.size(); i += 4) f.write(reinterpret_cast<const char*>(&pictures[which][k][i]), 3);
+      }
   }
 }
+INSTANTIATE_TEST_SUITE_P(LightFromKeys, CloseToOwnLight,
+                         testing::Values(Of{"lamps", true, false, false}, Of{"sky", false, true, false}, Of{"both", true, true, false}, Of{"lamps", true, false, true}, Of{"both", true, true, true}),
+                         [](const auto& of) { return std::string(of.param.name) + (of.param.film ? "_blurred" : "_sharp"); });
 
 }  // namespace
 }  // namespace palladion::render::kept::test
