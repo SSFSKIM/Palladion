@@ -1,0 +1,244 @@
+"""What hangs loose lands on something and lies there: a scarf over a head, hair on a shoulder, a rope's end on the floor.
+
+**Between two frames it goes in small steps** (`RATE` a second, so alike at any number of frames). In each its bones swing as `loose.swing` has them, and what has come
+into something is put out of it, with the rest of the chain, which keeps its length: so what lies on a head holds up what hangs from it, before and behind. As
+long as it lies on something it is `limp`: each place of it falls by its own weight, as a rope's does.
+
+**It lies on what is under it.** Of a limb it meets what faces up (`STEEP`): past that it goes on down, before the limb or behind it by the order in which the two
+are painted. What lay over a limb as it was drawn, a scarf before the chest, isn't held by it until it has been off it once.
+
+**It stays where it lies** (`rub`): where a bone first touches, that place of the limb and that place of the bone hold together, and only what pulls harder than it
+presses moves the one along the other. So it goes with a head that nods, and doesn't creep."""
+
+from __future__ import annotations
+
+import math
+from typing import NamedTuple, Sequence
+
+from palladion import expr as X
+
+from .loose import Swung, swing
+from .spring import Spring
+
+#: How many steps a second is cut into.
+RATE = 120
+#: How often in a step what touches and what keeps the bones' lengths have their turn.
+OFTEN = 8
+#: How far from straight up a limb's outside may face and still hold something, as its cosine: some 70 degrees.
+STEEP = .34
+#: How far a bone may be folded back on the one before it, as the cosine of what is between them: some 140 degrees.
+FOLD = -.77
+#: What is pressed together along itself by so much of its length gives way to a side by as much.
+GIVES = .01
+#: In how many seconds the bones of what lies come to go as fast as those beside them: cloth and rope don't rattle.
+EVENS = .08
+#: In how many seconds what comes to lie on something is limp, and what has left it goes by its springs again.
+SOON = .06
+#: What lies on something and turns no farther than this in a frame (radians, each bone) stands.
+RESTS = 2e-5
+
+
+class On(NamedTuple):
+    """Something to lie on, a capsule in the scene, at the frame before (`was`) and at this one (`now`): x, y, x, y of its two ends and how far it has turned. `r`: how thick it is
+    at them, with what lies on it. `steep`: `STEEP`, or -1 for what holds on all sides."""
+
+    was: tuple
+    now: tuple
+    r: tuple
+    steep: float = STEEP
+
+
+class Hangs(NamedTuple):
+    """How a chain hangs, each at the frame before and at this one: the place of its root in the scene, how far what carries it has turned, and how far from there the pose has each bone."""
+
+    root: tuple
+    carrier: tuple
+    lies: Sequence[tuple]
+
+
+#: How many numbers the state has of a bone: its swing (`loose.Swung`), then what it lies on, 1 for the first of these, with a bit above that for each that it has been off; where it is held on that, in
+#: the space of that; and how far along the bone.
+SWUNG, LIES = 7, 4
+
+
+def begins(turns: Sequence, places: Sequence[tuple]) -> tuple:
+    """The state of a chain that hangs at rest, `turns` of its bones and the `places` of their roots in the scene."""
+    return *(v for t, p in zip(turns, places) for v in (t, 0.0, t, *p, 0.0, 0.0)), *(-1.0, 0.0, 0.0, 0.0) * len(turns), 0.0
+
+
+def nearest(a, b, c, d, m) -> tuple:
+    """Where two straight lines, a to b and c to d, are nearest one another: how far along each. Where they run beside each other, the middle of the first."""
+    ux, uy, vx, vy, rx, ry = b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1], a[0] - c[0], a[1] - c[1]
+    uu, vv, uv, ur, vr = ux * ux + uy * uy + 1e-18, vx * vx + vy * vy + 1e-18, ux * vx + uy * vy, ux * rx + uy * ry, vx * rx + vy * ry
+    even = 1e-3 * uu * vv
+    s = m.clip((uv * vr - ur * vv + .5 * even) / (uu * vv - uv * uv + even), 0.0, 1.0)
+    f = m.clip((uv * s + vr) / vv, 0.0, 1.0)
+    return m.clip((uv * f - ur) / uu, 0.0, 1.0), f
+
+
+def _deep(a, b, on: tuple, r, m) -> tuple:
+    """How deep a bone from a to b is in a capsule, the way out, and how far along the bone."""
+    s, f = nearest(a, b, on[:2], on[2:4], m)
+    dx, dy = a[0] + s * (b[0] - a[0]) - on[0] - f * (on[2] - on[0]), a[1] + s * (b[1] - a[1]) - on[1] - f * (on[3] - on[1])
+    d = m.sqrt(dx * dx + dy * dy + 1e-18)
+    return r[0] + f * (r[1] - r[0]) - d, dx / d, dy / d, s
+
+
+def _far(a, b, m):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    return m.sqrt(dx * dx + dy * dy + 1e-18)
+
+
+def _chosen(which, among: Sequence[tuple], m) -> tuple:
+    """The `which`-th of these, 1 the first."""
+    out = among[0]
+    for j, one in enumerate(among[1:], 2):
+        out = tuple(m.where(m.eq(which, float(j)), v, o) for v, o in zip(one, out))
+    return out
+
+
+def step(bones: Sequence[tuple], how: Spring, hangs: Hangs, linear: tuple, tilt, ons: Sequence[On], state: Sequence, dt: float, elapsed, *,
+         rub: float, limp: float = 1.0, m=X) -> tuple:
+    """What a frame of `dt` seconds does to a chain, `bones` at rest, that may lie on `ons`: its `state` (`begins`) after it. `linear`, `tilt`: what takes a way in the
+    figure into the scene, and how far that turns. `rub`: how much of what presses holds; `limp`: how far what lies falls by its own weight."""
+    n, many = len(bones), max(1, round(RATE * dt))
+    h, sizes, bits = dt / many, [math.hypot(*b) for b in bones], len(ons) + 1
+    a_, b_, c_, d_ = linear
+    det = a_ * d_ - b_ * c_
+    outwards = lambda x, y: (a_ * x + c_ * y, b_ * x + d_ * y)  # noqa: E731
+    inwards = lambda x, y: ((d_ * x - c_ * y) / det, (a_ * y - b_ * x) / det)  # noqa: E731
+    w = 2 * math.pi * how.frequency
+    falls = w * w * sum(sizes) / n * m.sqrt(abs(det)) * h * h  # as fast as a bone of it swings
+    slows, soon, evens = math.exp(-2 * how.damping_ratio * w * h), 1 - math.exp(-h / SOON), 1 - math.exp(-h / EVENS)
+
+    def way(i: int, turn) -> tuple:
+        (x, y), co, si = bones[i], m.cos(turn), m.sin(turn)
+        return outwards(co * x - si * y, si * x + co * y)
+
+    def small(k, *st):
+        swung, held, lies = [st[SWUNG * i:SWUNG * (i + 1)] for i in range(n)], [st[SWUNG * n + LIES * i:SWUNG * n + LIES * (i + 1)] for i in range(n)], limp * st[-1]
+        between = lambda p, s=(k + 1) / many: p[0] + s * (p[1] - p[0])  # noqa: E731
+        root = tuple(map(between, hangs.root))
+        # As it swings by itself, and as it falls, each place of it from where it was.
+        carrier, places, free, ways = between(hangs.carrier), [root], [], []
+        x, y = (between(p, k / many) for p in hangs.root)
+        gx, gy = outwards(*swung[0][5:])
+        speeds = [s[1] for s in swung]
+        beside_it = [sum(near) / len(near) for i in range(n) if (near := speeds[max(i - 1, 0):i] + speeds[i + 1:i + 2] or speeds[:1])]
+        for i, b in enumerate(bones):
+            t, speed, to, *more = swung[i]
+            it = swing(i, b, how, h, places[-1], carrier, between(hangs.lies[i]), Swung(t, speed, to, tuple(more[:2]), tuple(more[2:])), inwards, tilt, elapsed - dt + (k + 1) * h, m)
+            v, was, then = way(i, it.turn), way(i, t), way(i, t + slows * (speed + evens * (beside_it[i] - speed)) * h)
+            x, y, gx, gy = x + was[0], y + was[1], gx + (then[0] - was[0]) / h, gy + (then[1] - was[1]) / h
+            swings = places[-1][0] + v[0], places[-1][1] + v[1]
+            places.append((swings[0] + lies * (x + gx * h - swings[0]), swings[1] + lies * (y + gy * h - falls - swings[1])))
+            free.append(it), ways.append(was)
+            carrier = it.turn
+        long = [_far((0.0, 0.0), way(i, it.turn), m) for i, it in enumerate(free)]
+        there = [tuple(map(between, zip(on.was, on.now))) for on in ons]
+        # What it touches, and by what it is held.
+        lying, holds, meets = [], [], []
+        for i in range(n):
+            code, px, py, along = held[i]
+            fresh, off = code < 0, m.floor(m.maximum(code, 0.0) / bits)
+            was_on, a, b = m.maximum(code, 0.0) - bits * off, places[i], places[i + 1]
+            most, best, now_off = 0.0, (0.0, 0.0, 1.0, .5), 0.0
+            for j, on in enumerate(ons):
+                deep, nx, ny, s = _deep(a, b, there[j], on.r, m)
+                up, held_by_it = ny >= on.steep, m.eq(was_on, j + 1.0)
+                was_off = m.eq(m.floor(off / 2 ** j) - 2 * m.floor(off / 2 ** (j + 1)), 1.0)
+                is_off = (deep <= 0) | was_off & up & ~fresh
+                meets.append(m.where(is_off, 1.0, 0.0))
+                now_off = now_off + meets[-1] * 2.0 ** j
+                # What held it goes on holding it while it touches; else what it is deepest in.
+                touches = is_off & up & (deep > m.where(held_by_it, -.02 * long[i], 0.0))
+                much = m.where(held_by_it, 1e6, deep)
+                better = touches & (much > most)
+                most, best = m.where(better, much, most), tuple(m.where(better, v, o) for v, o in zip((j + 1.0, nx, ny, s), best))
+            which, nx, ny, s = best
+            same = m.eq(which, was_on) & (which > 0)
+            x, y, _, _, turned = _chosen(which, there, m)  # where it was held, in the scene now; a new hold begins where it is
+            co, si, along = m.cos(turned), m.sin(turned), m.where(same, along, s)
+            at = tuple(p + along * (q - p) for p, q in zip(a, b))
+            hx, hy = m.where(same, x + co * px - si * py, at[0]), m.where(same, y + si * px + co * py, at[1])
+            holds += [which, -ny, nx, hx, hy, along]
+            lying.append((which, now_off, x, y, co, si))
+
+        # What the turns need of all this goes along with them, or each would work it out anew (`expr.loop`).
+        capsules = [v for t in there for v in t[:4]] + [v for on in ons for v in on.r]
+
+        def once(_, *q):
+            p, press, drag, more = [q[4 * n:4 * n + 2], *zip(q[:2 * n:2], q[1:2 * n:2])], list(q[2 * n:3 * n]), list(q[3 * n:4 * n]), q[4 * n + 2:]
+            size, more = more[:n], more[n:]
+            hold, more = [more[6 * i:6 * i + 6] for i in range(n)], more[6 * n:]
+            meet, more = more[:n * len(ons)], more[n * len(ons):]
+            body = [(more[4 * j:4 * j + 4], more[4 * len(ons) + 2 * j:4 * len(ons) + 2 * j + 2]) for j in range(len(ons))]
+
+            def move(i, s, x, y):
+                """Takes a place of a bone, `s` of its length on, by (x, y), each end as much as it has part in it; the root stays."""
+                wa, wb = (0.0 if i == 0 else 1 - s), s
+                k = 1 / (wa * (1 - s) + wb * s + 1e-6)
+                (ax, ay), (bx, by) = p[i], p[i + 1]
+                p[i], p[i + 1] = (ax + k * wa * x, ay + k * wa * y), (bx + k * wb * x, by + k * wb * y)
+
+            for i in range(n):
+                which, tx, ty, hx, hy, along = hold[i]
+                for j, on in enumerate(ons):
+                    deep, nx, ny, s = _deep(p[i], p[i + 1], *body[j], m)
+                    push = m.where((meet[i * len(ons) + j] > 0) & (ny >= on.steep), m.maximum(deep, 0.0), 0.0)
+                    move(i, s, push * nx, push * ny)
+                    press[i] = press[i] + m.where(m.eq(which, j + 1.0), push, 0.0)
+                (ax, ay), (bx, by) = p[i], p[i + 1]
+                off = (ax + along * (bx - ax) - hx) * tx + (ay + along * (by - ay) - hy) * ty
+                to = m.where(which > 0, m.clip(drag[i] - off, -rub * press[i], rub * press[i]), 0.0)
+                move(i, along, (to - drag[i]) * tx, (to - drag[i]) * ty)
+                drag[i] = to
+                (ax, ay), (bx, by) = p[i], p[i + 1]
+                k = (1 - size[i] / _far(p[i], p[i + 1], m)) / (1 if i == 0 else 2)
+                p[i + 1] = bx - k * (bx - ax), by - k * (by - ay)
+                if i:
+                    p[i] = ax + k * (bx - ax), ay + k * (by - ay)
+            for i in range(1, n):
+                (ax, ay), (bx, by), (cx, cy) = p[i - 1], p[i], p[i + 1]
+                g, one, two = _far(p[i - 1], p[i + 1], m), size[i - 1], size[i]
+                x, y = (cx - ax) / g, (cy - ay) / g
+                # What is pressed together along itself gives way to a side.
+                short = m.maximum(one - _far(p[i - 1], p[i], m), 0.0) + m.maximum(two - _far(p[i], p[i + 1], m), 0.0)
+                k = m.where(short > GIVES * two, GIVES * two, 0.0) * m.where(x * (by - ay) - y * (bx - ax) > -1e-6 * two, 1.0, -1.0)
+                p[i] = bx - k * y, by + k * x
+                # And folds back on itself so far and no farther.
+                k = more[-1] * .5 * m.maximum(m.sqrt(one * one + two * two + 2 * FOLD * one * two) - g, 0.0)
+                p[i + 1] = cx + k * x, cy + k * y
+                if i > 1:
+                    p[i - 1] = ax - k * x, ay - k * y
+            return (*(v for at in p[1:] for v in at), *press, *drag, *q[4 * n:])
+
+        got = m.loop(OFTEN, (*(v for q in places[1:] for v in q), *(0.0,) * (2 * n), *root, *long, *holds, *meets, *capsules, lies), once)
+        p = [root, *zip(got[:2 * n:2], got[1:2 * n:2])]
+        out, kept, on_something, rounds = [], [], 0.0, 0.0
+        for i in range(n):
+            it, (which, now_off, x, y, co, si), t = free[i], lying[i], swung[i][0]
+            fx, fy = inwards(*ways[i])
+
+            def turned(q):
+                gx, gy = inwards(q[i + 1][0] - q[i][0], q[i + 1][1] - q[i][1])
+                return m.arctan2(fx * gy - fy * gx, fx * gx + fy * gy)
+
+            by_itself, by_all = turned(places), turned(p)
+            speed = it.speed + lies * (by_itself / h - it.speed) + (by_all - by_itself) / h
+            to = it.to + rounds  # the same way, told by as many whole turns as the bone before it
+            rounds = -math.tau * m.floor((t + by_all - to) / math.tau + .5)
+            out += [t + by_all + rounds, speed, to, *it.was, *it.went]
+            press, drag, (_, _, _, hx, hy, along) = got[2 * n + i], got[3 * n + i], holds[6 * i:6 * i + 6]
+            slid = abs(drag) >= rub * press * (1 - 1e-9)
+            hx, hy = (m.where(slid, a + along * (b - a), v) for v, a, b in zip((hx, hy), p[i], p[i + 1]))
+            kept += [which + bits * now_off, co * (hx - x) + si * (hy - y), co * (hy - y) - si * (hx - x), along]
+            on_something = m.where(press > 0, 1.0, on_something)
+        return (*out, *kept, st[-1] + soon * (on_something - st[-1]))
+
+    after = m.loop(many, tuple(state), small)
+    # What stirs no more stands: a still frame is then one frame, kept. How far it is held goes on, so that nothing creeps by being let stand.
+    still = after[-1] > .5
+    for i in range(n):
+        still = still & (abs(after[SWUNG * i] - state[SWUNG * i]) < RESTS)
+    return tuple(m.where(still, was, now) for was, now in zip(state, after))
