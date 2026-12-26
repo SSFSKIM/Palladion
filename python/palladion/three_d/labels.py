@@ -374,7 +374,7 @@ class _Plan:
         """Gives the build the names of which the scene reaches something: `held`, the words by name's index."""
         rows = [r for r in self.rows if r._index in held]
         core = compiler.core
-        if core.timeline is None and not core._intervals:  # a still scene: what the build plans is a clip, which has a time
+        if core.timeline is None and not core.intervals():  # a still scene: what the build plans is a clip, which has a time
             core.timeline = core.beat(0, label="names", site=self.site)
         if self.camera.node.parent is None and not any(map(_in_space, core.root.children)):
             for p in (p for r in rows for p in r._places if p.at_rest is not None):
