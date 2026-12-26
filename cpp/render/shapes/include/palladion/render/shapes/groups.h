@@ -96,6 +96,11 @@ inline std::size_t shape_key(const scene::Shape& s, std::uint32_t value) {
   std::size_t key = value;
   const auto mix = [&](const void* at, std::size_t bytes) { key = key * 31 + std::hash<std::string_view>()({static_cast<const char*>(at), bytes}); };
   mix(s.mesh.bytes.data(), 32);
+  if (s.skinned()) {
+    mix(s.skin.bytes.data(), 32);
+    for (const auto& a : s.at) mix(s.bent[a.from]->data(), s.bent[a.from]->size() * sizeof(float)), mix(&a.share, sizeof a.share);
+    return key;
+  }
   for (const auto& a : s.at) mix(s.samples[a.from].bytes.data(), 32), mix(&a.share, sizeof a.share);
   return key;
 }
