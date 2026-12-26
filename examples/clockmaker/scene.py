@@ -43,7 +43,7 @@ def shown(light):
 NIGHT, GLOW = np.array((.020, .032, .085)), np.array((1.0, .52, .20))
 
 
-def lit(place, facing, strength=2.4):
+def lit(place, facing, strength=1.7):
     """The light at a place (x, y, z) of a surface that faces so: the night's, and the lamp's by its distance and slant."""
     to = LAMP - np.array(place, float)
     d = np.linalg.norm(to)
@@ -51,23 +51,23 @@ def lit(place, facing, strength=2.4):
     return NIGHT + GLOW * (1 - np.exp(-strength * slant / d ** 2))
 
 
-def shade(color, place, facing=None, strength=2.4):
+def shade(color, place, facing=None, strength=1.7):
     return shown(linear(color) * lit(place, facing, strength))
 
 
-def across(color, place, half, facing=(-.55, .1, -.83), strength=2.4):
+def across(color, place, half, facing=(-.55, .1, -.83), strength=1.7):
     """A thing `2 * half` wide at a place, lit on the side of the lamp and dark on the other, as a rounded thing is."""
     x, y, z = place
     ends = (np.array(facing), np.array((-.2, .1, -.97)), np.array((.75, 0, -.66)))
     return P.LinearGradient(*(shade(color, (x + s * half, y, z), n, strength) for s, n in zip((-1, 0, 1), ends)), direction=P.RIGHT)
 
 
-def light_on(middle, height, strength=2.4):
-    """The light on a surface, to lie over it: `middle` is the place nearest to the lamp, `height` how far that is. It is larger
-    than any surface here: cut both by one clip, for two edges at one outline would leave a rim of paint without light."""
+def light_on(middle, spread, peak):
+    """The light on a surface, to lie over it: `middle` is the place nearest to the lamp, where it is `peak`; a `spread` further
+    a quarter of that is left. It is larger than any surface here: cut both by one clip, for two edges at one outline would leave a rim of paint without light."""
     out = 9.0
-    r = out * np.linspace(0, 1, 15) ** 1.7
-    stops = {float(a / out): shown(NIGHT + GLOW * (1 - np.exp(-strength * height / (height ** 2 + a ** 2) ** 1.5))) for a in r}
+    r = out * np.linspace(0, 1, 22) ** 1.8
+    stops = {float(a / out): shown(NIGHT + GLOW * peak * (spread ** 2 / (spread ** 2 + a ** 2)) ** 2) for a in r}
     return P.Circle(out, fill_color=P.RadialGradient(stops), blend="multiply", **FLAT).move_to((*middle, 0))
 
 
@@ -172,8 +172,13 @@ def oil_lamp():
                     P.Polygon((-.1, .05, 0), (.1, .05, 0), (.03, .15, 0), (-.03, .15, 0), fill_color=brass, **FLAT),
                     P.Ellipse(width=.24, height=.17, fill_color=brass, **FLAT).move_to((0, .22, 0)),
                     box(-.05, .05, .29, .33, brass))
-    chimney = P.Union(P.Ellipse(width=.17, height=.24).move_to((0, .44, 0)), box(-.045, .045, .45, .72), inner_radius=.05,
-                      fill_color=P.LinearGradient(("#ffd9a0", .5), ("#ffb050", .1), ("#ffe8c0", .45), direction=P.RIGHT), **FLAT)
+    glass = P.Union(P.Ellipse(width=.17, height=.24).move_to((0, .44, 0)), P.Polygon((-.05, .45, 0), (.05, .45, 0), (.038, .7, 0), (-.038, .7, 0)), inner_radius=.06,
+                    fill_color=P.LinearGradient(("#ffe2b0", .55), ("#ffb050", .12), ("#ffb050", .05), ("#ffb050", .1), ("#fff0d0", .5), direction=P.RIGHT), **FLAT)
+    fade = box(-.12, .12, .3, .74, P.LinearGradient({0: ("#ffffff", .62), .4: ("#ffffff", .85), .8: P.WHITE}))
+    shine = [P.ArcBetweenPoints((-.062, .4, 0), (-.05, .52, 0), angle=-.5, stroke_width=2.2, stroke_color="#fff6e0", stroke_opacity=.8),
+             P.Line((-.029, .56, 0), (-.026, .68, 0), stroke_width=1.2, stroke_color="#fff6e0", stroke_opacity=.45)]
+    lip = P.Ellipse(width=.077, height=.02, stroke_color="#ffe6bc", stroke_width=1.3, stroke_opacity=.7).move_to((0, .7, 0))
+    chimney = P.VGroup(P.Layer(glass, mask=fade), *shine, lip)
     flicker = 1 + .06 * X.sin(9 * X.time()) + .04 * X.sin(23 * X.time() + 1)
     flame = P.Ellipse(width=.05, height=.15, fill_color=P.LinearGradient("#ffb040", "#fff0c0", "#ffd070"), **FLAT).move_to((0, .43, 0))
     flame.stretch(flicker, 1, about_point=(0, .36, 0)).set_brightness(9)
@@ -190,10 +195,13 @@ def cat(at):
     ink = dict(stroke_color=shade("#5a2c18", (x, .1, z), None, 4), stroke_width=1.8)
     eyes = [P.ArcBetweenPoints((a, .145, 0), (a + .05, .145, 0), angle=1.2, **ink) for a in (-.31, -.225)]
     stripes = [P.ArcBetweenPoints((a, .27 - .35 * abs(a - .06) ** 1.6, 0), (a + .04, .12, 0), angle=-.6, **{**ink, "stroke_width": 4, "stroke_opacity": .55}) for a in (0, .09, .18, .26)]
+    lit_back = P.Ellipse(width=.62, height=.3).move_to((.06, .15, 0))
+    moon = P.Difference(lit_back, lit_back.copy().shift((.012, -.034, 0)), fill_color="#8fb0ff", fill_opacity=.5, stroke_width=0).set_edge(.02).stretch(breath, 1, about_point=P.ORIGIN)
+    ear = P.Line((-.325, .295, 0), (-.262, .235, 0), stroke_width=1.6, stroke_color="#8fb0ff", stroke_opacity=.6)
     curl = .5 + .5 * X.sin(.9 * X.time())
     tail = P.CubicBezier((.34, .07, 0), (.2, -.02, 0), (-.05, .0, 0), (-.16, .05, 0), stroke_width=13, stroke_color=shade("#b87a48", (x, .1, z), None, 3))
     tip = P.Circle(.034, fill_color=shade("#e8c090", (x - .2, .1, z), None, 5), **FLAT).move_to((-.17, .05, 0)).shift((0, .012 * curl, 0))
-    return P.VGroup(body, *stripes, head, *eyes, tail, tip)
+    return P.VGroup(body, *stripes, moon, head, ear, *eyes, tail, tip)
 
 
 def shelf_things(x, y, z):
@@ -247,33 +255,43 @@ def build():
     panes = [(a + .04, b - .04, c + .04, d - .04) for a, b in ((WINDOW["left"], mid), (mid, WINDOW["right"])) for c, d in ((WINDOW["low"], half), (half, WINDOW["high"]))]
     moonlight = [P.Polygon(slant(a, c), slant(b, c), slant(b, d), slant(a, d), fill_color="#7f9ce8", fill_opacity=.34, stroke_width=0, blend="plus").set_edge(.07).lay_on(floor)
                  for a, b, c, d in panes]
-    lamplight = light_on(LAMP[[0, 2]], LAMP[1], 3).lay_on(floor)
+    lamplight = light_on(LAMP[[0, 2]], 2.0, .5).lay_on(floor)
     away = lambda x, z, y=BENCH["top"]: (LAMP[0] + (x - LAMP[0]) * LAMP[1] / (LAMP[1] - y), LAMP[2] + (z - LAMP[2]) * LAMP[1] / (LAMP[1] - y), 0)
     b = BENCH
     corners = [away(x, z) for x, z in ((b["left"], b["near"]), (b["right"], b["near"]), (b["right"], b["far"]), (b["left"], b["far"]))]
-    shadow = P.Polygon(*[(min(max(x, LEFT - 1), RIGHT), min(max(z, .4), BACK - .02), 0) for x, z, _ in corners], fill_color="#0c0a1c", fill_opacity=.72, stroke_width=0).set_edge(.3).lay_on(floor)
-    under_cat = P.Ellipse(width=1.0, height=.34, fill_color="#0c0614", fill_opacity=.7, stroke_width=0).set_edge(.16).move_to((1.1, 4.72, 0)).lay_on(floor)
-    under_clock = P.Ellipse(width=1.1, height=.4, fill_color="#0c0614", fill_opacity=.75, stroke_width=0).set_edge(.2).move_to((1.15, 7.2, 0)).lay_on(floor)
-    scene.add(floor, rug, lamplight, shadow, *moonlight, under_cat, under_clock)
+    shadow = P.Polygon(*[(min(max(x, LEFT - 1), RIGHT), min(max(z, .4), BACK - .02), 0) for x, z, _ in corners], fill_color="#080612", fill_opacity=.88, stroke_width=0).set_edge(.45).lay_on(floor)
+    def cast(x, z, wide, high, dark):
+        """The shadow on the boards of what stands at a place: away from the lamp, as long as the lamp is low, softer at its end."""
+        way = np.array((x, z)) - LAMP[[0, 2]]
+        long = np.linalg.norm(way) * min(high / max(LAMP[1] - high, .25), 1.2)
+        a, u = np.arctan2(way[1], way[0]), way / np.linalg.norm(way)
+        shape = P.Polygon((-.1, -wide / 2, 0), (long, -wide * .62, 0), (long + .1, 0, 0), (long, wide * .62, 0), (-.1, wide / 2, 0), fill_color="#080510", fill_opacity=dark, stroke_width=0)
+        return shape.rotate(a, about_point=P.ORIGIN).shift((x, z, 0)).set_edge([((x, z, 0), .06), ((x + u[0] * long, z + u[1] * long, 0), .4)]).lay_on(floor)
+
+    under_cat = [P.Ellipse(width=.72, height=.24, fill_color="#080510", fill_opacity=.8, stroke_width=0).set_edge(.1).move_to((1.12, 4.72, 0)).lay_on(floor), cast(1.05, 4.74, .5, .3, .72)]
+    under_clock = [cast(1.05, 7.2, .6, 1.0, .8)]
+    scene.add(floor, rug, lamplight, shadow, *under_cat, *under_clock, *moonlight)
 
     # The ceiling, and the walls.
     ceiling = P.VGroup(box(LEFT, RIGHT, .3, BACK, "#cdb890"), *(box(LEFT, RIGHT, z, z + .2, P.LinearGradient("#8a5a34", "#5a3820")) for z in np.arange(1.2, BACK, 1.25)))
-    scene.add(P.Layer(ceiling, light_on(LAMP[[0, 2]], TOP - LAMP[1], 1.5), clip=box(LEFT, RIGHT, .3, BACK)).lay_flat(above=TOP - EYE, near=.3))
+    scene.add(P.Layer(ceiling, light_on(LAMP[[0, 2]], 1.5, .3), clip=box(LEFT, RIGHT, .3, BACK)).lay_flat(above=TOP - EYE, near=.3))
     for x, turn in ((LEFT, 1), (RIGHT, -1)):  # drawn face on, along the room; the right one from the far end to us
         wall = paper(.4, BACK + .3, high=TOP + .06)
         things = [round_clock(r, c, h, m, z, y) for r, c, h, m, z, y in (
             (.2, "#a8642e", 10, 8, 4.7, 1.75), (.14, "#c89040", 3, 40, 5.35, 2.05), (.24, "#6e4426", 7, 25, 5.85, 1.55), (.13, "#b87840", 1, 15, 4.2, 2.15),
             (.17, "#8a5830", 5, 50, 6.7, 1.95))] if turn > 0 else [box(4.4, 5.5, 0, 2.15, "#8a5532"), box(4.5, 5.4, 0, 2.06, "#6c4026"), box(4.62, 5.28, 1.2, 1.9, "#7d4c2c"),
                                                                  box(4.62, 5.28, .25, 1.0, "#7d4c2c"), P.Circle(.035, fill_color="#e8b850", **FLAT).move_to((4.58, 1.08, 0)), *coat(3.75)]
-        light = light_on(LAMP[[2, 1]], abs(LAMP[0] - x), 2.6)
+        light = light_on(LAMP[[2, 1]], 1.9, .42 if turn > 0 else .035)
         side = P.Layer(wall, *things, light, clip=box(.4, BACK + .3, 0, TOP + .06))
         side.stand_on(floor, at=(x, (.7 + BACK) / 2), foot=((.7 + BACK) / 2, TOP / 2, 0), above=TOP / 2).rotate(90 * P.DEGREES, axis=P.UP)
         scene.add(side)
     hole = box(WINDOW["left"], WINDOW["right"], WINDOW["low"], WINDOW["high"])
     wall = paper(LEFT - .56, RIGHT + .56, high=TOP + .06)
-    light = light_on(LAMP[[0, 1]], BACK - LAMP[2], 3.6)
+    light = light_on(LAMP[[0, 1]], 2.1, .3)
     seen = P.Difference(box(LEFT - .56, RIGHT + .56, 0, TOP + .06), hole, fill_color=P.WHITE, **FLAT)
-    back = P.Layer(wall, light, clip=seen).stand_on(floor, at=(0, BACK), foot=P.ORIGIN, above=0)
+    behind = [box(.9, 1.62, 0, 2.38, "#080510", fill_opacity=.7).set_edge(.14)]  # the clock's shadow on the wall, and the shelves'
+    behind += [box(1.62, 3.0, y - .3, y - .02, P.LinearGradient(("#080510", .65), ("#080510", 0))) for y in (1.35, 1.9)]
+    back = P.Layer(wall, *behind, light, clip=seen).stand_on(floor, at=(0, BACK), foot=P.ORIGIN, above=0)
     timber = shade("#b98a5a", (mid, 1.6, BACK), None, 3)
     bars = [P.Difference(box(WINDOW["left"] - .09, WINDOW["right"] + .09, WINDOW["low"] - .09, WINDOW["high"] + .09), hole, fill_color=timber, **FLAT),
             box(mid - .025, mid + .025, WINDOW["low"], WINDOW["high"], timber), box(WINDOW["left"], WINDOW["right"], half - .025, half + .025, timber),
@@ -298,8 +316,9 @@ def build():
                     *(P.Line((-.29, y, 0), (-.18, y, 0), stroke_width=1, stroke_color="#6a5a4a") for y in np.arange(-.15, .16, .05))).rotate(.25).move_to((-.5, 3.14, 0))
     wheels = [wheel(r, n, c).move_to((x, z, 0)) for r, n, c, x, z in (
         (.13, 22, "#f0c060", -1.42, 3.02), (.08, 16, "#e8a848", -1.23, 2.93), (.06, 14, "#d8d0c0", -1.6, 3.2), (.1, 18, "#f4d080", -.32, 3.5), (.045, 12, "#d8c8b0", -.78, 2.92))]
+    cup_shadow = P.Ellipse(width=.3, height=.09, fill_color="#1a0c08", fill_opacity=.6, stroke_width=0).set_edge(.05).rotate(.5).move_to((-.4, 3.6, 0))
     foot_of_lamp = P.Ellipse(width=.36, height=.3, fill_color="#1a0c08", fill_opacity=.55, stroke_width=0).set_edge(.12).move_to((LAMP[0], LAMP[2], 0))
-    bench = P.Layer(top, plan, *wheels, light_on(LAMP[[0, 2]], .44, .5), foot_of_lamp, clip=box(b["left"], b["right"], b["near"], b["far"]))
+    bench = P.Layer(top, plan, *wheels, light_on(LAMP[[0, 2]], .95, .95), foot_of_lamp, cup_shadow, clip=box(b["left"], b["right"], b["near"], b["far"]))
     bench.lay_flat(below=EYE - b["top"], near=b["near"])
     front = P.VGroup(box(b["left"], b["right"], b["top"] - .13, b["top"], "#2c1a18"), box(b["left"], b["right"], b["top"] - .012, b["top"], "#c07a3c"), box(b["left"] + .06, b["left"] + .15, 0, b["top"], "#1e1216"),
                      box(b["right"] - .15, b["right"] - .06, 0, b["top"], "#1e1216")).stand_on(floor, at=(0, b["near"]), foot=P.ORIGIN, above=0)

@@ -83,8 +83,9 @@ def place_of(name):
 
 
 # -- the well ------------------------------------------------------------------------------------------
-def round_wall(square, file, size, radius, top, height, sides, far, brightness):
-    """A painting that goes round the well, on as many upright planes as it has sides; only those the camera can see."""
+def round_wall(square, files, size, radius, top, height, sides, far, brightness):
+    """A painting that goes round the well, on as many upright planes as it has sides; only those the camera can see. Several
+    files are drawings that come round, twelve a second."""
     wide, high = size
     out, edges = [], [round(wide * i / sides) for i in range(sides + 1)]
     for i in range(sides):
@@ -93,8 +94,11 @@ def round_wall(square, file, size, radius, top, height, sides, far, brightness):
             continue
         flat = radius * np.cos(P.PI / sides)
         x, z = WELL["x"] + flat * np.sin(a), WELL["z"] - flat * np.cos(a)
-        side = P.ImageMobject(str(ART / "well" / file), width=2.004 * radius * np.sin(P.PI / sides), crop=(edges[i], 0, edges[i + 1] - edges[i], high))
-        side.stretch_to_fit_height(height)
+        drawn = [P.ImageMobject(str(ART / "well" / file), width=2.004 * radius * np.sin(P.PI / sides), crop=(edges[i], 0, edges[i + 1] - edges[i], high))
+                  .stretch_to_fit_height(height) for file in files]
+        side = drawn[0]
+        if len(files) > 1:
+            side = P.Drawings(drawn).set(drawing=X.mod(X.floor(X.time() * 12 + .01), len(files)))
         side.set_brightness(brightness)
         out.append(side.stand_on(square, at=(x, z), foot=side.get_top(), above=top).rotate(a, axis=P.UP))
     return out
@@ -131,8 +135,8 @@ def build():
 
     # The well, from the inside out.
     lit = PLACES["well"]
-    inside = round_wall(square, "inner.png", (1950, 506), WELL["inner"], WELL["rim"], WELL["deep"], 48, True, lit["inner"])
-    outside = round_wall(square, "wall.png", (1950, 156), WELL["outer"], WELL["rim"], WELL["rim"], 48, False, lit["wall"])
+    inside = round_wall(square, [f"lit-{n:02d}.png" for n in range(16)], (1950, 506), WELL["inner"], WELL["rim"], WELL["deep"], 48, True, 2.4)
+    outside = round_wall(square, ["wall.png"], (1950, 156), WELL["outer"], WELL["rim"], WELL["rim"], 48, False, lit["wall"])
     ring = P.Annulus(inner_radius=WELL["inner"], outer_radius=WELL["outer"], fill_opacity=1, stroke_width=2.5, stroke_color="#2b1a14",
                      fill_color=P.ImagePaint(str(ART / "well" / "rim.png"), width=2 * WELL["outer"]))
     rim = ring.move_to((WELL["x"], WELL["z"], 0)).lay_flat(below=HOME.eye - WELL["rim"], near=WELL["z"] - WELL["outer"])
