@@ -32,6 +32,9 @@ from .lamp import Lamp, _linear
 #: How many times the light that a surface is drawn with it gives back: a drawing holds a patch of sun under white, where in a room it is
 #: many times too bright for the eye that sees the corner.
 FACTOR = 4.0
+#: How many times brighter than it is drawn what is a lamp shines at strength 1: a drawing has no more than white for a lit paper and for a neon
+#: tube alike, and with that alone a television would hardly be seen on the floor before it.
+SHINES = 16.0
 #: How much of the light the parts of a room send back that aren't drawn, where one of its walls is.
 CLOSED = .5
 #: Into how many ways a horizon of one colour is cut.
@@ -427,7 +430,7 @@ def _light(room: Room, lamps: tuple, pictures: dict, shown: dict, there: set) ->
             gives.append(_sky(lamp, room, numbers))
             continue
         sheet = room.sheet(_stands(lamp, shown, room), (_space_of(lamp, shown) or room.space).eye.rows)
-        gives.append(WideGiver("picture", (numbers.put(_much(lamp)),), pictures[id(lamp)], sheet))
+        gives.append(WideGiver("picture", (numbers.put(mul(SHINES, _much(lamp))),), pictures[id(lamp)], sheet))
     light = room.lights[key] = WideLight(numbers, gives, _stoppers(room, there), factor=factor, closed=room.closed)
     room.group.add(light)
     return light

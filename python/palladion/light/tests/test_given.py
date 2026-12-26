@@ -161,7 +161,7 @@ def test_a_picture_shines_from_where_it_is_said_to_stand(given) -> None:
         scene.add(lamp.picture, boy)
         light, = given(scene, boy)
         by, = light.gives
-        assert by.kind == "picture" and by.nodes == (lamp.picture.node,) and by.at == (1,) and number(light, 1) == lamp.strength.base and light.closed == 0
+        assert by.kind == "picture" and by.nodes == (lamp.picture.node,) and by.at == (1,) and number(light, 1) == 16 * lamp.strength.base and light.closed == 0
         plane = marks(by.stands)[0]
         assert plane == pytest.approx((0, 0, 1, -z)) and not light.stoppers
 

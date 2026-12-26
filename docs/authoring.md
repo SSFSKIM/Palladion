@@ -1077,20 +1077,20 @@ red, blue = (P.Rectangle(width=2.6, height=1.6, fill_color=c, **plain).move_to((
 blue.set_opacity(0)
 
 ground = P.Ground(-2.4, horizon=.9)
-night = P.Lamp(sky="#26304e")                                                # a little light from all round
-tv = P.Lamp(picture=P.VGroup(red, blue), away=ground.wall(-1.1), strength=5)   # what it shows, hanging on the wall
+night = P.Lamp(sky="#26304e")                                    # a little light from all round
+tv = P.Lamp(picture=P.VGroup(red, blue), away=ground.wall(-1.1))   # what it shows, hanging on the wall
 P.VGroup(wall, floor).set_light(tv, night, form={"#6a4a34": ground, "#6f6a72": ground.wall(-1.1)}, casts=boy)
 boy.set_light(tv, night)
 
 scene.add(wall, floor, red, blue, boy)
-scene.play(red.animate.set_opacity(0), blue.animate.set_opacity(1), run_time=2)   # the room turns blue with it
+scene.play(red.animate.set_opacity(0), blue.animate.set_opacity(1), run_time=2)   # the light on the floor and on him goes with it
 P.run(scene)
 ```
 
 - **How much a surface gives back:** `rug.set_light(gives=.3)`, 1 by itself, 0 for none, said of all of it or of a part, before or after it is lit; it may follow a value. More than 1 is a glow stronger than the light on it.
 - **How bright the rest of the room is:** where a wall is lit, the walls and the ceiling that aren't drawn send light back too. `P.Ground(-2.4, horizon=.9, closed=.8)` is a small white room, `closed=0` a stage with nothing round it, .5 a room by itself, and 0 a street or a field, where no wall is lit. It holds for the whole film.
 - **One ground is one room.** Take the same `ground` for all that is in it. Another `P.Ground(...)` is another room, and so is a copy of a room. Who isn't on it but is lit by one of its lamps is in it too.
-- **`P.Lamp(picture=screen)`** is what is drawn there, as it is at each moment: change, move and fade the drawing, and its light goes with it. Add the drawing to the scene as ever; what you never add shines unseen. `strength=` is how many times as bright as it is drawn it shines: a large screen does with 1 or 2, a small flame or a thin neon tube needs 5 to 20. It stands at the picture's own distance, or `front=2` before it, `front=ground.under(foot)` as far as that place, on the ground, `fire_light.stand_on(ground)`, or in a wall, `away=ground.wall(-1.1)`.
+- **`P.Lamp(picture=screen)`** is what is drawn there, as it is at each moment: change, move and fade the drawing, and its light goes with it. Add the drawing to the scene as ever; what you never add shines unseen. It shines as what glows does, many times brighter than it can be drawn: `strength=1` does for a screen or a fire in a dark room, a thin neon tube needs 2 to 5. It stands at the picture's own distance, or `front=2` before it, `front=ground.under(foot)` as far as that place, on the ground, `fire_light.stand_on(ground)`, or in a wall, `away=ground.wall(-1.1)`.
 - **`P.Lamp(sky=("#c9d6e6", "#8f9aa6"))`** is a grey day, one colour from above and one from the horizon; `sky="#26304e"` one for both. By ways it is an evening: `sky=[(P.UP, "#5a78b8"), (P.LEFT, "#ff9a5a")]`, mixed between them. It gives a figure a soft form without any other lamp, with or without a ground, and what stands on the ground, named by `casts=`, gets its dark foot.
 - Such light has no border: it brightens the shade, in the thing's own colour, and the light of the other lamps lies over it. So a sun stays the light that counts, wherever you name it, and `edge=` and `torn=` do nothing to a sky.
 

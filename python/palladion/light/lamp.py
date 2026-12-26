@@ -90,7 +90,7 @@ _NOT_OF = {
         "direction": "what is drawn shines to all sides from where it stands: front= says how far before the picture, away=ground.wall(...) in what",
         "size": "a lamp that is a picture is as large as that is drawn. A panel that shows a picture to solids is not built yet; for drawings leave size= out",
         "aim": "what is drawn shines alike to all sides, and at nothing in particular",
-        "color": "a lamp that is a picture has the picture's colours: change those, and strength= says how many times as bright it is",
+        "color": "a lamp that is a picture has the picture's colours: change those, and strength= says how much it shines",
         "reach": "how far the light of a picture goes follows from how large it is drawn: strength= makes it stronger",
         "angular_size": "a lamp that is a picture is as large as that is drawn",
         "power": f"a lamp that is a picture {_WIDE_ALONE}", "illuminance": f"a lamp that is a picture {_WIDE_ALONE}",
@@ -151,7 +151,7 @@ class Lamp(Dot):
     lux says it in units.
 
     `P.Lamp(picture=screen)` is what is drawn there: a television, a neon sign, a fire, a lit window shines on the drawings it is given to by
-    its colours, its size and its place, as they are at each moment, `strength` times as bright as it is drawn. It stands `front` before the picture,
+    its colours, its size and its place, as they are at each moment, and many times brighter than it is drawn, as what glows is: `strength=1` does for a screen in a dark room. It stands `front` before the picture,
     0 unless you say, on the ground it is said to `stand_on`, or in a surface, `away=ground.wall(-1.1)`. It is the drawing itself and no copy: move and fade
     that, and add it to the scene; what is never on the scene shines unseen.
 
@@ -263,7 +263,7 @@ class Lamp(Dot):
             raise ValueError(f"{' and '.join(f'{u}=' for u in two)} each say how strong a lamp is: say one of them")
 
     # -- its words ---------------------------------------------------------------------------------------------------------
-    strength = _word("strength", "How strong it is, 1 a well exposed picture: a tracker. None where its light was said in units.")
+    strength = _word("strength", "How strong it is, 1 a well exposed picture, or what a screen gives to a dark room: a tracker. None where its light was said in units.")
     power = _word("power", "A panel's light in lumens, a tracker, where it was said so; else None.")
     illuminance = _word("illuminance", "In lux what it gives a surface that faces it, a panel at what it is aimed at: a tracker, where it was "
                                        "said so; else None.")
