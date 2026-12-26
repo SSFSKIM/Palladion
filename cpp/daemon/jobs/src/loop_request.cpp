@@ -132,7 +132,7 @@ LoopGpu& loop_gpu() {
 
 }  // namespace
 
-bool loop_traces_rays(const std::filesystem::path& cache_root) {
+bool loop_traces_rays() {
   try {
     return loop_gpu().device->facts().rays.enabled;
   } catch (const JobError&) {  // no device: the present renderer draws, or says why not
@@ -398,7 +398,7 @@ T& timed(Laps* laps, const char* part, T& made) {
 
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
                          bool draws_3d)
-    : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what), settings(settings),
+    : q(request), job(name), g(timed(laps, "device", loop_gpu())), in(g.presence, what), settings(settings),
       how(blur_of(*g.device, what, settings)), samples(light_samples(settings)),
       drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views, false, samples != 0))),
       laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {

@@ -180,7 +180,7 @@ dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& e
                                  const std::optional<dl::FrameCache>& cache);
 void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d);
 /// Whether the frame loop's device traces rays, which is what it draws lamps' shadows with. Opens the device.
-bool loop_traces_rays(const std::filesystem::path& cache_root);
+bool loop_traces_rays();
 struct PackageFacts;  // frame_keys.h
 /// A warning where a package's lamps cast shadows and its pictures show none.
 void tell_shadows(const JobRequest&, const PackageFacts&, bool by_the_loop, ir::Diagnostics&);
