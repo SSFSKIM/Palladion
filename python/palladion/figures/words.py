@@ -212,10 +212,10 @@ class SolidControls(Controls):
 
     def names(self):
         n = self.numbers["face"]
-        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, *(k for k in n if " " not in k), *SIDED, "look"]
+        return [*self.whole["face"], *self.pairs, *self.drawings, *BODY, *(f"{s} shoulder" for s in SIDES), *(f"{s} elbow" for s in SIDES), *self.feet, *self.more, *(f"{f.split(' ')[0]} knee" for f in self.feet), *self.words, *["gaze"] * self.sees, "startled", *(k for k in n if " " not in k), *SIDED, "look"]
 
     def named(self, name):
-        if name in ("face", "gaze"):
+        if name in ("face", "gaze", "startled"):
             return (*self.parts["face"], "face") if name == "face" else (name,)
         if name in self.pairs or name in self.drawings:
             return self.pairs.get(name, (name,))
@@ -267,6 +267,8 @@ class SolidControls(Controls):
                 out["head", name] = number(name, v)
             elif name == "gaze":
                 out["gaze", "at"] = self._gaze(v if says.get("blink") is not False else {**(v if isinstance(v, Mapping) else {"at": v}), "blink": False})
+            elif name == "startled":  # no state but something that happens, at the pose's moment (`looks.startled`)
+                out["gaze", "startled"] = number(name, v)
             elif name in self.limbs or name == "hands":
                 for h in self.pairs.get(name, (name,)):
                     out |= self._limb(h, v, number)

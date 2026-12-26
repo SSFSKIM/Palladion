@@ -71,6 +71,11 @@ def shown_base(value):
     return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
 
 
+def lamp_of(m) -> bool | None:
+    """Of a handle on a light, whether that stands somewhere, as a panel does and a sun or a fill doesn't; None of anything else."""
+    return m.node.size is not None if type(m.node).__name__ == "Light" else None
+
+
 class Mobject(Placement, StyleMixin, EffectsMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
@@ -168,6 +173,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin):
 
     # -- the four primitives (Z4) ------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:
+        if (lit := lamp_of(self)) is not None:  # nobody sees a lamp: of a panel a group's box has the place, and of a sun, which is nowhere, nothing
+            from .frame import map_points
+
+            return map_points(self.node, np.zeros((1, 3)), None) if lit else []
         raise TypeError(f"{type(self).__name__} wraps a {self.node.type_name} node whose extent is the build's: "
                         "Python cannot read it")
 

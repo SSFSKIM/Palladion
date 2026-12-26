@@ -33,7 +33,7 @@ from palladion.timeline.stepped import Stepped
 
 from . import grasp, holding, lamps, record
 from . import turns as T
-from .figure import OVERLAP, WITHIN, Gazes, breathes, calmed, darting, darts, not_wide, shifts, speaks, spoken, sways, turned, went
+from .figure import OVERLAP, STAYS_IN, WITHIN, Gazes, breathes, calmed, darting, darts, not_wide, shifts, speaks, spoken, startled, sways, turned, went
 from .figure import Figure as Plain
 from .words import Follows, Goal, look_anew
 
@@ -116,7 +116,8 @@ class _Looking:
         looks_ = gazes.timed[1:]
         ends = [x for L in looks_ for x in (L.begins, L.ends)] + [x for b in blinks for x in (b - .075, b, b + .205)]
         self.times = np.unique([0.0, *(max(x, 1e-3) for x in ends)])
-        self.values = self(self.times)
+        on = control != _LIDS and control[1][0] == "stays"  # a head that goes on coming round after its look, for as long as the act lasts
+        self.values = self(np.append(self.times, self.times[-1] + STAYS_IN) if on else self.times)
 
     def __call__(self, t):
         if self.control == _LIDS:
@@ -135,6 +136,19 @@ class _Looking:
 _LIDS = ("gaze", "down")
 #: What a part's twins are called (`Figure._part`).
 _STILL = {False: "", "looks": ", but for looks", True: ", still"}
+
+
+class _Startled:
+    """How far a part of it has given way through an act to what startles it (`looks.startled`), as `pose.Way` has a control's."""
+
+    def __init__(self, starts, control):
+        self.starts, self.control = starts, control
+        _, there, stays, back = looks.STARTLED[control[1][1]]
+        self.times = np.unique([0.0, *(max(at + x, 0.0) for at, _ in starts for x in (there, stays, back))])
+        self.values = self(self.times)
+
+    def __call__(self, t):
+        return startled(self.starts, t)[self.control]
 
 
 class _Me:
@@ -408,7 +422,7 @@ class Figure(Posable, SpaceHandle):
             start = self._starts([Pose(plain[0.0], self._controls)])
             steps = self._through_hands(plain, takes, start, lambda keys: self.plain.ways(keys, start))
         says = plain[0.0]
-        look = says.pop(("gaze", "at"), None)
+        look, _ = says.pop(("gaze", "at"), None), says.pop(("gaze", "startled"), None)
         keys = {0.0: Pose(says, self._controls)}
         has = {h for h in self._in_hands(said)} - {h for _, h, of in takes if of is None} | {h for _, h, of in takes if of is not None}
         self.plain.on_goals(keys, Pose({**self.plain.stands, **dict.fromkeys(said, 0.0)}, self._controls), lambda hand, t: hand in has)
@@ -461,7 +475,7 @@ class Figure(Posable, SpaceHandle):
     # -- an act of it ------------------------------------------------------------------------
     def _starts(self, poses) -> Pose:
         takes = [holding.holding(c[1][1].of) for p in poses for c in p if isinstance(c[1], tuple) and c[1][0] == "holds" and c[1][1] is not None]
-        controls = (c for p in poses for c in p if c != ("gaze", "at") and not (isinstance(c[1], tuple) and c[1][0] == "holds"))
+        controls = (c for p in poses for c in p if c not in (("gaze", "at"), ("gaze", "startled")) and not (isinstance(c[1], tuple) and c[1][0] == "holds"))
         return self._pose_of(dict.fromkeys([*self.plain.stands, *controls, *self._all_said(), *(("holds", (of, *k)) for of in takes for k in of.values)]))
 
     def _elsewhere(self, start: Pose, poses) -> Pose | None:
@@ -475,12 +489,15 @@ class Figure(Posable, SpaceHandle):
         for t, says in plain.items():
             if ("gaze", "at") in says:
                 seen.append((float(t), says.pop(("gaze", "at"))))
+        starts = [(float(t), much) for t, says in plain.items() if (much := says.pop(("gaze", "startled"), 0.0))]
+        blinks = (*blinks, *(at + looks.STARTLED_LIDS for at, much in starts if much > .1))
+        seen = [(t, (g, head, b and not any(0 <= t - at < .8 for at, _ in starts))) for t, (g, head, b) in seen]  # its lids have just been down
         stops, has = [t for t, _, _ in takes], self._in_hands(start, when)
         laden = lambda hand, t: next((of is not None for at, h, of in reversed(takes) if h == hand and at <= t + 1e-6), hand in has)  # noqa: E731
         through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=self._kept_off(), laden=laden)  # noqa: E731
         self._fits(plain, takes, start, through, overlap, when)
         steps = self._through_hands(plain, takes, start, through, overlap, when) if takes or has else {}
-        ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps
+        ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps | {c: _Startled(starts, c) for c in startled(starts, 0.0)}
         if not seen and not blinks:
             return ways
         now_at = {w: v for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and v > .5}
@@ -508,7 +525,7 @@ class Figure(Posable, SpaceHandle):
         return {"when": holding.When()}
 
     def _value_of(self, way, t):
-        return way.at(t) if isinstance(way, _Steps) else way(t) if isinstance(way, _Looking) else went(way, t)
+        return way.at(t) if isinstance(way, _Steps) else way(t) if isinstance(way, (_Looking, _Startled)) else went(way, t)
 
     # What its hands take, carry and put down (`holding.py`).
     def _takes_apart(self, keys) -> tuple:

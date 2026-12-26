@@ -247,6 +247,20 @@ def test_who_sits_down_has_weight(file):  # noqa: F811
     assert hand[1, 1] < hip[1, 1] - .1 and hand[1, 2] > hip[1, 2] and np.allclose(hand[0], hand[2], atol=1e-6)
 
 
+def test_who_rises_draws_a_foot_back_before_it_leans(file):  # noqa: F811
+    F = Figure(file)
+    A = F.act({0: {"hips": {"at": (0, .3956, .5)}}, (2, 3): {"hips": {"at": None}}}, alive=0, seconds=5)
+    t = np.linspace(0, 5, 251)
+    S = A.state(t)
+    feet = [S.matrix(F.card.side(F.card.body["foot"], s))[:, :3, 3] for s in ("left", "right")]
+    goes, stays = sorted(feet, key=lambda p: -np.ptp(p[:, 1]))
+    at = lambda s: int(round(s * 50))  # noqa: E731
+    assert goes[at(1.95), 1] - goes[at(1.3), 1] > .08 > .04 > np.ptp(stays[:, 1])
+    assert goes[:, 2].max() > goes[0, 2] + .015 and np.allclose(goes[-1], goes[0], atol=1e-3)
+    bows = A.ways["hips", ("bows",)]
+    assert bows(1.99) < .01
+
+
 def test_who_has_its_back_to_a_seat_steps_back_to_it(file):  # noqa: F811
     s, girl, stool = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Box(.3, .3, .45).move_to((.02, .75, .225))
     s.add(girl, stool)

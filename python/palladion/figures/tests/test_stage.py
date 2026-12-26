@@ -46,6 +46,39 @@ def test_an_act_in_a_scene_is_the_plain_one(file, pld_ir, tmp_path):  # noqa: F8
     assert len(parts) == 3 and np.ptp(spots(rows, girl, "right hand"), axis=0).max() > .2
 
 
+def test_what_startles_it_in_a_scene_does_so_as_plainly(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False)
+    s.add(girl)
+    girl["head"], girl["hips"], girl["right hand"]
+    poses = {.3: {"startled": .9}, .7: {"gaze": (-1.5, -1, 1.2)}}
+    play = P.Act(girl, poses)
+    s.play(play)
+    s.wait(.2)
+    rows, act = values(s, tmp_path, pld_ir), girl.act(poses, alive=0)
+    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS), 1) * play.seconds)
+    for name in ("head", "hips", "right hand"):
+        bone, M = girl._goes_with(name)
+        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 2e-6
+    assert play.seconds > 1.6  # until it has passed; and meanwhile the head goes on coming round to what it looks at
+
+
+def test_a_lantern_with_a_lamp_in_it_is_a_thing_like_any_other(file, pld_ir, tmp_path):  # noqa: F811
+    """A light in a group makes that no larger, wherever it is read: at the script's line and in the film."""
+    from palladion.core import Light
+
+    def rows(*lights):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        lantern = P.Group(P.Box(.08, .08, .12), *map(P.Mobject, lights)).move_to((-.3, -.3, 1.1))
+        assert np.allclose(lantern.get_center(), (-.3, -.3, 1.1)) and np.allclose(lantern.get_top(), (-.3, -.26, 1.1))
+        s.add(girl, lantern)
+        girl["right hand"]
+        s.play(P.Act(girl, {.5: {"right hand": {"at": lantern, "holds": lantern}}, 1.0: {"right hand": {"at": (-.2, -.35, 1.3)}}}))
+        return spots(values(s, tmp_path, pld_ir), girl, "right hand")
+
+    lamp = Light(kind="rectangle", size=(.05, .05)).aim((0, 1, 0), illuminance=8)
+    assert np.allclose(rows(lamp, Light(kind="fill")), rows(), atol=1e-6)
+
+
 def test_it_goes_on_from_where_it_is_wherever_it_stands(file, pld_ir, tmp_path):  # noqa: F811
     """Two acts and a line, of a figure that is moved, turned and made larger, whose hand stays on a thing that moves."""
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)

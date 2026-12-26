@@ -144,6 +144,19 @@ def test_eyes_wide_with_surprise_stay_open(figure):
     assert lids(figure.act({0: {"eyes": {"wide": 1}}}, seconds=30, blinks=(4.5,))) > .9  # one that is asked for comes
 
 
+def test_a_start_goes_through_the_body_before_the_eyes_know_where_to_look(figure):
+    """Lids first, then head and shoulders, then the trunk, whose knees give, and it passes by itself."""
+    starts, stands = (figure.act({0: {}, **p}, alive=0, seconds=4) for p in ({1.0: {"startled": 1}, 1.4: {"gaze": (2, -1, 1.6)}}, {1.4: {"gaze": (2, -1, 1.6)}}))
+    t = np.linspace(0, 4, 401)
+    by = lambda bone: np.linalg.norm(starts.state(t).matrix(bone)[:, :3, 3] - stands.state(t).matrix(bone)[:, :3, 3], axis=1)  # noqa: E731
+    head, hips, hand = by("head"), by("hips"), by("rightHand")
+    first = [t[np.argmax(x > .15 * x.max())] for x in (starts.inputs(t)["face", ("number", "blink")], head, hips)]
+    assert 1.0 < first[0] < first[1] < first[2] < 1.2 and head.max() > .03 and .02 < hips.max() < .05 and hand.max() > .05
+    assert max(x[t < 1.0].max() for x in (head, hips, hand)) < 1e-9 and max(x[-50:].max() for x in (head, hips, hand)) < 1e-3
+    lids = starts.inputs(t)["gaze", "down"]
+    assert lids.max() < 1e-9  # and doesn't blink a second time as it looks
+
+
 def test_a_body_goes_after_a_hand_and_sits_where_it_is_put(figure):
     chest = lambda p: figure.state(p).matrix("chest")[0, :3, :3]  # noqa: E731
     near, far = ({"right hand": {"at": at, "with": "wrist"}} for at in ((-.2, -.2, 1.25), (-.2, -.52, 1.45)))

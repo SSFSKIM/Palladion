@@ -123,3 +123,19 @@ def breath(t, seed: int, every: float = 3.9):
     rng = np.random.default_rng(seed)
     p = 2 * math.pi * (t / every + float(rng.uniform(0, 1))) + .35 * sway(t, seed + 1)
     return .5 - .5 * np.cos(p + .45 * np.sin(p))
+
+
+#: What gives way when somebody is startled, and when: from how many seconds after the noise until when it goes, how long it stays so, and when it has come back.
+STARTLED = {"neck": (.04, .13, .34, .95), "trunk": (.07, .20, .40, 1.15), "hands": (.09, .25, .50, 1.35)}
+
+
+def startled(t, at) -> dict:
+    """How far each part of `STARTLED` has given way to a noise at `at`: the neck first, the hands last, and all of it before the eyes know where to look."""
+    out = {}
+    for part, (goes, there, stays, back) in STARTLED.items():
+        out[part] = smooth((t - at - goes) / (there - goes)) * (1 - lands((t - at - stays) / (back - stays)))
+    return out
+
+
+#: When the lids are down by it, in seconds after the noise: before anything else has moved.
+STARTLED_LIDS = .10
