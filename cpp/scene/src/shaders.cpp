@@ -54,7 +54,6 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     for (const auto& r : e.container->resources) p->resources.push_back(r.hash);
     return at = std::move(p);
   };
-  const auto place = [&](std::uint32_t node) { return std::uint32_t(std::find(nodes.begin(), nodes.end(), node) - nodes.begin()); };
   std::map<std::uint32_t, std::uint32_t> lamps;  // the scene's lamps, counted from 1
   for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i)
     if (const S::Light* l = comp.nodes()->Get(i)->kind_as_Light(); l && ir::is_lamp(l->kind())) lamps.emplace(i, std::uint32_t(lamps.size() + 1));
