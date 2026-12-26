@@ -89,8 +89,10 @@ def hand_over(scene, camera) -> None:
         for h in (*scene._timeline_handles(), *scene.__dict__.get("_left_out", ())):
             if isinstance(node := getattr(h, "node", None), Node) and not any(n is node for n, _ in order):
                 order += [(n, parent + len(order) if parent >= 0 else parent) for n, parent in lighting.preorder(node)]
-        if lighting.is_a_picture(order):
-            core.lit_finish = finish.of_name(finish.OF_A_LIT_SCENE, "")
+        if lighting.is_a_picture(order, None if camera is None else camera.node, core.frame_size):
+            core.lit_finish = dict(finish.of_name(finish.OF_A_LIT_SCENE, ""))
+            if lighting.on_a_pale_page(order, core.background):  # there darker corners look like dirt
+                core.lit_finish.pop("vignette", None)
     if said:
         said.write(core, camera._own_moves())
     if core.lit_finish and core.finish is None or core.film_finish:

@@ -114,11 +114,61 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) ->
     return out
 
 
-def is_a_picture(order: list[tuple[N.Node, int]]) -> bool:
+def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:
     """Whether the scene of `order` is a picture of lit things, as almost every scene is that light falls on: such a one gets a
     film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
-    `clean_mathematics`. Asked once, of the whole scene, before any of it is drawn."""
-    return any(_lit_solids(order)) and not clean_mathematics(order)
+    `clean_mathematics`; nor a page whose solids are seen in a view alone (`P.View`), by the scene's `camera` and its `frame`. Asked
+    once, of the whole scene, before any of it is drawn."""
+    if not any(_lit_solids(order)) or clean_mathematics(order):
+        return False
+    return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
+
+
+def on_a_pale_page(order: list[tuple[N.Node, int]], background: tuple[float, float, float]) -> bool:
+    """Whether what is lit stands before a bare page that is nearly white, and not in a place: no ground, no sky."""
+    r, g, b = background
+    return .2126 * r + .7152 * g + .0722 * b > .5 and _floor(_placed(order, _lit_solids(order))) is None and not any(
+        isinstance(n, N.Light) and (n.light_kind == fb.LightKind.Sky or n.picture is not None) for n, _ in order)
+
+
+def _in_the_frame(order: list[tuple[N.Node, int]], camera: N.Node | None, frame: tuple[float, float]) -> bool:
+    """Whether the scene's own camera, as the scene starts, has something lit before it, and no page over that: a filled rectangle as
+    large as the frame, under a view. Where the authored values don't tell, it hasn't."""
+    start, places, eye, page = _Start(), [], None, False
+    for n, parent in order:
+        try:
+            places.append(start.placed(n) if parent < 0 else places[parent] @ start.placed(n))
+        except (_Unknown, RecursionError, TypeError):
+            places.append(None)
+        place = places[-1]
+        if "seeing" in vars(n) and page:
+            return False
+        if isinstance(n, N.Camera) and eye is None and camera in (None, n):
+            eye = n, place
+        elif isinstance(n, N.Path) and n.embedding != fb.Embedding.PlanarInWorld and place is not None and _filled(start, n):
+            points = n.points.reshape(-1, 2) @ place[:2, :2].T + place[:2, 3]
+            page = page or all((points * corner >= np.array(frame) * (.5 - 1e-6)).all(axis=1).any() for corner in ((1, 1), (1, -1), (-1, 1), (-1, -1)))
+    if eye is None or eye[1] is None or not abs(np.linalg.det(eye[1])) > 1e-12:
+        return False
+    flat, into = eye[0].projection == fb.Projection.Orthographic, np.linalg.inv(eye[1])
+    try:
+        tall = start.component(eye[0], N.P.OrthoHeight, 0) / 2 if flat else math.tan(start.component(eye[0], N.P.VerticalFov, 0) / 2)
+    except _Unknown:
+        return False
+    for _, points in _placed(order, _lit_solids(order)):
+        x, y, z = (points @ into[:3, :3].T + into[:3, 3]).T
+        up = tall if flat else -z * tall
+        across = up * frame[0] / frame[1]
+        if not any(beyond.all() for beyond in (z >= 0, x > across, x < -across, y > up, y < -up)):
+            return True
+    return False
+
+
+def _filled(start: _Start, n: N.Path) -> bool:
+    try:
+        return n.fill_paint is None and start.component(n, N.P.FillOpacity, 0) * start.component(n, N.P.Opacity, 0) > .99
+    except _Unknown:
+        return False
 
 
 def clean_mathematics(order: list[tuple[N.Node, int]]) -> bool:
