@@ -23,7 +23,7 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
+inline constexpr std::uint32_t kMaxLights = 8;  // of the lamps in a step's own record, which engine.view3d draws by; engine.lit3d has all
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
@@ -39,7 +39,7 @@ inline constexpr std::uint32_t kImageKindsFrom = 2, kFirstImageFrom = 14;
 // Of a look's meta[1]: the surface is in light's way.
 inline constexpr std::uint32_t kCasts = 2;
 inline bool says_more(const scene::Draw3& d) {
-  return d.lines || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
+  return d.lines || d.layers || d.vertex_colors || (d.color_by && d.color_by->value > schema::SurfaceValue::Z) ||
          (!d.maps.empty() && d.maps.back().kind > schema::SurfaceMapKind::Cut);  // in the order of their kinds
 }
 static_assert(LOOK_SHOWN == kFlagDisplay && LOOK_SAYS_MORE == kFlagMore && LOOK_COLOUR_IMAGE == 1u << kImageKindsFrom << std::uint32_t(schema::SurfaceMapKind::Color) &&
@@ -93,12 +93,21 @@ std::array<float, 2> raster_depth(const scene::CameraStep&);
 /// How long one of the camera's own units, which its near and far are in, is along its axis in the scene's.
 double unit_ahead(const scene::CameraStep&);
 
-// The light from all round at a step, pre-exposed, and the fill's lean (ir::FillValue): lit.slang's. The fourth of each is 0, but of the fill
-// how far off, in metres, things take from it (scene::Around::reach).
+// The light from all round at a step, pre-exposed, and what the surfaces send on (ir::SentValue): lamps_of.slang's. All floats: add_mean_light.
+// The fourth of `overhead`: how many places there are; and of `fill` how far off, in metres, things take from it (scene::Around::reach).
 struct AroundLight {
-  float overhead[4], horizon[4], ground[4], fill[4], lean[4];
+  float overhead[4], horizon[4], ground[4], fill[4];
+  float middle[4], finer[4], first[4], slabs[4];      // lamps_of.slang has the slab of a point
+  std::uint64_t near[3][ir::kSentSlabs];              // which places reach into a slab
+  float at[ir::kMostSentPlaces][4];                   // where, view-relative; 1 over the square of how far one counts
+  float place[ir::kMostSentPlaces][16];               // four numbers a colour; the fifth of each colour, 0
 };
-static_assert(sizeof(AroundLight) == 80);
+// What is mirrored of it, where that is another light than the matte parts get: around_light.slang's. `sent` and `along`, by axis: of
+// what the surfaces send on, for who darkens nothing (ir::OpenLight).
+struct GlintLight {
+  float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
+};
+static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 80 * ir::kMostSentPlaces);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
 struct DrawRecord {
@@ -204,6 +213,9 @@ inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
 /// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
 bool lit_apart(const scene::Scene3&);
+/// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.
+bool has_layers(const scene::Scene3&);
+bool drawn_out(const scene::Scene3&);
 abi::Look look_of(const scene::Draw3&);  // but for a surface's colours by value and its images, which a step's records have
 
 struct PreparedView {
@@ -211,9 +223,10 @@ struct PreparedView {
   // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
   // (scene::only_dims): engine.view3d's step selector then takes steps3d as well.
   std::vector<StepUniforms> steps;
+  std::vector<std::array<float, 3>> lamp_light;  // of each lamp at each of them: its colour times its strength, pre-exposed
   // As many where the frame says how much light arrives from all round (scene::Around), else none.
   std::vector<AroundLight> around;
-  std::vector<AroundLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
+  std::vector<GlintLight> glints;  // as many: what is mirrored, where that is another light than the matte parts get; else none
   // The surfaces: of the scene's runs, in their order, the places and the looks that are not kept. The places are `steps3d`
   // times so many, or once where nothing moves.
   struct Run {

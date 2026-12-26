@@ -15,7 +15,10 @@ struct ArrivesAt : IArriving {
     Surface at;
     int2 p;
     bool leans;  // an image or a shader leans the surface from its normal
-    float share(uint lamp) {
+    ManyKnown known;
+    uint2 lamps() { return (lit->kinds & kManyLit) != 0u && at.lit ? known.lamps : ~0u; }
+    float2 share(uint lamp) {
+        if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         return shareAt(lit, lamp, p, at);
     }
 #ifdef VIEW_AROUND
@@ -24,6 +27,9 @@ struct ArrivesAt : IArriving {
 #endif
 };
 
+#ifdef VIEW_LAYERS
+static Layers sHeld;  // what lies over the surface whose Scattering scatteringOf gave last
+#endif
 // What the surface scatters at its point, by its draw and by what its images or its shader say there; whether one of them
 // leans it from its normal; and how much of the light from all round they let to it. Not of one that has its light already, which is d.base's colour,
 // nor of one whose shader has said its picture, `alone`: that is d.emission, light or, with a w of 0, as it is shown.
@@ -32,6 +38,10 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
     const Chunk chunk = chunkOf(SHADED, f.triangle);
     d = lookOf(chunk);
     leans = leansBy(chunk.looks);
+#ifdef VIEW_LAYERS
+    sLayers = (LayersHere)0;
+    bool turned = false;
+#endif
     float3 normal = f.normal;
     if (d.meta.w != 0u || hasImages(chunk.looks)) {  // what is linear over the triangle; the surface's point may lie past its edge
         const Placed place = placeOf(chunk);
@@ -45,6 +55,9 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
             normal = normalize(leant);
             if (t.front == place.mirrored) normal = -normal;
         }
+#ifdef VIEW_LAYERS
+        turned = t.front == place.mirrored;
+#endif
     }
     holdMaterial(d);
     open = 1.0 - d.params.z, alone = false;
@@ -70,6 +83,9 @@ Scattering scatteringOf(SurfaceCamera* camera, Lit* lit, Surface f, int2 p, out 
 #ifdef VIEW_MATERIALS
     s.width = widthInPixel(s.width, 0.0, spread);
 #endif
+#ifdef VIEW_LAYERS
+    sHeld = layersHeld(normal, f.normal, turned);
+#endif
     return s;
 }
 
@@ -83,8 +99,13 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
     if (alone) return float4(roundHalf3(d.emission.rgb), d.emission.w);
 #endif
     if (!f.lit) return float4(roundHalf3(d.base.rgb), ownLight(chunkOf(SHADED, f.triangle).looks) ? 1.0 : 0.0);
-    const ArrivesAt arriving = { lit, f, p, leans };
-    return float4(roundHalf3(litLight(lit, s, f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
+    ArrivesAt arriving = { lit, f, p, leans };
+    if ((lit->kinds & kManyLit) != 0u) arriving.known = manyAt(lit->many, *lit->camera, p, f, s.position);
+    return float4(roundHalf3(litLight(lit, s,
+#ifdef VIEW_LAYERS
+                                       sHeld,
+#endif
+                                       f.flat, SHADED->step[0].env.rgb, open, drawOf(SHADED, f.triangle), arriving)), 1.0);
 }
 
 // Of a pixel whose four samples see one surface, or nothing: what litSamples gives of each. False for another pixel.

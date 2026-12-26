@@ -297,7 +297,7 @@ ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   using M = schema::SurfaceMapKind;
   if (scene::shows_sky(d)) return {pictures::Kind::Light, 0};
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
-  return {m.kind == M::Color || m.kind == M::Emission ? pictures::Kind::Color : m.kind == M::Normal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
+  return {m.kind == M::Color || m.kind == M::Emission || m.kind == M::Sheen ? pictures::Kind::Color : m.kind == M::Normal || m.kind == M::CoatNormal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
 // `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read
 // from: by how they are, each once and in order.
@@ -390,6 +390,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     head.bits = (draw.lines ? abi::kHeadLines : 0u) | (scene::shows_sky(draw) ? abi::kHeadSky : 0u) | std::uint32_t(draw.cut_by.size()) << abi::kHeadCuts | stride << abi::kHeadStride;
     for (const scene::SurfaceMap& m : draw.maps)
       if (m.kind > schema::SurfaceMapKind::Cut) head.bits |= 1u << (abi::kHeadLater + std::uint32_t(m.kind) - std::uint32_t(schema::SurfaceMapKind::Cut) - 1);
+    if (draw.layers) head.bits |= abi::kHeadLayers;
     heads_.push_back({on.first, skin_at, head});
     std::uint32_t entry = on.first;
     for (const scene::SurfaceMap& m : draw.maps) {
@@ -1164,6 +1165,10 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   }
   if (air && (apple || !airy)) {
     s.error = "light and mist in the air are not drawn yet by what draws this view";
+    return s;
+  }
+  if (apple && f.source->scene3 && has_layers(*f.source->scene3)) {
+    s.error = "a coat, a sheen and a gloss drawn out one way (anisotropy) are not drawn on a Mac yet";
     return s;
   }
   s.slots = {sizeof(StepUniforms) + air + tile_bytes(c.frame, c.width, c.height, choice), lit ? numbered_records(f) : whole_records(f), v.glyphs.size() * sizeof(CardGlyph),
@@ -2360,8 +2365,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     i.forms.inputs.push_back({coverage2d::kLayerForm});
   }
   if (lit)
-    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
-                                                 {kSurfacesForm}, {kLampSharesForm}, {kAroundForm, kKnottedForm}});
+    i.forms.inputs.insert(i.forms.inputs.end(), {clean ? std::vector<std::string>{kDrawnForm} : std::vector<std::string>{kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
+                                                 {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}});
   if (materials) i.forms.inputs.insert(i.forms.inputs.end(), {{kMaterialsForm}, {kThroughForm}});
   ensure_bodies_form(r);
   i.forms.inputs.resize(lit ? (materials ? lit_step::Materials + 2u : U(lit_step::Materials)) : kPicturePort + 1);

@@ -127,6 +127,36 @@ TEST(SceneFinish, ADrawingMayShineUnderItAndNothingOverItDoes) {
   }
 }
 
+// Beside 3D a drawing glows from white on, whatever level lit things glow from. A scene's flat frames say so for theirs, or the
+// haze of a white page over its black words would go as the first solid comes in.
+TEST(SceneFinish, AFlatFrameOfASceneWith3DGlowsFromWhiteOn) {
+  for (const bool solid : {true, false}) {
+    Package s;
+    Spans span{s, {}};
+    styled(s, s.path(0, unit_square()));
+    if (solid) {
+      s.camera(0);
+      const auto late = s.mesh(0);
+      s.base(late, P::Visible, constant({0}));
+      s.tween(late, P::Visible, span(8, 0), constant({0}), constant({1}));
+    }
+    const auto f = s.picture_finish({});
+    s.base(f, P::Bloom, constant({0.5})), s.base(f, P::BloomFrom, constant({0.5}));
+    span.finish(16);
+    const auto b = build(s);
+    ASSERT_TRUE(b);
+    expect_same(solid ? "a solid that comes in" : "drawings", *b);
+    const auto o = open(*b);
+    ASSERT_TRUE(o);
+    Worker w(o);
+    for (const std::int64_t f : {0, 12}) {
+      const auto d = described(w, f, {});
+      ASSERT_TRUE(d && d->finish);
+      EXPECT_EQ(d->finish->bloom_from, solid && f == 0 ? 1.0f : 0.5f) << f;
+    }
+  }
+}
+
 TEST(SceneFinish, FramesUnderItAreOneWhereItRestsAndNoneOfThemWithGrain) {
   for (const bool grain : {false, true}) {
     const auto b = built(true, grain);

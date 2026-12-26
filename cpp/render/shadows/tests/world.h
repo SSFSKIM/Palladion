@@ -51,7 +51,7 @@ struct Looks {
 struct CheckPush {
   A frame, looks, seen, others, rest[2];
   U where, room, row, column;
-  A glass, scene, k, s, more, first[2];
+  A glass, scene, k, s, more, first[2], many;
 };
 static_assert(sizeof(CheckPush) <= 128 && sizeof(CheckPush) == check::push::check::gCheck::size);
 inline constexpr char kCheck[] = "check.lamp_shares";
@@ -80,6 +80,14 @@ struct Ask {
   bool changes = false;  // whether what each lamp's share goes through within the shutter is read, too (engine.lamp_changes)
 };
 inline constexpr char kCheckPlaces[] = "check.places";
+
+/// Where the check's node, one of view3d::share_nodes, is among scenes_of's: of many lamps those are fewer.
+inline U scenes_at(const scene::FrameDescription& d, U node) {
+  if (!view3d::many_lamps(*d.scene3)) return node;
+  const U lamp = view3d::share_nodes(*d.scene3).at(node)[0];
+  const auto sets = view3d::share_nodes(*d.scene3, 64);
+  return U(std::ranges::find_if(sets, [&](const auto& s) { return std::ranges::find(s, lamp) != s.end(); }) - sets.begin());
+}
 
 inline Variant variant(const Ask& ask, const scene::FrameDescription& d, std::size_t scenes) {
   bool opaque = false;
@@ -116,7 +124,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   Implementation i;
   i.kind = kCheck, i.id = "check";
   i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
-  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm}, {kPlacedLightForm}, {kLampChangesForm}}};
+  i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm, view3d::kManySharesForm}, {kPlacedLightForm}, {kLampChangesForm}}};
   i.exec.modules = {check::check(), check::check_glass(), check::check_moves(), check::check_glass_moves()};
   for (const auto& m : i.exec.modules) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{m, "csCheck", "check"});
   i.exec.plan = [](std::span<const NodeShape> n, const PlanContext& pc) {
@@ -130,7 +138,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}};
     for (U k = 0; k < 4; ++k) p.uses.push_back({SlotRef::input(0, 0, k), Read, cs});
     for (U e = 0; e < n[0].inputs[2].size(); ++e)
-      for (U k = 0; k < 2; ++k) p.uses.push_back({SlotRef::input(2, std::int32_t(e), k), Read, cs});
+      for (U k = 0; k < (n[0].inputs[2][e].form == view3d::kManySharesForm ? 3 : 2); ++k) p.uses.push_back({SlotRef::input(2, std::int32_t(e), k), Read, cs});
     for (U k = 0; k < n[0].inputs[1].size(); ++k) p.uses.push_back({SlotRef::input(1, std::int32_t(k)), Read, cs});
     if (rays::parts::held(pc.device_class)) p.cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {}, 4096};  // not what it takes
     q.name = "back", q.kind = gpu::PassKind::Copy;
@@ -219,10 +227,13 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     CheckPush p{};
     p.k = e->handle(in(view3d::SurfacesK)), p.s = e->handle(in(view3d::SurfacesS)), p.more = e->handle(in(view3d::SurfacesMore));
     p.others = e->address(in(view3d::SurfacesRest));
-    const std::size_t at = 3 + 4 + 2 * ask->node, scenes = c.nodes[0]->inputs.at(1).size();
-    p.first[0] = p.first[1] = e->handle(c.uses[at][0]), p.rest[0] = p.rest[1] = e->address(c.uses[at + 1][0]);
-    const std::size_t lamps_here = view3d::share_nodes(*d.scene3).at(ask->node).size();
-    for (U j = 0; j < lamps_here; ++j) p.where |= (j + 1) << 8 * j;  // by the place in the node, which the kernel counts by
+    const bool many = view3d::many_lamps(*d.scene3);
+    const std::size_t at = 3 + 4 + (many ? 0 : 2 * ask->node), scenes = c.nodes[0]->inputs.at(1).size();
+    p.first[0] = p.first[1] = p.many = e->handle(c.uses[at][0]), p.rest[0] = p.rest[1] = e->address(c.uses[at + 1][0]);
+    const std::vector<U> asked = view3d::share_nodes(*d.scene3).at(ask->node);
+    const std::size_t lamps_here = asked.size();
+    for (U j = 0; j < lamps_here; ++j) p.where |= (many ? asked[j] : j + 1) << 8 * j;  // by the place in the node, which the kernel counts by
+    if (many) p.rest[1] = e->address(c.uses[at + 2][0]), p.where |= 1u << 31;
     p.room = ~0u;
     p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]);
     if (scenes) p.scene = e->handle(c.uses[c.uses.size() - scenes][0]), p.glass = e->handle(c.uses.back()[0]);
@@ -346,7 +357,8 @@ struct World {
     std::vector<CastScenes> scenes;
     for (const auto& s : found) scenes.push_back(add_scenes(b, s));
     std::vector<Input> asked;
-    for (const auto& n : {scenes.at(ask->node).opaque, scenes.at(ask->node).translucent})
+    const U among = scenes_at(*desc, ask->node);
+    for (const auto& n : {scenes.at(among).opaque, scenes.at(among).translucent})
       if (n) asked.push_back(Input::of(*n));
     std::vector<Input> shares;
     const auto was = ask->from ? seen_at(*ask->from) : surfaces;
@@ -367,20 +379,14 @@ struct World {
     ASSERT_TRUE(lowered.plan) << lowered.error;
 
     regions::Producers producers;
-    // Of the view only its surfaces are drawn, so a lamp need not be one that the renderer draws: it is prepared without.
-    const auto lit = std::make_shared<scene::FrameDescription>(*desc);
-    auto dark = std::make_shared<scene::Scene3>(*desc->scene3);
-    dark->lamps.clear();
-    lit->scene3 = dark;
-    const auto view = std::make_shared<const view3d::FrameData>(lit, *settings, resources, store);
-    lit->scene3 = desc->scene3;
+    const auto view = std::make_shared<const view3d::FrameData>(desc, *settings, resources, store);
     producers.view = view;
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
     producers.rays = std::make_shared<const rays::FrameData>(casters, view->residents(), [&](U draw) {
       const auto& m = view->mesh(draw);
       return rays::FrameData::Mesh{m, m.place};
     });
-    const regions::FrameContext data(lit, *settings, resources, producers);
+    const regions::FrameContext data(desc, *settings, resources, producers);
     InstanceContext ctx;
     ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
     ctx.registry = registry, ctx.preset = &*preset, ctx.resolver = &resolver, ctx.capacities = &capacities;

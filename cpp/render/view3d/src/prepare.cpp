@@ -205,13 +205,13 @@ StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t 
   u.size[0] = width;
   u.size[1] = height;
   u.band[1] = uint32_t(s.lamps.size());
-  const auto open = ir::OpenLight::of(s.sky.at(step), s.fill.at(step));  // lit.h has what differs by side and what arrives
+  const auto open = ir::OpenLight::of(s.sky.at(step), s.fill.at(step), s.sent.light.at(step), s.sent.places.size());  // lit.h has what differs by side and what arrives
   for (size_t c = 0; c < 3; ++c) {
     u.env[c] = float(open.level[c] * exposure);
     for (size_t axis = 0; axis < 3; ++axis) slope_at(u, 3 * axis + c) = float(open.slope[axis][c] * exposure);
     u.background[c] = round_half(float(srgb_decode(view.background[c])));
   }
-  for (size_t l = 0; l < s.lamps.size(); ++l) {
+  for (size_t l = 0; l < std::min<size_t>(s.lamps.size(), kMaxLights); ++l) {
     const auto& light = s.lamps[l].value.at(step);  // of a rectangle, which lit.h's node alone draws, the power and no direction
     normalized(u.lightDir[l], light.direction[0], light.direction[1], light.direction[2]);
     for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.strength * exposure);
@@ -373,32 +373,81 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
   return p.looks[p.runs[r].looks + i];
 }
 
+/// The slabs of the places, by which a point finds those that reach it.
+AroundLight slabs_of(const ir::SentAround& sent) {
+  AroundLight out{};
+  const size_t n = sent.places.size();
+  for (size_t x = 0; n && x < 3; ++x) {
+    std::vector<float> at(n), off(n);
+    for (size_t i = 0; i < n; ++i) at[i] = sent.places[i][x];
+    std::ranges::nth_element(at, at.begin() + ptrdiff_t(n / 2));
+    const float middle = at[n / 2];
+    for (size_t i = 0; i < n; ++i) off[i] = std::fabs(sent.places[i][x] - middle);
+    std::ranges::nth_element(off, off.begin() + ptrdiff_t(n / 2));
+    const float finer = 1 / std::max({off[n / 2], sent.reaches[0] * 1e-3F, 1e-6F});
+    const auto slab = [&](size_t i, float side) { return std::asinh((sent.places[i][x] + side * ir::kSentFar * sent.reaches[i] - middle) * finer); };
+    float lo = INFINITY, hi = -INFINITY;
+    for (size_t i = 0; i < n; ++i) lo = std::min(lo, slab(i, -1)), hi = std::max(hi, slab(i, 1));
+    const float slabs = float(ir::kSentSlabs) / std::max(hi - lo, 1e-6F);
+    out.middle[x] = middle, out.finer[x] = finer, out.first[x] = lo, out.slabs[x] = slabs;
+    for (size_t i = 0; i < n; ++i) {  // one more on either side, for the card's own rounding
+      const int from = std::max(int((slab(i, -1) - lo) * slabs) - 1, 0), to = std::min(int((slab(i, 1) - lo) * slabs) + 1, int(ir::kSentSlabs) - 1);
+      for (int k = from; k <= to; ++k) out.near[x][k] |= uint64_t(1) << i;
+    }
+  }
+  return out;
+}
+
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
                    uint32_t width, uint32_t height, const scene::Around* darkened) {
   // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
   const bool apart = lit_apart(s);
-  const bool around = darkened || apart || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
+  const bool around = darkened || apart || has_layers(s) || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);
-  for (uint32_t k = 0; k < p.steps3d; ++k) p.steps.push_back(lighting(s, view, k, exposure, width, height));
+  for (uint32_t k = 0; k < p.steps3d; ++k) {
+    p.steps.push_back(lighting(s, view, k, exposure, width, height));
+    for (const scene::Lamp& l : s.lamps) {
+      const auto& v = l.value.at(k);
+      std::array<float, 3> much;
+      for (size_t c = 0; c < 3; ++c) much[c] = float(double(v.color[c]) * v.strength * exposure);
+      p.lamp_light.push_back(much);
+    }
+  }
+  const AroundLight places = around ? slabs_of(s.sent) : AroundLight{};
   for (uint32_t k = 0; around && k < p.steps3d; ++k) {
     const auto& sky = s.sky.at(k);
     const auto& fill = s.fill.at(k);
     AroundLight a{};
     for (size_t c = 0; c < 3; ++c) {
       a.overhead[c] = float(double(sky.overhead[c]) * exposure), a.horizon[c] = float(double(sky.horizon[c]) * exposure);
-      a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure), a.lean[c] = fill.lean[c];
+      a.ground[c] = float(double(sky.ground[c]) * exposure), a.fill[c] = float(double(fill.color[c]) * exposure);
+    }
+    std::memcpy(a.middle, places.middle, offsetof(AroundLight, at) - offsetof(AroundLight, middle));
+    a.overhead[3] = float(s.sent.places.size());
+    for (size_t i = 0; i < s.sent.places.size(); ++i) {
+      std::copy_n(s.sent.places[i].data(), 3, a.at[i]), a.at[i][3] = 1 / (ir::kSentFar * ir::kSentFar * s.sent.reaches[i] * s.sent.reaches[i]);
+      const auto& at = s.sent.light.at(k).at[i];
+      for (size_t c = 0; c < 3; ++c) {
+        for (size_t x = 0; x < 4; ++x) a.place[i][4 * c + x] = float(double(at[c][x]) * exposure);
+        a.place[i][12 + c] = float(double(at[c][4]) * exposure);
+      }
     }
     a.fill[3] = darkened ? darkened->reach : 0;
     p.around.push_back(a);
     if (!apart) continue;
+    GlintLight g{};
+    const ir::OpenLight sent = ir::OpenLight::of({}, {}, s.sent.light.at(k), s.sent.places.size());
     for (size_t c = 0; c < 3; ++c) {
+      g.overhead[c] = a.overhead[c], g.horizon[c] = a.horizon[c], g.ground[c] = a.ground[c], g.fill[c] = a.fill[c];
       if (sky.apart != 0)
-        for (auto [to, k] : {std::pair{a.overhead, 0}, {a.horizon, 1}, {a.ground, 2}}) to[c] = float(double(sky.mirrored[size_t(k)][c]) * exposure);
-      if (fill.apart != 0) a.fill[c] = float(double(fill.mirrored[c]) * exposure);
+        for (auto [to, k] : {std::pair{g.overhead, 0}, {g.horizon, 1}, {g.ground, 2}}) to[c] = float(double(sky.mirrored[size_t(k)][c]) * exposure);
+      if (fill.apart != 0) g.fill[c] = float(double(fill.mirrored[c]) * exposure);
+      g.sent[c] = float(sent.level[c] * exposure);
+      for (size_t x = 0; x < 3; ++x) g.along[x][c] = float(sent.slope[x][c] * exposure);
     }
-    p.glints.push_back(a);
+    p.glints.push_back(g);
   }
   const uint32_t cards = uint32_t(s.cards.size());
   p.record_count = p.planes() + cards + uint32_t(p.glyphs.size());
@@ -428,7 +477,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       if (const auto& d = s.runs[r].run->draws[i]; !d.maps.empty() || says_more(d) || !d.cut_by.empty()) {
         p.images.push_back({s.runs[r].first + i, p.record_count * kImagesARecord});
         look_at(p, s.runs[r], r, i).meta[0] |= p.record_count << kFirstImageFrom;
-        const uint32_t entries = uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + uint32_t(d.cut_by.size()));
+        const uint32_t entries = uint32_t(d.maps.size()) + 1 + (d.lines ? 1 : 0) + (d.layers ? 1 : 0) + (d.cut_by.empty() ? 0 : 1 + uint32_t(d.cut_by.size()));
         p.record_count += (entries + kImagesARecord - 1) / kImagesARecord;
       }
   if (p.record_count > before_images && p.record_count > 1u << (32 - kFirstImageFrom)) throw std::invalid_argument("view3d: too many images, lines and cutters on surfaces");
@@ -451,6 +500,11 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
         for (size_t a = 0; a < 2; ++a) l.every[a] = float(count[a] == 1 ? 1 : count[a] ? count[a] - 1 : 0), l.from[a] = count[a] < 2 ? .5f : 0;
         l.from[0] += l.every[0] * lines->part[0], l.every[0] *= lines->part[1] - lines->part[0];
         l.width = float(double(lines->width) / view.frame_size[1] * height);
+        std::memcpy(to += sizeof l, &l, sizeof l);
+      }
+      if (const auto& layers = s.draw(on.draw).layers) {
+        const abi::SurfaceLayers l{layers->coat, layers->coat_roughness, layers->anisotropy, layers->turn, {layers->sheen[0], layers->sheen[1], layers->sheen[2]}, layers->sheen_roughness, {}};
+        static_assert(sizeof l == sizeof(abi::SurfaceImage));
         std::memcpy(to += sizeof l, &l, sizeof l);
       }
       if (const scene::Draw3& draw = s.draw(on.draw); !draw.cut_by.empty()) {
@@ -548,36 +602,47 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
 // The steps' mean light, for one picture of a scene in which nothing else changes.
 void add_mean_light(PreparedView& p) {
   StepUniforms mean = p.steps[0];
-  double env[3]{}, slope[9]{}, e[kMaxLights][3]{};
+  double env[3]{}, slope[9]{};
   for (StepUniforms& u : p.steps)
     for (size_t k = 0; k < 9; ++k) slope[k] += slope_at(u, k);
   for (size_t k = 0; k < 9; ++k) slope_at(mean, k) = float(slope[k] / p.steps3d);
   for (const StepUniforms& u : p.steps)
     for (size_t c = 0; c < 3; ++c) {
       env[c] += u.env[c];
-      for (size_t l = 0; l < p.lights; ++l) e[l][c] += u.lightE[l][c];
     }
   for (size_t c = 0; c < 3; ++c) {
     mean.env[c] = float(env[c] / p.steps3d);
-    for (size_t l = 0; l < p.lights; ++l) mean.lightE[l][c] = float(e[l][c] / p.steps3d);
   }
-  for (size_t l = 0; l < p.lights; ++l)
+  for (size_t l = 0; l < p.lights; ++l) {
+    std::array<float, 3> much;
+    for (size_t c = 0; c < 3; ++c) {
+      double sum = 0;
+      for (size_t k = 0; k < p.steps3d; ++k) sum += p.lamp_light[k * p.lights + l][c];
+      much[c] = float(sum / p.steps3d);
+    }
+    p.lamp_light.push_back(much);
+    if (l < kMaxLights) std::copy_n(much.begin(), 3, mean.lightE[l]);
+  }
+  for (size_t l = 0; l < std::min<size_t>(p.lights, kMaxLights); ++l)
     for (const StepUniforms& u : p.steps)  // a step at which it is out has no direction
       if (u.lightDir[l][0] != 0 || u.lightDir[l][1] != 0 || u.lightDir[l][2] != 0) {
         std::copy_n(u.lightDir[l], 3, mean.lightDir[l]);
         break;
       }
   p.steps.push_back(mean);
-  for (std::vector<AroundLight>* of : {&p.around, &p.glints}) {
-    if (of->empty()) continue;
-    using Words = std::array<float, sizeof(AroundLight) / 4>;
-    std::array<double, sizeof(AroundLight) / 4> sum{};
-    for (const AroundLight& a : *of)
+  const auto add_mean = [&]<class T>(std::vector<T>& of) {
+    if (of.empty()) return;
+    using Words = std::array<float, sizeof(T) / 4>;
+    std::array<double, sizeof(T) / 4> sum{};
+    for (const T& a : of)
       for (size_t k = 0; k < sum.size(); ++k) sum[k] += std::bit_cast<Words>(a)[k];
     Words all;
     for (size_t k = 0; k < sum.size(); ++k) all[k] = float(sum[k] / p.steps3d);
-    of->push_back(std::bit_cast<AroundLight>(all));
-  }
+    T mean_of = std::bit_cast<T>(all);
+    if constexpr (requires { mean_of.place; }) std::memcpy(mean_of.middle, of[0].middle, offsetof(T, place) - offsetof(T, middle));  // no numbers to add
+    of.push_back(mean_of);
+  };
+  add_mean(p.around), add_mean(p.glints);
   p.records.resize(p.records.size() + p.record_count);
   std::copy_n(p.records.begin(), p.record_count, p.records.end() - p.record_count);
 }
@@ -586,7 +651,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
                      const ResourceFn& resources, SlugCache& shapes, std::shared_ptr<const DrawList> list, const Pictured& pictured,
                      std::span<const uint8_t> kept) {
   const auto& s = *desc.scene3;
-  if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
+  if (s.lamps.size() > ir::kMostLamps) throw std::invalid_argument("tier1.lamps: more than " + std::to_string(ir::kMostLamps) + " lamps");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
   if (s.draw_count + s.cards.size() + (s.densities.empty() ? 0 : 1) > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
   const auto width = settings.output_width, height = settings.output_height;
@@ -768,6 +833,14 @@ void widen(float (&clip)[16], uint32_t width, uint32_t height, const std::array<
   }
 }
 
+bool has_layers(const scene::Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->layers; });
+}
+bool drawn_out(const scene::Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const auto& placed) {
+    return placed.run->layers && std::ranges::any_of(placed.run->draws, [](const scene::Draw3& d) { return d.layers && d.layers->anisotropy > 0; });
+  });
+}
 bool lit_apart(const scene::Scene3& s) {
   const auto apart = [](const auto& v) { return v.apart != 0; };
   return std::ranges::any_of(s.sky.values, apart) || std::ranges::any_of(s.fill.values, apart);

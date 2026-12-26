@@ -33,8 +33,11 @@ struct FinishNumbers {
   float bloom = 0, bloom_from = 1, halation = 0;
   float contrast = 1, contrast_around = 0.18f, saturation = 1;
   std::array<float, 3> tint_darks{}, tint_lights{};
-  float grain = 0, exposure = 1;
+  float grain = 0, exposure = 1, glare = 0, vignette = 0;
   std::int64_t time = 0;
+  /// Of a frame without 3D in a scene that has some: drawings glow from white on, as they do beside 3D, or a page would
+  /// stop glowing when the first solid comes in.
+  void beside_3d() { bloom_from = std::max(bloom_from, 1.f); }
   bool operator==(const FinishNumbers&) const = default;
 };
 

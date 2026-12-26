@@ -471,7 +471,13 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     }
     case schema::PropertyId::LightSpecular:
     case schema::PropertyId::LightDiffuse: return kind != schema::NodeKind::Light;
-    case schema::PropertyId::Specular: return kind != schema::NodeKind::Surface;
+    case schema::PropertyId::Specular:
+    case schema::PropertyId::Coat:
+    case schema::PropertyId::CoatRoughness:
+    case schema::PropertyId::Anisotropy:
+    case schema::PropertyId::AnisotropyTurn:
+    case schema::PropertyId::Sheen:
+    case schema::PropertyId::SheenRoughness: return kind != schema::NodeKind::Surface;
     case schema::PropertyId::HorizonColor:
     case schema::PropertyId::GroundColor: {
       const schema::Light* l = n.kind_as_Light();
@@ -513,7 +519,9 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::TintDarks:
     case schema::PropertyId::TintLights:
     case schema::PropertyId::FilmGrain:
-    case schema::PropertyId::Exposure: return kind != schema::NodeKind::FrameFinish;
+    case schema::PropertyId::Exposure:
+    case schema::PropertyId::Glare:
+    case schema::PropertyId::Vignette: return kind != schema::NodeKind::FrameFinish;
     case schema::PropertyId::CutColor: {
       const schema::Surface* s = n.kind_as_Surface();
       return !s || !s->body();
@@ -567,8 +575,8 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              "");
       continue;
     }
-    if (id == P::LightSpecular || id == P::LightDiffuse || id == P::Specular) {
-      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id == P::Specular ? " is a Surface's" : " is a Light's", "");
+    if (id >= P::LightSpecular && id <= P::SheenRoughness) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id >= P::Specular ? " is a Surface's" : " is a Light's", "");
       continue;
     }
     if (id == P::CutColor) {
@@ -598,7 +606,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              "");
       continue;
     }
-    if (id >= P::Bloom && id <= P::Exposure) {
+    if ((id >= P::Bloom && id <= P::Exposure) || id == P::Glare || id == P::Vignette) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), " is a FrameFinish's", "");
       continue;
     }
@@ -1485,6 +1493,7 @@ bool check_maps(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (m.uv_set() > (s->source_as_MeshResource() ? 1 : 0)) invalid(what + "lies by a set of coordinates the surface does not have");
       if (m.kind() == M::Color && s->color_by()) invalid(what + "stands beside a colour by value, which is the surface's colour");
     }
+    if (!(s->lights_others() >= 0 && std::isfinite(s->lights_others()))) invalid(" throws " + shortest(double(s->lights_others())) + " times what is seen of its glow, which is not 0 or more");
     if (s->source_as_SampledMesh() && s->maps() && std::ranges::any_of(*s->maps(), [](const auto* m) { return m->kind() == M::CoatNormal || m->kind() == M::Anisotropy; }))
       refuse(" is a mesh whose points are given over time and has an image of its coat's or its grain's directions on it (CoatNormal, Anisotropy), which no renderer works out there yet", ir::code("NOT_DRAWN_YET"));
     const bool cuts = s->maps() && std::any_of(s->maps()->begin(), s->maps()->end(), [](const schema::SurfaceMap* m) { return m->kind() == M::Cut; });
@@ -1559,24 +1568,11 @@ bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     locate(d.add(ir::code("NOT_DRAWN_YET"), "node " + std::to_string(i) + what), pkg, ctx);
     ok = false;
   };
-  const auto later = [](P id) { return id >= P::Coat && id <= P::SheenRoughness; };
-  const auto states = [&](std::uint32_t i, P id) { refuse(i, " states " + std::string(property_info(id)->name) + ", which nothing draws yet"); };
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
-    if (const auto* props = nodes->Get(i)->properties())
-      for (const schema::Property* p : *props)
-        if (later(p->id())) states(i, p->id());
     const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
     if (!s) continue;
-    for (std::uint32_t k = 0; s->maps() && k < s->maps()->size(); ++k)
-      if (const auto kind = s->maps()->Get(k)->kind(); kind > schema::SurfaceMapKind::Specular && kind <= schema::SurfaceMapKind::MAX)
-        refuse(i, " has a " + std::string(schema::EnumNameSurfaceMapKind(kind)) + " image, which nothing draws yet");
     if (s->strand() || s->scale_tilt() != 0.035) refuse(i, " is a strand of hair, which nothing draws yet");
-    if (s->lights_others() != 1) refuse(i, " throws more or less light than it shows (lights_others), and nothing measures yet what it gives others");
   }
-  if (const auto* tracks = comp ? comp->tracks() : nullptr)
-    for (const schema::Track* t : *tracks)
-      if (nodes && t->node() < nodes->size() && t->clips() && t->clips()->size() && later(t->property())) states(t->node(), t->property());
-  if (pkg.baked() && pkg.baked()->sent_light()) d.add(ir::code("PACKAGE_INVALID"), "it says what its surfaces send on of its light (baked.sent_light), which nothing reads yet"), ok = false;
   return ok;
 }
 
