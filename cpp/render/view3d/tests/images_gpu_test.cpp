@@ -718,6 +718,8 @@ TEST(ImagesGpu, WhatHasTheNumberOfAnEdgeHasOneColourAndTheScalesOwn) {
     std::vector<double> numbers;
     for (const double v : c.at)
       for (const float x : {float(v), std::nextafter(float(v), 1e30f), std::nextafter(float(v), -1e30f), float(v) * 1000 + 7}) numbers.push_back(x);
+    for (double& x : numbers)  // next to 0 lie numbers that a card takes for it
+      if (x != 0 && std::abs(x) < 1e-30) x = std::copysign(1e-30, x);
     std::vector<double> p, n, value;
     std::vector<U> at;
     const auto number = [&](int i) { return numbers[std::size_t(i) % numbers.size()]; };

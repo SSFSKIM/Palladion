@@ -351,6 +351,8 @@ TEST_F(RowsOnTheGpu, ARowWithTheNumberOfAnEdgeIsOnItsSide) {
   std::vector<float> numbers;
   for (const Case& c : cases)
     for (const double v : c.at) numbers.insert(numbers.end(), {float(v), std::nextafter(float(v), 1e30f), std::nextafter(float(v), -1e30f)});
+  for (float& x : numbers)  // next to 0 lie numbers that a card takes for it
+    if (x != 0 && std::fabs(x) < 1e-30f) x = std::copysign(1e-30f, x);
   numbers.insert(numbers.end(), {2e30f, -2e30f, 0});
   const auto t = s.table(std::uint32_t(numbers.size()));
   s.constants(t, "value", Kind::Number, 1, numbers);
