@@ -31,6 +31,7 @@ struct FrontArrives : IArriving {
         if (!found) return allArrives(up);
         return roundIn(front->around[side], sPixel, at, leans, up);
     }
+    float4 mirrored(Lit* lit) { return 0.0; }
 }
 float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);

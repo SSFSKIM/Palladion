@@ -2,6 +2,7 @@
 //
 //   pld-sky-frames PACKAGE OUT WIDTH HEIGHT STEPS FRAMES [GROUP [WORKERS [WINDOW]]]
 //       FRAMES: first-last or a,b,c. GROUP: one of sky.h's qualities for all the kinds, "-" for the engine's own, or "exact.<rays>" (tests/exact.h).
+//       BESIDE=0: what is mirrored is not shared with the frames beside each.
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.
 #include <cstdio>
@@ -44,6 +45,7 @@ int main(int argc, char** argv) try {
 
   std::string why;
   gpu::DeviceOptions options;
+  if (const char* adapter = std::getenv("PALLADION_GPU_ADAPTER")) options.adapter = adapter;  // the CPU's driver by its name
   options.validation = false, options.rays = true;
   auto device = gpu::Device::create(options, &why);
   require(device != nullptr, why);
@@ -54,6 +56,7 @@ int main(int argc, char** argv) try {
   require(to == "-" || out, "cannot write " + to);
   bool written = true;
   sky::test::FramesAsk ask{width, height, steps, group, argc > 8 ? U(std::stoul(argv[8])) : 0, argc > 9 ? U(std::stoul(argv[9])) : 0, steps > 1, {}};
+  ask.beside = !std::getenv("BESIDE") || std::string_view(std::getenv("BESIDE")) != "0";
   ask.deliver = [&](U, std::span<const std::uint8_t> b) { written = written && (!out || std::fwrite(b.data(), 1, b.size(), out) == b.size()); };
   const auto made = sky::test::make_frames(*device, workers, asked, ask);
   require(made.failure.empty(), made.failure);

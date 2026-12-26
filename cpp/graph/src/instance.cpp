@@ -796,7 +796,7 @@ class Build {
     return it->second;
   }
   const void* data_of(std::uint32_t node) {
-    if (ctx_.plan->nodes[node].frame == 0 && ctx_.node_frame)
+    if (ctx_.node_frame)
       if (const void* own = ctx_.node_frame(gnode(node)->hash)) return own;
     return frame_of(node);
   }

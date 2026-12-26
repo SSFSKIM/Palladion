@@ -13,7 +13,7 @@ LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
-          *LIT, "lit_see",
+          *LIT, "lit_see", "lit_see_metal",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
           "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air",
           "lit_materials_air", "opaque_lit_materials_air", "lit_materials_around_air", "opaque_lit_materials_around_air",
@@ -190,7 +190,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "images", "find_materials", "painted_points"):
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "arriving", "lit_through", "whole_lamps", "corners", "images", "find_materials", "mirror", "painted_points"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
@@ -253,10 +253,12 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
         emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
-    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
+    # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers; that of a lit view
+    # holds triangle numbers on both.
     ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
     variants("build_metal", whole + build)
     variants("card_build_metal", whole + cards)
+    gated = cards
     cards = cards[:cards.index("// Metal: the node")]
     if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
@@ -266,6 +268,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     for name, defines in (("", ids), ("lit_", ids + "#define VIEW_LIT_THROUGH\n"), ("glass_", "#define VIEW_GLASS\n#define VIEW_PLACES\n")):
         emit(f"view_{name}see", defines + see)
         emit(f"view_{name}cards", defines + cards)
+    emit("view_lit_see_metal", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_GATED\n" + see)
+    emit("view_lit_cards_metal", ids + "#define VIEW_LIT_THROUGH\n" + gated)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -416,6 +420,14 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(f"view_{name}_tail_32", glass + fours)
         emit(f"view_{name}_tail_128", glass + middle)
         emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    # The rays along what surfaces mirror (mirror.slang): where some wear a package's shader, with glass in the way, and with
+    # images on what mirrors.
+    for materials in ("", "_materials"):
+        for glass in ("", "_glass"):
+            for images in ("", "_images"):
+                first = "".join(f"#define {on}\n" for at, on in ((materials, "VIEW_MATERIALS"), (glass, "GLASS"), (images, "VIEW_IMAGES")) if at)
+                if first:
+                    emit("mirror" + materials + glass + images, "//! targets spirv\n" + first + '#include "mirror.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())

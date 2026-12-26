@@ -230,32 +230,55 @@ NodeRef GraphBuilder::add(std::string_view kind, Params params, std::vector<std:
   return {std::uint32_t(added_.size() - 1)};
 }
 
+NodeRef GraphBuilder::again(const Node& n, Params params, std::vector<std::vector<Input>> inputs, std::string place) {
+  const NodeRef out = add(n.kind->id, std::move(params), std::move(inputs), std::move(place), n.frame, n.context);
+  added_.back().extent = n.extent, added_.back().graft = kAgain, added_.back().was = n.was;
+  return out;
+}
+
 NodeRef GraphBuilder::graft(const Graph& g, std::uint32_t context, std::array<std::uint32_t, 2> extent) {
-  ++grafts_;
-  const std::vector<Node>& nodes = g.nodes();
-  // Inputs come before their reader, so one walk back from the picture finds what it reads, and one forward adds it.
-  std::vector<std::uint8_t> read(g.picture_index() + 1, 0);
-  read.back() = 1;
-  for (std::uint32_t i = g.picture_index() + 1; i-- > 0;)
-    if (read[i])
-      for (const auto& port : nodes[i].inputs)
-        for (const Input& in : port)
-          if (const auto from = producer(in)) read[*from] = 1;
-  std::vector<NodeRef> added(read.size());
-  for (std::uint32_t i = 0; i < read.size(); ++i) {
-    if (!read[i]) continue;
-    const Node& n = nodes[i];
-    grafted_others_ |= n.frame != 0;
+  return graft(g, g.picture_index(), g.nodes()[g.picture_index()].place, 0, context, {}, extent);
+}
+
+std::optional<NodeRef> GraphBuilder::graft(const Graph& g, const std::string& place, std::int32_t frame, std::uint32_t context,
+                                           std::optional<Params> params) {
+  for (std::uint32_t i = 0; i < g.nodes().size(); ++i)
+    if (g.nodes()[i].frame == 0 && g.nodes()[i].context == 0 && g.nodes()[i].place == place) return graft(g, i, place, frame, context, std::move(params), {});
+  return std::nullopt;
+}
+
+NodeRef GraphBuilder::graft(const Graph& g, std::uint32_t node, const std::string& place, std::int32_t frame, std::uint32_t context,
+                            std::optional<Params> params) {
+  // What it reads, by the node of `g`, its frame here and the place it is read at. Inputs come before their reader, so one
+  // walk from the last finds all of it, and one from the first adds it in the order that `g` has it in.
+  using At = std::tuple<std::uint32_t, std::int32_t, std::string>;
+  std::map<At, NodeRef> read{{{node, frame, place}, {}}};
+  const auto of = [&](const Input& in, std::int32_t at) {
+    if (in.from != Input::From::Node) return At{in.node.index, at + in.offset, in.place};
+    // A node that stands for equal ones of several frames has the place that it had in the one it was kept at.
+    const Node& n = g.nodes()[in.node.index];
+    return At{in.node.index, at, n.frame == at - frame ? n.place : std::string()};
+  };
+  for (auto it = read.end(); it != read.begin();) {
+    --it;
+    const auto& [i, at, _] = it->first;
+    for (const auto& port : g.nodes()[i].inputs)
+      for (const Input& in : port)
+        if (producer(in)) read.emplace(of(in, at), NodeRef{});
+  }
+  for (auto& [what, added] : read) {
+    const auto& [i, at, where] = what;
+    const Node& n = g.nodes()[i];
     std::vector<std::vector<Input>> inputs = n.inputs;
     for (auto& port : inputs)
       for (Input& in : port)
-        if (producer(in)) in.node = added[in.node.index];
-    added[i] = add(n.kind->id, n.params, std::move(inputs), n.place, n.frame, context + n.context);
+        if (producer(in)) in.node = read.at(of(in, at));
+    added = add(n.kind->id, i == node && params ? *params : n.params, std::move(inputs), where, at, context + n.context);
     added_.back().extent = n.extent[0] ? n.extent : extent;
     added_.back().graft = grafts_;
     added_.back().was = n.hash;
   }
-  return added.back();
+  return read.rbegin()->second;
 }
 
 BuildResult GraphBuilder::build() const {
@@ -271,7 +294,6 @@ BuildResult GraphBuilder::build() const {
   };
 
   // Wiring: every node names a registered kind and matches its declaration; inputs read earlier nodes.
-  if (grafted_others_) wiring(std::nullopt, {}, "a grafted picture reads a node of another frame");
   std::vector<const NodeKind*> kinds(added_.size(), nullptr);
   std::map<std::tuple<std::string, std::int32_t, std::uint32_t>, std::uint32_t> places;  // (place, frame, context) -> the node
   for (std::uint32_t i = 0; i < added_.size(); ++i) {

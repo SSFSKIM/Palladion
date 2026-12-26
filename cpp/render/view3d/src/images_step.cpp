@@ -18,6 +18,7 @@ Module of(const Module& plain) {
   static const auto pairs = std::to_array<std::array<Module, 2>>({
       {view_opaque(), view_opaque_images()}, {view_coded(), view_coded_images()}, {view_under(), view_under_images()},
       {view_see(), view_see_images()}, {view_glass_see(), view_glass_see_images()}, {view_lit_see(), view_lit_see_images()},
+      {view_lit_see_metal(), view_lit_see_metal_images()},
       {view_tile_draw(), view_tile_draw_images()},
       {view_lit_materials(), view_lit_materials_images()}, {view_opaque_lit_materials(), view_opaque_lit_materials_images()},
       {view_lit_materials_around(), view_lit_materials_around_images()}, {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_images()},
