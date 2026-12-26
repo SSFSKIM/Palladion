@@ -3,8 +3,10 @@
 #pragma once
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -23,6 +25,7 @@ class Card {
     std::uint64_t record = 0;  // a small record that every dispatch of a submission reads, written with it
     std::uint64_t back = 0;    // the most that one submission brings back
     std::uint32_t at_once = 0;  // dispatches in a submission, at most
+    std::uint64_t in = 0;       // the most that one submission writes from here; 0: `kept`
   };
   Card(gpu::Device& device, Sizes sizes, std::shared_ptr<gpu::ResidentRange> constant);
   ~Card();
@@ -77,7 +80,9 @@ class Card {
     std::string failed;
     std::vector<std::uint8_t> back;
   };
+  std::uint64_t in() const { return sizes_.in ? sizes_.in : sizes_.kept; }
   void wait(std::uint32_t most);
+  void wait_all();
   void admit();
 
   gpu::Device& device_;
@@ -87,6 +92,8 @@ class Card {
   std::deque<std::shared_ptr<gpu::Recording>> live_;  // those that may be under way: a hook reads what one brought back
   std::vector<Pass> passes_;
   std::uint64_t written_ = 0, asked_ = 0;  // bytes of what this submission writes from here, and brings back
+  const bool each_ = std::getenv("PLD_SIM_EACH") != nullptr;  // for a kernel's first runs on a card: every dispatch by itself, and at the end how long each took
+  std::map<std::string, double> longest_;
   bool begun_ = false;    // the state's slot has been written
   std::shared_ptr<Done> done_ = std::make_shared<Done>();
 };

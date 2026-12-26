@@ -1,3 +1,4 @@
 # shaders/sim/ — the solvers' kernels (cpp/sim). A run's name holds their bytes (cpp/sim names.h).
 pld_gpu_shader_library(pld_sim_shaders NAMESPACE palladion::sim::shaders NO_CONTRACT
-  SOURCES cloth_step.slang cloth_slow.slang cloth_touch.slang cloth_pack.slang)
+  SOURCES cloth_step.slang cloth_slow.slang cloth_touch.slang cloth_pack.slang
+    gas_flow.slang gas_stuff.slang)

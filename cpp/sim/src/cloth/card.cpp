@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <thread>
@@ -28,7 +29,13 @@ gpu::SlotDecl slot(gpu::Memory memory, std::uint32_t key, std::uint64_t bytes) {
 
 Card::Card(gpu::Device& device, Sizes sizes, std::shared_ptr<gpu::ResidentRange> constant) : device_(device), sizes_(sizes), constant_(std::move(constant)) { admit(); }
 
+void Card::wait_all() {
+  flush();
+  wait(0);
+}
+
 Card::~Card() {
+  for (const auto& [kernel, ms] : longest_) std::fprintf(stderr, "%s: %.1f ms at most\n", kernel.c_str(), ms);
   std::unique_lock lock(done_->m);
   done_->cv.wait(lock, [&] { return done_->under_way == 0; });
   lock.unlock();
@@ -46,7 +53,7 @@ void Card::admit() {
   gpu::Reservation need = device_.need(g);
   // The records, what is written from here and what comes back, of the submissions under way and of the one being recorded.
   const auto room = [](std::uint64_t bytes) { return (bytes + 65535) / 65536 * 65536 + 65536; };
-  need.stream += (kUnderWay + 1) * room(sizes_.record) + room(sizes_.kept), need.readback += (kUnderWay + 1) * room(sizes_.back);
+  need.stream += (kUnderWay + 1) * room(sizes_.record) + room(in()), need.readback += (kUnderWay + 1) * room(sizes_.back);
   gpu::Admission a = device_.admit(device_.frameBudget(), need);
   for (int i = 0; !a.frame && i < 200; ++i) {  // others' frames end
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -59,7 +66,13 @@ void Card::admit() {
 void Card::run(const std::shared_ptr<gpu::Pipeline>& kernel, std::span<const std::uint8_t> push, Groups groups, bool turns, bool back) {
   Pass p;
   p.kernel = kernel, p.bytes.assign(push.begin(), push.end()), p.groups = groups, p.turns = turns, p.back = back;
+  if (each_) wait_all();
   passes_.push_back(std::move(p));
+  if (!each_ || back) return;
+  const auto from = std::chrono::steady_clock::now();
+  wait_all();
+  double& most = longest_[kernel->label()];
+  most = std::max(most, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
 }
 void Card::fill(std::uint64_t at, std::uint64_t bytes, std::uint32_t value) {
   Pass p;
@@ -118,15 +131,15 @@ void Card::flush() {
   std::uint32_t rec = 0, from = 0, back = 0;
   if (runs) s = slot(gpu::Memory::Stream, kRecord, sizes_.record), s.recorded = true, rec = add(s);
   if (written_) {
-    from = add(slot(gpu::Memory::Stream, kFrom, sizes_.kept));
+    from = add(slot(gpu::Memory::Stream, kFrom, in()));
     wait(0);  // who read it before has done
-    const gpu::Frame::StreamAnswer at = frame_->stream(kFrom, sizes_.kept);
+    const gpu::Frame::StreamAnswer at = frame_->stream(kFrom, in());
     if (at.bytes.empty()) throw std::runtime_error("the card has no room for a solver's state");
     for (const Pass& p : passes_)
       if (p.kind == Pass::Kind::Write) std::memcpy(at.bytes.data() + p.from, p.bytes.data(), p.bytes.size());
   }
-  const bool brings = asked_ || std::any_of(passes_.begin(), passes_.end(), [](const Pass& p) { return p.back; });
-  if (brings) back = add(slot(gpu::Memory::Readback, kBack, sizes_.back));
+  const bool packs = std::any_of(passes_.begin(), passes_.end(), [](const Pass& p) { return p.back; }), brings = asked_ || packs;
+  if (brings) back = add(slot(gpu::Memory::Readback, kBack, packs ? sizes_.back : asked_));
 
   const auto pass = [&](gpu::PassKind kind, std::initializer_list<gpu::UseDecl> uses) {
     gpu::PassDecl d;
