@@ -58,8 +58,9 @@ bool shares(const SlotDecl&);
 // Its size and alignment for a slot that shares; of 0 bytes, it takes none.
 using Footprint = std::function<Life(const SlotDecl&)>;
 // `base`: the graph's own derivation (Memo), valid. `of`: per slot its class; empty: every slot lies apart. Without
-// `share`, a class's slots lie in its block side by side. `textureBorder`: pack's, for textures, from their
-// block's start: whoever places the block keeps it off that border as it does a texture, or begins it at one (clearOfBorder).
+// `share`, a class's slots lie in its block side by side; the queue's always do (gpu.h, DeviceOptions::shareMemory).
+// `textureBorder`: pack's, for textures, from their block's start: whoever places the block keeps it off that border as it
+// does a texture, or begins it at one (clearOfBorder).
 std::shared_ptr<const Layout> layoutOf(const PassGraph&, std::shared_ptr<const Derivation> base, const Footprint&, std::vector<LifeClass> of,
                                        bool share, uint64_t textureBorder = 0);
 

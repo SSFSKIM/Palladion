@@ -173,12 +173,13 @@ PassGraph chain(const std::vector<uint64_t>& bytes) {
     return b.build();
 }
 
+// In the queue's memory each slot has bytes of its own (DeviceOptions::shareMemory).
 TEST(SharedMemory, AChainTakesItsLargestNeighboursAndRecordPlacesWhatNeedSays) {
     for (const bool queue : {false, true}) {
         Fixture f(queue);
         const PassGraph g = chain({4 * MiB, 1 * MiB, 3 * MiB, 2 * MiB, 1 * MiB});
         const Reservation r = f.d().need(g);
-        EXPECT_EQ(queue ? r.queueScratch : r.scratch, 5 * MiB);
+        EXPECT_EQ(queue ? r.queueScratch : r.scratch, (queue ? 11 : 5) * MiB);
         EXPECT_EQ(queue ? r.scratch : r.queueScratch, 0u);
         Admission a = f.d().admit(f.d().frameBudget(), r);
         ASSERT_TRUE(a.frame) << a.what;
@@ -188,8 +189,9 @@ TEST(SharedMemory, AChainTakesItsLargestNeighboursAndRecordPlacesWhatNeedSays) {
         ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
         EXPECT_EQ(f.d().frameBudget().used(), used) << "record took more than need says";
         const auto at = f.places(rec);
-        EXPECT_GE(rec->sharedSlots(), 2u);
-        EXPECT_EQ(at[0].offset, at[2].offset) << "slots of other sizes whose lives are apart do not share";
+        if (queue) EXPECT_EQ(rec->sharedSlots(), 0u);
+        else EXPECT_GE(rec->sharedSlots(), 2u);
+        EXPECT_EQ(at[0].offset == at[2].offset, !queue) << "slots of other sizes whose lives are apart";
         a.frame->release();
     }
 }
@@ -332,23 +334,22 @@ TEST(SharedMemory, RandomGraphsTakeWhatNeedSays) {
 // Graphs as a frame's are: each pass makes something of what the last few made.
 TEST(SharedMemory, GraphsOfShortLivesTakeLessThanHalf) {
     uint64_t saved = 0, apart = 0;
-    for (const bool queue : {false, true})
-        for (uint32_t seed = 1; seed <= 300; ++seed) {
-            SCOPED_TRACE("seed " + std::to_string(seed) + (queue ? " queue" : ""));
-            std::mt19937 rng(seed);
-            Builder b;
-            std::vector<uint32_t> made;
-            for (uint32_t p = 0, n = 6 + rng() % 40; p < n; ++p) {
-                made.push_back(rng() % 2 ? b.scratch(1 + rng() % (256 * KiB))
-                                         : b.texture(kTexStorage | kTexSampled, rng() % 2 ? Format::RGBA8Unorm : Format::RGBA16Float, 1 + rng() % 200, 1 + rng() % 200));
-                const uint32_t pass = b.compute({{made.back(), W, kStageCompute}});
-                for (size_t back = 2; back <= 4 && back <= made.size(); ++back)
-                    if (back == 2 || rng() % 2) b.g.uses.push_back({made[made.size() - back], R, kStageCompute}), ++b.g.passes[pass].useCount;
-            }
-            const PassGraph g = b.build();
-            const Reservation all = needOf(g, DeviceClass::VulkanCore);
-            apart += all.scratch + all.textures, saved += judgeLayer(g, queue, DeviceClass::VulkanCore, seed % 2 ? 512 * KiB : 0);
+    for (uint32_t seed = 1; seed <= 300; ++seed) {
+        SCOPED_TRACE("seed " + std::to_string(seed));
+        std::mt19937 rng(seed);
+        Builder b;
+        std::vector<uint32_t> made;
+        for (uint32_t p = 0, n = 6 + rng() % 40; p < n; ++p) {
+            made.push_back(rng() % 2 ? b.scratch(1 + rng() % (256 * KiB))
+                                     : b.texture(kTexStorage | kTexSampled, rng() % 2 ? Format::RGBA8Unorm : Format::RGBA16Float, 1 + rng() % 200, 1 + rng() % 200));
+            const uint32_t pass = b.compute({{made.back(), W, kStageCompute}});
+            for (size_t back = 2; back <= 4 && back <= made.size(); ++back)
+                if (back == 2 || rng() % 2) b.g.uses.push_back({made[made.size() - back], R, kStageCompute}), ++b.g.passes[pass].useCount;
         }
+        const PassGraph g = b.build();
+        const Reservation all = needOf(g, DeviceClass::VulkanCore);
+        apart += all.scratch + all.textures, saved += judgeLayer(g, false, DeviceClass::VulkanCore, seed % 2 ? 512 * KiB : 0);
+    }
     EXPECT_GT(saved, apart / 2) << saved << " of " << apart;
 }
 

@@ -194,7 +194,8 @@ struct DeviceOptions {
     // Whether slots of one graph share memory where one's passes are over before the other's begin ("Slots that share
     // memory"). Off, each lies in bytes of its own: the control in tests and timings, for the pictures are the same. Never
     // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
-    // environment sets it.
+    // environment sets it. In the queue's memory (queueMemory) every slot has bytes of its own whatever this says: with
+    // both, frames came out wrong on NVIDIA, now and then or always, for a reason not found yet.
     bool shareMemory = true;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
     // and waits more: every frame's work there for the frame before it. None given: off, or on under
@@ -976,8 +977,8 @@ struct SurfaceAnswer {
 // The queue's memory. Scratch whose contents live inside one submission need not be each frame's own: the queue runs one
 // frame's work after another's, so they may use the same bytes in turn. Such slots are placed in a chunk the pool lends
 // to the queue: one of bytes and one of textures under each root (or DeviceOptions::queueChunks of each, which the frames
-// take in turn, each as this text says of the one), from its start in every recording, and there a graph's slots share as
-// anywhere ("Slots that share memory", below).
+// take in turn, each as this text says of the one), from its start in every recording, no two slots of one graph in the same
+// bytes.
 //  - Which slots: frame-local, neither carried nor kept, Scratch bytes or a texture (never a Structure, whose driver
 //    object stays with its place). A recording that has any there is submitted whole: every segment in one
 //    Device::submit, one after another, or that submit is refused by name. A graph whose segments go apart says so
@@ -1182,8 +1183,8 @@ struct SurfaceAnswer {
 // Slots that share memory. A slot needs its memory from its first pass to its last, so slots of one graph that are over
 // before others begin have the same bytes in turn, whatever their sizes, formats and uses:
 //  - Which: frame-local, neither kept nor carried, Scratch bytes or a texture; never a Structure. Byte slots share with
-//    byte slots and textures with textures, those in the queue's memory apart from those in the frame's own. Each such
-//    group is one block, whose size and the slots' places in it follow from the graph alone (src/lives.h): so what
+//    byte slots and textures with textures, in the frame's own memory; those in the queue's lie apart (shareMemory).
+//    Each such group is one block, whose size and the slots' places in it follow from the graph alone (src/lives.h): so what
 //    Device::need reserves, Frame::shortfall counts and record places is one figure.
 //  - When one is over: passes between which the graph has no barrier may run side by side, so a slot takes over only what
 //    was last used before a barrier that comes before its own first use. Sharing then adds few barriers.

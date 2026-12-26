@@ -99,7 +99,7 @@ std::shared_ptr<const Layout> layoutOf(const PassGraph& g, std::shared_ptr<const
                 if (of[s] != c || lifeKindOf(sd) != LifeKind(k) || d.slots[s].firstPass < 0) continue;
                 Life l = footprint(sd);
                 if (!l.bytes) continue;
-                if (share) l.first = d.step[size_t(d.slots[s].firstPass)], l.last = d.step[size_t(d.slots[s].lastPass)];
+                if (share && c == LifeClass::Frame) l.first = d.step[size_t(d.slots[s].firstPass)], l.last = d.step[size_t(d.slots[s].lastPass)];
                 lives.push_back(l), slot.push_back(s);
             }
             if (lives.empty()) continue;

@@ -6828,6 +6828,7 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     opts_.shareMemory = shareOn_;
     const char* queue = std::getenv("PALLADION_GPU_QUEUE_MEMORY");
     queueOn_ = asIs && opts_.queueMemory.value_or(queue && std::string_view(queue) == "1");
+    opts_.queueMemory = queueOn_;
     window_.resize(completions::kWindow);
     failures_.resize(completions::kFailures);
     // What the system leaves is met before the first frame: the limits say nothing of it.
