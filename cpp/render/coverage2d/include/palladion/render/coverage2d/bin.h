@@ -20,7 +20,8 @@ namespace palladion::render::coverage2d::bin {
 // points (middle and half its size, no smaller), the largest diagonal of one
 // curve's own, how many they are, how many of those are not lines, and over these the second difference that sets a
 // curve's chords (squared px of deviation for a map of scale 1, times 1/tol
-// under the root): its sum, its most, and the sum of its roots.
+// under the root): its sum, its most, and the sum of its roots. A side of a
+// stroke counts as so many as it has chords, none of them bent, each no longer than `reach`, and its box is that of the side.
 struct PathWords {
   static constexpr size_t kLanes = 8;
   // Eight curves: each control point's coordinate in a row, the
@@ -29,6 +30,7 @@ struct PathWords {
   struct alignas(32) Curves {
     float x[4][kLanes], y[4][kLanes];
     int32_t lines[kLanes], quads[kLanes];  // -1 or 0
+    int32_t chords[kLanes];                // of a side (G2_SIDE), whose points are its cubic's; else 0
   };
   struct alignas(32) Groups {
     float x[kLanes], y[kLanes], w[kLanes], h[kLanes], reach[kLanes], count[kLanes], bent[kLanes], sum[kLanes], most[kLanes], roots[kLanes];
@@ -39,6 +41,7 @@ struct PathWords {
   // with groups bounds its edges' pixels by it.
   float across = 0, down = 0;
   uint32_t lines = 0;
+  uint32_t sides = 0, chords = 0;  // of a stroke, how many sides are cut from a cubic, and the most chords of one
   uint32_t blocks() const { return (words[0]+kLanes-1)/kLanes; }
   bool curves(size_t block, Curves&) const;  // whether they are all lines
 };

@@ -1,6 +1,7 @@
 #include "cpu_flat.h"
 
 #include "denorm.h"
+#include "palladion/render/coverage2d/stroke_sides.h"
 
 #include <algorithm>
 #include <cmath>
@@ -129,9 +130,21 @@ LastMap flushed(const LastMap& m) {
           flushed(m.about), flushed(m.at)};
 }
 
-void flatten(const scene::Path32& path, const LastMap& m0, float tolerance, std::vector<Segment>& out,
-             const Bounds& view, std::vector<Point>& buf) {
+namespace {
+void flatten_path(const scene::Path32& path, const Outline* stroke, const LastMap& m0, float tolerance, std::vector<Segment>& out,
+                  const Bounds& view, std::vector<Point>& buf) {
   const LastMap m = flushed(m0);
+  size_t side = 0;  // the next of the stroke's
+  const auto cut = [&](const curve::Contours::Side& s, auto&& line) {
+    const auto& c = stroke->curves[s.curve];
+    sides::SidesCurve q;
+    for (size_t k = 0; k < 4; ++k) q.p[k] = m.apply(flushed(c.p[s.back ? 3 - k : k]));
+    const float r = flush_denormal(stroke->half) * sides::sides_scale(m.a, m.b);
+    if (sides::sides_away(q, r, view.x0, view.y0, view.x1, view.y1)) return;
+    buf.resize(c.chords - 1);
+    sides::sides_ends(q, r, c.chords, buf.data());
+    for (const Point& p : buf) line(p);
+  };
   size_t next = 0;
   auto read = [&] {
     const auto& p = path.points.at(next++);
@@ -151,6 +164,7 @@ void flatten(const scene::Path32& path, const LastMap& m0, float tolerance, std:
         open = false;
         break;
       case Verb::Line:
+        if (stroke && side < stroke->sides.size() && stroke->sides[side].end == next) cut(stroke->sides[side++], line);
         line(read());
         open = true;
         break;
@@ -176,4 +190,15 @@ void flatten(const scene::Path32& path, const LastMap& m0, float tolerance, std:
   if (open) line(start);
   if (next != path.points.size()) throw std::invalid_argument("coverage2d: extra points");
 }
+}  // namespace
+
+void flatten(const scene::Path32& path, const LastMap& m, float tolerance, std::vector<Segment>& out, const Bounds& view,
+             std::vector<Point>& buf) {
+  flatten_path(path, nullptr, m, tolerance, out, view, buf);
+}
+void flatten(const Outline& stroke, const LastMap& m, float tolerance, std::vector<Segment>& out, const Bounds& view,
+             std::vector<Point>& buf) {
+  flatten_path(stroke.path, &stroke, m, tolerance, out, view, buf);
+}
+
 }  // namespace palladion::render::coverage2d::cpu::fl

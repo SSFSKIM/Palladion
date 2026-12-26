@@ -485,8 +485,11 @@ struct CpuExecutor::Impl {
       lane_ge[v] = int8_t(k);
     }
   }
+  void stroke_geometry(const Outline& stroke, const LastMap& map, DrawW& w, const Grid& grid, int TX, int TY, float tolerance, Scratch& s) {
+    geometry(stroke.path, map, w, grid, TX, TY, tolerance, s, &stroke);
+  }
   void geometry(const scene::Path32& path, const LastMap& map, DrawW& w, const Grid& grid,
-                int TX, int TY, float tolerance, Scratch& s) {
+                int TX, int TY, float tolerance, Scratch& s, const Outline* stroke = nullptr) {
     w.visible = !path.verbs.empty();
     if (!w.visible) return;
     s.segs.clear();
@@ -496,6 +499,13 @@ struct CpuExecutor::Impl {
         const curve::Point p = fl::flushed(curve::Point{p0[0], p0[1]});
         lx0 = std::min(lx0, p.x), lx1 = std::max(lx1, p.x), ly0 = std::min(ly0, p.y), ly1 = std::max(ly1, p.y);
       }
+      if (stroke)  // a side lies within half the width of the hull of its curve, and an inner end a tolerance outside that
+        for (const auto& c : stroke->curves)
+          for (const curve::Point& p0 : c.p) {
+            const curve::Point p = fl::flushed(p0);
+            const float h = stroke->half;
+            lx0 = std::min(lx0, p.x - h), lx1 = std::max(lx1, p.x + h), ly0 = std::min(ly0, p.y - h), ly1 = std::max(ly1, p.y + h);
+          }
       const LastMap m = fl::flushed(map);
       float xs[4], ys[4];
       const curve::Point cs[4] = {{lx0, ly0}, {lx1, ly0}, {lx0, ly1}, {lx1, ly1}};
@@ -524,7 +534,8 @@ struct CpuExecutor::Impl {
       return;
     }
     s.raw.clear();
-    fl::flatten(path, map, tolerance, s.raw, grid.v, s.fb);
+    if (stroke) fl::flatten(*stroke, map, tolerance, s.raw, grid.v, s.fb);
+    else fl::flatten(path, map, tolerance, s.raw, grid.v, s.fb);
     for (const auto& line : s.raw) clip(grid, line.x0, line.y0, line.x1, line.y1, 0, s.segs);
     // A winding can include the corner, both endpoint corrections and a side per segment.
     if (s.segs.size() > INT32_MAX / 4) throw std::length_error("coverage2d: winding overflow");
@@ -1459,7 +1470,7 @@ struct CpuExecutor::Impl {
           continue;
         }
         if (!p) continue;
-        // plan_stroke and build_outline check a stroke's path.
+        // plan_stroke and build_sides check a stroke's path.
         if ((!d.stroke || p->verbs.empty()) && (d.edge || d.geometry.kind == scene::GeometryRef::Kind::Generated)) check_path(*p);
         if (p->verbs.empty()) {
           if (mine && mine->kept && mine->kept->visible) throw std::logic_error("coverage2d: a reused draw differs");
@@ -1472,10 +1483,10 @@ struct CpuExecutor::Impl {
           if (kept) {
             const auto got = kept->get(s.plan.key, *p);
             s.built += got.built;
-            geometry(*got.outline, s.plan.to_px, w, grid, TX, TY, tolerance, s);
+            stroke_geometry(*got.outline, s.plan.to_px, w, grid, TX, TY, tolerance, s);
           } else {
             ++s.built;
-            geometry(build_outline(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
+            stroke_geometry(build_sides(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
           }
         } else if (d.edge || d.geometry.kind == scene::GeometryRef::Kind::Whole) geometry(*p, LastMap{}, w, grid, TX, TY, tolerance, s);
         else geometry(*p, fill_map(d, step.header, scale, W, H), w, grid, TX, TY, tolerance, s);

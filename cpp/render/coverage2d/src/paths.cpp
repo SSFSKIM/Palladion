@@ -63,9 +63,11 @@ void put_points(const P* from, size_t count, U* to, U* box) {
 #define PLD_INLINE __attribute__((always_inline))
 typedef float F8 __attribute__((vector_size(32)));
 typedef int32_t I8 __attribute__((vector_size(32)));
+template <bool kSides>
 PLD_INLINE inline void group_lanes(const U* words, size_t verbs, PathWords::Groups* over, PathWords& path) {
   const U* v = words+G2_HEADER;
   const U* points = words+words[1];
+  const float half = kSides ? std::bit_cast<float>(points[-1]) : 0;
   const I8 lane{0,1,2,3,4,5,6,7};
   const F8 zero{};
   const auto fold = [](F8 a, auto&& of) PLD_INLINE {
@@ -82,9 +84,18 @@ PLD_INLINE inline void group_lanes(const U* words, size_t verbs, PathWords::Grou
   for (size_t at=0, j=0; at<verbs; at+=N, ++j) {
     const size_t all = std::min(N,verbs-at);
     alignas(32) U q[4][2*N];
-    alignas(32) int32_t kind[N];
+    alignas(32) int32_t kind[N], cut[N];
     for (size_t i=0; i<N; ++i) {
       const U* one = v+G2_VERB_WORDS*std::min(i,all-1);  // past the last, the last again: it moves no box
+      if (kSides) {
+        cut[i] = 1;
+        if (one[0]&G2_SIDE) {
+          kind[i] = 0, cut[i] = int32_t(one[0]>>8);
+          const U* c = points+2*size_t(one[2]&~G2_SIDE_BACK);
+          for (size_t k=0; k<4; ++k) std::memcpy(q[k]+2*i,c+2*k,8);
+          continue;
+        }
+      }
       kind[i] = int32_t(one[0]);
       std::memcpy(q[0]+2*i,points+2*size_t(one[1]),8);
       const U* to = points+2*size_t(one[2]);
@@ -104,11 +115,37 @@ PLD_INLINE inline void group_lanes(const U* words, size_t verbs, PathWords::Grou
     I8 kinds;
     std::memcpy(&kinds,kind,sizeof kinds);
     const I8 there = lane < int32_t(all);
-    const F8 x0 = min(min(x[0],x[1]),min(x[2],x[3])), x1 = max(max(x[0],x[1]),max(x[2],x[3]));
-    const F8 y0 = min(min(y[0],y[1]),min(y[2],y[3])), y1 = max(max(y[0],y[1]),max(y[2],y[3]));
-    const F8 across = (x1-x0)*(x1-x0)+(y1-y0)*(y1-y0);
-    const F8 dx = __builtin_elementwise_abs(x[1]-x[0])+__builtin_elementwise_abs(x[2]-x[1])+__builtin_elementwise_abs(x[3]-x[2]);
-    const F8 dy = __builtin_elementwise_abs(y[1]-y[0])+__builtin_elementwise_abs(y[2]-y[1])+__builtin_elementwise_abs(y[3]-y[2]);
+    F8 x0 = min(min(x[0],x[1]),min(x[2],x[3])), x1 = max(max(x[0],x[1]),max(x[2],x[3]));
+    F8 y0 = min(min(y[0],y[1]),min(y[2],y[3])), y1 = max(max(y[0],y[1]),max(y[2],y[3]));
+    F8 across = (x1-x0)*(x1-x0)+(y1-y0)*(y1-y0);
+    F8 dx = __builtin_elementwise_abs(x[1]-x[0])+__builtin_elementwise_abs(x[2]-x[1])+__builtin_elementwise_abs(x[3]-x[2]);
+    F8 dy = __builtin_elementwise_abs(y[1]-y[0])+__builtin_elementwise_abs(y[2]-y[1])+__builtin_elementwise_abs(y[3]-y[2]);
+    float count = float(all);
+    if (const I8 side = kinds == 0; kSides && most(side ? zero+1 : zero) > 0) {
+      // Stroker::sides cuts a cubic so that each of its legs goes some way from end to end, `least` of it or more, and no leg
+      // differs from the next by a d of more than twice that. By the parameter the tangent then turns by 2 d / least at most.
+      F8 legs[3], along[3];
+      const F8 wx = x[3]-x[0], wy = y[3]-y[0];
+      for (int k=0; k<3; ++k) {
+        const F8 lx = x[k+1]-x[k], ly = y[k+1]-y[k];
+        legs[k] = lx*lx+ly*ly, along[k] = lx*wx+ly*wy;
+      }
+      const F8 ax = x[0]-2*x[1]+x[2], ay = y[0]-2*y[1]+y[2], bx = x[1]-2*x[2]+x[3], by = y[1]-2*y[2]+y[3];
+      const F8 d = __builtin_elementwise_sqrt(max(ax*ax+ay*ay,bx*bx+by*by)*(wx*wx+wy*wy)), least = min(min(along[0],along[1]),along[2]);
+      const F8 turn = half*2*min(d/(side ? least : zero+1),zero+2);
+      F8 n;
+      {
+        I8 c;
+        std::memcpy(&c,cut,sizeof c);
+        n = __builtin_convertvector(c,F8);
+      }
+      const F8 longest = (3*__builtin_elementwise_sqrt(max(max(legs[0],legs[1]),legs[2]))+turn)/n;
+      across = side ? longest*longest : across;
+      dx = side ? dx+turn : dx, dy = side ? dy+turn : dy;
+      const F8 grow = side ? zero+half : zero;
+      x0 -= grow, y0 -= grow, x1 += grow, y1 += grow;
+      count = sum_of(there ? n : zero);
+    }
     path.across += sum_of(there ? dx : zero);
     path.down += sum_of(there ? dy : zero);
     const float bx0 = least(x0), bx1 = most(x1), by0 = least(y0), by1 = most(y1);
@@ -130,14 +167,18 @@ PLD_INLINE inline void group_lanes(const U* words, size_t verbs, PathWords::Grou
     to.w[k] = std::max(bx1-to.x[k],to.x[k]-bx0)*up;
     to.h[k] = std::max(by1-to.y[k],to.y[k]-by0)*up;
     to.reach[k] = std::sqrt(most(across))*up;
-    to.count[k] = float(all); to.bent[k] = bent; to.sum[k] = sum; to.most[k] = largest; to.roots[k] = roots;
+    to.count[k] = count; to.bent[k] = bent; to.sum[k] = sum; to.most[k] = largest; to.roots[k] = roots;
   }
 }
 using GroupCurves = void (*)(const U*, size_t, PathWords::Groups*, PathWords&);
-void group_plain(const U* words, size_t verbs, PathWords::Groups* over, PathWords& path) { group_lanes(words,verbs,over,path); }
+void group_plain(const U* words, size_t verbs, PathWords::Groups* over, PathWords& path) {
+  if (path.sides) group_lanes<true>(words,verbs,over,path);
+  else group_lanes<false>(words,verbs,over,path);
+}
 #if defined(__x86_64__)
 __attribute__((target("avx2"))) void group_avx2(const U* words, size_t verbs, PathWords::Groups* over, PathWords& path) {
-  group_lanes(words,verbs,over,path);
+  if (path.sides) group_lanes<true>(words,verbs,over,path);
+  else group_lanes<false>(words,verbs,over,path);
 }
 #endif
 #undef PLD_INLINE
@@ -162,6 +203,17 @@ bool PathWords::curves(size_t block, Curves& c) const {
   };
   bool lines = true;
   for (size_t i=0; i<all; ++i, v+=G2_VERB_WORDS) {
+    c.chords[i] = 0;
+    if (v[0]&G2_SIDE) {
+      for (U j=0; j<4; ++j) {
+        const auto q = point((v[2]&~G2_SIDE_BACK)+j);
+        c.x[j][i] = q.x; c.y[j][i] = q.y;
+      }
+      c.lines[i] = c.quads[i] = 0;
+      c.chords[i] = int32_t(v[0]>>8);
+      lines = false;
+      continue;
+    }
     const auto from = point(v[1]), to = point(v[2]);
     c.x[0][i] = from.x; c.y[0][i] = from.y;
     c.lines[i] = v[0] == 2 ? -1 : 0;
@@ -179,7 +231,7 @@ bool PathWords::curves(size_t block, Curves& c) const {
   }
   for (size_t i=all; i<N; ++i) {
     for (U j=0; j<4; ++j) c.x[j][i] = c.y[j][i] = INFINITY;
-    c.lines[i] = c.quads[i] = 0;
+    c.lines[i] = c.quads[i] = c.chords[i] = 0;
   }
   return lines;
 }
@@ -323,10 +375,19 @@ const PathEntry* Chunks::pack(const PathName& name, const scene::Path32& src) {
 }
 const PathEntry* Chunks::pack(const PathName& name, const curve::Contours& src) {
   const size_t n = src.points.size();
-  if (n > (UINT32_MAX-G2_HEADER)/8) throw Refused{"P0 path offsets"};
-  Layout l = begin(name,n,n);
+  size_t all = n;  // points, those of the curves behind the outline's; where one goes on from another they share one
+  curves_.clear();
+  for (size_t k=0; k<src.curves.size(); ++k) {
+    const bool on = k && src.curves[k].p[0] == src.curves[k-1].p[3];
+    curves_.push_back(U(all-on));
+    all += on ? 3 : 4;
+  }
+  if (all > (UINT32_MAX-G2_HEADER)/8) throw Refused{"P0 path offsets"};
+  Layout l = begin(name,n,all+1);
   U* w = l.words+G2_HEADER;
   U i = 0;
+  auto side = src.sides.begin();
+  l.entry->path.sides = U(src.sides.size());
   const auto verb = [&](U points, U from, U to) {
     w[0] = points; w[1] = from; w[2] = to;
     w += G2_VERB_WORDS;
@@ -334,6 +395,13 @@ const PathEntry* Chunks::pack(const PathName& name, const curve::Contours& src) 
   for (U end : src.ends) {
     const U start = i;
     while (i+1 < end) {
+      if (side != src.sides.end() && side->end == i+1) {
+        const U chords = src.curves[side->curve].chords;
+        verb(2|G2_SIDE|chords<<8,i,curves_[side->curve]|(side->back ? G2_SIDE_BACK : 0));
+        l.entry->path.chords = std::max(l.entry->path.chords,chords);
+        ++i, ++side;
+        continue;
+      }
       const U control = src.controls[i+1];
       verb(2+control,i,i+1);
       i += 1+control;
@@ -343,14 +411,25 @@ const PathEntry* Chunks::pack(const PathName& name, const curve::Contours& src) 
   }
   const size_t verbs = size_t(w-l.words-G2_HEADER)/G2_VERB_WORDS;
   l.words[0] = U(verbs);
+  if (!src.sides.empty()) *w++ = std::bit_cast<U>(src.half);
   l.words[1] = U(w-l.words);
   put_points(src.points.data(),n,w,l.words+2);
-  l.points = w+2*n;
+  if (!src.sides.empty()) {
+    float box[4], one[4];
+    std::memcpy(box,l.words+2,sizeof box);
+    for (size_t k=0; k<src.curves.size(); ++k) {
+      put_points(src.curves[k].p.data(),4,w+2*size_t(curves_[k]),reinterpret_cast<U*>(one));
+      for (size_t s : {0,1}) box[s] = std::min(box[s],one[s]-src.half), box[2+s] = std::max(box[2+s],one[2+s]+src.half);
+    }
+    std::memcpy(l.words+2,box,sizeof box);
+  }
+  l.points = w+2*all;
   return finish(l,verbs,U(src.ends.size()));
 }
 const PathEntry* Chunks::copy(const PathEntry& e) {
   const auto& p = e.path;
-  Layout l = begin(e.name,p.words[0],(p.words.size()-p.words[1])/2);
+  Layout l = begin(e.name,p.words[0],(p.words.size()-p.words[1])/2+1);
+  l.entry->path.sides = p.sides, l.entry->path.chords = p.chords;
   l.points = std::ranges::copy(p.words,l.words).out;
   return finish(l,p.words[0],p.lines);
 }

@@ -9,6 +9,7 @@
 #endif
 #include "coverage2d_bin_float.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/bin_layout.h"
+#include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/stroke_sides.h"
 struct BinPush {
   uint* constants;
   uint* draws;
@@ -510,6 +511,25 @@ Curve points_of(uint db, uint* path, uint vb, uint np) {
   }
   return c;
 }
+// A side of a stroke's cubic (stroke_sides.h): the cubic along it, both ends, and half the stroke's width, in px.
+struct Side {
+  SidesCurve curve;
+  float2 from, to;
+  float half_width;
+};
+Side side_of(uint db, uint* path, uint vb) {
+  Side s;
+  uint* points = path+path[1];
+  const uint from = path[vb+1], back = path[vb+2]&G2_SIDE_BACK, first = path[vb+2]&~G2_SIDE_BACK;
+  [ForceUnroll] for (uint i=0; i<4u; ++i) {
+    const uint p = 2u*(first+(back != 0u ? 3u-i : i));
+    s.curve.p[i] = apply(db,float2(asfloat(points[p]),asfloat(points[p+1u])));
+  }
+  s.from = apply(db,float2(asfloat(points[2u*from]),asfloat(points[2u*from+1u])));
+  s.to = apply(db,float2(asfloat(points[2u*from+2u]),asfloat(points[2u*from+3u])));
+  s.half_width = asfloat(path[path[1]-1u])*sides_scale(asfloat(gDraws[db+2]),asfloat(gDraws[db+3]));
+  return s;
+}
 Curve reversed(Curve c, uint np) {
   Curve r = c;
   for (uint j=0; j<np; ++j) r.q[j] = c.q[np-1u-j];
@@ -531,7 +551,10 @@ void binCurves(uint3 tid : SV_DispatchThreadID) {
   uint* path = path_of(db);
   const uint vb = G2_HEADER + G2_VERB_WORDS*(g-gWork[at(R_DRAWX,G2_DX_WORDS,d,4u)]), np = path[vb];
   uint chords = 1u, rev = 0u;
-  if (np > 2u) {
+  if ((np&G2_SIDE) != 0u) {
+    const Side s = side_of(db,path,vb);
+    if (!sides_away(s.curve,s.half_width,-1.0f,-1.0f,float(cU(C_WA)+1u),float(cU(C_HA)+1u))) chords = np>>8;
+  } else if (np > 2u) {
     const Curve cp = points_of(db,path,vb,np);
     if (!outside_view(cp,np)) {
       for (uint i=0; i<np; ++i) {
@@ -563,6 +586,11 @@ void binCurves(uint3 tid : SV_DispatchThreadID) {
   }
 }
 
+float2 side_end(Side s, uint j, uint chords) {
+  if (j == 0u) return s.from;
+  if (j == chords) return s.to;
+  return sides_end(s.curve,s.half_width,chords,j);
+}
 float2 end_of(Curve cp, Curve q, uint np, uint j, uint chords, bool rev) {
   if (j == 0u) return cp.q[0];
   if (j == chords) return cp.q[np-1];
@@ -576,9 +604,18 @@ void run_chord(uint i, uint mode) {
   const uint xb = at(R_DRAWX,G2_DX_WORDS,d,0u), db = d*G2_DRAW_WORDS;
   uint* path = path_of(db);
   const uint np = path[vb];
-  const Curve cp = points_of(db,path,vb,np);
-  Curve q = cp;
-  if (rev) q = reversed(cp,np);
+  float2 a, b;
+  if ((np&G2_SIDE) != 0u) {
+    const Side s = side_of(db,path,vb);
+    a = side_end(s,j,chords);
+    b = side_end(s,j+1u,chords);
+  } else {
+    const Curve cp = points_of(db,path,vb,np);
+    Curve q = cp;
+    if (rev) q = reversed(cp,np);
+    a = end_of(cp,q,np,j,chords,rev);
+    b = end_of(cp,q,np,j+1u,chords,rev);
+  }
   Bin bin;
   bin.mode = mode;
   bin.tx0 = int(gWork[xb]);
@@ -597,7 +634,6 @@ void run_chord(uint i, uint mode) {
   bin.TY = cI(C_TY);
   bin.rows = bin.incidences = bin.cursor = 0u;
   bin.steps = 1u;
-  const float2 a = end_of(cp,q,np,j,chords,rev), b = end_of(cp,q,np,j+1u,chords,rev);
   if (any(a != b)) bin.float_segment(float4(a,b));
   const uint n = mode == kModeCount ? B_COUNT_STEPS : B_PLACE_STEPS;
   const uint stage = bin.stage();

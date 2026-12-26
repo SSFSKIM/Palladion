@@ -1,4 +1,5 @@
 #include "palladion/render/coverage2d/outline.h"
+#include "palladion/render/coverage2d/stroke_sides.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +11,32 @@
 #include <utility>
 
 #include "palladion/scene/compose.h"
+
+namespace palladion::render::coverage2d::sides {
+namespace {
+__attribute__((always_inline)) inline void ends(const SidesCurve& q, float r, uint n, curve::Point* to) {
+  for (uint at = 1; at < n; at += 8) {  // always eight, some of them too many, so that short sides take lanes too
+    float x[8], y[8];
+    for (uint j = 0; j < 8; ++j) {
+      const curve::Point p = sides_end(q, r, n, at + j);
+      x[j] = p.x, y[j] = p.y;
+    }
+    for (uint j = 0; j < std::min(n - at, 8u); ++j) to[at - 1 + j] = {x[j], y[j]};
+  }
+}
+void plain(const SidesCurve& q, float r, uint n, curve::Point* to) { ends(q, r, n, to); }
+#if defined(__x86_64__)
+__attribute__((target("avx2"))) void avx2(const SidesCurve& q, float r, uint n, curve::Point* to) { ends(q, r, n, to); }
+#endif
+}  // namespace
+void sides_ends(const SidesCurve& q, float r, uint n, curve::Point* to) {
+#if defined(__x86_64__)
+  static const bool found = __builtin_cpu_supports("avx2");
+  if (found) return avx2(q, r, n, to);
+#endif
+  plain(q, r, n, to);
+}
+}  // namespace palladion::render::coverage2d::sides
 
 namespace palladion::render::coverage2d {
 namespace {
@@ -119,7 +146,8 @@ void plan_stroke(const scene::Draw2& d, const std::optional<scene::OverlayHeader
   curve::closed_subpaths(path.verbs, path.points, {u[0], u[1], u[2], u[3], u[4], u[5]}, key.closed);
 }
 
-const curve::Contours& outline_contours(const OutlineKey& key, const scene::Path32& path, curve::Stroker& by) {
+namespace {
+curve::StrokeStyle style_of(const OutlineKey& key, const scene::Path32& path) {
   const auto& s = key.shape;
   curve::StrokeStyle style;
   auto& [width, cap, join, miter_limit, widths] = style;  // all of them, from the key alone, whose path names its widths too
@@ -128,12 +156,9 @@ const curve::Contours& outline_contours(const OutlineKey& key, const scene::Path
   join = curve::Join(s.join);
   miter_limit = s.miter_limit;
   widths = path.widths;
-  return by.outline(path.verbs, path.points, s.linear, key.closed, s.closing, style, s.tolerance);
+  return style;
 }
-
-scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path) {
-  curve::Stroker stroker;
-  const auto& made = outline_contours(key, path, stroker);
+scene::Path32 path_of(const curve::Contours& made) {
   scene::Path32 out;
   out.points.resize(made.points.size());
   for (size_t i = 0; i < made.points.size(); ++i) out.points[i] = {made.points[i].x, made.points[i].y};
@@ -149,17 +174,37 @@ scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path) {
   }
   return out;
 }
+}  // namespace
+
+const curve::Contours& outline_contours(const OutlineKey& key, const scene::Path32& path, curve::Stroker& by) {
+  const auto& s = key.shape;
+  return by.outline(path.verbs, path.points, s.linear, key.closed, s.closing, style_of(key, path), s.tolerance);
+}
+const curve::Contours& outline_sides(const OutlineKey& key, const scene::Path32& path, curve::Stroker& by) {
+  const auto& s = key.shape;
+  return by.sides(path.verbs, path.points, s.linear, key.closed, s.closing, style_of(key, path), s.tolerance);
+}
+
+scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path) {
+  curve::Stroker stroker;
+  return path_of(outline_contours(key, path, stroker));
+}
+Outline build_sides(const OutlineKey& key, const scene::Path32& path) {
+  curve::Stroker stroker;
+  const auto& made = outline_sides(key, path, stroker);
+  return {path_of(made), made.sides, made.curves, made.half};
+}
 
 // ------------------------------------------------------------------ the store
 struct OutlineStore::Entry {
   OutlineKey key;
   uint64_t hash;
-  scene::Path32 outline;
+  Outline outline;
   mutable std::atomic<uint32_t> tables{0};  // that hold it
 
   size_t bytes() const {
-    return sizeof(Entry) + key.closed.capacity() * 4 + outline.verbs.capacity() +
-           outline.points.capacity() * sizeof(scene::Vec2);
+    return sizeof(Entry) + key.closed.capacity() * 4 + outline.path.verbs.capacity() + outline.path.points.capacity() * sizeof(scene::Vec2) +
+           outline.sides.capacity() * sizeof(curve::Contours::Side) + outline.curves.capacity() * sizeof(curve::Contours::Curve);
   }
 };
 
@@ -249,7 +294,7 @@ size_t OutlineStore::bytes() const {
 }
 uint64_t OutlineStore::built() const { return impl_->built; }
 
-OutlineStore::Reader::Got::Got(const scene::Path32* p, std::unique_ptr<const Entry> o, bool b)
+OutlineStore::Reader::Got::Got(const Outline* p, std::unique_ptr<const Entry> o, bool b)
     : outline(p), own(std::move(o)), built(b) {}
 OutlineStore::Reader::Got::Got(Got&&) noexcept = default;
 OutlineStore::Reader::Got::~Got() = default;
@@ -265,7 +310,7 @@ OutlineStore::Reader::Got OutlineStore::Reader::get(const OutlineKey& key, const
   auto made = std::make_unique<Entry>();
   made->key = key;
   made->hash = hash;
-  made->outline = build_outline(key, path);
+  made->outline = build_sides(key, path);
   store_->built.fetch_add(1, std::memory_order_relaxed);
   if (made->bytes() <= store_->half)  // a larger one would push out everything else
     if (const Entry* e = now_->insert(made.get())) {

@@ -8,10 +8,13 @@
 
 #include <atomic>
 #include <barrier>
+#include <bit>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <set>
 #include <thread>
+#include <utility>
 
 namespace palladion::render::coverage2d::bin {
 namespace {
@@ -232,6 +235,8 @@ TEST(Bin, AStrokeItsMakerLeavesIsMadeByTheOthers) {
   EXPECT_FALSE(later.mine({1, other}, 1));
 }
 
+float real(uint32_t v) { return std::bit_cast<float>(v); }
+
 TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   // Two contours a ring, a ring that closes by its ends alone, one that stays open, and points a
   // Metal device would read as zero.
@@ -251,25 +256,60 @@ TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   OutlineKey back;
   outline_key({name_hash(name), name}, back);
   EXPECT_EQ(back, plan.key);
-  auto outline = build_outline(plan.key, *path);
-  outline.points[0][1] = -0x1p-140f;
+  auto outline = build_sides(plan.key, *path);
+  ASSERT_EQ(outline.sides.size(), 2*outline.curves.size());
+  const float first_y = std::exchange(outline.path.points[0][1], -0x1p-140f);
   curve::Contours same;
-  for (size_t i = 0, at = 0; i < outline.verbs.size(); ++i) {
-    if (outline.verbs[i] == 4) same.ends.push_back(uint32_t(at));
-    else for (uint8_t left = std::max<uint8_t>(outline.verbs[i], 1); left; --left, ++at) {
-      same.points.push_back({outline.points[at][0], outline.points[at][1]});
+  for (size_t i = 0, at = 0; i < outline.path.verbs.size(); ++i) {
+    if (outline.path.verbs[i] == 4) same.ends.push_back(uint32_t(at));
+    else for (uint8_t left = std::max<uint8_t>(outline.path.verbs[i], 1); left; --left, ++at) {
+      same.points.push_back({outline.path.points[at][0], outline.path.points[at][1]});
       same.controls.push_back(left > 1);
     }
   }
   ASSERT_EQ(same.ends.size(), 5u);
+  // Without its sides both forms are the same words.
   Chunks chunks;
-  const PathWords &a = chunks.pack({1, name}, outline)->path, &b = chunks.pack({2, name}, same)->path;
+  const PathWords &a = chunks.pack({1, name}, outline.path)->path, &b = chunks.pack({2, name}, same)->path;
   EXPECT_TRUE(std::ranges::equal(a.words, b.words));
   EXPECT_EQ(b.words[b.words[1]+1], 0x80000000u);
-  EXPECT_EQ(u.paths.at(0).words->words.size(), b.words.size());
-  EXPECT_TRUE(std::ranges::equal(u.paths[0].words->words.subspan(b.words[1]+2), b.words.subspan(b.words[1]+2)));
-  EXPECT_TRUE(std::ranges::equal(u.paths[0].words->words.first(2), b.words.first(2)));
-  EXPECT_TRUE(std::ranges::equal(u.paths[0].words->words.subspan(6, b.words[1]-6), b.words.subspan(6, b.words[1]-6)));
+  EXPECT_EQ(a.sides, 0u);
+
+  same.points[0].y = first_y;
+  same.sides = outline.sides, same.curves = outline.curves, same.half = outline.half;
+  const PathEntry* entry = chunks.pack({3, name}, same);
+  const PathWords &c = entry->path, &made = *u.paths.at(0).words;
+  EXPECT_EQ(made.words.size(), c.words.size());
+  const size_t first = c.words[1], verbs = c.words[0];
+  EXPECT_TRUE(std::ranges::equal(made.words.subspan(6), c.words.subspan(6)));
+  EXPECT_TRUE(std::ranges::equal(made.words.first(2), c.words.first(2)));
+  EXPECT_EQ(first, 6+3*verbs+1);
+  EXPECT_EQ(real(c.words[first-1]), outline.half);
+  EXPECT_EQ(c.sides, outline.sides.size());
+  const auto point = [&](size_t i) { return curve::Point{real(c.words[first+2*i]), real(c.words[first+2*i+1])}; };
+  size_t side = 0;
+  for (size_t i = 0; i < verbs; ++i) {
+    const uint32_t* v = c.words.data()+6+3*i;
+    if (!(v[0]&G2_SIDE)) continue;
+    const auto& s = outline.sides.at(side++);
+    const auto& cubic = outline.curves[s.curve];
+    EXPECT_EQ(v[0], 2u|G2_SIDE|cubic.chords<<8);
+    EXPECT_EQ(v[1]+1, s.end);
+    EXPECT_EQ((v[2]&G2_SIDE_BACK) != 0, s.back);
+    for (size_t k = 0; k < 4; ++k) {
+      const auto p = point((v[2]&~G2_SIDE_BACK)+k);
+      EXPECT_EQ(p, cubic.p[k]);
+      EXPECT_LE(real(c.words[2]), p.x-outline.half);
+      EXPECT_GE(real(c.words[5]), p.y+outline.half);
+    }
+    EXPECT_LE(cubic.chords, c.chords);
+  }
+  EXPECT_EQ(side, outline.sides.size());
+  const PathWords& again = chunks.copy(*entry)->path;
+  EXPECT_TRUE(std::ranges::equal(again.words, c.words));
+  EXPECT_EQ(again.sides, c.sides);
+  EXPECT_EQ(again.chords, c.chords);
+  EXPECT_EQ(std::memcmp(again.groups.data(), c.groups.data(), c.groups.size_bytes()), 0);
 }
 
 TEST(Bin, AGroupHoldsEachOfItsCurves) {

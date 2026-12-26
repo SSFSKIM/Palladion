@@ -5,7 +5,9 @@
 #include "denorm.h"
 
 namespace palladion::render::coverage2d::bin {
-Measured measure(const Point* q, int n, const View& v) {
+namespace {
+// The extent of n points and of their differences.
+Measured extent(const Point* q, int n) {
   Measured m;
   m.x0 = std::min(q[0].x,q[1].x), m.x1 = std::max(q[0].x,q[1].x);
   m.y0 = std::min(q[0].y,q[1].y), m.y1 = std::max(q[0].y,q[1].y);
@@ -18,9 +20,67 @@ Measured measure(const Point* q, int n, const View& v) {
     m.dy0 = std::min(m.dy0,dy); m.dy1 = std::max(m.dy1,dy);
   }
   m.chords = m.least = 1, m.depth = 0;
+  return m;
+}
+float largest(const Measured& m) { return std::max({std::abs(m.x0),std::abs(m.y0),std::abs(m.x1),std::abs(m.y1)}); }
+// The rest, by how far the kernel's rounding can move an end.
+void clipped(Measured& m, int n, float err, float mag, const View& v) {
+  m.margin = err+0x1p-9f+0x1p-22f*mag;  // the snap, and this code's own rounding
+  m.longest = float(n-1)*std::max({-m.dx0,m.dx1,-m.dy0,m.dy1})/float(m.least);
+  if (m.x0-err < v.outer.x0 || m.y0-err < v.outer.y0 || m.x1+err > v.outer.x1 || m.y1+err > v.outer.y1) {
+    // Every split straddles one of the four outer-band planes AND
+    // spans the gap to the inner band. Along a coordinate a dyadic
+    // partition is monotone: <=4 splits at any depth. Reserve 1/8 px
+    // per halving for midpoint rounding at <=2^20 px.
+    if (!(mag+err <= 0x1p20f)) throw Refused{"P2 clip range"};
+    double length = double(m.longest)+2*err+.25;
+    while (length >= v.band-1) {
+      if (++m.depth > G2_CLIP_DEPTH) throw Refused{"P2 clip depth"};
+      length = length*.5+.125;
+    }
+  }
+}
+}  // namespace
+
+Side side_of(const PathWords& path, const LastMap& m, const U* v) {
+  const U* points = path.words.data()+path.words[1];
+  const auto point = [&](U i) { return m.apply({real(points[2*i]),real(points[2*i+1])}); };
+  Side s;
+  const U c = v[2]&~G2_SIDE_BACK;
+  for (U k=0; k<4; ++k) s.curve.p[k] = point(c+(v[2]&G2_SIDE_BACK ? 3-k : k));
+  s.from = point(v[1]), s.to = point(v[1]+1);
+  s.half = real(points[-1])*sides::sides_scale(m.a,m.b);
+  s.chords = v[0]>>8;
+  return s;
+}
+Measured measure(const Side& s, const View& v) {
+  const Point* q = s.curve.p;
+  Measured m = extent(q,4);
+  m.away = sides::sides_away(s.curve,s.half,v.view.x0,v.view.y0,v.view.x1,v.view.y1);
+  if (m.away) return m;
+  // As in paths.cpp's group_lanes: how far the tangent turns in a step, by the legs' largest difference and the least way
+  // that one of them goes. An inner end lies off the side by less than the tolerance.
+  const float wx = q[3].x-q[0].x, wy = q[3].y-q[0].y;
+  float least = 1e30f, d = 0;
+  for (int k=0; k<3; ++k) least = std::min(least,(q[k+1].x-q[k].x)*wx+(q[k+1].y-q[k].y)*wy);
+  for (int k=0; k<2; ++k) {
+    const float x = q[k].x-2*q[k+1].x+q[k+2].x, y = q[k].y-2*q[k+1].y+q[k+2].y;
+    d = std::max(d,x*x+y*y);
+  }
+  const float turn = least > 0 ? std::min(std::sqrt(d*(wx*wx+wy*wy))/least,2.f)*(1+0x1p-10f) : 2, grow = s.half+v.tol;
+  const float more = (2*s.half*turn+2*v.tol*float(s.chords))*(1/3.f);
+  m.dx0 -= more, m.dy0 -= more, m.dx1 += more, m.dy1 += more;
+  m.x0 -= grow, m.y0 -= grow, m.x1 += grow, m.y1 += grow;
+  m.chords = m.least = s.chords;
+  const float mag = largest(m);
+  clipped(m,4,0x1p-16f*mag+.001f,mag,v);
+  return m;
+}
+Measured measure(const Point* q, int n, const View& v) {
+  Measured m = extent(q,n);
   m.away = n > 2 && (m.x1 < v.view.x0 || m.x0 > v.view.x1 || m.y1 < v.view.y0 || m.y0 > v.view.y1);
   if (m.away) return m;
-  const float mag = std::max({std::abs(m.x0),std::abs(m.y0),std::abs(m.x1),std::abs(m.y1)});
+  const float mag = largest(m);
   // A chord's end has positive weights in the control points and fewer
   // than 32 rounded operations, including the weights. 2^-16 covers their
   // absolute error relative to the largest control coordinate. A
@@ -61,20 +121,7 @@ Measured measure(const Point* q, int n, const View& v) {
       m.chords = U(exact);
     }
   }
-  m.margin = err+0x1p-9f+0x1p-22f*mag;  // the snap, and this code's own rounding
-  m.longest = float(n-1)*std::max({-m.dx0,m.dx1,-m.dy0,m.dy1})/float(m.least);
-  if (m.x0-err < v.outer.x0 || m.y0-err < v.outer.y0 || m.x1+err > v.outer.x1 || m.y1+err > v.outer.y1) {
-    // Every split straddles one of the four outer-band planes AND
-    // spans the gap to the inner band. Along a coordinate a dyadic
-    // partition is monotone: <=4 splits at any depth. Reserve 1/8 px
-    // per halving for midpoint rounding at <=2^20 px.
-    if (!(mag+err <= 0x1p20f)) throw Refused{"P2 clip range"};
-    double length = double(m.longest)+2*err+.25;
-    while (length >= v.band-1) {
-      if (++m.depth > G2_CLIP_DEPTH) throw Refused{"P2 clip depth"};
-      length = length*.5+.125;
-    }
-  }
+  clipped(m,n,err,mag,v);
   return m;
 }
 
@@ -110,6 +157,7 @@ struct Walk {
     U pixels() const { return U(std::min({once,way,255.f})+1); }
   };
   std::vector<Touched> touched;
+  std::vector<Point> chord_ends;
   int from_x = -1, from_y = -1;
 
   Walk(int across, int down, const View& v) : R(across), B(down), W((across+63)/64), view(v) {}
@@ -202,6 +250,41 @@ struct Walk {
     curve(b,n,m,wide,depth+1);
   }
 
+  // A side of a stroke by its chords themselves, as the kernels make them. Those that stay well within a tile go together.
+  void side(const Side& s) {
+    const U n = sides::sides_away(s.curve,s.half,view.view.x0,view.view.y0,view.view.x1,view.view.y1) ? 1 : s.chords;
+    chord_ends.resize(n+1);
+    Point* p = chord_ends.data();
+    p[0] = s.from, p[n] = s.to;
+    sides::sides_ends(s.curve,s.half,n,p+1);
+    constexpr float kIn = 0x1p-7f;  // more than the margin of a line that lies within a frame
+    for (U j=0; j<n;) {
+      const Point a = p[j];
+      const float x = std::floor(a.x*(1/16.f))*16, y = std::floor(a.y*(1/16.f))*16;
+      const auto in = [&](Point q) { return (q.x > x+kIn) & (q.x < x+16-kIn) & (q.y > y+kIn) & (q.y < y+16-kIn); };
+      Box all;
+      float far = 0;
+      bool left = false, right = false, up = false, down = false;
+      U k = j;
+      if (in(a)) for (all = {a.x,a.y,a.x,a.y}; k < n && in(p[k+1]); ++k) {
+        const Point q = p[k+1];
+        const float dx = q.x-p[k].x, dy = q.y-p[k].y;
+        all = {std::min(all.x0,q.x),std::min(all.y0,q.y),std::max(all.x1,q.x),std::max(all.y1,q.y)};
+        far += std::abs(dx)+std::abs(dy);
+        left |= dx < 0, right |= dx > 0, up |= dy < 0, down |= dy > 0;
+      }
+      if (k < j+2) {
+        line(a,p[j+1],measure(p+j,2,view));
+        ++j;
+        continue;
+      }
+      const bool turns = (left && right) || (up && down);
+      const float dx = std::abs(p[k].x-a.x), dy = std::abs(p[k].y-a.y);
+      piece(all,.5f*kIn,a,p[k],k-j,turns ? 4*(far+1) : once(dx,dy),turns ? far : way(dx,dy));
+      j = k;
+    }
+  }
+
   size_t place(int x, int y) const { return size_t(y-box.y)*box.width()+size_t(x-box.x); }
   // `touched`, from the last draw's `met`; and back to nothing.
   void touch() {
@@ -226,11 +309,16 @@ struct Walk {
     const auto point = [&](U i) { return d.map.apply({real(w[w[1]+2*i]),real(w[w[1]+2*i+1])}); };
     for (U i=0; i<w[0]; ++i) {
       const U* v = w.data()+G2_HEADER+i*G2_VERB_WORDS;
+      if (v[1] != ended) from_x = -1;
+      if (v[0]&G2_SIDE) {
+        side(side_of(path,d.map,v));
+        ended = v[1]+1;
+        continue;
+      }
       const int n = int(v[0]);
       Point q[4]{point(v[1])};
       for (int j=1; j<n; ++j) q[j] = point(v[2]+U(j)-1);
       Measured m = measure(q,n,view);
-      if (v[1] != ended) from_x = -1;
       ended = v[2]+U(n)-2;
       if (m.away) {  // one chord
         const Point ends[2] = {q[0],q[n-1]};

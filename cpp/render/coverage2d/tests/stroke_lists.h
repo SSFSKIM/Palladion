@@ -5,6 +5,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <stdexcept>
 
@@ -74,6 +75,67 @@ inline void tier0_lists(const scene::FrameDescription& f, int width, int height,
   }
 }
 
+// The end of chord j of n of a curve's side at distance r on its left. This is X1's own copy of what stroke_sides.h says
+// for the executors, the same operations in the same order, a coordinate at a time.
+inline curve::Point chord_of_side(const std::array<curve::Point, 4>& p, float r, uint32_t n, uint32_t j) {
+  const auto over_root = [](float x) {
+    float y = std::bit_cast<float>(0x5f375a86u - std::bit_cast<uint32_t>(x) / 2);
+    for (int i = 0; i < 3; ++i) {
+      const float hyy = (.5f * x * y) * y;
+      y = y * (1.5f - hyy);
+    }
+    return y;
+  };
+  const float k = float(n), t = float(j) * over_root(k * k);
+  struct Of { float at, once, twice; };  // the curve, a third of its derivative, and a third of its second
+  const auto of = [&](float p0, float p1, float p2, float p3) {
+    const float c = p1 - p0, h = p2 - p1, g = p3 - p2, e = h - c, a = (g - h) - e, b = e + e;
+    return Of{p0 + ((a * t + 1.5f * b) * t + 3.f * c) * t, (a * t + b) * t + c, (a + a) * t + b};
+  };
+  const Of x = of(p[0].x, p[1].x, p[2].x, p[3].x), y = of(p[0].y, p[1].y, p[2].y, p[3].y);
+  const float o = over_root(x.once * x.once + y.once * y.once), ux = x.once * o, uy = y.once * o;
+  const float turns = (ux * y.twice - uy * x.twice) * o, goes = 3.f * (ux * x.once + uy * y.once);
+  const float m = n < 4 ? (8.f * k) * k : (12.f * k) * (k - 1.f);
+  const float off = r - (turns * (goes - r * turns)) * over_root(m * m);
+  return {x.at - uy * off, y.at + ux * off};
+}
+// A stroke's outline in px, every side cut into its chords; but one that lies beyond an edge of a frame of width by height
+// (0: none), with its padding, is one chord.
+inline curve::Path cut_sides(const Outline& from, const LastMap& m, int width = 0, int height = 0) {
+  const float right = float((width + 63) / 64 * 64 + 1), bottom = float((height + 3) / 4 * 4 + 1);
+  const float s = m.a * m.a + m.b * m.b, h = .5f * s;
+  float o = std::bit_cast<float>(0x5f375a86u - std::bit_cast<uint32_t>(s) / 2);
+  for (int i = 0; i < 3; ++i) o = o * (1.5f - (h * o) * o);
+  const float r = from.half * (s * o);
+  std::vector<curve::Verb> verbs;
+  std::vector<curve::Point> points;
+  uint32_t at = 0;
+  size_t side = 0;
+  for (const auto v : from.path.verbs) {
+    const auto verb = curve::Verb(v);
+    if (side < from.sides.size() && from.sides[side].end == at && verb != curve::Verb::Close) {
+      if (verb != curve::Verb::Line) throw std::logic_error("a side is no line");
+      const auto& by = from.sides[side++];
+      const auto& c = from.curves.at(by.curve);
+      std::array<curve::Point, 4> q;
+      for (size_t k = 0; k < 4; ++k) q[k] = m.apply(c.p[by.back ? 3 - k : k]);
+      const auto all = [&](auto&& of) { return std::ranges::all_of(q, of); };
+      const bool away = width && (all([&](auto p) { return p.x + r < -1; }) || all([&](auto p) { return p.y + r < -1; }) ||
+                        all([&](auto p) { return p.x - r > right; }) || all([&](auto p) { return p.y - r > bottom; }));
+      for (uint32_t j = 1; j < c.chords && !away; ++j) {
+        verbs.push_back(curve::Verb::Line);
+        points.push_back(chord_of_side(q, r, c.chords, j));
+      }
+    }
+    verbs.push_back(verb);
+    const uint32_t n = verb == curve::Verb::Close ? 0 : verb == curve::Verb::Move ? 1 : uint32_t(verb);
+    for (uint32_t k = 0; k < n; ++k) points.push_back(m.apply({from.path.points.at(at + k)[0], from.path.points[at + k][1]}));
+    at += n;
+  }
+  if (side != from.sides.size()) throw std::logic_error("a side ends in no point of its outline");
+  return curve::Path::from(verbs, points);
+}
+
 // N5's rules in its place; `maps` is per step. Returns the outlines' points.
 inline size_t n5_lists(const scene::FrameDescription& f, int width, int height, const CpuResources& resources,
                        float tolerance, tier0::OverlayLists& lists, std::vector<std::vector<LastMap>>& maps) {
@@ -96,10 +158,10 @@ inline size_t n5_lists(const scene::FrameDescription& f, int width, int height, 
       }
       const auto path = local_path(d->geometry, resources);
       plan_stroke(*d, step.header, path, px, width, height, tolerance, plan);
-      lists.paths.push_back(curve_path(build_outline(plan.key, path)));
+      lists.paths.push_back(cut_sides(build_sides(plan.key, path), plan.to_px, width, height));
       points += lists.paths.back().points().size();
       draw.path = &lists.paths.back();
-      maps[s].push_back(plan.to_px);
+      maps[s].push_back({});  // in px already
     }
     if (i != draws.size()) throw std::logic_error("the display list has other draws than the description");
   }

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <iostream>
 #include <map>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 
@@ -425,6 +426,38 @@ TEST(Front, Fixtures) {
     b.stroke = Stroke{3};
     check(320,320,{a});
     check(320,320,{b});
+  }
+  // Strokes whose sides the kernels cut: of every bend, width, cap and join, some of them partly or wholly out of view, turned
+  // and grown, and a few that go on far beyond it.
+  std::mt19937 random(11);
+  const auto in = [&](double from, double to) { return float(from + (to-from)*double(random())/4294967296.); };
+  for (int frame_ = 0; frame_ < 60; ++frame_) {
+    std::vector<Draw2> draws;
+    for (int k = 0; k < 9; ++k) {
+      const float size = std::exp2(in(1,frame_%10 == 9 ? 14 : 9)), bend = std::exp2(in(-4,1));
+      curve::Path path;
+      curve::Point at{in(-200,200),in(-200,200)};
+      float heading = in(0,6.28);
+      const auto step = [&](float turn) {
+        heading += in(-turn,turn);
+        at = {at.x+.3f*size*std::cos(heading),at.y+.3f*size*std::sin(heading)};
+        return at;
+      };
+      path.move_to(at);
+      for (int n = int(in(1,6)); n > 0; --n) {
+        const auto a = step(n%3 ? 0 : 2), b = step(bend), c = step(bend);
+        if (n%4 == 1) path.quad_to(a,b);
+        else path.cubic_to(a,b,c);
+      }
+      if (k%4 == 3) path.close();
+      auto a = draw(path);
+      const float turn = in(0,6.28), grow = std::exp2(in(-1,1));
+      a.transform = {grow*std::cos(turn),grow*std::sin(turn),-grow*std::sin(turn),grow*std::cos(turn),in(-30,30),in(-30,30)};
+      a.stroke = Stroke{std::exp2(in(-1,6)),schema::LineJoin(k%3),schema::LineCap(frame_%3)};
+      draws.push_back(a);
+    }
+    SCOPED_TRACE(::testing::Message() << "strokes " << frame_);
+    check(318,234,std::move(draws));
   }
   // Multi-block scans, many duplicate geometry references, and a tile
   // at the current P6 depth limit. Entirely synthetic, so hosts without

@@ -15,6 +15,11 @@
 //    the matrix, a product, need only match it within kCameraSlack.
 //  * The closed bits are the frame's: Manim's test reads scene units,
 //    translation included (curve::closed_subpaths).
+//  * Beside a curve the outline keeps the cubic of the path and half the
+//    width (outline_sides), and the executors cut that side into chords
+//    under the last map: stroke_sides.h. What is not drawn by a step of the
+//    2D function (soft pictures, drawings on planes) takes the outline with
+//    quadratics there (outline_contours).
 //
 // The outline is a pure function of (OutlineKey, path), always built this
 // way, so keeping one cannot change a picture.
@@ -64,6 +69,18 @@ const curve::Contours& outline_contours(const OutlineKey& key, const scene::Path
 // The same as a path; `hash` is left empty.
 scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path);
 
+// The outline as the executors of a step take it: the sides of its curves are cut into chords where they are drawn, under
+// the last map (stroke_sides.h). Both make the same chords.
+const curve::Contours& outline_sides(const OutlineKey& key, const scene::Path32& path, curve::Stroker& by);
+// The same as a path, in which a side is the line between its ends.
+struct Outline {
+  scene::Path32 path;
+  std::vector<curve::Contours::Side> sides;  // by the point of `path` that each ends in
+  std::vector<curve::Contours::Curve> curves;
+  float half = 0;
+};
+Outline build_sides(const OutlineKey& key, const scene::Path32& path);
+
 // The smallest power of sqrt 2 not below k (> 0, finite), by comparison
 // with one constant, so that every machine picks the same.
 double camera_step(double k);
@@ -93,10 +110,10 @@ class OutlineStore {
    public:
     // An outline and, when the store did not take it, its owner.
     struct Got {
-      const scene::Path32* outline;
+      const Outline* outline;
       std::unique_ptr<const Entry> own;
       bool built;
-      Got(const scene::Path32*, std::unique_ptr<const Entry>, bool);
+      Got(const Outline*, std::unique_ptr<const Entry>, bool);
       Got(Got&&) noexcept;
       ~Got();
     };

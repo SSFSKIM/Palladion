@@ -84,6 +84,7 @@ struct Near {
 struct Limits {
   float outer[4], view[4], tol;  // the view ends within the last tiles
   Rect clip;
+  float half = 0, over = 0;  // of a path with sides, half the stroke's width in px, and how far an inner end lies off its side
 };
 using Bound = Easy (*)(const PathWords::Curves&, const LastMap&, const Limits&);
 using Bound8Groups = Near (*)(const PathWords::Groups&, const LastMap&, float scale, const Limits&);
@@ -96,6 +97,7 @@ using Bound8Groups = Near (*)(const PathWords::Groups&, const LastMap&, float sc
 #endif
 typedef float F8 __attribute__((vector_size(32)));
 typedef int32_t I8 __attribute__((vector_size(32)));
+template <bool kSides>
 PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const Limits& l) {
 #define PLD_MIN(a,b) __builtin_elementwise_min(a,b)
 #define PLD_MAX(a,b) __builtin_elementwise_max(a,b)
@@ -108,8 +110,15 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
     x[j] = m.a*u + m.c*v + m.at.x;
     y[j] = m.b*u + m.d*v + m.at.y;
   }
-  const F8 x0 = PLD_MIN(PLD_MIN(x[0],x[1]),PLD_MIN(x[2],x[3])), x1 = PLD_MAX(PLD_MAX(x[0],x[1]),PLD_MAX(x[2],x[3]));
-  const F8 y0 = PLD_MIN(PLD_MIN(y[0],y[1]),PLD_MIN(y[2],y[3])), y1 = PLD_MAX(PLD_MAX(y[0],y[1]),PLD_MAX(y[2],y[3]));
+  F8 x0 = PLD_MIN(PLD_MIN(x[0],x[1]),PLD_MIN(x[2],x[3])), x1 = PLD_MAX(PLD_MAX(x[0],x[1]),PLD_MAX(x[2],x[3]));
+  F8 y0 = PLD_MIN(PLD_MIN(y[0],y[1]),PLD_MIN(y[2],y[3])), y1 = PLD_MAX(PLD_MAX(y[0],y[1]),PLD_MAX(y[2],y[3]));
+  I8 cut;  // a side's chords
+  std::memcpy(&cut,c.chords,sizeof cut);
+  const I8 side = cut > 0;
+  if (kSides) {
+    const F8 grow = side ? 0*x0+(l.half+l.over) : 0*x0;
+    x0 -= grow, y0 -= grow, x1 += grow, y1 += grow;
+  }
   const F8 mag = PLD_MAX(PLD_MAX(__builtin_elementwise_abs(x0),__builtin_elementwise_abs(y0)),
                          PLD_MAX(__builtin_elementwise_abs(x1),__builtin_elementwise_abs(y1)));
   I8 line, quad;
@@ -121,7 +130,8 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
   const F8 first = ax*ax+ay*ay, second = bx*bx+by*by;
   const F8 d = __builtin_elementwise_sqrt(quad ? first*(1/16.f) : PLD_MAX(first,second)*(9/16.f));
   const F8 off = 0x1p-19f*mag+0x1p-20f;
-  const F8 steps = line ? zero : __builtin_elementwise_sqrt((d+off)/l.tol)*(1+0x1p-20f);
+  F8 steps = line ? zero : __builtin_elementwise_sqrt((d+off)/l.tol)*(1+0x1p-20f);
+  if (kSides) steps = side ? __builtin_convertvector(cut,F8)-one : steps;
   const F8 margin = err+0x1p-9f+0x1p-22f*mag;
   const F8 lx = (x0-margin)*(1/16.f), hx = (x1+margin)*(1/16.f), ly = (y0-margin)*(1/16.f), hy = (y1+margin)*(1/16.f);
   const I8 whole = (x0-err >= l.outer[0]) & (y0-err >= l.outer[1]) & (x1+err <= l.outer[2]) & (y1+err <= l.outer[3]) &
@@ -140,12 +150,21 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
   // the fewest chords the kernel takes: so many lines of the grid at most lie in its reach. A curve
   // out of view is one chord there; one that is nearly so counts as such.
   const F8 degree = line ? one : quad ? one+one : one+one+one;
-  const I8 away = (x1-margin < l.view[0]) | (x0+margin > l.view[2]) | (y1-margin < l.view[1]) | (y0+margin > l.view[3]);
-  const F8 least = PLD_MAX(one,line | away ? one : __builtin_elementwise_sqrt(PLD_MAX(d-off,zero)/l.tol)*(1-0x1p-20f));
+  const F8 near = margin+l.over;
+  const I8 away = (x1-near < l.view[0]) | (x0+near > l.view[2]) | (y1-near < l.view[1]) | (y0+near > l.view[3]);
+  F8 least = PLD_MAX(one,line | away ? one : __builtin_elementwise_sqrt(PLD_MAX(d-off,zero)/l.tol)*(1-0x1p-20f));
+  F8 beside = zero;  // how much farther than its curve's a side's chord goes, by its turns (measure of a Side)
+  if (kSides) {
+    least = side ? (away ? one : __builtin_convertvector(cut,F8)) : least;
+    const F8 wx = x[3]-x[0], wy = y[3]-y[0];
+    const auto along = [&](int k) PLD_BIN_TARGET { return (x[k+1]-x[k])*wx+(y[k+1]-y[k])*wy; };
+    const F8 way = PLD_MIN(PLD_MIN(along(0),along(1)),along(2)), turn = __builtin_elementwise_sqrt(PLD_MAX(first,second)*(wx*wx+wy*wy))/(way > 0.f ? way : one);
+    beside = side ? (2*l.half*PLD_MIN(way > 0.f ? turn : one+one,one+one)*(1+0x1p-10f)/least+2*l.over)*(1/16.f) : zero;
+  }
   const auto leg = [&](const F8* v) PLD_BIN_TARGET {
     return PLD_MAX(__builtin_elementwise_abs(v[1]-v[0]),PLD_MAX(__builtin_elementwise_abs(v[2]-v[1]),__builtin_elementwise_abs(v[3]-v[2])));
   };
-  const F8 far = degree/least*(1/16.f)*(1+0x1p-18f), slack = margin*(4/16.f);
+  const F8 far = degree/least*(1/16.f)*(1+0x1p-18f), slack = margin*(4/16.f)+beside;
   const F8 v0 = PLD_MIN(__builtin_elementwise_floor(leg(x)*far+slack)+one,w-one+(lx <= fx ? one : zero));
   const F8 h0 = PLD_MIN(__builtin_elementwise_floor(leg(y)*far+slack)+one,h-one+(ly <= fy ? one : zero));
   const I8 chords = __builtin_convertvector(easy | few ? steps : zero,I8)+1;
@@ -183,15 +202,15 @@ PLD_BIN_TARGET Near near8(const PathWords::Groups& g, const LastMap& m, float sc
   const F8 au = __builtin_elementwise_abs(u)+__builtin_elementwise_abs(x), av = __builtin_elementwise_abs(v)+__builtin_elementwise_abs(y);
   // The largest value on the way, with which every rounding here goes.
   const F8 mag = PLD_MAX(a*au+c*av+rx+std::abs(m.at.x),b*au+d*av+ry+std::abs(m.at.y));
-  const F8 margin = 0x1p-15f*mag+.001f+0x1p-9f;
+  const F8 margin = 0x1p-15f*mag+.001f+0x1p-9f+l.over;
   const F8 lx = (px-rx-margin)*(1/16.f), hx = (px+rx+margin)*(1/16.f), ly = (py-ry-margin)*(1/16.f), hy = (py+ry+margin)*(1/16.f);
   const F8 off = (0x1p-17f*mag+0x1p-20f)*(1/l.tol), s = 0*mag+scale*(1/l.tol)*(1+0x1p-18f);
   const F8 largest = __builtin_elementwise_sqrt(most*s+off);
   const F8 steps = PLD_MIN(__builtin_elementwise_sqrt(bent*(sum*s+bent*off)),
                            roots*__builtin_elementwise_sqrt(s)+bent*__builtin_elementwise_sqrt(off))*(1+0x1p-18f);
   const F8 k = __builtin_elementwise_floor((reach*scale+2*margin)*(1/16.f))+1;
-  const I8 fits = (px-rx-margin >= l.outer[0]) & (py-ry-margin >= l.outer[1]) & (px+rx+margin <= l.outer[2]) &
-                  (py+ry+margin <= l.outer[3]) & (k <= 4.f) &
+  const float* in = l.over > 0 ? l.view : l.outer;  // a side out of view is one chord, longer than `reach`
+  const I8 fits = (px-rx-margin >= in[0]) & (py-ry-margin >= in[1]) & (px+rx+margin <= in[2]) & (py+ry+margin <= in[3]) & (k <= 4.f) &
                   (PLD_MAX(rx,ry) <= 128.f) &  // not of shapes far apart: every tile of the box is charged all chords
                   (largest < float(curve::kMaxCurveSteps/2));
   const F8 zero = 0*count;
@@ -218,7 +237,7 @@ PLD_BIN_TARGET Near near8(const PathWords::Groups& g, const LastMap& m, float sc
 #undef PLD_MAX
 #endif
 struct Eight {
-  Bound curves = nullptr;
+  Bound curves = nullptr, sides = nullptr;  // of a path with sides
   Bound8Groups groups = nullptr;
 };
 Eight eight_at_once() {
@@ -226,9 +245,9 @@ Eight eight_at_once() {
   return {};
 #elif defined(__x86_64__)
   static const bool found = __builtin_cpu_supports("avx2");
-  return found ? Eight{bound8,near8} : Eight{};
+  return found ? Eight{bound8<false>,bound8<true>,near8} : Eight{};
 #else
-  return {bound8,near8};
+  return {bound8<false>,bound8<true>,near8};
 #endif
 }
 
@@ -315,10 +334,11 @@ struct Summary {
     segments.insert(r,n);
     if (clip) clips.insert(r,1);
   }
-  void verb(const Point* q, int n, Rect candidate, U& drawPieces) {
-    const Measured v_ = measure(q,n,reach);
+  // `side`: it is this, and the points are its curve's.
+  void verb(const Point* q, int n, Rect candidate, U& drawPieces, const Side* side = nullptr) {
+    const Measured v_ = side ? measure(*side,reach) : measure(q,n,reach);
     if (v_.away) {
-      const Point ends[] = {q[0],q[n-1]};  // the kernel's outside_view: one chord
+      const Point ends[] = {side ? side->from : q[0],side ? side->to : q[n-1]};  // the kernel's outside_view: one chord
       return verb(ends,2,candidate,drawPieces);
     }
     const auto [x0,y0,x1,y1,dx0,dx1,dy0,dy1,margin,longest,chords,least,depth,away] = v_;
@@ -412,7 +432,7 @@ struct Summary {
             part_of.x0 = std::min(part_of.x0,p[i].x); part_of.x1 = std::max(part_of.x1,p[i].x);
             part_of.y0 = std::min(part_of.y0,p[i].y); part_of.y1 = std::max(part_of.y1,p[i].y);
           }
-          meet(tiles(part_of,margin+longest+1.01f*tol,span),part);
+          meet(tiles(part_of,margin+longest+1.01f*tol+(side ? side->half : 0),span),part);
         }
       }
     } else meet(span,here);
@@ -430,7 +450,7 @@ struct Summary {
     // than 2^-9 a piece.
     const LastMap& m = d.map;
     const float way = (1+0x1p-10f)*((std::abs(m.a)+std::abs(m.b))*path.across+(std::abs(m.c)+std::abs(m.d))*path.down)
-                    + 0x1p-9f*float(pieces-cut);
+                    + 0x1p-9f*float(pieces-cut) + 9*tol*float(path.sides);  // an inner end lies off its side by less than `tol`
     const auto most = [&](float size) { return times(4,plus(sat(Wide(std::min(way/size,4e9f))),plus(path.lines,1))); };
     last.edges = std::min({all,met,most(16)});
     last.pixels = std::min(of ? of->pixels : times(256,last.edges),most(1));
@@ -450,6 +470,10 @@ struct Summary {
     U drawPieces=0;
     auto one = [&](U i) {
       auto* v = w.data()+G2_HEADER+i*G2_VERB_WORDS;
+      if (v[0]&G2_SIDE) {
+        const Side side = side_of(path,m,v);
+        return verb(side.curve.p,4,r,drawPieces,&side);
+      }
       Point q[4]{point(v[1])};
       for (U j=1; j<v[0]; ++j) q[j] = point(v[2]+j-1);
       verb(q,int(v[0]),r,drawPieces);
@@ -459,9 +483,11 @@ struct Summary {
       return;
     }
     constexpr U N = PathWords::kLanes;
-    const Limits limits{{outer.x0,outer.y0,outer.x1,outer.y1},{view.x0,view.y0,view.x1,view.y1},tol,r};
     // The most the map lengthens anything.
     const float scale = .5f*(std::hypot(m.a+m.d,m.b-m.c)+std::hypot(m.a-m.d,m.b+m.c))*(1+0x1p-18f);
+    const Limits limits{{outer.x0,outer.y0,outer.x1,outer.y1},{view.x0,view.y0,view.x1,view.y1},tol,r,
+                        path.sides ? real(w[w[1]-1])*scale : 0,path.sides ? tol : 0};
+    const Bound curves = path.sides ? eight.sides : eight.curves;
     Wide sum = 0, visits = 0, met = 0;
     U most = 0, mostVisits = 0, mostMet = 0;
     const auto put = [&](U x, U y, U chords) {
@@ -479,14 +505,14 @@ struct Summary {
           if (to.size() > 4) meet(to,chords);
           else for (int y=to.y; y<to.b; ++y) for (int x=to.x; x<to.r; ++x) put(U(x),U(y),chords);
           sum += chords; met += Wide(chords)*all; visits += Wide(chords)*rows;
-          most = std::max(most,std::min(chords,U(n.most[j])));
+          most = std::max(most,std::min(chords,std::max(U(n.most[j]),path.chords)));
           mostMet = std::max(mostMet,all); mostVisits = std::max(mostVisits,rows);
           continue;
         }
         const U k = N*g+j;
         PathWords::Curves c;
         path.curves(k,c);
-        const Easy e = eight.curves(c,m,limits);
+        const Easy e = curves(c,m,limits);
         const U all = std::min(w[0]-N*k,N), wanted = U((1ull << all)-1);
         for (U left = e.mask&wanted; left; left &= left-1) {
           const U i = U(std::countr_zero(left)), chords = U(e.chords[i]);
@@ -1055,7 +1081,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   const auto generated = [&](U i) { return scene::GeometryRef::Kind(names[i].words[0]) != scene::GeometryRef::Kind::Resource; };
   const auto outlined = [&](U i, Chunks& to) {
     outline_key(names[i],outline);
-    paths[i] = to.pack(names[i],outline_contours(outline,*sources[i],stroker));
+    paths[i] = to.pack(names[i],outline_sides(outline,*sources[i],stroker));
     if (kept) kept->strokes().outlined.fetch_add(1,std::memory_order_relaxed);
   };
   Outlining strokes(kept);

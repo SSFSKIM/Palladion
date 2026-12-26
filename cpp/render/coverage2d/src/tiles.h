@@ -7,6 +7,7 @@
 #include "paths.h"
 #include "palladion/curve/flatten.h"
 #include "palladion/render/coverage2d/grid.h"
+#include "palladion/render/coverage2d/stroke_sides.h"
 
 namespace palladion::render::coverage2d::bin {
 using U = uint32_t;
@@ -72,4 +73,14 @@ struct Measured {
   bool away;                                 // out of view: one chord from end to end, and nothing else here holds
 };
 Measured measure(const Point* q, int n, const View&);  // throws Refused
+// A side of a stroke's cubic (stroke_sides.h), all of it in px.
+struct Side {
+  sides::SidesCurve curve;
+  Point from, to;
+  float half;
+  U chords;
+};
+Side side_of(const PathWords&, const LastMap&, const U* verb);
+// `longest` and the differences of points are then the side's: no chord goes farther than three of those over the chords.
+Measured measure(const Side&, const View&);
 }  // namespace palladion::render::coverage2d::bin
