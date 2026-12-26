@@ -406,7 +406,7 @@ class Reached:
         self._read(n, [x for v in n._props.values() for x in _exprs(v)], t, t)
         self._read(n, N.outline_exprs(n), t, t)
         if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
-            for c in (*n.children, *(n.makers() if isinstance(n, Shader) else ())):
+            for c in (*n.children, *((*n.makers(), *n.lamps) if isinstance(n, Shader) else ())):
                 self._need_seen(n, c, t)
         if isinstance(n, ColorScale):
             self.need(n.children[0], t, inside=True)  # its colours
