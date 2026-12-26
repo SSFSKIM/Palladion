@@ -155,7 +155,7 @@ def test_between_two_places_that_move_a_hand_is_between_them(pld_ir, tmp_path) -
     s.add(g, a, b, slow)
     hand, = watched(s, g["left hand"])
     s.add(P.Dot(a.live.get_center(), key="a"), P.Dot(b.live.get_center(), key="b"))
-    s.play(P.Act(g, {.5: same[0], 1: same[1], 2: {"left hand": {"at": b.live.get_center()}}}), slow.animate(run_time=2).set_value(.02))
+    s.play(P.Act(g, {.5: same[0], 1: same[1], 2: {"left hand": {"at": b.live.get_center()}}}, within=float("inf")), slow.animate(run_time=2).set_value(.02))
     back = {"left hand": {"at": a.live.get_center()}}
     s.play(g.animate(run_time=1, rate_func=lambda t: t * (1 + 3 * (1 - t))).set_pose(back))  # and past it
     s.play(g["left hand"].animate.reach(b.live.get_center()))

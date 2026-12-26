@@ -4,8 +4,8 @@ A `Gradient` is a value and draws nothing by itself. A shape that takes one gets
 (`paint/node.py`), so the same gradient can be given to many shapes, and each is then animated by itself.
 
 It lies in a **frame**: the box of the shape it paints, as that is at each instant (the default); the box of something
-else (`across=`) or the scene (`start=` and `end=`, `at=`), as they stand before the timeline, from where on it moves with
-its shape. In a box, places run from -1 to 1 from its middle to its sides, as Manim's directions do."""
+else (`across=`), as it stands before the timeline; or a place in the scene (`start=` and `end=`, `at=`), from where it goes
+with its shape. In a box, places run from -1 to 1 from its middle to its sides, as Manim's directions do."""
 
 from __future__ import annotations
 

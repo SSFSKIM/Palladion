@@ -2244,6 +2244,13 @@ class Compiler(PresenceMixin):
                            begin=None if additive else _tween_at(clip.start, clip.end, kw.get("rate"), prop, 0.0))
         return clip
 
+    def adds(self, node: Node, prop: str, fn, *, during) -> None:
+        """Adds `fn(seconds)` to what `node.prop` is by then, whoever writes it, over `during`: what of an animation comes to rest after
+        its end."""
+        self._touch(node)
+        self.authors.setdefault((id(node), prop), []).append(self.current)
+        self._exprs(node.follow(prop, fn, during=during, additive=True, release=True, site=self.current.site))
+
     def spring(self, node: Node, prop: str, **kw):
         if _draws_nothing(node):
             return None

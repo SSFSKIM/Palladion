@@ -57,7 +57,7 @@ def test_a_look_in_an_act_is_held_until_another_pose_says_one(kind, pld_ir, tmp_
     clock = P.Dot().move_to(f.get_center() + 2 * P.RIGHT)
     s.add(it, clock)
     seen = Seen(s, f)
-    s.play(P.Act(it, {.6: {"gaze": {"at": clock, "head": .4}}, 1.4: {"mouth": "oh"}, 2.4: {"gaze": None, "mouth": "rest"}}))
+    s.play(P.Act(it, {.6: {"gaze": {"at": clock, "head": .4}}, 1.4: {"mouth": "oh"}, 2.4: {"gaze": None, "mouth": "rest"}}), P.Wait(3.2))
     seen.film(tmp_path, pld_ir)
     there, k = seen.aside.max(), round(.6 * FPS)
     assert there > .02 * f.width and np.allclose(seen.aside[:k - 6], 0, atol=1e-9) and np.allclose(seen.turned[:k - 4], 0, atol=1e-9)
@@ -75,7 +75,7 @@ def test_it_goes_on_looking_at_what_it_was_told(kind, pld_ir, tmp_path) -> None:
     a, b = (P.Dot().move_to(f.get_center() + d) for d in (3 * P.LEFT, 3 * P.RIGHT + P.UP))
     s.add(it, a, b)
     seen = Seen(s, f)
-    s.play(P.Act(it, {.3: {"gaze": a}, .5: {"gaze": b}}))
+    s.play(P.Act(it, {.3: {"gaze": a}, .5: {"gaze": b}}), P.Wait(1.2))
     s.play(b.animate(run_time=.4, rate_func=P.linear).shift(6 * P.LEFT))
     s.play(it.animate(run_time=.6).set_pose({"gaze": {"at": a, "head": 0}}))
     pose = it.get_pose()
@@ -111,7 +111,7 @@ def test_on_a_large_turn_the_lids_fall(pld_ir, tmp_path) -> None:  # noqa: F811
         s, f = P.Scene(fps=FPS), face()
         s.add(f)
         seen = Seen(s, f)
-        s.play(P.Act(f, {.3: {"gaze": {"at": at, "head": .3, **more}}}))
+        s.play(P.Act(f, {.3: {"gaze": {"at": at, "head": .3, **more}}}), P.Wait(1))
         assert seen.film(tmp_path, pld_ir).open[-1] == pytest.approx(1, abs=.02)
         return seen.open.min()
 
@@ -157,8 +157,7 @@ def test_acts_made_before_they_are_played_go_on_from_one_another(pld_ir, tmp_pat
     n = min(map(len, (each, list_, advance)))
     assert abs(len(each) - len(list_)) <= 3 and np.abs(advance[:n] - each[:n]).max() < .02
     assert np.abs(list_[:n] - each[:n]).max() < .1  # it knows no angles of the second look but what it can see before the first
-    first = round(1.05 * FPS)
-    still = slice(first, first + round(.25 * FPS))
+    still = slice(round(.82 * FPS), round(1.0 * FPS))
     assert all(np.ptp(film_[still, 2:], axis=0).max() < 1e-6 for film_ in (each, list_, advance))  # and it stands until the next sets out
 
 
@@ -189,7 +188,7 @@ def test_what_leads_is_right_at_every_moment(at) -> None:
 
 
 def test_what_a_face_does_stands_still_until_it_begins() -> None:
-    """By part, where the act doesn't say; a figure's limbs go all the way, as they did."""
+    """By part, where the act doesn't say, and a figure's limbs by how far they go (`setting_out`)."""
     f, (g, _) = face(), subject("figure")
 
     def sets_out(act) -> dict:
@@ -209,10 +208,25 @@ def test_what_a_face_does_stands_still_until_it_begins() -> None:
     assert by_part(f, pose, within={"mouth": .1, "face": .5}) == pytest.approx(usual | {"mouth": .1, "turn": .5}, abs=.01)
     assert by_part(f, pose, within=.2) == pytest.approx(dict.fromkeys(usual, .2), abs=.01)
     assert by_part(f, pose, within=math.inf) == pytest.approx(dict.fromkeys(usual, 1.5), abs=.01)
-    act = P.Act(g, {1.5: {"left arm": 1, "face": pose}}, push=0, overlap=0)
-    out = sets_out(act)
-    assert out["left elbow", "swing"] < .01 and out["left brow", ("drawing", "up")] == pytest.approx(1.2, abs=.01)
-    assert P.Act(face(), {.5: {"gaze": (3, 0, 0)}}).seconds > .8  # until the head has come
+    at = {1.5: {"left arm": 1, "face": pose}, (2.5, 4): {"left arm": 0}, 5: {"left arm": .1, "right hand": {"at": (-1.6, 3)}}}
+    arm = {}
+    for says, how in ((at, {}), (at, {"within": math.inf}), ({1.5: {"left arm": .2}}, {}), ({1.5: {"left arm": 2.4}}, {}), ({1.5: {"left arm": 9}}, {}), ({.5: {"left arm": 1}, 1: {"left arm": 0}}, {"times": 3})):
+        ways = P.Act(g, says, push=0, overlap=0, **how)._ways
+        limb = [ways[j, "swing"] for j in ("left shoulder", "left elbow", "left hand")]
+        goes = [[(round(float(t), 3), round(float(u), 3)) for t, u, a, b in zip(w.times, w.times[1:], w.values, w.values[1:]) if a != b] for w in limb]
+        assert goes[0] == goes[1] == goes[2]
+        arm[len(arm)] = goes[0]
+        if says is at:
+            brow, reach = (ways[c].times for c in (("left brow", ("drawing", "up")), ("right hand", "reach")))
+            assert (1.2 in brow) == (4.2 < max(t for t in reach if t < 5)) == (not how)
+    first, then, last = arm[0]
+    assert .32 < 1.5 - first[0] < .8 and then == (2.5, 4) and 5 - last[0] == pytest.approx(.32, abs=.03)
+    assert arm[1] == [(0, 1.5), (2.5, 4), (4, 5)]
+    near, far, farthest = (1.5 - arm[k][0][0] for k in (2, 3, 4))
+    assert .32 < near < .42 < .8 < far < farthest == pytest.approx(.32 + 2 * .38)
+    assert arm[5][0][0] == 0 and all(b[0] == a[1] for a, b in zip(arm[5], arm[5][1:]))  # what goes round and round doesn't stand
+    act = P.Act(face(), {.5: {"gaze": (3, 0, 0)}})
+    assert act.seconds == .5 and act._whole > .8  # the head comes after its end
 
 
 @pytest.mark.parametrize("within", [.3, {"left hand": .3}, {"left arm": .3}])

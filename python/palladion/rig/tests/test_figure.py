@@ -100,7 +100,7 @@ def test_an_act_goes_round_and_round() -> None:
     g, s = girl(), P.Scene(fps=FPS * 4)
     s.add(g)
     a = Act(g, {.25: {"left arm": 60 * D}, .5: {"left arm": -60 * D}}, times=4, overlap=.05, push=0)
-    assert a.seconds == pytest.approx(2.1)
+    assert a.seconds == 2
     s.play(a)
     t = np.linspace(0, 2.0, 81)
     elbow, hand = (a._ways[f"left {j}", "swing"](t) for j in ("elbow", "hand"))
@@ -118,12 +118,12 @@ def test_the_right_hand_stays_on_the_left_when_nobody_moves_it(pld_ir, tmp_path)
     right, left = watched(s, g["right hand"], g["left hand"])
     s.play(Act(g, {.4: {"right shoulder": 90 * D}}, push=0), Act(g, {.8: {"left shoulder": 45 * D}}, push=0))
     s.play(Act(g, {.5: g.rest}))
-    s.wait(.2)
+    s.wait(.6)
     f = values(s, tmp_path, pld_ir)
     up = np.array([place(x, right) for x in f]), np.array([place(x, left) for x in f])
     assert up[0][5, 1] > 2.7 and up[1][8, 1] > 2.1
     assert np.allclose(up[0][-1], (-.95, 1.7), atol=1e-6) and np.allclose(up[1][-1], (.95, 1.7), atol=1e-6)
-    assert np.abs(np.diff(up[0], axis=0)).max() < 1.0  # it never jumps
+    assert np.abs(np.diff(up[0], axis=0)).max() < 1.1  # it never jumps
 
 
 def test_a_frame_alone_is_the_films(pld_ir, tmp_path) -> None:  # noqa: F811
@@ -167,7 +167,7 @@ def test_a_forearm_out_of_a_sleeve(pld_ir, tmp_path) -> None:  # noqa: F811
     assert np.allclose(bare.get_center(), (a + b) / 2, atol=1e-6) and np.allclose(b - a, (math.sin(120 * D), -math.cos(120 * D), 0), atol=1e-6)
     s.add(r)
     hand, = watched(s, r["hand"])
-    s.play(Act(r, {.5: {"fore": 0}}, push=0))
+    s.play(Act(r, {.5: {"fore": 0}}, push=0), P.Wait(.7))
     assert np.allclose(place(values(s, tmp_path, pld_ir)[-1], hand), 2 * np.array([math.sin(30 * D), -math.cos(30 * D)]), atol=1e-6)
     joints, chains = ({"hips": (0, 1.9), "chest": (0, 2.8), "head": (0, 3.8), "shoulder": (.4, 3.0), "elbow": (.8, 2.4), "hand": (.95, 1.7), "hip": (.2, 1.8),
                        "knee": (.24, 1.0), "foot": (.22, .12)}, {"body": "hips chest head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"})

@@ -291,6 +291,9 @@ class Rig(Sees):
         joint = f"`figure[{via.name!r}].set_angle(v)`" if isinstance(via, Joint) else "a joint's `set_angle(v)`"
         return f"{joint}, a hand or a mark that is told to `reach(x.live.get_center())`"
 
+    def _change(self) -> dict:
+        return {n: long for n, part in self._sets.items() if isinstance(part, Drawings) for long in part._change().values()}
+
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
         part = self._itself._sets.get(control[0]) if control[0] == GAZE or isinstance(control[1], tuple) and not is_place(control[1]) else None
