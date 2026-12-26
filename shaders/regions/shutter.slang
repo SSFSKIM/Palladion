@@ -19,6 +19,8 @@
 // GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
 // form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
 //
+// THREADS: what lines in space (engine.lines) ask of the views, where nothing else of this file is an entry: shutter_lines.slang.
+//
 // CODES, 8 or 10: a frame that nobody reads but an encoder ends in its samples of so many bits, and not in a picture first
 // (engine.out.surface's linear plane, shaders/loop). The tiles that one read at a time answers and no overlay touches are
 // written so by csStill, csAlong and csAlongGlass, all others by csCodes from the picture that their kernels stored. The
@@ -47,6 +49,7 @@ struct Coding {  // after Params
 };
 #endif
 #include "../view3d/moment_cards.slang"
+#include "../view3d/lines_laid.slang"
 
 static const float kStill = 0.02;  // px
 static const uint kOverlays = 8u;  // the moments of a shutter that an overlay is laid over: one of each, or fewer that stand for as many each
@@ -99,6 +102,23 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> sharpS;
 };
 #endif
+#ifdef THREADS
+#include "../view3d/lines.h.slang"
+#include "../view3d/moves.slang"
+struct LookupPush {  // cpp's lines_step.h
+    float* tables;
+    Params* p;
+    ViewRef* views;
+    List* lists;
+    uint* kinds;
+    LinesHead* head;
+    DrawMotion* draws[2];  // each view's, which say how far away its things are at another moment
+    float scale;  // of those motions
+    uint flags;   // CARDED too
+    uint step, shown;  // lines_draw.slang's
+    DescriptorHandle<Texture2DMS<float>> depth0, depth1;  // of the views' samples
+};
+#else
 struct LookupPush {
     float* tables;
     Params* p;
@@ -125,6 +145,7 @@ struct LookupPush {
     DescriptorHandle<RWTexture2D<float4>> picture;
     DescriptorHandle<Texture2D<float4>> drawn;  // the same for csCodes to read
 };
+#endif
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
 
 #ifdef GIVEN
@@ -158,6 +179,16 @@ void csOverlays() {
     put.to->tiles = put.tiles;
 }
 
+// The pictures of the frame's lines, which are in no view either (shutter_lines.slang): over the light of the shutter's whole run they are
+// laid last. Only a frame that has some asks (LINED).
+static const uint LINED = 128u;
+struct LinedRef {
+    LinesSeen of;  // first; its `pad`: not 0 where lines of sight are parallel
+    uint2 pad;
+    DescriptorHandle<Texture2DMS<float>> depth;  // of the first view's samples, while the picture is made
+    uint2 pad2;
+};
+
 // The frame's cards that are read as pictures; only a frame that has some asks (kOverCards, and the kernels for them).
 struct CardsRef {
     Cards* cards;
@@ -178,6 +209,7 @@ struct CardsRef {
 };
 CardsRef* cardsRef() { return (CardsRef*)((uint4*)((OverlayRef*)(g.views + 3) + kOverlays) + 1); }  // behind the Filter
 Cards* cardsOf() { return cardsRef()->cards; }
+LinedRef* linedRef() { return (LinedRef*)(cardsRef() + 1); }
 
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
 uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u + view) * 2u + whole) * tileCount() + tile; }
@@ -292,6 +324,7 @@ void csCards(uint3 id : SV_DispatchThreadID) {
 // each will read: only there is the layer drawn, between the two.
 static const uint UNDER = 8u, kOpenHead = 8u, kPixelHead = 12u;
 void open(int2 at) {
+#ifndef THREADS
     const uint2 p = uint2(clamp(at, int2(0), int2(g.p->size) - 1)) / kTile;
     const uint tile = p.y * g.p->tiles.x + p.x;
 #ifdef GIVEN
@@ -308,6 +341,7 @@ void open(int2 at) {
     g.given[5] = 1u;
     g.given[6] = 1u;
     g.given[kOpenHead + n] = p.x | p.y << 16u;
+#endif
 #endif
 }
 void openAround(float2 at) {
@@ -326,7 +360,9 @@ void list(uint* to, uint2 xy) {
     to[2] = 1u;
     to[kPixelHead + n] = xy.y << 16u | xy.x;
 }
+#ifndef THREADS
 void hide(uint2 xy) { list(g.counts, xy); }  // where the counts were
+#endif
 
 // ---------------------------------------------------------------- the lookup
 // With ONE_LIGHT defined (shutter_one.slang) no surface is display-referred: `ow` holds a pixel's radiance and the coverage of what has it, `s` is not
@@ -901,11 +937,13 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
 
 // How many overlays the shutter has: with several, one for each step.
 uint overlays() { return g.flags >> 16u; }
+#ifndef THREADS
 // The one at a moment.
 uint4 overlayOf(uint moment, uint2 out, uint width) {
     const OverlayRef r = g.overlays[moment * overlays() / kOverlays];
     return r.pixels == nullptr ? uint4(0u) : overlayRecord(r.pixels, r.tiles, out, width);
 }
+#endif
 
 #ifdef GIVEN
 // What stands still, as a frame of one step has it: the mean of the two views, which show the same but where a shadow moves
@@ -968,7 +1006,51 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
     [ForceUnroll] for (uint j = 0; j < 4u; ++j) stillSample(glass, xy, j, to.ow[j], to.s[j]);
     return to;
 }
+// ---- the frame's lines
+// Over the sums `p` of `m` instants at a pixel. `place`: the one of its four, of which something solid may hide them where nothing moves, or
+// kPixel. The farther of their two pictures first.
+static const uint kAllPlaces = 4u;
+bool lined() { return (g.flags & LINED) != 0u; }
+// Returns how much of what is behind them they leave.
+float linesOver(inout Parts p, float m, uint2 xy, uint place) {
+    LinedRef* ref = linedRef();
+    const int2 on = int2(xy - g.p->margin);
+    LineSpot light, drawn;
+    const bool any = lineSpot((LinesSeen*)ref, 0u, on, light), other = lineSpot((LinesSeen*)ref, 1u, on, drawn);
+    if (!any && !other) return 1.0;
+    const uint far = any && (!other || light.away >= drawn.away) ? 0u : 1u;
+    float3 O = p.ow.xyz / m, S = p.s.xyz / m;
+    float W = p.ow.w / m, C = p.s.w / m, left = 1.0;
+    [ForceUnroll] for (uint k = 0; k < 2u; ++k) {
+        const uint which = k ^ far;
+        LineSpot l = light;
+        if (which == 1u) l = drawn;
+        if (l.area <= 0.0) continue;
+        if (place < kAllPlaces) {
+            // Those that see it have between them all that the pixel has (view3d/lines_over.slang's lineSamples).
+            const float z = ref->of.pad == 0u ? g.p->depth.x + g.p->depth.y / l.away : g.p->depth.x + g.p->depth.y * l.away;
+            uint those = 0u;
+#ifndef GIVEN
+            [ForceUnroll] for (uint s = 0; s < 4u; ++s) those |= loadMS(ref->depth, int2(xy), int(s)) <= z ? 1u << s : 0u;
+#endif
+            if (those != 0u && those != 15u) {
+                if ((those >> place & 1u) == 0u) continue;
+                const float up = 4.0 / float(countbits(those));
+                l.light *= up, l.cover = min(l.cover * up, 1.0), l.area = min(l.area * up, 1.0);
+            }
+        }
+        l.cover = min(l.cover * l.much, 1.0);  // of what the pixel shows, how much is of what they hide
+        left *= 1.0 - l.cover;
+        lineLaid(which, l, 1.0, { float3(0), 0.0, 0.0, l.light }, O, W, S, C);
+    }
+    p = { m * float4(O, W), m * float4(S, C) };
+    return left;
+}
 #ifndef NO_LIGHT
+void linesOver(inout Exposure e, float m, uint2 xy) {
+    const float left = linesOver(e.all, m, xy, kAllPlaces);
+    e.across *= left, e.down *= left;
+}
 // The places of a pixel over which nothing moves, behind cards that let `through` so much of it all along, and its variance.
 // `glass`: with what is transparent before it. A field, and not the type's: slangc took StillPlaces<false> for one made by an expression
 // of the kernel's kind.
@@ -984,13 +1066,19 @@ struct StillPlaces : IPlaces {
         Parts p = placeWith(ow, s);
         if (through.x != 1.0) p = behindCards(p, through.x, through.y);
         p.ow.xyz += light;
+        if (lined()) linesOver(p, 1.0, xy, j);
         return p;
     }
 };
 // Those among cards, which are walked through once for all.
 struct AmongPlaces : IPlaces {
     Samples of;
-    Parts place(uint j) { return placeWith(of.ow[j], of.s[j]); }
+    uint2 xy;
+    Parts place(uint j) {
+        Parts p = placeWith(of.ow[j], of.s[j]);
+        if (lined()) linesOver(p, 1.0, xy, j);
+        return p;
+    }
 };
 // What a run of steps sums of a place that holds still, by as many additions as where it moves.
 struct RunOf<P : IPlaces> : IPlaces {
@@ -1249,6 +1337,7 @@ float2 partOf(uint k, uint tile) { return onlyFirst(tile) ? float2(0.0, 1.0) : g
 #include "shutter_among.slang"
 bool cardsMove(uint tile) { const CardWord word = CardWord(cardsOf()->tiles[tile]); return word.word != 0u && !word.still(); }
 
+#ifndef THREADS
 // The whole shutter at once, where one view is enough and all moves as one: an image that moves along a line leaves in a pixel
 // the image's integral along that line, which is a fixed weight for each texel about it. Along the line's longer side a column
 // of texels has exactly the weight that the cubic filter has when it goes along the line; across, the hardware's filter reads
@@ -1494,7 +1583,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         return;
     }
     if (!moved && (kind == AMONG_CARDS || kind == AMONG_STILL)) {
-        const AmongPlaces still = { samplesAmong(xy, tile) };
+        const AmongPlaces still = { samplesAmong(xy, tile), xy };
         leave(out, closeRun(still, 1.0, ov, meanOf(still, sampleShares(ov), 1.0)));
         return;
     }
@@ -1504,6 +1593,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         sum.all = mean.p;
         sum.missed = !nearEnough(mean, 1.0);
     }
+    else if (lined()) linesOver(sum, 1.0, xy);
     bool near;
     const float3 picture = onePicture(sum, 1.0, near);
     if (near) leave(out, underOverlay(picture, ov));
@@ -1561,6 +1651,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
                     Exposure sum = unexposed();
                     if (kind == AMONG_CARDS) for (uint j = first; j < end; ++j) gather(sum.all, each.at[j]);
                     else sum = exposed<kind, again, BOTH>(tile, xy, place, first, end, starts, moved, hidden);
+                    if (lined()) linesOver(sum, m, xy);
                     bool is;
                     const float3 shown = onePicture(sum, m, is);
                     near = near && is;
@@ -1577,7 +1668,7 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     }
     if (!moved) {
         if (kind == AMONG_CARDS) {
-            const AmongPlaces still = { samplesAmong(xy, tile) };
+            const AmongPlaces still = { samplesAmong(xy, tile), xy };
             picture = stillOver(still, out, width);
         } else picture = stillOver(stillPlaces(kind == GLASS, tile, xy, cardsLieOver<kind>(tile)), out, width);
     }
@@ -1703,6 +1794,7 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
             bool moved = false, hidden = false;
             own = exposed<kind, kAgain, PLACES>(tile, xy, j, 0u, kOverlays, starts, moved, hidden).all;
             if (!kAgain && hidden) InterlockedOr(placeHidden[mine], 1u);
+            if (lined()) linesOver(own, 1.0, xy, kAllPlaces);
         }
         if (share > 0.0) shown = share * placePicture(own, 1.0);
     }
@@ -1827,4 +1919,7 @@ void csOpen(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
         g.given[kOpenHead + at++] = tile % g.p->tiles.x | tile / g.p->tiles.x << 16u;
     }
 }
+#endif
+#else  // THREADS
+#include "shutter_lines.slang"
 #endif

@@ -4,7 +4,8 @@
 // Data-stage node, one for a frame's view. A cross-lane contract: its terms enter the kind's hash.
 //
 //   Input `rows`: the products of engine.rows (rows.v1), in ViewLines::works' order.
-//   Parameters, values: `view`, `scene3`, their hashes; `width`, `height`, of the view, whose margin is in them, and `margin`.
+//   Parameters, values: `view`, `scene3`, their hashes; `width`, `height`, of the view, whose margin is in them, and `margin`; `whole`, 1
+//   where one picture has the whole shutter, else 0.
 //   Output, form lines.v1: shaders/view3d/lines.h.slang, from a LinesHead on.
 //
 // The view draws a quad for each point from it (shaders/view3d/lines_draw.slang), six corners each, and nothing where no piece
@@ -36,7 +37,7 @@ struct LinesHead {
   float middle[2];
   std::uint32_t perspective, moves;
   float size[2];
-  std::uint32_t lies, lies_at, pad[2];
+  std::uint32_t lies, lies_at, given, pad;
 };
 struct LineCamera {
   float view[3][4], back[3][4];
@@ -81,7 +82,9 @@ static_assert(sizeof(LinesDrawn) == 32);
 /// The lines of a frame in a view of it. From the description alone, so that every node that asks has the same.
 struct ViewLines {
   /// Null where the frame has none. Throws std::invalid_argument for lines that it cannot draw.
-  static std::shared_ptr<const ViewLines> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin);
+  /// `whole`: one picture of them has the whole shutter, for a frame whose solid things are looked up in few views (shutter.h). Else
+  /// each of its steps has its own.
+  static std::shared_ptr<const ViewLines> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, bool whole = false);
 
   abi::LinesHead head{};
   std::vector<abi::LineCamera> cameras;  // by step
@@ -103,7 +106,7 @@ struct ViewLines {
 inline bool has_lines(const scene::FrameDescription& d) { return d.scene3 && !d.scene3->lines.empty(); }
 
 /// The node for the views of a frame that has lines, in pictures of this size.
-graph::NodeRef add_lines(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin);
+graph::NodeRef add_lines(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, bool whole = false);
 /// Declares the kind and its form.
 void register_lines_kind(graph::Registry&);
 void ensure_lines_form(graph::Registry&);

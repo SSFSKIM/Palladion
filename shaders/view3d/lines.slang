@@ -1,5 +1,5 @@
 // Where the points of a view's lines are (engine.lines, lines.h.slang), at each step of the shutter. A step stands for its
-// part of the shutter, and a line goes straight on between two steps' middles.
+// part of the shutter, and a line goes straight on between two steps' middles. One step may stand for all of it (`given`).
 //
 // linesHead copies what the processor says. linesPoints works out each point's three places. linesScan, on points, on blocks
 // of 256 and on blocks of those, sums how far along its line each is and finds the line's ends; linesFinish puts the three
@@ -19,7 +19,7 @@ struct Push {
     uint base, end;   // of groups
     uint level, words;
 };
-// A piece in the picture, and which line it is of; kNone where there is none.
+// A piece in the picture, and which line it is of; LINE_NONE where there is none.
 struct Lying { float a[2], b[2]; float za, zb, half; uint line; };
 struct SortPush {
     LinesHead* head;
@@ -63,24 +63,24 @@ struct Drawn {
         float* at = d->places + d->at[LINE_PLACE] + step * d->stride[LINE_PLACE] + 3u * row;
         p = float3(at[0], at[1], at[2]);
         bool there = finite(p.x) && finite(p.y) && finite(p.z);
-        if (d->at[LINE_SHOWN] != kNone) {
+        if (d->at[LINE_SHOWN] != LINE_NONE) {
             const float s = d->places[d->at[LINE_SHOWN] + step * d->stride[LINE_SHOWN] + row];
             there = there && finite(s) && s != 0.0;
         }
         if (d->matrices != nullptr) {
             there = there && d->which[step * d->whichStride + copy] == d->child;
             float* m = d->matrices + step * d->matrixStride + 12u * copy;
-            p = mapped(lineSteps(head)[index * head->steps + step].below, p);
+            p = mapped(lineSteps(head)[index * head->given + step].below, p);
             p = float3(dot(float3(m[0], m[1], m[2]), p) + m[3], dot(float3(m[4], m[5], m[6]), p) + m[7], dot(float3(m[8], m[9], m[10]), p) + m[11]);
             there = there && finite(p.x) && finite(p.y) && finite(p.z);
         }
-        p = mapped(lineSteps(head)[index * head->steps + step].space, p);
+        p = mapped(lineSteps(head)[index * head->given + step].space, p);
         p.xy *= lineCameras(head)[step].focal;
         return there;
     }
     // At a time of the shutter, 0 to 1: straight on through the two steps next to it.
     bool at(uint copy, uint row, float time, out float3 p) {
-        const uint steps = head->steps;
+        const uint steps = head->given;
         if (steps == 1u) return seen(copy, row, 0u, p);
         const float x = time * float(steps) - 0.5;
         const uint k = uint(clamp(floor(x), 0.0, float(steps - 2u)));
@@ -90,13 +90,13 @@ struct Drawn {
         else if (b) p = q;
         return x - float(k) < 0.5 ? a : b;
     }
-    float look(uint of, uint row, float none) { return d->at[of] != kNone ? d->looks[d->at[of] + row] : none; }
+    float look(uint of, uint row, float none) { return d->at[of] != LINE_NONE ? d->looks[d->at[of] + row] : none; }
     // Its width at a distance, px.
     float width(uint copy, uint row, uint step, float z) {
         const float w = d->width * look(LINE_WIDTH, row, 1.0);
         if ((d->flags & LINE_SPACE) == 0u) return finite(w) ? max(w, 0.0) : 0.0;
         const LineCamera camera = lineCameras(head)[step];
-        float scale = lineSteps(head)[index * head->steps + step].scale * camera.focal / (head->perspective != 0u ? max(z, camera.near) : 1.0);
+        float scale = lineSteps(head)[index * head->given + step].scale * camera.focal / (head->perspective != 0u ? max(z, camera.near) : 1.0);
         if (d->matrices != nullptr) {
             float* m = d->matrices + step * d->matrixStride + 12u * copy;
             scale *= pow(abs(dot(float3(m[0], m[1], m[2]), cross(float3(m[4], m[5], m[6]), float3(m[8], m[9], m[10])))), 1.0 / 3.0);
@@ -122,13 +122,13 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     Drawn l = {h, gPush.draws + index, index};
     LineDraw* d = l.d;
     const uint copy = (point - d->first) / d->rows, row = (point - d->first) % d->rows;
-    const LineCamera camera = lineCameras(h)[step];
+    const LineCamera camera = lineCamera(h, step);
     const float part = 1.0 / float(h->steps), middle = (float(step) + 0.5) * part;
     float blur = d->blur;
     LinePoint o;
     float3 p, q;
     bool there = l.at(copy, row, 0.5 + blur * (middle - 0.5), p);
-    const bool moving = h->steps > 1u;
+    const bool moving = h->given > 1u;
     if (moving && d->most > 0.0 && blur > 0.0 && there) {  // no farther across itself than so many of its widths
         float3 a, b, before, after;
         const bool most = l.at(copy, row, 0.5 - 0.5 * blur, a) && l.at(copy, row, 0.5 + 0.5 * blur, b);
@@ -139,7 +139,7 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             float2 u = float2(0);
             if ((d->flags & LINE_DOTS) == 0u) u = (on && after.z > near ? pixelOf(h, after) : pixelOf(h, p)) - (back && before.z > near ? pixelOf(h, before) : pixelOf(h, p));
             const float n = length(u), across = n > 1e-3 ? abs(dot(way, float2(-u.y, u.x))) / n : length(way);
-            const float reach = d->most * max(l.width(copy, row, step, p.z), 1.0);
+            const float reach = d->most * max(l.width(copy, row, givenAt(h, middle), p.z), 1.0);
             if (across > reach) {
                 blur *= reach / across;
                 there = l.at(copy, row, 0.5 + blur * (middle - 0.5), p);
@@ -153,23 +153,23 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (l.at(copy, row, 0.5 + blur * (middle + 0.5 * part - 0.5), q)) o.p1 = {q.x, q.y, q.z};
     }
     float4 c = float4(1.0);
-    if (d->at[LINE_COLOR] != kNone) {
+    if (d->at[LINE_COLOR] != LINE_NONE) {
         const uint wide = (d->flags & LINE_ALPHA) != 0u ? 4u : 3u;
         float* at = d->looks + d->at[LINE_COLOR] + wide * row;
         c = float4(at[0], at[1], at[2], wide == 4u ? at[3] : 1.0);
     }
     o.light = l.look(LINE_LIGHT, row, 1.0);
     if (!(finite(c.r) && finite(c.g) && finite(c.b) && finite(c.a) && finite(o.light))) c = float4(0.0), o.light = 0.0;  // no light and no cover
-    o.width = there ? l.width(copy, row, step, p.z) : -1.0;
+    o.width = there ? l.width(copy, row, givenAt(h, middle), p.z) : -1.0;
     c = clamp(c, 0.0, 65504.0), o.light = max(o.light, 0.0);
     o.color = {packHalf2(c.r, c.g), packHalf2(c.b, min(c.a, 1.0))};
     o.blur = blur;
-    const uint now = moving ? min(uint(clamp(floor((0.5 + blur * (middle - 0.5)) * float(h->steps)), 0.0, float(h->steps - 1u))), h->steps - 1u) : 0u;
+    const uint now = givenAt(h, 0.5 + blur * (middle - 0.5));
     const bool begins = !there || !l.joined(copy, row, now);
     // Whether the next is joined to it says whether it ends its line.
     float3 r;
     const bool ends = !there || row + 1u >= d->rows || !l.joined(copy, row + 1u, now) || !l.seen(copy, row + 1u, now, r);
-    o.first = begins ? i + 1u : 0u, o.last = ends ? i : kNone;
+    o.first = begins ? i + 1u : 0u, o.last = ends ? i : LINE_NONE;
     o.arc = {0u, 0u};
     linePoints(h)[i] = o;
 }
@@ -188,14 +188,14 @@ void linesScan(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (group >= gPush.end) return;
     const uint level = gPush.level, all = level == 0u ? points : level == 1u ? (points + kBlock - 1u) / kBlock : (points + kBlock * kBlock - 1u) / (kBlock * kBlock);
     Sum s;
-    s.arc = {0u, 0u}, s.first = 0u, s.last = kNone;
+    s.arc = {0u, 0u}, s.first = 0u, s.last = LINE_NONE;
     if (i < all) {
         if (level == 0u) {
             const LinePoint p = linePoints(h)[i];
             s.first = p.first, s.last = p.last;
             if (p.first == 0u) {
                 const LinePoint before = linePoints(h)[i - 1u];
-                const float near = lineCameras(h)[i / h->points].near;
+                const float near = lineCamera(h, i / h->points).near;
                 s.arc = {in256ths(pieceLength(h, v3(before.p0), v3(p.p0), near)), in256ths(pieceLength(h, v3(before.p1), v3(p.p1), near))};
             }
         } else {
@@ -249,8 +249,8 @@ void linesFinish(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         arc += uint2(a.arc[0], a.arc[1]);
         if (first == 0u) first = a.first;
     }
-    if (end == kNone && b < last && (b + 1u) % kBlock != 0u) end = blocks()[b + 1u].last;
-    if (end == kNone && s < last / kBlock) end = superblocks()[s + 1u].last;
+    if (end == LINE_NONE && b < last && (b + 1u) % kBlock != 0u) end = blocks()[b + 1u].last;
+    if (end == LINE_NONE && s < last / kBlock) end = superblocks()[s + 1u].last;
     p->arc = {arc.x, arc.y}, p->first = first - 1u, p->last = end;
 }
 
@@ -297,7 +297,7 @@ struct Line {
         const uint pieces = last - first + (closed ? 1u : 0u);
         uint k;
         float f;
-        if (l.d->at[LINE_ALONG] != kNone && pieces > 0u) {
+        if (l.d->at[LINE_ALONG] != LINE_NONE && pieces > 0u) {
             float* along = l.d->looks + l.d->at[LINE_ALONG] + (first % h->points - l.d->first) % l.d->rows;
             uint lo = 0u, hi = last - first;
             for (uint n = 0; n < 24u && hi - lo > 1u; ++n) {
@@ -335,7 +335,7 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         lineSlid(h)[i] = o;
         return;
     }
-    const float near = lineCameras(h)[step].near;
+    const float near = lineCamera(h, step).near;
     const uint row = (p.first % h->points - l.d->first) % l.d->rows;  // of its first point
     const bool closed = (l.d->flags & LINE_CLOSED) != 0u && p.last > p.first + 1u && l.whole(row, row + (p.last - p.first));
     if (closed) o.draw |= LINE_ROUND;
@@ -371,13 +371,13 @@ void linesSlide(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     float2 part0, part1;
     {
         const float half = 0.5 / float(h->steps), middle = (float(step) + 0.5) / float(h->steps);
-        const float2 x = clamp((0.5 + p.blur * (float2(middle - half, middle + half) - 0.5)) * float(h->steps) - 0.5, -0.5, float(h->steps) - 0.5);
+        const float2 x = clamp((0.5 + p.blur * (float2(middle - half, middle + half) - 0.5)) * float(h->given) - 0.5, -0.5, float(h->given) - 0.5);
         [ForceUnroll] for (uint j = 0; j < 2u; ++j) {
-            const uint k = uint(clamp(floor(x[j]), 0.0, float(max(h->steps, 2u) - 2u))), n = min(k + 1u, h->steps - 1u);
-            float2 a = lineSteps(h)[index * h->steps + k].part, b = lineSteps(h)[index * h->steps + n].part;
+            const uint k = uint(clamp(floor(x[j]), 0.0, float(max(h->given, 2u) - 2u))), n = min(k + 1u, h->given - 1u);
+            float2 a = lineSteps(h)[index * h->given + k].part, b = lineSteps(h)[index * h->given + n].part;
             [ForceUnroll] for (uint e = 0; e < 2u; ++e) {
                 const uint of = e == 0u ? LINE_START : LINE_END;
-                if (l.d->at[of] == kNone) continue;
+                if (l.d->at[of] == LINE_NONE) continue;
                 a[e] = l.d->places[l.d->at[of] + k * l.d->stride[of] + row], b[e] = l.d->places[l.d->at[of] + n * l.d->stride[of] + row];
             }
             const float2 s = clamp(a + (b - a) * (x[j] - float(k)), 0.0, 1.0);
@@ -420,12 +420,12 @@ void linesLying(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint group = gSort.base + gid.y * kFold + gid.x, k = 64u * group + lane;
     if (group >= gSort.end || k >= h->lies * h->steps) return;
     const uint step = k / h->lies, i = step * h->points + ((uint*)h)[h->liesAt + k % h->lies];
-    Lying o = {{0.0, 0.0}, {0.0, 0.0}, 0.0, 0.0, 0.0, kNone};
+    Lying o = {{0.0, 0.0}, {0.0, 0.0}, 0.0, 0.0, 0.0, LINE_NONE};
     float z = 1e30;
     uint next;
     if (starts(h, i, next)) {
         const LinePoint p = linePoints(h)[i], q = linePoints(h)[next];
-        const float from = lineCameras(h)[step].near;
+        const float from = lineCamera(h, step).near;
         float3 a = v3(p.pm), b = v3(q.pm);
         z = middle(h, i, next);
         if (max(a.z, b.z) > from) {
@@ -469,11 +469,11 @@ void linesOver(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     float* was = counted(gSort.level & 1u);
     const Lying b = gSort.lying[k];
     float z = was[k];
-    if (b.line != kNone)
+    if (b.line != LINE_NONE)
         for (uint j = from; j < k; ++j) {
             if (was[j] >= z) continue;  // it is drawn before this one already
             const Lying a = gSort.lying[j];
-            if (a.line != kNone && a.line != b.line && touch(h, a, b)) z = was[j];
+            if (a.line != LINE_NONE && a.line != b.line && touch(h, a, b)) z = was[j];
         }
     counted(1u - (gSort.level & 1u))[k] = z;
 }
@@ -488,8 +488,8 @@ uint keyOf(uint i) {
     uint next;
     if (!starts(h, i, next)) return 0xFFFFu;
     const uint step = i / h->points, d = lineSlid(h)[i].draw & ~LINE_ROUND, lies = lineDraws(h)[d].lies;
-    const float from = lineCameras(h)[step].near;
-    const float z = lies == kNone ? middle(h, i, next) : counted(1u)[step * h->lies + lies + i % h->points - lineDraws(h)[d].first];
+    const float from = lineCamera(h, step).near;
+    const float z = lies == LINE_NONE ? middle(h, i, next) : counted(1u)[step * h->lies + lies + i % h->points - lineDraws(h)[d].first];
     return 0xFFFEu - min(z > from ? (asuint(z) - asuint(from)) >> 12 : 0u, 0xFFFEu);  // 2048 of them each time it is twice as far, up to 2^32 times the nearest
 }
 groupshared uint digits[256];

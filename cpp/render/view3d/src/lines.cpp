@@ -236,13 +236,13 @@ std::uint64_t ViewLines::bytes() const {
   return (all + 3) / 4 * 16;  // the form's records
 }
 
-std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d, U width, U height, U margin) {
+std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d, U width, U height, U margin, bool whole) {
   if (!has_lines(d)) return nullptr;
   const scene::Scene3& s = *d.scene3;
   auto out = std::make_shared<ViewLines>();
   const U steps = U(scene::scene3_steps(d)), own = height - 2 * margin;  // the frame's height
   abi::LinesHead& h = out->head;
-  h.steps = steps, h.middle[0] = float(width) / 2, h.middle[1] = float(height) / 2, h.size[0] = float(width), h.size[1] = float(height);
+  h.steps = whole ? 1 : steps, h.given = steps, h.middle[0] = float(width) / 2, h.middle[1] = float(height) / 2, h.size[0] = float(width), h.size[1] = float(height);
   const auto& cameras = d.view->steps;
   h.perspective = cameras.front().projection == schema::Projection::Perspective;
   h.moves = steps > 1 && cameras.size() > 1;
@@ -291,7 +291,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     } else {
       a.count = l.rows, points += l.rows;
     }
-    if (const Bytes most = std::min<Bytes>(kMostLinePoints, Bytes(kBlock) * kBlock * kBlock / steps); points > most) {
+    if (const Bytes most = std::min<Bytes>(kMostLinePoints, Bytes(kBlock) * kBlock * kBlock / h.steps); points > most) {
       std::string whose;
       for (const Lines& x : s.lines) whose += (whose.empty() ? "" : ", ") + std::to_string(Bytes(x.rows) * (x.copied ? rows::layout_of(*x.copied->places).rows : 1)) + " of entity " + std::to_string(x.entity);
       throw std::invalid_argument("lines: a frame of " + std::to_string(steps) + " shutter steps draws at most " + std::to_string(most) +
@@ -357,10 +357,10 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
   return out;
 }
 
-NodeRef add_lines(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin) {
+NodeRef add_lines(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin, bool whole) {
   std::vector<graph::Input> rows;
-  for (const auto& w : ViewLines::of(d, width, height, margin)->works) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
-  return b.add(kLines, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::u32(margin)}, {rows});
+  for (const auto& w : ViewLines::of(d, width, height, margin, whole)->works) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  return b.add(kLines, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::u32(margin), Value::u32(whole)}, {rows});
 }
 
 void register_lines_kind(Registry& r) {
@@ -380,7 +380,7 @@ void register_lines_kind(Registry& r) {
     p.name = std::move(name), p.type = type;
     return p;
   };
-  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32), param("margin", ParamType::U32)};
+  k.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("width", ParamType::U32), param("height", ParamType::U32), param("margin", ParamType::U32), param("whole", ParamType::U32)};
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.ids = false;
   k.reuse = Reuse::Shared;

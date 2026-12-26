@@ -778,6 +778,33 @@ TEST_F(LinesOnTheGpu, BehindSolidsAndGlassInMotion) {
   const Off o = against(crossing(false, 8), "stage-motion");
   EXPECT_LT(o.mean, 6);
 }
+/// Something goes by before them, faster than it is wide, and glass with it; they rest, or go as well.
+Shot passed_by(bool light, bool moves) {
+  Shot s;
+  s.steps = 8, s.ground = {.05, .06, .09};
+  for (U k = 0; k < 9; ++k) {
+    Strand l{.px = .7 + .5 * (k % 3)};
+    for (U i = 0; i < 12; ++i) l.from.push_back(seen_at(s.shape, 3 + 14 * i, 6 + 9.7 * k + 2 * std::sin(1.1 * i + k), 9));
+    if (moves) l.to = moved(l.from, [&](D3 p) { return p + D3{.1, .3 * std::cos(k), 0}; });
+    l.light = light, l.colour = light ? D3{3, 2 + .3 * k, 1.2} : D3{.9, .85, .3 + .06 * k};
+    s.strands.push_back(l);
+  }
+  const auto panel = [&](double x0, double y0, double x1, double y1, double z, D3 c, double alpha, D3 goes) {
+    const D3 a = seen_at(s.shape, x0, y1, z), b = seen_at(s.shape, x1, y1, z), d = seen_at(s.shape, x0, y0, z);
+    s.panels.push_back({a, b - a, d - a, c, alpha, goes});
+  };
+  const double px = 9 / (s.shape.height / 2. / std::tan(kFov / 2));  // of the world, about, there
+  panel(18, 9, 24, 80, 7, {.7, .15, .1}, 1, {22 * px, 0, 0});        // narrow and fast, before them
+  panel(70, 12, 98, 78, 7, {.12, .3, .5}, 1, {-9 * px, 5 * px, 0});  // broad, before them
+  panel(108, 5, 134, 85, 12, {.75, .7, .6}, 1, {14 * px, 0, 0});     // behind them
+  panel(52, 20, 66, 70, 8, {.2, .5, .3}, .5, {10 * px, 0, 0});       // glass before them
+  return s;
+}
+TEST_F(LinesOnTheGpu, BehindWhatGoesBy) {
+  for (const bool light : {false, true})
+    for (const bool moves : {false, true})
+      EXPECT_LT(against(passed_by(light, moves), std::string(light ? "light-" : "") + (moves ? "both-pass" : "passed-by")).mean, 6);
+}
 TEST_F(LinesOnTheGpu, OfLight) {
   EXPECT_LT(against(crossing(true, 1), "light").mean, 6);
   Shot bright = crossing(true, 1);
