@@ -464,7 +464,10 @@ class LoopChunks final : public ChunkPath {
     }
     const Chosen chosen = only(looks, heaviest(weights, most), [&](std::uint32_t package) { return called(package); });
     if (chosen.places.empty()) return;
-    by_.note("tries the blur at " + std::to_string(chosen.places.size()) + " of the film's heaviest frames before it begins");
+    std::uint64_t needs = 0;
+    for (const auto& w : weights) needs = std::max(needs, w ? w->bytes : 0);
+    by_.note("tries the blur at " + std::to_string(chosen.places.size()) + " of the film's heaviest frames before it begins; the heaviest takes " +
+             std::to_string(needs >> 20) + " MB of the " + std::to_string(g_.device->frameBudget().limit() >> 20) + " that frames may have");
     const Film few = film(by, run.engine, graph::OutputKind::Rgba8, nullptr);
     few.source->append(chosen.looks.shots, chosen.looks.passages);
     const loop::JobId id = run.add(job_of(by, few, few.source->positions(), nowhere));

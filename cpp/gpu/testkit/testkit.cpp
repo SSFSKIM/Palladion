@@ -4,6 +4,7 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/backends.h"
+#include "../src/brackets.h"
 #include "../src/core.h"
 
 #include <chrono>
@@ -510,6 +511,8 @@ std::vector<std::shared_ptr<Surface>> surfaces(Device& d, Format format, uint32_
 }
 
 std::vector<std::pair<double, double>> commitTimes(Device& d, Serial s) { return detail::backendOf(d).commitTimes(s); }
+void feedOver(double seconds) { detail::brackets::queuedBehind.store(seconds); }
+uint64_t partsFed(Device& d) { return detail::backendOf(d).partsFed(); }
 
 uint64_t submissionTimingWork(Device& d) { return detail::backendOf(d).submissionTimingWork(); }
 uint64_t removalsHeld(Device& d) { return detail::backendOf(d).removalsHeld(); }

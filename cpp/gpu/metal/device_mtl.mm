@@ -842,6 +842,9 @@ private:
     };
     void commit(Serial, const std::vector<Commit>&, size_t first, size_t end, bool lose);  // of them; with the last, its signal
     void feed(Serial, const std::vector<Commit>&, bool lose);
+    uint64_t partsFed() const override { return fedParts.load(); }
+    std::atomic<uint64_t> fedParts{0};  // after which the completion thread waited
+    std::atomic<SystemMemory> systemLevel{SystemMemory::Normal};  // as last heard (watchSystemMemory)
     bool keepsBack(const std::vector<Commit>&) const;  // under m
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
@@ -856,6 +859,7 @@ private:
     };
     std::map<Serial, Tracked> tracked;
     std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
+    double longestPart = 0, longestSubmission = 0;  // under m: a commit's time on the GPU, and a submission's (the periodic lines)
     void settleBrackets();  // under m
     brackets::Turns turns;  // the completion thread's: whether builds ran in their place, by the commits' GPU times
     bool armFail = false, armLose = false, armDrop = false, armLoseDevice = false;
@@ -1197,9 +1201,10 @@ void MtlBackend::watchSystemMemory() {
         DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, q);
     if (!s) return;
     const auto report = [this](unsigned long level) {
-        core->systemMemory(level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
-                           : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
-                                                                    : SystemMemory::Normal);
+        const SystemMemory now = level & DISPATCH_MEMORYPRESSURE_CRITICAL ? SystemMemory::Critical
+                                 : level & DISPATCH_MEMORYPRESSURE_WARN   ? SystemMemory::Warning
+                                                                          : SystemMemory::Normal;
+        systemLevel.store(now), core->systemMemory(now);
     };
     memorySourceEnded = dispatch_semaphore_create(0);
     dispatch_semaphore_t ended = memorySourceEnded;
@@ -2752,7 +2757,7 @@ bool MtlBackend::keepsBack(const std::vector<Commit>& commits) const {
         longest = std::max(longest, to - from);
         ++seen;
     }
-    return !seen || longest * double(flights.size() + 1) > (builds > 2 ? .25 : 2.0);
+    return !seen || longest * double(flights.size() + 1) > brackets::queuedBehind.load(std::memory_order_relaxed) / (builds > 2 ? 8 : 1);
 }
 
 // Up to each command buffer of builds, and then on from it once all that was committed has ended.
@@ -2761,7 +2766,7 @@ void MtlBackend::feed(Serial serial, const std::vector<Commit>& commits, bool lo
     for (size_t i = 1; i < commits.size(); ++i) {
         if (!commits[i].built) continue;
         commit(serial, commits, first, i, lose);
-        first = i;
+        first = i, fedParts.fetch_add(1, std::memory_order_relaxed);
         std::unique_lock<std::mutex> l(feedback->m);
         // Its end without an answer is the watchdog's, as an event's is.
         feedback->cv.wait(l, [&] {
@@ -3023,6 +3028,10 @@ void MtlBackend::complete() {
             t.sub.times = c.times, t.sub.built = c.built;
             t.sub.complete = true;
             recentTimes[serial] = c.times;
+            double from = 0, to = 0;
+            for (const auto& [start, end] : c.times)
+                if (start > 0) from = from > 0 ? std::min(from, start) : start, to = std::max(to, end), longestPart = std::max(longestPart, end - start);
+            longestSubmission = std::max(longestSubmission, to - from);
             while (recentTimes.size() > 64) recentTimes.erase(recentTimes.begin());
             if (failed) t.stamps.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
             settleBrackets();
@@ -3105,8 +3114,22 @@ void MtlBackend::watch() {
         const auto now = DeliveryWatch::Clock::now();
         if (watch.observe(delivery, ended, now, line, sizeof line, "metal", kStallBound, processCpuNs(),
                           feedback->ended.load(std::memory_order_relaxed)))
-            stallAbort("%s", line);
-        if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) watchdogWrite(line, std::strlen(line));
+            stallAbort("%s%s", systemLevel.load() == SystemMemory::Normal
+                                   ? ""
+                                   : "[gpu][metal] the machine is short of memory: what a frame reads is on its disk part of the time. A smaller "
+                                     "picture or fewer steps of a shutter need less, and so does a machine with less else open\n",
+                       line);
+        if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) {
+            watchdogWrite(line, std::strlen(line));
+            double part, whole;
+            {
+                std::lock_guard<std::mutex> lm(m);
+                part = longestPart, whole = longestSubmission;
+            }
+            const int n = std::snprintf(line, sizeof line, "[gpu][metal] so far the longest submission took %.2f s, the longest commit %.2f s; %llu parts were waited for\n",
+                                        whole, part, (unsigned long long)fedParts.load());
+            watchdogWrite(line, size_t(n));
+        }
     }
 }
 
