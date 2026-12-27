@@ -175,7 +175,7 @@ static const uint kSame = 1021u, kDiffer = 1022u, kNone = 1023u;
 uint packSeen(float low, float high) { return low > high ? kNone : high - low > 2e-3 ? kDiffer : min(uint(low * float(kSame - 1u) + .5), kSame - 1u); }
 
 // What the glass on its first ray lets by of each lamp's light, for a surface of a tile where some ray met glass: in `spare`, after the others'.
-uint letsAt(int2 p, uint index) { return 2u * g.frame->room + (index == kFirstSurface ? uint(p.y) * size().x + uint(p.x) : size().x * size().y + index); }
+uint letsAt(int2 p, uint index) { return 2u * g.frame->room + size().x * size().y + (index == kFirstSurface ? uint(p.y) * size().x + uint(p.x) : size().x * size().y + index); }
 float3 letsPast(int2 p, uint index, bool some) { return some && (index == kFirstSurface || roomFor(index)) ? lightOf(g.spare[letsAt(p, index)]) : float3(1.0); }
 
 groupshared uint groupRest, groupThrough;
@@ -227,7 +227,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
     if (at == 0u) groupRest = 0u, groupThrough = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
-        [ForceUnroll] for (uint k = 0; k < 5; ++k) g.tiles[4u * k + 1u] = g.tiles[4u * k + 2u] = 1u;
+        [ForceUnroll] for (uint k = 0; k < 6; ++k) g.tiles[4u * k + 1u] = g.tiles[4u * k + 2u] = 1u;
         g.own[1] = g.own[2] = g.own[kOwnThrough + 1u] = g.own[kOwnThrough + 2u] = 1u;
         g.own[kOwnGiven] = g.frame->list, g.own[kOwnGiven + 1u] = g.frame->room;
     }
@@ -447,6 +447,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
             const float3 light0 = lightOf(ownLight(p, s.index));
             const float3 width0 = widthOf(k == 0u ? readBack(width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
             float3 light = 1.0, width = 0.0, weight = kUnknown;
+            uint marks = 0u;  // outline.slang's
             const float3 lets = letsPast(p, s.index, some);
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
@@ -462,6 +463,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     const CastLamp l = lampAt(f, j, a);
                     towards(l, then.start(a.pixel), a.lamp, then.normal * sideTo(l, then), far, weight);
                     if (weight > 0.0) o.arrived = weight * (behind ? (light0[j] > 0.0 ? 1.0 : 0.0) : light0[j]), o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
+                    if (weight > 0.0 && (light0[j] <= 0.0 || light0[j] >= .999)) marks |= (light0[j] > 0.0 ? 17u : 1u) << (8u * j);
                 }
 #ifdef GLASS
 #ifdef MOVES
@@ -480,12 +482,21 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
                 } else
 #endif
-                for (uint t = 1; t < rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
+                for (uint t = 1; t < rays; ++t) {
+                    const float2 before = float2(o.arrived, o.sent);
+                    ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
+                    if (o.sent > before.y) marks |= (o.arrived > before.x ? 17u : 1u) << (8u * j + t);
+                }
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent * lets[j], weight[j] = o.sent / float(rays);
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
             keepLight(p, s.index, packLight(light));
             keepWord(p, s.index, packWidth(weight) | kWeighs);
+#ifndef GLASS
+            if (k == 0u) g.spare[2u * f->room + id.y * size().x + id.x] = some ? 0u : marks;
+#else
+            if (k == 0u) g.spare[2u * f->room + id.y * size().x + id.x] = 0u;
+#endif
             low = min(low, light), high = max(high, light);
             widths += width, met += select(width > 0.0, float3(1.0), float3(0.0));
         }
@@ -523,6 +534,11 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
             }
     if (here) list(kEdge, id.xy);
     if (near) list(kNear, id.xy);
+    // The tile's first corner, where it is one of a tile near an edge (outline.slang).
+    bool3 about = false;
+    for (int y = -5; y <= 4; ++y)
+        for (int x = -3; x <= 2; ++x) about = about || edgeAt(clamp(b + int2(x, y), 0, last)) > 0.0;
+    if (any(about)) list(5u, id.xy, (about.x ? 1u : 0u) | (about.y ? 2u : 0u) | (about.z ? 4u : 0u));
 }
 
 // The edges' width at a pixel: between the four blocks about it, of those that have an edge.
@@ -847,3 +863,6 @@ void csAcross(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<true>(group.x, lane.xy); }
+#if !defined(GLASS) && !defined(MOVES)
+#include "outline.slang"
+#endif
