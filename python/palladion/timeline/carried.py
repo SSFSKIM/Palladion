@@ -11,7 +11,7 @@ where it stood without one (`put_aside`).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 
 import numpy as np
@@ -26,7 +26,7 @@ from palladion.core.properties import LINEAR, PLACING
 from palladion.mobject.effects import cast_by, tie
 from palladion.mobject.frame import carried, inverse, is_live, matmul3
 from palladion.mobject.in_frame import held_with, is_held
-from palladion.mobject.membership import CARRIER, _is_root, owner_of, register_owner
+from palladion.mobject.membership import CARRIER, owner_of, register_owner
 from palladion.mobject.values import fold, is_expr
 from palladion.mobject.world import stands_by
 

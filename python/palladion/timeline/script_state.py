@@ -32,16 +32,6 @@ CODE = "PLAY_READ_UNKNOWN"
 _TOL = 1e-12
 
 
-@contextlib.contextmanager
-def settling_reads():
-    """While it is open, what is read is what the shadows hold, and an edit is none of the author's."""
-    from palladion.mobject.handle import settling
-    from palladion.mobject.plain_reads import Off
-
-    with settling(), Off():
-        yield
-
-
 def current():
     """The script state that answers reads now, or None (`plain_reads.HOOK`)."""
     from palladion.mobject import plain_reads
@@ -172,9 +162,6 @@ class _Uses:
     def both_write(self, other) -> bool:
         return not (self.writes.isdisjoint(other.writes) and self.writes.isdisjoint(other.above)
                     and self.above.isdisjoint(other.writes))
-
-    def reads_from(self, other) -> bool:
-        return not self.reads.isdisjoint(other.writes)
 
 
 class _Chains:
