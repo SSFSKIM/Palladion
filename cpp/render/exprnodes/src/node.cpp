@@ -286,7 +286,7 @@ Implementation make(const Impl& im, const char* id, const char* group, const std
   i.group = group;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = im.bends ? PortForms{shapes::kForm, "", {{shapes::kForm}}} : PortForms{kForm, "", {}};
-  if (!im.bends) i.forms.inputs.push_back(package::texel_forms());
+  if (!im.bends && !im.patches) i.forms.inputs.push_back(package::texel_forms());
   i.exec.modules = {fused};
   if (im.patches) {
     const auto patches = shaders::patches();
