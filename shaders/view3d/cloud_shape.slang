@@ -43,7 +43,8 @@ static const float kFeet = 0.35, kSags = 0.6;  // in lumps: how uneven its base 
 // height, and how much of it there is at the base.
 static const float kThickens = 0.3, kFirstMist = 0.1;
 static const float kStands = 1.5;  // a head of its whole height stands on what is so wide for its size
-static const uint kBlock = 8u, kThreads = kBlock * kBlock * kBlock, kMost = 1024u;
+static const uint kBlock = 8u, kCells = kBlock * kBlock * kBlock, kMost = 1024u;
+static const uint kThreads = 256u;  // each with two of the cells: a Mac gives a kernel of so many registers no group of 512
 // A block takes so many balls at a time, those of them that say anything of it in their order: so all of them count, however many,
 // and what they add up to is the same each time it is made.
 groupshared uint gsAsked[kMost / 32u];
@@ -167,7 +168,7 @@ Came cameAt(uint n, float3 f) {
                mix(mix(gsCame[n + up], gsCame[n + up + 1u], f.x), mix(gsCame[n + up + kAcross], gsCame[n + up + kAcross + 1u], f.x), f.y), f.z);
 }
 // kGrows: 1: of a cloud whose balls have come from somewhere.
-void form<let kGrows : int>(uint3 group, uint3 t, uint i) {
+void form<let kGrows : int>(uint3 group, uint i) {
     const Form h = *g.head;
     const uint3 base = group * kBlock;
     const bool hard = h.blend != 0.0;
@@ -253,23 +254,25 @@ void form<let kGrows : int>(uint3 group, uint3 t, uint i) {
     }
     GroupMemoryBarrierWithGroupSync();
     // Each beside the one of the next slice, for the looks between them.
-    const uint3 at = base + t;
-    if (any(at >= h.cells)) return;
-    const Cell a = gsMade[i], b = gsMade[at.z + 1u < h.cells.z ? i + kBlock * kBlock : i];
-    const uint2 to = h.at + uint2(at.z % h.perRow, at.z / h.perRow) * h.cells.xy + at.xy;
-    g.form.Store(to, float2(a.form, b.form));
-    g.mood.Store(to, float4(float2(a.mood & 0xffffu, a.mood >> 16u), float2(b.mood & 0xffffu, b.mood >> 16u)) / 65535.0);
-    if (kGrows != 0) {
-        const uint3 o = t / 2u;
-        const Came came = cameAt((o.z * kAcross + o.y) * kAcross + o.x, 0.5 * (float3(t) + 0.5) - float3(o));
-        // A sheet's billows are drawn out along the wind into threads.
-        const float3 from = float3(at) + 0.5 + h.low - came.billows;
-        g.moved.Store(to, float4(came.billows + came.sheet * streaks(h, from), 0.0));
+    for (uint k = i; k < kCells; k += kThreads) {
+        const uint3 in = uint3(k % kBlock, k / kBlock % kBlock, k / (kBlock * kBlock)), at = base + in;
+        if (any(at >= h.cells)) continue;
+        const Cell a = gsMade[k], b = gsMade[at.z + 1u < h.cells.z ? k + kBlock * kBlock : k];
+        const uint2 to = h.at + uint2(at.z % h.perRow, at.z / h.perRow) * h.cells.xy + at.xy;
+        g.form.Store(to, float2(a.form, b.form));
+        g.mood.Store(to, float4(float2(a.mood & 0xffffu, a.mood >> 16u), float2(b.mood & 0xffffu, b.mood >> 16u)) / 65535.0);
+        if (kGrows != 0) {
+            const uint3 o = in / 2u;
+            const Came came = cameAt((o.z * kAcross + o.y) * kAcross + o.x, 0.5 * (float3(in) + 0.5) - float3(o));
+            // A sheet's billows are drawn out along the wind into threads.
+            const float3 from = float3(at) + 0.5 + h.low - came.billows;
+            g.moved.Store(to, float4(came.billows + came.sheet * streaks(h, from), 0.0));
+        }
     }
 }
 [shader("compute")]
-[numthreads(8, 8, 8)]
-void csCloudForm(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_GroupIndex) { form<0>(group, t, i); }
+[numthreads(kThreads, 1, 1)]
+void csCloudForm(uint3 group : SV_GroupID, uint i : SV_GroupIndex) { form<0>(group, i); }
 [shader("compute")]
-[numthreads(8, 8, 8)]
-void csCloudGrown(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_GroupIndex) { form<1>(group, t, i); }
+[numthreads(kThreads, 1, 1)]
+void csCloudGrown(uint3 group : SV_GroupID, uint i : SV_GroupIndex) { form<1>(group, i); }
