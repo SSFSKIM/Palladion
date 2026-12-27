@@ -3565,21 +3565,20 @@ std::optional<std::array<double, 22>> Stage::terms(double x, double y, double as
     double opacity = 1;
     bool display = false;
     if (m.opacity < 1 || !shown(m, ray, -unit(ray.along), eye, s, opacity, display) || display || world_.fill.places.empty()) continue;
-    double open = 0;
-    Vec lost;
+    Vec open;
+    std::array<Vec, 3> toward{s.frame.z, s.frame.z, s.frame.z};
     constexpr std::uint32_t kWays = 4096;
     for (std::uint32_t j = 0; j < kWays; ++j) {
-      const Vec l = s.toward_dull(Point(1, 0).pair(2, j, kWays));
-      const double gives = around(s, s.way(l)).fill;
-      open += gives / kWays, lost += s.frame.out(l) * ((1 - gives) / kWays);
+      const Vec l = s.toward_dull(Point(1, 0).pair(2, j, kWays)), gives = around(s, s.way(l), false, true).fill, to = s.frame.out(l) * (1.5 / kWays);
+      open += gives / kWays, toward[0] = toward[0] - to * (1 - gives.x), toward[1] = toward[1] - to * (1 - gives.y), toward[2] = toward[2] - to * (1 - gives.z);
     }
-    const Vec n = s.frame.z, t = n - lost * 1.5;
+    const Vec n = s.frame.z, t = toward[1];
     const Fill::Sent sent = world_.fill.sent(s.at);
-    const Vec all = world_.fill.even(&sent, open, t, n, s.sends);
-    std::array<double, 22> out{open, t.x, t.y, t.z, n.x, n.y, n.z};
+    const Vec all = world_.fill.even(&sent, open, toward, n, s.sends);
+    std::array<double, 22> out{open.y, t.x, t.y, t.z, n.x, n.y, n.z};
     for (std::size_t k = 0; k < 3; ++k) {
       const Vec b{sent[k][1], sent[k][2], sent[k][3]};
-      out[7 + k] = sent[k][0], out[10 + k] = dot(b, t), out[13 + k] = dot(b, n), out[16 + k] = sent[k][4], out[19 + k] = all[int(k)];
+      out[7 + k] = sent[k][0], out[10 + k] = dot(b, toward[k]), out[13 + k] = dot(b, n), out[16 + k] = sent[k][4], out[19 + k] = all[int(k)];
     }
     return out;
   }

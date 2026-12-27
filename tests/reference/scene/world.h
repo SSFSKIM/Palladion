@@ -454,7 +454,8 @@ class Stage {
     double depth = 0;
     Vec normal;
   };
-  /// What the measured light is worked out from at the nearest opaque thing there, by the page's names, the sums over 4096 directions: o, t, n,
+  /// What the measured light is worked out from at the nearest opaque thing there, by the page's names, the sums over 4096 directions: o, t (of green
+  /// light: beside clear things each colour has its own), n,
   /// a, b·t, b·n, c, and what an even part gets; or nothing.
   std::optional<std::array<double, 22>> terms(double x, double y, double aspect) const;
   Front front(double x, double y, double aspect) const;
