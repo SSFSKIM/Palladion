@@ -57,6 +57,10 @@ std::string kept_pipelines();
 // quarters of that. How many went.
 std::size_t let_go_of_old(const std::filesystem::path& folder, std::uintmax_t most);
 
+// Has the shader compiler's answers (cpp/shaderc) kept beside those pipelines, in palladion/shaders: a new daemon then compiles no author's
+// shader that one of the same build did. Before the first build. Not on a Mac, where an answer has the system's Metal compiler in it.
+void keep_answers();
+
 // What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
 // renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
 struct ChunkFile;

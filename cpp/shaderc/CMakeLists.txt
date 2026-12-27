@@ -51,7 +51,8 @@ target_compile_options(pld-shaderc PRIVATE -Wall -Wextra)
 target_link_libraries(pld-shaderc PRIVATE pld_shaderc_answers pld_shaderc_code pld_shaderc_messages slang::slang)
 set_target_properties(pld-shaderc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-pld_library(pld_shaderc SOURCES src/client.cpp PUBLIC_DEPS pld_shaderc_messages)
+pld_library(pld_shaderc SOURCES src/client.cpp DEPS pld_cache_file PUBLIC_DEPS pld_shaderc_messages)
+target_include_directories(pld_shaderc PRIVATE "${CMAKE_SOURCE_DIR}/cpp/gpu/src")  # cache_file.h
 add_dependencies(pld_shaderc pld-shaderc)
 target_compile_definitions(pld_shaderc PRIVATE PLD_SHADERC="$<TARGET_FILE:pld-shaderc>")
 

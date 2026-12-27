@@ -1,4 +1,4 @@
-// The pipelines that a user's daemons keep for each other (render_job.h).
+// The pipelines, and the shader compiler's answers, that a user's daemons keep for each other (render_job.h).
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -7,12 +7,15 @@
 #include <system_error>
 #include <vector>
 
+#include "palladion/shaderc/client.h"
 #include "render_job.h"
 
 namespace palladion::daemon::jobs::detail {
 
-std::string kept_pipelines() {
-#ifndef __APPLE__
+namespace {
+
+// Of every project and build, made here: ${XDG_CACHE_HOME:-~/.cache}/palladion/<name>. "" where there is no place for it.
+std::string users_folder(const char* name) {
   const auto set = [](const char* name) {
     const char* v = std::getenv(name);
     return v && *v ? v : nullptr;
@@ -21,12 +24,28 @@ std::string kept_pipelines() {
   if (const char* cache = set("XDG_CACHE_HOME")) dir = cache;
   else if (const char* home = set("HOME")) dir = fs::path(home) / ".cache";
   else return {};
-  dir /= "palladion/pipelines";
+  dir = dir / "palladion" / name;
   std::error_code ec;
   fs::create_directories(dir, ec);
   return ec ? std::string() : dir.string();
+}
+
+}  // namespace
+
+std::string kept_pipelines() {
+#ifndef __APPLE__
+  return users_folder("pipelines");
 #else
   return {};
+#endif
+}
+
+void keep_answers() {
+#ifndef __APPLE__
+  const std::string folder = users_folder("shaders");
+  if (folder.empty()) return;
+  let_go_of_old(folder, std::uintmax_t(512) << 20);  // a shader's is .1 to 3 MB
+  shaderc::Client::shared().keep_in(folder);
 #endif
 }
 

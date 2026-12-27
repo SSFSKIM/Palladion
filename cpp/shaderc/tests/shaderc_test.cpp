@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <thread>
@@ -1528,6 +1529,62 @@ TEST(Shaderc, WhatAShaderDoesToTheCompilerEndsThere) {
   EXPECT_NE(own.process(), was);
   Client none("/nowhere/pld-shaderc");
   EXPECT_THROW(none.ask(compile(kLook, "Grade")), std::runtime_error);
+}
+
+TEST(Shaderc, WhatOneClientWasAnsweredTheNextOneFinds) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path(::testing::TempDir()) / ("answers-" + std::to_string(::getpid()));
+  fs::remove_all(dir), fs::create_directories(dir / "kept");
+  struct Gone { fs::path at; ~Gone() { fs::remove_all(at); } } const gone{dir};
+  const auto packed = [](const wire::ReplyT& r) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(wire::Reply::Pack(b, &r));
+    return std::string(reinterpret_cast<const char*>(b.GetBufferPointer()), b.GetSize());
+  };
+  const auto files = [&] {
+    std::vector<fs::path> out;
+    for (const auto& f : fs::directory_iterator(dir / "kept")) out.push_back(f.path());
+    return out;
+  };
+  const wire::RequestT asks = compile(kLook, "Grade");
+  std::string first, version;
+  {
+    Client one;
+    one.keep_in((dir / "kept").string());
+    first = packed(*one.ask(asks)), version = one.version();
+    EXPECT_GT(one.process(), 0);
+  }
+  ASSERT_EQ(files().size(), 2u) << "the answer and the version";
+  const auto next = [&](const wire::RequestT& q) {  // whether it asked its compiler, and the answer
+    Client c;
+    c.keep_in((dir / "kept").string());
+    EXPECT_EQ(c.version(), version);
+    std::string r = packed(*c.ask(q));
+    return std::pair(c.process() > 0, std::move(r));
+  };
+  EXPECT_EQ(next(asks), std::pair(false, first));
+  EXPECT_TRUE(next(compile(kLook + "// one more word\n", "Grade")).first);
+  // One cut short is none, and is whole again after it.
+  for (const fs::path& f : files()) fs::resize_file(f, fs::file_size(f) / 2);
+  EXPECT_EQ(next(asks), std::pair(true, first));
+  EXPECT_EQ(next(asks), std::pair(false, first));
+  // What the machine had a part in is asked again.
+  const std::size_t had = files().size();
+  ::setenv("PLD_SHADERC_FAULT", "crash", 1);
+  {
+    Client c;
+    c.keep_in((dir / "kept").string());
+    EXPECT_EQ(c.ask(compile(kLook + "// and another\n", "Grade"))->ended, wire::Ended::Crashed);
+  }
+  ::unsetenv("PLD_SHADERC_FAULT");
+  EXPECT_EQ(files().size(), had);
+  // Another program's are not this one's.
+  const fs::path other = dir / "another";
+  std::ofstream(other) << "#!/bin/sh\nexit 1\n";
+  fs::permissions(other, fs::perms::owner_all);
+  Client none(other.string());
+  none.keep_in((dir / "kept").string());
+  EXPECT_THROW(none.ask(asks), std::runtime_error);
 }
 
 TEST(Shaderc, RequestsAreAnsweredSideBySide) {

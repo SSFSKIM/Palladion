@@ -515,7 +515,7 @@ def main() -> int:
         _, _, inked = finished("inked")
         hold(np.abs(inked[-1].astype(int) - inked[-1][0, 0]).max() > 50 and inked[0][0, 0, 1] > 60, "a shader draws a finished video's flat frames")
         its, _, log = daemon("stills")
-        drawn = all(run("frame", packages["inked"], "--frame", f, "--size", a.size, "--png", scratch / f"still{f}.png", env=its).returncode == 0
+        drawn = all(run("frame", packages["inked"], "--preset", "preview", "--frame", f, "--size", a.size, "--png", scratch / f"still{f}.png", env=its).returncode == 0
                     for f in (10, 40))
         brings = [int(n) for n in re.findall(r"the package brings (\d+) pipelines", log.read_text())]
         run("daemon", "stop", env=its)

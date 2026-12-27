@@ -1669,7 +1669,10 @@ JobReply blobs_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
-void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
+void register_k9_jobs(JobRegistry& registry) {
+  register_jobs(registry);
+  detail::keep_answers();  // the daemon's alone: a test's builds ask the compiler
+}
 
 }  // namespace
 
