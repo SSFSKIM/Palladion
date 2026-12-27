@@ -1000,7 +1000,7 @@ Layers layersTo(CastScene scene, float3 from, float3 way, float end, float reach
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && q.CandidateTriangleRayT() < end) {
             const float t = q.CandidateTriangleRayT();
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
+            const uint take = thinned(takes(q.candidateIndex() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t), q.candidateWord());
             if (take != 0u) add(l, t, take, reach);
         }
     return l;
@@ -1043,7 +1043,7 @@ Met meetAtOnce(CastScene scene, float3 from, float3 way) {
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const float t = q.CandidateTriangleRayT();
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
+            const uint take = thinned(takes(q.candidateIndex() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + t * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t), q.candidateWord());
             if (take == 0u) continue;
             if (take >= kTakesAll) {  // it blocks, as a wall does
                 q.CommitNonOpaqueTriangleHit();
@@ -1086,7 +1086,7 @@ Met meetInTwo(CastScene scene, float3 from, float3 way) {
         while (q.Proceed()) {
             if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
             const float t = q.CandidateTriangleRayT();
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t);
+            const uint take = thinned(takes(q.candidateIndex() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), t), q.candidateWord());
             if (take == 0u) continue;
             if (take >= kTakesAll) {  // it blocks, as a wall does
                 q.CommitNonOpaqueTriangleHit();

@@ -308,8 +308,18 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       const rows::Layout l = rows::layout_of(*c.places);
       if (!l.rows || !mesh) continue;
       name();
-      const std::uint32_t work = std::uint32_t(std::ranges::find(out->works, c.places->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
-      if (work == out->works.size()) out->works.push_back(c.places);
+      const auto work_of = [&](const std::shared_ptr<const eval::RowWork>& of) {
+        const std::size_t at = std::size_t(std::ranges::find(out->works, of->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
+        if (at == out->works.size()) out->works.push_back(of);
+        return std::uint32_t(at);
+      };
+      const std::uint32_t work = work_of(c.places);
+      std::uint32_t looks = ~0u, opacity = ~0u;
+      if (const std::uint32_t own = c.own[4]; own != eval::kNone) {
+        const std::uint64_t at = rows::layout_of(*c.looks).kept.at(own);
+        if (at + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
+        looks = work_of(c.looks), opacity = std::uint32_t(at);
+      }
       const auto step = [&](std::uint32_t m, std::size_t of) { return std::min<std::uint32_t>(of > 1 ? moment_step(m, steps, moments) : 0, std::uint32_t(of) - 1); };
       const auto shows = [&](std::uint32_t m) { return std::array{step(m, l.steps), step(m, draw.model.size()), step(m, c.below.size())}; };
       for (std::uint32_t m = 0; m < kMoments;) {
@@ -321,7 +331,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         rows_of(c.below.at(now[2]), p.below);
         if (l.matrices_of(now[0]) + l.rows * rows::kMatrixWords > ~0u || l.which_of(now[0]) + l.rows > ~0u) throw std::length_error("rays: a table of too many rows");
         p.matrices = std::uint32_t(l.matrices_of(now[0])), p.which = std::uint32_t(l.which_of(now[0]));
-        p.rows = l.rows, p.child = c.child, p.work = work;
+        p.rows = l.rows, p.child = c.child, p.work = work, p.looks = looks, p.opacity = opacity;
         p.index = i | mask << 24, p.what = first | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
         out->copies.push_back(p);
       }
@@ -358,12 +368,12 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   // A row shows one child, so what one child's copies leave out another's fill: the k-th meshes of all children that stand by
   // the same rows for the same moments share a place for each row, and are written together (csCopies).
   {
-    std::map<std::array<std::uint32_t, 4>, std::uint32_t> had;  // of a child, how many of its meshes came before
-    std::map<std::array<std::uint32_t, 4>, std::vector<std::uint32_t>> sets;
+    std::map<std::array<std::uint32_t, 5>, std::uint32_t> had;  // of a child, how many of its meshes came before
+    std::map<std::array<std::uint32_t, 5>, std::vector<std::uint32_t>> sets;
     for (std::uint32_t k = 0; k < out->copies.size(); ++k) {
       const CopiesOf& c = out->copies[k];
-      const std::uint32_t rank = had[{c.work, c.which, c.index >> 24, c.child}]++;
-      sets[{c.work, c.which, c.index >> 24, rank}].push_back(k);
+      const std::uint32_t rank = had[{c.work, c.which, c.index >> 24, c.looks, c.child}]++;
+      sets[{c.work, c.which, c.index >> 24, c.looks, rank}].push_back(k);
     }
     std::vector<CopiesOf> sorted;
     sorted.reserve(out->copies.size());

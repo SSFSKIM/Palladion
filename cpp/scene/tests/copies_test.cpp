@@ -236,7 +236,7 @@ TEST(SceneCopies, WhatTheirMaterialIsCalledWithByTheRowIsInTheirFrame) {
       EXPECT_EQ(clear, x.copied->child == 1);
       EXPECT_EQ(x.translucent, clear);
       EXPECT_EQ(x.glass, clear);
-      EXPECT_EQ(x.casts_shadows, !clear);
+      EXPECT_TRUE(x.casts_shadows);
     });
     EXPECT_EQ(copied, 2u);
     EXPECT_EQ(single, 1u);

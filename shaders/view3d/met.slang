@@ -48,7 +48,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
     q.TraceRayInline(scene, RAY_FLAG_NONE, moment, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            const uint take = takes(q.CandidateInstanceID() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), width * q.CandidateTriangleRayT());
+            const uint take = thinned(takes(q.candidateIndex() + q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), width * q.CandidateTriangleRayT()), q.candidateWord());
             if (take >= kTakesAll) q.CommitNonOpaqueTriangleHit();
             else some = some || take != 0u;
         }
@@ -59,7 +59,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
 #endif
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         o.through = 0.0, o.far = q.CommittedRayT(), o.fill = leaves(o.far, reach);
-        o.draw = q.CommittedInstanceID(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4();
+        o.draw = q.committedIndex(), o.triangle = q.CommittedPrimitiveIndex(), o.corner = q.CommittedTriangleBarycentrics(), o.placed = q.CommittedObjectToWorld3x4();
         o.instance = q.CommittedInstanceIndex();
         const uint geometry = q.CommittedGeometryIndex();
         if (geometry != 0u) {
@@ -75,7 +75,7 @@ Hit hitOf(RaytracingAccelerationStructure scene, float reach, float3 from, float
         while (l.Proceed())
             if (l.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && l.CandidateTriangleRayT() < o.far) {
                 const float at = l.CandidateTriangleRayT();
-                const uint take = takes(l.CandidateInstanceID() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at);
+                const uint take = thinned(takes(l.candidateIndex() + l.CandidateGeometryIndex(), l.CandidatePrimitiveIndex(), l.CandidateTriangleBarycentrics(), l.CandidateObjectRayOrigin() + l.CandidateTriangleRayT() * l.CandidateObjectRayDirection(), l.CandidateObjectToWorld3x4(), width * at), l.candidateWord());
                 took = min(took + take, kTakesAll);
                 filled += uint(-log2(max(1.0 - (1.0 - lets(take)) * (1.0 - leaves(at, reach)), 1e-6)) * float(kTakes) + .5);
             }
