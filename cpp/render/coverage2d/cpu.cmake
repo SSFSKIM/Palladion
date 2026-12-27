@@ -31,6 +31,12 @@ set_target_properties(pld-n5-compose PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAK
 add_executable(pld-n5-compose-times tests/compose_times.cpp)
 target_link_libraries(pld-n5-compose-times PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_perf_pdl pld_scene pld_ir_build GTest::gtest)
 set_target_properties(pld-n5-compose-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# THROWAWAY: the composite's prices on the Mac.
+add_executable(pld-n5-chunk-times tests/chunk_times.cpp)
+target_compile_options(pld-n5-chunk-times PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+target_link_libraries(pld-n5-chunk-times PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_graph_calibrate
+  pld_scene pld_ir_build GTest::gtest)
+set_target_properties(pld-n5-chunk-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Kept layers made on the GPU, against the CPU's.
 add_executable(pld-n5-layer-make tests/layer_make.cpp)
 target_link_libraries(pld-n5-layer-make PRIVATE pld_coverage2d_node pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)

@@ -22,6 +22,7 @@ using namespace palladion::render::coverage2d::probe;
 namespace {
 constexpr L kMostNs = 25'000'000;  // no heavier made tile after one that took this long
 constexpr uint32_t kWarm = 3;      // laps that aren't read
+constexpr L kCeilingNs = 150'000'000;  // the hard ceiling on a dispatch by its price, as decided for the pull request with the prices
 
 // {"fixed": NS, "units": NS, "edged_tiles": NS, ...}, a flat object of numbers.
 graph::Cost read_prices(const std::string& path, graph::Cost cost) {
@@ -45,7 +46,7 @@ struct Out {
   std::ofstream to;
   std::string adapter;
   void line(const std::string& head, const std::string& rest) {
-    to << "{" << head << "," << rest << ",\"adapter\":" << quoted(adapter) << "}\n" << std::flush;
+    to << "{" << head << "," << rest << ",\"adapter\":" << in_json(adapter) << "}\n" << std::flush;
     if (!to) throw std::runtime_error("the results were not all written");
   }
 };
@@ -65,11 +66,17 @@ int run(int argc, char** argv) {
   Out out{std::ofstream(argv[2], std::ios::app), m.device->facts().adapter};
   m.price(mode == "engine" ? read_prices(prices, m.mac()) : m.mac());
   const graph::Cost row = m.mac();
+  {
+    std::ostringstream o;
+    o << "\"mode\":\"" << mode << "\",\"kind\":\"prices\",\"prices\":{\"fixed\":" << double(row.fixed.value()) / 1e6 << ",\"units\":" << double(row.unit.value()) / 1e6;
+    for (const auto& n : row.counts) o << ",\"" << n.name << "\":" << double(n.price.value()) / 1e6;
+    out.line(o.str() + "}", "\"laps\":" + std::to_string(laps));
+  }
   bool judged = false;
   L slowest = 0;
   for (int a = 6; a < argc; ++a)
     for (const Scene& s : scenes_of(argv[a], m.cpu)) {
-      const std::string head = "\"mode\":\"" + mode + "\",\"scene\":" + quoted(s.name) + ",\"w\":" + std::to_string(s.size.width) + ",\"h\":" + std::to_string(s.size.height);
+      const std::string head = "\"mode\":\"" + mode + "\",\"scene\":" + in_json(s.name) + ",\"w\":" + std::to_string(s.size.width) + ",\"h\":" + std::to_string(s.size.height);
       if (mode == "deep" && slowest > kMostNs) {
         out.line(head, "\"kind\":\"skipped\",\"why\":\"a lighter one took " + std::to_string(slowest) + " ns\"");
         continue;
@@ -86,7 +93,7 @@ int run(int argc, char** argv) {
         std::vector<check::AwakeSample> samples;
         for (size_t k = 0; k < l.work.size(); ++k) samples.push_back({l.handover[k], l.empty[k], l.work[k]});
         const auto p = check::judge_preflight(samples);
-        out.line(head, "\"kind\":\"preflight\",\"verdict\":" + quoted(p.verdict) + ",\"within\":" + std::to_string(p.within) + ",\"floor_ns\":" + std::to_string(p.floor_ns) + "," + timed(l, m.kept()));
+        out.line(head, "\"kind\":\"preflight\",\"verdict\":" + in_json(p.verdict) + ",\"within\":" + std::to_string(p.within) + ",\"floor_ns\":" + std::to_string(p.floor_ns) + "," + timed(l, m.kept()));
         judged = true;
       }
       const auto whole = [&](std::vector<L> ends) {
@@ -95,12 +102,12 @@ int run(int argc, char** argv) {
         return p;
       };
       if (mode == "engine") {
-        // The device's own bound and ceiling on Apple; the same elsewhere, for the dry run.
+        // The bound for cutting as it is, and the ceiling that is to be.
         auto p = std::make_shared<graph::probe::Probe>();
-        p->pass = kComposePass, p->limits = {graph::kAppleTileDispatchNs * 1000, graph::kAppleTileHardDispatchNs * 1000};
+        p->pass = kComposePass, p->limits = {graph::kAppleTileDispatchNs * 1000, kCeilingNs * 1000};
         const auto cut_in = d.make(p);
         if (!cut_in.instance) {
-          out.line(head, "\"kind\":\"refused\",\"holds\":" + d.holds(0, all) + ",\"text\":" + quoted(cut_in.error.substr(0, 600)));
+          out.line(head, "\"kind\":\"refused\",\"holds\":" + d.holds(0, all) + ",\"text\":" + in_json(cut_in.error.substr(0, 600)));
           continue;
         }
         const graph::PassCut cut = compose_cut(*cut_in.instance);
@@ -163,7 +170,7 @@ int run(int argc, char** argv) {
         std::vector<L> at(ends.begin(), ends.end());
         if (!at.front()) at.erase(at.begin());
         const Laps l = d.laps(d.must(d.make(d.chunk(at, p.end))), m.kept(), laps, warm);
-        out.line(head, "\"kind\":\"chunk\",\"what\":" + quoted(p.what) + "," + timed(l, m.kept()) + ",\"holds\":" + d.holds(p.begin, p.end));
+        out.line(head, "\"kind\":\"chunk\",\"what\":" + in_json(p.what) + "," + timed(l, m.kept()) + ",\"holds\":" + d.holds(p.begin, p.end));
       }
       for (const L length : {64, 512, 4096}) {
         if (length >= all || all / length > 1024) continue;

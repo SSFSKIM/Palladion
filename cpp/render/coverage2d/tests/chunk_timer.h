@@ -33,7 +33,7 @@ using L = uint64_t;
 namespace check = graph::check;
 constexpr L kNoBound = 1'000'000'000'000'000;  // 1,000 s, in ps
 
-inline std::string quoted(std::string_view s) {
+inline std::string in_json(std::string_view s) {
   std::string out = "\"";
   for (const char c : s) {
     if (c == '"' || c == '\\') out += '\\', out += c;
@@ -64,9 +64,10 @@ inline regions::ResourceFn nothing() {
 
 // Every tile alike, a drawing of `entries` layers over the whole frame: `edged` of them with one upright edge through each
 // tile, no two through one pixel (15 at most); `complex` more whose edges share pixels, `batches` times 32 of them a tile (8 at
-// most); and the others plain. In `held` groups, one in another.
+// most); and the others plain. In `held` groups, one in another. `dense`: two draws more, in one tile alone, which has 8 batches
+// then, and every list of complex tiles starts as many groups a tile as the worst of them has.
 struct Layers {
-  uint32_t entries = 1, edged = 0, complex = 0, batches = 1, held = 0, width = 1920, height = 1080;
+  uint32_t entries = 1, edged = 0, complex = 0, batches = 1, held = 0, width = 1920, height = 1080, dense = 0;
 };
 inline test::Frame layers(const Layers& m) {
   if (m.edged > 15 || m.batches < 1 || m.batches > 8 || m.complex == 1 || m.edged + m.complex > m.entries) throw std::invalid_argument("no such layers");
@@ -89,6 +90,16 @@ inline test::Frame layers(const Layers& m) {
   for (uint32_t k = m.edged + m.complex; k < m.entries; ++k) stripes(-99, float(m.width) + 999, 9999);
   for (uint32_t k = 0; k < m.edged; ++k) stripes(float(k) + .3f, 16, 32);
   for (uint32_t k = 0; k < m.complex; ++k) stripes(.2f + .5f * float(k) / float(m.complex), 8.f / float(m.batches), 16.f / float(m.batches));
+  for (uint32_t k = 0; k < 2 * m.dense; ++k) {
+    std::vector<uint8_t> verbs;
+    std::vector<scene::Vec2> at;
+    for (int i = 0; i < 8; ++i) {
+      verbs.insert(verbs.end(), {uint8_t(curve::Verb::Move), uint8_t(curve::Verb::Line), uint8_t(curve::Verb::Line), uint8_t(curve::Verb::Line), uint8_t(curve::Verb::Close)});
+      const float a = x0 + 80.3f + .2f * float(k) + 2 * float(i), b = a + 1;
+      at.insert(at.end(), {{a, y1 - 96}, {b, y1 - 96}, {b, y1 - 80}, {a, y1 - 80}});
+    }
+    add(std::move(verbs), std::move(at));
+  }
   std::vector<scene::DrawGroup> groups;
   for (uint32_t k = 0; k < m.held; ++k) groups.push_back({.first = k, .last = uint32_t(draws.size()) - k, .opacity = .6f});
   scene::DescriptionBuilder b;
@@ -98,7 +109,7 @@ inline test::Frame layers(const Layers& m) {
 }
 
 // "FILE.pldn@FRAME" (1080p and 4K), "stack:KIND", "heap:DEPTHxPOINTSxTILES[:held]", or
-// "layers:ENTRIES,EDGED,COMPLEX,BATCHES,HELD[,WIDTH,HEIGHT]". `small`: a dry run's pictures.
+// "layers:ENTRIES,EDGED,COMPLEX,BATCHES,HELD[,WIDTH,HEIGHT[,DENSE]]". `small`: a dry run's pictures.
 inline std::vector<Scene> scenes_of(const std::string& what, bool small) {
   if (const auto at = what.find(".pldn@"); at != std::string::npos) {
     const auto from = what.rfind('/') + 1;
@@ -116,7 +127,7 @@ inline std::vector<Scene> scenes_of(const std::string& what, bool small) {
     h.held = what.ends_with(":held");
     return {{what, test::heaps(h), {1920, 1080}, nothing()}};
   }
-  if (Layers m; std::sscanf(what.c_str(), "layers:%u,%u,%u,%u,%u,%u,%u", &m.entries, &m.edged, &m.complex, &m.batches, &m.held, &m.width, &m.height) >= 5) {
+  if (Layers m; std::sscanf(what.c_str(), "layers:%u,%u,%u,%u,%u,%u,%u,%u", &m.entries, &m.edged, &m.complex, &m.batches, &m.held, &m.width, &m.height, &m.dense) >= 5) {
     if (small) m.width = std::min(m.width, 320u), m.height = std::min(m.height, 192u);
     return {{what, layers(m), {m.width, m.height}, nothing()}};
   }
@@ -181,7 +192,7 @@ struct Drawn {
   Drawn(Machine& machine, const Scene& s)
       : m(machine), node(*m.device, m.registry, s.frame, s.resources, s.size, 1, {}, nullptr, m.pipelines, false, LightSteps::Cpu, &*m.resident) {
     if (!node.error.empty()) throw std::runtime_error(s.name + ": " + node.error);
-    step = node.data->find(node.d->overlay.at(0)->hash);
+    step = node.data->build(node.d->overlay.at(0)->hash, *node.context);
     if (!step || !step->error.empty()) throw std::runtime_error(s.name + ": the overlay could not be drawn");
     axis = test::axis_work({&step, 1});
     tiles = L(step->lists.tiles_x) * ((step->lists.height + kTile - 1) / kTile), edged = step->lists.stored_tiles();
