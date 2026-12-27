@@ -12,6 +12,7 @@ from palladion.core import Group as GroupNode
 from palladion.core import Surface, bakes, rigs
 from palladion.mobject import at_line
 from palladion.mobject.collection import Group
+from palladion.mobject.frame import map_points
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import Owner
 from palladion.rows import Rows
@@ -109,7 +110,7 @@ class Rope(Group):
         drawn = rigs.BentSurface(rigs.Bent(rig, 0, skin, mesh, 0), mesh=rest, uvs=np.zeros(2 * len(rest[0]) // 3), closed=True, type_name="Mesh")
         surface_look(drawn, "Rope", material=None, color=color, default=K.color, roughness=K.roughness if roughness is None else roughness, metalness=K.metalness if metalness is None else metalness)
         self._rig, self._skin = rig, drawn
-        super().__init__(self.rods, _Drawn(GroupNode(rig, drawn, key=key, type_name="Rope")))
+        super().__init__(self.rods, _Drawn(GroupNode(rig, drawn, key=key, type_name="Rope"), self._reaches()))
 
     def _lies(self, knots: np.ndarray, turns: np.ndarray, r: float) -> Rows:
         """It goes by these places, each of its rods turned so. Gives where its rods stand."""
@@ -121,6 +122,9 @@ class Rope(Group):
         bends = self._stiff * math.pi / 4 * r**4 / c
         self._aside = min(math.sqrt(2 * bends / pulls), c)
         return Rows(place=(knots[1:] + knots[:-1]) / 2, turn=_quaternions(turns))
+
+    def _reaches(self) -> np.ndarray:
+        return (self._knots[:, None] + self.radius * np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])).reshape(-1, 3)
 
     def _bends(self) -> tuple:
         n = len(self._turns)
@@ -144,7 +148,7 @@ class Rope(Group):
             rows = self._lies(self._knots @ L.T + t, L / size @ self._turns, self.radius * size)
         else:
             rows = Rows(place=self.rods.rows.table.columns[0].values, turn=self.rods.rows.table.columns[1].values)
-        self.rods.rows, rods.table = rows, rows.table  # a copy's are its own
+        self.rods.rows, rods.table, self._submobjects[1]._reach = rows, rows.table, self._reaches()  # a copy's are its own
         if size != 1:
             look = self.rods.submobjects[0].node
             look.mesh = (look.mesh[0] * size, *look.mesh[1:])
@@ -207,8 +211,12 @@ class _Rod(Owner):
 class _Drawn(Mobject):
     """The rope as it is seen."""
 
+    def __init__(self, node, reach: np.ndarray):
+        super().__init__(node)
+        self._reach = reach  # places that are as far out as any of it, as it begins
+
     def _point_groups(self, anchors: bool) -> list:
-        return []  # it is where its rods are, and those say how far it reaches
+        return map_points(self.node, self._reach, None)
 
 
 def _quaternions(R: np.ndarray) -> np.ndarray:

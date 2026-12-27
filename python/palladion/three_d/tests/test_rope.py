@@ -147,6 +147,7 @@ def test_a_rope_that_is_stretched_or_that_a_play_moved_is_refused():
 
 def test_a_rope_turns_about_its_middle():
     rope, lamp = P.Rope((0, 0, 2), (1, 0, 2)), P.Sphere(radius=.05).shift((.5, 0, 1.9))
+    assert rope.width == pytest.approx(1.02) and rope.height == pytest.approx(.02)
     rope.rotate(P.PI / 2)
     assert np.allclose(rope.get_center(), (.5, 0, 2), atol=1e-6)
     P.Group(rope, lamp).rotate(P.PI / 2, about_point=rope.get_center())
