@@ -70,6 +70,16 @@ def test_a_line_in_a_scene_is_the_plain_one(file, pld_ir, tmp_path):  # noqa: F8
     assert head is not None and len(rows) > FPS * (line.duration + .5)
 
 
+@pytest.mark.parametrize("act_first", [True, False])
+def test_an_act_beside_a_line_is_known_after_the_play(file, tmp_path, act_first):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl)
+    line = _voiced(s, tmp_path)
+    leaves = P.Says(girl, line), P.Act(girl, {.4: {"head": {"turn": .3}}})
+    s.play(line, *(leaves[::-1] if act_first else leaves))
+    assert girl.get_pose()["head", "turn"] == pytest.approx(.3)
+
+
 def test_two_lines_and_who_hears_them(file, pld_ir, tmp_path):  # noqa: F811
     s, girl, boy = P.Scene(fps=FPS), P.Figure(file), P.Figure(file)
     s.add(girl, boy)

@@ -6,18 +6,20 @@ pld_library(pld_package_source SOURCES src/package.cpp src/setup.cpp src/film.cp
 pld_test(pld_package_source_test SOURCES tests/package_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_view3d pld_render_shadows pld_render_sky pld_gpu_trace pld_loop_engine pld_loop_outputs pld_loop_sinks pld_loop_finish pld_view3d_glow pld_view3d_meter pld_daemon_build)
 target_include_directories(pld_package_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
-pld_test_memory(pld_package_source_test 2)
+pld_test_memory(pld_package_source_test 2 3)
 pld_test(pld_film_source_test SOURCES tests/film_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_overlay2d pld_coverage2d_frame pld_coverage2d_node pld_gpu_trace pld_loop_engine pld_loop_mix pld_loop_sinks pld_daemon_build)
 target_include_directories(pld_film_source_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+pld_test_memory(pld_film_source_test 1 3)
 # Their scenes are built as an author's are, and drawn on lavapipe or a Linux GPU.
 pld_test(pld_materials_gpu_test SOURCES tests/materials_test.cpp tests/material_tiles_test.cpp tests/paints_test.cpp
-  DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
+  DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build pld_shaderc
     pld_view3d pld_render_materials pld_render_package pld_render_rays pld_render_shadows pld_rows
   LABELS gpu)
-target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
+target_include_directories(pld_materials_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests"
+  "${CMAKE_SOURCE_DIR}/cpp/daemon/jobs/src")
 pld_test(pld_lines_gpu_test SOURCES tests/lines_test.cpp
-  DEPS pld_package_source pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
+  DEPS pld_package_source pld_view3d pld_exprnodes pld_ir_build pld_eval_testing pld_gpu_testkit pld_loop_engine pld_loop_sinks pld_daemon_build
   LABELS gpu)
 target_include_directories(pld_lines_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 if(APPLE)  # Metal reads its validation switches when the process starts

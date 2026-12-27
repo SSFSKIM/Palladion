@@ -11,9 +11,9 @@ from __future__ import annotations
 import os
 import stat
 from pathlib import Path
-from typing import NamedTuple
+from typing import Iterable, NamedTuple
 
-from ..codes import LOCK_INVALID, PROJECT_MISMATCH, PROJECT_NOT_FOUND, MaterializerError
+from ..codes import ASSET_SCOPE_CONFLICT, LOCK_INVALID, PROJECT_MISMATCH, PROJECT_NOT_FOUND, MaterializerError
 from ._check import Checker
 from .jsonio import loads
 from .lockfile import LockDirectory, lock_dir_for
@@ -108,3 +108,38 @@ def find_project(scene_script: str | os.PathLike[str]) -> Project:
                 str(lock.header_path),
             )
     return project
+
+
+def assets_script(root: str | os.PathLike[str]) -> Path | None:
+    """The script that declares the assets of the project itself, which every scene may use: the project file's
+    ``"assets"``, a path under its root; ``None`` when it names none. It is a declaring script as a scene's is: its lock
+    directory, its scope in the ledger and its receipts follow from its name by the same rules."""
+    path = Path(root) / PROJECT_FILE
+    ck = Checker(PROJECT_NOT_FOUND, str(path))
+    doc = ck.open_obj(loads(path.read_bytes(), PROJECT_NOT_FOUND, str(path)), "$")
+    if "assets" not in doc:
+        return None
+    name = ck.string(doc["assets"], "$.assets")
+    script = Path(root) / name
+    steps = name.split("/")
+    if not name.endswith(".py") or any(s in ("", ".", "..") for s in steps) or "\\" in name:
+        raise ck.fail("$.assets", f"{name!r} is not the path of a script under the project's root")
+    ck.segment(script.stem, "$.assets")
+    return script
+
+
+def refuse_shadowed(ids: Iterable[str], script: Path, root: str | os.PathLike[str]) -> None:
+    """``ASSET_SCOPE_CONFLICT`` when a scene has one of ``ids`` and the project's own lock has it too: neither is
+    silently preferred. ``script`` is the scene's; the project's own script shares nothing with itself."""
+    own = assets_script(root)
+    if own is None or os.path.realpath(own) == os.path.realpath(script):
+        return
+    held = LockDirectory(lock_dir_for(own))
+    if not os.path.lexists(held.path):
+        return
+    both = sorted(set(ids) & set(held.asset_ids()))
+    if both:
+        raise MaterializerError(
+            ASSET_SCOPE_CONFLICT,
+            f"{', '.join(both)}: an asset of the project ({held.path.name}) and of scene {script.stem}; give the scene's "
+            "another id, or take the project's", str(held.path), ids=tuple(both))

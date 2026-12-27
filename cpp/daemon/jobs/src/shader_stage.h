@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/shader_says.h"
 #include "palladion/eval/surface_answers.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/diagnostics.h"
@@ -34,9 +35,11 @@ class ShaderStage {
   /// SHADER_SOURCE at the shader's own line; SHADER_COMPILER where a shader ended the compiler or none could be asked.
   bool write(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
-  /// What the materials among them answer at points of their surfaces, once write() has them; empty where there is none. It keeps this in
-  /// view, which outlives it. Every answer is worked out in this process (shader_answers.cpp).
+  /// Then: what they say at a place, for the stages that ask. Each holds what this one does, and goes before it. What the materials among
+  /// them answer at points of their surfaces, worked out in this process (shader_answers.cpp); empty where there is none.
   eval::OpenSurfaceAnswers answers() const;
+  /// And what the bodies made of one send from inside.
+  std::unique_ptr<const eval::OpensShaderSays> says() const;
 
   /// Each shader run on what the built scene gives it at moments of it, and over its fields' ranges (cpp/shaderc check.h).
   bool check(const ir::BuiltPackage& built, ir::Diagnostics& diagnostics) const;

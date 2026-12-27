@@ -24,6 +24,8 @@ import threading
 import time
 import warnings
 
+DRAWN_WITHIN = 60.  # seconds, once this process has nothing else to do: a copy that takes longer hangs
+
 
 def _quiet():
     """Without the warning of a fork with threads: they are the libraries', which provide for it. Nothing where it is
@@ -38,7 +40,7 @@ class FirstFrame:
         """Starts the copy, for the frame at `at` seconds, whose wire `to_wire(at=at)` gives. `clients`
         are the runners whose connections it may not share, and `draw(package)` draws the frame of a
         package the copy has built. `said` goes in the report."""
-        self.report, self._pid = {"jobs": [], **said}, 0
+        self.report, self._pid, self._got = {"jobs": [], **said}, 0, b""
         if threading.active_count() > 1:  # a copy has none of them, and the locks they held
             self.report["none"] = "the script has threads"
             return
@@ -64,7 +66,7 @@ class FirstFrame:
         try:
             os.close(self._read)
             os.close(self._alive)
-            self._copy(runner, to_wire, at, clients, draw, alive)
+            self._copy(runner, to_wire, at, clients, draw, alive, write)
             with os.fdopen(write, "w") as f:
                 json.dump(self.report, f)
         finally:
@@ -75,7 +77,7 @@ class FirstFrame:
         # The daemon reads the scene's own name in it (cpp/daemon/jobs/src/frame_keys.h, scene_name).
         return runner.out / f".{runner.stem}.{pid}.frame.pldn"
 
-    def _copy(self, runner, to_wire, at, clients, draw, alive: int) -> None:
+    def _copy(self, runner, to_wire, at, clients, draw, alive: int, write: int) -> None:
         package = self._path(runner, os.getpid())
 
         def leave_with_the_other() -> None:
@@ -101,6 +103,7 @@ class FirstFrame:
         try:
             wire = to_wire(at=at)
             self.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
+            os.write(write, b" ")  # it asks the daemon for its picture from here on (`result`)
             if runner.build(wire, package, show=False, watched=False, drawn_here=True):
                 sys.stderr = os.fdopen(said, "w", buffering=1)
                 draw(package)
@@ -117,7 +120,10 @@ class FirstFrame:
             poll = select.poll()
             poll.register(self._read, select.POLLIN | select.POLLHUP)
             if poll.poll(0):
-                self.result()
+                part = os.read(self._read, 1 << 16)
+                self._got += part
+                if not part or self._got.strip():
+                    self.result()
         return not self._pid and "none" in self.report
 
     def stop(self) -> None:
@@ -132,14 +138,18 @@ class FirstFrame:
         atexit.register(self._package.unlink, missing_ok=True)  # the daemon may be writing what it had asked for
 
     def result(self) -> dict:
-        """The copy's report, once it is over. It has less to do than this process, so one that
-        takes as long again as this one took is stopped."""
+        """The copy's report, once it is over. It has less to do than this process, so one that takes as long
+        again to write its scene as this one took is stopped. One that waits for the daemon has `DRAWN_WITHIN`:
+        this process would only ask for the same picture again, and wait as long."""
         if not self._pid:
             return self.report
-        got, end, stopped, status = b"", time.monotonic() + max(1., time.monotonic() - self._since), False, None
+        end, drawing = time.monotonic() + max(1., time.monotonic() - self._since), False
+        stopped, status = False, None
         poll = select.poll()
         poll.register(self._read, select.POLLIN | select.POLLHUP)
         while True:
+            if self._got and not drawing:
+                drawing, end = True, time.monotonic() + DRAWN_WITHIN
             if not poll.poll(max(0., 1e3 * (end - time.monotonic()))):
                 stopped = True
                 self._kill()
@@ -147,7 +157,7 @@ class FirstFrame:
             part = os.read(self._read, 1 << 16)
             if not part:
                 break
-            got += part
+            self._got += part
         with contextlib.suppress(ChildProcessError):  # where the script ignores SIGCHLD, the system takes it
             _, status = os.waitpid(self._pid, 0)
         self._pid = 0
@@ -155,7 +165,7 @@ class FirstFrame:
         os.close(self._alive)
         self._package.unlink(missing_ok=True)
         try:
-            self.report = json.loads(got)
+            self.report = json.loads(self._got)
         except ValueError:
             self.report["none"] = "it was stopped, having taken too long" if stopped else \
                 f"its process ended with wait status {status}"

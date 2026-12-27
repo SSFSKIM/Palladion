@@ -24,6 +24,7 @@
 #include "palladion/render/expr/emit.h"
 #include "palladion/render/expr/lowering.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/shader_says.h"
 #include "palladion/scene/shaders.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -439,7 +440,7 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
              y.space == (s->point == S::ShaderPoint::AlongRay) && y.matter == (s->point == S::ShaderPoint::Matter) && y.material == is_material(s->point) && y.paint == (s->point == S::ShaderPoint::Paint);
     });
     const W::CompiledT& c = *x->got->compiled;
-    s->source = std::make_unique<S::ResourceRef>(x->source);  // the one its row names
+    s->source = std::make_unique<S::ResourceRef>(*rows[row_of.at({x->hash, x->type, x->formulas})]->source);  // the one its row names
     s->point = S::ShaderPoint(c.point);
     s->formula_key = recorded(x->formulas);
     if (x->texel) s->format = S::TexelFormat(c.format);
@@ -463,6 +464,17 @@ const ShaderStage::Source* ShaderStage::source_of(const ir::Container& package, 
            x.hash == package.resources[row.source()->index()].hash;
   });
   return i == sources_.end() ? nullptr : &*i;
+}
+
+std::unique_ptr<const eval::OpensShaderSays> ShaderStage::says() const {
+  if (sources_.empty()) return nullptr;
+  return scene::shader_says([this](const ir::Hash& source, std::string_view type, const ir::Hash& formulas, S::ShaderPoint point, bool full) -> std::span<const std::uint8_t> {
+    const auto x = std::ranges::find_if(sources_, [&](const Source& y) {
+      return y.hash == source && y.type == type && y.formulas == formulas && y.matter == (point == S::ShaderPoint::Matter) && y.material == is_material(point) && y.space == (point == S::ShaderPoint::AlongRay) &&
+             y.paint == (point == S::ShaderPoint::Paint) && y.texel == (point == S::ShaderPoint::DataTexel) && y.full == (y.texel && full);
+    });
+    return x == sources_.end() ? std::span<const std::uint8_t>() : std::span<const std::uint8_t>(x->got->compiled->examined);
+  });
 }
 
 bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const {
