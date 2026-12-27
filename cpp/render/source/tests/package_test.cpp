@@ -35,8 +35,10 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/lens.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
+#include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
 #include "scene_build.h"
@@ -981,14 +983,14 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
     return out;
   };
   const auto in_steps = std::make_shared<InSteps>();
-  const auto made = [&](const std::shared_ptr<const scene::OpenedScene>& of, gpu::DeviceClass on) -> std::pair<std::string, std::set<std::string>> {
+  const auto made = [&](const std::shared_ptr<const scene::OpenedScene>& of, gpu::DeviceClass on, bool one_view = false, std::uint32_t steps = 8) -> std::pair<std::string, std::set<std::string>> {
     auto device = gpu::trace::TraceDevice::running(on);
     loop::Engine engine(*device, {});
     Parts parts;
     parts.overlay = "coverage2d";
     auto registry = add_finish(*make_registry(on, parts));
-    if (on == gpu::DeviceClass::VulkanCore) registry = add_two_views(*add_planes(*add_world(*registry)));
-    PackageSource source(std::make_shared<SceneWorkers>(of), {4}, registry, make_preset("preview", *registry, *device, [](schema::PresetT& x) { x.settings->shutter_steps = 8, x.settings->shutter_angle = 180; }), engine.residents(),
+    if (on == gpu::DeviceClass::VulkanCore) registry = add_two_views(*add_planes(*add_world(*registry)), one_view);
+    PackageSource source(std::make_shared<SceneWorkers>(of), {4}, registry, make_preset("preview", *registry, *device, [&](schema::PresetT& x) { x.settings->shutter_steps = steps, x.settings->shutter_angle = 180; }), engine.residents(),
                          {{graph::OutputKind::Rgba8}, false, false, true}, ViewBounds::Whole, Positions::Runs, {}, {}, {}, {}, Kept::Worlds, in_steps);
     const auto described = source.describe(0, 0);
     std::set<std::string> kinds;
@@ -1009,6 +1011,11 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
     EXPECT_FALSE(kinds->contains("engine.composite"));
   }
   EXPECT_TRUE(!of_sharp.contains(graph::kLens2dPlane) && of_soft.contains(graph::kLens2dPlane));
+  for (const std::uint32_t steps : {8u, 1u}) {
+    const auto [why, kinds] = made(soft, gpu::DeviceClass::VulkanCore, true, steps);
+    EXPECT_EQ(why, "") << "engine.lens is for solids, not for it";
+    EXPECT_TRUE(kinds.contains(graph::kLens2dPlane) && !kinds.contains(view3d::kLens)) << steps;
+  }
   ir::Diagnostics told;
   in_steps->tell(told);
   EXPECT_TRUE(told.items().empty()) << "a shutter over planes is one picture, not one for each step: " << eval::test::messages(told);
@@ -1144,6 +1151,57 @@ TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
       EXPECT_EQ(one->scene3->middle, !small);
       EXPECT_EQ(one->not_one, small ? "a small surface that the light's rays meet changes its shape" : "");
     }
+}
+
+// Through an open lens a frame is one view of the whole shutter, and the composite has as many of it as of the 2D over it: which is drawn at
+// two moments where it goes slowly, at eight where it goes fast, and once where it holds still. A frame of one step has the lens too.
+TEST_F(PackageTest, WhatALensShowsIsUnderEveryMomentOfTheLabelOverIt) {
+  using eval::test::constant;
+  using P = schema::PropertyId;
+  std::set<std::size_t> moments;
+  for (const bool moves : {false, true})
+    for (const double goes : {0., .05, .1, .2, .4, 1., 4.})
+      for (const bool fades : {false, true})
+        for (const std::uint32_t steps : {8u, 1u}) {
+          SCOPED_TRACE(::testing::Message() << (moves ? "a moving" : "a still") << " solid, a label that goes " << goes << (fades ? " and fades, " : ", ") << steps << " steps");
+          eval::test::Package p;
+          const auto whole = p.frames(10);
+          p.t().root = whole;
+          const auto camera = p.camera(), solid = p.mesh(0), label = p.path(0, eval::test::unit_square());
+          p.base(camera, P::Translation, constant({0, 0, 9})), p.base(camera, P::Aperture, constant({.4})), p.base(camera, P::FocusDistance, constant({5}));
+          p.pkg->composition->nodes[solid]->domain = schema::RadiometricDomain::SceneReferred;
+          p.light(0, schema::LightKind::Directional);
+          if (moves) p.tween(solid, P::Translation, whole, constant({0, 0, 0}), constant({3, 0, 0}));
+          p.base(label, P::FillOpacity, constant({1}));
+          if (goes) p.tween(label, P::Translation, whole, constant({0, 0, 0}), constant({goes, 0, 0}));
+          if (fades) p.tween(label, P::Opacity, whole, constant({1}), constant({.5}));
+          const auto package = eval::test::build(p);
+          ASSERT_TRUE(package);
+          ir::Diagnostics diag;
+          const std::shared_ptr<const scene::OpenedScene> scene = scene::OpenedScene::open(package->file, diag);
+          ASSERT_TRUE(scene) << eval::test::messages(diag);
+          auto device = gpu::trace::TraceDevice::running(cls);
+          loop::Engine engine(*device, {});
+          Parts parts;
+          parts.overlay = "coverage2d", parts.two_views = parts.middle = true;
+          const auto registry = make_registry(cls, parts);
+          const auto one_view = make_preset("preview", *registry, *device, [&](schema::PresetT& x) { x.settings->shutter_steps = steps, x.settings->shutter_angle = 180; });
+          PackageSource source(std::make_shared<SceneWorkers>(scene), {3}, registry, one_view, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, true});
+          const auto frame = source.describe(0, 0);
+          ASSERT_EQ(frame->refusal, "");
+          const auto& nodes = frame->graph->nodes();
+          const auto of = [&](std::string_view kind) { return std::ranges::find_if(nodes, [&](const auto& n) { return n.kind->id == kind; }); };
+          const auto lens = of(view3d::kLens), comp = of("engine.composite");
+          ASSERT_TRUE(lens != nodes.end() && comp != nodes.end());
+          ASSERT_EQ(comp->inputs.size(), 2u);
+          EXPECT_EQ(comp->inputs[0].size(), comp->inputs[1].size());
+          std::set<std::uint32_t> drawn;
+          for (const graph::Input& i : comp->inputs[1]) drawn.insert(i.node.index);
+          EXPECT_EQ(comp->inputs[1].size(), drawn.size() == 1 ? 1u : 8u);
+          if (steps == 1) EXPECT_EQ(drawn.size(), 1u);
+          moments.insert(drawn.size());
+        }
+  EXPECT_TRUE(moments.contains(1) && moments.contains(2) && moments.contains(8));
 }
 
 // Light that shines between the two moments alone is in neither of their descriptions, nor what stands in its way: a frame that has

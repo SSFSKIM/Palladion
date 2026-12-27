@@ -163,7 +163,7 @@ void csFrom(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
     const float2 moves = motionIn(who), middle = float2(at) + 1.0;
     float away = 1e6, moved = 0.0;
     [loop] for (uint l = 1u; l <= 7u && away > 1e5; ++l) {
-        const int2 own = at >> l, from = levelAt(l), size = levelSize(l), below = levelAt(l - 1u);
+        const int2 own = at >> l, from = levelAt(l), size = levelSize(l), below = levelAt(l - 1u), parts = levelSize(l - 1u);
         for (uint n = 0; n < 9u; ++n) {
             const int2 cell = own + int2(n % 3u, n / 3u) - 1;
             if (any(cell < 0) || any(cell >= size)) continue;
@@ -173,6 +173,7 @@ void csFrom(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
             float nearer = 1e6;
             if (l > 1u) for (uint k = 0; k < 4u; ++k) {
                 const int2 part = 2 * cell + int2(k & 1u, k >> 1u);
+                if (any(part >= parts)) continue;  // the last cell of a wide level may have fewer than four
                 const float e = cellAway(middle, part, l - 1u);
                 if (e < nearer && seesPast(g.far.Load(below + part), c, moves, e)) nearer = e;
             }

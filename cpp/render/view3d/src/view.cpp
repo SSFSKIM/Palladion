@@ -895,11 +895,13 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
 
 constexpr U kListRole = 6;  // the short lists' place in Fragment::capacities
 
-// One edge record at most per pixel. The graph may ask for the layout
+// One edge record at most per pixel, and with a lens one of its own beside it. The graph may ask for the layout
 // before there is any view work; no CPU preparation or resident read here.
 Bytes edge_records(const SizeContext& c, U capacity, bool lit) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  return std::min(pixels, c.learned[capacity].value_or(lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16)));
+  const auto* f = dynamic_cast<const regions::FrameContext*>(static_cast<const regions::CompositeFrame*>(c.frame));
+  const U each = f && edge_step::for_lens(c.nodes.front()->kind->id, *f->description, f->height()) ? 1 + edge_step::kLensRecord / edge_step::kRecord : 1;
+  return std::min(each * pixels, c.learned[capacity].value_or(each * (lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16))));
 }
 
 const Count& count_of(const Sizes& s, std::string_view name) { return *std::ranges::find(s.counts, name, &Count::name); }
@@ -1153,7 +1155,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   }
   // The resolve packs its dispatch's origin into 16 bits a side.
   if (!pixels || c.width > 65535 || c.height > 65535 || (lists && (pixels > UINT32_MAX / 2 || !addressable(nodes, 8))) ||
-      !addressable(edges, 16)) {
+      !addressable(edges, edge_step::kRecord, edge_step::kLensRecord)) {
     s.error = "view exceeds guarded pool addressing";
     return s;
   }

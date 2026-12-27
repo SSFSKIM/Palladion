@@ -45,20 +45,31 @@ struct Mirrors {
 [[vk::push_constant]] ConstantBuffer<Mirrors> g;
 
 float brightness(float3 c) { return lightLuminance(c); }
-struct Mirrored { float3 light; float near; uint gives; };  // `gives`: the lamps that give some of it
-struct Arrives { float share[9]; Round round; float4 asked; uint2 lamps; PixelOn pixel; };  // of each lamp, and of the sky: what the surface has of them wherever it is seen from
+struct Mirrored { float3 light; float near; uint2 gives; };  // `gives`: the lamps that give some of it
+// Of each lamp, and of the sky: what the surface has of them wherever it is seen from. The first lamps' shares are at hand, for they are asked
+// again for every point of the lens.
+struct Arrives {
+    float first[9];
+    ArrivesAt at;
+    Round round;
+    float4 asked;
+    uint2 lamps;
+    PixelOn pixel;
+    float share(uint lamp) { return lamp < 9u ? first[lamp] : at.share(lamp).y; }
+};
 Arrives arrivesAt(Lit* lit, Scattering s, ArrivesAt arriving, uint draw) {
     Arrives o = {};
     o.lamps = arriving.lamps() & lampsFor(lit, draw);
     o.pixel = pixelOn(lit, s.position, arriving.at.flat);
-    for (uint k = 0; k < min(lit->lamps, 9u); ++k) o.share[k] = arriving.share(k).y;
+    o.at = arriving;
+    for (uint k = 0; k < min(lit->lamps, 9u); ++k) o.first[k] = arriving.share(k).y;
     if ((lit->kinds & 1u << kLampSky) != 0u) {
         o.round = arriving.around(lit, s.normal.z), o.asked = arriving.mirrored(lit);
     }
     return o;
 }
 // Of the sky and of the lamps, and one over how far off that stands, a mean by light. What comes from all sides alike stays with the surface.
-Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives, uint lamps_ = ~0u) {  // of these lamps
+Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives, uint2 lamps_ = uint2(~0u)) {  // of these lamps
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     const bool round = (lit->kinds & 1u << kLampSky) != 0u;
     AroundLight* around = (AroundLight*)(lamps + lit->lamps);
@@ -75,12 +86,12 @@ Mirrored mirroredBy(Lit* lit, Scattering s, float open, Arrives arrives, uint la
     }
     float near = 0.0;
     for (uint k = 0; k < lit->lamps; ++k) {
-        if ((lamps_ >> min(k, 31u) & 1u) == 0u || !hasLamp(arrives.lamps, k)) continue;
+        if (!hasLamp(lamps_ & arrives.lamps, k)) continue;
         const LampLight one = lampLight<kLitLamps>(s, lobe, lamps[k], arrives.pixel);
         if (one.cosine <= 0.0) continue;
-        const float3 light = one.mirroredPart() * arrives.share[min(k, 8u)];
+        const float3 light = one.mirroredPart() * arrives.share(k);
         o.light += light;
-        if (brightness(light) > 1e-4) o.gives |= 1u << min(k, 31u);
+        if (brightness(light) > 1e-4) o.gives[k >> 5u] |= 1u << (k & 31u);
         if (lamps[k].kind == kLampRectangle || lamps[k].kind == kLampSphere) near += brightness(light) / max(length(lamps[k].at - s.position), 1e-6);
     }
     o.near = near / max(brightness(o.light), 1e-9);
@@ -201,7 +212,8 @@ bool shines(int2 p, out Shines o, out Seen_ v) {
     // Three points first: where they and the middle lie on one plane, the others do too. And a lamp that none of these see gives the others nothing.
     if (sees > kNarrow) {
         const float3 right = normalize(camera.across) * at->radius, down = normalize(camera.down) * at->radius;
-        uint left = 255u, gives = shows.gives;
+        uint left = 255u;
+        uint2 gives = shows.gives;
         for (uint n = 0; n < 8u && left != 0u; ++n) {
             const uint k = n < 3u ? at->asked >> 4u * n & 15u : firstbitlow(left);
             left &= ~(1u << k);
@@ -209,7 +221,7 @@ bool shines(int2 p, out Shines o, out Seen_ v) {
             Scattering then = s;
             then.toEye = normalize(camera.origin + right * to.x + down * to.y - s.position);
             then.nv = viewCosine(then.normal, then.toEye);
-            const Mirrored there = mirroredBy(lit, then, open, arrives, n < 3u ? ~0u : gives);
+            const Mirrored there = mirroredBy(lit, then, open, arrives, n < 3u ? uint2(~0u) : gives);
             gives |= there.gives;
             o.turns[k] = brightness(there.light) - bright;
             if (n == 2u) {
@@ -258,13 +270,14 @@ void csLead(uint3 i : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint lane : 
     if (in && groupSome != 0u) store(p, some, o);
     if (lane == 0u) g.tiles[tile.y * tilesOver().x + tile.x] = groupSome;
 }
+bool tileShines(int2 at) { return g.tiles[at.y * int(tilesOver().x) + at.x] != 0u; }
 // Of a pixel's tile: 1 where something in it shines, 2 where something in one beside it does, or 0.
 uint shinesBy(uint2 px) {
     const int2 at = int2(px / 16u), across = int2(tilesOver());
-    if (g.tiles[at.y * across.x + at.x] != 0u) return 1u;
+    if (tileShines(at)) return 1u;
     for (int y = -1; y < 2; ++y) for (int x = -1; x < 2; ++x) {
         const int2 q = at + int2(x, y);
-        if (all(q >= 0) && all(q < across) && g.tiles[q.y * across.x + q.x] != 0u) return 2u;
+        if (all(q >= 0) && all(q < across) && tileShines(q)) return 2u;
     }
     return 0u;
 }
@@ -295,6 +308,7 @@ void csSpread(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane
         for (uint k = 0; k < n && same; ++k) {
             const int2 q = first + 2 * (more.x == 0 ? int2(0, int(k)) : int2(int(k & 1u), int(k >> 1u)));
             if (any(q >= int2(g.size)) || drawAt(q) != draw) { same = false; break; }
+            if (!tileShines(q / 16)) { none = true; continue; }  // csLead has left it, and another group clears it meanwhile
             const float4 t = g.tint.Load(q);
             if (t.a <= 0.0) { none = true; continue; }
             some = true;

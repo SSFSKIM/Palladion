@@ -28,6 +28,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/graph/exec.h"
@@ -53,6 +54,11 @@ struct Own {
 inline constexpr U kPasses = 12;
 /// `resolve`: the uses that read surfaces, light and pictures are the resolve's own.
 std::vector<graph::PassTemplate> passes(const graph::NodeShape&, const Own&);
+
+/// Whether a lens looks through a view of this kind, of a frame of this height: a cleaned pixel's record then goes on with its surfaces, and
+/// is one of kLensRecord words beside the one of kRecord that its samples may have had.
+bool for_lens(std::string_view kind, const scene::FrameDescription&, U height);
+inline constexpr U kRecord = 16, kLensRecord = 32;
 
 /// What the counters have more.
 inline constexpr U kCountsBytes = 32;

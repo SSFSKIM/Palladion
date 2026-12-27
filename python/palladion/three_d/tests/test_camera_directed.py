@@ -11,6 +11,7 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.animation.tests.golden import Evaluated
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d.pace import picture_speed
 from palladion.timeline.tests.test_at_distance import _map, _number, pld_ir  # noqa: F401
@@ -256,6 +257,56 @@ def test_what_is_sharp_of_a_solid_is_the_side_that_the_camera_sees(lenses) -> No
     s.camera.focus = (0, 4, 0)
     s.wait(.5)
     assert lenses(s, 0, 5, 10, 21, 24) == [pytest.approx(v, abs=1e-5) for v in ((.2, 9.5), (.2, 10.5), (.2, 11.5), (.05, 15.9), (.05, 14))]
+
+
+def test_it_is_that_side_too_where_what_the_camera_looks_at_is_seen_aside(lenses, poses) -> None:
+    """Of a flat box, which is as deep as the camera is turned to it."""
+    s = scene(at=(0, -10, 0), look_at=(0, 0, 0), seen_at=6 * P.RIGHT)
+    box = P.Box(4, .2, 3)
+    s.add(box)
+    s.camera.set(aperture=.2, focus=box)
+    s.wait(.2)
+    ((_, sharp),), (_, (turn,)) = lenses(s, 0), poses(s, 0)
+    back = turn[:, 2]
+    assert abs(back[0]) > .25
+    assert sharp == pytest.approx(-10 * back[1] - np.linalg.norm(back * (2, .1, 1.5)), abs=1e-4)
+
+
+def test_a_camera_may_say_what_is_sharp_before_it_has_a_scene(tmp_path, pld_ir) -> None:  # noqa: F811
+    """A scene's own, whose frame may come nearer over drawings; and a view's."""
+    stands = {"at": (0, -10, 0), "look_at": (0, 0, 0)}
+
+    def lens(s, *frames):
+        film = Evaluated(pld_ir, s, tmp_path)
+        return [film.prop("eye", name, k)[0] for name in ("aperture", "focus_distance") for k in frames]
+
+    def solids(before, after=lambda camera, ball, box: None):
+        ball, box = P.Sphere(radius=.5), P.Box(4, .2, 3).shift((0, 6, 0))
+        s = P.Scene(fps=10, camera=before(ball, box))
+        s.add(ball, box)
+        after(s.camera, ball, box)
+        s.wait(.2)
+        return lens(s, 0)
+
+    def drawings(camera, after=lambda camera: None):
+        s = P.Scene(fps=10, camera=camera)
+        s.add(P.Square().at_distance(30))
+        after(s.camera)
+        s.play(s.camera.frame.animate(run_time=1, rate_func=P.linear).scale(.5))
+        return lens(s, 0, 5, 9)
+
+    assert solids(lambda ball, box: P.Camera(**stands, aperture=.2, focus=ball, key="eye")) == pytest.approx([.2, 9.5], abs=1e-5)
+    between = solids(lambda ball, box: P.Camera(**stands, key="eye").sharp_between(ball, box))
+    assert between == pytest.approx(solids(lambda ball, box: P.Camera(**stands, key="eye"), lambda camera, ball, box: camera.sharp_between(ball, box)), rel=1e-6)
+
+    s, ball = P.Scene(fps=10), P.Sphere(radius=.5)
+    s.add(ball, P.View(P.Camera(**stands, aperture=.2, focus=ball, key="eye"), width=4, height=4))
+    s.play(ball.animate(run_time=1, rate_func=P.linear).shift((0, 2, 0)))
+    assert lens(s, 0, 5) == pytest.approx([.2, .2, 9.5, 10.5], abs=1e-5)
+
+    first = drawings(P.Camera(aperture=.2, focus=(0, 8, 0), key="eye"))
+    assert first[3] > first[5] + 1
+    assert first == pytest.approx(drawings(P.Camera(key="eye"), lambda camera: camera.set(aperture=.2, focus=(0, 8, 0))), abs=1e-6)
 
 
 def test_two_solids_are_sharp_with_all_between_them(lenses) -> None:

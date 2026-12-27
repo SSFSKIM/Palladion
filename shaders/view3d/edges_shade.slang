@@ -189,6 +189,12 @@ float brightness(float3 c) { return lightLuminance(c); }
 static const float kTurns = 0.03;     // a triangle whose normal turns by less over its places has one light, by less than the next two,
 static const float kTurnsMore = 0.12; // and else four
 static const uint kMost = 24u;         // looks at the lamps for one surface: of more triangles each second one counts, or each third
+// Whether a triangle is of another one's surface: as edges_areas.slang's add() has it.
+bool oneSurface(EdgePlane t, EdgePlane of, float3 here) {
+    const float3 middle = here + float3(0.5, 0.5, 0.0);
+    const float z = dot(t.z, middle);
+    return t.draw == of.draw && dot(fromOctahedral(t.flat, 14), fromOctahedral(of.flat, 14)) > kKey && abs(dot(of.z, middle) - z) < kReach * sideOf(z);
+}
 // Of these places the half that lies further on.
 uint2 further(uint2 places, float2 way) { return places & halfPlane(way.x, way.y, -dot(way, middleOf(places))); }
 
@@ -208,18 +214,18 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint draw = drawOf(SHADED, it.id);
     if ((chunkOf(SHADED, it.id).looks & kFlagDisplay) != 0u || !knownOf(known)) return;
 
-    // Which of the pixel's triangles are this surface's: as edges_areas.slang has it.
+    // Which of the pixel's triangles are this surface's.
     const float3 here = float3(float2(uint2(p) & 7u), 1.0);
     const uint many = countOf(t);
-    float3 way = 0.0;
+    EdgePlane most = {};
     for (uint k = 0; k < many; ++k) {
         const EdgePlane plane = planes()[g.triangles[t.first + k]];
-        if (plane.id == it.id) way = fromOctahedral(plane.flat, 14);
+        if (plane.id == it.id) most = plane;
     }
     uint members = 0u;
     for (uint k = 0; k < many; ++k) {
         const EdgePlane plane = planes()[g.triangles[t.first + k]];
-        if (plane.draw == draw && dot(fromOctahedral(plane.flat, 14), way) > kKey && any((covered(plane, here) & places) != 0u)) ++members;
+        if (oneSurface(plane, most, here) && any((covered(plane, here) & places) != 0u)) ++members;
     }
     const uint every = max((members + kMost - 1u) / kMost, 1u);
     const Piece named = pieceOf(it.id);
@@ -232,7 +238,7 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     uint nth = 0u;
     for (uint k = 0; k < many; ++k) {
         const EdgePlane plane = planes()[g.triangles[t.first + k]];
-        if (plane.draw != draw || dot(fromOctahedral(plane.flat, 14), way) <= kKey) continue;
+        if (!oneSurface(plane, most, here)) continue;
         const uint2 its = covered(plane, here) & places;
         if (all(its == 0u) || nth++ % every != 0u) continue;
         const Piece one = pieceOf(plane.id);
