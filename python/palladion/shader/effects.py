@@ -481,6 +481,11 @@ class ShaderMaterial(_Shader):
     many may share it: a field that moves then moves on all of them, and one that should go its own way takes a `copy()`. The
     fields are given and animated as a `ShaderEffect`'s.
 
+    A numerical field follows each instant at which the surface is shaded, including during a blurred frame.
+    Texture contents and a copy's own per-row look still hold for the frame. For a choice tied to a texture,
+    use `P.at_opening(value)`; for a moving mark, prefer the receiver's own coordinates where possible.
+    A shortcut which shades one or two views cannot show a continuous streak of paint sliding on a still surface.
+
     It is the whole look: a surface that wears one takes no `color_by=`, no image, no `roughness=`. A `color=` beside it is the
     one colour that the light it throws back onto its neighbours has; left out, that is the mean of the material's colours.
     The surface keeps its shape. It is opaque unless the material says otherwise (`.withOpacity(share)`) or the surface has an
@@ -524,6 +529,7 @@ class ShaderMatter(_Shader):
         rust = P.ShaderMatter("rust.slang", "Rust", deep=.03, iron="#8d9299", rust="#8a4a26")
         scene.play(rust.animate.set(deep=.2))
 
+    Its numerical fields follow the shading instant, with the same exceptions as a `ShaderMaterial`'s.
     It belongs to the body and not to its skin: rock keeps its layers when it is moved, turned or bent. The fields are given and
     animated as a `ShaderEffect`'s, and what many bodies share is one thing.
 

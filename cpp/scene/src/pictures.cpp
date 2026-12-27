@@ -20,8 +20,10 @@ std::vector<Seen> seen_of(const PictureContent& c) {
     if (g.clipped && seen[g.first] == Seen::Shown) seen[g.first] = Seen::Alpha;
     if (g.mask == MaskKind::None) continue;
     // Whatever a mask by alpha holds only its alpha counts there; inside one by luminance, all of it does.
-    for (std::size_t i = g.mask_first; i < g.last; ++i)
-      if (seen[i] == Seen::Shown) seen[i] = g.mask == MaskKind::Luminance ? Seen::Colour : Seen::Alpha;
+    for (std::size_t i = g.mask_first; i < g.last; ++i) {
+      if (g.mask == MaskKind::Luminance) seen[i] = Seen::Colour;  // also in a mask by alpha, whose alpha it then makes
+      else if (seen[i] == Seen::Shown) seen[i] = Seen::Alpha;
+    }
   }
   return seen;
 }

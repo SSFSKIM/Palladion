@@ -107,9 +107,19 @@ struct Stated {
   std::array<double, 3> way{}, light{};
   eval::RestPlace rest = eval::kRestPlace;
 };
+/// A surface or volume in a blurred frame. Only the writer holds the mutable call, until it seals the frame.
+/// The numeric fields come from the user's evaluated paint at its own time; textures and implicit body fields
+/// keep their one stated instant.
+struct Shading {
+  std::uint32_t user;
+  const ShaderPrep* prep;
+  std::shared_ptr<ShaderCall> call;
+  void take(std::size_t moment, const PropertyAt& value);
+};
+
 /// The call that gives a surface its material then: that of Shader node `node`, which the plan holds. A value that is no finite
 /// number is said in the call (ShaderCall::finite).
-std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated = {});
+std::shared_ptr<const ShaderCall> material_at(const ShaderPlan& plan, std::uint32_t node, const PropertyAt& value, const Stated& stated = {}, Shading* shading = nullptr);
 
 /// Adds what surface `node`'s kernel reads of fields then, eval::KernelInfo::texture_count of them. `tables` are the outputs of
 /// KernelInfo::values.
