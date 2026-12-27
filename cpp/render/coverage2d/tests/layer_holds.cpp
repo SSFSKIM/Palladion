@@ -95,9 +95,17 @@ int main(int argc, char** argv) try {
   double need = 0, most = 0, held = 0;
   std::vector<double> shares;
   for (int f = first; f < end; f += step) {
-    const auto frame = worker.describe(f, {1}, said, true);
-    if (!frame) throw std::runtime_error("frame " + std::to_string(f) + " can't be described");
-    const auto reads = read_layers(*frame, width, height, resources, store);
+    // Of layers that take too much together the lowest are drawn, as in a film: the frame is described again.
+    std::vector<ir::Hash> over;
+    FrameReads reads;
+    for (bool again = true; again;) {
+      const auto frame = worker.describe(f, {1}, said, true, over);
+      if (!frame) throw std::runtime_error("frame " + std::to_string(f) + " can't be described");
+      reads = read_layers(*frame, width, height, resources, store);
+      again = false;
+      for (const ir::Hash& h : reads.drawn)
+        if (std::ranges::find(over, h) == over.end()) over.push_back(h), again = true;
+    }
     if (!reads.layers) continue;
     std::vector<LayerName> fresh;
     const auto add = [&](const StepLayers& s) {
