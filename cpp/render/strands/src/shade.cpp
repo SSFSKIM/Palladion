@@ -17,7 +17,7 @@ using namespace graph;
 using U = std::uint32_t;
 using Address = std::uint64_t;
 using enum gpu::Access;
-constexpr U cs = gpu::kStageCompute, kNone = 0xFFFFFFFFu;
+constexpr U kNone = 0xFFFFFFFFu;
 constexpr U over(Address n, U each) { return U((n + each - 1) / each); }
 
 
