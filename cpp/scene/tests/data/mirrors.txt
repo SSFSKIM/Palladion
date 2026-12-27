@@ -81,7 +81,7 @@
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
 # C7: the frame's origin is counted_from with the camera's projection and whether several cameras see the scene; writer.cpp the same twice.
-frame_snapshot.cpp	639b13aba8718a849f186d55a73f1083
+frame_snapshot.cpp	ad467d78a7a788a87f5b4ff7e9d2c649
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
