@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <fstream>
@@ -59,9 +60,13 @@ TEST(OneEntry, HoldsThatEntryAloneAndWhatItReads) {
     for (const auto& m : {battery::basics(), battery::tile(), battery::rays()}) {
         size_t sum = 0;
         const Told whole = told(m->spirv);
-        ASSERT_EQ(whole.entries.size(), m->entries.size()) << m->id;
+        ASSERT_FALSE(whole.entries.empty()) << m->id;  // fewer than the module's: a tile's are Metal's alone
         for (const ShaderEntry& e : m->entries) {
             const std::vector<uint8_t> own = withEntries(m->spirv, std::array{std::string_view(e.name)});
+            if (std::ranges::find(whole.entries, e.name) == whole.entries.end()) {
+                EXPECT_TRUE(own.empty()) << m->id << " " << e.name;
+                continue;
+            }
             ASSERT_FALSE(own.empty()) << m->id << " " << e.name;
             const Told its = told(own);
             EXPECT_EQ(its.entries, std::vector{e.name});
@@ -69,7 +74,7 @@ TEST(OneEntry, HoldsThatEntryAloneAndWhatItReads) {
             EXPECT_EQ(withEntries(own, std::array{std::string_view(e.name)}), own) << "there is nothing left to leave out";
             sum += own.size();
         }
-        EXPECT_LT(sum / m->entries.size(), m->spirv.size()) << m->id;
+        EXPECT_LT(sum / whole.entries.size(), m->spirv.size()) << m->id;
     }
 }
 
