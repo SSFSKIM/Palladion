@@ -111,7 +111,7 @@ TEST(GlowBodies, WhatKeepsItsPlaceToOneAnotherAndStandsNearIsOne) {
 TEST(GlowBodies, WhatBendsIsOneOfItsOwnWithRoomToGo) {
   Stage s;
   auto& b = s.b;
-  const U wave = s.surface(0, b.param(0), b.param(1), b.param(0) * sin(b.time()), 24), flat = s.shining(0);
+  const U wave = s.surface(0, b.param(0), b.param(1), b.param(0) * sin(b.time() * b.constant(3)), 24), flat = s.shining(0);
   s.base(wave, P::Emission, constant({3, 2, 1}));
   const Made m(s);
   ASSERT_TRUE(m.body(wave));
@@ -123,7 +123,8 @@ TEST(GlowBodies, WhatBendsIsOneOfItsOwnWithRoomToGo) {
 
 TEST(GlowBodies, MoreThanThereIsRoomForIsInLargerCells) {
   Stage s;
-  s.base(s.eye, P::Translation, constant({0, 0, .5}));  // so near that the finest would be asked for
+  for (auto& p : s.pkg->composition->nodes[s.eye]->properties)
+    if (p->id == P::Translation) p->base = constant({0, 0, .5}).base;  // so near that the finest would be asked for
   const U n = s.shining(0);
   s.base(n, P::Scale, constant({30, 30, 30}));
   const Made m(s);
@@ -164,7 +165,7 @@ TEST(GlowFrames, SayWhichDrawsShineAndWhereTheirBodiesStand) {
 TEST(GlowFrames, CopiesAreOneBody) {
   Stage s;
   const U table = s.table(3);
-  s.constants(table, "place", S::ColumnKind::Number, 3, {0, 0, 0, 2, 0, 0, 4, 0, 0});
+  s.constants(table, "place", S::ColumnKind::Place, 3, {0, 0, 0, 2, 0, 0, 4, 0, 0});
   s.constants(table, "glow", S::ColumnKind::Number, 3, {1, 0, 0, 0, 1, 0, 0, 0, 1});
   S::CopiesT c;
   c.table = table, c.place = 0;
