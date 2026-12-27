@@ -3,13 +3,16 @@
 A way is a function from what the author said to the steps, each a request that names the ones before it. The sentences
 here serve the step from picture to mesh and not the looks: a gap between limbs keeps them from growing together, even
 light keeps shadows out of the colours, and what the picture cuts off the mesh lacks. Rewording one raises `VERSION`,
-which changes no film: an entry of the same words stands (`newer`), and is made anew only when somebody renews it."""
+which changes no film: an entry of the same words stands (`newer`), and is made anew only when somebody renews it.
+
+However even the light that a sentence asks for, a picture has light in it, and what is smooth mirrors a room. So one more step gives the picked
+picture without it, and that is laid on the solid."""
 
 from __future__ import annotations
 
 from decimal import Decimal
 
-VERSION = 1
+VERSION = 2
 
 GROUND = ("Plain, empty, light grey studio background. Soft, even, shadowless light from all sides, no cast shadow, no rim light, "
           "no reflections. Sharp everywhere.")
@@ -113,6 +116,10 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
         out.append({"id": f"{rid}/{name}", **request, **bought, "for": rid, "asked": asked(name), **more})
         return {"kind": "asset", "id": f"{rid}/{name}"}
 
+    def unlit(name: str, source: dict) -> dict:
+        return step(name, {"kind": "image", "spec": {"provider": "open", "model": "marigold-v2-albedo"}, "conditioning": [{"role": "base", "source": source}]},
+                    approve="on-delivery")
+
     if library is not None:
         source, name = library.split("/", 1)
         size = {512: "1k", 1024: "1k", 2048: "2k"}.get(form["limits"]["picture"], "4k")
@@ -135,10 +142,11 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
                                   "conditioning": [{"role": "base", "source": cut}]}, approve="on-delivery")
             head = step("near-mesh", {"kind": "mesh", "spec": {"provider": "open", "model": "pixal3d", "fov": 34},
                                       "conditioning": [{"role": "view_front", "source": close}]}, approve="on-delivery")
-            more = [{"role": "near", "source": head}, {"role": "picture", "source": picture}, {"role": "near_picture", "source": close}]
+            more = [{"role": "near", "source": head}, {"role": "picture", "source": picture}, {"role": "near_picture", "source": close},
+                    {"role": "unlit", "source": unlit("unlit", picture)}, {"role": "near_unlit", "source": unlit("near-unlit", close)}]
         mesh = step("mesh", {"kind": "mesh", "spec": {"provider": "open", "model": "pixal3d"},
                              "conditioning": [{"role": "view_front", "source": picture}]}, approve="on-delivery")
-        more = more or [{"role": "picture", "source": picture}]  # it is laid on the side that it shows
+        more = more or [{"role": "picture", "source": picture}, {"role": "unlit", "source": unlit("unlit", picture)}]  # it is laid on the side that it shows
     if kind != "thing":
         rigged = "person" if kind == "person" or body == "upright" else "animal"
         mesh = step("skeleton", {"kind": "skeleton", "spec": {"provider": "open", "model": "skintokens", "body": rigged, **({"fingers": True} if rigged == "person" else {})},

@@ -47,7 +47,7 @@ def test_a_person_is_a_chain_whose_steps_the_materializer_takes(scene):
     nurse = scene.person("people/nurse", "a night nurse of fifty with kind eyes", height=1.68, seed=3)
     kinds = [(r["id"], r["kind"]) for r in scene.requests]
     assert kinds == [("people/nurse/picture", "image"), ("people/nurse/head", "made"), ("people/nurse/near", "image"), ("people/nurse/near-mesh", "mesh"),
-                     ("people/nurse/mesh", "mesh"), ("people/nurse/skeleton", "skeleton"), ("people/nurse", "made")]
+                     ("people/nurse/unlit", "image"), ("people/nurse/near-unlit", "image"), ("people/nurse/mesh", "mesh"), ("people/nurse/skeleton", "skeleton"), ("people/nurse", "made")]
     validate_requests(scene.requests)
     first, last = scene.requests[0], scene.requests[-1]
     assert "A night nurse of fifty with kind eyes. Full-length" in first["spec"]["prompt"] and first["takes"] == 1  # a seed gives the same again
@@ -189,7 +189,10 @@ def test_a_file_that_the_author_has_buys_nothing(scene, home):
 def test_what_is_drawn_first_takes_its_picture_along_and_what_somebody_made_has_none(scene, home):
     (home / "crate.glb").write_bytes(boxes_glb([Box("crate", (0, 0, 0), (1, 1, 1))]))
     chosen = {"kind": "asset", "id": "kettle/picture"}
-    assert {"role": "picture", "source": chosen} in scene.thing("kettle", "an enamel kettle", height=.3).request["inputs"]
+    kettle = scene.thing("kettle", "an enamel kettle", height=.3)
+    assert {"role": "picture", "source": chosen} in kettle.request["inputs"]
+    unlit = next(r for r in scene.requests if r["id"] == "kettle/unlit")
+    assert unlit["conditioning"] == [{"role": "base", "source": chosen}] and {"role": "unlit", "source": {"kind": "asset", "id": "kettle/unlit"}} in kettle.request["inputs"]
     for theirs in (dict(mesh=home / "crate.glb"), dict(library="polyhaven/ArmChair_01")):
         assert [i["role"] for i in scene.thing(next(iter(theirs)), height=1, **theirs).request["inputs"]] == ["mesh"]
 
