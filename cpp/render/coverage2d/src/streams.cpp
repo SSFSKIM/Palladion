@@ -48,7 +48,7 @@ bool one_value(const CpuStep& step, size_t tile) {
   const TileCounts& c = step.counts()[tile];
   const Paints paints = step.paints();
   return !c.edged && ((paints.gradients.empty() && paints.pictures.empty() && paints.forms.empty() && paints.edges.empty()) || std::ranges::none_of(v.tile(tile).subspan(2, c.entries), [&](uint32_t e) {
-    return e < kBorder && paints[e & kIndexMask].kind() != PAINT_SOLID;
+    return e < kBorder && !EVEN_PAINT(paints[e & kIndexMask].what);
   }));
 }
 
@@ -74,7 +74,8 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
 
   require(out.ends % kEndWords == 0, "coverage2d: the ends lie across the table's words");
   std::vector<uint32_t> flat;
-  std::array<std::vector<uint32_t>, 4> with_edges, with_complex;  // edged, few, many, drawn
+  std::array<std::vector<uint32_t>, 6> with_edges;
+  std::array<std::vector<uint32_t>, 4> with_complex;  // edged, few, many, drawn
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
   const auto kind_of = [&](uint32_t entry, size_t tile) -> size_t {
@@ -112,7 +113,9 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
     size_t kind = paints.above ? 3 : c.levels > 1;
     if (some)
       for (const uint32_t entry : r.subspan(r[1] & kHasComplex ? 10 : 2, r[0])) kind = std::max(kind, kind_of(entry, t));
-    with_edges[kind].insert(with_edges[kind].end(), {uint32_t(t), ix.offset});
+    const uint32_t lit = kind == 3 && c.entries == 1 && !c.edged && r[2] < kBorder ? DIRECT_FORM(paints[r[2] & kIndexMask].what) : 0;
+    auto& list = with_edges[lit == FORM_SIMPLE ? 4 : lit == FORM_BRUSH ? 5 : kind];
+    list.insert(list.end(), {uint32_t(t), ix.offset});
     add(out.edged_work, edged(c));
     if (c.complex) {
       with_complex[kind].insert(with_complex[kind].end(), {uint32_t(t), ix.offset});
@@ -139,6 +142,7 @@ TileLists tile_lists(const CpuStep& step, const ResidentPlaces* resident) {
   for (size_t k = 2; k < stored.size(); k += 2) stored[k + 1] = stored[k - 1] + uint32_t(std::popcount(stored[k - 2]));
   out.stored = append(stored, 2);
   out.edged = append(with_edges[0], 2), out.few = append(with_edges[1], 2), out.many = append(with_edges[2], 2), out.drawn = append(with_edges[3], 2);
+  out.lit = append(with_edges[4], 2), out.brush = append(with_edges[5], 2);
   out.complex = append(with_complex[0], 2), out.few_complex = append(with_complex[1], 2), out.many_complex = append(with_complex[2], 2), out.drawn_complex = append(with_complex[3], 2);
   return out;
 }

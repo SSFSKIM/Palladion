@@ -21,13 +21,14 @@ from .net import Net, net
 
 class Sheet(NamedTuple):
     """One way in which a figure bends what is drawn on it: `way`, which has the `weights` of any place (`bend.Marks`), the `values`
-    these are multiplied by, an (x, y) each, some `poses` of them in numbers, for which the net is made, and `over`, which says
-    what lies over what where it folds."""
+    these are multiplied by, an (x, y) each, some `poses` of them in numbers, for which the net is made, `over`, which says
+    what lies over what where it folds, and `edge`, by which the outline of what folds there goes, where that is not `way`."""
 
     way: object
     values: Sequence[tuple]
     poses: Sequence[np.ndarray]
     over: Callable | None = None
+    edge: object = None
 
 
 class Ways:

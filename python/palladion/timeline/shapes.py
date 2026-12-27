@@ -1359,7 +1359,7 @@ class Shapes:
                 f"{_said(beside[0])} begins with {_said(item)}, and moves {shape.by.target_mobject!r} from where it finds "
                 "it: in the place of the other one, which only the build knows here. Start one of the two later",
                 *item.site[:2])
-        if apart is not None and self._comes_round(shape):
+        if self._in_a_hand(shape) or apart is not None and self._comes_round(shape):
             self.round.add(id(shape.clock.interval))
         carried = {} if apart is None or shape.drawer == "source" else self._carried(shape)
         jumps = bool(beside or carried)
@@ -1455,6 +1455,16 @@ class Shapes:
 
         return any(placed(n) for n in self._captures(shape))
 
+    @staticmethod
+    def _in_a_hand(shape: Shape) -> set:
+        """The ids of the things in figures' hands (`rig.holding`) that draw it. A hand may be on the thing itself, and has it where that is: so where it stands
+        goes by the outlines that are taken from there."""
+        return {id(of) for p in shape.pairs for n in _above(p.node) if (of := vars(n).get("_lent")) is not None}
+
+    def lent(self) -> frozenset:
+        """The things in figures' hands that take another shape at some time."""
+        return frozenset().union(*map(self._in_a_hand, self.all))
+
     def _brief(self, shape: Shape) -> bool:
         """Whether `shape` takes no time: there is no way then, only the outline it leaves."""
         c, iv = self.compiler, shape.clock.interval
@@ -1487,6 +1497,8 @@ class Shapes:
         at = c.core.beat(0, label="change of shape", site=shape.item.site)
         c.core.constrain(whole.start, at.start, lo=0, hi=0, label="change of shape", site=shape.item.site)
         c.item_of[id(at)] = shape.item
+        if self._in_a_hand(shape):  # what it reads is where the hand has the thing, whether or not its frame is known by then
+            self.round.add(id(at))
         if (got := c._solved_pair(whole, whole)) is not None:
             c.__dict__.setdefault("_span_frames", {})[id(at)] = (got[0][0], got[0][0])
         return at

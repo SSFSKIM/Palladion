@@ -52,16 +52,16 @@ def test_what_startles_it_in_a_scene_does_so_as_plainly(file, pld_ir, tmp_path):
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False)
     s.add(girl)
     girl["head"], girl["hips"], girl["right hand"]
-    poses = {.3: {"startled": .9}, .7: {"gaze": (-1.5, -1, 1.2)}}
+    poses = {.3: {"startled": .9}, .75: {"gaze": (-1.5, -1, 1.2)}}
     play = P.Act(girl, poses)
     s.play(play)
-    s.wait(.2)
+    s.wait(play._whole - play.seconds + .2)  # it comes to rest after its last pose
     rows, act = values(s, tmp_path, pld_ir), girl.act(poses, alive=0)
-    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS), 1) * play.seconds)
+    S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS) * play.seconds, play._whole))
     for name in ("head", "hips", "right hand"):
         bone, M = girl._goes_with(name)
-        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 2e-6
-    assert play.seconds > 1.6  # until it has passed; and meanwhile the head goes on coming round to what it looks at
+        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 2e-4  # its table is read between its rows
+    assert play._whole > 1.6  # until it has passed; and meanwhile the head goes on coming round to what it looks at
 
 
 def test_a_lantern_with_a_lamp_in_it_is_a_thing_like_any_other(file, pld_ir, tmp_path):  # noqa: F811
@@ -387,7 +387,7 @@ def test_two_acts_of_one_part_at_once_leave_it_unknown_and_say_so(file):
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     s.add(girl)
     s.play(P.Act(girl, {.5: {"head": {"turn": .4}}}), P.Act(girl, {.5: {"head": {"turn": -.4}}}).at(.2))
-    with pytest.raises(Exception, match="nothing says which comes first"):
+    with pytest.raises(Exception, match="nothing says that one is over before the other starts"):
         s.play(P.Act(girl, {.5: {"head": {"nod": .2}}}))
 
 
@@ -432,10 +432,9 @@ def test_a_hand_closes_on_what_comes_to_it(file):
 def test_a_look_behind_goes_on_by_its_way_in_the_next_play(file, pld_ir, tmp_path):  # noqa: F811
     s, girl, ball = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.03).move_to((-1, 2.5, 1.5))
     s.add(girl, ball)
-    for at in ({"at": (.1, 3, 1.5), "head": .9}, {"at": (0, -3, 1.5), "head": .9}, {"at": ball, "head": .9}):
-        s.play(P.Act(girl, {.5: {"gaze": at}}))
-        s.wait(.4)
-    s.play(P.Act(girl, {.5: {"gaze": (0, -3, 1.5)}}))
+    for at in ({"at": (.1, 3, 1.5), "head": .9}, {"at": (0, -3, 1.5), "head": .9}, {"at": ball, "head": .9}, (0, -3, 1.5)):
+        s.play(act := P.Act(girl, {.5: {"gaze": at}}))
+        s.wait(act._whole - act.seconds)  # until it has come round
     ball.move_to((1, 2.5, 1.5))
     s.play(P.Act(girl, {.5: {"gaze": {"at": ball, "head": .9}}}))
     s.wait(1)
@@ -448,6 +447,23 @@ def test_a_look_behind_goes_on_by_its_way_in_the_next_play(file, pld_ir, tmp_pat
     q = np.array([[float.fromhex(v) for v in r["at chest"]["properties"]["rotation"]] for r in rows])[:-15]
     yaw = np.unwrap(2 * np.arctan2(q[:, 2], q[:, 3]))
     assert np.abs(np.diff(yaw)).max() < .12 and yaw.max() > .5 and yaw.min() < -.5
+
+
+def test_who_looks_behind_again_before_it_has_come_round_keeps_to_that_side(file, pld_ir, tmp_path):  # noqa: F811
+    """An act is over with its last pose, and the head comes round after that: the next act has it look back at what it is still half turned to, which has gone over to its other side by then."""
+    s, girl, ball = P.Scene(fps=60), P.Figure(file, alive=0), P.Sphere(radius=.03).move_to((-.15, 3, 1.5))
+    s.add(girl, ball)
+    s.play(P.Act(girl, {.5: {"gaze": {"at": ball, "head": .9}}}))
+    s.wait(2)
+    s.play(P.Act(girl, {.5: {"gaze": (0, -3, 1.5)}}))
+    ball.move_to((.15, 3, 1.5))
+    s.play(P.Act(girl, {.5: {"gaze": {"at": ball, "head": .9}}}))
+    s.wait(2)
+    girl["chest"], girl["head"]
+    q = np.array([[float.fromhex(v) for v in r["at chest"]["properties"]["rotation"]] for r in values(s, tmp_path, pld_ir)])
+    yaw = np.unwrap(2 * np.arctan2(q[:, 2], q[:, 3]))
+    assert np.abs(yaw).max() > 1 and yaw.min() * yaw.max() > -.05, "to one side and back to it"
+    assert np.abs(np.diff(yaw)).max() < .25, "and nowhere at once"  # as fast as it turns; round by the other side it would be .6
 
 
 def test_who_looks_at_one_that_squats_and_looks_back_looks_down_with_it(file):

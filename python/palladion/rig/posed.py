@@ -24,7 +24,7 @@ from palladion.mobject.values import as_point, fold
 from palladion.timeline.animation import Change
 
 from .parts import as_it_goes
-from .places import Follow, is_place
+from .places import GROUND, Follow, is_place
 from .points import Place
 from .pose import Controls, Pose, act
 from .reads import Pair, all_captured, current_value, now, place_of, pose_known, taken
@@ -46,7 +46,11 @@ class Posable(Mobject):
     _unsettled = True
     #: How an act goes through its poses unless it says otherwise (`pose.act`).
     _ACTS = {"overlap": .06, "push": 1.0}
-    _RESTS_WITHIN = False  # whether its acts last until all of it has come to rest, and not only until their last pose
+
+    def _on_its_way(self, act, state) -> frozenset:
+        """What an act before this one is still about as this one begins, which `_ways_through` is told as `left`: an act is over with its last pose, and what it set going may
+        come to rest after that."""
+        return frozenset()
 
     def _change(self) -> dict:
         """How long the changes between the drawings of its parts take in an act that doesn't say it of that part, by the part's name: 0 where one takes
@@ -113,8 +117,8 @@ class Posable(Mobject):
     def _outlined(self) -> None:
         """Has the outlines that it bends worked out, for who reads them and before a copy of it is made, which shares them."""
 
-    def pose(self, says: Mapping | str | None = None, **more) -> Pose:
-        return self._controls.pose(says, self._itself, **more)
+    def pose(self, says: Mapping | str | None = None, beside: Mapping | None = None, /, **more) -> Pose:
+        return self._controls.pose(says, self._itself, beside, **more)
 
     @property
     def rest(self) -> Pose:
@@ -301,6 +305,21 @@ class Posed(Posable, Layer):
         there, and how much higher than what the light has there. `holds`: whether that drawing covers a place, whatever is laid on it or lies behind."""
         return []
 
+    def _lamp(self, how) -> Callable[[Sequence, bool], tuple] | None:
+        """Where a lamp is for what is bent in the way `how` as that lay when it was drawn, if it is turned out of the plane it was drawn in; None where it is not. It is
+        asked with where the lamp is now, or its direction where it is far, x, y and towards the viewer in the figure's own coordinates, and whether it is far, and
+        gives that place and how much farther off it is than the lamp, by which a near one's reach is the larger."""
+        return None
+
+    def _side_of(self, how) -> object:
+        """Which of several drawings that was, of something that turns: for each a lamp is at another place (`_lamp`)."""
+        return None
+
+    def _moved(self, path) -> np.ndarray | None:
+        """How far each of the points a path was drawn by is now from there, in the path's own coordinates, where its place on the drawing does not say it
+        (`_posed`); None where it does."""
+        return None
+
     def _stuff(self, path) -> str | None:
         """What a path of it is, for light on it that isn't told: one of `light.STUFFS`."""
         return None
@@ -338,6 +357,8 @@ class Posed(Posable, Layer):
         self._unsettled = True
 
     # -- its pose ------------------------------------------------------------------------
+    _goes: tuple = (0.0, 0.0)  # how far it has gone on its own feet
+
     def get_pose(self) -> Pose:
         """The pose at this line, every control in numbers, and of the hands that are at places where these are."""
         rest, said = self.rest, [c for c in self._all_said() if is_place(c[1]) and "has" not in (c[1], c[1][0]) and c[1] not in ("level", "tip x", "tip y")]
@@ -371,11 +392,17 @@ class Posed(Posable, Layer):
         """Where a hand that is put on something goes, in its own coordinates: so far `by` a point, or, `on` None, at that place of the scene."""
         if on is None:
             return self._inwards(by, captured=False, live=True)
+        if on == GROUND:
+            return self._on_ground(name, tuple(a + b for a, b in zip(self._goes, by)))
         if isinstance(on, Follow):
             return self._inwards((on.point[0] + by[0], on.point[1] + by[1]), captured=False)
         node = self._places[on].node
         (x, y), (c, s) = (node.read("translation", i) for i in (0, 1)), self._way_of(on)
         return x + c * by[0] - s * by[1], y + s * by[0] + c * by[1]
+
+    def _on_ground(self, name: str, at: tuple) -> tuple:
+        """Where a foot is that is put at a place on the ground."""
+        return at
 
     def _unknown(self, name):
         raise KeyError(f"{name!r} is none of its points; there are {_list(self._places)}")
@@ -387,7 +414,7 @@ class Posed(Posable, Layer):
     def _may_have(self, control) -> None:
         if control[1] == "reach":
             self._may_reach(control[0])
-        elif control[1][0] == "on" and isinstance(control[1][1], str):
+        elif control[1][0] == "on" and isinstance(control[1][1], str) and control[1][1] != GROUND:
             if control[1][1] not in self._places:
                 self._unknown(control[1][1])
             self._may_be_on(control[0], control[1][1])

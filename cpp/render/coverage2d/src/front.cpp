@@ -79,7 +79,7 @@ struct Operand {
 };
 enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
                   // The further ones of steps that fold.
-                  FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, Many, ManyComplex, DrawnPaint, DrawnComplex, Values, PicturePlaces,
+                  FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, Many, ManyComplex, DrawnPaint, DrawnComplex, Lit, Brush, Values, PicturePlaces,
                   FoldAny, RunsDraws, RunsCount, RunsRows, RunsPlace, kAllKernels,
                   PackLayer = kAllKernels, GatherReport,
                   SoftAlong = kAllKernels + 1, SoftAcross };  // of blurred pictures, after the report's; a layer's node's and that of several pictures, their last pipelines
@@ -183,7 +183,7 @@ Cost price(Kernel k, gpu::DeviceClass device_class) {
     case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
     case Edged: {
       Cost c = cost(16'000, 0, {{kFrontTiles, 60'000}});
-      c.dispatches = 2 * V_KINDS + 3;
+      c.dispatches = V_ARGS + 1;
       return c;
     }
     default: break;
@@ -825,7 +825,13 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   };
   constexpr Kernel kinds[2 * V_KINDS] = {Edged, Few, Many, DrawnPaint, EdgedComplex, ManyComplex, ManyComplex, DrawnComplex};
   for (U k = 0; k < 2 * V_KINDS; ++k) draw(kinds[k], k, k);
-  if (ids) draw(u.constants[C_ABOVE] || u.further ? DrawnPaint : Many, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
+  const auto direct = [&](Kernel k, U args, U list) {
+    p.list = u.constants[C_COVER + V_LISTS] + 2 * ((list + 1) * tiles - 1);
+    e.dispatchIndirect(c.pipelines[k], &p, sizeof p, use[Cover], cover + 12ull * args);
+  };
+  if (u.lit & FORM_SIMPLE) direct(Lit, V_LIT, V_DRAWN);
+  if (u.lit & FORM_BRUSH) direct(Brush, V_BRUSH, V_DRAWN + V_KINDS);
+  if (ids) draw(u.constants[C_ABOVE] || u.further || (u.lit & FORM_EVEN) ? DrawnPaint : Many, V_VALUES + 1, V_VALUES);  // their ids; no reader takes the pixels
   p.one = V_FIRST - 1;
   draw(Values, V_VALUES, V_VALUES);
 }
@@ -1070,7 +1076,7 @@ void add_folds(Implementation& i, const Options& o) {
   }
   i.exec.modules.push_back(levels);
   // As the records member names them, which has them made already.
-  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_values"})
+  for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_many", "coverage_many_complex", "coverage_drawn", "coverage_drawn_complex", "coverage_lit", "coverage_brush", "coverage_values"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
   const auto runs = coverage2d_bin_runs(), any = coverage2d_fold_any();

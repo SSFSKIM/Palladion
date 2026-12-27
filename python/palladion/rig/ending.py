@@ -1,8 +1,8 @@
 """What a view of a head shows beyond the edge of the face, on the way to a view from the side: it gets narrower and is gone where the two change places.
 
 **Before open lips** (`Ending`): seen from the side an open mouth opens the edge of the face, and what lies before it is cut away (`face.OPENS`). A view that
-shows the cheek beyond the mouth has skin there, which ends nearer and nearer to the lips. **The eye and the brow on the far side** (`narrowed`) get narrower as the
-edge comes to where they are.
+shows the cheek beyond the mouth has skin there, which ends nearer and nearer to the lips. **The eye and the brow on the far side** get
+narrower as the edge comes to where they are (`Face._feature_by`).
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.ir import schema_fb as fb
 
 from .face import LOWER, OPENING, OPENS
@@ -20,6 +21,8 @@ ENDS = "past the lips"
 #: How much farther ahead than the edge of the face the opening is where a view is seen from its own side, in halves of the head's width: beyond all of it,
 #: however that is turned.
 OUT = 2.0
+#: How much of the way to the view from the side is gone when it begins to take of the skin: a head that stops with a piece out of its cheek is none.
+CAME = .72
 
 
 class Ending(NamedTuple):
@@ -39,19 +42,19 @@ class Ending(NamedTuple):
     far: tuple[float, float]
 
     def steps(self, near):
-        """How many steps ahead of its last place it is, `near` from none to a half: it comes in evenly from the edge of the face."""
-        left = 1.0 - 2.0 * near
-        return self.far[0] * left + self.far[1] * left ** 4
+        """How many steps ahead of its last place it is, `near` from none to a half: at the edge of the face when it has `CAME`, and from there in evenly."""
+        out, left = X.clip(1.0 - 2.0 * near / CAME, 0.0, 1.0), X.clip((1.0 - 2.0 * near) / (1.0 - CAME), 0.0, 1.0)
+        return self.far[0] * left + self.far[1] * out
 
 
 def ending(view, side: int) -> Ending:
     """The opening of the view beside this one at `side`, that is seen from the side."""
-    b, form = view._next_views[side], view.form
-    _, _, matrix, at, _ = b.view._piece_of("mouth", OPENS)
-    (_, _, own, mine, _), (_, _, to, its, _) = (v._piece_of("mouth", "mouth inside") for v in (view, b.view))
+    b, other, form = view.beside[side], view.next(side), view.form
+    _, _, matrix, at, _ = other.piece_of("mouth", OPENS)
+    (_, _, own, mine, _), (_, _, to, its, _) = (v.piece_of("mouth", "mouth inside") for v in (view, other))
     # Which place of the one mouth and of the other each of its points goes with: the middle of the upper or of the lower lip, and its front.
     lips = np.r_[np.ones(LOWER, int), np.zeros(len(at[OPENING]) - LOWER, int)]
-    here, there = (v._along("mouth inside").at_the(.5)[lips] for v in (view, b.view))
+    here, there = (v.along("mouth inside").at_the(.5)[lips] for v in (view, other))
     out, back = OPENING.stop - 1, OPENING.stop - 4
     size = np.linalg.norm(at[out] - at[back])
     way = b.M @ (at[out] - at[back]) / size
@@ -72,12 +75,6 @@ def ended(form, openings: list[Ending]) -> tuple[np.ndarray, np.ndarray]:
     for e in openings:
         verbs += [V.MoveTo, *[V.CubicTo] * (len(e.rest) // 3), V.Close]
     return np.array(verbs, np.uint8), np.concatenate(points)
-
-
-def narrowed(points: np.ndarray, to: float) -> np.ndarray:
-    """What makes of the points of an outline those of one with no width, upright at x = `to`: a matrix that does so too, wherever they have gone together."""
-    ones = np.ones(len(points))
-    return np.c_[np.full(len(points), to), points[:, 1], ones] @ np.linalg.pinv(np.c_[points, ones])
 
 
 def _closed(n: int, turned: bool) -> np.ndarray:

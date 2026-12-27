@@ -20,7 +20,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Form as FormNode
-from palladion.core import FormCaster, FormLight, FormPaint, FormPiece, GradientStop, ImagePaint, PaintUse, Path, SoftPicture, StopList
+from palladion.core import FormCaster, FormLamp, FormLight, FormPaint, FormPiece, GradientStop, Group, ImagePaint, PaintUse, Path, SoftPicture, StopList
 from palladion.core.nodes import MIXES, Flex, Grid
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr, call_site
@@ -930,6 +930,7 @@ def _made(node) -> None:
                                 *(_light(key, name, border, lit, grain, share) for name, border in _BORDERS.items()),
                                 *(_light(lamp, "rim", _RIM, lit, grain, share, _TURNED) for lamp in others if lamp.far and not isinstance(lit.form, OnSurface)),
                                 strokes=strokes, share=_SHARE, torn=torn))
+    paint.turned = {}  # by the lamps' ids, the ones that stand for them (`_turn_lamps`)
     paint.by, paint.marks, paint.laid, paint.comes = lit, (body, inner), (), ()  # in a space: the sheets of what throws its shadow on it, and what stands before its lamps
 
 
@@ -966,6 +967,7 @@ def stand(compiler) -> None:
 def _look(nodes: list, scene) -> float:
     """Tells each body of what is lit how fine a frame shows it where it is seen the largest, as the script knows it: as the film begins
     or as its plays leave it, from the nearest that the camera was at the end of one (then `finer`). Returns how near that is."""
+    from palladion.ir.diagnostics import DiagnosticError
     from palladion.rig.reads import as_it_begins, as_left
     from palladion.timeline.script_state import _ValueUnknown
     from palladion.timeline.view import frame_height, frame_of
@@ -990,7 +992,7 @@ def _look(nodes: list, scene) -> float:
         for one, number in seen:
             try:
                 size[body] = max(size.get(body, body.scale), _length(one, node.lit, number))
-            except (NotImplementedError, ValueError, SceneInvalid, _ValueUnknown):  # not known, or another drawing by then
+            except (NotImplementedError, ValueError, SceneInvalid, DiagnosticError, _ValueUnknown):  # not known, or another drawing by then
                 size.setdefault(body, body.scale)
     for body, long in size.items():
         body.fine = fine * long
@@ -1080,7 +1082,7 @@ def settle(core, nets: dict) -> None:
     """Has the light on each shape take the place of the shape's colour. `nets` keeps those that it lies on (`rig.sheet.at_rest`)."""
     if not _ANY:
         return
-    nodes, kept, bare, shone, late = _under(core.root), [], {}, set(), []
+    nodes, kept, bare, shone, late, turned = _under(core.root), [], {}, set(), [], {}
     lit = {id(n) for n in nodes if n.__dict__.get("lit") is not None}
     for node in nodes:
         if id(node) not in lit:
@@ -1112,6 +1114,7 @@ def settle(core, nets: dict) -> None:
             if lamp._kind == "near" and lamp.over is None and (middle := _middle(lamp)) is not None:
                 lamp._lamp.translation = (*middle, lamp.front.value)
             lamp._lamp.fill_color = _now(lamp.node)
+        _turn_lamps(core, node, paint, turned)
         node.rest = at_rest(core, node, nets)
         _on(node, paint)
         node.fill_paint = PaintUse(paint, unit="user" if node.rest is None else "rest")
@@ -1120,6 +1123,7 @@ def settle(core, nets: dict) -> None:
     _cast(core, nodes)
     _stand(core, nodes)
     _let_through(core, nodes)
+    _of_turned(nodes)
     _share(nodes)
     if bare := [_paint._named(n) for said, n in bare.items() if said not in shone]:
         warnings.warn(f"set_light: {', '.join(sorted(bare))} never has a fill, and light is on what is filled: give it `fill_opacity=1`",
@@ -1140,6 +1144,54 @@ def _middle(lamp) -> tuple | None:
         return None
     p = np.asarray(lamp.node.points).reshape(-1, 2)
     return tuple(map(float, (p.min(0) + p.max(0)) / 2))
+
+
+def _turn_lamps(core, node, paint: FormPaint, made: dict) -> None:
+    """A form says how a drawing lies as it was drawn. On what a figure turns out of that plane, a head, the lamps come from where they are for it as it is
+    turned (`Posed._lamp`): the light stays where it is and the head goes round in it, whichever of its drawings shows. Such a lamp lies under the figure and
+    stands for the one that is there."""
+    bent = node.__dict__.get("bent")
+    by = None if bent is None else bent.by()
+    if by is None or (turns := by._lamp(bent.how)) is None:
+        return
+    for light in (c for c in paint.children if isinstance(c, FormLight)):
+        lamp = light.lamp
+        if (key := (id(by), id(lamp), by._side_of(bent.how))) not in made:
+            place, unit = _lamp_in(lamp, by.node, made)
+            by.node.add(own := FormLamp(far=lamp.far))
+            (own.translation, farther), own.gain, own.fill_color = turns(place, lamp.far), lamp.read("gain"), lamp.fill_color
+            if not lamp.far:
+                own.reach = lamp.read("reach") * unit * farther
+            bring(core.root, by.node, own)
+            made[key] = own
+        light.lamp = made[key]
+        paint.turned[id(lamp)] = made[key]
+
+
+def _of_turned(nodes: list) -> None:
+    """What takes one lamp from a paint takes the one that stands for it there (`_turn_lamps`)."""
+    made: dict = {}
+    for paint in (n.fill_paint.node for n in nodes):
+        casters = []
+        for c in paint.casters:
+            if (own := paint.turned.get(id(c.lamp))) is not None:
+                c = made.setdefault((id(c), id(own)), (c, replace(c, lamp=own)))[1]
+            casters.append(c)
+        paint.casters = tuple(casters)
+
+
+def _lamp_in(lamp: FormLamp, node, made: dict) -> tuple[tuple, object]:
+    """Where a lamp is in a node's space, or its direction there, turned and as long as it was; and what a length of the lamp's own space is in that. It is what
+    the engine finds for a lamp and what it shines on (`SceneEvaluator::lamp_in`), whatever they lie under and if they are in layers of the scene that stand apart."""
+    if (key := ("beside", id(lamp))) not in made:
+        # A lamp has no place that can be read, so one stands beside it; and where nothing of its own is, and before that by a unit.
+        made[key] = at, zero, one = Group(), Group(), Group()
+        lamp.parent.add(at, zero, one)
+        at.translation, one.translation = tuple(lamp.read("translation", k) for k in range(3)), (0.0, 0.0, 1.0)
+    at, zero, one = made[key]
+    unit = one.read_place(2, node) - zero.read_place(2, node)
+    there = tuple(at.read_place(k, node) for k in range(3))
+    return (tuple((v - zero.read_place(k, node)) / unit for k, v in enumerate(there)) if lamp.far else there), unit
 
 
 def _share(nodes: list) -> None:
@@ -1182,13 +1234,15 @@ def _same(n) -> tuple | None:
 
 
 def _painted(root) -> dict:
-    """Which of the nodes under it is painted when, the first of all 0, by where they begin. One that lies beside another (`Node.order_by`), a cup in a hand,
-    has its place there, whenever it does."""
+    """Which of the nodes under it is painted when, the first of all 0, by where they begin: in the renderer's order (`cpp/eval/include/palladion/eval/paint_order.h`). One that lies
+    beside another (`Node.order_by`), a cup in a hand, has its place there, whenever it does, and those on one side of it are among themselves as siblings are."""
+    still = lambda v: 0 if isinstance(v, Expr) else float(v)  # noqa: E731
+    in_order = lambda nodes: sorted(nodes, key=lambda n: tuple(still(n.base(k)) for k in ("z_index", "paint_rank")))  # noqa: E731
     beside: dict = {}  # a host's id -> the nodes that lie right behind it, and right before it
     apart, stack = {}, [root]
     while stack:
         node = stack.pop()
-        stack.extend(node.children)
+        stack.extend(reversed(node.children))
         if node.order_by and (at := _beside(node)) is not None:
             beside.setdefault(id(at[0]), ([], []))[not at[1]].append(node)
             apart[id(node)] = node
@@ -1197,13 +1251,12 @@ def _painted(root) -> dict:
         node, itself = stack.pop()
         if id(node) in out:
             continue
-        behind, over = beside.get(id(node), ((), ()))
+        behind, over = map(in_order, beside.get(id(node), ((), ())))
         if behind and not itself:
             stack += [(node, True), *((n, False) for n in reversed(behind))]
             continue
         out[id(node)] = len(out)
-        its = sorted(node.children, key=lambda c: tuple(0 if isinstance(v, Expr) else float(v) for v in (c.base("z_index"), c.base("paint_rank"))))
-        stack += [(n, False) for n in reversed([*(c for c in its if id(c) not in apart), *over])]
+        stack += [(n, False) for n in reversed([*(c for c in in_order(node.children) if id(c) not in apart), *over])]
     return out
 
 
@@ -1277,8 +1330,7 @@ def _cast(core, nodes: list) -> None:
                     paint.ground = ground
                 if _top(on.said.shadow.node) is not core.root:  # nothing read it before
                     core.root.add(on.said.shadow.node)
-                near = {id(lamp._lamp) for lamp in on.lamps if not lamp.far}
-                for light in (c for c in paint.children if isinstance(c, FormLight) and id(c.lamp) in near):
+                for light in (c for c in paint.children if isinstance(c, FormLight) and not c.lamp.far):
                     light.shadowed = on.said.shadow.value
             ways = [] if not body.drawn or on.form is not None and not on.form._throws else body.limbs(tuple(order[id(body)]))[k] if body.thing is None else body.limb if body in stands and stands[body][1] is node else []
             thick = _thickest(ways) * on.body.scale

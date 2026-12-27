@@ -61,6 +61,15 @@ def copy_node(node: Node, memo: dict) -> Node:
     return new
 
 
+class Named:
+    """A thing that an object names and doesn't hold, a table that a scarf lies on: a copy of the object names the copy of it where that was copied too, and else the same one."""
+
+    __slots__ = ("it",)
+
+    def __init__(self, it):
+        self.it = it
+
+
 _PLAIN = frozenset((float, int, str, bool, type(None), Expr))  # what a copy shares, told by its type alone
 
 
@@ -74,6 +83,8 @@ def _unowned(node: Node) -> None:
 def _copy_value(v, memo: dict):
     if type(v) in _PLAIN:
         return v
+    if isinstance(v, Named):
+        return Named(_copy_handle(v.it, memo)) if id(v.it) in memo or id(v.it) in memo.get(_FAMILY, ()) else v
     if isinstance(v, Mobject):
         return v if id(v) in memo.get(_SHARED, ()) and id(v) not in memo else _copy_handle(v, memo)
     if isinstance(v, Node):
@@ -97,7 +108,7 @@ def _copy_value(v, memo: dict):
         return {k: _copy_value(x, memo) for k, x in v.items()}
     if type(v) in (set, frozenset):
         return type(v)(_copy_value(x, memo) for x in v)
-    if _authors(type(v)) and not SHADOW[0]:  # an object of the author's own that a figure keeps goes with it, as in Manim
+    if getattr(type(v), "_WITH_ITS_HANDLE", False) or _authors(type(v)) and not SHADOW[0]:  # an object of the author's own that a figure keeps goes with it, as in Manim
         new = memo.get(id(v))
         if new is None:
             new = memo[id(v)] = copy.copy(v)
