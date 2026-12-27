@@ -974,12 +974,19 @@ struct Maker {
     view->node = used.footage;
     view->size = used.size;
     view->laid = times(to, Affine{1 / used.size[0], 0, 0, 1 / used.size[1], 0.5, 0.5});
-    // Its moment is told as the shutter opens: the nearest frame, of two the earlier.
+    // Its moment is told as the shutter opens: the nearest frame, of two the earlier. The value is 0 where the package states none.
     const auto& grid = evaluator.grid();
-    const std::int64_t opens = grid.frame_start(grid.frame_at(scene.time));
-    const double seconds = (scene.time == opens ? scene : evaluator.evaluate(opens)).nodes[used.footage][S::PropertyId::SampleTime][0];
-    const double last = double(std::max<std::int64_t>(evaluator.duration(), 1) - 1);
-    view->frame = seconds > 0 ? std::int64_t(std::min(std::ceil(seconds * double(grid.num()) / double(grid.den()) - 0.5 - 1e-6), last)) : 0;
+    const std::int64_t shown = grid.frame_at(scene.time), opens = grid.frame_start(shown);
+    const auto* stated = node(used.footage).properties();
+    const auto* tracks = c.tracks();
+    if ((stated && std::any_of(stated->begin(), stated->end(), [](const auto* q) { return q->id() == S::PropertyId::SampleTime; })) ||
+        (tracks && std::any_of(tracks->begin(), tracks->end(), [&](const auto* t) { return t->node() == used.footage && t->property() == S::PropertyId::SampleTime; }))) {
+      const double seconds = (scene.time == opens ? scene : evaluator.evaluate(opens)).nodes[used.footage][S::PropertyId::SampleTime][0];
+      const double last = double(std::max<std::int64_t>(evaluator.duration(), 1) - 1);
+      view->frame = seconds > 0 ? std::int64_t(std::min(std::ceil(seconds * double(grid.num()) / double(grid.den()) - 0.5 - 1e-6), last)) : 0;
+    } else {
+      view->frame = shown;
+    }
     Paint p;
     p.kind = Paint::Kind::View;
     p.view = std::move(view);
