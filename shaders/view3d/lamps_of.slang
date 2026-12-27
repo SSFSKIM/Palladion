@@ -254,7 +254,7 @@ float3 skyMirrored(AroundLight* c, bool apart, GlintLight* glints, Scattering s,
 // before what the openness tells of the mirrored part.
 float3 allRound(AroundLight* c, bool apart, GlintLight* glints, Scattering s, Lobe lobe, Round round, float4 asked) {
     const float4 part = round.part;
-    const float3 even = c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z;
+    const float3 even = max(c->overhead.rgb * part.x + c->horizon.rgb * part.y + c->ground.rgb * part.z, 0.0);  // overhead can be below 0 (as_sky)
     const float3 mirrored = skyMirrored(c, apart, glints, s, lobe);
     const NearBy close = nearBy(round, s.normal);
     float3 open = 1.0, glossily = part.w;

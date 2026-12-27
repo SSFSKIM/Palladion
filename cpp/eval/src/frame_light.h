@@ -69,7 +69,7 @@ inline bool never_shown(const SceneEvaluator::Impl& e, std::uint32_t i) {
 std::vector<NodePrep::SkyImage::Part> sky_parts(const schema::ImageData&, std::span<const std::array<double, 5>> caps);
 /// The picture, turned, as the three radiances of a Sky (overhead, at the horizon, from the ground) whose upper half gives as
 /// much light on the whole and as much to a floor, and whose lower half as much on the whole. It is what a picture lights
-/// with until its own form of matte and of mirrored light is drawn, which has its differences round the horizon too.
+/// with: the one overhead can be below 0, and then no surface that faces up or aside in the open gets less than nothing.
 std::array<std::array<double, 3>, 3> as_sky(std::span<const NodePrep::SkyImage::Part>, const std::array<double, 9>& turn);
 
 struct FrameLight {
