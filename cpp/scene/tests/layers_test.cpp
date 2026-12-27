@@ -88,8 +88,11 @@ Laid laid_out(const OverlayStep& s) {
     out.groups.push_back(g);
   }
   for (const auto& [first, c, opacity, blend] : pictures) {
-    if (opacity != 1 || blend != S::BlendMode::Normal) out.groups.push_back({.first = first, .last = first + std::uint32_t(c->draws.size()), .blend = blend, .opacity = opacity});
-    for (DrawGroup g : c->groups) {
+    const bool whole = !c->groups.empty() && c->groups[0].first == 0 && c->groups[0].last == c->draws.size();
+    if ((opacity != 1 || blend != S::BlendMode::Normal) && !whole) out.groups.push_back({.first = first, .last = first + std::uint32_t(c->draws.size()), .blend = blend, .opacity = opacity});
+    for (std::size_t n = 0; n < c->groups.size(); ++n) {
+      DrawGroup g = c->groups[n];
+      if (n == 0 && whole) g.opacity *= opacity, g.blend = blend;
       g.first += first, g.last += first, g.mask_first += g.mask == MaskKind::None ? 0 : first;
       out.groups.push_back(g);
     }
@@ -144,6 +147,7 @@ void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std
     DrawGroup x = a.groups[n], y = b.groups[n];
     if (x.mask == MaskKind::None) x.mask_first = y.mask_first = 0;
     if (std::fabs(x.opacity - y.opacity) < 1e-6f) x.opacity = y.opacity;
+    if (x.blend != S::BlendMode::Normal) x.isolate = y.isolate;  // it is apart either way
     ASSERT_TRUE(x == y) << what << ", group " << n;
   }
 }

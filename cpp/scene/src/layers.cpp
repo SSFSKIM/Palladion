@@ -397,7 +397,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
       if (of.source < 0) runs.below(of.around);
       for (const Listed& l : nodes.subspan(from, to - from)) runs.add(e_.group_of[l.node], l.count);
       groups = this->groups(runs, sc, frame, of.alone ? of.source : -1);
-      if (of.blend != S::BlendMode::Normal && !groups.empty() && groups[0].first == 0 && groups[0].last == draws.size()) groups[0].blend = S::BlendMode::Normal;
+      if (of.blend != S::BlendMode::Normal && !groups.empty() && groups[0].first == 0 && groups[0].last == draws.size()) groups[0].blend = S::BlendMode::Normal, groups[0].isolate = true;
     }
     made->contents.push_back(make_picture_content(std::move(draws), std::move(groups)));
     made->paints.push_back(make_soft_picture(made->contents.back(), {}, S::Interpolation::Encoded, false));
