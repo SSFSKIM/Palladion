@@ -76,8 +76,11 @@ std::optional<Affine> at_moment(const scene::FrameDescription& d, U card, std::s
   for (std::size_t k = 0; k < 6; ++k) out[k] = std::lerp(steps[from].to[k], steps[from + 1].to[k], at - double(from));
   return out;
 }
-// Puts cards in the order of a step, the nearest first; of those in one plane, or about one, the later before the earlier.
-void put_in_order(std::vector<U>& cards, std::span<const std::vector<Placed>> at, std::size_t step) {
+// Puts cards in the order of a step, the nearest first; of those in one plane, or about one, the later before the earlier. Those that
+// the camera doesn't see then come last: the depth of one that stands in its plane is no number.
+void put_in_order(std::vector<U>& all, std::span<const std::vector<Placed>> at, std::size_t step) {
+  std::ranges::sort(all);
+  const std::span<U> cards(all.begin(), std::ranges::stable_partition(all, [&](U c) { return at[c][step].seen; }).begin());
   const auto depth = [&](U c) { return at[c][step].depth; };
   std::ranges::sort(cards, [&](U a, U b) { return depth(a) != depth(b) ? depth(a) > depth(b) : a > b; });
   for (std::size_t i = 0, end; i < cards.size(); i = end) {
@@ -457,7 +460,7 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
         for (std::size_t v = 0; v < 2; ++v) leans[c] = leans[c] || depths[v][c] > depths[v][*last];
         for (std::size_t i = 0; i < sweep.depth.size(); ++i) {
           const double z = lying[*last].depth[i][2];
-          if (sweep.depth[i][2] > z + kPlane * std::fabs(z)) leans[c] = true;
+          if (sweep.depth[i][2] > z + (c > *last ? -1 : 1) * kPlane * std::fabs(z)) leans[c] = true;  // one that lands on it is before it too
         }
       }
       if (!leans[c]) last = c;
@@ -498,10 +501,21 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
       const auto least = [&](const Depth& row) {
         return row[2] + row[0] * box[row[0] < 0 ? 2 : 0] + row[1] * box[row[1] < 0 ? 3 : 1];
       };
-      const auto shows = [&](const Leaning& l) {
-        return std::ranges::all_of(l.map.keep, [&](const Depth& r) { return least({-r[0], -r[1], -r[2]}) <= 0; });
+      // Whether the frame shows some of it at a step, between the camera's planes.
+      const auto shows = [&](const Leaning& l, U at_step) {
+        std::array<Bent, kMoments> there;
+        Depth unused;
+        if (!bent(l.map, card_clip(d, c, width, height, at_step), width, height, true, there[0], unused)) return false;
+        std::ranges::fill(there, Bent(there[0]));
+        return std::ranges::all_of(l.map.keep, [&](const Depth& r) { return least({-r[0], -r[1], -r[2]}) <= 0; }) && !card_order::swept(box, there, width, height).empty();
       };
-      moving.reference = !a || (alone[c] && b && !shows(*a) && shows(*b)) ? b : a;
+      moving.reference = a ? a : b;
+      if (alone[c] && !(a && shows(*a, seen_at[0]))) {  // it is drawn once, so where it can be seen
+        bool found = b && shows(*b, seen_at[1]);
+        if (found) moving.reference = b;
+        for (U s = 0; s < steps && !found; ++s)
+          if (const auto l = leaning(d, c, s, width, height); l && shows(*l, s)) moving.reference = l, found = true;
+      }
       auto& map = moving.reference->map;
       std::array<bool, 2> changes{}, outside{};
       for (U k = 0; k < kMoments; ++k) {
