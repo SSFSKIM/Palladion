@@ -1,8 +1,9 @@
 // Single-client recording fixture. Real ranges and pins, loaded at the request; no loop scheduler, eviction policy or claim
-// about concurrent use.
+// about concurrent use but that several threads may ask at once.
 #pragma once
 #include <algorithm>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -35,6 +36,7 @@ class TestStore final : public loop::ResidentStore {
   using loop::ResidentStore::request;
   std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> all) override {
     auto set = std::make_shared<Set>();
+    const std::lock_guard lock(mutex_);
     for (const loop::ResidentRequest& req : all)
       for (const ir::Hash& id : req.contents) {
         const auto e = entry({id, req.layout, req.version, req.usage}, *req.loader);
@@ -65,7 +67,10 @@ class TestStore final : public loop::ResidentStore {
     return dynamic_cast<const Set&>(set).entries.at(place)->range;
   }
 
-  void clear() { entries_.clear(); }  // a frame's set and a recording's pins keep theirs
+  void clear() {
+    const std::lock_guard lock(mutex_);
+    entries_.clear();
+  }  // a frame's set and a recording's pins keep theirs
 
  private:
   void grouped(Set& set) {
@@ -94,6 +99,7 @@ class TestStore final : public loop::ResidentStore {
     return e = made;
   }
   gpu::Device& device_;
+  std::mutex mutex_;
   std::unordered_map<loop::ResidentKey, std::shared_ptr<const Entry>, loop::ResidentKeyHash> entries_;
 };
 
