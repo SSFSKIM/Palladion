@@ -341,3 +341,24 @@ def test_a_place_on_a_thing_is_told_beside_another_scene() -> None:
         s.play(P.Act(g, {.8: {R: {"at": (-1.0, 2.4), "with": tuple(end), "aims": "down"}}}))
         assert np.allclose(at(pen), (-1.0, 2.65), atol=2e-3)
         kept.append((s, g, pen))
+
+
+@pytest.mark.parametrize("to", ["a joint", "a part"])
+def test_a_hat_attached_to_a_figure_goes_by_its_acts(to, pld_ir, tmp_path) -> None:  # noqa: F811
+    """Its joints and parts follow values, and an act changes nothing but those."""
+    s, g = P.Scene(fps=FPS), girl()
+    face, hat = P.Circle(.4).move_to((0, 3.9, 0)), P.Square(.3, key="hat").move_to((.1, 4.5, 0))
+    g.add(face, on="head")
+    s.add(g, hat)
+    s.wait(.1)
+    hat.attach_to(g["head"] if to == "a joint" else face)
+    s.play(P.Act(g, {.4: {"head": .5, "body": -.2}}))
+    s.play(P.Act(g, {.4: {"head": -.3}}), g.animate.shift((.7, 0, 0)))
+    says = hat.get_center()[:2]
+    assert np.linalg.norm(says - (.8, 4.5)) > .1  # not where the shift alone would have it
+    hat.detach()
+    s.play(P.Act(g, {.4: {"head": .4}}))
+    s.wait(.1)
+    assert np.allclose(hat.get_center()[:2], says, atol=1e-6)
+    x, y, angle, *_ = frames(s, tmp_path, pld_ir, "hat")[-1, 0]
+    assert np.allclose((x, y) + np.array(turn((.1, 4.5), angle)), says, atol=2e-3)
