@@ -25,6 +25,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/description.h"

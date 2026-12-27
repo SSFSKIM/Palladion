@@ -15,6 +15,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/lines.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_loop_light_shaders.h"

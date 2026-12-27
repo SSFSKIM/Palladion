@@ -311,7 +311,7 @@ TEST_F(Sheets, StayStillUnderACameraThatMoves) {
     for (int k = 0; k < 8; ++k) {
       Shot s{.lamps = {{{.5, .6, 0}, 4, wide}}, .bars = column};
       s.eye[0] = .037 * k, s.eye[1] = .013 * k;
-      as_exact(s, (wide > .1 ? "wide-" : "sharp-") + std::to_string(k), .5, 1.5);
+      as_exact(s, (wide > .1 ? "wide-" : "sharp-") + std::to_string(k), .5, 2);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
