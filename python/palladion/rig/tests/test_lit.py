@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -176,6 +177,22 @@ def test_a_feature_has_the_form_of_all_the_head_that_it_moves_on() -> None:
 
     features, own = as_written(sizes, scene=scene)
     assert min(features) > .9 * min(own)
+
+
+def test_less_light_reaches_the_inside_of_a_mouth() -> None:
+    head = face()
+    head["teeth"].set_light(share=.9)
+    head.set_light(P.Lamp((2, 2)), share=.5)
+    with pytest.raises(NotImplementedError, match="is a place, and nothing is drawn by it"):
+        head["mouth"].set_light(share=.2)
+    scene = P.Scene()
+    scene.add(head)
+
+    def gains() -> list:
+        return [next(c for c in head[name].node.fill_paint.node.children if isinstance(c, N.FormLight)).gain for name in ("left eye white", "mouth inside", "tongue", "teeth")]
+
+    white, *mouth = as_written(gains, scene=scene)
+    assert np.allclose(np.array(mouth) / white, (.4, .5, .9))
 
 
 def test_a_mark_moved_after_the_light_moves_the_net() -> None:
@@ -508,3 +525,113 @@ def test_a_hand_of_several_drawings_lies_where_its_joint_was_drawn_and_only_the_
     assert all(o.by is r and np.allclose(o.points.mean(0), (.4, .2), atol=.02) for o in on.values())
     assert on["open"].turns[0][0] == on["fist"].turns[0][0] and on["open"].turns != on["fist"].turns
     assert _shaded(r.set_light(P.Lamp((3, 3)))) == [{"coat": {"open", "fist"}, "open": set(), "fist": set()}]
+
+
+def test_a_head_turns_in_the_light_whichever_of_its_drawings_shows() -> None:
+    from palladion.rig.form import rotation
+
+    from .test_turnaround import view
+
+    way = 1.3 * np.array([.6, .3, .742]) / np.linalg.norm([.6, .3, .742])  # as long as the light is strong
+    h = P.Head(*(view(a) for a in (0, .8)))
+    frame = lambda yaw, pitch: (lambda r: np.vstack([r, np.cross(*r)]))(np.array(rotation(yaw, pitch)))  # noqa: E731
+    level = lambda v, a: np.array([np.cos(a) * v[0] + np.sin(a) * v[1], np.cos(a) * v[1] - np.sin(a) * v[0], v[2]])  # noqa: E731
+    for turn, nod, tilt in ((.4, 0, 0), (.7, -.2, .3), (-.3, .1, 0)):
+        h.set(turn=turn, nod=nod, tilt=tilt)._settle()
+        want = frame(turn, nod).T @ level(way, tilt)  # as the head itself has it
+        for s in h._sides:
+            place, farther = s.view._lamp(("art", s.view._on_skin))(tuple(way * (s.way, 1, 1)), True)
+            own = frame(*s.view.form.view).T @ level(np.array(now([1.0 * v for v in place], "a lamp"), float), s.way * tilt)
+            assert farther == 1 and np.allclose(own * (s.way, 1, 1), want, atol=1e-6), (turn, s.at)
+
+
+@pytest.mark.parametrize("place", [(1.3, 1.15, 1.35), (-1.5, 1, 2.5), (.3, -2, 1.5)])
+def test_a_near_lamp_lights_two_views_of_a_head_alike_where_they_change(place) -> None:
+    """The way to it is measured from a drawing's plane, so without `view.FARTHER` they are .3 of the light apart."""
+    from .test_turnaround import view
+
+    h, face = P.Head(view(0), view(.8)), [(x, y) for y in (.6, .1, -.5) for x in (-.7, -.45, -.2, 0, .2, .45)]
+    h.set(turn=.4)._settle()
+    lights = []
+    for v in h.views[:2]:
+        own = np.array(now([1.0 * c for c in v._lamp(("art", v._on_skin))(place, False)[0]], "a lamp"), float)
+        p = np.array(v.form.at(v.form.lifted(face)))
+        n, way = np.c_[-v.form.slope(p), np.ones(len(p))], own - np.c_[p, np.zeros(len(p))]
+        lights.append((n * way).sum(1) / np.linalg.norm(n, axis=1) / np.linalg.norm(way, axis=1))
+    assert np.abs(lights[0] - lights[1]).max() < .16
+
+
+#: A head and its lamps, a near one and a far one, put into the scene in other ways, and how much larger than of the first the reach of the near lamp is in the head.
+PUT = {"as they are": (lambda s, h, near, far: s.add(near, far, h), 1), "all of it twice as large": (lambda s, h, near, far: s.add(P.Layer(near, far, h).scale(2, about_point=(0, 0, 0))), 1),
+       "all of it small, turned and moved": (lambda s, h, near, far: s.add(P.Layer(near, far, h).scale(.4).rotate(.7).shift((2, 1, 0))), 1),
+       "in two groups": (lambda s, h, near, far: s.add(P.Layer(P.Layer(near, far).scale(3, about_point=(0, 0, 0)), P.Layer(h).scale(3, about_point=(0, 0, 0)))), 1),
+       "the far one in a group of its own": (lambda s, h, near, far: s.add(near, P.Layer(far).scale(.3), h), 1),
+       "the head half as large": (lambda s, h, near, far: s.add(near, far, h.scale(.5, about_point=(0, 0, 0))), 2)}
+
+
+def own_lamps(scene, pld_ir, tmp) -> list[list[tuple]]:  # noqa: F811
+    """The lamps that lie under the faces of a scene, on each frame: whether it is a far one, where, how strong and how far it reaches."""
+    (tmp / "s.wire").write_bytes(scene.to_wire())
+    run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
+    run("build", str(tmp / "s.wire"), "-o", str(tmp / "s.pldn"))
+    nodes = json.loads(run("dump", str(tmp / "s.pldn")))["composition"]["nodes"]
+    them = [(str(n["id"]), n["kind"]["value"]["kind"]) for n in nodes if n["type_name"] == "FormLamp" and nodes[n["parent"]]["type_name"] == "Face"]
+    number = lambda p, name: [float.fromhex(v) for v in p[name]]  # noqa: E731
+    frames = [json.loads(line)["nodes"] for line in run("evaluate", str(tmp / "s.pldn")).splitlines()]
+    return [[(kind, number(p, "translation"), *number(p, "light_gain"), *number(p, "lamp_reach")) for k, kind in them for p in [f[k]["properties"]]] for f in frames]
+
+
+def two_lamps() -> tuple:
+    return P.Lamp((2, 1), front=1.5, reach=3), P.Lamp(direction=(.6, .3, .742))
+
+
+@pytest.mark.parametrize("put", PUT)
+def test_the_light_on_a_turned_head_is_the_same_however_large_it_and_its_lamps_are(put, pld_ir, tmp_path) -> None:  # noqa: F811
+    """A far lamp is as strong as its way is long, and a near one reaches as far as its own lengths say, in the scene or in a group that is scaled."""
+    from .test_turnaround import view
+
+    def own(put) -> list:
+        h, s, lamps = P.Head(view(0), view(.8), mirrored=False).set(turn=.35, nod=.1), P.Scene(fps=10), two_lamps()
+        h.set_light(*lamps)
+        put(s, h, *lamps)
+        s.wait(.1)
+        return own_lamps(s, pld_ir, tmp_path)[0]
+
+    (add, larger), said = PUT[put], own(PUT["as they are"][0])
+    there = own(add)
+    assert len(there) == len(said) == 4
+    for (far, a, gain, reach), (far_, b, gain_, reach_) in zip(there, said):
+        assert far == far_ and gain == gain_ == 1 and reach == pytest.approx(larger * reach_)
+        if far:
+            assert np.linalg.norm(a) == pytest.approx(1) and np.allclose(a, b, atol=1e-6)
+        else:
+            assert larger != 1 or np.allclose(a, b, atol=1e-6)
+
+
+@pytest.mark.parametrize("wide", [1, 2])
+@pytest.mark.parametrize("turned", [0, 60, 90, 150])
+def test_a_lamp_is_as_large_in_a_layer_that_stands_at_an_angle_to_its_own(turned, wide, pld_ir, tmp_path, monkeypatch) -> None:  # noqa: F811
+    """Two layers of the world, laid out before the camera goes round and after it. `wide`: the face is stretched, and a length of its own the mean of both."""
+    monkeypatch.setattr(P.Face, "_lamp", lambda self, how: lambda place, far: (place, 1.0))  # the lamp in the face's own space, as a head has it before it is turned
+    s, (near, far), f = P.Scene(fps=10), two_lamps(), face()
+    s.add(near.at_distance(20), far.at_distance(20))
+    s.play(s.camera.animate(run_time=.2).orbit(math.radians(turned)))
+    s.add(f.stretch(wide, 0).set_light(near, far).at_distance(20))
+    s.wait(.2)
+    (_, place, _, reach), (_, way, *_) = sorted(own_lamps(s, pld_ir, tmp_path)[-1])
+    assert reach == pytest.approx(3 / math.sqrt(wide)) and np.isfinite(place).all()
+    x, y, z = np.array(way) * (math.sqrt(wide), 1 / math.sqrt(wide), 1)
+    assert math.hypot(x, y, z) == pytest.approx(1) and y == pytest.approx(.3, abs=.01)  # and as high as it was, for both stand upright
+
+
+@pytest.mark.parametrize("reach", [None, 3])
+def test_a_lamp_that_grows_from_nothing_reaches_nowhere_then_and_not_everywhere(reach, pld_ir, tmp_path) -> None:  # noqa: F811
+    from .test_turnaround import view
+
+    h, s, t = P.Head(view(0), view(.8), mirrored=False).set(turn=.35), P.Scene(fps=10), P.ValueTracker(0)
+    lamp = P.Lamp((2, 1), reach=reach)
+    s.add(P.Layer(lamp).scale(t.value, about_point=(0, 0, 0)), h.set_light(lamp))
+    s.play(t.animate(run_time=.5, rate_func=P.linear).set_value(1))
+    first, *_, last = own_lamps(s, pld_ir, tmp_path)
+    assert [gain for *_, gain, _ in first] == [float(reach is None)] * len(first) and [gain for *_, gain, _ in last] == [1] * len(last)
+    assert all(far > 0 for *_, far in last) if reach else all(far == 0 for *_, far in (*first, *last))

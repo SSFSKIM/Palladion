@@ -73,9 +73,10 @@ ir::Hash hash_node(const Node& n, const std::vector<Node>& nodes, std::vector<st
   e.u64(std::uint64_t(std::count_if(declared.begin(), declared.end(), [](const ParamDecl& d) { return !d.derived; })));
   for (std::size_t k = 0; k < n.params.size(); ++k)
     if (!declared[k].derived) encode_value(e, declared[k], n.params[k]);
-  e.u64(n.inputs.size());
+  e.u64(std::uint64_t(std::ranges::count_if(n.kind->inputs, [](const PortDecl& p) { return !p.derived; })));
   for (std::size_t p = 0; p < n.inputs.size(); ++p) {
     const PortDecl& port = n.kind->inputs[p];
+    if (port.derived) continue;
     if (port.list) e.u64(n.inputs[p].size());
     for (const Input& in : n.inputs[p]) encode_element(e, port, in, nodes);
   }
