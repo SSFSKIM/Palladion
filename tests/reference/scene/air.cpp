@@ -173,7 +173,7 @@ Air::Air(std::span<const Density> all, const Ray& ray, bool fine, bool spread_ap
       if (d.height > 0 && o.along.z != 0) {
         // It thins out by height, over far less than the whole way perhaps: from the ground up, or from where the ray starts.
         edges_.push_back(-o.from.z / o.along.z);
-        for (int k = -3; k <= 6; ++k)
+        for (int k = 1; k <= 5; ++k)
           for (const double from : {0.0, o.from.z}) edges_.push_back((from + std::copysign(std::ldexp(d.height, k), from > 0 ? o.along.z : 1) - o.from.z) / o.along.z);
       }
     } else {
@@ -199,8 +199,11 @@ Air::Air(std::span<const Density> all, const Ray& ray, bool fine, bool spread_ap
         const double under = 1 - dot(there, there);
         if (!(under > 0)) continue;
         for (const double by : {-1.0, 0.0, 1.0}) edges_.push_back(nearest + by * std::sqrt(under / a));
+        o.first = edges_[edges_.size() - 3], o.last = edges_.back();
       } else {
         passes(p.z, v.z, 0), passes(p.z, v.z, 1);
+        if (v.z != 0) o.first = std::min(-p.z / v.z, (1 - p.z) / v.z), o.last = std::max(-p.z / v.z, (1 - p.z) / v.z);
+        else if (!(p.z > 0 && p.z < 1)) continue;
         if (d.kind == Kind::Shaft) {
           for (const double side : {-1.0, 1.0})
             for (const double in : {1.0, 1 - d.core}) passes(p.x, v.x, side * in), passes(p.y, v.y, side * in);
@@ -235,7 +238,7 @@ Air::Sum Air::sum(double from, double to, double before) const {
   const auto rate = [&](const One& o, std::size_t i) { return o.density->much(o.from + o.along * (from + span * kPoints.x[i])) * o.scale * o.density->amount * span; };
   for (const One& o : all_) {
     const Density& d = *o.density;
-    if (!d.covers && d.display_referred) continue;
+    if ((!d.covers && d.display_referred) || to <= o.first || from >= o.last) continue;
     for (std::size_t i = 0; i < n; ++i) {
       const double much = rate(o, i);
       (d.display_referred ? shown : lit)[i] += d.color * much;
@@ -259,7 +262,8 @@ Air::Sum Air::sum(double from, double to, double before) const {
   for (const One& o : all_)
     if (!o.density->covers && o.density->display_referred) {
       double part = 0;
-      for (std::size_t i = 0; i < n; ++i) part += rate(o, i) * through[i] * kPoints.w[i];
+      if (!(to <= o.first || from >= o.last))
+        for (std::size_t i = 0; i < n; ++i) part += rate(o, i) * through[i] * kPoints.w[i];
       out.glares[k++] = o.density->color * part;
     }
   return out;
@@ -274,6 +278,8 @@ void Air::halved(double from, double to, const Sum& whole, int depth) {
   const Stretch &w = whole.stretch, &s = a.stretch, &t = b.stretch;
   bool enough = whole.depth < most_ && near(whole.depth, a.depth + b.depth) && all_near(w.lit, s.lit + t.lit) && all_near(w.shown, s.shown + t.shown);
   for (std::size_t k = 0; k < glares_.size(); ++k) enough = enough && largest(whole.glares[k]) < most_ && all_near(whole.glares[k], a.glares[k] + b.glares[k]);
+  // Where written mist lies among light, who asks takes half of a stretch's mist to lie before its light: of thin stretches that is so.
+  enough = enough && (whole.stretch.veil <= 1.0 / 16 || (!(largest(w.lit) > 0) && w.spread == 0));
   if (enough || depth >= 60) {
     depth_ += a.depth + b.depth;
     for (const Sum* part : {&a, &b}) {

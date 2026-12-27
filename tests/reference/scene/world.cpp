@@ -3882,13 +3882,23 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   }
   // A surface's light counts with the ray's whole cover, and that of the air in full, but for what shown things before it take.
   for (std::size_t k = 0; k < of_surfaces; ++k) out.sent += (out.scene + wider[k]) * luminance(lit[k], world_.primaries);
+  // What the shown things that lie before each take, in the order of their middles.
+  struct Before {
+    double middle;
+    Vec veil;
+  };
+  thread_local std::vector<Before> before;
+  before.clear();
+  if (layered_) {
+    for (const Layer& l : own) if (l.veil != Vec{}) before.push_back({l.from + l.to, l.veil});
+    std::ranges::sort(before, {}, &Before::middle);
+    for (std::size_t k = 1; k < before.size(); ++k) before[k].veil += before[k - 1].veil;
+  }
   for (std::size_t k = of_surfaces; k < own.size(); ++k) {
     const double much = luminance(lit[k], world_.primaries);
     if (!(much > 0)) continue;
     Vec veil = glare + own[k].veil * 0.5;
-    if (layered_)
-      for (std::size_t i = 0; i < own.size(); ++i)
-        if (i != k && own[i].from + own[i].to < own[k].from + own[k].to) veil += own[i].veil;
+    if (const auto past = std::ranges::lower_bound(before, own[k].from + own[k].to, {}, &Before::middle); past != before.begin()) veil += std::prev(past)->veil;
     out.sent += (one - veil) * much;
   }
   out.much = luminance(out.light, world_.primaries);
