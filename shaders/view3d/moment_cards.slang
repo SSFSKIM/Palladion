@@ -74,7 +74,8 @@ struct Cards {
     // where that is more than one, another before them that says which are not zero.
     uint* bins;
     uint* tiles;    // of the views: a CardTile's word each; then a dispatch's three and one more, and the tiles that csCardLight does
-    uint4* light;   // for each pixel of the picture, in those: the cards' mean light, the mean of what they let through, that at each moment
+    uint4* light;   // for each pixel of the picture, in those: the cards' mean light, the mean of what they let through, that at each moment;
+                    // and with `sheets`, behind all of these, what CardsLit says of each pixel
     uint4* spans;   // for each view and tile: the least rank there, and above it the most, a half each; of the planes that
                     // lean those behind something there, and those behind all
     LeaningPlane* leaning;
@@ -266,9 +267,43 @@ bool cardHides(Cards* cards, uint k, uint2 lo, uint2 hi) {
     return true;
 }
 
+// What a card shows at a pixel and a moment, times how much of it is there: `ink` as it was drawn, without a look, and in w what it hides
+// of the things behind it; and of one that stands in the scene's light instead `lit`, that light, and in w how much of the pixel it
+// is sent from (place_picture.slang's S and W). So such a card's light is averaged over the shutter and goes through the look with that
+// of the solids about it, as theirs does.
+struct CardShown {
+    float4 ink;
 #ifdef LIT_CARDS
-// The look of the picture, that the includer has: scene light to display-linear light.
-float3 sheetLook(float3 light);
+    float4 lit;
+#endif
+    __init() { this = CardShown(float4(0.0)); }
+    __init(float4 drawn) {
+        ink = drawn;
+#ifdef LIT_CARDS
+        lit = 0.0;
+#endif
+    }
+    float hides() { return ink.w; }
+    // Behind what leaves `left`.
+    void under(float left, inout float4 ow, inout float3 s) {
+        ow.xyz += left * ink.xyz;
+#ifdef LIT_CARDS
+        ow.w += left * lit.w, s += left * lit.xyz;
+#endif
+    }
+};
+#ifdef LIT_CARDS
+// Of a pixel's cards that stand in the scene's light, where all cards lie over what the views show: the means of S, W and C.
+struct CardsLit {
+    float3 s;
+    float w, c;
+    uint4 packed() { return uint4(packHalf2(s.x, s.y), packHalf2(s.z, w), packHalf2(c, 0.0), 0u); }
+    __init() { s = 0.0, w = 0.0, c = 0.0; }
+    __init(uint4 p) {
+        const float2 last = unpackHalf2(p.y);
+        s = float3(unpackHalf2(p.x), last.x), w = last.y, c = unpackHalf2(p.z).x;
+    }
+};
 // The light on a sheet at a pixel and a moment of the shutter: between two moments, each as the pixel asked for itself, or between the
 // corners of its tile. A pixel that shows the sheet between two moments and at neither of them has the corners' too.
 PaperLight sheetLight(Cards* cards, SweptSheet s, uint2 pixel, float t) {
@@ -299,11 +334,11 @@ PaperLight sheetLight(Cards* cards, SweptSheet s, uint2 pixel, float t) {
 }
 // What paper of these colours shows under it, `shown` being display-linear light times alpha. As in sheet_lit.slang light that was
 // added beyond the alpha is taken for colour of the paper.
-float4 sheetShown(PaperLight light, float4 shown) {
+CardShown sheetShown(PaperLight light, float4 shown) {
+    CardShown to = CardShown(float4(0.0, 0.0, 0.0, shown.a));
     const float much = max(shown.a, max(shown.r, max(shown.g, shown.b)));
-    if (!(much > 0.0) || !(light.weight > 0.0)) return float4(0.0, 0.0, 0.0, shown.a);
-    const float3 sent = (light.black + toLight(shown.rgb / much) * light.colour) / light.weight;
-    return float4(much * sheetLook(sent), shown.a);
+    if (much > 0.0) to.lit = float4(light.weight > 0.0 ? much * (light.black + toLight(shown.rgb / much) * light.colour) / light.weight : float3(0.0), much);
+    return to;
 }
 #endif
 
@@ -329,15 +364,15 @@ struct CardReader {
 #endif
     }
     // At a moment of the shutter, 0 to 1.
-    [mutating] float4 time(Cards* cards, uint2 pixel, float t, bool still) { return there(cards, pixel, t) ? shows(cards, pixel, t, whole(cards, pixel, t, still)) : float4(0); }
+    [mutating] CardShown time(Cards* cards, uint2 pixel, float t, bool still) { return there(cards, pixel, t) ? shows(cards, pixel, t, whole(cards, pixel, t, still)) : CardShown(); }
     // Whether it is on its side of what it is cut along; and all of the card that it is a piece of.
     bool there(Cards* cards, uint2 pixel, float t) { return !kMayLean || cuts == 0u || cardThere(cards, cuts, float2(pixel), t); }
     // What that shows in the light of the moment: a card that isn't in the scene's shows itself.
-    float4 shows(Cards* cards, uint2 pixel, float t, float4 paper) {
+    CardShown shows(Cards* cards, uint2 pixel, float t, float4 paper) {
 #ifdef LIT_CARDS
         if (sheet.lit() && any(paper > 0.0)) return sheetShown(sheetLight(cards, sheet, pixel, t), paper);
 #endif
-        return paper;
+        return CardShown(paper);
     }
     // Its picture there, in no light.
     [mutating] float4 whole(Cards* cards, uint2 pixel, float t, bool still) {

@@ -80,7 +80,7 @@ void sizes(const CardPictures& p, const Shape& s, U base, graph::Sizes& to) {
   to.slots[base + Table] = to.slots[base + Ref];
   to.slots[base + Bins] = bin_bytes(p, s);
   to.slots[base + Tiles] = Bytes(2 * s.tiles() + 4) * sizeof(U);
-  to.slots[base + Light] = Bytes(s.width) * s.height * 16;
+  to.slots[base + Light] = Bytes(s.width) * s.height * (p.swept.empty() ? 16 : 32);  // moment_cards.slang's CardsLit behind them
   to.slots[base + Spans] = Bytes(2) * s.tiles() * 4 * sizeof(U);
   for (U t : {Ranks, Front, Ranks1, Front1, RanksUnder}) to.extents[base + t] = {s.room_width, s.room_height};
   for (U v = 0; v < 3; ++v) to.extents[base + behind(v)] = {leans(p) ? s.room_width : 1, leans(p) ? s.room_height : 1};

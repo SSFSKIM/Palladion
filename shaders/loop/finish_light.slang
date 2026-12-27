@@ -57,9 +57,6 @@ static const Unused g = { nullptr, 0u };
 float3 viewLight(uint view, float3 x) { return x; }
 #define OWN_LOOK
 float3 toneMap(float3 x) { return lookLight(gLight.flags >> 8, x * gLight.exposure) / gLight.exposure; }
-#ifdef LIT_CARDS  // of a frame some of whose cards stand in the scene's light
-float3 sheetLook(float3 light) { return toneMap(light); }
-#endif
 float exposureOfLook() { return gLight.exposure; }
 #include "../regions/compose_step.slang"
 #include "../view3d/draw_code.slang"
@@ -268,11 +265,15 @@ float4 cardsBefore(Cards* cards, uint2 pixel, float t, float2 source, float near
         const uint k = bits.next(), leans = cards->of[k].leans;
         if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
         CardReader card = CardReader(cards, k);
-        const float4 v = card.time(cards, pixel, t, false);
+        const CardShown v = card.time(cards, pixel, t, false);
+        float3 shown = v.ink.xyz;
 #ifdef LIT_CARDS
-        if (card.sheet.lit()) lit += sum.w * v.xyz;
+        if (v.lit.w > 0.0) {
+            const float3 seen = v.lit.w * toneMap(v.lit.xyz / v.lit.w);
+            lit += sum.w * seen, shown += seen;
+        }
 #endif
-        sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
+        sum = float4(sum.xyz + sum.w * shown, sum.w * (1.0 - v.hides()));
     }
     return sum;
 }

@@ -97,21 +97,21 @@ Look lookPast(uint tile, uint2 pixel, uint v, float2 on, float t, float away, fl
             const uint2 line = CardPlaces::key(atLine, cardsBehind(cards, v, on - 0.5, z), atLine);
             const uint2 rest = CardPlaces::key(atRest, some ? cardsBehind(cards, v, on - 0.5, solid) : 0u, atRest);
             const CardPlaces places = CardPlaces(cards, xy, word);
-            float4 front = float4(0, 0, 0, 1), between = float4(0, 0, 0, 1);
+            CardsFront front = CardsFront(), between = CardsFront();
             CardBits bits = CardBits(cards, xy);
-            while (front.w * between.w > 1.0 / 1024.0 && bits.more()) {
+            while (front.left * between.left > 1.0 / 1024.0 && bits.more()) {
                 const uint k = bits.next();
                 if (k >= word.until()) break;
                 if (places.under(k, rest)) continue;
                 CardReader card = CardReader(cards, k);
-                const float4 one = card.time(cards, xy, t, word.still());
-                if (places.under(k, line)) between = float4(between.xyz + between.w * one.xyz, between.w * (1.0 - one.w));
-                else front = float4(front.xyz + front.w * one.xyz, front.w * (1.0 - one.w));
+                const CardShown one = card.time(cards, xy, t, word.still());
+                if (places.under(k, line)) between.add(one);
+                else front.add(one);
             }
-            const float among = lightLuminance(between.xyz);
-            to.open *= front.w;
-            to.hidden = front.w * (among + between.w * to.hidden);
-            to.all_ = lightLuminance(front.xyz) + front.w * (among + between.w * to.all_);
+            const float among = luminance(between.ow, between.s);
+            to.open *= front.left;
+            to.hidden = front.left * (among + between.left * to.hidden);
+            to.all_ = luminance(front.ow, front.s) + front.left * (among + between.left * to.all_);
         }
     }
     return to;
