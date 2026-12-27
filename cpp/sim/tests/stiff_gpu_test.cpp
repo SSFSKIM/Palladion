@@ -446,17 +446,40 @@ TEST(Stiff, WhatWasPutIntoAnotherBearsItsLoad) {
   s.bodies.push_back({1, .1, .5f, .2f, 0, {{0, 0, .05f - into}}, {}});
   s.bodies.push_back({2, .1, .5f, .2f, 0, {{1, 0, .05f - into}}, {}});
   s.steps = 30;
-  const auto plan = stiff_plan(s, [](std::uint32_t) {
+  for (const float push : {100.f, 300.f}) {
+    const auto plan = stiff_plan(s, [&](std::uint32_t) {
+      StiffGiven g;
+      for (const std::uint32_t i : {1u, 2u}) {
+        StiffLed l;
+        l.body = i, l.push = {0, 0, -push};
+        g.led.push_back(l);
+      }
+      return g;
+    });
+    for (const auto& m : all_of(*plan, *d))
+      for (std::size_t i = 1; i < m.size(); ++i) EXPECT_NEAR(m[i].at[2], .05f, 5e-4f) << i << " under " << push;
+  }
+}
+
+// A push does as much as it is long, to the small step, whatever the next one is and however short the steps get by what others do meanwhile.
+TEST(Stiff, APushDoesAllThatItDoes) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.shapes.push_back(ball(.05f));
+  s.bodies.push_back({1, 1, .5f, .2f, 0, {{0, 0, 40}}, {}});
+  s.bodies.push_back({1, 1, .5f, .2f, 0, {{1, 0, .4f}}, {{0, 0, -30}, {}}});
+  s.steps = 4;
+  const auto plan = stiff_plan(s, [](std::uint32_t n) {
     StiffGiven g;
-    for (const std::uint32_t i : {1u, 2u}) {
-      StiffLed l;
-      l.body = i, l.push = {0, 0, -100};
-      g.led.push_back(l);
-    }
+    g.gravity = {0, 0, 0};
+    StiffLed l;
+    l.body = 1, l.push = {n == 1 ? 600.f : n == 2 ? -600.f : 0.f, 0, 0};
+    if (n == 1 || n == 2) g.led.push_back(l);
     return g;
   });
-  for (const auto& m : all_of(*plan, *d))
-    for (std::size_t i = 1; i < m.size(); ++i) EXPECT_NEAR(m[i].at[2], .05f, 5e-4f) << i;
+  const auto at = all_of(*plan, *d);
+  EXPECT_NEAR(at.back()[1].speed[0], 0, 1e-3);
+  EXPECT_NEAR(at.back()[1].at[0], 600 * float(double(s.step) * double(s.step)), 2e-3);
 }
 
 double far_apart(const std::array<float, 3>& a, const std::array<float, 3>& b) { return std::hypot(double(a[0]) - b[0], double(a[1]) - b[1], double(a[2]) - b[2]); }

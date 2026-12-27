@@ -149,10 +149,11 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     const uint i = inRows(id2);
     if (i >= min(G.count[7], G.maxHits) || halted()) return;
     Touch t = list()[i];
-    const Motion a = G.bodies[t.a], b = G.bodies[t.b];
+    Motion a = G.bodies[t.a], b = G.bodies[t.b];
     const bool fa = free(t.a), fb = free(t.b), ra = fa && a.quiet >= kRest, rb = fb && b.quiet >= kRest;
     const bool idleA = ra || (!fa && all(of(a.v) == 0) && all(of(a.w) == 0)), idleB = rb || (!fb && all(of(b.v) == 0) && all(of(b.w) == 0));
     if (idleA && idleB) return;
+    const float before = max(max(a.step, b.step), G.dt), lastA = caughtUp(a), lastB = caughtUp(b);
     Body ba = G.body[t.a], bb = G.body[t.b];
     if (!fa) ba.im = 0, ba.ii = to(0);
     if (!fb) bb.im = 0, bb.ii = to(0);
@@ -214,12 +215,12 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     // That depth is let be less and less while they bear next to nothing by it, and so they part slowly. Those that were put there show by being
     // deeper than they came in their last small step, which was a longer one where this is tried again in shorter ones.
     const bool fresh = t.held < 0;
-    const float came = -vn * max(max(a.step, b.step), h);
-    if (fresh) t.over = deep > kJust * r + 1.5 * max(came, 0) + .1 * length(v) * max(max(a.step, b.step), h) ? deep : -max(deep, 0);
+    const float came = -vn * before;
+    if (fresh) t.over = deep > kJust * r + 1.5 * max(came, 0) + .1 * length(v) * before ? deep : -max(deep, 0);
     const bool put = t.over > 0;
     float from = min(abs(t.over), max(deep, 0));
     if (!fresh) {
-        const float bears = kLift / (min(full, put ? low * full / max(max(a.into, b.into), low) : full) * (ya + yb));
+        const float bears = kLift / ((put ? full * min(low / max(max(a.into, b.into), low), 1) : full) * (ya + yb));
         from = max(from - min(kPart * h, max(bears - (deep - from), 0)), 0);
         from = max(from, min(from + max(came - kGive * r, 0), deep));  // nor does it cost them what is more than that in one step
     }
@@ -237,9 +238,9 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     }
     // The push grows with its own size, so that a load of any weight stands; it hangs on where things are and on nothing else.
     float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20));
-    // Those that were put into each other may be hundreds at once. They push the softer the more they are, so that no steps get shorter by
-    // them; how many is known a step later, and in their first one they do nothing.
-    const float own_a = full * soft * ya * (1 + kGrip), own_b = full * soft * yb * (1 + kGrip), Ta = max(a.into, own_a), Tb = max(b.into, own_b);
+    // Those that were put into each other may be hundreds at once. They begin the softer the more they are, so that no steps get shorter by
+    // them unless they are pressed on; how many is known a step later, and in their first one they do nothing.
+    const float own_a = full * ya * (1 + kGrip), own_b = full * yb * (1 + kGrip), Ta = max(a.into, own_a), Tb = max(b.into, own_b);
     const float base = full * (into ? min(low / max(fa ? Ta : 0, fb ? Tb : 0), 1) : 1);
     if (into) {  // as others part they get stiffer, and what is in their spring gets no more by that
         if (depth > 0 && t.base > 0 && base > t.base) depth = depthOf(t.base / base, depth / kGive) * kGive, d = depth * r, t.over = max(deep - d, 1e-30), soft = exp(min(depth / kGive, 20));
@@ -264,13 +265,13 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
         t.held = knocks > 0 && !into ? 0 : 1, t.back = 2 + max(e * e, .004), t.rub = to(0);
     }
     t.held = min(t.held + h / kSettle, 1);
-    const float lies = t.held * t.held, S = max(a.S, into ? min(Ta, low) : Sa) + max(b.S, into ? min(Tb, low) : Sb), w = sqrt(S), tau = fresh ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
+    const float lies = t.held * t.held, S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = fresh ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
     float f = base * r * kGive * (soft - 1), loses = lies;
     if (t.back < 2 && vn < -.05) t.back += 2;  // pushed in anew
     if (t.back >= 2) {  // they turn round once it has taken their speed, which may be within the step
         // By itself, or by all that pushes the two, which is known of the last step.
-        const float3 gain = of(a.gain) + cross(rows(pa.r, of(a.twirl)), ca) - of(b.gain) - cross(rows(pb.r, of(b.twirl)), cb);
-        const float turns = vn < 0 ? -vn / (max(f * (ya + yb), dot(gain, n)) * h) : 0;
+        const float3 gain = (of(a.gain) + cross(rows(pa.r, of(a.twirl)), ca)) * lastA - (of(b.gain) + cross(rows(pb.r, of(b.twirl)), cb)) * lastB;
+        const float turns = vn < 0 ? -vn / max(f * (ya * lastA + yb * lastB), dot(gain, n)) : 0;
         if (turns < 1) {
             t.back -= 2;
             const float keeps = lerp(t.back, 1, lies), away = keeps < 1 ? (depth - depthOf(keeps, depth / kGive) * kGive) * r : 0;

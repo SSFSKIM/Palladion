@@ -169,11 +169,12 @@ at an end has a slack tie from end to end beside it, so that a heavy ball doesn'
 **Breaking makes no speed** (found 2026-12-27, when a ball at 6 m/s made pieces of a tower fly at 260). A touch is a spring, so one that begins deep in the other begins loaded, and hundreds at once threw apart
 what had just come loose. So *every touch pushes from as deep on as it was when it began*: the way to there cost its bodies nothing, whether they came or were put there. That depth is then let be less at .1 m/s, and only while the
 touch bears next to nothing of itself (`kLift`), so what can part does so slowly and what can't, a support with a load that was put a tenth of a millimetre in, bears its load where it is.
-Those that begin deeper than their bodies came in the last small step were *put there*: as they may be hundreds at once, they push the softer the more they are (`Motion.into`), do nothing in their first step, and get no more
-energy as others part and they get stiffer (`Touch.base`). No small step gets shorter by them.
+Those that begin deeper than their bodies came in the last small step were *put there*: as they may be hundreds at once, they begin the softer the more they are (`Motion.into`), do nothing in their first step, and get no more
+energy as others part and they get stiffer (`Touch.base`). No small step gets shorter by them until something presses on them: how stiff they get by that isn't held down, or a heavy load would sink through.
 **A knock turns the spring, not the push.** As two that knock turn round, their spring keeps the share of what is in it that leaves the stuff's share of the speed (`depthOf`), and pushes from there on without a loss. When they
 turn is known by all that pushed the two in the last small step (`Motion.gain`), and in that step the push is what still takes their speed: by itself each of a box's many places thought that it had to do it alone, and the box hopped.
-Speeds live between the small steps, so where the steps get shorter or longer a push lasts from the middle of the last to the middle of this one; without that a knock whose period was done again gave back 15 % more or less.
+Speeds live between the small steps. Where these get shorter or longer, or the scene pushes otherwise, the last step is first ended by what pushed then (`caughtUp`); without that a knock whose period was done again gave back 15 % more or less,
+and a push lost its last half step.
 Two ways that failed, so that nobody tries them again: to work on speeds instead of springs where something was put in (a load sinks through), and to share the last push of a knock by how stiff each place is (a box came back faster than it fell).
 Three things that made pieces reach into each other where they don't: an edge of a crooked piece is walked in chords that stay by it (they reached out of the body); the sign of a distance beside a sliver, as
 every cut leaves some, is taken from the solid angle of the whole skin, as a sliver's own normal is a rounding; what hangs together by joints that are no glue and begins inside of each other, a rope's end in the ball that it carries, never touches.
