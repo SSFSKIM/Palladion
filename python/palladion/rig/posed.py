@@ -201,6 +201,10 @@ class Posable(Mobject):
         stands = self._starts(poses)
         return stands if any(abs(v - start.get(c, self._at_rest(c))) > 1e-9 for c, v in stands.items()) else None
 
+    def _by_where(self, poses) -> bool:
+        """Whether what these come to goes by where it stands when they do, more than by their goals."""
+        return False
+
     def _ways_through(self, keys: Mapping[float, Pose], start: Pose, **how) -> dict:
         """Each control's way through the poses at their seconds (`pose.act`)."""
         return act(keys, start, **how)

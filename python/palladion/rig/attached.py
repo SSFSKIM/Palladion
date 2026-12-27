@@ -44,6 +44,10 @@ class Carrier:
     def _itself(self) -> "Carrier":
         return self
 
+    def _puts(self, hand: str) -> bool:
+        """It is no hand (`holding.Hands._puts`)."""
+        return False
+
     def _at_hand(self, hand: str) -> None:
         """What tells where it is has to be there when the timeline is compiled."""
         if (got := self.part()) is not None and not hasattr(got[0], "_keeps"):  # a drawn figure has all its places
