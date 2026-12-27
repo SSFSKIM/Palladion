@@ -102,13 +102,15 @@ FilmOut film(VSOut i, bool front, uint coverage, bool keeps) {
 #ifdef VIEW_GLASS
     // They are blended into the coded colours of what is opaque. A pixel that shows the background, whose light is of the
     // other kind, has its films in its list.
+    // Whose the opaque surface is lies in what is drawn to here: a film shows on all that it touches.
     const float z = depthAt(dp, float2(p) + 0.5);
     const float near = touching(z, dp.slope);
     uint m = 0u;
     bool listed = false;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-        if ((coverage >> s & 1u) != 0u && inFrontOfOpaque(sampleDepthAt(z, dp.slope, s), near, i.draw, p, int(s))) m |= 1u << s;
-        if (loadMS(gScene.opaqueDepth, p, int(s)) == 0.0) listed = true;
+        const float behind = loadMS(gScene.opaqueDepth, p, int(s));
+        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) + near >= behind) m |= 1u << s;
+        if (behind == 0.0) listed = true;
     }
 #else
     const uint m = buildMask(p, i.draw, coverage, dp);
