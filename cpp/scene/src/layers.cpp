@@ -658,7 +658,7 @@ double LayerRule::choose(std::size_t& at, std::size_t& run, const Scene& sc, std
       items.push_back({0, kNever, run, run});
     } else if (s.kind == Step::Run) {
       const Found& r = memo_.runs[run++];
-      items.push_back({r.worth, keep_[first] ? layer : kNever, first, run});
+      items.push_back({r.worth, keep_[first] ? layer * double(many_[first]) : kNever, first, run});
     } else if (const Does what = does(s.group, sc, frame); what == Does::Nothing) {
       ++open;
     } else {
@@ -734,7 +734,8 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     if (r.draws.empty()) r.draws = lay(nodes, space, widths(space, in_view), *step, sc, false).draws;
     if (r.grown != grown) r.grown = grown, r.worth = LayerPictures::worth(r.draws, grown);
   }
-  // One that can't be kept after all is known once its pictures are made: the others are chosen again without it.
+  // One that can't be kept after all is known once its pictures are made, as is how many it is: then all are chosen again.
+  // What a frame before knew of that isn't used, though it would choose the same.
   const auto keeps = [&](std::size_t k) {
     Found& r = runs[k];
     if (!r.pictures) {
@@ -748,10 +749,10 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
       r.pictures = made_for(key, nodes, space, widths(space, space == e_.view_group || e_.nodes[space].in_view), *step, sc, frame, {r.around, r.whole, false}, check);
       now_.push_back({key, r.pictures});
     }
-    if (r.pictures->contents.size() > 1 && r.worth < 2 * least_ / 3 * double(r.pictures->contents.size())) return false;
     // By what the frame's draw shows, which of one colour is its alpha's (make_soft_picture).
     return drawn_.empty() || std::ranges::none_of(r.pictures->paints, [&](const SoftPaint& p) { return std::ranges::find(drawn_, p.picture->content->hash) != drawn_.end(); });
   };
+  many_.assign(runs.size(), 1);
   for (bool again = true; again;) {
     again = false;
     keep_ = may;
@@ -762,6 +763,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     if (worth < least_ || drawn <= takes) return nullptr;  // a frame that takes little is drawn as exactly as it can be
     for (std::size_t k = 0; k < runs.size(); ++k)
       if (keep_[k] && !keeps(k)) may[k] = 0, again = true;
+      else if (keep_[k] && runs[k].pictures->contents.size() > many_[k]) many_[k] = runs[k].pictures->contents.size(), again = true;
   }
   for (std::size_t k = 0; k < runs.size(); ++k) {
     if (!keep_[k]) continue;

@@ -275,6 +275,7 @@ class LayerRule {
   std::vector<Widens> widens_;
   Memo memo_;
   std::vector<char> keep_;        // by run
+  std::vector<std::size_t> many_;  // likewise: how many pictures it is, as far as this frame has asked
   std::vector<Standing> stands_;  // of the list that find_runs has
   std::vector<std::uint16_t> resident_kinds_;  // kind_of_resident's, one above each; 0: not asked yet
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
