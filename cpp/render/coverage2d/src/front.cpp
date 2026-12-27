@@ -65,11 +65,12 @@ struct PackPush {
 static_assert(sizeof(PackPush) == PackLayout::size && offsetof(PackPush, first) == PackLayout::offset::first);
 using SoftLayout = bin::shaders::push::coverage2d_soft::g;
 struct SoftPush {
-  uint64_t pixels, tiles, mid, out, report;
-  U width, height, colour, pad = 0;
-  std::array<U, ir::kSoftTaps + 1> weights;
+  uint64_t pixels, tiles, from, to;
+  U width, height, at_x, at_y, across, how;
+  std::array<U, kMostTaps> taps;
+  U pad = 0;
 };
-static_assert(sizeof(SoftPush) == SoftLayout::size && offsetof(SoftPush, weights) == SoftLayout::offset::weights);
+static_assert(sizeof(SoftPush) == SoftLayout::size && offsetof(SoftPush, taps) == SoftLayout::offset::taps);
 constexpr U kPatternWords = 65, kConstantWords = C_WORDS + kPatternWords;  // P6's sample pattern behind the constants
 
 struct Operand {
@@ -82,7 +83,7 @@ enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinP
                   FoldTiles = kKernels, FoldDeep, CoverDraws, CoverPixels, CoverDeep, LayTiles, Edged, EdgedComplex, Few, Many, ManyComplex, DrawnPaint, DrawnComplex, Lit, Brush, Values, PicturePlaces,
                   FoldAny, RunsDraws, RunsCount, RunsRows, RunsPlace, kAllKernels,
                   PackLayer = kAllKernels, GatherReport,
-                  SoftAlong = kAllKernels + 1, SoftAcross };  // of blurred pictures, after the report's; a layer's node's and that of several pictures, their last pipelines
+                  SoftAlong = kAllKernels + 1, SoftAcross, SoftFirst, SoftSecond };  // of blurred pictures, after the report's; a layer's node's and that of several pictures, their last pipelines
 // Of the cards' node, after P6's: the pack pass, that of a drawing in strips, and P6's three for drawings on planes.
 enum CardKernel : U { CardPack = kKernels, CardStrips, CardLight, kCardKernels = CardLight + 3 };
 struct Stage {
@@ -609,11 +610,11 @@ SoftOf soft_pictures(const void* frame, std::span<const Node* const> nodes) {
 std::vector<CardSlots> soft_places(const SoftOf& of) {
   std::vector<CardSlots> out(of.all.size() + 1);
   for (size_t i = 0; i < of.all.size(); ++i) {
-    const CellsJob& job = of.all[i]->of->job;
-    CardSlots own = picture_slots(of.all[i]->upload);
-    own[layer_slot(LayerPixels, true)] = drawn_tiles(of.all[i]->upload) * kTilePixels;
-    own[layer_slot(LayerTiles, true)] = regions::overlay_tile_bytes(job.width, job.height);
-    own[layer_slot(HalfBlurred, true)] = uint64_t(job.width) * job.height * (job.mean.colour ? 8 : 4);
+    const DrawnSoft::Picture& p = *of.all[i];
+    CardSlots own = picture_slots(p.upload);
+    own[layer_slot(LayerPixels, true)] = drawn_tiles(p.upload) * kTilePixels;
+    own[layer_slot(LayerTiles, true)] = regions::overlay_tile_bytes(p.width, p.height);
+    for (const auto& made : p.made) own[layer_slot(HalfBlurred, true)] += half_blurred_bytes(made.of->job);
     for (U k = 0; k < kCardSlots; ++k) out[i + 1][k] = out[i][k] + (k == Found ? own[k] : (own[k] + 255) & ~uint64_t(255));
   }
   return out;
@@ -662,7 +663,7 @@ struct Drawing {
   uint64_t tile = 0;   // of a picture among several: the first of its tiles in the overlay
   const DrawnCard* plane = nullptr;  // Several::One's
   bool light = false;
-  const CellsJob* soft = nullptr;  // it is a blurred picture
+  const DrawnSoft::Picture* soft = nullptr;  // what blurred pictures are made of
 };
 const Upload& upload(const void* frame, std::span<const Node* const> nodes);
 Drawing drawing(const void* frame, std::span<const Node* const> nodes, U width, U height) {
@@ -688,7 +689,7 @@ std::vector<Drawing> drawings(const void* frame, std::span<const Node* const> no
     const auto places = soft_places(of);
     for (size_t i = 0; i < of.all.size(); ++i) {
       const DrawnSoft::Picture& p = *of.all[i];
-      out.push_back({p.upload, p.of->job.width, p.of->job.height, nullptr, places[i], p.first, 0, 0, nullptr, false, &p.of->job});
+      out.push_back({p.upload, p.width, p.height, nullptr, places[i], 0, 0, 0, nullptr, false, &p});
     }
     return out;
   }
@@ -704,6 +705,29 @@ std::vector<Drawing> drawings(const void* frame, std::span<const Node* const> no
     out.push_back({*one.upload, LAYER_TILE * one.place->drawn_across, LAYER_TILE * one.place->drawn_down, one.place, places[i], one.first, one.words, 0, one.plane, one.light});
   }
   return out;
+}
+
+// The same of a node of several, once for all of its passes, which one thread records.
+std::shared_ptr<const std::vector<Drawing>> drawings_once(const void* frame, std::span<const Node* const> nodes, const Sizes& sizes, U width, U height) {
+  const std::string_view kind = nodes.front()->kind->id;
+  if (kind != kLayersKind && kind != kSoftKind && kind != kCardsKind && kind != kPartsKind) return std::make_shared<const std::vector<Drawing>>(drawings(frame, nodes, sizes, width, height));
+  struct Last {
+    uint64_t frame = 0;
+    const void* owner = nullptr;
+    std::string kind;
+    ir::Hash name;
+    std::shared_ptr<const std::vector<Drawing>> all;
+  };
+  thread_local Last last;  // it points into its frame's data, and is read for that frame alone
+  const auto& ctx = regions::FrameContext::from(frame);
+  const uint64_t serial = frame_data(ctx).serial();
+  const void* owner = kind == kCardsKind ? static_cast<const void*>(&drawn_cards(frame)) : kind == kPartsKind && ctx.producers.parts ? static_cast<const void*>(&*ctx.producers.parts) : nullptr;
+  const ir::Hash& name = nodes.front()->params[0].hash;
+  if (last.frame != serial || last.owner != owner || last.kind != kind || !(last.name == name)) {
+    last.frame = 0, last.all = std::make_shared<const std::vector<Drawing>>(drawings(frame, nodes, sizes, width, height));
+    last.frame = serial, last.owner = owner, last.kind = kind, last.name = name;
+  }
+  return last.all;
 }
 
 const Upload& upload(const void* frame, std::span<const Node* const> nodes) {
@@ -773,7 +797,8 @@ std::vector<U> strip_words(const DrawnCard& c, const Drawing* own) {
 void cpu(const CpuContext& c) {
   static const auto pattern = bin::fine_pattern();
   static_assert(sizeof pattern == 4 * kPatternWords);
-  const auto all = drawings(c.frame, c.nodes, c.sizes, 0, 0);
+  const auto kept = drawings_once(c.frame, c.nodes, c.sizes, 0, 0);
+  const std::vector<Drawing>& all = *kept;
   for (const Drawing& d : all) {
     const Upload& u = d.upload;
     const auto to = [&](U slot) { return c.stream[slot].data() + (slot < kCardSlots ? d.at[slot] : 0); };
@@ -857,17 +882,35 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
 void record_soft(RecordContext& c, const std::vector<Drawing>& all) {
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  const bool along = c.tmpl.name == kSoftAlong;
+  const bool first = c.tmpl.name == kSoftAlong;
   for (const Drawing& d : all) {
     const auto at = [&](size_t use, uint64_t own) { return e->address(c.uses[use][0]) + own; };
     const auto slot = [&](LayerSlot s) { return d.at[layer_slot(s, true)]; };
-    SoftPush p{};
-    if (along) p.pixels = at(0, slot(LayerPixels)), p.tiles = at(1, slot(LayerTiles)), p.mid = at(2, slot(HalfBlurred)), p.report = at(3, d.at[Report]);
-    else p.mid = at(0, slot(HalfBlurred)), p.out = at(1, d.out);
-    p.width = d.width, p.height = d.height, p.colour = d.soft->mean.colour;
-    for (const Tap& t : along ? d.soft->along : d.soft->across) p.weights[size_t(std::abs(along ? t.x : t.y))] = t.weight;
-    if (along) e->dispatch(c.pipelines[SoftAlong], &p, sizeof p, (d.width + 63) / 64, d.height);
-    else e->dispatch(c.pipelines[SoftAcross], &p, sizeof p, (d.width + 1) / 2, (d.height + 31) / 32);
+    uint64_t mid = slot(HalfBlurred);
+    for (const auto& made : d.soft->made) {
+      const CellsJob& job = made.of->job;
+      SoftPush p{};
+      if (first) p.pixels = at(0, slot(LayerPixels)), p.tiles = at(1, slot(LayerTiles)), p.to = at(2, mid), p.from = at(3, d.at[Report]);
+      else p.from = at(0, mid), p.to = at(1, made.first);
+      mid += half_blurred_bytes(job);
+      p.width = job.width, p.height = job.height, p.across = d.width, p.how = job.mean.colour ? SOFT_COLOUR : 0;
+      if (job.drawn) p.at_x = job.drawn->from[0], p.at_y = job.drawn->from[1], p.how |= job.drawn->halved ? SOFT_HALVED : 0;
+      // The one that `blurred` does first; where there is none, the cell alone.
+      const std::vector<Tap>& taps = first == job.along.empty() ? job.across : job.along;
+      if (job.kept) {
+        for (const Tap& t : taps) p.taps[size_t(std::abs(first ? t.x : t.y))] = t.weight;
+        if (first) e->dispatch(c.pipelines[SoftAlong], &p, sizeof p, (job.width + 63) / 64, job.height);
+        else e->dispatch(c.pipelines[SoftAcross], &p, sizeof p, (job.width + 1) / 2, (job.height + 31) / 32);
+      } else {
+        p.taps[0] = 65536;
+        U n = 0;
+        for (const Tap& t : taps)
+          if (!t.x && !t.y) p.taps[0] = t.weight;
+          else if (t.y > 0 || (!t.y && t.x > 0)) p.taps[++n] = SOFT_TAP(t.x, t.y, t.weight);
+        p.how |= n << SOFT_TAPS;
+        e->dispatch(c.pipelines[first ? SoftFirst : SoftSecond], &p, sizeof p, (job.width + 7) / 8, (job.height + 7) / 8);
+      }
+    }
   }
   e->end();
 }
@@ -879,7 +922,8 @@ void record(RecordContext& c, const Options& o) {
     c.list.copy(c.pass, 0, 0, several ? c.sizes.slots.at(Found) : 4 * K_WORDS);
     return;
   }
-  const auto all = drawings(c.frame, c.nodes, c.sizes, c.width, c.height);
+  const auto kept = drawings_once(c.frame, c.nodes, c.sizes, c.width, c.height);
+  const std::vector<Drawing>& all = *kept;
   if (c.tmpl.name == kReportPass) {
     gpu::PassEncoder* e = c.open();
     if (!e) return;
@@ -1127,8 +1171,8 @@ Implementation front(Implementation i, const Options& o, bool folds, What what) 
   }
   if (what == What::Soft) {
     i.exec.modules.push_back(bin::shaders::coverage2d_soft());
-    for (const char* e : {"softAlong", "softAcross"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_soft(), e, "coverage2d." + std::string(e)});
-    if (i.exec.pipelines.size() != SoftAcross + 1) throw std::logic_error("coverage2d: the blurred pictures' kernels");
+    for (const char* e : {"softAlong", "softAcross", "softFirst", "softSecond"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_soft(), e, "coverage2d." + std::string(e)});
+    if (i.exec.pipelines.size() != SoftSecond + 1) throw std::logic_error("coverage2d: the blurred pictures' kernels");
   }
   i.exec.plan = [o, folds, what](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, folds, what); };
   if (what == What::Cards) i.exec.fits = fits_cards, i.exec.sizes = card_sizes, i.exec.outputs = card_outputs;

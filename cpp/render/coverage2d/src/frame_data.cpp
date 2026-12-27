@@ -310,6 +310,11 @@ const Overlay* FrameData::finished(const ir::Hash& step) const {
 
 size_t FrameData::steps() const { return slots_.size(); }
 
+uint64_t FrameData::next_serial() {
+  static std::atomic<uint64_t> next{0};
+  return ++next;
+}
+
 size_t FrameData::bytes() const {
   size_t n = sizeof(FrameData);
   for (const auto* all : {&slots_, &picture_slots_})

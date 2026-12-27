@@ -601,7 +601,7 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
     arm.resident = arm.soft = true;
     Bench bench(*d, arm);
     Differences diff;
-    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0;
+    size_t frames = 0, pictures = 0, colours = 0, alphas = 0, inside = 0, narrow = 0, shared = 0, halved = 0;
     for (const Input& in : made())
       if (std::ranges::any_of(in.frame->overlay, [](const auto& o) { return o && std::ranges::any_of(o->draws, [](const auto& x) { return scene::needs_pictures(*x); }); }))
         bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
@@ -609,14 +609,22 @@ TEST(CoverageCompose, TheBlurredPicturesDrawnHereAreTheCpus) {
           if (const auto& soft = f.data->soft()) {
             ++frames, pictures += soft->pictures().size();
             for (const auto& m : soft->makers()) inside += m.reads ? m.pictures.size() : 0;
-            for (const auto& p : soft->pictures()) ++(p.of->job.mean.colour ? colours : alphas);
+            for (const auto& p : soft->pictures())
+              for (const auto& made : p.made) {
+                const CellsJob& job = made.of->job;
+                ++(job.mean.colour ? colours : alphas), narrow += !job.kept, shared += p.made.size() > 1, halved += job.drawn && job.drawn->halved;
+              }
           }
         });
-    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " painted by others\n";
+    std::cout << pictures << " pictures in " << frames << " frames, " << colours << " in colour, " << inside << " painted by others, " << narrow << " on the frame's pixels, " << shared << " that share a drawing, "
+              << halved << " of means of its cells\n";
     EXPECT_GT(frames, 20u);
     EXPECT_GT(colours, 20u);
     EXPECT_GT(alphas, 20u);
     EXPECT_GT(inside, 5u);
+    EXPECT_GT(narrow, 20u);
+    EXPECT_GT(shared, 20u);
+    EXPECT_GT(halved, 5u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
   }
   EXPECT_TRUE(tk::noErrors(*d));

@@ -39,9 +39,6 @@ AlphaMap::AlphaMap(uint32_t width, uint32_t height, std::span<const std::array<d
       for (uint32_t x = block(b[0], to.columns); x <= block(b[2], to.columns); ++x) to.blocks[size_t(y) * to.columns + x] = kSeen | kClear;
   }
   finish();
-  // Nor is it known that a block holds something.
-  for (Level& l : levels_)
-    for (uint8_t& b : l.blocks) b &= uint8_t(~kAllSeen);
 }
 uint8_t AlphaMap::in(double x0, double y0, double x1, double y1) const {
   const auto within = [](double v, uint32_t side) { return uint32_t(std::clamp(std::floor(v), 0., double(side - 1))); };
@@ -186,9 +183,12 @@ void tell_grown(const Paint& p, std::span<const PlacedPicture> at, Teller& to) {
     if (most == INFINITY) least = 0;
     const auto step = [&](double wide) { return wide > 0 ? int(std::clamp(sharp + std::floor(2 * std::log2(wide)), 0., double(last))) : 0; };
     const int from = step(least * (1 - 1e-5)), upto = std::min(step(most * (1 + 1e-5)) + 1, last);
-    for (int k = from; k <= upto; ++k)
-      if (steps[size_t(k)](q) != InTile::Nothing) return InTile::Some;
-    return InTile::Nothing;
+    bool some = false, never = true;
+    for (int k = from; k <= upto; ++k) {
+      const InTile is = steps[size_t(k)](q);
+      some = some || is != InTile::Nothing, never = never && is == kNever;
+    }
+    return !some ? InTile::Nothing : never ? kNever : InTile::Some;
   });
 }
 

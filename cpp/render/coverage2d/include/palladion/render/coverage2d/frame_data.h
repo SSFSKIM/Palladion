@@ -143,6 +143,8 @@ class FrameData {
   // The description that the steps are of. What is fixed over a finish (scene::Finish::fixed) is the last of them.
   const std::shared_ptr<const scene::FrameDescription>& drawn() const { return layers_ ? layers_->drawn : all_ ? all_ : frame_; }
   LightSteps light_steps() const { return light_; }
+  // Another number for every one that is made in this process.
+  uint64_t serial() const { return serial_; }
   // The pictures that the frame reads from resident memory; null: none.
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
   // The blurred pictures that the frame draws for itself; null: none.
@@ -169,6 +171,8 @@ class FrameData {
   // By picture that lies in the device's memory where: in a range of that set, or, numbered from its size on, of the product
   // of one of drawn_soft_'s nodes.
   ResidentPlaces resident_;
+  uint64_t serial_ = next_serial();
+  static uint64_t next_serial();
   std::shared_ptr<const DrawnSoft> drawn_soft_;
   std::vector<PaintsWith> standing_;  // until `settle`
   LightSteps light_ = LightSteps::Cpu;

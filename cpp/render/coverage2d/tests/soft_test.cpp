@@ -460,11 +460,51 @@ TEST(Soft, OfABlurThatGrowsLittleIsMade) {
     for (const PlacedPicture& at : placed)
       for (const auto& of : {at.kept, at.narrow})
         if (of) cells += size_t(of->width) * of->height;
-    EXPECT_LT(cells, 300000) << size;
+    EXPECT_LT(cells, 450000) << size;
     EXPECT_LT(placed.size(), 25) << size;
     RecordProperty("cells" + std::to_string(int(size)), int(cells));
     printf("at %g: %zu cells in %zu steps\n", size, cells, placed.size() - 1);
+    // Every step is the card's, and the content is drawn a few times for them all.
+    std::vector<std::shared_ptr<const PictureWords>> all;
+    for (const PlacedPicture& at : placed)
+      for (const auto& of : at.sources())
+        if (of) all.push_back(of);
+    const auto drawn = DrawnSoft::make(all, {}, store, nullptr);
+    ASSERT_TRUE(drawn);
+    size_t made = 0, own = 0;
+    for (const auto& picture : drawn->pictures()) made += picture.made.size(), own += size_t(picture.width) * picture.height;
+    EXPECT_EQ(made, all.size()) << size;
+    EXPECT_LE(drawn->pictures().size(), 6u) << size;
+    EXPECT_LT(own, 2 * cells) << size;
+    printf("  %zu cells in %zu drawings\n", own, drawn->pictures().size());
   }
+}
+
+// The cells of a step are those of a content of its own on them: means of finer ones where it takes those.
+TEST(Soft, WhatIsDrawnForSeveralIsWhatEachWouldDraw) {
+  SoftStore store;
+  Draw2 slab = box(-31.3f, -7.2f, 28.4f, 9.6f);
+  slab.transform = {.8f, .6f, -.6f, .8f, .3f, -.4f};
+  const Draw2 d = soft({slab, box(3.1f, -20.7f, 9.4f, 18.2f, {.2f, .6f, .9f, .7f})}, {1, 1}, {1, 0, 0, 1, 0, 0}, std::nullopt, S::Interpolation::Encoded, false, {{4, .11, .03}, {}});
+  std::vector<PlacedPicture> placed;
+  paint_picture(d, {1, 0, 0, -1, 64, 48}, 128, 96, {}, store, placed);
+  int shared = 0, halved = 0;
+  for (const PlacedPicture& at : placed)
+    for (const auto& of : {at.kept, at.narrow}) {
+      const auto* later = dynamic_cast<const LaterCells*>(of.get());
+      if (!later || !later->job.drawn) continue;
+      CellsJob alone = later->job;
+      alone.drawn.reset();
+      const auto got = store.get(later->job, {}), want = store.get(alone, {});
+      int most = 0;
+      for (uint32_t y = 0; y < got->height; ++y)
+        for (uint32_t x = 0; x < got->width; ++x)
+          for (uint32_t k = 0; k < 4; ++k) most = std::max(most, std::abs(int(got->at(x, y, k)) - int(want->at(x, y, k))));
+      EXPECT_LE(most, 65535 / 255 / 2) << got->width << " x " << got->height;
+      ++shared, halved += later->job.drawn->halved;
+    }
+  EXPECT_GE(shared, 6);
+  EXPECT_GE(halved, 2);
 }
 
 TEST(Soft, SeenFromItsEdgeItIsNothingAndItsInverseAll) {
