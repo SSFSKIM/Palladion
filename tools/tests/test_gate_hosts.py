@@ -1831,9 +1831,9 @@ def test_a_process_another_run_left_refuses_naming_its_file_and_run(world, tmp_p
     checkout, machines, env = world
     run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")  # the checkout exists there
     wt = machines / "main/c1/wt"
-    shutil.copy(shutil.which("sleep"), wt / "palladiond")
-    (wt / "exe").symlink_to(wt / "palladiond")
-    p = subprocess.Popen([str(wt / "palladiond"), "60"], executable=str(wt / "exe"), cwd=wt,  # comm "exe"
+    shutil.copy(shutil.which("sleep"), wt / "pld-scene")
+    (wt / "exe").symlink_to(wt / "pld-scene")
+    p = subprocess.Popen([str(wt / "pld-scene"), "60"], executable=str(wt / "exe"), cwd=wt,  # comm "exe"
                          env={**env, "PALLADION_GATE_RUN_ID": "20261209-000000-wt-dead-1"})
     try:
         r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="run2")
@@ -1841,7 +1841,7 @@ def test_a_process_another_run_left_refuses_naming_its_file_and_run(world, tmp_p
         p.kill()
         p.wait()
     why = nodes(s)[("build", "g")]["reason"]
-    assert f"{p.pid} palladiond (left by gate run 20261209-000000-wt-dead-1; " in why, why
+    assert f"{p.pid} pld-scene (left by gate run 20261209-000000-wt-dead-1; " in why, why
     assert f"that run is dead: end it with `kill {p.pid}`; else wait for it" in why, why
 
 
@@ -1879,7 +1879,17 @@ def on_tag(run_id):
 
 # ------------------------------------------------------------------ daemons the checkout's build runs
 
-SLEEPER = "#include <stdlib.h>\n#include <unistd.h>\nint main(int c, char **v) { sleep(c > 1 ? atoi(v[1]) : 60); return 0; }\n"
+# `<seconds>`, then a program that it starts and keeps, or `work`: it uses a processor.
+SLEEPER = """#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int c, char **v) {
+  if (c > 2 && !strcmp(v[2], "work")) { alarm(atoi(v[1])); for (volatile int i = 0;; ++i) {} }
+  if (c > 2 && !fork()) execl(v[2], v[2], v[1], (char *)0);
+  sleep(c > 1 ? atoi(v[1]) : 60);
+  return 0;
+}
+"""
 
 
 def sleeper(path: Path) -> Path:
@@ -1941,16 +1951,86 @@ def test_a_daemon_the_checkouts_build_runs_is_ended_and_another_checkouts_is_not
     mine = detached(sleeper(root / "build/release/bin/palladiond"), scratch)
     theirs = detached(sleeper(other / "build/release/bin/palladiond"), scratch)
     named = detached(sleeper(root / "build/release/bin/helper"), scratch)  # in the checkout, not a daemon
+    compiler = detached(sleeper(root / "build/release/bin/pld-shaderc"), root)  # whose daemon was killed
     (root / ".pld-sync-commit").write_text("worktree\n")  # a checkout tools/on made
     try:
         time.sleep(0.3)
-        assert gate_mod.daemons_from(root) == {mine.pid: "palladiond build/release/bin/palladiond"}
+        says = {mine.pid: "palladiond build/release/bin/palladiond", compiler.pid: "pld-shaderc build/release/bin/pld-shaderc"}
+        assert gate_mod.daemons_from(root) == says
         ended, kept = gate_mod.reap_here(root, "20261210-000000-wt-abc-1", grace=2)
-        assert ended == [f"{mine.pid} palladiond build/release/bin/palladiond"] and kept == []
-        assert mine.wait(timeout=10) is not None
+        assert sorted(ended) == sorted(f"{pid} {what}" for pid, what in says.items()) and kept == []
+        assert mine.wait(timeout=10) is not None and compiler.wait(timeout=10) is not None
         assert theirs.poll() is None and named.poll() is None  # another checkout's daemon, and no daemon
     finally:
-        for p in (mine, theirs, named):
+        for p in (mine, theirs, named, compiler):
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+
+
+@pytest.mark.skipif(not shutil.which("cc"), reason="the stand-in daemon is built with cc")
+def test_what_a_persons_daemon_keeps_and_what_a_checkout_inside_this_one_runs_are_left(tmp_path):
+    """In a git worktree. The compiler begins during the run, as the daemon needs one."""
+    g = gate_lib()
+    root, inside = tmp_path / "wt", tmp_path / "wt/.claude/worktrees/other"
+    compiler = sleeper(root / "build/release/bin/pld-shaderc")
+    keeps = subprocess.Popen([str(sleeper(root / "build/release/bin/palladiond")), "60", str(compiler)], cwd=tmp_path,
+                             start_new_session=True)
+    nested = detached(sleeper(inside / "build/release/bin/palladiond"), inside)
+    its = []
+    try:
+        time.sleep(0.3)
+        before = {keeps.pid: g.started_at(keeps.pid)}
+        its = [pid for pid, what in g.daemons_from(root).items() if what.startswith("pld-shaderc")]
+        assert len(its) == 1 and g.parent_of(its[0]) == keeps.pid and nested.pid not in g.daemons_from(root)
+        ended, kept = g.reap_here(root, "20261210-000000-wt-abc-1", before, grace=2)
+        assert ended == [] and len(kept) == 1 and keeps.poll() is None and nested.poll() is None
+        os.kill(its[0], 0)
+        keeps.kill()  # which leaves its compiler to nobody
+        keeps.wait()
+        assert [x.split()[0] for x in g.reap_here(root, "20261210-000000-wt-abc-1", before, grace=2)[0]] == [str(its[0])]
+    finally:
+        for pid in its:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        for p in (keeps, nested):
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+
+
+@pytest.mark.skipif(not shutil.which("cc"), reason="the stand-in daemon is built with cc")
+def test_a_run_ends_the_daemons_left_in_its_checkout_where_nothing_else_is_at_work(world, tmp_path):
+    """One that a hand started there, through the user's shared runtime directory, or a stopped run's compiler."""
+    checkout, machines, _ = world
+    run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")  # the checkout exists there
+    wt = machines / "main/c1/wt"
+    left = [detached(sleeper(wt / "build/release/bin" / n), wt) for n in ("palladiond", "pld-shaderc")]
+    at_work = subprocess.Popen(["sleep", "60"], cwd=wt)
+    try:
+        r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="run2")
+        why = nodes(s)[("build", "g")]["reason"]
+        assert f"{at_work.pid} sleep" in why and all(f"{p.pid} " in why for p in left), why
+        at_work.kill()
+        at_work.wait()
+        left += [detached(wt / "build/release/bin" / n, wt) for n in ("palladiond", "pld-shaderc")]
+        r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="run3")
+        assert nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert "main: ended what an earlier run or a hand left in ~/c1/wt: " in r.stdout
+        assert all(p.wait(timeout=10) is not None for p in left)
+        assert all(any(x.startswith(f"{p.pid} ") for x in s["ended"]["main"]) for p in left[2:]), s["ended"]
+        theirs = detached(sleeper(tmp_path / "theirs/palladiond"), wt)  # works here, and is not of this build
+        left.append(theirs)
+        r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="run4")
+        assert f"{theirs.pid} palladiond" in nodes(s)[("build", "g")]["reason"] and theirs.poll() is None
+        theirs.kill()
+        theirs.wait()
+        draws = subprocess.Popen([str(sleeper(wt / "build/release/bin/palladiond")), "60", "work"], cwd=wt, start_new_session=True)
+        left.append(draws)  # for a client in another checkout, which found it
+        r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="run5")
+        assert f"{draws.pid} palladiond" in nodes(s)[("build", "g")]["reason"] and draws.poll() is None
+    finally:
+        for p in (*left, at_work):
             if p.poll() is None:
                 p.kill()
             p.wait()
@@ -2130,11 +2210,15 @@ def test_an_edit_made_while_a_clean_run_goes_reaches_none_of_its_machines(world,
     assert s["dirty"] is False
 
 
-def test_a_resume_of_a_clean_run_refuses_a_moved_head(world, tmp_path):
+def test_a_resume_of_a_clean_run_refuses_a_head_beside_its_own(world, tmp_path):
+    """At one that contains its own it goes on: test_gate_take_over.py."""
     checkout, machines, env = world
+    first = commit_all(checkout, env)
+    write(checkout, "less.txt", "x")
     commit_all(checkout, env)
     r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
     assert nodes(s)[("build", "g")]["status"] == "pass"
+    subprocess.run(["git", "checkout", "-q", first], cwd=checkout, env=env, check=True)
     write(checkout, "more.txt", "x")
     commit_all(checkout, env)
     shutil.copytree(rd, tmp_path / "resumed")
@@ -2250,7 +2334,7 @@ def test_a_posted_run_naming_an_others_machine_posts_the_rest_and_not_its_roles(
     assert ran[("compare", "x")] == ("pass", "cpu") and ran[("build", "lin")] == ("pass", "cpu")
 
 
-def test_a_posted_run_that_failed_is_finished_by_a_resume_at_the_same_commit(world, tmp_path):
+def test_a_posted_run_that_failed_is_finished_by_a_resume(world, tmp_path):
     checkout, machines, env = world
     flag, count = tmp_path / "flag", tmp_path / "count"
     write(checkout, "ci/hosts.toml", HOSTS
@@ -2297,9 +2381,10 @@ run = 'test -f "{flag}"'
     assert r.returncode != 0 and "was not begun by" in r.stderr and not posts
     write(checkout, "new.txt", "x")
     (rd / "posted").touch()
-    commit_all(checkout, env)
-    r, posts = post("--resume", "--run-dir", str(rd))
-    assert r.returncode != 0 and "one run's record names one commit" in r.stderr and not posts
+    head = commit_all(checkout, env)
+    r, posts = post("--resume", "--run-dir", str(rd))  # at another: no line of ci/areas.toml says who reads the new file
+    assert r.returncode == 0 and all(head in c and "state=success" in c for c in posts) and posts, r.stdout + r.stderr
+    assert count.read_text().count("x") == 2
 
 
 def test_a_posted_run_with_its_machine_down_runs_on_the_standby_and_posts_every_context(world, tmp_path):
