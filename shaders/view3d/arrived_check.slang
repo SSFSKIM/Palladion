@@ -1,4 +1,7 @@
 // Fixture only (view3d/tests/arrived_gpu_test.cpp): what arrived.slang says of light that is known everywhere, kept and read again.
+#include "../tier1/half16.slang"
+#include "surfaces.slang"
+#include "../sky/parts.slang"
 #include "arrived.slang"
 struct Said {      // of one axis, all of them off by the most
     float4 cells;  // one cell's area over another's; a way from its cell's square and back; what is seen as bright as 1 all round: matte, gloss

@@ -5,7 +5,7 @@
 // A cell of n x n pixels has one place: of its pixels whose first surface is lit, the one nearest its middle. What a surface's shader or its image
 // says about its own lobe isn't asked: a place that wears a shader has its look's plain gloss.
 #define MOVED_OF (uint*)nullptr
-#include "view3d/traced_walk.slang"
+#include "traced_walk.slang"
 #include "view3d/traced_place.slang"
 
 struct Finds {             // arrived.cpp's Push

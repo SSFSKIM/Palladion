@@ -11,7 +11,7 @@
 // Then all that it was at is kept in its slot and it asks (asked.slang); the next wave of threads takes up those that asked. So a frame's
 // paths are followed in waves, of which a node has a fixed number: in the last one such a surface is of its look's plain colour. The slots are as many
 // as a round of places has pixels, and a node has as many rounds as it needs for its list.
-#include "view3d/traced_walk.slang"
+#include "traced_walk.slang"
 #include "view3d/traced_state.slang"
 
 struct Traced {            // with all of Followed (traced_walk.slang) in it

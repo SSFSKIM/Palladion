@@ -4,6 +4,7 @@
 //
 // Where the places come from is the includer's: a view's cells (traced_arrived.slang), or any list of them. It has traced_walk.slang.
 #pragma once
+#include "sky/parts.slang"
 #include "along.slang"
 #include "arrived.slang"
 
