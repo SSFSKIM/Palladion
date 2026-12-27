@@ -26,7 +26,8 @@ struct CellLight {
 };
 struct Cells {
     uint* marks;      // the lighting's dispatch and its count, 8 words; by place a ticket, or 0; and the marked places
-    CellLight* kept;
+    CellLight* kept;         // or null, for one who only reads
+    CellLight* before[2];    // others of this size that were lit before, or null: what they have isn't lit again
     CellStop* stops;
     uint size;        // places, a power of 2
 };
@@ -57,17 +58,24 @@ CellAt cellAt(uint size, uint what, float3 normal, float3 at, float step, float2
 extension Cells {
     void mark(CellAt c, uint ticket, CellStop s) {
         if (ticket >= kTickets) return;
-        if (kept[c.place[0]].check == c.check || kept[c.place[1]].check == c.check) return;  // it has its light from an earlier turn
+        CellLight had;
+        if (read(c, had)) return;
         for (uint k = 0u; k < 2u; ++k) InterlockedMax(marks[kCellsHead + c.place[k]], ~((c.check >> 23) << 23 | ticket << 1 | k));
         s.check = c.check, s.place = c.place[0], stops[ticket] = s;
     }
     // Of the `place`th that is marked: the Stop that it is lit by.
     CellStop marked(uint place) { return stops[~marks[kCellsHead + place] >> 1 & (kTickets - 1u)]; }
     bool read(CellAt c, out CellLight l) {
-        l = kept[c.place[0]];
-        if (l.check == c.check) return true;
-        l = kept[c.place[1]];
-        return l.check == c.check;
+        l = (CellLight)0;
+        for (uint n = 0u; n < 3u; ++n) {
+            CellLight* from = n == 0u ? kept : before[n - 1u];
+            if (uint64_t(from) == 0u) continue;
+            for (uint k = 0u; k < 2u; ++k) {
+                l = from[c.place[k]];
+                if (l.check == c.check) return true;
+            }
+        }
+        return false;
     }
     // Lists the marked places for the lighting's dispatch of 64 a group.
     void list(uint place) {

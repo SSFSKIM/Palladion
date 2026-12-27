@@ -117,7 +117,8 @@ struct MirrorFrame {
     uint keeps;        // ways and points of lamps by which a cell is lit
     float asks;        // csFirst takes the light of table()->of[0], another view's record of this moment's frame, where what that mirrors turns by no
                        // more than so many times the lobe from one of its places to the next; 0: there is none
-    uint pad0, pad1, pad2;
+    float cellLeast;   // and no smaller than so many times what places lie apart where they are seen
+    uint pad0, pad1;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -150,6 +151,7 @@ struct MirrorTable {
     uint* marks;         // Cells
     CellLight* cells;
     CellStop* stops;
+    CellLight* lit[2];   // the cells of the records of this moment's frame, which this node reads
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
 };
 struct Mirror {
@@ -844,13 +846,17 @@ float3 sentBy(Hit h, float3 from, float3 way, float width, float3 share, uint mo
 // ---- by light that is kept --------------------------------------------------------------------------------------------
 
 Cells cells() {
-    Cells o = { table()->marks, table()->cells, table()->stops, g.frame->cells };
+    Cells o;
+    o.marks = table()->marks, o.kept = table()->cells, o.stops = table()->stops, o.size = g.frame->cells;
+    o.before[0] = table()->lit[0], o.before[1] = table()->lit[1];
     return o;
 }
 static const uint kFirstStops = 2u, kOwnStops = 2u;  // of a ray, that mark cells; what it would meet after them sends what things there do
 // As sentBy, of a lobe that shares its rays with others: what a ray meets is lit by what is kept for the cell it lies in. `kReads`: else
-// it marks the cells alone, by tickets from `ticket` on, `stops` of them, and goes the same ways.
-float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u, uint ticket, uint stops) {
+// it marks the cells alone, by tickets from `ticket` on, `stops` of them, and goes the same ways. `says.sure`: the first thing's cell is there.
+float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, float3 share, uint moment, inout Numbers u, uint ticket, uint stops, out Lights says) {
+    says.tint = 1.0, says.leans = g.frame->widely, says.past = 0.0, says.sure = true;
+    float clear = 0.0;
     const GlintLight seen = glinting();
     float3 light = 0.0, part = h.before;
     const float first = max(share.r, max(share.g, share.b));
@@ -862,6 +868,11 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         Lobe lobe = lobeOf(m.s);
         shapeLobe(lobe, m.s, lobes());
         light += part * m.s.emitted * thrown(h.draw, width);
+        if (kReads && step == 1u) {
+            const float glint = dot(lobe.reflected * lobe.bounces, float3(1));
+            clear = glint / max(glint + dot(lobe.matte, float3(1)), 1e-9) * (1.0 - smoothstep(.02, .15, m.s.width));
+            says.tint = max(m.shown ? m.colour : m.s.diffuse + m.s.f0, .02), says.leans = lerp(g.frame->widely, g.frame->leans, clear);
+        }
         Scattering dull = m.s;
         const float turns = 2.0 * h.far * width * m.bent * g.frame->bent;
         dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * width * width + turns * turns), 1.0);
@@ -872,7 +883,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         int2 p;
         const bool inView = (table()->has & 4u) != 0u && shownAt(m, shown, p);
         if (!inView) {
-            const CellAt at = cellAt(g.frame->cells, nameOf(h.draw, h.instance), m.flat, m.s.position, max(wide, 2.0 * camera()->pixel * gone * float(g.frame->grid)) * g.frame->cellStep, by);
+            const CellAt at = cellAt(g.frame->cells, nameOf(h.draw, h.instance), m.flat, m.s.position, max(wide * g.frame->cellStep, g.frame->cellLeast * camera()->pixel * gone * float(g.frame->grid)), by);
             if (!kReads) {
                 if (step <= stops && any(lobe.matte + mirrors > 0.0)) {
                     CellStop s;
@@ -884,7 +895,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
                 if (!cells().read(at, l)) {  // others hold its places: it sends what things there do
                     float3 unused, comes;
                     sentOn(from, way, way, unused, comes);
-                    light += part * comes;
+                    light += part * comes, says.sure = says.sure && step != 1u;
                     break;
                 }
                 const float3 gets = fromSharedExponent(l.light);
@@ -932,6 +943,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         if (!wayOf(mirrorsOf(m.s, m.flat), m.s, u.next(), to, share, density)) break;
         share *= lobe.bounces * (inView ? 1.0 : shines);
         const Hit next = hitOf(m.from, to, moment, m.s.width);
+        if (step == 1u) says.past = clear * min(next.far, 1e6);
         const float3 left = round * share * next.before;
         const float on = step < min(g.frame->steps, stops) && next.far < 1e6 ? saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) * (inView ? shines : 1.0) : 0.0;
         if (kReads) {
@@ -1074,7 +1086,10 @@ Ray rayFor<let kReads : bool>(Asking v, Mirrors m, uint2 p, uint i, uint ticket,
         hit.before = sum;
     }
 #endif
-    if (g.frame->steps != 0u && hit.far < 1e6) sent = sentFar<kReads>(hit, from, way, v.s.width, share, moment, u, ticket, stops);
+    if (g.frame->steps != 0u && hit.far < 1e6) {
+        Lights says;
+        sent = sentFar<kReads>(hit, from, way, v.s.width, share, moment, u, ticket, stops, says);
+    }
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
     return o;
@@ -1528,7 +1543,14 @@ void csLight(uint3 id : SV_DispatchThreadID) {
             if (o.hit.far >= 1e6) continue;
             u.i = turnOf(p), u.seed = seedOf(g.frame->set, 2u + (id.x - firstOf(own)) + kMost * i), u.pair = 0u;
             Lights its;
-            const float3 sends = sentBy(o.hit, o.from, o.way, v.s.width, o.share * share, o.moment, u, its);
+            float3 sends = 0.0;
+            // What is seen in a lobe as wide as one that places share is lit by what is kept for their rays, where it is.
+            its.sure = false;
+            if (!alone(v.s.width)) {
+                Numbers again = u;
+                sends = sentFar<true>(o.hit, o.from, o.way, v.s.width, o.share * share, o.moment, again, 0u, kFirstStops, its);
+            }
+            if (!its.sure) sends = sentBy(o.hit, o.from, o.way, v.s.width, o.share * share, o.moment, u, its);
             if (n == 0.0) {
                 // Once, where those about it will say the rest; else by several of the rays that met it.
                 tint = its.tint, s.normal |= packHalf2(0.0, 1.0 / max(o.hit.far + its.past, 1e-4)), s.ray |= sayLeans(its.leans);
