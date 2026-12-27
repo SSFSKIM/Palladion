@@ -197,7 +197,10 @@ class Views : public ::testing::TestWithParam<const char*> {
     source->frames = frames(source->maker->blur());
     loop::EngineJob job;
     job.registry = registry, job.preset = preset;
-    job.pipelines = begin_pipelines(*registry, *preset, *device);
+    // Only what these frames ask for: the whole registry's take minutes on a new device.
+    std::string why;
+    job.pipelines = graph::Pipelines::begin(*registry, *device, nullptr, &why, 0, &*preset);
+    ASSERT_TRUE(job.pipelines) << why;
     job.renderEpoch = render_epoch({}, *registry, *device);
     job.spec.id = 1;
     job.spec.streams.push_back({U(source->frames.size()), 0});
@@ -206,11 +209,10 @@ class Views : public ::testing::TestWithParam<const char*> {
     raw.format = {size.width, size.height, {30, 1}};
     out.clear();
     raw.deliver = [&](U, std::span<const std::uint8_t> bytes) { return out.emplace_back(bytes.begin(), bytes.end()), true; };
-    std::string why;
     job.sinks.push_back(media::createLoopRawSink(raw, &why));
     ASSERT_TRUE(job.sinks.back()) << why;
     engine.add(std::move(job));
-    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(600s)) << "the job did not end";
+    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(60s)) << "the job did not end";
     for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
     ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
     if (const char* to = std::getenv("PLD_VIEWS_OUT"))
