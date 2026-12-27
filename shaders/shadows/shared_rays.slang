@@ -11,11 +11,14 @@
 //   csThrough what is translucent takes of those rays, in the tiles where one of them met any
 //   csNeed    the tiles of 8 x 8 where first rays near by disagree
 //   csRest    the other rays there, and how wide the edges are, by 4 x 4
-//   csEdges   the tiles near an edge; and a second list one step taller, for the pass across that feeds the pass down
+//   csEdges   the tiles near an edge; and a second list one step taller, for the pass across that feeds the pass down; and the
+//             knots about them that want an outline
+//   csFit, csLess   the outlines of what stands before the lamps, fitted to these rays, and what the rays say otherwise (outline.slang)
 //   csAlone   the surfaces that too few neighbours lie on, or whose edge is too narrow to share. It only lists: writing
 //             here would make the answer hang on which thread came first
 //   csOwn     their own rays
-//   csAcross, csDown   the filter
+//   csAcross, csDown   the filter, for what no outline draws whole
+//   csAcrossLess, csDownLess   the shadows by the outlines, and the rays' difference from them over a wider filter
 //
 // A kernel that asks what something translucent takes (GLASS) holds a third more registers in every pixel, whatever that
 // pixel meets, and fewer threads run at once. So those rays have kernels of their own, csThrough and a second csRest and
@@ -30,14 +33,15 @@ import palladion.gpu.push;
 
 struct Push<Lights, Edges> {
     ShadowFrame* frame;
-    uint* tiles;   // five lists of tiles: kTileHead words, their dispatches' arguments first, and then the lists one after
+    uint* tiles;   // five lists of tiles, one of knots, and nearAt's words: kTileHead words, their dispatches' arguments first, and then the lists one after
                    // another. Of a second view the words alone
-    uint* own;     // the surfaces that ask for themselves: kOwnHead words, then two words a surface, from the front those that
+    uint* own;     // in the outlines' passes, and csNeed and csEdges, the outlines; else the surfaces that ask for themselves: kOwnHead words, then two words a surface, from the front those that
                    // ask what is opaque alone and from the back those that ask what is translucent too
+    [MayBeNullIn("csFit csLess")]  // engine.copies, of things that move and have none
     uint* rest;    // of a pixel's other surfaces, by Surface::index: the light
-    [MayBeNullIn("csOwn")]  // of a second view
+    [MayBeNullIn("csOwn csDownLess")]  // of a second view; engine.copies
     uint* spare;   // of the same: the light between the two passes of the filter, and what `width` is of a first; two words each.
-                   // And after those csClear's
+                   // And after those marksAt's words, and csClear's
     uint4* others;  // Surfaces::rest
     // Textures, as a pass has them: to read alone, or to write.
     Lights light;    // the lamps' shares
@@ -90,7 +94,8 @@ bool inList(inout uint group, uint which, uint2 part) {
 float3 edgeAt(int2 b) { return read(edge, b).xyz; }
 void setEdge(int2 b, float3 v) { write(edge, b, float4(v, 0.0)); }
 #ifdef MOVES
-uint* copies() { return (uint*)(uint64_t(g.between.x) | uint64_t(g.between.y) << 32); }
+static uint* sCopies = nullptr;  // of the kernels that write or read `between`, where else it is (copies_in of cpp/render/shadows/src/node.cpp)
+uint* copies() { return sCopies != nullptr ? sCopies : (uint*)(uint64_t(g.between.x) | uint64_t(g.between.y) << 32); }
 #endif
 
 static const uint kNeed = 0u, kEdge = 1u, kNear = 2u, kNeedThrough = 3u, kThrough = 4u;  // the lists, their arguments 4 words each
@@ -98,6 +103,7 @@ uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
 uint2 tilesOf() { return (size() + 7u) / 8u; }
 uint tileList(uint which) { return kTileHead + which * tilesOf().x * tilesOf().y; }
+uint nearAt(uint2 tile) { return tileList(6u) + tile.y * tilesOf().x + tile.x; }  // whether the tile is in kNear, from csEdges on
 
 // Three shares in ten bits each. In the upper two, what csOwn leaves: 0 a surface that shares; else it has asked some lamps
 // for itself (`width` says which), and of those 1 shares on along its row, 2 along its column, 3 with nobody.
@@ -175,8 +181,13 @@ static const uint kSame = 1021u, kDiffer = 1022u, kNone = 1023u;
 uint packSeen(float low, float high) { return low > high ? kNone : high - low > 2e-3 ? kDiffer : min(uint(low * float(kSame - 1u) + .5), kSame - 1u); }
 
 // What the glass on its first ray lets by of each lamp's light, for a surface of a tile where some ray met glass: in `spare`, after the others'.
-uint letsAt(int2 p, uint index) { return 2u * g.frame->room + (index == kFirstSurface ? uint(p.y) * size().x + uint(p.x) : size().x * size().y + index); }
+uint letsAt(int2 p, uint index) { return 2u * g.frame->room + size().x * size().y + (index == kFirstSurface ? uint(p.y) * size().x + uint(p.x) : size().x * size().y + index); }
 float3 letsPast(int2 p, uint index, bool some) { return some && (index == kFirstSurface || roomFor(index)) ? lightOf(g.spare[letsAt(p, index)]) : float3(1.0); }
+
+// What each ray of a pixel's first surface found, where csRest asked: of each lamp four bits whether a ray was asked and four whether it
+// arrived, by their turn; none for a ray that glass let by in part. And from csLess on a bit where outlines draw all of its lamps' light.
+uint marksAt(uint2 p) { return 2u * g.frame->room + p.y * size().x + p.x; }
+static const uint kDrawnBy = 1u << 31;
 
 groupshared uint groupRest, groupThrough;
 static const uint kSeenThrough = 1u << 30;  // in `seen`, of each block of a tile: some first ray of the tile met what is translucent
@@ -227,7 +238,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
     if (at == 0u) groupRest = 0u, groupThrough = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
-        [ForceUnroll] for (uint k = 0; k < 5; ++k) g.tiles[4u * k + 1u] = g.tiles[4u * k + 2u] = 1u;
+        [ForceUnroll] for (uint k = 0; k < 6; ++k) g.tiles[4u * k + 1u] = g.tiles[4u * k + 2u] = 1u;
         g.own[1] = g.own[2] = g.own[kOwnThrough + 1u] = g.own[kOwnThrough + 2u] = 1u;
         g.own[kOwnGiven] = g.frame->list, g.own[kOwnGiven + 1u] = g.frame->room;
     }
@@ -366,12 +377,43 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
 }
 #endif
 
+// The outlines' knots (outline.slang): the lamps that some tile wants one's outline of, a bit each, in a word of its record.
+static const uint kKnots = 5u, kOutlineWords = 16u;  // of the lists; of a record
+uint claimAt(uint2 knot) { return kOutlineWords * kNodeLamps * (knot.y * tilesOf().x + knot.x) + 15u; }
+// The four about a tile near an edge, and whether they are every other one: where all edges are wide their outlines change little.
+static const float kWideEdge = 36.0;  // pixels
+uint2 knotOf(uint2 tile, bool wide, uint k) {
+    const uint2 last = tilesOf() - 1u, step = uint2(k & 1u, k >> 1);
+    return wide ? min((tile & ~1u) + 2u * step, last & ~1u) : min(tile + step, last);
+}
+bool claims(uint2 tile, float3 widths) {
+    const int2 p = min(int2(tile * 8u + 4u), int2(size()) - 1);
+    const uint2 key = g.k.Load(int3(p, 0));
+    bool wide = false;
+    if (key.y >> 28 != 0u) {
+        float2 side;
+        float3 part[2];
+        planeOf(uint2(p), key, side, part);
+        const float3 least = widths * min(part[0] / side.x, part[1] / side.y);
+        wide = all(least >= kWideEdge || widths <= 0.0);
+    }
+    const uint lamps = (widths.x > 0.0 ? 1u : 0u) | (widths.y > 0.0 ? 2u : 0u) | (widths.z > 0.0 ? 4u : 0u);
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) {
+        const uint2 knot = knotOf(tile, wide, k);
+        uint was;
+        InterlockedOr(g.own[claimAt(knot)], lamps, was);
+        if (was == 0u) list(kKnots, knot);
+    }
+    return wide;
+}
+
 // 256 first rays about a tile say which lamps it needs more of.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csNeed(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
+    g.own[claimAt(id.xy)] = 0u;
     for (uint q = 0; q < 4; ++q)  // what csRest finds none in
         if (all(b + int2(q & 1u, q >> 1) <= last)) setEdge(b + int2(q & 1u, q >> 1), 0.0);
     uint3 low = kNone, high = 0u;
@@ -450,11 +492,13 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
             const float3 light0 = lightOf(ownLight(p, s.index));
             const float3 width0 = widthOf(k == 0u ? readBack(width, p) : roomFor(s.index) ? g.spare[2u * s.index + 1u] : 0u);
             float3 light = 1.0, width = 0.0, weight = kUnknown;
+            uint marks = 0u;  // outline.slang's
             const float3 lets = letsPast(p, s.index, some);
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
                 if ((asks >> j & 1u) == 0u) {
                     light[j] = light0[j];
+                    if (light0[j] <= 0.0 || light0[j] >= .999) marks |= (light0[j] > 0.0 ? 255u : 15u) << (8u * j);  // all rays near by found this
                     continue;
                 }
                 Asked o = {};
@@ -465,6 +509,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     const CastLamp l = lampAt(f, j, a);
                     towards(l, then.start(a.pixel), a.lamp, then.normal * sideTo(l, then), far, weight);
                     if (weight > 0.0) o.arrived = weight * (behind ? (light0[j] > 0.0 ? 1.0 : 0.0) : light0[j]), o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
+                    if (weight > 0.0 && (light0[j] <= 0.0 || light0[j] >= .999)) marks |= (light0[j] > 0.0 ? 17u : 1u) << (8u * j);
                 }
 #ifdef GLASS
 #ifdef MOVES
@@ -483,12 +528,18 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                     if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
                 } else
 #endif
-                for (uint t = 1; t < rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
+                for (uint t = 1; t < rays; ++t) {
+                    const float2 before = float2(o.arrived, o.sent);
+                    ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
+                    const float sent = o.sent - before.y, arrived = o.arrived - before.x;
+                    if (sent > 0.0 && (arrived <= 0.0 || arrived >= .999 * sent)) marks |= (arrived > 0.0 ? 17u : 1u) << (8u * j + t);
+                }
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent * lets[j], weight[j] = o.sent / float(rays);
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
             keepLight(p, s.index, packLight(light));
             keepWord(p, s.index, packWidth(weight) | kWeighs);
+            if (k == 0u) g.spare[marksAt(id)] = some ? 0u : marks;
             low = min(low, light), high = max(high, light);
             widths += width, met += select(width > 0.0, float3(1.0), float3(0.0));
         }
@@ -518,14 +569,20 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
     bool here = false, near = false;
+    float3 sum = 0.0, met = 0.0;
     for (int y = -3; y <= 4; ++y)
-        for (int x = -1; x <= 2; ++x)
-            if (any(edgeAt(clamp(b + int2(x, y), 0, last)) > 0.0)) {
+        for (int x = -1; x <= 2; ++x) {
+            const float3 v = edgeAt(clamp(b + int2(x, y), 0, last));
+            if (any(v > 0.0)) {
+                sum += v, met += select(v > 0.0, float3(1.0), float3(0.0));
                 near = true;
                 if (y >= -1 && y <= 2) here = true;
             }
-    if (here) list(kEdge, id.xy);
-    if (near) list(kNear, id.xy);
+        }
+    const bool wide = near && claims(id.xy, sum / max(met, 1.0));
+    if (here) list(kEdge, id.xy, wide ? 1u : 0u);
+    if (near) list(kNear, id.xy, wide ? 1u : 0u);
+    g.tiles[nearAt(id.xy)] = near ? 1u : 0u;
 }
 
 // The edges' width at a pixel: between the four blocks about it, of those that have an edge.
@@ -639,6 +696,7 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     for (int b = 0; b < 9; ++b) marks |= read(seen, clamp((p >> 2) + int2(b % 3, b / 3) - 1, 0, int2(blocks()) - 1));
     const bool some = (read(seen, p >> 2) & kSeenThrough) != 0u;
     const Pixel x = pixelAt(p);
+    if (x.count == 1u && (g.spare[marksAt(id)] & kDrawnBy) != 0u) return;
     for (uint k = 0; k < x.count; ++k) {
         float2 side;
         float3 along[2];
@@ -810,8 +868,8 @@ void gather<let down : bool>(uint group, uint2 lane) {
     if (any(id >= size())) return;
     const int2 p = int2(id), way = down ? int2(0, 1) : int2(1, 0);
     const float3 width = widthNear(p);
-    const bool edge = any(width > 0.0);
     const Pixel x = pixelAt(p);
+    const bool edge = any(width > 0.0) && !(down && x.count == 1u && (g.spare[marksAt(id)] & kDrawnBy) != 0u);
     for (uint k = 0; k < max(x.count, 1u); ++k) {
         const uint index = indexIn(x, k);
         const uint kept = down ? keptBetween(p, index) : keptLight(p, index), goes = kept >> 30;
@@ -850,3 +908,6 @@ void csAcross(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<true>(group.x, lane.xy); }
+#ifndef GLASS
+#include "outline.slang"
+#endif

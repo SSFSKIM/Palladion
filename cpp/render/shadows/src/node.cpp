@@ -34,7 +34,7 @@ constexpr A kTileHead = 128, kOwnHead = 96;                     // bytes
 constexpr U kOwnCount = 3, kOwnRest = 4, kOwnThrough = 16;  // words of the latter
 
 // What a pass uses, by Push's field or the product's component.
-enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Seen, Edge, Report, K, S, More, Others, Scene, Glass, Light, Rest };
+enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Seen, Edge, Outlines, Less, LessAcross, Report, K, S, More, Others, Scene, Glass, Light, Rest };
 struct Used {
   Of what;
   gpu::Access access;
@@ -48,7 +48,14 @@ struct Step {
   bool behind = false;    // it has another kernel for clear glass (below)
   Of part = Of::Between;  // the texture that it has none of, in whose place it is told where a part of it begins (shared_rays.slang)
 };
+constexpr A kOutline = 64;  // bytes, outline.slang's Outline
 constexpr U kList = 1000;
+// Where a step's push has the product of engine.copies, for the kernels of what moves: the field that it has no use for itself.
+A Push::* copies_in(const Step& s) {
+  if (std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) return &Push::between;
+  const std::string_view entry = s.entry;
+  return entry == "csFit" || entry == "csLess" ? &Push::rest : entry == "csDownLess" ? &Push::spare : nullptr;
+}
 using rays::parts::Over;
 Over over_of(const Step& s) { return s.over >= kList ? Over::List : s.over == 8 ? Over::Rows : Over::Whole; }
 const std::vector<Step>& steps() {
@@ -62,15 +69,19 @@ const std::vector<Step>& steps() {
     return std::vector<Step>{
         {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, false, Edge},
         {"through", "csThrough", kList + 16, with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
-        {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}, {Edge, Write}}},
+        {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}, {Edge, Write}, {Outlines, Write}}},
         {"rest", "csRest", kList, rest, false, false, Seen},
         {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
-        {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}},
-        {"alone", "csAlone", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Seen, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
+        {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {K, Read}, {Tiles, ReadWrite}, {Outlines, ReadWrite}}},
+        {"outline", "csFit", kList + 20, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, Write}}), false, false, Seen},
+        {"less", "csLess", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Light, Read}, {Outlines, Read}, {Less, Write}}), false, false, Seen},
+        {"alone", "csAlone", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Seen, Read}, {Spare, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
         {"own", "csOwn", kList, own, false, false, Seen},
         {"own_through", "csOwn", kList + kOwnThrough, own, true, true, Seen},
         {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}}), false, false, Seen},
-        {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen}};
+        {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen},
+        {"less_across", "csAcrossLess", kList + 8, with(keys, {{Tiles, Read, true}, {Less, Read}, {LessAcross, Write}}), false, false, Seen},
+        {"less_down", "csDownLess", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Outlines, Read}, {LessAcross, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen}};
   }();
   return all;
 }
@@ -92,6 +103,7 @@ std::vector<SlotTemplate> slots() {
   };
   return {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"own"}, {"spare"}, texture("between", gpu::Format::R32Uint),
           texture("width", gpu::Format::R32Uint), texture("seen", gpu::Format::R32Uint), texture("edge", gpu::Format::RGBA16Float),
+          {"outlines"}, texture("less", gpu::Format::R32Uint), texture("less_across", gpu::Format::R32Uint),
           {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
 }
 SlotRef slot(Of what) {
@@ -138,7 +150,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     std::vector<UseTemplate> uses;
     const bool sized = !rays::parts::held(pc.device_class);  // by its list
     for (const Used& u : uses_of(s, scenes)) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes && sized ? U(gpu::kStageIndirect) : 0u)});
-    if (copies && std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) uses.push_back({SlotRef::input(kCopies), Read, gpu::kStageCompute});
+    if (copies && copies_in(s)) uses.push_back({SlotRef::input(kCopies), Read, gpu::kStageCompute});
     if (both && (s.glass || k == 0)) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
     rays::parts::tell(f.passes.back(), pc.device_class, over_of(s));
@@ -215,7 +227,7 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
   const A tiles = A((c.width + 7) / 8) * ((c.height + 7) / 8), own = own_room(c), rest = rest_room(c);
   // After what it holds of the pixels' other surfaces, of every surface what glass lets by (shared_rays.slang, letsAt).
   const A lets = behind(*c.nodes[0], c.frame) ? 4 * (A(c.width) * c.height + rest) : 0;
-  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 5 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + lets, 0, 0, 0, 0, kOwnHead};
+  s.slots = {values_room(*c.nodes[0], c.frame), kTileHead + 7 * 4 * tiles, kOwnHead + 8 * own, 8 * rest + 4 * A(c.width) * c.height + lets, 0, 0, 0, 0, tiles * kNodeLamps * kOutline, 0, 0, kOwnHead};
   s.extents.resize(s.slots.size());
   {
     using namespace rays::parts;
@@ -228,6 +240,7 @@ Sizes sizes(const SizeContext& c, const Rays& rays) {
     for (const char* pass : {"own", "own_through"}) say(pass, own / 64, 64 * (kPixel + rays.own * ray));
     say("through", tiles, 64 * (kPixel + ray));
     say("alone", tiles, 64 * kFiltered), say("across", tiles, 64 * kFiltered), say("down", tiles, 64 * kFiltered);
+    say("outline", tiles, 64 * 40 * kFiltered), say("less", tiles, 64 * 2 * kFiltered), say("less_across", tiles, 64 * kFiltered), say("less_down", tiles, 64 * 4 * kFiltered);
   }
   for (const Of quarter : {Of::Seen, Of::Edge}) s.extents[U(quarter)] = {(c.width + 3) / 4, (c.height + 3) / 4};
   if (c.dispatch_limit && tiles > c.dispatch_limit)
@@ -326,6 +339,9 @@ void record(RecordContext& c) {
       case Of::Width: p.width = e->handle(at[0]); break;
       case Of::Seen: p.seen = e->handle(at[0]); break;
       case Of::Edge: p.edge = e->handle(at[0]); break;
+      case Of::Outlines: p.own = e->address(at[0]); break;
+      case Of::Less: (used[u].access == Read ? p.light : p.between) = e->handle(at[0]); break;
+      case Of::LessAcross: p.between = e->handle(at[0]); break;
       case Of::Report: break;
       case Of::K: p.k = e->handle(at[0]); break;
       case Of::S: p.s = e->handle(at[0]); break;
@@ -338,7 +354,7 @@ void record(RecordContext& c) {
     }
   }
   std::size_t more = used.size();
-  if (more < c.uses.size() && !n.inputs.at(kCopies).empty()) p.between = e->address(c.uses[more++][0]);
+  if (A Push::* const at = copies_in(s); at && more < c.uses.size() && !n.inputs.at(kCopies).empty()) p.*at = e->address(c.uses[more++][0]);
   // Of csFirst too, which looks whether anything translucent is on a way.
   if (more < c.uses.size()) p.glass = e->handle(c.uses[more][0]);
   gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
