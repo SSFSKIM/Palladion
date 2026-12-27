@@ -94,7 +94,7 @@ class Asset(Step):
                  "base": None if based_on is None else self._picture_of(owner, based_on)}
         stands = chains.stands(kind, body) if mesh is None and library is None else dict(chains.AS_IT_IS) if library is not None else {}
         if turned is not None:
-            stands["turned"] = chains.number(turned)
+            stands = {k: v for k, v in stands.items() if k != "faced"} | {"turned": chains.number(turned)}  # told, so not sought
         said = {"kind": kind, "body": body, "words": words, "style": style, "front": front, "references": references, "seed": seed, "library": library, **given}
         whole = {**said, "room": [None if v is None else chains.number(v) for v in (width, depth, height)],
                  "size": None if size is None else [chains.number(v) for v in size],

@@ -347,3 +347,8 @@ def test_the_films_own_assets_reach_the_materializer_with_what_this_scene_shows(
     mine, shared = written(home, s)
     assert mine["uses"] == ["kettle"] and shared["scene"] == "cast" and shared["declared"]["by"] == "ward"
     assert {"nurse", "kettle", "kettle/mesh"} <= {r["id"] for r in shared["requests"]}
+
+
+def test_a_turn_that_is_told_is_not_sought(scene):
+    sought, told = (scene.thing(n, "a brass camera", height=.2, **k).request["recipe"]["parameters"] for n, k in (("a", {}), ("b", {"turned": 90})))
+    assert sought["faced"] and "faced" not in told and told["turned"] == "90"
