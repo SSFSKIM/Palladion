@@ -44,6 +44,7 @@ import palladion.gpu.push;
 #include "square_places.slang"
 #ifdef CODES
 #include "../loop/output_codes.slang"
+#define ROW_CELLS_ONE
 #include "../loop/row_cells.slang"
 struct Coding {  // after Params
     VideoRows rows;
@@ -810,9 +811,8 @@ void readAt<let layered : bool>(Source from, float2 at, out float4 c, out float3
     across = 0.0, down = 0.0, shows = false, bare = true;
     float3 first = float3(0);
     float more = 0.0;
-    // Row after row: with all sixteen texels waited for at once the kernels take longer.
-    [loop] for (uint row = 0; row < 4u; ++row) [ForceUnroll] for (uint col = 0; col < 4u; ++col) {
-        const uint j = 4u * row + col;
+    // All sixteen are asked for before the first is waited for: row after row is faster at 1080p, but takes half as long again at 2160p.
+    for (uint j = 0; j < 16u; ++j) {
         float4 a;
         float3 b;
         if (from.read<layered, false>(texel(q, j), 0u, a, b)) bare = false;
@@ -1415,10 +1415,12 @@ struct CardsTo {
     uint4 rank;  // ~0: none
     float4 of[4];
     __init() { rank = uint4(~0u); [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = float4(0, 0, 0, 1); }
-    [mutating] void ask(uint r) {
+    [mutating] void keep(uint r, float4 light = float4(0, 0, 0, 1)) {
         if (any(rank == r)) return;
         const bool4 free = rank == ~0u;
-        rank = select(bool4(free.x, free.y && !free.x, free.z && !free.y, free.w && !free.z), uint4(r), rank);
+        const bool4 take = bool4(free.x, free.y && !free.x, free.z && !free.y, free.w && !free.z);
+        rank = select(take, uint4(r), rank);
+        if (kMayLean) [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = take[i] ? light : of[i];
     }
     float4 upTo(uint r) {
         const uint4 key = select(rank <= r, rank + 1u, uint4(0u));
@@ -1426,7 +1428,9 @@ struct CardsTo {
         const float4 found = nearest == key.x ? of[0] : nearest == key.y ? of[1] : nearest == key.z ? of[2] : of[3];
         return nearest == 0u ? float4(0, 0, 0, 1) : found;
     }
-    [mutating] void walk(uint2 xy, uint tile, float t) {
+    // The bin alone gives upright stops. Compare the four ranks together, without reading the last
+    // card or filtering those beyond the opacity cutoff.
+    [mutating] void upright(uint2 xy, uint tile) {
         Cards* cards = cardsOf();
         const CardWord word = CardWord(cards->tiles[tile]);
         float4 sum = float4(0, 0, 0, 1);
@@ -1440,10 +1444,60 @@ struct CardsTo {
             open = open & !here;
             if (!any(open)) break;
             CardReader card = CardReader(cards, k);
-            const float4 v = card.time(cards, xy - g.p->margin, t, word.still());
+            const float4 v = card.time(cards, xy - g.p->margin, 0.5, word.still());
             sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
         }
         [ForceUnroll] for (uint i = 0; i < 4u; ++i) of[i] = open[i] ? sum : of[i];
+    }
+    // Where a card can lean only one that shows here counts. Find the next such card behind the glass
+    // and each sample while accumulating the light before it: read its filtered picture just once.
+    [mutating] void leaning(uint2 xy, uint tile, float near, out uint glass, out uint solid[4]) {
+        Cards* cards = cardsOf();
+        const CardWord word = CardWord(cards->tiles[tile]);
+        const uint2 pixel = xy - g.p->margin;
+        const CardPlaces places = CardPlaces(cards, pixel, word);
+        uint2 key[5];
+        uint stop[5];
+        float4 before[5];
+        for (uint j = 0; j < 5u; ++j) {
+            float z = 0.0;
+            if (j != 0u) z = loadMS(cardsRef()->depth, int2(xy), int(j - 1u));
+            else if (near > 0.0) z = cardDepthOf(cards, 0u, near);
+            key[j] = uint2(word.until(), 0u);
+            if (j == 0u ? near > 0.0 : z > 0.0)
+                key[j] = uint2(cardRank(cards, 0u, z), cardsBehind(cards, 0u, float2(xy), z));
+            stop[j] = word.until();
+        }
+        float4 sum = float4(0, 0, 0, 1);
+        uint open = near > 0.0 ? 31u : 30u;
+        CardBits bits = CardBits(cards, pixel);
+        while (open != 0u && word.word != 0u && bits.more()) {
+            const bool clear = sum.w > 1.0 / 1024.0;
+            const uint k = bits.next();
+            if (k >= word.until()) break;
+            uint here = 0u;
+            [ForceUnroll] for (uint j = 0; j < 5u; ++j)
+                if ((open & (1u << j)) != 0u && places.under(k, key[j])) here |= 1u << j;
+            // Past the cutoff the picture matters only where a stop still needs its coverage.
+            if (!clear && here == 0u) continue;
+            CardReader card = CardReader(cards, k);
+            const float4 v = card.time(cards, pixel, 0.5, word.still());
+            if (all(v == 0.0)) continue;
+            [ForceUnroll] for (uint j = 0; j < 5u; ++j) {
+                if ((here & (1u << j)) == 0u) continue;
+                stop[j] = k;
+                before[j] = sum;
+            }
+            open &= ~here;
+            if (clear) sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
+        }
+        // Keep the first four distinct ranks in sample order, glass first, not the order in which the cards were seen.
+        for (uint j = near > 0.0 ? 0u : 1u; j < 5u; ++j) {
+            const bool left = (open & (1u << j)) != 0u;
+            keep(stop[j], left ? sum : before[j]);
+        }
+        glass = near > 0.0 ? stop[0] : kRankMask;
+        [ForceUnroll] for (uint j = 0; j < 4u; ++j) solid[j] = stop[j + 1u];
     }
 };
 // A part of a texel or a pixel, `share` of it, with the cards that lie before it, and `layer` where it is behind that too,
@@ -1465,29 +1519,34 @@ void cardsBefore(CardsTo cards, uint rank, float share, bool covered, uint glass
 }
 // A pixel over which nothing moves, by its samples, each among the cards; `samplesOf` with them.
 Samples samplesAmong(uint2 xy, uint tile) {
-    Cards* all_ = cardsOf();
     const ViewRef r = g.views[0];
-    Samples to = samplesOf<true>(xy);
+    // Keep the four samples in registers over the short upright walk. Where a card can lean, put
+    // the read after the walk: the search for the stops already holds the light at each of them.
+    Samples to;
+    if (!kMayLean) to = samplesOf<true>(xy);
     float2 sheet = float2(0);
 #ifdef GIVEN
     if (r.layered != 0u) sheet = r.near1.Load(int3(xy, 0));
 #else
     if ((g.p->flags & LAYERED) != 0u) sheet = r.near1.Load(int3(xy, 0));
 #endif
-    const DescriptorHandle<Texture2DMS<float>> depth = cardsRef()->depth;
     CardsTo cards = CardsTo();
-    const float near = sheet.x;
-    const CardPlaces places = CardPlaces(all_, xy - g.p->margin, CardWord(all_->tiles[tile]));
-    const uint glass = near > 0.0 ? places.of(cardRankOf(all_, 0u, near), cardsBehind(all_, 0u, float2(xy), cardDepthOf(all_, 0u, near)), 0.5) : kRankMask;
-    if (near > 0.0) cards.ask(glass);
+    uint glass;
     uint rank[4];
-    for (uint j = 0; j < 4u; ++j) {
-        rank[j] = places.until;
-        const float z = loadMS(depth, int2(xy), int(j));
-        if (z > 0.0) rank[j] = places.of(cardRank(all_, 0u, z), cardsBehind(all_, 0u, float2(xy), z), 0.5);
-        cards.ask(rank[j]);
+    if (kMayLean) cards.leaning(xy, tile, sheet.x, glass, rank);
+    else {
+        Cards* all_ = cardsOf();
+        const CardPlaces places = CardPlaces(all_, xy - g.p->margin, CardWord(all_->tiles[tile]));
+        glass = sheet.x > 0.0 ? places.next(cardRankOf(all_, 0u, sheet.x)) : kRankMask;
+        if (sheet.x > 0.0) cards.keep(glass);
+        for (uint j = 0; j < 4u; ++j) {
+            rank[j] = places.until;
+            const float z = loadMS(cardsRef()->depth, int2(xy), int(j));
+            if (z > 0.0) rank[j] = places.next(cardRank(all_, 0u, z));
+            cards.keep(rank[j]);
+        }
+        cards.upright(xy, tile);
     }
-    cards.walk(xy, tile, 0.5);
     // Where a card shows between the glass and what is solid there, the pixel's glass is taken as one sheet over both.
     const float4 before = cards.upTo(glass);
     bool between = false;
@@ -1498,8 +1557,9 @@ Samples samplesAmong(uint2 xy, uint tile) {
         if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(int3(xy, 0));
         layer = layerOf(r.glass.Load(int3(xy, 0)), display);
     }
-    if (between) to = samplesOf<false>(xy);
+    if (!kMayLean && between) to = samplesOf<false>(xy);
     for (uint j = 0; j < 4u; ++j) {
+        if (kMayLean) stillSample(!between, xy, j, to.ow[j], to.s[j]);
         cardsBefore(cards, between ? rank[j] : min(rank[j], glass), 1.0, between, glass, layer, to.ow[j], to.s[j]);
     }
     return to;
@@ -1675,7 +1735,7 @@ void codes(uint2 tile, uint i) {
     const uint2 block = picture.origin / uint2(4u, 2u) + place;
     const bool mine = i < kTile * kTile / 8u && 4u * block.x < even.x && 2u * block.y < even.y;
     const uint chroma = even.y * to.stride;
-    uint2 part = uint2(0u);
+    uint4 part = uint4(0u);
     if (CODES == 10) {
         Kept42 kept;
         if (mine) kept = keep42<8>(to.rows, block42(picture, to.extent, false, 4u * block.x, 2u * block.y), false, place, g.bytes, to.stride, block.y, block.x);
@@ -1683,9 +1743,9 @@ void codes(uint2 tile, uint i) {
         uint2 words[3];
         if (mine) {
             write42<8>(kept, false, place, int2(picture.origin / 2u), int2(even / 2u), g.bytes, to.stride, chroma, block.y, block.x, words);
-            part = cellPart10(block, words);
+            part = cellPart10(block, even.x, words);
         }
-    } else if (mine) part = cellPart(block, nv12Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x));
+    } else if (mine) part = cellPart(block, even.x, nv12Block(picture, to.extent, to.rows, g.bytes, to.stride, chroma, block.y, block.x));
     closeCell<kTile * kTile / 8u>(g.cells, part, i, picture.origin.y / kTile * ((even.x + kTile - 1u) / kTile) + picture.origin.x / kTile);
 }
 #else
