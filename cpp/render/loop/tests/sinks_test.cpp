@@ -1201,6 +1201,7 @@ TEST(SinkLoop, AColdReplayKeepsWhatItsPositionKept) {
   const auto other = std::make_shared<HeldRing>();
   Rig r(true, 0, 0, [&](EngineOptions& o) {
     o.publishAll = false;
+    o.narrowStart = false;  // the other job's first position doesn't wait for the second to be described
     o.refuseHold = [&](std::uint32_t, std::uint32_t, bool noLoan) { return !noLoan; };
     o.onInstance = [&](JobId job, std::uint32_t, bool, const graph::Instance& i) {
       if (job != kJob) return;

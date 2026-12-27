@@ -65,18 +65,18 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     if (mirrors != 0u) mirroringOf(lit, s, at, spot, mirrors, own, x, y);
     const bool many = (lit->kinds & kManyLit) != 0u;
     ManyKnown known = {};
-    if (many) known = manyAt(lit->many, *lit->camera, p, s, surfacePoint(lit->camera, p, s));
+    if (many && s.lit) known = manyAt(lit->many, *lit->camera, p, s, surfacePoint(lit->camera, p, s));  // else its pixel may be none of the picture's
     Near near = nearOf(lit);
-    if (many) near.about = manyAbout(lit, p, near.last);
+    if (many && s.lit) near.about = manyAbout(lit, p, near.last);
     float strongest = 0.0;
     float3 sum = 0.0;  // of the light by its luminance, and its slope
     const uint2 forIt = lampsFor(lit, drawOf(SHADED, s.triangle));
-    const PixelOn pixel = pixelOn(lit, spot.position, s.flat);
+    const PixelOn pixel = spot.stated ? pointOn() : pixelOn(lit, spot.position, s.flat);
     // One loop, and in it each lamp's form and its share are asked in one place, for whatever reads them: these are most of the
     // kernel, and every place they stand at is as much again for a driver to compile.
     for (uint k = 0u; k < lit->lamps; ++k) {
         if (!hasLamp(forIt, k)) continue;
-        const Lamp lamp = lampsOf(lit)[k];
+        const Lamp lamp = spot.lamps(lit)[k];
         const float3 from = spot.from(lamp), way = toLampFrom(lamp, from);
         // What a white matte surface that faces it sends of it, and what one does that lies as this.
         float3 light = 0.0, falling = 0.0;

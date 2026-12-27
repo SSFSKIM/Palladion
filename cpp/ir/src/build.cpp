@@ -695,17 +695,17 @@ bool in_3d(const schema::ScenePackage& package) {
 /// How a 3D scene goes from frame to frame (watch.h), on the package with every other bake: writes `baked.jumps`. And what its surfaces
 /// send on of its light (sent_light.h): writes `baked.sent_light`.
 bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options) {
-  const bool measured = eval::wants_sent_light(build.view());
+  const bool measured = options.answers ? eval::may_want_sent_light(build.view()) : eval::wants_sent_light(build.view());
   if (!measured && !in_3d(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const eval::SceneWatch watch = eval::watch_scene(*package, options.threads, options.says);
+  const eval::SceneWatch watch = eval::watch_scene(*package, options.threads, options.answers, options.says);
   if (!watch.jumps.empty()) baked(build).jumps = watch.jumps;
   if (!measured) return true;
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .watch = &watch, .blobs = options.blobs, .says = options.says});
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = options.kept, .threads = options.threads, .answers = options.answers, .watch = &watch, .blobs = options.blobs, .says = options.says});
   if (!sent) return false;
   if (eval::sends_nothing(*package->package(), *sent)) return true;
   auto out = std::make_unique<schema::SentLightT>();

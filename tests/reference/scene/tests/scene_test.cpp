@@ -12,6 +12,7 @@
 
 #include "effects.h"
 #include "frame.h"
+#include "sparing.h"
 #include "world.h"
 
 namespace palladion::reference::scene {
@@ -2316,6 +2317,25 @@ TEST(ExactScene, APaintByAShader) {
   const auto v = paint->at({.at = {1, 2}, .at_x = {1e-3, 0}, .at_y = {0, -1e-3}, .box = {0.75, 0.5}, .box_x = {1e-4, 0}, .box_y = {0, -1e-4}});
   EXPECT_EQ(v, (std::array{0.25, 0.5, 0.75, 0.25}));
   EXPECT_EQ(paint->at({.at = {9, -2}, .at_x = {1e-3, 0}, .at_y = {0, -1e-3}, .box = {2, 0}, .box_x = {}, .box_y = {}}), (std::array{1.0, 0.0, 1.0, 0.25}));  // held to 0 to 1
+  // The change that it is told of is a 1024th of a pixel, and `pixel` the whole one: by a module whose point counts them.
+  std::string module = shader_module();
+  if (module.find("float pixel { get { return steps * step; } }", module.find("public struct PaintPoint {")) == std::string::npos) {
+    const std::string after = "    public float2 alongStep, acrossStep;\n";
+    const std::size_t at = module.find(after, module.find("public struct PaintPoint {"));
+    ASSERT_NE(at, std::string::npos);
+    module.insert(at + after.size(), "    public float steps;\n    public property float pixel { get { return steps * step; } }\n");
+  }
+  const std::string wide = "import palladion.shader;\nstruct Wide : IPaint { struct Params { float a; }; static const uint reads = 0; static float4 eval(Params p, PaintPoint at, uint seed) "
+                           "{ return float4(at.step, at.pixel, 0.0, 1.0); } };";
+  EXPECT_EQ(Code(module, {{"p.slang", wide}}, "Wide", {{Type::Float, "a", 1, 1}}, Code::Kind::Paint).painter({{0}, {}, {}, {}}, 0)->at({.at = {1, 2}, .at_x = {0x1p-12, 0}, .at_y = {0, -0x1p-12}}),
+            (std::array{0x1p-12, 0.25, 0.0, 1.0}));
+  // Whether a field's colours find the ground flat goes by the whole pixel's change, not by the 1024th that they are told of.
+  const std::string field = "import palladion.shader;\nstruct NumberColours { static float line(float change, float lines) { return smoothstep(1e-5, 1e-4, change / lines); } };\n"
+                            "struct Lined : IPaint { struct Params { float lines; }; static const uint reads = 0; static float4 eval(Params p, PaintPoint at, uint seed) { return float4(NumberColours.line(at.step, p.lines), 0.0, 0.0, 1.0); } };";
+  const auto lined = Code(shader_module(), {{"p.slang", field}}, "Lined", {{Type::Float, "lines", 1, 1}}, Code::Kind::Paint).painter({{1}, {}, {}, {}}, 0);
+  const auto line = [&](double pixel) { return lined->at({.at = {1, 2}, .at_x = {pixel / 1024, 0}, .at_y = {0, -pixel / 1024}})[0]; };
+  EXPECT_EQ((std::array{line(0x1p-7), line(0x1p-20)}), (std::array{1.0, 0.0}));
+  EXPECT_NEAR(line(5.5e-5), 0.5, 1e-5);
 }
 
 TEST(ExactScene, ATextureThatAShaderMakes) {
@@ -3399,7 +3419,7 @@ TEST(ExactScene, SolidsCutOpen) {
         return false;
       };
       int wrong = 0, faces = 0, rings[3] = {0, 0, 0};
-      constexpr std::uint32_t kViews = 12, kRays = 250;
+      constexpr std::uint32_t kViews = 12, kRays = kSanitized ? 12 : 250;
       constexpr int kSteps = 6000;
       std::optional<Stage> stage;
       Frame of({0, 0, 1});

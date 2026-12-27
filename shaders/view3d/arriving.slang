@@ -27,6 +27,8 @@ struct LitSpot {
     float3 position, normal;
     float clear;
     Lit* told;         // whose lamps say which of `shares` is whose, where that is not the surface's own
+    SurfaceCamera* middle;  // of the shutter, for a mark only
+    Lamp* lamps(Lit* lit) { return (Lamp*)((uint64_t(middle) != 0u ? middle : lit->camera) + 1); }
     // From where a lamp is seen: past what the place's own mark may be hidden by, on the lamp's side.
     float3 from(Lamp lamp) { return !stated ? position : position + normal * (dot(toLampFrom(lamp, position), normal) < 0.0 ? -clear : clear); }
     // How much arrives of what a surface scatters of it (x) and of what it mirrors (y), without a slope. `s`: the surface; `own`: of a
@@ -47,7 +49,7 @@ LitSpot spotOf(float3 position, float3 normal) {
 }
 LitSpot spotOf(PlacedLight light, uint place) {
     uint* w = light.places + 8u * (1u + place);
-    const LitSpot o = { true, place, light.shares, light.places[4], asfloat(uint3(w[0], w[1], w[2])), fromOctahedral(w[3], 16), asfloat(w[4]), (Lit*)0 };
+    const LitSpot o = { true, place, light.shares, light.places[4], asfloat(uint3(w[0], w[1], w[2])), fromOctahedral(w[3], 16), asfloat(w[4]), (Lit*)0, (SurfaceCamera*)0 };
     return o;
 }
 
