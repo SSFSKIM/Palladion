@@ -56,6 +56,7 @@ Laid laid_out(const OverlayStep& s) {
     std::uint32_t first;
     const PictureContent* content;
     float opacity;
+    S::BlendMode blend;
   };
   std::vector<Picture> pictures;
   for (const Draw2* d : s.draws) {
@@ -67,7 +68,7 @@ Laid laid_out(const OverlayStep& s) {
     const PictureUse& use = *d->picture;
     const Affine2d to = composed_affine(
         d->place == Place::InView ? composed_affine(s.header->transform, d->placement) : Affine2d{1, 0, 0, 1, 0, 0}, use.place);
-    pictures.push_back({at.back(), use.soft->content.get(), d->opacity});
+    pictures.push_back({at.back(), use.soft->content.get(), d->opacity, d->blend});
     const PictureContent& of = *use.soft->content;
     for (std::size_t n = 0; n < of.draws.size(); ++n) {
       Draw2 c = of.draws[n];
@@ -79,14 +80,15 @@ Laid laid_out(const OverlayStep& s) {
       if (use.tinted && !light) c.color = {d->color[0], d->color[1], d->color[2], c.color[3]};
       out.draws.push_back(std::move(c));
     }
+    if (of.draws.size() == 1 && of.groups.empty()) out.draws.back().blend = d->blend, pictures.back().blend = S::BlendMode::Normal;
   }
   at.push_back(std::uint32_t(out.draws.size()));
   for (DrawGroup g : s.groups) {
     g.first = at[g.first], g.last = at[g.last], g.mask_first = at[g.mask_first];
     out.groups.push_back(g);
   }
-  for (const auto& [first, c, opacity] : pictures) {
-    if (opacity != 1) out.groups.push_back({.first = first, .last = first + std::uint32_t(c->draws.size()), .opacity = opacity});
+  for (const auto& [first, c, opacity, blend] : pictures) {
+    if (opacity != 1 || blend != S::BlendMode::Normal) out.groups.push_back({.first = first, .last = first + std::uint32_t(c->draws.size()), .blend = blend, .opacity = opacity});
     for (DrawGroup g : c->groups) {
       g.first += first, g.last += first, g.mask_first += g.mask == MaskKind::None ? 0 : first;
       out.groups.push_back(g);
@@ -290,8 +292,37 @@ TEST(SceneLayers, WholeGroupsGoAndWhatBlendsWithTheGroundStays) {
   s.tween(inner, P::LayerOpacity, span(30, 5), constant({0.5}), constant({0.1}));
   const auto got = frames_of(told(s, span, 60), "groups");
   ASSERT_EQ(got.size(), 60u);
-  EXPECT_EQ(got[10], (Sizes{9, 2}));
-  EXPECT_EQ(got[32], (Sizes{5, 2})) << "the person whose arm fades is drawn, all of it, as the cut is of each draw";
+  EXPECT_EQ(got[10], (Sizes{9, 1, 2}));
+  EXPECT_EQ(got[32], (Sizes{5, 1, 2})) << "the person whose arm fades is drawn, all of it, as the cut is of each draw";
+}
+
+// A shadow that multiplies and a light that screens are layers of their own, whose draws do that, whether the group that does
+// it is what moves, or lies in what does. Of two draws that do one after the other neither is part of the other's.
+TEST(SceneLayers, WhatMultipliesOrScreensIsALayerThatDoes) {
+  Package s;
+  Spans span{s, {}};
+  auto& nodes = s.pkg->composition->nodes;
+  const auto ground = s.group(), shade = s.group(), world = s.group(), light = s.group(world);
+  s.tween(ground, P::Translation, span(0, 60), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.tween(shade, P::Translation, span(0, 60), constant({0, 0, 0}), constant({3, 1, 0}));
+  s.tween(world, P::Translation, span(0, 60), constant({0, 0, 0}), constant({-3, 1, 0}));
+  for (int k = 0; k < 4; ++k) sheet(s, ground), sheet(s, shade);
+  nodes[shade]->blend = S::BlendMode::Multiply;
+  s.tween(shade, P::LayerOpacity, span(20, 20), constant({1}), constant({0.4}));
+  sheet(s, light), sheet(s, light), sheet(s, light);
+  nodes[light]->blend = S::BlendMode::Screen;
+  s.base(light, P::LayerOpacity, constant({0.5}));
+  for (int k = 0; k < 2; ++k) nodes[sheet(s, world)]->blend = S::BlendMode::Multiply;
+  nodes[sheet(s, world)]->blend = S::BlendMode::Darken;
+  const auto t = told(s, span, 60);
+  const auto got = frames_of(t, "shades");
+  ASSERT_EQ(got.size(), 60u);
+  for (const Sizes& f : got) EXPECT_EQ(f, (Sizes{4, 4, 3, 1, 1}));
+  Worker w(t.scene, {.layer_least = 1.2});
+  std::vector<S::BlendMode> modes;
+  for (const Draw2* d : described(w, 30, true)->overlay[0]->draws) modes.push_back(d->blend);
+  using enum S::BlendMode;
+  EXPECT_EQ(modes, (std::vector{Normal, Multiply, Screen, Multiply, Multiply, Darken}));
 }
 
 // A picture that is cut, faded or masked as one and moves as one, as an imported drawing's page does, with what is blurred
@@ -647,6 +678,7 @@ TEST(SceneLayers, AnyTreeIsLaidAsWithoutThem) {
         if (pick(5) == 0) s.tween(g, P::LayerOpacity, any(), constant({1}), constant({real(0, 1)}));
         if (pick(5) == 0) s.tween(g, P::Opacity, any(), constant({1}), constant({real(0, 1)}));
         if (pick(6) == 0) s.pkg->composition->nodes[g]->isolate = true;
+        if (pick(6) == 0) s.pkg->composition->nodes[g]->blend = pick(2) ? S::BlendMode::Multiply : S::BlendMode::Screen;
         if (pick(6) == 0) s.pkg->composition->nodes[sheet(s, g)]->part = S::Part::Clip;
         if (pick(6) == 0) {
           const auto mask = s.group(g);

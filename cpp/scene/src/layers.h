@@ -10,7 +10,8 @@
 // Drawn in every frame as before: what is fixed to the frame or to a scene at rest; a draw whose shape depends on where it
 // stands (a lattice, a curve sampled by its size or that a frame may cut to the view, one past K5.d's switch); a stroke
 // whose width does not grow with its space; what lies off the plane of a space that leans out of the frame's; and a draw
-// that blends otherwise than normally with what is below its layer.
+// that blends otherwise than normally with what is below its layer. But one draw, or a group, that lies in no other group
+// and multiplies or screens is a layer of its own, whose draw does so (Found::blend).
 //
 // A group (groups.h) goes whole into a picture where all of it holds still. Where that is still in the group's own space,
 // as the group moves or fades, its fade is no part of the picture but the opacity of the one draw. Of any other group what
@@ -179,6 +180,7 @@ class LayerRule {
     Standing at;
     std::int32_t around;  // in Impl::grouped; -1: the frame
     std::int32_t whole;   // the one group that it is, where that is its space, or -1: what fades it is the draw's
+    schema::BlendMode blend = schema::BlendMode::Normal;  // the draw's, and no part of the picture
     std::vector<LayerPictures::Draw> draws;         // what they take, from the first frame that asks
     std::shared_ptr<const LayerPictures> pictures;  // made for the first that may read them
     double grown = 0, worth = 0;                    // LayerPictures::worth, and of which size
@@ -236,10 +238,11 @@ class LayerRule {
     std::vector<LayerPictures::Draw> draws;
   };
   /// Whose groups a picture has: those below group `around`, and where it is of one node, `source`, that one without its
-  /// fade and its blend. `alone`: of a layer in the world, whose own groups alone count.
+  /// fade and its blend. `alone`: of a layer in the world, whose own groups alone count. `blend`: Found's.
   struct Of {
     std::int32_t around = -1, source = -1;
     bool alone = false;
+    schema::BlendMode blend = schema::BlendMode::Normal;
   };
   Laid lay(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, bool alone) const;
   std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, Of of) const;
@@ -247,6 +250,9 @@ class LayerRule {
   std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, Of of, bool check);
   /// Whether any of them, or a group below `stop` that holds one, blends with what is below it otherwise than normally.
   bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
+  /// How the draw of a picture of them blends that is no more than they are: by the mode of the one draw that they are, or of
+  /// the group `top` that they are all of, where it multiplies or screens; else normally.
+  schema::BlendMode shades(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t top) const;
   /// Whether any of them, or such a group, adds its light to what lies below.
   bool adds(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
   /// What a group does in this frame: nothing, so that it is none; no more than to cut, mask and fade, so that a layer in it
