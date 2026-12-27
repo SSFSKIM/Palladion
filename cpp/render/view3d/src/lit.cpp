@@ -405,7 +405,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
   for (U k = 0; k < in.at(Mirrored).size(); ++k) {
     const U light = use(Mirrored, k, MirrorLight);
-    if (c.graph.slots[light].kind == gpu::SlotKind::Bytes) {
+    if (!std::ranges::contains(c.tmpl.uses, SlotRef::input(Mirrored, std::int32_t(k), MirrorRest), &UseTemplate::slot)) {  // kArrivedSeenForm has one part
       lit.mirror.arrived = e.address(light), lit.mirror.arrived_room = U(bytes_of(light) / kArrivedSeenBytes - Bytes(c.width) * c.height);
       continue;
     }
