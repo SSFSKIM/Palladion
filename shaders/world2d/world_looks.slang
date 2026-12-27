@@ -254,5 +254,6 @@ void layByLooks<let LIST : uint>(uint3 group, uint lane) {
             light += left * seen, left *= saturate(1.0f - shown);
             if (next == 0u) g.picture[uint2(head.x & 0xFFFFu, head.x >> 16u)] = roundHalf4(float4(lerp(means, light + left * rest, looksCount()), 1.0f));
         }
+        GroupMemoryBarrierWithGroupSync();  // before the next record takes the place of what the first lane has read
     }
 }

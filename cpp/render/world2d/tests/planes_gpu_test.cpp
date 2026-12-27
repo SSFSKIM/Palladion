@@ -278,6 +278,33 @@ TEST_F(PlanesGpu, NoLightOfAPlaneIsLost) {
   }
 }
 
+/// What lies in one place goes by its number; a figure who hides his ground lets what is between them be seen; and what is nearer
+/// is laid by itself before what is farther, though both ask for looks.
+TEST_F(PlanesGpu, WhatIsBetweenThemStays) {
+  for (const bool soft : {false, true}) {
+    const auto name = [&](const char* of) { return std::string(of) + (soft ? ", soft" : ""); };
+    const auto lens = [&](Town& t) {
+      if (soft) t.s.base(t.camera, P::Aperture, kit::constant({1})), t.s.base(t.camera, P::FocusDistance, kit::constant({40}));
+    };
+    near({name("two floors in one place").c_str(), [&](Town& t) {
+            t.box(t.floor(), -2, 8, 8, 20, kStone), t.box(t.floor(), 2, 8, 8, 14, kRed);
+            lens(t);
+          }}, .3, 16, kRays);
+    near({name("a mist between a ground and who stands on it").c_str(), [&](Town& t) {
+            const auto floor = t.floor();
+            t.box(floor, 0, 14, 40, 40, kStone);
+            t.box(t.layer(12), 0, -2, 14, 4, kBlue, .5), t.box(t.stands(14, floor), 0, -2.5, 3, 5, kGreen);
+            lens(t);
+          }}, .3, 16, kRays);
+    near({name("a crossing before a crossing").c_str(), [&](Town& t) {
+            for (const double z : {30., 9.})
+              for (int k = 0; k < 4; ++k) t.box(t.plane(z, {(z > 20 ? 1 : -1) + .2 * k, 0}, turned(1, .4 * k - .5)), (z > 20 ? 1 : -1) + .2 * k, 0, z > 20 ? 18 : 3, z > 20 ? 12 : 2, k % 2 ? kRed : kBlue, z > 20 ? 1 : .6);
+            t.box(t.layer(17), 3, 2, 5, 4, kGreen, .5);
+            lens(t);
+          }}, .3, 16, kRays);
+  }
+}
+
 /// Where planes meet, against rays that each have their own order and their own cover: neither layer's mean is laid over the
 /// other's there as if they had nothing to do with one another.
 TEST_F(PlanesGpu, WherePlanesMeet) {

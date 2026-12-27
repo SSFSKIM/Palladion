@@ -307,17 +307,18 @@ float reachOf(Nears a, Nears b) {
 }
 // How far off one thing is before another, over how far they may come to one another in the pixel's looks: from 1 on it is in
 // front in all, and from -1 down behind. Or, PART, in how much of the pixel it is in front: 1 of all of it, -1 of none.
-float ahead<let PART : bool>(Nears a, Nears b) {
-    const float d = a.at - b.at;
+// `same`: what is said of two that lie in one place.
+float ahead<let PART : bool>(Nears a, Nears b, float same) {
+    const float d = a.at - b.at, apart = abs(d) > 1e-6f * max(a.at, b.at) ? sign(d) : same;
     if (PART) {
         const float reach = reachOf(a, b);
-        return reach > 1e-6f * abs(d) ? 2.0f * discUpTo(d / reach) - 1.0f : d > 0.0f ? 1.0f : -1.0f;
+        return reach > 1e-6f * abs(d) ? 2.0f * discUpTo(d / reach) - 1.0f : apart;
     }
     const float2 slope = a.slope - b.slope;
     const float gains = a.gains - b.gains, past = length(slope) * abs(a.most > 0.0f ? a.past(d, slope) : b.past(d, slope));
     // The farthest of the pixel's corners, the lens's rim and the shutter's ends.
     const float reach = past + 0.5f * (abs(slope.x) + abs(slope.y) + abs(gains));
-    return reach > 1e-6f * abs(d) ? clamp(d / reach, -1.0f, 1.0f) : d > 0.0f ? 1.0f : -1.0f;
+    return reach > 1e-6f * abs(d) ? clamp(d / reach, -1.0f, 1.0f) : apart;
 }
 // Of the two parts of a look's own small square that two things cover, what they cover both. As if they had nothing to do with one
 // another, but where both are edges: those that look the same way lie on one another, and those that look away from one another
@@ -439,7 +440,7 @@ struct Planes {
         if (int(lowOf(word)) > int(k)) return 1.0f;
         if (highOf(word) <= k) return -1.0f;
         const Nears layer = {runningNear(k), float2(0.0f), runningNears(k), 0.0f, float2(0.0f), 0.0f};
-        return ahead<PART>(nearsOf(sItems[i], float2(pixel)), layer);
+        return ahead<PART>(nearsOf(sItems[i], float2(pixel)), layer, -1.0f);
     }
     // Whether all that is open lies before layer k, and nothing of it waits for a figure: 1; all behind it: 2; else 0.
     uint beside(uint k) {
@@ -469,7 +470,7 @@ struct Planes {
         if (!la && lb) return aheadOf<PART>(i, sItems[j].which);
         if (la) return -aheadOf<PART>(j, sItems[i].which);
         if (sItems[i].name() == sItems[j].name()) return sItems[i].which > sItems[j].which ? 1.0f : -1.0f;
-        return ahead<PART>(nearsOf(sItems[i], float2(pixel)), nearsOf(sItems[j], float2(pixel)));
+        return ahead<PART>(nearsOf(sItems[i], float2(pixel)), nearsOf(sItems[j], float2(pixel)), sItems[i].name() > sItems[j].name() ? 1.0f : -1.0f);
     }
     static bool parts(Item a) { return any(a.covers > 1e-3f && a.covers < 1.0f - 1e-3f); }
     // Whether the means don't tell what is seen of each: two are open to one another in their order, or edges of two may close.
@@ -497,7 +498,11 @@ struct Planes {
                 const Item o = sItems[j];
                 const bool figure = o.mask != 0u && a.mask == 0u && a.waits != kNone && a.name() == o.name();  // before his ground, whatever lies there
                 if (a.mask != 0u && o.mask == 0u && o.waits != kNone && a.name() == o.name()) continue;
-                v *= 1.0f - o.covers * (figure ? 1.0f : 0.5f - 0.5f * order<true>(i, j));
+                float3 hides = o.covers;
+                if (o.mask == 0u && o.waits != kNone)  // where a figure behind his ground covers, that lies behind him, and hides nothing before
+                    for (uint k = 0u; k < many; ++k)
+                        if (k != i && sItems[k].mask != 0u && sItems[k].name() == o.name()) hides *= 1.0f - sItems[k].covers * (0.5f + 0.5f * order<true>(j, k));
+                v *= 1.0f - hides * (figure ? 1.0f : 0.5f - 0.5f * order<true>(i, j));
             }
             shines += a.light * v, seen += a.covers * v, lets *= saturate(1.0f - a.covers);
         }
@@ -528,8 +533,9 @@ struct Planes {
             s.light += s.mean * s.left * shines, s.left *= lets, many = 0u;
             return;
         }
-        uint at;
-        InterlockedAdd(g.asking[ASKING_USED], RECORD_ITEMS + RECORD_ITEM * many, at);
+        // Once there is no room nothing more is counted, for so large a number would begin anew.
+        uint at = g.asking[ASKING_USED];
+        if (at <= g.room) InterlockedAdd(g.asking[ASKING_USED], RECORD_ITEMS + RECORD_ITEM * many, at);
         const float3 through = s.mean * s.left;
         if (at + RECORD_ITEMS + RECORD_ITEM * many <= g.room) {
             uint* R = askedRecords() + at;
@@ -597,7 +603,9 @@ struct Planes {
                 if (edge)  // where its edge lies
                     for (uint k = 0u; k < 4u; ++k) {
                         const float2 to = q + (k < 2u ? float2(k == 0u ? -1.0f : 1.0f, 0.0f) : float2(0.0f, k == 2u ? -1.0f : 1.0f));
-                        beside[k] = inFrame(to) ? together<true, true, false>(a.which, a.mask, to).w : whole;
+                        LayerCover<true, true> of;
+                        of.top = a.which, of.mask = a.mask;
+                        beside[k] = inFrame(to) ? dot(of.at(to), float3(1.0f / 3.0f)) : whole;
                     }
                 rows[0] = uint4(head | kLayer, 0u, a.name(), 0u);
                 rows[2] = uint4(sides, edge ? 1u : 0u, 0u), rows[3] = asuint(beside), rows[4] = asuint(float4(runningNear(a.which), 0.0f, 0.0f, runningNears(a.which)));
@@ -619,7 +627,14 @@ struct Planes {
             rows[4] = asuint(float4(linear(far, q), far.xy, linear(gainsOf(P), q)));
         }
     }
-    static bool sharpLayer(Item a) { return (flagsOf(a.which) & (3u * WORLD_IS_COPY | WORLD_IS_SMEARED)) == 0u; }
+    // Whether its picture is its own cover, neither blurred nor a mean over the shutter.
+    bool sharpLayer(Item a) {
+        const uint4 head = layerOf(a.which)[WORLD_FLAGS / 4];
+        if ((head.x & WORLD_IS_LEANING) == 0u) return (head.x & (3u * WORLD_IS_COPY | WORLD_IS_SMEARED)) == 0u;
+        uint4* P = planeOf(head.y);
+        const float4 disc = asfloat(P[PLANE_DISC / 4]);
+        return (flagsOfPlane(P) & PLANE_IS_SMEARED) == 0u && min(abs(linear(disc.xyz, float2(pixel))), disc.w) < 0.5f;
+    }
     // Of a soft or a moving layer: the plane that goes through it here, or kNone; and what it covers on its own side of the line
     // where they meet and on the other, halves. A wall that ends at the floor has all of its cover on its own side.
     uint2 layerSides(uint i) {

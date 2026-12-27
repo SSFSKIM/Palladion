@@ -52,9 +52,11 @@ struct Asked {
   std::uint64_t asking, asked;  // words
 };
 constexpr U kParts = 128, kLooksKernels = 3;
-/// A Mac ends what takes a dispatch too long: there it is so many parts, most of them empty. A card takes them at once.
+/// A Mac ends what takes a dispatch too long: there it is so many parts, most of them empty. A card takes them at once, or as many
+/// as a dispatch may have groups along one axis.
+constexpr U kPartsAtOnce = 5;
 constexpr Asked asked_of(std::uint64_t room, bool parted) {
-  const std::uint64_t pixels = 4 * (room / (4 * (16 + 2 * 20)) + 1), part = (parted ? (pixels + kParts - 1) / kParts : pixels) + 63;
+  const std::uint64_t pixels = 4 * (room / (4 * (16 + 2 * 20)) + 1), part = (parted ? (pixels + kParts - 1) / kParts : std::min<std::uint64_t>(pixels, 65535 * 64 - 63)) + 63;
   return {pixels, part / 64 * 64, 4 * kParts + 4 + pixels, kLooksKernels * 4 * kParts + 4 + 3 * pixels + room};
 }
 bool parted(gpu::DeviceClass c) { return c == gpu::DeviceClass::AppleTile; }
@@ -79,7 +81,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
     if (late) {
       c.counts = {{kAskedPixels, Cost::Fs::fs((asks ? 10'000'000 : parted(pc.device_class) ? 100'000'000 : 40'000'000) * scale)}};
       if (parted(pc.device_class)) p.cut = CutAxis{kAskParts, 1, std::nullopt};
-      c.dispatches = (asks ? 1 : kLooksKernels) * (p.cut ? kParts : 1);
+      c.dispatches = (asks ? 1 : kLooksKernels) * (p.cut ? kParts : kPartsAtOnce);
     } else c.counts = {{finds ? kLooks : kLaid, Cost::Fs::fs((finds ? 500'000 : 60'000'000) * scale)}};
     p.cost = c;
     p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute},
@@ -150,7 +152,7 @@ void record(RecordContext& c, const Options& o) {
   p.exact = o.exact, p.alone = o.alone, p.planes = U(w.planes.pictures.size()), p.planes_at = w.planes_at;
   std::ranges::copy(w.background, p.background);
   if (ask || looks) {
-    for (U part = U(c.chunk.begin); !o.exact && part < (c.tmpl.cut ? U(c.chunk.end) : 1u); ++part) {
+    for (U part = U(c.chunk.begin); !o.exact && part < (c.tmpl.cut ? U(c.chunk.end) : U((asked_of(p.room, false).pixels - 1) / p.part + 1)); ++part) {
       p.begin = part;
       if (ask) e->dispatchIndirect(c.pipelines[kAsk], &p, sizeof p, asking, 16 * part);
       for (U k = 0; looks && k < kLooksKernels; ++k) e->dispatchIndirect(c.pipelines[kLooksAll + k], &p, sizeof p, asked, 16 * (k * kParts + part));
