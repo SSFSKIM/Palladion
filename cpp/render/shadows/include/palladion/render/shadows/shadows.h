@@ -88,9 +88,11 @@ std::vector<rays::Scenes> scenes_of(const std::shared_ptr<const scene::FrameDesc
 /// view has it.
 /// By view3d::share_nodes, as `scenes` are: engine.lit3d's list.
 /// `opacity`: the most of any of these surfaces, where they are what is translucent (0 to 1): a thin veil asks fewer rays.
+/// `kept`: engine.light_kept's product of the same surfaces: the nodes go on from what it holds and ask who is left (not of many lamps).
 /// Throws std::invalid_argument where that cannot be drawn: of a single step, where a shutter has more than kMoments.
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces,
-                                       std::span<const CastScenes> scenes, std::uint32_t step, bool whole, float opacity = 1);
+                                       std::span<const CastScenes> scenes, std::uint32_t step, bool whole, float opacity = 1,
+                                       std::optional<graph::NodeRef> kept = {});
 
 /// For a second view at `step` whose first, at `from`, has these surfaces and add_shares' `shares` of them, asked `whole`.
 /// Both views have the same size, and both products hold the same things: what is seen through as add_shares has it.

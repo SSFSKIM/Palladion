@@ -3,8 +3,8 @@
 // between two poses rather than at sampled frames. Owner: C3's V8; it answers for
 // agreement with scene.cpp, which defines every value it encloses.
 //
-// Build stage only: nothing under cpp/render/, and nothing on the frame path, includes
-// this header. A render evaluates instants (scene.h).
+// It works out no frame: a render evaluates instants (scene.h). What asks it besides the build is over.h, about spans of many
+// frames, and lint.
 //
 // What an answer means (binding):
 //
@@ -28,7 +28,7 @@
 //   would make, and reaches no Spring without its bake (clip_memo refuses it).
 // - It never guesses: a construct not enclosed is a refusal with a diagnostic naming
 //   the node, the construct and the chain of reads that reached it (BAKE_INPUT_UNAVAILABLE
-//   for a later stage's output: a Spring; LAYOUT_UNSUPPORTED for geometry or
+//   for a later stage's output: a Spring and a StepClip without their bakes; LAYOUT_UNSUPPORTED for geometry or
 //   content not enclosed yet), never
 //   an unbounded or default answer. Every schema enum it reads is switched over in
 //   full, and a value it does not know is refused.
@@ -162,6 +162,11 @@ class RangeEvaluator {
   std::optional<Interval> property(std::uint32_t node, schema::PropertyId id, std::uint32_t component,
                                    std::int64_t t0, std::int64_t t1, ir::Diagnostics& diagnostics) const;
 
+  /// The matrix that places `node` in what holds it, `from`, or in the world where that is 0xFFFFFFFF, over [t0, t1): of
+  /// each number the values it takes (scene.h Mat4).
+  std::optional<std::array<Interval, 16>> placed(std::uint32_t node, std::uint32_t from, std::int64_t t0, std::int64_t t1,
+                                                 ir::Diagnostics& diagnostics) const;
+
   /// The PointsBox of `node`'s subtree over [t0, t1): what a box read of it takes (a
   /// trimmed path's trimmed points), in the header's coordinates (the view group's for a
   /// node below it, what a box read framed on the group takes). With `origin`, the node's layout origin is that
@@ -239,6 +244,10 @@ class RangeEvaluator {
              std::span<const PlacedTravel> travels = {});
 
   RangeWork work() const;
+
+  /// Answers are kept by node and span, for as long as this lives. Whoever asks of one span after another, as a film goes on,
+  /// lets them go where more than `most` are kept: what they rest on, clips' starts and ends, stays.
+  void let_go(std::size_t most);
 
   struct Impl;
 

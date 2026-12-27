@@ -265,7 +265,7 @@ class _Parser(argparse.ArgumentParser):
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
 EDGES = ("samples", "areas", "every")  # the same
-LIGHTS = ("full", "quick")  # RenderSettings.light's
+LIGHTS = ("full", "quick", "keys")  # RenderSettings.light's
 ALL_LIGHT = 2.0  # codes of 255 that `--light all` may be off by, as `palladion --light all` has it
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
@@ -341,10 +341,11 @@ def _parser(strict: bool) -> _Parser:
                    help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
                         "default), by how much of the pixel each surface has where the edge can be seen (areas), or so at every edge "
                         "(every; the cleanest and slowest)")
-    p.add_argument("--light", type=_light, default=None, metavar="{full,quick,all,all:CODES}",
+    p.add_argument("--light", type=_light, default=None, metavar="{full,quick,keys,all,all:CODES}",
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
-                        "light's mean at their place, for looks while working (default: full). all: 3D with all of its light, "
-                        "every way of it from thing to thing followed, until a picture is off by no more than CODES of 255 "
+                        "light's mean at their place, for looks while working (default: full). keys: light and shadow are found at a few "
+                        "instants of the scene and between them only where they change, for faster videos (on Linux). all: 3D with all of "
+                        "its light, every way of it from thing to thing followed, until a picture is off by no more than CODES of 255 "
                         "(2 where none are given); seconds to minutes for each frame, of a video too, on Linux with a GPU that "
                         "traces rays")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")

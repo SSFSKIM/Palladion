@@ -22,6 +22,7 @@
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/source/package.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/light_scene.h"
 #include "render_job.h"
 
 namespace palladion::render::source {
@@ -50,13 +51,17 @@ std::size_t memory_share();
 std::string scene_name(const std::filesystem::path& package);
 
 struct Shown {
-  // The description's digest. Frames share one when their pictures are the same; their snapshots then differ at most in
-  // the last place of a product (scene/compose.h).
+  // The description's digest, with the name of the light that it reads from key instants. Frames share one when their pictures are the
+  // same; their snapshots then differ at most in the last place of a product (scene/compose.h).
   ir::Hash key;
   bool has_3d = false;  // it draws in the 3D pass
   bool beside = false;  // its picture is made from the frames beside it too, which `key` does not say (render/source's reads_beside)
 };
-Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&, const render::source::Blur&);
+// `lights`: lights_of the scene, for `frame`'s part of the name where it reads its light from key instants.
+Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&, const render::source::Blur&, std::int64_t frame = 0,
+               const scene::LightScenes* lights = nullptr);
+// What the light of the scene's frames is read from, null where each finds its own. Whoever describes many holds it meanwhile.
+std::shared_ptr<const scene::LightScenes> lights_of(const std::shared_ptr<const scene::OpenedScene>&, const render::source::Blur&);
 // What a picture is cached and drawn once by: `own` itself, unless it is made from the frames beside it (graph/neighbours.h).
 // Then by those too, in the places of graph::kRecordOffsets, one outside the scene (null), or that shares nothing, as the
 // frame itself. So the picture of a still stretch has one name but for its ends. Where they differ the name has the frame's

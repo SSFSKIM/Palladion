@@ -1,30 +1,21 @@
-// A polished lobe as one read of light that comes by direction: where it looks on the whole, and how narrow it is. Whatever holds
-// light by direction is asked in these words, so that a surface mirrors all of it alike: the places' (lamps_of.slang), a sky's picture.
+// A lobe as one read of light that comes by direction: where it looks on the whole, and how narrow it is.
 #pragma once
 struct Along {
     float3 way;   // unit
-    float sharp;  // a way d counts by exp(sharp (dot(d, way) - 1)); 0: all sides alike
+    float sharp;  // the weight of a direction d is exp(sharp * (dot(way, d) - 1)); 0: from all sides alike
 };
-// The lobe of a surface of normal n as wide as `width` (GGX's alpha): the way that most of what it mirrors comes from (Lagarde
-// 2014), and about the Gaussian that a reflected GGX is.
+// What a surface of normal `n` mirrors to the eye, by GGX's `width`: the way that the lobe's middle has once the surface shuts out
+// what is under it.
+[ForceInline]  // as around_light.slang's openAround
 Along alongLobe(float3 n, float3 toEye, float width) {
-    const float nv = dot(n, toEye), s = saturate(1.0 - width), square = max(width * width, 1e-6);
+    const float nv = dot(n, toEye), left = 1.0 - width;
     Along o;
-    o.way = normalize(lerp(n, n * (2.0 * nv) - toEye, s * (sqrt(s) + width)));
-    o.sharp = 0.5 / (square * max(nv, 0.25));
+    o.way = normalize(lerp(n, 2.0 * nv * n - toEye, left * (sqrt(left) + width)));
+    o.sharp = .5 / max(width * width * max(nv, .25), 1e-8);
     return o;
 }
-// From one way alone.
-Along alongRay(float3 way) {
-    Along o = { way, 1e6 };
+// One of `rays` that share such a lobe between them: narrower by its share.
+Along alongRay(float3 way, float width, float rays) {
+    const Along o = { way, .5 * rays / max(width * width, 1e-8) };
     return o;
 }
-// What air or a cloud throws towards the eye, whose way on from there is `on`: by g, the mean cosine of its scattering (Henyey and
-// Greenstein's), about the Gaussian that has the same; 0 is from all sides alike.
-Along alongPhase(float3 on, float g) {
-    const float a = min(abs(g), 0.99);
-    Along o = { g < 0.0 ? -on : on, a * (3.0 - a * a) / (1.0 - a * a) };
-    return o;
-}
-// As wide as the two together.
-float wider(float a, float b) { return a * b / max(a + b, 1e-6); }

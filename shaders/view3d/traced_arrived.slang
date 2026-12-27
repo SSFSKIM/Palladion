@@ -6,7 +6,7 @@
 // says about its own lobe isn't asked: a place that wears a shader has its look's plain gloss.
 #define MOVED_OF (uint*)nullptr
 #include "traced_walk.slang"
-#include "view3d/traced_place.slang"
+#include "traced_place.slang"
 
 struct Finds {             // arrived.cpp's Push
     TracedFrame* frame;

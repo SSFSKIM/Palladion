@@ -30,6 +30,7 @@
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shadows_check_shaders.h"
 #include "scratch.h"
+#include "some.h"
 #include "store.h"
 
 namespace palladion::render::shadows::test {
@@ -77,6 +78,7 @@ struct Ask {
   std::optional<U> from;  // the step of a first view, asked whole, that this one takes its light from
   std::vector<LightPlace> places;  // and which places are told theirs (engine.placed_light), with room at first for so many
   U expected = 0;
+  std::shared_ptr<Left> left = std::make_shared<Left>();  // with any: the view is asked whole, and then goes on from that where some are left
   bool changes = false;  // whether what each lamp's share goes through within the shutter is read, too (engine.lamp_changes)
 };
 inline constexpr char kCheckPlaces[] = "check.places";
@@ -318,6 +320,7 @@ struct World {
     rays::register_rays(r);
     register_shadows(r);
     ASSERT_NO_FATAL_FAILURE(register_check(r, ask));
+    register_some_kept(r, ask->left);
     if (more) more(r);
     std::string why;
     registry = r.freeze(&why);
@@ -366,6 +369,11 @@ struct World {
     const auto was = ask->from ? seen_at(*ask->from) : surfaces;
     auto made = add_shares(b, *desc, was, scenes, ask->from.value_or(ask->step), ask->whole || ask->from);
     if (ask->from) made = add_shares_from_first(b, *desc, surfaces, ask->step, was, made, *ask->from, scenes);
+    if (ask->left->any()) {
+      std::vector<Input> whole;
+      for (const NodeRef n : made) whole.push_back(Input::of(n));
+      made = add_shares(b, *desc, surfaces, scenes, ask->step, ask->whole, 1, b.add(kSomeKept, {}, {{Input::of(surfaces)}, whole}));
+    }
     for (const NodeRef n : made) shares.push_back(Input::of(n));
     std::vector<Input> placed_light;
     if (!ask->places.empty())

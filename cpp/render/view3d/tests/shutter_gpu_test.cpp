@@ -230,7 +230,7 @@ std::array<double, 2> from_exposure(Drawer& draw, const Shutter& s) {
   return {from(two), from(eight)};
 }
 
-// Wires about as thin as a px, at 1080 rows, where the moments of a tile lie up to 2.5 px apart. Before a wall that stands
+// Wires about as thin as a px, at 1080 rows, where the moments of a tile lie up to 1.25 px apart. Before a wall that stands
 // still they are read at closer ones, and where the wall goes with them each read covers the way to the next moment: read at
 // a place each 2.5 px, both show as a comb.
 TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
@@ -689,7 +689,8 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
 
 // A spark: a lamp half a pixel wide before nothing. Of the codes that are left most are the views', which have four samples in a pixel and so one or two
 // of the lamp, and the last pixel of its streak, which none of their samples reaches. `resting` is as `full` up
-// to 1 px and as `none` from 2 px on.
+// to 1 px and as `none` from 2 px on. Of two moments the instants of a pixel's places stand 2.5 px of the way apart (shutter.cpp): over 6 px each has
+// three of them where it had two, so one that a sample meets the lamp in counts for less, and the last pixel shows; over 20 px it's the other way.
 TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
@@ -700,7 +701,7 @@ TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
   const U described = draw.two_moments ? 2 : 8;
   struct Case { float way; double full, resting, none; };  // the bounds, codes
   constexpr Case kViews[] = {{.5f, 12, 12, 12}, {1, 8.5, 8.5, 24}, {2, 12.5, 24, 24}, {6, 27, 36.5, 36.5}, {20, 14, 19, 19}};
-  constexpr Case kMoments[] = {{.5f, 12, 12, 12}, {1, 8.5, 13.5, 21}, {2, 16.5, 30.5, 30.5}, {6, 14, 20.5, 20.5}, {20, 18.5, 21.5, 21.5}};
+  constexpr Case kMoments[] = {{.5f, 12, 12, 12}, {1, 8.5, 13.5, 21}, {2, 16.5, 30.5, 30.5}, {6, 19.5, 26, 26}, {20, 18.5, 21.5, 21.5}};
   for (const auto& [way, full, resting, none] : draw.two_moments ? kMoments : kViews) {
     const Crossing c{.5f, way, Crossing::Black};
     for (const auto places : {schema::MovingPlaces::full, schema::MovingPlaces::resting, schema::MovingPlaces::none}) {

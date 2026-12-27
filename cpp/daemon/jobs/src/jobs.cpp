@@ -171,12 +171,13 @@ bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("m
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 render::traced::Enough all_light(const W::RenderSettings* s) { return s ? render::traced::Enough{s->light_grain(), s->light_samples()} : render::traced::Enough{}; }
-bool quick_light(const W::RenderSettings* s) {
+Light light_of(const W::RenderSettings* s) {
   const std::string light = s && s->light() ? s->light()->str() : "";
-  if (light.empty() || light == "full") return false;
-  if (light != "quick") throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick");
-  if (all_light(s)) throw JobError("light: \"quick\" leaves light out, and light_samples or light_grain asks for all of it: one of the two");
-  return true;
+  if (light.empty() || light == "full") return Light::Full;
+  if (light != "quick" && light != "keys") throw JobError("no light \"" + light.substr(0, 40) + "\": full, quick, keys");
+  if (all_light(s))
+    throw JobError("light: \"" + light + (light == "quick" ? "\" leaves light out" : "\" reads light from key instants") + ", and light_samples or light_grain asks for all of it: one of the two");
+  return light == "quick" ? Light::Quick : Light::Keys;
 }
 
 // A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is
@@ -188,7 +189,7 @@ void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& f
   if (const ir::OutputTransform output = output_name(s); output != ir::OutputTransform::Srgb && !video)
     throw JobError("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: " + std::string(ir::name(output)) +
                    " is for a finished video of 10 bits, by palladion master or chunks; every other picture is sRGB");
-  quick_light(s);  // refuses a word that there is none of
+  light_of(s);  // refuses a word that there is none of
   const auto light = all_light(s);
   if (light.samples > kMostLightSamples) throw JobError("light_samples: " + std::to_string(light.samples) + " samples a pixel are over the " + std::to_string(kMostLightSamples) + " that a picture takes");
   if (light.codes != 0 && !(light.codes >= .1f && light.codes <= 255)) throw JobError("light_grain: a picture is off by .1 to 255 codes");

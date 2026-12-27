@@ -68,6 +68,11 @@
 //   pld-scene runs <package> [--steps n] [--frames a:b]
 //       The runs of frames the opened scene proves equal (OpenedScene::runs) and what listing them costs, beside a
 //       proof per pair of neighbours (holds_between); exits 1 where the two differ. Untimed figures.
+//   pld-scene light-keys <package> [--spans] [--strays]
+//       The key frames that the light of the scene's 3D is read from (light_keys.h): how many at the coarsest level beside
+//       a plain grid, its rests and how long they are, the frames too near two jumps for any, and the spans. With --strays
+//       what is on its way between each two of them (light_scene.h Strays), by the pair: how many, of how many the way is
+//       not known, the farthest of the others and why the first unknown is.
 //   pld-scene layers <package> [--steps n] [--frames a:b]
 //       What the frames keep as pictures while it moves (Worker::describe's `layers`): a line for each stretch of
 //       frames that keep the same, with the draws each picture stands for; and what the choice costs. Untimed figures.
@@ -75,6 +80,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <cstdio>
 #include <cstring>
@@ -98,6 +104,8 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/light_keys.h"
+#include "palladion/scene/light_scene.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/verify.h"
 #include "../src/blake3_many.h"
@@ -124,7 +132,7 @@ Args parse(int argc, char** argv) {
     if (s.rfind("--", 0) == 0) {
       const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
                         s == "--empty-memos" || s == "--no-stretch" || s == "--production-only" || s == "--no-formulas" || s == "--counts" ||
-                        s == "--no-gate" || s == "--all-light";
+                         s == "--no-gate" || s == "--all-light" || s == "--spans" || s == "--strays";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -276,6 +284,42 @@ int runs_cmd(const Args& a) {
               "\"same\": %s}\n",
               (long long)(last - first), steps, runs.size(), (long long)longest, listed, proved, runs == pairs ? "true" : "false");
   return runs == pairs ? 0 : 1;
+}
+
+int light_keys_cmd(const Args& a) {
+  if (a.pos.empty()) return 2;
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
+  if (!opened) return std::fputs(messages(d).c_str(), stderr), 1;
+  const auto t = std::chrono::steady_clock::now();
+  const scene::LightKeys keys = scene::LightKeys::of_scene(*opened);
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+  std::int64_t rests = 0, still = 0, asks = 0;
+  for (const auto& s : keys.spans()) {
+    if (s.rests) ++rests, still += s.last - s.first + 1;
+    if (s.asks) asks += s.last - s.first + 1;
+  }
+  const std::int64_t frames = opened->duration();
+  std::printf("{\"frames\": %lld, \"apart\": %lld, \"spans\": %zu, \"rests\": %lld, \"still_frames\": %lld, \"asking_frames\": %lld, \"keys\": %zu, "
+              "\"plain_grid\": %lld, \"ms\": %.2f}\n",
+              (long long)frames, (long long)keys.apart(), keys.spans().size(), (long long)rests, (long long)still, (long long)asks, keys.coarsest().size(),
+              (long long)((frames - 1 + keys.apart() - 1) / keys.apart() + 1), ms);
+  if (a.opt.contains("--spans"))
+    for (const auto& s : keys.spans()) std::printf("%lld %lld%s%s\n", (long long)s.first, (long long)s.last, s.rests ? " rests" : "", s.asks ? " asks" : "");
+  if (a.opt.contains("--strays")) {
+    const scene::LightScenes scenes(opened, {1});
+    const std::vector<std::int64_t> at = keys.coarsest();
+    for (std::size_t k = 0; k + 1 < at.size(); ++k) {
+      if (keys.of(at[k] + 1).levels == 0 || keys.of(at[k] + 1).at[0].before == keys.of(at[k] + 1).at[0].after) continue;
+      const auto from = std::chrono::steady_clock::now();
+      const auto s = scenes.between(at[k], at[k + 1]);
+      const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+      const std::size_t unknown = std::size_t(std::ranges::count_if(s->all, [](const auto& x) { return !std::isfinite(x.astray); }));
+      std::printf("%lld %lld: %zu, unknown %zu, farthest %.4g, %.2f ms%s%s\n", (long long)at[k], (long long)at[k + 1], s->all.size(), unknown,
+                  unknown < s->all.size() ? s->all[unknown].astray : 0., took, unknown ? ": " : "", unknown ? s->all[0].why.c_str() : "");
+    }
+  }
+  return 0;
 }
 
 int verify(const Args& a) {
@@ -2319,7 +2363,7 @@ int layers_cmd(const Args& a) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|layers|record-form|leaf-table|view-forms ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|light-keys|layers|record-form|leaf-table|view-forms ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
@@ -2340,10 +2384,11 @@ int main(int argc, char** argv) {
   else if (cmd == "describe") rc = describe_cmd(a);
   else if (cmd == "reruns") rc = reruns_cmd(a);
   else if (cmd == "runs") rc = runs_cmd(a);
+  else if (cmd == "light-keys") rc = light_keys_cmd(a);
   else if (cmd == "layers") rc = layers_cmd(a);
   else if (cmd == "record-form") rc = record_form(a);
   else if (cmd == "leaf-table") rc = leaf_table_cmd(a);
   else if (cmd == "view-forms") rc = view_forms(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|layers|record-form|leaf-table|view-forms <package> ...\n");
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|threads|describe|reruns|runs|light-keys|layers|record-form|leaf-table|view-forms <package> ...\n");
   return rc;
 }

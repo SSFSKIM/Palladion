@@ -71,10 +71,8 @@ TEST(Arrived, WhatIsKeptOfKnownLightIsReadAgain) {
   EXPECT_LT(most.cells[0], .02) << "cells of one size";
   EXPECT_LT(most.cells[1], 2e-3) << "a way and its place in the square";
   // Light of 1 along every way is 1 to all who read it, by whatever normal and eye.
-  EXPECT_LT(most.cells[2], 4e-3);
-  EXPECT_LT(most.cells[3], 4e-3);
-  EXPECT_LT(most.even[0], 4e-3);
-  EXPECT_LT(most.even[1], 4e-3);
+  EXPECT_LT(most.cells[2], 4e-3), EXPECT_LT(most.cells[3], 4e-3);
+  EXPECT_LT(most.even[0], 4e-3), EXPECT_LT(most.even[1], 4e-3);
   EXPECT_LT(most.even[2], .035) << "twelve words, over the brightest cell: half a step of five bits there";
   EXPECT_LT(most.even[3], .02) << "and what stands beside the light in them";
   // Light that comes from one side: turned by the cells, most of what the turn makes is told.

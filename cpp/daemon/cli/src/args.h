@@ -56,7 +56,7 @@ inline constexpr char kDescriptorForms[] =
 /// How much of 3D's light is drawn (--light, --light-grain, --light-samples), as a request's settings have it: one value, so that whoever
 /// hands on what was asked for hands on all of it.
 struct Light {
-  std::string name;           // "quick", or "full" as when empty
+  std::string name;           // "quick", "keys", or "full" as when empty
   std::uint32_t samples = 0;  // with one of these two, all of it: jobs.fbs
   float grain = 0;
   bool all() const { return samples || grain > 0; }

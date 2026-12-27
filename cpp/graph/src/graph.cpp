@@ -226,7 +226,7 @@ NodeRef GraphBuilder::add(std::string_view kind, Params params, std::vector<std:
                           std::string place, std::int32_t frame, std::uint32_t context) {
   if (const NodeKind* k = registry_->kind(kind))
     while (inputs.size() < k->inputs.size() && k->inputs[inputs.size()].list) inputs.emplace_back();
-  added_.push_back({std::string(kind), std::move(params), std::move(inputs), std::move(place), frame, context});
+  added_.push_back({std::string(kind), std::move(params), std::move(inputs), std::move(place), frame, context, sized_});
   return {std::uint32_t(added_.size() - 1)};
 }
 

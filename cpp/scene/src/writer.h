@@ -264,6 +264,9 @@ struct FrameContext {
   bool time = false;  // WorkerOptions::time_steps: the range tests timed too
   bool stretch_bound = true;  // WorkerOptions::stretch_bound
   bool all_light = false;     // WorkerOptions::all_light
+  /// Of the frame its 3D alone is written, without cards and air (light_scene.h), and these lamps where they are dark too.
+  bool light_alone = false;
+  std::span<const std::uint32_t> dark_lamps;
   /// Under the self-check: the full evaluation at each scene's instant, which every exact world made on
   /// demand is compared with bit for bit (D19); empty, each is evaluated when needed.
   std::span<const EvaluatedScene> full;

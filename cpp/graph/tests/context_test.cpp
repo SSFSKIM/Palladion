@@ -171,6 +171,32 @@ TEST(Contexts, OnesOfAGraftedGraphFollowOn) {
   EXPECT_EQ(widths, (std::map<std::uint32_t, std::set<std::uint32_t>>{{0, {0}}, {1, {64}}, {2, {64}}}));
 }
 
+// What is made at a size of its own, though of the frame's own context, is another node than one of the frame's size, and is
+// laid out so.
+TEST(Contexts, ANodeOfTheFrameMayHaveASizeOfItsOwn) {
+  Pictures w;
+  GraphBuilder b(*w.snapshot());
+  const auto src = [&] { return b.add("t.tint", tint(.1f), {{Input::of(b.add("t.fill", den1()))}}); };
+  const NodeRef own = src();
+  b.sized({64, 32});
+  const NodeRef small = src(), again = src();
+  b.sized({});
+  b.picture(b.add("t.pictures", {}, {{Input::of(own)}, {Input::of(small)}}));
+  const Graph g = built(b.build());
+  EXPECT_NE(g.resolved(own), g.resolved(small));
+  EXPECT_EQ(g.resolved(again), g.resolved(small));
+  EXPECT_EQ(g.nodes()[g.resolved(small)].extent, (std::array<std::uint32_t, 2>{64, 32}));
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  std::set<std::uint32_t> widths;
+  for (const Work& k : in.instance->works) widths.insert(k.width);
+  EXPECT_TRUE(widths.contains(64) && widths.contains(pr.table.settings->output_width));
+}
+
 // Each work has its own context's data, a fused form's too; none is taken from one context into another.
 TEST(Contexts, AWorkHasItsContextsData) {
   Pictures w;

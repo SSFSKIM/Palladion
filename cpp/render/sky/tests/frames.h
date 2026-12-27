@@ -17,9 +17,12 @@
 #include "choose.h"
 #include "exact.h"
 #include "palladion/graph/neighbours.h"
+#include "palladion/render/kept/kept.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
+#include "palladion/graph/preset.h"
+#include "palladion/render/sky/gather.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
@@ -39,13 +42,16 @@ struct FramesAsk {
   std::uint32_t overflow = ~0u;  // the frame, by the order they are begun in, whose every capacity is one: it overflows and is drawn again
   bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
+  std::string gather{};  // one of gather.h's qualities; none where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
+  bool keys = false;     // its light is read from key instants (render/kept)
 };
 struct FramesMade {
   std::string failure;            // "" where all came out
   double seconds = 0;             // from the job's start to its end
   std::vector<ir::Hash> bytes;    // of each frame
   std::uint32_t key_lights = 0;   // key views lit
+  std::uint32_t light_keys = 0, read = 0;  // engine.light_key and engine.light_kept made
   std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
   std::uint64_t shared = 0;       // and of the queue's memory, which frames in flight share
   std::uint64_t least = ~0ull;    // of both together, what the frame took that took the least
@@ -60,7 +66,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
-  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
+  parts.lit = true, parts.light_keys = ask.keys, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
   if (ask.pictures) parts.overlay = "coverage2d";
   const char* const named = std::getenv("PLD_PRESET");
   if (many)
@@ -76,6 +82,12 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
       if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
       if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
+    }
+    if (!ask.gather.empty()) {
+      auto line = std::make_unique<schema::ClassPreferenceT>();
+      line->node = kGather, line->device_class = graph::schema_class(device.deviceClass()), line->implementations = {ask.gather};
+      std::erase_if(preset.class_preferences, [](const auto& l) { return l->node == kGather; });
+      preset.class_preferences.push_back(std::move(line));
     }
     if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)
@@ -106,13 +118,17 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
         for (const graph::CapacityId& id : capacities) c.demands[id] = 1;
     };
   options.onInstance = [&](loop::JobId, std::uint32_t at, bool again, const graph::Instance& i) {
-    std::uint32_t lit = 0;
+    std::uint32_t lit = 0, keyed = 0, read = 0;
     std::uint64_t room = 0, shared = 0;
     gpu::Reservation all;
     for (const graph::Unit& u : i.units) all.also(u.reservation);
     room = all.total(), shared = all.queueScratch + all.queueTextures;
     for (const graph::Unit& u : i.units)
-      for (const std::uint32_t w : u.works) lit += !i.works[w].nodes.empty() && i.works[w].nodes[0]->kind->id == kKeyLight;
+      for (const std::uint32_t w : u.works) {
+        if (i.works[w].nodes.empty()) continue;
+        const std::string& id = i.works[w].nodes[0]->kind->id;
+        lit += id == kKeyLight, keyed += id == kept::kLightKey, read += id == kept::kLightKept;
+      }
     const std::lock_guard lock(m);
     // PLD_SIZES=<MB>: what of a frame's memory is that large, by the names of its slots, the largest first.
     if (const char* const least = std::getenv("PLD_SIZES")) {
@@ -124,7 +140,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       std::fprintf(stderr, "a frame of %.0f MB\n", double(room) / (1 << 20));
       for (const auto& [bytes, name] : large) std::fprintf(stderr, "  %.0f MB  %s\n", double(bytes) / (1 << 20), name.c_str());
     }
-    out.key_lights += lit, out.room = std::max(out.room, room), out.shared = std::max(out.shared, shared);
+    out.key_lights += lit, out.light_keys += keyed, out.read += read, out.room = std::max(out.room, room), out.shared = std::max(out.shared, shared);
     out.least = std::min(out.least, room + shared);
     out.again += again;
     if (again) out.again_at.push_back(at);

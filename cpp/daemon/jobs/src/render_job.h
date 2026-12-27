@@ -108,7 +108,10 @@ std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty wh
 /// How good a picture with all of its light is to be; false: without that.
 render::traced::Enough all_light(const W::RenderSettings* s);
 inline constexpr std::uint32_t kMostLightSamples = 1 << 16;  // a pixel, in the mean, after which it is given out as it is
-bool quick_light(const W::RenderSettings* s);  // whether without what is mirrored; JobError for a word there is none of
+/// By which word a picture's light is found: each frame's own, that without what is mirrored, or read from key instants of the scene
+/// (render/kept). JobError for a word there is none of.
+enum class Light : std::uint8_t { Full, Quick, Keys };
+Light light_of(const W::RenderSettings* s);
 /// JobError for an output beside sRGB too, except of `video`: a video of 10 bits, whose job says itself what it can make.
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false, bool video = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {

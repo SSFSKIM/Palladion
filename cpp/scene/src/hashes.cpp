@@ -420,7 +420,9 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
   if (s.picture) {
     e.raw("picture", 7).hash(s.picture->image).u8(s.picture->seen ? 1 : 0).count(s.picture->caps);
     for (const SkyPicture::Cap& c : s.picture->caps) e.f32s(c.direction).f32(c.half_angle).f32(c.level);
-    e.f32s(s.picture->value.at(step).color).f32s(s.picture->value.at(step).turn);
+    const PictureValue& v = s.picture->value.at(step);
+    e.f32s(v.color).f32s(v.turn);
+    if (v.mirrored != v.color) e.f32s(v.mirrored);
   }
   return e.done();
 }

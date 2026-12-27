@@ -140,7 +140,8 @@ struct Round {  // LitRound there
 };
 struct Mirror {  // LitMirror there
   Bytes rest = 0, first = 0;
-  U room = 0, pad[3] = {};
+  U room = 0, arrived_room = 0;
+  Bytes arrived = 0;
 };
 struct Lit {
   Bytes camera = 0;
@@ -178,7 +179,7 @@ std::vector<U> classes(const FrameData& f) {
   return out;
 }
 constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kManyShare[] = {ManyLight, ManyRest, ManyTables},
-            kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMirror[] = {MirrorLight, MirrorRest}, kMade[] = {MaterialsFirst, MaterialsRest}, kThrough[] = {ThroughHeads, ThroughEntries, ThroughLooks};
+            kRound[] = {AroundLightPart, AroundA, AroundB, AroundRest}, kMirror[] = {MirrorLight, MirrorRest}, kArrived[] = {0}, kMade[] = {MaterialsFirst, MaterialsRest}, kThrough[] = {ThroughHeads, ThroughEntries, ThroughLooks};
 
 void read(PassTemplate& pass, const NodeShape& node, U port, std::span<const U> components, U stage) {
   if (port >= node.inputs.size()) return;  // engine.lit3d.wide's has no sixth
@@ -198,7 +199,10 @@ void uses(PassTemplate& pass, const NodeShape& node) {
   if (constexpr U moved[] = {SurfacesMoved}; !node.inputs[Formulas].empty()) read(pass, node, Seen, moved, gpu::kStageCompute);
   read_shares(pass, node, Shares, gpu::kStageCompute);
   read(pass, node, AllRound, kRound, gpu::kStageCompute);
-  read(pass, node, Mirrored, kMirror, gpu::kStageCompute);
+  for (U e = 0; e < node.inputs[Mirrored].size(); ++e) {
+    const bool arrived = node.inputs[Mirrored][e].form == kArrivedSeenForm;
+    for (const U part : arrived ? std::span<const U>(kArrived) : std::span<const U>(kMirror)) pass.uses.push_back({SlotRef::input(Mirrored, std::int32_t(e), part), gpu::Access::Read, gpu::kStageCompute});
+  }
   if (node.kind != kLit && node.kind != kLitClean) read(pass, node, Materials, kMade, gpu::kStageCompute);  // theirs there are the pictures of cards
 }
 void front_uses(PassTemplate& pass, const NodeShape& node, U stage) {
@@ -214,7 +218,7 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
   const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = many_lamps(*f.source->scene3) ? 1 : share_nodes(*f.source->scene3).size();
   if (const std::size_t n = c.nodes.front()->inputs.at(AllRound).size(); n > (f.view3d.around.empty() ? 0u : 1u))
     return "a lit view has " + std::to_string(n) + " products of the light from all round, which its frame does not say it has";
-  if (const auto& in = c.nodes.front()->inputs; in.at(Mirrored).size() > in[AllRound].size())
+  if (const auto& in = c.nodes.front()->inputs; in.at(Mirrored).size() > 2 * in[AllRound].size())
     return "a lit view has " + std::to_string(in[Mirrored].size()) + " products of what is mirrored of the light from all round, and " + std::to_string(in[AllRound].size()) + " of that light";
   if (const auto& in = c.nodes.front()->inputs; in.size() > Front) {
     const std::size_t front = in[Front].size(), shares = in[FrontShares].size(), around = in[FrontAround].size();
@@ -336,7 +340,11 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   }
   if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
   if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes()), to += table.size_bytes();
-  if (!f.view3d.glints.empty()) std::memcpy(to, &f.view3d.glints.at(light), sizeof(GlintLight)), to += sizeof(GlintLight);
+  if (!f.view3d.glints.empty()) {
+    GlintLight glints = f.view3d.glints.at(light);
+    f.put_sky(glints.picture);
+    std::memcpy(to, &glints, sizeof glints), to += sizeof glints;
+  }
   if (drawn_out(*f.source->scene3)) std::memcpy(to, light::drawn_table().data(), light::drawn_table().size_bytes()), to += plain_bytes(f) - with_glints(f);
   put_reach(*f.source->scene3, to);
 }
@@ -395,9 +403,14 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (many && !in.at(Shares).empty()) lit.many = many_of(Shares, 0), lit.kinds |= kMany, where(lit.shares);
   else lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around = round(AllRound, 0);
-  if (!in.at(Mirrored).empty()) {
-    const U rest = use(Mirrored, 0, MirrorRest);
-    lit.mirror = {e.address(rest), e.handle(use(Mirrored, 0, MirrorLight)), U(bytes_of(rest) / kMirrorBytes)};
+  for (U k = 0; k < in.at(Mirrored).size(); ++k) {
+    const U light = use(Mirrored, k, MirrorLight);
+    if (!std::ranges::contains(c.tmpl.uses, SlotRef::input(Mirrored, std::int32_t(k), MirrorRest), &UseTemplate::slot)) {  // kArrivedSeenForm has one part
+      lit.mirror.arrived = e.address(light), lit.mirror.arrived_room = U(bytes_of(light) / kArrivedSeenBytes - Bytes(c.width) * c.height);
+      continue;
+    }
+    const U rest = use(Mirrored, k, MirrorRest);
+    lit.mirror.rest = e.address(rest), lit.mirror.first = e.handle(light), lit.mirror.room = U(bytes_of(rest) / kMirrorBytes);
   }
   // A kind that has these ports and others of its own (engine.shutter's glass) has something else there.
   if (in.size() > Materials && !in[Materials].empty() && c.nodes.front()->kind->inputs[Materials].name == kMaterialsPort) {
@@ -479,6 +492,7 @@ void register_lit_kind(Registry& r) {
   first.defined_by = "", a.defined_by = others.defined_by = "light";
   a.name = "near", a.format = gpu::Format::R16Float;
   require(r.add_form({.id = kMirrorForm, .components = {first, others, a}, .rounding = "", .lies_as_inputs = true}, &error));
+  require(r.add_form({.id = kArrivedSeenForm, .components = {{.name = "pixels", .kind = gpu::SlotKind::Bytes, .record_bytes = kArrivedSeenBytes}}, .rounding = ""}, &error));
   NodeKind k;
   k.id = kLit;
   k.stage = view->stage, k.conversion = view->conversion;

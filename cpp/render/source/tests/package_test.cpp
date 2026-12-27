@@ -34,6 +34,7 @@
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/source/lights.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/glow.h"
@@ -739,6 +740,87 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");
   EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+}
+
+// What is kept of a scene's light at another instant is found from that instant: its surfaces, at the picture's size and a
+// margin, and what stands in the lamps' way, whose meshes' structures are the frame's own.
+TEST_F(PackageTest, AnotherInstantsSurfacesStandInAFramesGraph) {
+  using eval::test::constant;
+  eval::test::Package p;
+  const auto span = p.frames(100);
+  p.t().root = span;
+  p.camera();
+  p.tween(p.mesh(0), schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+  p.light(0, schema::LightKind::Directional);
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const auto scene = scene::OpenedScene::open(std::move(package->file), diag);
+  ASSERT_TRUE(scene) << eval::test::messages(diag);
+  const auto workers = std::make_shared<SceneWorkers>(scene);
+  auto facts = gpu::trace::factsFor(cls);
+  facts.rays.enabled = true;
+  gpu::DeviceOptions options;
+  options.rays = true;
+  const auto trace = gpu::trace::TraceDevice::create(cls, facts, options);
+  loop::Engine engine(trace->device(), {});
+  Parts parts;
+  parts.rays = true;
+  const auto registry = make_registry(cls, parts);
+  const auto preset = make_preset("preview", *registry, trace->device(), [](schema::PresetT& t) { t.settings->shutter_steps = 1; });
+  const LitScenes lit(registry, preset, engine.residents(), nullptr);
+  const auto lights = workers->lights({1});
+  EXPECT_EQ(lights, workers->lights({1}));
+  const auto resources = regions::ResourceFn([scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); });
+  constexpr std::uint32_t kMargin = 32;
+  const auto at = [&](std::int64_t frame) { return lit.of(lights->at(frame), kMargin, resources, workers->brought); };
+  const auto one = at(16), two = at(32);
+  ASSERT_TRUE(one && two);
+  EXPECT_EQ(at(16), one) << "made once";
+  EXPECT_EQ(one->size, (std::array{preset->table.settings->output_width + 2 * kMargin, preset->table.settings->output_height + 2 * kMargin}));
+  ASSERT_EQ(one->casters.size(), 1u);
+  // A pixel of the frame is the pixel past the margin.
+  const auto across = [&](const scene::CameraStep& c, std::uint32_t height) { return 2 * std::tan(double(c.vertical_fov) / 2) / height; };
+  EXPECT_NEAR(across(one->description->view->steps.at(0), one->size[1]), across(lights->at(16)->seen->view->steps.at(0), preset->table.settings->output_height), 1e-9);
+
+  graph::GraphBuilder b(*registry);
+  Instants instants(b);
+  std::vector<graph::NodeRef> seen, shares;
+  for (const auto& key : {one, two, one}) {
+    seen.push_back(instants.surfaces(key));
+    for (const graph::NodeRef n : instants.within(key, [&] { return shadows::add_shares(b, *key->description, seen.back(), instants.scenes(key), 0, false); })) shares.push_back(n);
+  }
+  EXPECT_EQ(seen[0], seen[2]);
+  EXPECT_EQ(b.size(), (std::array<std::uint32_t, 2>{}));
+  const graph::NodeRef own = b.add("engine.composite", [&] {
+    ir::Diagnostics d;
+    const auto described = PackageSource(workers, {20}, registry, preset, engine.residents()).describe(0, 0);
+    EXPECT_EQ(described->refusal, "");
+    return described->graph->picture().params;
+  }());
+  b.picture(own);
+  const graph::BuildResult built = b.build();
+  ASSERT_TRUE(built.graph) << (built.errors.empty() ? "" : built.errors[0].to_string());
+  const graph::Graph& g = *built.graph;
+  std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
+  std::vector<std::shared_ptr<const loop::ResidentSet>> residents;
+  instants.give(g, others, residents);
+  EXPECT_EQ(shares.size(), 3u);
+  EXPECT_EQ(g.resolved(shares[0]), g.resolved(shares[2]));
+  std::map<std::string, std::uint32_t> kinds;
+  for (const graph::Node& n : g.nodes()) {
+    ++kinds[n.kind->id];
+    if (n.hash == g.picture().hash) continue;
+    ASSERT_TRUE(others.contains(n.hash)) << n.kind->id;
+    const bool pixels = n.kind->id == "engine.surfaces" || n.kind->id == shadows::kLampSharesKind;
+    EXPECT_EQ(n.extent, pixels ? one->size : (std::array<std::uint32_t, 2>{})) << n.kind->id;
+  }
+  EXPECT_EQ(kinds["engine.surfaces"], 2u);
+  EXPECT_EQ(kinds["engine.scene_rays"], 2u);
+  EXPECT_EQ(kinds["engine.mesh_rays"], 1u) << "the mesh has one structure, wherever it stands";
+  EXPECT_EQ(others.at(g.nodes()[g.resolved(shares[0])].hash), one->context);
+  EXPECT_EQ(others.at(g.nodes()[g.resolved(shares[1])].hash), two->context);
+  EXPECT_FALSE(residents.empty());
 }
 
 // A sharp frame's view has its edges cleaned on Vulkan, unless the preset asks for the samples as they are; a Mac's not.

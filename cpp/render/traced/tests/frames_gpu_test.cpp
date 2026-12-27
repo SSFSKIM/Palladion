@@ -78,14 +78,20 @@ struct Film : eval::test::Rows {
     return done();
   }
   /// Rough white things under light that is the same from every side: one, many that light each other, or a room about the eye, which
-  /// lets that light in by a twentieth of what bounds it.
+  /// lets that light in by a twentieth of what bounds it. `pictured`: it is of a picture that isn't seen.
   enum class Even { One, Many, Room };
-  std::shared_ptr<const scene::OpenedScene> even(Even what) {
+  std::shared_ptr<const scene::OpenedScene> even(Even what, bool pictured = false) {
     const auto eye = camera();
     base(eye, P::Translation, constant({0, 0, what == Even::Room ? 2.9 : 9.}));
     base(eye, P::ExposureEv100, constant({0}));
-    const auto sky = light(0, S::LightKind::Sky);
-    for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.2, .3, .4}));
+    const auto sky = light(0, pictured ? S::LightKind::Environment : S::LightKind::Sky);
+    if (pictured) {
+      auto& of = *pkg->composition->nodes[sky]->kind.AsLight();
+      of.picture = std::make_unique<S::ResourceRef>(ref(eval::test::half_data(8, 4, std::vector<std::uint16_t>(8 * 4 * 3, 0x3C00)))), of.unseen = true;
+      base(sky, P::LightColor, constant({.2, .3, .4}));
+    } else {
+      for (const P p : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, p, constant({.2, .3, .4}));
+    }
     base(sky, P::Illuminance, constant({1}));
     std::vector<U> things{block({0, 0, -.5}, {12, 9, .5}, {1, 1, 1})};
     if (what == Even::Room)
@@ -390,8 +396,8 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
   constexpr std::array<double, 3> kSky{120.81, 144.03, 161.44};  // tests/reference/film_look.py, of (.2, .3, .4) at EV100 0
-  for (const Film::Even what : {Film::Even::One, Film::Even::Many, Film::Even::Room}) {
-    const auto scene = Film().even(what);
+  for (const auto [what, pictured] : {std::pair{Film::Even::One, false}, {Film::Even::Many, false}, {Film::Even::Room, false}, {Film::Even::Many, true}}) {
+    const auto scene = Film().even(what, pictured);
     ASSERT_TRUE(scene);
     FramesAsk ask;
     ask.width = 160, ask.height = 90, ask.enough = {0, 1024};
@@ -409,7 +415,7 @@ TEST(TracedFrames, WhiteThingsInEvenLightAreNotSeen) {
         sum[c] += v, least[c] = std::min(least[c], v), most[c] = std::max(most[c], v);
       }
     const double pixels = ask.width * ask.height;
-    std::printf("[traced] %s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : "a room", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
+    std::printf("[traced] %s%s: %.2f (%d-%d), %.2f (%d-%d), %.2f (%d-%d)\n", what == Film::Even::One ? "one" : what == Film::Even::Many ? "seven" : "a room", pictured ? " under a picture" : "", sum[0] / pixels, least[0], most[0], sum[1] / pixels, least[1], most[1],
                 sum[2] / pixels, least[2], most[2]);
     for (int c = 0; c < 3; ++c) {
       const double mean = sum[c] / pixels;

@@ -60,7 +60,11 @@ enum KeyComponent : std::uint32_t { KeyPixels, KeyRest, KeyCells };
 inline constexpr char kSkyNow[] = "engine.sky_now";
 /// A frame's, in view3d::kKnottedForm, for engine.lit3d. Inputs: its surfaces; the structure of all that is in the way; its
 /// key views' light; where something moves, a kSkyNow's, and the surfaces that this is of where they are not the first.
+/// Or, by another node that has the light of most of the view's places (kept.h), that node's product alone: then it asks for
+/// the places that it is told of, and has the rest from there.
 inline constexpr char kSkyLight[] = "engine.sky_light";
+/// The same for a view that many frames go on from, whose preset is its own.
+inline constexpr char kSkyLightOfKey[] = "engine.sky_light.of_key";
 
 /// How fine: a key view has the frame's sides divided by the whole number that brings its height nearest to `lines` (0: the
 /// frame's own); a surface asks `shared` rays, which its neighbours use too,
@@ -96,19 +100,33 @@ class Lit {
  public:
   /// Of a frame with an Around. `bytes`: Casting's.
   static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&, const std::function<std::size_t(const ir::Hash&)>& bytes);
+  struct Goes {
+    graph::NodeRef kept;
+    std::uint32_t nodes = 0;  // of the lamps' shares, whose sections of what is asked come first in it
+    bool key = false;
+  };
   /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
   /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays. `nearest`: they are a view's nearest see-through
   /// ones, which no key view shows: they take nothing from one.
+  /// `goes`: what this light goes on from, an engine.light_kept over the same surfaces; then no key view is looked up, and
+  /// nothing is asked about what moves by itself. `key`: many frames will read it (kSkyLightOfKey).
   /// `first`: the view of the same frame whose kSkyNow is to be taken from, for the second of a blurred one. `copies`: of a
   /// frame with copies, the view's engine.copies.
   std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1, bool nearest = false,
-                                    const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {});
+                                    const graph::TodayRoots::FirstView* first = nullptr, std::optional<graph::NodeRef> copies = {}, std::optional<Goes> goes = {});
+  bool asks() const { return all_ != nullptr; }  // whether anything is in the way of this light at all
+  /// All of the light at `surfaces`, a whole view of a scene that stands still, by a key view's many rays: in kKeyForm. None where
+  /// nothing is in any light's way.
+  std::optional<graph::NodeRef> whole(graph::GraphBuilder&, graph::NodeRef surfaces);
   /// mirror.h's node, for the opaque surfaces of a view of which `add` made `around`; none where nothing in the frame is polished
   /// enough. `formulas`: the frame's surfaces given as a formula. `shares`: the view's products of its lamps' shares. `light`: the step whose light it is; `whole`: as `add` had it.
   /// `casters`: by view3d::share_nodes, the scenes of what throws these lamps' shadows, opaque and not, where there are. All of a frame's views read the record
   /// that the first one asked for makes, those of another step one of their own before it, and where the preset has a group for graph::kRecord those of the frames beside it.
   std::optional<graph::NodeRef> mirror(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& materials,
                                        std::uint32_t step, std::uint32_t light, bool whole, std::span<const std::array<std::optional<graph::NodeRef>, 2>> casters = {});
+  /// gather.h's kArrivedSeen of the same, which engine.lit3d takes beside it; none where the preset names no group for kGather.
+  std::optional<graph::NodeRef> arrived(graph::GraphBuilder&, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around, const std::vector<graph::Input>& materials,
+                                        std::uint32_t step, std::uint32_t light, bool whole, std::span<const std::array<std::optional<graph::NodeRef>, 2>> casters = {});
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `formulas`: the scene's, for the key views' own surfaces; `rows`: the values of the frame's tables, the key views' among them, or none. `kept`: the key views' data by what they are of, for frames near one another to share.
   /// What stands in this light's way, for Producers::around; none where no node of `mirror`'s reads it.
@@ -138,7 +156,7 @@ class Lit {
   std::map<std::uint32_t, Moving> now_;  // by the surfaces' node
   std::optional<graph::NodeRef> all_at_, moving_at_, still_at_;
   std::optional<std::pair<graph::NodeRef, std::uint32_t>> record_;  // mirror's, and the step that it is of
-  bool beside_ = false;
+  bool beside_ = false, gathers_ = false, gathered_ = false;  // `gathers_`: the preset has a group for kGather; `gathered_`: some node of it was asked for
 };
 
 /// The last key views' data. Thread-safe.
@@ -160,7 +178,7 @@ struct KeptViews {
   std::vector<Entry> last_;  // the last used last
 };
 
-/// The kinds and their implementation; after register_lit_kind and register_rays.
+/// The kinds and their implementation, and engine.light_kept's form; after register_lit_kind and register_rays.
 void register_sky(graph::Registry&);
 
 }  // namespace palladion::render::sky

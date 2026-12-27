@@ -5,10 +5,12 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::render::pictures {
@@ -187,6 +189,90 @@ void lights(std::uint32_t width, std::uint32_t height, std::span<const std::uint
   }
 }
 
+// ---- a sky's picture as it is mirrored
+
+using Light = std::array<float, 3>;
+constexpr std::uint32_t kWidestSky = 4096;
+/// How far a size of so many texels round the sky is blurred, as the spread of a Gaussian in radians.
+double blur_of(std::uint32_t width) { return .6 * 2 * std::numbers::pi / width; }
+
+/// The picture with its caps filled, by package.fbs' rule, halved until it is as wide as asked: each texel the mean of those it covers.
+std::vector<Light> capped(std::uint32_t& width, std::uint32_t& height, std::span<const std::uint8_t> halves, std::span<const Cap> caps, std::uint32_t to_width) {
+  std::vector<Light> had(std::size_t(width) * height), made;
+  std::vector<std::array<float, 2>> round(width);
+  for (std::uint32_t x = 0; x < width; ++x) {
+    const double a = 2 * std::numbers::pi * ((x + .5) / width - .5);
+    round[x] = {float(std::sin(a)), float(std::cos(a))};
+  }
+  for (std::uint32_t y = 0; y < height; ++y) {
+    const double down = std::numbers::pi * (y + .5) / height;
+    const float z = float(std::cos(down)), flat = float(std::sin(down));
+    for (std::uint32_t x = 0; x < width; ++x) {
+      const std::size_t i = std::size_t(y) * width + x;
+      _Float16 v[3];
+      std::memcpy(v, halves.data() + i * sizeof v, sizeof v);
+      Light& c = had[i] = {float(v[0]), float(v[1]), float(v[2])};
+      for (const Cap& cap : caps)
+        if (flat * (round[x][0] * cap.way[0] + round[x][1] * cap.way[1]) + z * cap.way[2] > std::cos(cap.half_angle))
+          if (const double bright = ir::light_luminance(ir::to_light(std::array<double, 3>{c[0], c[1], c[2]})); bright > cap.level)
+            for (float& k : c) k *= float(cap.level / bright);
+    }
+  }
+  while (width > to_width) {
+    const std::uint32_t w = std::max(to_width, width / 2), h = std::max(1u, std::uint32_t(std::uint64_t(height) * w / width));
+    const std::vector<Cover> across = covers(width, w), down = covers(height, h);
+    made.assign(std::size_t(w) * h, {});
+    for (std::uint32_t y = 0; y < h; ++y)
+      for (std::uint32_t j = 0; j < down[y].count; ++j)
+        for (std::uint32_t x = 0; x < w; ++x)
+          for (std::uint32_t i = 0; i < across[x].count; ++i)
+            for (std::size_t k = 0; k < 3; ++k)
+              made[std::size_t(y) * w + x][k] += had[std::size_t(down[y].from + j) * width + across[x].from + i][k] * (across[x].share[i] * down[y].share[j]);
+    std::swap(had, made);
+    width = w, height = h;
+  }
+  return had;
+}
+
+/// Half as wide and half as high, blurred by `spread` more, alike in all directions on the sphere: a texel near a pole takes many of a row.
+std::vector<Light> blurred(std::span<const Light> had, std::uint32_t width, std::uint32_t height, double spread) {
+  const std::uint32_t w = std::max(1u, width / 2), h = std::max(1u, height / 2);
+  std::vector<Light> out(std::size_t(w) * h);
+  const double sharp = 1 / (spread * spread), reach = std::min(3 * spread, std::numbers::pi);
+  const auto down = [](std::uint32_t y, std::uint32_t of) { return std::numbers::pi * (y + .5) / of; };
+  std::vector<std::array<double, 3>> line(w);
+  for (std::uint32_t y = 0; y < h; ++y) {
+    const double at = down(y, h), z = std::cos(at), flat = std::sin(at);
+    double all = 0;
+    std::ranges::fill(line, std::array<double, 3>{});
+    for (std::uint32_t j = 0; j < height; ++j) {
+      const double there = down(j, height);
+      if (std::fabs(there - at) > reach) continue;
+      const double z2 = std::cos(there), flat2 = std::sin(there), both = flat * flat2;
+      const double most = both > 0 ? (std::cos(reach) - z * z2) / both : -1;
+      if (most > 1) continue;
+      const double half = std::acos(std::clamp(most, -1.0, 1.0)) * width / (2 * std::numbers::pi);
+      const Light* row = had.data() + std::size_t(j) * width;
+      // Texel x of the smaller size lies between 2x and 2x + 1 of the larger one: what those beside it weigh is the same for each.
+      const std::int64_t from = std::max<std::int64_t>(std::int64_t(std::ceil(.5 - half)), -std::int64_t(width / 2) + 1), to = std::min<std::int64_t>(from + width - 1, std::int64_t(std::floor(.5 + half)));
+      for (std::int64_t d = from; d <= to; ++d) {
+        const double turn = (double(d) - .5) * 2 * std::numbers::pi / width, share = std::exp(sharp * (z * z2 + both * std::cos(turn) - 1)) * flat2;
+        all += share;
+        std::uint32_t k = std::uint32_t((d + std::int64_t(width)) % width);
+        for (std::uint32_t x = 0; x < w; ++x, k += 2) {
+          if (k >= width) k -= width;
+          for (std::size_t c = 0; c < 3; ++c) line[x][c] += share * row[k][c];
+        }
+      }
+    }
+    for (std::uint32_t x = 0; x < w; ++x)
+      for (std::size_t c = 0; c < 3; ++c) out[std::size_t(y) * w + x][c] = all > 0 ? float(line[x][c] / all) : 0;
+  }
+  return out;
+}
+
+std::uint32_t sky_width(std::uint32_t width) { return std::min(std::bit_floor(width), kWidestSky); }
+
 /// What an ImageData holds for `kind`: 4 bytes a pixel, or of a Light three halves. Empty where it has not that.
 std::span<const std::uint8_t> held(Kind kind, const schema::ImageData& image) {
   const std::uint64_t pixels = std::uint64_t(image.width()) * image.height();
@@ -240,6 +326,35 @@ class Loader final : public loop::ResidentLoader {
   const ResourceFn resources_;
 };
 
+/// An ImageData's light, or nothing.
+const schema::ImageData* light_of(std::span<const std::uint8_t> bytes) {
+  flatbuffers::Verifier v(bytes.data(), bytes.size());
+  if (bytes.empty() || !v.VerifyBuffer<schema::ImageData>(nullptr)) return nullptr;
+  const auto* image = flatbuffers::GetRoot<schema::ImageData>(bytes.data());
+  return held(Kind::Light, *image).empty() ? nullptr : image;
+}
+class SkyLoader final : public loop::ResidentLoader {
+ public:
+  SkyLoader(std::vector<Cap> caps, ResourceFn resources) : caps_(std::move(caps)), resources_(std::move(resources)) {}
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    const auto* image = resources_ ? light_of(resources_(id)) : nullptr;
+    if (!image) throw std::runtime_error("the sky's picture " + id.hex() + " holds no light");
+    loop::ResidentLayout out;
+    out.texture = sky_texture(image->width()), out.bytes = gpu::textureBytes(out.texture);
+    out.writeNs = std::uint64_t(image->width()) * image->height() * 40 + std::uint64_t(out.texture.width) * out.texture.height * 60;
+    return out;
+  }
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
+    if (to.size() != layout.bytes) throw std::invalid_argument("the sky's picture " + id.hex() + ": memory of another size");
+    const auto& image = *light_of(resources_(id));
+    write_sky(image.width(), image.height(), held(Kind::Light, image), caps_, to);
+  }
+
+ private:
+  const std::vector<Cap> caps_;
+  const ResourceFn resources_;
+};
+
 }  // namespace
 
 gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height) {
@@ -278,6 +393,44 @@ loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, Resourc
   r.version = kVersion;
   r.contents = std::move(pictures);
   r.loader = std::make_shared<Loader>(kind, std::move(resources), cut);
+  return r;
+}
+
+gpu::TextureDesc sky_texture(std::uint32_t width) {
+  const std::uint32_t w = sky_width(width);
+  return texture(Kind::Light, w, std::max(1u, w / 2));
+}
+
+void write_sky(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> halves, std::span<const Cap> caps, std::span<std::byte> to) {
+  std::byte* at = to.data();
+  const auto put = [&](std::span<const Light> level) {
+    for (const Light& c : level) {
+      const _Float16 v[4] = {_Float16(c[0]), _Float16(c[1]), _Float16(c[2]), 1};
+      std::memcpy(at, v, sizeof v), at += sizeof v;
+    }
+  };
+  std::vector<Light> level = capped(width, height, halves, caps, sky_width(width));
+  put(level);
+  for (double had = 0; width > 1 || height > 1;) {
+    const std::uint32_t w = std::max(1u, width / 2);
+    const double blur = blur_of(w);
+    level = blurred(level, width, height, std::sqrt(blur * blur - had * had));
+    had = blur, width = w, height = std::max(1u, height / 2);
+    put(level);
+  }
+}
+
+std::string sky_layout(const std::vector<Cap>& caps) {
+  static_assert(sizeof(Cap) == 20);
+  return "picture.sky." + ir::blake3({reinterpret_cast<const std::uint8_t*>(caps.data()), caps.size() * sizeof(Cap)}).hex();
+}
+
+loop::ResidentRequest sky(ir::Hash picture, std::vector<Cap> caps, ResourceFn resources) {
+  loop::ResidentRequest r;
+  r.layout = sky_layout(caps);
+  r.version = kVersion;
+  r.contents = {picture};
+  r.loader = std::make_shared<SkyLoader>(std::move(caps), std::move(resources));
   return r;
 }
 

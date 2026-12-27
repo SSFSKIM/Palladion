@@ -314,7 +314,7 @@ std::string refusal(const scene::FrameDescription& d) {
   has(!s.densities.empty(), "light or mist in the air");
   has(!s.lines.empty(), "lines or points in space");
   has(!d.world.empty(), "layers in the world");
-  has(s.picture.has_value(), "a sky that is a picture");
+  has(s.picture && s.picture->seen, "a sky that is a picture and is seen");
   has(s.lamps.size() > ir::kMostLampBits && std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return !l.stands_in.empty(); }), "a lamp that stands in a thing beside more than 64 lamps");
   if (const char* why = materials::Asked::refusal(s)) what.push_back(why);
   has(some([](const scene::Draw3& w) { return w.layers != nullptr; }), "a coat, a sheen or a gloss drawn out one way on a surface");

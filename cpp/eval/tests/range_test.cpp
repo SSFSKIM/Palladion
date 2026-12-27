@@ -1347,8 +1347,12 @@ TEST(RangeRefusals, ASpringInTheChainIsNamedWithTheChain) {
   s.spring(a, P::Translation, iv, constant({3, 0, 0}), 40, 6);
   const auto b = s.group();
   s.base(b, P::Translation, expr({read(s, a, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
-  Subject t(s);
-  ASSERT_TRUE(t.ok());
+  const auto built = build_unbaked(s);
+  ASSERT_TRUE(built);
+  const struct {
+    std::optional<RangeEvaluator> r;
+  } t{ranges(*built)};
+  ASSERT_TRUE(t.r);
   const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->property(b, P::Translation, 0, 0, s.frame, d)); });
   EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE",
                    {"Path (node 1)", "Spring", "Group (node 2).translation", "read 0 (the property of Path (node 1))"}))
@@ -1636,8 +1640,12 @@ TEST(RangeExprPath, APointCannotBorrowAnUnbakedSpringOrSkipAPossiblePole) {
   const auto pole = line(1.0 / (s.b.time() * 60.0 - 0.5));
   const auto follow = s.group();
   progress(s, follow, P::Translation, after, {captured(s, bounced, C::PointsBox, 3), s.b.param(2), s.b.param(3)});
-  Subject t(s);
-  ASSERT_TRUE(t.ok());
+  const auto built = build_unbaked(s);
+  ASSERT_TRUE(built);
+  const struct {
+    std::optional<RangeEvaluator> r;
+  } t{ranges(*built)};
+  ASSERT_TRUE(t.r);
   const std::int64_t f = s.frame;
   auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(bounced, 0, f, d)); });
   EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Spring", "ExprPath", "read 0"})) << messages(d);
@@ -1729,16 +1737,17 @@ TEST(RangeRefusals, ATrimThatVariesIsRefusedAndAHeldOneIsExact) {
   }
 }
 
-TEST(RangeRefusals, ARotationTrackIsRefused) {
+TEST(RangeEvaluator, ATurnIsHeldAlongItsArc) {
   Package s;
   const auto a = s.path(0, unit_square());
-  const auto iv = s.frames(10);
-  s.t().root = iv;
+  const auto iv = s.frames(10), more = s.frames(10);
+  s.t().root = s.seq({iv, more});
   s.tween(a, P::Rotation, iv, constant({0, 0, 0, 1}), constant({0, 0, 1, 0}));
+  s.tween(a, P::Rotation, more, constant({0, 0, 1, 0}), constant({.6, 0, 0, .8}));
   Subject t(s);
   ASSERT_TRUE(t.ok());
-  const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(a, 0, s.frame, d)); });
-  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 1)", "Rotation track"})) << messages(d);
+  Tally tally;
+  t.check("a turn about z and one in space", tally, {a});
 }
 
 TEST(RangeEvaluator, AStepThatCapturesWhatItWritesTakesTheEvaluatorsValue) {
@@ -1839,7 +1848,7 @@ TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
     EXPECT_TRUE(found) << c.label << ":\n" << messages(d);
   }
   // A camera and a light hold no points: a box over them is its other nodes', and a
-  // camera's 3D turn (a Rotation track, not enclosed) does not stop it. A grid
+  // camera's 3D turn (a Rotation track) is nothing to it. A grid
   // container holds its child; an equation draws its typeset outlines.
   Package s;
   const auto g = s.group();
@@ -2544,8 +2553,12 @@ TEST(RangeRefusals, AValueTakenOnceIsRefusedWhereARangeIs) {
   s.spring(spring, P::Translation, bounce, constant({3, 0, 0}), 40, 6);
   progress(s, b, P::Translation, iv, {captured(s, curve, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
   progress(s, c, P::Translation, iv, {captured(s, spring, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
-  Subject x(s);
-  ASSERT_TRUE(x.ok());
+  const auto built = build_unbaked(s);
+  ASSERT_TRUE(built);
+  const struct {
+    std::optional<RangeEvaluator> r;
+  } x{ranges(*built)};
+  ASSERT_TRUE(x.r);
   const std::int64_t f = s.frame;
   auto d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(b, P::Translation, 0, 6 * f, 7 * f, d)); });
   EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 1)", "function curve", "the captures of"}))

@@ -106,7 +106,12 @@ struct AroundLight {
 // what the surfaces send on, for who darkens nothing (ir::OpenLight).
 struct GlintLight {
   float overhead[4], horizon[4], ground[4], fill[4], sent[4], along[3][4];
+  struct Picture {  // a sky's that is one (pictures.h, sky): SkyPicture there
+    std::uint64_t image, sampler;  // handles, which lit_step::put writes
+    float color[4], turn[3][4];
+  } picture;
 };
+static_assert(sizeof(GlintLight) == 208);
 static_assert(sizeof(AroundLight) == 128 + 24 * ir::kSentSlabs + 80 * ir::kMostSentPlaces);
 
 // A card's, its depth plane or a glyph's map (card.h); and what holds the colours and the images of surfaces.
@@ -215,6 +220,8 @@ inline constexpr std::uint8_t kKeptPlaces = 1, kKeptLooks = 2;
 abi::Place place_of(const scene::Pose&);
 /// Whether what surfaces mirror of the light from all round is another than what their matte parts get (ir::SkyValue::apart).
 bool lit_apart(const scene::Scene3&);
+/// Whether a picture is its sky that polished things mirror.
+bool mirrors_picture(const scene::Scene3&);
 /// Whether a surface has something over it or its gloss drawn out; and whether one has the latter.
 bool has_layers(const scene::Scene3&);
 bool drawn_out(const scene::Scene3&);

@@ -228,7 +228,8 @@ TEST(ShadowsGpu, WhatAnswersLightIsAskedFromTheLampsSide) {
   World w(*dev);
   w.ask->width = 640, w.ask->height = 360;
   ASSERT_NO_FATAL_FAILURE(w.open());
-  const Box sheet{{0, 0, -1e-4f}, {8, 8, 1e-4f}}, under{{.1f, .05f, -.8f}, {.3f, .2f, 1e-4f}}, over{{.1f, .05f, .8f}, {.3f, .2f, 1e-4f}};
+  // The sheet has to be thinner than how far past a surface a ray to its other side begins, a fiftieth of a pixel (startOf).
+  const Box sheet{{0, 0, -1e-5f}, {8, 8, 1e-5f}}, under{{.1f, .05f, -.8f}, {.3f, .2f, 1e-4f}}, over{{.1f, .05f, .8f}, {.3f, .2f, 1e-4f}};
   const scene::Vec3 below{.3f, -.2f, -1}, above_{.3f, -.2f, 1};
   const auto answers = std::make_shared<scene::ShaderCall>();
   answers->point = schema::ShaderPoint::PaintedSurface;
@@ -635,6 +636,39 @@ TEST(ShadowsGpu, ABareFloorIsLitAsFarAsItIsSeen) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A camera a hair's breadth off a table sees pixels finer than the floats that the table's corners stand by.
+TEST(ShadowsGpu, ATableDoesNotShadeItselfHoweverNearItIs) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 480, w.ask->height = 270;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const float high : {1.6e-2f, 1.6e-4f, 1.6e-5f, 1.1e-5f, 4.2e-6f})
+    for (const float up : {.25f, .9f}) {
+      scene::DescriptionBuilder b;
+      scene::View v;
+      v.frame_size = {16, 9};
+      scene::CameraStep c;
+      const float s = std::sin(.6f), o = std::cos(.6f);
+      c.view_from_world = {1, 0, 0, 0, 0, s, -o, 0, 0, o, s, 0, 0, 0, 0, 1};
+      c.projection = schema::Projection::Perspective;
+      c.vertical_fov = .6f, c.near = 1e-9f, c.far = 1e3f;
+      v.steps = {c};
+      b.view(v);
+      b.lamp(sun({.6f, .3f, up}, .0093f));
+      b.draw3(box({{.0123f, -.0341f, -.02f - high}, {.8f, .45f, .02f}}));
+      const auto d = b.finish();
+      w.capacities = {};
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      U seen = 0, dark = 0;
+      for (const Seen& at : w.seen)
+        if (at.arrives[3] > 0) ++seen, dark += at.arrives[0] < 1;
+      std::printf("[shadows] a table from %.1e m, a sun at %.2f: %u pixels see it, %u of them have less\n", double(high), double(up), seen, dark);
+      EXPECT_GT(seen, w.ask->width * w.ask->height / 2);
+      EXPECT_EQ(dark, 0u);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // An edge narrower than a pixel is the share of the pixel that it leaves in the light, whichever way it goes: rays that start
 // from a part of the pixel alone draw it as steps.
 TEST(ShadowsGpu, ASharpEdgeIsEvenAcrossItsPixels) {
@@ -818,6 +852,41 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
       EXPECT_LT(mean / n, .01);
       EXPECT_LT(std::abs(bias / n), .002);
       EXPECT_LT(far, n / 2500);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A view that goes on from light that is there already: the light of whom nobody asks stays as it was, to the byte, and those who are
+// asked are as near what many rays find as in a view that is asked whole, one by one, by whole tiles or both.
+TEST(ShadowsGpu, AViewGoesOnFromWhatIsThere) {
+  PLD_SHADOWS_OPEN(dev);
+  PLD_MANY_RAYS();
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540, w.ask->exact = 512, w.ask->whole = true;
+  ASSERT_NO_FATAL_FAILURE(w.open(4));
+  for (const U scene : {11u, 12u}) {
+    const auto d = heap(scene, 4, scene == 11 ? 3 : 5);
+    *w.ask->left = {};
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    const std::vector<Seen> whole = w.seen;
+    for (const auto& [every, side] : {std::pair{1u, 8u}, {5u, 1u}, {4u, 3u}, {3u, 8u}, {4u, 32u}}) {
+      *w.ask->left = {{}, every, side};
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      for (U j = 0; j < 3; ++j) {
+        double was = 0, is = 0, bias = 0, n = 0;
+        U changed = 0;
+        for (U y = 0; y < 540; ++y)
+          for (U x = 0; x < 960; ++x) {
+            const std::size_t at = std::size_t(y) * 960 + x;
+            if (!w.ask->left->asked(x, y)) changed += w.seen[at].arrives[j] != whole[at].arrives[j];
+            else was += std::abs(whole[at].arrives[j] - whole[at].arrived[j]), is += std::abs(w.seen[at].arrives[j] - w.seen[at].arrived[j]), bias += w.seen[at].arrives[j] - w.seen[at].arrived[j], ++n;
+          }
+        std::printf("[shadows] heap %u, one in %u of %u pixels, lamp %u: %.4f off, %+.5f on the whole, asked whole %.4f\n", scene, every, side, j, is / n, bias / n, was / n);
+        EXPECT_EQ(changed, 0u);
+        EXPECT_LT(is / n, 1.15 * was / n + 2e-4);
+        EXPECT_LT(std::abs(bias / n), .002);
+      }
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

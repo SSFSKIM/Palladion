@@ -504,7 +504,7 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
   return out;
 }
 
-std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> nodes) const {
+std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> nodes, std::span<const P> also, bool shape_alone) const {
   std::vector<Changes> out(nodes.size());
   const auto after = waits();
   std::vector<std::int32_t> slot_of(e_.order.size(), -1);
@@ -512,7 +512,7 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   std::vector<std::vector<std::uint32_t>> own(e_.nodes.size());
   for (std::uint32_t s : ever_)
     if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
-        (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
+        (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)) || (k == Kind::Property && std::ranges::contains(also, e_.order[s].property)))
       own[e_.order[s].node].push_back(s);
   // Surfaces that bound one body together have its cut faces from all of them, by the first.
   std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
@@ -526,6 +526,7 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
   ChangesByTime found = times_.found();
   for (std::uint32_t n = 0; n < nodes.size(); ++n) {
     stack = own[nodes[n]];
+    if (shape_alone) std::erase_if(stack, [&](std::uint32_t s) { return e_.order[s].kind == Kind::Transform || e_.order[s].kind == Kind::Paint; });
     const auto& own_cuts = e_.nodes[nodes[n]].cut_by;
     for (const std::uint32_t c : own_cuts) stack.insert(stack.end(), own[c].begin(), own[c].end());
     if (!own_cuts.empty() && !bodies.empty()) {

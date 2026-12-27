@@ -1196,6 +1196,10 @@ RowPlan RowTables::plan(std::span<const std::pair<std::uint32_t, std::uint32_t>>
           n.index = use(value(kind, r.table, r.column), itself || number ? 0 : r.component);
         }
       }
+      std::vector<std::uint8_t> bytes = serialize(*graph);
+      for (const std::uint32_t o : v.outputs)
+        for (int k = 0; k < 4; ++k) bytes.push_back(std::uint8_t(o >> (8 * k)));
+      v.name = ir::blake3(bytes);
       v.graph = std::move(graph);
       if (t.rows->ever_absent()) v.itself = value(Of::Row, table, 0);
     }

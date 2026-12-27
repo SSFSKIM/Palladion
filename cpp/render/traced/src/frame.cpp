@@ -33,8 +33,9 @@ struct Moment {
   float overhead[4], horizon[4], ground[4], mirrored[3][4];
   float near, far;
   U lamps, bit;  // the shutter's moment that a structure knows it by
+  view3d::GlintLight::Picture picture;
 };
-static_assert(sizeof(Moment) == 176);
+static_assert(sizeof(Moment) == 256);
 struct Frame {
   U seed, lamps, lobes, takes, things, has, reach, casting, steps;
   float cell;
@@ -42,7 +43,7 @@ struct Frame {
   float background[4];
   Moment moment[rays::kMoments];
 };
-static_assert(sizeof(Frame) == 64 + 8 * 176);
+static_assert(sizeof(Frame) == 64 + 8 * 256);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
 // Which lamps light what and what is in their way, in light/reach.slang's form; none where every one has to do with all. What a lamp
 // stands in is not in its way.
@@ -175,10 +176,12 @@ void put(const CpuContext& c, bool shown) {
   const auto casting = view3d::casting_lamps(s);
   std::vector<std::byte> one(view3d::lit_step::bytes(view));
   std::vector<view3d::SurfaceCamera> cameras;
+  std::vector<view3d::GlintLight::Picture> pictures(steps.size());
   for (std::size_t k = 0; k < steps.size(); ++k) {
     view3d::lit_step::put(view, steps[k], std::min(steps[k], view.view3d.steps3d - 1), c.width, one.data());
     cameras.emplace_back();
     std::memcpy(&cameras.back(), one.data(), sizeof(view3d::SurfaceCamera));
+    if (s.picture && !view.view3d.glints.empty()) std::memcpy(&pictures[k], one.data() + view3d::lit_step::glints_at(view) + offsetof(view3d::GlintLight, picture), sizeof pictures[k]);
     for (U l = 0; l < f.lamps; ++l) {
       light::LampRecord lamp;
       std::memcpy(&lamp, one.data() + sizeof(view3d::SurfaceCamera) + l * sizeof lamp, sizeof lamp);
@@ -193,7 +196,7 @@ void put(const CpuContext& c, bool shown) {
     Moment& moment = f.moment[k];
     U m = 0;
     while (rays::moment_step(m, all) != step) ++m;
-    moment.camera = cameras[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
+    moment.camera = cameras[k], moment.picture = pictures[k], moment.lamps = U((at.lamps + k * f.lamps * sizeof(light::LampRecord)) / 4), moment.bit = 1u << m;
     const auto& sky = s.sky.at(step);
     const std::array<std::array<float, 3>, 3> matte{sky.overhead, sky.horizon, sky.ground};
     for (std::size_t i = 0; i < 3; ++i)

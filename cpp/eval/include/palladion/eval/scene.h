@@ -96,7 +96,10 @@ using Mat4 = std::array<double, 16>;
 struct Shutter {
   std::uint32_t steps = 1;
   std::uint32_t angle = 360;  // whole degrees, 1 to 360; 360 is the whole frame
+  bool middle = false;        // of one step: it shows the middle of what `angle` opens, not the frame's start
   static Shutter of(const schema::PresetSettingsT& settings);
+  /// The one instant that stands for a frame drawn with this one: its middle, or the frame's start where it is sharp.
+  Shutter at_middle() const { return steps == 1 ? *this : Shutter{1, angle, true}; }
   /// Why no frame can be drawn with it; empty when one can.
   std::string fault() const;
   bool operator==(const Shutter&) const = default;
@@ -112,7 +115,7 @@ void choose_shutter(schema::PresetSettingsT& settings, std::uint32_t steps, std:
 
 /// The instant that step `step` of `frame`'s shutter shows: the middle of its part, floor((2 step + 1) * angle * frame
 /// length / (720 * steps)) after the frame's start, and so before the next frame's at any angle. One step shows the
-/// frame's start. The shutter's opening is the frame's start whatever its steps: what a frame has once and not for each
+/// frame's start, unless it is one for the middle. The shutter's opening is the frame's start whatever its steps: what a frame has once and not for each
 /// step is read there (FrameSnapshot, cpp/eval/src/frame_snapshot.cpp), so it is the same under any shutter.
 std::int64_t step_time(const FrameGrid& grid, std::int64_t frame, const Shutter& shutter, std::uint32_t step);
 
