@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/gpu/fills.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
@@ -613,8 +614,9 @@ class LinesOnTheGpu : public ::testing::Test {
     if (device->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "drawn on Vulkan alone so far";
   }
 
-  /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn.
-  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false) {
+  /// The first frame, in RGB of 8 bits. `views`: a shutter looked up in few views of the solid things, as a film's is; else each step drawn. `on`: another device.
+  static void draw(const Shot& s, std::vector<std::uint8_t>& out, double* exposure = nullptr, bool views = false, gpu::Device* on = nullptr) {
+    gpu::Device* const device = on ? on : LinesOnTheGpu::device;
     out.assign(std::size_t(3) * s.shape.width * s.shape.height, 0);
     Drawing drawing(s);
     ir::Diagnostics d;
@@ -1493,13 +1495,34 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   EXPECT_LT(most, 12);
 }
 
-TEST_F(LinesOnTheGpu, InMist) {
+Shot in_mist() {
   Shot s = crossing(true, 1);
   s.panels.resize(2);
   s.panels.push_back({seen_at(s.shape, -20, 110, 12), seen_at(s.shape, 180, 110, 12) - seen_at(s.shape, -20, 110, 12), seen_at(s.shape, -20, -20, 12) - seen_at(s.shape, -20, 110, 12), {.05, .05, .08}});
   s.mist = .09;
   for (U k = 0; k < s.strands.size(); k += 2) s.strands[k].light = false, s.strands[k].colour = {.9, .7, .2};
-  EXPECT_LT(against(s, "mist").mean, 6);
+  return s;
+}
+TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(), "mist").mean, 6); }
+
+/// Nothing of a frame is what lay in memory that nobody wrote: among cards and with a glow, blurred both ways, and in mist.
+TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
+  const gpu::Fills fills;
+  PLD_GPU_OPEN(filled, fills.on(gpu::testkit::options()));
+  Shot glows = among_cards(true, 8);
+  glows.bloom = .3;
+  const Shot mist = in_mist();
+  for (const auto& [name, shot, views] : {std::tuple<const char*, const Shot*, bool>{"two views", &glows, true}, {"eight steps", &glows, false}, {"in mist", &mist, false}}) {
+    const gpu::FillsJudged j = fills.judge([&] {
+      std::vector<std::uint8_t> out;
+      draw(*shot, out, nullptr, views, filled.get());
+      if (HasFatalFailure()) throw std::runtime_error("it was not drawn");
+      return std::string(out.begin(), out.end());
+    });
+    EXPECT_EQ(j.text(), "") << name;
+    std::printf("%s, %zu slots filled two ways\n", name, j.slots);
+  }
+  EXPECT_TRUE(gpu::testkit::noErrors(*filled));
 }
 
 /// Scenes that nobody chose.

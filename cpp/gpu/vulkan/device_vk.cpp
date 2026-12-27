@@ -2045,7 +2045,7 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
     return {r.memoryRequirements.size, r.memoryRequirements.alignment};
 }
 
-// A frame's texture as its image is made: under DeviceOptions::fillLives it takes clears too.
+// A frame's or a product's texture as its image is made: under DeviceOptions::fillLives it takes clears too.
 TextureDesc VkBackend::placedDesc(TextureDesc d) const {
     if (fillsLives) d.usage |= kTexCopyDst;
     return d;
@@ -2109,7 +2109,7 @@ Serial VkBackend::unplaceTexture(uint64_t id) {
 
 bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
     auto t = std::make_unique<VkTex>();
-    if (!makeTexture(d, VK_NULL_HANDLE, 0, *t)) return false;
+    if (!makeTexture(placedDesc(d), VK_NULL_HANDLE, 0, *t)) return false;
     out.id = ++nextId;
     out.texture = reinterpret_cast<uint64_t>(t.get());
     out.buffer = reinterpret_cast<uint64_t>(t->image);

@@ -892,7 +892,7 @@ struct AttachmentView {
     // Its sample 0 written to `resolve` as the pass ends (Attachment::resolve).
     bool resolves = false;
     SlotView resolve;
-    // Poison (DeviceOptions::poison): a Write that discards clears to the pattern instead.
+    // Poison (DeviceOptions::poison, and fillLives): a Write that discards clears to the pattern instead.
     bool poisonClear = false;
     uint32_t poisonPattern = 0;
 };
