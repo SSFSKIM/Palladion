@@ -44,11 +44,12 @@ class Far:
 class Set:
     """`least`: lux and colour of what comes from all round and only what is near darkens, so that an underside is no hole.
     `sent`: whether the scene's surfaces send on what the lamps give them. `sky`: a sky's lux, its colours overhead, at the
-    horizon and of the ground."""
+    horizon and of the ground. `room`: whether polished things mirror a room, or the open, where nothing stands (`reflections`)."""
 
     lamps: tuple[Far, ...]
     least: tuple[float, tuple[float, float, float]] | None = None
     sent: bool = True
+    room: bool = True
     sky: tuple[float, tuple, tuple, tuple] | None = None
 
 
@@ -65,7 +66,7 @@ SETS = {
     "clean": Set((Far("main", -141, 57, 4.0, (1.0, .94, .86), .61),
                   Far("edge", 110, 20, 1.7, (.50, .70, 1.0), .42, casts=False),
                   Far("fill", 15, -8, 1.0, (.70, .78, 1.0), .46, casts=False, of_camera=True)),
-                 least=(.2, (.92, .95, 1.0)), sent=False),
+                 least=(.2, (.92, .95, 1.0)), sent=False, room=False),
     "evening": Set((Far("main", -50, 18, 4.5, (1.0, .62, .33), .02), Far("edge", 150, 22, .8, (.50, .60, 1.0), .4)),
                    sky=(.5, (.36, .52, .95), (.85, .62, .60), (.28, .22, .20))),
     "backlit": Set((Far("main", 160, 26, 4.5, (1.0, .84, .66), .15), Far("front", -60, 24, .9, (.82, .90, 1.0), .3, casts=False)),
@@ -127,6 +128,18 @@ def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, around: bool 
     for lamp in out:
         lamp.site = lit.site  # a report on one names the surface it is there for
     return out
+
+
+def mirrored(order: list[tuple[N.Node, int]], what: Set, name: str | None, frames=None, background=(0.0, 0.0, 0.0)) -> list[N.Light]:
+    """What polished things mirror where nothing stands: the picture `name`, or with None the one that the scene has by itself, if any."""
+    from palladion.core import reflections
+
+    lit = first_lit(order)
+    if lit is None or not (polished := reflections.polished(order)) or name is None and (name := reflections.by_itself(_things(order), polished)) is None:
+        return []
+    out = reflections.light(reflections.drawn(name, what.lamps[0], background), _turn(_views(order, frames))[0])
+    out.site = lit.site
+    return [out]
 
 
 # -- where the camera is ------------------------------------------------------------------------------------------------

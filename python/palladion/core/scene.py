@@ -112,7 +112,7 @@ class Scene:
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, light: str | None = None, _register: bool = True):
+                 look: str | None = None, fill_light: float | None = None, light: str | None = None, reflections=True, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -128,6 +128,8 @@ class Scene:
         if fill_light is not None and (isinstance(fill_light, (bool, str)) or not math.isfinite(fill_light) or fill_light < 0):
             raise ValueError(f"Scene(fill_light={fill_light!r}): how many times as strong the light from all round is, 1 as it is and 0 for none")
         self.light = lighting.light(light)  # a set of `default_light`'s, or None: what `default_lamps` finds
+        from . import reflections as mirrored
+        self.reflections = mirrored.said(reflections)  # what polished things mirror where nothing stands; True: what the scene has by itself
         self.film_light: str | None = None  # its film's, which it has where it states neither that nor a lamp
         self.clean = False  # whether it is mathematics on a bare page, whose light is even
         self.fill_light = None if fill_light is None else float(fill_light)  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
@@ -461,7 +463,8 @@ class Scene:
         camera = None if self.default_camera is None else self.default_camera(order)
         if camera is not None:
             order.append((camera, 0))
-        lamps = lighting.default_lamps(order, self.fill_light, self._when(), self.light, self.film_light, self.clean) if self.default_lights else []
+        lamps = lighting.default_lamps(order, self.fill_light, self._when(), self.light, self.film_light, self.clean,
+                                        self.reflections, self.background, self.default_lights)
         return lamps if camera is None else [camera, *lamps]
 
     def _when(self) -> Callable:
@@ -510,7 +513,7 @@ class Scene:
                  "_blobs", "_narrations", "_generated", "_sounds", "_claims", "_layout_poses", "_names", "_view_group", "effects",
                  "finish", "own_finish", "film_finish", "lit_finish", "in_frame", "camera",
                  "_default_lamps", "_fills")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "reflections", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):
