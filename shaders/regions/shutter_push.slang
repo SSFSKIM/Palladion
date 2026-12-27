@@ -7,7 +7,7 @@ struct Params {
     uint2 size, tiles;  // of a view, its margin included
     float apart, tolerance;
     uint most, least;
-    uint views, flags;  // LAYERED, FOLLOWS
+    uint views, flags;  // LAYERED, FOLLOWS, SWEPT, TIMED_PAINT
     uint fits;    // of the motions that reach a tile: at most kGiven, fewer in a test
     uint margin;  // px on each side, in whole tiles
     float close;  // px between a view's instants where they are few
@@ -24,5 +24,7 @@ static const uint LAYERED = 1u;  // the views have a transparent layer
 // The empty background, one colour wherever it is read, goes along with whatever else a tile has: where one view is all there
 // is, the tiles of a thing that moves in front of it need no search then.
 static const uint FOLLOWS = 2u;
+static const uint SWEPT = 4u;        // csNeed: a bit per tile after Params, where changing glass can arrive
+static const uint TIMED_PAINT = 8u;  // lines or cards can meet surfaces whose paint changes
 // An overlay of one step (overlay_record.slang), or nulls.
 struct OverlayRef { uint4* pixels; uint4* tiles; };
