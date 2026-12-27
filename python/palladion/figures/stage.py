@@ -580,6 +580,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._holds_out(plain, takes, start, when)
         self._uses(plain, takes)
         takes = self._together(plain, takes, start, when)
+        self._comes_along(plain, takes, start, when, self._late(overlap))
         look_anew(plain, start)
         for t, says in plain.items():
             if ("gaze", "at") in says:
@@ -1186,6 +1187,32 @@ class Figure(Hands, Posable, SpaceHandle):
             for hand in [h for h in by if any(c[0] == h and isinstance(c[1], tuple) and (c[1][0] == "off" or c[1][0] == "on" and v > .5 and c[1][1] != by[h]) for c, v in says.items())]:
                 del by[hand]
         return out
+
+    def _comes_along(self, plain, takes, start, when, late) -> None:
+        """Has a hand that is on what it holds itself, where that was as it was taken, have it there before the body and not in the scene once the figure walks."""
+        walks = [] if when is None or when.play is None else [w for w in self._itself._walks if w._during[0] == when.play]
+        if not walks:
+            return
+        lasts = when.own(max(w._during[1] + float(w.length[1] if w.length[0] == "fixed" else w.seconds) for w in walks))
+        for hand in self._controls.hands:
+            of = self._in_hands(start, when).get(hand)
+            had = [(-1.0, of, next((c[1][1] for c, v in start.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5), None))] if of is not None else []
+            for t, h, what in takes:
+                if h == hand and what is not None:
+                    had.append((t, holding.holding(what.of), next((c[1][1] for c, v in plain[t].items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v), None)))
+            for t, of, goal in had:
+                if goal is None or not isinstance(goal.at, Follows) or not hasattr(goal.at.of, "get_center") or holding.held(goal.at.of) is not of:
+                    continue
+                comes = late(hand, t) if t > 0 else 0.0
+                until = min([lasts, *(u for u in plain if u > t and any(c[0] == hand for c in plain[u]))])
+                size, first = self._stands_then(comes)
+                moved = next((s for s in np.arange(comes, until, .05) if np.linalg.norm(self._stands_then(s)[1] - first) + np.linalg.norm(self._stands_then(s)[0] - size) > .01 * np.linalg.norm(size[:, 0])), None)
+                if moved is None:
+                    continue
+                at = max(float(moved) - .1, comes + .02)
+                hip = Goal(f"{hand.split(' ')[0]} hip", hand)
+                by = np.asarray(self._place_here(goal, comes), float) - self._place_here(hip, comes)
+                plain[at] = {**plain.get(at, {}), (hand, ("on", hip)): 1.0, **{(hand, ("by", hip, i)): float(v) for i, v in enumerate(by)}}
 
     def _taken_from(self, hand, takes, late, start, when) -> list:
         """When other hands take things, its own and those of other figures in the same play: `[(the thing's `holding`, the second)]`."""

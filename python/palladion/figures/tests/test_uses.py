@@ -366,6 +366,18 @@ def test_what_lies_on_a_table_goes_up_into_the_palm_as_it_is_lifted_and_down_aga
     assert p[:, 2].min() > lay[2] - 2e-3 and np.linalg.norm(np.diff(p, 2, axis=0), axis=1).max() < .05  # nothing of it is sudden
 
 
+def test_what_a_hand_has_comes_along_as_the_figure_walks(file):
+    """A pose that takes a thing where it lies says nothing of where it is once the figure walks: before the body, as it was, and not behind it in the scene."""
+    s, girl, can = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Box(.06, .06, .08).move_to((-.2, -.25, 1.0))
+    s.add(girl, can)
+    s.play(P.Walk(girl, (1.5, 0, 0)), P.Act(girl, {0: {R: {"at": can, "holds": can}}}))
+    A, b = girl._stands_at()
+    assert np.allclose(np.linalg.solve(A, can.get_center() - b), (-.2, -.25, 1.0), atol=.03)
+    s.play(P.Walk(girl, (1.5, 1.2, 0)))  # and in a play that says nothing of it
+    A, b = girl._stands_at()
+    assert np.linalg.norm(np.linalg.solve(A, can.get_center() - b) - (-.2, -.25, 1.0)) < .1
+
+
 def test_any_place_on_a_round_rim_does_at_a_mouth(file):
     """She drinks from the side of a mug that is handy, whichever was named; from a box, by the edge that was; and one that has it already, by which is best as she has it."""
     for round_ in (True, False):

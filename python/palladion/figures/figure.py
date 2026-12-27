@@ -1921,10 +1921,20 @@ class Figure:
     @functools.cached_property
     def size(self):
         """The corners of the space it fills as it stands, of what is drawn."""
-        S = self.state()
-        P = [self.file.skins.points(n, S, "skin")[0] for n in self.file.skins.meshes if n not in self.card.hidden]
-        P = np.concatenate(P) if P else self.points
+        P = self._skin_at_rest(self.state, "stands")
+        P = P if len(P) else self.points
         return P.min(0), P.max(0)
+
+    def _skin_at_rest(self, state, which: str):
+        """The points of its skins in a state that comes of its file alone, kept between runs."""
+        from .stage import _kept
+
+        def make():
+            S = state()
+            P = [self.file.skins.points(n, S, "skin")[0] for n in self.file.skins.meshes if n not in self.card.hidden]
+            return numpy.concatenate(P) if P else numpy.zeros((0, 3))
+
+        return _kept("rest", (self.file.key, which, sorted(self.card.hidden)), make, ("skins", "figure", "bones", "limbs", "card", "files", "turns"))
 
     def view(self, S, of="face", wide=None, aside=.22, up=.02, turns=False):
         """Eyes for a picture of each moment. `of`: the "face"; the "body", from one place that sees all of it; or a hand, a foot or a place of the figure's
@@ -2024,7 +2034,7 @@ class _Hand:
         self.joints = {f: [*p, at(c.side(ends[f], side)) if ends else p[-1] + .8 * (p[-1] - (p[-2] if len(p) > 1 else wrist))] for f, p in self.joints.items()}
         self.ways = {f: [T.unit(b - a) for a, b in zip(p, p[1:])] for f, p in self.joints.items()}
         self.reach = .5 if limb is None else 1.0
-        P = numpy.concatenate([figure.file.skins.points(m, figure.rig({}, 1), "skin")[0] for m in figure.file.skins.meshes if m not in c.hidden])
+        P = figure._skin_at_rest(lambda: figure.rig({}, 1), "rest")
         self.skin = P[numpy.linalg.norm(P - self.knuckles, axis=1) < 3 * numpy.linalg.norm(self.knuckles - self.wrist)]
         self.wraps = len(first) == 1  # one that goes round a thing to any side
         self.swings = len(row) > 1 and len(self.bones.get("thumb", ())) > 1  # its thumb goes over the palm before it closes

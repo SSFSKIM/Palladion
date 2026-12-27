@@ -43,6 +43,8 @@ IN_IT = .15, .3
 IN_CUP = 1.2
 #: And a hand that is over it, as a lid is, as much of it as is.
 OVER_CUP = .8
+#: And one that has it from above its rim, as much of the hand as is higher.
+LID = 1.5
 #: How much the lower arm rolling counts of the hand's own turn: that is easy to it, as far as palm up or palm down.
 ROLLS = np.array([.3, 1.0, 1.0])
 #: How much of a wrist's way a hand turns by itself to have a thing better, where a pose says how it is held.
@@ -678,7 +680,10 @@ def _sides(task, hand) -> np.ndarray:
 
 def _as_usual(task, hand, ways, free: float) -> tuple | None:
     """The best of the usual holds that fit a thing (`usual.py`), as `_tried` gives it: easy for the arm there and wherever that goes with it, or, where a pose says how the hand is turned, near that."""
-    long, at_ease = _long(hand), task.later is not None and free == 1.0
+    long, at_ease, up = _long(hand), task.later is not None and free == 1.0, -task.down
+    top = float((task.field.near @ up).max()) if len(task.field.near) else 0.0  # of a cup its rim: one has it by its side, and not from above, however well that holds it
+    opens = 0.0 if task.stays or not task.field.round else _over_opening(task, (task.weight + (top + .05 * long - task.weight @ up) * up)[None], long)
+    flat = np.concatenate([hand.inside, (hand.knuckles - hand.wrist) @ hand.frame + long * np.array([(.25, 0.0, .1), (.5, 0.0, .2), (.7, 0.0, .3)])])
 
     def turned(rows, rough=False):
         more = arms.cost(task.later, long, rows.at, rows.L, not rough, arms.ROUND_TO[::3] if rough else arms.ROUND_TO)
@@ -691,6 +696,8 @@ def _as_usual(task, hand, ways, free: float) -> tuple | None:
             more = more + WORKS * np.maximum(.35 - way @ (.7, .7 * usual._thumb_side(hand), 0.0) / np.maximum(off, 1e-9), 0.0) * np.minimum(off / long, 1.0) / len(task.tips)
             whole, swung = _swung(task, tip)
             more = more + FAR_END * swung * np.maximum(1 - off / (.8 * whole), 0.0) / len(task.tips)
+        if opens:
+            more = more + LID * opens * np.clip((rows.of_thing(np.broadcast_to(flat, (len(rows), *flat.shape))) @ up - top) / (.15 * long), 0.0, 1.0).mean(1)
         if at_ease:
             return more
         v = _vector(rows.L)

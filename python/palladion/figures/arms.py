@@ -6,6 +6,8 @@ an arm keeps out of its own body and face, out of the head of who is beside it, 
 
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -178,9 +180,15 @@ def cost(places: Places | None, long: float, at, L, clear: bool = True, some=ROU
 
 def each_cost(places: Places, long: float, at, L, clear: bool = True, some=ROUND_TO) -> np.ndarray:
     """The same for each place on the thing that would do as well (`Places.other`), a row for each."""
-    out, step = [], max(int(40000 / max(len(places) * len(some), 1)), 1)
-    for i in range(0, len(at), step):
+    step = max(int(40000 / max(len(places) * len(some), 1)), 1)
+
+    def of(i):
         c, _ = ease(places, long, at[i:i + step], L[i:i + step], clear, some)
         each = np.stack([[c[:, mine & (places.other == k) | mine & (places.other < 0)].min(1) - places.dear[mine].min() for k in range(max(int(places.other.max()), 0) + 1)] for mine in (places.which == k for k in np.unique(places.which))], 1)
-        out.append(.8 * each.max(1) + .2 * each.mean(1))
-    return np.concatenate(out, 1)
+        return .8 * each.max(1) + .2 * each.mean(1)
+
+    parts = range(0, len(at), step)
+    if len(parts) < 3:
+        return np.concatenate([of(i) for i in parts], 1)
+    with ThreadPoolExecutor(min(len(parts), os.cpu_count() or 1, 12)) as pool:
+        return np.concatenate(list(pool.map(of, parts)), 1)
