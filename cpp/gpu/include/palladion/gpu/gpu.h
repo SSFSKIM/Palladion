@@ -197,11 +197,13 @@ struct DeviceOptions {
     //  - an exportable surface's plane past its end, where its memory has no gap.
     bool guard = false;
     // Whether slots of one graph share memory where one's passes are over before the other's begin ("Slots that share
-    // memory"). Off, each lies in bytes of its own: the control in tests and timings, for the pictures are the same. Never
-    // under poison or guard: Device::options says what the device took. PALLADION_GPU_SHARE_MEMORY=0 or 1 in the
-    // environment sets it. In the queue's memory (queueMemory) every slot has bytes of its own whatever this says: with
-    // both, frames came out wrong on NVIDIA, now and then or always, for a reason not found yet.
-    bool shareMemory = true;
+    // memory"). Off, each lies in bytes of its own; the pictures are the same. It is off unless asked for: with it on, an L4
+    // hung (Xid 109) in pld_render_shadows_gpu_test, ShadowsGpu.TheSameBytesWhateverCameBefore, which runs clean with it off,
+    // and with it on where each slot is filled before its first use (fillLives). It stays off until the cause is found.
+    // PALLADION_GPU_SHARE_MEMORY=0 or 1 in the environment sets it. Never under poison or guard: Device::options says what the
+    // device took. In the queue's memory (queueMemory) every slot has bytes of its own whatever this says: with both, frames
+    // came out wrong on NVIDIA, now and then or always, for a reason not found yet.
+    bool shareMemory = false;
     // Whether Device::need gives frames a share of the queue's memory (Budget, "The queue's memory"). It takes less memory
     // and waits more: every frame's work there for the frame before it. None given: off, or on under
     // PALLADION_GPU_QUEUE_MEMORY=1 (to measure it). Never under poison or guard, whose memory is each slot's own.
@@ -1199,8 +1201,8 @@ struct SurfaceAnswer {
 //  - What it holds as it begins is undefined, as any slot's is (rule 3). DeviceOptions::fillLives shows a kernel that
 //    counts on more, or that reaches a slot from a pass that does not declare it. Nothing else of a slot changes: it has its
 //    own index, place and textures, and a bump pool's header is told from every other by its slot.
-//  - DeviceOptions::shareMemory turns it off. Under poison and guard every slot has bytes of its own.
-//    Recording::sharedSlots counts those that share.
+//  - DeviceOptions::shareMemory asks for it, and says why it is off otherwise. Under poison and guard every slot has
+//    bytes of its own. Recording::sharedSlots counts those that share.
 // A graph that needs more than the frame holds, where its slots place, is a growth (Frame::grow(graph)).
 //
 // Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
