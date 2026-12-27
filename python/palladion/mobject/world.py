@@ -613,6 +613,7 @@ def place(compiler) -> None:
     for x in layers:
         _write(compiler, x, moves, laid)
     _on_grounds(compiler, layers)
+    compiler.__dict__["_world_layers"] = {id(x.node): x for x in layers if x.node is not None and x.node.world}  # for the light between them
     _refuse_across(root, layers)
     for c in () if world else cameras:
         c._without_layers(root)

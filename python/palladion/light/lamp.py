@@ -192,7 +192,7 @@ class Lamp(Dot):
             self._diffuse, self._specular = (ValueTracker(_number(f"a lamp's {word}", said.get(word, 1.0))) for word in _SHARES)
             values += [self._diffuse, self._specular]
         if kind == "near":
-            self._front = Front(0.0)
+            self._front, self._front_said = Front(0.0), front is not None
             self._hang(1.5 if front is None else front)
             self._reach = ValueTracker(0.0 if reach is None else _number("a lamp's reach", reach))
             lamp.translation, lamp.reach = (0.0, 0.0, self._front.value), self._reach.value

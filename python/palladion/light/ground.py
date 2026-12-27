@@ -51,6 +51,8 @@ STILL = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 class OnSurface(Flat):
     """The form of what is drawn on a `surface` of a ground, which is that plane as its painter's eye sees it."""
 
+    _lies = True
+
     def __init__(self, surface: Surface):
         super().__init__()
         self.space = surface.ground.space()  # which one in the world refuses
