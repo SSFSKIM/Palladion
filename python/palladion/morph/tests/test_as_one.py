@@ -1,0 +1,523 @@
+"""Two drawings that go over as one shape (`Transform(a, b, as_one=True)`): what is under way, drawn here in numbers, and what a film makes of it."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core import Tracker
+from palladion.core import nodes as N
+from palladion.expr import Expr
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.morph.as_one import drawn as D
+from palladion.morph.as_one.stage import Curve, ring_verbs, stage
+
+ROOT = Path(__file__).resolve().parents[4]
+HEAD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">'
+BLUE, ORANGE = (31 / 255, 111 / 255, 235 / 255), (1.0, 123 / 255, 57 / 255)
+SHIP = HEAD + '''<defs><linearGradient id="h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a85b2c"/><stop offset="1" stop-color="#4d2413"/></linearGradient></defs>
+<rect x="193" y="30" width="9" height="180" fill="#5b3a22"/><path fill="#f6ead0" d="M188 45 C130 80 110 130 105 185 L188 185 Z"/><path fill="#e8d3a6" d="M208 60 C270 95 285 140 290 185 L208 185 Z"/>
+<path fill="url(#h)" d="M60 200 L345 200 C335 245 300 270 270 272 L130 272 C95 268 70 240 60 200 Z"/><circle cx="200" cy="245" r="9" fill="#ffd98a"/></svg>'''
+CLOUD = HEAD + '''<path fill="#cfdcf2" d="M80 230 C20 230 15 160 70 150 C60 90 130 70 160 105 C180 45 270 45 285 110 C340 95 385 140 360 185 C385 225 340 240 310 230 Z"/>
+<path fill="none" stroke="#7f95bf" stroke-width="5" stroke-linecap="round" d="M95 190 C100 170 130 165 145 180 M250 170 C270 150 310 155 315 180"/></svg>'''
+MARK = HEAD + '''<path fill="#1f6feb" fill-rule="evenodd" d="M200 25 A125 125 0 1 1 199.9 25 Z M200 75 A75 75 0 1 0 200.1 75 Z"/>
+<path fill="#ff7b39" d="M200 100 L216 135 L254 138 L225 162 L234 199 L200 179 L166 199 L175 162 L146 138 L184 135 Z"/></svg>'''
+
+
+def boy(arm, lean=0) -> str:
+    ax, ay = arm
+    return HEAD + f'''<g transform="rotate({lean} 200 270)"><path id="legs" fill="#3f4b74" d="M165 190 L160 280 L190 280 L200 215 L212 280 L242 280 L235 190 Z"/><path fill="#d24c40" d="M162 115 C170 100 230 100 238 115 L240 200 L160 200 Z"/>
+<path fill="none" stroke="#b33f36" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" d="M230 125 L{(230 + ax) / 2 + 12} {(125 + ay) / 2 + 8} L{ax} {ay}"/><circle id="hand" cx="{ax}" cy="{ay}" r="14" fill="#e8b088"/>
+<circle id="head" cx="200" cy="70" r="34" fill="#e8b088"/><circle cx="190" cy="74" r="4" fill="#222"/><circle cx="214" cy="74" r="4" fill="#222"/></g></svg>'''
+
+
+def read():
+    """Gives what reads the files, and measures words."""
+    from palladion.glyphs.structure import TypesetToolProvider
+    from palladion.mobject import set_measure_provider
+
+    if not (exe := ROOT / "build" / "release" / "bin" / "pld-measure").exists():
+        if os.environ.get("PALLADION_REQUIRE_TYPESET_TOOL"):
+            pytest.fail("pld-measure is not built")
+        pytest.skip("pld-measure is not built")
+    return set_measure_provider(TypesetToolProvider(exe))
+
+
+@pytest.fixture(autouse=True)
+def tool():
+    from palladion.mobject import set_measure_provider
+
+    previous = read()
+    yield
+    set_measure_provider(previous)
+
+
+@pytest.fixture(scope="module")
+def art(tmp_path_factory):
+    """`art(text)`: a drawing, 4 high."""
+    from palladion.mobject import set_measure_provider
+
+    at = tmp_path_factory.mktemp("art")
+
+    def made(text: str, height: float = 4.0):
+        path = at / f"{hashlib.md5(text.encode()).hexdigest()}.svg"
+        path.write_text(text)
+        previous = read()
+        try:
+            return P.SVGMobject(str(path), height=height)
+        finally:
+            set_measure_provider(previous)
+
+    return made
+
+
+def number(node, prop):
+    from palladion.rig.reads import as_it_begins
+
+    return tuple(as_it_begins(v) if isinstance(v, Expr) else float(v) for v in D.base(node, prop))
+
+
+def values(its):
+    from palladion.rig.reads import as_it_begins
+
+    return [as_it_begins(v) if isinstance(v, Expr) else float(v) for v in its]
+
+
+def drawn(h):
+    return D.Drawn([(m.node, D.STILL, 1.0) for m in h._carriers()], number, D.line_of, None, values)
+
+
+class Pair:
+    def __init__(self, a, b, marks=()):
+        self.first, self.second = drawn(a), drawn(b)
+        self.curve = Curve(self.first, self.second, marks)
+
+    def seen(self, r: float, n: int = 300) -> tuple[np.ndarray, np.ndarray]:
+        """The one shape at a share of the way, colours by how much is there and how much, and how much of each square its outline covers."""
+        c = self.curve
+        its = D.Drawn([(stage(self.first, self.second, c, r), D.STILL, 1.0)], number, D.line_of, None, values)
+        rings = np.concatenate([c.at(k, r) for k in range(len(c.lines))]) + c.middles[0]
+        low, high = rings.min(0), rings.max(0)
+        cell = float((high - low).max()) / (n - 20)
+        low = (low + high) / 2 - n / 2 * cell
+        return its(low, cell, (n, n)), D.cover(ring_verbs([k for line in c.lines for k in line.counts]), rings, low, cell, (n, n)), (low, cell)
+
+
+def told(look: np.ndarray) -> np.ndarray:
+    """On grey."""
+    return look[..., :3] + (1 - look[..., 3:]) * .5
+
+
+@pytest.fixture(scope="module")
+def ship(art):
+    return Pair(art(CLOUD), art(SHIP))
+
+
+@pytest.fixture(scope="module")
+def mark(art):
+    return Pair(art(MARK), art(SHIP))
+
+
+@pytest.fixture(scope="module")
+def boys(art):
+    return Pair(art(boy((262, 195))), art(boy((300, 60), -6)))
+
+
+# -- the shape under way ------------------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["ship", "mark", "boys"])
+def test_it_begins_as_the_one_drawing_and_ends_as_the_other(name, request):
+    pair = request.getfixturevalue(name)
+    for r, own in ((0.0, pair.first), (1.0, pair.second)):
+        look, _, (low, cell) = pair.seen(r)
+        if r:
+            low = low - pair.curve.middles[0] + pair.curve.middles[1]
+        off = np.abs(told(look) - told(own(low, cell, look.shape[:2]))).max(2)
+        assert off.max() < .2 and off.mean() < 3e-4  # on its edge, where lines stand for the curves
+
+
+@pytest.mark.parametrize("name", ["ship", "mark", "boys"])
+def test_its_outline_is_one_all_the_way_and_never_longer_than_at_an_end(name, request):
+    from scipy import ndimage
+
+    c = request.getfixturevalue(name).curve
+    counts = [k for line in c.lines for k in line.counts]
+    long = []
+    for r in np.linspace(0, 1, 41):
+        rings = np.split(np.concatenate([c.at(k, r) / c.grows ** r for k in range(len(c.lines))]), np.cumsum(counts)[:-1])
+        long.append(sum(np.linalg.norm(np.roll(p, -1, 0) - p, axis=1).sum() for p in rings))
+        q = np.concatenate(rings)
+        cell = np.ptp(q, 0).max() / 280
+        a = np.pad(D.cover(ring_verbs(counts), q, q.min(0) - 5 * cell, cell, (300, 300)), 1) > .5
+        pieces = sorted([*np.bincount(ndimage.label(a)[0].ravel())[1:], *np.bincount(ndimage.label(~a)[0].ravel())[1:]], reverse=True)
+        assert sum(pieces[1 + len(counts):]) < 1e-3 * a.sum()
+    assert max(long) < 1.02 * max(long[0], long[-1])
+
+
+@pytest.mark.parametrize("name", ["ship", "mark"])
+def test_nothing_is_seen_through_it_nor_beside_it(name, request):
+    from scipy import ndimage
+
+    pair = request.getfixturevalue(name)
+    for r in (.4, .5, .6):
+        look, much, _ = pair.seen(r)
+        inside, outside = ndimage.binary_erosion(much > .99, iterations=2), ndimage.binary_erosion(much < .01, iterations=2)
+        assert look[..., 3][inside].min() > .99 and look[..., 3][outside].max() < .01
+
+
+def test_a_hole_closes_on_what_stands_in_it_in_its_own_paint(mark):
+    shows = []
+    for r in np.linspace(0, .34, 12):
+        look, *_ = mark.seen(r)
+        there = look[..., 3] > .98
+        colour = look[there][:, :3]
+        blue, orange = (np.linalg.norm(colour - c, axis=1) < .02 for c in (BLUE, ORANGE))
+        shows.append([(look[..., 3] > .5).sum(), blue.mean() + orange.mean()])
+    holes = np.array(shows)
+    assert holes[-1, 0] > 1.2 * holes[0, 0]  # it has closed
+    assert holes[:5, 1].min() > .985  # and its edge had one colour while the star is sharp
+
+
+def test_an_arm_turns_and_stays_an_arm(boys):
+    assert boys.curve.one and boys.curve.weak is None
+
+    def hand(r: float) -> np.ndarray:
+        look, _, (low, cell) = boys.seen(r)
+        y, x = np.nonzero((np.linalg.norm(look[..., :3] - (232 / 255, 176 / 255, 136 / 255), axis=2) < .03) & (look[..., 3] > .98))
+        at = low + np.stack([x + .5, y + .5], 1) * cell
+        at = at[at[:, 0] > boys.curve.middles[0][0] + .75]  # not the head
+        return at.mean(0)
+
+    ways = np.array([hand(r) for r in np.linspace(0, 1, 9)])
+    steps = np.linalg.norm(np.diff(ways, axis=0), axis=1)
+    straight = np.linalg.norm(ways[-1] - ways[0])
+    assert steps.sum() > 1.08 * straight and steps.max() < 2.5 * np.median(steps)  # round the shoulder, and evenly
+
+
+def test_what_is_painted_inside_lies_on_one_place_when_the_paint_goes_over(boys):
+    a, b = (boys.curve.met.met()[k] for k in (0, 1))
+    first, second = boys.curve.met.seen
+    on = boys.curve.met.much
+    off = lambda x, y: float((np.abs(x - y).max(2) * on).sum() / on.sum())  # noqa: E731
+    assert off(first, second) > .015 and off(a, b) < .003
+
+
+def test_marks_make_one_thing_of_two_that_lie_far_apart(art):
+    a, b = art(boy((262, 195))), art(boy((262, 195), 40))
+    assert not (c := Pair(a, b).curve).one and c.weak[0] == "far"
+    middle = lambda h: np.array(h.get_center()[:2], float)  # noqa: E731
+    marks = [(middle(a[n]), middle(b[n])) for n in ("head", "hand", "legs")]
+    assert Pair(a, b, marks).curve.one
+
+
+# -- in a film ------------------------------------------------------------------------------------------------
+def _exe(name: str, *where: str) -> str:
+    exe = (name == "pld-ir" and os.environ.get("PALLADION_PLD_IR")) or str(ROOT.joinpath("build", "release", *where, name))
+    if not os.path.isfile(exe):
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1" and name == "pld-ir":
+            pytest.fail(f"PALLADION_REQUIRE_PLD_IR=1 and no {name}")
+        pytest.skip(f"no {name}: build the release preset")
+    return exe
+
+
+class Film:
+    """A scene as the engine has it. `ask`: values by name, given at every frame."""
+
+    def __init__(self, scene, tmp_path, **ask):
+        self.seats = {}
+        for name, v in ask.items():
+            its = [Tracker(key=f"{name} {k}") for k in range(len(v))]
+            for t, x in zip(its, v, strict=True):
+                t.value = (x, 0.0)
+            scene.core.root.add(*its)
+            self.seats[name] = [t.key for t in its]
+        self.wire = scene.to_wire()
+        self.at = tmp_path / f"{len(list(tmp_path.iterdir()))}.pldn"
+        (wire := self.at.with_suffix(".wire")).write_bytes(self.wire)
+        self._ask("build", wire, "-o", self.at)
+        self.ids = {n.get("key"): str(n["id"]) for n in json.loads(self._ask("dump", self.at))["composition"]["nodes"]}
+        self.frames = self.evaluated()
+
+    def _ask(self, *args) -> str:
+        got = subprocess.run([_exe("pld-ir", "cpp", "ir"), *map(str, args)], capture_output=True, text=True)
+        assert got.returncode == 0, got.stderr
+        return got.stdout
+
+    def evaluated(self, frames: str | None = None) -> list:
+        return [json.loads(line)["nodes"] for line in self._ask("evaluate", self.at, *(["--frames", frames] if frames else [])).splitlines()]
+
+    def __getitem__(self, name) -> np.ndarray:
+        return np.array([[float.fromhex(f[self.ids[k]]["properties"]["value"][0]) for k in self.seats[name]] for f in self.frames])
+
+    def picture(self, frame: int, wide: int = 640) -> np.ndarray:
+        exe, at = _exe("pld-n5-package", "bin"), self.at.parent / f"{self.at.stem}-{frame}.wire"
+        at.write_bytes(self.wire)
+        got = subprocess.run([exe, f"{wide}@{frame}", str(at)], capture_output=True, text=True)
+        assert got.returncode == 0, got.stderr
+        head, body = at.with_suffix(".pam").read_bytes().split(b"ENDHDR\n", 1)
+        k = dict(line.split(b" ", 1) for line in head.split(b"\n") if b" " in line)
+        most = int(k[b"MAXVAL"])
+        return np.frombuffer(body, ">u2" if most > 255 else np.uint8).reshape(int(k[b"HEIGHT"]), int(k[b"WIDTH"]), -1).astype(float) / most
+
+
+def scene_of(*on):
+    s = P.Scene(fps=20)
+    s.add(*on)
+    return s
+
+
+def ends(art, k=.8):
+    return art(CLOUD).scale(k).move_to([-3, 0, 0]), art(SHIP).scale(k).move_to([3, .5, 0])
+
+
+def middle(h) -> list:
+    return [h.live.get_center()[k] for k in (0, 1)]
+
+
+@pytest.mark.parametrize("form", [P.Transform, P.ReplacementTransform])
+def test_its_first_picture_is_the_one_and_its_last_the_other(art, tmp_path, form):
+    a, b = ends(art)
+    s = scene_of(a)
+    s.wait(.2)
+    s.play(form(a, b, as_one=True), run_time=1, rate_func=P.linear)
+    s.wait(.2)
+    film = Film(s, tmp_path)
+    for frames, h in (((3, 4), ends(art)[0]), ((24, 26), ends(art)[1])):
+        still = scene_of(h)
+        still.wait(.2)
+        still = Film(still, tmp_path).picture(1)
+        off = [np.abs(film.picture(f) - still).max(2) for f in frames]
+        whole = off[0] if frames[0] == 3 else off[-1]
+        assert whole.max() == 0  # before it begins, and from its end on, it is the drawing itself
+        assert off[1 if frames[0] == 3 else 0].max() < .06  # and beside that, but for the last bit of its edge
+
+
+def test_a_frame_alone_is_the_films_and_a_second_compile_writes_the_same(art, tmp_path):
+    def made():
+        a, b = ends(art)
+        s = scene_of(a)
+        s.play(P.Transform(a, b, as_one=True), a.animate.rotate(.5), run_time=.5)
+        return s
+
+    film = Film(made(), tmp_path)
+    assert film.evaluated("4:5") == film.frames[4:5]
+    assert Film(made(), tmp_path).wire == film.wire
+
+
+def test_it_goes_there_by_its_own_place_along_an_arc_and_past_it_smoothly(art, tmp_path):
+    a, b = ends(art)
+    s = scene_of(a)
+    s.play(P.Transform(a, b, as_one=True, path_arc=np.pi), run_time=1, rate_func=P.linear)
+    c, d = ends(art)
+    s.add(c)
+    s.play(P.Transform(c, d, as_one=True, rate_func=P.ease_out_back), run_time=1)
+    s.wait(.1)
+    film = Film(s, tmp_path, arc=middle(a), past=middle(c))
+    arc, past = film["arc"], film["past"]
+    assert np.allclose(arc[0], (-3, 0), atol=.02) and np.allclose(arc[21:], (3, .5), atol=.02)
+    assert arc[:20, 1].min() < -2.5  # half a turn, below
+    assert past[20:40, 0].max() > 3.2 and np.allclose(past[-1], (3, .5), atol=.02)
+    assert np.abs(np.diff(past[20:], 2, axis=0)).max() < .7
+
+
+def test_in_a_group_that_moves_and_turns_it_ends_as_much_further(art, tmp_path):
+    a, b = ends(art)
+    g = P.VGroup(a, P.Square().shift([-3, -2, 0]))
+    s = scene_of(g)
+    s.play(g.animate.shift([1, 0, 0]), P.Transform(a, b, as_one=True), run_time=1, rate_func=P.linear)
+    s.wait(.1)
+    x = Film(s, tmp_path, at=middle(a))["at"]
+    assert np.allclose(x[-1], (4, .5), atol=.02) and np.abs(np.diff(x[:20], 2, axis=0)).max() < .02
+
+
+def test_what_follows_it_goes_along_without_a_jump(art, tmp_path):
+    a, b = ends(art)
+    dot = P.Dot().always.next_to(a, P.UP)
+    s = scene_of(a, dot)
+    s.wait(.2)
+    s.play(P.Transform(a, b, as_one=True), run_time=1, rate_func=P.linear)
+    s.wait(.2)
+    x = Film(s, tmp_path, at=middle(dot))["at"]
+    assert np.linalg.norm(np.diff(x, axis=0), axis=1).max() < 1.4 * np.linalg.norm(x[-1] - x[0]) / 20
+
+
+@pytest.mark.parametrize("form", [P.Transform, P.ReplacementTransform])
+def test_one_that_begins_inside_another_goes_on_from_there(art, tmp_path, form):
+    a, b = ends(art)
+    c = art(MARK).scale(.8).move_to([0, 2, 0])
+    s = scene_of(a)
+    first = form(a, b, as_one=True, run_time=1, rate_func=P.linear)
+    second = form(a if form is P.Transform else b, c, as_one=True, run_time=1, rate_func=P.linear)
+    s.play(P.AnimationGroup(first, P.Succession(P.Wait(.5), second)))
+    s.wait(.2)
+    film = Film(s, tmp_path)
+    still = scene_of(art(MARK).scale(.8).move_to([0, 2, 0]))
+    still.wait(.2)
+    assert np.abs(film.picture(32) - Film(still, tmp_path).picture(1)).max() == 0
+    pictures = [film.picture(f, 320) for f in range(7, 14)]
+    steps = [np.abs(x - y).mean() for x, y in zip(pictures, pictures[1:])]
+    assert steps[2] < 2 * np.median(steps)  # from frame 9 to 10, on which the second begins
+
+
+def test_one_drawing_shows_at_a_time_and_a_rate_that_comes_back_gives_it_back(art, tmp_path):
+    a, b = ends(art)
+    s = scene_of(a)
+    s.wait(.2)
+    s.play(P.Transform(a, b, as_one=True, rate_func=P.there_and_back), run_time=1)
+    s.wait(.2)
+    film = Film(s, tmp_path)
+    assert np.abs(film.picture(26) - film.picture(1)).max() == 0
+
+
+def test_a_colour_and_an_opacity_given_meanwhile_and_after_hold(art, tmp_path):
+    a, b = ends(art)
+    s = scene_of(a)
+    s.play(P.Transform(a, b, as_one=True), a.animate.set_fill("#30a050"), run_time=1)
+    s.play(a.animate.set_opacity(.5), run_time=.5)
+    s.wait(.1)
+    want = ends(art)[1].set_fill("#30a050").set_opacity(.5)
+    still = scene_of(want)
+    still.wait(.2)
+    assert np.abs(Film(s, tmp_path).picture(31) - Film(still, tmp_path).picture(1)).max() < .02
+
+
+def test_a_picture_goes_as_one_without_a_word(art, tmp_path):
+    y, x = np.mgrid[:120, :160]
+    there = (x - 80) ** 2 / 70 ** 2 + (y - 60) ** 2 / 50 ** 2 < 1
+    paint = np.dstack([np.where(x < 80, 220, 40), y * 2, np.full_like(x, 60), there * 255]).astype(np.uint8)
+    a, b = ends(art)[0], P.ImageMobject(paint, height=2).move_to([3, 0, 0])
+    s = scene_of(a)
+    s.play(P.Transform(a, b), run_time=.5)
+    s.play(a.animate.shift([-1, 0, 0]), run_time=.25)
+    s.wait(.1)
+    still = scene_of(P.ImageMobject(paint, height=2).move_to([2, 0, 0]))
+    still.wait(.2)
+    assert np.abs(Film(s, tmp_path).picture(16) - Film(still, tmp_path).picture(1)).max() < .02
+    with pytest.raises(NotImplementedError, match="as_one=True"):
+        s = scene_of(c := P.Circle())
+        s.play(P.Transform(c, P.ImageMobject(paint), as_one=False))
+        s.to_wire()
+
+
+def test_a_part_by_part_change_after_it_goes_from_the_parts_it_has_then(art, tmp_path):
+    a, b = ends(art)
+    s = scene_of(a)
+    s.play(P.Transform(a, b, as_one=True), run_time=.25)
+    s.play(P.Transform(a, P.Square(fill_opacity=1).shift([0, 1, 0])), run_time=.5)
+    s.wait(.1)
+    x = Film(s, tmp_path, at=middle(a))["at"]
+    assert np.allclose(x[-1], (0, 1), atol=.02)
+
+
+# -- what is said ------------------------------------------------------------------------------------------------
+def _part_after(art):
+    a, b = ends(art)
+    s = scene_of(a)
+    s.play(P.Transform(a, b, as_one=True))
+    s.play(a[0].animate.shift([1, 0, 0]))
+    return s
+
+
+def _part_meanwhile(art):
+    a, b = ends(art)
+    s = scene_of(a)
+    s.play(P.Transform(a, b, as_one=True), a[1].animate.shift([1, 0, 0]))
+    return s
+
+
+def _parts_inside(art):
+    a, b = ends(art)
+    s = scene_of(a)
+    s.play(P.AnimationGroup(P.Transform(a, b, as_one=True, run_time=2), P.Succession(P.Wait(1), P.Transform(a, P.Square()))))
+    return s
+
+
+def _after_parts(art):
+    a = P.Circle()
+    s = scene_of(a)
+    s.play(P.Transform(a, P.Square()))
+    s.play(P.Transform(a, ends(art)[1], as_one=True))
+    return s
+
+
+def _words(art):
+    s = scene_of(a := P.Text("Hello"))
+    s.play(P.Transform(a, art(SHIP), as_one=True))
+    return s
+
+
+def _nothing(art):
+    s = P.Scene()
+    s.play(P.Transform(P.VGroup(), art(SHIP), as_one=True))
+    return s
+
+
+def _a_computed_curve(art):
+    s = scene_of(a := P.FunctionGraph(lambda x: x * x))
+    s.play(P.Transform(a, art(SHIP), as_one=True))
+    return s
+
+
+@pytest.mark.parametrize("made, says", [
+    (_part_after, r"ReplacementTransform\(x, y, as_one=True\)"),
+    (_part_meanwhile, "no parts on its way"),
+    (_parts_inside, "as_one=True too"),
+    (_after_parts, "as_one=True too"),
+    (_words, "FadeTransform"),
+    (_nothing, "draws nothing"),
+    (_a_computed_curve, "computed as the film runs"),
+])
+def test_what_cannot_be_is_refused_by_name_with_what_can(art, made, says):
+    with pytest.raises(DiagnosticError, match=says) as e:
+        made(art).to_wire()
+    assert e.value.code == "MANIM_FORM_UNSUPPORTED" and "test_as_one.py" in str(e.value)
+
+
+def test_what_is_given_wrong_is_refused_where_it_is_written(art):
+    a, b = art(boy((262, 195))), art(boy((300, 60)))
+    for given, error in (({"lag_ratio": .1, "as_one": True}, ValueError), ({"same": ["nose"]}, KeyError), ({"same": [(1, 2)]}, TypeError), ({"same": [(b[0], a[0])]}, ValueError),
+                         ({"same": ["head"], "as_one": False}, ValueError), ({"as_one": "yes"}, TypeError)):
+        with pytest.raises(error):
+            P.Transform(a, b, **given)
+    assert P.Transform(a, b, same=["head"]).as_one is True
+
+
+def test_a_weak_pair_is_said_once_and_marks_mend_it(art):
+    def warned(**given) -> list:
+        a, b = art(boy((262, 195))), art(boy((262, 195), 40))
+        s = scene_of(a)
+        s.play(P.Transform(a, b, **given))
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            s.to_wire()
+            s.to_wire()
+        return [str(w.message) for w in got if type(w.message).__name__ == "WeakPairWarning"]
+
+    said = warned(as_one=True)
+    assert len(said) == 1 and "same=" in said[0]
+    assert warned(same=["head", "hand", "legs"]) == []
+
+
+def test_a_shape_without_the_word_goes_part_by_part_as_before():
+    from palladion.core.nodes import Captured
+
+    a, b = P.Circle(), P.Square()
+    s = scene_of(a)
+    s.play(P.Transform(a, b))
+    got = []
+    from palladion.timeline import shapes
+
+    held = shapes.Shapes.bind_boxes
+    try:
+        shapes.Shapes.bind_boxes = lambda self: (got.extend(self.all), held(self))[1]
+        s.to_wire()
+    finally:
+        shapes.Shapes.bind_boxes = held
+    assert [type(p.captured) for x in got for p in x.pairs] == [Captured] and not got[0].one and N.own_drawing(a.node) == 1

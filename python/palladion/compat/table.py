@@ -719,7 +719,7 @@ ROWS = (
         'classification-classes.txt:263'),
     Row('Restore', 'animations', 'transforms', 'general', 'tween', 'raise',
         'top', 'call', 'V3',
-        "`save_state` and `Restore` raise MANIM_IDIOM. Write `saved = mob.copy()` where `save_state()` was and `Transform(mob, saved)` where `Restore(mob)` was: `mob` goes back to what it was at the copy's line, a pose an earlier play left included, and stays on screen under its own name, so it can be brought back again from the same `saved`. For an object whose place or paint follows a value, whose copy follows it too, write `ReplacementTransform(mob, saved)`, and `saved` is its name from there on. As one shape, not part by part: `as_one=True` in either (`Transform(mob, saved, as_one=True)`), which a picture goes by without it",
+        "`save_state` and `Restore` raise MANIM_IDIOM. Write `saved = mob.copy()` where `save_state()` was and `Transform(mob, saved)` where `Restore(mob)` was: `mob` goes back to what it was at the copy's line, a pose an earlier play left included, and stays on screen under its own name, so it can be brought back again from the same `saved`. For an object whose place or paint follows a value, whose copy follows it too, write `ReplacementTransform(mob, saved)`, and `saved` is its name from there on. As one shape, not part by part: `as_one=True` in either (`Transform(mob, saved, as_one=True)`), as a picture goes without it",
         'classification-classes.txt:264'),
     Row('CyclicReplace', 'animations', 'transforms', 'same', 'CyclicReplace', 'construct',
         'top', 'call', 'V5',
