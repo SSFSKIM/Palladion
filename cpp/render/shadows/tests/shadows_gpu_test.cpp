@@ -123,9 +123,9 @@ TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
     const CastLamp l = cast_lamp(lamps[j], 0);
     const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return left({pane, label}, at, v); }, 64); }, j);
     std::printf("[shadows] a label on glass, %.2f and %.1f, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", own, fade, j, o.mean, o.worst, o.pixels, o.half);
-    EXPECT_LT(o.mean, .01);
-    EXPECT_LT(o.worst, .25);
-    EXPECT_GT(o.half, 100u);
+    EXPECT_LT(o.mean, .004);
+    EXPECT_LT(o.worst, .1);  // the pane is flat: what of its paint fades by how far rays are apart is asked along it
+    EXPECT_GT(o.half, 30u);
   }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

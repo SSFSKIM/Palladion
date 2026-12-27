@@ -51,10 +51,15 @@ float bareAt(RayMark* marks, uint count, uint triangle, float2 corner, float3 at
         const RayMark m = marks[k];
         const bool scene = (m.bits & kRayMarkFromScene) != 0u;
         const float3 q = m.to.into(scene ? mul(placed, float4(at, 1.0)) : at);
-        // How far `wide` metres of the scene reach in the mark, along each of its axes.
-        float larger = 1.0;
-        if (!scene) larger = pow(max(abs(dot(placed[0].xyz, cross(placed[1].xyz, placed[2].xyz))), 1e-30), 1.0 / 3.0);
-        const float3 reach = (wide / larger) * float3(length(m.to.rows[0].xyz), length(m.to.rows[1].xyz), length(m.to.rows[2].xyz));
+        // How far `wide` metres of the scene reach in the mark, along each of its axes: by each of the mesh's own as it is stretched
+        // itself, or a plate's edges would fade for its thinness. One that is pressed flat has none that way.
+        float3 own = 1.0;
+        if (!scene) {
+            const float3 long = float3(length(placed._m00_m10_m20), length(placed._m01_m11_m21), length(placed._m02_m12_m22));
+            const float least = 1e-9 * max(long.x, max(long.y, long.z));
+            own = select(long > least, 1.0 / max(long, 1e-30), 0.0);
+        }
+        const float3 reach = wide * float3(length(m.to.rows[0].xyz * own), length(m.to.rows[1].xyz * own), length(m.to.rows[2].xyz * own));
         const float3 x = float3(reach.x, 0.0, 0.0), y = float3(0.0, reach.y, 0.0);
         float share = markWithin(m.shape, q, x, y) * m.opacity;
         if (share > 0.0 && uint64_t(m.mesh) != 0u) {
