@@ -12,6 +12,7 @@
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/captures.h"
 #include "palladion/eval/reads.h"
+#include "palladion/ir/named.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -26,10 +27,7 @@ static_assert(std::uint8_t(curve::Verb::Move) == std::uint8_t(S::PathVerb::MoveT
               std::uint8_t(curve::Verb::Close) == std::uint8_t(S::PathVerb::Close));
 
 std::string name_of(const S::Composition& comp, std::uint32_t i) {
-  const S::Node& n = *comp.nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : "node";
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  return s + " (node " + std::to_string(i) + ")";
+  return ir::named(*comp.nodes()->Get(i), i);
 }
 
 /// A diagnostic at node `i`: its id and where it was written.

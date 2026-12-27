@@ -51,6 +51,8 @@ struct Parts {
   std::string overlay = "tier0";
   // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone; add_kept_layers).
   bool layers = false;
+  // Whether it draws the blurred pictures that change with the frame on the device (Vulkan alone; drawn_soft.h).
+  bool soft = true;
   // Of the one scene that a program draws (SceneWorkers::brought): add_rows' tables, null for none.
   std::shared_ptr<const rows::Package> rows{};
   std::shared_ptr<const package::Package> shaders{};  // and add_shaders' own, by make_job

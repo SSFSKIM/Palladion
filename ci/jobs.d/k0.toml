@@ -58,6 +58,7 @@ if [ -n "$ct" ]; then wait "$ct" || c=$?; fi
 echo "--- ctest:"; cat "$l"
 w=0; test "$p" != 0 || tools/gate ci-workflow --check || w=$?
 exit $(( p ? p : c ? c : w ))'''
+timeout = 90  # 48 minutes on the mini, and a slice of it on a slow runner of GitHub's close to an hour
 groups = ["premerge", "precheck"]
 
 [[job]]
