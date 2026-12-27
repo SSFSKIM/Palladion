@@ -499,6 +499,7 @@ public:
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void cull(CullFaces) override;
     void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void buildBottom(std::span<const BottomView>) override;
     void buildTop(const TopView&) override;
@@ -2318,9 +2319,9 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = uint32_t(blends.size());
     cb.pAttachments = blends.data();
-    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE};
     VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dy.dynamicStateCount = 2;
+    dy.dynamicStateCount = uint32_t(std::size(dyn));
     dy.pDynamicStates = dyn;
     VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ri.colorAttachmentCount = uint32_t(formats.size());
@@ -2558,6 +2559,7 @@ void VkList::open(const PassOpen& po) {
             VkRect2D sc{{0, 0}, {w, h}};
             if (po.area.width) sc = {{int32_t(po.area.x), int32_t(po.area.y)}, {po.area.width, po.area.height}};
             vkCmdSetScissor(cb, 0, 1, &sc);
+            vkCmdSetCullMode(cb, VK_CULL_MODE_NONE);
             bound = VK_NULL_HANDLE;
             break;
         }
@@ -2668,6 +2670,11 @@ void VkList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const S
     bind(static_cast<VkPipe&>(p), push, bytes);
     vkCmdDrawIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset, 1, 16);
     mark(static_cast<VkPipe&>(p));
+}
+void VkList::cull(CullFaces faces) {
+    vkCmdSetCullMode(set.cb, faces == CullFaces::Front  ? VK_CULL_MODE_FRONT_BIT
+                             : faces == CullFaces::Back ? VK_CULL_MODE_BACK_BIT
+                                                        : VK_CULL_MODE_NONE);
 }
 // The offset is a multiple of 4 and the indices lie inside the buffer (the core's checks): VUID-vkCmdBindIndexBuffer-
 // offset-08783 and -08784. No vertex offset, first index or first instance; the pipeline has no primitive restart.

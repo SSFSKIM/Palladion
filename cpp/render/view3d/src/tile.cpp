@@ -20,6 +20,7 @@
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
 #include "images_step.h"
+#include "lit_step.h"
 #include "tile_step.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -53,9 +54,9 @@ static_assert(sizeof(abi::Raster) == DrawBlock::size && offsetof(abi::Raster, co
 static_assert(sizeof(abi::Resolve) == FoldBlock::size && offsetof(abi::Resolve, report) == FoldBlock::offset::report &&
               offsetof(abi::Resolve, ow) == FoldBlock::offset::outOW);
 
-// A tile of 32 x 16 pixels holds these 128 bytes a pixel too (DeviceFacts::tile), and takes a kernel of 512 threads: this
-// one gets 576 on an M2 Pro, but 384 under Metal's shader validation.
-constexpr U kTileWidth = 16, kTileHeight = 16;
+// The larger the tile, the fewer triangles are drawn in several. One of 32 x 32 has no room for 128 bytes a pixel, and one of
+// 32 x 16 (DeviceFacts::tile) takes a kernel of 512 threads, which tile_fold.metal has its compiler make.
+constexpr U kTileWidth = 32, kTileHeight = 16;
 
 // What the vertices of a triangle hand on, for which the GPU keeps memory until the pass ends: tile_draw.slang's VSOut and
 // TileCardOut.
@@ -75,7 +76,7 @@ constexpr Bytes kMostNodeBytes = Bytes(1) << 30;
 
 enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Meshes, Header, First, Depth, Nodes };
 enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, MeshesUse, OutputUse, More };
-enum Pipelines : U { Solid, SolidCut, Layer, CardLayer, Fold };
+enum Pipelines : U { Solid, SolidCut, SolidFacing, Layer, CardLayer, Fold, kPipelines };
 enum Capacity : U { NodeRecords, EdgeRecords };
 
 Fragment plan(const NodeShape& view, ViewStorage storage) {
@@ -250,9 +251,10 @@ void record(RecordContext& c) {
   const U surfaces = More + (ids ? 2 : 0), k = c.nodes.front()->params[2].u;
   abi::Raster push{};
   push.step = addr(StepUse), push.draws = addr(DrawsUse), push.counter = addr(CountersUse) + band * sizeof(BandCounters), push.nodes = addr(NodesUse);
+  const bool lamps = lit_step::whole(f);
   if (mesh_triangles(f)) {
     if (!parts::push_table(c, *e, push, f, surfaces, k)) return;
-    const auto solid = images_step::of_draws(c.pipelines, Solid, SolidCut), layer = images_step::of_draws(c.pipelines, Layer);
+    const auto solid = images_step::of_draws(c.pipelines, lamps, Solid, SolidCut, SolidFacing), layer = images_step::of_draws(c.pipelines, lamps, Layer, Layer, Layer);
     parts::draw_ranges(*e, solid, push, f, f.opaque());
     parts::draw_copies(c, *e, solid, push, f, true, surfaces);
     parts::draw_ranges(*e, layer, push, f, f.translucent());
@@ -261,7 +263,7 @@ void record(RecordContext& c) {
   if (!v.glyphs.empty()) {
     push.first = 0, push.glyphs = addr(GlyphsUse), push.curves = addr(CurvesUse), push.words = addr(WordsUse);
     const U vertices = U(v.glyphs.size() * 6);
-    e->draw(c.pipelines[CardLayer], &push, sizeof push, vertices);
+    e->draw(c.pipelines[(lamps ? kPipelines : 0) + CardLayer], &push, sizeof push, vertices);
     parts::count_draw(vertices);
   }
   const auto& y = c.uses[OutputUse];
@@ -308,7 +310,7 @@ Implementation member(const Implementation& like, ViewStorage storage) {
   i.classes = {gpu::DeviceClass::AppleTile};
   i.forms = like.forms;
   i.needs = like.needs;
-  i.needs.push_back({"tile kernels over 128 bytes a pixel", [](const gpu::DeviceFacts& f) { return f.tile.pixelBytes16x16 >= 128; }});
+  i.needs.push_back({"tile kernels over 128 bytes a pixel", [](const gpu::DeviceFacts& f) { return f.tile.pixelBytes32x16 >= 128; }});
   i.needs.push_back({"4x RGBA32Uint in tile memory", [](const gpu::DeviceFacts& f) { return (f.msaa.transientTargetRGBA32Uint & 4) != 0; }});
   auto& x = i.exec;
   const auto draw = shaders::view_tile_draw(), fold = shaders::view_tile_fold();
@@ -321,7 +323,8 @@ Implementation member(const Implementation& like, ViewStorage storage) {
     p.colors = {{.format = gpu::Format::RGBA32Uint}, {.format = gpu::Format::RGBA32Uint, .writeMask = solid ? 0u : 0xFu}};
     return p;
   };
-  x.pipelines = {pipeline("vsMesh", "fsTileSolid", true), pipeline("vsMesh", "fsTileSolidCut", true), pipeline("vsMesh", "fsTileLayer", false),
+  x.pipelines = {pipeline("vsMesh", "fsTileSolid", true), pipeline("vsMesh", "fsTileSolidCut", true), pipeline("vsMesh", "fsTileSolidFacing", true),
+                 pipeline("vsMesh", "fsTileLayer", false),
                  pipeline("vsTileCard", "fsTileCard", false),
                  gpu::TilePipelineDesc{fold, "tkTileFold", {gpu::Format::RGBA32Uint, gpu::Format::RGBA32Uint}, 4, "view3d.tile.fold"}};
   x.plan = [storage](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front(), storage); };
@@ -331,6 +334,7 @@ Implementation member(const Implementation& like, ViewStorage storage) {
   x.cpu = upload;
   x.record = record;
   x.judge = judge;
+  images_step::with_lamps(x);
   images_step::with_images(x);
   return i;
 }

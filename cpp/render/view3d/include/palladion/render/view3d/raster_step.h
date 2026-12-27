@@ -21,6 +21,8 @@ graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
 /// The one beside a pipeline of an opaque raster, for the draws with holes (PreparedView::cut).
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc);
+/// Of pipeline()'s: the same for draws whose faces the pass leaves out (Pipelines::facing).
+gpu::RenderPipelineDesc facing(gpu::RenderPipelineDesc);
 /// Of see-through surfaces over an opaque raster whose depth is attached and kept: what lies clearly behind it is not shaded.
 gpu::RenderPipelineDesc over_opaque(gpu::RenderPipelineDesc);
 /// That depth as the attachment of a build of see-through surfaces, on Vulkan: of each such pass, glass_step's too, the same use,
@@ -29,6 +31,9 @@ inline constexpr gpu::Attachment kOverOpaque{.use = 5, .load = true, .store = fa
 /// For the draws without images, those with holes and the others with images (images_step.h, of_draws).
 struct Pipelines {
   gpu::Pipeline *whole, *cut, *images;
+  // Of draws whose faces the pass leaves out (PassEncoder::cull), so that no fragment asks which it is of: a GPU that finds
+  // the nearest surface before it shades can do so only where no fragment is discarded. Null: the fragments ask.
+  gpu::Pipeline *facing = nullptr, *facing_images = nullptr;
 };
 
 /// Each context is the form's own, its first node the view's.

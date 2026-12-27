@@ -1732,6 +1732,7 @@ public:
     void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
+    void cull(CullFaces) override;
     void drawIndexed(Pipeline*, const void*, uint32_t pushBytes, const IndexSource&, uint32_t, uint32_t) override;
     void tile(Pipeline*, const void*, uint32_t pushBytes) override;
     void bump(const BumpPool&) override;
@@ -5920,6 +5921,11 @@ void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, u
     RoleScope role_(Role::Recording);
     if (!check(p, pushBytes, use, "drawIndirect") || !pointers(*p, push, pushBytes, "drawIndirect") || !list->nat) return;
     list->nat->drawIndirect(*p, push, pushBytes, view(use), offset);
+}
+void PassImpl::cull(CullFaces faces) {
+    RoleScope role_(Role::Recording);
+    RecordingImpl& r = *list->rec;
+    if (r.live() && r.graph->passes[pass].kind == PassKind::Render && list->nat) list->nat->cull(faces);
 }
 // Metal checks a tile kernel against its pass in its validation layer only, so what it would find is found here.
 void PassImpl::tile(Pipeline* p, const void* push, uint32_t pushBytes) {

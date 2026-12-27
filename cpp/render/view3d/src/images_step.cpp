@@ -16,11 +16,11 @@ using Module = std::shared_ptr<const gpu::ShaderModule>;
 Module of(const Module& plain) {
   using namespace shaders;
   static const auto pairs = std::to_array<std::array<Module, 2>>({
-      {view_opaque(), view_opaque_images()}, {view_coded(), view_coded_images()}, {view_under(), view_under_images()},
+      {view_opaque(), view_opaque_images()}, {view_opaque_lamps(), view_opaque_lamps_images()}, {view_coded(), view_coded_images()}, {view_under(), view_under_images()},
       {view_see(), view_see_images()}, {view_glass_see(), view_glass_see_images()}, {view_lit_see(), view_lit_see_images()},
       {view_lit_materials_see(), view_lit_materials_see_images()}, {view_lit_materials_see_air(), view_lit_materials_see_air_images()},
       {view_lit_see_metal(), view_lit_see_metal_images()},
-      {view_tile_draw(), view_tile_draw_images()},
+      {view_tile_draw(), view_tile_draw_images()}, {view_tile_draw_lamps(), view_tile_draw_lamps_images()},
       {view_lit_materials(), view_lit_materials_images()}, {view_opaque_lit_materials(), view_opaque_lit_materials_images()},
       {view_lit_materials_around(), view_lit_materials_around_images()}, {view_opaque_lit_materials_around(), view_opaque_lit_materials_around_images()},
       {view_count_build_metal(), view_count_build_metal_images()}, {view_requested_build_metal(), view_requested_build_metal_images()},
@@ -44,6 +44,10 @@ Module of(const Module& plain) {
   });
   const auto it = std::ranges::find(pairs, plain, [](const auto& p) { return p[0]; });
   return it == pairs.end() ? nullptr : (*it)[1];
+}
+Module with_whole_lamps(const Module& plain) {
+  using namespace shaders;
+  return plain == view_opaque() ? view_opaque_lamps() : plain == view_tile_draw() ? view_tile_draw_lamps() : nullptr;
 }
 Module in_air(const Module& plain) {
   using namespace shaders;
@@ -89,6 +93,8 @@ void with_images(graph::Executable& x, std::span<const std::array<Module, 2>> mo
 
 void with_air(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, in_air, more, ".air"); }
 
+void with_lamps(graph::Executable& x) { doubled(x, with_whole_lamps, {}, ".lamps"); }
+
 void without_images(graph::Executable& x) {
   x.pipelines.resize(x.pipelines.size() / 2);
   std::vector<Module> kept;
@@ -105,6 +111,12 @@ Pipelines of_frame(const graph::RecordContext& c, bool images) {
 raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut) {
   const std::size_t own = all.size() / 2;
   return {all[whole], all[own + cut], all[own + whole]};
+}
+raster_step::Pipelines of_draws(Pipelines all, bool lamps, std::size_t whole, std::size_t cut, std::size_t facing) {
+  const std::size_t own = all.size() / 2, from = lamps ? own / 2 : 0;
+  auto out = of_draws(all, from + whole, from + cut);
+  out.facing = all[from + facing], out.facing_images = all[own + from + facing];
+  return out;
 }
 
 }  // namespace palladion::render::view3d::images_step

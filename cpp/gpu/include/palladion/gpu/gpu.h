@@ -1454,6 +1454,7 @@ struct ColorTargetDesc {
     bool operator==(const ColorTargetDesc&) const = default;
 };
 enum class CompareOp : uint8_t { Always, Less, LessEqual, Greater, GreaterEqual, Equal };
+enum class CullFaces : uint8_t { None, Front, Back };  // PassEncoder::cull
 struct RenderPipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string vertex, fragment;  // entry points; fragment empty: depth only
@@ -1711,6 +1712,9 @@ public:
     virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
     // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
+    // The faces that the draws after it in a Render pass leave out; None as the pass opens. A triangle shows its front where
+    // its corners go counterclockwise on the screen, as a fragment's SV_IsFrontFace says it.
+    virtual void cull(CullFaces) = 0;
     // `indices` uint32 indices of `source` (IndexSource), drawn as a triangle list, `instances` times: each vertex's id
     // is its index (base vertex 0, first index 0, first instance 0, no primitive restart), so a shader that reads
     // SV_VertexID sees the index value on every backend; the pushed block is given as `draw` gives it. Nothing else

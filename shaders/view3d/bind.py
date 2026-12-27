@@ -12,7 +12,7 @@ import sys
 LIT = [form + "lit" + around + suns for form in ("", "opaque_") for around in ("", "_around") for suns in ("", "_suns")]
 LIT += [form + "_materials" + around for form in ("lit", "opaque_lit", "lit_left") for around in ("", "_around")] + ["lit_left", "lit_left_around"]
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
-SHADES = ["opaque", "coded", "under", "see", "glass_see", "tile_draw", "shade", "shade_cards", "opaque_shade", "shaded_lists",
+SHADES = ["opaque", "opaque_lamps", "coded", "under", "see", "glass_see", "tile_draw", "tile_draw_lamps", "shade", "shade_cards", "opaque_shade", "shaded_lists",
           *LIT, "lit_see", "lit_materials_see", "lit_see_metal",
           "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
           "lit_air", "opaque_lit_air", "lit_around_air", "opaque_lit_around_air", "lit_see_air", "lit_materials_see_air",
@@ -231,8 +231,19 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     return o;
 }
 """
-    whole = "#define VIEW_WHOLE_LAMPS\n"  # what Metal draws
-    emit("view_opaque", whole + replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;"))
+    # What Metal draws; and the same for frames with lamps that need whole_lamps.slang, which makes a fragment's code four
+    # times as long and every surface slower, in whatever light.
+    whole = "#define VIEW_WHOLE_LAMPS\n"
+    plain = replace(opaque, "T1_OPAQUE(fsOpaque, kLightsDynamic)\n", """[shader("fragment")] OpaqueOut fsOpaque(VSOut i, bool front : SV_IsFrontFace) {
+    if (culled(i.faces, front)) discard;
+    return opaque<kLightsDynamic>(i, front);
+}
+// Of draws whose faces the pass leaves out: without a discard a tile GPU shades no surface that another one hides.
+T1_OPAQUE(fsOpaqueFacing, kLightsDynamic)
+""")
+    plain = replace(plain, "    o.cover = coverAt(i.triangle, i.pos);\n", "    o.cover = culled(i.faces, front) ? 0u : coverAt(i.triangle, i.pos);\n")
+    emit("view_opaque", plain)
+    emit("view_opaque_lamps", whole + plain)
     # The views of engine.shutter: one target, the draw's number in its alpha.
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
@@ -245,8 +256,9 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_open", (here / "open.slang").read_text())
     # The view's pass over tile memory. Their files in Metal's language lie beside them.
     solid = opaque[opaque.index("struct OpaqueOut"):opaque.index("// One entry point per light count")]
-    emit("view_tile_draw", replace((here / "tile_draw.slang").read_text(), "\nOPAQUE\n",
-                                   "\n" + replace(solid, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")))
+    tile = replace((here / "tile_draw.slang").read_text(), "\nOPAQUE\n", "\n" + solid)
+    emit("view_tile_draw", tile)
+    emit("view_tile_draw_lamps", whole + tile)
     emit("view_tile_fold", (here / "tile_fold.slang").read_text())
     for name in ("tile_draw", "tile_fold"):
         (out / f"{name}.metal").write_text((here / f"{name}.metal").read_text())

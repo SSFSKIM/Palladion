@@ -376,6 +376,7 @@ public:
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void cull(CullFaces) override;
     void tile(Pipeline&, const void*, uint32_t, uint32_t width, uint32_t height) override;
     void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void* native() override { return nativeOpen ? (__bridge void*)encoder : nullptr; }
@@ -2236,6 +2237,12 @@ void MtlList::tile(Pipeline& p, const void* push, uint32_t bytes, uint32_t width
     [re setRenderPipelineState:mp.render];
     bindPush(push, bytes, mp.slots);
     [re dispatchThreadsPerTile:MTLSizeMake(width, height, 1)];
+}
+void MtlList::cull(CullFaces faces) {
+    if (kind != Encoder::Render) return;
+    [(id<MTL4RenderCommandEncoder>)encoder setCullMode:faces == CullFaces::Front  ? MTLCullModeFront
+                                                       : faces == CullFaces::Back ? MTLCullModeBack
+                                                                                  : MTLCullModeNone];
 }
 // The index buffer is resident from its allocation until the reclaim after its last pin (addResident; reclaim). Its
 // address is 4-aligned and its length holds `count` indices (the core's checks).

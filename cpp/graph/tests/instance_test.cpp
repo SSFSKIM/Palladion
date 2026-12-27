@@ -748,6 +748,10 @@ struct Tap {
           " " + std::to_string(count) + " " + std::to_string(i));
       in->drawIndexed(p, push, n, src, count, i);
     }
+    void cull(gpu::CullFaces faces) override {
+      put("cull " + std::to_string(int(faces)));
+      in->cull(faces);
+    }
     void tile(gpu::Pipeline* p, const void* push, std::uint32_t n) override {
       put("tile " + std::to_string(std::uintptr_t(p)) + " " + bytes(push, n));
       in->tile(p, push, n);

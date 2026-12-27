@@ -126,6 +126,8 @@ static void tileLayers(TileSample s, TileNodes nodes, thread float4& ow, thread 
     }
 }
 
+// As many as a tile has pixels: tile.cpp's.
+[[max_total_threads_per_threadgroup(512)]]
 kernel void tkTileFold(imageblock<TileSample, imageblock_layout_implicit> tile, ushort2 at [[thread_position_in_threadgroup]],
                        uint2 p [[thread_position_in_grid]], Resolve_0 constant* gScene [[buffer(0)]]) {
     KernelContext_0 kernelContext;

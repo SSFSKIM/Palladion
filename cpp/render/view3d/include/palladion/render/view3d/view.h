@@ -63,6 +63,7 @@ struct DrawSet {
     DrawList::Images images;
   };
   std::vector<Imaged> imaged;
+  std::vector<ChunkRange> two_sided;  // likewise of the draws of which both faces are drawn
   std::vector<abi::Chunk> chunks;  // of the frame's triangles, ids.chunks of them
   ir::Hash name;                   // of their bytes
   std::uint32_t index_count(std::uint32_t draw) const {
@@ -88,6 +89,7 @@ struct Residence {
   struct Run {
     std::uint64_t serial = 0;          // scene::Run3::serial of the run that is kept; 0: none
     std::uint32_t place = kNowhere;    // its looks, and then its places
+    bool mirrors = false;              // a place of it does
   };
   std::vector<Run> runs;               // as DrawList::runs; empty: none is kept
 
@@ -139,6 +141,7 @@ struct FrameData final {
   const std::shared_ptr<const DrawSet> set;
   const std::vector<std::uint8_t> kept;  // per run of the scene: which parts of it are read from the residence (kKept...)
   const PreparedView view3d;
+  const bool mirrors;  // the view does at a step, or a surface's place may: front faces may then go clockwise on the screen
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residence->residents; }
   struct Mesh : PackedMesh {
     std::uint32_t place;  // in residents()
