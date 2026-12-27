@@ -323,6 +323,21 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
     } else if (const S::RestMesh* net = n.kind_as_RestMesh()) {
       if (auto why = rest_mesh_refusal(*net, count, resource); !why.empty())
         refuse((n.type_name() ? n.type_name()->str() : "RestMesh") + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + "): " + why);
+    } else if (const S::Lines* lines = n.kind_as_Lines()) {
+      // Membership is tested on the GPU after narrowing. Don't let a large identifier
+      // turn two adjacent strips into one. Check only the column used for membership.
+      const auto* table = lines->table() < nodes->size() ? nodes->Get(lines->table())->kind_as_Table() : nullptr;
+      if (!table || !table->columns() || lines->line() >= table->columns()->size()) continue;
+      const auto* column = table->columns()->Get(lines->line());
+      const auto* ref = column->data();
+      if (!ref || ref->index() >= count) continue;
+      const auto* data = verified<S::ColumnData>(resource(ref->index()));
+      if (data && data->doubles())
+        for (const double id : *data->doubles())
+          if (double(float(id)) != id) {
+            refuse("Lines: line number " + std::to_string(id) + " is not exact as a float; use small whole numbers from zero", ir::code("LINES_INVALID"));
+            break;
+          }
     } else if (n.kind_as_Table() || n.kind_as_SampledField()) {
       const S::Table* table = n.kind_as_Table();
       if (const std::string why = table ? table_data_problem(*table, {resource, count}) : field_data_problem(*n.kind_as_SampledField(), {resource, count}); !why.empty()) {
