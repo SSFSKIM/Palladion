@@ -1242,7 +1242,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     if (shade == Shade::AtMiddle) ctx.shading = [&] {
       // The middle of three equal parts is also the middle of the whole. Never approximate a jump
       // or a whole number from the neighbouring poses. No additional scene or render is needed.
-      const auto* at = s.advance(eval::step_time(ev.grid(), frame, {3, shutter.angle}, 1), m);
+      const auto* at = s.advance(eval::step_time(ev.grid(), frame, {3, shutter.angle}, 1));
       return at ? at : &resident;
     };
     detail::Writer w(o, m, step, times, ctx);
