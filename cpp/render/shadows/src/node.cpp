@@ -64,10 +64,10 @@ const std::vector<Step>& steps() {
     return std::vector<Step>{
         {"first", "csFirst", 8, with(seen, {{Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write}, {Seen, Write}, {Light, Write}, {Rest, Write}}), false, false, Edge},
         {"through", "csThrough", kList + 16, with(seen, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, ReadWrite}, {Seen, Write}, {Light, ReadWrite}, {Rest, ReadWrite}}), true, true, Edge},
-        {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}, {Edge, Write}}},
+        {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}, {Edge, Write}, {Outlines, Write}}},
         {"rest", "csRest", kList, rest, false, false, Seen},
         {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
-        {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}},
+        {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {K, Read}, {Tiles, ReadWrite}, {Outlines, ReadWrite}}},
         {"outline", "csFit", kList + 20, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, Write}}), false, false, Seen, true},
         {"less", "csLess", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, Read}, {Less, Write}}), false, false, Seen, true},
         {"alone", "csAlone", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Seen, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},

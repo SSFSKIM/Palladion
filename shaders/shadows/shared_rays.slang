@@ -363,12 +363,47 @@ void csClear(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : 
 }
 #endif
 
+#ifndef MOVES
+// The outlines' knots (outline.slang): the lamps that some tile wants one's outline of, a bit each, in a word of its record.
+static const uint kKnots = 5u, kOutlineWords = 16u;  // of the lists; of a record
+uint claimAt(uint2 knot) { return kOutlineWords * kNodeLamps * (knot.y * tilesOf().x + knot.x) + 14u; }
+// The four about a tile near an edge, and whether they are every other one: where all edges are wide their outlines change little.
+static const float kWideEdge = 36.0;  // pixels
+uint2 knotOf(uint2 tile, bool wide, uint k) {
+    const uint2 last = tilesOf() - 1u, step = uint2(k & 1u, k >> 1);
+    return wide ? min((tile & ~1u) + 2u * step, last & ~1u) : min(tile + step, last);
+}
+bool claims(uint2 tile, float3 widths) {
+    const int2 p = min(int2(tile * 8u + 4u), int2(size()) - 1);
+    const uint2 key = g.k.Load(int3(p, 0));
+    bool wide = false;
+    if (key.y >> 28 != 0u) {
+        float2 side;
+        float3 part[2];
+        planeOf(uint2(p), key, side, part);
+        const float3 least = widths * min(part[0] / side.x, part[1] / side.y);
+        wide = all(least >= kWideEdge || widths <= 0.0);
+    }
+    const uint lamps = (widths.x > 0.0 ? 1u : 0u) | (widths.y > 0.0 ? 2u : 0u) | (widths.z > 0.0 ? 4u : 0u);
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) {
+        const uint2 knot = knotOf(tile, wide, k);
+        uint was;
+        InterlockedOr(g.own[claimAt(knot)], lamps, was);
+        if (was == 0u) list(kKnots, knot);
+    }
+    return wide;
+}
+#endif
+
 // 256 first rays about a tile say which lamps it needs more of.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csNeed(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
+#ifndef MOVES
+    g.own[claimAt(id.xy)] = 0u;
+#endif
     for (uint q = 0; q < 4; ++q)  // what csRest finds none in
         if (all(b + int2(q & 1u, q >> 1) <= last)) setEdge(b + int2(q & 1u, q >> 1), 0.0);
     uint3 low = kNone, high = 0u;
@@ -526,19 +561,23 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
     bool here = false, near = false;
+    float3 sum = 0.0, met = 0.0;
     for (int y = -3; y <= 4; ++y)
-        for (int x = -1; x <= 2; ++x)
-            if (any(edgeAt(clamp(b + int2(x, y), 0, last)) > 0.0)) {
+        for (int x = -1; x <= 2; ++x) {
+            const float3 v = edgeAt(clamp(b + int2(x, y), 0, last));
+            if (any(v > 0.0)) {
+                sum += v, met += select(v > 0.0, float3(1.0), float3(0.0));
                 near = true;
                 if (y >= -1 && y <= 2) here = true;
             }
-    if (here) list(kEdge, id.xy);
-    if (near) list(kNear, id.xy);
-    // The tile's first corner, where it is one of a tile near an edge (outline.slang).
-    bool3 about = false;
-    for (int y = -5; y <= 4; ++y)
-        for (int x = -3; x <= 2; ++x) about = about || edgeAt(clamp(b + int2(x, y), 0, last)) > 0.0;
-    if (any(about)) list(5u, id.xy, (about.x ? 1u : 0u) | (about.y ? 2u : 0u) | (about.z ? 4u : 0u));
+        }
+#ifndef MOVES
+    const bool wide = near && claims(id.xy, sum / max(met, 1.0));
+#else
+    const bool wide = false;
+#endif
+    if (here) list(kEdge, id.xy, wide ? 1u : 0u);
+    if (near) list(kNear, id.xy, wide ? 1u : 0u);
 }
 
 // The edges' width at a pixel: between the four blocks about it, of those that have an edge.
