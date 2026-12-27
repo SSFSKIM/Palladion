@@ -14,7 +14,8 @@ from .nodes import P, Node, ReadTarget, Surface
 
 class Rig(Node):
     """`program`: a RigProgram's bytes. `values`: what each of its inputs is told, a number or an expression, by the input's place in the program;
-    one that isn't told is at rest. `readings`: `(name, how many numbers, the inputs that reach them)`, in turn all of the program's outputs."""
+    one that isn't told is at rest. `readings`: `(name, how many numbers, the inputs that reach them)`, in turn all of the program's outputs.
+    `rest`: the input, one that is told, that says how far the figure is from its rest (package.fbs Rig.rest), or None."""
 
     KIND = fb.NodeKind.Rig
     READS = True
@@ -22,6 +23,7 @@ class Rig(Node):
     def __init__(self, program: bytes, values: Mapping[int, object], readings: Sequence[tuple] = (), **kw):
         super().__init__(**kw)
         self.program = program
+        self.rest: int | None = None
         self.values = {k: lift(values[k]) for k in sorted(values)}
         self.readings = tuple((str(n), int(count), tuple(sorted(waits))) for n, count, waits in readings)
 
@@ -98,6 +100,8 @@ def write(emitter, n: Rig) -> tuple[int, int]:
     if values is not None:
         fb.RigAddValues(b, values)
     fb.RigAddReadings(b, readings)
+    if n.rest is not None:
+        fb.RigAddRest(b, n.rest)
     return n.KIND, fb.RigEnd(b)
 
 
