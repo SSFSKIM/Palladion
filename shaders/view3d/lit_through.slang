@@ -91,8 +91,8 @@ float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {
             arriving.at = before, arriving.found = false, arriving.far = true;
             arriving.takes = d.base.a;
 #ifdef VIEW_IMAGES
-            if (hasImages(d.meta.x)) {  // the near wall's own paint is in the light's way, and not this one's
-                const Chunk chunk = chunkAt(before.triangle - 1u);
+            const Chunk chunk = chunkAt(before.triangle - 1u);
+            if (hasImages(chunk.looks)) {  // the near wall's own paint is in the light's way, and not this one's
                 const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
                 uint own;
                 const Corners t = cornersIn(before.triangle - 1u, chunk, place, own);

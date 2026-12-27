@@ -1138,7 +1138,7 @@ TEST(SceneHashes, AMarkIsHashedWhole) {
   another([](Mark& m) { m.roughness = .3f; });
   another([](Mark& m) { m.coat = 1; });
   another([](Mark& m) { m.coat_roughness = .3f; });
-  for (bool Mark::*b : {&Mark::colors, &Mark::metals, &Mark::roughens, &Mark::glows, &Mark::coats, &Mark::sheer, &Mark::multiplies, &Mark::shades}) another([b](Mark& m) { m.*b = !(m.*b); });
+  for (bool Mark::*b : {&Mark::colors, &Mark::metals, &Mark::roughens, &Mark::glows, &Mark::coats, &Mark::sheer, &Mark::multiplies, &Mark::shades, &Mark::coat_roughens}) another([b](Mark& m) { m.*b = !(m.*b); });
   another([](Mark& m) { m.sides = S::MarkSides::Both; });
   for (const std::size_t c : {0, 1}) another([c](Mark& m) { m.size[c] = 5; });
   for (float Mark::*v : {&Mark::near, &Mark::far, &Mark::soft, &Mark::full, &Mark::none}) another([v](Mark& m) { m.*v += .125f; });
@@ -1157,6 +1157,19 @@ TEST(SceneHashes, AMarkIsHashedWhole) {
   elsewhere([](Draw3& x) { x.marks.push_back(x.marks[0]); });
   elsewhere([](Draw3& x) { x.sheet = true; });
   elsewhere([](Draw3& x) { x.shared_fade = .5f; });
+  // However many there are, what is written has the length that was made room for.
+  for (const bool pictured : {false, true}) {
+    if (!pictured) mark.image.reset();
+    else mark.image = SurfaceMap{};
+    Draw3 x = of(mark);
+    for (std::size_t n = 1; n <= 64; ++n) {
+      const std::size_t room = draw3_length(x);
+      std::vector<std::uint8_t> out(room + 64, 0xA5);
+      put_draw3(x, out.data());
+      EXPECT_TRUE(std::all_of(out.begin() + std::ptrdiff_t(room), out.end(), [](std::uint8_t b) { return b == 0xA5; })) << n;
+      x.marks.push_back(x.marks[0]);
+    }
+  }
 }
 
 /// Every field of a cut, and where a cutter stands, makes another scene; one that nothing names too, and a scene without a

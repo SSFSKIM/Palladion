@@ -115,7 +115,7 @@ static std::size_t bend_length(const Kernel& k) { return 32 + 8 + 4 * k.outputs.
 static bool says_bent(const Draw3& d) { return d.kind == Draw3::Kind::Shape ? bent(*d.shape) : d.kind == Draw3::Kind::Kernel && !d.kernel.rest.empty(); }
 
 constexpr std::size_t kMapBytes = 1 + 32 + 5 + 4 + sizeof(Affine2);
-constexpr std::size_t kMarkBytes = 1 + 1 + 1 + 4 * (3 + 3 + 5 + 2 + 5) + 8;  // without its image and its places
+constexpr std::size_t kMarkBytes = 4 + 4 * (3 + 3 + 5 + 2 + 5) + 8;  // without its image and its places
 
 std::size_t draw3_length(const Draw3& d) {
   std::size_t n = 8 + kDraw3Domain.size() + 1 + 32 + 8 + sizeof(Pose) * d.model.size() + 36 + 3;

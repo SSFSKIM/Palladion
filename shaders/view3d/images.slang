@@ -312,10 +312,11 @@ PER_PIXEL Marked marksOn(Look d, ImageHead head, Placed place, DrawRec* draws, C
     pane = saturate(stated * list->glass);
     return marksAt(list, own, scene, t.front != place.mirrored, pane > 0.0 ? pane : 1.0);
 }
-// By how much paint makes another triangle of the draw more opaque where that is seen, at `p` as wearImages has it.
+// By how much paint makes another triangle of the draw more opaque where that is seen, at `p` as wearImages has it. By its chunk it has
+// entries: a look with a shader of its own doesn't say so.
 PER_PIXEL float paintStops(Look d, Placed place, DrawRec* draws, Corners t, float2 p, float2 size) {
     const ImageHead head = *(ImageHead*)entriesOf(d, draws);
-    if ((d.meta.x & (kImageKinds << 2 | kFlagMore)) == 0u || (head.bits & kHeadMarks) == 0u) return 1.0;
+    if ((head.bits & kHeadMarks) == 0u) return 1.0;
     float3 wx, wy;
     const float3 past = sharesAt(t, p, size, wx, wy);
     float pane;

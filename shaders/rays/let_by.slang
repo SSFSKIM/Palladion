@@ -43,23 +43,29 @@ struct RayMark {  // view3d/abi.h's: of a mark whose paint stops light
     uint pad[3];
 };
 static const uint kRayMarkPictured = 1u, kRayMarkSheet = 2u, kRayMarkFromScene = 4u, kRayMarkFront = 8u, kRayMarkBack = 16u;
+// How a step in the scene lies in the mesh, by its rows: the whole way back, or a thin plate's paint would fade at its edges for the
+// plate's thinness, and that of a sheared one not at all. One that is pressed flat has no way back: each of its own ways counts by
+// itself, and one without a length not.
+float3x3 backFrom(float3x4 placed) {
+    float3 a = placed._m00_m10_m20, b = placed._m01_m11_m21, c = placed._m02_m12_m22;
+    const float3 long = max(float3(length(a), length(b), length(c)), 1e-30);
+    a /= long.x, b /= long.y, c /= long.z;
+    const float room = dot(cross(a, b), c);
+    if (abs(room) > 1e-5) return float3x3(cross(b, c) / (room * long.x), cross(c, a) / (room * long.y), cross(a, b) / (room * long.z));
+    const float least = 1e-9 * max(long.x, max(long.y, long.z));
+    return float3x3(long.x > least ? a / long.x : 0.0, long.y > least ? b / long.y : 0.0, long.z > least ? c / long.z : 0.0);
+}
 // How much of a place paint leaves free. `way`: the ray's, in the mesh's space, where it stands for an eye, which sees a sheet from one of
 // its sides; 0 where it brings light, which paint on either stops.
 float bareAt(RayMark* marks, uint count, uint triangle, float2 corner, float3 at, float3x4 placed, float wide, float3 way) {
+    const float3x3 back = backFrom(placed);
     float bare = 1.0;
     for (uint k = 0u; k < count; ++k) {
         const RayMark m = marks[k];
         const bool scene = (m.bits & kRayMarkFromScene) != 0u;
         const float3 q = m.to.into(scene ? mul(placed, float4(at, 1.0)) : at);
-        // How far `wide` metres of the scene reach in the mark, along each of its axes: by each of the mesh's own as it is stretched
-        // itself, or a plate's edges would fade for its thinness. One that is pressed flat has none that way.
-        float3 own = 1.0;
-        if (!scene) {
-            const float3 long = float3(length(placed._m00_m10_m20), length(placed._m01_m11_m21), length(placed._m02_m12_m22));
-            const float least = 1e-9 * max(long.x, max(long.y, long.z));
-            own = select(long > least, 1.0 / max(long, 1e-30), 0.0);
-        }
-        const float3 reach = wide * float3(length(m.to.rows[0].xyz * own), length(m.to.rows[1].xyz * own), length(m.to.rows[2].xyz * own));
+        // How far `wide` metres of the scene reach in the mark, along each of its axes.
+        const float3 reach = wide * float3(length(scene ? m.to.rows[0].xyz : mul(m.to.rows[0].xyz, back)), length(scene ? m.to.rows[1].xyz : mul(m.to.rows[1].xyz, back)), length(scene ? m.to.rows[2].xyz : mul(m.to.rows[2].xyz, back)));
         const float3 x = float3(reach.x, 0.0, 0.0), y = float3(0.0, reach.y, 0.0);
         float share = markWithin(m.shape, q, x, y) * m.opacity;
         if (share > 0.0 && uint64_t(m.mesh) != 0u) {

@@ -131,6 +131,41 @@ TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// So does one that keeps its form on a pane that is sheared far: how far rays that share an answer are apart is asked of the mark as
+// the scene has it.
+TEST(ShadowsGpu, WhatIsPaintedOnShearedGlassIsInItsShadow) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 640, w.ask->height = 360;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  constexpr float kShear = 4;
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, .4f};
+  scene::Mark m;
+  m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
+  scene::Draw3 glass = box(pane);
+  glass.glass = true;
+  glass.model[0].turn[4] = kShear * pane.half[1];
+  glass.marks = {{std::make_shared<const scene::Mark>(m), {{1, 0, 0, kShear * pane.half[1] / pane.half[0], 1, 0, 0, 0, 1, 0, 0, 0}}, false}};
+  const std::vector<scene::Lamp> lamps{sun({.3f, -.2f, 1}, .1f), panel(2, .3f, .3f, .8f)};
+  const auto d = above({box(kFloor), glass}, lamps);
+  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+  for (U j = 0; j < lamps.size(); ++j) {
+    const CastLamp l = cast_lamp(lamps[j], 0);
+    const auto passes = [&](std::array<double, 2> at, const double (&v)[3]) {
+      const double t = pane.at[2] / v[2], x = at[0] + v[0] * t - pane.at[0], y = at[1] + v[1] * t - pane.at[1];
+      const auto one = [](bool in, double alpha) { return in ? (1 - alpha) * (1 - alpha) : 1.; };
+      return one(std::abs(x - kShear * y) < pane.half[0] && std::abs(y) < pane.half[1], pane.alpha) *
+             one(std::abs(x) < .5 * pane.half[0] && std::abs(y) < .5 * pane.half[1] && std::abs(x - kShear * y) < pane.half[0], 1);
+    };
+    const Off o = off(w, [&](std::array<double, 2> at) { return summed(l, at, [&](const double (&v)[3]) { return passes(at, v); }, 64); }, j);
+    std::printf("[shadows] a label on sheared glass, lamp %u: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", j, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .004);
+    EXPECT_LT(o.worst, .1);
+    EXPECT_GT(o.half, 30u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Balls: one far enough to be a disc, one so near and large that it fills a quarter of the floor's sky, one of no size, one
 // under a cone; behind a plate, and behind glass.
 TEST(ShadowsGpu, ABallsShadowIsWhatHidesIt) {

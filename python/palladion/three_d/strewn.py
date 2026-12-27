@@ -791,7 +791,8 @@ def _skin(parts: list[_Part], member: int) -> np.ndarray:
 def _within(skin: np.ndarray, at: np.ndarray) -> np.ndarray:
     """Whether each place lies within a closed skin: how often a line from there goes through it."""
     i, _, x = _Walls(skin, np.zeros(len(skin), int), 1).through(p := at @ _WAYS.T)
-    return np.bincount(i[x > p[i, 0]], minlength=len(at)) % 2 == 1
+    from_, to = (skin @ _WAYS[0]).min(), (skin @ _WAYS[0]).max()  # an open sheet holds nothing far behind it
+    return (np.bincount(i[x > p[i, 0]], minlength=len(at)) % 2 == 1) & (p[:, 0] >= from_) & (p[:, 0] <= to)
 
 
 def _below(skin: np.ndarray, at: np.ndarray, asked: str = "r.inside_by") -> np.ndarray:

@@ -751,3 +751,12 @@ def test_a_place_before_an_edge_goes_to_the_side_that_faces_it() -> None:
     rows = P.Rows.on(P.Box(.9, .36, 1.6).move_to((3.12, 0, 0)), at=list(asked))
     for k, side in enumerate(asked.values()):
         assert np.allclose(of(rows, "normal", k), side), k
+
+
+def test_an_open_sheet_holds_nothing_that_is_far_from_it():
+    from palladion.three_d.strewn import _WAYS
+
+    sheet = P.ParametricSurface(lambda u, v: (u, v, .1 * u * v), u_range=(-2, 2), v_range=(-2, 2))
+    ball = P.Sphere(radius=.3).shift(-6 * np.array(_WAYS[0]))
+    rows = P.Rows.on(P.Group(sheet, ball), 2000, where=lambda r: ~r.inside)
+    assert (abs(rows.stood[:, 2]) > 1).sum() > 40
