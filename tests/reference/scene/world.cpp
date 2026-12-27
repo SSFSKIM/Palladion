@@ -1166,7 +1166,7 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
   const auto& corner = shape.triangles[m.triangle->index];
   const auto &a = shape.places[corner[0]], &b = shape.places[corner[1]], &c = shape.places[corner[2]];
   const auto place = [&](std::size_t k) { return a[k] * (1 - m.b - m.c) + b[k] * m.b + c[k] * m.c; };
-  const double u0 = place(0), v0 = place(1), rise = std::fabs(dot(way, s.g));
+  const double u0 = place(0), v0 = place(1);
   for (const double far : {1.0, 2.0, 4.0, 8.0}) {
     double u = s.place[0] + (u0 - s.place[0]) * far, v = s.place[1] + (v0 - s.place[1]) * far, t = m.at * far;
     for (int i = 0; i < 12; ++i) {
@@ -1175,9 +1175,6 @@ bool Stage::own_grain(const Spot& s, const Vec& way, const Meeting& m) const {
       const Vec off = s.at + way * t - p, side = cross(du, dv);  // du δu + dv δv − way δt = off
       const double det = -dot(side, way);
       if (!(std::fabs(det) > 0) || !finite(off)) break;
-      // The ray rises from its start over the surface there. Where it is still half as far over the surface as that rise makes, or more, the surface
-      // hasn't come back to it, and there's nothing to be looked for from here.
-      if (i == 0 && !in && std::fabs(dot(side, off)) >= 0.5 * t * rise * length(side) && dot(side, off) * dot(side, s.g) * dot(way, s.g) > 0) break;
       const double dt = dot(side, off) / det;
       u -= dot(cross(off, dv), way) / det, v -= dot(cross(du, off), way) / det, t += dt;
       if (!(std::fabs(dt) < 1e-12 * (1 + largest(p)))) continue;
@@ -3885,13 +3882,23 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   }
   // A surface's light counts with the ray's whole cover, and that of the air in full, but for what shown things before it take.
   for (std::size_t k = 0; k < of_surfaces; ++k) out.sent += (out.scene + wider[k]) * luminance(lit[k], world_.primaries);
+  // What the shown things that lie before each take, in the order of their middles.
+  struct Before {
+    double middle;
+    Vec veil;
+  };
+  thread_local std::vector<Before> before;
+  before.clear();
+  if (layered_) {
+    for (const Layer& l : own) if (l.veil != Vec{}) before.push_back({l.from + l.to, l.veil});
+    std::ranges::sort(before, {}, &Before::middle);
+    for (std::size_t k = 1; k < before.size(); ++k) before[k].veil += before[k - 1].veil;
+  }
   for (std::size_t k = of_surfaces; k < own.size(); ++k) {
     const double much = luminance(lit[k], world_.primaries);
     if (!(much > 0)) continue;
     Vec veil = glare + own[k].veil * 0.5;
-    if (layered_)
-      for (std::size_t i = 0; i < own.size(); ++i)
-        if (i != k && own[i].from + own[i].to < own[k].from + own[k].to) veil += own[i].veil;
+    if (const auto past = std::ranges::lower_bound(before, own[k].from + own[k].to, {}, &Before::middle); past != before.begin()) veil += std::prev(past)->veil;
     out.sent += (one - veil) * much;
   }
   out.much = luminance(out.light, world_.primaries);
