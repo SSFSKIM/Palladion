@@ -2385,7 +2385,14 @@ class ScriptState:
         from palladion.mobject.membership import held, owner_of, scene_edits, undone
         from palladion.mobject.values import fold, is_expr
 
-        if not any(owner_of(x) is not None for x in _tops(h)) or not (old := _tops(self.touch(h))) or (o := owner_of(old[0])) is None:
+        owners = {id(owner_of(x)) for x in _tops(h)}
+        if len(owners) > 1:  # each member by itself: some lie in one, others in another or in none
+            if len(its := self.facts.inside(h)) != len(news := new._submobjects):
+                raise NotImplementedError("its members do not all lie in it, and it has another number of them now")
+            for m, x in zip(its, news):
+                self._into_its_layer(m, x)
+            return
+        if owners <= {id(None)} or not (old := _tops(self.touch(h))) or (o := owner_of(old[0])) is None:
             return
         edits, parent, was = undone(scene_edits(old[0])), old[0].node.parent, [x.node for x in old]
         drawn = [x for x in _tops(new) if x.node.parent is None]

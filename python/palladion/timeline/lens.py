@@ -88,6 +88,37 @@ class _When:
         raise WhichOne("MANIM_FORM_UNSUPPORTED", f"{_said(self.item)} {why}", *self.item.site[:2])
 
 
+class _Takers:
+    """What may come to stand for what, whenever that is: `pairs` of what is named as changing and what then takes its place
+    (None: nothing). By a name that is used twice, what took the place of that changes too."""
+
+    def __init__(self, pairs):
+        self.to: dict[int, list] = {}  # by the id of what is named as changing: what takes its place
+        for h, target in pairs:
+            self.to.setdefault(id(h), []).append(target)
+        self.by: dict[int, set] = {}  # by the id of what took a place: the ids of those by whose names it may change
+        names, grew = [i for i, its in self.to.items() if len(its) > 1], True
+        while grew:
+            grew = False
+            for i in names:
+                for m in self.reach(self.to[i]):
+                    if i not in (by := self.by.setdefault(id(m), set())):
+                        by.add(i)
+                        grew = True
+
+    def reach(self, handles) -> list:
+        """`handles`, what each holds, and all that may stand for one of these."""
+        out, named, stack = {}, set(), [h for h in handles if h is not None]
+        while stack:
+            for m in _family(stack.pop()):
+                if id(m) not in out:
+                    out[id(m)] = m
+                    for i in {id(m), *self.by.get(id(m), ())} - named:
+                        named.add(i)
+                        stack += [t for t in self.to.get(i, ()) if t is not None]
+        return list(out.values())
+
+
 class Lens:
     """One compile's answer to who stands for whom at any point of it."""
 
@@ -189,7 +220,7 @@ class Lens:
         """The changes in time, each worked out from those before it."""
         out = self.__dict__["members"] = Members()
         items = self.compiler.items
-        gone = {id(m) for item in items for source, _ in self.swaps(item) for m in _family(source)}
+        gone = self._takers.to.keys() | self._takers.by.keys()
         waits: list[tuple] = []  # (what changes who stands for whom, whether it does so at its end), in time
         for item in items if gone or any("_grows" in vars(item) for item in items) else ():
             for ends in (False, True):
@@ -207,12 +238,14 @@ class Lens:
                         for _, t in self.swaps(item)):
                     self._late.add(id(item))
             puts = [item for item, ends in now if ends == self.late(item)]
-            comes = [(item, h, ends) for item, ends in now for h in (_comes(item, "end") if ends else () if self.late(item) else
-                                                                     _comes(item))]
+            comes = [(item, x, ends) for item, ends in now for h in (_comes(item, "end") if ends else () if self.late(item) else
+                                                                     _comes(item))
+                     for x in ([h] if all(h is not a for a in _adds(item)) else self._off(out, h, whens[id(item)]))]
             if len(ends_now := [item for item in puts if self.late(item)]) > 1:
                 self._ending.update((id(item), ends_now) for item in ends_now)
             for item, other in ((x, y) for x in puts if self.late(x) for y, ends in waits if ends and self.late(y)):
-                if t := next((t for _, t in self.swaps(item) for s, _ in self.swaps(other) if not _in(t).keys().isdisjoint(_in(s))), None):
+                if t := next((t for _, t in self.swaps(item) for s, _ in self.swaps(other) if not _in(t).keys().isdisjoint(
+                        _in(out.name(s, _When(self, other))))), None):
                     whens[id(item)].refuse(f"puts {which(t)} in its place where it ends, and {_said(other)} still changes that into "
                                            "another then. Give the two one length, or have one begin after the other")
             if puts or comes:
@@ -229,6 +262,11 @@ class Lens:
                 if not ends and self.late(item):
                     self._put(waits, (item, True))
         return out
+
+    def _off(self, members: Members, h, when: _When) -> list:
+        """What `h` means and holds then that is not on the screen."""
+        its = _in(members.name(h, when), lambda x: members.members(x, when)).values()
+        return [x for x in its if x.node is not None and not self.there(x, when)]
 
     def _in_group(self, play, item) -> tuple | None:
         """When each of the two plays within the lagged group that both begin with, `(start, end)` in parts of its time."""
@@ -272,27 +310,23 @@ class Lens:
 
     # -- who is on the screen, for the few questions that go by it ------------------------------------
     @cached_property
+    def _takers(self) -> _Takers:
+        return _Takers((h, t) for item in self.compiler.items for h, t in (
+            *((m, t) for source, t in self.swaps(item) for m in _family(source)),
+            *((grows[0], t) for grows in [vars(item).get("_grows")] if grows for t in grows[1])))
+
+    @cached_property
     def _reach(self) -> dict[int, list]:
         """By the id of a node: what may bring it on or take it off, `(its place in the script, the item)`."""
         from .presence import _subtree
 
-        to, out, self._reached = {}, {}, {}
-        for item in self.compiler.items:
-            for source, target in self.swaps(item):
-                for m in _family(source):
-                    to.setdefault(id(m), []).append(target)
-            if grows := vars(item).get("_grows"):
-                to.setdefault(id(grows[0]), []).extend(grows[1])
+        out, self._reached = {}, {}
         for k, item in enumerate(self.compiler.items):
-            stack, seen, nodes = [*_comes(item), *_comes(item, "end"), *_goes(item), *(
-                h for pair in self.swaps(item) for h in pair)], set(), set()
-            while stack:
-                for m in _family(stack.pop()):
-                    if id(m) not in seen:
-                        seen.add(id(m))
-                        stack += to.get(id(m), ())
-                        if m.node is not None and id(m.node) not in nodes:
-                            nodes.update(id(n) for n in _subtree(m.node))
+            nodes = set()
+            for m in self._takers.reach([*_comes(item), *_comes(item, "end"), *_goes(item), *(
+                    h for pair in self.swaps(item) for h in pair)]):
+                if m.node is not None and id(m.node) not in nodes:
+                    nodes.update(id(n) for n in _subtree(m.node))
             for i in nodes:
                 out.setdefault(i, []).append((k, item))
             self._reached[id(item)] = nodes
@@ -323,7 +357,7 @@ class Lens:
                     events += [(_Event(0.0, self.interval(play), edge, play, 2 * k + (edge == "end")), *x) for x in its]
         here = mine & (vars(c).get("present") or c._present_now())
         for group in c._in_time(events):
-            for _, kind, ids in first_what_gives_way(group, c._before):
+            for _, kind, ids in first_what_gives_way(group, c):
                 here = here | ids if kind == "in" else here - ids
         return bool(here)
 
@@ -359,17 +393,18 @@ class Lens:
         can be told once `play` is `over`."""
         from .presence import _subtree
 
-        got = self._rows.get((id(play), kind, edge, over))
+        got = self._rows.get(key := (id(play), kind, edge, over, late := self.late(play)))  # which may not be told yet
         if got is None:
             goes, comes = zip(*self.swaps(play)) if self.swaps(play) else ((), ())
-            late, start, returns = self.late(play), edge == "start", self.compiler.returns
+            start, returns = edge == "start", self.compiler.returns
             if kind == "in":
-                its = [*((goes if late else comes) if start else comes if late else ()), *_comes(play, edge)]
+                its = [*(((h, not late) for h in (goes if late else comes)) if start else ((h, True) for h in comes) if late else ()),
+                       *((h, self.itself(play, h)) for h in _comes(play, edge))]
             else:
-                its = () if start and late else goes if start else [*_goes(play), *(goes if late else ())]
-            tops = [n for h in its for n in self.at(play, h, itself=kind == "in").nodes]
+                its = [(h, False) for h in (() if start and late else goes if start else [*_goes(play), *(goes if late else ())])]
+            tops = [n for h, itself in its for n in self.at(play, h, itself=itself).nodes]
             got = {id(n) for top in tops if kind == "in" or start or not over or returns.of(play, top) is None for n in _subtree(top)}
-            self._rows[id(play), kind, edge, over] = got
+            self._rows[key] = got
         return got
 
     # -- the question ----------------------------------------------------------------------------------
@@ -379,7 +414,7 @@ class Lens:
     def itself(self, item, h) -> bool:
         """Whether `item` means `h` itself, whatever stands for it: it brings it on, or takes it off as `scene.remove`
         does, or turns something into it."""
-        return h is getattr(item, "target_mobject", None) or _is_remove(item) or any(
+        return h is getattr(item, "target_mobject", None) or _is_remove(item) or all(h is not x for x in _adds(item)) and any(
             h is x for x in (*_comes(item), *_comes(item, "end"), *(t for _, t in self.swaps(item))))
 
     def name(self, item, handle):
@@ -430,7 +465,7 @@ class Lens:
                 places = members.acts(h, when)
             had, seats = {id(m) for m in members_now(h)}, self.compiler.__dict__.get("seats")
             return [m for m in places if (id(m) in had or id(m) not in its)  # what came into it and is elsewhere in the root
-                    and (h.node is not None or seats is None or (s := seats.seat_of(m)) is None or id(s.owner) not in its)]
+                    and (h.node is not None or seats is None or (s := seats.seat_of(m)) is None or id(s.owner) not in its - seen)]
 
         def resolve(h):  # what draws an object that comes later is in it for the whole film, and counts from then on
             key = id(h)
@@ -542,11 +577,16 @@ class Lens:
             if replay is None:
                 item._prepare()
 
-    def check_told(self) -> None:
-        """Refuses what a class of the author's own says only once it is planned of who comes and who goes, where another
+    def check_named(self) -> None:
+        """Refuses what changes an object into itself while another stands for it: the name would mean both. And refuses what a class of the author's own says only once it is planned of who comes and who goes, where another
         object stands for one of those: the others were planned by who stands for whom."""
         from .animation import Animation
 
+        for item in self.compiler.items if self.members.named else ():
+            h = getattr(item, "target_mobject", None)
+            if h is not None and h is item.mobject and (now := self.members.name(h, when := self.moment(item))) is not h:
+                when.refuse(f"changes {which(h)} into itself, and {which(now)} stands for it there. Name that one as what "
+                            f"changes: `{type(item).__name__}(b, a)`")
         if not (its := [(x, k) for x in self.compiler.items for k in ("replaces", "introduces", "introduces_at_end", "removes")
                         if isinstance(x, Animation) and told_late(x, k)]):
             return
@@ -749,6 +789,12 @@ def _comes(item, edge: str = "start") -> list:
     return its if edge == "start" else [h for h, _ in its]
 
 
+def _adds(item) -> list:
+    """What `item` changes as it stands, and puts on the screen where nothing is there that its name means: Manim's
+    `Transform` adds its subject."""
+    return [h for h in getattr(item, "_comes_on", tuple)() if h is getattr(item, "mobject", None)]
+
+
 def _goes(item) -> list:
     """What `item` takes off at its end."""
     if _by_flags(item, "remover", "removes"):
@@ -820,23 +866,28 @@ def members_needed(items) -> list:
     before one puts in the place of an object that it acts on."""
     from .animation import Animation
 
-    over, out = {}, []
+    over, by, out = {}, {}, []  # `by`: the ids of what a line named since, as what stands for those changed again
 
     def later(h) -> list:
-        its = list(over.get(id(h), ()))
-        for x in its:
-            its += [t for t in over.get(id(x), ()) if all(t is not y for y in its)]
-        return its
+        its, named, stack = {}, set(), [id(h)]
+        while stack:
+            for i in {(k := stack.pop()), *by.get(k, ())} - named:
+                named.add(i)
+                stack += [id(t) for t in over.get(i, ()) if id(t) not in its]
+                its.update((id(t), t) for t in over.get(i, ()))
+        return list(its.values())
 
     for item in items:
         its = item._members_needed()
         out += its
         if over and isinstance(item, Animation):
-            own = {id(h) for h in _comes(item)}
+            own = {id(h) for h in _comes(item)} - {id(h) for h in _adds(item)}
             out += [x for h in its if id(h) not in own for m in _family(h) for x in later(m)]
             out += [m for h in _operands(item) if id(h) not in own for x in later(h)
                     for m in _bound(item, {id(h): x})._members_needed()]
         for source, target in swaps(item):
+            for x in later(source):
+                by.setdefault(id(x), set()).add(id(source))
             over.setdefault(id(source), []).append(target)
         if grows := vars(item).get("_grows"):
             over.setdefault(id(grows[0]), []).extend(grows[1])
@@ -857,12 +908,14 @@ def prepare_items(items):
                 by.setdefault(id(m), {})[id(item)] = None
         if grows := vars(item).get("_grows"):
             by.setdefault(id(grows[0]), {})[id(item)] = None
+    takers = _Takers((m, t) for item in items for source, t in (*swaps(item), *(() if item._reshapes is None else (
+        (item._reshapes, None),))) for m in _family(source))
     for item in items:
         item.__dict__.pop("_deferred", None)
         # A change of shape reads its objects as they are when it begins (`Shapes.tree`).
         if by and isinstance(item, Animation) and not isinstance(item, Morphing) and any(
-                by.get(id(x), {}).keys() - {id(item)} for h in _operands(item) for m in _family(h) for x in
-                (m, *vars(m).get("_stood", ()))):
+                by.get(i, {}).keys() - {id(item)} for h in _operands(item) for m in _family(h) for x in
+                (m, *vars(m).get("_stood", ())) for i in (id(x), *takers.by.get(id(x), ()))):
             item._deferred = True
             if _can_prepare(item):
                 item.__dict__.pop("_prepared", None)

@@ -1418,14 +1418,14 @@ def _restructured(handles: list, gone: set, on_owner=None, facts=None) -> list:
     for h in handles:
         if id(h) in gone:
             continue
-        if not any(id(f) in gone for f in (h.get_family() if facts is None else facts._its([h]).values())):
+        if not any(id(f) in gone for f in (h.get_family() if facts is None else facts.lies(h))):
             out.append(h)
         elif h._owns_members():
             if on_owner is not None:
                 on_owner(h)
             out.append(h)
         else:
-            out.extend(_restructured(h._submobjects if facts is None else facts.inside(h), gone, on_owner, facts))
+            out.extend(_restructured(h._submobjects if facts is None else facts.took_over(h), gone, on_owner, facts))
     return out
 
 

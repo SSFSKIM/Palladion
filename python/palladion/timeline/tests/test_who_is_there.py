@@ -296,3 +296,173 @@ def test_nor_where_the_items_came_on_one_by_one(x) -> None:
     x.s.play(card.animate.layout(gap=1))
     with pytest.raises(NotImplementedError, match="has no slot"):
         x.s.to_wire()
+
+
+# -- found by the random films (`test_who_model`) ---------------------------------------------------------
+def there(x, keys: str) -> str:
+    """Those of `keys` that a line of the script finds on the stage."""
+    return "".join(k for k in keys if x.s._script.facts.there(getattr(x, k)))
+
+
+@pytest.mark.parametrize("comes", [.2, .6])
+def test_a_line_finds_there_what_comes_on_again_before_it_is_gone(x, comes, pld_ir) -> None:
+    x.s.add(x.a, x.b)
+    away = OUT(x.a, run_time=.4)
+    x.s.play(away, IN(x.a, run_time=.4).at(away.start + comes))
+    x.s.wait(.1)
+    assert there(x, "ab") == "ab" and set(last(pld_ir, x.s)) == set("ab")
+
+
+def test_what_leaves_twice_at_once_is_gone_when_the_later_is_done(x, pld_ir) -> None:
+    x.s.add(x.a, x.b)
+    away = OUT(x.a, run_time=.4)
+    x.s.play(away, OUT(P.VGroup(x.a), run_time=.4).at(away.start + .2))
+    x.s.wait(.1)
+    assert there(x, "ab") == "b" == last(pld_ir, x.s)
+
+
+@pytest.mark.parametrize("again", ["ab", "bc"])
+def test_what_has_changed_places_changes_places_again(x, again, pld_ir) -> None:
+    x.s.add(x.a, x.b, x.c)
+    x.s.play(R(x.a, x.b), R(x.b, x.a))
+    p, q = (getattr(x, k) for k in again)
+    x.s.play(R(p, q), R(q, p))
+    x.s.wait(.1)
+    assert last(pld_ir, x.s) == {"ab": "abc", "bc": "cab"}[again]
+
+
+@pytest.mark.parametrize("change", ["R", "T"])
+def test_a_change_of_an_object_into_itself_while_another_stands_for_it_is_refused(x, change) -> None:
+    x.s.add(x.a)
+    x.s.play(R(x.a, x.b))
+    x.s.play((R if change == "R" else P.Transform)(x.a, x.a))
+    with pytest.raises(DiagnosticError, match="into itself, and <Square key='b'>"):
+        x.s.to_wire()
+
+
+@pytest.mark.parametrize("named", ["itself", "in a group"])
+def test_a_transform_by_the_old_name_changes_what_stands_there(x, named, pld_ir) -> None:
+    x.s.add(x.a, x.c)
+    x.s.play(R(x.a, x.b))
+    x.s.play(P.Transform(x.a if named == "itself" else P.VGroup(x.a, x.c), x.d if named == "itself" else P.VGroup(x.d, x.e)))
+    x.s.wait(.1)
+    assert there(x, "abcd") == "bc" and x.b.get_x() == pytest.approx(0) and last(pld_ir, x.s) == "bc"
+
+
+def test_a_transform_puts_on_what_was_off(x, pld_ir) -> None:
+    x.s.add(x.c)
+    x.s.play(R(x.c, x.b))
+    x.s.play(OUT(x.b))
+    x.s.play(P.Transform(x.c, x.d), P.Transform(x.a, x.e))
+    x.s.wait(.1)
+    assert set(last(pld_ir, x.s)) == set("ac") == set(there(x, "abcde"))
+
+
+@pytest.mark.parametrize("group", ["layer", "group"])
+def test_what_came_as_a_group_comes_again_with_what_holds_it(x, group, pld_ir) -> None:
+    held = (P.Layer if group == "layer" else P.VGroup)(x.a, x.b)
+    x.s.add(held)
+    x.s.play(R(x.a, P.VGroup(x.c, x.d)))
+    x.s.play(OUT(held))
+    x.s.play(IN(held))
+    x.s.wait(.1)
+    assert set(last(pld_ir, x.s)) == set("bcd")
+
+
+def test_what_comes_elsewhere_leaves_its_place_in_front_to_what_took_it(x, pld_ir) -> None:
+    x.s.add(x.a, x.b, x.c, x.d)
+    x.s.add_foreground_mobject(x.c)
+    x.s.play(R(x.c, x.e))
+    x.s.play(R(x.a, x.c))
+    x.s.wait(.1)
+    assert last(pld_ir, x.s) == "cbde" and x.s.foreground_mobjects == [x.e]
+
+
+@pytest.mark.parametrize("whole", ["of two", "of one that stands for another"])
+def test_a_line_reads_the_depth_and_the_front_member_by_member(x, whole) -> None:
+    x.s.add(x.a, x.b, x.e)
+    if whole != "of two":
+        x.s.play(R(x.a, x.c))
+    x.b.set_z_index(1)
+    x.s.add_foreground_mobject(x.b)
+    x.s.play(R(P.VGroup(x.a, x.b), P.VGroup(x.f, x.g)))
+    assert (x.a.z_index, x.b.z_index) == (0, 1) and x.s.foreground_mobjects == [x.g]
+
+
+def test_a_part_that_takes_anothers_place_in_a_layer_has_its_depth_for_a_line_too(x, pld_ir) -> None:
+    x.s.add(P.Layer(x.a, x.b))
+    x.s.wait(.1)
+    x.a.set_z_index(1)
+    x.s.play(R(x.a, x.c))
+    x.b.set_z_index(.5)
+    x.s.wait(.1)
+    assert x.a.z_index == x.c.z_index == 1 and last(pld_ir, x.s) == "bc"
+
+
+@pytest.mark.parametrize("then", ["one goes on", "one goes there and back", "both came", "one leaves"])
+def test_either_of_two_is_refused_for_as_long_as_both_are_there(x, then) -> None:
+    g = P.VGroup(x.a)
+    x.s.add(g, x.e)
+    x.s.play(R(x.a, x.b))
+    if then == "both came":
+        x.s.play(OUT(x.b))
+        x.s.play(IN(P.VGroup(x.a, x.b)))
+    else:
+        x.s.play(IN(x.a))
+    if then == "one goes on":
+        x.s.play(R(x.a, x.c))
+    elif then == "one goes there and back":
+        x.s.play(R(x.a, x.c))
+        x.s.play(R(x.c, x.a))
+    elif then == "one leaves":
+        x.s.play(R(x.b, x.d))
+        x.s.play(OUT(x.d))
+        assert list(g) == [x.a]
+        return
+    with pytest.raises(DiagnosticError, match="either could be meant"):
+        list(g)
+
+
+def test_a_name_that_meant_what_is_back_means_that_again(x, pld_ir) -> None:
+    x.s.add(x.d)
+    x.s.play(R(x.d, x.a))
+    x.s.play(R(x.d, x.b))  # which is a, that stands for d
+    x.s.add(x.a)
+    x.s.play(R(x.d, x.c))
+    x.s.wait(.1)
+    assert set(last(pld_ir, x.s)) == set("bc") == set(there(x, "abcd"))
+
+
+def test_of_several_that_are_back_at_once_a_name_means_its_own(x, pld_ir) -> None:
+    x.s.add(x.b)
+    x.s.play(R(x.b, x.c))
+    x.s.play(R(x.c, x.d))
+    x.s.play(IN(x.c), IN(x.b))
+    x.s.play(OUT(x.b))
+    x.s.wait(.1)
+    assert set(last(pld_ir, x.s)) == set("cd") == set(there(x, "abcd"))
+
+
+def test_what_a_name_put_there_goes_by_that_name_and_comes_again_with_its_group(x, pld_ir) -> None:
+    g = P.VGroup(x.a, x.b)
+    x.s.add(g, x.e)
+    x.s.play(R(x.e, x.b))
+    x.s.play(R(x.e, x.d))  # b, which stands for e
+    x.s.play(OUT(x.e))
+    x.s.play(IN(g))
+    x.s.play(OUT(x.e))
+    x.s.wait(.1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        f = Film(pld_ir, x.s)
+    fades = {d["entity"]: int(d["opacity"][4:], 16) for d in f.drawn(35)}  # half of the way in, both of them
+    assert fades.keys() == {"a", "d"} and all(0 < v < 0x3f800000 for v in fades.values()) and set(f.at(-1)) == {"a"}
+
+
+def test_one_that_went_round_and_is_home_is_the_groups(x) -> None:
+    g = P.VGroup(x.a)
+    x.s.add(g)
+    for p, q in ("ab", "bc", "ca"):
+        x.s.play(R(getattr(x, p), getattr(x, q)))
+    x.s.play(IN(x.b))
+    assert list(g) == [x.a]

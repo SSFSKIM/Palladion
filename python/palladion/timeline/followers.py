@@ -215,9 +215,11 @@ class Followers:
         self.members._refuse_part(h, lacks, when)
         for m in members_now(h):
             p = next((p for p in places if any(x is m for x in p.ever())), None)
-            if p is not None and p.beside is not None and self._both(p, when):
+            other = None if p is None else p.beside.h if p.beside is not None and self._both(p, when) else next(iter(
+                self.members.others(p, self.compiler.lens.moment(when.change.item))), None)
+            if other is not None:
                 raise FollowRefused(
-                    f"{when.node.key or when.node.type_name} follows {which(h)}, which held {which(p.h)} until {which(p.beside)} took "
+                    f"{when.node.key or when.node.type_name} follows {which(h)}, which held {which(p.h)} until {which(other)} took "
                     "its place. The first is back, and the second is on the screen too, so either could be meant. Have it follow the "
                     "one that you mean", when.change, when.node)
             if p is None or p.h is m:
@@ -235,12 +237,12 @@ class Followers:
         """Whether the one that had taken the place `p`, which what it took it from has again, is on the screen after that too,
         before anything else is put there."""
         lens, item = self.compiler.lens, when.change.item
-        then = [k for x in (p.h, p.beside) if (k := self.members._next(x, when.k)) is not None]
+        then = [k for x in (p.h, p.beside.h) if (k := self.members._next(x, when.k)) is not None]
         until = self.members.moments[min(then)].changes[0].item if then else None
         at = lens.moment(item)
-        return at.there(p.beside) and not at.leaves(p.beside) or any(
+        return at.there(p.beside.h) and not at.leaves(p.beside.h) or any(
             on is not None and on[0] is not item and lens.begun(on[0], item) is not True and (
-                until is None or on[0] is not until and not lens.begun(until, on[0])) for on, _ in self.compiler.on_screen(p.beside))
+                until is None or on[0] is not until and not lens.begun(until, on[0])) for on, _ in self.compiler.on_screen(p.beside.h))
 
     def _whole(self, h, when) -> list[_Box]:
         """What the box of `h` is of then."""
