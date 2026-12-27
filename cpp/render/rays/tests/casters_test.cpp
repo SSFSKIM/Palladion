@@ -105,6 +105,22 @@ TEST(Casters, WhatLiesAlikeIsOneStructure) {
   EXPECT_NE(turned->parts[0].meshes, c->parts[0].meshes);
 }
 
+// Of a thin sheet that light goes through an instance and a geometry are its draw, by which a ray that leaves it knows it again: it lies
+// with sheets that follow one another in the draws, whatever other things stand as it does.
+TEST(Casters, ASheetIsKnownByItsNumber) {
+  const auto leaf = [](scene::Draw3 d) {
+    d.material.through = .5f;
+    return d;
+  };
+  const auto c = Casters::of(frame({draw(1, {at(0)}), leaf(draw(2, {at(0)})), leaf(draw(3, {at(0)})), draw(4, {at(0)}), leaf(draw(2, {at(0)})), leaf(surface({0})), surface({1}), leaf(surface({2})), leaf(surface({3}))}), 1);
+  std::vector<std::vector<U>> of;
+  for (const auto& p : c->parts) {
+    of.push_back({p.draw});
+    of.back().insert(of.back().end(), p.more.begin(), p.more.end());
+  }
+  EXPECT_EQ(of, (std::vector<std::vector<U>>{{0, 3}, {1, 2}, {4}, {5}, {6}, {7, 8}}));
+}
+
 // A group is about as large as it should be, a large mesh is none's, and what comes or goes changes its own group alone.
 TEST(Casters, GroupsAreCutWhereTheirMeshesSay) {
   std::vector<scene::Draw3> draws;

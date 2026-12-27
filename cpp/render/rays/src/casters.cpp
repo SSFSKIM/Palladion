@@ -108,7 +108,8 @@ bool has_triangles(const scene::Draw3& d) {
 }
 
 // Of each opaque mesh that blocks, the next that has the same transform through the shutter, or none; and whether one
-// before it has. And of each formula surface the next of the same node that can be in one structure with it.
+// before it has. And of each formula surface the next of the same node that can be in one structure with it. Those that a ray offers
+// one by one, and thin sheets, which a ray from one's other side knows again (nearest.slang, pastOwn), only with the draw before them.
 struct Alike {
   static constexpr std::uint32_t kNone = ~0u;
   std::vector<std::uint32_t> next;
@@ -136,12 +137,13 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
     if ((mesh && !solid(draw)) || draw.copied || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = mesh && bytes ? bytes(draw.mesh) : 0;
     if (size > kTogether / 4) continue;
-    std::uint64_t sort = 0;  // of a surface: which can lie together
+    const bool sheet = scene::is_sheet(draw);
+    std::uint64_t sort = sheet ? 1u << 31 : 0;  // which can lie together
     if (!mesh) {
       if (!has_triangles(draw)) continue;
       const Streams& at = streams.at(i);
       if (at.alone) continue;
-      sort = (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
+      sort |= (std::uint64_t(at.node) + 1) << 32 | std::uint64_t(std::max(1u, shape_steps(draw))) << 1 | (solid(draw) ? 0u : 1u);
     }
     std::uint64_t words[sizeof(scene::Pose) / 8], hash = draw.model.size() ^ sort << 8;
     std::memcpy(words, draw.model.data(), sizeof words);
@@ -153,7 +155,7 @@ Alike alike(std::span<const scene::Draw3* const> draws, const std::unordered_map
         if (s.sort != sort) continue;
         const auto& other = draws[s.last]->model;
         if (other.size() != draw.model.size() || std::memcmp(other.data(), draw.model.data(), other.size() * sizeof(scene::Pose)) != 0) continue;
-        if (!s.full && (solid(draw) || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
+        if (!s.full && ((solid(draw) && !sheet) || s.last + 1 == i)) out.next[s.last] = i, out.follows[i] = 1;
       }
       s = {hash, sort, i, mesh && ends(draw.mesh, size)};
       break;
