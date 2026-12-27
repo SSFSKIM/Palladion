@@ -209,14 +209,17 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
   const bool camera = !held(f.view->steps);
   if (s.picture && (!s.picture->value.steps.empty() || (camera && s.picture->seen))) return false;  // it lies behind everything
   const auto& cards = f.scene3->cards;
+  // What a surface shows may be another at each step though it stands still: its shader's numbers change, or a cut goes through it.
+  const auto cut = [&](const scene::Draw3& d) { return std::ranges::any_of(d.cut_by, [&](std::uint32_t c) { return !held(s.cutters.at(c).place); }); };
+  const auto same = [&](const scene::Draw3& d) { return !camera && held(d.model) && !scene::paint_changes(d) && !cut(d); };
   // Refusals first: they cost nothing, projection does.
   bool moves = false;
   for (const auto& placed : s.runs) {
-    if (!camera && placed.run->steps == 1) continue;  // all of it holds still
+    if (!camera && placed.run->steps == 1 && !placed.run->cut) continue;  // all of it holds still
     for (const auto& d : placed.run->draws) {
       if (scene::shape_changes(d)) return false;
-      if (d.copied && (camera || !held(d.model) || scene::rows_move(d))) return false;  // where they stand is known on the GPU alone
-      if (!camera && held(d.model)) continue;
+      if (d.copied && (!same(d) || scene::rows_move(d))) return false;  // where they stand is known on the GPU alone
+      if (same(d)) continue;
       if (d.kind != scene::Draw3::Kind::Mesh || !posed(d.model)) return false;
       moves = true;
     }
@@ -233,9 +236,9 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
     return bounds(i, spans) && take(spans);
   };
   for (const auto& placed : s.runs) {
-    if (!camera && placed.run->steps == 1) continue;
+    if (!camera && placed.run->steps == 1 && !placed.run->cut) continue;
     for (std::size_t k = 0; k < placed.run->draws.size(); ++k)
-      if ((camera || !held(placed.run->draws[k].model)) && !sweep(placed.first + k)) return false;
+      if (!same(placed.run->draws[k]) && !sweep(placed.first + k)) return false;
   }
   for (std::size_t c = 0; c < cards.size(); ++c)
     if ((camera || !held(cards[c].plane)) && !sweep(s.draw_count + c)) return false;

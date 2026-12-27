@@ -10,13 +10,14 @@
 import palladion.gpu.push;
 #include "half16.slang"
 #include "palladion/light_colour.slang"
+#include "palladion/tile_light.slang"
 #include "view3d/traced_state.slang"
 struct Show {
     Quarters* light;
     [MayBeNull] Quarters* shown;     // 0: beside light there is only the background
     float* squares;
     Patch* places;
-    uint* store;         // sixteen words a pixel, each pixel's own place
+    uint* store;         // sixteen words a pixel, each pixel's own place, after the tiles' light
     uint* state;
     uint* told;
     DescriptorHandle<WTexture2D<float4>> ow, s;
@@ -65,10 +66,11 @@ float kept(uint2 p) {
 [numthreads(8, 8, 1)]
 void csShow(uint3 id : SV_DispatchThreadID) {
     if (id.x >= g.width || id.y >= g.height) return;
-    const uint here = id.y * g.width + id.x, samples = samplesAt(id.xy);
+    const uint here = id.y * g.width + id.x, record = lightRecords(uint2(g.width, g.height)) + here, samples = samplesAt(id.xy);
     const float some = kept(id.xy);
     float4 ow = 0.0, first = 0.0;
     float3 s = 0.0, firstS = 0.0;
+    float bright = 0.0;
     bool differ = false;
     for (uint q = 0u; q < 4u; ++q) {
         const float by = 1.0 / float(max((samples + 3u - q) / 4u, 1u));
@@ -76,13 +78,14 @@ void csShow(uint3 id : SV_DispatchThreadID) {
         const float3 beside = uint64_t(g.shown) != 0u ? g.shown[here].of[q].rgb * by : background() * (1.0 - light.a);
         const float4 o = roundHalf4(float4(beside, light.a));
         const float3 l = roundHalf3(light.rgb * some);
-        uint* to = g.store + 16u * here + 4u * q;
-        to[0] = packHalf2(o.r, o.g), to[1] = packHalf2(o.b, o.a), to[2] = packHalf2(l.r, l.g), to[3] = packHalf2(l.b, 0.0);
+        ((uint4*)g.store)[4u * record + q] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
         if (q == 0u) first = o, firstS = l;
         differ = differ || any(o != first) || any(l != firstS);
         ow += o, s += l;
+        bright = max(bright, brightOf(o.rgb, l));
     }
+    raiseLight(g.store, id.xy, g.width, bright);
     g.ow.Store(int2(id.xy), differ ? roundHalf4(ow * .25) : first);
     g.s.Store(int2(id.xy), float4(differ ? roundHalf3(s * .25) : firstS, differ ? roundHalf(ow.a * .25) : first.a));
-    g.edge.Store(int2(id.xy), differ ? here + 1u : 0u);
+    g.edge.Store(int2(id.xy), differ ? record + 1u : 0u);
 }

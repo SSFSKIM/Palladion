@@ -22,8 +22,10 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/frame_program.h"
 #include "scene_build.h"
+#include "views.h"
 
 namespace palladion::render::source::test {
 namespace {
@@ -120,13 +122,17 @@ Frame described(const Workers& of, std::int64_t frame, const Blur& blur) {
   return out;
 }
 
-// The frame with its wall painted by a view of `seen`, whose frame lies over the unit square.
-Frame shows(const Frame& frame, const Frame& seen) {
+// The frame with its wall painted by a view of `seen`, whose frame lies over the unit square; `tiled`: over its upper left quarter,
+// and goes on past that, again to the right and mirrored downward.
+// `turned`: a quarter round about its middle.
+Frame shows(const Frame& frame, const Frame& seen, bool tiled = false, bool turned = false) {
   auto view = std::make_shared<scene::ViewUse>();
   view->frame = seen, view->size = seen->view->frame_size;
   auto use = std::make_shared<scene::PictureUse>();
   use->image = seen->digest, use->view = view;
   use->place = {2. / view->size[0], 0, 0, -2. / view->size[1], -1, 1};
+  if (tiled) use->place[0] /= 2, use->place[3] /= 2, use->wrap_u = schema::Spread::Repeat, use->wrap_v = schema::Spread::Reflect;
+  if (turned) use->place = scene::composed_affine({0, 1, -1, 0, 0, 0}, use->place);
   auto out = std::make_shared<scene::FrameDescription>(*frame);
   for (auto& step : out->overlay) {
     std::vector<const scene::Draw2*> draws;
@@ -241,6 +247,23 @@ std::string apart(const Picture& a, const Picture& b, int within, std::size_t mo
   return past <= most_past ? "" : std::to_string(past) + " channels past " + std::to_string(within) + ", the most " + std::to_string(most) + " at pixel " + std::to_string(at % kWide) + ", " + std::to_string(at / kWide);
 }
 
+// Of one that goes past the frame's sides as much is drawn as is read there: two pixels more on each where a place lies between its pixels.
+TEST(ViewsPlaced, WhatTheFilterReadsPastTheFrameIsDrawnToo) {
+  const Workers inner = alone(), outer = with_inset({{0, 0}, 2.3});
+  ASSERT_TRUE(inner && outer);
+  const auto drawn = [&](bool turned) {
+    MeshSpreads meshes;
+    const regions::ResourceFn none = [](const ir::Hash&) { return std::span<const std::uint8_t>{}; };
+    const PlacedViews all = place_views(shows(described(outer, 0, {}), described(inner, 0, {}), false, turned), kWide, kHigh, {none, meshes, {}});
+    EXPECT_EQ(all.shown.size(), 1u);
+    return std::array{all.shown.at(0).width, all.shown.at(0).height};
+  };
+  EXPECT_EQ(drawn(false), (std::array{kWide, kHigh}));
+  const auto [wide, high] = drawn(true);
+  EXPECT_TRUE(wide >= kWide + 4 && wide <= kWide + 6) << wide;
+  EXPECT_TRUE(high >= kHigh + 4 && high <= kHigh + 6) << high;
+}
+
 TEST_P(Views, OneThatFillsTheFrameIsItsScenesOwnPicture) {
   std::vector<Picture> own, shown;
   const Workers inner = alone();
@@ -248,6 +271,20 @@ TEST_P(Views, OneThatFillsTheFrameIsItsScenesOwnPicture) {
   ASSERT_NO_FATAL_FAILURE(draw({inner}, {}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
   ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b))}; }, shown));
   EXPECT_EQ(apart(own.at(0), shown.at(0), 0), "");
+}
+
+TEST_P(Views, PastItsSidesItGoesOnAsItsSpreadSays) {
+  std::vector<Picture> own, shown;
+  const Workers inner = alone(), outer = with_inset({});
+  ASSERT_NO_FATAL_FAILURE(draw({inner}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(inner, 0, b)}; }, own));
+  ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{shows(described(outer, 0, b), described(inner, 0, b), true)}; }, shown));
+  Picture tiles;
+  for (U y = 0; y < kHigh; ++y)
+    for (int k = 0; k < 2; ++k) {
+      const auto row = own.at(0).begin() + std::ptrdiff_t((y < kHigh / 2 ? y : kHigh - 1 - y) * (kWide / 2)) * 4;
+      tiles.insert(tiles.end(), row, row + kWide / 2 * 4);
+    }
+  EXPECT_EQ(apart(tiles, shown.at(0), 0), "");
 }
 
 TEST_P(Views, WhereverItIsShownItIsWhatWouldStandThere) {
@@ -445,6 +482,96 @@ TEST_P(Views, AnotherScenesPackageIsShownAsItsOwnFilmShowsIt) {
     middle.insert(middle.end(), row, row + kWide / 2 * 4);
   }
   EXPECT_EQ(apart(half.at(0), middle, 1), "");
+}
+
+// The frame's drawing as a layer in the world, which `seen` takes to the frame, one map or three over the shutter.
+Frame standing(const Frame& flat, std::vector<scene::Affine2d> seen, float blur) {
+  auto out = std::make_shared<scene::FrameDescription>(*flat);
+  scene::SeenLayer l;
+  l.content = scene::own_overlay_step([&] {
+    std::vector<scene::Draw2> draws;
+    for (const scene::Draw2* d : flat->overlay.at(0)->draws) {
+      EXPECT_EQ(d->place, scene::Place::Direct);
+      draws.push_back(*d);
+    }
+    return draws;
+  }(), flat->overlay[0]->groups);
+  for (const auto& m : seen) l.seen.push_back({m, std::sqrt(std::fabs(m[0] * m[3] - m[1] * m[2]))});
+  l.z = 20, l.blur = blur;
+  out->world = {scene::make_seen_layer(std::move(l))};
+  out->overlay = {scene::own_overlay_step({})};
+  scene::seal(*out);
+  return out;
+}
+
+// In a layer that stands in the world it is what would stand there: far off and turned, as the camera moves on in the shutter, and
+// through the lens.
+TEST_P(Views, InALayerInTheWorldItIsWhatWouldStandThere) {
+  const Workers inner = alone(), outer = with_inset({{1, .5}, .6}), reference = with_inset({{1, .5}, .6, false});
+  using Maps = std::vector<scene::Affine2d>;
+  const Maps still{{1, 0, 0, 1, 0, 0}}, far{{.7, .1, -.1, .7, .3, -.2}}, near{{2.4, 0, 0, 2.4, -2, -1}}, on{{1, 0, 0, 1, -.3, 0}, {1.03, 0, 0, 1.03, 0, 0}, {1.06, 0, 0, 1.06, .3, 0}};
+  for (const auto& [seen, blur, within] : {std::tuple<Maps, float, int>{still, 0.f, 1}, {far, 0.f, 24}, {near, 0.f, 1}, {on, 0.f, 24}, {still, .4f, 3}, {on, .4f, 3}}) {
+    std::vector<Picture> themselves, shown;
+    ASSERT_NO_FATAL_FAILURE(draw({reference}, {}, [&](const Blur& b) { return std::vector{standing(described(reference, 0, b), seen, blur)}; }, themselves));
+    ASSERT_NO_FATAL_FAILURE(draw({outer, inner}, {}, [&](const Blur& b) { return std::vector{standing(shows(described(outer, 0, b), described(inner, 0, b)), seen, blur)}; }, shown));
+    const std::string where = std::to_string(seen[0][0]) + ", " + std::to_string(seen.size()) + ", " + std::to_string(blur);
+    // Where it is read between its pixels a thin line's corners are a little softer.
+    EXPECT_EQ(apart(themselves.at(0), shown.at(0), within, within > 3 ? themselves[0].size() / 1000 : 0), "") << where;
+    EXPECT_EQ(apart(themselves.at(0), shown.at(0), 3, themselves[0].size() / 50), "") << where;
+  }
+}
+
+// On a surface whose colours are the screen's own, seen straight on: across the whole frame its scene's own picture, and smaller what that is as
+// a picture of the size.
+TEST_P(Views, OnASurfaceItIsItsPicture) {
+  const Workers own = alone();
+  const auto bytes = own->scene->container().file;
+  const auto wall = [&](double scale) {
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    p.pkg->composition->background = std::make_unique<schema::Vec3>(0, 0, 0);
+    const U camera = p.camera();
+    constexpr double kAway = 7, kFov = .8;
+    p.base(camera, P::Translation, constant({0, 0, kAway}));
+    p.base(camera, P::VerticalFov, constant({kFov}));
+    schema::ViewT v;
+    v.shot = std::make_unique<schema::ResourceRef>(p.ref({bytes.begin(), bytes.end()}));
+    v.size = std::make_unique<schema::Vec2>(kW, kH);
+    const U view = p.view(std::move(v));
+    p.base(view, P::SampleTime, constant({0}));
+    const double y = scale * kAway * std::tan(kFov / 2), x = y * kW / kH;
+    flatbuffers::FlatBufferBuilder fb;
+    const std::vector<double> places{-x, -y, 0, x, -y, 0, x, y, 0, -x, y, 0}, normals{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, uvs{0, 0, 1, 0, 1, 1, 0, 1};
+    const std::vector<std::uint32_t> at{0, 1, 2, 0, 2, 3};
+    fb.Finish(schema::CreateMeshDataDirect(fb, &places, &normals, &uvs, &at));
+    schema::MeshResourceT m;
+    m.data = std::make_unique<schema::ResourceRef>(p.ref({fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize()}));
+    const U n = p.mesh(0);
+    schema::SurfaceT& surface = *p.pkg->composition->nodes[n]->kind.AsSurface();
+    surface.source.Set(std::move(m));
+    p.pkg->composition->nodes[n]->domain = schema::RadiometricDomain::DisplayReferred;
+    p.base(n, P::BaseColor, constant({1, 1, 1}));
+    auto map = std::make_unique<schema::SurfaceMapT>();
+    map->kind = schema::SurfaceMapKind::Color;
+    map->paint = std::make_unique<schema::PaintUseT>();
+    map->paint->node = p.video_paint(view);
+    surface.maps.push_back(std::move(map));
+    return opened(p);
+  };
+  const Workers full = wall(1), part = wall(.5);
+  ASSERT_TRUE(full && part);  // whose resources aren't the other scene's
+  std::vector<Picture> itself, shown, half, small;
+  ASSERT_NO_FATAL_FAILURE(draw({own}, {}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, itself));
+  ASSERT_NO_FATAL_FAILURE(draw({full, own}, {}, [&](const Blur& b) { return std::vector{described(full, 0, b)}; }, shown));
+  EXPECT_EQ(apart(itself.at(0), shown.at(0), 3), "");
+  ASSERT_NO_FATAL_FAILURE(draw({own}, {kWide / 2, kHigh / 2}, [&](const Blur& b) { return std::vector{described(own, 0, b)}; }, half));
+  ASSERT_NO_FATAL_FAILURE(draw({part, own}, {}, [&](const Blur& b) { return std::vector{described(part, 0, b)}; }, small));
+  Picture middle;
+  for (U y = kHigh / 4; y < 3 * kHigh / 4; ++y) {
+    const auto row = small.at(0).begin() + std::ptrdiff_t(y * kWide + kWide / 4) * 4;
+    middle.insert(middle.end(), row, row + kWide / 2 * 4);
+  }
+  EXPECT_EQ(apart(half.at(0), middle, 3), "");
 }
 
 TEST_P(Views, APackagesInsetShowsItsSceneThroughAFrameOfItsOwn) {
