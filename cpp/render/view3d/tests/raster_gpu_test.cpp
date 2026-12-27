@@ -50,6 +50,19 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
                                        << " at most, the first at " << first;
 }
 
+// The most that a channel of the two differs by, in codes of 8 bits; of ten bits each is a word, its code above six zeros.
+double most_apart(const Pair& p, std::uint32_t bits) {
+  int most = 0;
+  if (bits == 8)
+    for (std::size_t i = 0; i < p.chain.size(); ++i) most = std::max(most, std::abs(int(p.chain[i]) - int(p.fused[i])));
+  else
+    for (std::size_t i = 0; i + 1 < p.chain.size(); i += 2) {
+      const auto code = [i](const auto& b) { return (int(b[i]) | int(b[i + 1]) << 8) >> 6; };
+      most = std::max(most, std::abs(code(p.chain) - code(p.fused)));
+    }
+  return bits == 8 ? most : most / 4.;
+}
+
 TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
   PLD_GPU_OPEN(dev, tk::options());
   std::printf("[outputs] device %s\n", tk::validationTag(*dev).c_str());
@@ -297,7 +310,8 @@ TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// The layers kept in tile memory (tile.cpp) are blended to the bytes that the lists give: under and over solid surfaces, on
+// The layers kept in tile memory (tile.cpp) are blended to the picture that the lists give, within one code, since the lists'
+// fragments shade in relaxed math and the tile's do not (gpu/push.slang): under and over solid surfaces, on
 // surfaces given as a formula and with images, few and many to a sample, over a shutter, after a part of the nodes ran out,
 // in bands of rows, and in the light of rectangles.
 TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
@@ -360,7 +374,9 @@ TEST(TransparentLayersGpu, TileMemoryGivesTheListsPicture) {
       if (tile) EXPECT_EQ(attempts, c.attempts);
     }
     ASSERT_EQ(p.fused.size(), p.chain.size());
-    EXPECT_TRUE(same(p));
+    const double apart = most_apart(p, loop::bits_of(c.ask.form));
+    std::printf("[tile] %s: %.2f codes of 255 apart at most\n", c.what, apart);
+    EXPECT_LE(apart, 1);
     EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 32u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));

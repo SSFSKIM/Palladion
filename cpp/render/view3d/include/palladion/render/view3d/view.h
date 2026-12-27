@@ -245,7 +245,8 @@ bool reads_view(std::string_view kind);
 
 // Where Apple's GPUs keep the layers of a view's transparent surfaces: for each sample in the memory of the tile that is
 // drawn, by a member of the same group that has .tile after its name and takes the views with few enough triangles, or
-// for all in lists. The bytes are the same.
+// for all in lists. The pictures are alike to a code of 255: the lists' fragments shade in relaxed math, the tile's don't
+// (gpu/push.slang). So whoever takes TileMemory for a film's frames gives the two groups of their own; none does today.
 enum class Layers { TileMemory, Lists };
 
 // Full-extent producer: cuts within the resolve bound dispatch work,
