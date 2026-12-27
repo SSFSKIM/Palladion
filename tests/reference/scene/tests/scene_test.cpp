@@ -2329,6 +2329,13 @@ TEST(ExactScene, APaintByAShader) {
                            "{ return float4(at.step, at.pixel, 0.0, 1.0); } };";
   EXPECT_EQ(Code(module, {{"p.slang", wide}}, "Wide", {{Type::Float, "a", 1, 1}}, Code::Kind::Paint).painter({{0}, {}, {}, {}}, 0)->at({.at = {1, 2}, .at_x = {0x1p-12, 0}, .at_y = {0, -0x1p-12}}),
             (std::array{0x1p-12, 0.25, 0.0, 1.0}));
+  // Whether a field's colours find the ground flat goes by the whole pixel's change, not by the 1024th that they are told of.
+  const std::string field = "import palladion.shader;\nstruct NumberColours { static float line(float change, float lines) { return smoothstep(1e-5, 1e-4, change / lines); } };\n"
+                            "struct Lined : IPaint { struct Params { float lines; }; static const uint reads = 0; static float4 eval(Params p, PaintPoint at, uint seed) { return float4(NumberColours.line(at.step, p.lines), 0.0, 0.0, 1.0); } };";
+  const auto lined = Code(shader_module(), {{"p.slang", field}}, "Lined", {{Type::Float, "lines", 1, 1}}, Code::Kind::Paint).painter({{1}, {}, {}, {}}, 0);
+  const auto line = [&](double pixel) { return lined->at({.at = {1, 2}, .at_x = {pixel / 1024, 0}, .at_y = {0, -pixel / 1024}})[0]; };
+  EXPECT_EQ((std::array{line(0x1p-7), line(0x1p-20)}), (std::array{1.0, 0.0}));
+  EXPECT_NEAR(line(5.5e-5), 0.5, 1e-5);
 }
 
 TEST(ExactScene, ATextureThatAShaderMakes) {
