@@ -1,4 +1,9 @@
 // pld-exact-frame: the defined picture of a package's frame, drawn slowly, with its error stated.
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstdio>
@@ -13,13 +18,18 @@
 #include <thread>
 
 #include "../tools/cli.h"
+#include "clips.h"
 #include "effects.h"
 #include "frame.h"
 #include "package.h"
+#include "paints.h"
 #include "palladion/eval/opened_package.h"
 #include "palladion/reference/flat_frame.h"
 #include "palladion/reference/image.h"
 #include "palladion/reference/picture.h"
+#include "palladion/reference/scene_picture.h"
+
+extern char** environ;
 
 using namespace palladion;
 using namespace palladion::reference;
@@ -29,7 +39,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 30";
+constexpr const char* kRenderer = "exact-3d 37";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -68,16 +78,19 @@ const char* kUsage =
     "  --shutter N|exact     the engine's N steps, or every instant (none: the opening alone)\n"
     "  --angle DEGREES       how much of the frame the shutter is open (360)\n"
     "  --instants N          so many stand for every instant (64)\n"
-    "  --held                background, exposure, materials and opacities as they are at the opening\n"
+    "  --unheld              background, exposure, materials, opacities and cards' drawings move within the shutter too, where the light page\n"
+    "                        holds them as they are at the opening (--held, the default); a shader's numbers move either way\n"
     "  --grid                a formula surface as the package's u_samples by v_samples, not as itself\n"
     "  --finer N             a formula surface's triangles N times closer than 0.01 pixel asks (1)\n"
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
     "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look, in its primaries\n"
     "  --fronts              also fronts.f32: how deep the first opaque thing in each pixel's middle lies, or 0, and its normal\n"
+    "  --terms               also terms.f32: what the measured light is worked out from at each pixel's middle, 22 numbers of 32 bits (world.h Stage::terms)\n"
     "  --look-of FILE        draws no scene: what --look shows of the light in FILE, in the camera's exposure, three numbers of 32 bits a place, as\n"
     "                        light of the screen in the file --out\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
-    "  --fill-rule N         what surfaces get of the light that is sent on, by the page as it is since 27 December 2026 (2), or before (1)\n"
+    "  --fill-rule N         what surfaces get of the light that is sent on, by the page as it is since 27 December 2026 (2), or before (1);\n"
+    "                        3: as 2, but what a near thing leaves of the fill grows evenly to all of it, without a step (for the 54th)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
@@ -91,6 +104,8 @@ const char* kUsage =
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
     "                        in pixels, whether or not something hides them (solids alone; what else moves is named)\n"
+    "  --view NODE           the scene that this Footage's view sees, in place of the package's own (again: a view in that one's), and\n"
+    "  --laid A,B,C,D,E,F    where it lies: what takes its frame's units, y up from its middle, to pixels of a picture of --size\n"
     "  --unchecked           does not draw again with twice the instants, finer formulas or more mirrored steps: step_change stays empty\n"
     "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
     "  --cards-mirror        every 2D thing in the world is a drawing, which surfaces mirror, and none an annotation, which\n"
@@ -213,9 +228,10 @@ int run(int argc, char** argv) {
   std::int64_t frame = -1;
   std::array<int, 4> crop{};  // x, y, width, height; none without a width
   std::string light;
-  bool unchecked = false, fronts = false, linear = false, exact = false, held = false;
+  bool unchecked = false, fronts = false, terms = false, linear = false, exact = false, held = true;
   int steps = 0, angle = 360, instants = 64, motion = 0;
   std::string surface;
+  std::vector<std::uint32_t> of_view;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
   scene::World::Thrown thrown{.many = 1u << 24};
@@ -282,6 +298,12 @@ int run(int argc, char** argv) {
     else if (a == "--unchecked") unchecked = true;
     else if (a == "--only") only = next();
     else if (a == "--blobs") choices.blobs = next();
+    else if (a == "--view") of_view.push_back(std::uint32_t(std::stoul(next())));
+    else if (a == "--laid") {
+      std::array<double, 6> m{};
+      if (std::sscanf(next().c_str(), "%lf,%lf,%lf,%lf,%lf,%lf", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) != 6) throw std::invalid_argument("--laid takes six numbers");
+      choices.laid = m;
+    }
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
     else if (a == "--shutter") {
@@ -291,10 +313,12 @@ int run(int argc, char** argv) {
     } else if (a == "--angle") angle = std::stoi(next());
     else if (a == "--instants") instants = std::stoi(next());
     else if (a == "--held") held = true;
+    else if (a == "--unheld") held = false;
     else if (a == "--grid") choices.grid = true;
     else if (a == "--finer") choices.finer = std::stoi(next());
     else if (a == "--linear") linear = true;
     else if (a == "--fronts") fronts = true;
+    else if (a == "--terms") terms = true;
     else if (a == "--look-of") light = next();
     else if (a == "--surface") {
       surface = next();
@@ -312,8 +336,8 @@ int run(int argc, char** argv) {
     } else if (a == "--fill-whole") choices.fill_whole = true;
     else if (a == "--fill-rule") {
       const std::string of = next();
-      if (of != "1" && of != "2") throw std::invalid_argument("--fill-rule takes 1 or 2");
-      choices.fill_rule = of == "1" ? scene::Fill::Rule::First : scene::Fill::Rule::Second;
+      if (of != "1" && of != "2" && of != "3") throw std::invalid_argument("--fill-rule takes 1, 2 or 3");
+      choices.fill_rule = scene::Fill::Rule(of[0] - '1');
     }
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--motion") motion = std::stoi(next());
@@ -371,10 +395,71 @@ int run(int argc, char** argv) {
     throw std::runtime_error(s);
   };
   ir::Diagnostics said;
-  const auto package = eval::OpenedPackage::open(reference::read_file(file), said);
+  std::shared_ptr<const eval::OpenedPackage> package = eval::OpenedPackage::open(reference::read_file(file), said);
+  for (std::size_t k = 0; package && k < of_view.size(); ++k) package = eval::OpenedPackage::view(package, of_view[k], said);
   if (!package) refuse_with(said);
   const eval::SceneEvaluator* evaluator = package->evaluator(said);
   if (!evaluator) refuse_with(said);
+  const scene::ShaderPaints paints(ask.threads);
+  const reference::Views views(package);
+  const scene::Clips clips(choices.blobs);
+  choices.clips = &clips;
+  // A view with 3D in it is drawn by this program itself, called for it alone, in the pixels in which it shows.
+  std::vector<std::string> as_asked;
+  for (int i = 0; i < argc; ++i) {
+    const std::string a = argv[i];
+    static const std::set<std::string> with_value{"--frame", "--size", "--out", "--finish", "--output", "--tolerance", "--crop", "--only", "--view", "--laid", "--threads", "--leave-out"};
+    if (with_value.contains(a)) ++i;
+    else if (a != "--linear" && a != "--fronts") as_asked.push_back(a);
+  }
+  reference::views_drawn_by([&, as_asked](const reference::View& v, const reference::Open& open, int width, int height, double tolerance, const std::uint8_t* wanted, int threads, reference::FlatFrame& to) {
+    ir::Diagnostics why;
+    const eval::SceneEvaluator* of = v.scene->evaluator(why);
+    if (!of) refuse_with(why);
+    std::vector<std::int64_t> times{of->grid().frame_start(v.frame)};
+    for (const std::int64_t t : open.since) times.push_back(times.front() + t);
+    if (scene::is_flat(v.scene->container(), *of, times)) return false;
+    if (look.find(',') != std::string::npos) throw Refused("node " + std::to_string(v.node) + ": a view with 3D, seen through several looks at once");
+    char name[] = "/tmp/pld-exact-view.XXXXXX";
+    if (!mkdtemp(name)) throw std::runtime_error("no directory to draw a view in");
+    const std::string dir = name;
+    struct Gone {
+      const std::string& dir;
+      ~Gone() { std::filesystem::remove_all(dir); }
+    } gone{dir};
+    const std::size_t count = std::size_t(width) * std::size_t(height);
+    write_raw(dir + "/only", wanted, count);
+    std::string laid;
+    for (const double m : v.laid) {
+      char n[40];
+      std::snprintf(n, sizeof n, "%s%.17g", laid.empty() ? "" : ",", m), laid += n;
+    }
+    std::vector<std::string> words = as_asked;
+    for (const std::string& w : {std::string("--frame"), std::to_string(v.frame), std::string("--size"), std::to_string(width) + "x" + std::to_string(height), std::string("--out"), dir, std::string("--only"), dir + "/only",
+                                 std::string("--laid"), laid, std::string("--tolerance"), std::to_string(tolerance), std::string("--threads"), std::to_string(threads)}) words.push_back(w);
+    std::vector<std::uint32_t> leads = of_view;
+    leads.insert(leads.end(), v.through.begin(), v.through.end()), leads.push_back(v.node);
+    for (const std::uint32_t n : leads) words.push_back("--view"), words.push_back(std::to_string(n));
+    if (!open.since.empty()) words.push_back("--instants"), words.push_back(std::to_string(open.since.size()));
+    std::vector<char*> args;
+    for (std::string& w : words) args.push_back(w.data());
+    args.push_back(nullptr);
+    pid_t child = 0;
+    int status = 0;
+    const std::string self = std::filesystem::exists("/proc/self/exe") ? std::filesystem::read_symlink("/proc/self/exe").string() : words[0];
+    if (posix_spawnp(&child, self.c_str(), nullptr, nullptr, args.data(), environ) != 0 || waitpid(child, &status, 0) != child) throw std::runtime_error("a view with 3D could not be drawn");
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 3) throw Refused("node " + std::to_string(v.node) + ": a view that holds what is said above");
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) throw std::runtime_error("a view with 3D was not drawn");
+    const auto get = [&](const std::string& file) {
+      const auto bytes = reference::read_file(dir + "/" + file);
+      if (bytes.size() != count * 3 * sizeof(float)) throw std::runtime_error("a view's " + file + " is of another size");
+      std::vector<float> all(count * 3);
+      std::memcpy(all.data(), bytes.data(), bytes.size());
+      return all;
+    };
+    to = {.width = width, .height = height, .rgb = get("picture.f32"), .bent = {}, .error = get("error.f32")};
+    return true;
+  });
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
   if (crop[2] && (crop[0] < 0 || crop[1] < 0 || crop[0] + crop[2] > ask.width || crop[1] + crop[3] > ask.height))
@@ -432,6 +517,7 @@ int run(int argc, char** argv) {
     for (const std::string& s : beside) std::printf("not measured: %s\n", s.c_str());
     return 0;
   }
+  held = held && (exact || steps > 1);  // without a shutter there is no other instant
   // The instants: the engine's steps, or for the exact shutter the middles of so many equal parts of it.
   const std::int64_t opens = evaluator->grid().frame_start(frame);
   const auto times_of = [&](int many) -> std::vector<std::int64_t> {
@@ -442,6 +528,8 @@ int run(int argc, char** argv) {
     for (int k = 0; k < many; ++k) times.push_back(opens + length * (2 * k + 1) / (2 * many));
     return times;
   };
+  if (!exact) choices.open.shutter = {.steps = std::uint32_t(std::max(steps, 1)), .angle = std::uint32_t(angle)};
+  choices.view_tolerance = 0.4 * ask.tolerance;
   if (steps > 1 || exact) choices.shutter = {opens, opens + (evaluator->grid().frame_start(frame + 1) - opens) * angle / 360};
   // Every instant read and made ready; what of it all is told in `told`.
   struct Instants {
@@ -450,7 +538,11 @@ int run(int argc, char** argv) {
     std::vector<std::shared_ptr<const scene::Over>> fixed;     // and of what lies over the finish
   };
   scene::Reading told;
-  const auto stages_of = [&](int many, const scene::Choices& with) {
+  const auto stages_of = [&](int many, scene::Choices with) {
+    if (exact) {  // the views that lie on it have its instants
+      with.open.since.clear();
+      for (const std::int64_t t : times_of(many)) with.open.since.push_back(t - opens);
+    }
     scene::Reader reader(package->container(), *evaluator, with);
     told = {};
     std::vector<scene::World> worlds;
@@ -578,8 +670,8 @@ int run(int argc, char** argv) {
     }
     reference::FlatFrame drawn;
     if (layers || !exact)
-      drawn = reference::draw_flat(package->container(), *evaluator, frame, shutter, ask.width, ask.height, ask.tolerance, wanted, ask.threads);
-    else drawn = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, wanted, ask.threads);
+      drawn = reference::draw_flat(package->container(), *evaluator, frame, shutter, ask.width, ask.height, ask.tolerance, wanted, ask.threads, choices.laid ? &*choices.laid : nullptr);
+    else drawn = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, wanted, ask.threads, choices.laid ? &*choices.laid : nullptr);
     scene::Picture p{.width = ask.width, .height = ask.height, .value = drawn.rgb, .error = drawn.error};
     if (finish) {
       const auto u = std::make_shared<scene::Unfinished>();
@@ -770,6 +862,21 @@ int run(int argc, char** argv) {
     pixels = std::size_t(crop[2]) * std::size_t(crop[3]), ask.width = crop[2], ask.height = crop[3];
   }
   if (finish) write_unfinished(out + "/unfinished", whole, *unfinished, *finish, output, looks[0].name(), choices.primaries, fixed, effects.names.size(), opens, package->container().package_hash.hex());
+  if (terms && !all.stages.empty()) {
+    std::filesystem::create_directories(out);
+    std::vector<float> f(std::size_t(ask.height) * std::size_t(ask.width) * 22);
+    std::atomic<int> next = 0;
+    std::vector<std::jthread> pool;
+    for (int i = 0; i < ask.threads; ++i)
+      pool.emplace_back([&] {
+        for (int y; (y = next++) < ask.height;)
+          for (int x = 0; x < ask.width; ++x)
+            if (const auto one = all.stages[0]->terms((crop[0] + x + 0.5) / whole[0], (crop[1] + y + 0.5) / whole[1], double(whole[0]) / whole[1]))
+              std::copy(one->begin(), one->end(), f.begin() + std::ptrdiff_t(std::size_t(y) * std::size_t(ask.width) + std::size_t(x)) * 22);
+      });
+    pool.clear();
+    write_raw(out + "/terms.f32", f.data(), f.size() * sizeof(float));
+  }
   if (fronts && !all.stages.empty()) {
     std::filesystem::create_directories(out);
     std::vector<float> f;
@@ -850,7 +957,7 @@ int run(int argc, char** argv) {
     if (!flat && ask.look_at == scene::LookAt::Place) j.kv("shown_before_light", "keeps its part");  // root I4 with F and V, of 2026-12-25
     j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
     if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
-    else if (!all.stages.empty()) j.kv("fill_rule", choices.fill_rule == scene::Fill::Rule::First ? "measured-1" : "measured-2").kv("fill_reach", all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("sent_light_places", all.stages[0]->world().fill.places.size()).kv("color_past_range", "matte");
+    else if (!all.stages.empty()) j.kv("fill_rule", "measured-" + std::to_string(int(choices.fill_rule) + 1)).kv("fill_reach", all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("sent_light_places", all.stages[0]->world().fill.places.size()).kv("color_past_range", "matte");
     std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
     for (const auto& stage : all.stages)
       for (const scene::Body& b : stage->world().bodies) {
