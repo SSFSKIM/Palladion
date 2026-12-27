@@ -256,12 +256,12 @@ TEST_F(World2dGpu, AboutAPivotEachPixelIsReadAsFarAsItGoes) {
   std::vector<Draw2> rays;
   for (int i = 0; i < 4; ++i) rays.push_back(line(float(x), float(y), float(x + 40 * kPx * std::cos(1.6 * i + .7)), float(y + 40 * kPx * std::sin(1.6 * i + .7)), float(1.2 * kPx), kNight));
   const Frame f = world({standing(scene::make_picture_content(std::move(rays)), turn)}, {1, 1, 1});
-  const Picture p = drawn(f), by_hand = reference(*stage, *f, kWide, kHigh, {.instants = 256});
+  const Picture p = drawn(f), by_hand = stage->draw(f, kWide, kHigh, true);  // every pixel by itself, at 32 instants
   double most = 0;
   for (int v = 80; v < 96; ++v)
     for (int u = 160; u < 176; ++u) most = std::max(most, std::fabs(double(encoded(p(u, v)[1]) - encoded(by_hand(u, v)[1]))));
   std::printf("about a pivot: at most %.1f codes off\n", 255 * most);
-  EXPECT_LE(255 * most, 24);
+  EXPECT_LE(255 * most, 12);
 }
 
 // Two layers that go the same way are read together, the front one's place the group's: a line out of focus behind it is
