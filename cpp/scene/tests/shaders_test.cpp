@@ -517,14 +517,15 @@ TEST(SceneShaders, FramesDifferWhereWhatTheyCallDoes) {
   for (std::size_t k = 0; k < at.size(); ++k) EXPECT_EQ(shut[k]->effects[0]->hash, at[k]->effects[0]->hash) << k;
 }
 
-TEST(SceneShaders, TheKeyTakesTheSourceTheModuleAndTheCompilerAndTheSeedTheSourceAlone) {
+TEST(SceneShaders, TheKeyTakesTheSourceTheModuleAndTheCompilerAndTheSeedTheTypesNameAlone) {
   Film a = film(), b = film("tint, edited"), c = film(), d = film();
   const auto pa = built(a), pb = built(b), pc = built(c, "module shader; // a point more"), pd = built(d, "module shader;", "2");
   ASSERT_TRUE(pa && pb && pc && pd);
   const auto call = [](const eval::test::Built& p) { return *frames(p, 1).at(0)->effects.at(0); };
   const ShaderCall x = call(*pa), edited = call(*pb), module_ = call(*pc), compiler = call(*pd);
   EXPECT_NE(x.hash, edited.hash);
-  EXPECT_NE(x.seed, edited.seed);
+  EXPECT_EQ(x.seed, edited.seed);  // an edit keeps the pattern
+  EXPECT_NE(shader_seed("Blur"), shader_seed("Blurs"));
   EXPECT_NE(x.hash, module_.hash);
   EXPECT_EQ(x.seed, module_.seed);
   EXPECT_NE(x.hash, compiler.hash);

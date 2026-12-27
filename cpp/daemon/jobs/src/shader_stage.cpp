@@ -282,7 +282,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
     q->compile->paint = x.paint;
     q->compile->space = x.space;
     q->compile->matter = x.matter;
-    if (matter) q->compile->seed = scene::shader_seed(hash, x.type);
+    if (matter) q->compile->seed = scene::shader_seed(x.type);
     q->compile->frame_height = comp.frame_size() ? comp.frame_size()->y() : 8;
     q->compile->metal = true;
     std::uint32_t given = 0;

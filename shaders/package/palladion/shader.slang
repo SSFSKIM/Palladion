@@ -13,7 +13,7 @@
 //  - A loop counts to a limit with a greatest value, or the shader is refused: a pixel that never ends stops the GPU for all
 //    programs. for (int i = 0; i < 200 && more; ++i), with clamp(p.count, 0, 64) or a [Range] on the field where it is given.
 //  - `seed` is a random number's only source. One shader has one seed, in every frame and at every size, whatever its values
-//    are: so a pattern made from it holds still while a colour fades. What should flicker takes a value that moves, and two
+//    are, and it is its type's name alone: so a pattern made from it holds still while a colour fades, and while its author edits it. What should flicker takes a value that moves, and two
 //    uses that should differ take a number each from the scene: see random().
 //  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
 //        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))

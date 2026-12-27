@@ -71,7 +71,7 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     c.point = s.point();
     c.shader = std::uint32_t(row), c.uses_base = (e.pkg->baked()->shaders()->Get(std::uint32_t(row))->reads() & eval::kUsesBase) != 0;
     c.program = shader_program_hash(hash_of(s.source()), text(s.type_name()), hash_of(build->module_()), text(build->compiler()), eval::key_of(s.formula_key()));
-    c.seed = shader_seed(hash_of(s.source()), text(s.type_name()));
+    c.seed = shader_seed(text(s.type_name()));
     c.format = s.format(), c.width = s.width(), c.height = s.height();
     c.reach_unit = s.reach_unit();
     for (const std::uint32_t l : eval::lamps_of(comp, i)) c.lamps.push_back(lamps.at(l)), out.lamps.emplace(l, lamps.at(l));
