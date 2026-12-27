@@ -380,7 +380,7 @@ class Along:
         """How `h`, which draws, stands in the scene, in numbers; None where that is not known here."""
         from palladion.mobject.values import fold, is_expr
 
-        from .script_state import _contributors, _placed
+        from .script_state import _contributors, _owners_above, _placed
         from .settled import _world
 
         state = self.state
@@ -397,10 +397,33 @@ class Along:
             return None
         if _placed(h) is not None:
             return None
+        chain = [h, *_owners_above(h)]
+        if any(getattr(type(x), "PLACES_ITSELF", False) or hasattr(x, "_world_now") for x in chain):
+            return self._in_a_figure(chain)
         its = [_world(state.state(h), 4 * col + row) for row in range(3) for col in range(4)]
         if any(map(is_expr, its)):
             its = list(map(fold, state.resolve_controls(tuple(its))))
         return None if any(map(is_expr, its)) else np.array(its, float).reshape(3, 4)
+
+    def _in_a_figure(self, its: list):
+        """`where` of the first of `its`, a joint of a figure or what that places, and what it is in, outwards: by what the figure
+        says of its values, which its nodes follow."""
+        from palladion.ir.diagnostics import DiagnosticError
+        from palladion.rig.reads import now
+
+        from .settled import _world
+
+        h = its[0]
+        try:
+            if hasattr(h, "_world_now"):  # of a solid one
+                return np.array(h._world_now(), float)[:3]
+            for x in its:
+                if hasattr(x, "_settle"):
+                    x._settle()  # what has been said of the figure so far is in its nodes from here on
+            shadow = self.state.state(h)
+            return now([[_world(shadow, 4 * col + row) for col in range(4)] for row in range(3)], f"where {h!r} is")
+        except DiagnosticError:  # not known at this line
+            return None
 
     def _updated(self, h) -> bool:
         """Whether an updater may move `h`."""

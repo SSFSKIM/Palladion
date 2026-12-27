@@ -965,7 +965,6 @@ class Shapes:
     def on_another(self, c: Change, node, prop: str) -> Change:
         """`c` for the `prop` of `node`, drawn beside the node it was made for: where it goes by the paint of that, by its own, once
         it has one."""
-        n = getattr(type(c.node), c.prop).components
         if (given := self.as_the_whole(c, node, prop)) is not c or not self._has_paint or not self._goes_by_its_own(c):
             return replace(given, node=node, prop=prop)
         return replace(_reading(c, lambda p, k, held: node.read(p, k, captured=held)), node=node, prop=prop)
@@ -1706,7 +1705,7 @@ class Shapes:
                 f"{_said(beside[0])} begins with {_said(item)}, and moves {shape.by.target_mobject!r} from where it finds "
                 "it: in the place of the other one, which only the build knows here. Start one of the two later",
                 *item.site[:2])
-        if apart is not None and self._comes_round(shape):
+        if self._in_a_hand(shape) or apart is not None and self._comes_round(shape):
             self.round.add(id(shape.clock.interval))
         carried = {} if apart is None or shape.drawer == "source" else self._carried(shape)
         jumps = bool(beside or carried)
@@ -1856,6 +1855,16 @@ class Shapes:
 
         return any(placed(n) for n in self._captures(shape))
 
+    @staticmethod
+    def _in_a_hand(shape: Shape) -> set:
+        """The ids of the things in figures' hands (`rig.holding`) that draw it. A hand may be on the thing itself, and has it where that is: so where it stands
+        goes by the outlines that are taken from there."""
+        return {id(of) for p in shape.pairs for n in _above(p.node) if (of := vars(n).get("_lent")) is not None}
+
+    def lent(self) -> frozenset:
+        """The things in figures' hands that take another shape at some time."""
+        return frozenset().union(*map(self._in_a_hand, self.all))
+
     def _brief(self, shape: Shape) -> bool:
         """Whether `shape` takes no time: there is no way then, only the outline it leaves."""
         c, iv = self.compiler, shape.clock.interval
@@ -1884,7 +1893,10 @@ class Shapes:
 
     def _instant(self, shape: Shape):
         """The instant at which `shape` begins."""
-        return self._instant_of(shape.clock.interval, shape.item)
+        at = self._instant_of(shape.clock.interval, shape.item)
+        if self._in_a_hand(shape):  # what it reads is where the hand has the thing, whether or not its frame is known by then
+            self.round.add(id(at))
+        return at
 
     def _instant_of(self, whole, item):
         """The instant at which `whole`, of `item`, begins."""
