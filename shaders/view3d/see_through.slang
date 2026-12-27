@@ -136,7 +136,7 @@ FilmOut film(VSOut i, bool front, uint coverage, bool keeps) {
     bool listed = false;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float behind = loadMS(gScene.opaqueDepth, p, int(s));
-        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) >= behind) m |= 1u << s;
+        if ((coverage >> s & 1u) != 0u && sampleDepthAt(z, dp.slope, s) >= behind - planeRoom(behind, dp.slope)) m |= 1u << s;
         if (behind == 0.0) listed = true;
     }
 #else

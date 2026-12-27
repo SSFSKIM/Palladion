@@ -16,6 +16,7 @@
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
 #include "tier1_card.slang"
+#include "one_plane.slang"
 
 OPAQUE
 
@@ -46,6 +47,7 @@ export float tileCentreDepth(float4 clip, float2 slope, int2 p) {
     return at.z + slope.x * (pos.x - at.x) + slope.y * (pos.y - at.y);
 }
 export float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt(centre, slope, s); }
+export float tilePlaneRoom(float depth, float2 slope) { return planeRoom(depth, slope); }
 
 // A layer's key and its colour in two words, and the samples that see it.
 export uint4 tileLayer(float4 pos, float4 clip, float3 world, float3 nrm, float value, uint draw, uint triangle, uint faces, bool front) {

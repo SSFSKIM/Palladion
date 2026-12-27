@@ -255,6 +255,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     for name in ("tile_draw", "tile_fold"):
         (out / f"{name}.metal").write_text((here / f"{name}.metal").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
+    emit("one_plane", (here / "one_plane.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
     emit("moves", (here / "moves.slang").read_text())
@@ -311,10 +312,12 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 #ifdef VIEW_COUNT_LINKS
     gBuild.heads[gScene.step.size.x * gScene.step.size.y + cell].add(1u);
 #endif""")
-    abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n' + replace(abuf, """    uint od = loadMS(gBuild.opaqueDraw, p, s);
+    abuf = '#ifdef VIEW_GLASS\n#include "draw_code.slang"\n#endif\n#include "one_plane.slang"\n' + replace(abuf, """bool inFrontOfOpaque(float zs, uint draw, int2 p, int s) {
+    uint od = loadMS(gBuild.opaqueDraw, p, s);
     if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
-    return zs > zo || (zs == zo && draw + 1u > od);""", """#ifdef VIEW_GLASS
+    return zs > zo || (zs == zo && draw + 1u > od);""", """bool inFrontOfOpaque(float zs, float2 slope, uint draw, int2 p, int s) {
+#ifdef VIEW_GLASS
     const float code = loadMS(gBuild.opaqueDraw, p, s).w;
     uint od = code == 0.0 ? 0u : drawOf(code) + 1u;
 #else
@@ -322,11 +325,13 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
 #endif
     float zo = loadMS(gBuild.opaqueDepth, p, s);
     if (od == 0u) return zo == 0.0;  // elsewhere the view is not drawn: engine.surfaces.wide's `open`
+    if (!onePlane(zs, zo, slope)) return zs > zo;
 #ifdef VIEW_IDS
-    return zs > zo || (zs == zo && draw > drawn(od));
+    return draw > drawn(od);
 #else
-    return zs > zo || (zs == zo && draw + 1u > od);
+    return draw + 1u > od;
 #endif""")
+    abuf = replace(abuf, "inFrontOfOpaque(zs, draw, p, s)", "inFrontOfOpaque(zs, dp.slope, draw, p, s)")
     abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
     # VulkanCore keeps a fragment in four words, a card's with its element and opacity where a surface's has slopes.
     at = abuf.index("// Appends the node of a fragment")
