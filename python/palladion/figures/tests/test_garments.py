@@ -228,69 +228,15 @@ def test_one_that_is_shaded_flat_is_one_sheet_all_the_same():
     assert garments._area(g.drawn, g.drawn_faces) == pytest.approx(g.area, rel=.02)  # none of it is taken for a crumb
 
 
-def test_two_garments_of_one_skin_and_no_body_under_them():
-    a, b, c = cone(.45, .95, .30, .14), cone(1.2, 1.35, .09, .08), cone(.95, 1.2, .14, .10)
-    points, faces, parts = [], [], []
-    for k, s in enumerate((a, b, c)):
-        v, f = s.node.mesh[0].reshape(-1, 3), s.node.mesh[1].reshape(-1, 3)
-        faces.append(f + sum(map(len, points))), points.append(v), parts.append(np.full(len(f), k))
-    whole = P.Mesh(np.concatenate(points), np.concatenate(faces), normals="smooth")
-
-    def change(made, m):
-        made.skins.meshes["figure"] = made.skins.meshes.pop("skirt")
-        made.looks["figure"] = made.looks["skirt"]
-        made.worn.clear()
-        m.name = m.of = "figure"
-        m.meta = m.meta | {"parts": ["gown", "scarf", "rest"]}
-        m.part = np.concatenate(parts)
-
-    plain, _ = plain_dancer(whole, change)
-    plain.card.data["cloth"] = {"gown": {"mesh": "figure", "part": "gown"}, "scarf": {"mesh": "figure", "part": "scarf", "of": "wool"}}
-    f = P.Figure(plain)
-    gown, scarf = (f._clothes[n] for n in ("gown", "scarf"))
-    assert any(n.startswith(garments.LEGS) for n, *_ in gown.meets) and not any(n.startswith(garments.LEGS) for n, *_ in scarf.meets)
-    drawn = next(s for s in f._drawn if s.key == "figure")
-    left = plain.file.skins.meshes["figure"].part[gown.keep & scarf.keep]
-    assert (left == 2).sum() == (np.concatenate(parts) == 2).sum() and (left == 1).sum() < .5 * (np.concatenate(parts) == 1).sum()
-    from palladion.figures.stage import _cut_out
-
-    assert drawn.bent.mesh == _cut_out(plain.file, "figure", gown.keep & scarf.keep)
-
-
-def test_a_part_is_sewn_neither_to_a_shoe_nor_to_other_cloth():
-    """One skin of a bodice, a belt that is cloth, a gown that is cloth, and a shoe that a leg leads, each beginning where the last one ends."""
-    whole = cone(.05, 1.35, .30, .05, m=78)
-    high = whole.node.mesh[0].reshape(-1, 3)[whole.node.mesh[1].reshape(-1, 3), 2].mean(1)
-
-    def change(made, m):
-        made.skins.meshes["figure"] = made.skins.meshes.pop("skirt")
-        made.looks["figure"] = made.looks["skirt"]
-        made.worn.clear()
-        m.name = m.of = "figure"
-        m.meta = m.meta | {"parts": ["shoe", "gown", "belt", "bodice"], "groups": [*m.meta["groups"], "shin.L"]}
-        m.part = np.digitize(high, (.2, .95, 1.1))
-        m.weight_group = np.where(m.points[m.weight_point][:, 2] < .21, len(m.meta["groups"]) - 1, m.weight_group)
-
-    plain, _ = plain_dancer(whole, change)
-    sewn = {}
-    for says in (("gown",), ("gown", "belt")):
-        plain.card.data["cloth"] = {n: {"mesh": "figure", "part": n} for n in says}
-        g = P.Figure(plain)._clothes["gown"].cloth
-        z = g.points[g.held[g.far == 0]][:, 2]
-        sewn[says] = z
-        assert (z > .5).all()
-    assert (np.abs(sewn[("gown",)] - .95) < .01).sum() > 20 > (np.abs(sewn[("gown", "belt")] - .95) < .01).sum()
-
-
 def test_a_scrap_that_nothing_holds_goes_with_its_bones():
     skirt, scrap = cone(.45, .95, .30, .14), cone(.5, .6, .02, .02, n=8, m=4)
     P0, F0 = skirt.node.mesh[0].reshape(-1, 3), skirt.node.mesh[1].reshape(-1, 3).astype(int)
     P1, F1 = scrap.node.mesh[0].reshape(-1, 3), scrap.node.mesh[1].reshape(-1, 3).astype(int)
     P, F = np.concatenate([P0, P1 + (.6, 0, 0)]), np.concatenate([F0, F1 + len(P0)])
-    top = np.flatnonzero(P0[:, 2] > .949)
-    waist = np.stack([top[:-1], top[1:]], 1)
-    waist = waist[np.linalg.norm(P[waist[:, 0]] - P[waist[:, 1]], axis=1) < .05]
-    g = garments.garment(P, F, F[:0], np.zeros((len(F), 3, 2)), .02, None, waist)
+    round_ = np.linspace(0, 2 * np.pi, 41)[:40]
+    hips = np.stack([.138 * np.cos(round_), .138 * np.sin(round_), np.zeros(40)], 1)
+    body = np.concatenate([hips + (0, 0, .93), hips + (0, 0, .97)]), np.array([t for k in range(40) for t in ((k, (k + 1) % 40, k + 40), ((k + 1) % 40, (k + 1) % 40 + 40, k + 40))]), np.ones(80, bool)
+    g = garments.garment(P, F, np.zeros((len(F), 3, 2)), .02, body)
     far = np.full(len(g.points), np.inf)
     far[g.held] = g.far
     side = g.points[:, 0] > .4

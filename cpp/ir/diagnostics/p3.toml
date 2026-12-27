@@ -29,3 +29,8 @@ fix = "Look at the last moments that there are (they are in the preview): most o
 severity = "warning"
 summary = "Things that are loose begin where they reach into each other. They are pushed apart slowly, which is seen as a stir at the start, and two that reach far into each other may stay so."
 fix = "Leave them room: put each beside or on the next with P.next_to or by its size, a tenth of a millimetre apart if they should touch."
+
+[GARMENT_NOT_CLOTH]
+severity = "warning"
+summary = "A garment of a figure was to be worked out as cloth and can't be done well: nothing of it hangs free, nothing holds it, or no clean sheet was found in the figure's skin. It goes with the figure's bones, as it does where nothing is said. The text names the reason."
+fix = "Nothing, where that looks right. Else name another garment, or have the figure's maker give this one a part or a mesh of its own."

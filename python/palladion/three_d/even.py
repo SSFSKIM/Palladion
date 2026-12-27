@@ -174,7 +174,7 @@ class Onto:
         """The triangles and the shares of their corners. `way`: how the surface faces at each point; triangles that face the other way, the
         far side of a thin thing, are not taken."""
         k = min(12, len(self.whose))
-        near = self.whose[self.tree.query(p, k)[1].reshape(len(p), k)]
+        near = self.whose[self.tree.query(p, k, workers=4)[1].reshape(len(p), k)]
         q = self.P[self.F[near]]
         share = nearest_on(p[:, None], q[..., 0, :], q[..., 1, :], q[..., 2, :])
         off = (((share[..., None] * q).sum(2) - p[:, None]) ** 2).sum(-1)
