@@ -432,7 +432,7 @@ TEST(ExprNode, ItsRefusalsAreByName) {
   const auto orders = two_orders();
   World w({orders[0]});
   ASSERT_EQ(refusal(w.d, w), "");
-  // Leaves of neither one step, the two or three of a frame from one view, nor the frame's shutter steps.
+  // Leaves of neither one step, the two or three of a description, nor the frame's shutter steps.
   {
     SurfaceCase c = orders[0];
     c.leaves = {0.1f, 0.2f, 0.3f, 0.4f};

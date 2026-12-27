@@ -4,6 +4,7 @@
 
 #include <cmath>
 
+#include "palladion/eval/tables.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/moments.h"
 #include "palladion/scene/rest.h"
@@ -293,6 +294,13 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   wave.shader = std::make_shared<ShaderCall>();
   b.draw3(still), b.draw3(wave);
   b.card({here, there}, schema::RadiometricDomain::DisplayReferred, {square(0)});
+  Density halo, haze;
+  halo.kind = Density::Kind::Halo, halo.pose = {here, there}, haze.pose = {here};
+  b.density(halo), b.density(haze);
+  Lines goes, grows;
+  goes.places = grows.places = std::make_shared<eval::RowWork>();
+  goes.pose = {here, there}, goes.part = {{0, 1}}, grows.pose = {here}, grows.part = {{0, .5f}, {.5f, 1}};
+  b.lines(goes), b.lines(grows);
   const auto two = b.finish();
   const auto three = with_middle(*two);
   EXPECT_EQ(moving_steps(*three), 3u);
@@ -302,6 +310,16 @@ TEST(Between, AMiddleStepHasWhatLiesBetween) {
   EXPECT_TRUE(three->scene3->runs[0].run->shaded) << "a run that doesn't say so is drawn without its shader";
   ASSERT_EQ(three->scene3->cards[0].plane.size(), 3u);
   EXPECT_EQ(three->scene3->cards[0].plane[1][12], 1);
+  const Scene3& s = *three->scene3;
+  ASSERT_EQ(s.densities[0].pose.size(), 3u);
+  EXPECT_EQ(s.densities[0].pose[1].at[0], 1);
+  EXPECT_EQ(s.densities[1].pose.size(), 1u);
+  ASSERT_EQ(s.lines[0].pose.size(), 3u);
+  EXPECT_EQ(s.lines[0].pose[1].at[0], 1);
+  EXPECT_EQ(s.lines[0].part.size(), 1u);
+  ASSERT_EQ(s.lines[1].part.size(), 3u);
+  EXPECT_EQ(s.lines[1].part[1], (Vec2{.25f, .75f}));
+  EXPECT_EQ(s.lines[1].pose, (std::vector<Pose>(3, Pose(here))));
   EXPECT_NE(three->scene3->hash, two->scene3->hash);
   EXPECT_NE(three->digest, two->digest);
 }

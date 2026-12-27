@@ -185,7 +185,8 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   const auto lens = for_lens(c.nodes.front()->kind->id, *f.source, f.height) ? discs_of(eye, f.height) : std::nullopt;
   const auto disc = lens ? std::array{float(lens->kr / depth[1]), float(-lens->kr * (depth[0] / depth[1] + lens->focus))} : std::array{0.f, 0.f};
   const abi::EdgeFrame frame{residents.address(at.half), contrast > 0 ? contrast : std::numeric_limits<float>::max(), look, U(room(c.sizes)), U(there.together / 4), U(there.tables / 4),
-                             shades && !asks_air(*f.source), {depth[0], depth[1]}, camera.pixel, camera.perspective, graph::look_exposure(c.nodes.front()->params.back().u), peak, c.width, 0, {disc[0], disc[1]}};
+                             shades && !asks_air(*f.source), {depth[0], depth[1]}, camera.pixel, camera.perspective, graph::look_exposure(c.nodes.front()->params.back().u), peak,
+                             U(keeps_near(c.nodes.front()->kind->id, *f.source)), c.width, {disc[0], disc[1]}};
   std::memcpy(to, &frame, sizeof frame), to += sizeof frame;
   const auto put = [&](const auto& r) { std::memcpy(to, &r, sizeof r), to += sizeof r; };
   for (std::size_t m = 0; m < at.rings.size(); ++m) put(abi::EdgeRing{residents.address(at.rings[m]), at.piece_of[m][0], at.piece_of[m][1]});

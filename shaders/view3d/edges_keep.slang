@@ -15,6 +15,7 @@ struct EdgesKeep {
 uint shownLook() { return g.frame->look; }
 float exposureOfLook() { return g.frame->exposure; }
 float peakOfLook() { return g.frame->peak; }
+bool bareLight() { return g.frame->bare != 0u; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 #include "area_record.slang"
@@ -51,13 +52,14 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     Parts mean = { float4(0), float4(0) }, fifth = { float4(0), float4(0) };
     bool sent = false;
     uint given = 0u;
+    float near = 0.0;  // of a view that leaves the air out: its lights keep how near their things are in C's place, and so does the fifth
     [ForceUnroll] for (uint k = 0; k < 5; ++k) {
         if ((known >> k & 1u) == 0u) continue;
         const Parts v = partsOfWords(lights[k]);
         sent = sent || abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0;
-        gather(fifth, v, float(n[k])), given += n[k];
+        gather(fifth, v, float(n[k])), given += n[k], near += float(n[k]) * unpackHalf2(lights[k].w).y;
     }
-    fifth.ow /= float(max(given, 1u)), fifth.s /= float(max(given, 1u));
+    fifth.ow /= float(max(given, 1u)), fifth.s /= float(max(given, 1u)), near /= float(max(given, 1u));
     // Where nobody knows a surface's light the others that no sample sees have its places, or else the largest.
     if (given == 0u) put(places, told.w >> kAreaLargest & 3u, ~(places[0].xy | places[0].zw | places[1].xy | places[1].zw));
     const AreaShares areas = sharesOf(places[0], places[1], told.w);
@@ -65,7 +67,8 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (edge != 0u) {
         [ForceUnroll] for (uint s = 0; s < 4; ++s) if (words[s].w >> 31u != 0u) words[s].w &= 0xffffu;  // the samples' gap (place_picture.slang)
     } else {
-        const uint4 whole = wordsOfPixel(ow0, s0);
+        uint4 whole = wordsOfPixel(ow0, s0);
+        if (bareLight()) whole.w |= packHalf2(0.0, s0.w);
         [ForceUnroll] for (uint s = 0; s < 4; ++s) words[s] = whole;
     }
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -73,10 +76,15 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         sent = sent || (areas.own[s] > 0.0 && abs(v.s.w - v.ow.w * lightLuminance(v.s.rgb)) > 0.0);
         gather(mean, v, areas.own[s]);
     }
-    words[4] = uint4(packHalf2(fifth.ow.r, fifth.ow.g), packHalf2(fifth.ow.b, fifth.ow.w), packHalf2(fifth.s.r, fifth.s.g), packHalf2(fifth.s.b, sent ? fifth.s.w : 0.0));
+    words[4] = uint4(packHalf2(fifth.ow.r, fifth.ow.g), packHalf2(fifth.ow.b, fifth.ow.w), packHalf2(fifth.s.r, fifth.s.g), packHalf2(fifth.s.b, bareLight() ? near : sent ? fifth.s.w : 0.0));
     gather(mean, partsOfWords(words[4]), areas.fifth);
     // As resolve_pixel.slang's storeEnd has it.
-    const float4 ow = roundHalf4(mean.ow), s4 = float4(roundHalf3(mean.s.rgb), sent ? -roundHalf(mean.s.w) : roundHalf(mean.ow.w));
+    const float4 ow = roundHalf4(mean.ow);
+    float4 s4 = float4(roundHalf3(mean.s.rgb), sent ? -roundHalf(mean.s.w) : roundHalf(mean.ow.w));
+    if (bareLight()) {
+        s4.w = areas.fifth * unpackHalf2(words[4].w).y;
+        [ForceUnroll] for (uint s = 0; s < 4; ++s) s4.w += areas.own[s] * unpackHalf2(words[s].w).y;
+    }
 
     // What it shows beside the picture of its mean light: a look for each different light, and one for the mean. And the most that any of them
     // can show.
@@ -100,6 +108,6 @@ void csKeep(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     raiseLight(g.store, uint2(p), g.frame->width, bright);
     record[kAreaPlaces] = places[0], record[kAreaPlaces + 1u] = places[1];
-    record[kAreaGap] = uint4(asuint(gap), (told.w & 1023u) | kHasGap), record[kAreaLent] = 0u;
+    record[kAreaGap] = uint4(asuint(gap), (told.w & 1023u) | (bareLight() ? 0u : kHasGap)), record[kAreaLent] = 0u;
     g.ow.Store(p, ow), g.s.Store(p, s4), g.edge.Store(p, (its.base / 16u + 1u) | kByArea);
 }

@@ -26,12 +26,16 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shapes/shapes.h"
+#include "palladion/render/rows/rows.h"
+#include "palladion/render/view3d/air_over.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lens.h"
+#include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/render/view3d/solids.h"
 #include "scratch.h"
 #include "store.h"
 #include "tail_control.h"
@@ -97,15 +101,17 @@ inline void register_overlay(Registry& r, bool tiled) {
 /// The production registry of an engine, with the surface kinds' two planes or their linear one, each written to
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
 /// `shutter`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
-/// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane. `lens`: with engine.lens.
+/// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane. `air`: with what lays lines and the air
+/// over a frame from two views. `lens`: with engine.lens.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
                                                        const ShutterOptions& shutter = {}, bool both_sorts = false,
-                                                       std::optional<bool> beside = {}, bool codes = false, bool lens = false) {
+                                                       std::optional<bool> beside = {}, bool codes = false, bool air = false, bool lens = false) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
   shapes::register_kind(r), shapes::register_shapes(r);
+  if (air) rows::register_kind(r), register_lines_kind(r), register_lines(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_bodies(r);
@@ -146,10 +152,9 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
     FusedForm two = loop::fused_output(o);
-    two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    form(std::move(two), 1);
+    form(two, 1);
     for (auto cls : kClasses)
-      if (raster) form(raster_output(o, cls), 2);
+      if (raster && two.runs_on(cls)) form(raster_output(o, cls), 2);
   }
   if (codes)
     for (FusedForm& f : shutter_codes(r, with)) {
@@ -458,12 +463,16 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
     const A pixels = A(ask.width + 256) * (ask.height + 256);
     capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
     for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces, kWideBehindSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
-    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, all(ask.width + 256, ask.height + 256));
+    for (const char* member : {"shutter.glass", "shutter.glass.air"}) capacities.learn({kShutterGlass, member, "edges", preset.key}, all(ask.width + 256, ask.height + 256));
+    for (const std::string views : {"", ".middle"}) {
+      capacities.learn({kAirOver, kAirOver + views, "records", preset.key}, pixels / 16);
+      capacities.learn({kSolids, kSolids + views, "tiles", preset.key}, pixels / 256 + 1024);
+    }
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
     for (const char* member : {ask.shutter ? ask.shutter : "shutter.lookup", kShutterMiddle, "shutter.middle.two"}) capacities.learn({kShutter, member, name, preset.key}, records);
-    capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
+    for (const char* member : {"shutter.glass", "shutter.glass.air"}) capacities.learn({kShutterGlass, member, name, preset.key}, records);
     capacities.learn({kLit, lit_implementation(d.deviceClass()), name, preset.key}, records);
   }
 }
@@ -497,7 +506,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
   roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
-  if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
+  if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin}, roots.margin = producers.shutter->margin;
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
@@ -542,7 +551,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 /// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
                 regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr,
-                loop::RowHashes* rows = nullptr) {  // what the frame's linear plane told of its rows
+                loop::FoldedRows* rows = nullptr) {  // what the frame's linear plane told of its rows
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {
@@ -554,6 +563,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
     ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
     ASSERT_TRUE(record(*f.inst.instance, n, *rec, d, f.ctx, &why)) << why;
     bool again = false;
+    std::string asked;
     rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
       if (trace) return;
       for (const auto& j : unit.judged)
@@ -561,8 +571,11 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           const auto verdict = judge(*f.inst.instance, n, event.segment(), *raw);
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
-          for (const auto& [i, demand] : verdict.demands)
-            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
+          for (const auto& [i, demand] : verdict.demands) {
+            const auto& of = f.inst.instance->capacities.at(i);
+            if (verdict.retry) asked += of.kind + "'s " + of.role + " (" + of.implementation + "): " + std::to_string(demand) + "; ";
+            if (demands) demands->emplace_back(of.role, demand), f.capacities.learn(of, demand);
+          }
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)
             if (rows && w.fragment->judged[j.point].name == of.point)
@@ -580,7 +593,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
     ASSERT_NE(serial, 0u) << rec->refusal();
     if (trace) trace->completeAll();
     ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
-    if (!demands) ASSERT_FALSE(again) << "the reference has to be whole at its first attempt";
+    if (!demands) ASSERT_FALSE(again) << "the reference has to be whole at its first attempt; it asked for " << asked;
     a.frame->release();
     d.reclaim();
     if (again) return;

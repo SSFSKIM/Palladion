@@ -59,7 +59,7 @@ class LensGpu : public ::testing::Test {
     if (!k.dev || k.dev->deviceClass() != gpu::DeviceClass::VulkanCore) return;
     ShutterOptions with;
     with.middle = true;
-    k.reg = registry(false, true, false, with, false, {}, false, true);
+    k.reg = registry(false, true, false, with, false, {}, false, false, true);
     k.pl = Pipelines::warm(*k.reg, *k.dev, nullptr, &k.why);
   }
   static void TearDownTestSuite() { kept().reset(); }

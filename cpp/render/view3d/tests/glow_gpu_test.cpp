@@ -20,10 +20,18 @@ struct Box {
   scene::Vec4 colour{0, 0, 0, 1};
   float emits = 0, slope = 0;
 };
+// Something in the air: haze, or a halo so wide, which goes by `way`.
+struct Mist {
+  scene::Density::Kind kind;
+  scene::Vec3 colour;
+  float amount, size = 1;
+  scene::Vec3 at{}, way{};
+};
 struct Shot {
   std::vector<Box> boxes;
   bool overlay = false;
   std::vector<Box> cards{};  // rectangles, which are read as pictures
+  std::vector<Mist> air{};
 };
 
 // `times`: of the shutter.
@@ -56,6 +64,19 @@ std::shared_ptr<const scene::FrameDescription> frame(const Meshes& meshes, const
     if (c.way == scene::Vec3{}) plane.resize(1);
     b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, 0, true);
   }
+  for (const Mist& m : shot.air) {
+    scene::Density d;
+    d.kind = m.kind, d.covers = m.kind == scene::Density::Kind::Haze, d.domain = schema::RadiometricDomain::SceneReferred, d.color = m.colour, d.amount = m.amount;
+    if (m.kind == scene::Density::Kind::Halo) d.shape = {.1f, 0};
+    for (const float t : times) {
+      scene::Pose p;
+      p.turn = {m.size, 0, 0, 0, 0, m.size, 0, 0, 0, 0, m.size, 0, 0, 0, 0, 1};
+      for (std::size_t k = 0; k < 3; ++k) p.at[k] = double(m.at[k]) + m.way[k] * t;
+      d.pose.push_back(p);
+    }
+    if (m.way == scene::Vec3{}) d.pose.resize(1);
+    b.density(d);
+  }
   if (shot.overlay) b.overlay_step({scene::Draw2{}});
   return b.finish();
 }
@@ -67,8 +88,8 @@ struct Drawer {
   Meshes meshes;
   TestStore store;
   bool one;  // what moves is drawn from one view in the middle of the shutter, and not from two
-  explicit Drawer(gpu::Device& device, bool one_view = false) : d(device), store(device), one(one_view) {
-    Registry r(*registry(false, true, false, {.middle = one}));
+  explicit Drawer(gpu::Device& device, bool one_view = false, bool air = false) : d(device), store(device), one(one_view) {
+    Registry r(*registry(false, true, false, {.middle = one}, false, {}, false, air));
     loop::register_finish(r, [](FusedForm&) { return false; });
     register_glow_light(r);
     std::string why;
@@ -154,6 +175,9 @@ void as_its_moments(Drawer& draw, const loop::Finish& f, std::initializer_list<s
     std::array<double, 2> sum{};
     for (std::size_t i = 0; i < with.size(); ++i)
       if (bare[i] == 0 && bares[i] == 0) off += std::fabs(with[i] - all[i]), glow += all[i], sum[0] += with[i], sum[1] += all[i];
+      // Light in the air is everywhere: there the glow is by how much the frame is another than without it, where that is right and far from white.
+      else if (!shot.air.empty() && std::max(bare[i], bares[i]) < .3 && std::fabs(code(bare[i]) - code(bares[i])) < 2)
+        off += std::fabs(with[i] - bare[i] - (all[i] - bares[i])), glow += std::fabs(all[i] - bares[i]), sum[0] += with[i] - bare[i], sum[1] += all[i] - bares[i];
     const Apart by = apart(with, all), blur = apart(bare, bares);
     std::printf("[glow] %s: %.3f of the glow is elsewhere, its sum %.1f for %.1f; the frame rms %.3f codes and at most %.1f, without it %.3f and %.1f\n", name, off / glow, sum[0], sum[1],
                 by.rms, by.most, blur.rms, blur.most);
@@ -210,6 +234,24 @@ TEST(GlowGpu, CardsHideWhatGlowsInTheirTurn) {
   as_its_moments(draw, veil, {
       {"a card whose veil begins before its bloom", {{{{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}}, false, {{{-2, .5f, 0}, {.8f, .5f, 0}, {3, 0, 0}, {1, .9f, .7f, 1}}}}},
   }, 16, .15);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The views of a frame that moves have the light as it leaves things: the air dims what glows of it, and glows itself.
+TEST_P(GlowGpu, TheAirDimsWhatGlowsAndGlowsItself) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev, GetParam(), true);
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f;
+  using Kind = scene::Density::Kind;
+  const Box lamp{{-3.4f, .5f, 0}, {.4f, .4f, .15f}, {4, 0, 0}, kBlack, 4}, post{{-1, 0, 1}, {.3f, 3, .1f}, {}, kBlack}, wall{{-2, 0, -1}, {9, 5, .1f}, {4, 0, 0}, kBlack};
+  as_its_moments(draw, bloom, {
+      {"a lamp crosses behind a post in dark smoke", {{lamp, post}, false, {}, {{Kind::Haze, {0, 0, 0}, .12f}}}},
+      {"it crosses in bright haze", {{lamp, post, wall}, false, {}, {{Kind::Haze, {.3f, .28f, .25f}, .08f}}}},
+      {"a halo goes by behind a post", {{post, wall}, false, {}, {{Kind::Halo, {1, .8f, .6f}, .5f, 1.5f, {-1.5f, .5f, 0}, {.2f, 0, 0}}}}},
+      {"it crosses behind a pane, in haze", {{lamp, {{0, .5f, 1}, {3, .8f, .05f}, {}, {.02f, .02f, .02f, .3f}}}, false, {}, {{Kind::Haze, {.1f, .1f, .1f}, .08f}}}},
+  }, kMoments, GetParam() ? .75 : .15);  // one view has nothing of a lamp that is hidden in the middle of the shutter, as without air, and the smoke takes from the rest (.72)
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

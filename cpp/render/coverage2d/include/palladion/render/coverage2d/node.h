@@ -84,8 +84,8 @@ struct PrefillPush {  // overlay2d's test-only prefill of the ids
 static_assert(sizeof(PrefillPush) == 24);
 
 // The most dispatches of one chunk of the composite: the records, the flat tiles' ids, and each kind of tile (V_KINDS) with
-// its complex pixels.
-inline constexpr uint32_t kComposeDispatches = 10;
+// its complex pixels, and the whole forms.
+inline constexpr uint32_t kComposeDispatches = 12;
 
 struct CostRow {
   gpu::DeviceClass device_class;
@@ -108,6 +108,10 @@ struct Options {
   bool steps_everywhere = false;
   // Test-only: in how many dispatches each of their lists is drawn, on any class (front_cost.h).
   std::optional<uint32_t> front_parts;
+  // Each paint is asked for at each pixel, so that the kernels' pictures are the CPU's to the bit. Else one that is even in a
+  // tile is asked for at 25 of its points, and quadratics between them say the rest, to about 2^-11 (coverage2d_lean.slang);
+  // and a draw is picked from a few pixels before or after where such a paint of it begins to show.
+  bool exact = false;
   uint32_t front_fault = 0;  // test-only: P6's bounded faults (coverage2d_fine_common.slang)
   std::vector<CostRow> costs;  // test-only: in place of cost_rows(), and of every front pass's price
 
@@ -121,12 +125,12 @@ struct Options {
   std::shared_ptr<const gpu::ShaderModule> prefill;
   uint32_t prefill_pattern = 0;
   struct Dispatched {
-    std::string_view list;  // "records", "flat ids", "edged", "few", "many", "drawn"; "complex", "few complex", "many complex" or "drawn complex"
+    std::string_view list;  // "records", "flat ids", "edged", "few", "many", "drawn", "lit", "brush"; "complex", "few complex", "many complex" or "drawn complex"
     uint32_t each = 1;      // tiles a group
     uint32_t index = 0;     // of the pass in the graph
     graph::Chunk chunk;
     ComposePush push;
-    uint32_t x = 0, y = 0;
+    uint32_t x = 0, y = 0, z = 1;
   };
   std::function<void(const Dispatched&)> observe;
 };

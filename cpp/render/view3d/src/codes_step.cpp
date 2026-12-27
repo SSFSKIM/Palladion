@@ -80,17 +80,18 @@ void record(const Named& by, gpu::Pipeline* codes, U first, SlotRef values, Slot
   by.e->dispatchIndirect(codes, &p, sizeof p, by.use(varied), kLateTiles);
 }
 
-void add_pipelines(Executable& x, U bits, bool given, bool posed) {
+void add_pipelines(Executable& x, U bits, bool given, bool posed, bool aired) {
   using namespace regions::shaders;
-  const auto two = given && posed ? (bits == 10 ? shutter_given_posed_codes10() : shutter_given_posed_codes8())
-                 : posed ? (bits == 10 ? shutter_posed_codes10() : shutter_posed_codes8())
-                 : given ? (bits == 10 ? shutter_given_codes10() : shutter_given_codes8()) : bits == 10 ? shutter_codes10() : shutter_codes8();
-  const auto one = given && posed ? (bits == 10 ? shutter_given_posed_one_codes10() : shutter_given_posed_one_codes8())
-                 : posed ? (bits == 10 ? shutter_posed_one_codes10() : shutter_posed_one_codes8())
-                 : given ? (bits == 10 ? shutter_given_one_codes10() : shutter_given_one_codes8()) : bits == 10 ? shutter_one_codes10() : shutter_one_codes8();
-  const std::string of = std::string(given ? "shutter.given." : "shutter.") + (posed ? "posed.codes" : "codes") + std::to_string(bits) + ".";
-  std::vector forms{std::pair{two, ""}, std::pair{one, "one."}};
-  if (!given) forms.emplace_back(posed ? (bits == 10 ? shutter_posed_shown_codes10() : shutter_posed_shown_codes8()) : bits == 10 ? shutter_shown_codes10() : shutter_shown_codes8(), "shown.");
+  const auto by = [&](const auto& ten, const auto& eight) { return bits == 10 ? ten() : eight(); };
+  const auto two = aired && posed ? by(shutter_posed_aired_codes10, shutter_posed_aired_codes8) : aired ? by(shutter_aired_codes10, shutter_aired_codes8)
+                 : given && posed ? by(shutter_given_posed_codes10, shutter_given_posed_codes8) : posed ? by(shutter_posed_codes10, shutter_posed_codes8)
+                 : given ? by(shutter_given_codes10, shutter_given_codes8) : by(shutter_codes10, shutter_codes8);
+  const auto one = aired ? two  // which holds both lights apart in every frame
+                 : given && posed ? by(shutter_given_posed_one_codes10, shutter_given_posed_one_codes8) : posed ? by(shutter_posed_one_codes10, shutter_posed_one_codes8)
+                 : given ? by(shutter_given_one_codes10, shutter_given_one_codes8) : by(shutter_one_codes10, shutter_one_codes8);
+  const std::string of = std::string(given ? "shutter.given." : "shutter.") + (posed ? "posed." : "") + (aired ? "aired." : "") + "codes" + std::to_string(bits) + ".";
+  std::vector forms{std::pair{two, ""}, std::pair{one, aired ? "" : "one."}};
+  if (!given) forms.emplace_back(posed ? by(shutter_posed_shown_codes10, shutter_posed_shown_codes8) : by(shutter_shown_codes10, shutter_shown_codes8), "shown.");
   for (const auto& [module, lights] : forms) {
     x.modules.push_back(module);
     for (U k = 0; k < 3; ++k) x.pipelines.push_back(gpu::ComputePipelineDesc{module, tile_sort::kPictures[k], of + lights + tile_sort::kPictures[k]});

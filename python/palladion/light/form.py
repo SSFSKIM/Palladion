@@ -23,6 +23,9 @@ OWN, FULL, NONE = .45, .30, .06
 LIMBS = 8
 #: And how thick what they leave bare may be, of the outline's thickest: the corners of a bar have .17.
 BARE = .22
+#: How much of an outline's area they may leave bare or stand beside it, for them to stand for it. A triangle has .23, a star of twelve
+#: rays .4, a fern .8.
+UNLIKE = .35
 
 
 # -- outlines ----------------------------------------------------------------------------------------------------------
@@ -219,6 +222,17 @@ def held(grid: Grid, height: np.ndarray, thick: float) -> np.ndarray:
     return ndimage.gaussian_filter(ndimage.grey_dilation(height, footprint=x * x + y * y <= n * n, mode="nearest"), n / 2, mode="nearest")
 
 
+def unlike(grid: Grid, inside: np.ndarray, limbs: list) -> float:
+    """How much of an outline's area its capsules leave bare or stand beside it."""
+    x, y = np.meshgrid(*grid.middles())
+    held = np.zeros(inside.shape, bool)
+    for (x0, y0, r0), (x1, y1, r1) in limbs:
+        dx, dy = x1 - x0, y1 - y0
+        t = np.clip(((x - x0) * dx + (y - y0) * dy) / max(dx * dx + dy * dy, 1e-12), 0, 1)
+        held |= np.hypot(x - x0 - t * dx, y - y0 - t * dy) < r0 + t * (r1 - r0)
+    return float((held ^ inside).sum() / max(inside.sum(), 1))
+
+
 def share(own: float, whole: float) -> float:
     """How much of its own swell a part adds to the whole's, from how high the two are."""
     t = min(max((own / whole - NONE) / (FULL - NONE), 0), 1) if whole > 0 else 1.0
@@ -227,8 +241,9 @@ def share(own: float, whole: float) -> float:
 
 # -- brush marks --------------------------------------------------------------------------------------------------------
 #: How long and how wide the marks of a brush are, from the first laid to the last, of the size it was chosen for, and how often
-#: they cover the drawing: large ones, and smaller ones here and there over them.
-MARKS = (.105, .027, 2.2), (.072, .0185, 1.3), (.043, .013, .6)
+#: they cover the drawing: large ones, and smaller ones here and there over them. Three times as long as they are wide: one that lies along
+#: a border of light takes it as a whole, and a longer one shows there as a straight band.
+MARKS = (.079, .027, 2.2), (.054, .0185, 1.3), (.032, .013, .6)
 #: What is left of a mark between later ones is no narrower than twice this, of the same size.
 THIN = .0018
 #: And one of which less than this is left, in squares of that size, goes: an eighth of the smallest.

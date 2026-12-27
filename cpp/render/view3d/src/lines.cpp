@@ -242,7 +242,11 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
   if (!has_lines(d)) return nullptr;
   const scene::Scene3& s = *d.scene3;
   auto out = std::make_shared<ViewLines>();
-  const U steps = U(scene::scene3_steps(d)), own = height - 2 * margin;  // the frame's height
+  // A frame with a step in the middle of its shutter has its rows at the two others alone (scene::with_middle), and all else here goes evenly between those too.
+  if (s.middle && !whole) throw std::invalid_argument("lines: a frame with a step in the middle of its shutter has them laid over its one view, as one picture");
+  const bool middle = s.middle && scene::scene3_steps(d) == 3;
+  const U steps = middle ? 2 : U(scene::scene3_steps(d)), own = height - 2 * margin;  // the frame's height
+  const auto at_step = [middle](const auto& all, U k) -> const auto& { return view3d::at_step(all, middle && all.size() == 3 ? 2 * k : k); };
   abi::LinesHead& h = out->head;
   h.steps = whole ? 1 : steps, h.given = steps, h.middle[0] = float(width) / 2, h.middle[1] = float(height) / 2, h.size[0] = float(width), h.size[1] = float(height);
   const auto& cameras = d.view->steps;

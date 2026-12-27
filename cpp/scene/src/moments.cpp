@@ -685,6 +685,16 @@ std::shared_ptr<const FrameDescription> with_middle(const FrameDescription& two,
         between = narrow(Between(wide(c.plane[0]), wide(c.plane[1])).at(8));
       c.plane.insert(c.plane.begin() + 1, between), c.leaf = named(c.leaf);
     }
+    for (Density& a : scene->densities)
+      if (a.pose.size() == 2) a.pose.insert(a.pose.begin() + 1, Between(a.pose[0], a.pose[1]).pose(8));
+    // Where a row of theirs is at the middle no one works out: who draws them takes the other two (view3d's lines.cpp), and goes on evenly. One whose rows alone
+    // move is placed at three steps too, by which the frame is known to have so many.
+    for (Lines& l : scene->lines) {
+      const bool moves = l.pose.size() == 2 || l.part.size() == 2 || (l.places && l.places->steps == 2) || (l.copied && (l.copied->below.size() == 2 || (l.copied->places && l.copied->places->steps == 2)));
+      if (l.pose.size() == 2) l.pose.insert(l.pose.begin() + 1, Between(l.pose[0], l.pose[1]).pose(8));
+      else if (moves && l.pose.size() == 1) l.pose.resize(3, l.pose[0]);
+      if (l.part.size() == 2) l.part.insert(l.part.begin() + 1, mix(l.part[0], l.part[1], .5));
+    }
     for (Cutter& c : scene->cutters) {
       if (c.place.size() == 2) c.place.insert(c.place.begin() + 1, Between(c.place[0], c.place[1]).pose(8));
       c.exact.clear();  // so that a body's are not asked for either: they have no middle

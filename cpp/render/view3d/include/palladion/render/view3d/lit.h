@@ -189,6 +189,8 @@ enum MaterialsComponent : std::uint32_t { MaterialsFirst, MaterialsRest };
 inline bool cleans(std::string_view kind) { return kind == kClean || kind == kLitClean || kind == kMaterialLitClean || kind == kWideLitClean || kind == kWideMaterialLitClean; }
 /// Whether they are of the opaque part of a wide view.
 inline bool lights_wide(std::string_view kind) { return kind == kWideLit || kind == kWideMaterialLit || kind == kWideLitClean || kind == kWideMaterialLitClean; }
+/// Whether such a view leaves the frame's air out, and keeps how near its things are for who lays it over them (air_over.h).
+inline bool keeps_near(std::string_view kind, const scene::FrameDescription& d) { return lights_wide(kind) && !d.scene3->densities.empty(); }
 
 /// The kinds and their forms; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);

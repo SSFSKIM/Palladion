@@ -11,6 +11,8 @@
 #include <memory>
 #include <sstream>
 #include <numbers>
+#include <numeric>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -55,7 +57,9 @@ struct AirShot {
   D3 dolly{}, drift{};
   double spin = 0;
   int instant = -1;  // of the steps, this alone
-  std::array<float, 2> shift{};  // of the lens, in heights of the picture
+  bool last = false;  // of what is in the air the last goes, and the others stand still
+  std::array<float, 2> shift{};  // of the lens, in heights of the picture,
+  std::array<double, 2> slide{};  // and how far that goes within the shutter
   std::vector<float> sun;        // how bright it is at each step, for clouds that are as they are shown; and how far it goes down
   double sinks = 0;
 };
@@ -102,7 +106,8 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     const double t = when(k), c = std::cos(t * s.pan), q = std::sin(t * s.pan);
     const D3 eye = t * s.dolly + D3{0, 0, kEye};
     v.steps.push_back({{float(c), 0, float(-q), 0, 0, 1, 0, 0, float(q), 0, float(c), 0, float(-(c * eye[0] + q * eye[2])), float(-eye[1]), float(q * eye[0] - c * eye[2]), 1},
-                       s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar), s.shift});
+                       s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar),
+                       {float(s.shift[0] + t * s.slide[0]), float(s.shift[1] + t * s.slide[1])}});
   }
   b.view(v);
   for (const Cube& c : s.cubes) {
@@ -126,13 +131,14 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     d.translucent = c.colour[3] < 1;
     b.draw3(d);
   }
-  for (auto a : s.air) {
+  for (std::size_t nth = 0; nth < s.air.size(); ++nth) {
+    auto a = s.air[nth];
     if (s.steps > 1) {
       const auto at = a.pose[0].at;
       const auto turn = a.pose[0].turn;
       a.pose.clear();
       for (U k = first; k < end; ++k) {
-        const double t = a.kind == s.air[0].kind ? when(k) : 0, c = std::cos(t * s.spin), q = std::sin(t * s.spin);
+        const double t = a.kind == s.air[0].kind && (!s.last || nth + 1 == s.air.size()) ? when(k) : 0, c = std::cos(t * s.spin), q = std::sin(t * s.spin);
         scene::Pose p;
         for (std::size_t j = 0; j < 3; ++j) {
           const double x = turn[4 * j], z = turn[4 * j + 2];
@@ -442,6 +448,8 @@ TEST(AirGpu, EverySurfaceIsSeenThroughWhatLiesBeforeIt) {
       {"a bright lamp in a shown mist", {with_glass(), {density(Kind::Halo, false, kScene, {1, .8f, .5f}, 30, placed({.4, .2, -1}, {3, 3, 3}), .1f), density(Kind::Haze, true, kShown, {.05f, .06f, .08f}, .22f, {})}}},
       {"a moved lens", {.cubes = with_glass(), .air = {low(kShown), halo(kShown), puff(kShown, 1.6, 1), cone(kShown, .25f)}, .shift = {.2f, -.15f}}},
       {"a moved lens, parallel lines of sight", {.cubes = with_glass(), .air = {low(kShown), halo(kShown), puff(kShown, 1.6, 1)}, .ortho = true, .shift = {-.2f, .1f}}},
+      {"a moved lens, a cloud and glass", {.cubes = with_glass(), .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}, .shift = {.2f, -.15f}}},
+      {"a moved lens, a cloud and a mist, parallel lines of sight", {.cubes = with_glass(), .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap, 2), puff(kShown, 1.6, 1)}, .ortho = true, .shift = {-.2f, .1f}}},
       {"both kinds", {with_glass(), {glow(kScene, 1.2, .6), even(kShown), low(kScene), halo(kShown)}}},
       {"a cloud over nothing", {{}, {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
       {"a cloud and glass", {with_glass(), {cloud(kShown, {.9f, .92f, .95f}, .8f, kHeap)}}},
@@ -530,6 +538,7 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
     U walks;  // at the most
   };
   const auto even = density(Kind::Haze, true, kShown, {.6f, .62f, .7f}, .05f, {});
+  const auto mist = density(Kind::Ball, true, kShown, {.8f, .6f, .5f}, 2, placed({-2.6, -1.2, 1}, {1.3, 1.3, 1.3}));
   auto lit = cloud(kShown, {1, 1, 1}, 4, kHeap);
   lit.lit = true;
   for (auto [name, s, walks] : std::vector<Case>{{"at rest", {.cubes = kSolids, .air = {heap()}}, 1},
@@ -542,6 +551,13 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
                                                  {"the camera turns, glass and haze", {.cubes = with_glass(), .air = {heap(), even}, .pan = .12}, 1},
                                                  {"the camera goes past it", {.cubes = kSolids, .air = {heap()}, .dolly = {.8, 0, 0}}, 1},
                                                  {"the camera goes into it", {.cubes = kSolids, .air = {heap(.3f)}, .dolly = {0, 0, -14}}, 5},
+                                                 {"a moved lens, it goes by", {.cubes = kSolids, .air = {heap(), even, mist}, .drift = {1.2, .3, 0}, .shift = {.2f, -.15f}}, 1},
+                                                 {"a moved lens, the camera goes past", {.cubes = kSolids, .air = {heap(), mist}, .dolly = {.8, 0, 0}, .shift = {.2f, -.15f}}, 1},
+                                                 {"a moved lens, one before another", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, 9, {{{-.6f, 0, 2.5f}, 1}, {{.7f, .1f, -3}, 1.4f}}), mist}, .dolly = {1.5, 0, 0}, .shift = {.2f, -.15f}}, 4},
+                                                 {"a lens that moves", {.cubes = kSolids, .air = {heap(), mist}, .shift = {.1f, -.1f}, .slide = {.12, .08}}, 1},
+                                                 {"a lens that moves, the camera turns", {.cubes = kSolids, .air = {heap(), mist}, .pan = .12, .shift = {.1f, -.1f}, .slide = {.1, .08}}, 2},
+                                                 {"parallel, a lens that moves", {.cubes = kSolids, .air = {heap(), mist}, .ortho = true, .drift = {.4, .1, 0}, .shift = {-.15f, .1f}, .slide = {.12, .08}}, 1},
+                                                 {"parallel, a moved lens, turning", {.cubes = kSolids, .air = {heap(2), mist}, .ortho = true, .spin = .15, .shift = {-.15f, .1f}}, 4},
                                                  {"it leaves the picture", {.cubes = kSolids, .air = {cloud(kShown, {.9f, .92f, .95f}, .8f, {{{0, 0, 0}, 1.5f}}, 4, placed({9.72, 0, 0}, {1, 1, 1}))}, .drift = {.1, 0, 0}}, 1},
                                                  {"in the sun, and it goes by", {.cubes = kSolids, .air = {lit}, .drift = {1.2, .3, 0}, .sun = std::vector<float>(kSteps, 2)}, 1},
                                                  {"the sun goes down and fades", {.cubes = kSolids, .air = {lit}, .sun = {2.1f, 2.07f, 2.04f, 2.01f, 1.98f, 1.95f, 1.92f, 1.89f}, .sinks = .06}, 1},
@@ -570,7 +586,7 @@ TEST(AirGpu, ABlurredCloudIsTheMeanOfItsInstants) {
     const double rms = std::sqrt(sum / (.75 * double(light.size())));
     std::printf("[air] blurred, %-32s %zu walks; of 255: rms %.3f, most %.1f at %zu,%zu, %zu over 3\n", name, read.size(), rms, most, at % s.width, at / s.width, far);
     if (const char* to = std::getenv("PLD_AIR_OUT"))
-      if (std::FILE* f = std::fopen((std::string(to) + "/blur-" + std::to_string(read.size()) + "-" + std::string(name).substr(0, 9) + ".ppm").c_str(), "wb")) {
+      if (std::FILE* f = std::fopen((std::string(to) + "/blur-" + std::to_string(read.size()) + "-" + std::string(name) + ".ppm").c_str(), "wb")) {
         std::fprintf(f, "P6 %u %u 255\n", s.width, 2 * s.height);
         for (std::size_t i = 0; i < light.size(); i += 4) std::fwrite(&blurred[i], 1, 3, f);
         for (std::size_t i = 0; i < light.size(); ++i)
@@ -598,7 +614,7 @@ TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
     s.width = 320, s.height = 180, s.steps = 8;
     const auto desc = describe(meshes, s);
     std::array<BodyArea, 8> of;
-    for (U k = 0; k < 8; ++k) of[k] = body_areas(*desc, {s.width, s.height}, k).at(0);
+    for (U k = 0; k < 8; ++k) of[k] = body_areas(*desc, {s.width, s.height}, k)->at(0);
     for (U k = 0; k < 8; ++k) {
       const BodyArea& walk = of[of[k].step];
       ASSERT_EQ(walk.step, of[k].step);
@@ -627,6 +643,30 @@ TEST(AirBodies, AStepReadsNoWalkThatSeesNothing) {
 }
 
 // Scene light in the air goes to the composite as light, whatever is behind it: before a black background it is what it is before a black wall, by every look.
+// One that goes across behind many that stand still has its own way through the shutter.
+TEST(AirBodies, WhatGoesAcrossIsNotTakenForWhatStandsBeforeIt) {
+  const Meshes meshes;
+  const std::vector<scene::Cloud::Ball> ball{{{0, 0, 0}, 1}};
+  const auto read = [&](bool goes) {
+    AirShot s;
+    s.drift = {goes ? 2.8 : 0., 0, 0}, s.last = true;
+    s.width = 320, s.height = 180, s.steps = 8;
+    for (int k = 0; k < 40; ++k) {
+      auto one = cloud(kShown, {1, 1, 1}, 1, ball);
+      one.pose[0].at = {.05 * k - 1, .1 * k, .5};
+      s.air.push_back(one);
+    }
+    auto far = cloud(kShown, {1, 1, 1}, 1, ball);
+    far.pose[0].at = {0, 0, -6};
+    s.air.push_back(far);
+    const auto desc = describe(meshes, s);
+    std::set<U> out;
+    for (U k = 0; k < 8; ++k) out.insert(walk_of(*desc, 0, k));
+    return out.size();
+  };
+  EXPECT_EQ(read(false), 1u);
+  EXPECT_GT(read(true), 2u);
+}
 TEST(AirGpu, LightIsOneBeforeNothingAndBeforeABlackWall) {
   PLD_GPU_OPEN(dev, tk::options());
   const Meshes meshes;
@@ -788,7 +828,10 @@ struct CloudShot {
   std::vector<Sun> more_suns;
   std::uint64_t lamps = ~std::uint64_t{0};
   bool another = false;  // of which half shows, out of sight
+  std::optional<std::uint64_t> its_lamps;  // else the first one's
   std::vector<scene::Cloud::Ball> beside;  // a second cloud's
+  std::vector<D3> again;  // the same cloud once more at each of these places
+  double size = 1;        // of these
   float tall = 0;  // where the lines of sight are parallel: how high the picture is
   std::array<float, 2> shift{};  // of the lens, in heights of the picture
 };
@@ -817,7 +860,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
   d.cloud = cloud, d.lit = true, d.lamps = s.lamps;
   if (s.another) {
     auto other = d;
-    other.pose = {placed({200, 0, 0}, {1, 1, 1})}, other.shape[1] = .5f;
+    other.pose = {placed({200, 0, 0}, {1, 1, 1})}, other.shape[1] = .5f, other.lamps = s.its_lamps.value_or(d.lamps);
     b.density(other);
   }
   if (!s.cloud.balls.empty()) b.density(d);
@@ -825,6 +868,11 @@ std::shared_ptr<const scene::FrameDescription> describe(const CloudShot& s) {
     auto other = d;
     auto shape = std::make_shared<scene::Cloud>(s.cloud);
     shape->balls = s.beside, shape->hash = scene::cloud_hash(*shape), other.cloud = std::move(shape);
+    b.density(other);
+  }
+  for (const D3& to : s.again) {
+    auto other = d;
+    other.pose = {placed(to, {s.size, s.size, s.size})};
     b.density(other);
   }
   b.origin({s.eye[0], s.eye[1], s.eye[2]});
@@ -955,6 +1003,92 @@ TEST(AirGpu, ACloudIsTheSameBesideOneThatFades) {
   for (std::size_t i = 0; i < alone.size(); ++i) most = std::max(most, std::abs(int(alone[i]) - int(beside[i]))), bright = std::max(bright, i % 4 == 3 ? 0 : int(alone[i]));
   EXPECT_GT(bright, 80);
   EXPECT_LE(most, 1);
+}
+// What stands between a cloud and the sun takes its light, and only what does; a cloud of the same shape elsewhere has its own.
+TEST(AirGpu, ACloudIsInTheShadeOfTheOnesInTheSunsWay) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .45f, s.cloud.floor = -.55f, s.amount = 40;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45, s.sun_at = {.8, 0, .6}, s.sun = {1, .9f, .8f}, s.overhead = {.05f, .08f, .15f};
+  const auto mean = [&](const CloudShot& s, std::array<double, 2>& of, std::vector<std::uint8_t>* all = nullptr) {  // of each half of the picture
+    std::vector<std::uint8_t> got;
+    ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, got));
+    of = {};
+    for (std::size_t i = 0; i < got.size() / 4; ++i) of[i % s.width >= s.width / 2] += linear(got[4 * i + 1] / 255.) / double(got.size() / 8);
+    if (all) *all = got;
+  };
+  const D3 way{.8, 0, .6}, up{-.6, 0, .8};
+  std::array<double, 2> alone, sunless, behind, beside, half, front;
+  std::vector<std::uint8_t> one, same;
+  ASSERT_NO_FATAL_FAILURE(mean(s, alone, &one));
+  auto shot = s;
+  shot.lamps = 0;
+  ASSERT_NO_FATAL_FAILURE(mean(shot, sunless));
+  shot = s, shot.size = 1.6, shot.again = {9. * way + D3{0, 0, -.4}};
+  ASSERT_NO_FATAL_FAILURE(mean(shot, behind));
+  shot.again = {-9. * way};  // farther from the sun than it
+  ASSERT_NO_FATAL_FAILURE(mean(shot, beside));
+  shot.size = 1, shot.again = {9. * way + 1.1 * up};
+  ASSERT_NO_FATAL_FAILURE(mean(shot, half));
+  shot.again = {9. * way}, shot.eye = s.eye + 9. * way, shot.look = s.look + 9. * way;  // the one in the sun
+  ASSERT_NO_FATAL_FAILURE(mean(shot, front, &same));
+  const auto sum = [](const auto& v) { return v[0] + v[1]; };
+  std::printf("[air] a cloud alone %.4f, without a sun %.4f, behind one %.4f, before one %.4f, half behind one %.4f; that one %.4f\n", sum(alone), sum(sunless), sum(behind), sum(beside), sum(half), sum(front));
+  EXPECT_GT(sum(alone), 3.5 * sum(sunless));
+  EXPECT_NEAR(sum(behind), sum(sunless), .1 * sum(alone));  // some of what is thrown about in the one before it comes round
+  EXPECT_NEAR(sum(beside), sum(alone), .002 * sum(alone));
+  EXPECT_LT(sum(half), .85 * sum(alone));
+  EXPECT_GT(sum(half), .15 * sum(alone));
+  int most = 0;
+  for (std::size_t i = 0; i < one.size(); ++i) most = std::max(most, std::abs(int(one[i]) - int(same[i])));
+  EXPECT_LE(most, 2);
+}
+// What others keep from a cloud is of its own suns' light: a sun that is told to leave both of them out, and lights a third, has no part in it.
+TEST(AirGpu, ASunOfOthersChangesNothingInAShadedCloud) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .45f, s.cloud.floor = -.55f, s.amount = 40;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45, s.sun_at = {.8, 0, .6}, s.sun = {1, .9f, .8f}, s.overhead = {.05f, .08f, .15f};
+  const D3 way{.8, 0, .6}, up{-.6, 0, .8};
+  s.again = {9. * way + 1.1 * up};  // it lies half in its shade
+  s.lamps = 1, s.another = true, s.its_lamps = 2;
+  std::vector<std::vector<std::uint8_t>> got;
+  for (const float strength : {0.f, .3f, 1.f, 20.f}) {  // of the other sun, which is the brighter one at last
+    s.more_suns = {{{-.6, 0, .8}, strength}};
+    ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, got.emplace_back()));
+  }
+  const auto mean = [](const std::vector<std::uint8_t>& of) { return std::accumulate(of.begin(), of.end(), 0.) / double(of.size()); };
+  for (std::size_t k = 1; k < got.size(); ++k) {
+    int most = 0;
+    for (std::size_t i = 0; i < got[0].size(); ++i) most = std::max(most, std::abs(int(got[k][i]) - int(got[0][i])));
+    std::printf("[air] a cloud in half a shade, and a sun that is not its own: %d codes apart at most, %.3f and %.3f on the mean\n", most, mean(got[0]), mean(got[k]));
+    EXPECT_LE(most, k == 3 ? 2 : 1);  // its light is told in shares of the brightest's
+  }
+}
+// However many clouds may show in one place, those behind them are there.
+TEST(AirGpu, ManyCloudsBeforeOneTakeNothingAwayFromIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  CloudShot s;
+  s.cloud.balls = {{{0, 0, .1f}, 1}, {{-1.15f, .1f, -.1f}, .75f}, {{1.1f, -.1f, -.05f}, .8f}, {{.35f, -.3f, .75f}, .7f}};
+  s.cloud.billow = .45f, s.cloud.floor = -.55f, s.amount = 40;
+  s.eye = {0, -9, .3}, s.look = {0, 0, .2}, s.fov = .45, s.sun_at = {.6, 0, .8}, s.sun = {1, .9f, .8f}, s.overhead = {.1f, .15f, .3f};
+  std::vector<std::uint8_t> alone, crowd;
+  ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, alone));
+  s.size = .004;
+  for (int k = 0; k < 150; ++k) s.again.push_back({0, -6 - .01 * k, .2});  // a speck on the middle of the picture
+  ASSERT_NO_FATAL_FAILURE(draw(describe(s), {.width = s.width, .height = s.height}, crowd));
+  std::size_t off = 0;
+  for (std::size_t i = 0; i < alone.size(); i += 4) off += std::max({std::abs(int(alone[i]) - int(crowd[i])), std::abs(int(alone[i + 1]) - int(crowd[i + 1])), std::abs(int(alone[i + 2]) - int(crowd[i + 2]))}) > 3;
+  std::printf("[air] a cloud behind 150 specks: %zu pixels are others\n", off);
+  EXPECT_LE(off, 12u);
 }
 // Lines of sight that go through two clouds' grids look at each past its own: there is nothing, though its heads be higher than room for them.
 TEST(AirGpu, ACloudIsTheSameWhereAnothersGridGoesOn) {

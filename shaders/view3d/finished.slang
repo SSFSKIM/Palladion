@@ -3,7 +3,7 @@
 //
 // The includer has `uint shownLook()`, a view transform's number as the composite has it, 1 its own curve, its tables as
 // ocioTableAt, `float exposureOfLook()`, the finish's exposure, and `float peakOfLook()`, the brightest that the display shows,
-// in multiples of white.
+// in multiples of white. And `bool bareLight()`, whether the view leaves the air out: its samples keep how near they are in C's place then.
 #pragma once
 #include "palladion/light_colour.slang"
 #include "views.slang"
@@ -21,7 +21,7 @@ float3 toneMap(float3 x) {  // regions/compose_step.slang's
 // A sample's four words: O.r O.g, O.b W, S.r S.g, S.b C.
 Parts partsOfWords(uint4 w) {
     const float2 last = unpackHalf2(w.w);
-    return placeWith(float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), last.x), last.y);
+    return placeWith(float4(unpackHalf2(w.x), unpackHalf2(w.y)), float3(unpackHalf2(w.z), last.x), bareLight() ? 0.0 : last.y);
 }
 
 // A pixel's as one, from what the view's two textures have of it: the fourth of `s` is -C where a sample keeps one (resolve_pixel.slang).

@@ -53,7 +53,11 @@
 //   - Copies that are read softly are a little farther from the long exposure than at eight steps, most at the edges of what moves
 //     before or behind them (1.8 of 255 for 1.7, with overlays 2.3 for 1.9).
 //   - The shadows of copies that move are where the parabola through their places at the three steps has them, as the copies are.
-//   - Cards read as pictures, lines in space and cards drawn from their paths have no such view: their frames are drawn as without it.
+//   - Cards read as pictures and cards drawn from their paths have no such view, and what is walked through, a cloud or a shader's space, is walked
+//     through at each step: their frames are drawn as without it.
+//
+// Lines in space are in no view, and nor is the air: the light of a view of a frame with something in its air is as it leaves things, with how near those are
+// beside it. Both are laid over what is looked up, against what stands at a pixel at each moment (solids.h, lines_tiles.h, air_over.h), over one view as over two.
 //
 // A frame that has no such view is drawn from two, or at every step, and says why (scene::FrameDescription::not_one).
 //
@@ -142,12 +146,13 @@ struct ShutterData {
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'
 /// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
-/// engine.shutter has them; and the two views' engine.shutter.glass, or none.
+/// engine.shutter has them; the two views' engine.shutter.glass, or none; and engine.lines.drawn for each kind of lines
+/// that the frame has (lines_tiles.h), which are in no view. engine.shutter draws no frame that has lines.
 /// Known: the light of a surface is its mean over the shutter and goes with it (rays/shadows). Where something passes under a
 /// shadow that stands still, the shadow's edge is drawn out by as much as the thing moves, where the steps have it sharp: at 180
 /// degrees by half of its way from one frame to the next, 16 px at 1080p for what crosses the picture in two seconds.
 inline constexpr const char *kShutterNeed = "engine.shutter.need", *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass",
-                                  *kShutterMaterialGlass = "engine.shutter.glass.materials", *kShutterLined = "engine.shutter.lookup.lined";
+                                  *kShutterMaterialGlass = "engine.shutter.glass.materials";
 inline constexpr char kGlassForm[] = "shutter_glass.v1";
 enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };
 enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, ViewGlass, ViewLists, ViewKinds, ViewQueue };  // kShutterForm's
@@ -186,9 +191,6 @@ std::uint32_t most_margin(std::uint32_t height);
 /// The four other kinds and engine.surfaces.under.wide; after register_shutter, register_surfaces and
 /// register_lit. The same options.
 void register_shutter_lookup(graph::Registry&, const ShutterOptions& = {});
-/// engine.shutter.lookup.lined, for a frame that has lines and a glow: engine.shutter.lookup, whose product holds the lines' pictures beside its own
-/// (loop::kLinedPicture). After that and loop::register_finish; view3d::register_glow_light calls it.
-void register_shutter_lined(graph::Registry&, const ShutterOptions& = {});
 /// Either node and engine.out.surface's linear plane, of 8 or 10 bits, in one form each: the tiles that need one read at a
 /// time and have no overlay are written as an encoder's samples at once. The samples are the chain's, to a code. After the nodes, with
 /// the same options, and the output kinds; without those kinds it adds nothing.
