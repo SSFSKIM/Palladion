@@ -401,7 +401,7 @@ def test_a_window_far_away(tmp_path):
         ends = np.tan(np.array([wide, high]) / 2)[:: 1 if across == wide else -1]
         x, y = np.meshgrid(*[(np.arange(400) + .5) / 200 * e - e for e in ends])  # places on it as if it stood a metre off
         much = 1 / (1 + x * x + y * y) ** 2
-        want = np.array([much[x < (1 - (k + .5) / 4) * .25 / .5].sum() / much.sum() for k in range(8)]) / math.pi
+        want = np.array([np.mean([much[x < (1 - (k + part) / 4) * .25 / .5].sum() for part in (np.arange(16) + .5) / 16]) / much.sum() for k in range(8)]) / math.pi
         assert np.allclose(row, np.where(want > .0031308, encoded(np.maximum(want, 1e-9)), 12.92 * want), atol=.02), (across, row)
 
 
