@@ -13,7 +13,7 @@ import palladion.gpu.push;
 struct Push {
     LinesHead* head;
     LineQuick* quick;
-    uint* asked;       // regions/solids.h.slang's, of all who ask
+    SolidAsked* asked; // regions/solids.h.slang's, of all who ask
     LineLists* lists;
     uint* ends;
     uint* bases;
@@ -91,17 +91,13 @@ float4 quarters(uint flags, Box b, float d0, float v, float bend, float t0, floa
 }
 
 // Of the solid thing at a pixel in the shutter's eighths, at four of them: how near it is where the line is, `aside` of the pixel's middle.
-float4 solidAt(float4 near[2], uint4 lean[2], float4 time, float4x2 aside) {
+float4 solidAt(SolidMoments of, float4 time, float4x2 aside) {
     const uint4 m = uint4(clamp(8.0 * time, 0.0, 7.0));
     float4 to;
     [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
-        const uint k = m[q];
-        float4 of = near[0];
-        uint4 leans = lean[0];
-        if (k >= 4u) of = near[1], leans = lean[1];
-        const float2 two = (k & 2u) != 0u ? of.zw : of.xy;
-        const uint2 ways = (k & 2u) != 0u ? leans.zw : leans.xy;
-        to[q] = ((k & 1u) != 0u ? two.y : two.x) * clamp(1.0 + dot(unpackHalf2((k & 1u) != 0u ? ways.y : ways.x), aside[q]), 0.5, 2.0);
+        const uint k = m[q] / 4u, i = m[q] % 4u;
+        const float4 near = k == 0u ? of.near[0] : of.near[1], right = k == 0u ? of.right[0] : of.right[1], down = k == 0u ? of.down[0] : of.down[1];
+        to[q] = solidBeside(near[i], float2(right[i], down[i]), aside[q]);
     }
     return to;
 }
@@ -123,7 +119,8 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
     const uint2 list = listOf(g.ends, g.bases, g.lists->entriesRoom, tile);
     float3 light[4] = { float3(0.0), float3(0.0), float3(0.0), float3(0.0) };
     float4 open = float4(1.0), more = float4(0.0);
-    const uint asked = hasSolids(g.asked[tile]) ? g.asked[tile] : 0u, own_ = asked != 0u ? solidPlace(asked, pixel) : 0u;
+    const SolidAsked standing = g.asked[tile];
+    const uint asked = hasSolids(standing.word) ? standing.word : 0u, own_ = asked != 0u ? solidPlace(asked, pixel) : 0u;
     [loop] for (uint e = list.x; e < list.y; ++e) {
         const uint word = g.sorted[e];
         if ((word & own) == 0u) continue;
@@ -261,15 +258,14 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             const float4 fb_ = awayAt(a.w, b.w, goesAway, saturate(shareAt - seenFor.y * tb4), tb4, parallel_) * nearer.x - nearer.y;
             const float4 la = max(min(p.y, from + 0.125) - max(p.x, from), 1e-6), lb = max(min(p.y, from + 0.25) - max(p.x, from + 0.125), 1e-6);
             if ((word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u) {
-                float4* of = (float4*)(g.solid + own_);
-                const float4 near[2] = { loadAligned<16>(of), loadAligned<16>(of + 1) };
-                const uint4 lean[2] = { loadAligned<16>((uint4*)of + 2), loadAligned<16>((uint4*)of + 3) };
+                const SolidPixel at_ = { loadAligned<16>((uint4*)(g.solid + own_)), loadAligned<16>((uint4*)(g.solid + own_) + 1) };
+                const SolidMoments of = momentsOf(at_, standing);
                 // From the pixel to the line. One that is seen for a part of the shutter alone goes through all of its way in that.
                 const float2 n = normalize(lerp(opens.xy, shuts.xy, 0.5 * (p.x + p.y))), along_ = float2(n.y, -n.x) * clamp(slip, -r - 0.5, r + 0.5);
                 const float4 da = clamp(d0 + ta4 * (v + bend * (1.0 - ta4)), -r - 0.5, r + 0.5), db = clamp(d0 + tb4 * (v + bend * (1.0 - tb4)), -r - 0.5, r + 0.5);
                 float4x2 aside, asideB;
                 [ForceUnroll] for (uint q = 0; q < 4u; ++q) aside[q] = along_ - n * da[q], asideB[q] = along_ - n * db[q];
-                const float4 za = solidAt(near, lean, (from - 0.4375) * seenFor.x + 0.5, aside), zb = solidAt(near, lean, (from - 0.3125) * seenFor.x + 0.5, asideB);
+                const float4 za = solidAt(of, (from - 0.4375) * seenFor.x + 0.5, aside), zb = solidAt(of, (from - 0.3125) * seenFor.x + 0.5, asideB);
                 const float4 sees = (la * select(fa * za <= 1.00001, 1.0, 0.0) + lb * select(fb_ * zb <= 1.00001, 1.0, 0.0)) / (la + lb);
                 seen = max(max(sees.x, sees.y), max(sees.z, sees.w));
                 parts *= sees;

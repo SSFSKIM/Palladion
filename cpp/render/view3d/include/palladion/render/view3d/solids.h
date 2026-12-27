@@ -29,9 +29,10 @@ inline constexpr char kSolidTiles[] = "engine.solids.tiles", kSolids[] = "engine
 /// moves   how the views' things move, for engine.solids alone
 inline constexpr char kSolidTilesForm[] = "solid_tiles.v1";
 /// Of the tiles that a reader asked for alone, one after another; shaders/regions/solids.h.slang has the records and where a pixel's is.
-///   asked   words, one for each of the picture's tiles: what was asked for (ASKS_SOLID, ASKS_VEIL), and which place among the others the tile has
+///   asked   SolidAsked for each of the picture's tiles: what was asked for (ASKS_SOLID, ASKS_VEIL), which place among the others the tile has, and between
+///           which distances its pixels' lie
 ///   solid   SolidPixel: in the middle of each eighth of the shutter the solid thing that one of the pixel's places sees, by one over the distance that the
-///           thing's plane has in the pixel's middle, 0 where nothing is; and how that plane leans
+///           thing's plane has in the pixel's middle, 0 where nothing is; and how that plane leans. momentsOf reads it
 ///   veil    VeilPixel: in the middle of each quarter one over the distance of the nearest transparent thing, and how much comes through all there is. At the
 ///           layer's edge it is up to a pixel wider than the layer
 /// A frame that asks for more tiles than there was room for is drawn again.

@@ -119,7 +119,7 @@ struct LookupPush {  // cpp's solids.cpp
     uint flags;        // from bit 12 on for how many tiles there is room
     float4* spans;     // [view][tile of the views]
     SolidTile* tiles;  // [tile of the picture]
-    uint* asked;       // [tile of the picture]
+    SolidAsked* asked; // [tile of the picture]
     uint* reader;      // the same, of one of the readers
     uint* queue;       // the tiles that are asked for
     SolidPixel* solid;

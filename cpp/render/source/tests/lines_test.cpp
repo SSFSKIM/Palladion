@@ -598,17 +598,21 @@ struct Off {
 // ---- what engine.solids gives its readers (view3d/solids.h), written down as a frame is drawn
 struct Solids {
   struct Tile {
-    float least, most;
+    float least, most, farthest;
     U veiled;
     float lean;
   };
+  struct Asked {
+    U word;
+    float nearest, octaves;
+  };
   struct Pixel {
-    float near[8];
-    std::uint16_t lean[8][2];
+    std::uint16_t near[8];
+    std::uint8_t lean[8][2];
   };
   struct Veil { std::uint16_t of[4][2]; };
   std::vector<Tile> tiles;
-  std::vector<U> asked;
+  std::vector<Asked> asked;
   std::vector<Pixel> solid;  // of the tiles that are asked for, one after another
   std::vector<Veil> veil;
 };
@@ -995,21 +999,22 @@ TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
     for (U x = 0; x < W; ++x) {
       const U tile = y / 16 * across + x / 16;
       const auto& t = got->tiles[tile];
-      const std::size_t own = ((got->asked[tile] >> 2) - 1) * std::size_t(256) + y % 16 * 16 + x % 16;
-      ASSERT_TRUE((got->asked[tile] & 3) == 0 || own < got->solid.size());
-      if (x % 16 == 0 && y % 16 == 0) asked += got->asked[tile] != 0;
+      const std::size_t own = ((got->asked[tile].word >> 2) - 1) * std::size_t(256) + y % 16 * 16 + x % 16;
+      ASSERT_TRUE((got->asked[tile].word & 3) == 0 || own < got->solid.size());
+      if (x % 16 == 0 && y % 16 == 0) asked += got->asked[tile].word != 0;
       for (U m = 0; m < 8; ++m) {
         const U half = m & 1, place = (m >> 1 & 1) == 0 ? 3 * half : 1 + half;
         const double X = x + places[place][0], Y = y + places[place][1], when = (m + .5) / 8, want = deep(stands(X, Y, when, false).second, x + .5, y + .5, when);
         truth[tile] = {std::min(truth[tile][0], want), std::max(truth[tile][1], want)};
         outside += want < t.least - 1e-6 || want > t.most + 1e-6;
-        if (!(got->asked[tile] & 1) || !clear(X, Y, when, false)) continue;
-        const double is = got->solid[own].near[m];
+        if (!(got->asked[tile].word & 1) || !clear(X, Y, when, false)) continue;
+        const U code = got->solid[own].near[m];
+        const double is = code ? got->asked[tile].nearest * std::exp2(-double(got->asked[tile].octaves) * (65535. - code) / 65534) : 0;
         ++checked;
         if (std::fabs(is - want) > .01 * want + 1e-5 && (++wrong <= 5 || std::getenv("PLD_LINES_MANY"))) std::printf("  at %u,%u in eighth %u: %.4f for %.4f\n", x, y, m, is, want);
       }
       const auto half = [](std::uint16_t h) { return h == 0 ? 0. : std::ldexp(1 + (h & 1023) / 1024., (h >> 10) - 15); };  // none is negative
-      if (got->asked[tile] & 2)
+      if (got->asked[tile].word & 2)
         for (U q = 0; q < 4; ++q) {
           const double X = x + .5, Y = y + .5, when = (q + .5) / 4;  // whether glass lies before the solid thing is asked of both, so of both's edges
           if (!clear(X, Y, when, true) || !clear(X, Y, when, false)) continue;

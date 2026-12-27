@@ -34,8 +34,8 @@ struct SolidsPush {  // shutter.slang's, with SOLIDS
   Address spans = 0, tiles = 0, asked = 0, reader = 0, queue = 0, solid = 0, veil = 0;
 };
 static_assert(sizeof(SolidsPush) == regions::shaders::push::shutter_solids::g::size && sizeof(SolidsPush) <= gpu::kPushBytes);
-struct SolidTile { float least, most; U veiled; float lean; };
-constexpr Address kPixels = Address(kSolidTile) * kSolidTile, kSolidBytes = 64, kVeilBytes = 16;  // SolidPixel, VeilPixel
+struct SolidTile { float least, most, farthest; U veiled; float lean; };
+constexpr Address kPixels = Address(kSolidTile) * kSolidTile, kAskedBytes = 12, kSolidBytes = 32, kVeilBytes = 16;  // SolidAsked, SolidPixel, VeilPixel
 constexpr U kRoomAt = 12;  // of the flags, from there on for how many tiles there is room
 // A view's surfaces, behind the GivenRefs.
 struct SolidsRef {
@@ -221,7 +221,7 @@ Fragment plan(const NodeShape& node) {
   views_of(views);
   const auto fill = [](const char* name, SlotRef s) { return PassTemplate{name, gpu::PassKind::Fill, 0, Axis::None, {use(s, Write, gpu::kStageCopy)}, {}, {}}; };
   auto gather = compute("solids.gather", {use(asked, ReadWrite), use(queue, ReadWrite)}, {{"tiles", Cost::Fs::fs(1'000'000)}}, readers);
-  add(gather, {moves});
+  add(gather, {moves, SlotRef::input(Tiles, 0, SolidTilesOf)});
   for (U k = 0; k < readers; ++k) add(gather, {SlotRef::input(Readers, std::int32_t(k), 0)});
   auto pixels = compute("solids.pixels", {use(queue, Read, gpu::kStageCompute | gpu::kStageIndirect), use(SlotRef::output(graph::Port::Main, SolidsSolid), Write), use(SlotRef::output(graph::Port::Main, SolidsVeil), Write)},
                         {{"pixels", Cost::Fs::fs(300'000)}});
@@ -247,7 +247,7 @@ Sizes sizes(const SizeContext& c) {
 std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   const Address pixels = kPixels * room_of(c);
   const auto& scene = regions::FrameContext::from(c.frame).description->scene3;
-  return {{Address(4) * Size(c.frame).tiles, kSolidBytes * pixels, scene && has_layer(*scene) ? kVeilBytes * pixels : kVeilBytes}};
+  return {{kAskedBytes * Size(c.frame).tiles, kSolidBytes * pixels, scene && has_layer(*scene) ? kVeilBytes * pixels : kVeilBytes}};
 }
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
@@ -283,6 +283,7 @@ void record(RecordContext& c) {
   p.asked = by.address(out(SolidsAsked)), p.queue = by.address(SlotRef::own(Queue));
   p.flags |= U(c.sizes.output_bytes[0][SolidsSolid] / (kPixels * kSolidBytes)) << kRoomAt;  // what an attempt was given
   if (pass == Gather) {
+    p.tiles = by.address(SlotRef::input(Tiles, 0, SolidTilesOf));
     for (U k = 0; k < node.inputs[Readers].size(); ++k) {
       p.reader = by.address(SlotRef::input(Readers, std::int32_t(k), 0));
       e->dispatch(c.pipelines[CsGather], &p, sizeof p, (size.tiles + 63) / 64);
@@ -302,7 +303,7 @@ void register_solids(Registry& r, std::vector<std::string> readers) {
   if (!r.form(kGlassForm)) throw std::logic_error("register_solids: after register_shutter_lookup");
   const auto bytes = [](const char* name, U record, const char* defined_by = "") { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, defined_by}; };
   require(r.add_form({kSolidTilesForm, {bytes("tiles", sizeof(SolidTile)), bytes("moves", 16)}, ""}, &error));
-  require(r.add_form({kSolidsForm, {bytes("asked", 4), bytes("solid", kSolidBytes, "asked"), bytes("veil", kVeilBytes, "asked")}, ""}, &error));
+  require(r.add_form({kSolidsForm, {bytes("asked", kAskedBytes), bytes("solid", kSolidBytes, "asked"), bytes("veil", kVeilBytes, "asked")}, ""}, &error));
   const auto param = [](const char* name, ParamType type) {
     ParamDecl p;
     p.name = name, p.type = type;

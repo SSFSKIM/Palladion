@@ -78,25 +78,25 @@ bool seenBy(SolidsRef* r, int2 p, uint sample, out uint2 k, out uint2 s) {
     return false;
 }
 // What a place of a view sees, and how near that is then, in the middle of the pixel that looks there; and how it leans (SolidPixel).
-struct Stands { float near; uint lean; };
+struct Stands { float near; float2 lean; };
 Stands standsAt(uint v, float2 at, float2 middle, float t) {
     const int2 p = clamped(at).xy;
     SolidsRef* r = solidsRef(v);
     uint2 k, s;
-    if (!seenBy(r, p, placeNear(at), k, s)) return { 0.0, 0u };
+    if (!seenBy(r, p, placeNear(at), k, s)) return { 0.0, float2(0.0) };
     const Plane its = planeOf(r, p, k, s);
     const float near = its.at(middle);
     const float2 lean = clamp(its.slope / near, -0.5, 0.5);
     const uint draw = surfaces::drawIn(g.chunks, s.y);
-    return { isCopy(draw) ? near : nearThen(v, draw, middle, near, past(g.views[v], t)), packHalf2(lean.x, lean.y) };
+    return { isCopy(draw) ? near : nearThen(v, draw, middle, near, past(g.views[v], t)), lean };
 }
 
-groupshared uint sharedLeast, sharedMost, sharedLean;
+groupshared uint sharedLeast, sharedMost, sharedLean, sharedFarthest;
 // Of a tile of a view, the least and the most of what it holds, at both ends of the shutter, and how much it leans.
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csSpans(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID, uint i : SV_GroupIndex) {
-    if (i == 0u) sharedLeast = asuint(1e30), sharedMost = 0u, sharedLean = 0u;
+    if (i == 0u) sharedLeast = asuint(1e30), sharedMost = 0u, sharedLean = 0u, sharedFarthest = asuint(1e30);
     GroupMemoryBarrierWithGroupSync();
     const uint v = gid.z, tile = gid.y * g.p->tiles.x + gid.x;
     const bool is = all(gid.xy < g.p->tiles) && v < g.p->views, drawn = is && (v == 0u || (g.kinds[tile] & kSecond) != 0u);
@@ -130,11 +130,12 @@ void csSpans(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID, uint i : SV
             }
         }
         InterlockedMin(sharedLeast, asuint(seen == 15u ? all_.x : 0.0));
+        InterlockedMin(sharedFarthest, asuint(all_.x));
         InterlockedMax(sharedMost, asuint(all_.y));
         InterlockedMax(sharedLean, asuint(lean));
     }
     GroupMemoryBarrierWithGroupSync();
-    if (is && i == 0u) g.spans[v * tileCount() + tile] = float4(asfloat(sharedLeast), asfloat(sharedMost), asfloat(sharedLean), 0.0);
+    if (is && i == 0u) g.spans[v * tileCount() + tile] = float4(asfloat(sharedLeast), asfloat(sharedMost), asfloat(sharedLean), asfloat(sharedFarthest));
 }
 // Of a tile of the picture, over all the tiles of the views where its pixels may look.
 [shader("compute")]
@@ -145,7 +146,7 @@ void csReach(uint3 id : SV_DispatchThreadID) {
     const uint2 own = id.xy + g.p->margin / kTile;
     const uint tile = own.y * tiles.x + own.x, word = g.kinds[tile];
     const bool one = (word & (kOne | kHeld)) != 0u;
-    float3 all_ = float3(1e30, 0.0, 0.0);
+    float4 all_ = float4(1e30, 0.0, 0.0, 1e30);
     [loop] for (uint v = 0; v < (one ? 1u : g.p->views); ++v) {
         const ViewRef r = g.views[v];
         const List reach = g.lists[slotOf(v, 0, 1, tile)];
@@ -161,12 +162,12 @@ void csReach(uint3 id : SV_DispatchThreadID) {
                 [loop] for (int y = lo.y; y <= hi.y; ++y)
                     [loop] for (int x = lo.x; x <= hi.x; ++x) {
                         const float4 span = g.spans[v * tileCount() + uint(y) * tiles.x + uint(x)];
-                        all_ = float3(min(all_.x, span.x), max(all_.yz, span.yz));
+                        all_ = float4(min(all_.x, span.x), max(all_.yz, span.yz), min(all_.w, span.w));
                     }
             }
         }
     }
-    const SolidTile to = { all_.x < 1e29 ? all_.x * 0.999 : 0.0, all_.y * 1.001, (g.p->flags & LAYERED) != 0u && (word & kSees) != 0u ? 1u : 0u, all_.z };
+    const SolidTile to = { all_.x < 1e29 ? all_.x * 0.999 : 0.0, all_.y * 1.001, min(all_.w * 0.999, all_.y * 1.001), (g.p->flags & LAYERED) != 0u && (word & kSees) != 0u ? 1u : 0u, all_.z };
     g.tiles[id.y * picture.x + id.x] = to;
 }
 
@@ -182,25 +183,30 @@ void csGather(uint3 id : SV_DispatchThreadID) {
     const uint more = g.reader[id.x];
     if (more == 0u) return;
     uint had, n;
-    InterlockedOr(g.asked[id.x], more, had);
+    InterlockedOr(g.asked[id.x].word, more, had);
     if (had != 0u) return;
     InterlockedAdd(g.queue[0], 1u, n);
     if (n >= roomFor()) return;
     g.queue[4u + n] = id.x;
-    InterlockedOr(g.asked[id.x], (n + 1u) << 2u);
+    InterlockedOr(g.asked[id.x].word, (n + 1u) << 2u);
+    const SolidTile tile = g.tiles[id.x];
+    g.asked[id.x].nearest = max(tile.most, 1e-20);
+    g.asked[id.x].octaves = log2(max(tile.most, 1e-20) / clamp(tile.farthest, 1e-20, max(tile.most, 1e-20)));
 }
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csSolids(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     const uint2 size = g.p->size - 2u * g.p->margin;
     if (gid.x >= roomFor()) return;
-    const uint across = (size.x + kSolidTile - 1u) / kSolidTile, own = g.queue[4u + gid.x], asked = g.asked[own];
+    const uint across = (size.x + kSolidTile - 1u) / kSolidTile, own = g.queue[4u + gid.x];
+    const SolidAsked its = g.asked[own];
+    const uint asked = its.word;
     const uint2 out = uint2(own % across, own / across) * kSolidTile + lid.xy;
     if (any(out >= size)) return;
     const uint2 xy = out + g.p->margin;
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile, word = g.kinds[tile];
     const bool still = (word & 0xffffu) == 0u, one = onlyFirst(tile);
-    SolidPixel solid;
+    SolidPixel solid = { uint4(0u), uint4(0u) };
     VeilPixel veil;
     Starts starts;
     [loop] for (uint m = 0; m < 8u; ++m) {
@@ -218,10 +224,10 @@ void csSolids(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
                 on = at - f * motionAt<0>(r, on);
             } else if (!still) on = place<0, false>(v, tile, at, t, starts.own, starts.solid, starts.here, from).at;
             const Stands it = standsAt(from, on, on - offset + 0.5, t);
-            solid.near[m / 4u][m % 4u] = it.near, solid.lean[m / 4u][m % 4u] = it.lean;
+            solid.near[m / 2u] |= nearCode(it.near, its) << 16u * (m % 2u), solid.lean[m / 2u] |= (leanCode(it.lean.x) | leanCode(it.lean.y) << 8u) << 16u * (m % 2u);
         }
         if (half == 0u) continue;
-        float2 its = float2(0.0, 1.0);
+        float2 layer = float2(0.0, 1.0);
         if ((asked & ASKS_VEIL) != 0u && (word & kSees) != 0u) {
             const float2 middle = float2(xy) + 0.5;
             const float when = (float(q) + 0.5) / 4.0;
@@ -239,14 +245,14 @@ void csSolids(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
                 const float2 depth = from == 0u ? g.p->depth.xy : g.p->depth.zw;
                 const float raster = depthOf(near.x, g.p->range[from]);
                 const float far = (raster - depth.x) / depth.y;  // one over the distance, or that
-                its.x = (g.flags & PARALLEL) != 0u ? 1.0 / max(far, 1e-6) : max(far, 0.0);
-                if (near.y != 0.0) its.x = nearThen(from, drawOf(near.y), float2(p.xy) + 0.5, its.x, past(o, when));
+                layer.x = (g.flags & PARALLEL) != 0u ? 1.0 / max(far, 1e-6) : max(far, 0.0);
+                if (near.y != 0.0) layer.x = nearThen(from, drawOf(near.y), float2(p.xy) + 0.5, layer.x, past(o, when));
                 float4 display = float4(0);
                 if ((g.flags & DISPLAY_GLASS) != 0u) display = o.display.Load(p);
-                its.y = layerOf(o.glass.Load(p), display).through;
+                layer.y = layerOf(o.glass.Load(p), display).through;
             }
         }
-        veil.of[q] = packHalf2(its.x, its.y);
+        veil.of[q] = packHalf2(layer.x, layer.y);
     }
     const uint to = solidPlace(asked, lid.xy);
     if ((asked & ASKS_SOLID) != 0u) g.solid[to] = solid;
