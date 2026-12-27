@@ -41,6 +41,8 @@ SINKS, COMES_UP, BOWS_FIRST = .11, .5, .22
 #: How one gets ready to stand up: it breathes in and its shoulders come up as its hands press on its legs, and a foot is drawn back under it. When that begins and is there, in seconds before
 #: it leans; how high the shoulders and the chest come, in radians, and how far back and up the foot goes, in legs; and when that one stands beside the other again, after it has risen.
 READIES, PRESSES, DRAWN, HOME = (.50, .10), (.15, .045), (.13, .028), (.04, .42)
+#: How far before its joint a hand has a wrist that it goes round, as a share of the forearm.
+ABOVE_A_WRIST = .14
 #: How far a head turns on its neck, in radians, and how much of the tilt it takes back that it would have by turning on a body that leans.
 TURNS, LEVEL = 1.3, .8
 #: Which way a left elbow goes out in the chest's own ways, behind it and down; the other way, for an arm that goes along that; and how far across the arm the first is, at which the second begins to
@@ -846,6 +848,8 @@ class Figure:
         elif name in B:
             bone, p = name, B[name]["rest"][:3, 3]
         else:
+            if (joint := self._joint_of(side, what)) is not None:
+                return joint
             bone = c.body.get(what if side in ("left", "right") else name)
             bone = bone[-1][0] if isinstance(bone, list) else bone and c.side(bone, side or "left")
             if bone is None:
@@ -854,6 +858,31 @@ class Figure:
                 raise KeyError(f"{name!r} is no part of this figure: {_near(name, (*c.places, *c.limbs, *(k for k in c.body), *B))}")
             p = B[c.side(c.body["arm"], side) if what == "shoulder" and "arm" in c.body else bone]["rest"][:3, 3]  # a shoulder is where the arm begins
         return bone, np.asarray(p, float)
+
+    def _joint_of(self, side: str, what: str) -> tuple | None:
+        """A wrist or an ankle, an elbow or a knee, where the card names the limbs' bones: the bone that goes from there or to there, and where it is at rest: one's hand goes round the limb a
+        little before the hand of that, or right on the joint."""
+        body, B = self.card.body, self.rig.bones
+        for lower, end, last, first in (("forearm", "hand", "wrist", "elbow"), ("shin", "foot", "ankle", "knee")):
+            if what in (last, first) and side in ("left", "right") and lower in body and end in body and what not in body:
+                bone, tip = (self.card.side(body[k], side) for k in (lower, end))
+                a, b = (B[x]["rest"][:3, 3] for x in (bone, tip))
+                return bone, np.asarray(b + ABOVE_A_WRIST * (a - b) if what == last else a, float)
+        return None
+
+    def limb_round(self, name: str) -> tuple | None:
+        """Of a part that a hand goes round, a wrist, a forearm, a knee: the bone, which way that goes at rest, out to its end, and all the bones that go with it; None of any other."""
+        if name in self._controls.limbs or name in self.card.places or name in self.card.limbs:
+            return None
+        bone, B = self.goes_with(name)[0], self.rig.bones
+        if bone not in self._in_limbs or name.endswith(" shoulder"):
+            return None
+        if (end := next((e for a, b in (("arm", "forearm"), ("forearm", "hand"), ("leg", "shin"), ("shin", "foot")) if a in self.card.body and b in self.card.body for s in SIDES if self.card.side(self.card.body[a], s) == bone for e in [self.card.side(self.card.body[b], s)]), None)) is None:
+            return None
+        way, whole = B[end]["rest"][:3, 3] - B[bone]["rest"][:3, 3], {bone}
+        while more := {n for n, b in B.items() if b["parent"] in whole} - whole:
+            whole |= more
+        return bone, np.asarray(way, float) / np.linalg.norm(way), whole
 
     @functools.cached_property
     def _in_limbs(self) -> set:
@@ -866,7 +895,14 @@ class Figure:
 
     def own_part(self, name: str) -> bool:
         """Whether a part of it is one to which a limb can go without going after itself: of the body before that, or another hand."""
-        return name in self._controls.hands or bool(bone := self.goes_with(name)[0]) and bone not in self._in_limbs
+        return name in self._controls.hands or self.by_its_hand(name) is not None or bool(bone := self.goes_with(name)[0]) and bone not in self._in_limbs
+
+    def by_its_hand(self, name: str) -> tuple | None:
+        """Of a wrist of its own, the hand that it goes with, and how far it is from there at rest: where a hand has come to is known as the other one goes for it."""
+        side, _, what = name.rpartition(" ")
+        if what != "wrist" or f"{side} hand" not in self._controls.hands:
+            return None
+        return f"{side} hand", self.goes_with(name)[1] - self.goes_with(f"{side} hand")[1]
 
     @staticmethod
     def _in_other(g, values, n, ended) -> tuple | None:
