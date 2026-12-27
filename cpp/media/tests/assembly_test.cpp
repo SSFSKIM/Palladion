@@ -374,6 +374,26 @@ TEST_F(Assembly, ADecodedSoundIsReadInPlace) {
     EXPECT_FALSE(decodeSound(at("gone.wav"), at("x.wav"), &error));
 }
 
+// A stem that is there twice reads its file once, and its loudness goes straight from one level to the next.
+TEST_F(Assembly, AStemFollowsItsLevels) {
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                   "aevalsrc=0.5:s=48000:d=2", "-c:a", "pcm_f32le", at("dc.wav")});
+    ASSERT_EQ(r.status, 0) << r.err;
+    Stem s = stem(at("dc.wav"), 0), again = stem(at("dc.wav"), 2 * kS);
+    s.levels = {{kS / 2, 1}, {kS, 0.25}, {3 * kS / 2, 0.25}};
+    s.effect = again.effect = true;  // at the gain they have
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({s, again}, 4 * kS, {}, &m, &error)) << error;
+    const auto near = [&](double seconds, double want) { EXPECT_NEAR(m.samples[size_t(seconds * 48000)], 0.5 * want, 2e-3) << seconds; };
+    again.passage = {{0, 0}, {kS, 1}}, again.levels = {{0, 0.5}};
+    Mix rising;
+    ASSERT_TRUE(mix({again}, 4 * kS, {}, &rising, &error)) << error;
+    EXPECT_NEAR(rising.samples[size_t(2.5 * 48000)], 0.5 * 0.25, 2e-3);
+    EXPECT_NEAR(rising.samples[size_t(3.5 * 48000)], 0.5 * 0.5, 2e-3);
+    near(0.2, 1), near(0.5, 1), near(0.75, 0.625), near(1, 0.25), near(1.25, 0.25), near(1.9, 0.25), near(2.5, 1);
+}
+
 TEST_F(Assembly, TheMixIsTheSumAtOneGain) {
     const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
                                                    "sine=f=440:r=48000:d=2", "-ac", "2", "-c:a", "pcm_f32le", at("t.wav")});

@@ -43,13 +43,24 @@ std::shared_ptr<const OnScreen::Frame> OnScreen::frame(std::int64_t frame) const
   const EvaluatedScene& scene = *out->now.scene;
   if (e.camera >= 0) out->frame = scene.nodes[std::size_t(e.camera)].world;
   for (const LayerPrep& l : e.layers) {
-    const std::array<double, 7> at = e.seen(l.node, StepScene(const_cast<EvaluatedScene&>(scene)));  // which only reads it
+    const std::array<double, 10> at = e.seen(l.node, kNone, StepScene(const_cast<EvaluatedScene&>(scene)));  // which only reads it
     const std::optional<std::uint32_t> choice = e.choice_of(std::uint32_t(&l - e.layers.data()), scene.nodes[l.node]);
     std::optional<Flat>& flat = out->layers.emplace_back();
     if (!choice || !std::isfinite(at[0] + at[1] + at[2] + at[3] + at[4] + at[5])) continue;
     flat.emplace();
     if (*choice == 0) continue;
     std::copy_n(at.begin(), 6, flat->map.begin());
+    if (at[7] != 0 || at[8] != 0 || at[9] != 1) {  // it leans to the picture: it goes as it does at its anchor
+      const auto& p = l.entries[*choice - 1].anchor;
+      const double w = at[7] * p[0] + at[8] * p[1] + at[9];
+      if (!(w > 0)) {
+        flat.reset();
+        continue;
+      }
+      const double x = (at[0] * p[0] + at[2] * p[1] + at[4]) / w, y = (at[1] * p[0] + at[3] * p[1] + at[5]) / w;
+      const double a = (at[0] - x * at[7]) / w, b = (at[1] - y * at[7]) / w, c = (at[2] - x * at[8]) / w, d = (at[3] - y * at[8]) / w;
+      flat->map = {a, b, c, d, x - a * p[0] - c * p[1], y - b * p[0] - d * p[1]};
+    }
     if (e.view_group != kWorldFrame) flat->map = after(flat->map, affine2(inverse(scene.nodes[e.view_group].world)));  // from the layout's coordinates
     if (l.entries[*choice - 1].stands != schema::Stands::World) continue;
     flat->ahead = at[6];
@@ -68,7 +79,7 @@ namespace {
 /// The ray at (x, y) of the picture, in the world.
 std::pair<Vec3, Vec3> ray(const Eye& eye, const Mat4& frame, double x, double y) {
   const double k = eye.flat ? 1 / eye.lens : kFar / eye.lens;
-  const Vec3 to = through(frame, {x * k, y * k, -kFar});
+  const Vec3 to = through(frame, {(x - eye.shift[0]) * k, (y - eye.shift[1]) * k, -kFar});
   return {eye.from(to), to};
 }
 }  // namespace

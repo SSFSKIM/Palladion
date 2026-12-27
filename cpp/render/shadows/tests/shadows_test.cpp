@@ -29,6 +29,25 @@ TEST(Shadows, OnlyAFrameWithALampAndASurfaceThatCastHasAny) {
   EXPECT_EQ(view3d::shares_where(*d->scene3), (std::array<U, 2>{0x00020100u, 0x00000403u}));
 }
 
+// A ball, or a ninth lamp; and one that is out counts as one that burns.
+TEST(Shadows, ManyLampsAreAskedByTheScenesLampsAndNotByThoseThatBurn) {
+  const Box thing{{0, 0, 1}, {.1f, .1f, .1f}};
+  if (!view3d::kManyDrawn) GTEST_SKIP() << "a Mac asks lamps by nodes of three";
+  const auto many = [&](std::vector<scene::Lamp> lamps) { return view3d::many_lamps(*above({box(thing)}, lamps)->scene3); };
+  auto out = ball({0, 0, 2}, .1f);
+  out.value.values = {{}};
+  std::vector<scene::Lamp> eight(8, sun({0, 0, 1}, .01f));
+  EXPECT_FALSE(many({sun({0, 0, 1}, .01f), panel(2, 1, 1)}));
+  EXPECT_FALSE(many(eight));
+  EXPECT_FALSE(many({out}));  // nothing burns, so nothing is asked
+  EXPECT_TRUE(many({ball({0, 0, 2}, .1f)}));
+  EXPECT_TRUE(many({sun({0, 0, 1}, .01f), out}));
+  auto dark = eight[0];
+  dark.value.values = {{}};
+  eight.push_back(dark);
+  EXPECT_TRUE(many(eight));
+}
+
 TEST(Shadows, ALampsRecordIsWhereItsLightComesFrom) {
   const CastLamp s = cast_lamp(sun({3, 0, 4}, .02f), 0);
   EXPECT_EQ(s.kind, 0u);

@@ -37,13 +37,13 @@ _SHARE, _DISTANCE, _PLACE, _ROW = 0, 1, 2, 5  # the parameters that stand for wh
 
 
 def flows_in(thing) -> bool:
-    """Whether what flows is of the 3D scene: it holds a surface."""
-    from palladion.core import Surface
+    """Whether what flows is of the 3D scene: it holds a surface, or a line in space."""
+    from palladion.core import Lines, Surface
 
     stack = [m.node for m in thing.get_family() if m.node is not None]
     while stack:
         n = stack.pop()
-        if isinstance(n, Surface):
+        if isinstance(n, (Lines, Surface)):
             return True
         stack.extend(n.children)
     return False

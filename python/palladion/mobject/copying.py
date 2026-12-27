@@ -216,7 +216,9 @@ def _name(memo: dict) -> None:
             if (edged := n.__dict__.get("edged")) is not None:
                 n.edged = edged.under(memo)
             if (lamp := n.__dict__.get("_palladion_lamp")) is not None:
-                n._palladion_lamp = memo.get(id(lamp), lamp)
+                n._palladion_lamp = new = memo.get(id(lamp), lamp)
+                if new is not lamp:
+                    new._lights_copies(memo)
             if (worn := n.__dict__.get("shader")) is not None and worn.lamps and not SHADOW[0]:  # its lamps that were copied with it
                 had = {id(a): b for a, b in n.__dict__.get("_palladion_lamps", ())}
                 now = [(a, had.get(id(a), a)) for a in worn.lamps]
@@ -263,12 +265,17 @@ def _copy_handle(handle, memo: dict):
     got = memo.get(id(handle))
     if got is not None:
         return got
+    if not SHADOW[0] and (frozen := getattr(handle, "_frozen", None)) is not None:  # what follows a formula is copied as it stands
+        new = memo[id(handle)] = frozen()
+        return new
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     _note_shared(handle, memo)
     new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
         if name in ("_members_view", "_cut_view"):  # no cached views
+            continue
+        if name == "_lent" and not SHADOW[0]:  # by a hand (`figures.holding`), which has the original
             continue
         if name == "_fill_said":  # by the timeline's statements of the original (`animate.fills`)
             continue
@@ -402,16 +409,14 @@ def own_values(handle, memo: dict, own: bool) -> list:
 
 
 def _alias(real, new, memo: dict):
-    from palladion.paint.node import lights
+    from palladion.paint.node import alike_below, parts_below
 
     memo[id(real)] = new
     if real.node is not None and new.node is not None:
         memo[id(real.node)] = new.node
-        if parts := lights(real.node):  # which what goes by its light reads
-            from palladion.three_d.emission import like
-
-            like(new.node, real.node)
-            memo.update(zip(map(id, parts), lights(new.node), strict=True))
+        if parts := parts_below(real.node):  # which what goes by its light reads
+            alike_below(new.node, real.node)
+            memo.update(zip(map(id, parts), parts_below(new.node), strict=True))
 
 
 def _share_declarations(family, memo: dict):
@@ -589,7 +594,7 @@ def rebind_reads(memo: dict) -> None:
     Internal shadows and compiler copies are not new authoring graphs.
     """
     from palladion import expr as X
-    from palladion.core.tables import Table, of_copies
+    from palladion.core.tables import Lines, Table, of_copies
     from palladion.expr.containers import PLAIN, expressions, mapped
 
     leaf = read_in_copy(memo)
@@ -598,6 +603,8 @@ def rebind_reads(memo: dict) -> None:
         if not (isinstance(obj, (Mobject, Node)) or hasattr(type(obj), "in_copy")) or id(obj) in seen or k == id(obj):
             continue
         seen.add(id(obj))
+        if isinstance(obj, Lines):  # what a line runs through is a formula in a table, which a line and its copy share
+            obj.table = obj.table.reading(leaf)
         for name in obj._FOLLOWS if isinstance(obj, Mobject) else ():  # copied with it after all, by the same `copy.deepcopy`
             vars(obj)[name] = memo.get(id(vars(obj)[name]), vars(obj)[name])
         for name, value in vars(obj).items():

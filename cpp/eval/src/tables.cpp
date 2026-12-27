@@ -12,7 +12,9 @@
 
 #include "palladion/eval/copies.h"
 #include "palladion/eval/fields.h"
+#include "palladion/eval/lines.h"
 #include "palladion/eval/scales.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/eval/time.h"
 
 namespace palladion::eval {
@@ -123,6 +125,17 @@ std::uint64_t check_columns(const Columns* columns, const Samples* samples, std:
     if (!fits(x.kind(), x.width()))
       bad(std::to_string(x.width()) + " wide, which a " + S::EnumNameColumnKind(x.kind()) + " is not");
     const bool constant = x.source() == S::ColumnSource::Constant, formula = x.source() == S::ColumnSource::Formula;
+    const bool made = x.source() == S::ColumnSource::Made;
+    if (made != (x.maker() != kNone)) bad(made ? "which is Made, and names no shader that makes it" : "which names a shader that makes it, and is not Made");
+    if (!made && (x.least() || x.greatest())) bad("which states what it lies between; only what a shader makes does");
+    if (made && (size_of(x.least()) != x.width() || size_of(x.greatest()) != x.width())) {
+      bad("which is Made, and states its least and its greatest in " + std::to_string(size_of(x.least())) + " and " + std::to_string(size_of(x.greatest())) + " numbers; each has " +
+          std::to_string(x.width()) + ", one a component");
+    } else if (made) {
+      for (std::uint32_t k = 0; k < x.width(); ++k)
+        if (const double low = x.least()->Get(k), high = x.greatest()->Get(k); !std::isfinite(float(low)) || !std::isfinite(float(high)) || !(low <= high))
+          bad("whose component " + std::to_string(k) + " lies between " + std::to_string(low) + " and " + std::to_string(high) + "; both are finite, and the first is not above the second");
+    }
     sampled += x.source() == S::ColumnSource::Sampled;
     if (constant != (x.data() != nullptr) || formula != (x.formula() != nullptr))
       bad("which is " + std::string(S::EnumNameColumnSource(x.source())) + " and has " +
@@ -175,6 +188,8 @@ bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (t->rows() == 0 || t->rows() > kMostRows)
       wrong("has " + std::to_string(t->rows()) + " rows; a table has 1 to 2^24");
     check_columns(t->columns(), t->samples(), t->sample_step(), wrong);
+    for (std::uint32_t c = 0; c < size_of(t->columns()); ++c)
+      if (t->columns()->Get(c)->source() == S::ColumnSource::Made) wrong("has " + column_name(*t->columns(), c) + ", made by a shader; those of a grid alone are so far");
   }
   return ok;
 }
@@ -222,6 +237,18 @@ GridTexture GridTexture::of(const std::array<std::uint32_t, 3>& count) {
   return t;
 }
 
+GridCopies GridCopies::of(const GridTexture& g) {
+  GridCopies c;
+  c.width = g.width, c.height = g.height;
+  const auto [x, y, z] = g.count;
+  const std::uint32_t most = std::max(x, y), levels = std::uint32_t(std::bit_width(most - 1));
+  if (z > 1 || !levels || most > GridTexture::kMost) return c;
+  const std::uint32_t end = along(most, levels) + 1;
+  const std::uint32_t width = x >= y ? std::max(x, end) : x + (x + 1) / 2, height = x >= y ? y + (y + 1) / 2 : std::max(y, end);
+  if (std::max(width, height) > GridTexture::kMost) return c;
+  return {levels, width, height};
+}
+
 float half_value(std::uint16_t h) {
   const std::uint32_t sign = std::uint32_t(h & 0x8000u) << 16, e = h >> 10 & 31u, f = h & 1023u;
   if (e == 0) return std::bit_cast<float>(sign | std::bit_cast<std::uint32_t>(float(f) * 0x1p-24f));
@@ -257,6 +284,10 @@ void each_field_problem(const S::SampledField& f, const Wrong& wrong) {
   for (std::uint32_t c = 0; c < size_of(f.columns()); ++c) {
     const S::Column& x = *f.columns()->Get(c);
     const auto bad = [&](const std::string& what) { wrong("has " + column_name(*f.columns(), c) + ", " + what); };
+    if (x.source() == S::ColumnSource::Made && axes > 2) bad("made by a shader; a grid of three axes has none yet");
+    if (x.source() == S::ColumnSource::Made && x.kind() == S::ColumnKind::Color) bad("a Color made by a shader; what a shader makes is a Number, a Light or a Whole");
+    if (x.source() == S::ColumnSource::Made && x.kind() == S::ColumnKind::Light && x.width() == 4 && size_of(x.least()) == 4 && x.least()->Get(3) < 0)
+      bad("a Light whose alpha may be below 0; it is mixed by it");
     if (x.source() == S::ColumnSource::Formula) bad("a formula, which a grid's columns are not: a surface or a shader works it out from the field");
     if (x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn)
       bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + "; a grid holds Numbers, Colors, Lights and Wholes");
@@ -289,6 +320,20 @@ bool check_fields(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::SampledField* f = n.kind_as_SampledField();
     if (!f) continue;
     each_field_problem(*f, wrong);
+    for (std::uint32_t c = 0; c < size_of(f->columns()); ++c) {
+      const S::Column& x = *f->columns()->Get(c);
+      if (x.source() != S::ColumnSource::Made || x.maker() == kNone || size_of(f->axes()) < 1 || size_of(f->axes()) > 2) continue;
+      const S::Shader* s = x.maker() < size_of(nodes) ? nodes->Get(x.maker())->kind_as_Shader() : nullptr;
+      const std::string is = "has " + column_name(*f->columns(), c) + ", made by " + named(*comp, x.maker());
+      const std::uint32_t across = f->axes()->Get(0)->count(), down = size_of(f->axes()) > 1 ? f->axes()->Get(1)->count() : 1;
+      static constexpr std::uint8_t kWidths[] = {1, 2, 4, 1, 2, 4};  // TexelFormat; past them whole numbers
+      if (!s || s->point() != S::ShaderPoint::DataTexel) wrong(is + ", which makes no texture; only a DataTexel Shader does");
+      else if (s->width() != across || s->height() != down)
+        wrong(is + ", a texture of " + std::to_string(s->width()) + " x " + std::to_string(s->height()) + "; the grid has " + std::to_string(across) + " x " + std::to_string(down) + " places");
+      else if (baked_shader(pkg, x.maker()) >= 0 &&  // its type alone says what a texel holds
+               (std::size_t(s->format()) >= std::size(kWidths) || kWidths[std::size_t(s->format())] != x.width()))
+        wrong(is + ", whose texels are " + S::EnumNameTexelFormat(s->format()) + "; the column is " + std::to_string(x.width()) + " numbers wide");
+    }
   }
   return ok;
 }
@@ -346,7 +391,11 @@ bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diag
       wrong(of, what + (scale ? "a row or a place of " + named(*comp, of) + ", which has colours by value" : "a colour of " + named(*comp, of) + ", which is no ColorScale"), n.op);
     else if ((f != nullptr) != (n.op == ExprOp::Field))
       wrong(of, what + (f ? "a row of " : "a place of ") + named(*comp, of) + ", which has " + (f ? "places" : "rows"));
-    else if (f && n.args.size() != size_of(f->axes()) + 1)
+    else if (f && n.args.size() == size_of(f->axes()) + 2 && size_of(f->axes()) <= 2) {
+      const std::uint32_t c = reads->Get(n.index)->column();
+      if (c < size_of(f->columns()) && f->columns()->Get(c)->source() != S::ColumnSource::Made)
+        wrong(of, what + "the mean of " + column_name(*f->columns(), c) + " of " + named(*comp, of) + ", whose numbers are given; only a column that a shader makes has its means so far");
+    } else if (f && n.args.size() != size_of(f->axes()) + 1)
       wrong(of, what + named(*comp, of) + " by " + std::to_string(n.args.size()) + " numbers; it takes one for each of its " +
                     std::to_string(size_of(f->axes())) + " axes, and the seconds along its samples");
   }
@@ -517,7 +566,7 @@ std::string field_data_problem(const S::SampledField& f, const PackageResources&
   const RowTable rows(f, resources);
   for (std::uint32_t c = 0; c < size_of(f.columns()); ++c) {
     const S::Column& x = *f.columns()->Get(c);
-    if (x.kind() != S::ColumnKind::Light || x.width() != 4) continue;
+    if (x.kind() != S::ColumnKind::Light || x.width() != 4 || x.source() == S::ColumnSource::Made) continue;
     for (std::uint32_t k = 0; k < (rows.sampled(c) ? rows.samples() : 1); ++k) {
       const RowTable::Numbers v = rows.sample(c, k);
       for (std::size_t p = 0; p < places(f); ++p)
@@ -947,7 +996,7 @@ std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph
   return out;
 }
 
-RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t copies) {
+RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint32_t user) {
   const auto& nodes = *comp.nodes();
   RowSources out;
   std::set<std::pair<std::uint32_t, std::uint32_t>> met;
@@ -966,13 +1015,24 @@ RowSources row_sources(const S::Composition& comp, const Graph& graph, std::uint
     if (c >= size_of(of.columns()) || !met.insert({t, c}).second) return;
     if (of.columns()->Get(c)->source() == S::ColumnSource::Formula) take(of.columns()->Get(c)->formula());
   };
-  const S::Copies& c = *nodes[copies]->kind_as_Copies();
-  table(c.table());
-  for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()}) column(c.table(), k);
-  std::vector<char> below(nodes.size(), 0);
-  for (std::uint32_t i = copies + 1; i < nodes.size(); ++i) {  // parents precede children
+  const S::Copies* copies = nodes[user]->kind_as_Copies();
+  if (copies) {
+    table(copies->table());
+    for (const std::uint32_t k : {copies->place(), copies->turn(), copies->size(), copies->shown(), copies->which()}) column(copies->table(), k);
+  } else {
+    const S::Lines* lines = nodes[user]->kind_as_Lines();
+    const std::uint32_t of = lines ? lines->table() : nodes[user]->kind_as_Density()->cloud()->table();
+    table(of);
+    const auto named = [&](const auto& columns) {
+      for (const std::uint32_t k : columns) column(of, k);
+    };
+    if (lines) named(line_columns(*lines));
+    else named(cloud_columns(*nodes[user]->kind_as_Density()->cloud()));
+  }
+  std::vector<char> below(copies ? nodes.size() : 0, 0);
+  for (std::uint32_t i = user + 1; i < below.size(); ++i) {  // parents precede children
     const std::int32_t up = nodes[i]->parent();
-    below[i] = up >= std::int32_t(copies) && (std::uint32_t(up) == copies || below[std::size_t(up)]);
+    below[i] = up >= std::int32_t(user) && (std::uint32_t(up) == user || below[std::size_t(up)]);
     if (!below[i]) continue;
     for (std::uint32_t k = 0; k < size_of(nodes[i]->properties()); ++k) {
       const S::Property& p = *nodes[i]->properties()->Get(k);
@@ -1036,6 +1096,22 @@ void RowTables::values(std::uint32_t node, std::uint32_t column, const Instant& 
   const std::size_t width = tables_.at(node).widths[column];
   for (std::uint32_t row = 0; row < tables_.at(node).rows->rows(); ++row)
     if (const auto to = out.subspan(row * width, width); !value(node, column, row, w, to)) std::ranges::fill(to, NAN);
+}
+
+void RowTables::each(std::uint32_t node, std::span<const std::uint32_t> columns, const Instant& at, const std::function<void(std::uint32_t, std::span<const double>)>& take) const {
+  Working w{at, {}, {}, {}};
+  const Held& t = tables_.at(node);
+  std::vector<double> values;
+  for (std::uint32_t row = 0; row < t.rows->rows(); ++row) {
+    values.clear();
+    bool there = true;
+    for (const std::uint32_t c : columns) {
+      const std::size_t first = values.size();
+      values.resize(first + t.widths[c]);
+      there = there && value(node, c, row, w, std::span(values).subspan(first));
+    }
+    if (there) take(row, values);
+  }
 }
 
 ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, const Instant& at) const {
@@ -1150,12 +1226,14 @@ RowAsk RowTables::placing(const S::Copies& c, std::uint32_t children) const {
   return out;
 }
 
-RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> columns) const {
+RowAsk RowTables::keeping(std::uint32_t table, std::span<const std::uint32_t> columns, std::uint32_t place) const {
   RowAsk out;
   out.table = table;
   std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;
   for (const std::uint32_t c : columns) wanted.push_back({table, c});
   out.plan = plan(wanted);
+  if (place != kNone && out.plan.values[out.plan.wanted[place]].of == RowPlan::Value::Of::Stored)
+    if (const auto& from = tables_.at(table).rows->origin(columns[place]); from != std::array<double, 3>{}) out.counted = place, out.origin = from;
   return out;
 }
 
@@ -1182,6 +1260,10 @@ void RowWorking::step(const RowTables::Instant& at) {
   for (const std::uint32_t v : plan.wanted) {
     const RowPlan::Value& x = plan.values[v];
     p.hash(x.of == RowPlan::Value::Of::Row ? made_.tables->rows_key(x.table, at) : made_.tables->key(x.table, x.column, w));
+    // Where a row is not there it has no value, of constants and of a formula too, whose keys do not say which there are.
+    const RowTable& rows = *made_.tables->table(x.table);
+    if (rows.ever_absent() && (x.of == RowPlan::Value::Of::Formula || (x.of == RowPlan::Value::Of::Stored && !rows.sampled(x.column))))
+      p.hash(rows.rows_key(w.moment(*made_.tables, x.table)));
   }
   keys_.push_back(p.done());
   for (const std::uint32_t t : made_.of) made_.moments.push_back(made_.tables->moment(t, at));
@@ -1208,6 +1290,7 @@ RowWork RowWorking::done() {
     whole.u32(p->children);
     for (const double x : p->origin) whole.f64(x);  // what its places are counted from
   }
+  if (made_.ask->counted != kNone) whole.u32(made_.ask->counted);  // whose key says from where
   for (std::uint32_t s = 0; s < made_.steps; ++s) whole.hash(keys_[s]);
   made_.hash = whole.done();
   return std::move(made_);

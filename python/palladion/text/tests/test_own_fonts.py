@@ -300,7 +300,7 @@ def test_the_file_is_an_input_of_the_build(beside, runtime, monkeypatch, capsys)
         wire = scene("fonts/Outfit.ttf").to_wire()
         client.stop(wait=10)  # a daemon keeps the files it was given
     run = runner.Runner(out=beside / "d", stem="scene", project=beside, blob_root=beside / "none")
-    monkeypatch.setattr("palladion.files.hand", lambda *_: None)
+    monkeypatch.setattr("palladion.files.hand", lambda *_, **__: None)
     (beside / "d").mkdir()
     assert run.build(wire, beside / "d/scene.pldn") is False
     [d] = run.report["jobs"][-1]["diagnostics"]

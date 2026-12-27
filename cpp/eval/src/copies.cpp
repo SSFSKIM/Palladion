@@ -10,6 +10,7 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
+#include "row_checks.h"
 
 namespace palladion::eval {
 
@@ -19,27 +20,6 @@ namespace {
 
 template <class V>
 std::uint32_t size_of(const V* v) { return v ? v->size() : 0; }
-
-std::string named(const S::Composition& comp, std::uint32_t node) {
-  const S::Node& n = *comp.nodes()->Get(node);
-  const std::string type = n.type_name() ? n.type_name()->str() : S::EnumNameNodeKind(n.kind_type());
-  return type + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(node) + ")";
-}
-
-/// f(node) of every node that `outputs` reach, each once.
-template <class F>
-void each_reached(const Graph& graph, std::span<const std::uint32_t> outputs, F&& f) {
-  std::vector<char> met(graph.nodes.size(), 0);
-  std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
-  while (!stack.empty()) {
-    const std::uint32_t x = stack.back();
-    stack.pop_back();
-    if (x >= graph.nodes.size() || met[x]) continue;
-    met[x] = 1;
-    f(graph.nodes[x]);
-    for (std::uint32_t o : graph.nodes[x].operands()) stack.push_back(o);
-  }
-}
 
 }  // namespace
 
@@ -66,7 +46,7 @@ std::vector<char> flat_copies(const S::Composition& comp) {
     out[i] = n.kind_as_Copies() != nullptr;
     if (const std::int32_t up = n.parent(); up >= 0 && up < std::int32_t(i))
       over[i] = comp.nodes()->Get(std::uint32_t(up))->kind_as_Copies() ? up : over[std::size_t(up)];
-    if (over[i] >= 0 && n.kind_as_Surface()) out[std::size_t(over[i])] = 0;
+    if (over[i] >= 0 && (n.kind_as_Surface() || n.kind_as_Lines())) out[std::size_t(over[i])] = 0;
   }
   return out;
 }
@@ -118,6 +98,10 @@ std::string not_its_own_2d(const S::Composition& comp, const S::Node& n, S::Prop
 
 }  // namespace
 
+std::array<std::uint32_t, kCloudColumns> cloud_columns(const S::CloudOf& c) {
+  return {c.place(), c.radius(), c.flat(), c.heads(), c.torn(), c.thin(), c.streaks(), c.came(), c.life(), c.rises(), c.spreads(), c.drawn()};
+}
+
 bool of_the_row(const Graph& graph, std::span<const std::uint32_t> outputs) {
   bool found = false;
   each_reached(graph, outputs, [&](const ExprNode& n) { found = found || (n.op == ExprOp::Column && n.a == kNone); });
@@ -148,16 +132,10 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
   const auto* nodes = comp ? comp->nodes() : nullptr;
   const std::uint32_t count = size_of(nodes);
   over.assign(count, -1);
-  bool ok = true, any = false;
-  const auto refuse = [&](const ir::DiagnosticCode& code, std::uint32_t node, const std::string& what) {
-    ir::Diagnostic& x = d.add(code, named(*comp, node) + " " + what);
-    x.node_id = nodes->Get(node)->id();
-    if (const auto* p = nodes->Get(node)->provenance()) {
-      if (p->file()) x.file = p->file()->str();
-      x.line = p->line();
-    }
-    ok = false;
-  };
+  if (!comp) return true;
+  bool any = false;
+  RowChecks check(*comp, graph, d);
+  const auto refuse = [&](const ir::DiagnosticCode& code, std::uint32_t node, const std::string& what) { check.refuse(code, node, what); };
   std::vector<std::uint32_t> children(count, 0);  // of a Copies: those that are content
   const std::vector<char> flat = comp ? flat_copies(*comp) : std::vector<char>{};
   for (std::uint32_t i = 0; i < count; ++i) {
@@ -171,34 +149,49 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
     any = any || n.kind_as_Copies();
     if (over[i] >= 0 && flat[std::size_t(over[i])]) {
       if (const auto [why, instead] = not_copied_2d(n); !why.empty())
-        refuse(ir::code("NOT_DRAWN_YET"), i, why + " below " + named(*comp, std::uint32_t(over[i])) + ", which cannot be copied yet" +
-                                                 (instead.empty() ? ": in 2D paths, text, equations and groups of them can, in 3D surfaces and groups of them" : "; " + instead));
+        refuse(ir::code("NOT_DRAWN_YET"), i, why + " below " + check.named(std::uint32_t(over[i])) + ", which cannot be copied yet" +
+                                                 (instead.empty() ? ": in 2D paths, text, equations and groups of them can, in 3D surfaces, lines in space and groups of them" : "; " + instead));
     } else if (over[i] >= 0) {
       const S::NodeKind k = n.kind_type();
       if (draws_2d(k))
-        refuse(ir::code("NOT_DRAWN_YET"), i, "is 2D and stands beside 3D surfaces below " + named(*comp, std::uint32_t(over[i])) +
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is 2D and stands beside what is of the 3D scene below " + check.named(std::uint32_t(over[i])) +
                                                  ", which cannot be copied together yet; give each a Copies of the same table");
-      else if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::Tracker && !is_definition(k))
-        refuse(ir::code("NOT_DRAWN_YET"), i, "is a " + std::string(S::EnumNameNodeKind(k)) + " below " + named(*comp, std::uint32_t(over[i])) +
-                                                 ", and only 3D surfaces and groups of them can be copied yet");
+      else if (k != S::NodeKind::Group && k != S::NodeKind::Surface && k != S::NodeKind::Lines && k != S::NodeKind::Tracker && !is_definition(k))
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is a " + std::string(S::EnumNameNodeKind(k)) + " below " + check.named(std::uint32_t(over[i])) +
+                                                 ", and only 3D surfaces, lines in space and groups of them can be copied yet");
       if (const S::Surface* f = n.kind_as_Surface(); f && f->source_as_ParametricSurface())
-        refuse(ir::code("NOT_DRAWN_YET"), i, "is a surface given by a formula below " + named(*comp, std::uint32_t(over[i])) +
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is a surface given by a formula below " + check.named(std::uint32_t(over[i])) +
                                                  ", and only meshes can be copied yet: solids, models, curves through points");
+    }
+    if (const S::Surface* f = n.kind_as_Surface(); over[i] >= 0 && f && f->source_as_SampledMesh())
+      refuse(ir::code("NOT_DRAWN_YET"), i, "is a mesh whose points are given over time below " + check.named(std::uint32_t(over[i])) +
+                                               ", and only meshes that keep their shape can be copied yet");
+    if (const S::Density* a = n.kind_as_Density(); a && a->cloud()) {
+      const S::CloudOf& c = *a->cloud();
+      const auto wrong = [&](const std::string& what) { refuse(ir::code("DENSITY_INVALID"), i, "is a Cloud that " + what); };
+      const S::Table* t = c.table() < count ? nodes->Get(c.table())->kind_as_Table() : nullptr;
+      if (!t) {
+        wrong("names node " + std::to_string(c.table()) + " as its table, which is no Table");
+        continue;
+      }
+      if (c.place() == kNone || c.radius() == kNone) wrong("has no column for where its balls are, or for how large");
+      if (t->rows() > kMostPuffs)
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is a Cloud of " + std::to_string(t->rows()) + " balls, and at most " + std::to_string(kMostPuffs) + " are drawn yet");
+      constexpr const char *one = "a Number 1 wide", *three = "a Number 3 wide";
+      const auto at = cloud_columns(c);
+      using K = S::ColumnKind;
+      std::vector<RowChecks::Wanted> wanted{{"place", at[0], {{K::Place, 3}}, "a Place 3 wide"}};
+      constexpr std::array names{"place", "radius", "flat", "heads", "torn", "thin", "streaks", "came", "life", "rises", "spreads", "drawn"};
+      for (std::size_t k = 1; k < at.size(); ++k) {
+        const std::uint32_t wide = k == 8 ? 4 : k == 7 || k == 9 || k == 10 ? 3 : 1;
+        wanted.push_back({names[k], at[k], {{K::Number, wide}}, wide == 4 ? "a Number 4 wide" : wide == 3 ? three : one});
+      }
+      check.columns(ir::code("DENSITY_INVALID"), i, c.table(), wanted);
     }
     const S::Copies* c = n.kind_as_Copies();
     if (!c) continue;
-    const S::Table* t = c->table() < count ? nodes->Get(c->table())->kind_as_Table() : nullptr;
-    if (!t) {
-      refuse(ir::code("COPIES_INVALID"), i, "names node " + std::to_string(c->table()) + " as its table, which is no Table");
-      continue;
-    }
+    if (!check.table_of(ir::code("COPIES_INVALID"), i, c->table())) continue;
     using K = S::ColumnKind;
-    struct Wanted {
-      const char* what;
-      std::uint32_t column;
-      std::vector<std::pair<K, std::uint32_t>> may;  // a kind and a width
-      const char* is;
-    };
     const bool two = flat[i];
     if (two) {
       std::int32_t card = std::int32_t(i);
@@ -209,27 +202,16 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
         refuse(ir::code("NOT_DRAWN_YET"), i, std::string("copies 2D nodes on ") + S::EnumNameEmbedding(e) + " content, a card or a curve in the 3D "
                                                  "scene, and they are only copied on the screen yet");
     }
-    using May = std::vector<std::pair<K, std::uint32_t>>;
-    const Wanted wanted[] = {{"place", c->place(), two ? May{{K::Place, 2}, {K::Place, 3}} : May{{K::Place, 3}}, two ? "a Place 2 or 3 wide" : "a Place 3 wide"},
+    using May = decltype(RowChecks::Wanted::may);
+    const RowChecks::Wanted wanted[] = {{"place", c->place(), two ? May{{K::Place, 2}, {K::Place, 3}} : May{{K::Place, 3}}, two ? "a Place 2 or 3 wide" : "a Place 3 wide"},
                              {"turn", c->turn(), two ? May{{K::Turn, 4}, {K::Number, 1}} : May{{K::Turn, 4}}, two ? "a Turn or a Number 1 wide" : "a Turn"},
                              {"size", c->size(), two ? May{{K::Number, 1}, {K::Number, 2}, {K::Number, 3}} : May{{K::Number, 1}, {K::Number, 3}},
                               two ? "a Number 1, 2 or 3 wide" : "a Number 1 or 3 wide"},
                              {"shown", c->shown(), {{K::Number, 1}, {K::Whole, 1}}, "a Number or a Whole 1 wide"},
                              {"which", c->which(), {{K::Number, 1}, {K::Whole, 1}}, "a Number or a Whole 1 wide"}};
-    for (const Wanted& w : wanted) {
-      if (w.column == kNone) continue;
-      if (w.column >= size_of(t->columns())) {
-        refuse(ir::code("COPIES_INVALID"), i, std::string("takes its ") + w.what + " from column " + std::to_string(w.column) + " of " +
-                                                  named(*comp, c->table()) + ", which has " + std::to_string(size_of(t->columns())));
-        continue;
-      }
-      const S::Column& x = *t->columns()->Get(w.column);
-      if (std::ranges::find(w.may, std::pair(x.kind(), std::uint32_t(x.width()))) == w.may.end())
-        refuse(ir::code("COPIES_INVALID"), i, std::string("takes its ") + w.what + " from the column \"" + (x.name() ? x.name()->str() : "") +
-                                                  "\", a " + S::EnumNameColumnKind(x.kind()) + " " + std::to_string(x.width()) + " wide, and it is " + w.is);
-    }
+    check.columns(ir::code("COPIES_INVALID"), i, c->table(), wanted);
   }
-  if (!any) return ok;
+  if (!any) return check.ok();
   for (std::uint32_t i = 0; i < count; ++i)
     if (const S::Copies* c = nodes->Get(i)->kind_as_Copies()) {
       if (children[i] == 0) refuse(ir::code("COPIES_INVALID"), i, "has nothing below it to copy");
@@ -245,8 +227,8 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       if (n.op != ExprOp::Column || n.a != kNone || n.index >= size_of(comp->column_reads())) return;
       const std::uint32_t of = comp->column_reads()->Get(n.index)->table();
       if (of != table)
-        refuse(ir::code("COPIES_INVALID"), i, "has a " + what + " of the row of " + (of < count ? named(*comp, of) : "node " + std::to_string(of)) +
-                                                  ", and what it stands in is copied for the rows of " + named(*comp, table));
+        refuse(ir::code("COPIES_INVALID"), i, "has a " + what + " of the row of " + (of < count ? check.named(of) : "node " + std::to_string(of)) +
+                                                  ", and what it stands in is copied for the rows of " + check.named(table));
     });
   };
   // A shader's value may be of the row where every surface that wears it is copied for that table's rows.
@@ -259,7 +241,7 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
     if (fresh) at->second = values_of_the_row(*comp, graph, f->shader());
     for (const std::uint32_t v : at->second) {
       if (over[i] < 0) {
-        refuse(ir::code("COPIES_INVALID"), v, "gives a shader's field a value of the row, and " + named(*comp, i) + " wears that shader without being a copy");
+        refuse(ir::code("COPIES_INVALID"), v, "gives a shader's field a value of the row, and " + check.named(i) + " wears that shader without being a copy");
         continue;
       }
       for (const S::Property* p : *nodes->Get(v)->properties()) {
@@ -314,18 +296,18 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       const std::uint32_t from = soft->source();
       const bool here = over[i] >= 0 && flat[std::size_t(over[i])], there = over[from] >= 0 && flat[std::size_t(over[from])];
       if ((here || there) && over[i] != over[from])
-        refuse(ir::code("NOT_DRAWN_YET"), i, "is painted by a picture of " + named(*comp, from) + ", and only one of the two is copied, or each for other rows" +
-                                                 (there && !here ? "; a picture of " + named(*comp, std::uint32_t(over[from])) + " shows all the copies" : std::string()));
+        refuse(ir::code("NOT_DRAWN_YET"), i, "is painted by a picture of " + check.named(from) + ", and only one of the two is copied, or each for other rows" +
+                                                 (there && !here ? "; a picture of " + check.named(std::uint32_t(over[from])) + " shows all the copies" : std::string()));
       else if (here)
         for (const auto& [node, property] : own)
           for (std::int32_t m = std::int32_t(node); m >= std::int32_t(from); m = up(std::uint32_t(m)))
             if (m == std::int32_t(from)) {
               refuse(ir::code("NOT_DRAWN_YET"), node, "has a " + std::string(S::EnumNamePropertyId(property)) + " that each copy has its own of, and " +
-                                                          named(*comp, i) + " is painted by a picture of it, which is one for all copies yet");
+                                                          check.named(i) + " is painted by a picture of it, which is one for all copies yet");
               break;
             }
     }
-  if (!ok) return false;
+  if (!check.ok()) return false;
   // What the GPU works out for every row has no form for a sampled function yet, however far back it is read. What is
   // copied in 2D is worked out on the processor, which has.
   for (std::uint32_t i = 0; i < count; ++i) {
@@ -346,42 +328,21 @@ bool check_copies(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostic
       if (node == i && !flat[std::size_t(over[i])])
         for (const S::Property* p : *nodes->Get(i)->properties())
           if (const S::ExprRef* e = p->value_as_ExprRef(); p->id() == property && e && e->outputs()) roots.emplace_back(e->outputs()->begin(), e->outputs()->end());
-    std::set<std::pair<std::uint32_t, std::uint32_t>> met;
-    bool sampled = false;
-    while (!roots.empty() || !columns.empty()) {
-      if (!columns.empty()) {
-        const auto at = columns.back();
-        columns.pop_back();
-        if (!met.insert(at).second) continue;
-        const S::Table* t = nodes->Get(at.first)->kind_as_Table();
-        const S::ExprRef* f = at.second < size_of(t->columns()) ? t->columns()->Get(at.second)->formula() : nullptr;
-        if (f && f->outputs()) roots.emplace_back(f->outputs()->begin(), f->outputs()->end());
-        continue;
-      }
-      const std::vector<std::uint32_t> from = std::move(roots.back());
-      roots.pop_back();
-      each_reached(graph, from, [&](const ExprNode& n) {
-        sampled = sampled || n.op == ExprOp::Sampled || n.op == ExprOp::Field;
-        if (n.op != ExprOp::Column) return;
-        const S::ColumnRead& r = *comp->column_reads()->Get(n.index);
-        if (r.component() != kRowItself && r.component() != kRowNumber) columns.push_back({r.table(), r.column()});
-      });
-    }
-    if (sampled)
+    if (check.sampled(std::move(columns), std::move(roots)))
       refuse(ir::code("NOT_DRAWN_YET"), i, "is of copies that a formula with a sampled function or a field places or colours; work its values out in "
                                                "the script, as a column of constants or samples");
   }
   for (std::uint32_t k = 0; k < size_of(comp->tracks()); ++k) {
     const S::Track& t = *comp->tracks()->Get(k);
     if (t.property() == S::PropertyId::LayerOpacity && t.node() < count && over[t.node()] >= 0 && flat[std::size_t(over[t.node()])])
-      refuse(ir::code("NOT_DRAWN_YET"), t.node(), "fades as one picture (LayerOpacity) below " + named(*comp, std::uint32_t(over[t.node()])) +
+      refuse(ir::code("NOT_DRAWN_YET"), t.node(), "fades as one picture (LayerOpacity) below " + check.named(std::uint32_t(over[t.node()])) +
                                                       ", which cannot be copied yet; an Opacity fades each of its draws, and all the copies together can fade as one");
     for (const auto& [node, property] : own)
       if (t.node() == node && t.property() == property)
         refuse(ir::code("NOT_DRAWN_YET"), node, "has a " + std::string(S::EnumNamePropertyId(property)) + " that each copy has its own of and an "
                                                     "animation of it; put the change into the column, which can be a formula of time and trackers");
   }
-  return ok;
+  return check.ok();
 }
 
 }  // namespace palladion::eval

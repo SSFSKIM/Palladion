@@ -59,6 +59,8 @@ CURVES = {
     "a function graph": lambda: P.FunctionGraph(lambda x: x**2 / 4, x_range=[-3, 3]),
     "a helix": lambda: P.Curve3D(lambda t: (np.cos(t), np.sin(t), t / 6), (0, 12)),
     "a curve of points": lambda: P.Curve3D(np.column_stack((np.cos(np.linspace(0, 5, 200)), np.sin(np.linspace(0, 5, 200)), np.linspace(0, 1, 200)))),
+    "a drawn helix": lambda: P.Curve3D(lambda t: (np.cos(t), np.sin(t), t / 6), (0, 12), stroke_width=3),
+    "a light through points": lambda: P.Curve3D([(0, 0, 0), (1, 0, 1), (2, 1, 1), (3, 1, 0)], smooth=False, emission=P.YELLOW),
     "points": lambda: [[0, 0], [1, 0], [2, 1], [3, 1]],
     "a turned and stretched path": lambda: P.Ellipse(3, 1.4).rotate(.7).shift(P.UP),
     "one in a group with a size": lambda: P.VGroup(P.Circle(1), P.Line(P.LEFT, P.RIGHT)).scale(1.7).shift(P.RIGHT)[0],
@@ -104,6 +106,13 @@ def test_in_space_they_stand_up(turn, film) -> None:
         assert ahead == pytest.approx(slope, abs=.02) and (up > .6).all()
     else:
         assert ahead == pytest.approx(np.array([[1, 0, 0]] * 5), abs=1e-4) and up == pytest.approx(1)
+
+
+def test_lines_in_space_flow_there_as_solids_do(film) -> None:
+    hill = P.Curve3D(lambda t: (t, 0, np.sin(t)), (0, 6), stroke_width=3)
+    f = P.Flow(P.Line3D((-.1, 0, 0), (.1, 0, 0), stroke_width=2), along=hill, count=5, speed=1)
+    got = film(scene(hill, f, wait=.5), **each(f))
+    assert not f._course.flat and np.nanmedian(speeds(got)) == pytest.approx(1, abs=1e-4)
 
 
 def test_a_knot_brings_them_round_as_they_were(film) -> None:

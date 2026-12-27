@@ -65,9 +65,11 @@ struct OwnTime {
   }
 };
 
+constexpr std::int64_t kBeforeAll = -(std::int64_t(1) << 50);  // some 18 days before a scene begins, in flicks
+
 }  // namespace
 
-Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int64_t unknown_read)
+Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int64_t unknown_read, std::span<const OpenedScene::View> views)
     : e_(e), frame_period_(e.grid.frame_start(1)), every_step_(every_step), ordered_(!e.ordered.empty()), times_(e) {
   if (carry && carry->on() && !every_step) {
     under_ = carry->under;
@@ -105,14 +107,27 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k) {
       if (!p.base[k].time) continue;
       bool time = true;
+      const bool view = p.footage && p.footage->view && k == std::size_t(P::SampleTime);
+      if (view && !p.footage->own_clock) time = false;
       if (node && node->properties())
         for (const S::Property* prop : *node->properties())
           if (std::size_t(prop->id()) == k)
             if (const auto* ref = prop->value_as_ExprRef())
               time = !ref->outputs() || timed(i * eval::kPropertyCount + k, {ref->outputs()->data(), ref->outputs()->size()});
       if (p.footage && p.footage->own_clock && k == std::size_t(P::SampleTime)) {  // its slot's: it moves while that lasts
-        const TimeChange moves{p.footage->from, p.footage->until};
-        keep(i * eval::kPropertyCount + k, {&moves, 1});
+        std::vector<TimeChange> moves;
+        const auto view = std::ranges::find(views, i, &OpenedScene::View::node);
+        if (!p.footage->view) moves.push_back({p.footage->from, p.footage->until});
+        else if (view != views.end())
+          for (const Change& c : view->scene->impl().varies->changes()) moves.push_back({c.first, c.last});
+        if (!p.footage->view || view == views.end() || !view->scene->impl().varies->always()) keep(i * eval::kPropertyCount + k, moves);
+      }
+      // A view's picture is another under another shutter, at whichever instant. What shows one at rest is so given a change
+      // that lies before every scene: it stands among what may change, in slots of a worker's own, and no frame waits on it.
+      if (view && !std::exchange(time, true)) keep(i * eval::kPropertyCount + k, {});
+      if (view && known.contains(i * eval::kPropertyCount + k) && own_at_.back() == *(own_at_.end() - 2)) {
+        own_times_.push_back({kBeforeAll, kBeforeAll});
+        own_at_.back() = std::uint32_t(own_times_.size());
       }
       base_time_[i * eval::kPropertyCount + k] = time;
     }
@@ -127,7 +142,8 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
             const auto* by = sf->color_by();
             const std::uint32_t all[4] = {ps->x(), ps->y(), ps->z(), by && by->value() == schema::SurfaceValue::Formula ? by->formula() : ps->x()};
             const auto& leaves = p.kernel.leaves;
-            time = std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all);
+            // What a shader makes is the frame's own too, whatever the shader is given.
+            time = p.kernel.made() || (std::find(leaves.begin(), leaves.end(), eval::kTimeLeaf) != leaves.end() ? own.of(all) : timed(geometry_at(i), all));
           }
         } else if (const auto* form = node->kind_as_Form()) {
           const auto* o = form->values() ? form->values()->outputs() : nullptr;
@@ -144,7 +160,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       }
       geometry_time_[i] = time;
     }
-    if (p.copies && p.copies->time) {  // the time in what works its rows out
+    if (const eval::NodePrep::RowsUse* rows = p.uses_rows(); rows && rows->time) {  // the time in what works its rows out
       geometry_time_[i] = 1;
       std::vector<TimeChange> changes;
       // Where the time itself is in a formula, the GPU works it out, and what it is given is each instant's own (as of a
@@ -152,7 +168,8 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       const auto by_time = [](const std::shared_ptr<const eval::RowAsk>& ask) {
         return ask && std::ranges::any_of(ask->plan.values, [](const eval::RowPlan::Value& v) { return std::ranges::count(v.leaves, eval::kNone) > 0; });
       };
-      if (!own.of(p.copies->outputs) || (!by_time(p.copies->places) && !by_time(p.copies->looks) && times.of(p.copies->outputs, changes)))
+      const eval::NodePrep::RowsPrep* made = p.by_rows();
+      if (!own.of(rows->outputs) || (!(made && (by_time(made->places) || by_time(made->looks))) && times.of(rows->outputs, changes)))
         keep(geometry_at(i), changes);
     }
   }
@@ -470,8 +487,8 @@ std::vector<std::vector<std::uint32_t>> Varies::waits() const {
         properties(kGeometryProps);
         properties(std::span<const P>({P::Choice}));
         if (p.samples_curve()) step_of(step.node, Kind::Transform);
-        if (p.copies)  // and where its tables stand
-          for (const std::uint32_t t : p.copies->tables)
+        if (const eval::NodePrep::RowsUse* rows = p.uses_rows())  // and where its tables stand
+          for (const std::uint32_t t : rows->tables)
             for (const std::uint32_t d : own[t])
               if (e_.order[d].kind == Kind::Property && e_.order[d].property == P::SampleTime) to.push_back(d);
         break;
@@ -622,7 +639,7 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
   if (!v || ce.baked->step() != F || dims == 0 || v->size() == 0 || v->size() % dims != 0) return false;
   const std::int64_t first = ce.baked->first(), last = first + std::int64_t(v->size() / dims) - 1;
   if (first < 0 || last > n) return false;
-  if (!ce.copies && tr.property == P::Rotation) return false;  // normalized between samples, copied at them
+  if (!ce.copies && eval::is_turn(tr.property)) return false;  // normalized between samples, copied at them
   const double* x = v->data() - first * std::int64_t(dims);
   // Whether sample i's value and the next one's differ, or, where they are mixed, the frame between them is not one
   // value to the bit: from + (to - from) u is `from` for two equal samples unless that is -0.0.
@@ -882,7 +899,7 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
     case Kind::Geometry:
       out = out ||
             ((sc.transform[at] || (C && sc.transform_carried[at])) && p.samples_curve()) ||
-            props.any(kGeometrySet) || (p.copies && std::ranges::any_of(p.copies->tables, [&](std::uint32_t t) {
+            props.any(kGeometrySet) || (p.uses_rows() && std::ranges::any_of(p.uses_rows()->tables, [&](std::uint32_t t) {
               return node_slot_[t] >= 0 && sc.properties[std::size_t(node_slot_[t])].has(P::SampleTime);
             }));
       sc.geometry[at] = out;

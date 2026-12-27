@@ -85,6 +85,7 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.SampleTime: (0.0,),
     P.Strength: (1.0,),
     P.ScaleRange: (0.0, 1.0),
+    P.Age: (1.0,),
     P.Shade: (1.0, 1.0, 1.0),
     P.Bloom: (0.0,),
     P.BloomFrom: (1.0,),
@@ -109,6 +110,11 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Sheen: (0.0, 0.0, 0.0),
     P.SheenRoughness: (0.3,),
     P.CutColor: (0.0, 0.0, 0.0),
+    P.LightShadowed: (0.0,),
+    P.PlaneTurn: (0.0, 0.0, 0.0, 1.0),
+    P.Glare: (0.0,),
+    P.Vignette: (0.0,),
+    P.MotionBlur: (1.0,),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the

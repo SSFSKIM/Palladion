@@ -246,6 +246,19 @@ def test_it_fits_an_area() -> None:
         P.ColorBar(heat, within=P.Area(-5, 0, 5, .8))
 
 
+@pytest.mark.parametrize("way", [P.UP, P.RIGHT])
+def test_it_fits_an_area_after_its_scale_moved(way) -> None:
+    """Numbers take room where they stand, and not where each is drawn, at the strip's low end."""
+    heat, scene = P.ColorScale("inferno", (0, 40)), P.Scene(fps=10)
+    scene.add(P.Dot(color=heat(3)))
+    scene.play(heat.animate.set(range=(0, 6000)))
+    area = P.Area(4.5, -3.5, 6.5, 3.5) if way is P.UP else P.Area(-5, -3, 3, -1.8)
+    bar = P.ColorBar(heat, "warmth", unit="C", within=area, direction=way)
+    low, high = bar.get_corner(P.DL), bar.get_corner(P.UR)
+    assert low[0] >= area.x0 - 1e-6 and low[1] >= area.y0 - 1e-6 and high[0] <= area.x1 + 1e-6 and high[1] <= area.y1 + 1e-6
+    assert (high - low)[1 if way is P.UP else 0] > .9 * (area.height if way is P.UP else area.width)
+
+
 def test_it_goes_through_what_every_object_does(tmp_path, pld_ir) -> None:  # noqa: F811
     scene = P.Scene(fps=10)
     heat = P.ColorScale("inferno", (0, 40))

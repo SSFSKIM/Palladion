@@ -68,9 +68,8 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
 from palladion.paint import node as _gradients
 from palladion.paint.gradients import Paint
-from palladion.paint.images import ImagePaint
 from palladion.theme import constants as C
-from palladion.theme.colors import _computed, srgb_to_linear
+from palladion.theme.colors import _computed, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
@@ -87,7 +86,7 @@ from .lowering import _check_edit, _from_current, _placement_changes, _toward, _
 from .frame import in_plane, tilts
 from .spin import lie_flat
 from .placement import OWN_READS_LIVE, _box_extremum
-from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
+from .style import STROKE_WIDTH_UNIT, SURFACE_PAINT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
 from .membership import members_now, owner_of
 from .cuts import is_cutter
@@ -133,8 +132,6 @@ NODE_ONLY = frozenset((
 _TOL = 1e-12
 # What `place_in` found where a chain was written, for its calls recorded again (`_replay_views`).
 PLACED_AGAIN: ContextVar = ContextVar("palladion_place_in_again", default=())
-# A surface's fill is its material's (`StyleMixin._set_material`): the paint's name -> the node's property.
-MATERIAL_PAINT = {"fill_color": "base_color", "fill_opacity": "opacity"}
 
 
 class AnimatePointwiseRefused(DiagnosticError, NotImplementedError):
@@ -1317,6 +1314,9 @@ class _View:
 
         lo = [edge(d) for d in range(3)]
         hi = [edge(d + 3) for d in range(3)]
+        own = self._real._room_box() if c else None  # what fills a room of its own, by where the chain has taken it
+        if own is not None:
+            lo, hi = ([Lin.of(fold(node.read_world(5 * d, captured=c) * v[d] + node.read_world(12 + d, captured=c))) for d in range(3)] for v in own)
         for h in self._flows() if node.children else ():  # and the lines of what flows in it, which the engine's box goes by things of
             low, high = self._vs.view(h)._box(which)
             lo, hi = [lin_reduce([a, b], True) for a, b in zip(lo, low, strict=True)], [lin_reduce([a, b], False) for a, b in zip(hi, high, strict=True)]
@@ -1722,6 +1722,8 @@ class _View:
 
     def place_in(self, area, align=C.UL, *, breaks=None):
         """What `area.place(mob, align)` does at rest, in motion (`layout.moving_in`)."""
+        if self._takes_room is not None:
+            return self._takes_room(area)
         from palladion.layout.moving_in import record
 
         record(self, area, align, breaks)
@@ -1809,6 +1811,7 @@ class _View:
         self._view()
 
     def _get_paint(self, name: str):
+        name = self._real._said_of(name) or name
         own = self.__dict__.get("_own_paint")
         if own and name in own and self._vs.builder is not None:  # `.live`, `at_start`: the engine's state
             # A typeset's own paint (`_set_paint`): this chain's, or its record's as it stood when the chain
@@ -1842,14 +1845,14 @@ class _View:
                 return v
         if cleared:  # declared since or not: what draws its glyphs is read only after that chain
             self.__dict__["_own_after_whole"].add(name)
-        material = self._material() and name in MATERIAL_PAINT  # a surface's fill is its material's
-        if not self._paints() and not material:
+        kept = self._kept_in()  # a surface's fill is its material's, a line's stroke its own
+        if not self._paints() and name not in kept:
             return self._style[name]
         if name.endswith("color"):
             raise NotImplementedError(f"{_caller_name()} under `.animate` reads the colour {self._real!r} has when "
                                       "the animation starts, which a colour of the SDK cannot hold: set the colour "
                                       "outright")
-        v = self._real.node.read(MATERIAL_PAINT[name] if material else name, 0, captured=self._vs.captured)
+        v = self._real.node.read(kept.get(name, name), 0, captured=self._vs.captured)
         return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
 
     def _set_background(self, key, value):
@@ -1861,7 +1864,7 @@ class _View:
         # Read their starting record unless already written in this chain.
         if self._vs.builder is not None and (family or not self._own_alone()):
             props = ["background_stroke_opacity"]
-            if not self._paints() and not self._material():
+            if not self._paints() and not self._kept_in():
                 props.extend(("fill_opacity", "stroke_opacity"))
             for name in props:
                 if name not in self.__dict__.get("_undrawn_paint", ()):
@@ -1895,11 +1898,14 @@ class _View:
                    X.where(clear, now("stroke_color", i), now("fill_color", i)) for i in range(3)]
             blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
             self._paint["fill_color"] = self._paint["stroke_color"] = blend
+        elif self._has_own_points() and self._is_line():
+            now = self._paint.get("stroke_color") or [self._real.node.read("stroke_color", i, captured=self._vs.captured) for i in range(3)]
+            self._set_paint("stroke_color", _computed([add(c, alpha * add(float(t), mul(-1.0, c))) for c, t in zip(now, _color(color), strict=True)]))
         elif self._has_own_points() and self._material():  # a surface: the blend of its material's colour
             # as `get_color`: the stroke's colour where the fill is clear, by the chain's fill opacity, else the
             # handle's base one (its value at the chain's start), which must be a number to choose by
             opacity = fold(self._paint["fill_opacity"] if "fill_opacity" in self._paint
-                           else self._real.node.base(MATERIAL_PAINT["fill_opacity"]))
+                           else self._real.node.base(SURFACE_PAINT["fill_opacity"]))
             if is_expr(opacity) or not isinstance(opacity, (int, float)):
                 raise NotImplementedError(f"`.animate.fade_to` on {self._real!r} chooses its fill's colour or its "
                                           "stroke's by whether the fill is clear, and its fill opacity is not a "
@@ -1921,8 +1927,10 @@ class _View:
     def _set_paint(self, name: str, value) -> None:
         """A paint target, as the handle's own setter (`StyleMixin._set_paint`) would
         write it: on the node's paint, or a surface's fill on its material
-        (`MATERIAL_PAINT`); what the handle's setter refuses is refused here too."""
+        (`SURFACE_PAINT`), a line's stroke on its node (`LINE_PAINT`); what the handle's setter refuses is refused here too."""
         real = self._real
+        if (name := real._said_of(name)) is None:
+            return
         own = self.__dict__.get("_own_paint")
         if self._own_alone():
             # A typeset's own paint while its glyphs are undeclared: its own record, the real
@@ -1953,13 +1961,15 @@ class _View:
         if self._material() and isinstance(value, Paint):
             raise NotImplementedError(f"{real!r}.animate: the colour of a surface does not change into an image yet. Give it the image "
                                       "before the scene plays, or show another surface in its place: `P.FadeTransform(it, other)`")
-        pictured = name.endswith("color") and self._paints() and isinstance(
-            _gradients.given(real.node, _gradients.part_of(name)), ImagePaint)
+        pictured = name.endswith("color") and self._paints() and _gradients.fixed(
+            _gradients.given(real.node, _gradients.part_of(name)))
         if pictured and getattr(self._vs.builder, "_keeps_pictures", False):
             return
         if name.endswith("color") and self._paints() and (isinstance(value, Paint) or pictured):
             _gradients.expect(real.node, _gradients.part_of(name), value, self._vs.builder._made_seq)
-        if self._paints() or (self._material() and name in MATERIAL_PAINT):
+        if self._is_line():
+            self._refuse_of_a_line(name, value)
+        if self._paints() or name in self._kept_in():
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
             own = real.node
             if all(n is own for n in real._paint_nodes()):  # it draws itself: the nodes that
@@ -1973,6 +1983,8 @@ class _View:
                                           f"{value!r}) are not drawn by the package: draw lines over it, or leave the "
                                           "width 0")
             self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
+        elif self._is_line():
+            self._style[name] = value  # a fill of none: its colour draws nothing
         elif isinstance(self.node, CutterPlace):  # it is not drawn, whatever its colours
             self._style[name] = value
         elif self.node is not None and not real._owns_members():
@@ -2050,6 +2062,12 @@ class _View:
             to[id(node), prop] = node, prop, tuple(map(fold, value))
         self.__dict__.setdefault("_casts_become", []).append(said)
 
+    # How much of a curve in space there is (three_d/lines.py).
+    def _say_part(self, other, a, b) -> None:
+        from palladion.three_d import lines
+
+        lines.record_part(self, other, a, b)
+
     # The light of a surface (three_d/emission.py): the values it is made of, as what an object casts.
     def _shines(self, **said) -> None:
         from palladion.three_d import emission
@@ -2066,8 +2084,11 @@ class _View:
         return self._get_number(name)
 
     def _set_shine(self, name: str, value) -> None:
-        from palladion.three_d.images import shone
+        from palladion.three_d.images import ImagePaint, sheen_of, shone
 
+        if name == "sheen" and not isinstance(value, ImagePaint) and shone(self._real.node, name) is None:
+            self._values[name] = tuple(map(fold, sheen_of(value)))
+            return
         if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
             raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
                                       f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
@@ -2090,12 +2111,14 @@ class _View:
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
+        ways = self.__dict__.get("_way_there", {})  # of a value that goes another way than straight: its components at a share of it
+        out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *(v for v in self._values.items() if v[0] not in ways)],
                                points=("value",))
+        out += [Change(node, prop, lambda p, cur, way=way: way(r_of(p)), destination=self._values[prop]) for prop, way in ways.items()]
         for cast, prop, target in self.__dict__.get("_cast_ends", {}).values():
             out += _toward_changes(builder, index, count, cast, [(prop, target)])
         for name, paint in self._paint.items():  # and the colours of its gradient, where it has one
-            if name.endswith("color") and not self._material():
+            if name.endswith("color") and self._paints():
                 part = _gradients.part_of(name)
                 turning = _gradients.turning(node, part, paint, r_of)
                 for stop, prop, target in _gradients.targets(node, part, paint):
@@ -2108,14 +2131,14 @@ class _View:
     def _paint_targets(self) -> list[tuple]:
         """Each recorded paint as `(node property, target components)`: a surface's fill
         on its material (its colour linear, as `StyleMixin._set_material` writes it)."""
-        material = self._material()
+        kept = self._kept_in()
         out = []
         for name, v in self._paint.items():
             if isinstance(v, Paint):
                 v = _gradients.middle(v)
             target = tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),)
-            if material:
-                name = MATERIAL_PAINT[name]
+            if kept:
+                name = kept[name]
                 if name == "base_color":
                     if self.node.shader is not None:
                         from palladion.three_d.materials import refuse_color
@@ -2271,6 +2294,9 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
     arc = getattr(builder, "_path_arc", None)  # an updater's chain has none: straight
     out = []
     for prop, target in targets:
+        if prop == "base_color" and getattr(node, "ends_a_line", False):  # as its line's colour goes, which holds the encoded
+            out.append(Change(node, prop, _toward(target, r_of, through=(linear_to_srgb, srgb_to_linear)), destination=target))
+            continue
         if prop in points and arc is not None and len(target) == 2:
             out.append(Change(node, prop, _toward_arc(target, r_of, arc), destination=target))
             continue
@@ -2358,7 +2384,7 @@ class _LiveView(_View):
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _set_casts = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
-    _set_stroke_form = _shines = _set_shine = _refuse
+    _set_stroke_form = _shines = _set_shine = _say_part = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
     # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
@@ -2580,6 +2606,8 @@ class Always:
         if name.startswith("_"):
             raise AttributeError(name)
         method = getattr(self._handle, name)
+        if name == "float_on":  # it says itself what follows, the waves and all that moves the thing on them
+            return method
         views = _Views(captured=False)
 
         def update(*args, **kwargs):

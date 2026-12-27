@@ -251,8 +251,8 @@ def _three(p) -> tuple:
 
 
 def _of_curve3d(h, said: str) -> Way:
-    if h._line is not None:
-        p, _, _, closed, _ = h._line
+    if h._through is not None:
+        p, closed = h._through
         p = np.asarray(p, float)
         return _still(h.node, np.vstack((p, p[:1])) if closed else p, said, closed or None, of=h)
     traced, low, high = h._curve
