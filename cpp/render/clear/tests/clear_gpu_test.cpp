@@ -279,8 +279,11 @@ TEST(ClearGpu, WhatFadesLetsALampBy) {
   const Off full = off(with(1), none, thrown), half = off(with(.5), none, thrown), hardly = off(with(.01), none);
   say("a ball's shadow", full), say("one half there", half), say("a hundredth of a ball, in all of the picture", hardly);
   EXPECT_GT(full.patch, 5);
-  EXPECT_GT(half.patch, .25 * full.patch), EXPECT_LT(half.patch, .8 * full.patch);
-  EXPECT_LE(std::abs(hardly.mean), .5), EXPECT_LE(hardly.fine, 1.5), EXPECT_LE(hardly.worst, 4);
+  EXPECT_GT(half.patch, .25 * full.patch);
+  EXPECT_LT(half.patch, .8 * full.patch);
+  EXPECT_LE(std::abs(hardly.mean), .5);
+  EXPECT_LE(hardly.fine, 1.5);
+  EXPECT_LE(hardly.worst, 4);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -315,7 +318,8 @@ TEST(ClearGpu, ASkysPictureIsSeenThroughClearThings) {
   const Off glass = off(picture(*dev, scene(3)), bare), exact = off(picture(*dev, scene(3)), picture(*dev, scene(3), "1024"));
   say("a ball of glass before a sky", glass), say("the same beside many ways", exact);
   EXPECT_GT(glass.patch, 5) << "it turns the picture round";
-  EXPECT_LE(std::abs(exact.mean), 1), EXPECT_LE(exact.patch, 4);
+  EXPECT_LE(std::abs(exact.mean), 1);
+  EXPECT_LE(exact.patch, 4);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
