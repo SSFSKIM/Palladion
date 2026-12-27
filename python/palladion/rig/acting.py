@@ -193,6 +193,14 @@ class Act(Animation):
         elif run_time is None:
             self.__dict__["_given"] = self.seconds
 
+    def _copy_tree(self, made: dict):
+        """Another time that it is done: with a timing of its own, and the script has not come to it yet."""
+        new = super()._copy_tree(made)
+        new.__dict__["_how"] = {**self._how, **self._rig._by_order()}
+        for name in ("_comes", "_known", "_short"):
+            new.__dict__.pop(name, None)
+        return new
+
     def _moves(self) -> None:
         for c in self._ways:  # each has its value from here on, whichever play comes first
             self._rig._value(c).__dict__["_moves"] = True
