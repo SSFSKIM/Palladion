@@ -450,10 +450,11 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       for (size_t x = 0; x < 3; ++x) g.along[x][c] = float(sent.slope[x][c] * exposure);
     }
     if (s.picture)
-      if (const ir::PictureValue& v = s.picture->value.at(k); v.mirrored != std::array<float, 3>{})
+      if (const ir::PictureValue& v = s.picture->value.at(k); v.mirrored != std::array<float, 3>{} || v.matte != std::array<float, 3>{})
         for (size_t c = 0; c < 3; ++c) {
           g.picture.color[c] = float(double(v.mirrored[c]) * exposure), g.picture.color[3] = 1;
           for (size_t x = 0; x < 3; ++x) g.picture.turn[c][x] = v.turn[3 * c + x];
+          g.picture.turn[c][3] = float(double(v.matte[c]) * exposure);
         }
     p.glints.push_back(g);
   }
