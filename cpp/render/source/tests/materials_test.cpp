@@ -419,8 +419,10 @@ std::pair<double, double> off(const std::vector<std::uint8_t>& a, const std::vec
 TEST_F(Materials, AllTheLightAsksWhereARayLands) {
   if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
   constexpr U kSums = 7;  // 512 samples a pixel
-  const auto plain = [](const char* type, Values values, std::function<void(eval::test::Package&, U)> own) {
+  const auto plain = [](const char* type, Values values, std::function<void(eval::test::Package&, U)> own, bool shadows = true) {
     return [=](eval::test::Package& s, U hills, U card) {
+      for (const auto& n : s.pkg->composition->nodes)
+        if (auto* light = n->kind.AsLight()) light->casts_shadows = shadows;
       for (const U n : {hills, card}) {
         if (own) own(s, n);
         if (!type) continue;
@@ -440,7 +442,8 @@ TEST_F(Materials, AllTheLightAsksWhereARayLands) {
       {"constants", {.sums = kSums}, {.by = By::Same, .sums = kSums}},
       {"the point", {.sums = kSums}, {.by = By::Anywhere, .sums = kSums}},
       {"in motion", {.moves = true, .steps = 4, .sums = kSums}, {.by = By::Same, .moves = true, .steps = 4, .sums = kSums}},
-      {"half there", {.more = plain(nullptr, {}, thin), .sums = kSums}, {.more = plain("Veil", {{"base", kClay.base}, {"metal", {0}}, {"rough", {kClay.rough}}, {"share", {.5}}}, {}), .sums = kSums}},
+      // What a shader lets light through throws no lamp's shadow (NodePrep::lets_through), and one with an opacity of its own throws that share.
+      {"half there", {.more = plain(nullptr, {}, thin, false), .sums = kSums}, {.more = plain("Veil", {{"base", kClay.base}, {"metal", {0}}, {"rough", {kClay.rough}}, {"share", {.5}}}, {}, false), .sums = kSums}},
       {"light alone", {.more = plain(nullptr, {}, lamp), .sums = kSums}, {.more = plain("Shines", {{"light", {2, 1, .5}}}, {}), .sums = kSums}},
   };
   for (const auto& [name, own, by] : pairs) {
