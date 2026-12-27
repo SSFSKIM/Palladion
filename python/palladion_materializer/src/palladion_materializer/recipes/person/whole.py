@@ -104,7 +104,10 @@ def neck(head: Surface, body: Surface, marks: Marks, at: np.ndarray, up: np.ndar
     ahead, jaw = apart(jaw_way)[o], np.sort(jaw)
     top = np.interp(apart(way), ahead, jaw) - np.radians(9) + np.radians(34) * step(apart(way) - ahead.max(), 0, np.radians(45))
     cost += 25 * step((h - top[:, None]) / np.radians(6), 0, 1) + 1.2 * step((high[0] + np.radians(12) - h) / np.radians(12), 0, 1)
-    cost += 3 * np.maximum(np.degrees(top[:, None] - h) / 20 - .6, 0) ** 2 * step(apart(way), np.radians(130), np.radians(90))[:, None]  # shoulders and what they wear are the body's
+    cost += 3 * np.maximum(np.degrees(top[:, None] - h) / 20 - .6, 0) ** 2 * step(apart(way), np.radians(90), np.radians(55))[:, None]  # shoulders and what they wear are the body's
+    x = at + np.nan_to_num(a, nan=9.0)[..., None] * d.reshape(*w.shape, 3)
+    for ear in marks.at[[234, 454]]:
+        cost += 6 * ((np.abs(x - ear) < (.4 * wide, .5 * wide, .3 * wide)).all(2) & (x[..., 1] > ear[1]))
     line = high[_round(cost)]
     for _ in range(4):
         line = .25 * np.roll(line, 1) + .5 * line + .25 * np.roll(line, -1)
