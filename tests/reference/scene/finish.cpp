@@ -333,25 +333,43 @@ Added added(const Unfinished& u, const Finish& f, int threads, const std::functi
   std::vector<Vec>&more = out.light, &off = out.error;
   const auto comes = [&](const std::vector<float>& of, const std::vector<float>& error, const std::vector<float>& alike, int n, std::span<const Width> widths, auto&& add) {
     told(of, pixels * parts * std::size_t(n), "the light that spreads"), told(error, pixels * std::size_t(n), "that light's error"), told(alike, pixels * std::size_t(n), "what is off alike in that light");
-    const Spread last = spread(of, n, u.width, u.height, u.cells, widths.back().of_height * u.height, threads, &error);
-    const auto off_by = [&](const Width& width) { return spread(alike, n, u.width, u.height, 1, width.of_height * u.height, threads); };
-    const Spread last_off = off_by(widths.back());
+    std::vector<Spread> came, alike_came;
     for (const Width& width : widths) {
-      const Spread own_off = off_by(width);
-      const bool same = &width == &widths.back();
-      const Spread own = same ? Spread{} : spread(of, n, u.width, u.height, u.cells, width.of_height * u.height, threads, &error);
-      const Spread& s = same ? last : own;
-      in_rows(u.height, threads, [&](int y) {
-        for (std::size_t p = std::size_t(y) * w; p < (std::size_t(y) + 1) * w; ++p) {
-          // What lies past the edge is as bright as the widest width's mean near there.
-          const double beyond = std::max(0.0, 1 - s.inside[p]) / last.inside[p];
-          for (std::size_t i = 0; i < std::size_t(n); ++i) {
-            const std::size_t at = p * std::size_t(n) + i;
-            add(p, i, width.share * (s.light[at] + beyond * last.light[at]), width.share * (std::sqrt(s.squares[at]) + beyond * std::sqrt(last.squares[at]) + std::fabs(own_off.light[at] + beyond * last_off.light[at])));
+      came.push_back(spread(of, n, u.width, u.height, u.cells, width.of_height * u.height, threads, &error));
+      alike_came.push_back(spread(alike, n, u.width, u.height, 1, width.of_height * u.height, threads));
+    }
+    in_rows(u.height, threads, [&](int y) {
+      for (std::size_t p = std::size_t(y) * w; p < (std::size_t(y) + 1) * w; ++p)
+        for (std::size_t i = 0; i < std::size_t(n); ++i) {
+          const std::size_t at = p * std::size_t(n) + i;
+          // What lies past the edge is as bright as the widest width's mean near there, as far as the narrower ones find as much.
+          const std::size_t last = widths.size() - 1;
+          const auto mean = [&](std::size_t k, double alike) { return (came[k].light[at] + alike * alike_came[k].light[at]) / came[k].inside[p]; };
+          const auto beside = [&](double alike) {
+            const double far = mean(last, alike);
+            double near = far;
+            for (std::size_t k = 0; k < last; ++k) {
+              const double t = far != 0 ? std::clamp(mean(k, alike) / far, 0.0, 1.0) : 0;
+              near *= t * (2 - t);
+            }
+            return near;
+          };
+          const double far = mean(last, 0), near = beside(0), if_more = beside(1) - near, if_less = beside(-1) - near;
+          // By chance: t (2 - t) far for t = m / far changes by at most 2 for each of m, by less where t is near 1, and by at most 1 for each of far.
+          const auto off_by = [&](std::size_t k) { return std::sqrt(came[k].squares[at]) / came[k].inside[p]; };
+          double near_off = off_by(last);
+          for (std::size_t k = 0; k < last; ++k) {
+            const double t = far != 0 ? std::clamp(mean(k, 0) / far, 0.0, 1.0) : 0, about = far != 0 ? (off_by(k) + off_by(last)) / std::fabs(far) : 1;
+            near_off += 2 * (1 - std::max(t - about, 0.0)) * off_by(k);
+          }
+          near_off = std::min(near_off, std::fabs(far) + off_by(last));
+          for (std::size_t k = 0; k <= last; ++k) {
+            const double missing = std::max(0.0, 1 - came[k].inside[p]), alike_off = alike_came[k].light[at];
+            add(p, i, widths[k].share * (came[k].light[at] + missing * near),
+                widths[k].share * (std::sqrt(came[k].squares[at]) + missing * near_off + std::max(std::fabs(alike_off + missing * if_more), std::fabs(missing * if_less - alike_off))));
           }
         }
-      });
-    }
+    });
   };
   const auto channel = [](Vec& v, std::size_t i) -> double& { return i == 0 ? v.x : i == 1 ? v.y : v.z; };
   if (f.bloom > 0) {
@@ -427,7 +445,7 @@ Added added(const Unfinished& u, const Finish& f, int threads, const std::functi
   return out;
 }
 
-Finished finished(const Unfinished& u, const Finish& f, int threads, const Screens* solids, const Output& output) {
+Finished finished(const Unfinished& u, const Finish& f, int threads, const Screens* solids, const Output& output, const Effects& effects) {
   const std::size_t w = std::size_t(u.width), pixels = w * std::size_t(u.height);
   told(u.value, pixels * 3, "its picture"), told(u.value_error, pixels * 3, "its picture's error");
   const Added more = added(u, f, threads, solids ? solids->bright : std::function<Vec(const Vec&)>{});
@@ -496,16 +514,19 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
   };
   Finished out;
   out.value.resize(pixels * 3), out.error.resize(pixels * 3);
+  const auto on_screen = [&](Vec c) {  // in codes
+    if (output.rec2020) c = to_rec2020(c);
+    if (output.bends) c = bent(c, output.peak);
+    return each(c, [&](double v) { return 255 * encode(std::clamp(v, 0.0, output.peak)); });
+  };
   in_rows(u.height, threads, [&](int y) {
     const double j = 2 * (y + 0.5) / u.height - 1;
     for (std::size_t x = 0; x < w; ++x) {
       const std::size_t p = std::size_t(y) * w + x;
       const double left = corner(2 * (double(x) + 0.5) / u.width - 1, j, f.corners);
       const auto shows = [&](const Vec& light) {
-        Vec c = graded(f, light * left, output.peak);
-        if (output.rec2020) c = to_rec2020(c);
-        if (output.bends) c = bent(c, output.peak);
-        return each(c, [&](double v) { return 255 * encode(std::clamp(v, 0.0, output.peak)); });
+        const Vec c = graded(f, light * left, output.peak);
+        return effects ? c : on_screen(c);
       };
       const auto [light, light_error] = comes_to(p);
       const Vec c = shows(light);
@@ -517,9 +538,46 @@ Finished finished(const Unfinished& u, const Finish& f, int threads, const Scree
         const Vec d = (shows(light + by) - shows(light - by)) * 0.5;
         squares += d * d;
       }
-      for (int i = 0; i < 3; ++i) out.value[p * 3 + std::size_t(i)] = float(c[i] / 255), out.error[p * 3 + std::size_t(i)] = float(std::sqrt(squares[i]));
+      for (int i = 0; i < 3; ++i) out.value[p * 3 + std::size_t(i)] = float(effects ? c[i] : c[i] / 255), out.error[p * 3 + std::size_t(i)] = float(std::sqrt(squares[i]));
     }
   });
+  if (!effects) return out;
+  // An effect may read any pixel, so what a pixel is off by comes of others too: as the whole frame changes when each is off by its own error,
+  // all to the same side, or each to one that chance picks, its channels together or each by itself and by so much as chance picks.
+  const std::vector<float> light = std::move(out.value), off = std::move(out.error);
+  const auto shown = [&](const std::vector<float>& given) {
+    std::vector<float> made = effects(given);
+    told(made, pixels * 3, "what its effects make");
+    in_rows(u.height, threads, [&](int y) {
+      for (std::size_t p = std::size_t(y) * w; p < (std::size_t(y) + 1) * w; ++p) {
+        const Vec c = on_screen({made[p * 3], made[p * 3 + 1], made[p * 3 + 2]});
+        for (int i = 0; i < 3; ++i) made[p * 3 + std::size_t(i)] = float(c[i]);
+      }
+    });
+    return made;
+  };
+  const std::vector<float> made = shown(light);
+  constexpr int kTogether = 6, kApart = 6;
+  std::vector<float> most(pixels * 3), together(pixels * 3), apart(pixels * 3), given(pixels * 3);
+  for (int k = 0; k < 2 + kTogether + kApart; ++k) {
+    for (std::size_t i = 0; i < pixels * 3; ++i) {
+      const std::uint64_t chance = mix(mix(k < 2 + kTogether ? i / 3 : i) ^ std::uint64_t(k));
+      // Apart they are off by different shares too, whose squares' mean is 1: what two that are off alike do may cancel.
+      const double by = k < 2 ? 1 - 2 * k : k < 2 + kTogether ? chance & 1 ? -1 : 1 : (double(chance >> 11) * 0x1p-52 - 1) * std::sqrt(3.);
+      given[i] = float(light[i] + by * off[i]);
+    }
+    const std::vector<float> then = shown(given);
+    for (std::size_t i = 0; i < pixels * 3; ++i) {
+      const float by = std::fabs(then[i] - made[i]);
+      if (k < 2) most[i] = std::max(most[i], by);
+      else (k < 2 + kTogether ? together : apart)[i] += by * by;
+    }
+  }
+  out.value.resize(pixels * 3), out.error.resize(pixels * 3);
+  for (std::size_t i = 0; i < pixels * 3; ++i) {
+    // The mean of so few squares may come out too small: by a third of the error in one of a hundred pixels.
+    out.value[i] = made[i] / 255, out.error[i] = std::max(most[i], 1.5f * std::sqrt(std::max(together[i] / kTogether, apart[i] / kApart)));
+  }
   return out;
 }
 
@@ -546,7 +604,7 @@ void lay_fixed(Finished& to, std::size_t pixel, std::span<const Fixed> instants,
 std::string written_out(const Finish& f) {
   char text[1024];
   std::snprintf(text, sizeof text,
-                "finish-1\nexposure %.17g\nbloom %.17g\nbloom_from %.17g\nhalation %.17g\nglare %.17g\ncorners %.17g\ncontrast %.17g\ncontrast_around %.17g\nsaturation %.17g\n"
+                "finish-2\nexposure %.17g\nbloom %.17g\nbloom_from %.17g\nhalation %.17g\nglare %.17g\ncorners %.17g\ncontrast %.17g\ncontrast_around %.17g\nsaturation %.17g\n"
                 "darks %.17g %.17g %.17g\nlights %.17g %.17g %.17g\ngrain %.17g\n",
                 f.exposure, f.bloom, f.bloom_from, f.halation, f.glare, f.corners, f.contrast, f.contrast_around, f.saturation, f.darks.x, f.darks.y, f.darks.z, f.lights.x, f.lights.y, f.lights.z, f.grain);
   return text;
@@ -554,7 +612,7 @@ std::string written_out(const Finish& f) {
 Finish read_finish(const std::string& text) {
   std::istringstream in(text);
   std::string word;
-  if (!(in >> word) || word != "finish-1") throw std::runtime_error("no finish-1 is written there");
+  if (!(in >> word) || (word != "finish-2" && word != "finish-1")) throw std::runtime_error("no finish-2 is written there");
   Finish f;
   const auto number = [&](const char* name, double& to) {
     if (!(in >> word) || word != name || !(in >> to)) throw std::runtime_error(std::string("a finish without its ") + name);

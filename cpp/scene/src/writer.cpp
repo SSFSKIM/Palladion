@@ -267,7 +267,9 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       Shown& s = footage_.emplace_back(Shown{f.node, here ? eval::view_name(f.node, eval::FrameGrid::seconds(e_.grid.frame_start(ctx_.frame)))
                                                           : eval::footage_picture(o_.e->nodes, f.node, at), 0, {}});
       if (!is.view) continue;
-      s.frame = here ? ctx_.frame : is.view_frame(at[P::SampleTime][0], e_.grid, e_.duration);
+      const auto shot = is.view->shot() ? std::ranges::find(o_.views, f.node, &OpenedScene::View::node) : o_.views.end();
+      const EvalImpl& its = shot != o_.views.end() ? *shot->scene->impl().e : e_;  // whose frames they are
+      s.frame = here ? ctx_.frame : is.view_frame(at[P::SampleTime][0], its.grid, its.duration);
       if (std::ranges::any_of(f.users, [&](std::uint32_t n) { return sc.node(n).visible; })) describe_view(s);
     }
     footage_moved();

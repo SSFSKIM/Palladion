@@ -80,7 +80,7 @@
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
-# C5 read (schema 83): the box that a bent closed surface shuts in is that of the step, by its bend (NodePrep::closed_in), which
+# C5 read (schema 84): the box that a bent closed surface shuts in is that of the step, by its bend (NodePrep::closed_in), which
 # writer.h's closed_in asks with the same time and reads; a snapshot of a bent surface is refused.
 frame_snapshot.cpp	c6d15ffd67fd976a53c2b12479013879
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
@@ -145,6 +145,9 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
 # C5 (schema 82): a Surface's paint waits for the values of its Inside and of that one's Matter, as for its own Shader's; varies.cpp
 # follows them by the same graph.
+# The cards' sheets and far lamps (a far one's Translation is waited for wherever it stands) and the insides' values, joined and read
+# together: presence.cpp takes the graph's own waits, varies.cpp and still.cpp have the lights' and lamps' through PictureWaits, which
+# holds each wait of the graph, and a surface's inner values through gradient_follows, since NodePrep::shader_values has them.
 read_graph	59835390a66ee939b5dd923183311e07
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
