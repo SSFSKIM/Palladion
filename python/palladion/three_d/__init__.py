@@ -9,6 +9,7 @@ from .cloth import Cloth, Fabric, Wind
 from .copies import Copies
 from .curve import Curve3D
 from .cutting import HalfSpace
+from .frames import frame_of
 from .joints import Hinge, Tether
 from .loose import Loose
 from .mesh import Mesh
@@ -21,7 +22,7 @@ from .smoke import Smoke
 from .solids import Arrow3D, Box, Cone, Cube, Cylinder, Dot3D, Extrusion, Line3D, Prism, SolidOfRevolution, Sphere, Torus
 from .surface import ParametricSurface, SurfaceLines
 
-__all__ = ["Camera", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
+__all__ = ["Camera", "frame_of", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
            "SolidOfRevolution", "Arrow3D", "Curve3D", "HalfSpace", "ThreeDAxes", "Polyhedron", "Tetrahedron", "Octahedron", "Dodecahedron",
            "Icosahedron", "ConvexHull3D", "Copies", "Cloud", "Puffs", "ClearSky", "SkyPicture", "Halo", "Haze", "LightCone", "LightShaft", "PointSource",
            "ShaderVolume", "Cloth", "Fabric", "Wind", "Smoke",

@@ -88,7 +88,7 @@ def _far(t, closed: bool, places, seen_from) -> np.ndarray:
 
     c, n = t.mean(1), np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
     n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-18)
-    d, i = cKDTree(c).query(places, k=min(4, len(c)))
+    d, i = cKDTree(c).query(places, k=min(4, len(c)), workers=-1)
     d, i = d.reshape(len(places), -1), i.reshape(len(places), -1)
     off = places[:, None] - c[i]
     up = (off * n[i]).sum(-1)

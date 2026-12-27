@@ -633,7 +633,7 @@ class DrawnHands(Hands):
         stands.ahead.grips[of, hand] = (*grip[:3], 1e12 + len(stands.ahead.grips))
         return grip + [0.0] * (len(holding.REST[GRIP]) - len(grip))
 
-    def _brings(self, plain: dict, hand: str, of, grip: list, start: Mapping, after: float, until: float, lies=None, use=None, stands=None) -> None:
+    def _brings(self, plain: dict, hand: str, of, grip: list, start: Mapping, after: float, until: float, lies=None, use=None, stands=None, slid=None) -> None:
         for t, says in plain.items():
             if after < t <= until and says.get((hand, "reach")):
                 says |= {(hand, "has"): 1.0, (hand, "level"): 1.0} | {(hand, ("has", c[1][1])): 1.0 for c in says if c[0] == hand and c[1][0] == "on"}
@@ -644,9 +644,9 @@ class DrawnHands(Hands):
 
     def _tipped(self, plain: dict, hand: str, of, start: Mapping, after: float, until: float, lies: tuple) -> None:
         """Has them say what of the thing is put at their places, a place on it for as long as no pose names a part of the hand or lets go, and how the hand is
-        turned where that is to look some way."""
+        turned where that is to look some way. The hand goes by where the thing's middle was as it took it (`_middle`), and the thing may since have been moved in it."""
         tips = {t: self._tips.pop((hand, t)) for h, t in list(self._tips) if h == hand and after < t <= until}
-        tip = [start.get((hand, k), 0.0) if after < 0 else 0.0 for k in TIP]
+        tip = looks = [start.get((hand, k), 0.0) if after < 0 else 0.0 for k in TIP]
         points = {k: start.get((hand, k), 0.0) if after < 0 else 0.0 for k in ("points", "way")}  # which it goes on doing until a pose says otherwise
         if not tips and not any(tip):
             return
@@ -654,10 +654,11 @@ class DrawnHands(Hands):
             says, (on, way) = plain[t], tips.get(t, (None, None))
             ends = on is None and ((hand, t) in self._lets or (hand, ("with", "wrist")) in says)
             if on is not None:
-                tip = [float(a - b) for a, b in zip(holding.moved(lies, on.on(of)), holding.moved(lies, of.middle()))][:2]
+                its = [np.array(holding.moved(lies, tuple(p))) for p in (on.on(of), self._middle, of.middle())]
+                tip, looks = (its[0] - its[1])[:2].tolist(), (its[0] - its[2])[:2].tolist()
             elif ends:
-                tip = [0.0, 0.0]
-            if way is not None and math.hypot(*tip) < 1e-9:
+                tip = looks = [0.0, 0.0]
+            if way is not None and math.hypot(*looks) < 1e-9:
                 raise ValueError(f"{hand!r}: `aims` is the way from the middle of what it holds to a place on that, so say which: `\"with\"` a point of the scene on it as it is now, "
                                  "or a part of it")
             if (hand, "reach") in says or on is not None or ends:
@@ -665,7 +666,7 @@ class DrawnHands(Hands):
                 if after >= 0:
                     plain[after].setdefault((hand, TIP[0]), tip[0]), plain[after].setdefault((hand, TIP[1]), tip[1])  # it takes it by the middle all the same
             if way is not None:
-                points = {"points": 1.0, "way": way - math.atan2(tip[1], tip[0]) + self._way_drawn(hand)}
+                points = {"points": 1.0, "way": way - math.atan2(looks[1], looks[0]) + self._way_drawn(hand)}
                 says |= {(hand, k): v for k, v in points.items()}
             elif (hand, "points") in says:
                 points = {k: says.get((hand, k), v) for k, v in points.items()}

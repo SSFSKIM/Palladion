@@ -56,6 +56,53 @@ def test_a_pen_writes_with_its_tip_and_lies_down_as_it_lay(file, pld_ir, tmp_pat
     assert np.allclose(M[-1], M[0], atol=3e-3)
 
 
+@pytest.mark.parametrize("when", ["before it is taken", "in the hand"])
+def test_a_point_on_it_goes_along_with_what_the_script_does_to_it(when, file):
+    """It is said of the thing as that lies at the line, and the thing is moved, turned and sized before that act is played."""
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    pen = P.Group(P.Cylinder(radius=.005, height=.15, direction=(1, 0, 0)).move_to((-.2, -.4, 1.1)), P.Sphere(radius=.002).move_to((-.125, -.4, 1.1)))
+    s.add(girl, pen)
+    take = P.Act(girl, {.8: {R: {"at": pen, "holds": pen}}})
+    if when == "in the hand":
+        s.play(take)
+    use = P.Act(girl, {.8: {R: {"at": (-.15, -.4, 1.2), "with": tuple(pen[1].get_center()), "aims": "down"}}})
+    pen.shift((.03, .02, .01)).rotate(.4).scale(1.2)
+    if when != "in the hand":
+        s.play(take)
+    s.play(use)
+    assert np.allclose(pen[1].get_center(), (-.15, -.4, 1.2), atol=2e-3)
+    assert np.allclose(pen[0].get_center(), (-.15, -.4, 1.29), atol=4e-3)
+
+
+@pytest.mark.parametrize("how", ["a line", "a play"])
+@pytest.mark.parametrize("does, along", [("rotate", ((np.cos(.5), -np.sin(.5), 0), (np.sin(.5), np.cos(.5), 0), (0, 0, 1))), ("stretch", np.diag((2., 1, 1)))])
+def test_what_a_hand_has_tilted_is_turned_and_widened_along_the_scenes_axes(does, along, how, file, pld_ir, tmp_path):  # noqa: F811
+    """As it is where no hand has it, though these are no axes of its own there."""
+    s, girl, mug = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Cylinder(radius=.02, height=.1, key="mug").move_to((-.2, -.4, 1.1))
+    s.add(girl, mug)
+    s.play(P.Act(girl, {.8: {R: {"at": mug, "holds": mug}}, 1.6: {R: {"at": (-.15, -.4, 1.2), "turn": .3, "nod": .6}}}))
+    s.wait(.3)
+    middle, of = mug.get_center(), mug if how == "a line" else mug.animate(run_time=.3)
+    edit = of.rotate(.5) if does == "rotate" else of.stretch(2, 0)
+    if how == "a play":
+        s.play(edit)
+    assert np.allclose(mug.get_center(), middle, atol=1e-4)
+    s.wait(.3)
+    M = _frames(values(s, tmp_path, pld_ir), "mug")
+    was = M[round(1.8 * FPS)]
+    assert abs(was[2, 2] - 1) > .05
+    assert np.allclose(M[-1, :3, :3], np.array(along) @ was[:3, :3], atol=2e-3) and np.allclose(M[-1, :3, 3], was[:3, 3], atol=2e-3)
+
+
+def test_a_hand_takes_a_flat_picture(file):
+    """Nothing is said of its depth, which it hasn't."""
+    s, girl, card = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Square(.2).move_to((-.2, -.4, 1.1))
+    s.add(girl, card)
+    s.play(P.Act(girl, {.8: {R: {"at": card, "holds": card}}, 1.6: {R: {"at": (-.15, -.4, 1.2)}}}))
+    assert np.allclose(card.get_center(), (-.15, -.4, 1.2), atol=2e-3)
+    s.to_wire()
+
+
 def test_what_a_hand_has_goes_by_its_middle_again_when_it_is_told_so(file):
     s, girl, pen = P.Scene(), P.Figure(file, alive=0), P.Cylinder(radius=.005, height=.15, direction=(1, 0, 0)).move_to((-.2, -.4, 1.1))
     s.add(girl, pen)
@@ -349,6 +396,35 @@ def test_a_tool_is_drawn_back_by_itself_before_it_hits(file, pld_ir, tmp_path): 
         assert np.allclose(looks[round(1.75 * FPS)], want, atol=.06), (raised, hit, looks[round(1.75 * FPS)], want)
 
 
+def test_what_lies_on_a_table_goes_up_into_the_palm_as_it_is_lifted_and_down_again(file, pld_ir, tmp_path):  # noqa: F811
+    """A hand comes on it from above with bent fingers; it is at the places that are said all the same, by the script and in the film, and lies down flat, in an act of its own too."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    table, rod = P.Box(.9, .5, .04).move_to((-.1, -.5, .93)), P.Cylinder(radius=.011, height=.24, direction=(1, 0, 0), key="rod").move_to((-.2, -.4, .963))
+    s.add(girl, table, rod)
+    lay, up, there = (np.array(v) for v in ((-.2, -.4, .963), (-.18, -.36, 1.2), (-.14, -.42, .963)))
+    of, slid = holding.holding(rod), lambda: holding.now([of._value(1, holding.SLID, i) for i in range(3)], "how far it is up")
+    s.play(P.Act(girl, {1.0: {R: {"at": rod, "holds": rod}}, 2.0: {R: {"at": tuple(up)}}, 2.8: {R: {"at": tuple(up + (.05, 0, 0))}}}))
+    assert np.linalg.norm(slid()) > .01 and np.allclose(rod.get_center(), up + (.05, 0, 0), atol=2e-3)
+    s.play(P.Act(girl, {1.0: {R: {"at": tuple(there), "holds": None}}, 1.8: {R: {"at": "right side"}}}))
+    assert not slid().any() and np.allclose(rod.get_center(), there, atol=2e-3)
+    M = _frames(values(s, tmp_path, pld_ir), "rod")
+    p, turns = M[:, :3, 3], _turns(M)
+    assert np.allclose(p[:round(1.0 * FPS)], lay, atol=1e-6) and np.allclose(p[round(2.0 * FPS) + 1], up, atol=6e-3) and np.allclose(p[-1], there, atol=2e-3) and np.allclose(turns[-1], turns[0], atol=.02)
+    assert p[:, 2].min() > lay[2] - 2e-3 and np.linalg.norm(np.diff(p, 2, axis=0), axis=1).max() < .05  # nothing of it is sudden
+
+
+def test_what_a_hand_has_comes_along_as_the_figure_walks(file):
+    """A pose that takes a thing where it lies says nothing of where it is once the figure walks: before the body, as it was, and not behind it in the scene."""
+    s, girl, can = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Box(.06, .06, .08).move_to((-.2, -.25, 1.0))
+    s.add(girl, can)
+    s.play(P.Walk(girl, (1.5, 0, 0)), P.Act(girl, {0: {R: {"at": can, "holds": can}}}))
+    A, b = girl._stands_at()
+    assert np.allclose(np.linalg.solve(A, can.get_center() - b), (-.2, -.25, 1.0), atol=.03)
+    s.play(P.Walk(girl, (1.5, 1.2, 0)))  # and in a play that says nothing of it
+    A, b = girl._stands_at()
+    assert np.linalg.norm(np.linalg.solve(A, can.get_center() - b) - (-.2, -.25, 1.0)) < .1
+
+
 def test_any_place_on_a_round_rim_does_at_a_mouth(file):
     """She drinks from the side of a mug that is handy, whichever was named; from a box, by the edge that was; and one that has it already, by which is best as she has it."""
     for round_ in (True, False):
@@ -384,3 +460,61 @@ def test_the_places_round_a_rim_are_found_whatever_handle_it_has():
         assert len(some) == 8 and np.allclose(some[0], at) and np.allclose(some.mean(0), (0, 0, at[2]), atol=1e-3)
     assert len(skin.rim_round(skin.of(P.Box(.06, .06, .09)), (0, .03, .045))) == 1  # a square one has no other like it
     assert len(skin.rim_round(skin.of(P.Cylinder(radius=.004, height=.2)), (0, .004, .1))) == 1  # and a pen's point is a point
+
+
+def heron():
+    """A bird with a long neck on two legs, whose bill is on its head."""
+    neck = {f"neck {i}": (f"neck {i - 1}" if i else "body", (0, -.12 - .02 * i, .6 + .08 * i)) for i in range(4)}
+    legs = {f"{s} {k}": (up and f"{s} {up}" or "body", (x * .06, y, z)) for s, x in (("L", 1), ("R", -1)) for k, up, y, z in (("leg", None, .02, .5), ("shin", "leg", .05, .27), ("foot", "shin", 0, .03))}
+    return P.Figure.made("heron", {"body": (0, 0, .55), **neck, "head": ("neck 3", (0, -.2, .92)), **legs}, parts={"head": P.Sphere((0, -.2, .94), .04), **{n: P.Sphere(at, .02) for n, (_, at) in legs.items() if "foot" in n}}, eyes={"left": ("head", .03, -.23, .95), "right": ("head", -.03, -.23, .95)},
+                         body={"hips": "body", "neck": [(n, .25) for n in neck], "head": [("head", 1.0)], "leg": "* leg", "shin": "* shin", "foot": "* foot"}, places={"bill": ("head", 0, -.36, .93), "nape": ("neck 1", 0, -.1, .7)}, alive=0)
+
+
+@pytest.mark.parametrize("who, part, by", [("girl", "mouth", (.1, -.35, -.35)), ("heron", "bill", (.1, -.1, -.80)), ("heron", "bill", (-.35, .15, -.25))])
+def test_a_place_of_the_head_goes_to_a_thing_and_the_feet_stay(who, part, by, file, pld_ir, tmp_path):  # noqa: F811
+    s, f = P.Scene(fps=FPS), heron() if who == "heron" else P.Figure(file, alive=0)
+    f.shift((1, 2, 0)).rotate(.5, axis=(0, 0, 1))
+    A, b = f._stands_at()
+    F = f.plain
+    seed = P.Sphere(tuple(A @ (F.own_places[part](F._at_rest)[0] + by) + b), .004, key="seed")
+    s.add(f, seed)
+    s.play(P.Act(f, {1.2: {"gaze": seed, "head": {"at": seed, "with": part}}, 1.4: {"head": {"nod": .1}}}))
+    got = lambda *what: np.array([np.asarray(f[w].get_center()) for w in what])  # noqa: E731
+    assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) < .010  # its near side
+    s.play(P.Act(f, {1.0: {"head": None}}))
+    assert np.linalg.norm(got(part)[0] - np.asarray(seed.get_center())) > .2
+    rows = values(s, tmp_path, pld_ir)
+    at = _frames(rows, f"at {part}")[:, :3, 3]
+    off = np.linalg.norm(at - np.asarray(seed.get_center()), axis=1)
+    assert off[round(1.35 * FPS):round(1.4 * FPS)].max() < .010 and off[-1] > .2 and np.linalg.norm(np.diff(at, axis=0), axis=1).max() * FPS < 3.0  # as the engine has it, and with no jump
+    feet = [_frames(rows, n) for n in rows[0] if "foot" in n]
+    assert len(feet) == 2 * (who == "heron") and all(np.allclose(m, m[0], atol=2e-3) for m in feet)
+
+
+def test_a_head_says_what_of_it_goes_there_and_where(file):
+    girl, bird, seed = P.Figure(file), heron(), P.Sphere((0, -.5, 1), .01)
+    with pytest.raises(ValueError, match="one of its places, bill"):
+        bird.pose({"head": {"at": seed, "with": "nape"}})
+    assert any("bill" in w[1] for w in bird.pose({"head": {"at": seed}}) if isinstance(w[1], tuple))  # the only one it has
+    with pytest.raises(ValueError, match="the hand come to the head"):
+        girl.pose({"head": {"at": "left hand"}})
+    with pytest.raises(ValueError, match="`with` goes with"):
+        girl.pose({"head": {"with": "mouth"}})
+
+
+@pytest.mark.parametrize("tool", [True, False])
+def test_a_tool_springs_back_from_what_it_hit_and_a_fist_stays(tool, file):
+    """A moment after the blow it is above the nail, and stays there; a hand that has nothing in it lies where it hit."""
+    nail, end, high = (-.2, -.42, 1.02), (-.155, -.4, .99), []
+    for hits in (0, 1):
+        s, girl = P.Scene(), P.Figure(file, alive=0)
+        bar = P.Cylinder(radius=.01, height=.2, direction=(1, 0, 0)).move_to((-.25, -.4, 1.0))
+        s.add(girl, bar)
+        s.play(P.Act(girl, {**({.8: {R: {"at": bar, "holds": bar}}} if tool else {}), 1.8: {R: {"at": nail, "hits": hits, **({"with": end, "aims": "down"} if tool else {"fist": 1})}}}))
+        there = np.asarray((bar if tool else girl[R]).get_center())
+        s.play(P.Act(girl, {.5: {"head": {"nod": .1}}}))
+        now = np.asarray((bar if tool else girl[R]).get_center())
+        assert np.allclose(now, there, atol=.01), (hits, now, there)
+        high.append(there[2])
+    rises = high[1] - high[0]
+    assert .02 < rises < .10 if tool else abs(rises) < .005, high

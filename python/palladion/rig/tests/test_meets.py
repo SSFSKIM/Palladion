@@ -222,7 +222,7 @@ def test_a_shadow_knows_where_a_feature_comes_to_at_a_change(changed, face) -> N
                 if part not in v._as.pieces:
                     continue
                 rings = [np.r_[ring, ring[:1]] for _, ring in v._by_itself((part, 0))]
-                on = [outline(h) for h, _, _, _, name in v._as.pieces[part] if h in v._drawn_on]
+                on = [outline(h) for h, _, _, _, name in v._as.pieces[part] if h in v._drawn_on and h.visible is not False]
                 M, t = place_of(v)
                 on = (np.concatenate(on) - t) @ np.linalg.inv(M).T
                 assert any(within(1e-6 + on.mean(0) + .97 * (on - on.mean(0)), ring).all() for ring in rings), (at, part)
