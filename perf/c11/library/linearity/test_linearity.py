@@ -3,6 +3,7 @@ import pytest
 
 from palladion.ir import container, schema_fb as fb
 from palladion.mobject import using_measure_provider
+from palladion.rate import smooth
 from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline.tests.wiremodel import Model
 from palladion.timeline.view import VIEW_TYPE
@@ -15,13 +16,21 @@ def test_zoom_preserves_fractional_travel_inside_the_84_frame_play():
     with using_measure_provider(FakeStructures()):
         scene = build()
         model = Model(scene.to_wire())
-    zoom, restore = model.clips(model.types.index(VIEW_TYPE), fb.PropertyId.Scale)
-    # Width interpolates from 128/9 to .15 over 83 + 8/19 frames.
-    # Stretching that to 84 or easing magnification instead moves the curves.
-    for frame, scale in [(536, 2.01379745), (570, 49.95606416), (577, 91.81128945), (578, 94.81481481)]:
-        close = model.clip_value(zoom, (frame-494)/84, (1., 1., 1.))
-        assert close == pytest.approx((scale, scale, 1.))
-    assert model.clip_value(restore, 1., close) == pytest.approx((1., 1., 1.))
+    size = model.base[model.types.index(VIEW_TYPE), fb.PropertyId.Scale]
+    moves = {model.labels[clip.interval]: (node, clip) for (node, prop), (clip, *_) in model.tracks.items()
+             if prop == fb.PropertyId.Value and model.labels[clip.interval] in ("zoom", "restore")}
+
+    def scale(**along):
+        """The view's scale where each of the two moves has come so far along its play."""
+        shares = {node: model.clip_value(clip, along.get(label, 0.), (0.,)) for label, (node, clip) in moves.items()}
+        return tuple(model._num(x, lambda node, channel, prop, component, captured: shares[node][component]) for x in size)
+
+    # The width goes from 128/9 to .15 over 83 + 8/19 frames, eased, and by equal ratios from the fifty-second
+    # landing on. Stretching that to 84 moves the curves.
+    for frame in (494, 536, 570, 577, 578):
+        close = (128/9/.15)**smooth(min((frame-494)/(83+8/19), 1))
+        assert scale(zoom=(frame-494)/84) == pytest.approx((close, close, 1.))
+    assert scale(zoom=1., restore=1.) == pytest.approx((1., 1., 1.))
 
 
 @pytest.mark.skipif(not all(p.exists() for p in suite.TOOLS), reason="release tools")

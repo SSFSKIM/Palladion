@@ -712,7 +712,7 @@ RESULT = "=== result "  # then the driver's token, ": " and the status: the node
 #   absence means a broken connection; the token (never in the job's environment) keeps a job's own
 #   output (a nested gate log, say) from standing in for it
 ARTIFACTS = "=== artifacts: "  # then the node's artifact bytes, after its job
-ARTIFACT_CAP_MIB = 64  # a node's artifacts, the most a run copies back from a machine
+ARTIFACT_CAP_MIB = 128  # a node's artifacts, the most a run copies back from a machine
 OVER_CAP = "artifacts.over-cap"  # where a machine keeps a node's artifacts that were over the cap
 KEEP_OVER_CAP_MIB = 2048  # the most it keeps there, until the run is pruned; more is removed at once
 # A remote node runs detached on its machine (`exec --detach`), so a dropped link costs nothing

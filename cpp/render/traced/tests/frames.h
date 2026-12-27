@@ -92,11 +92,19 @@ class Frames {
     made.bytes.resize(frames.size());
     source::Parts parts;
     parts.rays = parts.traced = true, parts.rows = workers_->brought.rows;
-    loop::EngineJob job = source::make_job(device_, ir::blake3(std::span<const std::uint8_t>()), "preview", [&](schema::PresetT& preset) {
+    parts.formulas = workers_->brought.formulas;
+    loop::EngineJob job;
+    job.registry = source::make_registry(device_.deviceClass(), parts);
+    if (workers_->brought.finish) job.registry = source::add_finish(*job.registry);
+    if (parts.formulas) job.registry = source::add_kernels(*job.registry, parts.formulas);
+    job.preset = source::make_preset("preview", *job.registry, device_, [&](schema::PresetT& preset) {
       auto& s = *preset.settings;
       s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps;
       if (ask.steps > 1) s.shutter_angle = ask.angle;
-    }, parts);
+    });
+    // What a frame waits for comes first: a machine that has none of them compiles all for ten minutes, in 25 GB of its memory.
+    job.pipelines = pipelines_ = source::begin_pipelines(*job.registry, *job.preset, device_, pipelines_.get(), 2);
+    job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device_);
     // A source of sums asks for them while the job runs.
     const auto of = [this, frames, samples = ask.samples, registry = job.registry, preset = job.preset](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
       graph::TodayRoots roots{{graph::OutputKind::Rgba8}};
@@ -156,6 +164,7 @@ class Frames {
   std::map<loop::JobId, std::chrono::steady_clock::time_point> begun_;
   std::mutex m_;
   std::map<loop::JobId, std::map<std::uint32_t, std::uint32_t>> sums_;  // by position
+  std::shared_ptr<const graph::Pipelines> pipelines_;  // of the job before
   std::unique_ptr<loop::Engine> engine_;
 };
 
