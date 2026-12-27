@@ -80,7 +80,7 @@ std::string refusal(const scene::FrameDescription&);
 struct Things {
   std::shared_ptr<const rays::Casters> seen;
   rays::Scenes casters;
-  static Things of(const std::shared_ptr<const scene::FrameDescription>&, std::function<std::size_t(const ir::Hash&)> mesh_bytes);
+  static Things of(const std::shared_ptr<const scene::FrameDescription>&, std::function<std::size_t(const ir::Hash&)> mesh_bytes, bool sky_through = false);  // `sky_through`: Casters::Choice's
   std::vector<std::shared_ptr<const rays::Casters>> all() const;  // `seen` first: of a regions::Producers' rays it is the first scene
 };
 /// The view of the first so many of a frame's sums, one at least. `formulas`: the surfaces given as a formula, as graph::formula_surfaces adds

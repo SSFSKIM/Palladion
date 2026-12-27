@@ -220,7 +220,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   auto out = std::make_shared<Casters>();
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
-  const auto asked = [&](const scene::Draw3& w) { return choice.seen || blocks(w); };
+  const auto asked = [&](const scene::Draw3& w) { return choice.seen ? !(choice.sky_through && w.shader && !w.casts_shadows) : blocks(w); };
   const auto takes = [&](std::uint32_t i) {
     return asked(*draws[i]) && (choice.only.empty() || choice.only[i]) &&
            (choice.kind == Kind::Both || solid(*draws[i]) == (choice.kind == Kind::Opaque));

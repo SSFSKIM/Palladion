@@ -75,7 +75,7 @@ std::shared_ptr<const LitAt> LitScenes::Impl::make(const scene::LightScene& scen
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
   const bool shares = what == scene::LightOf::Shares;
   if (!shares) {
-    out->things = traced::Things::of(d, mesh_bytes);
+    out->things = traced::Things::of(d, mesh_bytes, true);
     if (!out->things->seen) out->things.reset();
   }
   if (shares && shadows::casts(*d) && registry->kind(shadows::kLampSharesKind)) {

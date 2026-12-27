@@ -330,13 +330,13 @@ std::string refusal(const scene::FrameDescription& d) {
   return all;
 }
 
-Things Things::of(const std::shared_ptr<const scene::FrameDescription>& d, std::function<std::size_t(const ir::Hash&)> mesh_bytes) {
+Things Things::of(const std::shared_ptr<const scene::FrameDescription>& d, std::function<std::size_t(const ir::Hash&)> mesh_bytes, bool sky_through) {
   Things out;
   const U steps = U(scene::scene3_steps(*d));
   rays::Casters::Choice choice;
   choice.bytes = std::move(mesh_bytes);
   if (shadows::casts(*d)) out.casters = rays::Scenes::of(d, steps, choice);
-  choice.seen = true;
+  choice.seen = true, choice.sky_through = sky_through;
   out.seen = rays::Casters::of(d, steps, rays::kMoments, choice);
   return out;
 }

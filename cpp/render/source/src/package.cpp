@@ -850,7 +850,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     };
     if (registry_->kind(sky::kSkyMirror)) roots.mirrored = along([](sky::Lit& l, auto&&... of) { return l.mirror(of...); });
     if (const std::string_view by = registry_->kind(traced::kLightArrived) ? preset.group(traced::kLightArrived) : std::string_view(); !by.empty()) {
-      things = traced::Things::of(description, mesh_bytes);
+      things = traced::Things::of(description, mesh_bytes, true);
       if (!things->seen) things.reset();
       else roots.arrived = [&, ways = traced::paths_of(by)](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
                                                              const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {

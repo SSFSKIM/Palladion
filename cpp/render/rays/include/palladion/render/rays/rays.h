@@ -182,6 +182,7 @@ struct Casters {
   struct Choice {
     bool between = false;
     bool seen = false;  // in place of both: all that a view shows of surfaces, whatever it is in light's way of, and what isn't lit too
+    bool sky_through = false;  // of those, without what wears a shader and throws no shadow: a sky's dome, for which the sky's light stands
     Kind kind = Kind::Both;
     std::span<const std::uint8_t> only{};
     std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
