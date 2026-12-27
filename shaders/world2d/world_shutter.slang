@@ -14,7 +14,9 @@
 #pragma once
 #include "world_read.slang"
 
-static const uint kReads = 2816u, kRows = 60u, kBlock = 8u, kSums = 480u;
+// With a pixel's parts (world_lay.slang) and the paths this is 31.5 KB of group memory: Metal has 32, and makes no pipeline of a
+// kernel with more.
+static const uint kReads = 2432u, kRows = 60u, kBlock = 16u, kSums = 256u;
 static const float kOff = 0.125f;       // px, times the grain
 static const uint kMostReads = 4096u;  // of a layer by a tile, in all its pieces together twice as many. Twice of either takes twice as long, for .2 of a code
 groupshared uint2 sRead[kReads];    // by row, along the movement: what is seen there; then the sum of those of its block so far
