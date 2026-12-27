@@ -40,7 +40,8 @@ struct More {              // samples for a place: all that it gets, or a piece 
 };
 struct Pieces { uint first, count; };  // of a place, in a row; no count: it is in no pieces
 // What a piece found of its 64 pixels: all the pieces' squares, then their light, then what is shown.
-Quarters* pieceLight(float* pieces) { return (Quarters*)(pieces + kPieces * 64u); }
+static const uint kSums = 16u;  // of a pixel: its squares, each kind of light and its square, and what its first surface is
+Quarters* pieceLight(float* pieces) { return (Quarters*)(pieces + kPieces * 64u * kSums); }
 Quarters* pieceShown(float* pieces) { return pieceLight(pieces) + kPieces * 64u; }
 struct Work {
     uint count;            // of More

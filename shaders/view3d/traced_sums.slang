@@ -92,8 +92,9 @@ void csBegin(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inde
     }
     if (any(id.xy >= size())) return;
     const uint here = id.y * size().x + id.x;
-    if (g.beforeLight != nullptr) g.light[here] = g.beforeLight[here], g.squares[here] = g.beforeSquares[here];
-    else g.light[here] = {}, g.squares[here] = 0.0;
+    if (g.beforeLight != nullptr) g.light[here] = g.beforeLight[here];
+    else g.light[here] = {};
+    for (uint k = 0u; k < kSums; ++k) g.squares[kSums * here + k] = g.beforeLight != nullptr ? g.beforeSquares[kSums * here + k] : 0.0;
     if (g.shown != nullptr) {
         if (g.beforeShown != nullptr) g.shown[here] = g.beforeShown[here];
         else g.shown[here] = {};
@@ -138,7 +139,7 @@ void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint in
                 g.light[here].of[q] += pieceLight(g.pieces)[from].of[q];
                 if (g.shown != nullptr) g.shown[here].of[q] += pieceShown(g.pieces)[from].of[q];
             }
-            g.squares[here] += g.pieces[from];
+            for (uint i = 0u; i < kSums; ++i) g.squares[kSums * here + i] += g.pieces[kSums * from + i];
         }
         float4 light = 0.0;
         float3 shown = 0.0;
@@ -149,7 +150,7 @@ void csMeasure(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint in
         const float n = float(samples);
         if (g.shown == nullptr) shown = float3(g.red, g.green, g.blue) * max(n - light.a, 0.0);
         const float all = brightness(light.rgb, shown);
-        const float spread = sqrt(max(g.squares[here] - all * all / n, 0.0) / (n - 1.0) * n);  // of the sum
+        const float spread = sqrt(max(g.squares[kSums * here] - all * all / n, 0.0) / (n - 1.0) * n);  // of the sum
         if (all > 0.0 && spread > all * 1e-5) {
             const float by = spread / all;
             const float off = kEven * 127.5 * (seen(light.rgb * ((1.0 + by) / n), shown * ((1.0 + by) / n)) - seen(light.rgb * (max(1.0 - by, 0.0) / n), shown * (max(1.0 - by, 0.0) / n)));

@@ -48,7 +48,7 @@ enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Ro
 // (materials::Asked), what the shaders say, and a further wave.
 enum Wave : U { AskedGroups, Answers, Further, kInWave };
 constexpr U kWaves = 64;             // even: a round begins with the lists of turn 0, which the last groups of the one before have made empty
-constexpr U kRoundOf = 1 << 14, kMostRounds = 64, kWaits = 64, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
+constexpr U kRoundOf = 1 << 14, kMostRounds = 64, kWaits = 80, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
 constexpr U kAskedPiece = 8;         // samples that one thread follows there: in a room each asks five or ten times
 constexpr U kAskedSamples = 8 << 20; // and a node's of all pixels
 constexpr U in_round() { return 1 + kInWave * kWaves; }
@@ -73,7 +73,7 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 64 + 8 * 192);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
-constexpr A kQuarters = 64, kSquare = 4;  // bytes of a pixel's records
+constexpr A kQuarters = 64, kSquare = 64;  // bytes of a pixel's records
 constexpr A kPlace = 12, kMore = 16, kInPieces = 8;  // and of eight by eight pixels'
 constexpr A kWork = 16 + 16 * kMostRounds + 4 * kBins;
 struct Push {

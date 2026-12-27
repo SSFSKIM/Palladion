@@ -48,7 +48,7 @@ float2 broughtBy(uint2 p) {
     }
     if (uint64_t(g.shown) == 0u) shown = background() * max(float(samplesAt(p)) - light.a, 0.0);
     const float all = brightness(light.rgb, shown);
-    return float2(all, g.squares[at] > 0.0 ? all * all / g.squares[at] : kCarried);
+    return float2(all, g.squares[kSums * at] > 0.0 ? all * all / g.squares[kSums * at] : kCarried);
 }
 // What of a pixel's light is shown.
 float kept(uint2 p) {
@@ -62,20 +62,50 @@ float kept(uint2 p) {
         }
     return most >= 0.0 ? min(most * float(samplesAt(p)) / mine.x, 1.0) : 1.0;
 }
+float asWritten(float code) { const float c = saturate(code); return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+// Four pictures of half the size: how many samples, how far off, how much its first surface mirrors; of the spread, the share of each kind (two pictures);
+// that surface's width, all kinds' spread beside the whole's, and how brightly it is seen.
+float3 told(uint2 at) {
+    const uint2 half = uint2(g.width, g.height) / 2u;
+    const uint which = (at.x >= half.x ? 1u : 0u) + (at.y >= half.y ? 2u : 0u);
+    const uint2 from = min(at % half * 2u, uint2(g.width, g.height) - 2u);
+    const Patch place = g.places[from.y / 8u * ((g.width + 7u) / 8u) + from.x / 8u];
+    const float n = float(max(place.samples, 1u));
+    float kinds[6], other[3] = { 0.0, 0.0, 0.0 }, all = 0.0, whole = 0.0;
+    for (uint k = 0u; k < 6u; ++k) kinds[k] = 0.0;
+    for (uint i = 0u; i < 4u; ++i) {
+        const uint2 p = from + uint2(i & 1u, i >> 1);
+        float* sums = g.squares + kSums * (p.y * g.width + p.x);
+        for (uint k = 0u; k < 6u; ++k) {
+            const float one = max(sums[2u + 2u * k] / n - sums[1u + 2u * k] * sums[1u + 2u * k] / (n * n), 0.0);
+            kinds[k] += one, all += one;
+        }
+        for (uint k = 0u; k < 3u; ++k) other[k] += sums[13u + k] / (4.0 * n);
+        const float bright = broughtBy(p).x / n;
+        whole += max(sums[0] / n - bright * bright, 0.0);
+    }
+    const float by = 1.0 / max(all, 1e-20);
+    if (which == 0u) return float3(log2(n) / 12.0, place.off / 8.0, other[0]);
+    if (which == 1u) return float3(kinds[0], kinds[1], kinds[2]) * by;
+    if (which == 2u) return float3(kinds[3], kinds[4], kinds[5]) * by;
+    return float3(other[1], all / max(all + whole, 1e-20), other[2]);
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csShow(uint3 id : SV_DispatchThreadID) {
     if (id.x >= g.width || id.y >= g.height) return;
     const uint here = id.y * g.width + id.x, record = lightRecords(uint2(g.width, g.height)) + here, samples = samplesAt(id.xy);
-    const float some = kept(id.xy);
+    const float some = 1.0;
+    const float3 code = told(id.xy);
+    const float3 written = float3(asWritten(code.x), asWritten(code.y), asWritten(code.z));
     float4 ow = 0.0, first = 0.0;
     float3 s = 0.0, firstS = 0.0;
     float bright = 0.0;
     bool differ = false;
     for (uint q = 0u; q < 4u; ++q) {
         const float by = 1.0 / float(max((samples + 3u - q) / 4u, 1u));
-        const float4 light = g.light[here].of[q] * by;
-        const float3 beside = uint64_t(g.shown) != 0u ? g.shown[here].of[q].rgb * by : background() * (1.0 - light.a);
+        const float4 light = 0.0;
+        const float3 beside = written;
         const float4 o = roundHalf4(float4(beside, light.a));
         const float3 l = roundHalf3(light.rgb * some);
         ((uint4*)g.store)[4u * record + q] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, o.a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
