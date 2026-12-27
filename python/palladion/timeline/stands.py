@@ -11,8 +11,9 @@ from dataclasses import dataclass, field
 
 from palladion.core.nodes import DeferredClip
 from palladion.core.properties import LINEAR
-from palladion.mobject.form import DEEP, LEANED, STRETCHED, TILTED, TURNED, UNEVEN
+from palladion.mobject.form import DEEP, LEANED, STRETCHED, TILTED, TURNED, UNEVEN, stands
 from palladion.mobject.frame import numbers
+from palladion.mobject.membership import CARRIER
 
 from .animation import Sequential
 from .composition import Succession, _called
@@ -108,6 +109,11 @@ class Stands:
 
     def _found(self, item, by, chain, node, how) -> _Write | None:
         """What may have left `node` as one of `how` when `item` starts."""
+        if hasattr(node, CARRIER):  # it goes by what others are left as, one inside the other
+            its, any_of = self.compiler.carriers.goes_by(node), {TILTED, DEEP} if how <= {TILTED, DEEP} else {
+                TILTED, DEEP, UNEVEN, STRETCHED, LEANED} | how
+            return next((w for n in its if (w := _Write(None, (), None, how) if stands(n) & any_of else self._found(
+                item, by, None, n, any_of)) is not None), None)
         mine = self._play(item)
         for w in self.writes.get(id(node), ()):
             if not w.how & how or (its := self._play(w.item)) > mine:
@@ -179,6 +185,8 @@ class Stands:
         from palladion.mobject.lowering import _chain
 
         def deep(node) -> bool:
+            if hasattr(node, CARRIER):
+                return any(deep(n) or stands(n) & {TILTED, DEEP} for n in self.compiler.carriers.goes_by(node))
             return any(w.how & {TILTED, DEEP} for w in self.writes.get(id(node), ()))
 
         return id(form.node) in self.rotated or deep(form.node) or not form.card and any(map(deep, _chain(form.node)))

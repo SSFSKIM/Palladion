@@ -264,17 +264,6 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
             raise
         finally:
             MEMBERSHIP[0] += 1
-        log = self.__dict__.get("_member_log")
-        if log is not None:
-            log.append(_MEMBER_OP[0] or ("set",))
-
-    def _member_op(self, op: tuple, members: list) -> None:
-        """`_set_members` as Manim's member edit `op` (logged as such)."""
-        _MEMBER_OP[0] = op
-        try:
-            self._set_members(members)
-        finally:
-            _MEMBER_OP[0] = None
 
     def _sync_members_view(self) -> None:
         view = self.__dict__.get("_members_view")
@@ -367,26 +356,25 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
             members = [*old, *new]
         else:
             members = mm.list_update(old, new)
-        self._member_op(("add", parts), members)
+        self._set_members(members)
         return self
 
     def insert(self, index: int, mobject) -> None:
         self._assert_valid_submobjects([mobject])
         members = list(self._submobjects)
         members.insert(index, mobject)
-        self._member_op(("insert", index, mobject), members)
+        self._set_members(members)
 
     def add_to_back(self, *mobjects) -> Mobject:
         mobjects = self._own_values(mobjects)
         self._assert_valid_submobjects(mobjects)
-        self._member_op(("add_to_back", tuple(mobjects)),
-                        list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
+        self._set_members(list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
         return self
 
     def remove(self, *mobjects) -> Mobject:
         if any(m is t for m in mobjects for t in self.trackers):
             self.trackers = tuple(t for t in self.trackers if all(t is not m for m in mobjects))
-        self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
+        self._set_members(_without(self._submobjects, mobjects))
         return self
 
     def fix_in_frame(self) -> Mobject:
@@ -461,7 +449,8 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         """Manim's: itself when it has points of its own, then its members. An owner's
         points are its members' (a group's), so an owner lists only its members."""
         own = self._has_own_points() and not self._owns_members()
-        return ([self] if own else []) + list(self._submobjects)
+        now = at_line.regarded(self)
+        return ([self] if own else []) + (list(self._submobjects) if now is None else now)
 
     def __getitem__(self, value):
         # Indexing, `len` and iteration read `split()`, which may declare an equation's
@@ -483,12 +472,15 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         return Group
 
     def get_family(self, recurse: bool = True) -> list:
+        if at_line.plain_reads.HOOK[0] is not None and recurse and (its := at_line.family_asked(self)) is not None:
+            return its
         if not self._submobjects:
             return [self]
         return mm.remove_list_redundancies([self] + [m for s in self._submobjects for m in s.get_family()])
 
     def family_members_with_points(self) -> list:
-        return [m for m in self.get_family() if m._has_own_points()]
+        its = None if at_line.plain_reads.HOOK[0] is None else at_line.family_asked(self)
+        return [m for m in (self.get_family() if its is None else its) if m._has_own_points()]
 
     def sort(self, point_to_num_func=lambda p: p[0], submob_func=None) -> Mobject:
         if submob_func is None:
@@ -641,6 +633,28 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin):
         from .animate import Always
 
         return Always(self)
+
+    def attach_to(self, other):
+        """Goes along with `other` from here on, as if held by it: it keeps how it lies there while `other` moves, turns, grows
+        or leans, also in depth, until `detach()`. What is done to it meanwhile is done there. It joins no group and keeps its
+        place in the order. Of a group it goes along with the first that draws. Returns this handle."""
+        return self._attached(other)
+
+    def detach(self):
+        """Goes along with nothing any more (`attach_to`), and stays where it is. Returns this handle."""
+        return self._attached(None)
+
+    def _attached(self, other):
+        from palladion.animation import attach
+        from palladion.expr import call_site
+
+        at_line.stop(self)
+        item = attach.attached(self, other)
+        if (state := at_line.script()) is not None:  # it isn't in the film yet
+            state._scene()._at_line(item, "detach" if other is None else "attach_to")
+        else:
+            attach.before_the_film(self, other, call_site())
+        return self
 
     # -- Manim's updaters: step clips, V5's emitter (`animation/updaters.py`) ----------------
     def add_updater(self, update_function, index=None, call_updater=False):
@@ -804,13 +818,21 @@ class _Members(list):
     """A handle's members as a list whose every in-place edit is the handle's: the new
     member list goes through `handle.submobjects = ...` (validation, `_set_members`,
     the settlement of owners), and only then does this list take it (`_set_members`
-    writes it in place). Reads are a list's."""
+    writes it in place). A read finds what stands in the handle at that line, whatever has been played since the list
+    was taken (`at_line.regarded`)."""
 
-    __slots__ = ("_handle",)
+    __slots__ = ("_handle", "_stands")  # whether it has what stands there at a line, and not what the handle was given
 
     def __init__(self, handle: Mobject, members) -> None:
         super().__init__(members)
-        self._handle = handle
+        self._handle, self._stands = handle, False
+
+    def _now(self) -> _Members:
+        its = at_line.regarded(self._handle)
+        if self._stands or its is not None:
+            list.__setitem__(self, slice(None), self._handle._submobjects if its is None else its)
+            self._stands = its is not None
+        return self
 
     def _edit(self, change):
         with at_line.regrouping(self._handle):
@@ -862,6 +884,20 @@ class _Members(list):
         return (list, (list(self),))  # pickled or copied, it is a plain list
 
 
+def _read(name: str):
+    read = getattr(list, name)
+
+    def ask(self, *args):
+        return read(self._now(), *args)
+
+    ask.__name__ = name
+    return ask
+
+
+for _name in ("__iter__", "__reversed__", "__len__", "__getitem__", "__contains__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__",
+              "__ge__", "__repr__", "__add__", "__mul__", "__rmul__", "index", "count", "copy"):
+    setattr(_Members, _name, _read(_name))
+
 # Counts the changes of any handle's members through `_set_members`: each change bumps it at least
 # once before and once after (an early raise may leave one bump, which only invalidates). A read that
 # rests on a family's structure (the refusals of `Placement._refuse_point_reads`) holds while it is
@@ -905,10 +941,6 @@ def settling() -> _Settling:
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
-# The member edit of Manim's in progress (`("add", mobjects)`, ...), else None: a handle with a
-# `_member_log` (one whose members Manim's own lists keep apart, `timeline.scene._ManimLists`)
-# logs each change of its members as that edit, or as ("set",) where none is in progress.
-_MEMBER_OP: list = [None]
 
 
 @contextlib.contextmanager

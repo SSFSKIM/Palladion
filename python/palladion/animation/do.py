@@ -25,7 +25,7 @@ class Do(ManimAnimation):
     is all it changes, this where it changes Python state an updater reads (an in-place array,
     a helper's method)."""
 
-    _no_play = True  # V3's scene-list model plays no Do: it changes no list
+    _no_play = True
 
     def __new__(cls, fn, *args, **kwargs):
         from palladion.mobject import at_line

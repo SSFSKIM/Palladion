@@ -32,13 +32,13 @@ from palladion.theme.default import current_theme
 from . import baseline
 from . import manim_math as mm
 from . import at_line, plain_reads, turn_to
-from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
+from .frame import Placed, add, affine_vector, inverse, is_live, less, mul, taken_in, turned
 from .membership import (held, item_group, item_group_above, keeps_shape, looking, member_read, members_now, owner_of,
                          reachable, reading, scene_affine, scene_linear, steady, to_scene)
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
-from .together import Followers, _reads_another, standing
+from .together import Followers, _reads_another, follows, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      settled, split_constant, static)
 from . import handle as _handle
@@ -553,6 +553,8 @@ class Placement:
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         if call is None and self._is_alone():
             self._shift_own(total)
+            if is_live(*total):
+                follows(self, (self,))
             return self
         from palladion.mobject.typeset import refuse_bent_glyph_edit
 
@@ -575,6 +577,8 @@ class Placement:
             else:
                 v = m._shift_in(total) if along is None else along.shift(m, m._shift_in(total))
                 note_edit(m, partial(m._shift_own, v), v)
+        if along is not None and is_live(*total):
+            follows(self, carriers)
         return self
 
     def _put(self, v) -> Placement:
@@ -632,6 +636,8 @@ class Placement:
             self._affine_own(func, L, about)
             if L is not None and not _handle.is_view(self):
                 turn_to.note(self, L)
+            if is_live(*about, *(() if L is None else L.flat)):
+                follows(self, (self,))
             return self
         from palladion.mobject.typeset import refuse_bent_glyph_edit
 
@@ -658,6 +664,8 @@ class Placement:
                     note_edit(m, partial(m._shift_own, edit), edit)
         if edits is not None and L is not None:
             turn_to.note(self, L)
+        if edits is not None and is_live(*about, *(() if L is None else L.flat)):
+            follows(self, carriers)
         return self
 
     @plain_scale

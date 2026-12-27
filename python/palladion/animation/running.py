@@ -29,6 +29,7 @@ from typing import Protocol
 
 from palladion.core.properties import PLACING, linear_part
 from palladion.expr import Expr
+from palladion.mobject.membership import CARRIER
 
 
 class Source(Protocol):
@@ -139,6 +140,13 @@ def redrawn(reads: ConcreteReads, node) -> bool:
     from palladion.core.nodes import own_drawing
 
     return bool(getattr(node, "drawings", ())) and reads.prop(node, "choice") != (own_drawing(node),)
+
+
+def node_text(node) -> str:
+    """`node` in a refusal."""
+    if (time := getattr(node, CARRIER, None)) is not None:
+        return f"what {time.what!r} goes along with (`attach_to`)"
+    return f"{node.type_name}[{node.key!r}]" if getattr(node, "key", None) else node.type_name
 
 
 def _key(node) -> str:

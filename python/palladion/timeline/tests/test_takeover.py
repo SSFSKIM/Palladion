@@ -418,8 +418,8 @@ def test_what_is_added_to_a_value_on_words_adds_up(pld_ir, tmp_path, says):
 def test_paint_beside_a_change_into_another_object_is_refused_by_name(needs_solver):
     s, a = P.Scene(fps=FPS), _square()
     s.add(a)
-    s.play(P.FadeTransform(a, P.Circle(), run_time=1), P.FadeOut(a, run_time=1).delay(.5))
-    with pytest.raises(DiagnosticError, match="changes the opacity of Square 'a' while FadeTransform.* changes the object "
+    s.play(P.FadeTransform(a, P.Circle(key="b"), run_time=1), P.FadeOut(a, run_time=1).delay(.5))  # what stands for `a` then
+    with pytest.raises(DiagnosticError, match="changes the opacity of Circle 'b' while FadeTransform.* changes one object "
                                               "into another") as e:
         s.to_wire()
     assert e.value.code == "PROPERTY_CONFLICT" and ".at(first.end)" in str(e.value)
@@ -428,8 +428,8 @@ def test_paint_beside_a_change_into_another_object_is_refused_by_name(needs_solv
 def test_a_fade_beside_the_fade_of_a_part_that_matches_nothing_is_refused_by_name(needs_solver):
     s, a = P.Scene(fps=FPS), _square()
     s.add(a)
-    s.play(P.TransformMatchingShapes(a, P.Circle(), run_time=1), P.FadeOut(a, run_time=1).delay(.5))
-    with pytest.raises(DiagnosticError, match="changes the opacity of Square 'a' while TransformMatchingShapes") as e:
+    s.play(P.TransformMatchingShapes(a, P.Circle(key="b"), run_time=1), P.FadeOut(a, run_time=1).delay(.5))
+    with pytest.raises(DiagnosticError, match="changes the opacity of Circle 'b' while TransformMatchingShapes") as e:
         s.to_wire()
     assert e.value.code == "PROPERTY_CONFLICT" and ".at(first.end)" in str(e.value)
 

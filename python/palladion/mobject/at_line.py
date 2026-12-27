@@ -81,8 +81,38 @@ def now(handle, fact: str):
     state = script()
     if state is None:
         return handle
+    handle = state.facts.members.name(handle, state.facts)
     state.facts.known(handle, fact)
     return state.state(handle)
+
+
+def regarded(handle) -> list | None:
+    """What is in `handle` where the author goes through it after a play that put another object in the place of something
+    in it, or a line that gave it more; None where it is what it was. What is drawn as one keeps the parts it was given, by
+    whatever stands for them."""
+    state = script()
+    if state is None or "_real" in vars(handle) or not state.facts.members.touches(handle):
+        return None
+    return state.facts.holds(handle) if handle.node is None else state.facts.members.given(handle, state.facts)
+
+
+def family_asked(handle) -> list | None:
+    """`handle.get_family()` where the author asks for it after such a play: `regarded`, at every depth."""
+    if (state := script()) is None or "_real" in vars(handle) or not state.facts.members.touches(handle) or _internal(
+            sys._getframe(2).f_code.co_filename):
+        return None
+    from .manim_math import remove_list_redundancies
+
+    def its(x) -> list:
+        return remove_list_redundancies([x, *(m for s in x.submobjects for m in its(s))])
+
+    return its(state.facts.members.name(handle, state.facts))
+
+
+def _family(h) -> list:
+    """`h.get_family()` at this line: of what stands there now."""
+    state = script()
+    return h.get_family() if state is None else state.facts.family(h)
 
 
 def plays(handle, item) -> bool:
@@ -90,7 +120,10 @@ def plays(handle, item) -> bool:
     state = script()
     if state is None or _HELD is not None or "_real" in vars(handle) or state.holds(handle) is None:
         return False
-    state._scene()._at_line(item())
+    if isinstance(made := item(), Regrouped):
+        made.play(state._scene())
+    else:
+        state._scene()._at_line(made)
     return True
 
 
@@ -134,6 +167,9 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
         if (name in _MEMBERS or name in ("__iadd__", "__isub__") and self.node is None) and not self._owns_members() \
                 or name in _MEMBER_ITEMS:
             with regrouping(self):
+                if name == "remove":  # what stands there for one that a play replaced
+                    args = tuple(m if any(m is x for x in self._submobjects) else
+                                 state.facts.members.name(m, state.facts) for m in args)
                 return fn(self, *args, **kwargs)
         _HELD, unread, names = held, None, _names(self)
         try:
@@ -150,7 +186,7 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
             del vars(self)[k]
         vars(self).update(names)
         try:
-            made = change(self, name, args, kwargs, setter=setter)
+            made = change(means := state.facts.members.name(self, state.facts), name, args, kwargs, setter=setter)
         except (NotImplementedError, TypeError, DiagnosticError) as e:
             if unread is None:
                 _say_as_written(e, name)
@@ -162,6 +198,7 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
             made.play(state._scene())
         elif made is not None:
             state._scene()._at_line(made, name)
+        state.facts.edited(self, means, name)
         return None if setter or name in _NOTHING else self
 
     edit.__code__ = edit.__code__.replace(  # read as the author's method
@@ -231,7 +268,7 @@ def item_of(fn, args, kwargs):
 
             made = line(h, args, within=True, **(kwargs or {}))
         elif isinstance(h, Mobject) and hasattr(getattr(type(h), name, None), "_at_line"):
-            made = Regrouped if name in _MEMBERS and not h._owns_members() else change(h, name, args, kwargs)
+            made = change(h, name, args, kwargs) if name not in _MEMBERS or getattr(h, "LAYS_OUT", False) else Regrouped
         else:
             return None
     if made is Regrouped or isinstance(made, Regrouped):
@@ -260,6 +297,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
         args, kwargs = taken
     if (made := _NAMED.get(name)) is not None and (item := made(handle, *args, **kwargs)) is not None:
         return item
+    if name in _MEMBERS and handle._owns_members() and not getattr(handle, "LAYS_OUT", False):
+        return _grows(handle, name, args, kwargs)
     refused = None
     if name not in _SIZES or scales_plainly(handle):  # an arrow keeps its tips
         chain = handle.animate(run_time=0)
@@ -273,10 +312,6 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
             raise
         except (NotImplementedError, TypeError, DiagnosticError) as e:
             refused = e
-    if name in _MEMBERS and handle._owns_members():
-        from palladion.timeline.regroup import refuse_owner
-
-        refuse_owner(handle, handle)
     try:
         return _worked_out(handle, name, args, kwargs, setter)
     except _Unheld:
@@ -286,6 +321,52 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
             return getattr(animation, POINTWISE_FORMS[name])(args[0], handle, run_time=0, **kwargs)
         raise refused or NotImplementedError(
             f"{name}(...) of {handle!r} after a play changes what no animation does: do it before the first play") from None
+
+
+# -- the parts of an object drawn as one ---------------------------------------------------------
+def _grows(h, name: str, args, kwargs):
+    """What gives `h`, an object drawn as one, more parts, or takes some of them out; None where it has them already, or
+    has none of them."""
+    from palladion.animation.add import Joins
+    from palladion.animation.remove import Remove
+    from palladion.timeline.regroup import above, refuse_owner
+
+    from .membership import owner_of
+
+    state = script()
+    if state is None or name not in ("add", "insert", "add_to_back", "remove"):
+        refuse_owner(h, h)
+    facts, parts = state.facts, state.facts.members.given(h, state.facts)
+    if name == "insert":
+        index, new = (*args, *kwargs.values())
+        args = (new,)
+    its = [m for m in dict.fromkeys(args) if not getattr(m, "_VALUE", False)]
+    had = lambda m: any(m is x for x in (*parts, *facts.members.members(h, facts)))
+    if name == "remove":
+        its = [m for m in its if had(m)]
+        return Remove(*(now := [facts.members.name(m, facts) for m in its]), out_of=(h, *its, *now)) if its else None
+    h._assert_valid_submobjects(its)
+    if not (its := [m for m in its if not had(m)]):
+        return None
+    before = {"add": lambda: None, "add_to_back": lambda: next(iter(parts), None),
+              "insert": lambda: next(iter(parts[index:]), None)}[name]()
+    for m in its:
+        owner = owner_of(m) if m.node is not None else facts.members.within.get(id(m))
+        if owner is not None or not facts.seen.isdisjoint(map(id, m.get_family())):
+            where = f"is or was a part of {owner!r}" if owner is not None else "was in the film before this line, by itself"
+            raise DiagnosticError(
+                "SCENE_EDIT_AFTER_PLAY", f"{h!r}.{name}: {m!r} {where}, and what draws an object holds it for the whole film. "
+                f"Give it a copy, and take this one off: `y = x.copy()`, `{name}(y)`, `scene.remove(x)`", *_line())
+    item = Joins(h, *its, before=before, shown=facts.on_stage(h))
+    if item.introducer:  # what joins comes on in it, not by itself
+        item._subjects_given = (next(g for g in reversed(above(h, facts.members)) if facts.on_stage(g)),)
+    return item
+
+
+def _line() -> tuple:
+    from palladion.expr import call_site
+
+    return call_site()
 
 
 # -- a change no chain records ------------------------------------------------------------------
@@ -310,7 +391,7 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
     from .style import _FORMS, STROKE_FORMS
 
     was, now = (h.copy() if script() is None else script().copy_for(h, name) for _ in range(2))
-    families, names = [x.get_family() for x in (h, was, now)], _names(now)
+    families, names = [_family(h), was.get_family(), now.get_family()], _names(now)
     if setter:
         setattr(now, name, args[0])
     else:
@@ -347,7 +428,7 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
         new = of[id(one)]
         new._submobjects = [m for m in new._submobjects if id(m) in ours]
         items.append(item := Transform(one, new, run_time=0))
-        item._comes_out_as = [(real, of[id(real)]) for real in one.get_family()]
+        item._comes_out_as = [(real, of[id(real)]) for real in _family(one)]
     item = Parallel(*items) if len(items) > 1 else items[0] if items else None
     if painted:  # by one item, which paints the whole of `h`
         painted = h.animate(run_time=0)._paint_each([real for real, *_ in painted], [_look(*x) for x in painted])
@@ -363,8 +444,8 @@ def _joined(h, families, ours: dict) -> list | None:
     those it had. `ours`: the author's objects by the ids of their copies."""
     joins = None
     for real, _, b in zip(*families):
-        members = [ours.get(id(m), m) for m in b._submobjects]
-        if [id(m) for m in members] != [id(m) for m in real._submobjects]:
+        members, had = [ours.get(id(m), m) for m in b._submobjects], regarded(real)
+        if [id(m) for m in members] != [id(m) for m in (real._submobjects if had is None else had)]:
             if real is not h or h._owns_members():
                 from palladion.timeline.regroup import refuse_owner
 
@@ -407,7 +488,8 @@ def _each(v, f):
 
 
 # -- a value from here on --------------------------------------------------------------------------
-_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order", "cut_by"} | _MEMBERS | _STANDS
+_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order", "cut_by", "attach_to",
+                 "detach"} | _MEMBERS | _STANDS
 _CASTS = {"set_shadow", "set_glow", "set_blur"}
 
 
@@ -501,7 +583,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
 
     if name == "set_value" and isinstance(h, DecimalNumber):  # it goes by its tracker
         h = h.value_tracker or ChangeDecimalToValue(h, h.number, run_time=0).tracker
-    for x in h.get_family():
+    for x in _family(h):
         lie_flat(x, False)
     state = script()
     if {name, *kwargs} & {"emission", "emission_strength"}:
@@ -523,7 +605,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         now = h.copy() if state is None else state.copy_for(h, name)
         getattr(now, name)(*args, **kwargs)
         item = Follows(h, [(h, n, prop, value, n.base(prop)) for n, prop, value in ends], now,
-                       list(zip(h.get_family(), now.get_family())), name)
+                       list(zip(_family(h), now.get_family())), name)
         item._read_at_line = name
         return item
     was, now, moved = (h.copy() if state is None else state.copy_for(h, name, placing=True) for _ in range(3))
@@ -531,7 +613,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     unknown, kept = tuple(state.unplaced(h)) if state is not None and h.node is not None else (), ()
     if unknown:
         moved.node.translation = tuple(v + float(i in unknown) for i, v in enumerate(was.node.base("translation")))
-    families, names = [x.get_family() for x in (h, was, now)], _names(now)
+    families, names = [_family(h), was.get_family(), now.get_family()], _names(now)
     if len({len(f) for f in families}) > 1:  # it took a shape of other parts than its own
         raise NotImplementedError(
             f"{name}(...) gives {h!r} a value to go by from this line on, and an earlier play left it drawn as a shape "
@@ -591,6 +673,12 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced = unknown, kept
+    for real, a, b in zip(*families, strict=True):
+        if notes := vars(b).get("_follows", ())[len(vars(a).get("_follows", ())):]:
+            if real.node is None:
+                vars(real)["_follows"] = (*vars(real).get("_follows", ()), *notes)
+            else:
+                item._notes[id(real.node)] = notes
     item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, Part) else "place" for _, n, prop, *_ in sets))
     return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
 
@@ -871,6 +959,12 @@ def _updaters(name: str):
     return item
 
 
+def _attached(h, other=None):
+    from palladion.animation.attach import attached
+
+    return attached(h, other)
+
+
 def _stands(name: str):
     def item(h, *args, **kwargs):
         from .world import LINES
@@ -894,4 +988,5 @@ def _cut_by(h, *cutter, **said):
 _NAMED = {"start": _leaving(True), "stop": _leaving(False), "become": _become, "cut_by": _cut_by, "set_value": _set_value, "increment_value": _increment_value, "rotate": _rotate,
           "rotate_about_origin": _rotate_about_origin, "put_at_tip": _put_at_tip, "add_updater": _updaters("AddUpdater"), "remove_updater": _updaters("RemoveUpdater"),
           "clear_updaters": _updaters("ClearUpdaters"), "suspend_updating": _updaters("SuspendUpdating"),
-          "resume_updating": _updaters("ResumeUpdating"), **{name: _stands(name) for name in _STANDS}}
+          "resume_updating": _updaters("ResumeUpdating"), "attach_to": _attached, "detach": _attached,
+          **{name: _stands(name) for name in _STANDS}}

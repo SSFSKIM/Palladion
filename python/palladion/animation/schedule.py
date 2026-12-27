@@ -4,12 +4,12 @@ the emitter's tracer (`updaters`) and the stepped bake both read, so that the tw
 
 It holds head 1's plan: the timeline's points as the tree orders them (`_Pt`, `_Clock`);
 each handle's attachment windows and the segments over which one set of its updaters runs,
-in Manim's list order (`_timed`, `_windows`, `_segments`), cut to where the handle is on
-Manim's scene lists (`_Lists`); the runs in Manim's update order and the place of each
+in Manim's list order (`_timed`, `_windows`, `_segments`); when the handle is on the screen
+(`_There`); the runs in Manim's update order and the place of each
 (`Schedule.runs`, `Schedule.place`); the suspensions a run's write is split around (`_gaps`,
 `_runs`, `_meets`); where a write is drawn under live plays (`classify`); one writer per
 property per frame (`check_writers`); and the wrappers over V3's reads (`suspenders`,
-`suspension_spans`, `suspended`, `on_lists`).
+`suspension_spans`, `suspended`).
 
 What `updaters` keeps is the tracer: what an updater writes and how (`trace`, `Write`), the
 trace's refusals, the checks of what another node draws, and the step-clip writer (`emit`),
@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import functools
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -83,24 +83,6 @@ def suspended(compiler, item) -> list:
 
     raise WAITING["suspended"](f"this compile has no read of which nodes {_play(item)} at {_where(item.site)} "
                                "suspends (Compiler.suspended)")
-
-
-# The scene-list model's read: V3's types (`palladion.timeline.listpresence`). `Edge.child` is
-# the root child as B2 flattens the root (`Compiler.root_child`).
-from palladion.timeline.listpresence import STOPPED, Edge, ModelStops, OnLists, Span  # noqa: E402,F401
-
-
-def on_lists(compiler, handle) -> OnLists:
-    """Where `handle` is on Manim's scene lists, from V3's scene-list model (`OnLists`):
-    `Compiler.on_lists(handle)`, callable from `_plan` on, never raising. Manim calls no
-    updater of an object off its lists."""
-    read = getattr(compiler, "on_lists", None)
-    if read is not None:
-        return read(handle)
-    from .updaters import WAITING
-
-    raise WAITING["on_lists"](f"this compile has no read of where {handle!r} is on Manim's scene lists "
-                              "(Compiler.on_lists, a read of its scene-list model)")
 
 
 def _named_by_any(compiler, node) -> bool:
@@ -524,15 +506,17 @@ class Call:
 class Run:
     """One run of a handle's updaters: the set in force from `start` to `end` (a segment,
     `_segments`), `entries` `(key, fn, the attachment's site)` in Manim's list order, at
-    `place` in the frame's update order (`Schedule.place`); `lists`, the handle's windows as
-    they are cut to Manim's scene lists (`_Lists`), shared by the handle's runs."""
+    `place` in the frame's update order (`Schedule.place`); `there`, when the handle is on the
+    screen, shared by its runs; `windows`, its attachment windows; `opens`, where the segment starts."""
 
     handle: object
     start: _Pt
     end: _Pt
     entries: list
     place: int
-    lists: _Lists
+    there: _There
+    windows: list
+    opens: _Pt
 
 
 class Schedule:
@@ -577,16 +561,21 @@ class Schedule:
             if not events:
                 continue
             segments, windows = _segments(compiler, clock, h, events)
-            lists = _Lists(compiler, clock, h, windows)
+            there = _There(compiler, clock, h)
             for seg_start, seg_end, entries in segments:
                 self.ranks.setdefault(id(h), len(self.ranks))
-                run = Run(h, seg_start, seg_end, entries, self.ranks[id(h)], lists)
+                run = Run(h, seg_start, seg_end, entries, self.ranks[id(h)], there, windows, seg_start)
                 self.made.append(run)
                 yield run
 
     def runs(self) -> list:
         """The runs produced, in Manim's update order."""
         return list(self.made)
+
+    def while_there(self) -> list:
+        """Has each run last only while its object is on the screen: one run for each time it is."""
+        self.made = [replace(r, start=a, end=b) for r in self.made for a, b in r.there.pieces(r.start, r.end)]
+        return self.runs()
 
     def place(self, run: Run) -> int:
         """`run`'s place in the frame's update order: its handle's, one per handle in update
@@ -616,26 +605,21 @@ class Schedule:
             return c.solved_frame(c.core.timeline, pt.which)
         return c.solved_frame(pt.item, pt.which)
 
-    def frame_calls(self, frame: int, windows: dict | None = None) -> list:
+    def frame_calls(self, frame: int) -> list:
         """Every `(run, call)` at `frame`, in `seq` order: each run's updaters in Manim's list
         order, one call each, the runs in place order within each phase. First the frame's step
         of every run over (f0, f1] at the frame period, then the call at the first frame f0 of
         every run starting there, at dt 0 (every updater of a bake scene takes it, M1's
         acceptance 18), so a starting run's first call sees what the runs ending at that frame
         left; none outside [f0, f1]. Before both, at frame 0 (side "before"), the calls the
-        script made before the first play (`_line_calls`). `windows` (`id(run)` -> its first and
-        last frame, or None for none) stands in for a run's solved frames: its window cut to
-        Manim's scene lists (the bake's, `bake._cuts`)."""
+        script made before the first play (`_line_calls`)."""
         from .updaters import _takes_dt
 
         period = self.compiler.core.frame / _flicks_per_second()
         out: list = self._line_calls() if frame == 0 else []
         for phase in (FRAME, FIRST_FRAME):
             for run in self.made:
-                got = windows.get(id(run), ()) if windows is not None else ()
-                if got is None:
-                    continue
-                f0, f1 = got or self._frames_of(run)
+                f0, f1 = self._frames_of(run)
                 if not (f0 < frame <= f1 if phase == FRAME else frame == f0):
                     continue
                 dt = period if phase == FRAME else 0.0
@@ -653,7 +637,7 @@ class Schedule:
         (`updaters._call_now`); the bake makes the ones left pending."""
         from .updaters import _events, _resume_calls, _takes_dt
 
-        starting = [r for r in self.made if self._frames_of(r)[0] == 0]
+        starting = [r for r in self.made if self._frame_of(r.opens) == 0]
         handles = {id(r.handle): r.handle for r in starting}
         evs = sorted(((e.n, j, k, h, e) for j, h in enumerate(handles.values()) for k, e in enumerate(_events(h))
                       if not e.item), key=lambda x: x[:3])
@@ -714,7 +698,7 @@ def schedule(compiler) -> Schedule | None:
     return _PLANS.get(compiler)
 
 
-# -- attachment windows, segments and the cut to the scene's lists ----------------------------
+# -- attachment windows, segments and when their object is there --------------------------------
 
 def _placed(clock: _Clock, it) -> None:
     """An updater item stands only as a child of the scene's root `Sequential`."""
@@ -804,162 +788,29 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     return out, windows
 
 
-class _Lists:
-    """Where `h` is on Manim's scene lists (`on_lists`, asked once, and only for a write the
-    lists can show: a stateful one, clause 5), as each of its attachment windows is cut to them: one that
-    meets no known span emits nothing (never on, or attached wholly while off); one that
-    meets one steps over the two's intersection; one that meets two covers a return,
-    refused. Where the model stops before `h` first comes on, a call on the handle is
-    refused and an `AddUpdater` item is taken where it stands; a span still open at the stop
-    runs to the window's end, and an object that left before the stop is off from its exit
-    (the named differences past a stop)."""
+class _There:
+    """When `h` is on the screen (`Compiler.on_screen`), asked once, and only for updaters that keep state: they run
+    while it is there, and go on from where they were when it comes back. A replacement holds those of what it brings on
+    until it is over."""
 
-    def __init__(self, compiler, clock: _Clock, h, windows: list):
-        self.c, self.clock, self.h, self.windows = compiler, clock, h, windows
-        self.got = None
-        self.cuts: dict = {}
+    def __init__(self, compiler, clock: _Clock, h):
+        self.c, self.clock, self.h = compiler, clock, h
 
-    def cut(self, fn, s0: _Pt, s1: _Pt):
-        """[s0, s1), a segment of `fn`'s window, cut to the lists: `(start, end)`, or None."""
-        clock = self.clock
-        w = next((w for w in self.windows if w[1] is fn and clock.le(w[2], s0) and clock.le(s1, w[3])), None)
-        if w is None:  # not reached (`_segments`): the segment itself cut to the lists, never the whole span
-            got = self._window((None, fn, s0, s1, next((x[4] for x in self.windows if x[1] is fn), None), True))
-        else:
-            if id(w) not in self.cuts:
-                self.cuts[id(w)] = self._window(w)
-            got = self.cuts[id(w)]
-        if got is None:
-            return None
-        start = got[0] if clock.le(s0, got[0]) else s0
-        end = got[1] if clock.le(got[1], s1) else s1
-        return None if clock.le(end, start) else (start, end)
+    @functools.cached_property
+    def spans(self) -> list:
+        return [tuple(whole if at is None else _Pt(*at) for at, whole in zip(span, (START, END)))
+                for span in self.c.on_screen(self.h, itself=True)]
 
-    def on_over(self, a: _Pt, b: _Pt) -> bool:
-        """Whether `h` is proved on the lists over [a, b) (one span of the model's covers it; a
-        span open at the model's stop runs to the scene's end, as `cut` takes it)."""
-        clock = self.clock
-        if clock.le(b, a):
-            return True
-        if self.got is None:
-            self.got = on_lists(self.c, self.h)
-        return any(clock.le(_edge_pt(self.c, x.on), a) and clock.le(b, _edge_pt(self.c, x.off) if _is_edge(x.off)
-                                                                     else END) for x in self.got.spans)
-
-    def meets(self, a: _Pt, b: _Pt) -> bool:
-        """Whether a span of `h` on the lists is proved to overlap [a, b) (as `on_over` reads
-        the spans)."""
-        clock = self.clock
-        if self.got is None:
-            self.got = on_lists(self.c, self.h)
-        for x in self.got.spans:
-            on, off = _edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END
-            lo = a if clock.le(on, a) else on if clock.le(a, on) else None
-            hi = b if clock.le(b, off) else off if clock.le(off, b) else None
-            if lo is not None and hi is not None and clock.le(lo, hi) and not clock.same(lo, hi):
-                return True
-        return False
-
-    def stranded(self, fn, s0: _Pt, s1: _Pt):
-        """For a stateless write of `fn` over [s0, s1): `(the window's end, what follows)` where
-        [s0, s1) ends `fn`'s window before the scene's end, `h` is not proved on the lists over
-        the window's last frame, and it may come on after it (`what follows` the span it comes
-        on with, or the model's stop); None otherwise."""
-        clock = self.clock
-        w = next((w for w in self.windows if w[1] is fn and clock.le(w[2], s0) and clock.le(s1, w[3])), None)
-        if w is None or not clock.same(s1, w[3]) or clock.same(w[3], END):
-            return None
-        if self.got is None:
-            self.got = on_lists(self.c, self.h)
-        end = w[3]
-        spans = [(_edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END, x)
-                 for x in self.got.spans]
-        if any(clock.le(on, end) and not clock.same(on, end) and clock.le(end, off) for on, off, _ in spans):
-            return None
-        after = next((x for _, off, x in spans if not clock.le(off, end)), None)
-        if after is not None:
-            return end, after
-        return (end, self.got.stop) if self.got.stop is not None else None
-
-    def _window(self, w):
-        clock, h = self.clock, self.h
-        if self.got is None:
-            self.got = on_lists(self.c, h)
-        got = self.got
-        _, fn, a, b, site, by_item = w
-        spans = [(_edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END, x) for x in got.spans]
-        met = [(on, off, x) for on, off, x in spans if not (clock.le(b, on) or clock.le(off, a))]
-        if len(met) >= 2:
-            _refuse_return(clock, h, fn, site, by_item, met[0][2], met[1][2], met[-1][2])
-        if met:
-            on, off, _ = met[0]
-            start = on if clock.le(a, on) else a
-            end = off if clock.le(off, b) else b
-            return None if clock.same(start, end) else (start, end)
-        if got.stop is not None and not spans:  # the model stops before `h` first comes on
-            if not by_item:
-                _refuse_stopped(h, fn, site, got.stop)
-            return a, b
-        return None
-
-
-def _is_edge(off) -> bool:
-    """Whether a span's `off` is an edge: None is the scene's end, and anything else that is
-    not an `Edge` (`STOPPED`, whoever's) a span open at the model's stop."""
-    return off is not None and hasattr(off, "item") and hasattr(off, "at")
-
-
-def _edge_pt(compiler, e: Edge) -> _Pt:
-    """The point an `Edge` names, at its item's edge as named: "begin" and "setup" (a
-    `Succession` member's start as the Succession plays it) its start, "end" its end; the
-    root item's begin the scene's start. The read names played stand-ins (`played`), never
-    a wrapper: the root is compared as played, and every item taken as given."""
-    from palladion.timeline.animation import played
-
-    root = getattr(compiler, "root_item", None)
-    if root is not None and e.item is played(root):
-        return START if e.at != "end" else END
-    return _Pt(e.item, "end" if e.at == "end" else "start")
-
-
-def _edge_text(e: Edge) -> str:
-    from .updaters import _play, _where
-
-    what = {"begin": "the start", "setup": "the set-up", "end": "the end"}[e.at]
-    return f"{what} of {_play(e.item)} at {_where(e.item.site)}"
-
-
-def _refuse_stopped(h, fn, site, stop) -> None:
-    from .updaters import ITEMS, UpdaterRefused, _code_name, _updater_name, _where
-
-    upd, code = _updater_name(fn), _code_name(fn)
-    raise UpdaterRefused(
-        f"{upd}, attached to {h!r} at {_where(site)}, starts in Manim when {h!r} first comes on the scene, and the "
-        f"scene-list model stops before that ({stop.fact}), so this build cannot place it. Write "
-        f"{ITEMS['add']}({h!r}, {code}) before the child of the scene's root Sequential that brings {h!r} on, in "
-        f"place of {h!r}.add_updater({code}) at {_where(site)}.")
-
-
-def _refuse_return(clock: _Clock, h, fn, site, by_item, first: Span, second: Span, last: Span) -> None:
-    from palladion.timeline.animation import played
-
-    from .updaters import ITEMS, UpdaterRefused, _code_name, _play, _updater_name, _where
-
-    # The remedy's place: the child of the root `Sequential` that holds the returning edge's
-    # child (`Edge.child` is the flattened root child, which can stand inside a nested
-    # `Sequential`, where no updater item may stand: `_placed`).
-    back, root = played(last.on.child), played(clock.root)
-    while (p := clock.parent.get(id(back))) is not None and played(p) is not root:
-        back = played(p)
-    upd, code = _updater_name(fn), _code_name(fn)
-    written = f"{ITEMS['add']}({h!r}, {code})" if by_item else f"{h!r}.add_updater({code})"
-    raise UpdaterRefused(
-        f"{upd}, attached to {h!r} at {_where(site)}, covers {h!r} leaving the scene at {_edge_text(first.off)} and "
-        f"coming back at {_edge_text(second.on)}: Manim calls {upd} while {h!r} is on, not while it is off, and again "
-        "from the return with the state it had when it left. This build does not carry an updater across a return. "
-        f"Put {ITEMS['add']}({h!r}, {code}) after {_play(back)} at {_where(back.site)}, the "
-        f"child of the scene's root Sequential that brings {h!r} back on for the last time, in place of {written} "
-        f"at {_where(site)}.")
+    def pieces(self, a: _Pt, b: _Pt) -> list:
+        """[a, b) less the times `h` is off."""
+        clock, out = self.clock, []
+        for on, off in self.spans:
+            if clock.le(b, on) or clock.le(off, a) or clock.le(off, on):
+                continue
+            piece = a if clock.le(on, a) else on, b if clock.le(b, off) else off
+            if not clock.same(*piece):
+                out.append(piece)
+        return out
 
 
 def _windows(clock: _Clock, timed: list) -> list:

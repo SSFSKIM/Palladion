@@ -1,6 +1,6 @@
 """The shapes and plays part 1 refuses under frame_clock="manim" (C3's rulings of 2026-12-12; the frame-clock plan's
 section 10, page v7), each built on the DEFAULT clock: the sha256 of its wire with schema_version's four bytes
-zeroed (`base_outcomes.versionless`), so the base and this branch can be compared. Every scene is made by this
+zeroed (`test_supported_bytes.versionless`), so the base and this branch can be compared. Every scene is made by this
 file, so a wire's sites name this file and its lines (from the working directory: run from the repository's root).
 Run with the checkout's Python from the repository's root, at the base (the branch's merge base with main) and at
 the branch: python -B docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/refused_default.py <label>
@@ -10,7 +10,7 @@ import sys
 
 import palladion as P
 from palladion import timeline as TL
-from palladion.timeline.tests.base_outcomes import versionless
+from palladion.timeline.tests.test_supported_bytes import versionless
 
 
 def sq(x, y):

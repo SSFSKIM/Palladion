@@ -23,7 +23,6 @@ from palladion.layout.tests.film_check import Film
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.rate import linear, smooth, there_and_back
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
-from palladion.timeline.owners import OwnerRefused
 
 pytestmark = [needs_daemon, pytest.mark.usefixtures("measured")]
 LAST = 10
@@ -447,7 +446,7 @@ def test_a_pose_after_an_items_morph_says_what_to_write(morph) -> None:
     s = P.Scene(fps=8)
     s.add(box)
     s.timeline = P.Sequential(morph(it, P.Circle(.4)), box.animate.layout(gap=1))
-    with pytest.raises((NotImplementedError, OwnerRefused), match=re.escape("`item.animate.shift(...)`")):
+    with pytest.raises(NotImplementedError, match=re.escape("`item.animate.shift(...)`")):
         s.to_wire()
 
 

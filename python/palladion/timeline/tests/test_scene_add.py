@@ -97,8 +97,7 @@ class Script:
     def state(self) -> list:
         s, name = self.s, lambda m: getattr(m, "said_name", type(m).__name__)
         return [[n.key for n in s.root.children], sorted(n.key for n in s.root.children if id(n) in s._placed),
-                [n.parent is s.root for n in s.root.children], [name(m) for m in s._handles], [name(m) for m in s._foreground],
-                [name(m) for m in s._manim.mobjects], [name(m) for m in s._manim.foreground], len(s._manim.members)]
+                [n.parent is s.root for n in s.root.children], [name(m) for m in s._handles], [name(m) for m in s._foreground]]
 
 
 def run(seed: int) -> list:
@@ -213,18 +212,6 @@ def test_a_node_put_on_the_root_by_hand_goes_on_it_once() -> None:
     s.add(a)
     s.add(Mobject(a.node))  # a second handle of it
     assert [n.key for n in s.root.children] == ["b", "a"]
-
-
-def test_what_manim_still_lists_is_not_new(beside) -> None:
-    """Manim dissolves an owner a member is taken from, so its lists hold what the owner has let go of since."""
-    s, a, b = Scene(), tri("a"), tri("b")
-    w = InWorld(a, b, key="w")
-    s.add(w)
-    s.remove(b)
-    w.remove(a)
-    s.add(tri("c"))
-    s.add(a)
-    assert [m.key for m in s._manim.mobjects] == ["c", "a"] and not any(beside)
 
 
 def test_an_equation_of_an_external_tex_is_looked_at_by_every_add(beside) -> None:

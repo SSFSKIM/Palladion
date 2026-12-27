@@ -142,8 +142,7 @@ def _standing(h) -> list:
 
     state = plain_reads.HOOK[0]
     drawn = {} if state is None else state.drawn
-    slots = getattr(state, "_occupants", None)
-    root = h if slots is None or id(h) in drawn and drawn[id(h)].whole else slots.view(h)
+    root = h if state is None or id(h) in drawn and drawn[id(h)].whole else state.stands(h)
     carriers, out, seen, stack = {id(m) for m in root._carriers()}, [], set(), [root]
     while stack:
         m = stack.pop()
@@ -541,7 +540,7 @@ def _own_now(state, m) -> Own | None:
 
     if _above(m.node) is not None:
         return None
-    x, drawn = next(((x, d) for x in above(m) if (d := state.drawn.get(id(x))) is not None and id(m.node) in d.own), (m, None))
+    x, drawn = next(((x, d) for x in above(m, state.facts.members) if (d := state.drawn.get(id(x))) is not None and id(m.node) in d.own), (m, None))
     lost = state.unknown.get(id(x))
     if lost is not None and (lost.reads is None or lost.fields and lost.fields.keys() & set(PLACING)):
         return None
