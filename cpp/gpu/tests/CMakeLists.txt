@@ -39,7 +39,7 @@ endif()
 pld_test(pld_gpu_lives_test SOURCES lives_test.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_lives_test PRIVATE ${_pld_gpu_prefix_map})
 
-# A generated module holds the code the shader tool wrote, whole, and a damaged one is refused.
+# A generated module holds the code the shader tool wrote, whole, and a damaged one is refused; a pipeline gets its entry's part.
 pld_test(pld_gpu_packed_module_test SOURCES packed_module_test.cpp DEPS pld_gpu pld_gpu_battery_shaders)
 target_compile_options(pld_gpu_packed_module_test PRIVATE ${_pld_gpu_prefix_map})
 pld_source_paths(packed_module_test.cpp PLD_BATTERY_CODE=${CMAKE_BINARY_DIR}/shaders/gpu/pld_gpu_battery_shaders)

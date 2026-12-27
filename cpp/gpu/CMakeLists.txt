@@ -9,7 +9,7 @@ set(_pld_gpu_prefix_map "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # The backends (M2): Vulkan everywhere (KosmicKrisp on macOS), Metal 4 on macOS.
 find_package(Vulkan REQUIRED)
-set(_pld_gpu_sources src/pass_graph.cpp src/derive.cpp src/lives.cpp src/core.cpp src/export.cpp src/names.cpp src/watchdog.cpp src/packed_module.cpp
+set(_pld_gpu_sources src/pass_graph.cpp src/derive.cpp src/lives.cpp src/core.cpp src/export.cpp src/names.cpp src/watchdog.cpp src/packed_module.cpp src/one_entry.cpp
     vulkan/device_vk.cpp)
 if(APPLE)
   list(APPEND _pld_gpu_sources metal/device_mtl.mm)
@@ -46,3 +46,9 @@ add_executable(pld-gpu-handover tools/pld_gpu_handover.cpp)
 target_compile_options(pld-gpu-handover PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
 target_link_libraries(pld-gpu-handover PRIVATE pld_gpu_trace)
 set_target_properties(pld-gpu-handover PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# What a driver reads for each pipeline of a kernel; not a test.
+add_executable(pld-gpu-entries tools/pld_gpu_entries.cpp)
+target_compile_options(pld-gpu-entries PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld-gpu-entries PRIVATE pld_gpu)
+set_target_properties(pld-gpu-entries PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

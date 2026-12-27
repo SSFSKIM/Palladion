@@ -2757,7 +2757,7 @@ void Engine::execPool(const Effect& e) {
         bool fault = desc->fault;
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
-        d.text = desc->name;
+        d.text = desc->name, d.pictures = std::uint32_t(std::max<std::size_t>(desc->contexts.size(), 1));
         std::vector<Key> wants, over, chain;
         std::vector<std::uint32_t> before;
         std::map<Key, std::string> forms;
