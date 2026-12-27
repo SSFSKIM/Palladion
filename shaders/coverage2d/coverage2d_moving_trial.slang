@@ -446,12 +446,14 @@ float areaAt(float4 p, float4 m) {
   return a;
 }
 // What each pixel asks for, and then the tile's lanes share: its pieces, its light at how many times (0 to 9 bits), its drawings (from 16)
-// and, where they aren't even, the times between which it changes evenly, in 2^-12 of the step.
+// and, where they aren't even, the times between which it changes evenly, in 2^-12 of the step from its begin, and from bit 13 how many
+// looks what lies before each takes: one where no edge lies in the pixel, two where one does, three where they meet.
 groupshared uint2 sNear[256];
 groupshared uint sAsks[256], sLight[768];
-groupshared int sWhen[256u*(EVENTS/2u)];
+groupshared uint sWhen[256u*(EVENTS/2u)];
 #define ASKS_EVEN 0x8000u
-float whenOf(uint pixel, uint k) { const int v = sWhen[pixel*(EVENTS/2u)+(k>>1)]; return float((k&1u) != 0u ? v>>16 : (v<<16)>>16)/4096.0f; }
+uint whenOf(uint pixel, uint k) { return sWhen[pixel*(EVENTS/2u)+(k>>1)]>>(16u*(k&1u))&0xffffu; }
+uint looksFor(int edges) { return edges <= 0 ? 1u : edges == 1 ? 2u : 3u; }
 struct Pixel {
   uint2 near;      // the pieces that sweep it
   uint edged, at;   // its drawings down to one that hides the rest, and its place in the tile
@@ -624,6 +626,7 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   int when[EVENTS];
   [ForceUnroll] for (uint k=0u; k<EVENTS; ++k) when[k] = 0;
   uint many = 0u;
+  int inside = 0;  // how many edges lie in the pixel at the step's begin
   for (uint q=0u; q<edged; ++q) {
     uint2 of = near&between(sFirst[q],sFirst[q+1u]);
     if (all(of == uint2(0u))) {
@@ -648,20 +651,25 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const float d0 = apart(m), dn = apart(m-0.5f*w+0.25f*b), dp = apart(m+0.5f*w+0.25f*b), d1 = dp-dn, d2 = 2.0f*(dp+dn)-4.0f*d0;
       most = max(most,abs(dp-d0)+abs(d0-dn));
       const float half = 0.5f*(abs(d.x)+abs(d.y))/size;
-      [ForceUnroll] for (int side=-1; side<=1; side+=2) {
-        const float to = float(side)*half-d0, under = d1*d1+4.0f*d2*to;
+      if (abs(dn) < half) ++inside;
+      // Where its line comes into the pixel or leaves it: `when` has the time and, in its last eight bits, 128 more than how many edges come.
+      [ForceUnroll] for (uint root=0u; root<4u; ++root) {
+        const float side = (root&1u) != 0u ? 1.0f : -1.0f, to = side*half-d0, under = d1*d1+4.0f*d2*to;
         if (under < 0.0f) continue;
-        const float time = 2.0f*to/(d1+(d1 < 0.0f ? -sqrt(under) : sqrt(under)));
-        if (!(abs(time) < 0.4995f)) continue;
-        const int at = int(round(time*4096.0f));
+        const float both = d1+(d1 < 0.0f ? -sqrt(under) : sqrt(under));
+        if (root >= 2u && abs(d2) < 1e-3f) continue;
+        const float time = root < 2u ? 2.0f*to/both : -both/(2.0f*d2);
+        if (!(abs(time) < 0.5f)) continue;
+        const int at = int(round(time*4096.0f)), comes = side*(d1+2.0f*d2*time) > 0.0f ? -1 : 1;
         if (many < EVENTS) {
           uint k = many;
-          for (; k>0u && when[k-1u] > at; --k) when[k] = when[k-1u];
-          if (k > 0u && when[k-1u] >= at-2) {  // one with the last: those after it go back
+          for (; k>0u && (when[k-1u]>>8) > at; --k) when[k] = when[k-1u];
+          if (k > 0u && (when[k-1u]>>8) >= at-2) {  // one with the last: those after it go back
+            when[k-1u] += comes;
             for (; k<many; ++k) when[k] = when[k+1u < EVENTS ? k+1u : k];
             continue;
           }
-          when[k] = at;
+          when[k] = (at<<8)|(128+comes);
         }
         ++many;
       }
@@ -670,11 +678,25 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   // Even times lie .55 px of its way apart at most, and an edge that is slower than that gets two or three.
   const uint even = most <= 0.125f ? 1u : min(uint(ceil(1.0f+1.8f*most)),512u/gParts);
-  const bool evenly = even == 1u || many >= EVENTS || 2u*(many+1u) > even;
-  const uint asks = !shown ? 0u : evenly ? even : 2u*(many+1u);
+  bool evenly = even == 1u || many >= EVENTS;
+  if (!evenly) [ForceUnroll] for (uint k=0u; k<EVENTS/2u; ++k) sWhen[lid*(EVENTS/2u)+k] = 0u;
+  uint asks = even;
+  if (!evenly) {
+    uint looks = 0u, before = 0u;
+    for (uint k=0u; k<many; ++k) {
+      const uint n = looksFor(inside), packed = uint((when[k]>>8)+2048)|(n<<13);
+      looks += n;
+      if ((k&1u) == 0u) before = packed;
+      if ((k&1u) != 0u || k+1u == many) sWhen[lid*(EVENTS/2u)+(k>>1)] = (k&1u) != 0u ? before|(packed<<16) : packed;
+      inside += (when[k]&255)-128;
+    }
+    looks += looksFor(inside);
+    evenly = looks > even;
+    if (!evenly) asks = looks;
+  }
+  if (!shown) asks = 0u;
   sNear[lid] = near;
   sAsks[lid] = asks|(evenly ? ASKS_EVEN : 0u)|(hides<<16);
-  if (!evenly) for (uint k=0u; k<many; k+=2u) sWhen[lid*(EVENTS/2u)+(k>>1)] = (when[k]&0xffff)|((k+1u < many ? when[k+1u] : 0)<<16);
   [ForceUnroll] for (uint k=0u; k<3u; ++k) sLight[3u*lid+k] = 0u;
   sSum[lid] = asks;
   prefix(lid);
@@ -685,10 +707,19 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     const uint ask = sAsks[pixel], n = ask&0x7fffu, k = i_-(sSum[pixel]-n);
     float time = (float(k)+0.5f)/float(n)-0.5f, share = 1.0f/float(n);
     if ((ask&ASKS_EVEN) == 0u) {
-      const uint part = k>>1, last = (n>>1)-1u;
-      const float from = part == 0u ? -0.5f : whenOf(pixel,part-1u), to = part == last ? 0.5f : whenOf(pixel,part);
-      time = from+((k&1u) == 0u ? 0.2113249f : 0.7886751f)*(to-from);
-      share = 0.5f*(to-from);
+      uint from = 0u, to = 4096u, looks = n, seen = 0u;
+      for (uint e=0u; e<EVENTS; ++e) {
+        const uint v = whenOf(pixel,e), these = v>>13;
+        if (these == 0u) { looks = n-seen; break; }
+        if (k < seen+these) { to = v&0x1fffu; looks = these; break; }
+        seen += these;
+        from = v&0x1fffu;
+        looks = n-seen;
+      }
+      const uint which = k-seen;
+      const float long_ = float(to-from)/4096.0f, x = looks == 1u ? 0.5f : looks == 2u ? (which == 0u ? 0.2113249f : 0.7886751f) : which == 0u ? 0.1127017f : which == 1u ? 0.5f : 0.8872983f;
+      time = float(from)/4096.0f-0.5f+x*long_;
+      share = long_*(looks == 1u ? 1.0f : looks == 2u ? 0.5f : which == 1u ? 4.0f/9.0f : 5.0f/18.0f);
     }
     Pixel p;
     p.near = sNear[pixel];
