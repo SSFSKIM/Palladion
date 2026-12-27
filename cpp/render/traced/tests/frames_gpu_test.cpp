@@ -121,6 +121,18 @@ struct Film : eval::test::Rows {
     t().root = par({frames(2)});
     return done();
   }
+  /// A dark slab over a floor under a sun that leans by half a right angle: its shadow ends halfway through the pixels of a row, 1.85 metres
+  /// up from the middle, of a picture 90 high.
+  std::shared_ptr<const scene::OpenedScene> bordered(double lux) {
+    eye_above();
+    const auto sun = light();
+    base(sun, P::Illuminance, constant({lux}));
+    base(sun, P::Rotation, constant({std::sin(M_PI / 8), 0, 0, std::cos(M_PI / 8)}));
+    block({0, 0, -.5}, {12, 9, .5}, {.7, .7, .7});
+    block({0, .05, 1}, {2, .6, .2}, {.02, .02, .02});
+    t().root = par({frames(2)});
+    return done();
+  }
   /// A thing that glows in the dark and goes from left to right by six metres while half a frame is open.
   std::shared_ptr<const scene::OpenedScene> glides() {
     eye_above();
@@ -292,7 +304,7 @@ TEST(TracedFrames, TheSameBytesHoweverASumIsMade) {
   // With room for two sums and little else: older ones go, and a stopped one still goes on from the last.
   {
     gpu::DeviceOptions small = options;
-    small.budgets.derived = std::uint64_t(ask.width) * ask.height * 144 * 11 / 4;
+    small.budgets.derived = std::uint64_t(ask.width) * ask.height * 160 * 11 / 4;
     ASSERT_EQ(at_once(ask.width, ask.height, small.budgets.derived), 1u);
     PLD_GPU_OPEN(dev, small);
     Frames engine(*dev, workers);
@@ -395,6 +407,35 @@ TEST(TracedFrames, ALampIsForSomeThingsAlone) {
   EXPECT_GT(at(1, 0), 30) << "a lamp's own bulb is in its way";
   ASSERT_NO_FATAL_FAILURE(draw(Film().boxed(false)));
   EXPECT_LT(at(1, 0), 3) << "light goes through a closed box";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Within a surface a pixel's light is averaged before it gets the look: where half of a pixel lies in the light, the floor is as it is all
+// over under a lamp half as bright. Averaged after it, a bright floor's would be far darker.
+TEST(TracedFrames, WithinASurfaceLightIsAveragedBeforeItsLook) {
+  gpu::DeviceOptions options = tk::options();
+  options.rays = true;
+  PLD_GPU_OPEN(dev, options);
+  if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "paths are followed on VulkanCore alone so far";
+  FramesAsk ask;
+  ask.width = 160, ask.height = 90, ask.samples = 1024;
+  Pixels seen;
+  seen.keep(ask);
+  const auto row = [&](double lux, int y) {  // its mean green about the middle
+    const auto scene = Film().bordered(lux);
+    EXPECT_TRUE(scene);
+    if (!scene) return 0.;
+    EXPECT_EQ(make_frames(*dev, std::make_shared<source::SceneWorkers>(scene), {0}, ask).failure, "");
+    double sum = 0;
+    for (int x = 72; x < 88; ++x) sum += seen.bytes.at(std::size_t(y * 160 + x) * 4 + 1);
+    return sum / 16;
+  };
+  const double border = row(40, 26), lit = row(40, 20), dark = row(40, 28), half = row(20, 20);
+  std::printf("[traced] a shadow's border %.2f, half the light %.2f, all %.2f, none %.2f\n", border, half, lit, dark);
+  EXPECT_LT(dark, 60);
+  EXPECT_LT(half, lit - 4);
+  EXPECT_NEAR(border, half, 4);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

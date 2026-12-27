@@ -55,7 +55,7 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 64 + 8 * 176);
 constexpr U kLampCasts = 1u << 7;  // of a lamp's flags
-constexpr A kQuarters = 64, kTold = 16;  // bytes of a pixel's records
+constexpr A kQuarters = 64, kTold = 32;  // bytes of a pixel's records
 struct Push {
   A frame, shaded, light, before_light, shown, before_shown, told, before_told, seen, casters, veils, rows;
 };

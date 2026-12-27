@@ -60,7 +60,15 @@ struct Told {              // of the pixel
     float parts;           // each what one node added
     uint samples;
     uint pad;
+    uint seen[4];          // by quarter the thing that most of its samples met first, and by how many votes: the draw from 1 on above eight bits of them (votes)
 };
+// `first`: the draw met, from 1 on; 0 is nothing. Of all that meet the most stands at the end, whatever came between: another takes one
+// vote away, and comes in where none is left.
+uint votes(uint seen, uint first) {
+    const uint of = seen >> 8, held = seen & 255u;
+    if (held == 0u) return first << 8 | 1u;
+    return of == first ? of << 8 | min(held + 1u, 255u) : seen - 1u;
+}
 struct Traced {
     TracedFrame* frame;
     Shaded* shaded;
@@ -178,6 +186,7 @@ float brings(Scattering s, Lobe lobe, Lamp l) {
 struct Found {
     float3 light, shown;
     bool lit;
+    uint first;            // the draw met first, from 1 on; 0: none
 };
 Found follow(uint2 p, uint n) {
     TracedFrame* f = g.frame;
@@ -196,7 +205,7 @@ Found follow(uint2 p, uint n) {
     Lamp* lamps = (Lamp*)(MET_WORDS + now.lamps);
     const LobeTableAt table = { (uint4*)(MET_WORDS + f->lobes) };
 
-    Found o = { 0.0, f->background.rgb, false };
+    Found o = { 0.0, f->background.rgb, false, 0u };
     float begin = now.near * along, end = now.far * along;
     float3 part = 1.0, glint = 0.0, towards = way;  // `glint`: of `part`, what the last surface mirrored; `towards`: the light's own way, where the ray goes along the triangle
     for (uint step = 0u; step < kMostSteps; ++step) {
@@ -215,6 +224,7 @@ Found follow(uint2 p, uint n) {
                 m = metAt(h, from, way, 0.0);
             } while (!m.front && !m.sided);
         }
+        if (step == 0u) o.first = h.draw + 1u;
         if (m.shown) {
             if (step == 0u) o.shown = m.colour;
             else o.light += part * toLight(m.colour);
@@ -299,7 +309,7 @@ void csSum(uint3 id : SV_DispatchThreadID) {
         const float3 got = select(isfinite(one.light), one.light, 0.0);
         // An array that a number indexes would lie in the slowest memory an L4 has.
         [ForceUnroll] for (uint q = 0u; q < 4u; ++q)
-            if (q == (n & 3u)) more.of[q] += float4(got, one.lit ? 1.0 : 0.0), moreShown.of[q] += float4(one.shown, 0.0);
+            if (q == (n & 3u)) more.of[q] += float4(got, one.lit ? 1.0 : 0.0), moreShown.of[q] += float4(one.shown, 0.0), told.seen[q] = votes(told.seen[q], one.first);
         bright += lightLuminance(got);
     }
     [ForceUnroll] for (uint q = 0u; q < 4u; ++q) light.of[q] += more.of[q], shown.of[q] += moreShown.of[q];
