@@ -250,7 +250,7 @@ TEST(GlowGpu, AnExposureUnderOneIsAnotherLight) {
   for (const float from : {.5f, .99f}) {
     SCOPED_TRACE(from);
     loop::Finish f;
-    f.bloom = 1, f.bloom_from = from;
+    f.halation = 1, f.bloom_from = from;  // bloom hardly begins so near its level
     const auto want = draw(lamp(.539f), {.5f}, f), bare = draw(lamp(.539f), {.5f}, {});
     f.exposure = 1.f / 16;
     const auto got = draw(lamp(.539f * 16), {.5f}, f);
