@@ -263,6 +263,35 @@ TEST(WideLight, TheHaloIsDimmerThanItsSource) {
   }
 }
 
+TEST(WideLight, AThinLampDoesNotBreakIntoDotsOnASmallReceiver) {
+  Room s;
+  s.lit(s.card(-.1,-.1,.1,.1,{}),s.plane({0,0,1,0},false));
+  constexpr double d=.02, half=.005;
+  s.panel(-1.5,-half,1.5,half,d,{1,0,0});
+  const auto field=first_field(s);
+  const auto* data=field->read();
+  double worst=0;
+  for (int i=-25;i<=25;++i) {
+    const double x=i/270.;
+    const auto angle=[&](double u) {return std::atan2(u*half,d*std::sqrt(u*u+d*d+half*half));};
+    const double reference=2*(angle(1.5-x)+angle(1.5+x))/std::numbers::pi;
+    const double got=scan::wideAt(data,float(1919.5+i),1079.5f,{},0);
+    worst=std::max(worst,255*std::abs(code(got)-code(reference)));
+  }
+  EXPECT_LT(worst,1.5);
+}
+
+TEST(WideLight, TheFaceLookingStraightAtAPanelStaysDimmer) {
+  Room s;
+  const auto z=s.b.constant(0).id;
+  s.lit(s.card(-1,-1,1,1,{}),s.form({z,z,z,s.b.constant(1).id},{S::FormPieceT{}}));
+  s.panel(-.1,-.1,.1,.1,2,{.5,0,0},32768);
+  const auto field=first_field(s);
+  const auto got=scan::wideAt(field->read(),1919.5f,1079.5f,{0,0,1},0);
+  EXPECT_LE(got,linear(.5)+.0001);
+  EXPECT_GT(got,linear(.48));
+}
+
 TEST(WideLight, CloseLineOnAWall) {
   for (double d:{.05,.1,.2}) {
     Room s;

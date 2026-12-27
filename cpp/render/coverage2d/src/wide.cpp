@@ -741,6 +741,7 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
     // by a fixed number of its rows cuts steps into oblique halos.
     struct Hot { V p; double radius; };
     std::vector<Hot> hot;
+    double reach=0;
     V bottom{1.e30,1.e30,1.e30}, upper=bottom*(-1);
     if (sign) for (const auto& cell:s.cells) if (dot(cell.given,cell.given)>0) {
       double radius=0;
@@ -750,6 +751,7 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
         radius=std::max(radius,length(p-cell.at));
       }
       hot.push_back({cell.at,radius});
+      reach=std::max(reach,6*radius);
     }
     for (uint32_t j=0;j+1<h;++j) for (uint32_t i=0;i+1<w;++i) {
       const uint32_t id=j*w+i;
@@ -759,12 +761,14 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
       if (!sign && high<=1.e-5) continue;
       const double distance=std::max({0.,low,-high});
       const double span=std::max(length(a-d),length(b-c));
-      if (distance>3*span) continue;
+      // A receiver can already have fine probes and still be looking
+      // at a coarse source. Only its own subdivision depends on span.
       const V centre=(a+b+c+d)*.25;
       if (sign) {
-        if (centre.x<bottom.x-3.5*span || centre.x>upper.x+3.5*span ||
-            centre.y<bottom.y-3.5*span || centre.y>upper.y+3.5*span ||
-            centre.z<bottom.z-3.5*span || centre.z>upper.z+3.5*span) continue;
+        const double margin=std::max(reach,3*span)+.5*span;
+        if (centre.x<bottom.x-margin || centre.x>upper.x+margin ||
+            centre.y<bottom.y-margin || centre.y>upper.y+margin ||
+            centre.z<bottom.z-margin || centre.z>upper.z+margin) continue;
         double near=1.e30;
         for (const auto& point:hot) {
           const double away=std::max(distance,length(centre-point.p)-point.radius-.5*span);
@@ -789,9 +793,8 @@ std::shared_ptr<const WideField> wide_field(const scene::FormUse& f, const scene
           if (!(dot(cell.given,cell.given)>0)) continue;
           const double radius=.5*std::max(length(cell.corner[0]-cell.corner[2]),length(cell.corner[1]-cell.corner[3]));
           const double away=std::max(distance,length(cell.at-centre)-radius-.5*span);
-          if (away>3*span) continue;
-          near=std::min(near,away);
           if (away<radius*1.5) crop.include(cx,cy);
+          near=std::min(near,away);
         }
       if (near>3*span) continue;
       const double target=std::min(step,2*span/std::max(1.e-7,near));

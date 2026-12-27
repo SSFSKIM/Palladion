@@ -256,9 +256,13 @@ void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site, uin
     }
   }
   if (!simple && field[9].w!=0.f) {
-    float3 change=float3(wgShoulder(energy.x,colour.x,field[3].w,field[6].w,field[2].w),
-                         wgShoulder(energy.y,colour.y,field[4].w,field[7].w,field[2].w),
-                         wgShoulder(energy.z,colour.z,field[5].w,field[8].w,field[2].w))-float3(1.f,1.f,1.f);
+    // For a unit normal the quadratic response to one ray is
+    // 3/32 + x/2 + 15*x*x/32, x in [-1,1]. Its peak is 17/16,
+    // not one. Price that peak only in the shoulder, not in the light.
+    const float peak=field[2].w*(terms==1u ? 1.f : 17.f/16.f);
+    float3 change=float3(wgShoulder(energy.x,colour.x,field[3].w,field[6].w,peak),
+                         wgShoulder(energy.y,colour.y,field[4].w,field[7].w,peak),
+                         wgShoulder(energy.z,colour.z,field[5].w,field[8].w,peak))-float3(1.f,1.f,1.f);
     if (terms==1) picture[0]=energy;
 #ifndef __cplusplus
     [ForceUnroll]
