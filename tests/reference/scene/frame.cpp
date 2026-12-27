@@ -471,7 +471,10 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
         if (!ask.covered && covers(classes.paint[c])) continue;  // whatever is behind it
         Part& part = parts[c];
         const std::size_t half = j < each / 2 ? 0 : 1;
-        const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search, layered ? &part.layers[half] : nullptr);
+        // Each half of a batch's points has light of its own that lamps threw, so that what that leaves to chance is stated as all else.
+        Stage::Search its = search;
+        its.store = 2 * b + std::uint32_t(half);
+        const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, its, layered ? &part.layers[half] : nullptr);
         if (const Over* o = over(k)) {
           if (!(part.points[0] + part.points[1])) part.open = 1 - o->alpha(x + p.a, y + p.b);
           to_round.tally[in].add(seen, 1 - part.open);
@@ -549,7 +552,9 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& first_look,
         ++to_round.points[c];  // whatever is behind it
         continue;
       }
-      const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, search);
+      Stage::Search its = search;
+      its.store = 2 * b + i % 2;
+      const Stage::Seen seen = instants[k]->see((x + p.a) / w, (y + p.b) / h, aspect, point, its);
       ++to_round.points[c];
       if (const Over* o = over(k)) {
         const double covered = o->alpha(x + p.a, y + p.b);
