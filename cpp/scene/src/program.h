@@ -656,6 +656,8 @@ struct OpenedScene::Impl {
   std::vector<OpenedScene::View> views;
   /// The scene's shaders (shaders.h); null in one without effects or shaders' materials.
   std::shared_ptr<const detail::ShaderPlan> shaders;
+  /// Varying steps that gather numeric shader inputs on a surface or volume, in evaluation order.
+  std::vector<std::uint32_t> shading_steps;
 
   // Paint order (D6). A mover is a node whose ZIndex, PaintRank or Order step can vary; every other
   // node keeps the resident scene's place at every instant, beside another node included

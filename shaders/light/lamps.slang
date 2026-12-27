@@ -731,10 +731,19 @@ LampLight evenLight(Scattering s, Lobe lobe, float3 radiance) {
     return o;
 }
 
+// A sky's two colours above the horizon, of which one can be below 0 (cpp/eval's as_sky: a line fitted to a picture, right for
+// what a matte surface sums up): as light that can be seen on its own, with the same mean. Two that are light stay as they are.
+[ForceInline]
+void asMirrored(inout float3 overhead, inout float3 horizon) {
+    const float3 over = max(overhead + min(horizon, 0.0), 0.0);
+    horizon = max(horizon + min(overhead, 0.0), 0.0);
+    overhead = over;
+}
 // The sky a ray sees: one colour below the horizon; above it, from the horizon's to the one overhead evenly with the
 // sine of the height.
 [ForceInline]
 float3 skyRadiance(float up, float3 overhead, float3 horizon, float3 below) {
+    asMirrored(overhead, horizon);
     return up < 0.0 ? below : lerp(horizon, overhead, up);
 }
 
@@ -758,7 +767,8 @@ LampLight skyLight(Scattering s, Lobe lobe, float3 overhead, float3 horizon, flo
     float c = clamp(g.z * rsqrt(max(dot(g, g), 1e-30)), -1.0, 1.0);
     // Height above less height below is the height of the mean direction; that sets the scale.
     float up = lobe.mean * sqrt(dot(g, g) / max(dot(axis, axis), 1e-30)) * heightOverHorizon(c);
-    float3 mirrored = max(lerp(below, horizon, 0.5 + 0.5 * c) + (overhead - horizon) * up, 0.0);  // overhead can be below 0 (as_sky)
+    asMirrored(overhead, horizon);
+    float3 mirrored = lerp(below, horizon, 0.5 + 0.5 * c) + (overhead - horizon) * up;
     LampLight o;
     o.diffuse = lobe.matte * even;
     o.mirrored = lobe.reflected * lobe.bounces * mirrored;
