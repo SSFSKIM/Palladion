@@ -145,6 +145,11 @@ def _holder(h):
     return None
 
 
+def stands_by(h):
+    """What says how `h` stands before the camera: that, or what it is a part of; None where nothing does."""
+    return h if h.__dict__.get("_world_stands") is not None or "_world_restood" in h.__dict__ else _holder(h)
+
+
 def _come(scene) -> float | None:
     """How far the camera has come forward by this line since the first frame, or None where the script does not know."""
     if at_line.script() is None:
@@ -236,6 +241,11 @@ def at_distance(h, distance, seen_at=None, motion_blur=None, bottom=None, top=No
         h._world_distance = ValueTracker(distance)
     else:
         h._world_distance.set_value(distance)
+    if not from_there and (state := at_line.script()) is not None and not at_line.is_shadow(h):
+        from . import sides
+
+        for item in sides.taken(h, True, distance, came):  # the camera as it stands at this line
+            state._scene()._at_line(item)
     return h
 
 
@@ -354,6 +364,8 @@ def _line(stands: str, method: str):
     def item(h, distance=None, seen_at=None, motion_blur=None, **leaning):
         from palladion.timeline.animation import Parallel
 
+        from . import sides
+
         _whole(h, method)
         _ANY[0] = True
         if stands != WORLD or distance is None:
@@ -364,7 +376,7 @@ def _line(stands: str, method: str):
             to = FLAT if stands == WORLD else stands
             for m in alone or [h]:
                 m.__dict__["_world_restood"] = to
-            items = [Stand(m, to) for m in alone or [h]]
+            items = [*(Stand(m, to) for m in alone or [h]), *sides.taken(h, False)]
             return items[0] if len(items) == 1 else Parallel(*items)
         distance = _distance(distance, f"{method}(...)")
         if seen_at is not None:
@@ -374,10 +386,11 @@ def _line(stands: str, method: str):
         state = at_line.script()
         stand = Stand(h, WORLD, motion_blur, 0.0 if state is None else _came_to(state._scene(), distance, method), distance)
         h.__dict__["_world_restood"] = WORLD
+        kept = sides.taken(h, True, distance, stand.came)
         if (tracker := h.__dict__.get("_world_distance")) is None:
             h._world_distance = ValueTracker(distance)
-            return stand
-        return Parallel(at_line.change(tracker, "set_value", (distance,)), stand)
+            return Parallel(stand, *kept) if kept else stand
+        return Parallel(at_line.change(tracker, "set_value", (distance,)), stand, *kept)
 
     return item
 

@@ -27,6 +27,7 @@ from palladion import expr as X
 from palladion.ir import schema_fb as fb
 from palladion.mobject.copying import SHADOW
 from palladion.mobject.handle import Mobject
+from palladion.mobject.sides import gone_round
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
@@ -62,6 +63,9 @@ LASTS, STAYS = .25, .1
 #: Of two views of which this much, as a share of what they cover, is seen of one alone, it takes a quarter as long: a lock that only one has would fade there. And
 #: in how short a time a head goes through a change that is changed at once.
 ALONE, QUICK = .1, .17
+#: As the camera goes round it: how far a body that is drawn from the front alone turns at the most, and how far over it, or under it, it is seen from at the
+#: most, in radians.
+BODY, OVER_IT = .8, .35
 
 
 class Head(Acting):
@@ -83,6 +87,8 @@ class Head(Acting):
 
     _TYPE = "Head"
     _farther = 1.0  # or the hair of two views would not be at one angle where they change
+    #: How far round it, and over it, it is seen from, by the camera that goes round it in the world.
+    _seen_from = None
 
     def __init__(self, *views, body: Mobject | None = None, collar=None, follows: float | None = None, bends: float | None = None, mirrored: bool = True,
                  alive: float | None = None, key: str | None = None, **layer):
@@ -183,6 +189,37 @@ class Head(Acting):
                 return VGroup(*found)
         return super().__getitem__(name)
 
+    # -- as the camera goes round it (`mobject/sides.py`) ---------------------------------------
+    @property
+    def _shows_sides(self) -> bool:
+        """A head by itself does. One on a figure stays as that is drawn, from one side."""
+        return self._several and self._stands is None
+
+    def _seen_middle(self) -> tuple:
+        (x, y), read = self._centre, self.node.read_world
+        return read(0) * x + read(4) * y + read(12), read(1) * x + read(5) * y + read(13)
+
+    def _seen_by(self, camera) -> None:
+        """Handed over with the scene's camera, or None."""
+        seen = gone_round(self, camera) if self._shows_sides else None
+        if seen is None and self._seen_from is None:
+            return
+        self._seen_from, self._unsettled = seen, True
+        self._settle()
+
+    def _as_seen(self, turn: Turn) -> tuple[Turn, tuple]:
+        """The turn that it is seen in from where the camera is, and by how much of the way round and over it that is. A tilt and what is seen from above are a
+        nod as far as its face is toward us, and nothing where it is seen from the side: no view is drawn from up there."""
+        round_, over = self._seen_from
+        (least, most), yaw = self._round_by[0], X.lift(turn.yaw)
+        if most - least < 2 * math.pi:  # from behind there is nothing of it, and it goes back to its other side as the camera passes there
+            reach = lambda v: X.sampled(X.SampledTable(-math.pi, math.pi, _within(ROUND, least, most)[:, None]), X.mod(v + math.pi, 2 * math.pi) - math.pi, 0)  # noqa: E731
+            round_ = reach(yaw) - reach(yaw - round_)
+        round_, over = self._kept("seen from", round_, OVER_IT * X.tanh(X.lift(over) / OVER_IT))
+        yaw = yaw - round_
+        nod = (turn.roll * X.sin(round_) - over) * X.cos(yaw)
+        return Turn(yaw, turn.pitch + nod, turn.roll * X.cos(round_) - X.sin(yaw) * nod), (round_, over)
+
     # -- what follows from what is said ------------------------------------------------------
     def _rest(self, name: str) -> tuple[float, float]:
         return tuple(map(float, self._sides[self._nearest(name, 0)].place(name, self._sides[0].at)))
@@ -212,6 +249,10 @@ class Head(Acting):
         turn, look, blink, *_ = self._decide()
         yaw, pitch, roll = turn[:3]
         (yaw, pitch), (roll, blink) = self._kept("turn", yaw, pitch), self._kept("tilt", roll, blink)
+        own, from_ = Turn(yaw, pitch, roll), (0.0, 0.0)  # what hangs on it and the body come after its own turn: the camera swings nothing
+        if self._seen_from is not None:
+            (yaw, pitch, roll, *_), from_ = self._as_seen(own)
+            (yaw, pitch), (roll,) = self._kept("seen", yaw, pitch), self._kept("seen tilt", roll)
         pose = {c: v.node.read("value", 0) for c, v in self._said.items() if c[1][0] == "drawing"}
         round_, = self._kept("round", X.mod(yaw + math.pi, 2 * math.pi) - math.pi if isinstance(yaw, X.Expr) else _round(yaw))
         # The one whose side is nearest, the same for all of a frame's exposure.
@@ -221,16 +262,17 @@ class Head(Acting):
         hold(self._shown, self._comes, fold(which))
         if self._several:
             self._goes_over(round_)
-        turn, stands = self._standing(Turn(yaw, pitch, roll), yaw, pitch)
+        goes = self._body_goes(own.yaw, yaw, from_[0]) if self._seen_from is not None and self._stand is not None else 0.0
+        turn, stands = self._standing(Turn(yaw, pitch, roll), yaw, pitch, own.yaw, goes)
         at, stands = self._kept("at", turn.x, turn.y), self._kept("stands", *stands)
         self._turn_body(Turn(yaw, pitch, roll, *at), stands)
         # Shoulders that are drawn in one with a view are as they are drawn when it is seen from its own side, and turn as far as the others do.
-        own = self._body is None and self._stands is None and any(s.shoulders for s in self._sides)
-        body, = self._kept("body", self._body_turned(yaw)) if own else (0.0,)
+        whole = self._body is None and self._stands is None and any(s.shoulders for s in self._sides)
+        body, = self._kept("body", fold(self._body_turned(own.yaw) + goes)) if whole else (0.0,)
         lean, = self._kept("lean", leaning(yaw, pitch, roll))
         # Straight ahead is the middle of an eye that is seen from the front and its front edge from the side, and between them in between.
         look = self._kept("look", look[0] + AHEAD / ACROSS * X.clip(X.sin(X.lift(yaw)) / math.sin(ASLANT), -1.0, 1.0), look[1])
-        late = {how: self._behind(how, Turn(yaw, pitch, roll)) for how in dict.fromkeys(w[2]["spring"] for v in self.views for w in v._ways.values() if w[2] is not None)}
+        late = {how: self._behind(how, own) for how in dict.fromkeys(w[2]["spring"] for v in self.views for w in v._ways.values() if w[2] is not None)}
         near = [self._kept(("near", i), *(self._nearness(row, round_) for _, row in them)) for i, them in enumerate(self._next_views)]
         doing: list[Does] = []
         for i, s in enumerate(self._sides):
@@ -244,7 +286,9 @@ class Head(Acting):
 
             v._unsettled = False
             does = Does(turn, (s.other_way(look[0]) - v.features.ahead / ACROSS, look[1]), blink, s.other_way(lean), self._tall[i],
-                        (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if own and s.shoulders else s.other_way(stands[1])))
+                        (s.other_way(stands[0]), s.other_way(body) - self._stand.turned(v.form.view[0], math) if whole and s.shoulders else s.other_way(stands[1])))
+            if v._as is not None:
+                v._as.seen_from = s.other_way(from_[0]), from_[1]
             (v._lay if v._as is None else v._as.lay)(does, {(s.own(part), what): w for (part, what), w in pose.items()}, later)
             doing.append(does)
         for s, much, does in zip(self._sides, near, doing) if self._several else ():
@@ -265,6 +309,12 @@ class Head(Acting):
                 at = there if at is None else tuple(X.where(X.eq(seen, float(i)), a, b) for a, b in zip(there, at))
             write(self._places[n].node, "translation", (*map(fold, at), 0.0))
             write(self._places[n].node, "angle", fold(lean))
+
+    def _body_goes(self, own, yaw, round_):
+        """How much farther a body is turned that is seen from so far round, under a head that is turned by its `own` turn and seen at `yaw`. Shoulders drawn with
+        the views are as each has them; those that are drawn from the front alone turn as far as such a drawing can, and from behind they are as from before."""
+        stand = self._stand
+        return fold(-BODY * X.sin(X.lift(round_))) if self._body is not None else fold(stand.turned(yaw) - stand.turned(own))
 
     def _off(self, view: int, yaw, lean, at: tuple) -> tuple:
         """How far a view is moved so that it meets the next, tilted with the head; `yaw` from -pi to pi; `at`: how far its neck carries it."""
@@ -583,6 +633,13 @@ def _edges(seen: tuple) -> list[tuple[float, float]]:
     """The turns from which on each view is the nearest, from -pi on, and which it is."""
     order = sorted(range(len(seen)), key=lambda i: seen[i].at)
     return sorted((_round(seen[i].at + ((seen[j].at - seen[i].at) % (2 * math.pi)) / 2), float(j)) for i, j in zip(order, [*order[1:], order[0]]) if i != j)
+
+
+def _within(yaw: np.ndarray, least: float, most: float) -> np.ndarray:
+    """The turns of a head whose drawings go from `least` to `most`: as far as they go, there it stays, and on the last way behind it goes on to the other end."""
+    middle, back = (least + most) / 2, .8 * math.pi
+    behind = np.clip((np.abs(yaw) - back) / (math.pi - back), 0, 1)
+    return np.clip(yaw, least, most) + (middle - np.clip(yaw, least, most)) * behind * behind * (3 - 2 * behind)
 
 
 def _round(a):

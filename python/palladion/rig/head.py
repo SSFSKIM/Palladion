@@ -303,15 +303,17 @@ class Acting(Sees):
     def _collar(self) -> np.ndarray | None:
         return None if self._stand is None else self._stand.collar
 
-    def _standing(self, turn: Turn, yaw, pitch) -> tuple[Turn, tuple]:
+    def _standing(self, turn: Turn, yaw, pitch, own=None, goes=0.0) -> tuple[Turn, tuple]:
         """The head's turn with the way its neck carries it, and how the neck and the body are turned (`Does.stands`). `yaw`, `pitch`: how it is
-        turned in all."""
+        turned in all; `own`: how far it is by itself, where it is seen from elsewhere, and `goes`: how much farther round the body is for that."""
         stand = self._stand
         if stand is None:
             return turn, (0.0, 0.0)
-        round_ = self._body_turned(yaw) if stand.wide and stand.follows else 0.0
+        round_ = self._body_turned(yaw if own is None else own) if stand.wide and stand.follows else 0.0
         if self._stands is None and stand.wide and stand.follows:
             round_ = fold(round_ - stand.drawn)
+        if stand.wide and self._stands is None:
+            round_ = fold(round_ + goes)
         x, y, upper = stand.carried(yaw, pitch, turn.roll, round_, None if self._stands is None else self._collar_now(X))
         return turn._replace(x=x, y=y), (upper, round_)
 

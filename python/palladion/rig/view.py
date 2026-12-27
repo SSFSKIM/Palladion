@@ -172,6 +172,7 @@ class View:
         self.comes: dict[tuple, tuple] = {}  # where each comes to in all that it does
         self.swings: tuple | None = None  # by which the skin goes with the lips (`swing`)
         self.turned = Turn()  # how it stands against how it was drawn
+        self.seen_from = 0.0, 0.0  # how far round and over the head the camera is that sees it so: the light stays in the world
         self.clip = self.cut = None  # what the skin is seen in where it ends before open lips, and its line where they cut it (`_line_cut`)
         self.hidden: list[tuple[VMobject, bool]] = []  # the locks that are gone where it changes, and whether nothing else is said of when each is there
         self.unseen = [(h, h.visible) for h in face._called(LIP)]  # the line of the skin goes on there; whoever colours the face or lights it reaches it as before
@@ -637,6 +638,10 @@ class View:
             middle = self.form.frame(turn, X)[1]
             x, y, z = place[0] - middle[0], place[1] - middle[1], place[2]
             place = FARTHER * x, FARTHER * y, FARTHER * (z - X.minimum(DEEP * float(self.form.radii[2]), .5 * z))
+        if not all(map(_none, self.seen_from)):
+            (round_, over), (x, y, z) = self.seen_from, place
+            x, z = X.cos(round_) * x - X.sin(round_) * z, X.sin(round_) * x + X.cos(round_) * z
+            place = x, X.cos(over) * y - X.sin(over) * z, X.sin(over) * y + X.cos(over) * z
         own = self.form.light((c * place[0] + s * place[1], c * place[1] - s * place[0], place[2]), Turn(turn.yaw, turn.pitch), X)
         return tuple(map(fold, (c * own[0] - s * own[1] + middle[0], s * own[0] + c * own[1] + middle[1], own[2]))), 1.0 if far else FARTHER
 
