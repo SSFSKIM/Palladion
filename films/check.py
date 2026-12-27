@@ -12,7 +12,8 @@ The words after a film's name in SUPPORTED are options of its command (`--shutte
 would keep the card for an hour or more as a video. All its scenes are built and linted with --strict, and of each scene a
 picture is drawn every STEP seconds, and its last one: these are compared. No line of speech may have been rehearsed here
 either. Frames, sound and captions are the encoder's, which the films made whole go through. What a film reads from the
-blob store is put in its place first (films/lay.py).
+blob store is put in its place first (films/lay.py). A film with `linux` there is left out on a Mac, which the job says;
+named on the command line it is made there too.
 
 pictures.png is the film as somebody last looked at it. When the engine changes a film's look on purpose, look at the
 two sheets (DIR has the new one), then write the new one with --keep.
@@ -120,7 +121,7 @@ def check(name, how, out, log, sheet):
     start = time.monotonic()
     whole = "stills" not in how
     make = ["--encode"] if whole else ["--storyboard", "--every", str(STEP)]
-    run = subprocess.run([sys.executable, HERE/name/"film.py", "--strict", *make, *(o for o in how if o != "stills"), "--out", out], text=True,
+    run = subprocess.run([sys.executable, HERE/name/"film.py", "--strict", *make, *(o for o in how if o not in ("stills", "linux")), "--out", out], text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     row = dict(film=name, seconds=round(time.monotonic() - start, 1))
     log.write_text(run.stdout)
@@ -164,16 +165,22 @@ def check(name, how, out, log, sheet):
 
 
 def supported():
-    """Each film of SUPPORTED, and how it is made: the words after its name."""
-    return {name: how for name, *how in map(str.split, (HERE/"SUPPORTED").read_text().splitlines())}
+    """Each film of SUPPORTED, and how it is made: the words after its name. A line with # is a remark."""
+    lines = (HERE/"SUPPORTED").read_text().splitlines()
+    return {name: how for name, *how in (line.split() for line in lines if line and line[0] != "#")}
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--keep", action="store_true", help="these pictures are right: write each film's pictures.png")
-    p.add_argument("films", nargs="*", default=supported())
+    p.add_argument("films", nargs="*")
     args = p.parse_args()
+    if not args.films:
+        out = [name for name, how in supported().items() if "linux" in how and sys.platform != "linux"]
+        args.films = [name for name in supported() if name not in out]
+        if out:
+            print(f"left out here, for films/SUPPORTED has them on Linux only: {', '.join(out)}", flush=True)
     args.out.mkdir(parents=True, exist_ok=True)
     rows, failed = [], False
     for name in args.films:

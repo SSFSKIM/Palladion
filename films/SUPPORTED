@@ -1,3 +1,4 @@
 unit_circle
-light_in_lumps stills
-disc_method stills --shutter-angle 180
+# linux: nobody has seen these two on Metal yet, and their pictures.png is an NVIDIA card's. The word goes when the mini has shown them right.
+light_in_lumps stills linux
+disc_method stills linux --shutter-angle 180

@@ -17,7 +17,7 @@ commission (`docs/doperpowers/plans/2026-12-05-p1-c10-integration-videos.md`). `
 - The words after a film's name in `SUPPORTED` are options that its command needs. `stills` is one of the check's own: as a
   video the film would hold the card for an hour or more, so the job builds and lints all its scenes and draws a picture
   each ten seconds of every scene, and its last, for `pictures.png`. Painted or lit pictures make that sheet 8 to 10 MB,
-  so it is in the store like the paintings: after `--keep` add it as above.
+  so it is in the store like the paintings: after `--keep` add it as above. `linux` leaves a film out on the Mac.
 - A film that was changed while the engine was built for it shows that it still works, and proves nothing about new ones.
 
 Each film's finished video; with `--preset master-4k` in place of the size it is 4K, which takes the heavy ones hours:
