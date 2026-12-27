@@ -100,7 +100,7 @@ TEST(Lights, APackageThatStatesNoneOfItHoldsWhatItDid) {
   EXPECT_TRUE(t.draws()->Get(0)->casts_shadows());
 }
 
-TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
+TEST(Lights, APanelIsHeldInMetresAndLumensFromByTheCamera) {
   Package s;
   stage(s);
   s.base(1, P::Translation, constant({0, 0, 5}));  // the camera
@@ -125,11 +125,11 @@ TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
   is_light(of(*v.color()), {1, 0.5, 0.25});
   EXPECT_EQ(of(*v.direction()), (Floats{0, 0, 0}));
   const auto& m = *v.place()->m();
-  EXPECT_EQ((Floats{m.Get(12), m.Get(13), m.Get(14)}), (Floats{1, 2, 3}));
+  EXPECT_EQ((Floats{m.Get(12), m.Get(13), m.Get(14)}), (Floats{1, 2, 4}));  // from (0, 0, 4), the cell next to the camera (lens.h)
   EXPECT_EQ(m.Get(0), 3);  // its scale is of its size
 }
 
-TEST(Lights, ABallIsHeldInMetresFromTheCameraWithItsConeAndWhatItStandsIn) {
+TEST(Lights, ABallIsHeldInMetresFromByTheCameraWithItsConeAndWhatItStandsIn) {
   Package s;
   stage(s);  // node 1 the camera, 2 the floor
   s.base(1, P::Translation, constant({0, 0, 5}));
@@ -152,7 +152,7 @@ TEST(Lights, ABallIsHeldInMetresFromTheCameraWithItsConeAndWhatItStandsIn) {
   EXPECT_EQ(l.kind(), K::Ball);
   EXPECT_EQ(std::vector<std::uint32_t>(l.stands_in()->begin(), l.stands_in()->end()), (std::vector<std::uint32_t>{1}));
   const S::LampValue& v = *l.values()->Get(0);
-  EXPECT_EQ(of(*v.at()), (Floats{1, 2, 3}));
+  EXPECT_EQ(of(*v.at()), (Floats{1, 2, 4}));  // from (0, 0, 4), the cell next to the camera (lens.h)
   EXPECT_FLOAT_EQ(v.radius(), .5f);  // as its parents make a ball
   EXPECT_EQ(v.angle(), 1.5f);
   EXPECT_EQ(v.softness(), .5f);
@@ -956,6 +956,37 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   const auto blue = sent(S::CutterShape::HalfSpace, 1, {0, 0, 1});
   EXPECT_GT(apart(blue, made), .01) << "the face is in the colour that the body has inside";
   EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
+}
+
+// The light inside a body is asked for as a glow of its skin is, whatever the skin wears: where something cuts the body, or what it stands
+// in, for nobody sees it else.
+TEST(SentLight, WhatShinesInsideABodyThatIsCutHasTheLightMeasured) {
+  const auto wanted = [](bool shines, bool cut, float lights = 1) {
+    Package s;
+    s.camera();
+    const auto group = s.group(), body = s.mesh(group);
+    s.resources.back() = mesh_data({0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3});
+    auto& of = *s.pkg->composition->nodes[body]->kind.AsSurface();
+    of.body = true, of.lights_others = lights;
+    S::NodeKindUnion in, by;
+    in.Set(S::InsideT{}), by.Set(S::CutterT{});
+    of.inside = s.add(std::move(in), 0, "Inside");
+    const auto cutter = s.add(std::move(by), 0, "Cutter");
+    s.shader_value(of.inside, shines ? "light" : "color", {.2, .6, .1});
+    if (cut) s.pkg->composition->nodes[group]->cut_by = {cutter};
+    const auto lamp = s.light(0, K::Directional);
+    s.pkg->composition->nodes[lamp]->kind.AsLight()->casts_shadows = true;
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    EXPECT_TRUE(open) << messages(d);
+    return open && wants_sent_light(*open->package());
+  };
+  EXPECT_TRUE(wanted(true, true));
+  EXPECT_FALSE(wanted(false, true));
+  EXPECT_FALSE(wanted(true, false));
+  EXPECT_FALSE(wanted(true, true, 0));
 }
 
 // A body whose points are data over time sends light on, and is in its way, as the plain mesh that has the same points then; where it

@@ -1498,6 +1498,22 @@ TEST(Shaderc, APaintCompilesForBothTargets) {
   EXPECT_NE(metal.find("csPackage"), metal.npos);
 }
 
+TEST(Shaderc, APaintsColoursByAFormulaStayEncoded) {
+  const auto says = [](const std::string& half) {
+    auto q = compile(paint("return abs(p.tint.at(at.box.x).x - " + half + ") < 0.001 ? 0.5 * p.x : 2.0;", "[Color] Formula1<float3> tint; float x;"), "E");
+    q.compile->paint = true;
+    auto f = std::make_unique<wire::FormulaT>();
+    f->field = "tint", f->takes = 1, f->gives = 3, f->body = "    return float4(0.5, 0.5, 0.5, 0.0);\n";
+    q.compile->formulas.push_back(std::move(f));
+    const auto r = client().ask(q);
+    if (!r->compiled || r->compiled->codes.empty()) return "does not compile: " + (r->compiled ? said(r->compiled->messages) : "");
+    const auto tried = client().ask(check(*r->compiled, {bits(1)}));
+    return tried->checked ? said(tried->checked->messages) : "no answer";
+  };
+  EXPECT_EQ(says("0.5"), "");
+  EXPECT_NE(says("0.214"), "");  // what it is in light
+}
+
 TEST(Shaderc, WhatIsNoPaintIsRefused) {
   const auto why = [](const std::string& text) { return said(on_shape(text)->compiled->messages); };
   EXPECT_EQ(why(effect("return c;")), "look.slang:2: E is no IPaint, which a shape's paint is\n");

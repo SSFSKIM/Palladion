@@ -30,7 +30,7 @@ public struct MaterialView {
     public uint listed;   // how many words from here on each one's number of points
     public uint againListed;  // how many words from here on each one's number of points that are asked again
     public uint pairs;        // the first of the view's other records that pixels with two have, two for each entry of those lists
-    public uint deeps;        // how many words from here on a skin_depth.slang SkinOf for each draw's look; 0: no look asks how deep it lies
+    public uint deeps;        // how many words from the first look on a skin_depth.slang SkinOf for each of the draws'; 0: no look asks how deep it lies
     // Of the points that are listed for a material, how many run `n` of them has.
     public uint packed(uint* counts, uint n) { return packed(counts, n, room); }
     public uint packed(uint* counts, uint n, uint room) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
