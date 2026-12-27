@@ -25,6 +25,7 @@ struct ArrivesAt : IArriving {
         if ((lit->kinds & kManyLit) != 0u) return at.lit ? known.share(lamp) : 1.0;
         return shareAt(lit, lamp, p, at);
     }
+    float3 thrown(Lit* lit) { return thrownIn(lit->thrown, p, at); }
 #ifdef VIEW_AROUND
     Round around(Lit* lit, float up) { return roundIn(lit->around, p, at, leans, up); }
     Round behind(Lit* lit, float up) { return behindIn(lit->behind, p, at, leans, up); }

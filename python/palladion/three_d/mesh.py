@@ -15,6 +15,8 @@ from palladion.scale import ColorScale
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.colors import color as _color
 
+from .clear import ROUGHNESS
+from .clear import refuse_beside as refuse_beside_clear
 from .coloring import SurfaceHandle, _refuse, say_closed, surface_look
 from .materials import refuse_beside
 
@@ -47,22 +49,27 @@ class Mesh(SurfaceHandle):
     `coat`, `coat_roughness`, `coat_normal`, `anisotropy`, `anisotropy_turn`, `sheen` and `sheen_roughness`, a varnish over it, a gloss
     drawn out one way and the soft rim of cloth, are the properties of these names (`SurfaceHandle`).
     `material` is a `ShaderMaterial`, which gives all of its look; it reads `vertex_colors`, and `values`, a number of yours
-    for each vertex, where its type asks for them. The rows of `P.Rows.on` read both, `r.color` and `r.value`."""
+    for each vertex, where its type asks for them. The rows of `P.Rows.on` read both, `r.color` and `r.value`.
+    `clear="ruby"`, or a `P.Clear`, makes it a clear solid that bends what is seen through it, in place of a colour. The mesh is then the
+    skin of a body, closed all round: small holes are filled, and one that is inside out is turned. One sheet that stands for a
+    pane or a bubble is `clear=P.Clear("glass", thin=True)`."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
-                 color_range=None, vertex_colors=None, values=None, uvs=None, opacity=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None,
+                 color_range=None, vertex_colors=None, values=None, uvs=None, opacity=None, metalness=0.0, roughness=ROUGHNESS, specular=1.0, normal=None, occlusion=None, emission=None,
                  emission_strength=1, unlit: bool = False, double_sided: bool = False,
-                 casts_shadows: bool = True, lights_others: float = 1, material=None, closed: bool | None = None, inside=None, key: str | None = None, **over):
+                 casts_shadows: bool = True, lights_others: float = 1, material=None, clear=None, closed: bool | None = None, inside=None, key: str | None = None, **over):
         if values is not None and material is None and color is None and vertex_colors is None:
             raise TypeError(f"{type(self).__name__}(values=...): numbers for a material to read, and there is none; "
                             "color_by=numbers colours a mesh by them. For the rows that lie on it (r.value of P.Rows.on) say its color= too")
+        if clear is not None and (vertex_colors is not None or values is not None):
+            refuse_beside_clear(type(self).__name__, "values" if vertex_colors is None else "vertex_colors", clear)
         own = values if material is not None or values is not None and color_by is None else None if color_by is None or isinstance(color_by, str) or callable(color_by) else color_by
         holes = own is not None and values is None and material is None and self._with_holes(own, palette)
         node = Surface(values=np.asarray(own, float) if holes else own, holes=holes, colors=None if vertex_colors is None else _linear(vertex_colors), positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
                        casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="Mesh", uvs=uvs)
         surface_look(node, type(self).__name__, material=material, color=color, default=BLUE if vertex_colors is None else WHITE, color_by=color_by, palette=palette,
                      color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal, occlusion=occlusion,
-                     emission=emission, emission_strength=emission_strength, unlit=unlit, **over)
+                     emission=emission, emission_strength=emission_strength, unlit=unlit, clear=clear, **over)
         if opacity is not None:
             node.opacity = opacity
         node.closed = meshes.BoundsBody(node.mesh)

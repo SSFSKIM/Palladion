@@ -85,7 +85,7 @@ inline constexpr char kWideDrawnSurfaces[] = "engine.surfaces.wide.drawn";
 /// a pane, or at a thing that fades in, is asked for as at anything else. Only of what is lit and not wholly clear. What
 /// lies behind a sample's nearest is in no list. A frame asks for it only where it draws such a surface
 /// (FrameData::front). One parameter more, the last, says of which draws: 0 of those that only fade now, 1 of those that
-/// are never opaque in the scene (scene::Draw3::glass). Neither kind hides the other here, so that a thing which begins to
+/// are never opaque in the scene (scene::Draw3::glass), 2 of clear solids (scene::Clear). No kind hides another here, so that a thing which begins to
 /// fade in before a pane takes no light from it, nor a pane from a thing that turns opaque behind it. The shading of a transparent fragment finds its surface by frontSurface (surfaces.slang).
 /// One port more, the last, `drawn`: none, or the same view's opaque things in form kDrawnForm, which are then not drawn
 /// again; `open` says nothing more then.
@@ -104,6 +104,13 @@ inline constexpr std::uint32_t kOpenWords = 8;  // before the tiles
 /// Its kind; and its implementation, for Vulkan alone.
 void register_under_surfaces_kind(graph::Registry&);
 void register_under_surfaces(graph::Registry&);
+
+/// Which pixels show nothing of the view's opaque surfaces, for whoever would work out a light there that nobody sees: what the surfaces
+/// mirror (cpp/render/sky/mirror.h). Not how much light arrives, which a way that is bent or mirrored may bring from behind. Input: nearest surfaces
+/// that hide all behind them, one kFrontSurfaces or more, each of what is opaque all over: clear solids (cpp/render/clear), and whatever else covers.
+///   bits  a bit a pixel, its rows a whole number of 32-bit words
+/// Of a moment, as they are: what a shutter's lookup finds at a place that the solid has left has the light of the open sky's closed form there.
+inline constexpr char kHidden[] = "engine.hidden", kHiddenForm[] = "hidden.v1";
 
 /// The kinds and the three forms; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);

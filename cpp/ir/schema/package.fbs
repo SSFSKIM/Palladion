@@ -1446,6 +1446,17 @@ table SurfaceMap {
   alpha:bool (id: 4);           // of Color: its alpha is the surface's, times Opacity; else it is not read
 }
 
+/// The inside of a clear solid, a closed thing that light goes through: bent at its faces, straight between them, coloured by how
+/// far it goes inside (docs/doperpowers/specs/2026-12-24-3d-light-definition.md, "Clear things that bend light"). BaseColor is what
+/// white light has become after `depth`, Roughness that of its faces, and Opacity fades the whole thing; Metalness and Emission
+/// are not read.
+table ClearBody {
+  ior:double = 1.5 (id: 0);  // of light, from 1, air's, to 4; one of 1 is a bubble in another
+  depth:double (id: 1);      // in the scene's units, over 0; 0: the body's own mean thickness, four times its volume over its area,
+                             // which a ParametricSurface has none of
+  thin:bool (id: 2);         // one sheet stands for a wall with two faces: a pane, a soap film. It bends nothing, and `depth` is not read
+}
+
 /// A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 table Surface {
   source:SurfaceSource (id: 1);
@@ -1499,9 +1510,11 @@ table Surface {
   /// time and reads too; normals follow by its slope. One that it gives no finite place shows nothing, or stays. What asks for a place at rest gets
   /// the source's: a colour by X, Y or Z or by a formula, a material's `own`.
   bend:ExprRef (id: 18);
+  /// It is a clear solid. Not on display-referred content, nor beside color_by, lines, maps, shader, strand or a mesh's colours.
+  clear:ClearBody (id: 19);
   /// The light that goes through it (Translucency) takes the colour that the surface has at that place, however it has it (BaseColor,
   /// an image, color_by, its vertices' colours), times TranslucentColor; else TranslucentColor alone.
-  own_through:bool = true (id: 19);
+  own_through:bool = true (id: 20);
 }
 
 /// What a body is made of below its skin, by the place in the body at rest. A definition, as a Shader is: only what names it uses

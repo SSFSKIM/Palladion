@@ -591,6 +591,17 @@ struct SurfaceLines {
   Vec2 part{0, 1};             // the surface's shares of the u range that the lines are counted over
 };
 
+/// The inside of a clear solid (package.fbs ClearBody): light goes through its faces, bent, and takes on its colour by the way that it
+/// goes inside. The draw is then `translucent` and `glass`, whatever its opacity, which is base_color[3] and fades the whole
+/// thing; base_color's rgb is what white light has become after `depth`, and `roughness` that of its faces. It has no metal, no
+/// emission, no image and no shader.
+struct Clear {
+  float ior = 1.5f;   // from 1, air's (a bubble in another), to 4
+  float depth = 0;    // in units of the scene, over 0; 0: the body's own mean thickness, four times its volume over its area
+  bool thin = false;  // one sheet stands for a wall with two faces: it mirrors twice, bends nothing and holds no colour
+  bool operator==(const Clear&) const = default;
+};
+
 /// Where an object stands in the world at one shutter step: its matrix without the translation (those
 /// three are zero), and the translation in binary64. No camera is in it, so what stands still has the
 /// same one in every frame.
@@ -699,6 +710,7 @@ struct Draw3 {
   Hash skin{};
   /// Its mesh is likely this frame's alone, a cut face's: no work is worth it that pays off over many frames. In no hash.
   bool fleeting = false;
+  std::optional<Clear> clear;  // no FrameSnapshot holds one
   std::uint32_t entity = 0;
 };
 /// Whether light that falls on one side of it comes out on the other: a lamp behind it lights it, too.
@@ -710,6 +722,11 @@ inline bool is_sheet(const Draw3& d) { return d.material.through > 0; }
 /// no lamp shines on it and no ray meets it, and still radiance, as the look and the lens take it.
 const Hash& sky_box();
 inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.mesh == sky_box(); }
+/// Whether light that goes through it is bent; else a clear one is a film.
+inline bool bends(const Draw3& d) { return d.clear && !d.clear->thin; }
+/// The share that one face of a clear solid takes from light that comes from all sides: what it sends back, and half of what the body
+/// keeps, which has two; of a thin sheet, what the whole of it takes. For those who ask no ray through it.
+float clear_takes(const Draw3&);
 /// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) {
   return !d.cut_by.empty() || std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });
@@ -750,6 +767,7 @@ struct Run3 {
   bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own, or is a sheet (is_sheet),
   bool layers = false;       // a layer over it, or a gloss drawn out (SurfaceLayers),
   bool cut = false;          // or names a cutter,
+  bool clear = false;        // is a clear solid
   bool shaded = false;       // or a shader's material, or a body whose cut faces have one
   bool copied = false;       // is drawn for the rows of a table
   double reach = 0;          // the largest coordinate of a place in it; infinity where one or a matrix is not finite

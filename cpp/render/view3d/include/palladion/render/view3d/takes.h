@@ -34,7 +34,8 @@ struct Takes {
   void put(const FrameData*, std::uint32_t step, std::byte* base, std::size_t at) const;
 };
 /// `asks`: whether rays may meet the draw. Only what is translucent or has holes takes less than all.
-Takes takes_of(const scene::Scene3&, const std::function<bool(const scene::Draw3&)>& asks);
+/// `lamps`: they are a lamp's. A clear solid that fades takes its opacity from them, by its two sides together.
+Takes takes_of(const scene::Scene3&, const std::function<bool(const scene::Draw3&)>& asks, bool lamps = false);
 std::uint32_t takes(float opacity);
 
 }  // namespace palladion::render::view3d

@@ -17,6 +17,7 @@ namespace exprnodes { struct FrameData; }
 namespace view3d { struct FrameData; struct ShutterData; struct Copies; struct ViewLines; }
 namespace coverage2d { class FrameData; class LayerData; class DrawnCards; class FrameParts; class ProcessorFrame; }
 namespace rays { struct FrameData; }
+namespace clear { struct Solids; }
 namespace package { class FrameData; }
 namespace materials { class FrameData; }
 namespace rows { struct FrameData; }
@@ -51,6 +52,7 @@ struct Producers {
   std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
   std::shared_ptr<const shapes::FrameData> shapes{};        // of its meshes whose points are data over time
   std::shared_ptr<coverage2d::ProcessorFrame> on_processor{};  // where a job counts what the front passes refused
+  std::shared_ptr<const clear::Solids> clear{};             // for engine.clear
 };
 
 class FrameContext final : public CompositeFrame {

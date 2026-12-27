@@ -114,5 +114,6 @@
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: a surface whose points go on from where its source puts them: Surface.bend.
 #     Light through a thin sheet: Translucency and TranslucentColor with their images, and Surface.own_through.
+#     Clear solids: Surface.clear (ClearBody).
 version = 86
-fingerprint = "44f5f9279fbe1de26381b300733c2ff8fdf4c0bd9c68d3190e956440396be93e"
+fingerprint = "af91bd0502045de96615331630be14a8e2dd5464e955c6c672be6692a82492b4"

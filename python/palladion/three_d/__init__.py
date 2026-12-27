@@ -5,6 +5,7 @@ from .clouds import Puffs
 from .volume import ShaderVolume
 from .axes import ThreeDAxes
 from .camera import Camera
+from .clear import Clear
 from .copies import Copies
 from .curve import Curve3D
 from .cutting import HalfSpace
@@ -18,4 +19,4 @@ from .surface import ParametricSurface, SurfaceLines
 __all__ = ["Camera", "Mesh", "Model", "ParametricSurface", "SurfaceLines", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion",
            "SolidOfRevolution", "Arrow3D", "Curve3D", "HalfSpace", "ThreeDAxes", "Polyhedron", "Tetrahedron", "Octahedron", "Dodecahedron",
            "Icosahedron", "ConvexHull3D", "Copies", "Cloud", "Puffs", "ClearSky", "SkyPicture", "Halo", "Haze", "LightCone", "LightShaft", "PointSource",
-           "ShaderVolume"]
+           "ShaderVolume", "Clear"]

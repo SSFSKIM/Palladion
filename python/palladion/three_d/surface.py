@@ -22,6 +22,7 @@ from palladion.core.nodes import surface_counts
 from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.theme.colors import color as _color
 
+from .clear import ROUGHNESS
 from .coloring import SurfaceHandle, refuse_checkerboard, refuse_lines, say_closed, surface_look
 from .materials import refuse_beside
 
@@ -86,14 +87,18 @@ class ParametricSurface(SurfaceHandle):
     `coat=`, `coat_roughness=`, `coat_normal=`, `anisotropy=`, `anisotropy_turn=`, `sheen=` and `sheen_roughness=`, a varnish over it,
     a gloss drawn out one way and the soft rim of cloth, are the properties of these names (`SurfaceHandle`).
     `material=` is a `ShaderMaterial`, which gives all of its look.
+    `clear="water"`, or a `P.Clear`, makes it a clear solid that bends what is seen through it, in place of a colour. A closed one, a
+    ball or a ring, has a thickness of its own; an open one, the top of a pool, says a length after which light has the tint,
+    `clear=P.Clear("water", after=2)`, or that it is a thin sheet, `P.Clear("glass", thin=True)`. Lines, flat
+    drawings and text behind a clear solid aren't seen through it yet: they end at its edge.
     Light and reflections follow the formula itself, finer than its triangles. One that is very long, as a sum of more than
     about 190 waves is, takes them from its triangles' corners: a finer `resolution=` makes up for it.
     Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it keeps no light out."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
-                 color_range=None, lines=None, metalness=0.0, roughness=0.5, specular=1.0, normal=None, occlusion=None, emission=None,
+                 color_range=None, lines=None, metalness=0.0, roughness=ROUGHNESS, specular=1.0, normal=None, occlusion=None, emission=None,
                  emission_strength=1, unlit: bool = False, double_sided: bool = True, casts_shadows: bool = True, lights_others: float = 1, material=None,
-                 closed: bool = False, inside=None, key: str | None = None, checkerboard_colors=None, **over):
+                 closed: bool = False, inside=None, clear=None, key: str | None = None, checkerboard_colors=None, **over):
         if checkerboard_colors:
             refuse_checkerboard(f"{type(self).__name__}(checkerboard_colors=...)")
         if material is not None and lines:
@@ -104,8 +109,8 @@ class ParametricSurface(SurfaceHandle):
                        casts_shadows=casts_shadows, lights_others=lights_others, key=key, type_name="ParametricSurface")
         surface_look(node, type(self).__name__, material=material, color=color, default="height", color_by=color_by,
                      palette=palette, color_range=color_range, metalness=metalness, roughness=roughness, specular=specular, normal=normal,
-                     occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit, **over)
-        if material is None:
+                     occlusion=occlusion, emission=emission, emission_strength=emission_strength, unlit=unlit, clear=clear, lines=lines, **over)
+        if material is None and clear is None:
             node.lines = _lines(node, type(self).__name__, lines, node.color_by is not None)
         say_closed(node, type(self).__name__, closed)
         super().__init__(node)
