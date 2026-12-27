@@ -143,13 +143,13 @@ void record(RecordContext& c, Of of, const FormulaHits* formulas, U own) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
     case Numbers: {
-      const raster_step::Pipelines pipelines{c.pipelines[1], c.pipelines[3], c.pipelines[1]};
-      if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[4]);
+      const raster_step::Pipelines pipelines{c.pipelines[1], c.pipelines[3], c.pipelines[1], c.pipelines[4], c.pipelines[5], c.pipelines[4]};
+      if (of == Of::Under) return id_step::record_under(c, pipelines, c.pipelines[6]);
       if (given(*c.nodes.front(), of == Of::Front)) {
-        const auto over = c.pipelines.first(own).last(3);
-        return id_step::record_over(c, {over[0], over[1], over[0]}, glass_of(c));
+        const auto over = c.pipelines.first(own).last(5);
+        return id_step::record_over(c, {over[0], over[1], over[0], over[2], over[3], over[2]}, glass_of(c));
       }
-      return id_step::record(c, pipelines, of == Of::Front ? std::optional(glass_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[4] : nullptr);
+      return id_step::record(c, pipelines, of == Of::Front ? std::optional(glass_of(c)) : std::nullopt, of == Of::Drawn, opened(*c.nodes.front(), of == Of::Front) ? c.pipelines[6] : nullptr);
     }
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
@@ -314,12 +314,16 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
     x.modules[1] = shaders::view_ids_under();
     x.pipelines[1] = id_step::under_pipeline("surfaces.under");
   }
-  x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[1])));
+  const auto add = [&](gpu::RenderPipelineDesc whole) {
+    const auto cut = raster_step::cut(whole);
+    if (x.pipelines.size() != 3) x.pipelines.push_back(whole);  // else the first, which is there
+    x.pipelines.push_back(cut), x.pipelines.push_back(raster_step::touching(whole)), x.pipelines.push_back(raster_step::touching(cut));
+  };
+  add(std::get<gpu::RenderPipelineDesc>(x.pipelines[1]));
   if (wide) x.pipelines.push_back(id_step::open_pipeline("surfaces.open"));
   if (of == Of::Front) {
     i.forms.inputs.push_back({kDrawnForm}), x.modules.push_back(shaders::view_ids_over());
-    const auto over = id_step::over_pipeline("surfaces.over");
-    x.pipelines.push_back(over), x.pipelines.push_back(raster_step::cut(over));
+    add(id_step::over_pipeline("surfaces.over"));
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[2], "csFindLeft", "surfaces.find.left"});
   x.plan = [of, formulas](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(nodes, pc, of, formulas.get()); };

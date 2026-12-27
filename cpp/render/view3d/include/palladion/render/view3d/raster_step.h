@@ -29,7 +29,13 @@ inline constexpr gpu::Attachment kOverOpaque{.use = 5, .load = true, .store = fa
 /// For the draws without images, those with holes and the others with images (images_step.h, of_draws).
 struct Pipelines {
   gpu::Pipeline *whole, *cut, *images;
+  /// touching() of the three, or none: where several things are drawn, all is drawn once more with them.
+  gpu::Pipeline *again = nullptr, *again_cut = nullptr, *again_images = nullptr;
 };
+/// The same over what it has drawn itself: of surfaces that touch (tier1_depth.slang), the last that is drawn stays. The
+/// depth is that of the nearest still, so that what touches is told from there and no row of things that each touch the next
+/// comes to more.
+gpu::RenderPipelineDesc touching(gpu::RenderPipelineDesc);
 
 /// Each context is the form's own, its first node the view's.
 ///

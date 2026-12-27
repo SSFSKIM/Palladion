@@ -43,7 +43,8 @@ void shade(FusedForm& f, FusedOutput o) {
   const auto kernel = planar(o) ? shaders::shaded_planes() : shaders::shaded_bytes();
   const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> with_images[]{{kernel, planar(o) ? shaders::shaded_planes_images() : shaders::shaded_bytes_images()}};
   f.exec.modules = {shaders::addresses(), shaders::view_ids(), kernel};
-  f.exec.pipelines = {id_step::addresses_pipeline(), id_step::pipeline(f.id + ".view"), raster_step::cut(id_step::pipeline(f.id + ".view"))};
+  const auto view = id_step::pipeline(f.id + ".view"), cut = raster_step::cut(view);
+  f.exec.pipelines = {id_step::addresses_pipeline(), view, cut, raster_step::touching(view), raster_step::touching(cut)};
   for (auto& p : fused::pipelines(o, kernel, f.id, fused::Backdrop::Shaded)) f.exec.pipelines.push_back(std::move(p));
   images_step::with_images(f.exec, with_images);
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
@@ -61,9 +62,9 @@ void shade(FusedForm& f, FusedOutput o) {
   };
   f.exec.record = [o](RecordContext& c) {
     if (c.template_index == Addresses) return id_step::record_addresses(c, c.pipelines[0]);
-    if (c.template_index == Raster) return id_step::record(c, images_step::of_draws(c.pipelines, 1, 2));
+    if (c.template_index == Raster) return id_step::record(c, images_step::of_draws(c.pipelines, 1, 2, 3));
     c.pipelines = images_step::of_frame(c, !regions::FrameContext::from(c.frame).producers.view->view3d.images.empty());
-    fused::record(o, c, 3, [](const RecordContext& r, const gpu::PassEncoder& e) {
+    fused::record(o, c, 5, [](const RecordContext& r, const gpu::PassEncoder& e) {
       auto in = step::raster_inputs(r, e);
       const auto it = std::ranges::find(r.tmpl.uses, SlotRef::own(id_step::kAddresses), &UseTemplate::slot);
       in.samples = e.address(r.uses[std::size_t(it - r.tmpl.uses.begin())][0]);
@@ -78,7 +79,8 @@ void take_colours(FusedForm& f, FusedOutput o) {
   enum Pass : std::uint32_t { Raster, Compose };
   const auto kernel = fused::raster_module(o);
   f.exec.modules = {shaders::view_opaque(), kernel};
-  f.exec.pipelines = {raster_step::pipeline(f.id + ".view"), raster_step::cut(raster_step::pipeline(f.id + ".view"))};
+  const auto view = raster_step::pipeline(f.id + ".view"), cut = raster_step::cut(view);
+  f.exec.pipelines = {view, cut, raster_step::touching(view), raster_step::touching(cut)};
   for (auto& p : fused::pipelines(o, kernel, f.id)) f.exec.pipelines.push_back(std::move(p));
   images_step::with_images(f.exec);
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
@@ -92,8 +94,8 @@ void take_colours(FusedForm& f, FusedOutput o) {
     return g;
   };
   f.exec.record = [o](RecordContext& c) {
-    if (c.template_index == Raster) raster_step::record(c, images_step::of_draws(c.pipelines, 0, 1));
-    else fused::record(o, c, 2, step::raster_inputs);
+    if (c.template_index == Raster) raster_step::record(c, images_step::of_draws(c.pipelines, 0, 1, 2));
+    else fused::record(o, c, 4, step::raster_inputs);
   };
 }
 

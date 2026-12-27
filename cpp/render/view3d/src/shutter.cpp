@@ -152,7 +152,7 @@ std::vector<Placed> order(const Member& m, bool cards, bool lines) {
 }
 
 constexpr U kForms = 3;  // by the lights
-enum Pipeline : U { DrawView, DrawCutView, DrawUnder, DrawCutUnder, DrawOpen, CsMotion, CsUnder = CsMotion + kForms, CsRefs = CsUnder + kForms, CsOverlays, Tiles,
+enum Pipeline : U { DrawView, DrawCutView, DrawAgain, DrawCutAgain, DrawUnder, DrawCutUnder, DrawUnderAgain, DrawCutUnderAgain, DrawOpen, CsMotion, CsUnder = CsMotion + kForms, CsRefs = CsUnder + kForms, CsOverlays, Tiles,
                     Kernels = Tiles + tile_sort::kPipelines /* one for each kind, by the lights and then for bare tiles */,
                     CsHidden = Kernels + 2 * kForms * tile_sort::kBoth, CsHiddenGlass, CsOver, CsOverGlass, CsPlaces, CsPlacesGlass, kRest,
                     // Once more for each of the lights alone; then the glass member's.
@@ -870,7 +870,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   const auto glass_pipelines = [&] { return c.pipelines.subspan(GlassStep); };
   switch (pass) {
     case Raster: {
-      const raster_step::Pipelines draws = images_step::of_draws(c.pipelines, DrawView, DrawCutView);
+      const raster_step::Pipelines draws = images_step::of_draws(c.pipelines, DrawView, DrawCutView, DrawAgain);
       if (view) return raster_step::record_under(c, draws, part(view, steps).step, room, {c.pipelines[DrawOpen], raster_step::kAll, c.use(SlotRef::own(Second))});
       return raster_step::record(c, draws, part(view, steps).step, room);
     }
@@ -934,7 +934,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   // Slots are asked for by their names: one that a pass doesn't name, or that isn't there, fails the recording.
   const auto use = [&](SlotRef s) { return c.use(s); };
   if (pass == RasterUnder)
-    return raster_step::record_under(c, images_step::of_draws(c.pipelines, DrawUnder, DrawCutUnder), part(0, steps).step, room,
+    return raster_step::record_under(c, images_step::of_draws(c.pipelines, DrawUnder, DrawCutUnder, DrawUnderAgain), part(0, steps).step, room,
                                      {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))});
   auto* e = c.open();
   if (!e) return;
@@ -1189,7 +1189,9 @@ Executable executable(const Member& member) {
   draw.module = raster;
   auto again = raster_step::under_pipeline("shutter.under"), opened = raster_step::open_pipeline("shutter.open");
   again.module = below, opened.module = open, opened.vertex = "vsOpenPlace";
-  x.pipelines = {draw, raster_step::cut(draw), again, raster_step::cut(again), opened};
+  for (const auto& p : {draw, again})
+    for (const auto& whole : {p, raster_step::touching(p)}) x.pipelines.push_back(whole), x.pipelines.push_back(raster_step::cut(whole));
+  x.pipelines.push_back(opened);
   const auto kernel = [&](const auto& module, const char* entry, const std::string& of = "shutter.") { x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, of + entry}); };
   for (const char* entry : {"csMotion", "csMotionOne", "csMotionShown", "csUnder", "csUnderOne", "csUnderShown"}) kernel(motion, entry);
   for (const char* entry : {"csRefs", "csOverlays"}) kernel(lookup, entry);

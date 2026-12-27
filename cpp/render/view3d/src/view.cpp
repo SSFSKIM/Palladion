@@ -1495,13 +1495,28 @@ void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step:
     if (auto* counts = regions::CounterScope::current()) ++counts->view_draws;
   }
 }
+// Whether these chunks are of more draws than one.
+bool several(const FrameData& f, std::span<const ChunkRange> ranges) {
+  std::optional<U> draw;
+  for (const ChunkRange& r : ranges)
+    if (r.count) {
+      const U first = f.set->chunks[r.first].draw;
+      if (draw.value_or(first) != first || f.set->chunks[r.first + r.count - 1].draw != first) return true;
+      draw = first;
+    }
+  return false;
+}
 // The triangles of these chunks at a step, and of these copies. False as push_table says.
 bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipelines& pipelines, abi::Raster push, const FrameData& f,
                  std::span<const ChunkRange> ranges, Copied which, U first, U step) {
   if (!draws_copies(f, which) && std::ranges::all_of(ranges, [](const ChunkRange& r) { return !r.count; })) return true;
   if (!push_table(c, e, push, f, first, step)) return false;
-  draw_ranges(e, pipelines, push, f, ranges);
-  draw_copies(c, e, pipelines, push, f, which, first);
+  const auto draw = [&](const raster_step::Pipelines& with) {
+    draw_ranges(e, with, push, f, ranges);
+    draw_copies(c, e, with, push, f, which, first);
+  };
+  draw(pipelines);
+  if (pipelines.again && (draws_copies(f, which) || several(f, ranges))) draw({pipelines.again, pipelines.again_cut, pipelines.again_images});
   return true;
 }
 
@@ -1600,7 +1615,7 @@ void draw_lines(RecordContext& c, bool lit, bool shown) {
   e->end();
 }
 
-void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, bool airy, TileResolve choice, Threads threads, U edges) {
+void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, bool airy, TileResolve choice, Threads threads, U edges, U again) {
   const bool pictures = shaded && lists && reads_pictures(*c.nodes.front(), lit), lines = airy && lists;
   if (const U from = edges_from(lists, lit, pictures, lines); edges && c.template_index >= from) {
     if (c.template_index < from + edge_step::kPasses) {
@@ -1786,7 +1801,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   }
   const ChunkRange all[] = {build ? f.translucent() : f.opaque()};
   const auto some = films ? f.films() : f.listed();
-  if (!draw_chunks(c, *e, build ? images_step::of_draws(pipelines, air + (films ? BlendFilms : BuildMesh)) : images_step::of_draws(pipelines, OpaqueMesh, lists ? CutMesh : OpaqueCutMesh), push, f,
+  if (!draw_chunks(c, *e, build ? images_step::of_draws(pipelines, air + (films ? BlendFilms : BuildMesh)) : images_step::of_draws(pipelines, OpaqueMesh, lists ? CutMesh : OpaqueCutMesh, again), push, f,
                    build && blended ? std::span<const ChunkRange>(some) : std::span<const ChunkRange>(all),
                    films ? Copied::None : build ? Copied::SeenThrough : Copied::Solid,
                    build ? kBuildUses - shaded + lit : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
@@ -1967,6 +1982,13 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
 gpu::RenderPipelineDesc cut(gpu::RenderPipelineDesc p) {
   p.fragment = p.fragment == "fsId" ? "fsIdCut" : "fsCut";
   p.label += ".cut";
+  return p;
+}
+
+gpu::RenderPipelineDesc touching(gpu::RenderPipelineDesc p) {
+  p.depthWrite = false;
+  p.depthBias = 8, p.depthSlope = 1.f / 256;  // tier1_depth.slang's: 2^-20 of the depth, and what it changes by over 1/256 of a pixel
+  p.label += ".touching";
   return p;
 }
 
@@ -2526,7 +2548,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     for (const auto& module : {materials ? shaders::view_lit_left_materials() : shaders::view_lit_left(), materials ? shaders::view_lit_left_materials_around() : shaders::view_lit_left_around()})
       to.modules.push_back(module), to.pipelines.push_back(gpu::ComputePipelineDesc{module, "csLeftPixels", name + ".left"});
   };
-  const U cleaning = clean ? U(x.pipelines.size()) : 0;
+  const U touching = U(x.pipelines.size()), cleaning = clean ? touching + 2 : 0;
+  for (const U of : {OpaqueMesh, CutMesh}) x.pipelines.push_back(raster_step::touching(std::get<gpu::RenderPipelineDesc>(x.pipelines[of])));
   if (clean) edge_step::add_pipelines(x);
   using LitModules = std::array<std::shared_ptr<const gpu::ShaderModule>, kLitFor - 1>;
   // With a package's materials suns alone save nothing: its own kernels are for any lamps.
@@ -2551,8 +2574,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     exec.sizes = [metal, lists, lit, tiles, airy, clean](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles, airy, clean); };
     exec.cpu = [lists, lit, tiles, edges](const CpuContext& c) { prepare_step(c, lists, lit, tiles, edges); };
     const auto threads = threads_of(metal, lists, lit);
-    const U own = lists ? cleaning : clean ? 5 : 0;  // where the pipelines that clean edges begin
-    exec.record = [requested, lists, shaded, lit, airy, tiles, threads, own](RecordContext& c) { record(c, requested, lists, shaded, lit, airy, tiles, threads, own); };
+    const U again = lists ? touching : OpaqueCutMesh + 1;
+    const U own = clean ? again + 2 : 0;  // where the pipelines that clean edges begin
+    exec.record = [requested, lists, shaded, lit, airy, tiles, threads, own, again](RecordContext& c) { record(c, requested, lists, shaded, lit, airy, tiles, threads, own, again); };
     if (lists) {
       exec.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
         return judge_pools(requested, metal, words);
@@ -2569,7 +2593,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
-          gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
+          gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh], x.pipelines[touching], x.pipelines[touching + 1]};
       if (clean) edge_step::add_pipelines(exec);
       if (lit) add_lit(exec, materials ? LitModules{shaders::view_opaque_lit_materials(), shaders::view_opaque_lit_materials_around(), shaders::view_opaque_lit_materials_around()}
                                        : LitModules{shaders::view_opaque_lit_suns(), shaders::view_opaque_lit_around(), shaders::view_opaque_lit_around_suns()}, "view3d.resolve.opaque");

@@ -102,9 +102,10 @@ Pipelines of_frame(const graph::RecordContext& c, bool images) {
   return c.pipelines.subspan(images ? own : 0, own);
 }
 
-raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut) {
+raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut, std::size_t again) {
   const std::size_t own = all.size() / 2;
-  return {all[whole], all[own + cut], all[own + whole]};
+  if (!again) return {all[whole], all[own + cut], all[own + whole]};
+  return {all[whole], all[own + cut], all[own + whole], all[again], all[own + again + 1], all[own + again]};
 }
 
 }  // namespace palladion::render::view3d::images_step

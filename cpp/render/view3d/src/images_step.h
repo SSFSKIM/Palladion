@@ -21,8 +21,9 @@ void without_images(graph::Executable&);
 using Pipelines = std::span<gpu::Pipeline* const>;
 /// Those for a kernel that shades a frame's surfaces: with images where any has one.
 Pipelines of_frame(const graph::RecordContext&, bool images);
-/// A raster's three, by their places among the executable's own.
-raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut);
+/// A raster's three, by their places among the executable's own; and touching() of them, whose first lies at `again` and the
+/// second after it.
+raster_step::Pipelines of_draws(Pipelines all, std::size_t whole, std::size_t cut, std::size_t again = 0);
 inline raster_step::Pipelines of_draws(Pipelines all, std::size_t whole) { return of_draws(all, whole, whole); }
 
 }  // namespace palladion::render::view3d::images_step

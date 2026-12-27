@@ -75,7 +75,7 @@ constexpr Bytes kMostNodeBytes = Bytes(1) << 30;
 
 enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Meshes, Header, First, Depth, Nodes };
 enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, MeshesUse, OutputUse, More };
-enum Pipelines : U { Solid, SolidCut, Layer, CardLayer, Fold };
+enum Pipelines : U { Solid, SolidCut, Layer, CardLayer, Fold, SolidAgain, SolidCutAgain };
 enum Capacity : U { NodeRecords, EdgeRecords };
 
 Fragment plan(const NodeShape& view, ViewStorage storage) {
@@ -252,9 +252,9 @@ void record(RecordContext& c) {
   push.step = addr(StepUse), push.draws = addr(DrawsUse), push.counter = addr(CountersUse) + band * sizeof(BandCounters), push.nodes = addr(NodesUse);
   if (mesh_triangles(f)) {
     if (!parts::push_table(c, *e, push, f, surfaces, k)) return;
-    const auto solid = images_step::of_draws(c.pipelines, Solid, SolidCut), layer = images_step::of_draws(c.pipelines, Layer);
-    parts::draw_ranges(*e, solid, push, f, f.opaque());
-    parts::draw_copies(c, *e, solid, push, f, true, surfaces);
+    const auto solid = images_step::of_draws(c.pipelines, Solid, SolidCut, SolidAgain), layer = images_step::of_draws(c.pipelines, Layer);
+    const raster_step::Pipelines again{solid.again, solid.again_cut, solid.again_images};
+    for (const auto& with : {solid, again}) parts::draw_ranges(*e, with, push, f, f.opaque()), parts::draw_copies(c, *e, with, push, f, true, surfaces);
     parts::draw_ranges(*e, layer, push, f, f.translucent());
     parts::draw_copies(c, *e, layer, push, f, false, surfaces);
   }
@@ -324,6 +324,7 @@ Implementation member(const Implementation& like, ViewStorage storage) {
   x.pipelines = {pipeline("vsMesh", "fsTileSolid", true), pipeline("vsMesh", "fsTileSolidCut", true), pipeline("vsMesh", "fsTileLayer", false),
                  pipeline("vsTileCard", "fsTileCard", false),
                  gpu::TilePipelineDesc{fold, "tkTileFold", {gpu::Format::RGBA32Uint, gpu::Format::RGBA32Uint}, 4, "view3d.tile.fold"}};
+  for (const U of : {Solid, SolidCut}) x.pipelines.push_back(raster_step::touching(std::get<gpu::RenderPipelineDesc>(x.pipelines[of])));
   x.plan = [storage](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front(), storage); };
   x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Bytes>>{{0, 0, 0, parts::edge_records(c, EdgeRecords) * 64}, {0}}; };
   x.fits = fits;
