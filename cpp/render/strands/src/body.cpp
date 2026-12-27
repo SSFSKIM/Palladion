@@ -169,7 +169,7 @@ PassTemplate compute(std::string name, std::vector<UseTemplate> uses, U dispatch
   return p;
 }
 // How many threads a dispatch takes, so that none takes long. Of light a cell and a way of it is a thread.
-constexpr U kPieces = 1 << 20, kGrounds = 1 << 19, kNears = 1 << 16, kLit = 1 << 19;
+constexpr U kPieces = 1 << 20, kGrounds = 1 << 19, kNears = 3 << 14, kLit = 1 << 19;
 constexpr U kMostPoints = 1 << 24;
 constexpr U lit_at_once(U level) { return kLit / kBatches[level] / 64 * 64; }
 
@@ -224,7 +224,7 @@ Fragment plan(const NodeShape& node) {
               compute("strands.seats.top", {use(own(Seats), ReadWrite)}),
               compute("strands.seats.down", {use(own(Seats), ReadWrite)}),
               compute("strands.seat", rows({head, use(own(Seats), ReadWrite), use(own(Order), Write)}), slices, "points", 400'000),
-              compute("strands.near", rows({head, use(own(CountsOf), Read), use(own(Bins), Read), use(own(Entries), Read), use(own(Order), Read), use(out(BodyCells), Read), use(out(BodyNear), Write)}), kMostPoints / kNears, "points", 300'000'000)};
+              compute("strands.near", rows({head, use(own(CountsOf), Read), use(own(Bins), Read), use(own(Entries), Read), use(own(Order), Read), use(out(BodyCells), Read), use(out(BodyNear), Write)}), over(kMostPoints, kNears), "points", 300'000'000)};
   std::vector<UseTemplate> pictures;
   for (U k = Held; k < kSlots; ++k) pictures.push_back(use(own(k), Write));
   f.passes.push_back(compute("strands.light.clear", std::move(pictures), 2 * abi::kLevels));
