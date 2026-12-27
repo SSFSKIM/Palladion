@@ -2,7 +2,7 @@
 it hangs to its end, of any number; its end is put somewhere, and its joints bend so that it gets there."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy
 
@@ -15,13 +15,23 @@ SIDES = ("left", "right")
 @dataclass(frozen=True)
 class Limb:
     name: str
-    #: The bones from where it hangs to its end. Without `to` its end is where the last of them begins, a hand's or a foot's bone; else that point, at rest.
+    #: The bones from where it hangs to its end. Without `to` its end is where the last of them begins, a hand's or a foot's bone; else that point, at rest: of a hand, its palm.
     bones: tuple
     to: tuple | None = None
     #: It stands where it stands until a pose puts it elsewhere, flat as it was.
     stands: bool = False
     #: Which way its joint goes out, in the figure's space; None: as it is bent at rest.
     bends: tuple | None = None
+    #: Its end stays upright however the limb goes, as a hook does, a tray, a wrist that holds a cup.
+    level: bool = False
+    #: What of it closes on a thing, beyond its last bone: a machine's hand with its `thumb`, `index` and so on, or the tip of a trunk, one finger that goes
+    #: round it to any side. `{a finger's name: its bones, from the last one of the limb out}`.
+    fingers: dict | None = field(default=None, compare=False)
+
+    @property
+    def ends(self) -> bool | str:
+        """What its end does: "hand", it turns by itself, as a hand that closes on things; True, it is a bone that turns; False, a mere point."""
+        return "hand" if len(self.bones) > 1 and self.fingers and len(self.fingers) > 1 and not self.level and not self.stands else self.to is None
 
     @property
     def side(self):
@@ -35,8 +45,8 @@ def read(table: dict, bones, side) -> dict:
 
     out = {}
     for name, of in table.items():
-        if odd := set(of) - {"bones", "to", "stands", "bends"}:
-            raise KeyError(f"the card's limb {name!r} says {', '.join(sorted(odd))}: a limb has bones, to, stands and bends")
+        if odd := set(of) - {"bones", "to", "stands", "bends", "level", "fingers"}:
+            raise KeyError(f"the card's limb {name!r} says {', '.join(sorted(odd))}: a limb has bones, to, stands, bends, level and fingers")
         for s in SIDES if "*" in name else (None,):
             called = name.replace("*", s or "")
             own = called.split(" ")[0]
@@ -54,9 +64,13 @@ def read(table: dict, bones, side) -> dict:
             to = of.get("to")
             if len(row) + (to is not None) < 2:
                 raise ValueError(f"the card's limb {name!r} is one bone: say where it ends, `to = [x, y, z]`, or a second bone")
+            fingers = {f: tuple(side(b, s) if s else b for b in bs) for f, bs in of.get("fingers", {}).items()} or None
+            for f, bs in (fingers or {}).items():
+                if odd := [b for b in bs if b not in bones or row[-1] not in above(b, bones)]:
+                    raise KeyError(f"the card's limb {name!r}, its {f}: {', '.join(map(repr, odd))} is no bone beyond its last one, {row[-1]!r}")
             x = -1.0 if s == "right" else 1.0
             bends = of.get("bends")
-            out[called] = Limb(called, row, None if to is None else (x * to[0], *map(float, to[1:])), bool(of.get("stands", False)), None if bends is None else tuple(float(v) for v in _way(f"{name}: bends", bends, own) * (1, -1, 1)))
+            out[called] = Limb(called, row, None if to is None else (x * to[0], *map(float, to[1:])), bool(of.get("stands", False)), None if bends is None else tuple(float(v) for v in _way(f"{name}: bends", bends, own) * (1, -1, 1)), bool(of.get("level", False)), fingers)
     return out
 
 
@@ -87,8 +101,9 @@ class Chain:
     def __init__(self, limb: Limb, bones):
         self.limb, self.rest = limb, bones
         at = [numpy.asarray(bones[b]["rest"], float)[:3, 3] for b in limb.bones]
-        points = numpy.array(at if limb.to is None else [*at, limb.to], float)
-        self.end = points[-1]
+        points = numpy.array(at if limb.to is None or limb.ends == "hand" else [*at, limb.to], float)
+        self.end = points[-1] if limb.to is None else numpy.array(limb.to, float)
+        self.palm = self.end - points[-1]  # how far beyond its last joint that is: a hand turns there by itself
         self.segments = len(points) - 1
         d = T.unit(points[-1] - points[0])
         off = points - points[0]
