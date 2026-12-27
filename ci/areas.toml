@@ -25,3 +25,40 @@ exact-reads = ["exact-renderer"]
 # there what they draw on the mini.
 [never]
 mac-hosted = ["exact", "exact-reads"]
+
+# Which jobs read a path, for a run that goes on at a new head (`--resume` at a commit that contains the one tested): a pass
+# is taken over where its job reads nothing of what differs. `job` is that job on every role, `job@role` on one. A path that
+# no line names may be read by any job, so for one such path every job runs again: the engine, the shaders, the schema, the
+# SDK, the build, tools and ci stay unnamed. Where more than one line names a path, all their jobs read it. Documents
+# (tools/lib/areas.py DOCUMENTS) are read by nothing but what a line here says. Only premerge's jobs are named: any other
+# runs at every head.
+# `unit@linux` stands with every line of code, since tests of tools/tests read all of the repository's; what they find is the
+# same on every machine. A build runs at every head, whatever the difference (gate.py `stands`).
+# tools/tests/test_reads.py holds these lines to what imports a file, names it, or runs it.
+[reads]
+# The SDK's Python tests. Only `.py`: other suites read some of the recorded data beside them.
+"python/palladion/**/tests/**.py" = ["unit"]
+# The checks of the finished video: each one's script, and those that import it.
+"cpp/media/tests/loop_check.py" = ["loop-check", "unit@linux"]
+"cpp/media/tests/worker_check.py" = ["worker-check", "unit@linux"]
+"cpp/media/tests/footage_check.py" = ["footage-check", "unit@linux"]
+"cpp/media/tests/output_check.py" = ["output-check", "first-pictures", "unit"]
+"cpp/media/tests/film_check.py" = ["film-check", "footage-check", "loop-check", "unit@linux"]
+"cpp/media/tests/chunk_check.py" = ["chunk-check", "chunk-check-present", "film-check", "footage-check", "loop-check", "output-check", "worker-check",
+  "first-pictures", "unit"]
+"cpp/media/tests/master_check.py" = ["master-check", "chunk-check", "chunk-check-present", "film-check", "footage-check", "loop-check",
+  "output-check", "worker-check", "first-pictures", "unit"]
+# The examples' checks. What takes the artifacts of `replay` runs again with it.
+"examples/tools/replay_check.py" = ["replay", "xbackend-carrier", "examples-xbackend", "encode-check", "unit"]
+"examples/tools/examples_xbackend.py" = ["examples-xbackend", "unit"]
+"examples/tools/encode_check.py" = ["encode-check", "unit"]
+"films/check.py" = ["films", "unit@linux"]
+"tests/reference/portability/portability.py" = ["portability-order", "unit@linux"]
+"cpp/daemon/lint/tests/corpus.py" = ["lint-corpus", "unit"]
+# Documents that tests read. What the guide's code gives is the same on every machine, so one role is enough.
+"docs/authoring.md" = ["unit@linux"]
+"docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/" = ["unit@linux"]
+"docs/doperpowers/ledgers/p1-c3-coverage/" = ["unit@linux", "c3-sdk@linux"]
+"docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md" = ["materializer", "materializer-engine"]
+"docs/doperpowers/specs/2026-12-11-below-package-design.md" = ["unit@linux"]
+"docs/doperpowers/specs/2026-12-25-c4-film-look.md" = ["unit@linux", "unit-sanitize@linux", "output-check", "first-pictures"]

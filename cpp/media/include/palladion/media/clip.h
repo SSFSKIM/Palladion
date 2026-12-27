@@ -21,6 +21,9 @@ struct ClipFile {
     uint32_t width = 0, height = 0;
     int bits = 8;  // of the planes read() gives: 8, or 10 for a deeper file
     bool halfAcross = true, halfDown = true;  // its colour has half of the samples (ClipPlanes)
+    bool rgb = false;    // it holds red, green and blue: read() gives green, blue and red
+    bool alpha = false;  // it has one, which read() gives; whoever sets it to false has the picture without
+    std::string codec;   // as ffprobe calls it
     int64_t frames = 0;
     Rate rate;
     std::vector<double> times;  // each frame's, in the file's own clock, seconds
@@ -29,8 +32,8 @@ struct ClipFile {
     // Bytes of one frame, its rows without padding.
     uint64_t frameBytes() const;
 };
-// Reads the file's index, decoding nothing. Nothing, with the reason, for a file without video, with alpha or in RGB, or to
-// be shown turned by less than a quarter.
+// Reads the file's index, decoding nothing. Nothing, with the reason, for a file without video, or to be shown turned by less
+// than a quarter. The alpha of an HEVC file is known to its decoder alone, and is not said here.
 std::optional<ClipFile> openClip(const std::string& file, std::string* error,
                                  const std::string& ffprobe = pinnedTool("ffprobe"));
 
@@ -49,8 +52,6 @@ public:
     // The clip's frame `n`. The next one is read as fast as it is decoded; a short way on reads past those between; any
     // other place starts a decoder there (tens of milliseconds). Blocks on the decoder's process and on nothing of ours.
     bool read(int64_t n, ClipFrame* out, std::string* error);
-    // The same into memory of the caller's: rows of `luma` and `chroma` their pitches apart.
-    bool readInto(int64_t n, uint8_t* luma, size_t lumaPitch, uint8_t* chroma, size_t chromaPitch, std::string* error);
 
 private:
     bool seek(int64_t n, std::string* error);

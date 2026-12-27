@@ -160,7 +160,8 @@ TEST(FinishGpu, AnExposureIsAnotherLight) {
     s.prepare();
     EXPECT_LE(most(want, w.light(s)).codes, 0.1) << by;  // the least halves have no half
     s.halves = true;
-    EXPECT_LE(most(want, w.light(s)).codes, 1) << by;
+    // As it is shown: a channel below 0 is 0 as soon as another passes white, which the halves may do by a hair.
+    EXPECT_LE(most(want, w.light(s), true).codes, 1) << by;
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
