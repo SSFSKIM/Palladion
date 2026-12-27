@@ -1316,10 +1316,6 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
     s.error = "clouds are not drawn yet by what draws this view";
     return s;
   }
-  if (apple && has_lines(*f.source)) {
-    s.error = "lines in space are drawn by Vulkan alone as yet";
-    return s;
-  }
   if (air && !airy) {
     s.error = "light and mist in the air are not drawn yet by what draws this view";
     return s;
