@@ -1,7 +1,7 @@
 // What engine.strands works with for a frame, and what it puts out (cpp's strands.h): the bodies of strands as they stand while the shutter is open,
 // the lamps, and the light that lies in each body's cells for this frame.
 #pragma once
-#include "strands.h.slang"
+#include "body.slang"
 
 struct StrandLamp {  // cpp/render/light's LampRecord
     float3 at; uint kind;    // of a sun the way to it
@@ -36,11 +36,12 @@ struct StrandsBody {
     uint* list;
     PointNear* near;
     Answer* answers;
-    uint8_t* look;
+    uint* look;
     float* places;
     [MayBeNull] float* looks;
     uint placeAt, widthAt, colorAt, encoded;
     uint strands, each, lamps, volumes;  // lamps: a bit for each that lights it; volumes: the first of its own in the light's picture
+    uint first, firstGroup;      // of its strands among all bodies', and of their groups of 64
     float pixel;                 // px of the picture that a unit of the scene is at a distance of 1, or at any where lines of sight are parallel
     float drawn;                 // px: strands are drawn at least so wide, and so many fewer
     float spread, pad1;          // px: and what each covers is spread over so many at least
@@ -48,18 +49,21 @@ struct StrandsBody {
 };
 // What the passes find for a body.
 struct StrandsWork {
-    uint wanted, room, pad0, pad1;     // cells that something seen lies in or beside
-    uint cellGroups[3], kept;          // of 64 cells; how many strands at the most are drawn
-    uint pointGroups[3], first;        // of 64 points; the first point
+    uint wanted, pad;                  // cells that something seen lies in or beside
+    uint groups[3], pad1;              // of 64 of them
     uint seen[kGrid * kGrid * kGrid / 32u], beside[kGrid * kGrid * kGrid / 32u];  // a bit for each cell
     uint2 open[kProbes * kProbes * kProbes];    // from which of the ways the sky reaches there
-    uint list[kGrid * kGrid * kGrid];
+    uint2 list[kGrid * kGrid * kGrid];          // the cell as the body's list has it, and its place in that
 };
+// A point that is drawn: its row, POINT_LAST where no piece goes on from it; and a half, by how much wider its strand is drawn than it is, and the body from bit 16 on.
+struct PointOf { uint row, body; };
+static const uint POINT_LAST = 1u << 31u;
 // ---- the product ----
 struct StrandsDrawn {
     uint points, room;                  // how many there are, and how many have room
     float least, most;                  // one over the distance: of the farthest and the nearest
-    uint groups[3], pad;                // of 128 points
+    uint pointGroups[3], pad0;          // of 64 points
+    uint pieceGroups[3], pad1;          // of 128
 };
 struct StrandPoint {
     float2 opens, middle, shuts;        // px of the picture
@@ -96,6 +100,14 @@ float4 lightIn(DescriptorHandle<Texture2D<float4>> t, DescriptorHandle<SamplerSt
 
 float3 mapped(float4 rows[3], float3 p) { return float3(dot(rows[0].xyz, p) + rows[0].w, dot(rows[1].xyz, p) + rows[1].w, dot(rows[2].xyz, p) + rows[2].w); }
 float3 turned3(float4 rows[3], float3 d) { return float3(dot(rows[0].xyz, d), dot(rows[1].xyz, d), dot(rows[2].xyz, d)); }
-uint3 cellOf(uint w) { return uint3(w, w >> 8, w >> 16) & 255u; }
 uint bitOf(uint3 cell) { return cell.x + kGrid * (cell.y + kGrid * cell.z); }
 float skyLuma(float3 c) { return dot(c, float3(0.2627, 0.6780, 0.0593)); }
+
+// A strand that is `px` wide stands for itself where that is at least `least`; of the thinner ones only as many are drawn as are that wide together, the first
+// of the rows, whose order is any. `at`: which part of all strands come before it. How much wider it is drawn, 0 where it is not: the last quarter come and go
+// little by little, less of it as nearly all are drawn.
+float strandWider(float at, float px, float least) {
+    const float kept = min(px / max(least, 1e-6), 1.0), ramp = min(0.25, 1.0 / max(kept, 1e-6) - 1.0);
+    const float share = ramp > 1e-4 ? saturate((kept - at) / (ramp * kept)) : at < kept ? 1.0 : 0.0;
+    return share / (kept * (1.0 - 0.5 * ramp));
+}
