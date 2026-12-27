@@ -127,6 +127,9 @@ void register_sheet_paper(Registry& r) {
   k.output = fixed({Domain::Data, Structure::Records, Coverage::None, {}});
   k.reuse = Reuse::Frame;  // read by the places' own numbers
   require(r.add_kind(std::move(k), &error));
+  Component sent;
+  sent.name = "sent", sent.kind = gpu::SlotKind::Bytes, sent.record_bytes = 16;
+  require(r.add_form({.id = kSheetPaperForm, .components = {sent}, .rounding = "", .lies_as_inputs = true}, &error));
   Implementation i;
   i.kind = kSheetPaper;
   i.id = "lamps";
