@@ -510,7 +510,7 @@ def test_what_a_push_to_main_starts_nothing_for_is_what_a_landing_lets_main_move
 
 @pytest.mark.parametrize("role, line, says", [
     ("linux", 'ci_advisory = "xcode-27"', "name one"),
-    ("linux", 'ci_test_timeouts = { t = "600" }', "ci_test_timeouts"),
+    ("mini", 'ci_test_timeouts = { t = "600" }', "ci_test_timeouts"),
     ("linux", "ci_job_timeouts = { unit = 90 }", "ci_job_timeouts"),
     ("mac-hosted", 'ci_lanes = [{ name = "all" }]', "ci_advisory_lanes"),
 ])
@@ -542,7 +542,8 @@ def test_a_build_is_whole_when_every_build_node_passed(tmp_path, nodes, passed):
 def test_named_test_bounds_replace_the_builds_on_that_runner_and_name_real_tests(tmp_path):
     """$PALLADION_TEST_TIMEOUTS (cmake/Palladion.cmake), run as the functions the build defers."""
     assert '          PALLADION_TEST_TIMEOUTS: "pld_scene_corpus_test=1800"\n' in advisory_text()
-    assert "PALLADION_TEST_TIMEOUTS" not in workflow()
+    for text in jobs().values():  # each lane, the ones that build and so configure included, and not the judge
+        assert text.count('PALLADION_TEST_TIMEOUTS: "pld_reference_scene_test=3300"\n') == ("name: premerge" not in text)
     text = (REPO / "cmake/Palladion.cmake").read_text()
     body = text[text.index("function(_pld_named_test_timeouts"):]
     body = body[:body.index("endfunction()") + len("endfunction()\n")]

@@ -254,10 +254,14 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
 std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t frame, const Blur& blur) {
   if (!blur.size[1] || blur.shutter.steps != scene::kMostMoments || scene_->shows_world(frame)) return nullptr;
   ir::Diagnostics later;  // what is wrong is said by the description at every step
-  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_);
+  auto two = worker_.describe(frame, {2, blur.shutter.angle}, later, keeps(blur), blur.cards, drawn_,
+                              blur.middle ? scene::Worker::Shade::AtMiddle : scene::Worker::Shade::AtSteps);
   if (!two || later.has_errors()) return nullptr;
   if (scene::cutters_slide(*two)) return nullptr;  // each step has cut faces of its own
   const bool still = scene::scene3_steps(*two) == 1;
+  // Equal quarters cannot prove a shader held through the exposure. The single-view mode already
+  // asked at its actual middle; a moving frame already has its two views.
+  if (still && !blur.middle && worker_.shading_varies(frame, blur.shutter)) return nullptr;
   if (!still && (scene::moving_steps(*two) != 2 || !view3d::shutter_draws(*two, blur.size[0], blur.size[1]))) return nullptr;
   // Between two moments of what a shader makes nothing is known.
   if (blur.middle && !still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) {
