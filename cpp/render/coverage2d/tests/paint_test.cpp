@@ -274,6 +274,37 @@ TEST(CoveragePaint, TilesAreToldWhereAGradientShowsNothing) {
   EXPECT_GT(all.told[1], 5000);
 }
 
+TEST(CoveragePaint, ATileOfAGradientIsEvenWhereNoPixelNeedsItsStops) {
+  size_t even = 0, other = 0;
+  for (const auto s : {schema::Spread::Pad, schema::Spread::Reflect, schema::Spread::Repeat})
+    for (const bool round : {false, true})
+      for (const double size : {1., .4, 3.}) {
+        const auto g = round ? radial(stops(kBands), 100, 60, 10, 100, 60, 120, s) : linear(stops(kBands), 40, 0, 240, 30, s);
+        const Case c{g, round, {.9 * size, .3 * size, -.5 * size, 1.1 * size, 61.3, 20.7}};
+        std::vector<PlacedGradient> placed;
+        const Paint p = paint_of(draw_of(c), c.px, 640, 480, placed);
+        if (p.kind() != PAINT_LINEAR && p.kind() != PAINT_RADIAL) continue;
+        ASSERT_TRUE(p.what & PAINT_RARE);
+        // The same with stops of no colour: a pixel that is not its centre's cell shows it.
+        std::vector<PlacedGradient> without = placed;
+        auto list = std::make_shared<ColourList>(*placed[p.gradient].list);
+        const size_t from = LIST_HEADER + (size_t(4) << list->bits);
+        for (uint32_t i = 0; i < list->entries(); ++i)
+          for (size_t k = ENTRY_COLOR; k < ENTRY_WORDS; ++k) list->words[from + i * ENTRY_WORDS + k] = 0;
+        for (size_t k = 0; k < 4; ++k) list->words[LIST_MEAN + k] = 0;
+        without[p.gradient].list = list;
+        for (uint32_t ty = 0; ty < 30; ++ty)
+          for (uint32_t tx = 0; tx < 40; ++tx) {
+            const bool is = even_gradient(p.what, placed[p.gradient], tx, ty);
+            ++(is ? even : other);
+            for (uint32_t q = 0; is && q < 256; ++q)
+              ASSERT_EQ(colour_at(p, placed, int(16 * tx + q % 16), int(16 * ty + q / 16)), colour_at(p, without, int(16 * tx + q % 16), int(16 * ty + q / 16))) << tx << " " << ty;
+          }
+      }
+  EXPECT_GT(even, 2000u);
+  EXPECT_GT(other, 2000u);
+}
+
 TEST(CoveragePaint, AListIsMadeOnceHoweverManyThereAre) {
   std::vector<std::shared_ptr<const scene::StopList>> many;
   std::vector<std::shared_ptr<const ColourList>> made;

@@ -118,5 +118,8 @@
 # 86: a window far away: Light.width and Light.height of a Directional, in radians.
 #     A video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
+#     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
+#     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
+#     softer and shadow.
 version = 86
-fingerprint = "d43ced59e1c6f67192b786d770ac0b51897d34c54094ff0d83282d2b13a88a1b"
+fingerprint = "5b69ae22878ff72d6cdd90126c86fd7d72c5f606e9b823df93ec3c927c0df7c2"
