@@ -919,10 +919,13 @@ struct PassOpen {
     std::vector<SlotView> surfaces;  // HandOff: the surfaces' slots it names
     uint64_t srcOffset = 0, dstOffset = 0, size = 0;
     uint32_t level = 0, bytesPerRow = 0, value = 0;
-    // Slots filled with `pattern` before the pass's work and after it, each time between two full barriers
+    // Slots filled with a pattern before the pass's work and after it, each time between two full barriers
     // (DeviceOptions::fillLives).
-    std::vector<SlotView> fillBefore, fillAfter;
-    uint32_t pattern = 0;
+    struct Filled {
+        SlotView slot;
+        uint32_t pattern = 0;
+    };
+    std::vector<Filled> fillBefore, fillAfter;
     // The texture objects whose contents are dead from the lowered dependency marked Barrier::queue on: the images its
     // recording has in the queue's memory, whose transition out of UNDEFINED is that dependency's.
     std::span<const uint64_t> dead;

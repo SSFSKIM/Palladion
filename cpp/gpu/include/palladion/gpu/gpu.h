@@ -174,6 +174,9 @@ struct DeviceOptions {
     // the memory between a slot's last use and the next slot's first. For tests, and slow: the fills stand between two full
     // barriers. Vulkan alone; elsewhere it does nothing. PALLADION_GPU_FILL_LIVES=<pattern> in the environment asks for it too.
     std::optional<uint32_t> fillLives;
+    // By a slot's name (its graph's label), another pattern for it. Asked on the threads that record, once for each slot of
+    // each graph: fills.h finds by it the slot whose contents show though nobody wrote them.
+    std::function<uint32_t(const std::string& slot)> fillOf;
     // Guard: a shader's access past the end of what it was given is an error, with the address and the shader's place,
     // and the access is not made. The layer reads its reports once the work has run, so the error counts against every
     // submission in flight then: keep one in flight to find whose it was. Each byte slot, stream region, resident range

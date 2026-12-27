@@ -6504,13 +6504,15 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         if (fill) fill(po);
         po.suspending = suspending, po.resuming = resuming;
         if (r.dev->opts_.fillLives && !suspending && !resuming) {
-            po.pattern = *r.dev->opts_.fillLives;
             for (uint32_t i = 0; i < pd.useCount; ++i) {
                 const uint32_t s = g.uses[pd.firstUse + i].slot;
                 const SlotDecl& sd = g.slots[s];
                 if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Scratch || sd.kind == SlotKind::Structure || sd.carried) continue;
-                if (r.derived->slots[s].firstPass == int32_t(pass)) po.fillBefore.push_back(enc.view(i));
-                if (r.derived->slots[s].lastPass == int32_t(pass) && !sd.kept) po.fillAfter.push_back(enc.view(i));
+                const bool first = r.derived->slots[s].firstPass == int32_t(pass), last = r.derived->slots[s].lastPass == int32_t(pass) && !sd.kept;
+                if (!first && !last) continue;
+                const uint32_t pattern = r.dev->opts_.fillOf ? r.dev->opts_.fillOf(s < r.labels.slots.size() ? r.labels.slots[s] : "") : *r.dev->opts_.fillLives;
+                if (first) po.fillBefore.push_back({enc.view(i), pattern});
+                if (last) po.fillAfter.push_back({enc.view(i), pattern});
             }
         }
         (void)takeRefusal();  // none left from an earlier call on this thread

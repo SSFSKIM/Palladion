@@ -497,9 +497,8 @@ public:
     void giveBack();
     void open(const PassOpen&) override;
     void record(const PassOpen&);
-    void fillLives(std::span<const SlotView>, uint32_t pattern);
-    std::vector<SlotView> fillAfter;  // the open pass's (PassOpen)
-    uint32_t pattern = 0;
+    void fillLives(std::span<const PassOpen::Filled>);
+    std::vector<PassOpen::Filled> fillAfter;  // the open pass's (PassOpen)
     void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
     void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
     void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
@@ -2567,10 +2566,10 @@ void VkList::markIndexed() {
 }
 
 // DeviceOptions::fillLives.
-void VkList::fillLives(std::span<const SlotView> slots, uint32_t pattern) {
+void VkList::fillLives(std::span<const PassOpen::Filled> slots) {
     if (slots.empty()) return;
     b.recordBarrier(set.cb, {Barrier::Pipeline, kFullDep});
-    for (const SlotView& s : slots) {
+    for (const auto& [s, pattern] : slots) {
         VkTex* t = s.isTexture() ? b.tex(s.texture) : nullptr;
         if (t) {
             const VkClearValue v = poisonClear(t->desc.format, pattern);
@@ -2587,11 +2586,11 @@ void VkList::fillLives(std::span<const SlotView> slots, uint32_t pattern) {
 void VkList::open(const PassOpen& po) {
     pass = po.pass;
     barriers(po.lowered, po.dead, po.begins);
-    fillLives(po.fillBefore, po.pattern);
+    fillLives(po.fillBefore);
     record(po);
     const bool whole = po.kind == PassKind::Copy || po.kind == PassKind::Fill || po.kind == PassKind::HandOff || po.kind == PassKind::Timestamp;
-    if (whole) fillLives(po.fillAfter, po.pattern);
-    else fillAfter = po.fillAfter, pattern = po.pattern;
+    if (whole) fillLives(po.fillAfter);
+    else fillAfter = po.fillAfter;
 }
 
 void VkList::record(const PassOpen& po) {
@@ -3001,7 +3000,7 @@ void VkList::close() {
     // whatever its second half names (this one, the least). Rays.WaitForABuildThatAnotherDispatchFollowed shows it.
     if (std::exchange(built, false))
         b.recordBarrier(set.cb, {Barrier::Pipeline, {kStageStructure, kAccStructureWrite, kStageStructure, kAccStructureRead}, false});
-    fillLives(std::exchange(fillAfter, {}), pattern);
+    fillLives(std::exchange(fillAfter, {}));
     bound = VK_NULL_HANDLE;
     tableBound[0] = tableBound[1] = false;  // a native pass may have bound its own sets
 }
