@@ -162,6 +162,9 @@ class ShaderRun {
     passes_.clear();
   }
 
+  /// The one that is given, or null.
+  const wire::CheckValuesT* moment() const { return given_from_; }
+
   /// How the passes stand for these numbers at this size, by the author's own rule.
   std::optional<PassExtents> passes_of(const std::vector<std::uint32_t>& words, std::uint32_t width, std::uint32_t height, Fault& why) const {
     return rule_->run(words, width, height, effect() ? float(q_.frame_height / height) : 0.0f, why, scene_ ? &allowance_->left : nullptr);

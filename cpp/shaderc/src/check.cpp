@@ -410,7 +410,7 @@ class Check {
     out_->steps += o.steps;
     ++out_->runs;
     if (shader_.absent()) return;
-    const std::string where = inside() ? place_asked(p[0], q_.box, shader_.moment().inside).where + (q_.extent_known ? "" : "; how far the body reaches was not known") + (with.empty() ? "" : ", with " + with) : on_surface(q_.point) || space() || paint() ? (space() ? ray_asked(p[0], q_.box).where : paint() ? paint_place(p[0]).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
+    const std::string where = inside() ? place_asked(p[0], q_.box, shader_.moment()->inside).where + (q_.extent_known ? "" : "; how far the body reaches was not known") + (with.empty() ? "" : ", with " + with) : on_surface(q_.point) || space() || paint() ? (space() ? ray_asked(p[0], q_.box).where : paint() ? paint_place(p[0]).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
                               std::to_string(q_.height) + (shader_.effect() && colour < kColours ? ", on the colour " + colour_text(p, colour) : "") + (with.empty() ? "" : ", with " + with);
     judge(o, where, shader_.effect() || paint());
   }
