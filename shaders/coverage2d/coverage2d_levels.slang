@@ -102,10 +102,19 @@ void litTile<let DIRECT : uint>(uint3 group, uint q) {
     const uint2 p = pixelOf(tile, q);
     if (inside(p)) {
         const Row row = rowOf(entry);
-        RestPlace rest = { float2(p), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-        if (DIRECT == FORM_BRUSH && (row.what() & PAINT_BENT) != 0u)
-            rest = restAt(g.paints + netOf(g.paints, g.places, row, PAINT_FORM), p);
-        const uint4 c = formAt<DIRECT>(g.paints, g.places, row, p, rest, uint4(0u));
+        uint4 c = uint4(0u);
+        if (DIRECT == FORM_BRUSH) {  // as drawnBy
+            const PaintPlaces lies = PaintPlaces(g.paints, g.places, row, p);
+            [loop] for (uint i = 0u; i < lies.size; ++i) {
+                uint counts;
+                const RestPlace rest = lies.at(p, i, counts);
+                c += counts * formAt<DIRECT>(g.paints, g.places, row, p, rest, uint4(0u));
+            }
+            c = (c + 32u) >> 6;
+        } else {
+            const RestPlace rest = { float2(p), float4(1.0f, 0.0f, 0.0f, 1.0f) };
+            c = formAt<DIRECT>(g.paints, g.places, row, p, rest, uint4(0u));
+        }
         store<true>(tile, q, p, recordOf(c, float4(0.0f)), row.entity(), based() || (entry >> 30) == 1u);
     }
 #ifdef COVERAGE2D_FOUND

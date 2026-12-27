@@ -104,7 +104,7 @@ TEST(CoverageCpu, ViewStrokeEvenOddDeepAndEmptyReuseOneWorker) {
 
 // The scalar model, given the same paints by draw, on lists that carry no colour of their own.
 TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
-  size_t gradients = 0, inside = 0, based = 0, pictures = 0, fields = 0, forms = 0, bent = 0;
+  size_t gradients = 0, inside = 0, based = 0, pictures = 0, fields = 0, forms = 0, bent = 0, lapped = 0, squeezed = 0;
   SoftStore soft;
   for (const auto& scene : testing::PaintScenes::all()) {
     SCOPED_TRACE(scene.name);
@@ -162,12 +162,19 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     ASSERT_EQ(result.pixels, expected.pixels);
     ASSERT_EQ(result.entity, expected.entity);
     ASSERT_NO_THROW(testing::check_streams(step));
+    for (const auto& n : placed.nets.placed)
+      for (uint32_t c = 0; c < n.words[NET_COLUMNS] * n.words[NET_ROWS]; ++c) {
+        const uint32_t count = n.words[NET_HEADER + 2 * c + 1];
+        lapped += (count & NET_LAPS) != 0, squeezed += (count & NET_SQUEEZES) != 0;
+      }
     gradients += step.paints().gradients.size(), based += from.base.has_value(), pictures += seen.size();
   }
   EXPECT_GT(pictures, 60u);
   EXPECT_GT(fields, 60u);
   EXPECT_GT(forms, 60u);
   EXPECT_GT(bent, 60u);
+  EXPECT_GT(lapped, 1000u);  // cells of nets: what is drawn on the GPU against this has pixels of several places
+  EXPECT_GT(squeezed, 1000u);
   EXPECT_GT(gradients, 100u);
   EXPECT_GT(inside, 100u);
   EXPECT_GT(based, 5u);

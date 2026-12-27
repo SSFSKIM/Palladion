@@ -18,6 +18,7 @@
 //    saturates at one. `plus` adds light and leaves the alpha.
 #pragma once
 #include <array>
+#include <bit>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -183,7 +184,29 @@ struct RestPlace {
   float x, y;
   std::array<float, 4> turn{1, 0, 0, 1};
 };
-RestPlace rest_at(std::span<const uint32_t> net, int x, int y);
+// Where a pixel's paint is read, and how much each place counts, of 64: at one, but for a pixel in which a drawing that has folded over itself
+// shows two of its parts, the one on top first, and for one in which it is squeezed.
+class RestPlaces {
+ public:
+  RestPlaces(std::span<const uint32_t> net, int x, int y);
+  uint32_t size() const { return parts_[0].places() + (shared_ ? parts_[1].places() : 0); }
+  RestPlace at(uint32_t i, uint32_t& counts) const;
+
+ private:
+  struct Part {
+    const uint32_t* triangle;
+    float l1, l2;  // the shares of its second and third corner
+    uint32_t counts = 64, along = 1, across = 1;
+    std::array<float, 4> steps{};  // from place to place, in pixels: along the way it is squeezed most, and across
+    uint32_t places() const { return along * across; }
+    float real(size_t i) const { return std::bit_cast<float>(triangle[i]); }
+    float place(size_t i) const;
+    void spread();
+  };
+  const uint32_t* net_;
+  std::array<Part, 2> parts_;
+  bool shared_ = false;
+};
 // Nets kept across a frame's readers and across frames, by all that they are made from, so that keeping one changes no byte.
 // Bounded: what was used longest ago goes first. A copy is the same store.
 class NetStore {
