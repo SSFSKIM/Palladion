@@ -12,6 +12,7 @@ from palladion.rate import smooth
 from palladion.timeline.animation import Change
 
 from . import looks
+from .far import kept, warn
 from .gaze import AT, GAZE, LIDS, STEADY, Fit, apart, is_share, ways
 from .pose import Pose, act
 from .posed import Posed
@@ -36,9 +37,13 @@ class Sees(Posed):
         """The face that looks at what its poses say, its own or one on it."""
         return None
 
+    def _is_a_figure(self) -> bool:
+        """Whether it has limbs and the body that carries them, which set out each at its time (`setting_out`)."""
+        return bool(self._controls.skeleton.limbs())
+
     @property
     def _ACTS(self) -> dict:
-        long = {...: BY_HOW_FAR} if len(self._controls.skeleton.rest) > 1 else {}
+        long = {...: BY_HOW_FAR} if self._is_a_figure() else {}
         if self._looks() is None:
             return {**Posed._ACTS, "within": long}
         whole = self._controls.sees
@@ -50,7 +55,28 @@ class Sees(Posed):
         seen = self._pose_of(dict.fromkeys((AT, *said))) if said else {}
         return pose | Pose({c: v for c, v in seen.items() if c[0] == GAZE}, pose.of, pose.figure) if seen and seen[AT] else pose
 
+    def _fits(self, poses: Sequence[Mapping]) -> list[Mapping]:
+        """Poses with the head no farther round than it is drawn for; and what was asked beyond that is said (`far.TurnWarning`)."""
+        face, whole = self._looks(), self._controls.sees
+        if face is None:
+            return list(poses)
+        face, out, found = face._itself, [], []
+        for p in poses:
+            asked = {n: v for n in ("turn", "nod") if isinstance(v := p.get((whole, ("number", n))), (int, float))}
+            if asked and (held := kept(face, asked)):
+                found.append((asked, held))
+                held = {(whole, ("number", n)): v for n, v in held.items()}
+                p = p | Pose(held, p.of, p.figure) if isinstance(p, Pose) else {**p, **held}
+            out.append(p)
+        if found:
+            warn(self._itself, face, found)
+        return out
+
+    def _spelled(self, moments: list) -> list:
+        return super()._spelled([m._replace(pose=p) for m, p in zip(moments, self._fits([m.pose for m in moments]))])
+
     def _tell(self, says: Mapping):
+        says, = self._fits([says])
         super()._tell(says)
         if is_view(self) and AT in says and not says.get(STEADY):  # its lids may fall on the way
             self._edit(self, LIDS, lambda _: 0.0)
@@ -106,9 +132,11 @@ class Sees(Posed):
             return changes
         seconds = float(builder.run_time) if isinstance(builder.run_time, (int, float)) else 1.0
         fit = builder.__dict__.get("_fit")
-        if fit is None:  # the first time it is asked, at the script's line
-            ends = {mine[id(c.node)]: c.destination[0] for c in changes if id(c.node) in mine}
-            angles = face._goes({c: t.node.read("value", 0) for c, t in said.items() if is_share(c)}, {c: ends.get(c, 0.0) for c in said if is_share(c)})
+        if fit is None:
+            views = builder._views.__dict__  # which the script has with the package: how far it goes is known at the script's line, where it is asked first
+            if (angles := views.get("_looks_by")) is None:
+                ends = {mine[id(c.node)]: c.destination[0] for c in changes if id(c.node) in mine}
+                angles = views["_looks_by"] = face._goes({c: t.node.read("value", 0) for c, t in said.items() if is_share(c)}, {c: ends.get(c, 0.0) for c in said if is_share(c)})
             look = looks.Look(0.0, *angles)
             fit = builder.__dict__["_fit"] = Fit(looks.Look(look.dart, *angles), until=seconds)
         if builder.rate_func is smooth:
