@@ -116,6 +116,7 @@ class PaintCode {
 /// order; its frame is `size` units.
 struct View {
   std::shared_ptr<const eval::OpenedPackage> scene;
+  std::uint32_t node = 0;  // the Footage whose view it is
   std::int64_t frame = 0;
   std::array<double, 6> laid{1, 0, 0, 1, 0, 0};
   std::array<double, 2> size{};

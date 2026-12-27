@@ -971,6 +971,7 @@ struct Maker {
     auto view = std::make_shared<View>();
     view->scene = openable.view(package, used.footage);
     if (!view->scene) refuse(i, "a view, in a picture that was not given its package (Views)");
+    view->node = used.footage;
     view->size = used.size;
     view->laid = times(to, Affine{1 / used.size[0], 0, 0, 1 / used.size[1], 0.5, 0.5});
     // Its moment is told as the shutter opens: the nearest frame, of two the earlier.
@@ -1621,9 +1622,9 @@ Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& eva
 }
 
 Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                       int width, int height, bool above_white) {
+                       int width, int height, bool above_white, LaidDown laid) {
   Maker m = maker(package, evaluator, scene);
-  m.of = Of::Screen;
+  m.of = Of::Screen, m.laid = laid;
   m.out.above_white = above_white;
   m.make(width, height);
   return std::move(m.out);

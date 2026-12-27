@@ -37,7 +37,12 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
 struct Open {
   eval::Shutter shutter{};
   std::vector<std::int64_t> since;  // or, where there are any, at these instants after a frame's start
+  bool operator==(const Open&) const = default;
 };
+/// Who draws a view whose scene is not flat, which this library, lying below, can't: false where the scene is flat after all. A program
+/// that has one says so once. `only`: the pixels that are asked for.
+using ViewsDrawn = std::function<bool(const View& view, const Open& open, int width, int height, double tolerance_codes, const std::uint8_t* only, int threads, FlatFrame& out)>;
+void views_drawn_by(ViewsDrawn draws);
 /// Draws what is seen in the views of some pictures, each a frame of its scene (the definition page, "Paints"). `only`: the pixels
 /// that will be asked for.
 void show_views(std::span<Picture> pictures, const Open& open, double tolerance_codes, const std::uint8_t* only, int threads);

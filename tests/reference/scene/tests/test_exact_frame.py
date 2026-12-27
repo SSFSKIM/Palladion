@@ -262,6 +262,34 @@ def test_an_image_in_an_overlay(tmp_path):
     assert np.allclose(picture[8, 16], [1, 0, 0], atol=1e-6) and np.allclose(picture[8, 17], [0.125, 0.875, 0], atol=1e-6)
 
 
+def test_a_view_with_3d(tmp_path):
+    """What the scene's camera sees, half as large in the middle and turned: the frame itself, drawn so large, turned."""
+    from palladion.core.footage import Footage, View
+
+    def solids():
+        near = sheet("near", positions=[(-1, -.5, .8), (1.3, -.5, .8), (1, .6, 1.1), (-.7, .4, .8)])
+        slanted = sun()
+        slanted.rotation = (.2, .1, 0., math.sqrt(.95))
+        return sheet(), near, slanted, camera()
+
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    _, frame, _ = draw(alone, *solids(), size=WIDE)
+    assert np.ptp(frame) > .3
+    for turns in range(3):
+        view, shows = Footage(view=View()), Square(side_length=1, stroke_width=0)
+        shows.set_fill("#ffffff", opacity=1).stretch_to_fit_width(64 / 9).stretch_to_fit_height(4)
+        image = ImagePaint(None, footage=view)
+        shows.node.fill_paint = PaintUse(image, None, "box")
+        shows.node.angle = turns * math.pi / 2
+        run, picture, record = draw(tmp_path, *solids(), Mobject(view), Mobject(image), shows, size=(64, 36))
+        assert run.returncode == 0, run.stderr
+        wanted = np.rot90(frame, turns)
+        h, w = wanted.shape[:2]
+        got = picture[18 - h // 2:18 + h // 2, 32 - w // 2:32 + w // 2]
+        assert np.abs(got - wanted).max() < 1 / 255 and record["pixels_above_tolerance"] < 10
+
+
 def test_a_frame_without_3d(tmp_path):
     for options in ((), ("--shutter", "exact", "--instants", "2")):
         _, picture, record = draw(tmp_path, square(opacity=0.5), size=WIDE, options=options)

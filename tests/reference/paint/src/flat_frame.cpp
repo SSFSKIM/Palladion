@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
+#include <mutex>
 
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
@@ -232,6 +234,9 @@ Open since_opening(const eval::SceneEvaluator& evaluator, std::span<const std::i
 
 }  // namespace
 
+ViewsDrawn drawn_elsewhere;
+void views_drawn_by(ViewsDrawn draws) { drawn_elsewhere = std::move(draws); }
+
 void show_views(std::span<Picture> pictures, const Open& open, double tolerance_codes, const std::uint8_t* only, int threads) {
   struct One {
     std::shared_ptr<const View> view;
@@ -250,20 +255,40 @@ void show_views(std::span<Picture> pictures, const Open& open, double tolerance_
         }
   };
   each([](One& one, const Picture& p, const Draw& d) { reached(p.regions[d.region], p.width, p.height, one.asked); });
+  // What was drawn last: a view that stands still in a frame of many instants, each asked for by itself.
+  struct Had {
+    One one;
+    Open open;
+    double tolerance;
+  };
+  static std::mutex mutex;
+  static std::deque<Had> had;
   for (One& one : all) {
+    if (only != nullptr)
+      for (std::size_t p = 0; p < one.asked.size(); ++p) one.asked[p] = one.asked[p] != 0 && only[p] != 0;
+    {
+      std::scoped_lock lock(mutex);
+      const auto same = std::find_if(had.begin(), had.end(), [&](const Had& h) {
+        return *h.one.view == *one.view && h.one.width == one.width && h.one.height == one.height && h.open == open && h.tolerance <= tolerance_codes && h.one.asked == one.asked;
+      });
+      if (same != had.end()) {
+        one.seen = same->one.seen;
+        continue;
+      }
+    }
     const std::size_t pixels = one.asked.size();
     const Inside inside(*one.view, one.width, one.height);
     std::vector<std::size_t> from(pixels);
     std::vector<std::uint8_t> needed(pixels);
     for (std::size_t p = 0; p < pixels; ++p)
-      if (one.asked[p] != 0 && (only == nullptr || only[p] != 0)) needed[from[p] = inside.of(int(p % std::size_t(one.width)), int(p / std::size_t(one.width)))] = 1;
-      else one.asked[p] = 0;
+      if (one.asked[p] != 0) needed[from[p] = inside.of(int(p % std::size_t(one.width)), int(p / std::size_t(one.width)))] = 1;
     ir::Diagnostics said;
     const eval::SceneEvaluator* evaluator = one.view->scene->evaluator(said);
     if (evaluator == nullptr) throw Refused("a view whose scene can't be evaluated");
     const ir::Container& package = one.view->scene->container();
     FlatFrame drawn;
-    if (open.since.empty()) {
+    if (drawn_elsewhere && drawn_elsewhere(*one.view, open, one.width, one.height, tolerance_codes, needed.data(), threads, drawn)) {
+    } else if (open.since.empty()) {
       drawn = draw_flat(package, *evaluator, one.view->frame, open.shutter, one.width, one.height, tolerance_codes, needed.data(), threads, &one.view->laid);
     } else {
       std::vector<std::int64_t> instants;
@@ -280,6 +305,9 @@ void show_views(std::span<Picture> pictures, const Open& open, double tolerance_
           s.rgb[p * 3 + q] = std::clamp(double(shown[from[p] * 3 + q]), 0.0, 1.0);
           s.error[p] = std::max(s.error[p], drawn.error[from[p] * 3 + q]);
         }
+    std::scoped_lock lock(mutex);
+    had.push_front({one, open, tolerance_codes});
+    if (had.size() > 8) had.pop_back();
   }
   each([](const One& one, const Picture&, Draw& d) { d.paint.seen = one.seen; });
 }

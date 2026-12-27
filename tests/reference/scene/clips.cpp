@@ -237,9 +237,7 @@ std::array<double, 12> match(const std::vector<double>& got, const std::vector<d
   return m;
 }
 
-namespace {
-// The pictures of one store, each made once.
-struct Store {
+struct Clips::Store {
   fs::path blobs;
   std::mutex mutex;
   std::map<std::string, File> files;
@@ -302,7 +300,6 @@ struct Store {
     return pictures[name] = out;
   }
 };
-}  // namespace
 
 fs::path Clips::usual_blobs() {
   const auto env = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };
@@ -311,12 +308,12 @@ fs::path Clips::usual_blobs() {
   const std::string data = env("XDG_DATA_HOME");
   return (data.empty() ? fs::path(env("HOME")) / ".local/share" : fs::path(data)) / "palladion/blobs";
 }
-Clips::Clips(fs::path blobs) {
-  auto store = std::make_shared<Store>();
-  store->blobs = std::move(blobs);
-  pictures_of_footage([=](const ir::Container& package, std::uint32_t footage, const ir::Hash& name) {
-    return store->picture(*package.package(), *package.package()->composition()->nodes()->Get(footage)->kind_as_Footage(), name);
-  });
+Clips::Clips(fs::path blobs) : store_(std::make_shared<Store>()) {
+  store_->blobs = std::move(blobs);
+  pictures_of_footage([this](const ir::Container& package, std::uint32_t footage, const ir::Hash& name) { return picture(*package.package(), footage, name); });
+}
+std::shared_ptr<const reference::Pixels> Clips::picture(const schema::ScenePackage& package, std::uint32_t footage, const ir::Hash& name) const {
+  return store_->picture(package, *package.composition()->nodes()->Get(footage)->kind_as_Footage(), name);
 }
 Clips::~Clips() { pictures_of_footage({}); }
 
