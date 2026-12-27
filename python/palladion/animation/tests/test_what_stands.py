@@ -608,3 +608,69 @@ def test_random_histories_of_paint(seed, tmp_path, pld_ir):
         pytest.skip("a line of it is refused by name")
     for k in range(min(n, 3)):
         _asked(tmp_path, pld_ir, _painted(seed), k)
+
+
+BESIDE = [*PAINTS, lambda x: x.stretch(1.5, 0), lambda x: x.scale(.7).fade(.3), lambda x: x.rotate(.7), lambda x: x.shift(UP).set_color_by_gradient(P.RED, P.BLUE),
+          lambda x: x.scale(1.3).stretch(.6, 1).scale(1.5, scale_stroke=True)]
+
+
+def _accompanied(seed: int):
+    """Changes of shape that something else of the same object, or of a part of it, plays beside."""
+    def make(s):
+        r = random.Random(seed)
+
+        def leaf():
+            shape, paint = r.choice([P.Square, P.Circle]), r.choice([P.RED, P.GREEN, P.BLUE, P.YELLOW])
+            x = shape(fill_color=paint, fill_opacity=r.choice([.3, .6, 1]), stroke_color=r.choice([paint, P.WHITE]),
+                      stroke_width=r.choice([2, 4, 8]), stroke_opacity=r.choice([1, .5]))
+            return x.scale(r.uniform(.3, .6)).shift((r.uniform(-2, 2), r.uniform(-1.5, 1.5), 0))
+
+        def thing():
+            return leaf() if r.random() < .3 else P.VGroup(*(leaf() if r.random() < .7 else P.VGroup(leaf(), leaf()) for _ in range(r.randint(1, 3))))
+
+        a = thing()
+        s.scene.add(P.Layer(a).set_opacity(.5) if r.random() < .2 else a)
+        for _ in range(r.randint(1, 2)):
+            b, over, lag = thing(), r.random() < .3, r.choice([0, 0, .4])
+            x = b if over else a
+            if x.node is None and r.random() < .3:
+                x = x[r.randrange(len(x))]
+            its = [(P.ReplacementTransform if over else P.Transform)(a, b, lag_ratio=lag), r.choice(BESIDE)(x.animate)]
+            s.play(*(its[::-1] if r.random() < .5 else its))
+            a = b if over else a
+            s.rest()
+        return (a, *a) if a.node is None else (a,)
+
+    return make
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_random_changes_that_something_plays_beside(seed, tmp_path, pld_ir):
+    try:
+        n = len(_accompanied(seed)(Film()))
+    except REFUSED:
+        pytest.skip("a line of it is refused by name")
+    for k in range(min(n, 3)):
+        _asked(tmp_path, pld_ir, _accompanied(seed), k)
+
+
+@pytest.mark.parametrize("over", [False, True])
+@pytest.mark.parametrize("layer", [False, True])
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_parts_that_go_one_after_the_other_go_so_while_the_whole_turns(n, layer, over, tmp_path, pld_ir):
+    """Each goes its own way in its own time, as without the turn; where all have come, the whole stands turned about its middle."""
+    def film(edit):
+        s, a, b = Film(), P.VGroup(*(sq().shift(k * RIGHT) for k in range(n))), P.VGroup(*(sq().shift((3 + k, 1, 0)) for k in range(4 - n)))
+        s.scene.add(P.Layer(a) if layer else a)
+        s.scene.play((P.ReplacementTransform if over else P.Transform)(a, b, lag_ratio=.5), *([edit(b if over else a)] if edit else []), run_time=1)
+        s.scene.wait(.2)
+        ev = _run(s.scene, tmp_path, pld_ir)
+        return [np.array([(p[:, :2].min(0) + p[:, :2].max(0)) / 2 for _, p, _ in ink(ev, f)]) for f in (1, 3, 5, 7, 11)]
+
+    as_ever = film(None)
+    for was, now in zip(as_ever, film(lambda x: x.animate.scale(1 + 1e-7)), strict=True):
+        np.testing.assert_allclose(now, was, atol=1e-4)
+    end, turned = as_ever[-1], film(lambda x: P.Rotate(x, 1.))[-1]
+    middle = (end.min(0) + end.max(0)) / 2
+    c, s = np.cos(1.), np.sin(1.)
+    np.testing.assert_allclose(turned, (end - middle) @ np.array([[c, s], [-s, c]]) + middle, atol=1e-4)

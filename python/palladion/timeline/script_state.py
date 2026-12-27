@@ -326,7 +326,7 @@ def _paints_only(item) -> bool:
         not any(v._ops or v._values for v in item._views.views.values())
 
 
-_PAINTS = frozenset({"set_color", "set_fill", "set_stroke", "set_opacity"})
+_PAINTS = frozenset({"set_color", "set_fill", "set_stroke", "set_opacity", "fade", "fade_to", "set_color_by_gradient"})
 
 
 def _only_shifts(item) -> bool:
@@ -337,9 +337,9 @@ def _only_shifts(item) -> bool:
 
 
 def _goes_along(leaf, subject) -> bool:
-    """Whether an edit does to what a change of `subject`'s shape makes of it what it would do to `subject`: it gives a paint
-    that goes by none before, shifts, or, of `subject` itself, sizes and turns about its middle. What goes to a place or about a point of the
-    scene does not: the way to the target's place is added to that."""
+    """Whether an edit does to what a change of `subject`'s shape makes of it what it would do to `subject`: it paints, shifts, or, of
+    `subject` itself, sizes and turns about its middle. What goes to a place or about a point of the scene does not: the way to the
+    target's place is added to that."""
     from palladion.animation.rotation import Rotate
     from palladion.mobject.animate import AnimationBuilder
 
@@ -353,7 +353,7 @@ def _goes_along(leaf, subject) -> bool:
     if (_paints_only(item) or _only_shifts(item)) and all(name in _PAINTS or name == "shift" for name, _, _ in item._calls):
         return True
     return item.mobject is subject and all(
-        name == "shift" or name in _PAINTS or name in ("scale", "rotate") and not kw.keys() & {"about_point", "about_edge", "scale_stroke"}
+        name == "shift" or name in _PAINTS or name in ("scale", "stretch", "rotate") and not kw.keys() & {"about_point", "about_edge"}
         for name, _, kw in item._calls)
 
 
