@@ -214,6 +214,11 @@ bool OpenedScene::has_finish() const { return impl_->e->finish >= 0; }
 bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 bool OpenedScene::has_world() const { return impl_->e->in_world; }
 bool OpenedScene::has_planes() const { return impl_->e->planes; }
+bool OpenedScene::has_strands() const {
+  const auto* c = container().package()->composition();
+  if (!c || !c->nodes()) return false;
+  return std::ranges::any_of(*c->nodes(), [](const schema::Node* n) { return n->kind_as_Lines() && n->kind_as_Lines()->strand() != 0; });
+}
 bool OpenedScene::shows_world(std::int64_t frame) const {
   return impl_->e->in_world && impl_->e->grid.frame_in_range(frame) && eval::FrameLayers(*impl_->e, frame, {}).world();
 }

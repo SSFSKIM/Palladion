@@ -296,7 +296,7 @@ class LoopPictures final : public PicturePath {
     }
 
     dl::RenderStats stats;
-    graph::TodayRoots picture{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views};
+    graph::TodayRoots picture{{graph::OutputKind::Rgba8}, false, false, making().two_views};
     picture.measured = measured_, picture.samples = measured_ ? 0 : by_.samples;
     const loop::Class as = order.many ? loop::Class::Master : loop::Class::Edit;
     // With ids, so many frames at a time that the ids waiting for their pictures take 256 MB.

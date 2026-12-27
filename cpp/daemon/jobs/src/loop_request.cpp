@@ -485,10 +485,10 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
   }
 }
 
-std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(World world) const {
+std::shared_ptr<const graph::Pipelines> LoopRequest::pipelines(World world, bool strands) const {
   if (!how.only_3d || draws_3d_) {
-    const bool own = world != World::None;
-    Drawing& all = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
+    const bool two = how.two_views || strands, own = world != World::None || two != how.two_views;
+    Drawing& all = own ? drawing_of(g, overlay_of(settings), layers, two, world, false, quick) : drawing;
     return pipelines_for(g, all, own ? *preset_on(*all.plain) : *preset);
   }
   // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
@@ -536,10 +536,13 @@ SavedShaders& saved_shaders() {
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
   const World world = !brought.world || blur.kept == source::Kept::None || samples ? World::None : brought.planes ? World::Planes : World::Upright;
-  const bool own = world != World::None;
-  out.pipelines = pipelines(world);
+  // Strands are drawn from two views alone, a still picture's too (strands::as_moving).
+  const bool strands = brought.strands && !samples && g.device->deviceClass() == gpu::DeviceClass::VulkanCore;
+  out.two_views = how.two_views || strands;
+  const bool own = world != World::None || out.two_views != how.two_views;
+  out.pipelines = pipelines(world, strands);
   lap("pipelines");
-  const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
+  const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, out.two_views, world, false, quick) : drawing;
   out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
   out.kept = blur.kept;
   // The interpreter has neither textures nor the registers for all that a field takes: a scene with a formula it can't run is

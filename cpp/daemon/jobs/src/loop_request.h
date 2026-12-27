@@ -166,6 +166,7 @@ class LoopRequest {
     std::shared_ptr<const graph::Pipelines> pipelines;
     ir::Hash epoch;  // the request's, or that of a package's shaders
     render::source::Kept kept = render::source::Kept::None;  // `blur`'s
+    bool two_views = false;  // graph::TodayRoots': `how`'s, and of what has strands whatever that says
   };
   // `brought`: by every scene it draws (render/source's brought_by and join).
   Making make(const render::source::Brought& brought);
@@ -201,7 +202,7 @@ class LoopRequest {
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
-  std::shared_ptr<const graph::Pipelines> pipelines(World world = World::None) const;
+  std::shared_ptr<const graph::Pipelines> pipelines(World world = World::None, bool strands = false) const;  // `strands`: by two views whatever `how` says
   Laps* const laps_;
   const For what_;
   const bool draws_3d_;

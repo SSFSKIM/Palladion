@@ -352,7 +352,7 @@ class LoopChunks final : public ChunkPath {
   Film film(const LoopRequest::Making& by, const loop::Engine& engine, graph::OutputKind kind, std::shared_ptr<source::InSteps> in_steps) const {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
-    with.roots = {{kind}, false, false, by_.drawing.two_views};
+    with.roots = {{kind}, false, false, by.two_views};
     with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept, with.in_steps = std::move(in_steps);
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
