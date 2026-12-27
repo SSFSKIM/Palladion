@@ -2131,7 +2131,7 @@ void Engine::reclaim() {
     }
     for (const JobId id : accepted_) {
       JobRt& j = *jobs_.at(id);
-      if (core_.jobDone(id)) j.ended = true;
+      if (!j.ended && core_.jobDone(id)) j.ended = true, mayAsk(j, 0), trimKept();
       ended |= j.ended;
       if (j.ended) continue;  // what it has left is the reaper's
       for (std::uint32_t local = 0; local < j.job.spec.streams.size(); ++local) {
@@ -2277,10 +2277,8 @@ void Engine::reapJob(JobId job) {
     for (const auto& [id, k] : kept_)
       if (k->job == job) return;
     for (std::uint32_t s = 0; s < j->job.spec.streams.size(); ++s) streams.push_back(streams_[j->firstStream + s].get());
-    mayAsk(*j, 0);  // by its streams, which go next
     std::swap(gone, j->job);
     while (!j->picks.empty()) dropWants(*j, {job, j->picks.begin()->first.first, j->picks.begin()->first.second});
-    trimKept();
     described.swap(j->described);
     j->current.clear();
     j->cancelled.clear();
