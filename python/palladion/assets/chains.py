@@ -24,6 +24,11 @@ FRAME = {
     "thing": ("The whole object is in the picture, centred, with empty space around it, seen three quarters from the front{front} "
               "and a little from above."),
 }
+#: A face is too small a part of a whole figure to hold in a close shot: it is drawn once more from near, and that is what acts.
+NEAR = ("The same person as in the picture, with exactly the same face, hair and clothes, seen from very near: {said}. Portrait of the head and neck down to "
+        "the collar, seen exactly from the front at eye height, the head upright and turned neither way, the face from chin to hairline filling sixty percent "
+        "of the height of the picture, centred, the whole head in the picture with a little space above it. Neutral, relaxed face, lips closed and clearly "
+        "visible, both eyes wide open with the whole iris showing, looking straight into the camera, no hair over the eyes, both ears visible.")
 FRAME["upright"] = FRAME["person"].replace("soles of the shoes", "soles of the feet")
 FRAME["side"] = "The whole animal is in the picture, centred, with empty space around it, stretched out straight, seen exactly from its left side."
 #: Wings are drawn open, where they can be told apart and get bones; its own words shut them.
@@ -98,11 +103,14 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
     """The requests of a thing and its steps, the thing last. `references`, `base`, `picture` and `mesh` are sources that the
     author has: what the picture goes by, the picture of the one that this is another state of, the picture itself, the
     mesh itself. `asked(step, ...)`: what the author said that reaches it, and what of a step's own follows from the rest."""
+    from palladion_materializer.formats.recipes import DEFAULT
+
     more_ = {} if attempt_cap is None else {"attempt_cap": attempt_cap}
-    out = []
+    out, more = [], []
 
     def step(name: str, request: dict, **more) -> dict:
-        out.append({"id": f"{rid}/{name}", **request, "tier": tier, **more_, "for": rid, "asked": asked(name), **more})
+        bought = {} if request["kind"] == "made" else {"tier": tier, **more_}
+        out.append({"id": f"{rid}/{name}", **request, **bought, "for": rid, "asked": asked(name), **more})
         return {"kind": "asset", "id": f"{rid}/{name}"}
 
     if library is not None:
@@ -118,16 +126,24 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
                 spec["seed"] = seed
             conditioning = [*([{"role": "base", "source": base}] if base else []), *({"role": "reference", "source": s} for s in references)]
             picture = step("picture", {"kind": "image", "spec": spec, **({"conditioning": conditioning} if conditioning else {})}, takes=takes)
+        if kind == "person":  # seen near first: where no face is in the picture that was picked, that is said before a mesh is made
+            cut = step("head", {"kind": "made", "recipe": {"name": "near", "version": DEFAULT["near"].version, "parameters": {}},
+                                "inputs": [{"role": "picture", "source": picture}]}, approve="on-delivery")
+            said = words.strip().rstrip(".")
+            close = step("near", {"kind": "image", "spec": {"provider": "open", "model": "flux-2-klein-4b", "aspect": [1, 1],
+                                                            "prompt": f"{style or STYLE[kind]} {NEAR.replace('{said}', said)} {GROUND}"},
+                                  "conditioning": [{"role": "base", "source": cut}]}, approve="on-delivery")
+            head = step("near-mesh", {"kind": "mesh", "spec": {"provider": "open", "model": "pixal3d", "fov": 34},
+                                      "conditioning": [{"role": "view_front", "source": close}]}, approve="on-delivery")
+            more = [{"role": "near", "source": head}, {"role": "picture", "source": picture}, {"role": "near_picture", "source": close}]
         mesh = step("mesh", {"kind": "mesh", "spec": {"provider": "open", "model": "pixal3d"},
                              "conditioning": [{"role": "view_front", "source": picture}]}, approve="on-delivery")
     if kind != "thing":
         rigged = "person" if kind == "person" or body == "upright" else "animal"
         mesh = step("skeleton", {"kind": "skeleton", "spec": {"provider": "open", "model": "skintokens", "body": rigged, **({"fingers": True} if rigged == "person" else {})},
                                  "conditioning": [{"role": "mesh", "source": mesh}]}, approve="on-delivery")
-    from palladion_materializer.formats.recipes import DEFAULT
-
-    recipe = "thing" if kind == "thing" else "figure"
-    parameters = stands if kind == "thing" else {**stands, "body": body or "person", **({"wings": wings} if wings else {})}
+    recipe = {"creature": "figure"}.get(kind, kind)
+    parameters = {**stands, "body": body, **({"wings": wings} if wings else {})} if kind == "creature" else stands
     out.append({"id": rid, "kind": "made", "recipe": {"name": recipe, "version": DEFAULT[recipe].version, "parameters": parameters},
-                "form": form, "inputs": [{"role": "mesh", "source": mesh}], "asked": asked("")})
+                "form": form, "inputs": [{"role": "mesh", "source": mesh}, *more], "asked": asked("")})
     return out

@@ -189,7 +189,8 @@ class ScriptBuilder:
 def declared_assets(script: Path, out: Path, python: str, env: Mapping[str, str] | None = None) -> dict:
     """The manifest of the script that declares the project's assets, which has no scene and is run for what it declares alone."""
     at = out / "requests.json"
-    at.unlink(missing_ok=True)
+    for old in (at, out / "project-requests.json"):  # one that a scene left here is of another day
+        old.unlink(missing_ok=True)
     proc = subprocess.run([python, "-c", "import sys; from palladion.assets.project import project; project.write(*sys.argv[1:])", str(script), str(at)],
                           env=None if env is None else dict(env), cwd=script.parent, capture_output=True, text=True)
     manifest, _ = _read_manifest(at)

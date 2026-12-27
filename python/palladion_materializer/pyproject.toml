@@ -11,6 +11,8 @@ dependencies = [
     "scipy>=1.15.3",
     "wasmtime>=51.0.0",
     "xatlas>=0.0.11",
+    # A person's face and body are found by MediaPipe's models, run by LiteRT (Apache-2.0; 60 MB with what it needs).
+    "ai-edge-litert>=2.5; python_version >= '3.11'",
 ]
 
 [project.optional-dependencies]

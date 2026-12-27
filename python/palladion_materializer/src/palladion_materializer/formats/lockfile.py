@@ -156,8 +156,9 @@ def _conditioning(ck: Checker, entry: dict) -> None:
         raise ck.fail("$.conditioning", f"{len(pins)} pins for {len(wanted)} conditioning inputs of the request")
     for i, (pin, want) in enumerate(zip(pins, wanted, strict=True)):
         w = f"$.conditioning[{i}]"
-        # A picture that went as it was (to a mesh, a skeleton, a texture) has no size of its own here.
+        # A picture that went as it was (to a mesh, a skeleton, a texture, a drawer of our own) has no size of its own here.
         image = want["role"] in caps.IMAGE_ROLES and (entry["kind"] not in caps.SOLID_KINDS or want["kind"] == "render")
+        image = image and not (entry["kind"] == "image" and want["kind"] != "render" and "width" not in pin and "height" not in pin)
         ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()),
                optional=("frame", "index") if want["kind"] == "render" else ("container",) if not image else ())
         if "container" in pin:

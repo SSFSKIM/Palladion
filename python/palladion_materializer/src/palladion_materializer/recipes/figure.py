@@ -54,7 +54,7 @@ def make(job: Job) -> dict:
         if not g.doc.get("skins"):
             raise NotMade("the mesh has no bones: a figure comes from a skeleton step")
         thing.named(g, form)
-        found = thing.within(g, form["limits"], ask) | _stood(g, form, ask, body, has)
+        found = thing.within(g, form["limits"], ask, living="of" not in form) | _stood(g, form, ask, body, has)
         pieces, tree, called = _read(g)
         try:
             its = bones.person(tree, called) if body in bodies.HUMAN_BODIES else bones.creature(tree, body, has)

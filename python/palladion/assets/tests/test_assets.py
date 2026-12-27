@@ -46,7 +46,8 @@ def cast(home, text):
 def test_a_person_is_a_chain_whose_steps_the_materializer_takes(scene):
     nurse = scene.person("people/nurse", "a night nurse of fifty with kind eyes", height=1.68, seed=3)
     kinds = [(r["id"], r["kind"]) for r in scene.requests]
-    assert kinds == [("people/nurse/picture", "image"), ("people/nurse/mesh", "mesh"), ("people/nurse/skeleton", "skeleton"), ("people/nurse", "made")]
+    assert kinds == [("people/nurse/picture", "image"), ("people/nurse/head", "made"), ("people/nurse/near", "image"), ("people/nurse/near-mesh", "mesh"),
+                     ("people/nurse/mesh", "mesh"), ("people/nurse/skeleton", "skeleton"), ("people/nurse", "made")]
     validate_requests(scene.requests)
     first, last = scene.requests[0], scene.requests[-1]
     assert "A night nurse of fifty with kind eyes. Full-length" in first["spec"]["prompt"] and first["takes"] == 1  # a seed gives the same again

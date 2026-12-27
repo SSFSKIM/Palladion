@@ -268,6 +268,8 @@ def scaled(card: Mapping[str, Any], by: float) -> dict[str, Any]:
     for table in ("places", "eyes"):
         if table in out:
             out[table] = {k: [v[0], *size(v[1:])] if isinstance(v, (list, tuple)) and v and isinstance(v[0], str) and len(v) == 4 else v for k, v in out[table].items()}
+    if "glint" in out.get("eyes", {}):  # which bones, and how far before each and how large its light is
+        out["eyes"]["glint"] = [out["eyes"]["glint"][0], *size(out["eyes"]["glint"][1:])]
     for table in ("limbs", "hangs"):
         if table in out:
             out[table] = {n: {k: size(v) if k == "to" else [[b, *size(p)] for b, *p in v] if k == "before" else v for k, v in of.items()} for n, of in out[table].items()}
