@@ -12,7 +12,10 @@ uint4 fieldAt(uint* table, uint4* places, Row row, PixelPlace place) {
     const uint4 more = head[FIELD_SETS / 4];
     const uint sets = more[FIELD_SETS % 4];
     float d = whole_[FIELD_OFFSET % 4], s = whole_[FIELD_SOFTNESS % 4], parts = 0.0f;
-    float2 g = float2(0.0f), h = float2(0.0f);  // the slope along the paint's own axes, and what of it a pixel meets
+    float2 g = float2(0.0f);  // the slope along the paint's own axes
+    // Past a picture's edge its distance is held. So where a pixel lies across one, it is in two parts along that axis: the one on the
+    // pictures, as much of it as `on`, and the one past the edge. The distance changes by `over` in each, about a middle `off` farther.
+    float2 over[2] = { float2(0.0f), float2(0.0f) }, off[2] = { float2(0.0f), float2(0.0f) }, on = float2(1.0f);  // by the part; and by the axis
     [loop] for (uint k = 0u; k < sets; ++k) {
         uint4* w = head + k * (PICTURE_WORDS / 4u);
         const uint4 from = w[0], by = w[FIELD_SLOPE / 4];
@@ -42,25 +45,37 @@ uint4 fieldAt(uint* table, uint4* places, Row row, PixelPlace place) {
         s = s + asfloat(w[FIELD_SOFT / 4][FIELD_SOFT % 4]) * soft;
         g = g + slope;
         parts = parts + lengthOf(slope);
-        // Past the picture's edge the distance is held: it changes over the share of the pixel's width that lies on the picture.
         const float4 wide = through(p.turn, turn);
-        const float2 middle = 0.5f * float2(size - 2u), per = float2(inverse(lengthOf(wide.xz)), inverse(lengthOf(wide.yw)));
-        h = h + slope * clamp(0.5f - (abs(at - middle) - middle) * per, float2(0.0f), min((2.0f * middle) * per, float2(1.0f)));
+        const float2 most = float2(size - 2u), width = float2(lengthOf(wide.xz), lengthOf(wide.yw)), half_ = 0.5f * width;
+        const float2 begins = clamp(at - half_, float2(0.0f), most), until = clamp(at + half_, float2(0.0f), most);
+        const bool2 inside = at - half_ >= float2(0.0f) && at + half_ <= most, across = !inside && until > begins;
+        const float2 met = select(inside, float2(1.0f), (until - begins) * float2(inverse(width.x), inverse(width.y)));
+        const float2 to = select(across, 0.5f * (begins + until) - held, float2(0.0f)), edge = select(across, select(at + at < most, float2(0.0f), most) - held, float2(0.0f));
+        over[0] = over[0] + slope * met, over[1] = over[1] + slope * select(across, float2(0.0f), met);
+        off[0] = off[0] + asfloat(by[FIELD_DISTANCE % 4]) * (float2(du, dv) * to), off[1] = off[1] + asfloat(by[FIELD_DISTANCE % 4]) * (float2(du, dv) * edge);
+        on = min(on, select(across, met, float2(1.0f)));
     }
     // How much of its parts' slope the mix keeps: the edge is that much steeper than the distances have it.
     const float few = asfloat(0x3A800000u);  // 2^-10
     const float2 held_ = asfloat(head[FIELD_LEAST / 4].xy);
     const float kept = clamp((lengthOf(g) + few) * inverse(parts + few), held_[FIELD_LEAST % 4], 1.0f);
-    // Its change over the pixel: through the frame it lies in, and that one's pixels.
-    const float4 turn = asfloat(head[FIELD_TURN / 4]);
-    const float2 v = float2(turn.x * h.x + turn.y * h.y, turn.z * h.x + turn.w * h.y);
-    const float slope = lengthOf(float2(p.turn.x * v.x + p.turn.y * v.y, p.turn.z * v.x + p.turn.w * v.y));
-    const float per = inverse(max(max(s, 0.0f) * kept, max(slope * few, asfloat(0x35800000u))));  // 2^-20
     float grain = 0.0f;
     if (more[FIELD_GRAIN % 4] != 0u) {
         grain = asfloat(more[FIELD_STRENGTH % 4]) * (grainOn(places + more[FIELD_GRAIN % 4], place).x - 0.5f);
     }
     const EdgeEnds ends = { whole_[FIELD_PER % 4], whole_[FIELD_START % 4], held_[FIELD_PLAIN % 4] };
-    const float4 c = edgeColour(List(table, row, true), ends, clamp(d * per, -1048576.0f, 1048576.0f), slope * per, grain);
+    const float4 turn = asfloat(head[FIELD_TURN / 4]);
+    float4 c = float4(0.0f);
+    [loop] for (uint k = 0u; k < 4u; ++k) {
+        const uint i = k & 1u, j = k >> 1u;
+        const float much = (i != 0u ? 1.0f - on.x : on.x) * (j != 0u ? 1.0f - on.y : on.y);
+        if (!(much > 0.0f)) continue;
+        // Its change over the part: through the frame it lies in, and that one's pixels.
+        const float2 u = float2(over[i].x, over[j].y), v = float2(turn.x * u.x + turn.y * u.y, turn.z * u.x + turn.w * u.y);
+        const float slope = lengthOf(float2(p.turn.x * v.x + p.turn.y * v.y, p.turn.z * v.x + p.turn.w * v.y));
+        const float per = inverse(max(max(s, 0.0f) * kept, max(slope * few, asfloat(0x35800000u))));  // 2^-20
+        const float4 its = edgeColour(List(table, row, true), ends, clamp(((d + off[i].x) + off[j].y) * per, -1048576.0f, 1048576.0f), slope * per, grain);
+        c = c + much * its;
+    }
     return shown(c, row.what(), asfloat(row.color));
 }

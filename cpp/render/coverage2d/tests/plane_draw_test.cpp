@@ -428,6 +428,50 @@ TEST(PlaneDraw, AFieldBesideItsPictureHasItsEdgesColour) {
   EXPECT_LT(std::sqrt(square / (3 * N * N)), 1);
 }
 
+// A pixel across the edge of a field's pictures has a part where the distance is held and one where it changes: a hard stop close inside
+// the edge takes as much of it as lies past that stop, wherever the pixels begin.
+TEST(PlaneDraw, AFieldAtItsPicturesEdgeHasTheMeanOfItsPixels) {
+  constexpr uint32_t kCells = 12, kEach = 32, N = 24;
+  const auto ramp = [] {
+    std::vector<uint16_t> v;
+    for (uint32_t i = 0; i < 3 * kCells; ++i) v.push_back(uint16_t(std::lround(65535. * (i % kCells) / (kCells - 1))));
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(schema::CreateImageData(b, kCells, 3, 0, b.CreateVector(v), 1));
+    return std::vector<uint8_t>(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
+  }();
+  const CpuResources numbers = [&](const ir::Hash&) { return std::span<const uint8_t>(ramp); };
+  double most = 0, fair = 0;
+  for (const double inside : {.05, .25, .45, .8, 9.6})  // of a cell, and near the other edge
+    for (const double from : {5., 5.2, 5.45, 5.7, 5.9})
+      for (const bool upright : {false, true}) {
+        scene::FieldUse f;
+        f.stops = scene::make_stop_list({{.5f, {1, 1, 1, 1}}, {.5f, {0, 0, 0, 1}}}, schema::Interpolation::Encoded, false);
+        f.width = kCells, f.height = 3, f.offset = -.5 - inside, f.softness = 0;
+        f.place = upright ? scene::Affine2d{0, .9, -.9, 0, 3, from} : scene::Affine2d{.9, 0, 0, .9, from, 3};
+        scene::FieldSet set;
+        set.picture = testing::scene_numbers(0), set.weight = 1, set.low = 0, set.high = kCells - 1;
+        f.sets = {set};
+        auto d = fill({0, 1, 1, 1}, {{-9, -9}, {99, -9}, {99, 99}, {-9, 99}});
+        d.color = {0, 0, 0, 1}, d.paint = scene::PaintKind::Field, d.field = scene::make_field(std::move(f));
+        auto made = std::make_shared<scene::PictureContent>();
+        made->draws.push_back(d), made->hash = scene::card_content_hash(made->draws, {});
+        SoftStore soft;
+        const auto draw = [&](uint32_t k) { return draw_cells({made, {double(k), 0, 0, double(k), 0, 0}, N * k, N * k, {true, false, 0}, {}, {}}, numbers, soft); };
+        const Cells got = draw(1), fine = draw(kEach);
+        double low = 255, high = 0;
+        for (uint32_t i = 0; i < N * N; ++i) {
+          double mean = 0;
+          for (uint32_t j = 0; j < kEach * kEach; ++j) mean += fine.at(kEach * (i % N) + j % kEach, kEach * (i / N) + j / kEach, 0) / 257. / (kEach * kEach);
+          const double off = std::fabs(got.at(i % N, i / N, 0) / 257. - mean);
+          most = std::max(most, off), low = std::min(low, mean), high = std::max(high, mean);
+          EXPECT_LT(off, 4) << inside << " from " << from << (upright ? ", upright" : "") << ", pixel " << i % N << " " << i / N << ": " << got.at(i % N, i / N, 0) / 257. << " for " << mean;
+        }
+        fair = std::max(fair, 255 - (high - low));
+      }
+  EXPECT_LT(fair, 1);  // both colours are seen in every one
+  std::printf("a field at its picture's edge: %.2f of 255 at most\n", most);
+}
+
 // A shadow's edge is as wide as the root of what a pixel covers of the drawing, however much that is, and whole.
 TEST(PlaneDraw, AShadowsEdgeIsAsWideAsItsPixelCoversFarOff) {
   using Shape = scene::FormPiece::Shape;
