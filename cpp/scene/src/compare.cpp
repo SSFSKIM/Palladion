@@ -167,9 +167,14 @@ std::string where(const std::vector<std::uint8_t>& mine, std::span<const std::ui
 
 }  // namespace
 
-std::vector<std::uint8_t> with_all_light(std::span<const std::uint8_t> snapshot) {
+std::vector<std::uint8_t> with_all_light(std::span<const std::uint8_t> snapshot, const FrameDescription* got) {
   std::unique_ptr<S::FrameSnapshotT> s(flatbuffers::GetRoot<S::FrameSnapshot>(snapshot.data())->UnPack());
   if (s->tier1) s->tier1->fill.reset(), s->tier1->sent.reset();
+  if (s->tier1 && !s->tier1->sky && got && got->scene3 && !got->scene3->sky.dark()) {
+    const std::vector<std::uint8_t> mine = to_snapshot(*got);
+    std::unique_ptr<S::FrameSnapshotT> m(flatbuffers::GetRoot<S::FrameSnapshot>(mine.data())->UnPack());
+    if (m->tier1) s->tier1->sky = std::move(m->tier1->sky);
+  }
   flatbuffers::FlatBufferBuilder b(snapshot.size());
   b.ForceDefaults(true);  // as every snapshot is written
   b.Finish(S::FrameSnapshot::Pack(b, s.get()));

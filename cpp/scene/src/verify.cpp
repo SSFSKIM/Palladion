@@ -167,7 +167,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         return;
       }
       auto want = oracle->snapshot(f, mode.shutter, want_d);
-      if (mode.all_light && want) want = detail::with_all_light(*want);
+      if (mode.all_light && want) want = detail::with_all_light(*want, got.get());
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;

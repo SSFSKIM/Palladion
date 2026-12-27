@@ -793,7 +793,12 @@ std::optional<std::uint32_t> Plan::product(std::uint32_t node, Port port) const 
   return port == Port::Main ? n.main : n.ids;
 }
 
-std::string Plan::print() const {
+namespace {
+ir::Hash hash_of(const std::string& s) { return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}); }
+
+// Plan::print, or with a hash in the place of each node's fragments.
+std::string written(const Plan& plan, bool hashed) {
+  const auto& [context, nodes, products, chains, runs, roots, picture] = plan;
   std::string o = std::string("plan ") + gpu::className(context.device_class) + " samples " +
                   std::to_string(context.samples) + " steps " + std::to_string(context.shutter_steps) + " tuning";
   for (const auto& [k, v] : context.tuning) o += " " + k + "=" + std::to_string(v);
@@ -828,6 +833,24 @@ std::string Plan::print() const {
     }
     if (!n.outside_runs.empty()) o += " regional, outside runs: " + n.outside_runs;
     o += "\n";
+    if (hashed) {
+      const auto of = [](const auto& list) {
+        std::string f;
+        for (const auto& one : list) {
+          if constexpr (requires { one.has_value(); }) {
+            f += one ? "published\n" : "none\n";
+            if (one) print_fragment(f, *one, "");
+          } else {
+            print_fragment(f, one, "");
+          }
+        }
+        return hash_of(f);
+      };
+      o += "  members";
+      for (const std::string& m : n.members) o += " " + m;
+      o += " do " + n.fragments.hash(of).hex() + " " + n.ids_fragments.hash(of).hex() + " " + n.published_fragments.hash(of).hex() + "\n";
+      continue;
+    }
     if (n.like) {
       said[i] = said[*n.like], o.append(std::string(o, said[i].first, said[i].second));
       continue;
@@ -883,9 +906,11 @@ std::string Plan::print() const {
   return o;
 }
 
+}  // namespace
+
+std::string Plan::print() const { return written(*this, false); }
 ir::Hash Plan::hash() const {
-  const std::string s = print();
-  return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  return hash_of(written(*this, std::ranges::any_of(nodes, [](const PlanNode& n) { return n.like.has_value(); })));
 }
 
 ir::Hash tuning_hash(const ResolvedPreset& preset) {
@@ -1136,7 +1161,7 @@ std::vector<ProvisionalCost> Plan::provisional_costs(const Instance& instance) c
   return out;
 }
 
-Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg) {
+Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg, const Plan* near) {
   // Every refusal of the lowering is a Defect (plan.h, Refusal), with its node where one is known.
   const auto fail = [](std::string m, std::uint32_t node = Refusal::kUnknown) {
     return Lowered{nullptr, std::move(m), Refusal{Refusal::Kind::Defect, node}};
@@ -1369,17 +1394,26 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
   // Fragments: each member's for every node, without its ids and, where they are demanded, with them; each match's
   // fused form's, likewise.
   std::map<const NodeKind*, std::vector<std::uint32_t>> firsts;  // of each kind, the nodes that none before is like
-  const auto alone = [&](std::uint32_t i) { return P.products[*P.nodes[i].main].storage == Storage::Shared && !P.nodes[i].shape.ids; };  // published with nothing but its main product
+  const auto alone_in = [](const Plan& of, const PlanNode& n) { return of.products[*n.main].storage == Storage::Shared && !n.shape.ids; };  // published with nothing but its main product
+  const auto alone = [&](std::uint32_t i) { return alone_in(P, P.nodes[i]); };
+  if (near && near->context != P.context) near = nullptr;
+  const auto takes = [](PlanNode& pn, const PlanNode& same) {
+    pn.fragments = same.fragments, pn.ids_fragments = same.ids_fragments, pn.published_fragments = same.published_fragments;
+  };
   for (std::uint32_t i = 0; i < N; ++i) {
     PlanNode& pn = P.nodes[i];
     const NodeKind* k = kinds[i];
     auto& before = firsts[k];
     if (const auto j = std::ranges::find_if(before, [&](std::uint32_t j) { return impls[j] == impls[i] && alone(j) == alone(i) && P.nodes[j].shape == pn.shape; }); j != before.end()) {
-      const PlanNode& same = P.nodes[*j];
-      pn.like = *j, pn.fragments = same.fragments, pn.ids_fragments = same.ids_fragments, pn.published_fragments = same.published_fragments;
+      pn.like = *j, takes(pn, P.nodes[*j]);
       continue;
     }
     before.push_back(i);
+    if (near)
+      if (const auto n = std::ranges::find_if(near->nodes, [&](const PlanNode& n) { return n.members == pn.members && alone_in(*near, n) == alone(i) && n.shape == pn.shape; }); n != near->nodes.end()) {
+        takes(pn, *n);
+        continue;
+      }
     for (int with_ids = 0; with_ids < (pn.shape.ids ? 2 : 1); ++with_ids) {
       NodeShape shape = pn.shape;
       shape.ids = with_ids;
@@ -1390,7 +1424,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
         if (std::string e = check_cost(f, impl->exec.regional, cls); !e.empty())
           return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e, i);
-        (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
+        (with_ids ? pn.ids_fragments : pn.fragments).edit().push_back(std::move(f));
       }
     }
     // Where the node may be published, and with nothing but its main product (Executable::plan_published).
@@ -1405,8 +1439,8 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       if (e.empty() && (impl->exec.regional || f.recyclable))
         e = "a published product's own fragment is of no regional implementation, and it recycles nothing";
       if (!e.empty()) return fail(who(i) + ", implementation '" + impl->id + "' published: " + e, i);
-      pn.published_fragments.resize(impls[i].size());
-      pn.published_fragments[m] = std::move(f);
+      auto& published = pn.published_fragments.edit();
+      published.resize(impls[i].size()), published[m] = std::move(f);
     }
   }
   // A main product a member declares recyclable is marked (Fragment::recyclable), with or without its ids.
@@ -1506,19 +1540,39 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
   return {plan, {}, std::nullopt};
 }
 
+void PlanMemo::asked(const Plan* plan) {
+  if (most_) asked_[plan] = ++now_;
+}
+void PlanMemo::let_go() {
+  while (most_ && nodes_ > most_ && plans_.size() > 1) {
+    const auto it = std::ranges::min_element(plans_, {}, [&](const auto& p) { return asked_.at(p.second.get()); });
+    const Plan* gone = it->second.get();
+    nodes_ -= gone->nodes.size(), asked_.erase(gone);
+    std::erase_if(ordered_, [&](const auto& o) { return o.second.plan.get() == gone; });
+    plans_.erase(it);
+  }
+}
+
 Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   const PlanKey key = plan_key(shape, preset, registry);
+  std::shared_ptr<const Plan> near;
   {
     std::lock_guard<std::mutex> l(m_);
     if (auto it = plans_.find(key); it != plans_.end()) {
-      ++hits_;
+      ++hits_, asked(it->second.get());
       return {it->second, {}, std::nullopt};
     }
+    PlanKey as = last_.first;
+    if (as.shape = key.shape; as == key) near = last_.second;
   }
-  Lowered out = lower(shape, preset, registry);
+  Lowered out = lower(shape, preset, registry, near.get());
   std::lock_guard<std::mutex> l(m_);
   ++misses_;
-  if (out.plan) plans_.emplace(key, out.plan);
+  if (!out.plan) return out;
+  last_ = {key, out.plan};
+  const auto [it, fresh] = plans_.emplace(key, out.plan);
+  if (fresh) nodes_ += out.plan->nodes.size();
+  asked(it->second.get()), let_go();
   return out;
 }
 
@@ -1527,7 +1581,7 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   {
     std::lock_guard<std::mutex> l(m_);
     if (auto it = ordered_.find(key); it != ordered_.end()) {
-      ++order_hits_;
+      ++order_hits_, asked(it->second.plan.get());
       return it->second;
     }
   }
@@ -1536,7 +1590,7 @@ ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const
   ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error), l.refusal};
   if (out.plan) {
     std::lock_guard<std::mutex> lock(m_);
-    ordered_.emplace(key, out);
+    if (!most_ || asked_.contains(out.plan.get())) ordered_.emplace(key, out);  // not of one that others have pushed out meanwhile
   }
   return out;
 }

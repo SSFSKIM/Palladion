@@ -6,7 +6,7 @@ static const uint kGroupsAcross = 256u;  // of each of them
 // So many of a pixel's samples a thread follows. A place that gets more is that many pieces, each a group's: the last places to be good
 // are few, and would leave most of a card with nothing to do. A piece is summed by itself and the pieces one after another, so
 // which of the two ways a place goes changes no byte.
-static const uint kPiece = 32u, kPieces = 16384u;
+static const uint kPiece = 32u, kPieces = 32768u;
 // Where paths are followed in waves (traced.slang, ASKS): so many groups of samples a round, and the most rounds.
 static const uint kRoundOf = 1u << 14, kRounds = 64u;
 // What of a sample is looked at to say by how much a sum may be off: light, and what is shown beside it in display-linear light.

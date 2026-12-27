@@ -8,6 +8,8 @@ namespace palladion::render::source {
 
 using U = std::uint32_t;
 
+std::shared_ptr<graph::PlanMemo> plans_of_sums() { return std::make_shared<graph::PlanMemo>(std::size_t(1) << 15); }
+
 SumsSource::SumsSource(With with) : with_(std::move(with)) {
   if (!with_.most) throw std::invalid_argument("a sum of no parts");
   const auto whole = of(1);

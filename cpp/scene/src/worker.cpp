@@ -1245,7 +1245,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     const bool alone = !o.e->has_snapshots();
     ir::Diagnostics want_d;
     auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
-    if (s.all_light && want) want = detail::with_all_light(*want);
+    if (s.all_light && want) want = detail::with_all_light(*want, out.get());
     // With all the light the snapshot alone may refuse a frame, for a fill that isn't asked for.
     if (!alone && !(s.all_light && !want) && (!want != !out || messages(want_d) != messages(own)))
       defect(frame, shutter.steps,

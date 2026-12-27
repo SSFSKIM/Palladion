@@ -154,6 +154,40 @@ TEST(GraphPlan, NodesOfOneShapeAreLoweredOnce) {
   EXPECT_GE(like, 10u);
   EXPECT_EQ(each.print(), p.plan->print());
 }
+// And after a plan of the same preset it takes what that has of its shapes: the same plan. A memo with room for so many nodes lets go of
+// the plans that were asked for longest ago.
+TEST(GraphPlan, APlanTakesFragmentsFromTheOneBefore) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const auto of = [&](int tints) {
+    std::vector<std::pair<std::string, Params>> links;
+    for (int k = 0; k < tints; ++k) links.emplace_back("t.tint_shared", tint(0.05f * float(k)));
+    links.emplace_back("t.blur", amount(1));
+    return chain(*w.snapshot(), links);
+  };
+  const auto reg = w.snapshot();
+  PlanMemo memo(40);
+  std::set<std::string> hashes;
+  for (int k = 1; k < 12; ++k) {
+    const Graph g = of(k);
+    const Planned alone = plan_of(g, pr, w.r);
+    ASSERT_TRUE(alone.plan) << alone.error;
+    const Planned before = plan_of(of(k - 1), pr, w.r);
+    const Lowered after = lower(alone.canonical.shape, pr, *reg, before.plan.get());
+    ASSERT_TRUE(after.plan) << after.error;
+    EXPECT_EQ(*after.plan, *alone.plan);
+    EXPECT_EQ(after.plan->hash(), alone.plan->hash());
+    if (k > 1) EXPECT_EQ(after.plan->nodes.back().fragments.begin(), before.plan->nodes.back().fragments.begin()) << "not made again";
+    const ShapedPlan kept = memo.get(g, pr, *reg);
+    ASSERT_TRUE(kept.plan) << kept.error;
+    EXPECT_EQ(*kept.plan, *alone.plan);
+    EXPECT_EQ(memo.get(g, pr, *reg).plan, kept.plan);
+    EXPECT_TRUE(hashes.insert(kept.plan->hash().hex()).second);
+  }
+  EXPECT_LT(memo.size(), 5u);
+  EXPECT_GE(memo.size(), 2u);
+  EXPECT_EQ(memo.misses(), 11u);
+}
 
 TEST(GraphPlan, TheArmFailsForAFragmentThatReadsTheCapacityTable) {
   // t.sneaky's fragment reads the capacity table through a test hook: the same arm catches it.

@@ -164,8 +164,9 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
                                    std::uint32_t steps, std::span<const std::uint32_t> view_depth);
 
 /// Production's snapshot as a worker with WorkerOptions::all_light describes the frame: without a fill and without what
-/// surfaces send on. A snapshot always has them; nothing else of it differs.
-std::vector<std::uint8_t> with_all_light(std::span<const std::uint8_t> snapshot);
+/// surfaces send on. A snapshot always has them. Of a scene with suns and an automatic fill alone it has no sky either, where `got`, that
+/// description, has one for the daylight (cpp/eval/src/frame_light.h): it is taken as it is. Nothing else differs.
+std::vector<std::uint8_t> with_all_light(std::span<const std::uint8_t> snapshot, const FrameDescription* got);
 
 /// `got` against the description's oracle: equal digests and equal entities, record for record
 /// (entities are in no hash). Empty when they agree.

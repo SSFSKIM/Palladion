@@ -44,7 +44,7 @@ enum Slot : U { StepRecord, Records, Addresses, Meshes, Values, RowsAt, More, Pi
 enum Part : U { Light, Shown, Squares, PlacesOf, StateOf, Learned };
 constexpr U kCells = 1 << 16, kCellRows = 512, kWaysAcross = 8;  // traced_learned.slang's
 constexpr A kHeard = 16 * kWaysAcross * kWaysAcross + 12, kCell = 2 * kWaysAcross * (kWaysAcross + 1) + 8, kLearned = kCells * (kHeard + kCell);
-constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 16384;  // traced_state.slang's
+constexpr U kDispatches = 4, kBins = 256, kPiece = 32, kPieces = 32768;  // traced_state.slang's
 enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Round, Level, Learn };
 // Where surfaces wear shaders, Paths is so many passes: for each round of the list's places a first wave of paths, and then kWaves times how many asked
 // (materials::Asked), what the shaders say, and a further wave.
@@ -52,7 +52,7 @@ enum Wave : U { AskedGroups, Answers, Further, kInWave };
 constexpr U kWaves = 64;             // even: a round begins with the lists of turn 0, which the last groups of the one before have made empty
 constexpr U kRoundOf = 1 << 14, kMostRounds = 64, kWaits = 64, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
 constexpr U kAskedPiece = 8;         // samples that one thread follows there: in a room each asks five or ten times
-constexpr U kAskedSamples = 4 << 20; // and a node's of all pixels
+constexpr U kAskedSamples = 8 << 20; // and a node's of all pixels
 constexpr U in_round() { return 1 + kInWave * kWaves; }
 
 // traced.slang's.

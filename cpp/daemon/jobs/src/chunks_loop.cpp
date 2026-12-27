@@ -352,12 +352,12 @@ class LoopChunks final : public ChunkPath {
   };
   // With no file yet.
   Film film(const LoopRequest::Making& by, const loop::Engine& engine, graph::OutputKind kind, std::shared_ptr<source::InSteps> in_steps,
-            std::uint32_t sums = 0) const {
+            std::uint32_t sums = 0, std::shared_ptr<graph::PlanMemo> plans = {}) const {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
     with.roots.sums = sums;
-    with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept, with.in_steps = std::move(in_steps);
+    with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept, with.in_steps = std::move(in_steps), with.plans = std::move(plans);
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
   // A frame's description by who has it, or null.
@@ -455,10 +455,10 @@ class LoopChunks final : public ChunkPath {
     if (!f.mixed.empty()) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a passage between two shots");
     Film first = film(by, run.engine, kind, nullptr, 1);
     const std::uint32_t count = append(first, f, brought, scenes_, {});
-    const auto of = [&by, &engine = run.engine, &brought, this, file = f](graph::OutputKind kind) {
-      return [&by, &engine, &brought, this, file, kind](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+    const auto of = [&by, &engine = run.engine, &brought, this, file = f, plans = source::plans_of_sums()](graph::OutputKind kind) {
+      return [&by, &engine, &brought, this, file, kind, plans](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
         ChunkFile own = file;
-        Film one = film(by, engine, kind, by_.in_steps, sums);
+        Film one = film(by, engine, kind, by_.in_steps, sums, plans);
         append(one, own, brought, scenes_, {});
         return one.source;
       };

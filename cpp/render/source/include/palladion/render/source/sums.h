@@ -16,10 +16,15 @@
 #include <optional>
 #include <vector>
 
+#include "palladion/graph/plan.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/traced/traced.h"
 
 namespace palladion::render::source {
+
+/// Where all the sources of a job of sums (SumsSource::With::of) keep their plans: that of a frame's n sums is the next frame's too, and each is lowered from the one before.
+/// It has room for a few hundred of them.
+std::shared_ptr<graph::PlanMemo> plans_of_sums();
 
 class SumsSource final : public loop::JobSource {
  public:

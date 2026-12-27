@@ -201,11 +201,11 @@ class LoopPictures final : public PicturePath {
     if (roots.sums) {
       if (!mixed_.empty()) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a picture made of two");
       // It asks for them while it runs, when this call is over; `by` lasts as long as the request.
-      auto s = by_.by_sums(by, [this, frames, roots, store, &by](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+      auto s = by_.by_sums(by, [this, frames, roots, store, &by, plans = source::plans_of_sums()](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
         graph::TodayRoots first = roots;
         first.sums = sums;
         return std::make_shared<source::PackageSource>(scene(), frames, by.registry, by.preset, store, first, source::ViewBounds::Whole, source::Positions::Frames,
-                                                       std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept, by_.in_steps);
+                                                       std::span<const ir::Hash>{}, by_.g.overlay, plans, by.flat, by.kept, by_.in_steps);
       }, std::move(has_3d), engine);
       return {s, s->positions(), s};
     }
