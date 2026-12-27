@@ -253,7 +253,8 @@ struct MeanLight : ILight {
 };
 struct LightOfSteps : ILight {
     float3 at[kOverlays];
-    [mutating] void add(uint step, Parts of, float share) { at[step] += share * float(kOverlays) * of.ow.xyz; }
+    uint steps;
+    [mutating] void add(uint step, Parts of, float share) { at[step] += share * float(steps) * of.ow.xyz; }
 };
 #else
 struct MeanLight : ILight {
