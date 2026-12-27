@@ -1201,7 +1201,7 @@ void csSee(uint3 id : SV_DispatchThreadID) {
     aparts()[id.x] = a;
     for (uint k = 0u; k < count; ++k) {
         Piece s;
-        s.of = id.x, s.what = what[k], s.normal = octahedral(normal[k], 16), s.ray = ray[k] | f32tof16(share[k] / sent) << 16, s.tint = 0u;
+        s.of = id.x, s.what = what[k], s.normal = octahedral(normal[k], 16), s.ray = ray[k] | f2h(share[k] / sent) << 16, s.tint = 0u;
         pieces()[first + k] = s;
     }
 }
@@ -1223,7 +1223,7 @@ void csLight(uint3 id : SV_DispatchThreadID) {
     Numbers u = (Numbers)0;
     float3 tint = 1.0, light = 0.0;
     float squares = 0.0;
-    const float share = f16tof32(s.ray >> 16), n = float(g.frame->often);
+    const float share = h2f(s.ray >> 16), n = float(g.frame->often);
     if (sendOwn(v, m, p, s.ray & 15u, s.ray >> 4 & 15u, o, all, crossed, u) && g.frame->steps != 0u && o.hit.far < 1e6)
         for (uint i = 0u; i < g.frame->often; ++i) {
             u.i = turnOf(p) * g.frame->often + i, u.seed = seedOf(g.frame->set, 2u + (id.x - firstOf(aparts()[s.of]))), u.pair = 0u;
@@ -1338,7 +1338,7 @@ void csBlend(uint3 id : SV_DispatchThreadID) {
     float3 light = -(1.0 - open) * glints()->fill.rgb;
     for (uint k = firstOf(own), end = k + piecesOf(own); k < end; ++k) {
         const Piece s = pieces()[k];
-        light += f16tof32(s.ray >> 16) * fromSharedExponent(s.tint) * fromSharedExponent(says(g.frame->evens)[k].light);
+        light += h2f(s.ray >> 16) * fromSharedExponent(s.tint) * fromSharedExponent(says(g.frame->evens)[k].light);
     }
     shows(0u)[id.x] = halves(float4(light, open));
 }
