@@ -279,8 +279,50 @@ TEST(PaintedGpu, OnACardInThePicturesPlaneAsFlat) {
       ASSERT_EQ(own.size(), want.size());
       const Off o = off(d.name + (still ? " kept" : " drawn"), got, own);
       std::printf("[painted] %-14s %s: %.3f of 255 rms, %.1f at %u,%u\n", d.name.c_str(), still ? "kept " : "drawn", o.rms, o.most, o.x, o.y);
-      if (!still) EXPECT_LE(o.most, 1.1);
+      // A kept picture averages smaller cells. Two borders in one pixel can differ by 88 codes there.
+      if (still) EXPECT_LT(o.rms, 8);
+      else EXPECT_LE(o.most, 1.1);
     }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// One channel is a fine hatch, another a coarser one, the last a dark wash.
+TEST(PaintedGpu, APlanesImageIsFilteredInLight) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Drawer draw(*dev);
+  const c2::CpuResources images = [&](const ir::Hash& h) { return draw.meshes(h); };
+  std::vector<uint8_t> pixels;
+  for (U y = 0; y < 64; ++y)
+    for (U x = 0; x < 64; ++x)
+      pixels.insert(pixels.end(), {uint8_t((x & 1) * 255), uint8_t((y / 4 & 1) * 255), 13, 255});
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(schema::CreateImageData(b, 64, 64, b.CreateVector(pixels)));
+  scene::PictureUse use;
+  use.image = c2::testing::scene_image(8), use.wrap_u = use.wrap_v = schema::Spread::Repeat;
+  draw.meshes.bytes[use.image] = {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+  for (bool square : {false, true}) {
+    Drawing d{square ? "square" : "smooth"};
+    auto& fill = d.content->draws.emplace_back();
+    fill.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-160, -160}, {160, -160}, {160, 160}, {-160, 160}}));
+    fill.transform = {1, 0, 0, 1, 0, 0}, fill.color = {1, 1, 1, 1}, fill.opacity = 1;
+    use.place = {.25, 0, 0, -.25, 0, 0}, use.pixelated = square;
+    fill.paint = scene::PaintKind::Picture, fill.picture = std::make_shared<scene::PictureUse>(use);
+    d.content->hash = scene::card_content_hash(d.content->draws, {});
+    const auto frame = describe(d, {52, 7});
+    std::vector<uint8_t> got;
+    ASSERT_NO_FATAL_FAILURE(draw(frame, got));
+    const auto want = laid(*frame, images);
+    ASSERT_EQ(want.size(), 3 * W * H);
+    double most = 0;
+    for (U y = H / 3; y < 2 * H / 3; ++y)
+      for (U x = W / 3; x < 2 * W / 3; ++x) {
+        const U i = y * W + x;
+        ASSERT_NEAR(got[4 * i], 187.52, 1.1);
+        ASSERT_NEAR(got[4 * i + 2], 13, 1);
+        most = std::max(most, std::fabs(got[4 * i + 1] - want[3 * i + 1]));
+      }
+    EXPECT_LE(most, 1.1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

@@ -136,6 +136,31 @@ TEST(Edge, ColoursLieByDepth) {
   }
 }
 
+TEST(Edge, ALongPixelCountsTheRimOnlyWhereItMeetsIt) {
+  scene::EdgeUse e;
+  e.softness = 8;
+  e.stops = scene::make_stop_list({{0, {0, 0, 0, 1}}, {1, {1, 0, 0, 1}}}, schema::Interpolation::Encoded, false);
+  auto d = shape({{{0, 0}, {512, 0}, {512, 512}, {0, 512}}}, e);
+  Placed placed;
+  SoftStore store;
+  paint_draw(d, {1, 0, 0, 1, 0, 0}, 600, 600, {}, store, placed);
+  ASSERT_EQ(placed.edges.size(), 1u);
+  const auto at = [&](float x, float width = 256) {
+    PixelPlace p{};
+    p.leans = true, p.on = p.at = {x - .5f, 255.5f, {width, 0, 0, std::min(width, 4.f)}};
+    return edge_at(placed.edges[0], {}, 4, p);
+  };
+  EXPECT_EQ(at(256, 1)[0], 0u);
+  EXPECT_EQ(at(256)[0], 0u);
+  EXPECT_EQ(at(256)[3], 1u << 24);
+  // Half the taps lie inside and the rest outside. None lies on the rim.
+  EXPECT_EQ(at(512)[0], 0u);
+  EXPECT_NEAR(at(512)[3] * 0x1p-24, .5, .002);
+  // One tap on the rim, four on black, three clear: a fifth of the rim's light, at five eighths alpha.
+  EXPECT_NEAR(at(496)[3] * 0x1p-24, .625, .002);
+  EXPECT_NEAR(at(496)[0] * 0x1p-24, .143, .003);
+}
+
 // Colours that change within few pixels of a wide edge go round a disc evenly, not along the sides of a polygon.
 TEST(Edge, ANarrowRimIsRound) {
   constexpr double kFar = 200, kSoft = 120, kAt = .45;

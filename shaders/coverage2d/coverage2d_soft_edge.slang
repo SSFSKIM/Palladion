@@ -77,6 +77,21 @@ float edgeInside(uint* w, EdgeCell cell, float2 q, float half_) {
     return clamp(share, 0.0f, 1.0f);
 }
 
+float softDepth(float share, float offset, float over_) {
+    const float t = 0.5f * depthOf(share);
+    return t > -0.5f && t < 0.5f ? clamp((t + offset) * over_, -0.5f, 0.5f) : t;
+}
+float4 softColour(uint* table, uint4* head, float t, float stretch, bool leans) {
+    if (!(t < 0.5f)) return float4(0.0f);
+    const uint4 h3 = head[3];
+    const float4 h4 = asfloat(head[4]);
+    const EdgeEnds ends = { h4.x, h4.y, h4.z };
+    const float span = leans ? min(stretch, 1.0f - abs(2.0f * t)) : stretch;
+    const float4 of = edgeColour(List(table + h3.z, h3.w), ends, t, span, 0.0f);
+    const float alpha = clamp(of.w * kWhole, 0.0f, 1.0f);
+    return float4(clamp(of.xyz * kWhole, float3(0.0f), float3(alpha)), alpha);
+}
+
 // What the draw's colour is multiplied by. `w`: the edge's record; `fine`: a plane's PLANE_FINE.
 uint4 softEdgeAt(uint* table, uint4* places, uint* w, PixelPlace p, float fine) {
     uint4* head = (uint4*)w;
@@ -98,46 +113,67 @@ uint4 softEdgeAt(uint* table, uint4* places, uint* w, PixelPlace p, float fine) 
         }
         half_ = sum * inverse(all_);
     }
-    float hard = EDGE_LEAST, along = 1.0f, share = 0.0f;  // of a pixel: half its softness, and the stretch of a read
+    const bool stops = (flags & EDGE_STOPS) != 0u;
+    float hard = EDGE_LEAST, along = 1.0f, share = 0.0f;
+#ifdef LIGHT
+    Ellipse e;
+    float reads = 1.0f;
+    if (p.leans) {
+        e = ellipseOf(p.on.turn);
+        hard = EDGE_LEAST * clamp(e.least, 1.0f, fine);
+    }
+#endif
+    half_ = max(half_, hard);
+    const float per = inverse(half_);
 #ifdef LIGHT
     if (p.leans) {
-        // As soft as the pixel's shorter side, and read along the longer.
-        const Ellipse e = ellipseOf(p.on.turn);
-        hard = EDGE_LEAST * clamp(e.least, 1.0f, fine);
-        half_ = max(half_, hard);
-        const float n = clamp(ceil((e.most * 0.666666687f) * inverse(half_)), 1.0f, EDGE_ALONG);
-        along = e.most * inverse(n);
-        const float2 first = float2(asint(head[0].xy)), all_ = float2(head[0].zw << h1.x);
-        [loop] for (uint k = 0u; k < uint(n); ++k) {
-            const float2 u = p.on.at + ((float(k) - 0.5f * (n - 1.0f)) * along) * e.way, in_ = floor(u) - first;
-            // Its cells hold all that the edge reaches.
-            if (!(in_.x >= 0.0f && in_.y >= 0.0f && in_.x < all_.x && in_.y < all_.y)) continue;
-            share = share + edgeInside(w, EdgeCell(w, int2(floor(u))), u + float2(EDGE_AT_X, EDGE_AT_Y), half_);
-        }
-        share = clamp(share * inverse(n), 0.0f, 1.0f);
-    } else
-#endif
-    {
-        half_ = max(half_, hard);
-        share = edgeInside(w, cell, q, half_);
+        reads = clamp((e.most * 0.666666687f) * per, 1.0f, EDGE_ALONG);
+        if (!stops) reads = ceil(reads);
+        along = e.most * inverse(reads);
     }
-    const float per = inverse(half_);
-    const bool colours = (flags & EDGE_STOPS) != 0u;
-    if (!colours && h3.x == 0u) return uint4(fixedOf(share));
-
-    float t = 0.5f * depthOf(share), stretch = 0.5f * per;
+#endif
+    float stretch = 0.5f * per, offset = 0.0f, over_ = 1.0f;
     if (LEANS(p)) stretch = stretch * max(along, hard);
     if (h3.x != 0u) {
         const float2 g = grainOn(places + (h3.x - 1u), p);
-        const float much = (asfloat(h3.y) * g.y) * (1.0f - hard * per), over_ = inverse(max(1.0f - much, stretch));
-        if (t > -0.5f && t < 0.5f) t = clamp((t + much * (g.x - 0.5f)) * over_, -0.5f, 0.5f);
+        const float much = (asfloat(h3.y) * g.y) * (1.0f - hard * per);
+        over_ = inverse(max(1.0f - much, stretch));
+        offset = much * (g.x - 0.5f);
         stretch = stretch * over_;
     }
-    if (!colours) return uint4(fixedOf(clamp(shareAt(2.0f * t), 0.0f, 1.0f)));
-    if (!(t < 0.5f)) return uint4(0u);  // past the edge's end, whatever its last colour is
-    const float4 h4 = asfloat(head[4]);
-    const EdgeEnds ends = { h4.x, h4.y, h4.z };
-    const float4 of = edgeColour(List(table + h3.z, h3.w), ends, t, stretch, 0.0f);
-    const float alpha = clamp(of.w * kWhole, 0.0f, 1.0f);
-    return fixed4Of(float4(clamp(of.xyz * kWhole, float3(0.0f), float3(alpha)), alpha));
+#ifdef LIGHT
+    if (p.leans) {
+        const float2 first = float2(asint(head[0].xy)), all_ = float2(head[0].zw << h1.x);
+        float4 sum = float4(0.0f);
+        [loop] for (uint k = 0u; float(k) < reads; ++k) {
+            const float weight = min(1.0f, reads - float(k));
+            const float2 u = p.on.at + ((float(k) - 0.5f * (reads - weight)) * along) * e.way, in_ = floor(u) - first;
+            if (!(in_.x >= 0.0f && in_.y >= 0.0f && in_.x < all_.x && in_.y < all_.y)) continue;
+            const float part = edgeInside(w, EdgeCell(w, int2(floor(u))), u + float2(EDGE_AT_X, EDGE_AT_Y), half_);
+            if (!stops || reads == 1.0f) share = share + part;
+            else {
+                const float4 of = softColour(table, head, softDepth(part, offset, over_), stretch, true);
+                if (!(of.w > 0.0f)) continue;
+                const float by = weight * of.w;
+                const float3 c = min(float3(1.0f), of.xyz * inverse(of.w));
+                sum.xyz = sum.xyz + by * float3(lightOf(c.x), lightOf(c.y), lightOf(c.z));
+                sum.w = sum.w + by;
+            }
+        }
+        if (stops && reads > 1.0f) {
+            if (!(sum.w > 0.0f)) return uint4(0u);
+            const float3 c = clamp(sum.xyz * inverse(sum.w), float3(0.0f), float3(1.0f));
+            const float alpha = min(1.0f, sum.w * inverse(reads));
+            return fixed4Of(float4(float3(codeOf(c.x), codeOf(c.y), codeOf(c.z)) * alpha, alpha));
+        }
+        if (!stops) share = clamp(share * inverse(reads), 0.0f, 1.0f);
+    } else
+#endif
+    {
+        share = edgeInside(w, cell, q, half_);
+    }
+    if (!stops && h3.x == 0u) return uint4(fixedOf(share));
+    const float t = softDepth(share, offset, over_);
+    if (!stops) return uint4(fixedOf(clamp(shareAt(2.0f * t), 0.0f, 1.0f)));
+    return fixed4Of(softColour(table, head, t, stretch, LEANS(p)));
 }
