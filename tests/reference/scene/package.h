@@ -11,6 +11,7 @@
 #include "palladion/eval/scene.h"
 #include "frame.h"
 #include "palladion/ir/container.h"
+#include "palladion/reference/flat_frame.h"
 
 namespace palladion::reference::scene {
 
@@ -47,7 +48,11 @@ struct Reading {
 /// Has the surfaces of `around` seen from both sides, but for copies.
 void seen_within(World& world, const std::set<std::uint32_t>& around);
 
+class Clips;
+
 struct Choices {
+  /// Where the pictures of footage on surfaces come from; without it they are refused.
+  const Clips* clips = nullptr;
   std::optional<double> fill_reach;  // metres; without it the package's, or 1.2
   bool fill_whole = false;  // Fill::whole
   Fill::Rule fill_rule = Fill::Rule::Second;
@@ -59,6 +64,11 @@ struct Choices {
   // What the frame is drawn at: how fine a formula's triangles must be.
   int width = 0, height = 0;
   int threads = 1;
+  /// The frame is a view's, laid down on another (palladion/reference/picture.h View::laid): width and height are that one's.
+  std::optional<std::array<double, 6>> laid;
+  /// How the shutter is open, for the views that lie on the frame, and how far one may be off, in codes.
+  Open open;
+  double view_tolerance = 0.1;
   /// Of a frame whose shutter is open for a while: from when to when. A line may be seen for a part of it, or held to a smear.
   std::optional<std::array<std::int64_t, 2>> shutter;
   /// Kinds that are neither drawn nor looked into, only named: may_leave_out's.

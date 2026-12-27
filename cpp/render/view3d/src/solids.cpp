@@ -45,7 +45,7 @@ struct SolidsRef {
 };
 static_assert(sizeof(SolidsRef) == 112);
 inline constexpr Address kRefs = kViews * (kGivenRef + sizeof(SolidsRef));
-inline constexpr U kParallel = 256;  // of the flags
+inline constexpr U kParallel = 256, kFirst = 2048;  // of the flags
 inline constexpr Address kQueueHead = 16;  // a dispatch, and the room
 
 SlotRef moved(U view, U component) { return SlotRef::input(Motion, std::int32_t(view), component); }
@@ -286,6 +286,7 @@ void record(RecordContext& c) {
     p.tiles = by.address(SlotRef::input(Tiles, 0, SolidTilesOf));
     for (U k = 0; k < node.inputs[Readers].size(); ++k) {
       p.reader = by.address(SlotRef::input(Readers, std::int32_t(k), 0));
+      p.flags = k ? p.flags & ~kFirst : p.flags | kFirst;
       e->dispatch(c.pipelines[CsGather], &p, sizeof p, (size.tiles + 63) / 64);
     }
   } else {

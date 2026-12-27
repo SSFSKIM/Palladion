@@ -13,11 +13,19 @@ struct LinedRef {  // cpp's lines_tiles.h
     uint pictures, flags;  // a bit for each that there is; LINED_…
 };
 // What a pixel has of each of them; and how much of it lies behind what is transparent there.
-struct LinedHere { LineSpot of[kLined]; float behind[kLined]; bool any; };
+// What the pixel shows of what lies before them, for that they hide nothing of: light, shown and lit (compose_step.slang's O, W and S).
+struct LinedFront { float4 ow; float3 s; };
+struct LinedHere { LineSpot of[kLined]; float behind[kLined]; LinedFront front; bool any; };
 // How far away they are there, all in all.
 float awayOf(LinedHere here) {
     float2 sum = float2(0.0);
     [ForceUnroll] for (uint which = 0; which < kLined; ++which) sum += here.of[which].area * float2(here.of[which].away, 1.0);
+    return sum.x / max(sum.y, 1e-20);
+}
+// How much of them all lies behind what is transparent there.
+float behindOf(LinedHere here) {
+    float2 sum = float2(0.0);
+    [ForceUnroll] for (uint which = 0; which < kLined; ++which) sum += here.of[which].area * float2(here.behind[which], 1.0);
     return sum.x / max(sum.y, 1e-20);
 }
 // What pixel `p` of the picture has of one of them in the part of the shutter from during.x to during.y, 0 to 1; false, and of no area, where that
@@ -47,13 +55,18 @@ bool lineSpot(LinedRef* seen, uint which, int2 p, float2 during, out LineSpot o,
 }
 LinedHere linedAt(LinedRef* seen, int2 p, float2 during) {
     LinedHere to;
-    to.any = false;
+    to.any = false, to.front = { float4(0.0), float3(0.0) };
     [ForceUnroll] for (uint which = 0; which < kLined; ++which) to.any = lineSpot(seen, which, p, during, to.of[which], to.behind[which]) || to.any;
     return to;
 }
-// All over an O, W, S and C, the farthest first; returns how much of what is behind them they leave.
+// All over an O, W, S and C, the farthest first; returns how much of what is behind them they leave. What lies before them is taken off for that.
 float linesLaid(LinedHere all_, inout float3 O, inout float W, inout float3 S, inout float C) {
     float left = 1.0;
+    const float4 front = clamp(all_.front.ow, float4(0.0), max(float4(O, W), 0.0));
+    const float3 frontS = clamp(all_.front.s, float3(0.0), max(S, 0.0));
+    const float own = lightLuminance(frontS);
+    O -= front.xyz, W -= front.w, S -= frontS;
+    if (C > 0.0) C = max(C - own * (W + front.w) - lightLuminance(S) * front.w, 0.0);  // which goes by both together
     [loop] for (uint k = 0; k < kLined; ++k) {
         uint far = 0u;
         float most = 0.0;
@@ -65,5 +78,7 @@ float linesLaid(LinedHere all_, inout float3 O, inout float W, inout float3 S, i
         left *= 1.0 - l.cover;
         lineLaid(linedShown(far) ? 1u : 0u, l, 1.0, { float3(0), 0.0, 0.0, l.light }, O, W, S, C);
     }
+    C += own * (W + front.w) + lightLuminance(S) * front.w;
+    O += front.xyz, W += front.w, S += frontS;
     return left;
 }

@@ -1,6 +1,6 @@
 # Lines in space and points of light
 
-> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: built, reviewed, in the 52nd; lines by tiles offered for the 54th.
+> **Parent:** `C12`'s [3D picture](2026-12-24-c12-3d-picture-design.md), section 3. Measured beforehand in [the study of the form](../ledgers/2026-12-25-3d-picture-study-lines.md), which says how a line is drawn and why. Owner: `C12-lines-3d`. The record is settled with the schema's owner and with `C3` (2026-12-25); what an exact picture of it is, [C9's definition](2026-12-24-3d-light-definition.md) says ("Lines and points in space"). Status: built, reviewed, in the 52nd; lines by tiles offered for the 54th; on Metal under way (`c12/lines-metal`).
 
 ## What it is for
 
@@ -96,11 +96,34 @@ A moving frame on Vulkan is drawn from two views and not from eight steps (`engi
 - **Four parts of the time.** What a line covers is kept for each quarter of the shutter. Two lines that pass one after the other do not hide one another then, and those that lie there together do. The pieces of one line that pass a pixel within one quarter add up to what the line as a whole covers.
 - **When it is there.** Each row has a bit for each of the shutter's steps in which it is shown (`LinePoint.there`). So a spark that begins within the shutter, a row that a table has from there on, a copy that turns into another and one that goes and comes back give their pieces those parts of the time, up to four of them, and go straight on between where they are seen; a ring's closing piece is there while none of its rows is missing; and a piece that the camera passes is there until it is behind. What lies over the picture for a part of the shutter gets the lines of that part (`lineSpot`'s `during`).
 - **What hides it** is `engine.solids`' to say, below. A piece is hidden for the eighths of the shutter in which something solid stands before it at the pixel, and what is transparent before it dims it.
-- **What it hides** the picture's own kernels know, since they go through what the pixel shows moment by moment: of all that light, how much the line covered when it came, and without the light of glass that is before the line (`linesPass`). So a line behind a bright ball that goes past takes nothing of the ball.
-- **Among cards.** A card that is read as a picture (`moment_step.h`) is in no view and no solid thing, so a pixel with cards asks each that lies before the piece how much it lets through at that moment (`lines_lay_cards.slang`), in the order that the picture's kernels have. What comes through glass or a card takes of a line's light only: what the line itself hides behind it, it hides as much of as before. A line behind a card that lets less than 1/64 through is dropped; and of the light of cards nearer than itself it hides nothing (`linesAmong`).
+- **What it hides** the picture's own kernels know, since they go through what the pixel shows moment by moment: they sum its light by the same quarters of the shutter, and of each a line hides as much as it covers then (`linesPass`). So a line behind a bright ball that goes past takes nothing of the ball. What the pixel shows of what lies before the line, a pane's own light or a card's, is taken off for that and put back after it (`LinedFront`): a black line behind a red pane, before blue paper, takes the blue and leaves the red as it was.
+- **Among cards.** A card that is read as a picture (`moment_step.h`) is in no view and no solid thing, so a pixel with cards asks each that lies before the piece how much it lets through at that moment (`lines_lay_cards.slang`), in the order that the cards have in that half of the shutter. What comes through glass or a card takes of a line's light only: of what lies behind it the line hides as much as before. A drawn card lies over the look, so of a line of light behind one that lets half through, half is shown of what the look makes of all of it (`LineSpot::sent`). A line behind cards that let less than 1/1024 through is dropped.
+- **A frame without lines pays nothing for them.** The lookup's kernels know of lines by a constant that is fixed as a pipeline is made (`kLines`, `with_lines`): asked at run time, the code alone made a blurred frame's picture 0.4 ms slower on an L4 at 1080p.
 - **Its glow.** Bloom and halation begin from a view, and no view has the lines: `engine.finish.source3d` reads `engine.lines.drawn` beside it, and adds what they glow along all of their way.
 
-Known there: what is transparent at a pixel lies wholly before a line or wholly behind it, and has one depth a pixel, so at its edge it dims a line up to a pixel early; two different lines that pass within the same quarter of the shutter are laid over one another as if there together, which makes the middle of a dense, fast fan a little dim; a piece that is behind the camera in the middle of the shutter is not drawn for the part in which it was before it; where a row is missing for a part of the shutter, the ends beside it are cut square for that time, by half of the line's width at the most, and a row that is there alone meanwhile does not show as a point of its own; a pixel with cards has one distance for all of its lines, by which they lie before the light of a card or behind it. Under an overlay that changes within the shutter a line has its light by quarters of it, and what hides it as the mean of its way past the pixel.
+**What a frame costs** (2026-12-27, an L4 alone at 1080p, whole films by `pld-source-2d`, ms a frame; the strips are what tiles replace):
+
+| Scene | without lines | strips | tiles |
+|---|---|---|---|
+| 10,000 threads of rain, each 20 px within the shutter | 1.6 | 15.5 | 3.5 |
+| field lines round moving solids | 2.8 | 16.1 | 7.9 |
+| dense curves, 213,000 pieces | 1.6 | 90.1 | 15.5 |
+| a lit stage with solids, its lines behind and before them | 6.2 | 14.2 | 9.6 |
+| that with axes, ticks and a grid too, which lie on one another | 6.2 | 15.3 | 10.5 |
+| that with panes of glass | | 15.0 | 10.6 |
+
+The rain's own passes take 1.2 ms: 1.0 to lay the pieces, .2 to set, file and order them; the rest is the look-up of a picture that would else be none. On the stage a pixel's solids take .9, which the lines share with whoever else asks, and the picture's kernels .8 more than without lines. Dense curves spend 11.3 of their 15.5 in laying.
+
+Known there, each rare or a pixel wide:
+
+- What is transparent at a pixel lies wholly before a line or wholly behind it, and has one depth a pixel, so at its edge it dims a line up to a pixel early. At a solid thing's edge the pixel's places share one line, which a wide dark line behind a bright wall shows as a pixel a little too dark.
+- Two different lines that pass within the same quarter of the shutter are laid over one another as if there together, which makes the middle of a dense, fast fan a little dim. Of the three pictures (lines that are light, lines that are shown, strands) each lies over the farther ones by its mean of the shutter. In a tile that moves as one together with what is transparent before it a line hides by its mean too.
+- A piece that is behind the camera in the middle of the shutter is not drawn for the part in which it was before it.
+- Where a row is missing for a part of the shutter, the ends beside it are cut square for that time and stand where the whole line crosses their cross-sections, not at the rows' own places; and a row that is there alone meanwhile does not show as a point of its own.
+- Two pieces of which one swings by more than some 25 degrees within half of the shutter and the other keeps still share their joint by two planes, which leaves a thin wedge.
+- A pixel with cards has one distance for all of its lines, by which they lie before a card or behind it in what they hide.
+- Under an overlay that changes within the shutter a line has its light by quarters of it, and what hides it as the mean of its way past the pixel.
+- Of a shutter of more than 32 steps two or more share a bit of `LinePoint.there`.
 
 ### What solid stands at a pixel, for whoever is in no view
 
