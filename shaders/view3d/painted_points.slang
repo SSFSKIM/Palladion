@@ -67,6 +67,7 @@ Arriving arrivingAt<let Longer : bool>(Lit* lit, int2 p, Surface s, MaterialPoin
     ManyKnown known = {};
     if (many) known = manyAt(lit->many, *lit->camera, p, s, surfacePoint(lit->camera, p, s));
     Near near = nearOf(lit);
+    if (many) near.about = manyAbout(lit, p, near.last);
     float strongest = 0.0;
     float3 sum = 0.0;  // of the light by its luminance, and its slope
     const uint2 forIt = lampsFor(lit, drawOf(SHADED, s.triangle));
