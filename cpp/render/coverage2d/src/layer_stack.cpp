@@ -436,7 +436,7 @@ Overlay lay(const LayerStack& stack, std::span<const Overlay* const> runs, int w
         for (size_t k = 0; k < 3; ++k) {
           const float c = v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k];
           if (mode != BLEND_MULTIPLY) l.color[k] += l.left[k] * c;
-          l.left[k] *= mode == BLEND_MULTIPLY ? 1.f - alpha + c : mode == BLEND_SCREEN ? 1.f - c : 1.f - alpha;
+          l.left[k] *= mode == BLEND_MULTIPLY ? 1.f - alpha + c : mode == BLEND_SCREEN ? 1.f - std::min(c, alpha) : 1.f - alpha;
         }
         if (mode == BLEND_NORMAL) l.open *= 1.f - alpha;
       }

@@ -227,7 +227,7 @@ void stackTile<let SIDE : uint, let TURNS : bool, let RUNS : bool, let GROUPS : 
             }
             l.color += l.left * v.xyz;
             if (mode == BLEND_SCREEN) {
-                l.left *= 1.0f - v.xyz;
+                l.left *= 1.0f - min(v.xyz, float3(v.w));
                 continue;
             }
             l.left *= 1.0f - v.w;
