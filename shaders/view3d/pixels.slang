@@ -293,3 +293,4 @@ void csCardsOver(uint3 t : SV_DispatchThreadID) {
     if (laidOver(p, lines, words, left)) storePixel(words, p, kNoDraw, true, left);
 }
 #endif
+#endif
