@@ -469,6 +469,21 @@ TEST_F(PlanesGpu, WithoutRoomForTheirLooksPlanesAreLaidByTheirMeans) {
   EXPECT_TRUE(gpu::testkit::noErrors(*small.device));
 }
 
+/// Nor is a frame of a film's size refused: a Mac takes no dispatch that may last too long, however many pixels ask.
+TEST_F(PlanesGpu, AFrameOf2160LinesIsTaken) {
+  if (ExactPictures::drawing()) return;
+  Stage usual(32);  // with the room that a render has
+  const Filmed film({"a wall through a floor, large", [&](Town& t) {
+                       t.box(t.floor(), 0, 14, 40, 40, kStone);
+                       t.box(t.plane(14, {0, 0}, turned(1, .5)), 0, 0, 12, 8, {.7, .5, .4});
+                       t.s.base(t.camera, P::Aperture, kit::constant({1})), t.s.base(t.camera, P::FocusDistance, kit::constant({30}));
+                     }});
+  usual.resources = film.resources();
+  const Picture got = usual.draw(film.described(), 3840, 2160);
+  EXPECT_EQ(got.at.size(), std::size_t(4) * 3840 * 2160);
+  EXPECT_TRUE(gpu::testkit::noErrors(*usual.device));
+}
+
 /// A soft shadow and a sharp patch on paving, out of focus: at rest, sliding, and in the frame in which the sliding begins. What
 /// slides has a picture of its own, and is blurred by itself: that may not show where it begins.
 TEST_F(PlanesGpu, WhatBeginsToSlideKeepsItsShade) {

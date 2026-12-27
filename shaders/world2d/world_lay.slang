@@ -25,7 +25,7 @@ struct World {
     uint planes;      // products: at last the planes' pictures
     uint planesAt;    // their records, in the table
     uint room;        // words of what they ask
-    uint free;
+    uint part;        // so many of the pixels that ask are one dispatch's: a multiple of 64
     uint* asking;     // which pixels ask, as means don't tell what their planes show; and
     uint* asked;      // what
     DescriptorHandle<RWTexture2D<float4>> picture;
@@ -127,6 +127,7 @@ uint found(uint k, uint2 tile) {
     return SEEN_SHOWS | (look.fine ? SEEN_FINE : 0u) | (look.hides && over ? SEEN_HIDES : 0u);
 }
 
+#ifndef WORLD_LAYS_NOTHING
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void find(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
@@ -138,6 +139,7 @@ void find(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     for (uint k = 8u * w; k < min(8u * w + 8u, g.layers); ++k) word |= found(k, xy) << (4u * (k % 8u));
     g.seen[tile * each + w] = word;
 }
+#endif
 
 // The planes' words are behind the layers', one for each in every tile.
 uint allTiles() { return across() * ((g.height + kTile - 1u) / kTile); }
@@ -145,11 +147,13 @@ uint* planeWords(uint tile) { return g.seen + allTiles() * wordsEach() + tile * 
 
 // ---- What asks for its looks (world_planes.slang) ------------------------------------------------------------------
 
-// g.asking: groups to dispatch, and how many pixels ask, four numbers; how many words their records would take; and from
-// ASKING_LISTS on the first record of each. g.asked: such four numbers of those that ask for all looks, of those that ask for a
-// few, and of those that ask for all of many things; their first records; and the records. What a dispatch reads its groups from
-// its kernel can't write to, so these are two. cpp/render/world2d/src/node.cpp has the same places (asked_words).
-static const uint kLooksColumns = 64u, ASKED_USED = 4u, ASKING_LISTS = 8u, ASKED_LISTS = 12u, LOOKS_ALL = 0u, LOOKS_FEW = 1u, LOOKS_MANY = 2u;
+// g.asking: which pixels ask: the groups of each dispatch, four numbers, ASK_PARTS of those; how many pixels; how many words their
+// records would take; and from ASKING_LISTS on the first record of each. g.asked: such groups of those that ask for all looks, of
+// those that ask for a few, and of those that ask for all of many things; how many of each; their first records; and the records.
+// What a dispatch reads its groups from its kernel can't write to, so these are two. cpp/render/world2d/src/node.cpp has the same
+// places (asked_of).
+static const uint kLooksColumns = 64u, ASK_PARTS = 128u, ASKING_MANY = 4u * ASK_PARTS, ASKING_USED = ASKING_MANY + 1u, ASKING_LISTS = ASKING_MANY + 4u;
+static const uint LOOKS_ALL = 0u, LOOKS_FEW = 1u, LOOKS_MANY = 2u, ASKED_MANY = 3u * 4u * ASK_PARTS, ASKED_LISTS = ASKED_MANY + 4u;
 // A record: a pixel's things that lie among one another, what lies before them since its last record and what that lets
 // through, what lies behind the last one, where the next one is, and one, or 0, and in the first what the pixel shows by means;
 // and rows of each thing (world_planes.slang, "A pixel's looks").
@@ -158,17 +162,25 @@ static const uint RECORD_WIDE = 256u;  // of RECORD_MANY: it needs all looks
 uint askedPixels() { return 4u * (g.room / (4u * (RECORD_ITEMS + 2u * RECORD_ITEM)) + 1u); }  // that have one, at most
 uint* askedLooks(uint list) { return g.asked + ASKED_LISTS + list * askedPixels(); }
 uint* askedRecords() { return g.asked + ASKED_LISTS + 3u * askedPixels(); }
-uint placed(uint* counts, uint axis, uint each) {  // a place in a list, and the groups for it
+void ask(uint record, bool wide) {
     uint at;
-    InterlockedAdd(counts[3], 1u, at);
-    InterlockedMax(counts[axis], at / each + 1u);
-    return at;
+    InterlockedAdd(g.asking[ASKING_MANY], 1u, at);
+    InterlockedMax(g.asking[4u * (at / g.part)], at % g.part / 64u + 1u);
+    g.asking[ASKING_LISTS + at] = record | (wide ? 1u << 31 : 0u);
 }
-void ask(uint record, bool wide) { g.asking[ASKING_LISTS + placed(g.asking, 0u, 64u)] = record | (wide ? 1u << 31 : 0u); }
-void askLooks(uint record, uint list) { askedLooks(list)[placed(g.asked + 4u * list, 1u, kLooksColumns)] = record; }
+void askLooks(uint record, uint list) {
+    uint at;
+    InterlockedAdd(g.asked[ASKED_MANY + list], 1u, at);
+    InterlockedMax(g.asked[4u * (list * ASK_PARTS + at / g.part) + 1u], at % g.part / kLooksColumns + 1u);
+    askedLooks(list)[at] = record;
+}
 void clearAsked() {  // before anything asks
-    for (uint i = 0u; i < 8u; ++i) g.asking[i] = i == 1u || i == 2u ? 1u : 0u;
-    for (uint i = 0u; i < 12u; ++i) g.asked[i] = (i & 3u) == 0u ? kLooksColumns : (i & 3u) == 2u ? 1u : 0u;
+    for (uint i = 0u; i < 4u; ++i) g.asking[ASKING_MANY + i] = g.asked[ASKED_MANY + i] = 0u;
+    // Every part that is dispatched, whether so many can ask or not.
+    for (uint part = 0u; part < (g.part < askedPixels() ? ASK_PARTS : 1u); ++part) {
+        *(uint4*)(g.asking + 4u * part) = uint4(0u, 1u, 1u, 0u);
+        for (uint list = 0u; list < 3u; ++list) *(uint4*)(g.asked + 4u * (list * ASK_PARTS + part)) = uint4(kLooksColumns, 0u, 1u, 0u);
+    }
 }
 // ---- Laying down --------------------------------------------------------------------------------------------------
 
@@ -346,6 +358,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
     if (inside) g.picture[pixel] = roundHalf4(float4(PLANES ? planes.shown(light) : light, 1.0f));
 }
 
+#ifndef WORLD_LAYS_NOTHING
 // For the tests: every pixel by itself, all layers at each of g.exact instants.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -372,3 +385,4 @@ void layExact(uint3 t : SV_DispatchThreadID) {
     }
     g.picture[t.xy] = roundHalf4(float4(light * (1.0f / float(g.exact)), 1.0f));
 }
+#endif

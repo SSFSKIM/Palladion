@@ -529,7 +529,7 @@ struct Planes {
             return;
         }
         uint at;
-        InterlockedAdd(g.asking[ASKED_USED], RECORD_ITEMS + RECORD_ITEM * many, at);
+        InterlockedAdd(g.asking[ASKING_USED], RECORD_ITEMS + RECORD_ITEM * many, at);
         const float3 through = s.mean * s.left;
         if (at + RECORD_ITEMS + RECORD_ITEM * many <= g.room) {
             uint* R = askedRecords() + at;
@@ -646,12 +646,12 @@ struct Planes {
 // How much of a frame's looks count: with so many pixels asking that they would take longer than all the rest its means stand,
 // which are blurred where things meet but nowhere wrong. That is one number for all of a frame, and towards it one form passes
 // over into the other, for nothing to jump between two frames.
-float looksCount() { return saturate(4.0f - 4.0f * float(g.asking[ASKED_USED]) / float(g.room)); }
+float looksCount() { return saturate(4.0f - 4.0f * float(g.asking[ASKING_USED]) / float(g.room)); }
 
 static const uint kFewItems = 6u;  // a card runs the more pixels at once, the fewer things a lane has room for
 // Of a pixel that has asked: tells its looks what they read.
 void askTheirLooks(uint at) {
-    if (at >= g.asking[3] || !(looksCount() > 0.0f)) return;
+    if (at >= g.asking[ASKING_MANY] || !(looksCount() > 0.0f)) return;
     const uint one = g.asking[ASKING_LISTS + at], record = one & ~kLayer;
     uint most = 0u;
     for (uint next = record + 1u; next != 0u;) {
@@ -664,12 +664,4 @@ void askTheirLooks(uint at) {
         next = R[RECORD_BEHIND];
     }
     askLooks(record, (one & kLayer) == 0u ? LOOKS_FEW : most > kFewItems ? LOOKS_MANY : LOOKS_ALL);
-}
-namespace few_things {
-static const uint kMost = kFewItems;
-#include "world_looks.slang"
-}
-namespace many_things {
-static const uint kMost = kItems;
-#include "world_looks.slang"
 }

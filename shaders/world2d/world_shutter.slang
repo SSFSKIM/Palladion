@@ -10,8 +10,13 @@
 
 static const uint kReads = 2816u, kRows = 60u, kBlock = 8u, kSums = 480u;
 static const uint kMostReads = 4096u;  // of a layer by a tile. Twice as many take twice as long on a way of a frame's width, for .2 of a code
-groupshared uint2 sRead[kReads];    // by row, along the movement: what is seen there; then the sum of those of its block so far
-groupshared float4 sSum[kSums];     // by row: of all blocks before each
+#ifdef WORLD_LAYS_NOTHING  // on Metal each kernel holds all that any of its module shares among its lanes: another module leaves this out
+groupshared uint2 sRead[1];
+groupshared float4 sSum[1];
+#else
+groupshared uint2 sRead[kReads];  // by row, along the movement: what is seen there; then the sum of those of its block so far
+groupshared float4 sSum[kSums];   // by row: of all blocks before each
+#endif
 
 uint2 packed4(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w)); }
 

@@ -1,11 +1,11 @@
-// What a pixel's looks do, for as many things as kMost says: world_planes.slang includes this twice, for few and for many.
+// What a pixel's looks do, for as many things as kMost says: world2d_looks.slang includes this twice, for few and for many.
 
 // The lanes of a group are the looks of one pixel. What they are told of each thing, and what they add up of it for all to read.
 groupshared uint4 sTold[kMost * kItemRows];
 groupshared uint sAdds[kMost * kSummed];
 uint4 told(uint i, uint row) { return sTold[kItemRows * i + row]; }
 uint summed(uint i, uint word) { return sAdds[kSummed * i + word]; }
-void sums(uint i, uint word, uint v) { InterlockedAdd(sAdds[kSummed * i + word], v); }
+void sums(uint i, uint word, uint v) { InterlockedAdd(sAdds[kSummed * i + word], v); }  // whole numbers: the same in any order
 
 // What a lane keeps of each of a pixel's things as one of its looks: how much it covers there, how near it is, and at last what
 // it has of its own; where the cover grows, halves; its light, halves; and what of it those before it leave. Not in a struct,
@@ -154,7 +154,10 @@ struct AtLook {
     [mutating] void meet() {
         uint count = 0u;
         for (uint i = 0u; i < many; ++i) {
-            if (!(tCovers[i] > 0.0f) && whole(i) > 0.0f) continue;
+            if (!(tCovers[i] > 0.0f) && whole(i) > 0.0f) {
+                tNear[i] = 0.0f, tLeft[i] = 0u, tLit[i] = uint2(0u);
+                continue;
+            }
             uint at = count++;
             while (at > 0u && nearer(i, order(at - 1u))) place(at, order(at - 1u)), --at;
             place(at, i);
@@ -190,12 +193,14 @@ struct AtLook {
             if (!bare) taken += hue(i) * own * v;
             tNear[i] = own, tLeft[i] = packedShare(v);  // how near it is, all that lie behind it have asked
             tCovers[i] = own * stays;  // of a ground, for all that lie behind it
-            // What the look says of it.
+        }
+        for (uint i = 0u; i < many; ++i) {
+            const float own = tNear[i];
             const float3 light = lightOf(i), left = shareOf(tLeft[i]), part = min(halves4(tLit[i]).xyz * (kPartLight / max(light, 1e-9f)), kPartLight * kMostLight);
             sums(i, 3u, two(own, own * left.x));
             if (asfloat(told(i, 1u).w) < 0.0f) sums(i, 4u, two(own * left.y, own * left.z));
             [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
-                if (!(part[k] > 0.0f)) continue;
+                if (!(light[k] > 0.0f)) continue;
                 sums(i, 5u + k, uint(round(part[k] * left[k]))), sums(i, 8u + k, uint(round(part[k])));
             }
         }
@@ -218,8 +223,8 @@ struct AtLook {
 // Lays it by as many lanes as it has looks: each of its records, from the front, with what lies between them.
 void layByLooks<let LIST : uint>(uint3 group, uint lane) {
     const bool ALL = LIST != LOOKS_FEW;
-    const uint at = group.y * kLooksColumns + group.x, lanes = ALL ? kLooks : kFewLooks;
-    if (at >= g.asked[4u * LIST + 3u]) return;
+    const uint at = g.begin * g.part + group.y * kLooksColumns + group.x, lanes = ALL ? kLooks : kFewLooks;
+    if (at >= g.asked[ASKED_MANY + LIST]) return;
     const uint first = askedLooks(LIST)[at];
     uint next = first + 1u;
     float3 light = float3(0.0f), left = float3(1.0f);  // the first lane's alone

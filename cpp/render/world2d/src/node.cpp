@@ -19,7 +19,7 @@ using namespace graph;
 using namespace parts;
 using U = std::uint32_t;
 
-constexpr char kTiles[] = "world_tiles", kLooks[] = "world_looks", kLaid[] = "world_laid", kTilesAll[] = "world_tiles_all";
+constexpr char kTiles[] = "world_tiles", kLooks[] = "world_looks", kLaid[] = "world_laid", kAskParts[] = "world_ask_parts", kAskedPixels[] = "world_asked";
 enum Port_ : U { kLayers, kCopies, kDrawn, kPlanes };
 
 struct Push {
@@ -27,13 +27,13 @@ struct Push {
   U width = 0, height = 0, layers = 0, reads = 0, copies = 0, begin = 0, count = 0, columns = 0;
   U exact = 0, alone = 0;
   float background[4]{};
-  U planes = 0, planes_at = 0, room = 0, free = 0;
+  U planes = 0, planes_at = 0, room = 0, part = 0;
   std::uint64_t asking = 0, asked = 0, picture = 0, pad = 0;
 };
 using Layout = shaders::push::world2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, background) == Layout::offset::background && offsetof(Push, columns) == Layout::offset::columns &&
-              offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, asked) == Layout::offset::asked && offsetof(Push, room) == Layout::offset::room && offsetof(Push, asking) == Layout::offset::asking && offsetof(Push, exact) == Layout::offset::exact && offsetof(Push, planes) == Layout::offset::planes &&
-              sizeof(Push) == shaders::push::world2d_planes::g::size);
+              offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, asked) == Layout::offset::asked && offsetof(Push, room) == Layout::offset::room && offsetof(Push, part) == Layout::offset::part && offsetof(Push, asking) == Layout::offset::asking && offsetof(Push, exact) == Layout::offset::exact && offsetof(Push, planes) == Layout::offset::planes &&
+              sizeof(Push) == shaders::push::world2d_planes::g::size && sizeof(Push) == shaders::push::world2d_looks::g::size);
 
 constexpr U kFind = 0, kLay = 1, kFindPlanes = 9, kAsk = 10, kLooksAll = 11;  // from kFindPlanes on of kWorld2dPlanes alone
 U lay_pipeline(const FrameWorld& w) { return U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared); }
@@ -47,14 +47,17 @@ U room_of(const FrameWorld& w, const Options& o) {
   const double each = o.room > 0 ? o.room : soft ? kRoomSoft : kRoomSharp;
   return U(std::clamp(each * w.size[0] * w.size[1], 4096., double(1u << 30)));
 }
-struct Asked {  // words
-  std::uint64_t asking, asked;
+struct Asked {
+  std::uint64_t pixels, part;   // that ask, at most; so many of them are one dispatch's
+  std::uint64_t asking, asked;  // words
 };
-constexpr Asked asked_words(std::uint64_t room) {
-  const std::uint64_t pixels = 4 * (room / (4 * (16 + 2 * 20)) + 1);
-  return {8 + pixels, 12 + 3 * pixels + room};
+constexpr U kParts = 128, kLooksKernels = 3;
+/// A Mac ends what takes a dispatch too long: there it is so many parts, most of them empty. A card takes them at once.
+constexpr Asked asked_of(std::uint64_t room, bool parted) {
+  const std::uint64_t pixels = 4 * (room / (4 * (16 + 2 * 20)) + 1), part = (parted ? (pixels + kParts - 1) / kParts : pixels) + 63;
+  return {pixels, part / 64 * 64, 4 * kParts + 4 + pixels, kLooksKernels * 4 * kParts + 4 + 3 * pixels + room};
 }
-constexpr U kLooksKernels = 3;  // the groups of each to dispatch, sixteen bytes, one after another
+bool parted(gpu::DeviceClass c) { return c == gpu::DeviceClass::AppleTile; }
 
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
   using enum gpu::Access;
@@ -72,9 +75,12 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc) {
     p.name = name;
     if (!late) p.cut = CutAxis{kTiles, 1, std::nullopt};
     Cost c;  // guesses, above what the L4 takes
-    c.fixed = Cost::Fs::fs(8'000'000'000 * scale);
-    if (late) c.counts = {{kTilesAll, Cost::Fs::fs(1'000'000'000 * scale)}};
-    else c.counts = {{finds ? kLooks : kLaid, Cost::Fs::fs((finds ? 500'000 : 60'000'000) * scale)}};
+    c.fixed = Cost::Fs::fs((late ? 1'000'000'000 : 8'000'000'000) * scale);
+    if (late) {
+      c.counts = {{kAskedPixels, Cost::Fs::fs((asks ? 10'000'000 : parted(pc.device_class) ? 100'000'000 : 40'000'000) * scale)}};
+      if (parted(pc.device_class)) p.cut = CutAxis{kAskParts, 1, std::nullopt};
+      c.dispatches = (asks ? 1 : kLooksKernels) * (p.cut ? kParts : 1);
+    } else c.counts = {{finds ? kLooks : kLaid, Cost::Fs::fs((finds ? 500'000 : 60'000'000) * scale)}};
     p.cost = c;
     p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute},
               {SlotRef::own(1), finds ? Write : Read, gpu::kStageCompute}};
@@ -110,12 +116,13 @@ Sizes sizes(const SizeContext& c, const Options& o) {
     const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2 + w.planes.products()));
     s.slots = {4 * w.table.size(), std::max<std::uint64_t>(4, 4 * looks)};
     if (in.size() > kPlanes) {
-      const Asked words = asked_words(room_of(w, o));
+      const Asked words = asked_of(room_of(w, o), true);
       s.slots.push_back(4 * words.asking), s.slots.push_back(4 * words.asked);
+      s.counts = {{kAskParts, kParts, 1}, {kAskedPixels, words.pixels, words.part}};
     }
     for (int pass = 0; pass < (in.size() > kPlanes ? 4 : 2); ++pass) s.slots.push_back(products);
     const std::uint64_t each = std::uint64_t(std::ceil(std::max(1., w.screens)));
-    s.counts = {{kTiles, tiles, 1}, {kLooks, tiles * (w.layers + planes), w.layers + planes}, {kLaid, tiles * each, 4 * each}, {kTilesAll, tiles, tiles}};
+    s.counts.insert(s.counts.end(), {{kTiles, tiles, 1}, {kLooks, tiles * (w.layers + planes), w.layers + planes}, {kLaid, tiles * each, 4 * each}});
   } catch (const std::exception& e) {
     s.error = *e.what() ? e.what() : "world2d: the layers could not be laid out";
   }
@@ -135,7 +142,7 @@ void record(RecordContext& c, const Options& o) {
   Push p;
   p.table = e->address(c.uses[0][0]), p.seen = e->address(c.uses[1][0]);
   const U first = lay || looks ? 3 : 2, asking = first, asked = first + 1;  // of the uses past those that all have
-  if (planes) p.asking = e->address(c.uses[asking][0]), p.asked = e->address(c.uses[asked][0]), p.room = room_of(w, o);
+  if (planes) p.asking = e->address(c.uses[asking][0]), p.asked = e->address(c.uses[asked][0]), p.room = room_of(w, o), p.part = U(asked_of(p.room, parted(c.device.deviceClass())).part);
   p.products = write_products(c, *e, first + 2 * U(planes) + 1);
   if (lay || looks) p.picture = e->handle(c.uses[2][0]);
   p.width = c.width, p.height = c.height, p.layers = w.layers, p.reads = U(w.read.size()), p.copies = U(w.copies.size());
@@ -143,10 +150,10 @@ void record(RecordContext& c, const Options& o) {
   p.exact = o.exact, p.alone = o.alone, p.planes = U(w.planes.pictures.size()), p.planes_at = w.planes_at;
   std::ranges::copy(w.background, p.background);
   if (ask || looks) {
-    if (!o.exact && looks) {
-      for (U k = 0; k < kLooksKernels; ++k) e->dispatchIndirect(c.pipelines[kLooksAll + k], &p, sizeof p, asked, 16 * k);
-    } else if (!o.exact) {
-      e->dispatchIndirect(c.pipelines[kAsk], &p, sizeof p, asking, 0);
+    for (U part = U(c.chunk.begin); !o.exact && part < (c.tmpl.cut ? U(c.chunk.end) : 1u); ++part) {
+      p.begin = part;
+      if (ask) e->dispatchIndirect(c.pipelines[kAsk], &p, sizeof p, asking, 16 * part);
+      for (U k = 0; looks && k < kLooksKernels; ++k) e->dispatchIndirect(c.pipelines[kLooksAll + k], &p, sizeof p, asked, 16 * (k * kParts + part));
     }
     e->end();
     return;
@@ -249,7 +256,12 @@ Implementation world_member(bool planes, const Options& options) {
   entry("find");
   for (const char* e : {"lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
     entry(e + std::string(planes ? "Planes" : ""));
-  if (planes) entry("findPlanes"), entry("askLooksOf"), entry("looksAll"), entry("looksFew"), entry("looksMany");
+  if (planes) {
+    entry("findPlanes");
+    const auto looks = shaders::world2d_looks();
+    i.exec.modules.push_back(looks);
+    for (const char* e : {"askLooksOf", "looksAll", "looksFew", "looksMany"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{looks, e, std::string("world2d.") + e});
+  }
   if (options.exact) entry("layExact");
   i.exec.plan = plan;
   i.exec.sizes = [options](const SizeContext& c) { return sizes(c, options); };

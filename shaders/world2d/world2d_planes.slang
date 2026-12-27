@@ -24,13 +24,3 @@ LAY(laySmearedPlanes, false, false, true)
 LAY(laySmearedTurnedPlanes, true, false, true)
 LAY(laySmearedBlurredPlanes, false, true, true)
 LAY(laySmearedBlurredTurnedPlanes, true, true, true)
-
-// The pixels that ask their looks: first a lane each, then a group each.
-[shader("compute")] [numthreads(64, 1, 1)]
-void askLooksOf(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { askTheirLooks(64u * group.x + lane); }
-[shader("compute")] [numthreads(64, 1, 1)]
-void looksAll(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { few_things::layByLooks<LOOKS_ALL>(group, lane); }
-[shader("compute")] [numthreads(16, 1, 1)]
-void looksFew(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { many_things::layByLooks<LOOKS_FEW>(group, lane); }
-[shader("compute")] [numthreads(64, 1, 1)]
-void looksMany(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { many_things::layByLooks<LOOKS_MANY>(group, lane); }
