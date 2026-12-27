@@ -235,6 +235,7 @@ Rain's eight seconds are the first proof, not the measure, and the lamp shows th
 
 ## Open
 
+- **A place of the head is put on a thing:** `{"head": {"at": flower, "with": "beak's tip"}}`, a bill to a flower, a snout to a hand, a mouth to a cup that stands. An author asked for it and searched poses in a loop instead. As `_limbs` does for hands, live, in `Plain.said` after `_head`: the way from the place, as the body has it so far, to the goal, times how much the head is on it; shared among the joints from the head down through neck and trunk to the hips by damped least squares over their places (each joint's turn is its lever crossed with one unknown way, three by three), a few rounds, then once more on the rig as it then is. The gaze goes on turning the head; the place wins. Words: `SolidControls._joint` takes `at`, `with`, `by` for `head`; `on_goals` lets go of one goal for the next, as for the hips. Feet stay where they stand.
 **From the fourth author's list.** Mended: a neck turned and bent too far, hands and what they hold in one's own head, a scarf in the chest, eyes bright in the shade, a walk to a seat for one who stands before it already, a finish beside a thing that leaves and comes back, and the guide where it was wrong or silent. Left, in this order:
 
 1. Where strap and scarf part as an arm reaches, one sees into the shirt; a shoulder that reaches far is lumpy.
