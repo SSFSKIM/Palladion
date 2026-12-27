@@ -26,6 +26,8 @@ ALONG, BENDS, LATE = .3, .5, Spring(1.7, .8)
 #: How far before the line it turns about a chest lies, in halves of its width; how far the foot of the neck does, as a share of that; how much
 #: farther than the neck leans its upper end is turned.
 DEEP, FOOT, ON = .22, .35, 1.4
+#: How far behind that line what is seen of it from behind lies, as a share of how far before it the chest does: a neck is near its back.
+BEHIND = .3
 #: A neck's thickness on each side and how far it is from the chin's place to its foot, in halves of the head's width, unless they are told.
 THICK, LONG = .32, .34
 #: How far on toward its foot a neck begins at most, below a chin that hangs lower than the place where the head turns.
@@ -111,9 +113,10 @@ class Stand:
     def shoulders(self) -> Shoulders:
         return Shoulders(self.collar, self.wide or 2 * self.half, DEEP * self.wide, self.drawn if self.wide else 0.0)
 
-    def body(self):
-        """How a body bends that is drawn by itself, with its neck going on up behind the jaw."""
-        return Between(OnJoint(self.neck), self.shoulders(), self.neck, self.collar)
+    def body(self, behind: bool = False):
+        """How a body bends that is drawn by itself, with its neck going on up behind the jaw; `behind`: one that is drawn from there."""
+        on = Shoulders(self.collar, self.wide or 2 * self.half, BEHIND * DEEP * self.wide) if behind else self.shoulders()
+        return Between(OnJoint(self.neck), on, self.neck, self.collar)
 
     def below(self):
         """How a neck and shoulders bend that lie on the head's drawing, as a body by itself does, but for its foot, which may be on a figure's joint."""

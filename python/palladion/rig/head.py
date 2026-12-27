@@ -121,7 +121,8 @@ class Acting(Sees):
     #: How far behind it that comes at the most, None as far as its spring lets it.
     _lags = None
 
-    #: How it stands on its neck, how far each frame the body comes after its turn, and a body drawn by itself: its way of bending, the values and the paths.
+    #: How it stands on its neck, how far each frame the body comes after its turn, and a body drawn by itself: its way of bending and the values, of the one from
+    #: the front (None) and of the one from behind ("back"), and the paths of both.
     _stand, _turning, _body = None, None, None
 
     #: The neck among what it stands on, as somebody last asked (`_find_neck`), and what it then was found by.
@@ -326,8 +327,9 @@ class Acting(Sees):
             round_ = LATE.after(self._turning.node, round_)
         return round_
 
-    def _put_body(self, body: Mobject, under: Sequence[tuple]) -> None:
-        """Lays the body on each of the layers `under`, given with the map from its coordinates to those of the head: one drawing, bent as one."""
+    def _put_body(self, body: Mobject, under: Sequence[tuple], side: str | None = None) -> None:
+        """Lays the body on each of the layers `under`, given with the map from its coordinates to those of the head: one drawing, bent as one. `side`: "back" for
+        the one from behind, after the one from the front."""
         self._assert_valid_submobjects([body])
         if odd := next((h for h in body.get_family() if isinstance(h, Posed)), None):
             raise ValueError(f"body: {odd!r} moves by itself, so the head is put on it, `rig.add(head, on=\"head\")`, and has no other body")
@@ -335,31 +337,33 @@ class Acting(Sees):
         for h in outlines(body):  # once, and the copies have it from that
             outline_of(h)
         copies = [body, *(body.copy() for _ in under[1:])]
-        way = pairs = shapes = None
-        self._body = None, None, []
+        pairs = shapes = None
+        ways, values, laid = self._body or ({}, {}, [])
         for b, (layer, M, t) in zip(copies, under):
             layer.add(b)
             paths = [(h, *outline_of(h), *map_of(h, owner_of(layer))) for h in outlines(b)]
             paths = [(h, verbs, pts, M @ A, M @ a + t) for h, verbs, pts, A, a in paths]
-            if way is None:
+            if pairs is None:
                 drawn = [(verbs, pts @ A.T + a) for _, verbs, pts, A, a in paths]
-                self._stand.on(np.concatenate([p for _, p in drawn]))
-                way = self._stand.body()
-                pairs = [self._own(Pair()) for _ in range(len(way))]
+                if side is None:  # one from behind is as wide as that from the front
+                    self._stand.on(np.concatenate([p for _, p in drawn]))
+                way = ways[side] = self._stand.body(side is not None)
+                pairs = values[side] = [self._own(Pair()) for _ in range(len(way))]
                 shapes = bendables(drawn, way, moves=[way.moved(*p) for p in self._body_poses()], tolerance=min(TOLERANCE, max(self._radii) / 10800))
                 columns = [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs]
             for (h, _, _, A, a), shape in zip(paths, shapes):
-                bend(h, Bent(self, ("body", None), A, a), shape, shape.weights, columns)
-            self._body = way, pairs, [*self._body[2], *(h for h, *_ in paths)]
+                bend(h, Bent(self, ("body", side), A, a), shape, shape.weights, columns)
+            laid = [*laid, *(h for h, *_ in paths)]
+        self._body = ways, values, laid
         self._unsettled = True
 
     def _body_poses(self) -> list[tuple]:
         return [self._stand.poses(*p)[1:] for p in POSES]
 
-    def _turn_body(self, turn: Turn, stands: tuple) -> None:
-        if self._body is not None:
-            way, pairs, _ = self._body
-            for t, m in zip(pairs, way.moves(self._upper(turn, stands), stands[1])):
+    def _turn_body(self, turn: Turn, stands: tuple, back=0.0) -> None:
+        """`back`: how far the one from behind is turned."""
+        for side, pairs in () if self._body is None else self._body[1].items():
+            for t, m in zip(pairs, self._body[0][side].moves(self._upper(turn, stands), stands[1] if side is None else back)):
                 write(t.node, "value", tuple(map(fold, m)))
 
     def _upper(self, turn: Turn, stands: tuple) -> Placed:
@@ -374,7 +378,7 @@ class Acting(Sees):
                 bent_by(h, h._bent.to(self))
 
     def _lies(self, how) -> tuple:
-        return "body", "body"
+        return "body", how[1] or "body"
 
     def _stuff(self, path) -> str | None:
         """Of what it stands on, what has a colour of the head itself is skin: the neck, and not the coat."""
@@ -410,12 +414,12 @@ class Acting(Sees):
         return self,
 
     def _sheet(self, name) -> Sheet:
-        way, pairs, _ = self._body
+        way, pairs = (of[None if name == "body" else name] for of in self._body[:2])
         return Sheet(way, [(v.node.read("value", 0), v.node.read("value", 1)) for v in pairs], [way.moved(*p) for p in self._body_poses()], way.over)
 
     def _posed(self, how, points: np.ndarray, path) -> np.ndarray:
         self._settle()
-        way, pairs, _ = self._body
+        way, pairs = (of[how[1]] for of in self._body[:2])
         return points + way.weights(points) @ now([v for t in pairs for v in t.node.base("value")], f"where {path!r} is").reshape(-1, 2)
 
     def _collar_now(self, m) -> Placed:

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import weakref
-from typing import Mapping, NamedTuple, Sequence
+from typing import Callable, Mapping, NamedTuple, Sequence
 
 import numpy as np
 
@@ -43,7 +43,7 @@ from .reads import Pair, held, hold, place_of, write
 from .skeleton import SIDES, _list
 from .spring import Spring
 from .twins import back, onto, pairs
-from .view import Beside, Kept, Own, View
+from .view import Beside, Kept, Own, View, from_there
 
 #: How far from its view a drawing holds, in radians: so far a gaze takes the head round past the last one.
 HOLDS = .45
@@ -80,19 +80,22 @@ class Head(Acting):
     hangs belong to each view, so add them to it before: `side.add(hair, over=1.3, loose=P.Spring(2.4, .26))`.
 
     `body`: the neck and the shoulders under all of them, drawn by themselves from the front, the neck going on up behind the jaw; the views are then
-    drawn without a neck, and it stays one and the same through every change of view. `collar`, `bends`, `follows`: as of a `P.Face`.
+    drawn without a neck, and it stays one and the same through every change of view. `back`: the same drawn from behind, for the views that are.
+    `collar`, `bends`, `follows`: as of a `P.Face`.
+
+    In the world, `head.at_distance(20)`, it is seen from where the camera is: `scene.camera.animate.orbit(1.57)` shows its side. `turn` stays what it does itself.
 
     `mirrored`: a side that no view is drawn from has the mirror picture of the one across from it, whose left eye is then the head's right one;
     False for a head that isn't the same on both sides. `alive`: it blinks by itself, as its views do unless given."""
 
     _TYPE = "Head"
     _farther = 1.0  # or the hair of two views would not be at one angle where they change
-    #: How far round it, and over it, it is seen from, by the camera that goes round it in the world.
-    _seen_from = None
+    #: How far round it, and over it, the camera has gone in the world; and how much of that its drawings show.
+    _seen_from = _shown_from = None
 
-    def __init__(self, *views, body: Mobject | None = None, collar=None, follows: float | None = None, bends: float | None = None, mirrored: bool = True,
+    def __init__(self, *views, body: Mobject | None = None, back: Mobject | None = None, collar=None, follows: float | None = None, bends: float | None = None, mirrored: bool = True,
                  alive: float | None = None, key: str | None = None, **layer):
-        _check(views, body)
+        _check(views, body, back)
         first, neck = views[0], _neck(views[0])
         for v in views[1:]:
             v.shift((*(neck - _neck(v)), 0.0))
@@ -140,7 +143,10 @@ class Head(Acting):
         if self._several:
             self._which_change, self._change_comes = self._own(Pair()), self._own(ValueTracker(-1.0))  # which change of view it is in, and how far: `_goes_over`
         if body is not None:
-            self._put_body(body, [(s.view._under, s.M, s.t) for s in seen])
+            behind = [abs(s.at) > math.pi / 2 + STRAIGHT and back is not None for s in seen]
+            for it, side in ((body, None), (back, "back")):
+                if under := [(s.view._under, s.M, s.t) for s, there in zip(seen, behind) if there is (side is not None)]:
+                    self._put_body(it, under, side)
         for i, v in enumerate(self.views):
             v._head = weakref.ref(self)
             one = One(v)
@@ -207,6 +213,19 @@ class Head(Acting):
         self._seen_from, self._unsettled = seen, True
         self._settle()
 
+    def _lamp(self, how) -> Callable | None:
+        """What lights its body stays in the world too."""
+        if self._seen_from is None:
+            return None
+        x, y = self._stand.collar.tolist()
+
+        def lamp(place: Sequence, far: bool) -> tuple[tuple, float]:
+            at = place if far else (place[0] - x, place[1] - y, place[2])
+            at = from_there(at, *self._shown_from)
+            return tuple(map(fold, at if far else (at[0] + x, at[1] + y, at[2]))), 1.0
+
+        return lamp
+
     def _as_seen(self, turn: Turn) -> tuple[Turn, tuple]:
         """The turn that it is seen in from where the camera is, and by how much of the way round and over it that is. A tilt and what is seen from above are a
         nod as far as its face is toward us, and nothing where it is seen from the side: no view is drawn from up there."""
@@ -215,7 +234,7 @@ class Head(Acting):
         if most - least < 2 * math.pi:  # from behind there is nothing of it, and it goes back to its other side as the camera passes there
             reach = lambda v: X.sampled(X.SampledTable(-math.pi, math.pi, _within(ROUND, least, most)[:, None]), X.mod(v + math.pi, 2 * math.pi) - math.pi, 0)  # noqa: E731
             round_ = reach(yaw) - reach(yaw - round_)
-        round_, over = self._kept("seen from", round_, OVER_IT * X.tanh(X.lift(over) / OVER_IT))
+        round_, over = self._shown_from = self._kept("seen from", round_, OVER_IT * X.tanh(X.lift(over) / OVER_IT))
         yaw = yaw - round_
         nod = (turn.roll * X.sin(round_) - over) * X.cos(yaw)
         return Turn(yaw, turn.pitch + nod, turn.roll * X.cos(round_) - X.sin(yaw) * nod), (round_, over)
@@ -265,7 +284,7 @@ class Head(Acting):
         goes = self._body_goes(own.yaw, yaw, from_[0]) if self._seen_from is not None and self._stand is not None else 0.0
         turn, stands = self._standing(Turn(yaw, pitch, roll), yaw, pitch, own.yaw, goes)
         at, stands = self._kept("at", turn.x, turn.y), self._kept("stands", *stands)
-        self._turn_body(Turn(yaw, pitch, roll, *at), stands)
+        self._turn_body(Turn(yaw, pitch, roll, *at), stands, self._back_turned(own.yaw, from_[0]))
         # Shoulders that are drawn in one with a view are as they are drawn when it is seen from its own side, and turn as far as the others do.
         whole = self._body is None and self._carried_by is None and any(s.shoulders for s in self._sides)
         body, = self._kept("body", fold(self._body_turned(own.yaw) + goes)) if whole else (0.0,)
@@ -315,6 +334,15 @@ class Head(Acting):
         the views are as each has them; those that are drawn from the front alone turn as far as such a drawing can, and from behind they are as from before."""
         stand = self._stand
         return fold(-BODY * X.sin(X.lift(round_))) if self._body is not None else fold(stand.turned(yaw) - stand.turned(own))
+
+    def _back_turned(self, own, round_):
+        """How far a body drawn from behind is turned from there. A head turns so far that this is seen with its body alone, so past its own reach that goes along."""
+        if self._body is None or "back" not in self._body[1]:
+            return 0.0
+        own = X.mod(X.lift(own) + math.pi, 2 * math.pi) - math.pi
+        turned = X.sampled(X.SampledTable(-math.pi, math.pi, _goes_along(ROUND, self._stand)[:, None]), own, 0)
+        back, = self._kept("back", fold(-BODY * X.sin(turned - round_)))
+        return back
 
     def _off(self, view: int, yaw, lean, at: tuple) -> tuple:
         """How far a view is moved so that it meets the next, tilted with the head; `yaw` from -pi to pi; `at`: how far its neck carries it."""
@@ -635,6 +663,13 @@ def _edges(seen: tuple) -> list[tuple[float, float]]:
     return sorted((_round(seen[i].at + ((seen[j].at - seen[i].at) % (2 * math.pi)) / 2), float(j)) for i, j in zip(order, [*order[1:], order[0]]) if i != j)
 
 
+def _goes_along(yaw: np.ndarray, stand: Stand) -> np.ndarray:
+    """How far the body is turned under a head that turns all the way by itself: as a neck has it (`Stand.turned`), and with the head from where no neck does."""
+    much = np.clip((np.abs(yaw) - 1.3) / .8, 0, 1)
+    much = much * much * (3 - 2 * much)
+    return stand.turned(yaw, np) * (1 - much) + yaw * much
+
+
 def _within(yaw: np.ndarray, least: float, most: float) -> np.ndarray:
     """The turns of a head whose drawings go from `least` to `most`: as far as they go, there it stays, and on the last way behind it goes on to the other end."""
     middle, back = (least + most) / 2, .8 * math.pi
@@ -665,9 +700,11 @@ def _mirrors(views, neck: np.ndarray) -> list[Face]:
     return [deepcopy_at_line(v, {}, own=True).flip(about_point=(*neck, 0.0)) for v in views]
 
 
-def _check(views, body) -> None:
+def _check(views, body, back) -> None:
     if not views:
         raise ValueError("a head has one view at least: `P.Head(front, quarter, side)`, each a `P.Face`")
+    if back is not None and body is None:
+        raise ValueError("back: the same neck and shoulders as `body`, drawn from behind: `P.Head(front, side, behind, body=bust, back=from_behind, collar=...)`")
     if odd := next((v for v in views if not isinstance(v, Face)), None):
         raise TypeError(f"a head is made of `P.Face`s, one for each side it is drawn from, not of {odd!r}")
     for i, v in enumerate(views):

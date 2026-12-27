@@ -580,6 +580,25 @@ def test_a_focus_given_as_a_distance_is_the_place_there_wherever_the_camera_goes
     assert [focused(rest[k]) for k in (0, 2, 4, 5, 6)] == pytest.approx([16, 13, 9, 7, 7], rel=1e-5)  # an orbit changes nothing
 
 
+def test_the_middle_of_a_group_is_known_where_one_in_it_follows_another(frames):
+    """Under a camera that turns a layer goes by its middle: here that is halfway from the dot to the label beside it, which follows it."""
+    a = dot(1, 1)
+    label = P.Dot().move_to(a.live.get_center() + np.array([2, 0, 0]))
+    far, same = P.VGroup(a, label).at_distance(40), P.VGroup(dot(1, 1), dot(3, 1)).at_distance(40)
+    s = scene(far, same)
+    s.play(s.camera.animate.orbit(.5))
+    one, other = frames(s, 10)[0].world
+    assert one.map == pytest.approx(other.map) and not np.allclose(one.map, (1, 0, 0, 1, 0, 0))
+
+
+def test_a_camera_that_is_put_somewhere_is_no_layer_itself(frames):
+    s = P.Scene(fps=10, camera=P.Camera(at=(0, -20, 0), look_at=(0, 0, 0)))
+    s.add(dot(1, 0).at_distance(20))
+    s.play(s.camera.animate.set(at=(4, -20, 0)))
+    first, last = frames(s, 0, 10)
+    assert len(last.world) == 1 and last.world[0].at(1, 0)[0] < first.world[0].at(1, 0)[0]
+
+
 def test_an_orbit_after_a_travel_brings_the_camera_no_nearer(frames):
     s = scene(dot().at_distance(300))
     camera = s.camera

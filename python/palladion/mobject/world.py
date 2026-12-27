@@ -425,10 +425,43 @@ def _middle(h) -> tuple | None:
     from palladion.three_d.facing import starts
 
     try:
-        at = starts(h.get_center()[:2])
+        middle = h.get_center()[:2]
+        at = starts(middle)
+        if at is None:  # it goes by where another object is
+            at = starts(_followed(middle))
     except (DiagnosticError, NotImplementedError, TypeError, ValueError):
         return None
     return None if at is None or not all(map(math.isfinite, at)) else tuple(at)
+
+
+def _followed(values) -> list:
+    """`values`, with where another object stands or ends made what says so of that: the place of a label is known that keeps beside a dot."""
+    from palladion.mobject.membership import _is_root
+    from palladion.mobject.plain_reads import _box_component
+    from palladion.timeline.settled import _world
+
+    state, found = at_line.script(), []
+
+    def leaf(e):
+        r = e.owner if e.op == Op.Read else None
+        if r is None or r.captured or r.channel not in ("world", "anchor_box", "points_box") or r.frame is not None and not _is_root(r.frame):
+            return None
+        whose = getattr(r, "group", None)
+        if whose is not None and whose.node is None:
+            whose = next((m for m in whose.get_family() if m.node is r.node), None)
+        if (whose := whose or getattr(r.node, "_palladion_owner", None)) is None:
+            return None
+        if state is not None:
+            whose = state.answer(whose, "get_center") or whose
+        found.append(e)
+        return X.lift(_world(whose, r.component) if r.channel == "world" else _box_component(whose, r.channel, r.component))
+
+    for _ in range(16):  # what it follows may follow another
+        found.clear()
+        values = X.replace_leaves([X.lift(v) for v in values], leaf)
+        if not found:
+            break
+    return list(map(fold, values))
 
 
 # -- the values that follow a place on the screen ----------------------------------------------------
@@ -531,7 +564,7 @@ def wanted(scene) -> bool:
     from .membership import reachable
 
     return _ANY[0] and (any(isinstance(it, Stand) and it.stands == WORLD for it in scene._timeline_items()) or any(
-        h.__dict__.get("_stands") is not None for h in reachable([*scene._handles, *scene._timeline_handles()])))
+        isinstance(h.__dict__.get("_stands"), Standing) for h in reachable([*scene._handles, *scene._timeline_handles()])))
 
 
 def place(compiler) -> None:
@@ -575,7 +608,7 @@ def _handles(compiler) -> list:
 def _layers(compiler) -> list:
     out, by = [], {}
     for h in _handles(compiler):
-        if h.__dict__.get("_stands") is not None and id(h) not in by:
+        if isinstance(h.__dict__.get("_stands"), Standing) and id(h) not in by:  # a camera's own `_stands` is where that is
             out.append(by.setdefault(id(h), _Layer(h)))
     for item, interval in compiler.stood_at:
         h = item.mobject

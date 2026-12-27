@@ -639,9 +639,7 @@ class View:
             x, y, z = place[0] - middle[0], place[1] - middle[1], place[2]
             place = FARTHER * x, FARTHER * y, FARTHER * (z - X.minimum(DEEP * float(self.form.radii[2]), .5 * z))
         if not all(map(_none, self.seen_from)):
-            (round_, over), (x, y, z) = self.seen_from, place
-            x, z = X.cos(round_) * x - X.sin(round_) * z, X.sin(round_) * x + X.cos(round_) * z
-            place = x, X.cos(over) * y - X.sin(over) * z, X.sin(over) * y + X.cos(over) * z
+            place = from_there(place, *self.seen_from)
         own = self.form.light((c * place[0] + s * place[1], c * place[1] - s * place[0], place[2]), Turn(turn.yaw, turn.pitch), X)
         return tuple(map(fold, (c * own[0] - s * own[1] + middle[0], s * own[0] + c * own[1] + middle[1], own[2]))), 1.0 if far else FARTHER
 
@@ -663,6 +661,13 @@ class View:
         outline = np.asarray(node.terms[0][0], float)
         goes = sum((np.asarray(m, float) @ now(values, f"where {path!r} is").reshape(-1, 2) for m, values in node.terms[1:]), np.zeros_like(outline))
         return as_drawn(path._pts[:, :2], path._bent.shape, outline, goes)
+
+
+def from_there(place: Sequence, round_, over) -> tuple:
+    """Where a place or a direction, x, y and towards the viewer, is for a camera that has gone so far round and over it."""
+    x, y, z = place
+    x, z = X.cos(round_) * x - X.sin(round_) * z, X.sin(round_) * x + X.cos(round_) * z
+    return x, X.cos(over) * y - X.sin(over) * z, X.sin(over) * y + X.cos(over) * z
 
 
 def as_drawn(points: np.ndarray, shape: Bendable, outline: np.ndarray, goes: np.ndarray) -> np.ndarray:
@@ -707,4 +712,4 @@ def _four(verbs) -> np.ndarray:
     return np.array(out, int)
 
 
-__all__ = ["Beside", "Kept", "Own", "View"]
+__all__ = ["Beside", "Kept", "Own", "View", "from_there"]
