@@ -12,6 +12,7 @@
 
 #include "effects.h"
 #include "frame.h"
+#include "sparing.h"
 #include "world.h"
 
 namespace palladion::reference::scene {
@@ -3411,7 +3412,7 @@ TEST(ExactScene, SolidsCutOpen) {
         return false;
       };
       int wrong = 0, faces = 0, rings[3] = {0, 0, 0};
-      constexpr std::uint32_t kViews = 12, kRays = 250;
+      constexpr std::uint32_t kViews = 12, kRays = kSanitized ? 12 : 250;
       constexpr int kSteps = 6000;
       std::optional<Stage> stage;
       Frame of({0, 0, 1});

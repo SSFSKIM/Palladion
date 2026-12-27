@@ -4,8 +4,8 @@
 
 #include <cstdio>
 
-#include "frame.h"
 #include "sparing.h"
+#include "world.h"
 
 namespace {
 
@@ -32,7 +32,7 @@ class Unjudged : public testing::EmptyTestEventListener {
 int main(int argc, char** argv) {
   testing::InitGoogleTest(&argc, argv);
   if (!palladion::reference::scene::kSanitized) return RUN_ALL_TESTS();
-  palladion::reference::scene::sparing = 16;
+  palladion::reference::scene::sparing = 4;
   testing::TestEventListeners& all = testing::UnitTest::GetInstance()->listeners();
   delete all.Release(all.default_result_printer());
   Unjudged* unjudged = new Unjudged;  // the listeners own it
