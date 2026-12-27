@@ -221,10 +221,10 @@ def let_go(g: Garment, places: np.ndarray, give: float = 1.25) -> Garment:
     return replace(g, held=held[stays], among=g.among[stays], shares=g.shares[stays], far=g.far[stays])
 
 
-def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, weights: np.ndarray, never: np.ndarray, arms: np.ndarray, spaced, skirt: bool, fine: float = .007) -> tuple[Garment, tuple, np.ndarray, bool]:
+def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, weights: np.ndarray, never: np.ndarray, arms: np.ndarray, other: np.ndarray, spaced, skirt: bool, fine: float = .007) -> tuple[Garment, tuple, np.ndarray, bool]:
     """A garment made anew from its outer form (`forms.py`): the cloth is the clean sheet, and so is what is drawn, as finely as its picture and its small forms ask for, each of its
     points as high over the cloth as the maker's surface is there. `P`, `F`, `uv`: the figure's whole skin, `weights` of its points by bone, `never`: which bones hold no cloth,
-    `arms`: which are of an arm.
+    `arms`: which are of an arm, `other`: which triangles are said to be of another garment.
     Last what holds it, a mesh of its own that is the sheet once more: its points, triangles and weights; which of the figure's triangles go; whether it is a draft."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import dijkstra
@@ -263,11 +263,16 @@ def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, wei
     # What hangs over it by itself, a belt's end, a tassel, goes with it: it would stand in the air, led by a leg.
     c, close = P[F].mean(1), np.zeros(len(F), bool)
     if skirt:
-        some = np.flatnonzero(~gone & ~form.limbs & (c[:, 2] < form.high) & (c[:, 2] > form.low) & ((weights @ arms)[F].max(1) < .5))
+        some = np.flatnonzero(~gone & ~form.limbs & ~other & (c[:, 2] < form.high) & (c[:, 2] > form.low) & ((weights @ arms)[F].max(1) < .5))
         if len(some):
             by, share = Onto(Q, T, .5 * spacing)(c[some])
-            close[some[np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - c[some], axis=1) < OVER]] = True
-        gone = gone | close
+            some = some[np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - c[some], axis=1) < OVER]
+        if len(some):  # such things are neither large nor crumbs
+            whose = pieces(S := sewn_up(P, F[some]), edges_of(S, len(P))[1], np.zeros(3 * len(some), bool))
+            size = np.bincount(whose, forms.areas(P, F[some]))[whose]
+            close[some[(size > .002) & (size < .03)]] = True
+            gone[some[size < .03]] = True
+    gone = gone | _scraps(P, F, gone, _over(form.cells, form.body)(P[F].mean(1)))
     free = np.clip(from_ / .05, 0, 1)[:, None]
     calm = B * ~never  # below there it goes with no leg
     B = (1 - free) * B + free * np.where(calm.sum(1, keepdims=True) > .05, calm / np.maximum(calm.sum(1, keepdims=True), 1e-9), 0)
@@ -344,6 +349,16 @@ def _largest(T: np.ndarray, some: np.ndarray) -> np.ndarray:
     out = np.zeros(len(some), bool)
     out[F[(size > .1 * size.max())[of]]] = True
     return out
+
+
+def _scraps(P: np.ndarray, F: np.ndarray, gone: np.ndarray, off: np.ndarray, most: float = .01) -> np.ndarray:
+    """What hung together with triangles that go and with little else, less than so many m2 of it, and lies off the body, by `off`: it would go with a leg."""
+    S = sewn_up(P, F)
+    _, of, count = edges_of(S, len(P))
+    taken = np.bincount(of[gone].reshape(-1), minlength=len(count)) > 0
+    whose = pieces(S, of, taken)
+    lost, size = np.bincount(whose, taken[of].any(1)) > 0, np.bincount(whose, area := forms.areas(P, F))
+    return ~gone & (lost & (size < most) & (np.bincount(whose, area * off) > .006 * size))[whose]
 
 
 def _hemmed(P: np.ndarray, T: np.ndarray, least: float) -> tuple[np.ndarray, np.ndarray]:
@@ -839,7 +854,7 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
     names = list(dict.fromkeys([*m.meta["groups"], *U.meta["groups"], *(g for n in meshes for g in K.meshes[n].meta["groups"]), *sorted(hands)]))
     W, never = _shares_of(m, names), _under(names, B, legs)
     arms = _under(names, B, {card.side(card.body[b], s) for b in ("arm", "forearm", "hand") if isinstance(card.body.get(b), str) for s in ("left", "right")})
-    g, (Q, T, held), gone, draft = tailored(form, P, F, uv, W, never, arms, spaced, skirt)
+    g, (Q, T, held), gone, draft = tailored(form, P, F, uv, W, never, arms, other, spaced, skirt)
     spacing = float(np.median(np.linalg.norm(Q[T[:, 0]] - Q[T[:, 1]], axis=1)))
     volume = any(q.get("volume") for q in m.meta["stages"] if q["kind"] == "skin")
 
@@ -857,6 +872,13 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
             own.append((Q, T, _shares_of(Mesh("", *got), names)))
         return meets
 
+    if skirt:
+        S = plain.state()
+        for hand in sorted(hands):  # as it hangs, which its mitten is shaped by
+            near = [_led_by(K.meshes[n], B, {hand}) > .5 for n in (mesh, *meshes)]
+            near = np.concatenate([record._moved(K.meshes[n].own[0] if K.meshes[n].own else None, K.points(n, S, "cage")[0])[on] for n, on in zip((mesh, *meshes), near, strict=True) if on.any()] or [P[:0]])
+            if len(near):
+                forms.yields(form, near, levels.middle)
     meets = _beside(plain, mesh, meshes, Q, _facing(Q, T), _sampled(Q, T, spacing), spacing, hands, unseen, joins=joins)
     V, G = forms.skin(form.cells, form.body, 1.8)
     e = even(V, G, max(.8 * spacing, .01), rounds=2)

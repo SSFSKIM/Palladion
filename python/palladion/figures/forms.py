@@ -345,13 +345,34 @@ def joined(form: Form, P: np.ndarray, F: np.ndarray) -> bool:
     from scipy import ndimage
 
     cells, of, a = form.cells, edges_of(F, len(P))[1], np.zeros(form.cells.shape, bool)
-    for k, z in enumerate(cells.heights()):
-        if P[:, 2].min() < z < P[:, 2].max():
-            a[:, :, k] = _filled(cells, _level(P, F, of, z)[1], 1)
-    meets = bool((ndimage.binary_dilation(a, ball(2.3)) & form.body).any())
+    low, high = cells.of(P[F].min((0, 1))), cells.of(P[F].max((0, 1)))
+    for k in range(low[2], high[2] + 1):
+        line = _level(P, F, of, cells.heights()[k])[1]
+        if len(line):
+            a[:, :, k] = _filled(cells, line, 1)
+    here = tuple(slice(max(a_ - 10, 0), b + 11) for a_, b in zip(low, high))
+    a, body, filled = a[here], form.body[here], form.filled[here]
+    meets = bool((ndimage.binary_dilation(a, ball(2.3)) & body).any())
     if meets:
-        form.body |= ndimage.binary_closing(np.pad(a | form.body, 4), ball(3))[4:-4, 4:-4, 4:-4] & ndimage.binary_dilation(a, ball(4)) & ~ndimage.binary_dilation(form.filled, ball(1.8))
+        body |= ndimage.binary_closing(np.pad(a | body, 4), ball(3))[4:-4, 4:-4, 4:-4] & ndimage.binary_dilation(a, ball(4)) & ~ndimage.binary_dilation(filled, ball(1.8))
     return meets
+
+
+def yields(form: Form, hand: np.ndarray, middle: np.ndarray, deep: float = .06, along: float = .2) -> None:
+    """Makes the body under a skirt narrower where a hand comes to that swings beside it, `hand` some places on it as it hangs: it goes so `deep` towards
+    the middle and so far `along`, forwards and back. The skirt gives way to it there, and must not be pressed between the two."""
+    from scipy import ndimage
+
+    cells, side = form.cells, np.sign(hand[:, 0].mean() - middle[0])
+    i, far = cells.of(hand), (hand[:, 0] - middle[0]) * side
+    room = np.full(cells.shape[1:], 1.0)  # how wide it may be on that side, by the place forwards and the height
+    np.minimum.at(room, (i[:, 1], i[:, 2]), far - deep)
+    room = ndimage.minimum_filter(room, (2 * int(along / CELL) + 1, 3), mode="nearest")
+    for axis in (0, 1):  # and no more than aslant from there on
+        n = int(.15 / CELL)
+        room = np.min([np.roll(np.pad(room, n, constant_values=1.0), k, axis)[n:-n, n:-n] + abs(k) * CELL * .7 for k in range(-n, n + 1)], 0)
+    x = (cells.low[0] + CELL * np.arange(cells.shape[0]) - middle[0]) * side
+    form.body &= ~((x[:, None, None] > np.maximum(room, .03)) & form.filled)
 
 
 def _lumps(a, least: float = 1e-4):
