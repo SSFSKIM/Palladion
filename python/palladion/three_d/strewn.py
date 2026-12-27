@@ -22,6 +22,9 @@ from palladion.mobject.bending import _cross, _dot
 from palladion.mobject.frame import add, inverse, mul, standing, world_linear
 from palladion.mobject.values import as_point, fold, is_expr, point
 from palladion.rows import Row, Rows, chances, of_a_row
+from palladion.theme.colors import LiveColor
+
+from .images import encoded, picture_at, seen_at
 
 _MOST_PARTS = 64  # that move each by itself
 _TRIES = 64  # candidates a row, before a count is said not to fit
@@ -43,37 +46,51 @@ class _Part(NamedTuple):
     corners: np.ndarray  # n x 3 x 3
     normals: np.ndarray
     uvs: np.ndarray | None  # n x 3 x 2: a formula's are its u and v
+    lay: np.ndarray | None  # n x 3 x 2: the square on which its colour's picture lies, where it has one
     values: np.ndarray | None  # n x 3
     colors: np.ndarray  # n x 3 x 3, linear
     member: int  # which of the thing's own it belongs to
     numbers: np.ndarray | None  # n x 3 x how many: a simulation's
     round: bool  # whether its triangles stand for a round thing, which more of them come nearer to (`roundness.py`)
+    worn: object = None  # its colour's picture (SurfaceMap)
+    keeps: bool = False  # its form: rows within it go along with it whole, whatever it is made by
+    under: tuple = ()  # where in the thing it is: which of its own, which of that one's, and so on
+    closes: tuple = (False, False)  # whether its u and its v come round to where they began
 
     @property
     def formula(self) -> bool:
-        return self.node.mesh is None
+        return self.node.mesh is None and not self.keeps
 
 
 # -- the thing as it stands ------------------------------------------------------------------------------
-def _parts(thing) -> list[_Part]:
+def parts_of(thing, who: str, what: str = "rows", most: int = _MOST_PARTS, code: str = "ROWS_ON_INVALID") -> list[_Part]:
+    """The surfaces of `thing`, as it stands at this line. `who` asks, for `what` that lies on it, and is refused under `code`."""
     from .copies import Copies as Copied
 
     out, state = [], at_line.script()
     of = {id(h): k for k, m in enumerate(thing.submobjects) for h in m.get_family()}
-    handled = {id(h.node) for h in thing.get_family()}
+    handled, under = {id(h.node) for h in thing.get_family()}, _paths(thing)
     for h in thing.get_family():
         if isinstance(h, Copied):
-            _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): it holds copies, and rows don't lie on copies yet.", "Name what else is in it.")
+            _refuse("NOT_DRAWN_YET", f"{who}: it holds copies, and {what} don't lie on copies yet.", "Name what else is in it.")
         node = (h if state is None else state.state(h)).node
         for n, real in _surfaces(node, h.node, handled):
-            if (part := _part(thing, n, real, of.get(id(h), 0))) is not None:
-                out.append(part)
+            if (part := _part(who, n, real, of.get(id(h), 0), code)) is not None:
+                out.append(part._replace(under=under[id(h)], closes=getattr(h, "_closes", part.closes) if real is h.node else part.closes))
     if not out:
-        _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}): it has no surface to lie on: a solid, a mesh, a model, a formula's surface, or a "
+        _refuse(code, f"{who}: it has no surface to lie on: a solid, a mesh, a model, a formula's surface, or a "
                 "group of them.")
-    if len(out) > _MOST_PARTS:
-        _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): it has {len(out)} parts, each of which may move by itself, and rows lie on "
-                f"{_MOST_PARTS} at the most yet.", "Name the part they are to lie on, or make one mesh of it.")
+    if len(out) > most:
+        _refuse("NOT_DRAWN_YET", f"{who}: it has {len(out)} parts, each of which may move by itself, and {what} lie on "
+                f"{most} at the most yet.", "Name the part they are to lie on, or make one mesh of it.")
+    return out
+
+
+def _paths(thing, path: tuple = ()) -> dict:
+    """Where in `thing` each of its family is, by its id."""
+    out = {id(thing): path}
+    for k, m in enumerate(thing.submobjects):
+        out = _paths(m, (*path, k)) | out
     return out
 
 
@@ -90,30 +107,31 @@ def _surfaces(node, real, handled: set) -> list:
     return out
 
 
-def _part(thing, node: Surface, real: Surface, member: int) -> _Part | None:
+def _part(who: str, node: Surface, real: Surface, member: int, code: str) -> _Part | None:
     from palladion.flow import start
 
     stands = np.vstack([start.stands(node), (0, 0, 0, 1)])
     if not np.isfinite(stands).all():
-        _refuse("NOT_DRAWN_YET", f"Rows.on({thing!r}): where it stands at this line follows a value that is known only as the film plays, so its "
-                "sizes are not known here.", "Make the rows before it is given that place: they stay on it.")
-    colors = numbers = None
+        _refuse("NOT_DRAWN_YET", f"{who}: where it stands at this line follows a value that is known only as the film plays, so its "
+                "sizes are not known here.", "Say it before it is given that place, to which it then goes along.")
+    colors, numbers, worn = None, None, _picture(node)
     if node.mesh is None:
         found = _of_formula(node)
         if found is None:
-            _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}): the shape of {node.type_name} at this line is known only as the film plays.")
+            _refuse(code, f"{who}: the shape of {node.type_name} at this line is known only as the film plays.")
         corners, normals, uvs = found
-        values = None
+        (u0, u1), (v0, v1) = node.u_range, node.v_range
+        lay, values = (uvs - (u0, v0)) / ((u1 - u0) or 1, (v1 - v0) or 1), None
     else:
         points, tri = node.mesh[0].reshape(-1, 3), node.mesh[1].reshape(-1, 3)
         if node.shape is None:
             corners, normals = points[tri], node.mesh[2].reshape(-1, 3)[tri] if node.mesh[2].size else None
         elif (found := _then(node)) is None:
-            _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}): how far along its samples it is at this line is known only as the film plays.")
+            _refuse(code, f"{who}: how far along its samples it is at this line is known only as the film plays.")
         else:
             corners, normals, numbers = found
-        uvs = None if node.uvs is None else node.uvs.reshape(-1, 2)[tri]
-        values = None if node.values is None else node.values.reshape(-1)[tri]
+        uvs, lay = (None if a is None else a.reshape(-1, 2)[tri] for a in (node.uvs, node.uvs2 if worn is not None and worn.uv_set else node.uvs))
+        values = None if node.values is None or not node.values.size else node.values.reshape(-1)[tri]  # none: its samples have them
         colors = None if node.colors is None else node.colors.reshape(len(points), -1)[tri][..., :3]
     if not len(corners):
         return None
@@ -123,8 +141,13 @@ def _part(thing, node: Surface, real: Surface, member: int) -> _Part | None:
     if colors is None:
         base = start.starts(node.base("base_color"))
         colors = np.broadcast_to(np.ones(3) if base is None else np.array(base), (len(corners), 3, 3))
-    return _Part(real, stands, corners, normals, uvs, values, colors, member, numbers,
-                 node.rounder is not None and node.values is None and node.colors is None)
+    return _Part(real, stands, corners, normals, uvs, None if worn is None else lay, values, colors, member, numbers,
+                 node.rounder is not None and node.values is None and node.colors is None, worn=worn)
+
+
+def _picture(node: Surface):
+    """The map that gives it its colour, or None."""
+    return next((m for m in node.maps if m.kind == "color"), None)
 
 
 def _over(values, params: list) -> np.ndarray | None:
@@ -203,10 +226,16 @@ def _of_formula(node: Surface) -> tuple | None:
     return p[tri], n[tri], np.stack([u, v], 1)[tri]
 
 
+def in_scene(parts: list[_Part]) -> tuple[np.ndarray, np.ndarray]:
+    """Their triangles, n x 3 x 3, and the normals at the corners, of any length."""
+    return (np.concatenate([p.corners @ p.stands[:3, :3].T + p.stands[:3, 3] for p in parts]),
+            np.concatenate([p.normals @ np.array(_cofactors(p.stands[:3, :3])) for p in parts]))
+
+
 # -- the deal --------------------------------------------------------------------------------------------
 class _Dealt(NamedTuple):
     part: np.ndarray
-    triangle: np.ndarray  # among all of them
+    triangle: np.ndarray  # among all of them; below 0 of what lies within a thing and not on it, by the body
     shares: np.ndarray  # n x 3
     place: np.ndarray  # in the scene at this line
     normal: np.ndarray
@@ -218,13 +247,7 @@ class _Deal:
 
     def __init__(self, parts: list[_Part], seed: int):
         self.random, self.parts = np.random.Generator(np.random.PCG64(seed)), parts
-        corners, normals, part = [], [], []
-        for k, p in enumerate(parts):
-            M = p.stands[:3, :3]
-            corners.append(p.corners @ M.T + p.stands[:3, 3])
-            normals.append(p.normals @ np.array(_cofactors(M)))
-            part.append(np.full(len(p.corners), k))
-        self.corners, self.normals, self.part = np.concatenate(corners), np.concatenate(normals), np.concatenate(part)
+        (self.corners, self.normals), self.part = in_scene(parts), np.repeat(np.arange(len(parts)), [len(p.corners) for p in parts])
         area = np.linalg.norm(np.cross(self.corners[:, 1] - self.corners[:, 0], self.corners[:, 2] - self.corners[:, 0]), axis=1) / 2
         self.ends, self.area = np.cumsum(area), float(area.sum())
 
@@ -260,6 +283,338 @@ def _own_places(parts: list[_Part], part: np.ndarray, triangle: np.ndarray, shar
             at = at + np.einsum("ni,ni,nij->nj", s, np.einsum("nij,nij->ni", c - at[:, None], n), n) / 2
         own[mine] = at
     return own
+
+
+class _Fill:
+    """Candidates within closed things, by their volume, each from the seed and its number alone.
+
+    A place on a skin, by the area that lines of one direction see, a step from there into the body along such a line, and from there on
+    even paces for as long as the line stays in it: so every place within is as likely, however thin or bent the body is."""
+
+    def __init__(self, thing, parts: list[_Part], seed: int):
+        self.random, self.parts, self.thing = np.random.Generator(np.random.PCG64(seed)), parts, thing
+        self.skin, self.body, part = _bodies(thing, parts)
+        self.bodies = int(self.body[-1]) + 1
+        self.first, has = part[np.unique(self.body, return_index=True)[1]], np.unique(self.body * len(parts) + part) // len(parts)
+        self.several = np.flatnonzero(np.bincount(has) > 1)
+        self.of_part, self.walls = part, _Walls(self.skin, self.body, self.bodies)
+        q = self.walls.skin
+        seen = abs(_turning(q[:, 0, 1:], q[:, 1, 1:], q[:, 2, 1:]))
+        self.pace = self._paces(seen)
+        self.ends = np.cumsum(seen * self.pace[self.body])
+        self.area = float(self.ends[-1])  # above 0 where there is anything to be within
+        self.tried, self.found = 3, 1
+
+    def _paces(self, seen: np.ndarray) -> np.ndarray:
+        """A pace for each body, so long that what a line goes through seldom holds two rows, and not so long that hardly one in 64 lines
+        brings one; 0 for a body that is flat."""
+        r, ends = np.random.Generator(np.random.PCG64(7)), np.cumsum(seen)
+        low, high = (np.r_[0, ends][np.searchsorted(self.body, np.arange(self.bodies), side)][:, None] for side in ("left", "right"))
+        each = max(16, min(4096, (1 << 18) // self.bodies))
+        t = np.minimum(np.searchsorted(ends, (low + r.random((self.bodies, each)) * (high - low)).ravel(), "right"), len(ends) - 1)
+        t = np.clip(t, *(np.repeat(np.searchsorted(self.body, np.arange(self.bodies), side) - off, each) for side, off in (("left", 0), ("right", 1))))
+        long = np.concatenate([self._way_in(some, self._on(some, r.random((len(some), 2))))[1] for some in np.array_split(t, len(t) // _LINES + 1)]).reshape(self.bodies, each)
+        size = (self.walls.triangles.high - self.walls.triangles.low).max(1)
+        mean, most = long.mean(1), long.max(1)
+        with np.errstate(all="ignore"):
+            return np.where(most > 1e-9 * size, np.minimum(np.minimum(2 * (long ** 2).mean(1) / mean, 64 * mean), most), 0)
+
+    def _on(self, t, r) -> np.ndarray:
+        """Places on triangles, as the lines have them, by two numbers each."""
+        s = np.sqrt(r[:, 0])
+        return np.einsum("ni,nij->nj", np.stack([1 - s, s * (1 - r[:, 1]), s * r[:, 1]], 1), self.walls.skin[t])
+
+    def _way_in(self, t, p) -> tuple:
+        """From places on triangles: whether their body lies further on along the line, and how long the line stays in it."""
+        i, to, x = self.walls.through(p)
+        mine, beyond = (self.body[to] == self.body[t[i]]) & (to != t[i]), (x > p[i, 0]) | (x == p[i, 0]) & (to > t[i])
+        on = np.bincount(i[mine & beyond], minlength=len(t)) % 2 == 1
+        ahead, long = mine & (beyond == on[i]), np.full(len(t), np.inf)
+        np.minimum.at(long, i[ahead], abs(x - p[i, 0])[ahead])
+        return on, np.where(np.isfinite(long), long, 0)
+
+    def _first_around(self, p) -> np.ndarray:
+        """The first body that each place lies in, or -1."""
+        i, to, x = self.walls.through(p)
+        pairs, often = np.unique((i * self.bodies + self.body[to])[x > p[i, 0]], return_counts=True)
+        out, (i, b) = np.full(len(p), self.bodies), np.divmod(pairs[often % 2 == 1], self.bodies)
+        np.minimum.at(out, i, b)
+        return np.where(out < self.bodies, out, -1)
+
+    def more(self, n: int) -> _Dealt:
+        """At least `n` of them."""
+        got, have = [], 0
+        while have < n:
+            r = self.random.random((min(max(1024, (n - have) * self.tried // self.found), _LINES), 8))
+            t = np.minimum(np.searchsorted(self.ends, r[:, 0] * self.area, "right"), len(self.ends) - 1)
+            p, pace = self._on(t, r[:, 1:3]), self.pace[self.body[t]]
+            on, long = self._way_in(t, p)
+            many = np.ceil(np.maximum(long / np.where(pace > 0, pace, 1) - r[:, 3], 0)).astype(int)
+            i = np.repeat(np.arange(len(t)), many)
+            k = np.arange(len(i)) - np.repeat(np.cumsum(many) - many, many)
+            p, body = p[i], self.body[t[i]]
+            p[:, 0] += np.where(on[i], 1, -1) * (r[i, 3] + k) * pace[i]
+            good = self._first_around(p) == body if self.bodies > 1 else np.ones(len(p), bool)  # what lies within two of them is of the first
+            got.append(self.of(p[good] @ _WAYS, body[good], ((r[i, 4:] + k[:, None] * .6180339887498949) % 1)[good]))
+            have, self.tried, self.found = have + len(got[-1].part), self.tried + len(t), self.found + len(got[-1].part)
+        return _joined(*got)
+
+    def of(self, place, body, r) -> _Dealt:
+        """Rows at places, each of the part of its body whose skin is nearest, turned any way by four numbers from 0 to 1."""
+        part = self.first[body]
+        for b in self.several:
+            if len(mine := np.flatnonzero(body == b)):
+                own = np.flatnonzero(self.body == b)
+                part[mine] = self.of_part[own[nearest(place[mine], self.skin[own])[0]]]
+        z = 2 * r[:, 0] - 1
+        way = np.stack([np.sqrt(1 - z * z) * f(2 * math.pi * r[:, 1]) for f in (np.cos, np.sin)] + [z], 1)
+        return _Dealt(part, -1 - body, np.zeros((len(place), 3)), place, way, r[:, 2:])
+
+    def stated(self, count: int | None, at) -> _Dealt:
+        given = _places(at, "at", 3, "Rows.inside")
+        if count not in (None, len(given)):
+            _refuse("ROWS_ON_INVALID", f"Rows.inside({self.thing!r}, {count}, at=...): at= has {len(given)} places, and so many rows there are.", "Leave the count out.")
+        body = self._first_around(given @ _WAYS.T)
+        if len(out := np.flatnonzero(body < 0)):
+            _refuse("ROWS_ON_INVALID", f"Rows.inside({self.thing!r}, at=...): place {out[0]}, {tuple(given[out[0]].tolist())}, is not within it.")
+        return self.of(given, body, self.random.random((len(given), 8))[:, 4:])
+
+    def depth(self, d: _Dealt) -> np.ndarray:
+        """How far each lies below the skin of what it is within."""
+        out, body = np.zeros(len(d.part)), -1 - d.triangle
+        for b in np.unique(body):
+            out[body == b] = _below(self.skin[self.body == b], d.place[body == b], "r.depth")
+        return out
+
+
+_LINES = 1 << 16  # at once
+_WELD = 1e-6  # how far apart, over how large a part is, two places are one
+
+
+def _bodies(thing, parts: list[_Part]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What bounds closed volumes in the scene, as triangles: where they are, which body each bounds, one after another, and of which part it is.
+
+    The triangles that hang together by their edges are a body where an even number of them meets at every edge. Those with a rim are
+    one with what closes it, looked for in their part, then in what holds that, and so on out. A shell that faces the other way than
+    the one of its mesh that it stands in is a hollow in it."""
+    skin, part = in_scene(parts)[0], np.repeat(np.arange(len(parts)), [len(p.corners) for p in parts])
+    size = np.array([np.ptp(p.corners.reshape(-1, 3) @ p.stands[:3, :3].T, 0).max() for p in parts])
+    welded, own, names = np.zeros((len(skin), 3), np.int64), np.arange(3 * len(skin)).reshape(-1, 3), 0
+    for k, q in enumerate(parts):
+        p = skin[part == k].reshape(-1, 3)
+        cell = np.floor((p - p.min(0)) / max(_WELD * size[k], 1e-300) + .3141592).astype(np.int64)
+        name = np.unique(cell @ (1 << 42, 1 << 21, 1), return_inverse=True)[1]
+        welded[part == k], names = names + name.reshape(-1, 3), names + int(name.max()) + 1
+        if q.node.mesh is not None and q.node.mesh[1].size == len(p):
+            own[part == k] = np.flatnonzero(part == k)[0] * 3 + q.node.mesh[1].reshape(-1, 3)
+    # What is closed by its mesh's own numbers is a body, wherever others touch it.
+    body, odd = _hanging(own)
+    whole = ~np.isin(body, body[odd // 3])
+    at = np.where(whole[:, None], names + own, welded)
+    real = (at != np.roll(at, 1, 1)).all(1)
+    skin, part, at = skin[real], part[real], at[real]
+    if not len(skin):
+        _refuse("ROWS_ON_INVALID", f"Rows.inside({thing!r}): it has no inside as it stands at this line.")
+    body, odd = _hanging(at)
+    rim, of = np.stack([skin[odd // 3, odd % 3], skin[odd // 3, (odd % 3 + 1) % 3]], 1), odd // 3
+
+    def capped(rims):
+        """A face for each of the edges, all to one point, shuts what is said to be shut, as one body."""
+        nonlocal skin, part, body
+        name = np.full(len(rims), body[of[rims]].min())
+        skin = np.concatenate([skin, np.concatenate([rim[rims], np.broadcast_to(rim[rims].mean((0, 1)), (len(rims), 1, 3))], 1)])
+        part, body = np.r_[part, part[of[rims]]], np.r_[_renamed(body, body[of[rims]], name), name]
+
+    levels = [[(k,) for k in range(len(parts))]] + [[p.under[:n] for p in parts] for n in range(max(len(p.under) for p in parts), -1, -1)]
+    for n, level in enumerate(levels):
+        names = list(dict.fromkeys(level))
+        held = np.array([names.index(name) for name in level])
+        for k in np.unique(held[part[of]]):
+            mine = np.flatnonzero(held[part[of]] == k)
+            group, shut = _sewn(rim[mine], body[of[mine]], 10 * _WELD * size[part[of[mine]]].max())
+            body = _renamed(body, body[of[mine]], group)
+            if n == 0 and _said(parts[k].node):
+                for b in np.unique(group[~shut]):
+                    capped(mine[group == b])
+                shut[:] = True
+            rim, of = np.delete(rim, mine[shut], 0), np.delete(of, mine[shut])
+        together = [id(p.node.skin) if n == 0 and p.node.skin is not None and p.node.skin.closed else 0 for p in parts]
+        for k in dict.fromkeys(together):  # the parts of one mesh, said to be shut as a whole
+            if k and len(mine := np.flatnonzero(np.array(together)[part[of]] == k)):
+                capped(mine)
+                rim, of = np.delete(rim, mine, 0), np.delete(of, mine)
+    if len(of):
+        where, node = ", ".join(f"{c:.4g}" for c in rim[0].mean(0)), parts[part[of[0]]].node
+        _refuse("ROWS_ON_INVALID", f"Rows.inside({thing!r}): it is not closed, so it has no inside: its {node.type_name} has a rim, or a wall that ends on another, at ({where}).",
+                "Close its rims, name the parts of it that are closed, or say `closed = True` of a part whose holes count as shut.")
+    body = _hollowed(parts, skin, body, part)
+    order = np.argsort(body, kind="stable")
+    return skin[order], np.unique(body[order], return_inverse=True)[1].reshape(-1), part[order]
+
+
+def _said(node: Surface) -> bool:
+    """Whether it is known to bound a body, whatever holes its triangles leave: the author says so, or it is a tube with round ends,
+    whose very tips are left out."""
+    return node.alone() or node.mesh is None and node.shuts
+
+
+def _hanging(at: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Of triangles by the names of their corners the least one that each hangs together with by edges, and the edges, three to a
+    triangle, along which an odd number of them meets."""
+    on = np.roll(at, -1, 1)
+    key = (np.minimum(at, on) * (int(at.max()) + 1) + np.maximum(at, on)).ravel()
+    order = np.argsort(key, kind="stable")
+    key = key[order]
+    same, begins = np.flatnonzero(key[1:] == key[:-1]), np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+    return _groups(len(at), order[same] // 3, order[same + 1] // 3), np.sort(order[begins[np.diff(np.r_[begins, len(order)]) % 2 == 1]])
+
+
+def _groups(n: int, a, b) -> np.ndarray:
+    """Of n things the least one of those that each hangs together with, where a[k] and b[k] do."""
+    of = np.arange(n)
+    while True:
+        x, y = of[a], of[b]
+        if (x == y).all():
+            return of
+        np.minimum.at(of, np.maximum(x, y), np.minimum(x, y))
+        while (of[of] != of).any():
+            of = of[of]
+
+
+def _renamed(body: np.ndarray, old: np.ndarray, new: np.ndarray) -> np.ndarray:
+    old, first = np.unique(old, return_index=True)
+    k = np.minimum(np.searchsorted(old, body), len(old) - 1)
+    return np.where(old[k] == body, new[first][k], body)
+
+
+def _sewn(rim: np.ndarray, body: np.ndarray, near: float) -> tuple[np.ndarray, np.ndarray]:
+    """Of rims, edges as two places each, of bodies: which body each is one with, where rims lie on each other and all of them are shut
+    so, else its own; and whether it is shut."""
+    n, p = len(rim), rim.transpose(1, 0, 2).reshape(-1, 3)
+    at = np.arange(2 * n)
+    for by in np.ndindex(2, 2, 2):  # wherever two places so near lie, no border runs between them on one of these grids
+        cell = np.unique(np.floor((p - p.min(0)) / near + .3141592 + np.array(by) / 2).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
+        order = np.argsort(cell, kind="stable")
+        same = np.flatnonzero(np.diff(cell[order]) == 0)
+        at = _groups(2 * n, np.r_[np.arange(2 * n), order[same]], np.r_[at, order[same + 1]])
+    a, b, of = at[:n], at[n:], np.arange(n)
+
+    def alone():
+        key = np.minimum(a, b) * 2 * n + np.maximum(a, b)
+        _, name, often = np.unique(key, return_inverse=True, return_counts=True)
+        return name.reshape(-1), (often[name.reshape(-1)] % 2 == 1) & (a != b)
+
+    name, odd = alone()
+    lone, corners = np.flatnonzero(odd), np.unique(np.r_[a[odd], b[odd]])
+    if 0 < len(lone) * len(corners) < 1 << 26:  # a long edge may lie along several short ones
+        e, q = p[b[lone]] - p[a[lone]], p[corners]
+        pieces = [(np.arange(len(lone)), np.zeros(len(lone)), a[lone]), (np.arange(len(lone)), np.ones(len(lone)), b[lone])]
+        for some in np.array_split(np.arange(len(lone)), len(lone) * len(corners) // (1 << 21) + 1):
+            long = np.maximum((e[some] ** 2).sum(1), 1e-300)[:, None]
+            d = q[None] - p[a[lone[some]]][:, None]
+            along = (d * e[some][:, None]).sum(2) / long
+            k, c = np.nonzero((np.linalg.norm(d - along[..., None] * e[some][:, None], axis=2) < near) & (np.minimum(along, 1 - along) * np.sqrt(long) > near))
+            pieces.append((some[k], along[k, c], corners[c]))
+        k, along, c = (np.concatenate(x) for x in zip(*pieces, strict=True))
+        order = np.lexsort((along, k))
+        k, c = k[order], c[order]
+        next_ = np.flatnonzero(k[1:] == k[:-1])
+        a, b, of = np.r_[a[~odd], c[next_]], np.r_[b[~odd], c[next_ + 1]], np.r_[of[~odd], lone[k[next_]]]
+        name, odd = alone()
+    order = np.argsort(name, kind="stable")
+    same = np.flatnonzero(np.diff(name[order]) == 0)
+    first, index = np.unique(body, return_inverse=True)
+    index = index.reshape(-1)
+    group = _groups(len(first), index[of[order[same]]], index[of[order[same + 1]]])
+    open_ = np.zeros(len(first), bool)
+    open_[group[index[of[odd]]]] = True
+    shut = ~open_[group[index]]
+    return np.where(shut, first[group[index]], body), shut
+
+
+def _hollowed(parts: list[_Part], skin: np.ndarray, body: np.ndarray, part: np.ndarray) -> np.ndarray:
+    """Bodies, those of one mesh that face the other way than its largest being hollows of what they stand in."""
+    scope = {}
+    of = np.array([scope.setdefault(id(p.node.skin) if p.node.skin is not None and not p.node.skin.turns else -1 - k, k) for k, p in enumerate(parts)])
+    names, first, at = np.unique(body, return_index=True, return_inverse=True)
+    at, out = at.reshape(-1), np.arange(len(names))
+    home = of[part[first]]
+    home[at[of[part] != home[at]]] = -1  # of several meshes
+    if len(np.unique(home[home >= 0])) == (home >= 0).sum():
+        return body
+    q = skin - skin.mean((0, 1))
+    middle = np.stack([np.bincount(at, q[:, 0, k]) for k in range(3)], 1) / np.bincount(at)[:, None]
+    q = q - middle[at][:, None]
+    side = np.array([np.sign(np.linalg.det(p.stands[:3, :3])) for p in parts])
+    volume = np.bincount(at, (q[:, 0] * np.cross(q[:, 1], q[:, 2])).sum(1) * side[part])
+    order = np.lexsort((-abs(volume), home))
+    largest = order[np.searchsorted(home[order], home)]
+    turned = np.flatnonzero((home >= 0) & (volume * volume[largest] < 0))
+    if len(turned):
+        p = skin[first[turned]].mean(1) @ _WAYS.T
+        i, to, x = _Walls(skin, at, len(names)).through(p)
+        pairs, often = np.unique((i * len(names) + at[to])[x > p[i, 0]], return_counts=True)
+        i, b = np.divmod(pairs[often % 2 == 1], len(names))
+        i, b = (v[(home[b] == home[turned[i]]) & ~np.isin(b, turned)] for v in (i, b))
+        order = np.lexsort((abs(volume[b]), i))
+        i, k = np.unique(i[order], return_index=True)
+        out[turned[i]] = b[order][k]
+    return names[out][at]
+
+
+class _Boxes:
+    """Boxes on planes, by cells: which of them a place on a plane may lie in."""
+
+    def __init__(self, low, high, plane, planes: int):
+        self.low, self.high = np.full((planes, 2), np.inf), np.full((planes, 2), -np.inf)
+        np.minimum.at(self.low, plane, low), np.maximum.at(self.high, plane, high)
+        self.across = np.clip(2 * np.sqrt(np.bincount(plane, minlength=planes)).astype(int), 1, 512)
+        self.size, ends = np.maximum(self.high - self.low, 1e-300) / self.across[:, None], np.cumsum(self.across ** 2)
+        self.begins = ends - self.across ** 2
+        first, last = self._cell(low, plane), self._cell(high, plane)
+        wide = last - first + 1
+        many = wide.prod(1)
+        box = np.repeat(np.arange(len(low)), many)
+        k = np.arange(len(box)) - np.repeat(np.cumsum(many) - many, many)
+        cell = self.begins[plane[box]] + (first[box, 0] + k // wide[box, 1]) * self.across[plane[box]] + first[box, 1] + k % wide[box, 1]
+        self.box, self.ends = box[np.argsort(cell, kind="stable")], np.r_[0, np.cumsum(np.bincount(cell, minlength=ends[-1]))]
+
+    def _cell(self, p, plane) -> np.ndarray:
+        return np.clip(((p - self.low[plane]) / self.size[plane]).astype(int), 0, self.across[plane][:, None] - 1)
+
+    def over(self, p, plane) -> tuple:
+        """Pairs: which place, which box."""
+        mine = np.flatnonzero(((p >= self.low[plane]) & (p <= self.high[plane])).all(1))
+        x, y = self._cell(p[mine], plane[mine]).T
+        cell = self.begins[plane[mine]] + x * self.across[plane[mine]] + y
+        a, many = self.ends[cell], self.ends[cell + 1] - self.ends[cell]
+        return np.repeat(mine, many), self.box[np.arange(many.sum()) + np.repeat(a - np.cumsum(many) + many, many)]
+
+
+class _Walls:
+    """Skins, by the lines along the first of _WAYS that go through them; places are as they lie along the three."""
+
+    def __init__(self, skin: np.ndarray, body: np.ndarray, bodies: int):
+        self.skin = skin @ _WAYS.T
+        self.triangles = _Boxes(self.skin[:, :, 1:].min(1), self.skin[:, :, 1:].max(1), body, bodies)
+        self.around = _Boxes(self.triangles.low, self.triangles.high, np.zeros(bodies, int), 1)
+        a, b = self.skin[:, :, 1:], np.roll(self.skin[:, :, 1:], -1, 1)
+        e = (b - a) * np.where(_turning(a[:, 0], a[:, 1], a[:, 2]) < 0, -1, 1)[:, None, None]
+        # Of each side of a triangle the three numbers that say on which side of it a place is: above 0 within, all three.
+        self.sides = np.stack([-e[..., 1], e[..., 0], e[..., 1] * a[..., 0] - e[..., 0] * a[..., 1]], 2)
+
+    def through(self, p: np.ndarray) -> tuple:
+        """Pairs: which place's line goes through which triangle; and where along it."""
+        i, body = self.around.over(p[:, 1:], np.zeros(len(p), int))
+        k, t = self.triangles.over(p[i, 1:], body)
+        i = i[k]
+        shares = []  # of the corner opposite to each side
+        for j in range(3):
+            e = self.sides[t, j]
+            share = e[:, 0] * p[i, 1] + e[:, 1] * p[i, 2] + e[:, 2]
+            hit = share > 0
+            i, t, shares = i[hit], t[hit], [v[hit] for v in (*shares, share)]
+        return i, t, (shares[1] * self.skin[t, 0, 0] + shares[2] * self.skin[t, 1, 0] + shares[0] * self.skin[t, 2, 0]) / sum(shares)
 
 
 def _cofactors(M) -> tuple:
@@ -325,21 +680,21 @@ class _Apart:
         return free
 
 
-def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, where, seed: int) -> _Dealt:
-    deal = _Deal(parts, seed)
+def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, where, deal: _Deal | _Fill) -> _Dealt:
+    who, filled = ("Rows.on", None) if isinstance(deal, _Deal) else ("Rows.inside", deal)
     if not deal.area > 0:
-        _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}): it has no area as it stands at this line.")
+        _refuse("ROWS_ON_INVALID", f"{who}({thing!r}): it has no {'area' if filled is None else 'inside'} as it stands at this line.")
     apart, got, tried = None if gap is None else _Apart(gap), [], 0
     have = 0
     while count is None or have < count:
-        n = 4096 if count is None else max(1024, 2 * (count - have))
+        n = 4096 if count is None else max(1024, 2 * (count - have)) if filled is None or where or gap else count - have
         n = max(n, min(tried, 1 << 20))
         d = deal.more(n)
-        tried += n
+        tried += len(d.part)
         if where is not None:
-            d = _kept(d, _wanted(thing, parts, d, where))
+            d = _kept(d, _wanted(thing, parts, d, where, filled))
         if apart is not None:
-            d = _kept(d, apart.take(d))
+            d = _kept(d, apart.take(d if filled is None else d._replace(normal=np.zeros_like(d.normal))))  # nothing is between two of them
         got.append(d)
         have += len(d.part)
         if count is None and len(d.part) < .01 * have and tried >= 24 * have or count is not None and have < count and tried > _TRIES * max(count, 1024):
@@ -349,12 +704,12 @@ def _dealt(thing, parts: list[_Part], count: int | None, gap: float | None, wher
     out = _joined(*got)
     if count is not None and have < count or have == 0:
         why = " with ".join(w for w in ("" if where is None else "that where=", "" if gap is None else f"the gap of {gap:g}") if w) or "it"
-        _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, {'' if count is None else count}): {have} fit {why}.",
+        _refuse("ROWS_ON_INVALID", f"{who}({thing!r}, {'' if count is None else count}): {have} fit {why}.",
                 "Ask for fewer, a smaller gap=, or no count, which gives as many as fit.")
     return out if count is None else _kept(out, slice(count))
 
 
-def _nearest(points: np.ndarray, corners: np.ndarray) -> tuple:
+def nearest(points: np.ndarray, corners: np.ndarray) -> tuple:
     """Of each point the triangle (n x 3 x 3) that is nearest to it, the shares of its corners at the place there, and how far it is.
     Of several as near, by an edge or a corner, the one that faces it."""
     middle = corners.mean(1)
@@ -389,27 +744,32 @@ def _nearest(points: np.ndarray, corners: np.ndarray) -> tuple:
     return triangle, shares, far
 
 
+def _places(given, name: str, width: int, who: str) -> np.ndarray:
+    try:
+        a = np.array(given, float)
+    except (TypeError, ValueError):
+        a = np.zeros(0)
+    if a.ndim != 2 or a.shape[1] != width or not len(a) or not np.isfinite(a).all():
+        _refuse("ROWS_ON_INVALID", f"{who}({name}=...): {'points of the scene, a row of x, y, z' if width == 3 else 'places as rows of u and v'} "
+                f"for each{'' if width == 3 else ', or a function of the row, which is a column'}.")
+    return a
+
+
 def _stated(thing, parts: list[_Part], count: int | None, at, uv, seed: int) -> _Dealt:
     """Rows at places that the author has: the nearest on the thing to points of the scene, or by a surface's own u and v."""
     name, width = ("at", 3) if uv is None else ("uv", 2)
-    try:
-        given = np.array(at if uv is None else uv, float)
-    except (TypeError, ValueError):
-        given = np.zeros(0)
-    if given.ndim != 2 or given.shape[1] != width or not len(given) or not np.isfinite(given).all():
-        _refuse("ROWS_ON_INVALID", f"Rows.on({name}=...): {'points of the scene, a row of x, y, z' if uv is None else 'places as rows of u and v'} "
-                f"for each{'' if uv is None else ', or a function of the row, which is a column'}.")
+    given = _places(at if uv is None else uv, name, width, "Rows.on")
     if count not in (None, len(given)):
         _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, {count}, {name}=...): {name}= has {len(given)} places, and so many rows there are.", "Leave the count out.")
     deal = _Deal(parts, seed)
     if uv is None:
-        t, shares, _ = _nearest(given, deal.corners)
+        t, shares, _ = nearest(given, deal.corners)
     else:
         if len(parts) > 1 or parts[0].uvs is None:
             _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, uv=...): " + (f"it has {len(parts)} parts, each with a u and v of its own." if len(parts) > 1 else "it has no u and v."),
                     "Name the part that they are on." if len(parts) > 1 else "Give the places by at=points.")
         flat = np.pad(parts[0].uvs, ((0, 0), (0, 0), (0, 1)))
-        t, shares, far = _nearest(np.pad(given, ((0, 0), (0, 1))), flat)
+        t, shares, far = nearest(np.pad(given, ((0, 0), (0, 1))), flat)
         low, high = parts[0].uvs.min((0, 1)), parts[0].uvs.max((0, 1))
         # Beside a pole its triangles leave gaps in u and v; a place far from any is on no part of the surface.
         off = np.flatnonzero((far > .05 * (high - low).max()) | (np.maximum(low - given, given - high) > 1e-6 * (high - low)).any(1))
@@ -418,6 +778,21 @@ def _stated(thing, parts: list[_Part], count: int | None, at, uv, seed: int) -> 
             _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, uv=...): row {k}, at ({given[k, 0]:g}, {given[k, 1]:g}), is not on it: its u goes from "
                     f"{low[0]:g} to {high[0]:g} and its v from {low[1]:g} to {high[1]:g}.")
     return deal.laid(t, shares, deal.random.random((len(t), 5))[:, 3:])
+
+
+_WAYS = np.linalg.qr(np.array([(.3713, .5571, .7429), (.1, 1, .2), (1, .1, .3)]).T)[0].T  # the first is a line's, along no axis
+
+
+def _skin(parts: list[_Part], member: int) -> np.ndarray:
+    """The triangles of one of the thing's own, in the scene."""
+    return np.concatenate([p.corners @ p.stands[:3, :3].T + p.stands[:3, 3] for p in parts if p.member == member])
+
+
+def _within(skin: np.ndarray, at: np.ndarray) -> np.ndarray:
+    """Whether each place lies within a closed skin: how often a line from there goes through it."""
+    i, _, x = _Walls(skin, np.zeros(len(skin), int), 1).through(p := at @ _WAYS.T)
+    from_, to = (skin @ _WAYS[0]).min(), (skin @ _WAYS[0]).max()  # an open sheet holds nothing far behind it
+    return (np.bincount(i[x > p[i, 0]], minlength=len(at)) % 2 == 1) & (p[:, 0] >= from_) & (p[:, 0] <= to)
 
 
 def _below(skin: np.ndarray, at: np.ndarray, asked: str = "r.inside_by") -> np.ndarray:
@@ -437,43 +812,14 @@ def _below(skin: np.ndarray, at: np.ndarray, asked: str = "r.inside_by") -> np.n
 
 
 def _inside(parts: list[_Part], d: _Dealt, far: bool = False) -> np.ndarray:
-    """Whether each place lies within another of the thing's own: how often a line from there goes through its skin. `far`: how
-    far below that it lies, below the furthest of several, and 0 outside."""
-    way = np.linalg.qr(np.array([(.3713, .5571, .7429), (.1, 1, .2), (1, .1, .3)]).T)[0].T  # its first is the line's, along no axis
-    at = d.place @ way.T
-    member, through = np.array([p.member for p in parts])[d.part], np.zeros(len(at), float if far else bool)
+    """Whether each place lies within another of the thing's own. `far`: how far below its skin, below the furthest of several,
+    and 0 outside."""
+    member, through = np.array([p.member for p in parts])[d.part], np.zeros(len(d.part), float if far else bool)
     for m in sorted({p.member for p in parts}):
-        mine = np.flatnonzero(member != m)
-        q = np.concatenate([(p.corners @ p.stands[:3, :3].T + p.stands[:3, 3]) @ way.T for p in parts if p.member == m])
-        low, high = q.min((0, 1)), q.max((0, 1))
-        mine = mine[((at[mine] >= low) & (at[mine] <= high)).all(1)]
-        if not len(mine):
-            continue
-        n = max(1, min(256, int(math.sqrt(len(q)))))  # cells across the line, each with the triangles over it
-        size = np.maximum(high[1:] - low[1:], 1e-300) / n
-        cell = lambda p: np.clip(((p - low[1:]) / size).astype(int), 0, n - 1)  # noqa: E731
-        first, last = cell(q[:, :, 1:].min(1)), cell(q[:, :, 1:].max(1))
-        wide = last - first + 1
-        many = wide.prod(1)
-        t = np.repeat(np.arange(len(q)), many)
-        k = np.arange(len(t)) - np.repeat(np.cumsum(many) - many, many)
-        key = (first[t, 0] + k // wide[t, 1]) * n + first[t, 1] + k % wide[t, 1]
-        order = np.argsort(key, kind="stable")
-        t, key = t[order], key[order]
-        own = cell(at[mine, 1:]) @ (n, 1)
-        a, b = np.searchsorted(key, own, "left"), np.searchsorted(key, own, "right")
-        i = np.repeat(np.arange(len(mine)), b - a)
-        t = t[np.arange(len(i)) - np.repeat(np.cumsum(b - a) - (b - a), b - a) + np.repeat(a, b - a)]
-        p, c = at[mine[i]], q[t]
-        side = np.stack([_turning(c[:, j, 1:], c[:, (j + 1) % 3, 1:], p[:, 1:]) for j in range(3)], 1)  # the shares of the corner opposite
-        hit = (side > 0).all(1) | (side < 0).all(1)
-        whole = np.where(hit, side.sum(1), 1)
-        beyond = hit & ((side[:, 1] * c[:, 0, 0] + side[:, 2] * c[:, 1, 0] + side[:, 0] * c[:, 2, 0]) / whole > p[:, 0])
-        within = np.bincount(i[beyond], minlength=len(mine)) % 2 == 1
-        if not far:
-            through[mine] |= within
-        elif len(mine := mine[within]):
-            through[mine] = np.maximum(through[mine], _below(q, at[mine]))
+        mine, skin = np.flatnonzero(member != m), _skin(parts, m)
+        mine = mine[_within(skin, d.place[mine])]
+        if len(mine):
+            through[mine] = np.maximum(through[mine], _below(skin, d.place[mine])) if far else True
     return through
 
 
@@ -488,6 +834,8 @@ class _Live(Exception):
 
 class _Still:
     """A row as it stands at that line, before there is a table: its columns stand for `params`, an array each."""
+
+    _filled: _Fill | None = None
 
     def __init__(self, thing, parts: list[_Part], d: _Dealt, columns: dict, seed: int | None):
         self._thing, self._parts, self._d, self._columns, self._seed = thing, parts, d, columns, seed
@@ -519,6 +867,8 @@ class _Still:
             if len(a) != len(self._d.part) or kind != "number":
                 raise _Live
             return self._put(name, a)
+        if name == "depth" and self._filled is not None:
+            return self._put(name, self._filled.depth(self._d))
         if name == "inside" and self._seed is None:
             return self._put(name, _inside(self._parts, self._d)) > .5
         if name == "inside_by" and self._seed is None:
@@ -529,6 +879,20 @@ class _Still:
 
     def _none(self, name: str):
         raise _Live
+
+    @property
+    def image(self):
+        """`Row.image`."""
+        return self._image if "image" in self._making or "image" not in {*self._columns, *self._arrays} else self.__getattr__("image")
+
+    def _image(self, picture, *, alpha: bool = False):
+        if "uv" not in self._arrays:
+            return self._none("uv")
+        made = self.__dict__.setdefault("_pictures", {})
+        if id(picture) not in made:
+            made[id(picture)] = picture, _seen(picture, self._parts, self._d.part, _squared(self._parts, self._d, self._arrays["uv"]))
+        got = made[id(picture)][1]
+        return self._put(f" alpha {id(picture)}", got[:, 3:]) if alpha else LiveColor(self._put(f" image {id(picture)}", encoded(got[:, :3])))
 
     def random(self, name: str = ""):
         return self._put(f" {name}", chances(len(self._d.part), self._seed, name))
@@ -548,7 +912,8 @@ class _Candidate(_Still):
     """What `where=` is asked with: one that is not chosen yet."""
 
     def _none(self, name: str):
-        _refuse("ROWS_ON_INVALID", f"Rows.on(..., where=...): a row that is not chosen yet has {', '.join([*self._arrays, 'inside', 'inside_by'])}, and no {name!r}.")
+        _refuse("ROWS_ON_INVALID", f"Rows.{'on' if self._filled is None else 'inside'}(..., where=...): a row that is not chosen yet has "
+                f"{', '.join([*self._arrays, *(('inside', 'inside_by') if self._filled is None else ('depth',))])}, and no {name!r}.")
 
     def random(self, name: str = ""):
         _refuse("ROWS_ON_INVALID", "Rows.on(..., where=...): a row that is not chosen yet has no random numbers but r.chance, as no row has a number yet.",
@@ -557,13 +922,19 @@ class _Candidate(_Still):
     row = number = count = property(lambda self: self._none("number"))
 
 
-def _wanted(thing, parts: list[_Part], d: _Dealt, where) -> np.ndarray:
+def _wanted(thing, parts: list[_Part], d: _Dealt, where, filled: _Fill | None = None) -> np.ndarray:
     """Whom `where` leaves."""
+    if not len(d.part):
+        return np.zeros(0, bool)
     asked = _Candidate(thing, parts, d, {}, None)
+    if filled is not None:
+        asked._filled = filled
+        del asked._arrays["normal"]
     names = asked._arrays
-    if len(parts) == 1 and parts[0].numbers is not None:  # a simulation's
+    if filled is None and len(parts) == 1 and parts[0].numbers is not None:  # a simulation's
         at = np.einsum("ni,nij->nj", d.shares, parts[0].numbers[d.triangle])
         names |= {n: at[:, i: i + 1] for i, n in enumerate(parts[0].node.shape.names)}
+        names |= {"value": names[k]} if (k := parts[0].node.shape_value) in parts[0].node.shape.names else {}
     share = where(asked)
     if isinstance(share, (tuple, list, np.ndarray)):
         _refuse("ROWS_ON_INVALID", "Rows.on(..., where=...): one condition for a row, or a share from 0 to 1; two conditions are (a) & (b), or P.expr.where(a, b, 0).")
@@ -576,15 +947,45 @@ def _wanted(thing, parts: list[_Part], d: _Dealt, where) -> np.ndarray:
     return got[:, 0] > np.modf(d.chance[:, 0] * 7919.0)[0]
 
 
+def _squared(parts: list[_Part], d: _Dealt, uv: np.ndarray | None) -> np.ndarray | None:
+    """`uv` on the square from 0 to 1 that a picture fills: a formula's run over a domain of their own."""
+    if uv is None:
+        return None
+    out = uv.copy()
+    for k, p in enumerate(parts):
+        if p.node.mesh is None:
+            (u0, u1), (v0, v1) = p.node.u_range, p.node.v_range
+            out[d.part == k] = (uv[d.part == k] - (u0, v0)) / ((u1 - u0) or 1, (v1 - v0) or 1)
+    return out
+
+
+def _seen(picture, parts: list[_Part], part: np.ndarray, uv: np.ndarray) -> np.ndarray:
+    """What a picture shows at places on that square, laid on each part as it would lie on it."""
+    out = np.zeros((len(uv), 4))
+    for closes in dict.fromkeys(p.closes for p in parts):
+        mine = np.array([p.closes == closes for p in parts])[part]
+        out[mine] = picture_at(picture, uv[mine], "r.image", closes)
+    return out
+
+
 def _of_parts(parts: list[_Part], d: _Dealt) -> dict:
     """Which of a group's things each lies on, and where in the own space of the surface there."""
-    return {"part": np.array([p.member for p in parts], float)[d.part][:, None], "own": _own_places(parts, d.part, d.triangle, d.shares)}
+    if len(d.part) and d.triangle[0] < 0:  # within them
+        own = np.zeros((len(d.part), 3))
+        for k, p in enumerate(parts):
+            mine = d.part == k
+            own[mine] = (d.place[mine] - p.stands[:3, 3]) @ np.linalg.inv(p.stands[:3, :3]).T
+    else:
+        own = _own_places(parts, d.part, d.triangle, d.shares)
+    return {"part": np.array([p.member for p in parts], float)[d.part][:, None], "own": own}
 
 
 def _laid(parts: list[_Part], d: _Dealt) -> tuple[dict, dict]:
     """What lies on the thing at each place: `uv`, `value` and `color`, sRGB. And why what is not there is not, by name."""
     first = np.cumsum([0] + [len(p.corners) for p in parts])
     out, why = {}, {}
+    if len(d.part) and d.triangle[0] < 0:
+        return out, {n: "that is said of what lies on a thing, by Rows.on, and these are inside it" for n in ("uv", "value", "color", "inside", "inside_by")}
     for name in ("uvs", "values", "colors"):
         without = [p for p in parts if getattr(p, name) is None]
         if without:
@@ -596,11 +997,13 @@ def _laid(parts: list[_Part], d: _Dealt) -> tuple[dict, dict]:
             for k, p in enumerate(parts):
                 of = getattr(p, name)
                 if of is not None and (mine := d.part == k).any():
-                    a[mine] = np.einsum("ni,nij->nj", d.shares[mine], of.reshape(-1, 3, width)[d.triangle[mine] - first[k]])
+                    t = d.triangle[mine] - first[k]
+                    a[mine] = np.einsum("ni,nij->nj", d.shares[mine], of.reshape(-1, 3, width)[t])
+                    if name == "colors" and p.lay is not None and (seen := seen_at(p.worn.paint, np.einsum("ni,nij->nj", d.shares[mine], p.lay[t]))) is not None:
+                        a[mine] *= seen[:, :3]
             out[name] = a
     if "colors" in out:
-        c = np.maximum(out["colors"], 0)
-        out["colors"] = np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)
+        out["colors"] = encoded(out["colors"])
     return {{"uvs": "uv", "values": "value", "colors": "color"}[n]: a for n, a in out.items()}, why
 
 
@@ -703,28 +1106,38 @@ class OnRows(Rows):
     _rates = {"its speed": "its place"}
     _straight: tuple = ()  # the parts by samples that go straight from one moment to the next, beside others that don't
 
-    def __init__(self, thing, count, *, gap, where, at, up, along, offset, side, seed, source, unit, columns: dict):
-        self._thing, self._seed = repr(thing), seed
-        uv = columns.pop("uv") if "uv" in columns and not callable(columns["uv"]) else None
+    def __init__(self, thing, count, *, gap, where, at, up, along, offset, side, seed, source, unit, columns: dict, within: bool = False):
+        self._thing, self._seed, self._who = repr(thing), seed, "Rows.inside" if within else "Rows.on"
+        uv = columns.pop("uv") if not within and "uv" in columns and not callable(columns["uv"]) else None
         self._up, self._along, self._offset, self._side, self._stated = up, along, offset, _seen_from(side), set(columns)
-        parts = self._parts = _parts(thing)
+        parts = self._parts = parts_of(thing, f"{self._who}({thing!r})")
+        filled = None
+        if within:
+            parts = self._parts = _whole(thing, parts)
+            filled = _Fill(thing, parts, seed)
         if at is not None or uv is not None:
             if at is not None and uv is not None or gap is not None or where is not None:
-                _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}): the places are given by {'at=' if uv is None else 'uv='}, so nothing is left for "
+                _refuse("ROWS_ON_INVALID", f"{self._who}({thing!r}): the places are given by {'at=' if uv is None else 'uv='}, so nothing is left for "
                         f"{'at=' if at is not None and uv is not None else 'gap=' if gap is not None else 'where='}.")
-            d = _stated(thing, parts, count, at, uv, seed)
+            d = _stated(thing, parts, count, at, uv, seed) if filled is None else filled.stated(count, at)
         else:
-            d = _dealt(thing, parts, count, gap, where, seed)
+            d = _dealt(thing, parts, count, gap, where, filled or _Deal(parts, seed))
             for name, v in columns.items() if count is None else ():
                 if not callable(v) and np.ndim(v) and len(v) > 4 and len(v) != len(d.part):
-                    _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, gap={gap:g}, {name}=...): {name}= has {len(v)} values, and a gap alone gives as "
+                    _refuse("ROWS_ON_INVALID", f"{self._who}({thing!r}, gap={gap:g}, {name}=...): {name}= has {len(v)} values, and a gap alone gives as "
                             f"many rows as fit, here {len(d.part)}.", f"Say the count too, or give {name}= as a function of the row: "
                             f'{name}=lambda r: r.random("{name}").')
-        self.lies_on, self.stood = tuple(p.node for p in parts), d.place
+        self.lies_on, self.stood, self._on_part = tuple(p.node for p in parts), d.place, d.part
         (ours, self._lacks), first = _laid(parts, d), np.cumsum([0] + [len(p.corners) for p in parts])
+        # A formula is worked out at the very u and v that are asked for, a mesh has those of the place on its triangle.
+        self._pictures, self._uv = {}, _squared(parts, d, np.asarray(uv, float) if uv is not None and parts[0].formula else ours.get("uv"))
         ours |= _of_parts(parts, d)
         ours = {n: a[:, 0] if a.shape[1] == 1 else a for n, a in ours.items()}
         ours["chance"] = d.chance[:, 0]
+        if filled is not None and builder.compiled("body_depth") is not None:
+            ours["depth"] = filled.depth(d)
+        elif filled is not None:
+            self._lacks["depth"] = "the SDK's compiled part works it out, and this tree has none that fits (build the release preset)"
         if uv is not None:
             ours["uv"] = uv = np.asarray(uv, float)
         # In the space of its part: where it is, the normal, and a way that lies across, by which its turn about its own up holds.
@@ -738,7 +1151,7 @@ class OnRows(Rows):
             way, self._along = combed, None
         for k, p in enumerate(parts):
             mine = d.part == k
-            normals[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.normals[d.triangle[mine] - first[k]])
+            normals[mine] = np.einsum("ni,nij->nj", d.shares[mine], p.normals[d.triangle[mine] - first[k]]) if filled is None else d.normal[mine] @ p.stands[:3, :3]
             ways[mine] = way[mine] @ np.linalg.inv(p.stands[:3, :3]).T
         long = np.linalg.norm(normals, axis=1, keepdims=True)
         normals /= np.where(long > 0, long, 1)
@@ -789,6 +1202,9 @@ class OnRows(Rows):
                     if name.isidentifier() and name not in (*_OURS, *_GIVEN, *self._stated):
                         carried[name] = np.zeros((count, len(d.part), 1), np.float32)
                         carried[name][:, mine] = values[..., i: i + 1]
+                if len(parts) == 1 and node.shape_value in node.shape.names and "value" not in self._stated:  # the number that it is coloured by
+                    i = node.shape.names.index(node.shape_value)
+                    carried["value"] = values[..., i: i + 1].astype(np.float32)
         out = {"its place": place, "its normal": normal, "its way": way, **({} if speed is None else {"its speed": speed}), **carried}
         if speed is not None and straight:
             self._straight, out["its place straight"] = tuple(straight), place
@@ -821,12 +1237,24 @@ class OnRows(Rows):
 
     def _column(self, name: str) -> tuple[str, int]:
         if name in self._lacks and name not in self._making and name not in self._stated and all(c.name != name for c in self.table.columns):
-            _refuse("ROWS_ON_INVALID", f"r.{name} of Rows.on({self._thing}): {self._lacks[name]}.",
+            _refuse("ROWS_ON_INVALID", f"r.{name} of {self._who}({self._thing}): {self._lacks[name]}.", None if self._who != "Rows.on" else
                     "Give the mesh its uvs=, a pair for each vertex." if name == "uv" else "Give the mesh its values=, a number for each vertex, and a color=.")
         return super()._column(name)
 
     def _word(self, name: str) -> str:
         return name.removesuffix(" on it")
+
+    def _pictured(self, picture, alpha: bool) -> str:
+        """The column of a picture's colours at the rows' u and v, or of how opaque it is there, made where it is first read."""
+        if self._uv is None:
+            _refuse("ROWS_ON_INVALID", f"r.image(...) of {self._who}({self._thing}): {self._lacks['uv']}.")
+        if id(picture) not in self._pictures:
+            self._pictures[id(picture)] = len(self._pictures), picture
+            got = _seen(picture, self._parts, self._on_part, self._uv)
+            k = self._pictures[id(picture)][0]
+            self.table.constant(f"image {k}", encoded(got[:, :3]), "color")
+            self.table.constant(f"image {k} alpha", got[:, 3:], "number")
+        return f"image {self._pictures[id(picture)][0]}{' alpha' if alpha else ''}"
 
     def _read(self, name: str) -> tuple:
         kind, width = self._column(name)
@@ -909,6 +1337,15 @@ class OnRows(Rows):
         return _by_part(part, list(range(len(grown))), grown) ** (1 / 3)
 
 
+def _whole(thing, parts: list[_Part]) -> list[_Part]:
+    """The parts as bodies that keep their form; one that doesn't is refused."""
+    for p in parts:
+        if p.node.shape is not None or p.node.mesh is None and any(_follows(X.lift(c)) for c in p.node.components[:3]):
+            _refuse("NOT_DRAWN_YET", f"Rows.inside({thing!r}): the form of its {p.node.type_name} changes by itself as the film plays, and what is inside a "
+                    "thing goes along only with one that is moved, turned, grown or bent yet.", "Rows.on lies on the skin of such a thing and stays there.")
+    return [p._replace(keeps=True) for p in parts]
+
+
 def _follows(e: X.Expr) -> bool:
     """Whether it reads the time, or what a node or a table has."""
     seen, stack = set(), [e]
@@ -958,6 +1395,9 @@ def _combed(thing, parts: list[_Part], d: _Dealt, first, along, columns: dict, s
     if along not in ("u", "v"):
         _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, along={along!r}): a direction, 'u' or 'v', along which the surface's own u or v grows, or a "
                 "function of the row.")
+    if len(d.part) and d.triangle[0] < 0:
+        _refuse("ROWS_ON_INVALID", f"Rows.inside({thing!r}, along={along!r}): u and v are of what lies on a thing, by Rows.on, and these are inside it.",
+                "Give a direction, along=P.IN, or a function of the row.")
     if any(p.uvs is None for p in parts):
         _refuse("ROWS_ON_INVALID", f"Rows.on({thing!r}, along={along!r}): it has no u and v.", "Give a direction, along=P.IN, or the mesh its uvs=.")
     out = np.zeros((len(d.part), 3))
@@ -1014,11 +1454,11 @@ def stand(compiler) -> None:
             continue
         seen.add(id(n))
         stack.extend((*n.children, *n.named()))
-        if isinstance(n, Copies) and n.lies_on:
+        if getattr(n, "lies_on", None):
             _undo(n)
 
 
-def _undo(node: Copies) -> None:
+def _undo(node) -> None:
     """Has `node` undo what holds it."""
     for c in node.clips():
         if c.prop.name in PLACING:
@@ -1038,21 +1478,36 @@ def _undo(node: Copies) -> None:
 
 
 def on(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, offset=0.0, side=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
+    if columns.get("uv", 0) is None:
+        del columns["uv"]
+    count, gap = _asked("on", thing, count, gap, where, at if callable(columns.get("uv", len)) else 0)
+    return OnRows(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=offset, side=side, seed=int(seed), source=source, unit=unit, columns=columns)
+
+
+def inside(thing, count=None, *, gap=None, where=None, at=None, up=None, along=None, seed: int = 0, source=None, unit=None, **columns) -> OnRows:
+    for name in ("offset", "side", "uv"):
+        if name in columns and not (name == "uv" and callable(columns[name])):
+            raise TypeError(f"Rows.inside({name}=...): that is said of rows on a surface, Rows.on")
+    count, gap = _asked("inside", thing, count, gap, where, at)
+    return OnRows(thing, count, gap=gap, where=where, at=at, up=up, along=along, offset=0.0, side=None, seed=int(seed), source=source, unit=unit, columns=columns,
+                  within=True)
+
+
+def _asked(word: str, thing, count, gap, where, at) -> tuple[int | None, float | None]:
     from palladion.mobject.handle import Mobject
 
+    who, places = f"Rows.{word}", "at=points or uv=pairs" if word == "on" else "at=points"
     if not isinstance(thing, Mobject):
-        raise TypeError(f"Rows.on({thing!r}): a thing of the 3D scene for the rows to lie on: a solid, a mesh, a model, a group")
-    if count is None and gap is None and at is None and callable(columns.get("uv", len)):
-        raise TypeError("Rows.on(thing): say how many, Rows.on(thing, 400), or how near two may come, gap=.1, which gives as many as fit, or "
-                        "which places, at=points or uv=pairs")
+        raise TypeError(f"{who}({thing!r}): a thing of the 3D scene for the rows to {'lie on' if word == 'on' else 'be in'}: a solid, a mesh, a model, a group")
+    if count is None and gap is None and at is None:
+        raise TypeError(f"{who}(thing): say how many, {who}(thing, 400), or how near two may come, gap=.1, which gives as many as fit, or which places, {places}")
     if count is not None and (isinstance(count, bool) or int(count) != count or count < 1):
-        raise ValueError(f"Rows.on(thing, {count!r}): how many, a whole number of at least 1")
+        raise ValueError(f"{who}(thing, {count!r}): how many, a whole number of at least 1")
     if gap is not None and not (isinstance(gap, (int, float, np.floating)) and 0 < gap < math.inf):
-        raise ValueError(f"Rows.on(gap={gap!r}): how near two may come, a number above 0")
+        raise ValueError(f"{who}(gap={gap!r}): how near two may come, a number above 0")
     if where is not None and not callable(where):
-        raise TypeError("Rows.on(where=...): a function of a row that gives a condition or a share, where=lambda r: r.normal[2] > .8")
-    return OnRows(thing, None if count is None else int(count), gap=None if gap is None else float(gap), where=where, at=at, up=up, along=along,
-                  offset=offset, side=side, seed=int(seed), source=source, unit=unit, columns=columns)
+        raise TypeError(f"{who}(where=...): a function of a row that gives a condition or a share, where=lambda r: r.{'normal[2] > .8' if word == 'on' else 'depth > .1'}")
+    return None if count is None else int(count), None if gap is None else float(gap)
 
 
-__all__ = ["OnRows", "on", "stand"]
+__all__ = ["OnRows", "inside", "on", "stand"]

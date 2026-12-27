@@ -21,7 +21,7 @@ struct Chunk {
 [[vk::push_constant]] ConstantBuffer<Chunk> gPush;
 
 // kernels.h kFold; frame_data.h Record, in words.
-static const uint kFold = 32768u, kRecord = 24, kUv = 18, kFirst = 19, kMain = 21, kPatches = 23;
+static const uint kFold = 32768u, kRecord = 26, kUv = 18, kFirst = 19, kMain = 21, kPatches = 23;
 // abi.h's job.
 static const uint kJobCount = 0, kJobU0 = 4, kJobU1 = 5, kJobV0 = 6, kJobV1 = 7, kJobOutA = 10, kJobOutF = 12, kJobOutI = 13, kJobPlaces = 15;
 static const uint kFlagNormalFallback = 1, kFlagPosition = 4, kFlagNormalUndetermined = 8;

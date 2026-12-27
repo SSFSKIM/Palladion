@@ -118,6 +118,7 @@ struct Lowered {
   std::uint32_t params = 1;                // 1 (curve), 2 (surface) or 3 (of a place); of rows none
   std::uint32_t tangents() const { return params < kMaxTangents ? params : kMaxTangents; }
   bool rows = false;                       // of the rows of a table (rows.h)
+  std::uint32_t arguments = 0;             // of a formula of a place, how many numbers it is a formula of; else 0
   std::vector<Scope> scopes;               // scopes[0] is the top level
   /// Per graph node: Time and Read nodes, their leaf slot (their order
   /// among the graph's leaf nodes, KernelGeometry.params' order); else kNone.
@@ -176,5 +177,9 @@ bool slopes_are_meant(const Lowered& lowered);
 /// Lowers a column that is worked out for every row (eval/tables.h RowPlan): 1 to 4 outputs, Param 0 the row, and Column
 /// leaves by the index of a value used (rows.h Use).
 std::optional<Lowered> lower_rows(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::string& error);
+
+/// Lowers a formula of a place, which a package's shader asks where it likes (package.fbs ShaderFormula): 1 to 4 outputs of `arguments`
+/// numbers, which are its Params, without slopes. All that it knows is there, so Time, Read, Sampled, Column and Field leaves are refused.
+std::optional<Lowered> lower_place(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t arguments, std::string& error);
 
 }  // namespace palladion::render::expr

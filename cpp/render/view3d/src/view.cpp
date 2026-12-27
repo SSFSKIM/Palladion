@@ -34,6 +34,7 @@
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lines.h"
+#include "palladion/render/view3d/solids.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -303,6 +304,7 @@ ImageRead read_as(const scene::Draw3& d, const scene::SurfaceMap& m) {
   if (m.kind == M::Cut) return {pictures::Kind::Cut, least_alpha(d.cut)};
   return {m.kind == M::Color || m.kind == M::Emission || m.kind == M::Sheen ? pictures::Kind::Color : m.kind == M::Normal || m.kind == M::CoatNormal ? pictures::Kind::Normals : pictures::Kind::Numbers, std::uint8_t(0)};
 }
+const ImageRead kColourRead{pictures::Kind::Color, std::uint8_t(0)};  // as what is painted onto a surface has its image
 // `also`, and after it the faces of its meshes whose points are data over time, and what the images on the scene's surfaces are read
 // from: by how they are, each once and in order.
 std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const ResourceFn& resources, std::vector<loop::ResidentRequest> also) {
@@ -312,6 +314,10 @@ std::vector<loop::ResidentRequest> with_content(const scene::Scene3& s, const Re
     for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
       for (const scene::Draw3& d = placed.run->draws[i]; const scene::SurfaceMap& m : d.maps)
         if (!m.view) shown[read_as(d, m)].push_back(m.image);
+  for (const auto& placed : s.runs)
+    for (std::size_t i = 0; placed.run->images && i < placed.run->draws.size(); ++i)
+      for (const scene::DrawMark& m : placed.run->draws[i].marks)
+        if (m.mark->image) shown[kColourRead].push_back(m.mark->image->image);
   for (auto& [read, images] : shown) {
     std::ranges::sort(images);
     images.erase(std::ranges::unique(images).begin(), images.end());
@@ -383,7 +389,8 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         throw std::invalid_argument("view3d: an image on a mesh whose points are data over time (entity " + std::to_string(draw.entity) + "), by coordinates that it has not");
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
-      if (const auto* s = view3d.list->surface(on.draw)) head.uv[0] = s->layout.shares_words();
+      const auto streams = exprnodes::layout_of(draw.kernel);
+      head.uv[0] = streams.patches ? streams.shares_words() : streams.side_corners(), head.uv[1] = streams.patches ? abi::kInPatches : streams.folds;
     }
     std::uint32_t stride = 0;
     if (const auto& by = draw.color_by; by && by->value > schema::SurfaceValue::Z) {
@@ -404,16 +411,16 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     for (const scene::SurfaceMap& m : draw.maps)
       if (m.kind > schema::SurfaceMapKind::Cut) head.bits |= 1u << (abi::kHeadLater + std::uint32_t(m.kind) - std::uint32_t(schema::SurfaceMapKind::Cut) - 1);
     if (draw.layers) head.bits |= abi::kHeadLayers;
+    if (!draw.marks.empty()) head.bits |= abi::kHeadMarks;
     heads_.push_back({on.first, skin_at, head});
     std::uint32_t entry = on.first;
-    for (const scene::SurfaceMap& m : draw.maps) {
+    const auto shows = [&](std::uint32_t entry, const ImageRead& read, const scene::SurfaceMap& m) {
       std::uint32_t place = 0, across = 0, down = 0;
       if (m.view) {
         if (m.alpha || m.kind == schema::SurfaceMapKind::Cut) throw std::invalid_argument("view3d: a view has no alpha to cut or fade a surface by");
         const scene::ViewMap& map = source->maps[place = scene::map_of(*source, m)];
         across = map.width, down = map.height;
       } else {
-        const ImageRead read = read_as(draw, m);
         const auto at = residence->textures.find({pictures::layout_name(read.first, read.second), m.image});
         if (at == residence->textures.end()) throw std::invalid_argument("view3d: image " + m.image.hex() + " is none of the frame's");
         const gpu::TextureDesc& t = residents()->layout(place = at->second).texture;
@@ -422,8 +429,14 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
       const auto wrap = [](schema::Spread s) {
         return s == schema::Spread::Repeat ? gpu::Wrap::Repeat : s == schema::Spread::Reflect ? gpu::Wrap::Mirror : gpu::Wrap::Clamp;
       };
-      images_.push_back({++entry, place, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (across - 1) << 2 | (down - 1) << 16, bool(m.view),
+      images_.push_back({entry, place, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u) | (across - 1) << 2 | (down - 1) << 16, bool(m.view),
                          store_->sampler({wrap(m.wrap_u), wrap(m.wrap_v), m.pixelated})});
+    };
+    for (const scene::SurfaceMap& m : draw.maps) shows(++entry, read_as(draw, m), m);
+    entry = on.first + before_marks(draw) + 4;  // the first mark's
+    for (const scene::DrawMark& m : draw.marks) {
+      if (m.mark->image) shows(entry, kColourRead, *m.mark->image);
+      entry += 4;
     }
   }
 }
@@ -447,7 +460,7 @@ bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kDrawnSurfaces || kind == kWideDrawnSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
          kind == kMaterialLit || kind == kWideMaterialLit || kind == kMaterials || kind == kWideMaterials ||
          kind == kLitMaterials || kind == kWideLitMaterials || kind == kThroughMaterials || kind == kWideThroughMaterials ||
-         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kShutterLined || kind == kShutterGlass || kind == kShutterMaterialGlass ||
+         kind == kShutterNeed || kind == kShutterMotion || kind == kShutterLookup || kind == kSolidTiles || kind == kSolids || kind == kShutterGlass || kind == kShutterMaterialGlass ||
          kind == kFrontSurfaces || kind == kBodies || kind == kCloudShapes || kind == kCloudsGrown || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind == kClean || kind == kLitClean || kind == kMaterialLitClean ||
          kind.starts_with(kKeySurfaces);
@@ -1215,7 +1228,9 @@ Bytes edges_at(const FrameData& f, bool lit, U step) { return ((lit ? numbered_r
 // The air of a view of one step, behind its uniforms and before the tiles listed there. Of such a view every tile that it
 // resolves is listed: first those that have a body in the air and those that have something else there, which alone are worth
 // the kernels that ask for it.
-AirPicture air_picture(const FrameData& f, U width, U height) { return {width, height, raster_step::target_of(f, width, height).margin}; }
+AirPicture air_picture(const FrameData& f, U width, U height, bool lines = true) { return {width, height, raster_step::target_of(f, width, height).margin, lines}; }
+// One of a pair's views (shutter.h) has none of the frame's lines: they are laid over what is looked up in it (lines_tiles.h).
+bool draws_lines(const Node& view) { return view.kind->id != kWideLit && view.kind->id != kWideMaterialLit; }
 Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
 Bytes tile_bytes(const void* context, U width, U height, TileResolve choice) {
   const auto listed = listed_tiles(context, choice).size();
@@ -1392,7 +1407,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   };
   const auto tiles = listed_tiles(c.frame, choice);
   if (const Bytes air = air_of(f, c.width, c.height)) {
-    const auto picture = air_picture(f, c.width, c.height);
+    const auto picture = air_picture(f, c.width, c.height, draws_lines(*c.nodes.front()));
     put_air(*f.source, picture, k, v.air_draw, v.air_look, U(table_words(f) - body_words(f)), behind.first(air));
     behind = behind.subspan(air), written += air;
     const auto split = air_tiles(*f.source, picture, k, tiles);
@@ -1882,7 +1897,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         };
         if (air) {
           const U k = c.nodes.front()->params[2].u;
-          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height), k, tiles);
+          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height, draws_lines(*c.nodes.front())), k, tiles);
           draw(split.bodies, 2 * part, false), draw(split.some, part, false), draw(split.none, 0, false);
         } else {
           draw(tiles, 0, true);

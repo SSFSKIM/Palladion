@@ -198,7 +198,7 @@ scene::Pose Places::at(std::uint32_t moment) const {
 }
 
 bool Casters::blocks(const scene::Draw3& d) {
-  if (d.translucent && d.material.base_color[3] < kFaint) return false;
+  if (d.translucent && d.material.base_color[3] < kFaint && std::ranges::none_of(d.marks, [&](const scene::DrawMark& m) { return scene::stops_light(d, m); })) return false;
   return d.domain == schema::RadiometricDomain::SceneReferred && d.casts_shadows;
 }
 
@@ -276,10 +276,11 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
         part.evaluated = streams.at(i).node;
         for (std::uint32_t k = i; k != Alike::kNone; k = same.next[k]) {
           const scene::Kernel& of = draws[k]->kernel;
-          const Sheet& s = part.sheets.emplace_back(of.u_samples, of.v_samples, of.patches ? of.patches->count : 0, of.patches ? of.patches->edges : 0, streams.at(k).offset);
+          const Sheet& s = part.sheets.emplace_back(of.u_samples, of.v_samples, of.patches ? of.patches->count : 0, of.patches ? of.patches->edges : 0, streams.at(k).offset, of.folds);
           if (k != i) part.more.push_back(k);
           e.u32(s.u).u32(s.v).u64(s.offset);
           if (s.patches) e.u32(s.patches).u32(s.edges);
+          if (s.folds) e.u32(~0u).u32(s.folds);
         }
         part.meshes = e.done();
       } else if (same.next[i] != Alike::kNone) {

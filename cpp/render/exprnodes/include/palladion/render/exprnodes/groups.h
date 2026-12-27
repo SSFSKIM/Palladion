@@ -12,6 +12,7 @@
 // Header-only, on layout.h and the scene's description: the graph's builder and engine.view3d link no evaluator.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -56,7 +57,7 @@ inline bool fits_layout(const scene::Kernel& k) {
 }
 /// How it does.
 inline StreamsLayout layout_of(const scene::Kernel& k) {
-  return k.patches ? patches_layout(k.patches->count, k.patches->edges, leaf_steps(k)) : streams_layout(k.u_samples, k.v_samples, leaf_steps(k));
+  return k.patches ? patches_layout(k.patches->count, k.patches->edges, leaf_steps(k)) : streams_layout(k.u_samples, k.v_samples, leaf_steps(k), false, k.folds);
 }
 /// Whether the draw is a formula's with a grid: one without shows nothing, and nothing evaluates it.
 inline bool evaluated(const scene::Draw3& d) { return d.kind == scene::Draw3::Kind::Kernel && d.kernel.u_samples && d.kernel.v_samples; }
@@ -171,6 +172,7 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
     put(k.params);
     if (k.patches) put(k.patches->hash.bytes);
     for (const scene::FrameTexture& t : k.textures) put(scene::texture_hash(t).bytes);
+    if (k.folds) put(std::array{~0u, k.folds});
   }
   const auto bytes = std::as_bytes(std::span(words));
   return ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});

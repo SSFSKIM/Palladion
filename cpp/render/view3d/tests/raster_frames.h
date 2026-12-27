@@ -97,9 +97,10 @@ inline void register_overlay(Registry& r, bool tiled) {
 /// Readback memory. `raster`: with the forms under test. `tiled`: overlays store only their tiles with ink.
 /// `shutter`: register_shutter's. `both_sorts`: with the view's member that sorts its lists the other way.
 /// `beside`: only the forms of the outputs beside sRGB, or all but those. `codes`: with shutter_codes, for one plane.
+/// `last`: what is done to it when all is there.
 inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool raster = true, bool tiled = false,
                                                        const ShutterOptions& shutter = {}, bool both_sorts = false,
-                                                       std::optional<bool> beside = {}, bool codes = false) {
+                                                       std::optional<bool> beside = {}, bool codes = false, void (*last)(Registry&) = nullptr) {
   Registry r;
   register_today_kinds(r);
   exprnodes::register_kind(r);
@@ -144,16 +145,16 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     };
     FusedForm two = loop::fused_output(o);
-    two.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-    form(std::move(two), 1);
+    form(two, 1);
     for (auto cls : kClasses)
-      if (raster) form(raster_output(o, cls), 2);
+      if (raster && two.runs_on(cls)) form(raster_output(o, cls), 2);
   }
   if (codes)
     for (FusedForm& f : shutter_codes(r, with)) {
       f.chain.back().group = surface(f.id.ends_with("10") ? OutputKind::Surface10 : OutputKind::Surface).id;
       EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
     }
+  if (last) last(r);
   auto snapshot = r.freeze(&why);
   EXPECT_TRUE(snapshot) << why;
   return snapshot;
@@ -537,7 +538,7 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 /// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
                 regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr,
-                loop::RowHashes* rows = nullptr) {  // what the frame's linear plane told of its rows
+                loop::FoldedRows* rows = nullptr) {  // what the frame's linear plane told of its rows
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {

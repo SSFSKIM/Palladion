@@ -315,6 +315,8 @@ std::shared_ptr<const scene::FrameDescription> by_the_picture(std::shared_ptr<co
       leaves.at(i) = (Name() << leaves[i].bytes << patches->hash.bytes).done();
       all << std::uint64_t(placed.first + i) << patches->hash.bytes;
       k.patches = std::move(patches);
+      // Its cells follow a fold as any bend, and the light there is the formula's own: no corner has two normals.
+      k.folds = 0;
       changed = true;
     }
     if (!changed) continue;

@@ -32,6 +32,10 @@ drops = P.Rows.on(glass, 900, offset=.002, size=lambda r: .01 + .03 * r.chance)
 
 A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1), `grown` (how much the thing has grown since that line), the mesh's own `value` and `color` there, and a simulation's numbers by their names, `r.foam`. A column that is stated takes the place of ours and may read it.
 
+What a row knows of the thing beyond its surface: `r.inside`, whether it lies within another of the group's things, and `r.inside_by`, how deep; `r.color` holds the thing's own picture as it is worn, and `r.image("mask.png")` is a picture of the author's at the row's u and v.
+
+**Within a thing:** `P.Rows.inside(body, count, gap=, where=)` spreads rows evenly through the volume of what is closed, with `r.depth`, how far below the skin each is. The deal goes along lines through the body at even paces, so a thin or bent body is filled as readily as a thick one. What lies within two solids is filled once, and sheets that only together shut a room are one solid. A thing whose form changes by itself is refused until rows can stay with its volume.
+
 ## What must be true
 
 - They stay on the thing as it moves, bends, changes shape or is animated later in the script, in every frame, one drawn alone included.
@@ -61,7 +65,7 @@ A row has `place`, `turn`, `normal`, `uv`, `chance` (its own number from 0 to 1)
 
 - It strews and does not pack: large things on a surface can go through each other. `gap=` between two tables (small ones that keep clear of the large) is `clear_of=other`, later.
 - Strokes that follow the picture and not the surface (an outline's along a silhouette, hatching with an even spacing on the screen) have no fixed place on the thing: the rim runs over it as the camera turns. They are rows by the drawn picture, another table with a question of its own: which stroke of this frame is which one of the last.
-- Lines and rims (`on` a curve, an edge of a surface, evenly spaced: the rivets along a sheet), drawings (a filled area: stipple, windows on a drawn town, letters) with 2D copies, and `P.Rows.inside(body, n)`.
+- Lines and rims (`on` a curve, an edge of a surface, evenly spaced: the rivets along a sheet), drawings (a filled area: stipple, windows on a drawn town, letters) with 2D copies.
 - A rig's skin, once skins are drawn: the same shares over the skinned corners.
 - Samples are copied out for the rows, a place and a turn a row a moment. For millions of rows on a long simulation the GPU should read the shape's own blocks: an operation "the place on that surface at that triangle", behind the same words.
 

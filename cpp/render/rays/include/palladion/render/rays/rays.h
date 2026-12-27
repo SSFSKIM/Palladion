@@ -135,6 +135,7 @@ struct Sheet {
   std::uint32_t u = 0, v = 0;
   std::uint32_t patches = 0, edges = 0;  // of one that is cut by the picture (scene::Patches)
   std::uint64_t offset = 0;  // the bytes before its streams, which other surfaces share the product with
+  std::uint32_t folds = 0;   // exprnodes::StreamsLayout's
   /// For how many patches its structure is made: past how many there are by a quarter at most, as few sizes as serve a flight.
   /// The patches that a frame has not lie in one point.
   std::uint32_t room() const {

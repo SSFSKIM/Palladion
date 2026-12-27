@@ -22,7 +22,8 @@ struct EdgeFrame {
 struct EdgeRing {
     uint* sides;   // three for each, by number in the mesh: itself where a side is the surface's end. Null for a formula's surface,
     uint across;   // whose cells of two triangles lie in rows of so many,
-    uint cells;    // so many in all. 0 across: it is cut by the picture, and its EdgePatches lie so many words after the EdgeFrame's first
+    uint cells;    // so many in all, twice, and one more where the domain runs backwards (the triangles' corners the other way round).
+                   // 0 across: it is cut by the picture, and its EdgePatches lie so many words after the EdgeFrame's first
 };
 EdgeRing* ringsOf(EdgeFrame* f) { return (EdgeRing*)(f + 1); }
 // The patches of a surface (cpp/render/patches/grid.h, Range and Grid::Patch), after this: a level, and where it lies, each. Then their numbers

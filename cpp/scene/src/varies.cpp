@@ -356,7 +356,32 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     node_varies_[e.order[s].node] = 1;
   }
   join_changes();
+  index_layers();
   one_epoch();
+}
+
+void Varies::index_layers() {
+  if (e_.layer_run.empty() || ever_.empty()) return;
+  // Those steps and whatever is asked to tell whether one of them varies (step_varies), which may be more than it waits for:
+  // of a box that is read, the node's own transform, where only what makes that is taken.
+  const auto after = waits();
+  std::vector<std::int32_t> slot_of(e_.order.size(), -1);
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) slot_of[ever_[slot]] = std::int32_t(slot);
+  std::vector<char> in(e_.order.size(), 0);
+  std::vector<std::uint32_t> stack = e_.layer_run;
+  while (!stack.empty()) {
+    const std::uint32_t s = stack.back();
+    stack.pop_back();
+    if (std::exchange(in[s], 1)) continue;
+    stack.insert(stack.end(), after[s].begin(), after[s].end());
+    if (const Follows* f = slot_of[s] < 0 ? nullptr : follows(std::uint32_t(slot_of[s])))
+      for (const std::uint32_t x : f->slots) stack.push_back(ever_[x]);
+  }
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) {
+    if (!in[ever_[slot]]) continue;
+    if (layers_.empty() || layers_.back().end != slot) layers_.push_back({slot, slot});
+    ++layers_.back().end;
+  }
 }
 
 // What own_varies and read_varies ask of a span, as intervals of time. A step varies by itself or because one before it
@@ -514,6 +539,24 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     if (const Kind k = e_.order[s].kind; k == Kind::Transform || k == Kind::Paint || k == Kind::Geometry ||
         (k == Kind::Gradient && std::ranges::any_of(e_.nodes[e_.order[s].node].maps, thins)))
       own[e_.order[s].node].push_back(s);
+  // What is painted onto a surface that may let light through stops some of it.
+  const auto lets_by = [&](std::uint32_t i) {
+    if (e_.nodes[i].lets_through || std::ranges::any_of(e_.nodes[i].maps, thins)) return true;
+    for (std::int32_t m = std::int32_t(i); m >= 0; m = e_.nodes[std::size_t(m)].parent) {
+      const eval::NodePrep& p = e_.nodes[std::size_t(m)];
+      if (const std::size_t k = std::size_t(P::Opacity); p.track[k] >= 0 || p.base[k].program || (p.base.states(k) && p.base[k].values[0] < 1)) return true;
+    }
+    return false;
+  };
+  std::map<std::uint32_t, std::vector<std::uint32_t>> looks;
+  for (const auto& mark : e_.marks) looks[mark.node];
+  if (!looks.empty())
+    for (std::uint32_t s : ever_)
+      if (const auto at = looks.find(e_.order[s].node); at != looks.end()) at->second.push_back(s);
+      else if (const eval::EvalStep& step = e_.order[s]; e_.nodes[step.node].holds_mark && step.kind == Kind::Property && step.property == P::PaintRank)
+        for (auto& [node, own_steps] : looks)  // which lies over which, by what holds them
+          for (std::int32_t up = e_.nodes[node].parent; up >= 0; up = e_.nodes[std::size_t(up)].parent)
+            if (std::uint32_t(up) == step.node) own_steps.push_back(s);
   // Surfaces that bound one body together have its cut faces from all of them, by the first.
   std::map<std::uint32_t, std::vector<std::uint32_t>> bodies;
   for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
@@ -528,6 +571,11 @@ std::vector<Varies::Changes> Varies::changes_of(std::span<const std::uint32_t> n
     stack = own[nodes[n]];
     const auto& own_cuts = e_.nodes[nodes[n]].cut_by;
     for (const std::uint32_t c : own_cuts) stack.insert(stack.end(), own[c].begin(), own[c].end());
+    for (const std::uint32_t m : lets_by(nodes[n]) ? std::span<const std::uint32_t>(e_.nodes[nodes[n]].marks) : std::span<const std::uint32_t>()) {
+      const auto& of = looks[e_.marks[m].node];
+      stack.insert(stack.end(), of.begin(), of.end());
+      if (const std::uint32_t over = e_.marks[m].copies; over != eval::kNone) stack.insert(stack.end(), own[over].begin(), own[over].end());
+    }
     if (!own_cuts.empty() && !bodies.empty()) {
       const std::uint32_t with = e_.nodes[nodes[n]].body_with;
       if (const auto body = bodies.find(with != eval::kNone ? with : nodes[n]); body != bodies.end())
@@ -1095,9 +1143,24 @@ void Varies::opening_steps(std::int64_t from, std::int64_t to, Scratch& sc, std:
   carried_ ? clear_in<true>(begin, end, sc) : clear_in<false>(begin, end, sc);
 }
 
-void Varies::opening_steps(std::vector<std::uint32_t>& out) const {
+void Varies::layer_steps(std::int64_t from, std::int64_t to, Scratch& sc, std::vector<std::uint32_t>& out) const {
+  if (every_step_) return layer_steps(out);
   out.clear();
-  for (const Range& r : opening_) out.insert(out.end(), ever_.begin() + r.begin, ever_.begin() + r.end);
+  if (layers_.empty() || from == to) return;
+  // A layer's place is read whole, what the view group carries too, and no draw is kept by it: none of D19.
+  const Span span = Span::between(from, to);
+  enter(span, true, sc);
+  for (const Range& r : layers_)
+    for (std::uint32_t slot = r.begin; slot < r.end; ++slot)
+      if (step_varies<false>(slot, span, sc)) out.push_back(ever_[slot]);
+  clear_in<false>(layers_.data(), layers_.data() + layers_.size(), sc);
+}
+
+void Varies::opening_steps(std::vector<std::uint32_t>& out) const { steps_of(opening_, out); }
+
+void Varies::steps_of(std::span<const Range> ranges, std::vector<std::uint32_t>& out) const {
+  out.clear();
+  for (const Range& r : ranges) out.insert(out.end(), ever_.begin() + r.begin, ever_.begin() + r.end);
 }
 
 bool Varies::any(std::int64_t frame, Span span, Scratch& sc) const {
@@ -1106,6 +1169,15 @@ bool Varies::any(std::int64_t frame, Span span, Scratch& sc) const {
   const std::uint32_t e = epoch(frame);
   enter(span, false, sc);
   return carried_ ? any_in<true>(e, span, sc) : any_in<false>(e, span, sc);
+}
+
+void Varies::steps(std::int64_t frame, Span span, Scratch& sc, std::vector<std::uint32_t>& out) const {
+  out.clear();
+  if (every_step_) out = ever_;
+  if (every_step_ || ever_.empty()) return;
+  const std::uint32_t e = epoch(frame);
+  enter(span, false, sc);
+  carried_ ? steps_in<true>(e, e, span, sc, out) : steps_in<false>(e, e, span, sc, out);
 }
 
 bool Varies::holds(std::int64_t a, std::int64_t b, Span span, Scratch& sc) const {

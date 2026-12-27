@@ -45,6 +45,11 @@ severity = "info"
 summary = "A surface shines and lights nothing round it: what surfaces send on is measured where some light of the scene throws shadows, or where the scene states none. The message names the first one."
 fix = "Where it should light what stands around it, have a lamp or the sky throw shadows (casts_shadows=True); beside lamps alone, P.Scene(fill_light=1) does it as well. With lights_others=0 on what shines, nothing is said."
 
+[SHADER_NOT_SENT_ON]
+severity = "info"
+summary = "The light that a surface sends on to what stands round it is measured as the film is built, and there what its shader draws can't be asked: it reads what another shader makes in passes of more than 4 million texels in all, or rows of its Copies give its numbers, or it ends in a fault. Then it sends light on as bright as its own color= is, and without a colour. The surface itself is drawn as the shader says."
+fix = "Nothing, where what stands round it needs no colour of it. Else give the surface a color= as bright as what the shader draws on the whole, or have what the shader reads made in fewer passes or smaller."
+
 [SHADER_LOOKS_NOT_DRAWN]
 severity = "warning"
 summary = "A surface wears a shader of the scene's own, and the device that made this picture can't run it there yet, as a Mac can't. The surface has its true shape, light and shadows, and one plain colour in the place of what the shader draws: the surface's own color=, or the mean of the material's colours. A film of the scene made on a render host shows the shader."
@@ -99,6 +104,11 @@ fix = "Give `cut_by` a P.HalfSpace, or an ordinary P.Box, P.Cube, P.Sphere or P.
 severity = "error"
 summary = "What is to be cut open holds something that cannot be cut yet: a drawing, a card, a label, a density, copies, or a surface with more than four cutters; or a body whose shape only the GPU knows and that is too fine to be worked out for its cut face. The message names it."
 fix = "Take it out of the group that is cut, or name it in `leave=`; cut with four shapes at most; give the surface fewer samples."
+
+[MARK_INVALID]
+severity = "error"
+summary = "Something painted onto surfaces was given what it cannot have: no source or no size, a side that is none, an edge or an angle out of its range, things that there are not, or a way of blending other than lying over and multiplying. The message names the mark and what is wrong."
+fix = "Give what the message asks for: `P.Mark(what, on=, at=, width=)`; \"Paint a mark onto a thing\" in the guide says what each word takes."
 
 [CUT_NOT_CLOSED]
 severity = "warning"

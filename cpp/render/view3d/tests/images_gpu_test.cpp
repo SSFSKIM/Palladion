@@ -839,6 +839,63 @@ TEST(ImagesGpu, WhatIsSeenThroughWearsWhatAnOpaqueSurfaceDoes) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Glass that stands on a table: its foot and the top lie in one plane, of other triangles, and neither depth is the other's to the
+// bit. The later draw is in front everywhere, as it would be a little nearer, and the earlier nowhere.
+TEST(ImagesGpu, OfTwoInOnePlaneTheLaterDrawIsInFront) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const scene::Draw3 table = [&] {
+    scene::Draw3 d = sheet(s.square({0, 0, 1}, false), false);
+    d.material.base_color = {.1f, .5f, .2f, 1};
+    return d;
+  }();
+  std::vector<double> p{.13, -.21, 0}, n{0, 0, 1};
+  std::vector<U> at;
+  constexpr U kCorners = 48;
+  for (U k = 0; k < kCorners; ++k) {
+    const double a = 2 * std::numbers::pi * k / kCorners;
+    p.insert(p.end(), {.8 * std::cos(a), .8 * std::sin(a), 0}), n.insert(n.end(), {0, 0, 1});
+    at.insert(at.end(), {0, k + 1, (k + 1) % kCorners + 1});
+  }
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateMeshDataDirect(fb, &p, &n, nullptr, &at));
+  scene::Draw3 foot = sheet(s.keep(fb), false);
+  foot.material.base_color = {.9f, .2f, .1f, .5f}, foot.translucent = true;
+  const auto leaning = [](scene::Draw3 d, double lean, double nearer) {
+    const double c = std::cos(lean), v = std::sin(lean), a = .41, ca = std::cos(a), sa = std::sin(a);
+    // Turned in its own plane, leant back, moved off the middle.
+    const auto put = [&](double x, double y, double z) { return std::array<double, 3>{1.4 * x + .037, 1.4 * (y * c - z * v) + .021, 1.4 * (y * v + z * c)}; };
+    const auto i = put(ca, sa, 0), j = put(-sa, ca, 0), k = put(0, 0, 1), o = put(0, 0, 0);
+    scene::Mat4 m{};
+    for (int r = 0; r < 3; ++r) m[r] = float(i[r] - .037 * (r == 0) - .021 * (r == 1)), m[4 + r] = float(j[r] - .037 * (r == 0) - .021 * (r == 1)), m[8 + r] = float(k[r] - .037 * (r == 0) - .021 * (r == 1)), m[12 + r] = float(o[r]);
+    m[14] += float(nearer), m[15] = 1;
+    d.model = {m};
+    return d;
+  };
+  for (const Path& path : paths(*dev)) {
+    if (path.lists) continue;  // the foot is, here
+    for (const double lean : {0., .3, .9, 1.3, 1.5}) {
+      SCOPED_TRACE(std::string(path.name) + ", leaning by " + std::to_string(lean));
+      const auto shown = [&](const scene::Draw3& a, const scene::Draw3& b) { return films.picture(s, {a, b}, path.how); };
+      const scene::Draw3 top = leaning(table, lean, 0), on = leaning(foot, lean, 0), over = leaning(foot, lean, .02);
+      const Bytes bare = films.picture(s, {top}, path.how), want = shown(top, over);
+      EXPECT_GT(most(bare, want), 40);
+      // An edge of it alone may lie a hundredth of a pixel elsewhere.
+      const auto apart = [&](const Bytes& a, const Bytes& b) {
+        U count = 0;
+        for (std::size_t k = 0; k < a.size(); k += 4) count += std::max({std::abs(a[k] - b[k]), std::abs(a[k + 1] - b[k + 1]), std::abs(a[k + 2] - b[k + 2])}) > 6;
+        return count;
+      };
+      const U front = apart(shown(top, on), want), behind = apart(shown(on, top), bare);
+      std::printf("[images] %s, leaning by %.1f: of the later %u pixels off, of the earlier %u, of %u\n", path.name, lean, front, behind, apart(want, bare));
+      EXPECT_LE(front, 3u);
+      EXPECT_EQ(behind, 0u);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 /// How much of the pixel from `x` to x + 1 the lines have that lie `apart` from each other from `first` on, `width` wide.
 double lines_over(double x, double first, double apart, int count, double width) {
   double covered = 0;

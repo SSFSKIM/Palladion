@@ -22,7 +22,8 @@
 // 4. Closed under what a step reads (its live reads, the read graph's waits, and what varies.cpp's step_varies follows:
 //    a node's own properties, its parent's transform or paint, the visibility of the parents of the nodes it may be
 //    ordered by, its own transform for its geometry), so a step needed at a frame finds everything it reads up to date
-//    there.
+//    there. And what the writer reads with it: a picture that shades a form shows the lit shapes in it by their Gradient steps,
+//    for which its Content step can't wait, since they may wait for it (reads.cpp).
 // 5. When each part of the 3D objects can change (Parts3, D21): the changes of every step that its objects' records are
 //    computed from, by the same following. Where those are too many to be worth it, or presence is off, the part is one
 //    that every frame writes.
@@ -132,7 +133,11 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   const auto unknown = [&] {
     if (parts)
       for (Parts3::Part& p : parts->parts)
-        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
+        for (std::uint32_t x = p.begin; x < p.end; ++x) p.always |= std::ranges::any_of(e_.nodes[parts->nodes[x]].marks, [&](std::uint32_t m) {
+            for (std::int32_t up = std::int32_t(e_.marks[m].node); up >= 0; up = e_.nodes[std::size_t(up)].parent)
+              if (node_varies(std::uint32_t(up))) return true;
+            return false;
+          }) || node_varies(parts->nodes[x]) || (e_.nodes[parts->nodes[x]].copied >= 0 && node_varies(std::uint32_t(e_.nodes[parts->nodes[x]].copied)));
   };
   auto off = [&](std::string why) {
     presence_off_ = std::move(why);
@@ -475,6 +480,9 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
   std::vector<char> above(count, 0);
   if (e_.view_group != eval::kWorldFrame)
     for (std::int32_t m = std::int32_t(e_.view_group); m >= 0; m = e_.nodes[std::size_t(m)].parent) above[std::size_t(m)] = 1;
+  std::vector<char> holds_mark(count, 0);  // marks lie over one another in the scene's order, though nothing else that is drawn goes by it
+  for (const auto& mark : e_.marks)
+    for (std::int32_t m = e_.nodes[mark.node].parent; m >= 0; m = e_.nodes[std::size_t(m)].parent) holds_mark[std::size_t(m)] = 1;
   const std::uint32_t slots = std::uint32_t(ever_.size());
   std::vector<std::int32_t> opacity_of(slots, -1);
   std::uint32_t items = slots;
@@ -491,7 +499,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     const std::uint32_t n = step.node;
     const eval::NodePrep& p = e_.nodes[n];
     const bool screen = p.embedding == S::Embedding::Screen && p.card < 0 && p.kind != S::NodeKind::Surface &&
-                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Cutter && p.kind != S::NodeKind::Density &&
+                        p.kind != S::NodeKind::Light && p.kind != S::NodeKind::Camera && p.kind != S::NodeKind::Cutter && p.kind != S::NodeKind::Density && p.kind != S::NodeKind::SurfaceMark &&
                         !eval::is_shader(p.kind) && (!p.copies || p.flat_copies()) && p.kind != S::NodeKind::FrameFinish && p.kind != S::NodeKind::Footage && p.kind != S::NodeKind::Lines && !above[n] &&
                         std::int32_t(n) != e_.camera;
     if (!screen) {
@@ -512,7 +520,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = present_[n];
       continue;
     }
-    if (places) need[j] = placed(n);
+    if (places) need[j] = holds_mark[n] ? all : placed(n);
     if (step.kind == Kind::Paint ||
         (step.kind == Kind::Property && (step.property == P::Visible || step.property == P::LayerOpacity)))
       need[j] = present_[n];
@@ -530,6 +538,24 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     graph_at.assign(e_.order.size(), -1);
     for (std::size_t q = 0; q < e_.order_of.size(); ++q)
       if (const std::int32_t s = e_.order_of[q]; s >= 0) graph_at[std::size_t(s)] = std::int32_t(q);
+  }
+  std::vector<std::vector<std::uint32_t>> lit_in;  // by a SoftPicture that shades a form: the steps that light what is in it
+  {
+    std::vector<std::int32_t> lights(count, -1);
+    std::vector<std::vector<std::uint32_t>> below;
+    for (std::uint32_t s = 0; s < e_.order.size(); ++s)
+      if (const EvalStep& step = e_.order[s]; step.kind == Kind::Gradient && e_.nodes[step.node].any_paint([](const auto& use) { return use.form != eval::kNone; })) lights[step.node] = std::int32_t(s);
+    for (std::uint32_t j = 0; j < slots; ++j) {
+      const std::uint32_t n = e_.order[ever_[j]].node;
+      if (e_.order[ever_[j]].kind != Kind::Content || e_.nodes[n].kind != S::NodeKind::SoftPicture) continue;
+      if (below.empty()) {
+        below.resize(count), lit_in.resize(count);
+        for (std::uint32_t i = 0; i < count; ++i)
+          if (e_.nodes[i].parent >= 0 && e_.nodes[i].part != S::Part::Source) below[std::size_t(e_.nodes[i].parent)].push_back(i);
+      }
+      for (const std::uint32_t m : eval::may_hold(e_.pkg->composition()->nodes()->Get(n)->kind_as_SoftPicture()->source(), below, e_.ordered))
+        if (lights[m] >= 0) lit_in[n].push_back(std::uint32_t(lights[m]));
+    }
   }
   // `placed`: whether a geometry step is followed to its node's place, which gives its bounds and only a curve's points.
   auto reads = [&](std::uint32_t item, auto&& take, bool placed = true) {
@@ -598,7 +624,10 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
         if (const eval::NodePrep::RowsUse* rows = p.uses_rows())
           for (std::uint32_t t : rows->tables) at(prop_step[std::size_t(t) * K + std::size_t(P::SampleTime)]);
         break;
-      case Kind::Content: break;  // the graph's waits, above
+      case Kind::Content:  // and the graph's waits, above
+        if (n < lit_in.size())
+          for (const std::uint32_t x : lit_in[n]) at(std::int32_t(x));
+        break;
       case Kind::Gradient:
         if (p.in_paint_box() || p.repaints()) at(geometry_step[n]);
         p.each_paint([&](const eval::NodePrep::PaintPrep& use) {
@@ -694,6 +723,26 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
         if (const std::int32_t over = e_.nodes[parts->nodes[k]].copied; over >= 0)
           if (const std::int32_t s = geometry_step[std::size_t(over)]; s >= 0 && slot_of[std::size_t(s)] >= 0)
             start.emplace_back(std::uint32_t(x), std::uint32_t(slot_of[std::size_t(s)]));
+    if (!e_.marks.empty()) {  // and what lies painted on it
+      std::vector<std::vector<std::uint32_t>> items_of(e_.marks.size());
+      std::map<std::uint32_t, std::size_t> mark_at;
+      for (std::size_t m = 0; m < e_.marks.size(); ++m) mark_at.emplace(e_.marks[m].node, m);
+      for (std::uint32_t j = 0; j < slots; ++j)
+        if (const auto at = mark_at.find(e_.order[ever_[j]].node); at != mark_at.end()) items_of[at->second].push_back(opacity_of[j] >= 0 ? std::uint32_t(opacity_of[j]) : j);
+      std::map<std::uint32_t, std::vector<std::uint32_t>> ranks;  // by node, the items of its PaintRank
+      for (std::uint32_t j = 0; j < slots; ++j)
+        if (const EvalStep& step = e_.order[ever_[j]]; e_.nodes[step.node].holds_mark && step.kind == Kind::Property && step.property == P::PaintRank) ranks[step.node].push_back(j);
+      for (std::size_t m = 0; !ranks.empty() && m < e_.marks.size(); ++m)  // with the ranks of what holds it
+        for (std::int32_t up = e_.nodes[e_.marks[m].node].parent; up >= 0; up = e_.nodes[std::size_t(up)].parent)
+          if (const auto at = ranks.find(std::uint32_t(up)); at != ranks.end()) items_of[m].insert(items_of[m].end(), at->second.begin(), at->second.end());
+      for (std::size_t m = 0; m < e_.marks.size(); ++m)  // and the rows that it is there for
+        if (const std::uint32_t over = e_.marks[m].copies; over != eval::kNone)
+          if (const std::int32_t s = geometry_step[over]; s >= 0 && slot_of[std::size_t(s)] >= 0) items_of[m].push_back(std::uint32_t(slot_of[std::size_t(s)]));
+      for (std::size_t x = 0; x < parts->parts.size(); ++x)
+        for (std::uint32_t k = parts->parts[x].begin; k < parts->parts[x].end; ++k)
+          for (const std::uint32_t m : e_.nodes[parts->nodes[k]].marks)
+            for (const std::uint32_t item : items_of[m]) start.emplace_back(std::uint32_t(x), item);
+    }
     std::sort(start.begin(), start.end());
     // Following is seldom more than a few items an object. Past these, a table shared by all has its readers walk it whole.
     std::size_t visits = 64 * std::size_t(items) + (std::size_t(1) << 20);

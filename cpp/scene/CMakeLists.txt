@@ -14,8 +14,8 @@ pld_library(pld_scene
   SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp src/frame_block.cpp
           src/varies.cpp src/own_times.cpp src/still.cpp src/layers.cpp src/presence.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp src/scene_cache.cpp
           src/math_identity.cpp src/leaf4.cpp src/path_hasher.cpp src/compose.cpp src/compare.cpp src/view_forms.cpp src/readers.cpp src/carry.cpp
-          src/pictures.cpp src/shaders.cpp src/rest.cpp src/around.cpp src/moments.cpp src/cutting.cpp src/planes.cpp src/clouds.cpp src/cloud_rows.cpp
-  PUBLIC_DEPS pld_ir pld_eval BLAKE3::blake3)  # BLAKE3 public: encoder.h holds its hasher
+          src/pictures.cpp src/shaders.cpp src/shader_says.cpp src/rest.cpp src/around.cpp src/moments.cpp src/cutting.cpp src/planes.cpp src/clouds.cpp src/cloud_rows.cpp
+  PUBLIC_DEPS pld_ir pld_eval BLAKE3::blake3 DEPS pld_shaderc_code)  # BLAKE3 public: encoder.h holds its hasher
 pld_scene_private_eval(pld_scene)
 target_link_libraries(pld_scene PRIVATE ${CMAKE_DL_LIBS})  # math_identity.cpp: dlsym, dladdr
 
@@ -59,7 +59,7 @@ endfunction()
 pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cpp tests/generators_test.cpp
   tests/opening_test.cpp tests/carry_test.cpp tests/pin_traffic_test.cpp tests/redraw_slot_scene_test.cpp
   tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/shutter_opening_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/density_test.cpp tests/lines_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/world_test.cpp tests/planes_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp tests/footage_test.cpp
-  tests/copies_test.cpp tests/sky_picture_test.cpp tests/shapes_test.cpp tests/finish_test.cpp tests/own_times_test.cpp tests/one_number_test.cpp tests/view_test.cpp
+  tests/copies_test.cpp tests/marks_test.cpp tests/sky_picture_test.cpp tests/shapes_test.cpp tests/finish_test.cpp tests/own_times_test.cpp tests/one_number_test.cpp tests/view_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_ir_build)
 pld_scene_kit(pld_scene_corpus_test)
 
@@ -107,7 +107,7 @@ foreach(i RANGE ${_pld_scene_sparse_last})
     ENVIRONMENT "PALLADION_SELF_CHECK=1;GTEST_TOTAL_SHARDS=${_pld_scene_sparse_shards};GTEST_SHARD_INDEX=${i}"
     COST ${_pld_scene_sparse_cost})
 endforeach()
-pld_test_memory(pld_scene_sparse_test_shard_2 7)  # its frame of 800,000 draws; the other three hold 1.6 at most
+pld_test_memory(pld_scene_sparse_test_shard_2 7 1)  # its frame of 800,000 draws; the other three hold 1.6 at most
 add_test(NAME pld_scene_sparse_shards_cover
   COMMAND ${CMAKE_COMMAND} -DCTEST=${CMAKE_CTEST_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}
           -DBIN=$<TARGET_FILE:pld_scene_sparse_test> -DDIR=${CMAKE_CURRENT_BINARY_DIR}

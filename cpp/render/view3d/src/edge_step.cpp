@@ -219,8 +219,9 @@ void put_frame(const CpuContext& c, const FrameData& f, float contrast, bool sha
   for (const DrawSet::Mesh& m : f.set->meshes) put({sides.at(m.name), 0, 0});
   Bytes patches = before_patches(f, look);
   for (const auto& s : f.view3d.list->surfaces) {
+    const scene::Kernel& k = f.source->scene3->draw(s.draw).kernel;
     const auto* p = patches_of(f, s.draw);
-    put(p ? abi::EdgeRing{0, 0, U(patches / 4)} : abi::EdgeRing{0, f.source->scene3->draw(s.draw).kernel.u_samples - 1, s.layout.cells});
+    put(p ? abi::EdgeRing{0, 0, U(patches / 4)} : abi::EdgeRing{0, k.u_samples - 1, 2 * s.layout.cells + ((k.domain[1] < k.domain[0]) != (k.domain[3] < k.domain[2]))});
     if (p) put_patches(*p, from + patches), patches += patches_bytes(*p);
   }
   const auto tables = std::as_bytes(regions::composite_step::look_tables(look));

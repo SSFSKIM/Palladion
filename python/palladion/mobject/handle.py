@@ -57,7 +57,7 @@ from . import cuts
 from .bending import BendMixin
 from .cuts import CutsMixin
 from .effects import EffectsMixin
-from .membership import follow, link, linked, reading
+from .membership import CHANGES, follow, link, linked, reading
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -72,6 +72,11 @@ def shown_base(value):
     from palladion.expr import Expr, where
 
     return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
+
+
+def lamp_of(m) -> bool | None:
+    """Of a handle on a light, whether that stands somewhere, as a panel does and a sun or a fill doesn't; None of anything else."""
+    return m.node.size is not None if type(m.node).__name__ == "Light" else None
 
 
 class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
@@ -177,6 +182,10 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
 
     # -- the four primitives (Z4) ------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:
+        if (lit := lamp_of(self)) is not None:  # nobody sees a lamp: of a panel a group's box has the place, and of a sun, which is nowhere, nothing
+            from .frame import map_points
+
+            return map_points(self.node, np.zeros((1, 3)), None) if lit else []
         raise TypeError(f"{type(self).__name__} wraps a {self.node.type_name} node whose extent is the build's: "
                         "Python cannot read it")
 
@@ -414,12 +423,19 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
 
         return make_flat(self, "unfix_from_frame")
 
-    def at_distance(self, distance, seen_at=None, motion_blur: bool | None = None, *, bottom=None, top=None) -> Mobject:
+    def at_distance(self, distance=..., seen_at=None, motion_blur: bool | None = None, *, left=None, right=None, bottom=None, top=None,
+                    below=None, above=None, on=None) -> Mobject:
         """Stands the drawing in the world, `distance` units ahead of where the camera first stood: `hills.at_distance(60)`.
         What is drawn flat is at 20. It looks as it did before: as large, at the same place, its lines as wide. The distance
         shows as the camera travels (what is near passes faster), as `scene.camera.focus` picks what is sharp, and in what
         covers what: the nearer over the farther. One object, or a `VGroup`, is one flat picture at one distance.
-        `at_distance(None)` makes it flat again, over what stands in the world.
+        `at_distance(None)` makes it flat again, over what stands in the world. With a distance, `rotate(angle, axis=P.UP)` turns it in the
+        world as a card, a door by `about_edge=P.LEFT`; before it has one, that squashes the drawing, as in Manim.
+
+        A drawing in perspective is a plane, and looks as it did too: `houses.at_distance(left=6, right=60)` is a wall whose edges are so
+        far, `road.at_distance(bottom=3, top=80)` a floor or a ramp, `floor.at_distance(below=1.6)` level, 1.6 under the eye of the first
+        camera (`above=3` is a ceiling), and `shadow.at_distance(on=floor)` lies on another's plane. What is drawn as from above goes there
+        by `lay_flat`.
 
         It is laid out for the camera of the first frame, or, made after a play, of that line. On an object already on the
         film, the call keeps it where it is seen at that line. The distance is counted from where the camera first stood all
@@ -433,7 +449,51 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
         less opacity."""
         from .world import at_distance
 
-        return at_distance(self, distance, seen_at, motion_blur, bottom, top)
+        return at_distance(self, distance, seen_at, motion_blur, left=left, right=right, bottom=bottom, top=top, below=below, above=above, on=on)
+
+    def lay_flat(self, below=None, *, above=None, near=0.0, motion_blur: bool | None = None) -> Mobject:
+        """Lays a plan down as level ground, `below` under the eye where the camera first stands, in true size: one unit drawn is one of
+        the world, and the plane puts it into perspective. `square = paving.lay_flat(below=1.6, near=2)`: its lower edge is 2 ahead of the
+        camera, its up leads away from it, and x = 0 is straight before it. `above=3` is a ceiling, whose letters read mirrored.
+
+        A plan keeps its own coordinates: `square.get_top()` and `lamp.next_to(...)` count in the drawing, and `lamp.animate.shift(P.UP)`
+        goes 1 ahead. Where a place of it is seen in the frame says `square.point_at((3, 12))`. What lies on it is laid by `lay_on`, who
+        stands on it by `stand_on`."""
+        from .planes import lay_flat
+
+        return lay_flat(self, below, above, near, motion_blur)
+
+    def lay_on(self, ground, *, motion_blur: bool | None = None) -> Mobject:
+        """Lays a plan on a ground, `cover.lay_on(square)`: drawn in the square's own coordinates, and over it by the order of drawing.
+        `ground` is one laid by `lay_flat` or `lay_on`, or a `P.Ground`."""
+        from .planes import lay_on
+
+        return lay_on(self, ground, motion_blur)
+
+    def stand_on(self, ground, at=None, *, foot=None, above=None, motion_blur: bool | None = None) -> Mobject:
+        """Stands the drawing upright on a ground, which never cuts it. `boy.stand_on(square)`: it looks as it did, and is as far away as the
+        ground under its foot. `boy.stand_on(square, at=(3, 12))`: at that place of the square's own drawing (of a `P.Ground(below=1.6)`, 3
+        to the right and 12 ahead), in true size: one unit drawn is one of the world, and a stroke of width 4 is .04 wide there. In a flat picture, `girl.stand_on(ground)` on a
+        painted `P.Ground(-2.6, horizon=.9)`, or on a `ground.level(1.1)`, says for her shadow and the light on her where she stands.
+
+        `foot`: the point of the drawing that is on the ground; the middle of its lower edge, if not said. Say it where a shadow or toes
+        reach lower: an object of it, `foot=heel`, or a place, as they are on the first frame; on a painted ground also two,
+        `foot=(left, right)`, followed at every moment. For one drawn with its 0
+        where it stands, `foot=P.ORIGIN`. `above`: with `at`, so high over the ground, a bird or a picture on a wall; it hangs there, and
+        the ground hides what of it is lower. So `above=0` is for what is painted down past the ground, as a sky or a far shore: without
+        it that lower part is drawn over the ground in front.
+        One who stands `at` a place walks: straight there, `scene.play(boy.animate.stand_on(square, at=(5, 20)))`; along a way drawn as
+        the ground is, from above, `P.MoveAlongPath(boy, P.Circle(2).move_to(table))`; or by values, `at=(x.value, y.value)`."""
+        from .planes import stand_on
+
+        return stand_on(self, ground, at, foot, above, motion_blur)
+
+    def point_at(self, place) -> np.ndarray:
+        """Where a place of a plan is seen in the frame, at each moment: `square.point_at((3, 12))`, in the coordinates it was drawn in.
+        A label follows it, `label.always.next_to(square.point_at((3, 12)), P.UP)`, and the lens, `camera.focus = ...`."""
+        from .planes import point_at
+
+        return point_at(self, place)
 
     def move_to_distance(self, distance) -> Mobject:
         """Moves an object that has an `at_distance` nearer or farther, as a thing that walks: it grows as it comes. The
@@ -737,7 +797,12 @@ class Mobject(Placement, StyleMixin, EffectsMixin, CutsMixin, BendMixin):
         places the family, so the copy sits where the original is: a subclass whose
         attributes reach such a handle names it here. The values that belong to it are among them."""
         distance = self.__dict__.get("_distance")
-        return [*self.trackers, *(() if distance is None else (distance,)), *(b.share for b in self.__dict__.get("_bent_by", ()))]
+        rest = [*(() if distance is None else (distance,)), *(b.share for b in self.__dict__.get("_bent_by", ()))]
+        if "_on_plane" in self.__dict__:
+            from .planes import companions
+
+            rest += companions(self)
+        return [*self.trackers, *rest]
 
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,
@@ -1038,6 +1103,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     if _QUIET[0]:
         return
     at_line.stop(handle)
+    for told in CHANGES:
+        told()
     held = handle.__dict__
     if "_taken_by" not in held and ((node := held.get("node")) is None or id(node) not in _MARKED_NODES):
         taken = None  # as `_marked` finds of a node that never was
@@ -1202,7 +1269,7 @@ def family_nodes(mobjects, what: str) -> list[Node]:
         if not isinstance(m, Mobject):
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
-            raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
+            raise TypeError(f"{what}: {getattr(m, '_not_drawn', None) or type(m).__name__ + ' is not a mobject'}")
         _walk(m, out)
     seen: set[int] = set()
     kept = []

@@ -75,6 +75,7 @@ inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::Prope
 struct ValueSource {
   Vec4 values{};
   std::shared_ptr<const Program> program;  // set when the value varies with time or reads
+  std::shared_ptr<const RowTables> rows;   // where it reads rows of tables
   bool reads = false;                      // it reads another node (C3 AD6)
   bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };
@@ -303,6 +304,7 @@ struct KernelInfo {
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<std::uint32_t, 2> patches{};  // of one that asks for triangles by the picture: the coarsest ones, along u and v
   bool wide_cells = false;                 // and whether for the faster form
+  std::uint32_t folds = 0;         // fold_axes
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
 };
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
@@ -311,6 +313,8 @@ inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 /// The values of the kernel's leaves at the instant `time` with the scene's `reads` there.
 /// And, asked for, the outputs of KernelInfo::values.
 std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::span<const double> reads, std::vector<double>* tables = nullptr);
+/// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid, and `bend` of it, or null.
+void surface_points(const Program& surface, const Program* bend, const KernelInfo& k, double seconds, std::span<const double> reads, std::vector<double>& out);
 
 class FormulaTable;  // formulas.h
 
@@ -364,6 +368,13 @@ struct PaintPrep {
     EvaluatedPaint::FormLight light;
     double strength = 1, power = 1;
   };
+  struct Sheet {
+    std::uint32_t node = 0, from = 0, to = 0;
+    std::int32_t common = -1;
+    bool apart = false;
+    std::vector<std::uint32_t> layers;  // as a LightPrep's
+  };
+  std::optional<Sheet> stands;
   /// What shades a FormPaint, but for its user.
   struct CasterPrep {
     std::uint32_t node = 0, form = 0xFFFFFFFFu;  // 0xFFFFFFFF: that of its fill as it is drawn
@@ -373,7 +384,14 @@ struct PaintPrep {
     bool apart = false, placed = false;  // as a LightPrep's, and as below
     std::vector<std::uint32_t> layers;   // as a LightPrep's
     bool filled = false;                 // its fill's opacity counts
-    bool lies = false;                   // on `ground`
+    bool lies = false;                   // on `ground`; a picture's, over each place
+    std::shared_ptr<const PaintPrep> picture;  // in place of a form, a SoftPicture of `node`
+    std::optional<Sheet> stands;
+    std::vector<std::shared_ptr<const PaintPrep>> softer;
+    bool shadow = false;
+    double height = 0, far = 0;
+    bool inverse = false;
+    std::uint32_t lamp = 0xFFFFFFFFu;    // 0xFFFFFFFF: every one
   };
   std::vector<CasterPrep> casters;
   std::shared_ptr<const Ground> ground;  // where one of them lies on it
@@ -620,6 +638,8 @@ struct NodePrep : SourcePrep {
     /// may be absent, and what a node below it has by the row. No frame paints what is below it but through it. One of solids
     /// has `rows` too, of where the copies stand, where something reads a box that holds them.
     bool flat = false;
+    bool marks = false;  // of SurfaceMarks alone (copies.h mark_copies): it has `rows` too, and what each mark has by the row in `own`
+    bool moves = false;  // where they are, how large and which show may change
     std::shared_ptr<const RowColumns> rows;
     std::uint32_t place = kNone, turn = kNone, size = kNone, shown = kNone, which = kNone, itself = kNone;
     struct Own {
@@ -636,6 +656,7 @@ struct NodePrep : SourcePrep {
     }
   };
   std::shared_ptr<const CopiesPrep> copies;
+  bool holds_mark = false;  // it is a SurfaceMark or above one: its PaintRank says which mark lies over which
   /// Of a Lines: what a row says (lines.h LineValue), by its place among the values of `places` or `looks`, kNone for
   /// nothing; and what the node says itself.
   struct SpaceLinesPrep : RowsPrep {
@@ -691,12 +712,14 @@ struct NodePrep : SourcePrep {
   std::shared_ptr<const Program> surface;
   std::vector<std::uint32_t> surface_reads;  // the Read leaves its expressions reach, and its bend's; likewise the next two
   bool surface_varies = false;
+  bool form_varies = false;  // but for the number that its colour follows
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
   /// Where the points of a surface of any source go (package.fbs Surface.bend), over the place where they are at rest; and the
   /// kernel of it alone where they are data over time. A formula's `kernel` has both.
   std::shared_ptr<const Program> bend;
   KernelInfo bend_kernel;
+  std::shared_ptr<const KernelInfo> points_kernel;  // of its points without its colour, where a formula gives that too and nothing bends it
   /// A mesh whose points are given over time (package.fbs SampledMesh).
   struct ShapePrep {
     std::vector<ir::Hash> blocks;  // the blobs' SHA-256, sample after sample
@@ -736,6 +759,7 @@ struct NodePrep : SourcePrep {
     float width = 0;
   };
   std::optional<LinesPrep> lines;
+  bool coated = false;    // a mark that may have a coat lies on it
   bool overlaid = false;  // a Surface that states what lies over it or how its gloss is drawn out (Coat to SheenRoughness), or an image of it
 
   bool glyph = false;  // a Glyph node (glyph_nodes.h)
@@ -881,12 +905,17 @@ struct NodePrep : SourcePrep {
   bool uses_paint() const {
     return !shader_values.empty() || shader >= 0 || inside >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
-  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
+  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it and the pictures
+  /// that shade it too.
   template <class F>
   void each_paint(F&& f) const {
     const auto of = [&](const PaintPrep& use) {
       f(use);
       if (use.base) f(*use.base);
+      for (const PaintPrep::CasterPrep& c : use.casters) {
+        if (c.picture) f(*c.picture);
+        for (const auto& by : c.softer) f(*by);
+      }
     };
     if (fill_paint) of(*fill_paint);
     if (stroke_paint) of(*stroke_paint);
@@ -945,12 +974,14 @@ struct NodePrep : SourcePrep {
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }
 
+  bool sheet = false;  // a Surface that bounds nothing, whose two sides are told apart
   bool double_sided = false, closed = false;  // a Surface's; closed only where it is not double_sided (inside.h)
   Bounds closed_box;                          // of a closed one that is a side of something: round the whole; else empty
   bool body = false;                   // a Surface that bounds a body, or is the first of those that do together
   std::uint32_t body_with = kNone;     // of another of them, that first one
   std::vector<std::uint32_t> cut_by;   // the Cutters that act on the node, by itself and all above it, ascending
   S::CutterShape cutter = S::CutterShape::HalfSpace;
+  std::vector<std::uint32_t> marks;    // of a Surface what lies painted on it: places in Impl::marks, ascending
   /// The box that the camera is in or not, of a closed one, `n`, at the time and with the reads that it sees.
   Bounds closed_in(const EvaluatedNode& n, std::int64_t time, std::span<const double> reads) const;
   S::Projection projection = S::Projection::Perspective;
@@ -1048,6 +1079,11 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
       if (sheets) return;
       for (const std::uint32_t l : prep.layers) values(l, Ids(stands));
     };
+    const auto sheet = [&](const PaintPrep::Sheet& s) {
+      points(s.node);
+      lies(s.node, s);
+    };
+    if (use.stands) sheet(*use.stands);
     values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
@@ -1060,8 +1096,15 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
       constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
       constexpr S::PropertyId choice[] = {S::PropertyId::Choice}, fill[] = {S::PropertyId::FillOpacity};
       lies(c.node, c);
+      if (c.common == std::int32_t(c.node)) place(c.node);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
+      if (c.stands) sheet(*c.stands);
+      if (c.picture) {
+        each_taken(nodes, user, *c.picture, values, points, place);
+        for (const auto& by : c.softer) each_taken(nodes, user, *by, values, points, place);
+        continue;
+      }
       if (c.filled) values(c.node, Ids(fill));
       if (c.lies) points(use.ground->form);
       if (c.pieces) points(c.form);
@@ -1381,13 +1424,37 @@ struct SceneEvaluator::Impl {
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;
   Graph graph;
-  std::shared_ptr<const RowTables> rows;  // of a package with copies or lines in space
+  bool copies = false;                    // a package with copies or lines in space, or a cloud of points
+  std::shared_ptr<const RowTables> rows;  // of one, or of one in which a formula reads a row
   /// Of a package with copies whose rows are worked out here: `content` without what lies below them, whose box is the copies'.
   std::vector<std::vector<std::uint32_t>> uncopied;
   std::shared_ptr<const SentLight> sent;  // what the surfaces send on, where the build measured it
   std::vector<NodeFacts> facts;  // of the graph's nodes (validate)
   std::vector<NodePrep> nodes;
   LampReach lamp_reach;
+  /// What of a SurfaceMark holds for good; its look, its place and its order are its node's at the frame.
+  struct Mark {
+    std::uint32_t node = 0;
+    std::int64_t laid_at = 0;  // the instant
+    /// package.fbs LaidOn and TakenAlong, at instants.
+    std::vector<std::pair<std::uint32_t, std::array<double, 12>>> laid;
+    struct Taken {
+      std::int64_t since = 0, until = 0;
+      std::uint32_t by = 0;
+      std::optional<std::array<double, 12>> way;
+      std::vector<std::uint32_t> on;  // ascending
+    };
+    std::vector<Taken> taken;
+    bool sticks = true, sheer = false, multiplies = false;  // `sticks` is false too where what places it goes along with what it lies on
+    bool shades = false;                                    // it is no paint but takes from the light that leaves, after all paint
+    std::uint32_t copies = kNone;                           // the Copies that has it once a row, on what stands elsewhere
+    S::MarkSides sides = S::MarkSides::Front;
+    std::array<double, 2> size{};  // 0: it has no edge and no picture
+    double near = 0, far = 0, full = 0, none = 0, soft = 0;
+    std::array<bool, 7> states{};  // by Mark::kStates: its node does, or a track moves it; of BaseColor an image too
+    static constexpr std::array kStates{S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission, S::PropertyId::Coat, S::PropertyId::CoatRoughness, S::PropertyId::Opacity};
+  };
+  std::vector<Mark> marks;  // in the nodes' order
   std::vector<Ordered> ordered;  // the nodes with an order_by (NodePrep::ordered)
   /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
   std::vector<std::uint32_t> ops_on_resources;
@@ -1545,7 +1612,7 @@ struct SceneEvaluator::Impl {
   bool scales = false, colourless = false;
   /// A surface states its Specular or what lies over it, which none holds either.
   bool glosses = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !bends && !rows && !densities && !cutters && !scales && !glosses && !planes && sky_picture < 0; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !bends && !rows && !densities && !cutters && marks.empty() && !scales && !glosses && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;
@@ -1572,6 +1639,7 @@ struct SceneEvaluator::Impl {
   bool in_world = false, planes = false;  // some entry stands in the world, and some on a plane there
   /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
   std::vector<std::uint32_t> layer_steps;
+  std::vector<std::uint32_t> layer_run;  // steps_of(layer_steps): positions in `order`
   double frame_distance = 20;  // package.fbs Camera.frame_distance
   /// How entry `entry` of layer `layer` is laid out; computed when first asked.
   const LayoutMemo& layout_of(std::uint32_t layer, std::uint32_t entry) const;
@@ -1615,11 +1683,11 @@ struct SceneEvaluator::Impl {
     std::array<double, 3> at;
     double unit = 1;
   };
-  /// How `caster`'s space lies in that of `part`, `under` as a lamp_in's: its map, and how high its origin stands over it.
-  /// NaN as there.
+  /// How `caster`'s space lies in that of `part`, `under` as a lamp_in's: its map, and how high its origin stands over it;
+  /// and what a unit of the space that it stands in, its parent's, is there. NaN as there.
   struct CasterIn {
     std::array<double, 6> place{};
-    double height = 0;
+    double height = 0, unit = 1;
   };
   CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::array<std::uint32_t, 2>> under, const StepScene& scene) const;
   /// The two, each in its space of `under`, or, without them, as `lying` has it.
@@ -1738,7 +1806,7 @@ struct SceneEvaluator::Impl {
   std::size_t runs_kept() const { return 8 + walkers.load(std::memory_order_relaxed); }
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   /// `domain`: the one as whose nodes see it, at its own time `t`.
-  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0) const;
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}, std::uint32_t domain = 0, double told = 1) const;
   /// The same into `scene`, whose storage it reuses (whatever it held is overwritten).
   void evaluate_into(std::int64_t t, EvaluatedScene& scene) const;
 

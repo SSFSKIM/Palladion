@@ -85,10 +85,12 @@ struct CopyHead {
   std::uint32_t chunks_at, places_at, own_at, own_stride, params_at, pad[3];
 };
 static_assert(sizeof(CopyHead) == 112);
-/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's.
+/// The first row's value of a number that a shader is called with, a word in the draw's `values`; and the words to the next row's, with
+/// kBareParam where it may be infinite or no number (scene::Copied::Param::bare).
 struct CopyParam {
   std::uint32_t at, width;
 };
+inline constexpr std::uint32_t kBareParam = 1u << 31;
 inline constexpr std::uint32_t kCopiesShown = 16;  // the word of the product that says how many places there are
 // copied.slang: where to read where copies stand at some steps.
 struct CopiedPlaces {
@@ -135,8 +137,11 @@ inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // images.slang: a draw's images are entries of this size among the step's records, the first of them what its corners hold,
 // then its images in the order of their kinds, then its lines.
+inline constexpr std::uint32_t kInPatches = 4;
 struct ImageHead {
-  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula that is cut by the picture uv[0] from the draw's vertices, else 0
+  std::uint32_t uv[2], tangent;  // in words from `skin`; of a formula's surface `uv` is instead how many corners it has from side to
+                                 // side of a fold, and the ways across which it is folded (exprnodes/layout.h); or of one that is cut by
+                                 // the picture where its shares begin, from the draw's vertices, and kInPatches
   std::uint32_t color;           // likewise linear r, g, b and opacity at each corner, or 0
   std::uint32_t across, down;    // the samples of a formula's grid; 0 for a mesh
   std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
@@ -152,6 +157,7 @@ struct ImageHead {
 // have no room for.
 inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadScale = 32, kHeadStride = 8, kHeadLater = 16;
 inline constexpr std::uint32_t kHeadLayers = 1u << 31;  // SurfaceLayers come after the lines
+inline constexpr std::uint32_t kHeadMarks = 64;         // and last a MarkList, then for each mark a CutterPlace, a MarkLook, a MarkShape and its image, and a MarkTree of many
 struct SurfaceImage {
   float u[3], strength, v[3];
   std::uint32_t bits;
@@ -175,6 +181,34 @@ struct CutterShapes {
 struct CutterPlace {
   float rows[3][4];  // from the draw's own space to the cutter's; one that takes nothing at the step is a half space far off
 };
+struct MarkList {
+  std::uint32_t count, sheet;
+  float glass;
+  std::uint32_t tree, pad[8];
+};
+// Which of many marks may reach a place (shaders/view3d/mark_tree.slang).
+struct MarkTree {
+  std::uint32_t always, own, scene;
+  float spread_own, spread_scene;
+  std::uint32_t pad[7];
+};
+struct MarkNode {
+  float lo[3];
+  std::uint32_t steps, boxes[12], child[8];
+};
+static_assert(sizeof(MarkTree) == 48 && sizeof(MarkNode) == 96);
+// What is painted onto a surface (shaders/view3d/marks.slang).
+inline constexpr std::uint32_t kMarkColours = 1, kMarkMetals = 2, kMarkRoughens = 4, kMarkGlows = 8, kMarkCoats = 16, kMarkSheer = 32, kMarkMultiplies = 64,
+                               kMarkShades = 128, kMarkPictured = 256, kMarkFromScene = 512, kMarkFront = 1024, kMarkBack = 2048, kMarkCoatRoughens = 4096;
+struct MarkLook {
+  float color[3], opacity, emission[3], metalness, roughness, coat, coat_roughness;
+  std::uint32_t bits;
+};
+struct MarkShape {
+  float half[2], near, far, soft, full, none;
+  std::uint32_t pad[5];
+};
+static_assert(sizeof(MarkList) == 48 && sizeof(MarkLook) == 48 && sizeof(MarkShape) == 48);
 static_assert(sizeof(ImageHead) == 48 && sizeof(SurfaceImage) == 48 && sizeof(SurfaceLines) == 48 && sizeof(CutterShapes) == 48 && sizeof(CutterPlace) == 48);
 // shaders/rays/let_by.slang: an image that lets light through its surface, for a kernel that asks rays.
 struct RayImage {
@@ -189,10 +223,22 @@ static_assert(sizeof(RayImage) == 80);
 struct RayCuts {
   std::uint32_t count, shape[4];
   std::uint32_t next;  // what is left of the surface takes this: a draw's word without cutters
-  std::uint32_t pad[2];
+  std::uint32_t marks, first;  // so many RayMarks, from so many bytes behind this on
+  float pane;
+  std::uint32_t tree, pad[2];  // a MarkTree of theirs, so many bytes behind this
   CutterPlace places[4];
 };
-static_assert(sizeof(RayCuts) == 224);
+static_assert(sizeof(RayCuts) == 240);
+struct RayMark {
+  CutterPlace to;
+  MarkShape shape;
+  SurfaceImage image;
+  std::uint64_t mesh;
+  std::uint32_t indices, bits;  // 1: it has an image; 2: on a sheet; 4: from the scene; 8, 16: on its front, its back
+  float opacity;
+  std::uint32_t pad[3];
+};
+static_assert(sizeof(RayMark) == 176);
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.
@@ -236,7 +282,7 @@ struct EdgeFrame {
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
   std::uint64_t sides;
-  std::uint32_t across, cells;
+  std::uint32_t across, cells;  // twice the cells, and one more where exactly one of the domain's ranges runs backwards
 };
 static_assert(sizeof(EdgeRing) == 16);
 struct EdgePatches {

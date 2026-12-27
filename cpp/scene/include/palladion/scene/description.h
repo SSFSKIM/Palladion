@@ -269,9 +269,10 @@ struct FieldUse {
 /// A part's form under light (package.fbs Form): bodies between marks, melted into one height over the plane, and heights at
 /// rest. A piece is a capsule from `from` to `to`, x, y, z and r each, a ball where both are one; a swell that adds `from`'s
 /// z within its r; or a picture of numbers whose channel is a height, `from`'s z + `low` + n (`high` - `low`), over
-/// (0, 0) to (`width`, `height`) under `place`. No piece has a radius below 0.
+/// (0, 0) to (`width`, `height`) under `place`. No piece has a radius below 0. A Plane stands alone: `from`
+/// is (n, r) of n . P + r = 0; `to` is (e, k, 0), the eye 1/k before e (k = 0: infinitely far).
 struct FormPiece {
-  enum class Shape : std::uint8_t { Capsule = 0, Swell = 1, Picture = 2 };
+  enum class Shape : std::uint8_t { Capsule = 0, Swell = 1, Picture = 2, Plane = 3 };
   Shape shape = Shape::Capsule;
   std::array<double, 4> from{}, to{};
   double flat = 1;
@@ -302,15 +303,32 @@ struct FormLight {
   bool on_base = false;
   std::array<double, 3> factor{1, 1, 1};  // of linear light
   double sheen = 0;
-  double shadowed = 0;  // how much of it FormUse::casters take
+  double shadowed = 0;  // how much of it shadows take: those naming no lamp and those with FormCaster::shadow
+  std::uint32_t which = 0;  // where one of them names a lamp, the one that this comes from: the first light that does
 };
 /// What takes the lamps from a form (package.fbs FormCaster): the capsules of `form`, whose other pieces it hasn't. `place`
 /// takes its space to that of the form it shades, where a height is the square root of that map's area times as much and `rise`
-/// more. `alpha`: how much of it is there.
+/// more. `alpha`: how much of it is there. Or in place of a form a `picture`, blurred and tinted, or with colours of its own
+/// where one `lamp` shines through an `inverse` or a sheet. Its own place comes
+/// before that: what it covers takes a lamp where the way there goes through the plane at the height `rise`, which where it `lies` is
+/// counted from the place on the form that the way begins at; `far` where that isn't 0: the farthest that its shadow goes. As an `inverse`
+/// it takes what the picture leaves, however far off. `lamp`: the FormLight::which that it takes alone, whole and however far off; -1:
+/// every one. `over_all`: a place that is higher than one that does not lie is as if right under it.
 struct FormCaster {
   std::shared_ptr<const Form> form;
   Affine2d place{1, 0, 0, 1, 0, 0};
   double rise = 0, alpha = 1;
+  std::shared_ptr<const PictureUse> picture;
+  bool lies = false;
+  double far = 0;
+  bool inverse = false;
+  std::int32_t lamp = -1;
+  bool over_all = false;
+  /// A picture on a sheet, in the lit form's space: plane (n, r), three rows mapping (H, 1) to a homogeneous
+  /// place in the drawing, then (much, crisp, gains, clear). `softer`: the same picture at increasing blur.
+  std::shared_ptr<const std::array<double, 20>> stands{};
+  std::vector<std::shared_ptr<const PictureUse>> softer{};
+  bool shadow = false;  // takes its lamp with the shadows instead of whole
 };
 struct ShaderUse;
 /// What a form's lights lie on, where they take their colours from it at each place: a gradient, an image, a field, a shader's paint or one
@@ -495,6 +513,9 @@ struct Kernel {
   std::array<std::uint32_t, 2> bases{};
   bool wide_cells = false;  // and its smallest cells may be twice as wide as a best picture's
   std::shared_ptr<const Patches> patches;
+  /// The ways that it is folded across, a bit each for u and v (eval::fold_axes): beside a fold its corners have a normal for
+  /// each side (render/expr/abi.h). It follows from `kernel` and `outputs`, so no hash holds it, and no FrameSnapshot has it.
+  std::uint32_t folds = 0;
   /// What it reads of fields at places that differ over it (eval::KernelInfo::fields): `texture_count` samples or made fields
   /// at each step, as many steps as `params`. No FrameSnapshot holds them.
   std::uint32_t texture_count = 0;
@@ -552,6 +573,9 @@ struct Material {
   Vec3 emission{};
   float specular = 1;  // 0 or more; no FrameSnapshot holds another
   float throws = 1;    // so many times what is seen of its emission it lights other things (package.fbs, lights_others); nor another of this
+  /// Of a small solid that shines, the share of its emission that the eye has from a soft ball in the air before it
+  /// (Writer::small_lamps). `emission` is all of it, for whatever else meets the solid: a mirror, a ray, a renderer that draws nothing in the air.
+  float in_air = 0;
 };
 
 /// A surface's colour by the number at each of its points (snapshot.fbs ValueColor): the list's colour at the number's
@@ -657,9 +681,10 @@ struct Copied {
   std::shared_ptr<const eval::RowWork> looks;
   std::array<std::uint32_t, 5> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
   /// And of the values that its shader is called with (ShaderCall::values, which hold 0 there): the `word`-th is a copy's own,
-  /// component `component` of `looks`' value `value`, before what the field makes of a number of the scene.
+  /// component `component` of `looks`' value `value`, before what the field makes of a number of the scene. `bare`, 0 or 1: a formula of
+  /// the shader's goes by it (eval::kGivenField), so it may be infinite or no number, which else keeps a copy from being drawn.
   struct Param {
-    std::uint32_t word = 0, value = 0, component = 0;
+    std::uint32_t word = 0, value = 0, component = 0, bare = 0;
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word
@@ -667,6 +692,27 @@ struct Copied {
 
 /// A Tier-1 draw (Tier1Draw): a mesh by its hash, a kernel surface, or a mesh whose points are data over time.
 struct ShaderCall;
+
+/// What lies painted on surfaces (package.fbs SurfaceMark), as it looks at a frame, its values as they are stated.
+struct Mark {
+  std::array<float, 3> color{}, emission{};
+  float opacity = 1, metalness = 0, roughness = .5F, coat = 0, coat_roughness = 0;
+  bool colors = true, metals = true, roughens = true, glows = true, coats = true, coat_roughens = true;  // which of them it changes: all, but of a sheer one what it states
+  bool sheer = false, multiplies = false;
+  bool shades = false;  // it multiplies the light that leaves the surface
+  schema::MarkSides sides = schema::MarkSides::Front;
+  std::array<float, 2> size{};       // 0: no edge
+  float near = 0, far = 0, soft = 0;  // near and far may be infinite
+  float full = 0, none = 0;          // cosines
+  std::optional<SurfaceMap> image;   // of kind Color, over (0, 0) to (1, 1) of its size
+};
+/// One that lies on a draw. `into`: at each shutter step, or at all of them, from the draw's own space to the mark's, or where it is
+/// `from_scene`, as of one that lies on what is copied and not in it, from the scene's.
+struct DrawMark {
+  std::shared_ptr<const Mark> mark;
+  std::vector<CutterPlace> into;
+  bool from_scene = false;
+};
 
 struct Draw3 {
   enum class Kind : std::uint8_t { Mesh = 0, Kernel = 1, Shape = 2 };
@@ -714,6 +760,12 @@ struct Draw3 {
   };
   std::optional<InBody> in_body{};
   std::vector<CutterPlace> exact{};  // `model` as Cutter::exact is; of a draw that is cut alone
+  /// What lies painted on it, the lowest first; no FrameSnapshot holds any. `sheet`: it bounds no body and isn't closed, so its two
+  /// sides are told apart. `shared_fade`: of `glass` that has some, how much of its opacity fades what lies on it too.
+  std::vector<DrawMark> marks;
+  std::optional<std::array<double, 6>> marks_room;  // the box round it, lowest corner first, where one holds at every step; it follows from the rest and is hashed nowhere
+  bool sheet = false;
+  float shared_fade = 1;
   /// Of a cut face that wears its body's `cut_shader`, or else its `shader`, which it does unless `cut_color` states a colour that
   /// the shader's code doesn't look at: the body's draw in the scene, in whose own space the shader is told its places. No FrameSnapshot holds one.
   std::optional<std::uint32_t> inside_of;
@@ -735,6 +787,8 @@ inline bool shows_sky(const Draw3& d) { return d.kind == Draw3::Kind::Mesh && d.
 inline bool lets_light(const Draw3& d, const SurfaceMap& m) {
   return m.kind == schema::SurfaceMapKind::Cut || (m.kind == schema::SurfaceMapKind::Color && m.alpha && d.translucent);
 }
+/// Whether what is painted there stops light that the pane lets by: paint, not what is sheer or multiplies.
+inline bool stops_light(const Draw3& d, const DrawMark& m) { return d.glass && !m.mark->sheer && !m.mark->multiplies && m.mark->opacity > 0; }
 /// Whether an image or a cutter cuts holes into it: whether a ray passes is then asked where it meets the surface.
 inline bool has_holes(const Draw3& d) {
   return !d.cut_by.empty() || std::any_of(d.maps.begin(), d.maps.end(), [](const SurfaceMap& m) { return m.kind == schema::SurfaceMapKind::Cut; });
@@ -772,7 +826,7 @@ struct Run3 {
   bool formula = false;      // is a kernel surface,
   bool sampled = false;      // is a Shape,
   bool coloured = false;     // has a colour by value,
-  bool images = false;       // or images on it, lines, or a colour by numbers or colours of its own,
+  bool images = false;       // or images on it, something painted onto it, lines, or a colour by numbers or colours of its own,
   bool layers = false;       // a layer over it, or a gloss drawn out (SurfaceLayers),
   bool cut = false;          // or names a cutter,
   bool shaded = false;       // or a shader's material, or a body whose cut faces have one
@@ -1344,7 +1398,8 @@ std::vector<Section> sections(const FrameDescription& d);
 /// Whether the copies of a draw go about over the shutter otherwise than with the draw's own model, so that no one matrix says where its
 /// surface went; not of one that is no copy.
 bool rows_move(const Draw3& d);
-/// Whether what a draw shows may be another at another step of the shutter though nothing of it moves: its shaders' numbers change.
+/// Whether what a draw shows may be another at another step of the shutter though nothing of it moves: its shaders' numbers change,
+/// or what lies painted on it moves over it.
 bool paint_changes(const Draw3& d);
 /// Whether a surface has another shape at some step of the shutter: by its formula's leaves, by a field that a shader makes, or
 /// as a mesh whose points are given over time.
