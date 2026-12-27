@@ -96,7 +96,7 @@ class Recipes:
             return Ambiguous("the job's folder holds no result")
         if not done["ok"]:
             self.forget(view)
-            return Failed(done["reason"])
+            return Failed(done["reason"], unfit=done.get("unfit"))
         return Ready({"job": view.call.client_request_id})
 
     def fetch(self, view: View) -> Delivery:

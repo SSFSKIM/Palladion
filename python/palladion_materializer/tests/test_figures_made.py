@@ -334,7 +334,7 @@ def _one_leg(names, parents, at, swap):
 def test_what_cannot_be_named_is_said_and_makes_nothing(tmp_path, body, spoil, why):
     data = rig(body, spoil=spoil) if spoil else rig("bird")
     done = run(tmp_path, data, body)
-    assert not done["ok"] and why in done["reason"] and "Another seed" in done["reason"]
+    assert not done["ok"] and why in done["reason"] and done["unfit"] == "mesh"  # another take of the skeleton may do
 
 
 @pytest.mark.parametrize("picture, factor, metal", [((255, 254, 255), 1.0, 0.0), (None, 1.0, 0.0), ((0, 90, 255), 1.0, 1.0), ((255, 254, 255), 0.3, 1.0)])

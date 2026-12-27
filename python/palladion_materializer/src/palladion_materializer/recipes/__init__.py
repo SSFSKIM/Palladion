@@ -21,7 +21,12 @@ MADE_BY = {"thing": "thing", "figure": "figure"}  # recipe: the module here that
 
 
 class NotMade(Exception):
-    """Why a recipe gives nothing for these inputs, in the author's words."""
+    """Why a recipe gives nothing for these inputs, in the author's words. ``unfit``: the role of the input that is at fault, where another take
+    of it may do; what asks for one is ``Materializer._fitted``."""
+
+    def __init__(self, why: str, unfit: str | None = None):
+        super().__init__(why)
+        self.unfit = unfit
 
 
 @dataclass(frozen=True)
@@ -55,7 +60,7 @@ def run(folder: str | Path) -> dict:
             done = {"ok": True, "tools": {}, "sheet": None, **made}
             done["media"] = _measured(job, done)
         except NotMade as e:
-            done = {"ok": False, "reason": str(e)}
+            done = {"ok": False, "reason": str(e), "unfit": e.unfit}
         except Exception as e:  # noqa: BLE001 - the recipe's own fault: said, with where, and no candidate
             traceback.print_exc()
             done = {"ok": False, "reason": f"the recipe broke: {type(e).__name__}: {e}"}

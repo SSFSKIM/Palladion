@@ -158,6 +158,7 @@ class Failed:
     reason: str
     provider_ids: Mapping[str, str] = field(default_factory=dict)
     cost: Cost | None = None  # what the failure cost all the same (a machine's seconds)
+    unfit: str | None = None  # of a recipe: the role of the input that it can't use, where another take of it may do
 
 
 @dataclass(frozen=True)
