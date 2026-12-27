@@ -206,6 +206,10 @@ _LIDS = ("gaze", "down")
 _REST = "from its rest"
 #: How long two hands both hold a thing that goes from one to the other, in seconds from when the second is there.
 BOTH_HOLD = .16
+#: How far a hand goes down that takes over a thing as heavy as itself, in arms, in how many seconds and in how many it is back; and how much of that the other one goes up that is rid of it.
+WEIGHS, IS_RID = (.07, .13, .42), .6
+#: And how far one is shaken that has hold of a thing or lies on it as the other one hits as hard as it can within an arm's length of there.
+SHAKEN = .013, .03, .15
 #: How far round a tool is drawn back before it hits something, in radians.
 WINDS = 1.2
 #: And after the last blow, as it is lifted off what it hit; and as it springs back from that: a head goes up a little farther than the hand that has its handle.
@@ -229,6 +233,19 @@ class _Startled:
 
     def __call__(self, t):
         return startled(self.starts, t)[self.control]
+
+
+class _Sinks:
+    """How far a hand goes up and down through an act for what weighs on it or shakes it: `[(at which second, how far, up above 0, in how many seconds it is there, and back), ...]`, over what is left of an act before."""
+
+    def __init__(self, gives, left: float):
+        self.gives, self.left = gives, left
+        self.times = np.unique([0.0, WEIGHS[2], *(max(at + x, 0.0) for at, _, there, back in gives for x in (0.0, there, there + back))])
+        self.values = self(self.times)
+
+    def __call__(self, t):
+        ease = lambda u: (u := np.minimum(np.maximum(u, 0.0), 1.0)) * u * (3.0 - 2.0 * u)  # noqa: E731
+        return self.left * (1.0 - ease(t / WEIGHS[2])) + sum((far * (ease((t - at) / there) - ease((t - at - there) / back)) for at, far, there, back in self.gives), 0.0 * t)
 
 
 class _Me:
@@ -736,7 +753,7 @@ class Figure(Hands, Posable, SpaceHandle):
         if takes or has:
             self._comes_over(plain, takes, start, through, late, off)
             steps = steps | self._clears(plain, takes, start, through, late, when)
-        ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps | {c: _Startled(starts, c) for c in startled(starts, 0.0)}
+        ways = through({t: Pose(says, c) for t, says in plain.items()}) | steps | {c: _Startled(starts, c) for c in startled(starts, 0.0)} | self._sinks(plain, takes, start, when, late)
         if not seen and not blinks:
             return ways
         now_at = {w: v for w, v in start.items() if w[0] == "gaze" and isinstance(w[1], tuple) and v > .5}
@@ -755,6 +772,40 @@ class Figure(Hands, Posable, SpaceHandle):
         shown = [w for w in gazes.values(t) if w != _LIDS and w[1][1] is not None] if seen else []
         old = [w for w in start if seen and w[0] == "gaze" and isinstance(w[1], tuple) and w[1][0] != "round" and start[w] > 1e-9 and w not in shown]
         return ways | {w: _Looking(gazes, w, blinks, 0.0 if anew else start.get(w, 0.0)) for w in (*shown, *old, _LIDS)}  # what it looked at before is over where it looks from the first moment on
+
+    def _sinks(self, plain, takes, start, when, late) -> dict:
+        """What the weight of a thing does that goes from one hand to another, its own or somebody's: the one that takes it over gives way under it, and the other comes up as it is rid of it.
+        And what a blow does to the hand that steadies the thing."""
+        has, hands, rows = self._in_hands(start, when), self._controls.hands, {}
+        own = [(late(h, t), h, None if what is None else holding.holding(what.of)) for t, h, what in takes]
+        for t, hand, of in own:
+            if of is None or hand not in hands or has.get(hand) is of:
+                continue
+            who = of.in_hand()
+            if any(o is of for h, o in has.items() if h != hand) or any(u < t - .05 and h != hand and o is of for u, h, o in own) or who and of.hands[who - 1][0]() is not self._itself or any(u < t - .05 for u in self._by_others(of, when)):
+                rows.setdefault(hand, []).append((t + .03, -self._heavy(of, hand), *WEIGHS[1:]))
+        for hand in hands:
+            for of, u in self._taken_from(hand, takes, late, start, when):
+                if next((o for t, h, o in sorted(own, key=lambda e: -e[0]) if h == hand and t <= u + 1e-6), has.get(hand)) is of:
+                    rows.setdefault(hand, []).append((u + BOTH_HOLD, IS_RID * self._heavy(of, hand), *WEIGHS[1:]))
+        is_on = lambda hand, t: next((g for says in [*(plain[u] for u in sorted(plain, reverse=True) if u <= t), start] for (h, w), v in says.items() if h == hand and isinstance(w, tuple) and w[0] == "on" and v > .5 for g in [w[1]]), None)  # noqa: E731
+        for t, blow, hard in [(t, h, float(v)) for t, says in plain.items() for (h, w), v in says.items() if w == ("hits",) and v > 0 and h in hands]:
+            for hand in hands:
+                g, there = is_on(hand, t), is_on(blow, t)
+                if hand != blow and (hand, ("hits",)) not in plain[t] and g is not None and there is not None and isinstance(g.at, Follows) and not isinstance(g.at.of, Part) and hand in self.plain.swinging:
+                    far = np.linalg.norm(np.subtract(self._place_here(g, t), self._place_here(there, t))) / self.plain.swinging[hand][1]
+                    if far < 1:
+                        rows.setdefault(hand, []).append((t, SHAKEN[0] * min(hard, 1.5) * float(1 - far * far), *SHAKEN[1:]))
+        left = {hand: v for hand in hands if abs(v := start.get((hand, ("sinks",)), 0.0)) > 1e-6}
+        return {(hand, ("sinks",)): _Sinks(rows.get(hand, []), left.get(hand, 0.0)) for hand in {**rows, **left}}
+
+    def _heavy(self, of, hand: str) -> float:
+        """How far a hand gives way under a thing, in arms: by how much room that takes, against its own."""
+        shape = self.plain.hand(hand.split(" ")[0])
+        if shape is None or (thing := of.thing()) is None or (tris := skin.of(thing)) is None:
+            return 0.0
+        long = float(np.linalg.norm(shape.knuckles - shape.wrist)) * float(np.linalg.norm(self._stands_at()[0][:, 0]))
+        return WEIGHS[0] * float(np.clip((.6 * skin.weight(tris)[1]) ** (1 / 3) / long, .1, 1.0))
 
     def _on_its_way(self, act, state) -> frozenset:
         """What it hasn't turned away from altogether as the act begins, of what it has looked at: the act that has it look elsewhere is over before its head has come round."""
@@ -775,7 +826,7 @@ class Figure(Hands, Posable, SpaceHandle):
         return {g: (says.get(("gaze", ("round", g)), 0.0), g in there) for g in dict.fromkeys(w[1] for n, w in says if n == "gaze" and isinstance(w, tuple) and w[0] in ("head", "body", "round")) if g is not None}
 
     def _value_of(self, way, t):
-        return way.at(t) if isinstance(way, holding.Steps) else way(t) if isinstance(way, (_Looking, _Startled)) else went(way, t)
+        return way.at(t) if isinstance(way, holding.Steps) else way(t) if isinstance(way, (_Looking, _Startled, _Sinks)) else went(way, t)
 
     def _fits(self, plain, takes, start, through, late, when=None) -> None:
         """Has a hand that takes or pinches a thing close as far as that is thick (`grasp.py`), unless a pose says itself how its fingers are: it comes open and closes as it

@@ -201,6 +201,38 @@ def test_what_is_given_is_held_out_between_the_two_below_their_faces(file):
     assert np.allclose(mug.get_center(), (.3, -.3, 1.2), atol=5e-3)
 
 
+def test_a_hand_gives_way_under_what_it_takes_over_and_the_other_comes_up(file):
+    """Not under what lies on a table; and both are where they were told to be a moment later."""
+    sinks, t = lambda act, hand: act._ways.get((hand, ("sinks",))), np.arange(0, 2.4, 1 / 60)  # noqa: E731
+    s, boy, girl, mug = _two(file)
+    takes = P.Act(boy, {.8: {L: {"at": mug, "holds": mug}}, 1.6: {L: {"gives": girl}}})
+    s.play(takes)
+    assert sinks(takes, L) is None
+    gets, lets = P.Act(girl, {.7: {R: {"at": mug, "holds": mug}}, 1.6: {R: {"at": (.3, -.3, 1.2)}}}), P.Act(boy, {1.2: {L: None}})
+    s.play(gets, lets)
+    down, up = sinks(gets, R)(t), sinks(lets, L)(t)
+    assert -.08 < down.min() < -.01 and down.max() < 1e-9 and .005 < up.max() < -down.min() and up.min() > -1e-9
+    assert .7 < t[down.argmin()] < t[up.argmax()] < 1.3 and abs(down[t > 1.5]).max() < 1e-9 > abs(up[t > 1.7]).max()
+    s, girl, mug = P.Scene(), P.Figure(file, alive=0), P.Cylinder(radius=.032, height=.09).move_to((-.2, -.36, 1.05))  # and from one of its own to the other
+    s.add(girl, mug)
+    act = P.Act(girl, {.7: {R: {"at": mug, "holds": mug}}, 1.4: {R: {"at": (0, -.36, 1.05)}}, 2.0: {L: {"at": mug, "holds": mug}}})
+    s.play(act)
+    assert sinks(act, L)(t).min() < -.01 < .005 < sinks(act, R)(np.arange(0, 3, 1 / 60)).max()
+
+
+def test_no_two_blows_are_alike_and_the_hand_that_steadies_the_thing_is_shaken(file):
+    s, girl, box = P.Scene(), P.Figure(file, alive=0), P.Box(.12, .1, .06).move_to((.05, -.36, .95))
+    s.add(girl, box)
+    at = (1.2, 2.2, 3.2)
+    s.play(act := P.Act(girl, {.4: {L: {"at": box, "hold": 1}}, **{t: {R: {"at": (-.05, -.36, 1.0), "hits": 1}} for t in at}, 4.0: {}}))
+    t, shaken = np.arange(0, 4, 1 / 60), act._ways[L, ("sinks",)]
+    assert all(shaken(np.array([u + .03]))[0] > .004 for u in at) and abs(shaken(t)[(t < 1.2) | (t > 3.4)]).max() < 1e-9 and (R, ("sinks",)) not in act._ways
+    S = girl.act({t: {R: {"at": (-.05, -.36, 1.0), "hits": 1}} for t in at}, alive=0).state(np.arange(0, 3.5, 1 / 60))
+    high = S.matrix(girl.plain.card.side(girl.plain.card.body["hand"], "right"))[:, 2, 3]
+    tops = [high[int((u - .6) * 60):int(u * 60)].max() for u in at]
+    assert tops[1] + .01 < tops[0] < tops[2] - .03
+
+
 def test_what_is_given_is_moved_by_the_givers_own_ways_and_where_they_stand_then(file):
     ends = []
     for by in ((0, 0, 0), (.1, 0, 0)):

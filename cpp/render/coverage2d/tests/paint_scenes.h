@@ -331,6 +331,7 @@ class PaintScenes {
     }
     d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
     const auto kept = rng_;  // so that the scenes after it are the ones they were
+    const size_t lists = lists_.size();
     if (!f.lights.empty() && pick(2)) {
       for (int k = 0, n = 1 + int(pick(4)); k < n; ++k) {
         std::vector<scene::FormPiece> bodies;
@@ -380,7 +381,7 @@ class PaintScenes {
       if (std::ranges::all_of(f.casters, [](const auto& c) { return c.lamp >= 0; }))
         for (auto& l : f.lights) l.shadowed = 0;
     }
-    rng_ = kept;
+    rng_ = kept, lists_.erase(lists_.begin() + ptrdiff_t(lists), lists_.end());
     d.gradient = nullptr, d.picture = nullptr, d.field = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
   }
   // Makes the edge of `d` soft: everywhere alike or by places, wider than the shape or hard, in colours by the depth, broken by
