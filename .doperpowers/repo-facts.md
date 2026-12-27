@@ -130,7 +130,7 @@ requirements and never relaxes a plan.
     order and at once, so one that needs a fixed path, a port or the tree is not parallel-safe.
   - A gate job writes Python bytecode under the run's runtime directory (`PYTHONPYCACHEPREFIX`),
     never into the checkout; the gate's own scripts write none (`tools/lib/py`).
-  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
+  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 1200 s in
     the release build, and 1800 s in the sanitize build and for every test labelled `gpu`
     (`cmake/Palladion.cmake`). ctest ends a
     test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
