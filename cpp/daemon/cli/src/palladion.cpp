@@ -185,7 +185,7 @@ const char* kUsageText =
     "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
     "       [--light all [--light-grain CODES] [--light-samples N]] 3D with every way of its light followed to its end, until no\n"
     "       place is off by more than CODES of 255 (2) or a pixel has N samples: seconds to minutes a picture, on Linux with a GPU that\n"
-    "       traces rays; not for encode, master, chunks and pick\n";
+    "       traces rays; not for encode, lint and pick\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;

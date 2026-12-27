@@ -274,7 +274,8 @@ struct MatterTold : IMatter {
 struct MatterInside : IMatter {
     struct Params { float3 base, low, high, on, out; float wide; };
     static Matter at(Params p, InsidePoint at, uint seed) {
-        const bool good = all(at.place >= p.low) && all(at.place <= p.high) && abs(dot(at.place - p.on, p.out)) < 1e-3 && at.width > 0.2 * p.wide && at.width < 5.0 * p.wide;
+        bool good = all(at.place >= p.low) && all(at.place <= p.high) && abs(dot(at.place - p.on, p.out)) < 1e-3;
+        good = good && (p.wide == 0.0 || (at.width > 0.2 * p.wide && at.width < 5.0 * p.wide));
         return Matter(good ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
@@ -378,7 +379,7 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
       s.base(n, P::BaseColor, constant(ask.by == By::Matter || ask.by == By::MatterTold ? std::vector<double>{1, 0, 1} : look.base));
       s.base(n, P::Metalness, constant({look.metal}));
       s.base(n, P::Roughness, constant({look.rough}));
-      if (ask.glows) s.base(n, P::Emission, constant({0.02, 0.1, 0.3}));
+      if (ask.glows) s.base(n, P::Emission, constant({0.02, 0.1, 0.3})), of.lights_others = 0;  // what a shader's surface sends on isn't measured yet
       if (ask.by == By::Own) return;
       const U shader = of.shader = s.shader(At::Matter, ask.by == By::Matter ? "MatterSame" : ask.by == By::MatterTold ? "MatterTold" : "MatterLeft", kLook);
       if (ask.by == By::MatterLeft) return void(s.shader_value(shader, "none", {0}));
@@ -742,9 +743,10 @@ struct Block {
   bool hollow = false, glows = false;
   bool missed = false;  // the plane passes above it
   bool tinted = false;  // by its corners, and nothing says what colour it has inside
+  bool carried = false;  // it moves, and what cuts it moves along
 };
 std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const Block& ask = {}) {
-  const auto [hollow, glows, missed, tinted] = ask;
+  const auto [hollow, glows, missed, tinted, carried] = ask;
   return [=](eval::test::Package& s, U, U) {
     constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1, kHollow = 0.6;
     const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, missed ? 9 : 1.25};
@@ -768,12 +770,18 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
     s.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
     s.base(n, P::Rotation, constant({0, 0, std::sin(kAngle / 2), std::cos(kAngle / 2)}));
     s.base(n, P::Scale, constant({kSize, kSize, kSize}));
-    s.base(n, P::Translation, constant(at));
+    const auto stand = [&](U node, const std::vector<double>& p, std::vector<double> by) {
+      for (std::size_t c = 0; c < 3; ++c) by[c] += p[c];
+      s.tween(node, P::Translation, s.t().root, constant(p), constant(by));
+    };
+    if (carried) stand(n, at, {0.8, 0, 0.3});
+    else s.base(n, P::Translation, constant(at));
     schema::NodeKindUnion k;
     k.Set(schema::CutterT{});
     const U cutter = s.add(std::move(k), 0, "HalfSpace");
     s.base(cutter, P::Rotation, constant({std::sin(kLean / 2), 0, 0, std::cos(kLean / 2)}));
-    if (moves) s.tween(cutter, P::Translation, s.t().root, constant(on), constant({on[0], on[1], on[2] - 0.5}));
+    if (carried) stand(cutter, on, {0.8, 0, 0.3});
+    else if (moves) stand(cutter, on, {0, 0, -0.5});
     else s.base(cutter, P::Translation, constant(on));
     s.pkg->composition->nodes[n]->cut_by = {cutter};
     Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
@@ -808,7 +816,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
           }
           const double across = std::sin(kLean), up = std::cos(kLean);
           s.shader_value(shader, "base", flesh), s.shader_value(shader, "low", {-1.01, -2.11, -.251}), s.shader_value(shader, "high", {3.01, 2.11, .251});
-          s.shader_value(shader, "on", {1, 0, (on[2] - at[2]) / kSize / 2}), s.shader_value(shader, "wide", {2 * 6.5 / kHigh / kSize});
+          s.shader_value(shader, "on", {1, 0, (on[2] - at[2]) / kSize / 2}), s.shader_value(shader, "wide", {carried ? 0 : 2 * 6.5 / kHigh / kSize});  // paths ask by other widths than a view's
           s.shader_value(shader, "out", moves ? std::vector<double>{0, 0, 0} : std::vector<double>{-std::sin(kAngle) * across / 2, -std::cos(kAngle) * across / 3, up * 2});
         }
       }
@@ -876,6 +884,20 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, missed, {.missed = true}));
     expect_alike(whole, missed);
   }
+}
+
+// With all the light each ray knows the block where its own moment has it, and a place in the cut is told as one of the body whichever that is.
+TEST_F(Materials, AllTheLightAsksInTheCutOfWhatMoves) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
+  Pictures still, own, told;
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Inside, false), .sums = 7}, still));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Inside, false, {.carried = true}), .sums = 7}, own));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Matter, false, {.carried = true}), .sums = 7}, told));
+  EXPECT_GT(apart(still.at(0), own.at(0)).second, 1000u);
+  const auto [mean, root] = off(own.at(0), told.at(0));
+  std::printf("[asked] the cut of what moves: %.3f codes in the mean, %.3f rms\n", mean, root);
+  EXPECT_LT(std::abs(mean), .1);
+  EXPECT_LT(root, 1.5);
 }
 
 // A wide panel in the place of the sun, and before it a card that throws a soft shadow on what lies under it.
@@ -1040,6 +1062,7 @@ struct Swarm : eval::test::Rows {
         constants(rows, "metal", Kind::Number, 1, metals), constants(rows, "polish", Kind::Number, 1, roughs), constants(rows, "glow", Kind::Light, 3, glows);
         base(of, P::Metalness, eval::test::expr({b.column(reads(rows, 7, 0)).id}));
         base(of, P::Roughness, eval::test::expr({b.column(reads(rows, 8, 0)).id}));
+        pkg->composition->nodes[of]->kind.AsSurface()->lights_others = 0;  // what a shader's surface sends on isn't measured yet
         base(of, P::Emission, eval::test::expr({b.column(reads(rows, 9, 0)).id, b.column(reads(rows, 9, 1)).id, b.column(reads(rows, 9, 2)).id}));
       }
     } else {
@@ -1055,7 +1078,7 @@ struct Swarm : eval::test::Rows {
         pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
         base(n, P::Translation, constant(at(k))), base(n, P::Scale, constant({size(k), size(k), size(k)}));
         base(n, P::Rotation, constant({0, 0, std::sin(angle(k) / 2), std::cos(angle(k) / 2)}));
-        if (carved) base(n, P::Metalness, constant({metal(k)})), base(n, P::Roughness, constant({rough(k)})), base(n, P::Emission, constant(glow(k)));
+        if (carved) base(n, P::Metalness, constant({metal(k)})), base(n, P::Roughness, constant({rough(k)})), base(n, P::Emission, constant(glow(k))), pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;
         if (clear) base(n, P::Opacity, constant({share(k)})), pkg->composition->nodes[n]->kind.AsSurface()->casts_shadows = false;
       }
     }

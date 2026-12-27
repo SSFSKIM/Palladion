@@ -8,6 +8,8 @@
 # host's lanes (ci/hosts.toml ci_lanes) together ran all of its premerge (tools/gate ci-verify).
 # The repository is public: no job prints its environment, and no session approves
 # a fork's workflow run (.doperpowers/repo-facts.md).
+# On a pull request the jobs run for a landing's branch (c1/*-landing) or under the label `hosted`, else
+# they are skipped and take no runner; on any branch by hand: gh workflow run gate --ref <branch>.
 # Caches: a run on main saves them, and a landing's pull request its own compiler stores beside them;
 # any other pull request restores main's and saves nothing (tools/lib/gate.py, "The caches").
 name: gate
@@ -15,7 +17,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths-ignore: ['docs/**']
+    paths-ignore: ['docs/**', 'CLAUDE.md']
   workflow_dispatch:
 concurrency:
   group: gate-${{ github.event.pull_request.number || github.ref }}
@@ -34,6 +36,7 @@ env:
 jobs:
   linux-build:
     name: linux build
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     steps:
@@ -164,6 +167,7 @@ jobs:
         timeout-minutes: 10
   linux-build-sanitize:
     name: linux build-sanitize
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     steps:
@@ -282,6 +286,7 @@ jobs:
   linux-unit:
     name: linux unit ${{ matrix.shard }}/3
     needs: [linux-build]
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     strategy:
@@ -341,6 +346,7 @@ jobs:
   linux-unit-sanitize:
     name: linux unit-sanitize ${{ matrix.shard }}/3
     needs: [linux-build-sanitize]
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     strategy:
@@ -400,6 +406,7 @@ jobs:
   linux-rest:
     name: linux rest
     needs: [linux-build]
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     steps:
@@ -455,8 +462,8 @@ jobs:
   premerge-linux:
     name: premerge (linux)
     needs: [linux-build, linux-build-sanitize, linux-unit, linux-unit-sanitize, linux-rest]
-    # a lane that failed or was skipped fails it, by name; only a cancelled run skips it
-    if: ${{ !cancelled() }}
+    # a lane that failed or was skipped fails it, by name; only a cancelled run, or one that runs no lane, skips it
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'c1/') && endsWith(github.head_ref, '-landing')) || contains(github.event.pull_request.labels.*.name, 'hosted')) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:

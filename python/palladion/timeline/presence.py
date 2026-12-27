@@ -30,14 +30,21 @@ from palladion.core import Camera, Density, Node, Shader, Surface, object_of
 from palladion.core import rigs
 from palladion.core import tables as row_tables
 from palladion.core import timing as T
-from palladion.core.finish import FrameFinish
 from palladion.core.nodes import Group, outline_exprs
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.ir.schema_fb import NodeKind
 
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _called, _written
 from palladion.expr import Expr, reads_in
 from .named_order import NamedOrder, is_flat, pairs_of, things_of
+
+# What stands among the scene's nodes and is no picture in their order: it lights them, looks at them, cuts them, is done
+# to the whole picture, or says a value. The engine refuses a place in the order of some of them (a finish, a shader).
+_NOT_PAINTED = frozenset({
+    NodeKind.Camera, NodeKind.Light, NodeKind.Cutter, NodeKind.FrameFinish, NodeKind.Shader, NodeKind.ShaderValue,
+    NodeKind.SampledField, NodeKind.FieldSet, NodeKind.Table, NodeKind.Inside, NodeKind.ColorScale, NodeKind.Rig, NodeKind.AudioStemNode,
+    NodeKind.Tracker})
 
 
 class PresenceRefused(DiagnosticError, NotImplementedError):
@@ -1467,7 +1474,7 @@ class PresenceMixin:
         authored = {id(p.owner): p.owner.base("z_index") for p in stack if p.owner is not None}
         for seq in (writes[nid] for nid in written):
             n = seq[0].node
-            if rerank and not isinstance(n, Shader):  # which is done to the picture, or worn, and lies nowhere in it
+            if rerank:
                 steps = [(p.edge, float(rank[p])) for p in seq if p.edge is not None]
                 self.write_ranks(n, float(rank[seq[0]]), steps)
             if id(n) in lent:
@@ -1641,7 +1648,7 @@ class PresenceMixin:
         the build's solve where the compile can read one, else the one the tree proves; a
         step whose frame neither gives keeps its instant (`canonical`). `skip_equal` leaves
         out a number equal to the value before it."""
-        if isinstance(n, FrameFinish):  # it stands among the others and is not painted
+        if prop == "paint_rank" and (n.KIND in _NOT_PAINTED or getattr(n, "space", None) is not None):  # a set beside the scene is no picture in it
             return
         two = getattr(type(n), prop).components == 2  # a tracker's
         setattr(n, prop, (base, 0.0) if two else base)
@@ -1651,24 +1658,35 @@ class PresenceMixin:
             c = self.canonical(ev)
             f = frames.get(c)
             key = ("frame", f) if f is not None else ("instant", c)
-            collapsed.pop(key, None)
-            collapsed[key] = (ev, v)
+            before = collapsed.pop(key, None)
+            collapsed[key] = (ev, v, () if before is None else (*before[2], before[:2]))
         current = base
-        for ev, v in collapsed.values():
+        for ev, v, gave_way in collapsed.values():
             if skip_equal and v == current:
                 continue
             item = ev.item
+            if prop == "choice":
+                self.choose(n, ev, v, gave_way)
+                continue
             self.current = item
-            step = self._step_at(ev, 0, "placement")
-            if prop == "choice":  # asked for by what reads the object at one instant (`mapped._Before`)
-                self.item_of[id(step)] = item
-                if (at := self._solved_pair(ev.interval, ev.interval)) is not None:
-                    f = at[0][ev.which == "end"]
-                    self.__dict__.setdefault("_span_frames", {})[id(step)] = f, f
             held = (v, 0.0) if two else v
-            n.tween(prop, start=held, to=held, during=step, site=item.site)
+            n.tween(prop, start=held, to=held, during=self._step_at(ev, 0, "placement"), site=item.site)
             current = v
         self.current = None
+
+    def choose(self, n: Node, ev: _Event, v: float, gave_way=()) -> None:
+        """`n` shows the outline `v` from `ev` on. What reads it at one instant (`mapped._Before`) asks whose step that is, and
+        what earlier ones of its frame gave way to it: `gave_way`, each `(event, outline)`."""
+        was, self.current = self.current, ev.item
+        step = self._step_at(ev, 0, "placement")
+        self.item_of[id(step)] = ev.item
+        if (at := self._solved_pair(ev.interval, ev.interval)) is not None:
+            f = at[0][ev.which == "end"]
+            self.__dict__.setdefault("_span_frames", {})[id(step)] = f, f
+        n.tween("choice", start=v, to=v, during=step, site=ev.item.site)
+        self.current = was
+        if gave_way:
+            self.gave_way[id(step)] = gave_way
 
     def _rank_frames(self, evs: list) -> dict:
         """`canonical instant -> frame` for one node's rank steps at `evs` (`write_ranks`),

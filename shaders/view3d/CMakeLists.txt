@@ -13,7 +13,7 @@ foreach(name opaque build_metal card_build_metal resolve
              see cards ids ids_under ids_over shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
              lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_materials_see lit_cards shade_cards card_ids tile_draw tile_fold lit_see_metal lit_cards_metal see_metal cards_metal shade_cards_metal
-             see_air cards_air shade_air shade_cards_air lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_materials_see_air lit_cards_air
+             see_air cards_air shade_air shade_cards_air lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_materials_see_air lit_cards_air lit_see_metal_air lit_cards_metal_air shade_cards_metal_air
              shaded_lists_air shaded_tail_32_air shaded_tail_128_air shaded_tail_512_air shaded_tail_4096_air shaded_tail_parallel32_air shaded_tail_parallel128_air)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
@@ -26,8 +26,8 @@ endforeach()
 foreach(name opaque coded under see glass_see tile_draw shade_cards shaded_lists
              lit lit_suns lit_around lit_around_suns opaque_lit opaque_lit_suns opaque_lit_around opaque_lit_around_suns
              lit_left lit_left_around lit_materials opaque_lit_materials lit_materials_around opaque_lit_materials_around lit_left_materials lit_left_materials_around lit_see lit_materials_see lit_see_metal see_metal shade_cards_metal
-             count_build_metal requested_build_metal see_air shade_air shade_cards_air
-             lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_materials_see_air
+             count_build_metal requested_build_metal see_air shade_air shade_cards_air shade_cards_metal_air
+             lit_air opaque_lit_air lit_around_air opaque_lit_around_air lit_materials_air opaque_lit_materials_air lit_materials_around_air opaque_lit_materials_around_air lit_see_air lit_materials_see_air lit_see_metal_air
              shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128)
   list(APPEND _modules "${_gen}/view_${name}_images.slang")
 endforeach()
@@ -80,7 +80,7 @@ add_custom_command(OUTPUT ${_modules} ${_layered} ${_edges} ${_mirror} ${_layere
           shares.slang surface_place.slang formula_table.slang formula_tiles.slang formula_hits.slang formula_hits_tape.slang formula_place.slang place_check.slang place_check_tape.slang moved_place.slang way_of.slang VERBATIM)
 # NO_CONTRACT, as every module whose numbers reach a picture (tools/shaders/CMakeLists.txt says why).
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_modules} tail_args.slang copies.slang copied_materials.slang lines.slang lines_mean.slang lines_draw.slang
-  bodies.slang cloud_shape.slang cloud_noise.slang cloud_light.slang addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
+  bodies.slang cloud_shape.slang cloud_noise.slang cloud_light.slang cloud_shade.slang addresses.slang INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/package" "${CMAKE_SOURCE_DIR}/shaders/graph" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_formula_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_formula}
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_gpu_shader_library(pld_view3d_layers_shaders NAMESPACE palladion::render::view3d::shaders NO_CONTRACT SOURCES ${_layered}

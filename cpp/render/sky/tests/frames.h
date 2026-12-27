@@ -52,6 +52,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   FramesMade out;
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
+  parts.mirrors = !std::getenv("QUICK");  // as --light quick
   parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
   if (ask.pictures) parts.overlay = "coverage2d";
   const char* const named = std::getenv("PLD_PRESET");
