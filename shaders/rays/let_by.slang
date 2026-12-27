@@ -161,7 +161,9 @@ uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, 
         word = cuts->next;
         if (cuts->marks != 0u) {  // painted, it stops what the paint does and of the rest what it stops itself
             // As a view shows it: the paint goes where an image leaves the surface out, and fades as it does.
-            const float bare = bareAt((RayMark*)((uint64_t)cuts + cuts->first), cuts->marks, cuts->tree != 0u ? (MarkTree*)((uint64_t)cuts + cuts->tree) : nullptr, triangle, corner, at, placed, wide, way);
+            MarkTree* boxes = nullptr;
+            if (cuts->tree != 0u) boxes = (MarkTree*)((uint64_t)cuts + cuts->tree);
+            const float bare = bareAt((RayMark*)((uint64_t)cuts + cuts->first), cuts->marks, boxes, triangle, corner, at, placed, wide, way);
             const uint own = imaged(word) ? takenByImages(base, word, triangle, corner, at, placed, wide) : word;
             if (bare == 1.0 || !(cuts->pane > 0.0)) return own;
             const float all = (own >= kTakesAll ? 1.0 : 1.0 - lets(own)) * (1.0 - (1.0 - cuts->pane) * bare) / cuts->pane;

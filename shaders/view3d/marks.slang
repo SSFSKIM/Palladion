@@ -100,9 +100,11 @@ PER_PIXEL Marked marksAt(MarkList* list, MarkSpot own, MarkSpot scene, bool fron
     o.covers = pane;
     const uint count = list->count, tree = list->tree;
     const float reachOwn = 0.5 * (length(own.x) + length(own.y)), reachScene = 0.5 * (length(scene.x) + length(scene.y));
+    MarkTree* boxes = nullptr;
+    if (tree != 0u) boxes = (MarkTree*)(list + tree);
     uint from = 0u;
     while (true) {
-        const NearMarks here = marksNear(tree != 0u ? (MarkTree*)(list + tree) : nullptr, count, from, own.at, reachOwn, scene.at, reachScene);
+        const NearMarks here = marksNear(boxes, count, from, own.at, reachOwn, scene.at, reachScene);
         for (uint k = 0u; k < here.count; ++k) layMark(o, list, here.at[k], own, scene, front);
         if (!here.more) return o;
         from = here.at[kNearMarks - 1u] + 1u;
