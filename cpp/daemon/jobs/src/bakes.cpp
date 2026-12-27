@@ -20,6 +20,7 @@
 #include "palladion/ir/shape_block.h"
 #include "palladion/sim/cloth.h"
 #include "palladion/sim/gas.h"
+#include "palladion/sim/liquid.h"
 #include "palladion/sim/stiff.h"
 #include "palladion/sim/together.h"
 #include "palladion/daemon/jobs/points_text.h"
@@ -1235,6 +1236,152 @@ bool floors(const sim::ClothBody& b, double cell) {
   return top > .75 * double(high[0] - low[0]) * double(high[1] - low[1]);  // a round one is .785 of its box
 }
 
+/// A surface as it is when a run begins, as one mesh in the scene, which its poses then move. `asked`: it is a formula or a skin, and is asked so.
+sim::ClothBody stands_as(const Setup& u, const Times& see, std::uint32_t node, const Mat4& first, std::optional<std::size_t> asked, const std::string& does) {
+  const std::string name = called(u.comp, node);
+  const std::int64_t before = u.moment(0);
+  const S::Surface& f = *u.comp.nodes()->Get(node)->kind_as_Surface();
+  Skin skin = skin_of(u, node);
+  if (skin.at.empty()) {
+    const bool bends = f.source_as_SampledMesh() ? f.source_as_SampledMesh()->samples()->size() > 1
+                                                : asked && std::ranges::any_of(see.all(), [&](const auto& m) { return m.second.formulas[*asked] != see[before].formulas[*asked]; });
+    if (bends) not_yet(does + name + ", whose points move by themselves, which is not done yet; what is moved, turned and scaled whole is");
+    points_of(u, Bent{.node = node, .mesh = f.source_as_SampledMesh(), .skin = f.source_as_SkinnedMesh() != nullptr}, Moment{0, 0, 0, false, before, before}, skin.at.emplace_back(), nullptr);
+  }
+  if (u.evaluator.copied_by(node)) {
+    skin = with_copies(u, node, std::move(skin), before);
+    if (skin.faces.empty()) refuse(does + name + ", of which there is no copy when it begins");
+  }
+  std::vector<std::uint32_t> picks;
+  return body_of(name, skin, rows(first, kPlace), false, picks);
+}
+/// Where what stood at `from_start`'s inverse is over a step, and how fast it goes at both ends. What leaps is there at once.
+sim::GasPose pose_over(const std::function<Mat4(std::int64_t)>& placed, bool goes, std::int64_t t0, std::int64_t t1, std::int64_t little, double step) {
+  sim::GasPose p;
+  p.at0 = rows(placed(t0), kPlace), p.at1 = goes ? rows(placed(t1), kPlace) : p.at0;
+  if (!goes) return p;
+  const auto rate = [&](std::int64_t a, std::int64_t c) {
+    const Mat4 m0 = placed(a), m1 = placed(c);
+    Mat4 out;
+    for (std::size_t j = 0; j < 16; ++j) out[j] = (m1[j] - m0[j]) / eval::FrameGrid::seconds(c - a);
+    return rows(out, kRate);
+  };
+  p.rate0 = rate(t0, t0 + little), p.rate1 = rate(t1 - little, t1);
+  double whole = 0, first = 0, last = 0;
+  for (std::size_t j = 0; j < 12; ++j) whole = std::hypot(whole, p.at1[j] - p.at0[j]), first = std::hypot(first, p.rate0[j] * step), last = std::hypot(last, p.rate1[j] * step);
+  const bool leaps0 = leaps(first, whole, last), leaps1 = leaps(last, whole, first);
+  if (leaps0) p.rate0 = {};
+  if (leaps1) p.rate1 = {};
+  if (leaps0 || leaps1) p.at0 = p.at1;  // and blows nothing away on its way
+  return p;
+}
+bool all_finite(const auto& all) {
+  return std::ranges::all_of(all, [](const auto& one) {
+    std::array<float, sizeof one / sizeof(float)> v;
+    std::memcpy(v.data(), &one, sizeof one);
+    return std::ranges::all_of(v, [](float x) { return std::isfinite(x); });
+  });
+}
+
+/// Of a thing that is flat above and lies still, as a floor or a slab, the box that stands for it: its middle and half its edges. A box costs
+/// nothing however large it is.
+std::optional<std::pair<V3, V3>> slab(const sim::ClothBody& b, double cell) {
+  std::array<float, 3> low = b.points[0], high = low;
+  for (const auto& p : b.points)
+    for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p[a]), high[a] = std::max(high[a], p[a]);
+  const double tall = double(high[2]) - low[2], wide = std::min(double(high[0]) - low[0], double(high[1]) - low[1]);
+  if (tall > .1 * wide) return std::nullopt;
+  double top = 0;
+  for (const auto& f : b.faces) {
+    const auto &p = b.points[f[0]], &q = b.points[f[1]], &r = b.points[f[2]];
+    if (std::min({p[2], q[2], r[2]}) >= high[2] - .05 * cell) top += std::abs(double(q[0] - p[0]) * (r[1] - p[1]) - double(q[1] - p[1]) * (r[0] - p[0])) / 2;
+  }
+  if (!(top > .75 * (double(high[0]) - low[0]) * (double(high[1]) - low[1]))) return std::nullopt;  // a round one is .785 of its box
+  const double deep = std::max(tall, 8 * cell);
+  return std::pair{V3{(double(low[0]) + high[0]) / 2, (double(low[1]) + high[1]) / 2, high[2] - deep / 2}, V3{(double(high[0]) - low[0]) / 2, (double(high[1]) - low[1]) / 2, deep / 2}};
+}
+
+std::unique_ptr<sim::Plan> liquid_run(const Setup& u, const S::LiquidSolver& solver) {
+  const S::Bake& b = u.bake;
+  if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
+  sim::Liquid liquid;
+  liquid.cell = solver.cell(), liquid.weight = solver.weight(), liquid.tension = solver.tension();
+  liquid.step = eval::FrameGrid::seconds(b.step()), liquid.steps = b.steps(), liquid.settle = b.settle();
+  const S::Vec3* const g = b.gravity();
+  if (g && (g->x() != 0 || g->y() != 0)) not_yet("is pulled sideways, which is not done yet; a liquid falls along z");
+
+  std::vector<std::uint32_t> nodes;
+  std::vector<char> body, whole;
+  const auto thing = [&](std::uint32_t node, bool as_body, bool all) {
+    for (std::size_t k = 0; k < nodes.size(); ++k)
+      if (nodes[k] == node && !all && !whole[k]) return body[k] = body[k] || as_body, k;
+    nodes.push_back(node), body.push_back(as_body), whole.push_back(all);
+    return nodes.size() - 1;
+  };
+  for (const S::LiquidFill* f : *solver.fills()) {
+    sim::LiquidFill to;
+    const std::int32_t k = std::int32_t(thing(f->of(), !f->whole(), f->whole()));
+    (f->whole() ? to.shape : to.vessel) = k, to.litres = f->litres(), to.level = f->level();
+    liquid.fills.push_back(to);
+  }
+  for (std::uint32_t k = 0; b.reads() && k < b.reads()->size(); ++k) {
+    const S::BakeBody* q = b.reads()->Get(k)->what_as_BakeBody();
+    if (!q) refuse("is of a liquid, and reads something that a liquid does not");
+    thing(q->node(), true, false);
+  }
+  if (nodes.size() > 32) not_yet("fills or goes round " + std::to_string(nodes.size()) + " things; there may be 32. Name those that it touches");
+  std::vector<std::uint32_t> formulas;
+  std::vector<std::optional<std::size_t>> asked(nodes.size());
+  for (std::size_t k = 0; k < nodes.size(); ++k) {
+    const S::Surface* s = u.comp.nodes()->Get(nodes[k])->kind_as_Surface();
+    if (!s) refuse("fills or goes round " + called(u.comp, nodes[k]) + ", which is no surface");
+    if (s->source_as_ParametricSurface() || s->source_as_SkinnedMesh()) asked[k] = formulas.size(), formulas.push_back(nodes[k]);
+    if (s->source_as_SampledMesh() && worked_out(u.comp, nodes[k])) not_yet("fills or goes round " + called(u.comp, nodes[k]) + ", which is worked out itself; two that act on each other are not done yet");
+  }
+  Times see(u.evaluator, nodes, {}, {}, {}, formulas, b);
+  const std::int64_t before = u.moment(0), after_all = u.moment(u.last()), little = std::max<std::int64_t>(b.step() / 64, 1);
+  for (std::uint32_t n = 0; n <= u.last(); ++n) see.want(u.moment(n));
+  if (!formulas.empty() || std::ranges::any_of(nodes, [&](std::uint32_t n) { return !u.evaluator.stands_still(n); }))
+    for (std::uint32_t n = 0; n < u.last(); ++n) see.want(u.moment(n) + little), see.want(u.moment(n + 1) - little);
+  see.look();
+
+  std::vector<Mat4> from_start(nodes.size(), Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+  std::vector<char> goes(nodes.size(), 0);
+  std::vector<std::optional<V3>> lies(nodes.size());  // where the box of a slab does
+  for (std::size_t k = 0; k < nodes.size(); ++k) {
+    goes[k] = see.goes(k, before, after_all);
+    const Mat4& first = see[before].world[k];
+    sim::GasShape s;
+    sim::ClothBody its = stands_as(u, see, nodes[k], first, asked[k], "fills or goes round ");
+    if (const auto flat = goes[k] || whole[k] ? std::nullopt : slab(its, liquid.cell)) {
+      s.kind = sim::GasShape::Kind::Box, s.size = {float(flat->second[0]), float(flat->second[1]), float(flat->second[2])}, lies[k] = flat->first;
+    } else {
+      const auto turned = back(first);
+      if (!turned) refuse("fills or goes round " + called(u.comp, nodes[k]) + ", which has no size when it begins");
+      from_start[k] = *turned;
+      s.kind = sim::GasShape::Kind::Mesh, s.points = std::move(its.points), s.faces = std::move(its.faces), s.open = its.open, s.cell = float(liquid.cell / 2);
+    }
+    liquid.shapes.push_back(std::move(s));
+    if (body[k]) liquid.bodies.push_back(std::uint32_t(k));
+  }
+  std::vector<sim::LiquidGiven> given(u.last() + 1);
+  for (std::uint32_t n = 1; n <= u.last(); ++n) {
+    sim::LiquidGiven& now = given[n];
+    now.gravity = g ? -g->z() : 0;
+    for (std::size_t k = 0; k < nodes.size(); ++k) {
+      if (lies[k]) {
+        sim::GasPose p;
+        for (std::size_t a = 0; a < 3; ++a) p.at0[4 * a + 3] = p.at1[4 * a + 3] = float((*lies[k])[a]);
+        now.poses.push_back(p);
+        continue;
+      }
+      now.poses.push_back(pose_over([&](std::int64_t t) { return times(see[t].world[k], from_start[k]); }, goes[k], u.moment(n - 1), u.moment(n), little, liquid.step));
+    }
+    if (!all_finite(now.poses)) refuse("goes round something that is nowhere at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s");
+  }
+  return sim::liquid_plan(std::move(liquid), [given = std::move(given)](std::uint32_t n) { return given.at(std::min<std::size_t>(n, given.size() - 1)); });
+}
+
 std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
   const S::Bake& b = u.bake;
   if (b.moments() != 1) not_yet("reads the scene at more than the ends of its steps, which is not done yet");
@@ -1285,7 +1432,7 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
     vents.push_back(o.vent), o.at = nodes.size(), nodes.push_back(o.vent);
   }
   std::vector<std::uint32_t> formulas;
-  std::vector<std::size_t> asked(things.size(), 0);
+  std::vector<std::optional<std::size_t>> asked(things.size());
   for (std::size_t k = 0; k < things.size(); ++k) {
     const S::Surface* s = u.comp.nodes()->Get(things[k].node)->kind_as_Surface();
     if (s && (s->source_as_ParametricSurface() || s->source_as_SkinnedMesh())) asked[k] = formulas.size(), formulas.push_back(things[k].node);
@@ -1321,20 +1468,7 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
       s.size = {float(v.size()->x()), float(v.size()->y()), float(v.size()->z())};
       size[k] = v.size()->x() * p->second;
     } else {
-      const S::Surface& f = *u.comp.nodes()->Get(things[k].node)->kind_as_Surface();
-      Skin skin = skin_of(u, things[k].node);
-      if (skin.at.empty()) {
-        const bool bends = f.source_as_SampledMesh() ? f.source_as_SampledMesh()->samples()->size() > 1
-                                                    : std::ranges::any_of(see.all(), [&](const auto& m) { return m.second.formulas[asked[k]] != see[before].formulas[asked[k]]; });
-        if (bends) not_yet("comes out of or goes round " + name + ", whose points move by themselves, which is not done yet; what is moved, turned and scaled whole is");
-        points_of(u, Bent{.node = things[k].node, .mesh = f.source_as_SampledMesh(), .skin = f.source_as_SkinnedMesh() != nullptr}, Moment{0, 0, 0, false, before, before}, skin.at.emplace_back(), nullptr);
-      }
-      if (u.evaluator.copied_by(things[k].node)) {
-        skin = with_copies(u, things[k].node, std::move(skin), before);
-        if (skin.faces.empty()) refuse("comes out of or goes round " + name + ", of which there is no copy when it begins");
-      }
-      std::vector<std::uint32_t> picks;
-      sim::ClothBody body = body_of(name, skin, rows(first, kPlace), false, picks);
+      sim::ClothBody body = stands_as(u, see, things[k].node, first, asked[k], "comes out of or goes round ");
       if (!goes[k] && std::ranges::none_of(outs, [k](const Out& o) { return std::ranges::contains(o.of, k); }) && floors(body, gas.cell)) {  // at no cost, and as wide as anybody likes
         gas.ground = true, s.size = {1e-3f, 0, 0}, ground[k] = 1;
         gas.shapes.push_back(std::move(s));
@@ -1400,23 +1534,7 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
         now.poses.push_back(p);
         continue;
       }
-      p.at0 = rows(placed(t0), kPlace), p.at1 = goes[k] ? rows(placed(t1), kPlace) : p.at0;
-      if (goes[k]) {
-        const auto rate = [&](std::int64_t a, std::int64_t c) {
-          const Mat4 m0 = placed(a), m1 = placed(c);
-          Mat4 out;
-          for (std::size_t j = 0; j < 16; ++j) out[j] = (m1[j] - m0[j]) / eval::FrameGrid::seconds(c - a);
-          return rows(out, kRate);
-        };
-        p.rate0 = rate(t0, t0 + little), p.rate1 = rate(t1 - little, t1);
-        double whole = 0, first = 0, last = 0;
-        for (std::size_t j = 0; j < 12; ++j) whole = std::hypot(whole, p.at1[j] - p.at0[j]), first = std::hypot(first, p.rate0[j] * gas.step), last = std::hypot(last, p.rate1[j] * gas.step);
-        const bool leaps0 = leaps(first, whole, last), leaps1 = leaps(last, whole, first);
-        if (leaps0) p.rate0 = {};
-        if (leaps1) p.rate1 = {};
-        if (leaps0 || leaps1) p.at0 = p.at1;  // what leaps is there at once, and blows nothing away on its way
-      }
-      now.poses.push_back(p);
+      now.poses.push_back(pose_over(placed, goes[k], t0, t1, little, gas.step));
     }
     for (std::size_t o = 0; o < outs.size(); ++o) {
       sim::GasFlow f;
@@ -1427,14 +1545,7 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
       f.way0 = float(held(out_so_far[o].at(t0)[0], kRate)), f.way1 = float(held(out_so_far[o].at(t1)[0], kRate));
       now.flows.insert(now.flows.end(), outs[o].of.size(), f);
     }
-    const auto finite = [&](const auto& all) {
-      return std::ranges::all_of(all, [](const auto& one) {
-        std::array<float, sizeof one / sizeof(float)> v;
-        std::memcpy(v.data(), &one, sizeof one);
-        return std::ranges::all_of(v, [](float x) { return std::isfinite(x); });
-      });
-    };
-    if (!finite(now.winds) || !finite(now.poses) || !finite(now.flows)) refuse("is in a wind, comes out of something or goes round something that is nowhere or no number at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
+    if (!all_finite(now.winds) || !all_finite(now.poses) || !all_finite(now.flows)) refuse("is in a wind, comes out of something or goes round something that is nowhere or no number at " + std::to_string(eval::FrameGrid::seconds(t1)) + " s");
   }
   return sim::gas_plan(std::move(gas), [given = std::move(given)](std::uint32_t n) { return given.at(n); });
 }
@@ -2194,7 +2305,10 @@ void each_blob(S::ScenePackageT& p, F&& f) {
   for (auto& n : p.composition->nodes) {
     if (S::SurfaceT* s = n->kind.AsSurface())
       if (S::SampledMeshT* m = s->source.AsSampledMesh())
-        for (auto& k : m->samples) f(k->points);
+        for (auto& k : m->samples) {
+          f(k->points);
+          if (k->mesh != kNone) f(k->mesh);
+        }
     if (S::DensityT* a = n->kind.AsDensity(); a && a->gas)
       for (auto& k : a->gas->samples) f(k->bricks);
     if (S::FootageT* t = n->kind.AsFootage()) file(t->file);
@@ -2232,6 +2346,7 @@ bool bake_runs(const S::ScenePackage& package, const ir::Container& container, c
         ClothRun its = cloth_run(u, *cloth, nullptr);
         run.plan = sim::cloth_plan(std::move(its.cloth), std::move(its.given), std::move(its.points));
       } else if (const S::GasSolver* gas = b->solver_as_GasSolver()) run.plan = gas_run(u, *gas);
+      else if (const S::LiquidSolver* liquid = b->solver_as_LiquidSolver()) run.plan = liquid_run(u, *liquid);
       else if (stiff) {
         StiffRun its = stiff_run(u, *stiff, run.rows);
         for (std::uint32_t k = 0; k < comp.nodes()->size(); ++k)
@@ -2376,22 +2491,38 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
       bool some = false;
       for (std::uint32_t n = first; n < reach; ++n) {
         const sim::Entry::Sample& s = list.find(run.names->names[n])->samples.at(g);
-        const auto [at, fresh] = known.try_emplace(s.digest, std::uint32_t(object.blobs.size()));
-        if (fresh) {
-          auto blob = std::make_unique<S::BlobT>();
-          blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(s.digest));
-          blob->size = s.size, blob->role = mesh ? "shape" : "field";
-          object.blobs.push_back(std::move(blob)), grown = true;
-        }
+        const auto named = [&](const sim::Entry::Sample& of, const char* role) {
+          const auto [at, fresh] = known.try_emplace(of.digest, std::uint32_t(object.blobs.size()));
+          if (fresh) {
+            auto blob = std::make_unique<S::BlobT>();
+            blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(of.digest));
+            blob->size = of.size, blob->role = role;
+            object.blobs.push_back(std::move(blob)), grown = true;
+          }
+          return at->second;
+        };
+        const std::uint32_t at = named(s, mesh ? "shape" : "field");
         const auto vec = [](const std::array<float, 3>& v) { return std::make_unique<S::Vec3>(v[0], v[1], v[2]); };
         if (mesh) {
           auto sample = std::make_unique<S::ShapeSampleT>();
-          sample->points = at->second, sample->low = vec(s.low), sample->high = vec(s.high), sample->fastest = vec(s.fastest);
+          sample->points = at, sample->low = vec(s.low), sample->high = vec(s.high), sample->fastest = vec(s.fastest);
+          if (!mesh->mesh) {  // a liquid's: its faces come beside its points
+            const sim::Entry::Sample& faces = list.find(run.names->names[n])->samples.at(g + 1);
+            sample->mesh = named(faces, "faces");
+            try {
+              const ir::Blobs::Held held = blobs->open(ir::Hash{faces.digest}, false);
+              const auto* m = flatbuffers::GetRoot<S::ShapeMesh>(held.bytes.data());
+              sample->count = m->points(), sample->triangles = m->indices()->size() / 3;
+            } catch (const std::runtime_error& e) {
+              d.add(ir::code("LOCK_BLOB_MISSING"), "a moment of " + run.state.called + " can't be read: " + e.what()).node_id = to.id;
+              return false;
+            }
+          }
           mesh->samples.push_back(std::move(sample));
           continue;
         }
         auto sample = std::make_unique<S::GasMomentT>();
-        sample->bricks = at->second, sample->fastest = vec(s.fastest);
+        sample->bricks = at, sample->fastest = vec(s.fastest);
         try {
           const ir::Blobs::Held file = blobs->open(ir::Hash{s.digest}, false);
           std::string why;

@@ -201,12 +201,15 @@ int main(int argc, char** argv) try {
     stepped += took;
     if (o["mesh"] > 0 && k % std::uint32_t(o["mesh"]) == 0) {
       const auto b = Clock::now();
-      const sim::Block m = std::move(solver->samples().at(0));
-      const sim::LiquidMesh got = sim::liquid_mesh(m);
+      const std::vector<sim::Block> m = solver->samples();
+      const sim::LiquidMesh got = sim::liquid_mesh(m.at(0).bytes, m.at(1).bytes);
+      const std::uint64_t head[2] = {got.points.size(), got.faces.size()};
       std::printf("mesh %05u: %zu points, %zu faces, %.0f ms\n", k, got.points.size(), got.faces.size(), std::chrono::duration<double>(Clock::now() - b).count() * 1e3);
       char name[32];
       std::snprintf(name, sizeof name, "/%05u.mesh", k);
-      std::ofstream(dir + name, std::ios::binary).write(reinterpret_cast<const char*>(m.bytes.data()), std::streamsize(m.bytes.size()));
+      std::ofstream o(dir + name, std::ios::binary);
+      o.write(reinterpret_cast<const char*>(head), sizeof head), o.write(reinterpret_cast<const char*>(got.points.data()), std::streamsize(got.points.size() * sizeof got.points[0]));
+      o.write(reinterpret_cast<const char*>(got.faces.data()), std::streamsize(got.faces.size() * sizeof got.faces[0]));
     }
     const bool shown = o["each"] > 0 && k % std::uint32_t(o["each"]) == 0;
     if (!shown && k > 2 && k % 6 != 0) continue;

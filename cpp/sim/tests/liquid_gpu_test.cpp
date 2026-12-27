@@ -52,9 +52,10 @@ std::vector<LiquidMesh> drawn(const fs::path& at, const Plan& plan, std::vector<
   for (const ir::Hash& n : names.names)
     if (const Entry* e = list.find(n)) {
       digests.push_back(e->samples.at(0).digest);
-      Block b;
-      b.bytes = *Store{at}.get(digests.back(), fs::file_size(Store{at}.path(digests.back())));
-      out.push_back(liquid_mesh(b));
+      const Digest faces = e->samples.at(1).digest;
+      const auto read = [&](const Digest& d) { return *Store{at}.get(d, fs::file_size(Store{at}.path(d))); };
+      out.push_back(liquid_mesh(read(digests.back()), read(faces)));
+      digests.push_back(faces);
     }
   return out;
 }
@@ -103,7 +104,7 @@ TEST(Liquid, WhatIsSpiltIsTheSameInOneGoStoppedAndGoneOnWith) {
   const auto meshes = drawn(whole.at, *plan, a);
   drawn(parts.at, *plan, b);
   EXPECT_EQ(a, b);
-  ASSERT_EQ(a.size(), kSteps + 1u);
+  ASSERT_EQ(a.size(), 2 * (kSteps + 1u));
   for (const LiquidMesh& m : meshes) EXPECT_NEAR(held(m), .5, .06);
   // Some of it falls, and none of it is below the floor.
   float low = 1, fast = 0;

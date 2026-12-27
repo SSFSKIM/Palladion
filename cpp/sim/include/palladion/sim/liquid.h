@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "palladion/sim/gas.h"
@@ -38,8 +39,8 @@ struct LiquidGiven {
   std::vector<GasPose> poses;   // of each shape
 };
 
-/// What is drawn of it at a moment: a closed mesh, whose block is so many points and faces as two numbers of 64 bits, then of each point its place,
-/// its normal and its speed, three floats each, and of each face its three points.
+/// What is drawn of it at a moment is a closed mesh, by two blocks: its points (ir/shape_block.h) and its faces (resources.fbs ShapeMesh). Here as
+/// numbers, for tests and tools.
 struct LiquidPoint {
   std::array<float, 3> x, n, v;
 };
@@ -47,7 +48,7 @@ struct LiquidMesh {
   std::vector<LiquidPoint> points;
   std::vector<std::array<std::uint32_t, 3>> faces;
 };
-LiquidMesh liquid_mesh(const Block& block);
+LiquidMesh liquid_mesh(std::span<const std::uint8_t> points, std::span<const std::uint8_t> faces);
 
 /// What the tests and whoever looks at a run read of its state.
 struct LiquidSeen {

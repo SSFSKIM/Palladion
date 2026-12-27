@@ -165,17 +165,23 @@ void lqPoints(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
     Eight about_ = about(0, 5, low + inner * e, mask, G.steps);
     float3 y = low + x * e;
     if (mask != 0) {
-        const float3 from = outside(mask, G.steps, low + inner * e), way = y - from;
-        const float len = length(way);
+        // Places without liquid that it doesn't see are no air of its own: a wall is on the way to them, thinner maybe than from place to place.
+        bool behind = false;
+        open = about_.seen == 0;
+        for (int i = 0; i < 8; i++)
+            if (v[i] >= 0) {
+                if ((about_.seen >> i & 1) == 0) behind = true;
+                else if (about_.v[i] >= 0) open = true;
+            }
+        const float3 from = outside(mask, G.steps, low + inner * e);
+        float3 way = y - from;
+        float len = length(way);
+        if (behind && len > 1e-6) way *= 2 * e / len, len = 2 * e;
         float g = 0;
         for (int i = 0; i < 24 && g < len; i++) {
             const float d = wallFar(mask, G.steps, from + way * (g / len));
             if (d < 1e-3 * G.h) { wall = true, y = from + way * (g / len); break; }
             g += d;
-        }
-        if (about_.seen != 255) {  // air that it doesn't see is no surface of its own
-            open = false;
-            for (int i = 0; i < 8; i++) if ((about_.seen >> i & 1) != 0 && about_.v[i] >= 0) open = true;
         }
     }
     if (!open && !wall) open = true;

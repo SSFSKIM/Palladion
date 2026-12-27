@@ -12,6 +12,8 @@
 
 #include "../cloth/card.h"
 #include "../gas/shapes.h"
+#include "palladion/ir/schema.h"
+#include "palladion/ir/shape_block.h"
 #include "palladion/shaders/pld_sim_shaders.h"
 #include "palladion/sim/solver_text.h"  // written by CMake: the hash of this directory's text
 #include "record.h"
@@ -90,6 +92,73 @@ LiquidGiven given_of(std::span<const std::uint8_t> in) {
   if (in.size() != sizeof head + head.poses * sizeof(GasPose)) throw std::runtime_error("a liquid's step was given something else");
   if (head.poses) std::memcpy(g.poses.data(), in.data() + sizeof head, head.poses * sizeof(GasPose));
   return g;
+}
+
+// ---- What is drawn, as files ------------------------------------------------------------------------------------------
+
+/// The points as the renderer reads them (ir/shape_block.h): sixteen bits a number, counted from groups of 64 that lie together.
+Block points_block(const std::vector<Point>& p) {
+  using namespace ir;
+  const std::uint64_t n = p.size(), groups = (n + kShapeGroup - 1) / kShapeGroup;
+  const auto next = [](std::uint64_t at) { return (at + 255) / 256 * 256; };
+  Block out;
+  ShapeHead h{};
+  std::memcpy(h.magic, kShapeMagic, sizeof h.magic);
+  h.points = std::uint32_t(n), h.places = PlaceForm::Groups, h.speeds = SpeedForm::Groups, h.normals = NormalForm::Octahedral;
+  h.groups_at = 256, h.places_at = next(h.groups_at + groups * sizeof(ShapeGroup)), h.speeds_at = next(h.places_at + 6 * n), h.normals_at = next(h.speeds_at + 4 * n);
+  h.bytes = h.normals_at + 4 * n;
+  out.bytes.assign(h.bytes, 0);
+  out.low = {1e30f, 1e30f, 1e30f}, out.high = {-1e30f, -1e30f, -1e30f};
+  for (std::uint64_t g = 0; g < groups; ++g) {
+    const std::span<const Point> of(p.data() + g * kShapeGroup, std::min<std::uint64_t>(kShapeGroup, n - g * kShapeGroup));
+    ShapeGroup to{};
+    float wide = 0, fast = 0;
+    for (std::size_t a = 0; a < 3; ++a) {
+      float lo = 1e30f, hi = -1e30f, slow = 1e30f, quick = -1e30f;
+      for (const Point& q : of) lo = std::min(lo, q.x[a]), hi = std::max(hi, q.x[a]), slow = std::min(slow, q.v[a]), quick = std::max(quick, q.v[a]);
+      to.low[a] = lo, wide = std::max(wide, hi - lo), to.middle[a] = (slow + quick) / 2, fast = std::max(fast, (quick - slow) / 2);
+    }
+    to.step = wide / 65534, to.speed_step = fast / 1022;
+    std::memcpy(out.bytes.data() + h.groups_at + g * sizeof to, &to, sizeof to);
+    for (std::size_t i = 0; i < of.size(); ++i) {
+      const std::uint64_t at = g * kShapeGroup + i;
+      std::uint16_t place[3];
+      std::int32_t speed[3];
+      for (std::size_t a = 0; a < 3; ++a) {
+        place[a] = std::uint16_t(to.step > 0 ? std::clamp(std::lround((of[i].x[a] - to.low[a]) / to.step), 0l, 65535l) : 0);
+        const float x = to.low[a] + float(place[a]) * to.step;
+        out.low[a] = std::min(out.low[a], x), out.high[a] = std::max(out.high[a], x);
+        const float e = to.speed_step * (a == 2 ? 2 : 1);
+        speed[a] = e > 0 ? std::int32_t(std::clamp(std::lround((of[i].v[a] - to.middle[a]) / e), a == 2 ? -512l : -1024l, a == 2 ? 511l : 1023l)) : 0;
+        out.fastest[a] = std::max(out.fastest[a], std::abs(to.middle[a] + float(speed[a]) * e));
+      }
+      std::memcpy(out.bytes.data() + h.places_at + 6 * at, place, 6);
+      const std::uint32_t packed = std::uint32_t(speed[0] + 1024) | std::uint32_t(speed[1] + 1024) << 11 | std::uint32_t(speed[2] + 512) << 22;
+      std::memcpy(out.bytes.data() + h.speeds_at + 4 * at, &packed, 4);
+      const V3& m = of[i].n;
+      const float sum = std::max(std::abs(m[0]) + std::abs(m[1]) + std::abs(m[2]), 1e-20f);
+      float u = m[0] / sum, v = m[1] / sum;
+      if (m[2] < 0) {
+        const float w = (1 - std::abs(v)) * (u < 0 ? -1.f : 1.f);
+        v = (1 - std::abs(u)) * (v < 0 ? -1.f : 1.f), u = w;
+      }
+      const std::int16_t bits[2] = {std::int16_t(std::lround(u * 32767)), std::int16_t(std::lround(v * 32767))};
+      std::memcpy(out.bytes.data() + h.normals_at + 4 * at, bits, 4);
+    }
+  }
+  for (std::size_t a = 0; a < 3; ++a) h.low[a] = out.low[a], h.high[a] = out.high[a];
+  std::memcpy(out.bytes.data(), &h, sizeof h);
+  return out;
+}
+Bytes faces_block(std::uint32_t points, const std::vector<std::uint32_t>& faces) {
+  flatbuffers::FlatBufferBuilder fbb(4 * faces.size() + 256);
+  const auto indices = fbb.CreateVector(faces);
+  schema::ShapeMeshBuilder b(fbb);
+  b.add_points(points), b.add_indices(indices), b.add_bare(true);
+  fbb.Finish(b.Finish());
+  Bytes out(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  out.resize((out.size() + 3) / 4 * 4);
+  return out;
 }
 
 // ---- On the card ----------------------------------------------------------------------------------------------------
@@ -189,7 +258,10 @@ class LiquidSolver final : public Solver, public LiquidState {
   void begin() override { given_ = {}, ready_ = begun_ = false, half_ = turn_ = 0, n_ = 0, fastest_ = bias_ = 0; }
 
   bool step(std::span<const std::uint8_t> bytes, const Stop&) override {
-    given_ = given_of(bytes);
+    LiquidGiven now = given_of(bytes);
+    // Where something doesn't go on as it went, what hangs on the walls is made anew, as after a state that was kept.
+    if (now.poses.size() != given_.poses.size() || !std::ranges::equal(now.poses, given_.poses, [](const GasPose& a, const GasPose& b) { return a.at0 == b.at1 && a.rate0 == b.rate1; })) ready_ = false;
+    given_ = std::move(now);
     if (given_.poses.size() != f_.l.shapes.size()) throw std::runtime_error("a liquid's step was given not a pose for each shape");
     measures_ = {}, measures_.shortest = 1e9;
     const double T = f_.l.step;
@@ -234,20 +306,17 @@ class LiquidSolver final : public Solver, public LiquidState {
     run(k_.points, {}, f);
     run(k_.sides, {}, f);
     if (drops) run(k_.drops, {.a = points, .b = 2 * sides}, f);
-    Block b;
-    const std::uint64_t head[2] = {all, std::uint64_t(twos) * 2}, dots = std::uint64_t(all) * sizeof(Point);
-    b.bytes.resize(16 + dots + std::uint64_t(twos) * 24);
-    std::memcpy(b.bytes.data(), head, 16);
-    back(Points, 0, dots, b.bytes.data() + 16);
-    back(Sides, 0, std::uint64_t(twos) * 24, b.bytes.data() + 16 + dots);
-    if (all) b.low = {1e30f, 1e30f, 1e30f}, b.high = {-1e30f, -1e30f, -1e30f};
-    for (std::uint64_t i = 0; i < all; ++i) {
-      Point p;
-      std::memcpy(&p, b.bytes.data() + 16 + i * sizeof(Point), sizeof p);
-      for (std::size_t a = 0; a < 3; ++a) b.low[a] = std::min(b.low[a], p.x[a]), b.high[a] = std::max(b.high[a], p.x[a]), b.fastest[a] = std::max(b.fastest[a], std::abs(p.v[a]));
+    std::vector<Point> dots(std::max<std::uint32_t>(all, 3));
+    std::vector<std::uint32_t> faces(std::max<std::size_t>(std::size_t(twos) * 6, 3));
+    if (all) back(Points, 0, std::uint64_t(all) * sizeof(Point), reinterpret_cast<std::uint8_t*>(dots.data()));
+    if (twos) back(Sides, 0, std::uint64_t(twos) * 24, reinterpret_cast<std::uint8_t*>(faces.data()));
+    if (!twos) {  // nothing is there: a face without a size
+      for (Point& p : dots) p = {{0, 0, 0}, {0, 0, 1}, {0, 0, 0}};
+      faces = {0, 1, 2};
     }
-    std::vector<Block> out;
-    out.push_back(std::move(b));
+    std::vector<Block> out(2);
+    out[0] = points_block(dots);
+    out[1].bytes = faces_block(std::uint32_t(dots.size()), faces), out[1].low = out[0].low, out[1].high = out[0].high;
     return out;
   }
 
@@ -813,15 +882,24 @@ class LiquidPlan final : public Plan {
 
 }  // namespace
 
-LiquidMesh liquid_mesh(const Block& block) {
+LiquidMesh liquid_mesh(std::span<const std::uint8_t> points, std::span<const std::uint8_t> faces) {
   LiquidMesh m;
-  std::uint64_t head[2];
-  if (block.bytes.size() < 16) throw std::runtime_error("no mesh of a liquid");
-  std::memcpy(head, block.bytes.data(), 16);
-  if (block.bytes.size() != 16 + head[0] * sizeof(LiquidPoint) + head[1] * 12) throw std::runtime_error("no mesh of a liquid");
-  m.points.resize(head[0]), m.faces.resize(head[1]);
-  if (head[0]) std::memcpy(m.points.data(), block.bytes.data() + 16, head[0] * sizeof(LiquidPoint));
-  if (head[1]) std::memcpy(m.faces.data(), block.bytes.data() + 16 + head[0] * sizeof(LiquidPoint), head[1] * 12);
+  std::string why;
+  const auto head = ir::shape_head(points, points.size(), why);
+  flatbuffers::Verifier verifier(faces.data(), faces.size());
+  if (!head || !head->normals_at || !verifier.VerifyBuffer<schema::ShapeMesh>(nullptr)) throw std::runtime_error("no mesh of a liquid: " + why);
+  const schema::ShapeMesh& mesh = *flatbuffers::GetRoot<schema::ShapeMesh>(faces.data());
+  for (std::uint32_t i = 0; i < head->points; ++i) {
+    const ir::ShapePoint p = ir::shape_point(*head, points.data(), i);
+    std::int16_t bits[2];
+    std::memcpy(bits, points.data() + head->normals_at + 4ull * i, 4);
+    const float u = float(bits[0]) / 32767, v = float(bits[1]) / 32767;
+    std::array<float, 3> n{u, v, 1 - std::abs(u) - std::abs(v)};
+    if (n[2] < 0) n[0] = (1 - std::abs(v)) * (u < 0 ? -1.f : 1.f), n[1] = (1 - std::abs(u)) * (v < 0 ? -1.f : 1.f);
+    const float l = std::hypot(n[0], n[1], n[2]);
+    m.points.push_back({p.place, {n[0] / l, n[1] / l, n[2] / l}, p.speed});
+  }
+  for (std::uint32_t i = 0; mesh.indices() && i + 2 < mesh.indices()->size(); i += 3) m.faces.push_back({(*mesh.indices())[i], (*mesh.indices())[i + 1], (*mesh.indices())[i + 2]});
   return m;
 }
 
