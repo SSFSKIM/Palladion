@@ -65,6 +65,6 @@ std::vector<float> numbers(const FieldSample& sample, const std::function<std::s
 
 /// The words a kernel is given for a call's `values`: those of a [Color] field made linear light, as the frame's colours
 /// are; the rest as they are.
-std::vector<std::uint32_t> params_words(const schema::BakedShader& shader, const ShaderCall& call);
+std::vector<std::uint32_t> params_words(const schema::BakedShader& shader, const ShaderCall& call, std::size_t moment = 0);
 
 }  // namespace palladion::scene
