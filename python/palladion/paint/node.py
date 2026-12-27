@@ -804,7 +804,7 @@ def room(node, part: str, ends, who: str, line: int) -> None:
     if others and any((use := paint_of(n, part)) is not None and not isinstance(use.node, (LinearNode, RadialNode))
                       for n in (node, *others)):
         raise NotImplementedError(f"{who}: one of its shapes is painted with a picture or by a shader, which does not turn into another "
-                                  "shape's paint: fade from one to the other, `P.FadeTransform(a, b)`")
+                                  "shape's paint: take the two over as one shape, as_one=True, or fade from one to the other, `P.FadeTransform(a, b)`")
     found = [g for n in others if (g := _by(n, part, line)) is not None]
     if any(_frame(g) != (False, None) for g in found):
         raise NotImplementedError(f"{who}: one of its shapes has a gradient placed in the scene (start and end, at, "

@@ -177,9 +177,8 @@ def test_a_picture_turns_and_mirrors_with_its_points() -> None:
     scene.add(a)
     scene.play(P.Indicate(a))
     scene.play(P.VGroup(a).animate.set_fill(P.RED, .5))
-    scene.play(P.Transform(a, P.Square()))
-    with pytest.raises(NotImplementedError, match="FadeTransform"):
-        scene.to_wire()
+    scene.play(P.Transform(a, P.Square(fill_color=P.BLUE, fill_opacity=1)))  # as one shape, for a picture has no parts
+    scene.to_wire()
 
 
 def test_a_line_keeps_its_gradient_where_it_goes() -> None:

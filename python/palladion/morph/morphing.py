@@ -82,6 +82,8 @@ class Morphing(ManimAnimation):
     _stays = False  # whether the object that changes keeps the outline (a `Transform`)
     _moves = True  # whether its place goes the way there, as one move (`shapes.Shapes._way`)
     _repaints = True  # whether it takes the target's paint too
+    as_one: bool | None = False  # whether the two go as one shape; None: where one of them is a picture, which has no parts
+    same: tuple = ()
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
                  path_arc_centers=None, **kwargs):
@@ -166,6 +168,8 @@ class Morphing(ManimAnimation):
 
     def _plan_as(self, compiler, item) -> None:
         """Gives the nodes their drawings, for the timeline's `item`: this animation, or the one that holds it."""
+        if self._goes_as_one():
+            return self._plan_as_one(compiler, item)
         what = type(item).__name__
         self._aligned = None  # the family of what draws it, aligned, where what comes after finds it so
         ends = self._families(lambda h: compiler.shapes.tree(item, h, what, item.site))
@@ -174,6 +178,34 @@ class Morphing(ManimAnimation):
         self._shape = compiler.shapes.plan(
             item, self, ends, stays=self._stays, drawer="source" if self._stays or beside else "target",
             handle=self.mobject if beside else self._drawn_by(), tree=None if beside else self._aligned)
+
+    def _goes_as_one(self) -> bool:
+        if self.as_one is not None:
+            return self.as_one
+        from palladion.mobject.picture import ImageMobject
+
+        return any(isinstance(h, ImageMobject) for end in (self.mobject, self.target_mobject) for h in end.get_family())
+
+    def _plan_as_one(self, compiler, item) -> None:
+        from palladion.core import Tracker
+        from palladion.timeline.as_one import One
+
+        if self.lag_ratio:
+            raise ValueError(f"{type(self).__name__}: one shape has no parts that go one after the other: leave out lag_ratio=, or as_one=")
+        root = compiler.core.root
+        for role, h in (("source", self.mobject), ("target", self.target_mobject)):
+            for n in (m.node for m in h._carriers()):
+                if (top := _top(n)) is not root and _is_root(top):
+                    self._refuse_elsewhere(item, role, End(h))
+        beside = not self._stays and compiler.shapes.beside(item)
+        clock = compiler.clock(item)
+        compiler.item_of.setdefault(id(clock.interval), compiler.shapes._played(item))
+        progress = Tracker(type_name="Progress")
+        progress.site, progress.value = item.site, (0.0, 0.0)
+        source = self._stays or beside
+        self._shape = One(item, self, clock, self._stays, "source" if source else "target", progress, shapes=compiler.shapes,
+                          handle=self.mobject if source else self.target_mobject)
+        self._shape.plan()
 
     def _check_ends(self, compiler, item, ends) -> None:
         for pair in ends:
@@ -190,7 +222,7 @@ class Morphing(ManimAnimation):
 
                     raise NoOutline(
                         NO_GEOMETRY, f"{type(item).__name__}: {end.handle!r} draws its members' geometry through its own "
-                        "node, which holds no control points to move: fade it into the target (FadeTransform), or make "
+                        "node, which holds no control points to move: take the two over as one shape (as_one=True), fade it into the target (FadeTransform), or make "
                         "its members a VGroup, which goes member by member", *item.site[:2])
                 if (top := _top(node)) is not root and _is_root(top):
                     self._refuse_elsewhere(item, role, end)

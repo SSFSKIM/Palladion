@@ -1535,6 +1535,7 @@ class _Path2D(_Shape):
     dash_offset = Prop(P.DashOffset, 1)
     choice = Prop(P.Choice, 1)  # of a node with several drawings (`PathSwitch`, `draw`): which it shows, from 1
     drawings: tuple = ()  # outlines captured in the build, after its own (`draw`)
+    switched = False  # whether its `choice` says when it draws its own one (1) and when nothing (0), though it has no other
     NAMES = ("fill_paint", "stroke_paint", "rest", "edge")
     # What paints it in place of its fill_color and its stroke_color.
     fill_paint: PaintUse | None = None

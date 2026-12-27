@@ -35,6 +35,43 @@ def _wears_its_fill(item) -> None:
             say_fill(source, line, filled)  # what it has said, or is made with, may say otherwise
 
 
+def _same(item, one, what: str) -> tuple:
+    """Two places, or two parts, that are the same in both drawings: a pair of them, or the name of a part of both."""
+    ends = item.mobject, item.target_mobject
+    if isinstance(one, str):
+        one = one, one
+    if not isinstance(one, (tuple, list)) or len(one) != 2:
+        raise TypeError(f"{what}: same= is a list of pairs, a place of the first and the same of the second, `((0, 2), (.3, 2.4))`, or of the names of parts, not {one!r}")
+    out = []
+    for x, h in zip(one, ends):
+        if isinstance(x, str):
+            x = h[x]
+        if isinstance(x, Mobject):
+            if not any(m is x for m in h.get_family()):
+                raise ValueError(f"{what}: same= names {x!r}, which is no part of {h!r}")
+        else:
+            try:
+                x = tuple(float(v) for v in x)[:2]
+            except (TypeError, ValueError):
+                x = ()
+            if len(x) != 2:
+                raise TypeError(f"{what}: same= takes a place, (x, y), or a part of {h!r}, or its name, not {one!r}")
+        out.append(x)
+    return tuple(out)
+
+
+def _as_one(item, as_one: bool | None, same) -> None:
+    """Whether the two of `item` go as one shape, and what is the same in both."""
+    what = type(item).__name__
+    if as_one not in (None, True, False):
+        raise TypeError(f"{what}: as_one= is True or False, not {as_one!r}")
+    if as_one is False and len(same):
+        raise ValueError(f"{what}: same= says what is the same in two drawings that go as one shape: leave out as_one=False")
+    item.as_one, item.same = True if len(same) else as_one, tuple(_same(item, x, what) for x in ([same] if isinstance(same, str) else same))
+    if item.as_one and item.lag_ratio:
+        raise ValueError(f"{what}: one shape has no parts that go one after the other: leave out lag_ratio=, or as_one=")
+
+
 class ReplacementTransform(Morphing):
     """Morphs `mobject` into `target_mobject` and leaves the target in its place.
 
@@ -42,12 +79,15 @@ class ReplacementTransform(Morphing):
     look. What acts on the target meanwhile (`target.animate.shift(...)`, a colour, a value it follows) adds to that.
 
     Between two sets of bars (`ax.plot_bars`) that differ in number, the bars split and join
-    where they stand."""
+    where they stand.
+
+    `as_one=True`, and `same=`, take two drawings over as one shape, as they do for a `Transform`. The target keeps its parts."""
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
-                 suspend_mobject_updating: bool | None = None, introducer: bool = False, key: str | None = None):
+                 suspend_mobject_updating: bool | None = None, introducer: bool = False, key: str | None = None,
+                 as_one: bool | None = None, same=()):
         if remover:  # Manim removes the source, then cannot find it to replace (Scene.replace)
             raise ValueError(f"{type(self).__name__}: remover=True takes the source off before the target replaces "
                              "it, which Manim refuses (Could not find it in scene)")
@@ -56,13 +96,14 @@ class ReplacementTransform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+        _as_one(self, as_one, same)
         _wears_its_fill(self)
 
     # Bars into other bars draw what is between the two themselves (`Bars._draw_change`).
     _own_changes = _between = None
 
     def _set_up(self):
-        draw = None if type(self) is not ReplacementTransform or is_view(self.mobject) else getattr(
+        draw = None if type(self) is not ReplacementTransform or self.as_one or is_view(self.mobject) else getattr(
             self.mobject, "_draw_change", None)
         between, own, *self._places = (None if draw is None else draw(self)) or (None, None, {}, {})
         self.__dict__.update(_own_changes=own, _between=between, _changes_shape=own is None)
@@ -108,6 +149,13 @@ class Transform(Morphing):
     Where the target has more parts, `mobject[i]` and `len(mobject)` stay what they were: what is added belongs to the
     part it grew out of, and moves and is coloured with it. Where it has fewer, the parts left over end as nothing.
 
+    **`as_one=True`** is for two drawings that aren't made of matching parts, a logo and an animal, two key drawings of one
+    figure: the whole of `mobject` is one shape that bends into the target, its paint going over on the way. Where either is or
+    holds a picture (`ImageMobject`) it goes so without being asked, for a picture has no parts. `same=[((0, 2), (.3, 2.4)), ...]`
+    says places that are the same, each where it is seen as the change begins; a part, or the name of one that both have, stands
+    for its middle. It implies `as_one`. Afterwards `mobject` draws the target as one thing: what acts on one of its former parts
+    is refused, and a `ReplacementTransform` leaves an object with parts.
+
     `saved = m.copy()` after a play keeps `m` as that play leaves it, and `Transform(m, saved)`
     brings `m` back to it (Manim's `save_state` and `Restore`); the camera's frame too,
     `saved = frame.copy()` and `Transform(frame, saved)`.
@@ -129,12 +177,13 @@ class Transform(Morphing):
                  path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, run_time=1.0,
                  rate_func=smooth, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
                  name: str | None = None, remover: bool = False, suspend_mobject_updating: bool | None = None,
-                 introducer: bool = False, key: str | None = None):
+                 introducer: bool = False, key: str | None = None, as_one: bool | None = None, same=()):
         super().__init__(mobject, target_mobject, path_func=path_func, path_arc=path_arc,
                          path_arc_axis=path_arc_axis, path_arc_centers=path_arc_centers, run_time=run_time,
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+        _as_one(self, as_one, same)
         _wears_its_fill(self)
 
     @property

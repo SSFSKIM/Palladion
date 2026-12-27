@@ -64,10 +64,10 @@ Nothing for a figure: C2-rigs' `P.Drawings` and `P.Head` use it by themselves. F
 ```python
 cloud, ship = P.SVGMobject("cloud.svg"), P.ImageMobject("ship.png")
 scene.play(P.Transform(cloud, ship, as_one=True))                                   # the whole of the one becomes the whole of the other
-scene.play(P.Transform(cloud, ship, as_one={"the peak": ((0, 2), (.3, 2.4))}))      # with places known to be the same
+scene.play(P.Transform(cloud, ship, same=[((0, 2), (.3, 2.4))]))                    # with places known to be the same
 ```
 
-`as_one=True` lays the two on each other, whatever they are made of, in place of pairing their parts by number as Manim does. Both are bent along the way, the paint goes over from one to the other in the middle, and what only one shows slips behind it. Between two drawings with little in common (`apart` over .4) the paint goes over during the whole way, and the outline is stretched as far as it takes: a cloud has no part that could go behind a ship. A logo into another, a map into a country's flag, a hand-drawn key pose into the next, a letter into an animal are the same call.
+What `as_one=True` does and how is on [its own page](2026-12-27-c2-transform-as-one.md). It takes from here how alike two drawings are (`apart`) and where places are the same; the shape under way is one closed curve there and not this flow, because between two things with little in common the flow stretches an outline further than an artist would draw it. A logo into another, a map into a country's flag, a hand-drawn key pose into the next, a letter into an animal are the same call.
 
 Two that don't lie on one another at all, or whose marks turn the one by more than a third of a right angle against the other, are first turned, sized and shifted together, and that way is a part of `way`. The marks are kept as nearly as a bend allows; one that can't be is counted in `apart`.
 
@@ -94,4 +94,4 @@ An outside reading advised a net of triangles that both drawings share, bent wit
 1. `lay` with outlines, flow, parts alone and `apart`, tested on made shapes with a known answer and on the samples: the boy's head (hair with locks, mirrored front and three-quarter), the scholar's drawings, a hand open and a fist, a dog standing and lying.
 2. What is painted inside.
 3. C2-rigs calls it in place of `met`; the cut along `common` and the parts alone are theirs for a figure.
-4. `as_one=` on `P.Transform`, with the guide.
+4. `as_one=` on `P.Transform`, with the guide: [its page](2026-12-27-c2-transform-as-one.md).
