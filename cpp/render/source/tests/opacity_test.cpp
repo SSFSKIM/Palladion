@@ -158,7 +158,8 @@ struct Things : eval::test::Rows {
     const U sheet = surface(0, u * 1.6 - 0.4, v * 0.7 - 1.9, high, 12), wavy = shader(At::SurfaceMaterial, "Placed", kLook);
     shader_value(wavy, "often", {5}), shader_value(wavy, "share", {0.7});
     wear(sheet, wavy);
-    // A box that is cut open, all of whose sides and whose cut face let something through.
+    // A box that is cut open, all of whose sides and whose cut face let something through. What the cutter takes away is among the view's
+    // fragments too, which whoever shades them leaves out, as whoever follows rays does.
     std::vector<double> corners;
     std::vector<U> sides;
     for (U k = 0; k < 8; ++k)
@@ -176,7 +177,7 @@ struct Things : eval::test::Rows {
     base(cutter, P::Rotation, constant({0.3, 0, 0, std::sqrt(1 - 0.09)})), base(cutter, P::Translation, constant({2.4, -1.1, 0.1}));
     pkg->composition->nodes[box]->cut_by = {cutter};
     wear(box, stone);
-    pkg->composition->nodes[box]->kind.AsSurface()->body = true, pkg->composition->nodes[box]->kind.AsSurface()->double_sided = false;
+    pkg->composition->nodes[box]->kind.AsSurface()->body = true;
   }
   void copies() {
     const U of = table(kRows);
@@ -460,16 +461,18 @@ class OpacityAlone : public ::testing::Test {
       double through = 1;
       U n = 0;
       bool whole = true;
+      std::string which;
       for (U at = of(0, p, U(0)); at && n < 64; ++n) {
         const Entry e = of(1, at - 1, Entry{});
         whole = whole && e.samples == 15 && e.pixel == (p % kWide | p / kWide << 16);
-        through *= 1 - of(2, at - 1, Record{}).opacity();
+        const double covers = of(2, at - 1, Record{}).opacity();
+        through *= 1 - covers, which += " " + std::to_string(e.triangle) + ": " + std::to_string(covers);
         at = e.next;
       }
       if (!whole) continue;
       const double is = lets(word(a, p)), away = std::abs(is - through);
       ++counted[n], most = std::max(most, away);
-      if (away > off && wrong++ < 6) ADD_FAILURE() << "pixel " << p % kWide << ", " << p / kWide << ": rays go through " << is << ", and its " << n << " fragments let " << through << " through";
+      if (away > off && wrong++ < 6) ADD_FAILURE() << "pixel " << p % kWide << ", " << p / kWide << ": rays go through " << is << ", and its " << n << " fragments let " << through << " through (triangle: opacity," << which << ")";
     }
     EXPECT_EQ(wrong, 0u);
     ::testing::Test::RecordProperty("most", std::to_string(most));
