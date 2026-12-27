@@ -242,10 +242,14 @@ std::vector<Light> blurred(std::span<const Light> had, std::uint32_t width, std:
   const auto down = [](std::uint32_t y, std::uint32_t of) { return std::numbers::pi * (y + .5) / of; };
   std::vector<std::array<double, 3>> line(w);
   for (std::uint32_t y = 0; y < h; ++y) {
-    const double at = down(y, h), z = std::cos(at), flat = std::sin(at);
     double all = 0;
     std::ranges::fill(line, std::array<double, 3>{});
-    for (std::uint32_t j = 0; j < height; ++j) {
+    // By a pole a texel holds the mean over its height: how much sky a row covers grows from nothing there, and what the blur has at a
+    // row's middle would count a spot overhead for a seventh too much, in each size again.
+    const std::uint32_t parts = y < 3 || y + 3 >= h ? 4 : 1;
+    for (std::uint32_t of = 0; of < parts * height; ++of) {
+      const std::uint32_t j = of % height;
+      const double at = down(y * parts + of / height, h * parts), z = std::cos(at), flat = std::sin(at);
       const double there = down(j, height);
       if (std::fabs(there - at) > reach) continue;
       const double z2 = std::cos(there), flat2 = std::sin(there), both = flat * flat2;
@@ -256,7 +260,7 @@ std::vector<Light> blurred(std::span<const Light> had, std::uint32_t width, std:
       // Texel x of the smaller size lies between 2x and 2x + 1 of the larger one: what those beside it weigh is the same for each.
       const std::int64_t from = std::max<std::int64_t>(std::int64_t(std::ceil(.5 - half)), -std::int64_t(width / 2) + 1), to = std::min<std::int64_t>(from + width - 1, std::int64_t(std::floor(.5 + half)));
       for (std::int64_t d = from; d <= to; ++d) {
-        const double turn = (double(d) - .5) * 2 * std::numbers::pi / width, share = std::exp(sharp * (z * z2 + both * std::cos(turn) - 1)) * flat2;
+        const double turn = (double(d) - .5) * 2 * std::numbers::pi / width, share = std::exp(sharp * (z * z2 + both * std::cos(turn) - 1)) * flat2 * flat;
         all += share;
         std::uint32_t k = std::uint32_t((d + std::int64_t(width)) % width);
         for (std::uint32_t x = 0; x < w; ++x, k += 2) {
