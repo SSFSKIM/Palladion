@@ -609,6 +609,13 @@ class AroundCache;
 struct ShaderPlan;
 }
 
+/// How much of a solid is seen from anywhere: its faces' areas along their normals, in its own space, those of a closed one at half. Seen along a way
+/// w, it covers the sum of |face . w|; less than that where it has hollows. `rim`: points of it from the middle of its box, of which one is its
+/// foremost nearly, whichever way it is seen. Of none, the ellipsoid in its box.
+struct Facing {
+  std::vector<std::array<float, 3>> faces, rim;
+};
+
 struct OpenedScene::Impl {
   std::shared_ptr<const eval::OpenedPackage> package;
   const eval::SceneEvaluator* evaluator = nullptr;  // the package's
@@ -644,9 +651,7 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> cutters;
   std::vector<std::uint32_t> joints;  // the first of each body that several Surfaces bound, ascending
   std::vector<std::uint32_t> densities;
-  /// By node, of a solid that shines, 0 for any other: how large a part of the ellipsoid in its box a line of sight finds covered, in
-  /// the mean over all directions (Writer::small_lamps).
-  std::vector<float> shining;
+  std::vector<std::shared_ptr<const Facing>> shining;  // by node, of a solid that shines, else null (Writer::small_lamps)
   std::vector<char> shining_parts;  // whether a part of parts3 holds one: how it is drawn is then the camera's too, and no frame shares it
   /// Whether the evaluator's snapshots say what frames of this scene show: none knows of the balls that stand for small solids that shine.
   bool has_snapshots() const { return e->has_snapshots() && std::ranges::none_of(shining_parts, [](char x) { return x != 0; }); }
