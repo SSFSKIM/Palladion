@@ -36,11 +36,25 @@ void enlist(Asks* a, uint turn, uint look, uint slot) {
 
 #ifdef MET_WORDS
 #include "found_point.slang"
+// From where a thing stands to where it stands at another moment.
+struct Turned {
+    Placed from, to;
+    float3 x, y, z;     // the rows of the first one's inverse
+    __init(Placed now, Placed then) {
+        from = now, to = then;
+        x = cross(now.y, now.z), y = cross(now.z, now.x), z = cross(now.x, now.y);
+        const float volume = dot(x, now.x), by = 1.0 / (abs(volume) > 1e-30 ? volume : 1e-30);
+        x *= by, y *= by, z *= by;
+    }
+    float3 way(float3 v) { return to.way(float3(dot(x, v), dot(y, v), dot(z, v))); }
+    float3 point(float3 p) { return way(p - from.at) + to.at; }
+};
 // The place where a ray meets a thing: as found_point.slang has it of a view's. `by`: how, but for the thing's own space.
 void ask(Asks* a, uint turn, uint slot, uint look, Hit h, float3 from, SeenBy by) {
     uint* words = (uint*)a;
     const uint reads = words[a->told + look] >> 16;
-    const MetTriangle t = triangleOf(h, chunkOfHit(h));
+    const Chunk chunk = chunkOfHit(h);
+    const MetTriangle t = triangleOf(h, chunk);
     const float3 way = by.way;
     by = heldSeen(by);
     MaterialPoint at = {};
@@ -58,13 +72,21 @@ void ask(Asks* a, uint turn, uint slot, uint look, Hit h, float3 from, SeenBy by
     const float3 nx = t.place.normal(t.c.normal(wx)) * side / size, ny = t.place.normal(t.c.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
     ImageHead* of = (ImageHead*)(words + a->heads) + look;
-    readMesh(at, of, t.c, t.place, t.w, wx, wy, reads);
-    by.ownX = t.c.point(wx), by.ownY = t.c.point(wy);
-    if (of->bits != 0u)  // a cut face, told in its body's own space, as readMesh has it
+    if (of->bits == 0u) {
+        readMesh(at, of, t.c, t.place, t.w, wx, wy, reads);
+        by.ownX = t.c.point(wx), by.ownY = t.c.point(wy);
+    } else {  // a cut face, told in its body's own space: by rows that lead there from where the two stand at the step of SHADED
+        const Turned back = Turned(t.place, placeOf(SHADED, chunk));
+        const float3 here = at.position;
+        at.position = back.point(here);
+        readMesh(at, of, t.c, t.place, t.w, wx, wy, reads);
+        at.position = here;
+        const float3 x = back.way(besideX), y = back.way(besideY);
         [ForceUnroll] for (uint r = 0u; r < 3u; ++r) {
             const float3 row = words3((uint*)of + of->bits + 4u * r);
-            by.ownX[r] = dot(row, besideX), by.ownY[r] = dot(row, besideY);
+            by.ownX[r] = dot(row, x), by.ownY[r] = dot(row, y);
         }
+    }
     uint* to = words + (a->view[turn].asked + a->view[turn].stride * slot);
     writeMaterialPoint(to, reads, kOfRest | slot, look, at);
     writeSeen(to + materialPointWords(reads), by);
