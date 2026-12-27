@@ -109,6 +109,7 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
   for (const auto& scene : testing::PaintScenes::all()) {
     SCOPED_TRACE(scene.name);
     const auto& from = *scene.frame->overlay.at(0);
+    if (!from.groups.empty()) continue;  // its draws are numbered with what the groups are made of: groups_fixture.h judges those
     std::vector<Draw2> bare;
     std::vector<Paint> draws;
     Placed placed;

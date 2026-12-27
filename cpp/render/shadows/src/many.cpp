@@ -43,9 +43,9 @@ struct Gives {
   float parts[2] = {1, 1};
 };
 struct Thing {
-  U lights[2], looks, tint;
+  U lights[2], behind[2], looks, tint;
 };
-static_assert(sizeof(Many) == 48 && sizeof(Gives) == 24 && sizeof(Thing) == 16);
+static_assert(sizeof(Many) == 48 && sizeof(Gives) == 24 && sizeof(Thing) == 24);
 constexpr A kRow = 8 * (2 * kSets + 1);  // many.slang's ManyScenes
 constexpr A kHead = 64;  // bytes: many_rays.slang's kWorkHead
 
@@ -215,6 +215,10 @@ float counts(const std::array<float, 3>& c) { return .34f * c[0] + .46f * c[1] +
 Thing thing_of(const scene::Draw3& w, const scene::Scene3& s, U draw) {
   const std::uint64_t lights = s.lamps_of.empty() ? ~std::uint64_t(0) : s.lamps_at(draw).lights;
   const auto& m = w.material;
+  std::uint64_t behind = 0;
+  if (scene::answers_light(w))
+    for (U l = 0; l < std::min<std::size_t>(s.lamps.size(), 64); ++l)
+      if (std::ranges::contains(w.shader->lamps, s.lamps[l].named) && s.lamps[l].named) behind |= std::uint64_t(1) << l;
   // One whose colour comes from images, a list, numbers or a shader is taken for light grey, and as coloured.
   const bool told = w.maps.empty() && !w.shader && !w.color_by && !w.vertex_colors;
   std::array<double, 3> base = {m.base_color[0], m.base_color[1], m.base_color[2]};
@@ -223,7 +227,7 @@ Thing thing_of(const scene::Draw3& w, const scene::Scene3& s, U draw) {
   const auto [least, most] = std::ranges::minmax(base);
   const float grey = told ? float(ir::light_luminance(base)) : .5f, metal = m.metalness, tint = !told ? .7f : most > 0 ? float(1 - std::max(least, 0.) / most) : 0.f;
   const float straight = std::min(.04f * m.specular, 1.f), edge = std::min(m.specular, 1.f);  // light/lamps.slang's metalRough
-  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(straight + (grey - straight) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0) | byte(edge + (1 - edge) * metal) << 16};
+  return {{U(lights), U(lights >> 32)}, {U(behind), U(behind >> 32)}, byte(grey * (1 - metal)) | byte(straight + (grey - straight) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0) | byte(edge + (1 - edge) * metal) << 16};
 }
 
 void upload(const CpuContext& c, const Rays& rays) {
@@ -293,7 +297,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   std::vector<Thing> things(std::size_t(scene.draw_count) + 1);
   scene.each_draw([&](U i, const scene::Draw3& w) { things[i] = thing_of(w, scene, i); });
   f.answers = std::ranges::any_of(things, [](const Thing& t) { return (t.tint & 256) != 0; });
-  things.back() = {{~0u, ~0u}, 128 | 10 << 8 | 128 << 16, 255 << 16};
+  things.back() = {{~0u, ~0u}, {}, 128 | 10 << 8 | 128 << 16, 255 << 16};
   std::memcpy(base + at.things, things.data(), sizeof(Thing) * things.size());
   std::memcpy(base + at.chunks, chunks.data(), 4 * chunks.size());
   std::vector<std::uint64_t> in(scene.draw_count);
