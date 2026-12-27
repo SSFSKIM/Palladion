@@ -133,7 +133,7 @@ def test_on_the_ground_it_is_crisp_where_she_stands_and_softer_with_every_unit_i
     girl.shift(2 * P.UP)  # she jumps
     assert np.allclose(written(low, 0, 1), 2 * disc(.3, .4, .04))
     said = P.CastShadow(girl, ground=-1, blur=.3)
-    assert written(said, 0, 3)[0] == pytest.approx(.3, rel=.1) and np.allclose(written(said, 0, 1) * 2, written(said, 0, 3)) and np.allclose(written(said, 0, -1), 0)
+    assert written(said, 0, 3)[0] == pytest.approx(.4 * .3, rel=.1) and np.allclose(written(said, 0, 1) * 2, written(said, 0, 3)) and np.allclose(written(said, 0, -1), 0)
 
 
 def test_from_straight_before_or_behind_her_it_is_as_flat_as_the_ground() -> None:
@@ -156,7 +156,7 @@ def test_on_a_wall_it_is_as_soft_everywhere_and_softer_the_larger_it_is() -> Non
     scene.add(named, man)
     scene.play(lamp.soft.animate.set_value(.02))
     assert scene.to_wire()
-    assert np.allclose(written(P.CastShadow(man, P.ORIGIN, size=2, blur=.3), 1, 1) * 2, .3)
+    assert np.allclose(written(P.CastShadow(man, P.ORIGIN, size=2, blur=.3), 1, 1) * 2, .4 * .3)
 
 
 def test_a_ground_whose_depth_is_seen_has_it_narrower_toward_the_horizon() -> None:

@@ -53,7 +53,7 @@ def test_what_leans_is_blurred_as_wide_every_way(kind, how, pld_ir) -> None:
 
     a, scene, width = P.Layer(P.Square(fill_opacity=1)), P.Scene(fps=10), .1
     if kind == "a shadow on a wall":
-        scene.add(wall := P.CastShadow(a, P.ORIGIN, size=1, blur=width))
+        scene.add(wall := P.CastShadow(a, P.ORIGIN, size=1, blur=width / .4))  # which says within how much its edge goes from light to dark
         paint = wall[0].node.fill_paint.node
     else:
         said = {"shadow": [P.Shadow(blur=width)], "glow": P.Glow(size=width), "blur": width}

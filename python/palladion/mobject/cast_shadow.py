@@ -37,6 +37,9 @@ _SOFT = .04
 _AWAY = 5.0
 #: How deep a ground is drawn of which nobody said how it is seen: for each unit that it goes away from us, so much up the picture.
 _SEEN = .3
+#: A Gaussian's width for each unit of `blur=`, which says within how much the edge goes from light to dark, from a tenth of the
+#: way to nine tenths. As a shadow of that number looked while it was two pictures.
+_EDGE = .4
 #: How high over the ground that is whose shadow is as wide at its edge as `blur=` says: a figure, about.
 _HIGH = 4.0
 
@@ -75,8 +78,8 @@ class CastShadow(Layer):
 
     Its edge is as sharp as she is where she touches the ground, and the softer the farther it has come. `soft` is how large the
     lamp looks, `P.Lamp`'s word: how much wider the edge gets for each unit of the way. .04 is a lamp in a room, .005 the sun, .1
-    a large lamp near by; a `P.Lamp` named as the lamp has its own. On a wall all of him has come as far, and farther the larger `size` is. `blur=.2` says instead how wide it
-    is, on the wall, or on the ground for what is four units over that. `ground=P.Ground(-2.5, horizon=1)` is one whose depth
+    a large lamp near by; a `P.Lamp` named as the lamp has its own. On a wall all of him has come as far, and farther the larger `size` is. `blur=.2` says instead within
+    how much it goes from light to dark, on the wall, or on the ground for what is four units over that. `ground=P.Ground(-2.5, horizon=1)` is one whose depth
     is seen: the edge gets narrower toward the horizon too.
 
     Both follow the object, the lamp and the ground at every instant, and where those are is where it lies: a shift or a
@@ -107,7 +110,7 @@ class CastShadow(Layer):
             x, y = _point("a lamp", lamp)
             self.size = ValueTracker(effects._number("a shadow's size", size))
             k = self.size.value
-            self._wide, self._over = (self.blur.value + self.soft.value * _AWAY * abs(k - 1)) / X.maximum(abs(k), .1), None
+            self._wide, self._over = (_EDGE * self.blur.value + self.soft.value * _AWAY * abs(k - 1)) / X.maximum(abs(k), .1), None
             self._disc = 1.0, 0.0, 1.0
             self._lay(node, 0.0, 0.0, (k, k), (k, 0.0, 0.0, k), (x * (1 - k) + x0, y * (1 - k) + y0))
             return
@@ -115,7 +118,7 @@ class CastShadow(Layer):
         self.lean = ValueTracker(effects._number("a shadow's lean", lean, None))
         self.length = ValueTracker(effects._number("a shadow's length", length, None))
         a, h = self.lean.value, self.length.value
-        self._wide = self.blur.value + self.soft.value * _HIGH * X.sqrt(up * up + a * a + h * h / (seen * seen))
+        self._wide = _EDGE * self.blur.value + self.soft.value * _HIGH * X.sqrt(up * up + a * a + h * h / (seen * seen))
         self._over = g, None if eye is None else h / eye
         # The disc on the ground as drawn is 1 along x and `seen` across, and longer by the light's way, (a, h) / up; `M` back, it is
         # ((1, 0), (0, 1 / up^2)) + many (-a, 1) (-a, 1)^T. The inverse of that is `_disc`: xx, xy, yy.
