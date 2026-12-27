@@ -37,7 +37,7 @@ namespace id_step = view3d::id_step;
 enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach, kOpaque, kSheer, kSet };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils, Materials, Rows, Told, Others };  // the last two are the view's alone
 enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, More, Report, Table, Means, Sides, Meshes, Tiles, Marks, Stops, Cells };
-enum Pass : U { WriteAddresses, Clear, ClearTiles, ClearMarks, ClearCells, First, Share, List, OwnRays, Join, Tell, Find, See, Mark, Light, Blend, Show, ListCells, Keep, FirstLit, OwnLit, Over, Even = Over + 5, Mix = Even + 4, Spread = Mix + 3, Copy };
+enum Pass : U { WriteAddresses, Clear, ClearTiles, ClearMarks, ClearCells, ClearNew, First, Share, List, OwnRays, Join, Tell, Find, See, Mark, Light, Blend, Show, Keep, FirstLit, OwnLit, Over, Even = Over + 5, Mix = Even + 4, Spread = Mix + 3, Copy };
 constexpr char kRecordForm[] = "mirror_record.v2";
 constexpr U kMostRecords = 6;
 
@@ -66,7 +66,7 @@ struct MirrorFrame {
   float cell_step;
   U keeps;
   float asks, cell_least;
-  U had, pad[3];
+  U pad[4];
 };
 static_assert(sizeof(MirrorFrame) == 256);
 struct MirrorTable {
@@ -83,9 +83,10 @@ struct MirrorTable {
   A moved;
   A marks, cells, stops;
   std::array<A, 4> lit;
+  std::array<U, 4> had;
   A rows;
 };
-static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 168);
+static_assert(sizeof(MirrorTable) == 88 + 128 + 8 + sizeof(view3d::LampShares) + sizeof(view3d::ManyShares) + 184);
 constexpr A kRay = 16, kKept = 20, kSide = 20, kTold = 32, kApart = 24, kPiece = 20, kSays = 8, kShown = 8;  // bytes of Ray, Kept, Side, Told, Apart, Piece, Says there, and of what one shows
 struct Push {
   A frame, shaded, own, rays, more, table, kept, sides, tiles;
@@ -93,12 +94,12 @@ struct Push {
 };
 static_assert(sizeof(Push) == shaders::push::mirror::g::size && sizeof(Push) <= gpu::kPushBytes);
 constexpr A kOwnHead = 128;                                  // bytes
-constexpr U kCount = 4, kRest = 5, kGiven = 6, kPieces = 19, kPiecesGiven = 20;  // words of it
+constexpr U kCount = 4, kRest = 5, kGiven = 6, kPieces = 19, kPiecesGiven = 20, kCellsTaken = 21, kCellsGiven = 22;  // words of it
 constexpr A kTilesHead = 32;                                // bytes
 // cells.slang's.
-constexpr A kCell = 16, kStop = 32, kCellsHead = 32;  // bytes
-constexpr U kMostCells = 1u << 21;  // as many as one dispatch of 64 a group goes over
-constexpr U kFirstStops = 2, kOwnStops = 2, kTickets = 1u << 24;
+constexpr A kCell = 16, kStop = 24, kCellsHead = 32;  // bytes
+constexpr U kMostCells = 1u << 22;  // no more than one dispatch of 64 a group lights
+constexpr U kFirstStops = 2, kOwnStops = 2;
 constexpr U kLit = 4;                                       // the word of it where Light's dispatch is, which See counts
 
 // From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
@@ -126,12 +127,12 @@ U mine_of(U width, U height) { return grid_of(width, height) > 2 ? 4 : kMine; }
 // The passes of a node, in order; `own`: with further rays.
 std::vector<U> passes_of(bool tells, bool own) {
   std::vector<U> out{WriteAddresses, Clear, ClearTiles};
-  if (tells) out.insert(out.end(), {ClearMarks, ClearCells, First, ListCells, Keep, FirstLit, Share});
+  if (tells) out.insert(out.end(), {ClearMarks, ClearCells, First, Keep, FirstLit, Share});
   else
     for (const U pass : {U(Find), U(Over), Over + 1, Over + 2, Over + 3, Over + 4, U(Spread)}) out.push_back(pass);
   if (tells && own) out.push_back(List);
-  if (own && tells) out.insert(out.end(), {ClearMarks, OwnRays, ListCells, Keep, OwnLit, Join});
-  if (own && !tells) out.insert(out.end(), {See, ClearMarks, ClearCells, Mark, ListCells, Keep, Light, Even, Even + 1, Even + 2, Even + 3, Blend, Mix, Mix + 1, Mix + 2, Show});
+  if (own && tells) out.insert(out.end(), {ClearNew, OwnRays, Keep, OwnLit, Join});
+  if (own && !tells) out.insert(out.end(), {See, ClearMarks, ClearCells, Mark, Keep, Light, Even, Even + 1, Even + 2, Even + 3, Blend, Mix, Mix + 1, Mix + 2, Show});
   if (tells) out.push_back(Tell);
   out.push_back(Copy);
   return out;
@@ -171,13 +172,13 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     p.uses.push_back({SlotRef::own(Table), Read, cs}), p.table = U(Table);
     return p;
   };
-  constexpr const char* kNames[] = {"mirror.first", "mirror.share", "mirror.list", "mirror.own", "mirror.join", "mirror.tell", "mirror.find", "mirror.see", "mirror.mark", "mirror.light", "mirror.blend", "mirror.show", "mirror.cells", "mirror.keep", "mirror.first_lit", "mirror.own_lit", "mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16", "mirror.even", "mirror.even2", "mirror.even4", "mirror.even8", "mirror.mix", "mirror.mix2", "mirror.mix4", "mirror.spread"};
+  constexpr const char* kNames[] = {"mirror.first", "mirror.share", "mirror.list", "mirror.own", "mirror.join", "mirror.tell", "mirror.find", "mirror.see", "mirror.mark", "mirror.light", "mirror.blend", "mirror.show", "mirror.keep", "mirror.first_lit", "mirror.own_lit", "mirror.over", "mirror.over2", "mirror.over4", "mirror.over8", "mirror.over16", "mirror.even", "mirror.even2", "mirror.even4", "mirror.even8", "mirror.mix", "mirror.mix2", "mirror.mix4", "mirror.spread"};
   const SlotRef kept = tells ? SlotRef::output(graph::Port::Main, 1) : SlotRef::own(Cells);  // a record hands its cells on
   for (const U pass : passes_of(tells, own)) {
     if (pass == WriteAddresses) f.passes.push_back(id_step::addresses_pass(n, {StepRecord, Records, Addresses, Meshes}));
     else if (pass == Clear) f.passes.push_back({"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}});
     else if (pass == ClearTiles) f.passes.push_back({"mirror.clear_tiles", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Tiles), Write, copy}}, {}, {}});
-    else if (pass == ClearMarks || pass == ClearCells) f.passes.push_back({pass == ClearMarks ? "mirror.clear_marks" : "mirror.clear_cells", gpu::PassKind::Fill, 0, Axis::None, {{pass == ClearMarks ? SlotRef::own(Marks) : kept, Write, copy}}, {}, {}});
+    else if (pass >= ClearMarks && pass <= ClearNew) f.passes.push_back({pass == ClearCells ? "mirror.clear_cells" : pass == ClearNew ? "mirror.clear_new" : "mirror.clear_marks", gpu::PassKind::Fill, 0, Axis::None, {{pass == ClearCells ? kept : SlotRef::own(Marks), pass == ClearNew ? ReadWrite : Write, copy}}, {}, {}});
     else if (pass == Copy) f.passes.push_back({"mirror.report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Own), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}});
     if (pass < First || pass == Copy) continue;
     PassTemplate p = shades(kNames[pass - First]);
@@ -198,8 +199,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
         if (n.kind == kMirrorRays)
           for (U e = 0; e < n.inputs[Told].size(); ++e) p.uses.push_back({SlotRef::input(Told, std::int32_t(e)), Read, cs});
         break;
-      case ListCells: of(Marks, ReadWrite), of(Stops, Read); break;
-      case Keep: of(Marks, Read, indirect), of(Stops, Read), keeps(ReadWrite); break;
+      case Keep: of(Marks, Read, indirect), of(Stops, Read), of(Own, ReadWrite), keeps(ReadWrite); break;
       case FirstLit: of(Tiles, Read, indirect), of(Rays, ReadWrite), keeps(Read), had(); break;
       case OwnLit: of(Own, Read, indirect), of(More, Write), keeps(Read), had(); break;
       case Share: of(Tiles, Read, indirect), of(Rays, Read), of(Means, Write); break;
@@ -224,7 +224,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     f.passes.push_back(std::move(p));
   }
   f.judged = {{"sky mirror", {Report}}};
-  f.capacities = {"own", "rest", "pieces"};
+  f.capacities = {"own", "rest", "pieces", "cells"};
   return f;
 }
 
@@ -240,8 +240,11 @@ A pieces_room(const SizeContext& c) {
   const A own = own_room(c);
   return makes_record(*c.nodes[0]) ? 0 : (std::min(4 * own, c.learned[2] ? roomier(*c.learned[2]) : own + own / 2) + 63) / 64 * 64;
 }
-// Cells, a power of two: as many as half of a record's first rays could be kept in.
-U cells_of(const MirrorQuality& q, A places) { return std::bit_ceil(U(std::clamp<A>(q.first * places / 2, 1024, kMostCells))); }
+// Cells, a power of two, of which no more than three in four are taken: at first as many as half of a record's first rays, or of a view's things.
+U cells_of(const SizeContext& c, const MirrorQuality& q) {
+  const A first = makes_record(*c.nodes[0]) ? q.first * places_of(c.width, c.height).count() / 2 : pieces_room(c) / 2;
+  return std::bit_ceil(U(std::clamp<A>(c.learned[3] ? *c.learned[3] * 3 / 2 : first, 1024, kMostCells)));
+}
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
   return std::min(3 * pixels, c.learned[1] ? roomier(*c.learned[1]) : view3d::first_rest(pixels));
@@ -301,11 +304,11 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   if (f.view3d.around.size() <= c.nodes[0]->params[kLight].u) s.error = "sky mirror: the frame has no light from all round";
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, tells ? kRay * q.first * places_all : 16, std::max<A>(tells ? kRay * q.own * own : (kPiece + 2 * kSays) * pieces_room(c) + (kApart + 2 * kShown) * own, 16), kOwnHead, sizeof(MirrorTable) + sizeof(A) * c.nodes[0]->inputs[Rows].size(), (tells ? 1 : 2) * kKept * places_all, kSide * places_all + (tells ? 0 : 4 * pixels), view.slots[view3d::raster_step::kMeshes], kTilesHead + 4 * ((A(grid.width) + 7) / 8) * ((A(grid.height) + 7) / 8), 16, 16, 16};
   if (tells) {
-    const A cells = cells_of(q, places_all);
-    s.slots[Marks] = kCellsHead + 8 * cells, s.slots[Stops] = kStop * std::min<A>(std::max(kFirstStops * q.first * places_all, kOwnStops * q.own * own), kTickets);
+    const A cells = cells_of(c, q);
+    s.slots[Marks] = kCellsHead + 12 * cells, s.slots[Stops] = kStop * std::max(kFirstStops * q.first * places_all, kOwnStops * q.own * own);
   } else if (q.own != 0) {
-    const A pieces = pieces_room(c), cells = std::bit_ceil(U(std::clamp<A>(pieces, 1024, kMostCells)));
-    s.slots[Marks] = kCellsHead + 8 * cells, s.slots[Cells] = kCell * cells, s.slots[Stops] = kStop * std::min<A>(kFirstStops * pieces, kTickets);
+    const A pieces = pieces_room(c), cells = cells_of(c, q);
+    s.slots[Marks] = kCellsHead + 12 * cells, s.slots[Cells] = kCell * cells, s.slots[Stops] = kStop * kFirstStops * pieces;
   }
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (std::max(q.first * places_all, pixels + rest) > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
@@ -327,7 +330,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.had = cells_of(q, places_of(c.width, c.height).count()), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
+  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
   f.overs = f.grid > 1 ? 4 : 5, f.turns = .5f, f.found = .5f, f.bent = .5f, f.dulls = .5f, f.chance = 2, f.far = .02f, f.slack = .5f, f.patches = 3, f.alike = 3;
   f.turn = makes_record(n) ? n.params[kSet].u : 0, f.records = makes_record(n) ? 0 : U(n.inputs[Told].size() + n.inputs[Others].size());
   f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);
@@ -388,6 +391,7 @@ void record(RecordContext& c, bool own) {
     case Clear: c.list.fill(c.pass, 0, kOwnHead, 0); return;
     case ClearTiles: c.list.fill(c.pass, 0, kTilesHead, 0); return;
     case ClearMarks: c.list.fill(c.pass, 0, c.sizes.slots[Marks], 0); return;
+    case ClearNew: c.list.fill(c.pass, 0, 4 * U(4), 0); return;
     case ClearCells: c.list.fill(c.pass, 0, kept_bytes(c), 0); return;
     case Copy: c.list.copy(c.pass, 0, 0, kOwnHead); return;
     default: break;
@@ -409,7 +413,7 @@ void record(RecordContext& c, bool own) {
   const auto scene = [&](U port) { return n.inputs[port].empty() ? A(0) : handle(SlotRef::input(port, 0)); };
   MirrorTable to{address(seen(view3d::SurfacesRest)), address(out(view3d::MirrorRest)), address(round(view3d::AroundRest)),
                  handle(seen(view3d::SurfacesK)), handle(seen(view3d::SurfacesS)), handle(seen(view3d::SurfacesMore)), handle(round(view3d::AroundLightPart)), handle(round(view3d::AroundA)), handle(round(view3d::AroundB)),
-                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots)), 0, address(SlotRef::own(Marks)), 0, address(SlotRef::own(Stops)), {}};
+                 handle(out(view3d::MirrorLight)), scene(Scene), {}, {}, 0, 0, {}, {}, 0, 0, {}, 0, 0, 0, 0, address(round(view3d::AroundKnots)), 0, address(SlotRef::own(Marks)), 0, address(SlotRef::own(Stops)), {}, {}};
   if (makes_record(n)) {
     to.rest = to.light = 0, to.record = address(SlotRef::output()), to.cells = address(SlotRef::output(graph::Port::Main, 1));
     if (asks_first(n)) to.of[0] = address(SlotRef::input(Told, 0));
@@ -420,9 +424,13 @@ void record(RecordContext& c, bool own) {
     for (const U port : {U(Told), U(Others)})
       for (U e = 0; e < n.inputs[port].size(); ++e) to.of.at(k++) = address(SlotRef::input(port, std::int32_t(e)));
   }
-  if (n.inputs.size() > Told)
-    for (U e = 0; e < std::min(n.inputs[Told].size(), to.lit.size()); ++e) to.lit[e] = address(SlotRef::input(Told, std::int32_t(e), 1));
   const auto bytes_of = [&](U use) { return c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + use].slot].bytes; };
+  if (n.inputs.size() > Told)
+    for (U e = 0; e < std::min(n.inputs[Told].size(), to.lit.size()); ++e) {
+      const SlotRef cells = SlotRef::input(Told, std::int32_t(e), 1);
+      if (find(cells) == c.tmpl.uses.size()) break;  // a pass that asks none
+      to.lit[e] = address(cells), to.had[e] = std::bit_floor(U(bytes_of(find(cells)) / kCell));
+    }
   const bool lit = !n.inputs[Round].empty();
   if (!n.inputs[Materials].empty()) {
     const auto made = [](U part) { return SlotRef::input(Materials, 0, part); };
@@ -467,7 +475,6 @@ void record(RecordContext& c, bool own) {
   const auto of_list = [](U p) { return p == OwnRays || p == OwnLit || p == Join || p == See || p == Blend || p == Show || (p >= Even && p < Spread); };
   if (of_list(pass)) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Own))].at(0), 0);
   else if (pass == Keep) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Marks))].at(0), 0);
-  else if (pass == ListCells) e->dispatch(pipeline, &p, sizeof p, U((kept_bytes(c) / kCell + 63) / 64), 1);
   else if (pass == Spread) e->dispatch(pipeline, &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   else if (pass != First && pass != Find) e->dispatchIndirect(pipeline, &p, sizeof p, c.uses[find(SlotRef::own(Tiles))].at(0), pass == Light || pass == Mark ? 4 * kLit : 0);
   else e->dispatch(pipeline, &p, sizeof p, (grid.width + 7) / 8, (grid.height + 7) / 8);
@@ -484,6 +491,9 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   }
   if (w[kPieces] > w[kPiecesGiven]) j.overflowed(2, w[kPieces]);
   else j.needed(2, w[kPieces]);
+  // More than there can be doesn't draw a frame again.
+  if (w[kCellsGiven] < kMostCells && w[kCellsTaken] > w[kCellsGiven] / 4 * 3) j.overflowed(3, w[kCellsTaken]);
+  else j.needed(3, std::min(w[kCellsTaken], kMostCells));
   return j;
 }
 
@@ -509,13 +519,13 @@ void add_members(Registry& r, bool worn) {
     x.fits = [worn](const FitContext& c) { return c.within(worn ? "surfaces without a package's shader" : "surfaces that wear a package's shader", c.nodes[0]->inputs[Materials].empty() == worn, 0); };
     x.pipelines = {addresses};
     for (const U glass : {1u, 2u})
-      for (const char* entry : {"csFirst", "csShare", "csList", "csOwn", "csJoin", "csTell", "csFind", "csSee", "csMark", "csLight", "csBlend", "csShow", "csCells", "csKeep", "csFirstLit", "csOwnLit", "csOver", "csEven", "csMix", "csSpread"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], entry, std::string("sky_mirror.") + entry});
+      for (const char* entry : {"csFirst", "csShare", "csList", "csOwn", "csJoin", "csTell", "csFind", "csSee", "csMark", "csLight", "csBlend", "csShow", "csKeep", "csFirstLit", "csOwnLit", "csOver", "csEven", "csMix", "csSpread"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[glass], entry, std::string("sky_mirror.") + entry});
     const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::mirror(), shaders::mirror_images()}, {shaders::mirror_glass(), shaders::mirror_glass_images()},
         {shaders::mirror_materials(), shaders::mirror_materials_images()}, {shaders::mirror_materials_glass(), shaders::mirror_materials_glass_images()}};
     view3d::images_step::with_images(x, pairs);
     const bool own = quality.own != 0;
     x.plan = [own](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes, own); };
-    x.outputs = [tells, quality](const SizeContext& c) { return std::vector<std::vector<A>>{tells ? std::vector<A>{sizeof(view3d::SurfaceCamera) + kTold * places_of(c.width, c.height).count(), kCell * cells_of(quality, places_of(c.width, c.height).count())} : std::vector<A>{0, rest_room(c) * view3d::kMirrorBytes, 0}}; };
+    x.outputs = [tells, quality](const SizeContext& c) { return std::vector<std::vector<A>>{tells ? std::vector<A>{sizeof(view3d::SurfaceCamera) + kTold * places_of(c.width, c.height).count(), A(kCell) * cells_of(c, quality)} : std::vector<A>{0, rest_room(c) * view3d::kMirrorBytes, 0}}; };
     x.sizes = [quality](const SizeContext& c) { return sizes(c, quality); }, x.judge = judge;
     x.cpu = [quality](const CpuContext& c) { put(c, quality); };
     x.record = [own](RecordContext& c) { record(c, own); };

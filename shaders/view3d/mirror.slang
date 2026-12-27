@@ -116,8 +116,7 @@ struct MirrorFrame {
     float asks;        // csFirst takes the light of table()->of[0], another view's record of this moment's frame, where what that mirrors turns by no
                        // more than so many times the lobe from one of its places to the next; 0: there is none
     float cellLeast;   // and no smaller than so many times what places lie apart where they are seen
-    uint had;          // room of the cells of the records that a node reads
-    uint pad0, pad1, pad2;
+    uint pad3, pad0, pad1, pad2;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -152,6 +151,7 @@ struct MirrorTable {
     CellStop* stops;
     CellLight* lit[4];   // the cells of the records of this moment's frame, which this node reads; where nothing moves, of those of other
                          // moments that are the same
+    uint had[4];         // and the room of each
     uint64_t* rows;      // where the values are that copies have of their own look (met.slang)
 };
 struct Mirror {
@@ -238,7 +238,7 @@ LobeTableAt lobes() {
 }
 
 static const uint kOwnHead = 32u;  // words
-static const uint kCount = 4u, kRest = 5u, kGiven = 6u, kAsked = 8u, kPieces = 19u, kPiecesGiven = 20u;
+static const uint kCount = 4u, kRest = 5u, kGiven = 6u, kAsked = 8u, kPieces = 19u, kPiecesGiven = 20u, kCellsTaken = 21u, kCellsGiven = 22u;
 static const uint kTilesHead = 8u, kLit = 4u, kThings = 7u;  // words: csLight's dispatch, which csSee counts, and how many things
 
 uint2 size() { return uint2(camera()->width, camera()->height); }
@@ -660,8 +660,8 @@ struct Lights {
 
 Cells cells() {
     Cells o;
-    o.marks = table()->marks, o.kept = table()->cells, o.stops = table()->stops, o.size = g.frame->cells, o.had = g.frame->had;
-    for (uint k = 0u; k < 4u; ++k) o.before[k] = table()->lit[k];
+    o.marks = table()->marks, o.kept = table()->cells, o.stops = table()->stops, o.size = g.frame->cells;
+    for (uint k = 0u; k < 4u; ++k) o.before[k] = table()->lit[k], o.had[k] = table()->had[k];
     return o;
 }
 static const uint kFirstStops = 2u, kOwnStops = 2u;  // of a ray, that mark cells; what it would meet after them sends what things there do
@@ -788,14 +788,12 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csCells(uint3 id : SV_DispatchThreadID) { cells().list(id.x); }
-[shader("compute")]
-[numthreads(64, 1, 1)]
 void csKeep(uint3 id : SV_DispatchThreadID) {
     const Cells all = cells();
-    if (id.x >= all.marks[kCellsCount]) return;
-    const uint place = all.marks[kCellsHead + all.size + id.x];
-    const CellStop s = all.marked(place);
+    if (id.x == 0u) g.own[kCellsTaken] = all.marks[kCellsAll];
+    uint place, check;
+    CellStop s;
+    if (!all.marked(id.x, place, check, s)) return;
     Met m = (Met)0;
     const float3 normal = fromOctahedral(s.normal, 16);
     m.flat = fromOctahedral(s.flat, 16);
@@ -811,8 +809,8 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
     float open = 0.0, came[8], tried[8];
     for (uint k = 0u; k < 8u; ++k) came[k] = tried[k] = 0.0;
     for (uint j = 0u; j < keeps; ++j) {
-        Numbers u = { (s.check >> 8) * keeps + j, seedOf(g.frame->set, 64u), 0u };
-        const uint moment = momentOf(s.check + j);
+        Numbers u = { (check >> 8) * keeps + j, seedOf(g.frame->set, 64u), 0u };
+        const uint moment = momentOf(check + j);
         const float of = u.next().x;
         float sum = 0.0;
         uint which = ~0u;
@@ -846,7 +844,7 @@ void csKeep(uint3 id : SV_DispatchThreadID) {
     }
     const float3 light = (byLamps + comes) / float(keeps);
     CellLight o;
-    o.check = s.check, o.light = sharedExponent(light), o.around = packHalf2(open / float(keeps), greyOf(comes) / max(greyOf(byLamps + comes), 1e-9)), o.lamps = 0u;
+    o.check = check, o.light = sharedExponent(light), o.around = packHalf2(open / float(keeps), greyOf(comes) / max(greyOf(byLamps + comes), 1e-9)), o.lamps = 0u;
     for (uint k = 0u; k < 8u; ++k) o.lamps |= uint((tried[k] > 0.0 ? came[k] / tried[k] : 1.0 - unpackHalf2(o.around).y) * 15.0 + .5) << 4u * k;
     all.kept[place] = o;
 }
@@ -951,7 +949,7 @@ uint2 tileAt(uint3 group, uint3 thread) {
     return uint2(word & 0xffffu, word >> 16) * 8u + thread.xy;
 }
 void begin(uint2 p) {
-    if (all(p == 0u)) g.own[1] = g.own[2] = g.tiles[kLit + 1u] = g.tiles[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
+    if (all(p == 0u)) g.own[1] = g.own[2] = g.tiles[kLit + 1u] = g.tiles[kLit + 2u] = 1u, g.own[kPiecesGiven] = g.frame->pieces, g.own[kCellsGiven] = g.frame->cells, g.own[kGiven] = g.frame->list, g.own[kGiven + 1u] = g.frame->room, g.tiles[1] = g.tiles[2] = 1u;
 }
 void askedIn(uint2 group) {
     InterlockedAdd(g.own[kAsked], groupAsked);
