@@ -9,7 +9,7 @@ import numpy as np
 import palladion as P
 
 
-GLOSS = {"polished": .09, "wet": .2, "satin": .3, "waxy": .36, "dull": .62}  # an author's word, a roughness
+GLOSS = {"polished": .09, "wet": .2, "satin": .42, "waxy": .36, "dull": .62}  # an author's word, a roughness
 SHINES = {"eyes": .06, "nose": .35, "claws": .35}
 
 
@@ -52,6 +52,16 @@ def eye(points, at, out, broad, colour, height=1.0, pupil=.45):
     return points - near[:, None] * out * .75 * r, P.Sphere(radius=r * height, material=look).move_to((at - .62 * r * out) * height)
 
 
+def polished(points, faces):
+    """A form without its small dents: on a ground and polished stone a mirrored window keeps its straight edges."""
+    from glbs import calmed, normals_of
+    _, first, back = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    whole = back.reshape(-1)[faces]
+    whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
+    one = calmed(points[first], whole, 0)
+    return one[back.reshape(-1)], normals_of(one, whole)[back.reshape(-1)]
+
+
 def steeper(n, much):
     n = n * [much, much, 1]
     return n / np.linalg.norm(n, axis=-1, keepdims=True) * .5 + .5
@@ -63,7 +73,7 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     rough = GLOSS[words.get("gloss", "dull")] if rough is None else rough
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
-    look, parts = dict(roughness=rough) | (dict(metallic=1.0) if words.get("metal") else {}), list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
+    look, parts = dict(roughness=rough) | (dict(metalness=1.0) if words.get("metal") else {}), list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
     if shines := {k: v for k, w in enumerate(parts) for said, v in (SHINES | (shine or {})).items() if said in w and (folder / f"part-{k}.png").exists()}:
         paper = np.full(pixels(f"{name}/part-0.png").shape[:2], float(rough))
         for k, v in shines.items():
@@ -78,7 +88,9 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     relief *= float(np.clip((rough - .1) / .25, 0, 1))  # what is polished has none
     if c is None and relief and (folder / "relief.png").exists():
         look["normal"] = P.ImagePaint(pixels(f"{name}/relief.png") if relief == 1 else (255 * steeper(pixels(f"{name}/relief.png") / 127.5 - 1, relief) + .5).astype(np.uint8))
-    form = d if c is None else c  # the form under a coat is calmer
+    form = dict(d if c is None else c)  # the form under a coat is calmer
+    if words.get("gloss") == "polished" and not words.get("metal"):
+        form["points"], form["normals"] = polished(form["points"], d["faces"])
     places, balls = form["points"], []
     for e in json.loads((folder / "eyes.json").read_text()) if (folder / "eyes.json").exists() and not inside else ():
         places, ball = eye(places, height=height, **e)

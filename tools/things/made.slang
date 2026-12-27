@@ -117,12 +117,13 @@ struct Eye : ISurfaceMaterial {
     }
 };
 
-// The ground of a close shot, as a lens draws it: felt, out of focus before and behind the thing, falling into the dark behind it, so that no
-// edge shows. `focus`: how far from the eye it is sharp; `tall`: the eye's distance over the height that the picture covers there; `soft`: the lens's opening; `ends`: how far behind the thing it is dark.
+// The ground of a close shot, as a lens draws it: felt, out of focus before and behind the thing. From this high no horizon is in the picture: the ground fills
+// it and grows dim towards its top. `focus`: how far from the eye it is sharp; `tall`: the eye's distance over the height that the picture covers there;
+// `soft`: the lens's opening; `room`: the light that the room throws on it everywhere.
 struct Ground : IPaintedSurface {
     struct Params {
         [Color] Tex2D blots; Sampler s;
-        float3 colour; float2 way; float focus, tall, soft, ends;
+        float3 colour, room; float2 way; float focus, tall, soft;
     };
     static const uint reads = 0u;
     static const uint lamps = 3;
@@ -142,6 +143,7 @@ struct Ground : IPaintedSurface {
             const ArrivingLamp l = light.lamps[k];
             sum += l.light * l.arrives.value * saturate(dot(at.normal, l.toLamp)) * c;
         }
-        return asLight(sum * (1.0 - smoothstep(0.2 * p.ends, p.ends, q.y)));
+        const float far = saturate(p.focus / max(at.frame * p.tall, 1e-3));  // 1 at the thing, less towards the picture's top
+        return asLight(sum * smoothstep(0.1, 0.8, far) + c * p.room * (0.15 + far * far));
     }
 };

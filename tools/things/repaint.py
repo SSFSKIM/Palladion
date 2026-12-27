@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "gen-things")]
 import onto  # noqa: E402
 from comfy import ROOT, Comfy, Graph  # noqa: E402
-from glbs import eyes_of, normals_of, one_piece, read, smoothed  # noqa: E402
+from glbs import calmed, eyes_of, normals_of, one_piece, read, smoothed  # noqa: E402
 
 EVEN = "Cross-polarised photograph: no shine, no highlights, no reflections anywhere, only the plain colours of the surface. Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
 HOLD = "exactly the same position, outline, pose, size and framing: nothing moves, nothing is added"
@@ -109,7 +109,7 @@ class Thing:
         back = back.reshape(-1)
         whole = back[F]
         whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
-        one = smoothed(P[first], whole, smooth) if smooth else P[first]
+        one = smoothed(P[first], whole, smooth) if smooth else calmed(P[first], whole)
         self.points, self.faces, self.uv, self.normals = one[back], F, uv, normals_of(one, whole)[back]
         self.texture = texture_of(g, body)
 
@@ -431,6 +431,10 @@ def coloured(photo, colours, there):
         more = (a - mine) @ grey / (mine @ grey + 12) - (b - low) @ grey / (low @ grey + 12)
         take = np.maximum(step(more, .12, .4), .7 * step(-more, .4, .8))
         take = np.clip(g(take, len(a) / 1000) * 1.3, 0, 1)
+    # What is left of a broad soft shine is a pale patch with a rim: there the photograph is brighter beside the model's colours than round about.
+    light = np.log((mine @ grey + 12) / (low @ grey + 12))
+    round_ = g(light * on, 4 * wide) / (g(on, 4 * wide) + 1e-4)
+    take = np.maximum(take, step(g((light - round_) * on, wide / 2), .03, .1))
     much = np.clip((low @ grey + 12) / (mine @ grey + 12), .6, 1.7)[..., None]
     return (a - mine) * much * (1 - take[..., None]) + (b - low) * take[..., None], low, mine
 

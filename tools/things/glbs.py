@@ -42,6 +42,23 @@ def smoothed(P, F, times, out=.53):
     return P
 
 
+def calmed(P, F, much=2.5, small=.012):
+    """A form without the small bumps that stand alone on a smooth skin: a mesh maker builds a photograph's specks as studs. Where all is rough round about it stays rough,
+    and what stands out by more than `small` of its size is a stalk or a claw. `much`: how far above what is common a bump may rise; 0: all that is small goes, for a polished stone."""
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    e = np.unique(np.sort(e, 1), axis=0)
+    n = np.bincount(e.ravel(), minlength=len(P)).clip(1)
+    S = smoothed(P, F, 40, .505)
+    d, small = P - S, small * np.ptp(P, axis=0).max()
+    far = np.linalg.norm(d, axis=1)
+    usual = np.sqrt(far)
+    for _ in range(400):  # over some tenth of its size
+        usual = .5 * usual + .5 * (np.bincount(e[:, 0], usual[e[:, 1]], len(P)) + np.bincount(e[:, 1], usual[e[:, 0]], len(P))) / n
+    most = much * usual ** 2 + 1e-9
+    stays = np.clip(far / small - 1, 0, 1)
+    return S + d * np.maximum(stays, np.minimum(1, most / np.maximum(far, 1e-12)))[:, None]
+
+
 def thing(path, smooth=0):
     P, F, _, _ = read(path)
     P = np.stack([P[:, 0], -P[:, 2], P[:, 1]], 1)
