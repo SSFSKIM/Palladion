@@ -12,6 +12,7 @@
 #include "palladion/render/view3d/air.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/prepare.h"
+#include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/solids.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "shutter_step.h"
@@ -67,7 +68,7 @@ std::string mismatch(const SizeContext& c) {
   if (f.description->scene3->densities.empty()) return "the air of a shutter: nothing is in it";
   if (n.inputs[Motion].size() != kViews) return "the air of a shutter lies over two views";
   const U bodies = body_count(*f.description->scene3) * p[Steps].u;
-  if (n.inputs[n.kind == kAirTiles ? U(Bodies) : U(WalkedBodies)].size() != bodies) return "the air of a shutter takes the walks through its bodies at every step";
+  if (n.inputs[n.kind->id == kAirTiles ? U(Bodies) : U(WalkedBodies)].size() != bodies) return "the air of a shutter takes the walks through its bodies at every step";
   if (Size(c.frame).tiles >= 1u << 24) return "the air of a shutter: the picture is too large";
   return "";
 }
