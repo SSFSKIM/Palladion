@@ -31,10 +31,11 @@ from palladion.mobject.frame import Frame, add, affine_vector, inverse, leans, l
 from palladion.mobject.lowering import _chain, _owner_attr
 from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
+from palladion.mobject.turn_to import place_of
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
-from .mapped import Move, _numbers, _Some, goes_by, left_to, maps, moves_what_swings
+from .mapped import Move, _Sum, left_to, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -56,7 +57,7 @@ def _world(h, component):
         return (M if A is None else matmul3(A, M))[row, col]
     if isinstance(h, Typeset):
         h._typeset_frame()  # a text stands about its ink's middle from the first read of where it stands
-    t = h.node.base("translation")
+    t = place_of(h)
     above = scene_affine(h)
     if above is None:
         return t[row]
@@ -504,8 +505,7 @@ class Cut:
                 v = self._captured(v)
                 if v.has_time:
                     raise _UNKNOWN
-                v = fold(X.replace_leaves((v,), substitute)[0])
-                yield v if not isinstance(v, X.Expr) or goes_by([v]) else float(_numbers([v], _Some(0).leaf)[0])
+                yield _Sum().left(fold(X.replace_leaves((v,), substitute)[0]))
             except _UNKNOWN:
                 yield None
 
