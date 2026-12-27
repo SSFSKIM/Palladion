@@ -74,7 +74,7 @@ from palladion.theme import constants as C
 from palladion.theme.colors import BLACK
 from palladion.theme.default import current_theme
 
-from . import guards
+from . import guards, turn_to
 from . import manim_math as mm
 from .frame import (Frame, Placed, Turned, add, add_column, affine_vector, hand, inverse, is_live, less, linear_of, map_rows,
                     matrix_quaternion, moved_place, mul, numbers, stand_plain, tilts, unrounded)
@@ -931,6 +931,7 @@ class VMobject(VectorFamily, Mobject):
         self._paints_go(size * mm.rotation_matrix(angle, axis))
         self._set_points(mm.put_on_ends(self._pts, curr_start, start, size, angle, axis), breaks=self._breaks)
         self.rotate_sheen_direction(float(angle), axis)
+        turn_to.note(self, mm.rotation_matrix(angle, axis))
         return True
 
     # -- the primitives of placement ---------------------------------------------------
@@ -945,6 +946,19 @@ class VMobject(VectorFamily, Mobject):
             return []
         P = self._outline
         return [self._seen(_anchors(P) if anchors else P)]
+
+    def _placed_local_groups(self, anchors: bool) -> list:
+        if not self._bent_far() or self._base_box("anchor" if anchors else "points") is not None:
+            return super()._placed_local_groups(anchors)
+        P = self._bent.seen(self)  # as the engine's box of it
+        return [self._seen(_anchors(P) if anchors else P)] if len(P) else self._point_groups(anchors)
+
+    def _gives_boxes(self) -> bool:
+        return self._bent_far() or super()._gives_boxes()
+
+    def _bent_far(self) -> bool:
+        """Whether it is a part of a rig that bends by more than its own points say (`Posed._BENDS_FAR`)."""
+        return self._bent is not None and self._bent.by()._BENDS_FAR
 
     # An item of a layout container (AD11): a shift offsets it from its slot, so it goes to
     # the node's translation and leaves the shape alone; a linear edit changes the room it

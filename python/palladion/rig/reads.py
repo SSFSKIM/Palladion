@@ -25,11 +25,13 @@ _begins = contextvars.ContextVar("palladion_rig_reads_as_it_begins", default=Fal
 
 
 def _script():
-    """The script's account of the film so far, or None: before a play, and where its scene is gone."""
+    """The script's account of the film so far, or None, where what is read is read as the film begins: before a play, while its package is written, when the script is
+    over and the plays are clips, and where its scene is gone."""
     from palladion.timeline.script_state import current
 
     state = None if _begins.get() else current()
-    return None if state is None or state._scene() is None else state
+    scene = None if state is None else state._scene()
+    return None if scene is None or scene.core.is_compiling else state
 
 
 def on_stage(node=None) -> list:
@@ -104,10 +106,12 @@ def is_scene(node) -> bool:
     return _is_root(node) or isinstance(node, _View) and node.parent is not None and _is_root(node.parent)
 
 
-def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False) -> float:
+def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False, before=None) -> float:
     """What an expression is as the film begins, or would be with other numbers `instead` of what some of its reads give, or of the
-    "time". `of_all`: also where it asks after the last play for a joint that these moved, or for a drawing by itself, of which its node alone says where it is."""
-    ev = _reader()("a place", None)
+    "time". `of_all`: also where it asks after the last play for a joint that these moved, or for a drawing by itself, of which its node alone says where it is.
+    `before`: a reader that has worked out others so (`a_reader`), whose parts it then has no need to work out again."""
+    ev = before or _reader()("a place", None)
+    ev.held.append(value)  # what was worked out is kept by the ids of what it is made of
     ev.instead, ev.of_all = instead or {}, of_all
     token = _begins.set(of_all or _begins.get())
     try:
@@ -115,6 +119,11 @@ def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False) ->
             return float(ev.value(value, None))
     finally:
         _begins.reset(token)
+
+
+def a_reader():
+    """What keeps what `as_it_begins` works out, for many values of one moment at which nothing is changed."""
+    return _reader()("a place", None)
 
 
 @contextlib.contextmanager

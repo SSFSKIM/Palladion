@@ -94,6 +94,7 @@ struct Levels<let N : uint, let DRAWN : bool> {
 // One whole opaque form. The CPU list holds a record as for coverage_drawn. The front passes put
 // the sole entry itself in the list (from the far end), skipping the record and a dependent load.
 void litTile<let DIRECT : uint>(uint3 group, uint q) {
+    if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     const uint at = g.edged == 0u ? g.list - 2u * slot : g.list + 2u * (g.begin + slot);
@@ -102,10 +103,8 @@ void litTile<let DIRECT : uint>(uint3 group, uint q) {
     const uint2 p = pixelOf(tile, q);
     if (inside(p)) {
         const Row row = rowOf(entry);
-        RestPlace rest = { float2(p), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-        if (DIRECT == FORM_BRUSH && (row.what() & PAINT_BENT) != 0u)
-            rest = restAt(g.paints + netOf(g.paints, g.places, row, PAINT_FORM), p);
-        const uint4 c = formAt<DIRECT>(g.paints, g.places, row, p, rest, uint4(0u));
+        const PixelPlace place = pixelPlace(g.paints, g.places, row, PAINT_FORM, p, DIRECT == FORM_BRUSH && (row.what() & PAINT_BENT) != 0u);
+        const uint4 c = formAt<DIRECT>(g.paints, g.places, row, place, uint4(0u));
         store<true>(tile, q, p, recordOf(c, float4(0.0f)), row.entity(), based() || (entry >> 30) == 1u);
     }
 #ifdef COVERAGE2D_FOUND
@@ -122,6 +121,7 @@ void coverage_lit(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FO
 void coverage_brush(uint3 group : SV_GroupID, uint q : SV_GroupIndex) { litTile<FORM_BRUSH>(group, q); }
 
 void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint q) {
+    if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
@@ -141,7 +141,7 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
 #endif
             const uint entry = w.record[w.first + j];
             uint4 c;
-            uint mode;
+            uint mode, cover = 65536u;
             if ((entry >> 30) == 3u) {
                 const uint kind = (entry >> 28) & 3u;
                 if (kind != 2u) {
@@ -160,17 +160,25 @@ void levelsTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, ui
                 let row = rowOf(entry);
                 const Drawn d = drawnAt<RARE, DRAWN, DRAWN>(row, p);
                 if (unseen(row, d)) continue;
-                uint cover = 65536u, bits = 15u;
+                uint bits = 15u;
                 if (hit != 1u) {
                     const uint v = w.record[hit];
                     cover = v & 0x1FFFFu;
                     bits = v >> 17;
                 }
+#ifdef LIGHT
+                c = d.color;
+#else
                 c = scaled(d.color, cover);
+#endif
                 mode = d.mode;
                 drawPoints<DRAWN>(at.top.at, bits, d, row);
             }
+#ifdef LIGHT
+            if (any(c != 0u)) at.top.color = mixedLight(at.top.color, blend<DRAWN>(mode, at.top.color, c), cover);
+#else
             if (any(c != 0u)) at.top.color = blend<DRAWN>(mode, at.top.color, c);
+#endif
         }
         if (inside(p)) store<true>(tile, q, p, recordOf(at.top.color, at.top.at.keep), at.top.at.entity, opaqueTile(w.record));
     }
@@ -190,6 +198,7 @@ struct Complex {
 };
 
 void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 group, uint lane) {
+    if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
@@ -279,7 +288,7 @@ void levelsComplexTile<let N : uint, let RARE : bool, let DRAWN : bool>(uint3 gr
                 top.f.apply<DRAWN>(m[k % 6u], d[k % 6u]);
             }
         }
-        if (inside(p)) store<true>(tile, q, p, recordOf(top.f.mean(), top.at.keep), top.at.entity, opaqueTile(w.record));
+        if (inside(p)) store<true>(tile, q, p, recordOf(meanOf(top.f), top.at.keep), top.at.entity, opaqueTile(w.record));
 #ifdef COVERAGE2D_FOUND
         read += here;
         most = max(most, here);
@@ -305,6 +314,7 @@ COVERAGE2D_LEVELS(coverage_drawn_complex, 32, levelsComplexTile, kMostBelow, tru
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    if (elsewhere(group)) return;
     const uint slot = 256u * group.x + lane;
     if (slot >= g.tiles[g.one]) return;
     let pair = g.tiles + g.list + 2u * slot;
@@ -330,8 +340,7 @@ void coverage_values(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             Drawn d = solidOf(row.color, row.keep(), row.what());
             if ((row.what() & 15u) == PAINT_FORM) {
                 const uint2 p = pixelOf(pair[0], 0u);
-                const RestPlace rest = { float2(p), float4(1.0f, 0.0f, 0.0f, 1.0f) };
-                d.color = formAt<FORM_SIMPLE>(g.paints, g.places, row, p, rest, uint4(0u));
+                d.color = formAt<FORM_SIMPLE>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, PAINT_FORM, p, false), uint4(0u));
                 if (unseen(row, d)) continue;
                 d.keep = float4(BLEND_KEEPS(d.mode) ? 1.0f : float(kOne - d.color.w) * asfloat(0x33800000u));
             }

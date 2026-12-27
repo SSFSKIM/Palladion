@@ -190,7 +190,7 @@ struct DrawName {
     std::byte* at = reinterpret_cast<std::byte*>(words.data());
     auto put = [&](const auto& v) { std::memcpy(at, &v, sizeof v), at += sizeof v; };
     // The whole of a picture reaches as far as that does, and a soft edge past its shape.
-    put(geometry.kind == scene::GeometryRef::Kind::Whole || edge ? scene::draw2_hash(d).bytes : geometry.hash.bytes);
+    put(whole_pixels(d) ? scene::draw2_hash(d).bytes : geometry.hash.bytes);
     uint64_t bits = uint64_t(geometry.kind) | uint64_t(place) << 8 | uint64_t(fill_rule) << 16 |
                     uint64_t(scene_map.has_value()) << 24 | uint64_t(stroke.has_value()) << 25 | uint64_t(edge != nullptr) << 26;
     std::array<float, 2> own{};
@@ -1405,7 +1405,7 @@ struct CpuExecutor::Impl {
           if (const auto* was = from->find(now.name, next)) now.again = true, now.kept = was->kept;
         held = now.kept != nullptr;
       }
-      const bool whole = ref.kind == scene::GeometryRef::Kind::Whole || d->edge;  // its path comes with its paint
+      const bool whole = whole_pixels(*d);  // its path comes with its paint
       if (clear || whole || (held && !check)) path = nullptr;
       else if (ref.kind == scene::GeometryRef::Kind::Resource) {
         auto [it, inserted] = decoded.try_emplace(ref.hash);
@@ -1435,7 +1435,7 @@ struct CpuExecutor::Impl {
       if (i < hidden && scene::needs_pictures(d)) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
       else out.paints_[i] = paint_draw(d, px, W, H, resources, soft ? *soft : *own, out.placed_, step.over_scene, layers ? layers->of(d) : nullptr);
       light_paint(out.paints_[i], out.placed_.gradients, d.brightness, above);
-      if (d.geometry.kind != scene::GeometryRef::Kind::Whole && !d.edge) continue;
+      if (!whole_pixels(d)) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
       if (out.paints_[i].whole()) path = whole_path(out.paints_[i].reach(out.placed_));
       inputs[i].path = &path;
@@ -1484,7 +1484,7 @@ struct CpuExecutor::Impl {
             ++s.built;
             geometry(build_outline(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
           }
-        } else if (d.edge || d.geometry.kind == scene::GeometryRef::Kind::Whole) geometry(*p, LastMap{}, w, grid, TX, TY, tolerance, s);
+        } else if (whole_pixels(d)) geometry(*p, LastMap{}, w, grid, TX, TY, tolerance, s);
         else geometry(*p, fill_map(d, step.header, scale, W, H, aside), w, grid, TX, TY, tolerance, s);
         if (mine && mine->again) {
           auto made = std::make_shared<const Binned>(w);

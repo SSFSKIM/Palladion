@@ -27,7 +27,7 @@ from palladion import expr as X
 from palladion.core import Tracker
 from palladion.mobject.values import fold
 
-from .contact import Lies, at_first, nearest
+from .contact import Lies, at_first, firsts, nearest
 from .loose import Stage, Swung, felt, swing
 from .spring import Spring
 
@@ -513,6 +513,10 @@ def writes(chain: Hung, stage: Stage, linear: tuple, ons: Callable[[float], list
     n = len(chain.bones)
 
     def all_of(dt: float) -> list:
+        with firsts():
+            return _all_of(dt)
+
+    def _all_of(dt: float) -> list:
         steps: list = []
         pair = lambda t: (t.read("value", 0), t.read("value", 1))  # noqa: E731
         size, how = X.sqrt(abs(linear[0] * linear[3] - linear[1] * linear[2]) + 1e-18), chain.how

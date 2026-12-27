@@ -73,7 +73,7 @@ from palladion.theme.colors import _computed, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
-from . import at_line, baseline
+from . import at_line, baseline, turn_to
 from .at_line import IN_PLACE
 from .frame import _alike, add, affine_vector, along_axes, less, mul
 from . import constant_points as CP
@@ -124,7 +124,7 @@ _HOLDERS = frozenset((dict, list, tuple, set, frozenset))
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
     "shift", "move_to", "next_to", "to_edge", "to_corner", "center", "align_on_border", "align_to", "set_coord",
-    "set_x", "set_y", "set_z", "match_coord", "match_x", "match_y", "match_z", "scale", "rotate",
+    "set_x", "set_y", "set_z", "match_coord", "match_x", "match_y", "match_z", "scale", "rotate", "turn_to",
     "rotate_about_origin", "flip", "stretch", "stretch_about_point", "apply_matrix", "rescale_to_fit",
     "scale_to_fit_width", "scale_to_fit_height", "scale_to_fit_depth", "stretch_to_fit_width",
     "stretch_to_fit_height", "stretch_to_fit_depth", "set_width", "set_height", "set_depth", "match_dim_size",
@@ -216,6 +216,8 @@ class AnimationBuilder(Animation):
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
         if "_placements" in vars(self):  # where `set(placement=...)` found each is to go
             vars(replay).update(_placements_again=(self._placements, self.__dict__.get("_compiler")), _placements_of=self.mobject)
+        if "_turned_to" in vars(self):
+            vars(replay)["_turned_again"] = [t._replace(lead=t.lead._replace(part=operand(t.lead.part))) for t in self._turned_to]
         try:
             for name, args, kwargs in self._calls:
                 getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
@@ -224,6 +226,8 @@ class AnimationBuilder(Animation):
         self._views = replay._views
         self._views.builder = self
         self._ends_nodes = replay._ends_nodes
+        if "_turned_to" in vars(replay):
+            self._turned_to = replay._turned_to
         self._replayed = real
         if "_order" in vars(replay):
             self._order = replay._order
@@ -255,6 +259,8 @@ class AnimationBuilder(Animation):
             from . import pose
 
             pose.check(self, compiler)
+        if "_turned_to" in vars(self):
+            turn_to.check(self, compiler)
         refuse_filled_since(compiler, self, self._left_unfilled(), "`.animate.set_opacity`", chain=True)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
@@ -522,6 +528,26 @@ class AnimationBuilder(Animation):
         self._sealed = True
         update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
         return update
+
+    def become(self, mobject, match_height: bool = False, match_width: bool = False, match_depth: bool = False,
+               match_center: bool = False, stretch: bool = False):
+        """Turns it into the shape, the paint and the place of `mobject`, which stays what it is: `Transform(mob, mobject)`. With
+        `match_center=True` it changes where it stands, wherever it goes meanwhile; `match_height=True`, `match_width=True` and
+        `stretch=True` keep its size. It is an animation by itself: what else moves or paints it stands beside it in the play."""
+        from .at_line import becoming
+
+        self._guard_recording("become")
+        if self._calls:
+            raise NotImplementedError(f"`.animate.{self._calls[0][0]}(...).become(...)`: a change of shape is an animation by "
+                                      f"itself. Write the two side by side, `scene.play(mob.animate.{self._calls[0][0]}(...), "
+                                      "mob.animate.become(other))`: they go together")
+        item, _ = becoming(self.mobjects[0], mobject, match_height, match_width, match_depth, match_center, stretch,
+                           rate_func=self.rate_func, lag_ratio=self.lag_ratio, path_arc=self._path_arc or 0, key=self.key,
+                           suspend_mobject_updating=vars(self).get("suspend_mobject_updating"))
+        item.length = self.length
+        vars(item).update({k: v for k, v in vars(self).items() if k in ("_at", "_until", "_delay", "_waits")}, _of_a_chain=True,
+                          _stays_there=bool(match_center))
+        return item
 
     def _refuse_pointwise(self, name: str, args) -> None:
         """Manim's `.animate.apply_function(f)` (and `apply_complex_function`) moves each point of
@@ -1638,7 +1664,7 @@ class _View:
         """Refuses a second stretch in the chain of what takes its size from another part: how much of the two goes along with
         that part is not what the two make together."""
         def uneven(op) -> bool:
-            along = along_axes(op[1]) if op[0] == "affine" else (1.0, 1.0)
+            along = along_axes(op[1]) if op[0] == "affine" and op[3] is None else (1.0, 1.0)
             return along is None or not _alike(along[0], along[1])
 
         node = self._real.node
@@ -1673,6 +1699,19 @@ class _View:
             return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
         finally:
             self._vs.turning.pop()
+
+    def turn_to(self, turn, *, about_point=None, about_edge=None):
+        turn_to.record(self, turn, about_point, about_edge)
+        return self
+
+    @property
+    def become(self):
+        """Of an updater, which moves and paints one shape: another shape is not its to give."""
+        idioms.raise_idiom(idioms.row("Mobject", "become")._replace(
+            form="An updater's function moves, sizes, turns and paints the shape it is given. A shape whose points change is made "
+            "once, from values: `P.Line(a, b.live.get_center())`, `P.Circle(radius=r.value)`, a text of a number "
+            "`P.DecimalNumber(v.value)`. One shape into another is an animation, `scene.play(mob.animate.become(other))`"),
+            idioms.IdiomError)
 
     def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None):
         from .vector import VectorFamily
@@ -2000,10 +2039,6 @@ class _View:
         raise NotImplementedError(f"`.animate.set_{name}(...)`: how a stroke is drawn at its ends and corners holds for "
                                   f"the whole film. Give {name}= where the object is made, or morph it into one drawn "
                                   "the other way")
-
-    @property
-    def become(self):
-        raise AttributeError("become")  # Manim's, whose row says what to write (`compat.idioms`)
 
     # What is no value of progress: it holds from the frame the chain starts in (`AnimationBuilder._said`).
     def _say(self, what: str, value) -> None:
@@ -2424,6 +2459,9 @@ class _LiveView(_View):
         self._refuse()
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
+        self._refuse()
+
+    def turn_to(self, turn, *, about_point=None, about_edge=None):
         self._refuse()
 
     @property

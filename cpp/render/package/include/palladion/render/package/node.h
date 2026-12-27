@@ -56,6 +56,10 @@ class FrameData {
     std::shared_ptr<const scene::ShaderCall> of;
     std::uint32_t shader = 0;              // its place in the package
     std::vector<std::uint32_t> words;      // its numbers as the kernel takes them (scene::params_words), one unused at the end where their count is odd
+    std::vector<std::vector<std::uint32_t>> later;  // only when its numbers change within the shutter
+    const std::vector<std::uint32_t>& words_at(std::size_t moment) const {
+      return !moment || later.empty() ? words : later.at(moment - 1);
+    }
     std::vector<std::int64_t> images;      // by its textures: the place in the resident set, or -1 for one a shader makes
     std::vector<std::uint64_t> samplers;   // handles
     std::shared_ptr<const Passes> passes;  // null for a shader that runs once

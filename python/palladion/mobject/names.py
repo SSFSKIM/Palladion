@@ -16,8 +16,8 @@ _SIMPLE = re.compile(r"\s*(>)?\s*((?:[\w-]+|\*)?(?:[#.][\w-]+|\[[\w:-]+(?:=[^\]]
 
 
 def walk(part, above: tuple = ()):
-    """Each part under `part` in the file's order, clips and masks after what they act on, with those above it."""
-    for m in [*part._submobjects, *(part._parts() if hasattr(part, "_parts") else ())]:
+    """Each part under `part` in the file's order, with those above it."""
+    for m in part._submobjects:
         yield m, above
         yield from walk(m, (*above, m))
 
