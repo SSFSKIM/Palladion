@@ -11,7 +11,7 @@ struct Push {
   uint* inst;      // INST words each
   uint* rows;      // a path-tile row's first path tile and how many
   uint* head;      // HEAD words of the frame, then by step: its first instance, how many, its level, none
-  uint* level;     // by tile: the level that draws it
+  uint* level;     // by tile: the level that draws it; then by step and tile where its instances end, and before the first a 0; then those, the topmost first
   uint* pt;        // by path tile: pieces, cursor, winding, first
   int* segs;
   uint* sums;      // of blocks of path tiles; after them, how many tiles hold too much
@@ -30,6 +30,7 @@ struct Push {
 #define gSteps g.head[5]
 #define gCodes asfloat(g.head[6])  // what one moment more or less may change a pixel by, in codes of 255; 0: whatever it is
 #define gRoom g.head[7]
+#define gParts g.head[12]  // TIMES: in how many steps the shutter is
 
 // TIMES: a tile is drawn once a step, from the pieces that sweep it, and each of its pixels is averaged over the step by itself: at the
 // times between which nothing in it changes but evenly, or, if they are many, at even times no more than half a pixel's way apart.
@@ -46,6 +47,8 @@ struct Push {
 #define INST 12u   // tx0, ty0, bw, bh, first path tile, flags, step, colour (2^-24)
 #define G 1024.0f
 static const uint kFlat = 1u<<30, kEdged = 2u<<30, kWhat = 3u<<30;
+uint2 instancesOf(uint i) { uint* ends = g.level+tilesX()*tilesY(); return uint2(ends[i],ends[i+1u]); }  // places in what follows
+uint instanceAt(uint k) { return g.level[tilesX()*tilesY()*(1u+gSteps)+1u+k]; }
 uint tilesX() { return (gWidth+15u)/16u; }
 uint tilesY() { return (gHeight+15u)/16u; }
 
@@ -287,15 +290,16 @@ void sortTiles(uint3 id : SV_DispatchThreadID) {
   const int x = int(tile%tilesX()), y = int(tile/tilesX());
   uint what = kFlat|0xffffffu;
   bool edged = false;
-  for (uint j=step[1]; j-- > 0u; ) {
-    uint* box = g.inst+INST*(step[0]+j);
+  const uint2 those = instancesOf(i);
+  for (uint k=those.x; k<those.y; ++k) {
+    const uint of = instanceAt(k);
+    uint* box = g.inst+INST*of;
     const int c = x-int(box[0]), r = y-int(box[1]);
-    if (uint(c) >= box[2] || uint(r) >= box[3]) continue;
     uint* pt = g.pt+4u*(box[4]+uint(r)*box[2]+uint(c));
     if (pt[0] != 0u) {
       edged = true;
     } else if ((box[5]&1u) != 0u ? (pt[2]&1u) != 0u : pt[2] != 0u) {
-      what = kFlat|(step[0]+j);
+      what = kFlat|of;
       break;
     }
   }
@@ -418,7 +422,11 @@ float apart(float4 p) {
   const float2 d = p.zw-p.xy, a = float2(0.5f)-p.xy;
   return (a.x*d.y-a.y*d.x)/max(length(d),1e-6f);
 }
-float4 atTime(Piece p, float t, int2 corner) { return (float4(p.m-corner.xyxy)+t*float4(p.w)+t*t*float4(p.b))/G; }
+// Two pieces that share an end have it at the same place at every time, so in whole 2^-10 px.
+float4 atTime(Piece p, float t, int2 corner) {
+  const int s = int(round(t*4096.0f)), u = (s*s)>>12;
+  return float4(p.m-corner.xyxy+((p.w*s)>>12)+((p.b*u)>>12))/G;
+}
 // Whether an end has passed the ray left of the pixel's corner since the middle of the step, and to which side: then what goes on from it,
 // which may be no piece of this pixel's, turns the winding there.
 float passed(float2 p, float2 m) {
@@ -509,18 +517,19 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     uint edged = 0u, entries = 0u, total = 0u;
     sCut = 0xffffffu;
     sBad = 0u;
-    for (uint j=step[1]; j-- > 0u; ) {
-      uint* box = g.inst+INST*(step[0]+j);
+    const uint2 those = instancesOf(i);
+    for (uint k=those.x; k<those.y; ++k) {
+      const uint of = instanceAt(k);
+      uint* box = g.inst+INST*of;
       const int c = at.x-int(box[0]), r = at.y-int(box[1]);
-      if (uint(c) >= box[2] || uint(r) >= box[3]) continue;
       uint* pt = g.pt+4u*(box[4]+uint(r)*box[2]+uint(c));
       if (pt[0] == 0u) {
         if ((box[5]&1u) != 0u ? (pt[2]&1u) == 0u : pt[2] == 0u) continue;
-        sCut = step[0]+j;
+        sCut = of;
         break;
       }
       if (edged == EDGED || total+pt[0] > SEGS) { sBad = 1u; break; }
-      sEntry[edged] = (step[0]+j)|((box[5]&1u)<<31);
+      sEntry[edged] = of|((box[5]&1u)<<31);
       sFirst[edged] = total;
       sWhere[edged] = pt[3];
       sK[edged] = int(pt[2]);
@@ -650,7 +659,7 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     p.base[q] = base;
   }
   uint even = 1u;
-  while (even < 64u && most > 0.5f*float(even)) even *= 2u;
+  while (even < 512u/gParts && most > 0.5f*float(even)) even *= 2u;
   float3 light = float3(0.0f);
   if (even == 1u || many >= EVENTS || 2u*(many+1u) > even) {
     [loop] for (uint k=0u; k<even; ++k) {
@@ -755,7 +764,7 @@ void drawTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
 groupshared uint3 sFlat;  // of the moments at which the tile is one colour
 [shader("compute")] [numthreads(16,16,1)]
 void foldSteps(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  const uint tile = group.y*tilesX()+group.x, level = g.level[tile], many = 8u<<level, first = 8u*((1u<<level)-1u);
+  const uint tile = group.y*tilesX()+group.x, level = g.level[tile], many = TIMES != 0 ? gParts : 8u<<level, first = 8u*((1u<<level)-1u);
   if (lid == 0u) sFlat = uint3(0u);
   GroupMemoryBarrierWithGroupSync();
   for (uint k=lid; k<many; k+=256u) {

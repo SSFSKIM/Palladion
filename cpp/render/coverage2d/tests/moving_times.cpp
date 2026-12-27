@@ -245,6 +245,28 @@ struct Scene {
     f.head.insert(f.head.end(), {first, U(f.inst.size() / 12) - first, level, 0});
   }
   void finish(Frame& f, float codes, U room, U words) const {
+    const size_t tiles = tx() * ty();
+    std::vector<U> ends(tiles * f.steps + 1), of;
+    for (int pass = 0; pass < 2; ++pass) {
+      if (pass) {
+        for (size_t k = 1; k < ends.size(); ++k) ends[k] += ends[k - 1];
+        of.resize(ends.back());
+      }
+      std::vector<U> at(ends.begin(), ends.end() - (pass ? 1 : 0));
+      for (size_t i = f.inst.size() / 12; i-- > 0;) {
+        const U* box = &f.inst[12 * i];
+        const U level = f.head[16 + 4 * box[6] + 2];
+        for (U y = box[1]; y < box[1] + box[3]; ++y)
+          for (U x = box[0]; x < box[0] + box[2]; ++x) {
+            if (f.level[y * tx() + x] != level) continue;
+            const size_t t = box[6] * tiles + y * tx() + x;
+            if (pass) of[at[t]++] = U(i);
+            else ++ends[t + 1];
+          }
+      }
+    }
+    f.level.insert(f.level.end(), ends.begin(), ends.end());
+    f.level.insert(f.level.end(), of.begin(), of.end());
     f.head[0] = width, f.head[1] = height, f.head[2] = U(f.pieces.size() / words), f.head[4] = U(f.rows.size() / 2), f.head[5] = f.steps;
     f.head[6] = std::bit_cast<U>(codes), f.head[7] = room;
     for (size_t k = 0; k < 3; ++k) f.head[8 + k] = ground[k];
@@ -554,11 +576,15 @@ int main(int argc, char** argv) try {
   all.push_back({"to 128, 4 codes", more_moments(four, 4, From::Middles), Runner::Moments});
   all.push_back({"to 128, 2 codes", more_moments(two, 4, From::Middles), Runner::Moments});
 
-  Frame times = scene.start();
-  for (int k = 0; k < kSteps; ++k)
-    scene.step(times, 0, [&](U at) { for (size_t f = 0; f < n; ++f) scene.add(times, scene.bent(f, {shape(f, k, From::Middles), shape(f, k + .5, From::Middles), shape(f, k + 1, From::Middles)}), at); });
-  scene.finish(times, 0, kRoom, 12);
-  all.push_back({"by pixel", std::move(times), Runner::Times});
+  for (const int parts : {8, 4, 2, 1}) {
+    Frame times = scene.start();
+    const double each = double(kSteps) / parts;
+    for (int k = 0; k < parts; ++k)
+      scene.step(times, 0, [&](U at) { for (size_t f = 0; f < n; ++f) scene.add(times, scene.bent(f, {shape(f, k * each, From::Middles), shape(f, (k + .5) * each, From::Middles), shape(f, (k + 1) * each, From::Middles)}), at); });
+    scene.finish(times, 0, kRoom, 12);
+    times.head[12] = U(parts);
+    all.push_back({"by pixel, " + std::to_string(parts), std::move(times), Runner::Times});
+  }
 
   std::printf("%-16s %8s %8s %8s %8s   %8s %7s   from the exact: rms / largest / %% over 4\n", "", "bins", "cover", "fold", "all, ms", "pieces", "edged");
   std::vector<std::vector<Times>> taken(all.size());
