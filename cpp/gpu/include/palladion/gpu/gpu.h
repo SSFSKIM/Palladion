@@ -169,13 +169,14 @@ struct DeviceOptions {
     uint32_t poisonPattern = 0xDEADBEEFu;
     // Fill the lives: each scratch slot and frame-local texture that is not carried is filled on the GPU before its first
     // use, and one not kept after its last too, by the pattern (a texture is cleared to it as poison clears a target); a
-    // product's component before its first producer's first use; and a target Write that discards clears to the pattern. A
+    // product's component before its first producer's first use; and a target Write that discards clears to the pattern. Not
+    // filled: under guard a slot whose size is no multiple of 4, and what only the second half of a continued render pass uses. A
     // kernel that reaches a slot by address from a pass that doesn't declare it finds the pattern there instead of what the
     // slot held, so a picture that keeps its bytes under two patterns has no such access that matters: another slot may take
     // the memory between a slot's last use and the next slot's first. For tests, and slow: the fills stand between two full
     // barriers. Vulkan alone; elsewhere it does nothing. PALLADION_GPU_FILL_LIVES=<pattern> in the environment asks for it too.
     std::optional<uint32_t> fillLives;
-    // With fillLives, the pattern of each slot by its name: its graph's label, which has its node or its product's in it, or
+    // With fillLives (and then PALLADION_GPU_SHARE_MEMORY is left aside), the pattern of each slot by its name: its graph's label, which has its node or its product's in it, or
     // "slot <index>" where it has none. Asked on the threads that record, as a slot is filled: fills.h finds by it the slot
     // whose contents show though nobody wrote them.
     std::function<uint32_t(const std::string& slot)> fillOf;

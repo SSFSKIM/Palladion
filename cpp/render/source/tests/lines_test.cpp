@@ -1520,7 +1520,7 @@ TEST_F(LinesOnTheGpu, ShowNothingThatNobodyWrote) {
       return std::string(out.begin(), out.end());
     });
     EXPECT_EQ(j.text(), "") << name;
-    std::printf("%s, %zu slots filled two ways\n", name, j.slots);
+    std::printf("%s, %zu slots filled three ways\n", name, j.slots);
   }
   EXPECT_TRUE(gpu::testkit::noErrors(*filled));
 }

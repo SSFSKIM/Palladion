@@ -6509,13 +6509,16 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         }
         if (fill) fill(po);
         po.suspending = suspending, po.resuming = resuming;
-        if (r.dev->fillsLives() && !suspending && !resuming) {
+        if (r.dev->fillsLives()) {
             for (uint32_t i = 0; i < pd.useCount; ++i) {
                 const uint32_t s = g.uses[pd.firstUse + i].slot;
                 const SlotDecl& sd = g.slots[s];
                 const bool own = sd.own == Ownership::FrameLocal && sd.memory == Memory::Scratch && !sd.carried;
                 if (sd.kind == SlotKind::Structure || (!own && !r.slots[s].fresh)) continue;
-                const bool first = r.derived->slots[s].firstPass == int32_t(pass), last = own && r.derived->slots[s].lastPass == int32_t(pass) && !sd.kept;
+                if (r.dev->opts_.guard && sd.kind == SlotKind::Bytes && sd.bytes % 4) continue;  // a buffer of just its bytes, and fills go by words
+                // Nothing stands between the halves of a continued render pass: what the second alone uses is not filled.
+                const bool first = !resuming && r.derived->slots[s].firstPass == int32_t(pass);
+                const bool last = !suspending && own && r.derived->slots[s].lastPass == int32_t(pass) && !sd.kept;
                 if (!first && !last) continue;
                 const uint32_t pattern = r.dev->fillOf(r.labels, s);
                 if (first) po.fillBefore.push_back({enc.view(i), pattern});

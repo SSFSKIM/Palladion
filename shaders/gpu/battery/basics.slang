@@ -43,6 +43,15 @@ void csScaleAdd(uint3 t : SV_DispatchThreadID) {
     gWrite.dst[t.x] = gWrite.src[t.x] * gWrite.scale + gWrite.salt;
 }
 
+// dst[i] = src[i] & scale; with a salt, those bits as a float held to 0 to 1.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csShow(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gWrite.n) return;
+    const uint has = gWrite.src[t.x] & gWrite.scale;
+    gWrite.dst[t.x] = gWrite.salt != 0u ? asuint(saturate(asfloat(has))) : has;
+}
+
 // A rectangle in a target: a full-target triangle whose fragments write `value` (the render area scissors it), and a
 // fragment-stage read of a word to add.
 struct DrawPush {

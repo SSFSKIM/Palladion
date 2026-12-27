@@ -2576,7 +2576,7 @@ void VkList::fillLives(std::span<const PassOpen::Filled> slots) {
             const VkImageSubresourceRange all{aspectOf(t->desc.format), 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
             if (isDepth(t->desc.format)) vkCmdClearDepthStencilImage(set.cb, t->image, VK_IMAGE_LAYOUT_GENERAL, &v.depthStencil, 1, &all);
             else vkCmdClearColorImage(set.cb, t->image, VK_IMAGE_LAYOUT_GENERAL, &v.color, 1, &all);
-        } else if (const uint64_t size = s.bytes / 4 * 4; size && s.buffer) {
+        } else if (const uint64_t size = (s.bytes + 3) / 4 * 4; size && s.buffer) {  // a slot's memory is a multiple of kAlign (the core fills none that isn't)
             vkCmdFillBuffer(set.cb, reinterpret_cast<VkBuffer>(s.buffer), s.offset, size, pattern);
         }
     }

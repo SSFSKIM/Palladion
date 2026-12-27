@@ -303,7 +303,7 @@ TEST(MirrorGpu, NothingShowsThatNobodyWrote) {
   for (const bool film : {true, false}) {
     const gpu::FillsJudged j = judge_frames(fills, *dev, workers, {6, 7}, {.width = kWide, .height = kHigh, .steps = film ? 8u : 1u, .film = film});
     EXPECT_EQ(j.text(), "") << (film ? "blurred" : "sharp");
-    std::printf("[mirror] %s, %zu slots filled two ways\n", film ? "blurred" : "sharp", j.slots);
+    std::printf("[mirror] %s, %zu slots filled three ways\n", film ? "blurred" : "sharp", j.slots);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
