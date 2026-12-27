@@ -102,7 +102,8 @@ void blocksAbout(uint* blocks, SurfaceCamera camera, uint2 count, int2 p, float3
         much[c] = seen.y >> 28 == 15u ? 0.0 : much[c] * liesAlike(at, flat, pixel, blockPoint(camera, b, seen), dot(fromOctahedral(seen.y & 0xfffffffu, 14), normal));
     }
 }
-ManyKnown manyAt(ManyShares v, SurfaceCamera camera, int2 p, Surface s, float3 at) {
+// `asked`: of which lamps it is to be known; the blocks are read only where one of those is told by them.
+ManyKnown manyAt(ManyShares v, SurfaceCamera camera, int2 p, Surface s, float3 at, uint2 asked = ~0u) {
     ManyKnown o = {};
     const uint2 shares = s.index == kFirstSurface ? v.first.Load(int3(p, 0)) : s.index < v.room ? v.rest[s.index] : 0u;
     if (shares.y >= kAlone) {
@@ -114,7 +115,7 @@ ManyKnown manyAt(ManyShares v, SurfaceCamera camera, int2 p, Surface s, float3 a
         const ManyTile t = v.tiles[uint(p.y >> 3) * v.across + uint(p.x >> 3)];
         o.open = t.open, o.slots = t.slots, o.shares = shares, o.rest = t.rest;
         o.lamps = t.open | t.part;
-        if (any(t.part != 0u)) blocksAbout((uint*)(uint64_t(v.tiles) + uint64_t(v.blocks)), camera, uint2(v.across, v.down) * 2u, p, at, s.flat, s.normal, camera.perspective != 0.0 ? camera.pixel * s.depth : camera.pixel, o.near, o.much);
+        if (any((t.part & asked) != 0u)) blocksAbout((uint*)(uint64_t(v.tiles) + uint64_t(v.blocks)), camera, uint2(v.across, v.down) * 2u, p, at, s.flat, s.normal, camera.perspective != 0.0 ? camera.pixel * s.depth : camera.pixel, o.near, o.much);
     }
     o.lamps |= o.rest;
     [ForceUnroll] for (uint k = 0; k < kSlots; ++k) {
