@@ -208,7 +208,8 @@ Sizes sizes(const SizeContext& c, bool shapes) {
 std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   const Address n = tile_count(c.width, c.height);
   const bool later = c.nodes.front()->inputs.size() > First;
-  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : has_layer(*regions::FrameContext::from(c.frame).description->scene3) ? regions::tile_list::bytes(1, U(n)) : 16}};
+  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList,
+           n * 4 + (later && std::getenv("PLD_ANSWERS") ? Address(c.width) * c.height * 128 : 0), later ? tile_sort::queue_bytes(n) : has_layer(*regions::FrameContext::from(c.frame).description->scene3) ? regions::tile_list::bytes(1, U(n)) : 16}};
 }
 
 void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
@@ -218,6 +219,7 @@ void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
   const auto chunks = chunk_draws(*data.view);
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
   Params p = params_of(c.frame, c.width, c.height, steps, with);
+  if (std::getenv("PLD_ANSWERS")) p.flags |= 4u;
   p.far = 0;  // the nearness kept is one over the distance
   if (has_layer(*regions::FrameContext::from(c.frame).description->scene3)) p.flags |= kLayered;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
@@ -239,7 +241,7 @@ void record(RecordContext& c, bool shapes) {
     case ClearOver: c.list.fill(c.pass, 0, c.sizes.slots[Over], 0); return;
     case ClearQueue: c.list.fill(c.pass, 0, view ? tile_sort::kHead : 16, 0); return;
     case CopyLists: c.list.copy(c.pass, 0, 0, bytes[ViewLists]); return;
-    case CopyKinds: c.list.copy(c.pass, 0, 0, bytes[ViewKinds]); return;
+    case CopyKinds: c.list.copy(c.pass, 0, 0, Address(n) * 4); return;
     case ClearView: {
       const gpu::Attachment targets[] = {{.use = 0}, {.use = 1}, {.use = 2}};
       if (auto* e = c.list.render(c.pass, std::span(targets).first(c.uses.size()), {})) e->end();

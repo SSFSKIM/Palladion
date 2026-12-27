@@ -1238,14 +1238,44 @@ uint samplesThere<let again : bool>(uint view) {
     return !again || view == 1u ? kAll : view == 2u ? kOpen : kNotOpen;
 #endif
 }
+// Study 18. Only the centre queries of the two halves match. The record holds
+// (subpixel source, half motion, view), with 2 for an opening under the first.
+// Reserve four instants a half; a longer run stays with the usual search.
+// Deliberately sparse for this trial: no scan, no clear, no extra pass.
+#ifdef GIVEN
+uint* answerAt(uint k, uint i, uint2 xy) {
+    const uint2 size = g.p->size;
+    return g.kinds + tileCount() + 4u * ((4u * k + i) * size.x * size.y + xy.y * size.x + xy.x);
+}
+#endif
+
 // What the views show at a pixel at `t`, which is of view k's part of the shutter: where view `v` has the solid surface, and the transparent layer
 // over that, at `sheet` of the view `seen`. False: both views hide it (never with `again`).
 struct Found { uint v, seen; float2 at, sheet, motion; Over over; Layer layer; float near; };
-bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out Found to) {
+bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out Found to, uint reuse = ~0u) {
     const ViewRef r = g.views[k];
     const bool one = kind == AMONG_CARDS && onlyFirst(tile);
     uint from = k, fromGlass = k;
     Hit hit = {at - past(r, t) * starts.here, 0.0, starts.here};
+#ifdef GIVEN
+    if (reuse != ~0u) {
+        uint* record = answerAt(k, reuse, uint2(at));
+        hit.at = asfloat(uint2(record[0], record[1]));
+        hit.motion = unpacked(record[2]);
+        from = record[3];
+        if (from == 2u) {
+            // csSearch could not read the layer it opened: finish that question here.
+            from = k;
+            const float near = nearAt<0>(r, at);
+            const bool comes = behind(near, nearAt<0>(r, at - past(r, t) * starts.here));
+            Hit under;
+            if (lookUnder(at, past(g.views[0], t), hit.motion, under) && !(comes && behind(under.near, near))) {
+                from = 2u;
+                hit = under;
+            }
+        }
+    } else
+#endif
     if (!one) hit = place<0, again>(k, tile, at, t, starts.own, starts.solid, starts.here, from);
     moved = moved || from != k || any(abs(hit.motion) > kStill);
     to.v = from, to.seen = k, to.at = hit.at, to.sheet = hit.at, to.motion = hit.motion, to.over = Over.Nothing, to.near = kNone;
@@ -1285,7 +1315,7 @@ bool findAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, flo
 #ifndef NO_LIGHT
 // Adds a pixel's light at `t`, `share` of what is summed; `lasts`: how much of the shutter that stands for; the cards over
 // all of the views let `through` so much then, and its variance. `of`: the place, or kPixel.
-bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {
+bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum, uint reuse) {
     const ViewRef r = g.views[k];
     const float interval = lasts / (r.time.z - r.time.y);
     Moment moment = {share, through.x, through.y, interval * starts.here, length(starts.here) / (r.time.z - r.time.y)};
@@ -1297,7 +1327,7 @@ bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint 
         return true;
     }
     Found found;
-    if (!findAt<kind, again>(k, tile, at, t, starts, moved, found)) return false;
+    if (!findAt<kind, again>(k, tile, at, t, starts, moved, found, reuse)) return false;
     moment.way = interval * found.motion;  // the views' intervals are as long as each other
     moment.whole = length(found.motion) / (r.time.z - r.time.y);
     [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
@@ -1510,7 +1540,11 @@ Exposure exposed<let kind : uint, let again : bool, let places : uint>(uint tile
         for (uint i = 0; i < n; ++i) {
             float2 through = float2(1, 0);
             if (over) through = cards.through(part.x + share * float(i) / float(n), part.x + share * float(i + 1u) / float(n));
-            if (!lightAt<kind, again, places>(k, tile, at, part.x + share * (float(i) + 0.5) / float(n), share / float(n), (all ? share : 1.0) / float(n), through, starts, moved, place, sum)) hidden = true;
+            uint reuse = ~0u;
+#ifdef GIVEN
+            if (places == ONE_READ && kind == GENERAL && all && !one && n <= 4u && (g.p->flags & 5u) == 4u) reuse = i;
+#endif
+            if (!lightAt<kind, again, places>(k, tile, at, part.x + share * (float(i) + 0.5) / float(n), share / float(n), (all ? share : 1.0) / float(n), through, starts, moved, place, sum, reuse)) hidden = true;
         }
     }
     if (over) sum.all.ow.xyz += cards.light();
@@ -1844,7 +1878,14 @@ void search(uint k, uint tile, float2 at, uint2 xy, uint n, float from, float sh
     Starts starts = startsOf<GENERAL>(k, tile, xy);
     for (uint i = 0; i < n; ++i) {
         uint of;
-        place<0, false>(k, tile, at, from + share * (float(i) + 0.5) / float(n), starts.own, starts.solid, starts.here, of);
+        const Hit hit = place<0, false>(k, tile, at, from + share * (float(i) + 0.5) / float(n), starts.own, starts.solid, starts.here, of);
+        if ((g.p->flags & 5u) == 4u && n <= 4u && n == instants(k, tile)) {
+            uint* record = answerAt(k, i, xy);
+            record[0] = asuint(hit.at.x);
+            record[1] = asuint(hit.at.y);
+            record[2] = packed(hit.motion);
+            record[3] = of;
+        }
     }
 }
 [shader("compute")]

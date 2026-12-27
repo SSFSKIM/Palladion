@@ -268,6 +268,7 @@ void upload(const CpuContext& c, const ShutterOptions& with, const Member& membe
   // The nearness kept is one over the distance, but where it is compared with a transparent layer's (kKept).
   if (asked.glass) p.flags |= kLayered;
   else p.far = 0;
+  if (asked.below && std::getenv("PLD_ANSWERS")) p.flags |= 4u;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
   if (member.bits) codes_step::put(f.width(), f.height(), member.bits, c.stream[Values].subspan(sizeof p));
   if (asked.lines) lines_step::upload(c, lines_at(member, 0));

@@ -2246,6 +2246,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
+    if (std::getenv("PLD_COMPILE")) std::fprintf(stderr, "compile %.3f %s\n", double(nowNs() - t0) / 1e6, d.label.c_str());
     countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
@@ -2355,6 +2356,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateGraphicsPipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
+    if (std::getenv("PLD_COMPILE")) std::fprintf(stderr, "compile %.3f %s\n", double(nowNs() - t0) / 1e6, d.label.c_str());
     countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {

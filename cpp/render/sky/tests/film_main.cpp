@@ -132,6 +132,7 @@ TEST(Package, Film) {
     for (U next = k; next <= k + kAhead && next < all.size(); ++next)
       if (!ahead.contains(next)) ahead[next] = std::async(std::launch::async, [&source, next] { return source.describe(0, next); });
     const auto f = ahead.at(k).get();
+    if (std::getenv("PLD_COUNTS")) std::fprintf(stderr, "frame %lld\n", (long long)all[k]);
     ahead.erase(k);
     ASSERT_TRUE(f->refusal.empty()) << all[k] << ": " << f->refusal;
     InstanceContext ctx;
@@ -159,7 +160,10 @@ TEST(Package, Film) {
       ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, nullptr, nullptr, &gpu));
       if (again) continue;
       if (warm_up || !counted[k - warming]) break;
-      if (!pictures.empty()) std::ofstream(pictures + "/" + std::to_string(all[k]) + ".rgba", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+      if (!pictures.empty()) {
+        std::ofstream pic(pictures + "/" + std::to_string(all[k]) + ".rgba", std::ios::binary);
+        ASSERT_TRUE(pic.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())));
+      }
       out << "{\"f\":" << all[k] << ",\"again\":" << tries << ",\"gpu\":" << double(gpu) / 1e3 << ",\"us\":" << std::chrono::duration<double, std::micro>(Clock::now() - before).count()
           << ",\"at\":" << std::chrono::duration<double>(Clock::now() - begun).count() << ",\"mj\":" << card.mj() << ",\"mhz\":" << card.mhz() << ",\"mw\":" << card.mw() << ",\"p\":{";
       std::map<std::string, double> of;

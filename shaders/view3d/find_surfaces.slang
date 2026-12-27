@@ -1,6 +1,7 @@
 // Finds the surfaces of each pixel (surfaces.slang) from the numbers of the triangles that its samples see (ids.slang):
 // csFindSurfaces where that is one triangle, csFindLeft in the pixels that show several.
 import palladion.gpu.bump;
+import palladion.gpu.push;
 #include "palladion/msaa.slang"
 #include "scene_types.slang"
 #include "half16.slang"
@@ -11,7 +12,7 @@ import palladion.gpu.bump;
 
 struct Find {
     Shaded* shaded;       // a SurfaceCamera follows its step's record
-    BumpCounter* pool;    // of `rest`, in words
+    [MayBeNullIn("csFindSurfaces")] BumpCounter* pool;    // of `rest`, in words
     uint4* rest;
     uint* left;           // left_over.slang's
     uint2 origin, end;    // px: a multiple of eight, and where the picture or the chunk ends
