@@ -244,6 +244,8 @@ struct EngineOptions {
   // layer (which refuses so only over a lent chunk larger than its charge, in a budget without room for the rest);
   // `noLoan`: its frame was admitted without a loan.
   std::function<bool(std::uint32_t pos, std::uint32_t round, bool noLoan)> refuseHold;
+  // Tests only: true gives the first try of that position no room in any pool whose size is learned, so it overflows.
+  std::function<bool(std::uint32_t pos)> startSmall;
   // Tests only: true refuses that unit's preparation before it asks its frame for anything.
   std::function<bool(JobId, AttemptId, const graph::Unit&)> refusePrepare;
   // Tests only: told of each instance made, on the thread that made it, before the core hears of it.
@@ -497,6 +499,10 @@ class Engine {
   // Under coreM_ and eM_: takes out of `keys` what is for later (Want::chain) and has one after it among them, stored and trusted.
   void leaveLast(std::vector<Key>& keys) const;
   void makeRoomAhead();  // on the reaper's thread: what is missing of a quarter of the store, free for the next request
+  // Under both locks, for the walk of `asks`: if the products that are larger than they have to be, of `among` or of all,
+  // would give `bytes` made again, and a frame like the stream's last has the memory to make them, they leave (Stored::leaves).
+  void leaveLarger(AttemptId asks, std::uint64_t bytes, const std::set<std::pair<Key, std::uint64_t>>* among = nullptr);
+  void learnLarger(const Event& e);
   void evictProducts();  // Device pressure: retire store-only generations before the layer's reclaim
   void doSubmit(const Effect& e);
   void doCommit(StreamRt& s, const Effect& e);
@@ -553,6 +559,8 @@ class Engine {
   // over it alone. A frame of several does so where another wants the product, or asked for it before; but not where the
   // product lies under one that it publishes and is wanted under that one alone, since who finds that reads nothing below.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
+  // The choice alone, where publishing it fits: whether it is kept, and whether for lying under one that is stored.
+  std::pair<bool, bool> choose(const AttRt& a, Key key, const graph::ProductRequest& r);
   // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
   bool mayHost(const AttRt& a, Key key, bool permitted = false) const;
   void dropWants(JobRt& j, const Where& at);  // under eM_
@@ -614,6 +622,14 @@ class Engine {
     std::uint64_t charge = 0;          // on the derived budget
     std::uint64_t used = 0;            // when it was last answered, by useClock_
     std::vector<std::weak_ptr<gpu::Product>> names;  // whose structures its own name (graph::ProductRequest::names)
+    // It is right and larger than it has to be (graph::Verdict::smaller), and by how much, once somebody has asked for it
+    // since. It goes before others of its kind. Where the store has no room and such products made again would give it,
+    // nobody more reads it (`leaves`): it goes with its last reader, and the next to ask makes it at the size it needs.
+    bool larger = false, leaves = false;
+    std::uint64_t less = 0;
+    void sizeNow(std::uint64_t bytes) {  // as somebody asks for it: what it would be charged if it were made for them
+      if (larger) less = charge - std::min(charge, bytes);
+    }
   };
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;
