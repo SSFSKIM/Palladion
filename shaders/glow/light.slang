@@ -2,6 +2,7 @@
 //
 //   csTiles   for each 16 x 16 pixels one cut of the tree, or two where they lie at two depths: cells that are small against how
 //             far off they are, fine enough for each pixel of the tile
+//   csFields  what the far ones of a tile's cells give anywhere in it, all together: they are most of them
 //   csPlaces  one pixel of every 2 x 2: its light with nothing in the way, summed over the tile's cells, its mean way and how
 //             wide it is spread, and some rays to places in those cells whose light got out, by how much each gives
 //   csBlocks, csBend, csWide   how far a share of the light may be told of its neighbours, along rows and columns: as the
@@ -20,6 +21,18 @@
 
 struct Block { float3 at; float asked; float3 n; float seen; float count, is, narrow, stopped; };
 struct Own { float3 whole; uint asked[2], seen[2]; };  // halves
+struct Listed { uint cell, name; float gives; };  // about what it gives in the middle of its tile; less than 0: each place sums it up for itself
+// What a tile's far cells give together, anywhere in a box about its surfaces: light that grows evenly with the normal's turn, between the
+// box's eight corners.
+struct Field {
+    float3 mid; float leans;       // how far from the mean normal its surfaces lean: of their sine
+    float3 x; float near;          // the box's axes over their half lengths; how much of the light is near cells', about
+    float3 y; float all;           // what all cells give, about
+    float3 z; float reach;
+    float3 half_; float pad;       // of the box along the world's axes
+    float v[72];                   // corner, colour, axis
+    float way[4], w0[3], w1[3], unused[2];  // of the far cells, by what they give: the sum of ways and of what they give, and of the ways' products
+};
 
 struct View {  // what a pass is told, in a row of its table: cpp/render/glow's light.cpp
     SurfaceCamera camera;
@@ -45,7 +58,8 @@ struct View {  // what a pass is told, in a row of its table: cpp/render/glow's 
     uint2* rest;         // of a pixel's other surfaces, by Surface::index: three halves of light, and one more
     // Own
     uint4* tiles;        // two a tile: where its list begins, how many cells are in it, the depth from which on a surface is of the second
-    uint* listed;        // the cells of the tiles' lists, by number
+    Listed* listed;      // the cells of the tiles' lists
+    Field* fields;       // of each list
     Block* blocks;
     uint4* list;         // the surfaces that ask for themselves: the pixel; which of its surfaces, and in 255ths from the eighth bit on how much
                          // what they hear themselves counts beside what the places about say, which is the rest, in halves
@@ -72,6 +86,7 @@ static const float kCorners = .35;    // over this, a leaf's pieces are summed u
 static const float kAstride = 2.5;    // a cell that the place's horizon cuts counts as so much nearer
 static const float kClose = 4;        // sides of a cell: nearer than this rays look at the body itself, too
 static const float kFair = .05, kFairMost = 4, kFairLeast = 3;  // what gives little may be told more roughly
+static const float kSmooth = .12;     // a cell is far where a tile is under this part of the way to it
 static const float kReach = .2, kWidest = 24, kBend = .1, kSure = 1, kDense = 20, kLeast = 3, kAlike = .6;
 
 SurfaceCamera* eye() { return (SurfaceCamera*)g.view; }  // its first
@@ -212,6 +227,50 @@ Part part(uint number, Lit k, float3 at, float3 n) {
     return o;
 }
 
+// Of a cell that is far off and all above the horizon: a colour and a way, whose product with a normal is what it gives there.
+float3 sends(uint number, Lit k, float3 at, out float3 way) {
+    const Box b = boxOf(k.box, k.size);
+    const bool mapped = !isLeaf(number);
+    const uint map = isPair(number) ? g.view->room + number : k.map;
+    float3 d = midOf(k) - at, from;
+    if (mapped) {
+        const float far = length(d);
+        mapAt(map, -d / max(far, 1e-9), far, from);
+        d += b.off + from * b.half_;
+    }
+    const float d2 = max(dot(d, d), 1e-12), dist = sqrt(d2), size = k.size;
+    const float3 to = d / dist, gives = lightOf(k);
+    const float faces = facesOf(k, to);
+    way = 0;
+    if (faces <= 1e-6) return 0;
+    const float4 sent = mapAt(map, -to, dist, from);
+    if (!mapped) {
+        way = d / (d2 + size * size * max(wholes(k.area).x * faces / 3.14159265, 1)) / dist;
+        return gives * faces * (saturate(sent.w / max(facesOf(g.view->lit[g.view->room + k.map], to), 1e-20)) / 3.14159265);
+    }
+    const float2 x = wholes(k.spread[0]), y = wholes(k.spread[1]), z = wholes(k.spread[2]);
+    const float3 cd = float3(x.x * d.x + y.y * d.y + z.x * d.z, y.y * d.x + x.y * d.y + z.y * d.z, z.x * d.x + z.y * d.y + y.x * d.z) * (size * size);
+    way = (d * clamp(1 + (7.5 * dot(d, cd) / d2 - 1.5 * size * size) / d2, .4, 1.6) - 3 * cd / d2) / (d2 * dist);
+    return sent.rgb * (grey(gives) * min(faces / max(sent.w, 1e-20), 1) / 3.14159265);
+}
+// Adds a cell's part to the sum of ways and of their products, for how wide the light is spread as a place sees it.
+void spreads(Lit q, Part p, inout float3 way, inout float3 w0, inout float3 w1) {
+    const float f = p.c * q.size * q.size / max(p.far * p.far, 1e-9);
+    const float2 x = wholes(q.spread[0]), y = wholes(q.spread[1]), z = wholes(q.spread[2]);
+    way += p.to * p.c, w0 += p.to * p.to * p.c + float3(x, y.x) * f, w1 += p.to.xxy * p.to.yzz * p.c + float3(y.y, z) * f;
+}
+// What the far cells give at a place.
+float3 fieldAt(Field* f, float3 at, float3 n) {
+    const float3 p = at - f->mid, u = clamp(float3(dot(p, f->x), dot(p, f->y), dot(p, f->z)), -1.5, 1.5) * .5 + .5;
+    float3 o = 0;
+    for (uint k = 0; k < 8; ++k) {
+        const float w = ((k & 1) != 0 ? u.x : 1 - u.x) * ((k & 2) != 0 ? u.y : 1 - u.y) * ((k & 4) != 0 ? u.z : 1 - u.z);
+        const uint a = 9 * k;
+        o += w * float3(dot(n, float3(f->v[a], f->v[a + 1], f->v[a + 2])), dot(n, float3(f->v[a + 3], f->v[a + 4], f->v[a + 5])), dot(n, float3(f->v[a + 6], f->v[a + 7], f->v[a + 8])));
+    }
+    return max(o, 0);
+}
+
 // ---- What a pass reads and writes -------------------------------------------------------------------------------------
 
 float4 read4(uint t, int2 p) { return ((DescriptorHandle<Texture2D<float4>>*)g.view->textures)[t].Load(int3(p, 0)); }
@@ -254,7 +313,7 @@ uint2 pixelOf(uint2 place, float which) { const uint k = uint(which + .5) - 1; r
 static const uint kMost = 384, kQueue = 2048;
 static const uint kRounds = 1024;  // more than any tree takes; a broken one must not hold the card
 groupshared uint gQueue[kQueue], gTo[64], gOut[kMost], gHead, gTail, gMany;
-groupshared float gTotal[64];
+groupshared float gTotal[64], gNear[64];
 groupshared float3 gLow[64], gHigh[64], gTurn[64];
 
 // The group works through the tree together, 64 cells a round, each lane's in the order of its number: so the list is the same
@@ -299,6 +358,19 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     for (uint k = 0; k < 64; ++k) even = min(even, gTotal[k]);
     const float leans = sqrt(saturate(1 - even * even)) + (even < 0 ? 1 : 0);
     const float3 mid = (lo + hi) * .5, reach = (hi - lo) * .5;
+    // Its box: across the picture, down it on the surfaces, and along their normal.
+    const float3 right = v.camera.across, over = right - n * dot(right, n), ax = normalize(length(over) > .1 * length(right) ? over : abs(n.z) < .9 ? cross(n, float3(0, 0, 1)) : cross(n, float3(1, 0, 0))), ay = cross(n, ax);
+    gTurn[lane] = mine ? abs(float3(dot(at - mid, ax), dot(at - mid, ay), dot(at - mid, n))) : 0;
+    for (uint by = 32; by > 0; by /= 2) {
+        GroupMemoryBarrierWithGroupSync();
+        if (lane < by) gTurn[lane] = max(gTurn[lane], gTurn[lane + by]);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0) {
+        const float3 far = max(gTurn[0] * 1.15, 1e-4 * min(zLow, split));
+        Field* f = g.view->fields + me;
+        f->mid = mid, f->leans = leans, f->x = ax / far.x, f->y = ay / far.y, f->z = n / far.z, f->reach = length(far), f->half_ = reach;
+    }
     // About how much light there is in all, by a coarse cut; then the cut itself, coarser until it fits.
     float total = 0, open = kOpen;
     [loop] for (uint turnOf = 0; turnOf < 8; ++turnOf) {
@@ -366,8 +438,68 @@ void csTiles(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     const uint first = gHead;
     if (first + many > v.listedRoom) many = 0;  // the frame is drawn again with more room
-    for (uint k = lane; k < many; k += 64) g.view->listed[first + k] = gOut[k];
+    for (uint k = lane; k < many; k += 64) { const uint i = gOut[k]; g.view->listed[first + k].cell = i, g.view->listed[first + k].name = v.lit[i].name; }
     if (lane == 0) g.view->tiles[me] = uint4(first, many, asuint(split), 0);
+}
+// Whether a cell counts among a tile's far ones: so far off that what it gives goes evenly from one end of the tile to the other, and above
+// the horizon of all that lies in it.
+bool isFar(uint i, Lit k, Field* f, float3 n) {
+    const Box b = boxOf(k.box, k.size);
+    const float3 d = midOf(k) - f->mid, c = d + b.off;
+    if (f->reach > kSmooth * (length(c) - length(b.half_))) return false;
+    if (!isPair(i) && length(d) - f->reach < kClose * asfloat(g.view->owners[2 * k.map])) return false;
+    if (isLeaf(i) && k.size > kCorners * (length(d) - f->reach)) return false;
+    return dot(c, n) > dot(abs(n), b.half_ + f->half_) + f->leans * (length(c) + length(b.half_));
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csFields(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
+    const View v = *g.view;
+    const uint me = id.y * 2 * ((size().x + kTile - 1) / kTile) + id.x / 64;
+    const uint2 l = v.tiles[me].xy;
+    Field* f = v.fields + me;
+    if (l.y == 0) return;
+    const float3 n = normalize(f->z);
+    // Each corner by eight lanes.
+    const float3 end = select((lane & uint3(1, 2, 4)) != 0, float3(1), float3(-1));
+    const float3 at = f->mid + f->x * (end.x / dot(f->x, f->x)) + f->y * (end.y / dot(f->y, f->y)) + f->z * (end.z / dot(f->z, f->z));
+    float3 red = 0, green = 0, blue = 0;
+    for (uint j = lane >> 3; j < l.y; j += 8) {
+        const uint i = v.listed[l.x + j].cell;
+        const Lit k = v.lit[i];
+        if (!isFar(i, k, f, n)) continue;
+        float3 way;
+        const float3 c = sends(i, k, at, way);
+        red += c.r * way, green += c.g * way, blue += c.b * way;
+    }
+    gLow[lane] = red, gHigh[lane] = green, gTurn[lane] = blue;
+    for (uint by = 32; by >= 8; by /= 2) {
+        GroupMemoryBarrierWithGroupSync();
+        if (lane < by) gLow[lane] += gLow[lane + by], gHigh[lane] += gHigh[lane + by], gTurn[lane] += gTurn[lane + by];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < 8) for (uint k = 0; k < 3; ++k) f->v[9 * lane + k] = gLow[lane][k], f->v[9 * lane + 3 + k] = gHigh[lane][k], f->v[9 * lane + 6 + k] = gTurn[lane][k];
+    GroupMemoryBarrierWithGroupSync();
+    // What each gives in the middle.
+    float3 way = 0, w0 = 0, w1 = 0;
+    float far = 0, near = 0;
+    for (uint j = lane; j < l.y; j += 64) {
+        const uint i = v.listed[l.x + j].cell;
+        const Lit k = v.lit[i];
+        const Part p = part(i, k, f->mid, n);
+        const bool all_ = isFar(i, k, f, n);
+        if (all_) { far += p.c; spreads(k, p, way, w0, w1); } else near += p.c + 1e-30;
+        v.listed[l.x + j].gives = all_ ? p.c : -p.c - 1e-30;
+    }
+    gLow[lane] = way, gHigh[lane] = w0, gTurn[lane] = w1, gTotal[lane] = far, gNear[lane] = near;
+    for (uint by = 32; by > 0; by /= 2) {
+        GroupMemoryBarrierWithGroupSync();
+        if (lane < by) gLow[lane] += gLow[lane + by], gHigh[lane] += gHigh[lane + by], gTurn[lane] += gTurn[lane + by], gTotal[lane] += gTotal[lane + by], gNear[lane] += gNear[lane + by];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane > 0) return;
+    f->near = gNear[0], f->all = gNear[0] + gTotal[0], f->way[3] = gTotal[0];
+    for (uint k = 0; k < 3; ++k) f->way[k] = gLow[0][k], f->w0[k] = gHigh[0][k], f->w1[k] = gTurn[0][k];
 }
 
 // ---- Rays to them -----------------------------------------------------------------------------------------------------
@@ -446,7 +578,7 @@ float meets(float3 from, float3 way, uint mask, float near, float far) {
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : 1e30;
 }
 struct Heard { float3 m, way, asked, seen; float narrow, stopped, count; float2 wide; };
-struct Pick { uint cell; float u, weight; float3 tint; };
+struct Pick { uint cell; float u; float3 tint; };
 // What a ray to a cell finds: how far it came (1e30: all the way) and what part of the light it lets by.
 float2 sent(Pick a, Spot s, out float far, out bool under) {
     const Lit q = g.view->lit[a.cell];
@@ -474,50 +606,60 @@ float2 sent(Pick a, Spot s, out float far, out bool under) {
     }
     return float2(hit, open);
 }
+// The list of what a pixel sees at a depth.
+uint listOf(uint2 px, float depth) {
+    const uint at = 2 * (px.y / kTile * ((size().x + kTile - 1) / kTile) + px.x / kTile), mine = at + (depth >= asfloat(g.view->tiles[at].z) ? 1 : 0);
+    return g.view->tiles[mine].y == 0 ? mine ^ 1 : mine;  // a pixel between the tile's samples
+}
 // A place's light with nothing else in the way, and of its cells about `many` asked by rays: those whose part lies over a number
 // that belongs to the place and the cell.
 Heard look(uint2 px, Spot s, uint sh, uint many, uint salt, bool first) {
     Heard o = {};
     const View v = *g.view;
-    const uint at_ = 2 * (px.y / kTile * ((size().x + kTile - 1) / kTile) + px.x / kTile);
-    uint2 l = v.tiles[at_].xy;
-    if (s.depth >= asfloat(v.tiles[at_].z)) l = v.tiles[at_ + 1].xy;
-    if (l.y == 0) l = v.tiles[at_ ^ 1].xy;  // a pixel between the tile's samples
-    l.y = min(l.y, kMost);
+    const uint list_ = listOf(px, s.depth);
+    const uint2 l = uint2(v.tiles[list_].x, min(v.tiles[list_].y, kMost));
+    if (l.y == 0) return o;
+    Field* f = v.fields + list_;
+    o.m = fieldAt(f, s.at, s.normal);
+    // The near ones, each as it is from here.
     float c[kMost];
-    float all = 0;
+    float all = 0, near = 0;
     float3 way = 0, w0 = 0, w1 = 0;
     for (uint k = 0; k < l.y; ++k) {
-        const uint i = v.listed[l.x + k];
-        const Lit q = v.lit[i];
-        const Part p = part(i, q, s.at, s.normal);
-        c[k] = p.c, all += p.c, o.m += p.m;
-        if (first) {
-            const float f = p.c * q.size * q.size / max(p.far * p.far, 1e-9);
-            const float2 x = wholes(q.spread[0]), y = wholes(q.spread[1]), z = wholes(q.spread[2]);
-            way += p.to * p.c, w0 += p.to * p.to * p.c + float3(x, y.x) * f, w1 += p.to.xxy * p.to.yzz * p.c + float3(y.y, z) * f;
+        const Listed e = v.listed[l.x + k];
+        c[k] = e.gives;
+        if (e.gives < 0) {
+            const Lit q = v.lit[e.cell];
+            const Part p = part(e.cell, q, s.at, s.normal);
+            c[k] = p.c, near += p.c, o.m += p.m;
+            if (first) spreads(q, p, way, w0, w1);
         }
+        all += c[k];
     }
-    if (all <= 0) return o;
-    const float by = 1 / all;
+    const float gives = grey(o.m);
+    if (all <= 0 || gives <= 0) return o;
     if (first) {
-        o.way = way *= by, w0 = w0 * by - way * way, w1 = w1 * by - way.xxy * way.yzz;
+        o.way = near > 0 ? way / near : 0;
+        const float by = 1 / all;
+        way = (way + float3(f->way[0], f->way[1], f->way[2])) * by;
+        w0 = (w0 + float3(f->w0[0], f->w0[1], f->w0[2])) * by - way * way, w1 = (w1 + float3(f->w1[0], f->w1[1], f->w1[2])) * by - way.xxy * way.yzz;
         const float lx = max(length(s.across), 1e-9), ly = max(length(s.down), 1e-9);
         const float3 x = s.across / lx, y = s.down / ly;
         o.wide = float2(3.46 * sqrt(max(dot(w0, x * x) + 2 * dot(w1, x.xxy * x.yzz), 1e-10)) / lx, 3.46 * sqrt(max(dot(w0, y * y) + 2 * dot(w1, y.xxy * y.yzz), 1e-10)) / ly);
     }
-    const float r0 = radical(sh), r1 = second(sh);
+    const float r0 = radical(sh), r1 = second(sh), by = many / all;
     Pick pick[16];
-    float3 tint_ = 0;
     uint picks = 0;
-    for (uint k = 0; k < l.y; ++k) {
-        const float share = c[k] * by, want = many * share;
-        const uint i = v.listed[l.x + k], id = v.lit[i].name ^ salt;
+    for (uint k = 0; k < l.y && picks < 16; ++k) {
+        const float want = c[k] * by;
+        const uint id = v.listed[l.x + k].name ^ salt;
         const float t = frac(r0 + turned(id));
         if (t >= want) continue;
-        const float weight = share / min(want, 1) / (want > 1 ? ceil(want - t) : 1), u = r1 + turned(id + 7);
-        if (picks < 16) { const float3 l_ = lightOf(v.lit[i]); tint_ = l_ / max(grey(l_), 1e-20); }
-        for (uint r = 0; float(r) + t < want && picks < 16; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.weight = weight, a.tint = tint_; pick[picks++] = a; }
+        const uint i = v.listed[l.x + k].cell;
+        const Part p = part(i, v.lit[i], s.at, s.normal);
+        const float3 tint = p.m / (gives * min(want, 1) * (want > 1 ? ceil(want - t) : 1));
+        const float u = r1 + turned(id + 7);
+        for (uint r = 0; float(r) + t < want && picks < 16; ++r) { Pick a; a.cell = i, a.u = frac(u + r * .618034), a.tint = tint; pick[picks++] = a; }
     }
     for (uint k = 0; k < picks; ++k) {
         float far;
@@ -526,8 +668,7 @@ Heard look(uint2 px, Spot s, uint sh, uint many, uint salt, bool first) {
         if (under) continue;
         o.count += 1;
         if (x.x < 1e29) o.narrow += 1 / max(x.x, 1e-4) - 1 / far, o.stopped += 1;
-        const float3 tint = pick[k].tint * pick[k].weight;
-        o.asked += tint, o.seen += tint * x.y;
+        o.asked += pick[k].tint, o.seen += pick[k].tint * x.y;
     }
     return o;
 }
@@ -699,11 +840,18 @@ void csDown(uint3 id: SV_DispatchThreadID) {
 
 // ---- Each surface -----------------------------------------------------------------------------------------------------
 
-// From the places about it that lie on it, each turned to its own normal. What they count for; `alone`: how far they say that it asks for itself.
+// What far cells give it, by its own normal, and what near ones do from the places about it that lie on it, each turned to its normal; and
+// what of both is let by, from those. What they count for; `alone`: how far they say that it asks for itself.
 float readAt(int2 px, Spot s, out float3 light_, out float alone) {
     light_ = 0, alone = 0;
+    const uint list_ = listOf(uint2(px), s.depth);
+    if (g.view->tiles[list_].y == 0) return 1;
+    Field* f = g.view->fields + list_;
+    const float3 far = fieldAt(f, s.at, s.normal) * g.view->scale;
+    const bool some = f->near > 0;
     const float tol = stepOf(s);
     float sum = 0;
+    float3 share = 0;
     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
         const int2 q = px / 2 + int2(x, y);
         if (any(q < 0) || any(q >= int2(half2()))) continue;
@@ -711,17 +859,21 @@ float readAt(int2 px, Spot s, out float3 light_, out float alone) {
         if (m.w == 0) continue;
         const int2 p = int2(pixelOf(uint2(q), m.w));
         const float2 d = max(2.5 - abs(float2(p) - float2(px)), 0);
-        const float f = d.x * d.y;
-        if (f <= 0) continue;
+        const float w = d.x * d.y;
+        if (w <= 0) continue;
         const Surface o = surfaceOf(p, 0);
-        if (abs(dot(surfacePoint(eye(), p, o) - s.at, s.flat)) > tol || dot(o.normal, s.normal) < kAlike) continue;
+        const float3 at = surfacePoint(eye(), p, o);
+        if (abs(dot(at - s.at, s.flat)) > tol || dot(o.normal, s.normal) < kAlike) continue;
         alone = max(alone, read4(Wide, q).z);
-        const float3 way = read4(Way, q).xyz;
+        const float3 let = read4(Share, q).rgb;
+        share += let * w, sum += w;
+        if (!some) continue;
+        const float3 near = max(m.rgb - fieldAt(f, at, o.normal) * g.view->scale, 0), way = read4(Way, q).xyz;
         const float k = (max(dot(way, s.normal), 0) + .1) / (max(dot(way, o.normal), 0) + .1);
-        if (k < .5 || k > 2) alone = 1;  // turned so far that it has to look for itself
-        light_ += m.rgb * read4(Share, q).rgb * (f * k), sum += f;
+        if ((k < .5 || k > 2) && grey(near) > .1 * grey(m.rgb)) alone = 1;  // turned so far that it has to look for itself
+        light_ += near * let * (w * k);
     }
-    if (sum > 0) light_ /= sum;
+    if (sum > 0) light_ = (light_ + far * share) / sum;
     return sum;
 }
 void keep(int2 p, uint index, float3 v) {

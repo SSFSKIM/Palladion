@@ -30,10 +30,10 @@ struct View {
   view3d::SurfaceCamera camera;
   float shift[3], scale;
   Bytes head, lit, walk, pairs, leaves, cells, pieces, running, kept, maps, owners;
-  Bytes dots, starts, others, rest, tiles, listed, blocks, list, own, sums, counts, textures;
+  Bytes dots, starts, others, rest, tiles, listed, fields, blocks, list, own, sums, counts, textures;
   U room, listed_room, list_room, rest_room, rays, rays_own;
 };
-static_assert(sizeof(View) == 288);
+static_assert(sizeof(View) == 296);
 struct Push {
   Bytes view;
   U asks = 0, pad = 0;
@@ -42,13 +42,13 @@ struct Push {
 static_assert(sizeof(Push) == shaders::push::light::g::size && offsetof(Push, scene) == shaders::push::light::g::offset::scene);
 
 enum Ports : U { Seen, CellsOf, Scene };
-enum Slot : U { Values, Table, Counts, Tiles, Listed, Blocks, List, Own, Sums, Report, Whole, Way, Asked, SeenBy, Spread, Bend, Wide, RowsAsked, RowsSeen, Share, Index, kSlots };
+enum Slot : U { Values, Table, Counts, Tiles, Listed, Fields, Blocks, List, Own, Sums, Report, Whole, Way, Asked, SeenBy, Spread, Bend, Wide, RowsAsked, RowsSeen, Share, Index, kSlots };
 constexpr U kTextures = 15;  // light.slang's: K, S, More, then those from Whole on, and the light
-constexpr Bytes kCounts = 64;
+constexpr Bytes kCounts = 64, kListedBytes = 12, kFieldBytes = 416;  // light.slang's Listed and Field
 constexpr U kListed = 8, kList = 9, kRest = 10;  // words of it
-constexpr const char* kNames[] = {"tiles", "places", "blocks", "bend", "wide", "across", "down", "read", "all", "own", "own_across", "own_down"};
-constexpr const char* kEntries[] = {"csTiles", "csPlaces", "csBlocks", "csBend", "csWide", "csAcross", "csDown", "csRead", "csAll", "csOwn", "csOwnAcross", "csOwnDown"};
-enum Pass : U { PTiles, PPlaces, PBlocks, PBend, PWide, PAcross, PDown, PRead, PAll, POwn, POwnAcross, POwnDown, kPasses };
+constexpr const char* kNames[] = {"tiles", "fields", "places", "blocks", "bend", "wide", "across", "down", "read", "all", "own", "own_across", "own_down"};
+constexpr const char* kEntries[] = {"csTiles", "csFields", "csPlaces", "csBlocks", "csBend", "csWide", "csAcross", "csDown", "csRead", "csAll", "csOwn", "csOwnAcross", "csOwnDown"};
+enum Pass : U { PTiles, PFields, PPlaces, PBlocks, PBend, PWide, PAcross, PDown, PRead, PAll, POwn, POwnAcross, POwnDown, kPasses };
 
 /// What a pass uses beside the values, its row, the surfaces and the cells: slots by their numbers, the light and its `rest` after them.
 constexpr U kLight = kSlots, kOthers = kSlots + 1;
@@ -58,16 +58,17 @@ struct Used {
 };
 const std::vector<Used>& used_by(U pass) {
   static const std::vector<Used> all[kPasses] = {
-      {{Counts, ReadWrite}, {Tiles, Write}, {Listed, Write}},
-      {{Tiles, Read}, {Listed, Read}, {Whole, Write}, {Way, Write}, {Asked, Write}, {SeenBy, Write}, {Spread, Write}},
+      {{Counts, ReadWrite}, {Tiles, Write}, {Listed, Write}, {Fields, Write}},
+      {{Tiles, Read}, {Listed, ReadWrite}, {Fields, ReadWrite}},
+      {{Tiles, Read}, {Listed, Read}, {Fields, Read}, {Whole, Write}, {Way, Write}, {Asked, Write}, {SeenBy, Write}, {Spread, Write}},
       {{Whole, Read}, {Way, Read}, {Asked, Read}, {SeenBy, Read}, {Blocks, Write}},
       {{Blocks, Read}, {Bend, Write}},
       {{Blocks, Read}, {Bend, Read}, {Way, Read}, {Spread, Read}, {Wide, Write}},
       {{Whole, Read}, {Asked, Read}, {SeenBy, Read}, {Wide, Read}, {RowsAsked, Write}, {RowsSeen, Write}},
       {{Whole, Read}, {RowsAsked, Read}, {RowsSeen, Read}, {Wide, Read}, {Share, Write}},
-      {{Whole, Read}, {Way, Read}, {Wide, Read}, {Share, Read}, {Counts, ReadWrite}, {List, Write}, {Index, Write}, {kLight, Write}, {kOthers, Write}},
+      {{Tiles, Read}, {Fields, Read}, {Whole, Read}, {Way, Read}, {Wide, Read}, {Share, Read}, {Counts, ReadWrite}, {List, Write}, {Index, Write}, {kLight, Write}, {kOthers, Write}},
       {{Counts, ReadWrite}},
-      {{Counts, Read}, {Tiles, Read}, {Listed, Read}, {List, Read}, {Own, Write}, {kLight, ReadWrite}, {kOthers, ReadWrite}},
+      {{Counts, Read}, {Tiles, Read}, {Listed, Read}, {Fields, Read}, {List, Read}, {Own, Write}, {kLight, ReadWrite}, {kOthers, ReadWrite}},
       {{Counts, Read}, {List, Read}, {Own, Read}, {Whole, Read}, {Wide, Read}, {Index, Read}, {Sums, Write}},
       {{Counts, Read}, {List, Read}, {Own, Read}, {Sums, Read}, {Whole, Read}, {Wide, Read}, {Index, Read}, {kLight, ReadWrite}}};
   return all[pass];
@@ -87,7 +88,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     return s;
   };
   using enum gpu::Format;
-  f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"counts"}, {"tiles"}, {"listed"}, {"blocks"}, {"list"}, {"own"}, {"sums"},
+  f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"counts"}, {"tiles"}, {"listed"}, {"fields"}, {"blocks"}, {"list"}, {"own"}, {"sums"},
              {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, texture("whole", RGBA16Float), texture("way", RGBA16Float), texture("asked", RGBA16Float), texture("seen", RGBA16Float),
              texture("spread", RG16Float), texture("bend", RG16Float), texture("wide", RGBA16Float), texture("rows_asked", RGBA16Float), texture("rows_seen", RGBA16Float), texture("share", RGBA16Float), texture("index", R32Uint)};
   PassTemplate clear;
@@ -131,7 +132,7 @@ Sizes sizes(const SizeContext& c) {
   Sizes s;
   const Rooms r = rooms(c);
   const Bytes tiles = 2ull * ((c.width + kTile - 1) / kTile) * ((c.height + kTile - 1) / kTile), quarter = Bytes((c.width + 3) / 4) * ((c.height + 3) / 4);
-  s.slots = {4ull * kDots + 4 * view3d::chunk_draws(*data_of(c.frame).view).size(), sizeof(View) + 8 * kTextures, kCounts, 16 * tiles, 4 * r.listed, 48 * quarter, 16 * r.list, 28 * r.list, 16 * r.list, kCounts};
+  s.slots = {4ull * kDots + 4 * view3d::chunk_draws(*data_of(c.frame).view).size(), sizeof(View) + 8 * kTextures, kCounts, 16 * tiles, kListedBytes * r.listed, kFieldBytes * tiles, 48 * quarter, 16 * r.list, 28 * r.list, 16 * r.list, kCounts};
   s.slots.resize(kSlots);
   s.extents.resize(kSlots);
   const std::array<U, 2> half{(c.width + 1) / 2, (c.height + 1) / 2};
@@ -211,6 +212,7 @@ void record(RecordContext& c) {
       case Counts: v.counts = e->address(its), counts = its; break;
       case Tiles: v.tiles = e->address(its); break;
       case Listed: v.listed = e->address(its); break;
+      case Fields: v.fields = e->address(its); break;
       case Blocks: v.blocks = e->address(its); break;
       case List: v.list = e->address(its); break;
       case Own: v.own = e->address(its); break;
@@ -220,7 +222,7 @@ void record(RecordContext& c) {
     }
   }
   v.textures = row.address + sizeof v;
-  v.room = g.room.cells, v.listed_room = U(c.sizes.slots[Listed] / 4), v.list_room = U(c.sizes.slots[List] / 16);
+  v.room = g.room.cells, v.listed_room = U(c.sizes.slots[Listed] / kListedBytes), v.list_room = U(c.sizes.slots[List] / 16);
   v.rest_room = U(c.sizes.output_bytes[0][view3d::GlowLightRest] / view3d::kGlowLightBytes);
   v.rays = kRays, v.rays_own = kRaysOwn;
   std::memcpy(row.bytes.data(), &v, sizeof v);
@@ -230,7 +232,7 @@ void record(RecordContext& c) {
   gpu::Pipeline* pipeline = c.pipelines[pass];
   const auto over = [&](U pixels) { e->dispatch(pipeline, &push, sizeof push, (c.width + pixels - 1) / pixels, (c.height + pixels - 1) / pixels); };
   switch (pass) {
-    case PTiles: e->dispatch(pipeline, &push, sizeof push, 2 * ((c.width + kTile - 1) / kTile), (c.height + kTile - 1) / kTile); break;
+    case PTiles: case PFields: e->dispatch(pipeline, &push, sizeof push, 2 * ((c.width + kTile - 1) / kTile), (c.height + kTile - 1) / kTile); break;
     case PRead: over(8); break;
     case PBlocks: case PBend: over(32); break;
     case PAll: e->dispatch(pipeline, &push, sizeof push, 1); break;
