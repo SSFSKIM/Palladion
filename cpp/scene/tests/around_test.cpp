@@ -142,7 +142,7 @@ TEST(SceneAround, WhatIsOnlyMirroredHasNoSayInWhatSurfacesSendOn) {
   EXPECT_FALSE(sends->scene3->sent.places.empty());
   EXPECT_TRUE(mirrored->scene3->sent.places.empty());
   ASSERT_FALSE(alone->scene3->sent.places.empty());
-  const SentValue &one = alone->scene3->sent.light.at(0), &other = beside->scene3->sent.light.at(0);
+  const ir::SentValue &one = alone->scene3->sent.light.at(0), &other = beside->scene3->sent.light.at(0);
   for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(other.at[0][c][0], one.at[0][c][0], 1e-4 * one.at[0][c][0]);
 }
 
