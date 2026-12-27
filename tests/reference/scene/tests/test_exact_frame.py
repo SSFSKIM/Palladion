@@ -764,16 +764,18 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
     def turned(q, v):
         return v + 2 * np.cross(q[:3], np.cross(q[:3], v) + q[3] * v)
 
-    def child(points, color, key):
+    dim = np.array([1, .6, 1, 1, .3, 1, 0])  # and an opacity
+
+    def child(points, color, key, dim=1):
         s = Surface(positions=[tuple(map(float, p)) for p in points], indices=SHEET["indices"], key=key, double_sided=True)
-        s.base_color, s.roughness = color, 1.0
+        s.base_color, s.roughness, s.opacity = color, 1.0, dim
         return s
 
     table = Table(n)
-    for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole")):
+    for name, values, kind in (("place", place, "place"), ("size", size, "number"), ("turn", turn, "turn"), ("color", color, "light"), ("which", which, "whole"), ("shown", shown, "whole"), ("dim", dim, "number")):
         table.constant(name, values, kind)
     own = tuple(table.cell("color", k) for k in range(3))
-    copies = Copies(table, child(corners, own, "small"), child(corners * (.5, 2, 1), own, "tall"), place="place", size="size", turn="turn", which="which", shown="shown")
+    copies = Copies(table, child(corners, own, "small", table.cell("dim")), child(corners * (.5, 2, 1), own, "tall", table.cell("dim")), place="place", size="size", turn="turn", which="which", shown="shown")
     copies.translation, copies.scale = (0.1, -0.1, 0.2), 1.2
     run, picture, record = draw(tmp_path, copies, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
     assert picture is not None, run.stderr
@@ -781,7 +783,7 @@ def test_copies_by_the_rows_of_a_table(tmp_path):
     for k in range(n):
         if which[k] < 2 and shown[k]:
             points = corners * ((.5, 2, 1) if which[k] else 1) * size[k]
-            sheets.append(child([(turned(turn[k], p) + place[k]) * 1.2 + (0.1, -0.1, 0.2) for p in points], tuple(map(float, color[k])), f"row {k}"))
+            sheets.append(child([(turned(turn[k], p) + place[k]) * 1.2 + (0.1, -0.1, 0.2) for p in points], tuple(map(float, color[k])), f"row {k}", float(dim[k])))
     _, want, _ = draw(tmp_path, *sheets, sun(), camera(), size=(48, 48), options=("--tolerance", "0.5", "--unchecked"))
     assert np.count_nonzero(want.sum(2)) > 400 and np.abs(picture - want).max() < 6 / 255 and np.abs(picture - want).mean() < .2 / 255
 
@@ -829,6 +831,7 @@ def blake3(data):
 
 def built(tmp_path, scene):
     """The package that the engine's own build makes of a scene's code."""
+    tmp_path.mkdir(exist_ok=True)
     (tmp_path / "scene.py").write_text(scene)
     runtime = tempfile.mkdtemp(prefix="exact3d-")  # a socket's path is short
     env = dict(os.environ, PALLADION_DAEMON=os.environ["PLD_PALLADIOND"], PALLADION_RUNTIME_DIR=runtime, PALLADION_CACHE_DIR=str(tmp_path / "cache"))
@@ -1105,6 +1108,22 @@ P.run(scene)
     assert run.returncode == 0, run.stderr
     picture = np.fromfile(out / "picture.f32", "<f4").reshape(9, 16, 3)
     assert np.allclose(picture[4, 8], encoded(.125), atol=2e-3), picture[4, 8]
+    # And copies each a level of its own, which rises three, two and one times as slowly.
+    package = built(tmp_path / "copies", """
+import palladion as P
+x = P.ValueTracker(0)
+scene = P.Scene(fps=4, background="#000000")
+scene.camera.finish = None
+rows = P.Rows(3, place=lambda r: (3 * r.number - 3, 0, 0), much=lambda r: x.value * (r.number + 1) / 3)
+scene.add(P.Copies(lambda r: P.Box(2, 2, .1, material=P.ShaderMaterial("../look.slang", "Level", much=r.much)), rows))
+scene.play(x.animate.set_value(1), run_time=1, rate_func=P.linear)
+P.run(scene)
+""")
+    out = tmp_path / "of copies"
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--shutter", "exact", "--size", "16x9", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    picture = np.fromfile(out / "picture.f32", "<f4").reshape(9, 16, 3)
+    assert np.allclose(picture[4, [4, 8, 11], 0], encoded(np.array([1, 2, 3]) / 24), atol=2e-3), picture[4, :, 0]
 
 
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")

@@ -18,6 +18,7 @@
 #include "palladion/eval/inside.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/copies.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/skin.h"
 #include "palladion/eval/tables.h"
@@ -1182,7 +1183,10 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         // Lines cover by themselves on a surface that is stated to be see-through, and fade with one that fades.
         const double fade = surface.lines() && node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
         // One that has faded away still bounds the body that it is a side of, where that is cut.
-        const bool gone = !eval::opacity_shows(surface.lines() ? fade : m.opacity);
+        // Copies may each have an opacity of their own, beside that of what they stand in.
+        const std::uint32_t faint = below[i].copies != ~0u ? kept_->rows->own(i, PropertyId::Opacity) : eval::kNone;
+        const double around = node.parent() >= 0 ? then[std::size_t(node.parent())].opacity : 1;
+        const bool gone = !eval::opacity_shows(surface.lines() ? fade : faint != eval::kNone ? around : m.opacity);
         // The first of those that bound a body together; the first of them that is drawn stands for it.
         const std::uint32_t leader = surface.body() ? i : surface.body_with();
         if (gone && (cut_by[i].empty() || !together.contains(leader))) break;
@@ -1358,6 +1362,19 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           break;
         }
         const Place from = after(*back, place);
+        // What each has of its own in what its shader is told: numbers of the instant, or what a Matter answers with where its code says nothing.
+        std::vector<std::uint32_t> told;
+        std::optional<Shaders> shaders;
+        Code::Values rest;
+        bool matter = false;
+        if (body.written) {
+          shaders.emplace(Shaders{*package.package(), then, now.nodes, package, kept_->shaders, kept_->images, out.shaders, choices.threads});
+          told = eval::values_of_the_row(scene, *kept_->graph, surface.shader());
+          matter = shaders->shader(surface.shader()).point() == schema::ShaderPoint::Matter;
+          if (!told.empty() || matter) rest = shaders->values(surface.shader());
+          for (const std::uint32_t v : told)
+            if (tables.own(v, PropertyId::ShaderElement) == eval::kNone) throw std::runtime_error(name + ": a shader's number of the row that its table does not work out");
+        }
         for (std::uint32_t row = 0; row < rows; ++row) {
           const std::optional<Place> stands = copied(i, row, in, from, instant);
           if (!stands) continue;
@@ -1378,7 +1395,17 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
           own(PropertyId::Emission, [&](const auto& v) { one.emission = vec(v); });
           own(PropertyId::Metalness, [&](const auto& v) { one.metalness = v[0]; });
           own(PropertyId::Roughness, [&](const auto& v) { one.roughness = v[0]; });
-          if (there) world.bodies.push_back(std::move(one)), of_node.push_back(i);
+          own(PropertyId::Opacity, [&](const auto& v) { one.opacity = around * std::clamp(v[0], 0.0, 1.0); });
+          if (!there || (faint != eval::kNone && !eval::opacity_shows(one.opacity))) continue;
+          for (const std::uint32_t v : told) {
+            const std::uint32_t column = tables.own(v, PropertyId::ShaderElement);
+            shaders->of_row[v] = {};
+            if (!tables.value(c.table(), column, row, instant, std::span(shaders->of_row[v]).first(tables.width(c.table(), column)))) there = false;
+          }
+          if (!there) continue;
+          if (matter) one.written = shaders->made_of(surface.shader(), {.rest = one.rest, .light = one.emission, .metalness = one.metalness, .roughness = one.roughness}, &rest);
+          else if (!told.empty()) one.written = shaders->written(surface.shader(), &rest);
+          world.bodies.push_back(std::move(one)), of_node.push_back(i);
         }
         break;
       }

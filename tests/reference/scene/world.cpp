@@ -3564,7 +3564,8 @@ std::optional<std::array<double, 22>> Stage::terms(double x, double y, double as
     Spot s;
     double opacity = 1;
     bool display = false;
-    if (m.opacity < 1 || !shown(m, ray, -unit(ray.along), eye, s, opacity, display) || display || world_.fill.places.empty()) continue;
+    if (!shown(m, ray, -unit(ray.along), eye, s, opacity, display) || opacity < 1) continue;
+    if (display || world_.fill.places.empty()) break;  // what is seen has none
     Vec open;
     std::array<Vec, 3> toward{s.frame.z, s.frame.z, s.frame.z};
     constexpr std::uint32_t kWays = 4096;

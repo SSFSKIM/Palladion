@@ -119,7 +119,7 @@ std::string said_by(const std::vector<std::string>& words) {
 // A file, as it is asked for its frames.
 struct File {
   std::string path, format;
-  std::vector<double> times;  // of its frames, in seconds, as they are shown
+  std::vector<double> times;  // of its frames, in seconds, as they are shown: without those that are decoded for others alone (flag D)
   explicit File(const fs::path& at) : path(at.string()) {
     if (!fs::exists(at)) throw Refused("footage whose file is not in the store: " + path);
     format = said_by({"ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", path});
@@ -127,9 +127,9 @@ struct File {
   }
   std::int64_t frame_near(double seconds) {  // after the first's
     if (times.empty()) {
-      std::istringstream in(said_by({"ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", path}));
+      std::istringstream in(said_by({"ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", path}));
       for (std::string line; std::getline(in, line);)
-        if (!line.empty() && line[0] != 'N') times.push_back(std::stod(line));
+        if (!line.empty() && line[0] != 'N' && line.find('D', line.find(',') + 1) == std::string::npos) times.push_back(std::stod(line));
       std::sort(times.begin(), times.end());
       if (times.empty()) throw Refused("footage whose frames have no times");
     }
