@@ -280,8 +280,24 @@ class Act(Animation):
             self.__dict__["_poses"] = self._timed(lambda point, last: max(about(point) - later, last + 1e-3 if last else 0.0))
         begins, ends = (0.0, 0.0) if self._cued else _script().times(self)
         slow = (ends - begins) / self.seconds if self.seconds and ends > begins else 1.0
-        when.comes(play, later, 1.0 if abs(slow - 1.0) < 1e-6 else slow)
+        when.comes(play, later, 1.0 if abs(slow - 1.0) < 1e-6 else slow, None if self._cued else self._paced(begins, ends))
         self._rig._means(self._poses, when, self._how)
+
+    def _paced(self, begins: float, ends: float) -> tuple | None:
+        """Where it doesn't go evenly, by its own rate or a group's: the play's second at one of its own, and its own at one of the play's (`holding.When`)."""
+        if (got := _script().pace(self)) is None and self.rate_func is linear:
+            return None
+        at, share = got or ((lambda p: begins + (ends - begins) * p), (lambda t: min(max((t - begins) / (ends - begins), 0.0), 1.0)))
+        shares = np.linspace(0, 1, 513)
+        goes = np.maximum.accumulate([self._told_at(float(p)) for p in shares])
+
+        def comes(t: float) -> float:
+            k = int(np.searchsorted(goes, t - 1e-9))
+            if k > 512:
+                return at(1.0) + t - goes[-1]
+            return at(float(shares[k] - (goes[k] - t) / (goes[k] - goes[k - 1]) / 512) if k else 0.0)
+
+        return comes, lambda t: self._told_at(share(t))
 
     def _starts_here(self, state) -> None:
         """The script has come to where the act starts (`ScriptState`): what stands where every pose of it has it is no part of it,

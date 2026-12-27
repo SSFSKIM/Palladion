@@ -297,10 +297,10 @@ def _put(node, prop, value) -> None:
 
 
 class Cut:
-    """An edit at full progress, whose rate end is proved by ScriptState, or on its way, `at` a share of its time."""
+    """An edit at full progress, whose rate end is proved by ScriptState, or on its way, `at` a share of its time, by the `rate` that something gives it."""
 
-    def __init__(self, state, leaf, writing, at: float = 1.):
-        self.writing, self.held, self.at = writing, leaf.held, at
+    def __init__(self, state, leaf, writing, at: float = 1., rate=None):
+        self.writing, self.held, self.at, self.rate = writing, leaf.held, at, rate
         self.state, self.item = state, leaf.item
         play = state._play
         self.first = leaf.place is play or type(play) is Parallel and leaf.place._at is None and any(
@@ -532,6 +532,8 @@ class Cut:
 
         # Lower a private recording, never installing it on the score.
         item = copy.copy(self.item)
+        if self.rate is not None:
+            vars(item)["rate_func"] = self.rate
         if isinstance(item, AnimationBuilder):
             # _decide proved the chain ends at full progress, including
             # when a wrapper changed its rate. On its way it is asked for beside another (`together`).

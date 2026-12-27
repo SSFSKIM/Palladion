@@ -112,6 +112,39 @@ def test_it_is_taken_from_where_the_same_play_has_brought_it(does, pld_ir, tmp_p
     assert np.linalg.norm(np.diff(x, axis=0), axis=1).max() < .12
 
 
+#: How the tray's way goes on beside an act, and which share of it is behind it by the second of the act at which a hand takes the cup: 2 of 3.
+PACES = {
+    "a group's rate": (lambda way, act: P.AnimationGroup(P.AnimationGroup(way, rate_func=P.smooth), act), lambda: P.smooth(P.smooth(2 / 3))),
+    "a group in a group": (lambda way, act: P.AnimationGroup(P.AnimationGroup(P.AnimationGroup(way, run_time=2), P.Wait(3), rate_func=P.rush_into), act), lambda: P.smooth(min(P.rush_into(2 / 3) * 1.5, 1))),
+    "a succession's rate": (lambda way, act: P.AnimationGroup(P.Succession(P.Wait(1.5), way, rate_func=P.smooth, run_time=3), act), lambda: P.smooth(max(P.smooth(2 / 3) * 1.5 - .5, 0))),
+    "a change of speed": (lambda way, act: P.AnimationGroup(P.ChangeSpeed(way, {.3: .5, 1: 2}, rate_func=P.linear), act), None),
+    "there and back": (lambda way, act: P.AnimationGroup(way.set_rate_func(P.there_and_back), act), lambda: P.there_and_back(2 / 3)),
+    "the act's own": (lambda way, act: P.AnimationGroup(way, act.set_rate_func(P.smooth)), None),
+    "both in one group": (lambda way, act: P.AnimationGroup(way, act, rate_func=P.smooth), lambda: P.smooth(2 / 3)),
+}
+
+
+@pytest.mark.parametrize("does", PACES)
+def test_it_is_taken_from_where_that_is_at_the_pace_of_what_it_is_in(does, pld_ir, tmp_path) -> None:  # noqa: F811
+    """A group's rate or a `ChangeSpeed` brings the tray elsewhere than its time alone would, and the script knows."""
+    s, g = P.Scene(fps=FPS), girl()
+    tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3, 0))
+    cup = P.Square(.12, key="cup").move_to(tray.live.get_center() + (.2, .09, 0))
+    s.add(g, tray, cup, P.Dot(key="on").move_to(cup.live.get_center()))
+    lay, (together, gone) = at(cup), PACES[does]
+    s.play(together(tray.animate(run_time=3).shift((.3, .1, 0)), P.Act(g, {2.0: {R: {"at": cup, "holds": cup}}, 3.0: {R: {"at": cup}}})))
+    says = at(cup)
+    if gone is not None:
+        assert np.allclose(says, np.add(lay, np.multiply((.3, .1), gone())), atol=4e-3)
+    s.wait(.6)
+    cup.shift((0, .2, 0))
+    assert np.allclose(at(cup), says + (0, .2), atol=1e-6)
+    s.wait(.5)
+    x = seen(s, tmp_path, pld_ir, "on")[:, 0]
+    assert np.allclose(x[round(3.4 * FPS)], says, atol=2e-3) and np.allclose(x[-1], says + (0, .2), atol=2e-3)
+    assert np.sort(np.linalg.norm(np.diff(x, axis=0), axis=1))[-2] < .06  # nothing jumps but by the line
+
+
 def test_it_is_put_back_on_what_the_same_play_moves(pld_ir, tmp_path) -> None:  # noqa: F811
     s, g = P.Scene(fps=FPS), girl()
     tray = P.Rectangle(width=.7, height=.06, key="tray").move_to((-1.2, 2.3, 0))

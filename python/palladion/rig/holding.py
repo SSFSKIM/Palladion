@@ -213,15 +213,16 @@ class When:
 
     def __init__(self, figure):
         self.figure = weakref.ref(figure)
-        self.play, self.later, self.slow = None, 0.0, 1.0
+        self.play, self.later, self.slow, self.paced = None, 0.0, 1.0, None
         self.over: frozenset = frozenset()  # the acts of its play that are over as it begins: what they did is in the state it begins from
         self.others: dict = {}  # and the numbers that the hands of others had by then: `Hands._counted`
         self.begun = False
         self._asked: list = []  # what it went by of the others: `[(the question, its answer)]`
 
-    def comes(self, play: int, later: float, slow: float = 1.0) -> None:
-        """The script has come to the play of it. Every act of a play knows that before any of them is worked out."""
-        self.play, self.later, self.slow = play, float(later), float(slow)
+    def comes(self, play: int, later: float, slow: float = 1.0, paced: tuple | None = None) -> None:
+        """The script has come to the play of it. Every act of a play knows that before any of them is worked out. `paced`: of one that doesn't go evenly, the play's
+        second at one of its own, and its own at one of the play's."""
+        self.play, self.later, self.slow, self.paced = play, float(later), float(slow), paced
         self.over, self.others, self.begun, self._asked = frozenset(), {}, False, []
         for of in _HELD:  # a timeline that is a scene's own is come to at every writing of it
             for did in (of.plans, of.takings, of.meant):
@@ -233,10 +234,10 @@ class When:
 
     def seconds(self, t: float) -> float:
         """The play's second at one of the act's."""
-        return self.later + self.slow * t
+        return self.later + self.slow * t if self.paced is None else self.paced[0](t)
 
     def own(self, t: float) -> float:
-        return (t - self.later) / self.slow
+        return (t - self.later) / self.slow if self.paced is None else self.paced[1](t)
 
     def beside(self, other: "When") -> bool:
         """Whether another act is in the same play and does what it does not before this one."""

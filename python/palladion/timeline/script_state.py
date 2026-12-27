@@ -144,9 +144,10 @@ class _Leaf:
     whether it goes by what it finds where it starts; `kept`: the distances and orders among them that this goes by and
     that hold only as long as none of them waits (`Order.assumed`). `begun`: it knows from where it starts
     (`ScriptState._begins`), and `found`: the ids of all those that were over as it did. `follows`: those of its play that
-    share an object with it and are over as it begins, but for what these follow in turn."""
+    share an object with it and are over as it begins, but for what these follow in turn. `within`: the outermost
+    `ChangeSpeed` that has it alone, by whose rate it goes."""
 
-    __slots__ = ("item", "decision", "place", "written", "end", "clip", "groups", "group_holds", "held",
+    __slots__ = ("within", "item", "decision", "place", "written", "end", "clip", "groups", "group_holds", "held",
                  "tangle", "sealed", "span", "shown", "spans", "looks", "kept", "begun", "follows", "found")
 
     def seats(self, other) -> tuple:
@@ -157,7 +158,7 @@ class _Leaf:
     def __init__(self, item, decision: _Decision, place, written=None, end=None):
         self.item, self.decision, self.place, self.written, self.end = item, decision, place, written, end
         self.clip, self.groups, self.group_holds, self.held = place, (), False, {}
-        self.tangle, self.sealed, self.begun = None, False, False
+        self.tangle, self.sealed, self.begun, self.within = None, False, False, None
         self.follows: list = []
         self.found: frozenset | None = None
         self.span = self.shown = WHOLE
@@ -1290,22 +1291,25 @@ class ScriptState:
     def meanwhile(self, seconds: float, nodes: set):
         """While it is asked how things are so many seconds after the play begins, by the frame that then comes, as far as they go by what `nodes` (their ids) hold:
         the edits beside the animation that asks have come so far. Gives a list that comes to say whether any have (`"moved"`), and of any that nobody can say here (`"unknown"`)."""
+        from palladion.mobject.animate import AnimationBuilder
         from palladion.mobject.membership import reachable
 
+        from .animation import played
         from .settled import Cut
 
         acting, order = self._acting
         rate, was, out = self._scene().frame_rate, [], []
         at = math.ceil(seconds * rate - 1e-6) / rate
-        late = [(*self._seconds(leaf, order), k, leaf) for k, leaf in enumerate(acting) if id(leaf) not in self._carried and not hasattr(leaf.item, "_starts_here")]
+        late = [(self._seconds(leaf, order)[0], k, leaf) for k, leaf in enumerate(acting) if id(leaf) not in self._carried and not hasattr(leaf.item, "_starts_here")]
         try:
-            for begins, ends, _, leaf in sorted(late, key=lambda e: e[:3]):
-                over = at >= ends - 1e-6
-                if begins >= at or over and leaf.decision.kind == _NOOP or not any(h.node is not None and id(h.node) in nodes for h in reachable(_touched(leaf.item))):
+            for _, _, leaf in sorted(late, key=lambda e: e[:2]):
+                share = self._share(leaf, order, at)
+                if not share or share >= 1 and leaf.decision.kind == _NOOP or not any(h.node is not None and id(h.node) in nodes for h in reachable(_touched(leaf.item))):
                     continue
-                try:  # one on its way inside what has a pace of its own is where that has it
-                    paced = not over and (leaf.end is not None or any(g.rate_func is not linear for g in leaf.groups))
-                    writes = Cut(self, leaf, set(), 1. if over else (at - begins) / (ends - begins)).writes if leaf.decision.kind == _EDIT and leaf.tangle is None and not paced else None
+                try:
+                    follows = leaf.decision.kind == _EDIT or share < 1 and leaf.decision.kind == _NOOP and type(leaf.item) is AnimationBuilder  # there and back
+                    rate = None if share >= 1 or leaf.within is None else played(leaf.within).rate_func
+                    writes = Cut(self, leaf, set(), min(share, 1.0), rate).writes if follows and leaf.tangle is None else None
                 except Exception:  # noqa: BLE001 - one that needs the solve
                     writes = None
                 if writes is None or any(None in result for _, prop, result, _ in writes if prop in _WHERE):
@@ -1324,6 +1328,24 @@ class ScriptState:
             for node, prop, v in reversed(was):
                 setattr(node, prop, v)
             self._answers.clear()
+
+    def _share(self, leaf, order, second: float) -> float:
+        """How much of a leaf's own time has gone by a second of its play, at the pace of the groups that it is in."""
+        when, frame = self._clock if order is None else order.when, second * float(self._scene().frame_rate)
+        item = next((x for x in (leaf.within, leaf.written, leaf.item) if x is not None and x in when), None)
+        if item is not None:
+            return when.share(item, frame)
+        begins, ends = self._seconds(leaf, order)
+        return 1.0 if second >= ends - 1e-6 else max((second - begins) / (ends - begins), 0.0)
+
+    def pace(self, item) -> tuple | None:
+        """Of an animation of the play that the script has come to, in something whose rate is its own: `(the play's second at a share of its time, that at a second)`."""
+        acting, order = self._acting
+        leaf = next(leaf for leaf in acting if leaf.item is item)
+        when, rate = self._clock if order is None else order.when, float(self._scene().frame_rate)
+        if item not in when or not any(g.rate_func is not linear for g in leaf.groups):
+            return None
+        return (lambda share: when.when(item, share) / rate), (lambda second: when.share(item, second * rate))
 
     def times(self, item) -> tuple[float, float]:
         """How many seconds after its play an animation of the one that the script has come to begins, and is over, at the least."""
@@ -2070,7 +2092,7 @@ class ScriptState:
                 self._shown_clips(item, shown, a, here, out[first:])
             return
         if isinstance(item, ChangeSpeed):
-            held = item.anim
+            held, first = item.anim, len(out)
             if isinstance(held, AnimationGroup):  # its members finish at their own ends ("speed_group")
                 self._leaves(held, out, end=None, place=here)
                 return
@@ -2093,9 +2115,13 @@ class ScriptState:
                 return
             from palladion import rate as _rate
 
+            def has(end) -> None:
+                self._leaves(held, out, end=end, place=here)
+                for leaf in out[first:]:
+                    leaf.within = item
+
             if item.rate_func is _rate.linear:
-                self._leaves(held, out, end=1.0, place=here)
-                return
+                return has(1.0)
             try:
                 r = _number(item._stand_in_rate(item.rate_func)(1.0))
             except Exception:  # noqa: BLE001 - a rate that cannot be read here: not known
@@ -2108,8 +2134,7 @@ class ScriptState:
                     "is held by a ChangeSpeed whose remapped rate ends short of 0, where the release's end is not "
                     "proved here (its remap keeps the type of the rate's value, and an int 1 there ends it at 0)"), here))
                 return
-            self._leaves(held, out, end=0.0, place=here)
-            return
+            return has(0.0)
         if isinstance(item, _updaters._UpdaterItem):
             self._schedule.append((self.plays, item))
             if isinstance(item, _updaters._AddUpdater):
