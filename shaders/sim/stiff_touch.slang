@@ -75,7 +75,7 @@ void stiffFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         if (at >= G.maxHits) continue;
         Touch t;
         t.a = ia, t.b = ib, t.part = k, t.s = s, t.held = -1, t.back = 0, t.was = 0, t.rub = to(0);
-        t.over = 0;
+        t.over = 0, t.base = 0;
         list()[at] = t;
     }
 }
@@ -225,7 +225,7 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     }
     t.over = put ? from : -from;
     const bool into = t.over > 0, meets = into || (fresh && deep > 0 && vn < 0);  // at first they are no deeper than that
-    const float d = deep - from;
+    float d = deep - from;
     // One that would be through a wall in a step: shorter ones.
     if (G.most == 0 && -vn * h > .35 * r && d - vn * h > 0) InterlockedMin(G.count[HARD], P.at);
     if (d < -.05 * r) {
@@ -236,11 +236,16 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
         return;
     }
     // The push grows with its own size, so that a load of any weight stands; it hangs on where things are and on nothing else.
-    const float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20));
+    float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20));
     // Those that were put into each other may be hundreds at once. They push the softer the more they are, so that no steps get shorter by
     // them; how many is known a step later, and in their first one they do nothing.
     const float own_a = full * soft * ya * (1 + kGrip), own_b = full * soft * yb * (1 + kGrip), Ta = max(a.into, own_a), Tb = max(b.into, own_b);
-    const float base = full * (into ? min(low / max(fa ? Ta : 0, fb ? Tb : 0), 1) : 1), K = base * soft, Sa = K * ya * (1 + kGrip), Sb = K * yb * (1 + kGrip);
+    const float base = full * (into ? min(low / max(fa ? Ta : 0, fb ? Tb : 0), 1) : 1);
+    if (into) {  // as others part they get stiffer, and what is in their spring gets no more by that
+        if (depth > 0 && t.base > 0 && base > t.base) depth = depthOf(t.base / base, depth / kGive) * kGive, d = depth * r, t.over = max(deep - d, 1e-30), soft = exp(min(depth / kGive, 20));
+        t.base = base;
+    }
+    const float K = base * soft, Sa = K * ya * (1 + kGrip), Sb = K * yb * (1 + kGrip);
     if ((ra || rb) && dot(v, v) > kStir * kStir) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
     if (d <= 0 && !meets) {
         if (t.held >= 0 || t.was != 0 || drawn(p)) t.held = -1, t.was = 0, t.rub = to(0), list()[i] = t;
@@ -263,14 +268,13 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     float f = base * r * kGive * (soft - 1), loses = lies;
     if (t.back < 2 && vn < -.05) t.back += 2;  // pushed in anew
     if (t.back >= 2) {  // they turn round once it has taken their speed, which may be within the step
-        // By itself, and with all others that touch the two: what is left of their speed is taken by all together.
-        const float turns = vn < 0 ? -vn / (f * (ya + yb) * h) : 0, among = min(turns * K * (ya + yb) * (1 + kGrip) / S, 1);
+        // By itself, or by all that pushes the two, which is known of the last step.
+        const float3 gain = of(a.gain) + cross(rows(pa.r, of(a.twirl)), ca) - of(b.gain) - cross(rows(pb.r, of(b.twirl)), cb);
+        const float turns = vn < 0 ? -vn / (max(f * (ya + yb), dot(gain, n)) * h) : 0;
         if (turns < 1) {
             t.back -= 2;
             const float keeps = lerp(t.back, 1, lies), away = keeps < 1 ? (depth - depthOf(keeps, depth / kGive) * kGive) * r : 0;
-            f *= lerp(keeps, 1, among), t.over += into ? away : -away;
-        } else {
-            f *= lerp(among, 1, lies);
+            f *= lerp(keeps, 1, turns), t.over += into ? away : -away;
         }
     } else {
         loses = max(lies, t.held * (1 - sqrt(t.back)));

@@ -42,11 +42,11 @@ void stiffBegin(uint i : SV_DispatchThreadID) {
         m.X = to(x0), m.u = to(0), m.v = to((x1 - x0) / G.T), m.d = to(0);
         for (int k = 0; k < 4; k++) m.Q[k] = q0[k];
         m.w = to(l > 1e-9 ? d.yzw / l * (2 * atan2(l, abs(d.x)) * (d.x < 0 ? -1 : 1) / G.T) : float3(0));
-        m.S = 0, m.quiet = 0;
+        m.S = 0, m.quiet = 0, m.gain = to(0), m.twirl = to(0);
     } else if (role != 0 && howOf(i) == 3 && P.last != 0) {  // thrown as the step begins
         const Led l = G.led[role - 1];
         for (int k = 0; k < 4; k++) m.Q[k] = l.q0[k];
-        m.X = l.x0, m.u = to(0), m.d = to(0), m.v = l.v0, m.S = 0, m.quiet = 0, m.step = 0;
+        m.X = l.x0, m.u = to(0), m.d = to(0), m.v = l.v0, m.S = 0, m.quiet = 0, m.step = 0, m.gain = to(0), m.twirl = to(0);
         m.w = to(2 * times(float4(l.q0[0], -l.q0[1], -l.q0[2], -l.q0[3]), float4(l.r0[0], l.r0[1], l.r0[2], l.r0[3])).yzw);
     } else if (b.im == 0) m.v = to(0), m.w = to(0);
     else if ((G.wake != 0 && P.last != 0) || (role != 0 && (any(of(G.led[role - 1].push) != 0) || any(of(G.led[role - 1].twist) != 0)))) m.quiet = min(m.quiet, .5 * kRest);  // `last`: the step's first period
@@ -122,11 +122,11 @@ void stiffMove(uint i : SV_DispatchThreadID) {
         }
         const float3 v = of(m.v) + a * push, w0 = of(m.w), I = of(b.i), II = of(b.ii);
         // What a free top does, by its middle in the step.
-        const float3 w1 = w0 - cross(w0, I * w0) * II * (push / 2), w = w0 + (t - cross(w1, I * w1) * II) * push;
-        m.v = to(v), m.w = to(w), m.u = to(of(m.u) + v * h);
+        const float3 w1 = w0 - cross(w0, I * w0) * II * (push / 2), W = t - cross(w1, I * w1) * II, w = w0 + W * push;
+        m.v = to(v), m.w = to(w), m.gain = to(a), m.twirl = to(W), m.u = to(of(m.u) + v * h);
         const float fast = max(length(v), length(w) * reach);
         m.quiet = fast < kSlow && !(stirred && G.straight > 0) ? m.quiet + h : 0;  // what a cloth touches has no rest
-        if (m.quiet >= kRest) m.v = to(0), m.w = to(0), m.S = 0;
+        if (m.quiet >= kRest) m.v = to(0), m.w = to(0), m.S = 0, m.gain = to(0), m.twirl = to(0);
         if (!(fast < 1e5)) InterlockedAdd(G.count[WRONG], 1u);
     }
     const float3 r = of(m.w) * (h / 2);
