@@ -158,17 +158,11 @@ Along a direction `l` of the mirrored part, `mirrored · B(v)`, comes the light 
 - *At any roughness:* wide lobes mirror their neighbours as polished ones do. Where the engine fades this out as the lobe widens, and where it leaves out cards and densities, that is an approximation whose size the exact picture states.
 - The lamps' own highlights at `x` stay as they are, by what is in the lamps' way.
 
-**How the engine draws it from the 52nd on** (`shaders/view3d/mirror.slang`; an approximation by the rule above, and nothing here binds). Rays of the lobe, lit where they land. A lobe wider than a mirror's (`α` from .012 up) has them at one place in 2 × 2 pixels at 1080p and in 4 × 4 at 4K, shared with the places about it and with the two frames before and after; each pixel takes its own of those by its own normal and colour. A mirror's pixels each send four, two at 4K. Every pixel asks in full up to `α` .15, and less from there to .3 for a metal and .25 for a plain thing, past which the light from all round is taken as far as the place is open. A plain thing alone in a scene asks for none, and `--light quick` draws none at all.
+**How the engine draws it from the 53rd on** (`shaders/view3d/mirror.slang`; an approximation by the rule above, and nothing here binds).
 
-*Known faults, for the 53rd (`3d-light`, 2026-12-26):*
-- a faint dotted line along the upper edge of far thin tubes, and now and then for one frame a pale sliver, some 25 pixels long, at a tube's lower edge: pixels for which no place stands have four rays of their own and no neighbours;
-- a dotted line where a tube and the edge of a desk meet;
-- a wide lamp's glint on a dull thing, seen in chrome, is uneven when enlarged;
-- at 4K the edges of far thin tubes are drawn in dots, seen at normal size when one looks for it;
-- a mirror's pixel that has met something bright by one ray of a few is held to its neighbours, which loses light where such rays are the rule: a brushed, polished arm in a watch is 10 of 255 darker than with rays from every place, shared over the pixels about it. Sharing without that hold (tried 2026-12-26) keeps the light and leaves spots; it needs fewer such rays or a wider share;
-- mirrors' pixels cost by the pixel: a frame full of polished watch parts takes 65 ms for them alone at 1080p on an L40S;
-- the inside of a dark drawer is up to 15 of 255 too light and lacks its darker foot;
-- a small plain thing beside a large one makes the whole scene ask, though it may change no pixel by half a code (`examples/ripple`: .8 of 2.4 ms on an L40S).
+- **A lobe wider than a mirror's** (`α` from .012 up): rays of the lobe, lit where they land, at one place in 2 × 2 pixels at 1080p and in 4 × 4 at 4K, shared with the places about it and with other frames; each pixel takes its own of those by its own normal and colour.
+- **A mirror's pixel, and one for which no place stands**, sees for itself. It sends eight rays (four at 4K) from the same eight places in the pixel as every other, so that an edge in a mirror is as even as those places are. What they meet, see-through things on the way included, is sorted into four things at most, each by whose it is and which way it faces, with its part of the pixel. Each thing is lit once for the pixel by one of the rays that met it, and up to four times where few pixels about have the same one. That light, over the thing's own colour, is evened among the pixels that mirror the same thing in nearly the same place; then the pixel puts its things together again by its own eight rays. So a picture on a thing and an edge of it stay as sharp as they are seen, and only light is shared.
+- **How far rays go up in width**: every pixel asks in full up to `α` .15, and less from there to .3 for a metal and .25 for a plain thing, past which the light from all round is taken as far as the place is open. A plain thing alone in a scene asks for none, and `--light quick` draws none at all.
 
 *The next step:* light by direction, from the measured fill's places, takes over the mirrored part of wide lobes (roughness from about .4 to .6 up) and what stands far off; rays stay for narrow lobes and for what stands near. The fade is to be the one above, so that both agree where they are mixed.
 
