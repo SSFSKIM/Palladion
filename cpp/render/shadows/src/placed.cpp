@@ -55,7 +55,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   return f;
 }
 
-A room_of(const SizeContext& c) { return (std::max<A>(c.learned[0].value_or(c.nodes[0]->params[PExpected].u), 1) + 63) / 64 * 64; }
+A room_of(const SizeContext& c) { return view3d::room_for_places(c, c.nodes[0]->params[PExpected].u); }
 How how(const Node& n) { return {n.params[PStep].u, n.params[PWhole].u != 0, n.params[PSheer].u != 0, n.params[PMoving].hash != ir::Hash{}}; }
 const scene::FrameDescription& description(const void* frame) { return *regions::FrameContext::from(frame).description; }
 // By 1 + a draw, which is what a place names (LightPlace::whose), where surfaces have their chunk.

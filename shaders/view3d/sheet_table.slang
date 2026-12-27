@@ -4,9 +4,15 @@
 #include "../shadows/light_place.slang"
 static const uint kSheetTile = 8u;
 
-// Of a tile whose pixels ask: which do, by eights from the upper left, and the first one's place; the others' follow in that order.
-struct SheetTile { uint2 bits; uint first, pad; };
 uint sheetLane(uint2 p) { return (p.y & 7u) << 3 | p.x & 7u; }
+// Of a tile whose pixels ask: which do, by eights from the upper left, and the first one's place; the others' follow in that order. Of a frame
+// in which more would ask than a list has places, squares of 1 << `level` pixels do, in all of its tiles, each by its upper left one.
+struct SheetTile {
+    uint2 bits;
+    uint first, level;
+    uint lane(uint2 p) { return sheetLane(p >> level << level); }
+    uint asked() { return countbits(bits.x) + countbits(bits.y); }
+};
 bool sheetAsks(SheetTile t, uint lane) { return (t.bits[lane >> 5] >> (lane & 31u) & 1u) != 0u; }
 uint sheetRank(SheetTile t, uint lane) {
     const uint below = (1u << (lane & 31u)) - 1u;
@@ -19,9 +25,47 @@ int2 cornerBeyond(uint side, uint k) {
     return side < 2u ? int2(along, off) : int2(off, along);
 }
 bool goesThrough(uint sides) { return (sides & 3u) == 3u || (sides & 12u) == 12u; }
-// The table lies after the pixels' places, for which there is so much room.
-SheetTile* sheetTiles(LightPlaces* pixels, uint room) { return (SheetTile*)(placeList(pixels) + room); }
-uint sheetRoom(LightPlaces* pixels) { return pixels->pad[0]; }
+// The table lies after the pixels' places, and before it how many of them the frame's tiles would take at each level.
+static const uint kSheetLevels = 4u, kMostAsked = (1u << 24) - 64u;  // lit.h's
+uint4* sheetAsked(LightPlaces* pixels) { return (uint4*)(placeList(pixels) + pixels->room); }
+SheetTile* sheetTiles(LightPlaces* pixels) { return (SheetTile*)(sheetAsked(pixels) + 1); }
+uint2 bySquares(uint2 bits, uint level) {
+    if (level > 0u) bits = (bits | bits >> 1) & 0x55555555u, bits = (bits | bits >> 8) & 0x00ff00ffu;
+    if (level > 1u) bits = (bits | bits >> 2) & 0x11111111u, bits = (bits | bits >> 16) & 0xffffu;
+    if (level > 2u) bits = uint2(any(bits != 0u) ? 1u : 0u, 0u);
+    return bits;
+}
+// First each tile of all sheets says which of its pixels ask, and then, when all have, takes their places. So neither which ask nor how
+// large they are hangs on which tile comes first; and at the last level a tile takes one place, so that a list always has enough.
+void sheetAsk(LightPlaces* pixels, uint tile, uint2 bits) {
+    const SheetTile o = { bits, 0u, 0u };
+    sheetTiles(pixels)[tile] = o;
+    uint* all = (uint*)sheetAsked(pixels);
+    for (uint level = 0; level < kSheetLevels; ++level) {
+        const SheetTile at = { bySquares(bits, level), 0u, level };
+        InterlockedAdd(all[level], at.asked());
+    }
+}
+SheetTile takePlaces(LightPlaces* pixels, SheetTile o) {
+    uint* all = (uint*)sheetAsked(pixels);
+    while (o.level < kSheetLevels - 1u && all[o.level] > kMostAsked) ++o.level;
+    o.bits = bySquares(o.bits, o.level);
+    const uint n = o.asked();
+    InterlockedAdd(pixels->count, n, o.first);
+    if (n == 0u || o.first >= pixels->room) return o;  // the frame is drawn again
+    const uint last = min(o.first + n, pixels->room) - 1u;
+    // placed.slang's rows: a whole one, once there is a second.
+    InterlockedMax(pixels->groups.x, min(last / 64u, kPlaceRow - 1u) + 1u);
+    InterlockedMax(pixels->groups.y, last / (64u * kPlaceRow) + 1u);
+    InterlockedMax(pixels->groups.z, 1u);
+    return o;
+}
+// The place of a lane that asks, or none: past the room, or another's.
+uint sheetTaken(LightPlaces* pixels, SheetTile t, uint lane) {
+    if (!sheetAsks(t, lane)) return ~0u;
+    const uint n = t.first + sheetRank(t, lane);
+    return n < pixels->room ? n : ~0u;
+}
 
 // How much of a node's lamp arrives at a place.
 float placeShare(uint* shares, uint place, uint lamp) { return float(shares[2u * place + (lamp >> 1)] >> (16u * (lamp & 1u)) & 0xffffu) / 65535.0; }
@@ -50,6 +94,12 @@ struct SheetThen {        // at a moment, CardPictures::Then
     float4 turn;          // to the cells of its picture, as moment_cards.slang's MomentCard: of a pixel counted by its middle
     float4 cells;         // the first two
     float4 bend;
+    // Where its picture lies half as far beyond this moment as it is from `next`, as moment_cards.slang's MomentPlace goes on to the shutter's ends.
+    SheetThen before(SheetThen next) {
+        SheetThen o = this;
+        o.turn += .5 * (turn - next.turn), o.cells += .5 * (cells - next.cells), o.bend += .5 * (bend - next.bend);
+        return o;
+    }
     // A place's light is asked on the side that is seen. `dx`, `dy`: what it gains there by a pixel.
     bool at(float2 px, out float3 place, out float3 normal, out float3 dx, out float3 dy) {
         const float4 h = across * px.x + down * px.y + from;

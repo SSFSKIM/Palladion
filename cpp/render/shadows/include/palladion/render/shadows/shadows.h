@@ -123,7 +123,8 @@ std::vector<graph::NodeRef> add_changes(graph::GraphBuilder&, const scene::Frame
 struct LightPlace {
   float at[3];           // in the frame's space, whose origin is Scene3::origin, at the step of the view
   std::uint32_t normal;  // unit, octahedral, 16 bits a side (surfaces.slang's `octahedral`)
-  float clear;           // metres along the normal, on the lamp's side, from where its rays start: what is nearer shades nothing
+  float clear;           // metres along the normal, on the lamp's side, from where its rays start: what is nearer shades nothing. Of a place with
+                         // `sides`, which starts on its plane, instead any number of its own (shaders/shadows/light_place.slang)
   std::uint32_t whose;   // what it moves with over the shutter: 0 nothing; 1 + a draw; kPlaceOfCopy | a copy, as engine.copies counts; ~0: not asked;
                          // or a sheet's of a moment (shaders/shadows/light_place.slang)
   std::uint32_t sides[2];  // 0, or the two sides of the piece of a plane that it stands for (shaders/shadows/light_place.slang)
@@ -131,7 +132,9 @@ struct LightPlace {
 static_assert(sizeof(LightPlace) == 32);
 struct LightPlacesHead {
   std::uint32_t groups[3];  // of 64 places, a dispatch's arguments: {(count + 63) / 64, 1, 1}
-  std::uint32_t count, rays, pad[3];  // `rays`: 0, or how many each place and lamp has at first, and where those disagree << 16, multiples of 64
+  std::uint32_t count, room;  // those asked for, and how many the list holds: with more the frame is drawn again
+  std::uint32_t slots;        // of a table that the list's maker keeps for itself (merge_places.slang)
+  std::uint32_t rays, pad;    // `rays`: 0, or how many each place and lamp has at first, and where those disagree << 16, multiples of 64
 };
 static_assert(sizeof(LightPlacesHead) == 32);
 inline constexpr std::uint32_t kPlaceOfCopy = 1u << 30;

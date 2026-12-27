@@ -435,9 +435,7 @@ void record(RecordContext& c, const Member& member, U lines_first) {
     std::vector<Address> slots;
     for (U s = 0; s <= moment_step::Spans; ++s) slots.push_back(by.address(card(s)));
     const float ranges[] = {depth_range(c.frame, part(0, steps).step), depth_range(c.frame, part(1, steps).step)};
-    std::array<Address, 3> light{};
-    for (U k = 0; k < node.inputs[SheetLight].size(); ++k) light[k] = by.address(SlotRef::input(SheetLight, std::int32_t(k)));
-    moment_step::record_addresses(*e, card_step(moment_step::WriteAddresses), c.table(*e), *pictures, cards_shape, slots, moment_step::products(*pictures, by, Pictures), ranges, light);
+    moment_step::record_addresses(*e, card_step(moment_step::WriteAddresses), c.table(*e), *pictures, cards_shape, slots, moment_step::products(*pictures, by, Pictures), ranges, moment_step::sheet_light(by, SheetLight));
     e->end();
     return;
   }
@@ -661,6 +659,7 @@ Executable lookup_executable(bool shapes, const ShutterOptions& with, U bits, bo
 static void add_lookups(Registry& r, const ShutterOptions& with, bool lined) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shutter_lookup: " + error); };
+  ensure_place_forms(r);
   // Two members, the first for the frames without a surface that changes its shape.
   for (const bool shapes : {false, true}) {
     Implementation i;

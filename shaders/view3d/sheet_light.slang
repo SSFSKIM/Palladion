@@ -9,24 +9,25 @@ struct Shaded { uint pad; };  // a view's, which nothing here has
 
 struct PaperFrame {
     float4 env;      // a light the same from all sides
-    float4 eye;      // 0 for the fourth: the way that all is seen along
-};                   // and then a Lit, of whose sheets the shares are those of these places (LitSheets), a node each, or null
+    float4 eye[kSheetMoments];  // 0 for the fourth: the way that all is seen along
+};                   // and then a Lit for each moment, whose lamps stand where they do then, in the light of one; of its sheets the shares are those of
+                     // these places (LitSheets), a node each, or null
 struct PaperPush {
     PaperFrame* frame;
     LightPlaces* places;
     uint4* to;
     uint* said;      // zeros: how many places there are, and the room
     uint room;       // places
-    uint pad;
+    uint held;       // of those, for which all of the shares are there
 };
 [[vk::push_constant]] ConstantBuffer<PaperPush> g;
-Lit* paperLit() { return (Lit*)(g.frame + 1); }
-uint* nodeShares(uint node) { return paperLit()->sheets.shares[node].cells; }
+Lit* paperLit(uint moment) { return (Lit*)(g.frame + 1) + moment; }
+uint* nodeShares(uint node) { return paperLit(0u)->sheets.shares[node].cells; }
 
 struct PlaceArrives : IArriving {
     uint place;
     uint2 lamps() { return ~0u; }
-    uint number(uint lamp) { return lamp < 8u ? lampPlace(paperLit()->shares.where[lamp >> 2], lamp) : 0u; }
+    uint number(uint lamp) { return lamp < 8u ? lampPlace(paperLit(0u)->shares.where[lamp >> 2], lamp) : 0u; }
     float2 share(uint lamp) {
         const uint n = number(lamp);
         if (n == 0u) return 1.0;
@@ -48,19 +49,21 @@ float3 towardsPlace(float3 normal, float3 way) {
 void csPaper(uint3 id : SV_DispatchThreadID) {
     const uint i = id.x + 64u * kPlaceRow * id.y;
     if (i == 0u) g.said[0] = g.places->count, g.said[1] = g.room;
-    if (i >= min(g.places->count, g.room)) return;
+    if (i >= min(min(g.places->count, g.places->room), g.held)) return;
     const LightPlace p = placeList(g.places)[i];
     if (p.whose == kNotAsked) {
         g.to[i] = 0u;
         return;
     }
-    const float3 normal = fromOctahedral(p.normal, 16), toEye = g.frame->eye.w != 0.0 ? normalize(g.frame->eye.xyz - p.at) : -g.frame->eye.xyz;
+    const uint moment = min(sheetMoment(p.whose), kSheetMoments - 1u);
+    const float4 eye = g.frame->eye[moment];
+    const float3 normal = fromOctahedral(p.normal, 16), toEye = eye.w != 0.0 ? normalize(eye.xyz - p.at) : -eye.xyz;
     PlaceArrives arriving;
     arriving.place = i;
     float3 sent[2];
     [loop] for (uint k = 0; k < 2u; ++k) {  // prepare.cpp's paper: rough, no metal
         const Scattering s = metalRough(float(k), 0.0, 1.0, 0.0, p.at, normal, towardsPlace(normal, toEye), 1.0);
-        sent[k] = litLight(paperLit(), s, normal, g.frame->env.rgb, 1.0, sheetThing(p.whose), arriving);
+        sent[k] = litLight(paperLit(moment), s, normal, g.frame->env.rgb, 1.0, sheetThing(p.whose), arriving);
     }
     uint edge = 0u;
     for (uint node = 0; node < 8u; ++node) {

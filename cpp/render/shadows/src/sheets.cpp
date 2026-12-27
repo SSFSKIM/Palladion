@@ -20,11 +20,11 @@ using namespace graph;
 using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
-using view3d::CardPictures;
+using view3d::CardPictures, view3d::room_for_places;
 
 enum : U { Pictures, Seen, Cells, Shares };             // ports; the last two of kSheetPixels
 enum : U { Values, Addresses, Report };                 // own slots
-enum : U { Clear, Head, Ask, Say };                     // passes
+enum : U { Clear, Head, Ask, Take, Say };               // passes; the last two of kSheetPixels
 enum : U { UValues, UAddresses, UPlaces, UDepth, UMore };  // of the third; then the cells and their shares, and the pictures
 
 // How many rays a place and lamp has: at first, and where those disagree. A cell's find what is as thin as a thread, and spread over
@@ -48,11 +48,36 @@ struct Push {
 };
 static_assert(sizeof(Push) == view3d::shaders::push::sheet_places::g::size);
 struct Tile {
-  U bits[2], first, pad;
+  U bits[2], first, level;
 };
 
-// Behind the places, in whole ones: the product's size is a number of them.
-A tiles_bytes(const CardPictures& p) { return (A(std::max(p.sheet_tiles, 1u)) * sizeof(Tile) + sizeof(LightPlace) - 1) / sizeof(LightPlace) * sizeof(LightPlace); }
+// Behind the places, in whole ones: the product's size is a number of them. Before the tiles is one more (sheet_table.slang's sheetAsked).
+A tiles_bytes(const CardPictures& p) { return (A(p.sheet_tiles + 1) * sizeof(Tile) + sizeof(LightPlace) - 1) / sizeof(LightPlace) * sizeof(LightPlace); }
+// The places of cells are the frame's own number; those of pixels are found, and never more than one list has, by squares of pixels where
+// they would be (sheet_table.slang's takePlaces).
+static_assert(view3d::kMostAsked < placed::kMostPlaces);
+LightPlacesHead head_of(U cells, U room, U per) {
+  LightPlacesHead head{};
+  const U groups = (cells + 63) / 64;
+  constexpr U kRow = 1024;  // light_place.slang's kPlaceRow
+  if (cells) head.groups[0] = std::min(groups, kRow), head.groups[1] = (groups + kRow - 1) / kRow, head.groups[2] = 1;
+  head.count = cells, head.room = room, head.rays = per;
+  return head;
+}
+// The pictures' addresses, in the table. `first`: the use of the first of them; those of one maker have one.
+std::vector<A> pictures_at(const gpu::PassEncoder& e, const RecordContext& c, const CardPictures& p, std::size_t first) {
+  const auto& list = c.nodes[0]->inputs[Pictures];
+  std::vector<A> by(list.size());
+  for (std::size_t k = 0; k < by.size(); ++k) {
+    std::size_t same = 0;
+    while (list[same].node != list[k].node) ++same;
+    by[k] = same == k ? e.address(c.uses[first++][0]) : by[same];
+  }
+  return p.addresses([&](std::size_t maker) { return by[maker]; });
+}
+std::string unlike(const Node& n, const CardPictures& p) {
+  return n.inputs[Pictures].size() == p.makers() ? "" : "sheet_light: " + std::to_string(n.inputs[Pictures].size()) + " nodes of cards' pictures, and the frame has " + std::to_string(p.makers());
+}
 
 const CardPictures& pictures_of(const void* frame) {
   const auto* view = regions::FrameContext::from(frame).producers.view.get();
@@ -87,6 +112,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   f.passes = {{name + ".clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::output(), Write, copy}}, {}, {}},
               {name + ".head", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Values), Read, copy}, {SlotRef::output(), Write, copy}}, {}, {}}, std::move(ask)};
   if (!pixels) return f;
+  f.passes.push_back(f.passes[Ask]), f.passes.back().name = name + ".take";
   f.passes.push_back({name + ".report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::output(), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}});
   f.judged = {{name, {Report}}};
   f.capacities = {"places"};
@@ -94,12 +120,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 }
 
 A first_guess(const CardPictures& p) { return std::max<A>(A(p.sheet_tiles) * 4, 4096); }  // some 6 of a hundred pixels
-A room_of(const SizeContext& c, const CardPictures& p) { return (std::max<A>(c.learned[0].value_or(first_guess(p)), 1) + 63) / 64 * 64; }
 
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
   const CardPictures& p = pictures_of(c.frame);
   if (!of_pixels(*c.nodes[0])) return {{sizeof(LightPlacesHead) + A(cells_of(p)) * sizeof(LightPlace)}};
-  return {{sizeof(LightPlacesHead) + room_of(c, p) * sizeof(LightPlace) + tiles_bytes(p)}};
+  return {{sizeof(LightPlacesHead) + room_for_places(c, first_guess(p)) * sizeof(LightPlace) + tiles_bytes(p)}};
 }
 Sizes sizes(const SizeContext& c) {
   Sizes s;
@@ -112,11 +137,10 @@ Sizes sizes(const SizeContext& c) {
   }
   const Node& n = *c.nodes[0];
   const bool pixels = of_pixels(n);
-  if (n.inputs[Pictures].size() != p->products()) s.error = "sheet_light: " + std::to_string(n.inputs[Pictures].size()) + " pictures of cards, and the frame has " + std::to_string(p->products());
+  s.error = unlike(n, *p);
   s.slots = {values_bytes(*p), (p->products() + (pixels ? n.inputs[Shares].size() : 0)) * sizeof(A)};
-  const A room = pixels ? room_of(c, *p) : cells_of(*p);
+  const A room = pixels ? room_for_places(c, first_guess(*p)) : cells_of(*p);
   if (pixels) s.slots.push_back(sizeof(LightPlacesHead));
-  if (room >= placed::kMostPlaces) s.error = "sheet_light: " + std::to_string(room) + " places at which cards are lit, past the " + std::to_string(placed::kMostPlaces) + " of a frame";
   s.counts = {{"sheet pixels", A(p->sheet_tiles) * CardPictures::kSheetTile * CardPictures::kSheetTile, std::nullopt}, {"room", room, std::nullopt}};
   return s;
 }
@@ -128,15 +152,7 @@ void upload(const CpuContext& c) {
   const auto& view = *regions::FrameContext::from(c.frame).producers.view;
   std::byte* to = c.stream[Values].data();
   const auto put = [&](const void* from, std::size_t bytes) { std::memcpy(to, from, bytes), to += bytes; };
-  LightPlacesHead head{};
-  if (of_pixels(n)) {
-    head.rays = kPixelRays, head.pad[0] = room_in(c.sizes);
-  } else {
-    const U groups = (cells_of(p) + 63) / 64;
-    constexpr U kRow = 1024;  // light_place.slang's kPlaceRow
-    head.groups[0] = std::min(groups, kRow), head.groups[1] = (groups + kRow - 1) / kRow, head.groups[2] = 1;
-    head.count = cells_of(p), head.rays = kCellRays;
-  }
+  const LightPlacesHead head = of_pixels(n) ? head_of(0, room_in(c.sizes), kPixelRays) : head_of(cells_of(p), cells_of(p), kCellRays);
   put(&head, sizeof head);
   const Values_ values{view3d::surface_camera(view.source->view->steps[0], view.width, view.height), {view.width, view.height}, U(p.cards.size()), of_pixels(n) ? U(n.inputs[Shares].size()) : 0};
   put(&values, sizeof values);
@@ -163,13 +179,7 @@ void record(RecordContext& c) {
   const TableRow row = c.table(*e);
   if (row.bytes.empty()) return;  // the recording has stopped
   const auto address = [&](std::size_t use) { return e->address(c.uses[use][0]); };
-  std::size_t at = UMore + (pixels ? 1 + n.inputs[Shares].size() : 0);
-  std::vector<A> all(n.inputs[Pictures].size());
-  for (std::size_t k = 0; k < all.size(); ++k) {
-    std::size_t same = 0;
-    while (n.inputs[Pictures][same].node != n.inputs[Pictures][k].node) ++same;
-    all[k] = same == k ? address(at++) : all[same];
-  }
+  std::vector<A> all = pictures_at(*e, c, p, UMore + (pixels ? 1 + n.inputs[Shares].size() : 0));
   Push push{};
   push.shares = U(all.size());
   for (std::size_t k = 0; pixels && k < n.inputs[Shares].size(); ++k) all.push_back(address(UMore + 1 + k));
@@ -181,7 +191,7 @@ void record(RecordContext& c) {
     const auto& s = p.sheets[k];
     if (!s.size) continue;
     push.sheet = k;
-    e->dispatch(c.pipelines[pixels ? 1 : 0], &push, sizeof push, s.across(), s.down());
+    e->dispatch(c.pipelines[pixels ? c.template_index - Ask + 1 : 0], &push, sizeof push, s.across(), s.down());
   }
   e->end();
 }
@@ -190,7 +200,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   LightPlacesHead head;
   std::memcpy(&head, words[0].data(), sizeof head);
   Judgement j;
-  head.count > head.pad[0] ? j.overflowed(0, head.count) : j.needed(0, head.count);
+  head.count > head.room ? j.overflowed(0, head.count) : j.needed(0, head.count);
   return j;
 }
 
@@ -241,7 +251,6 @@ const CardPictures& pictures_of(const void* frame) {
 }
 A values_bytes(const CardPictures& p) { return sizeof(LightPlacesHead) + sizeof(Frame) + p.swept.size() * sizeof p.swept[0] + p.thens.size() * sizeof p.thens[0] + p.words.size() * sizeof(U); }
 A first_guess(const CardPictures& p) { return std::max<A>(A(p.sheet_tiles) * 4, 4096); }
-A room_of(const SizeContext& c, const CardPictures& p) { return (std::max<A>(c.learned[0].value_or(first_guess(p)), 1) + 63) / 64 * 64; }
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   const NodeShape& n = nodes[0];
@@ -260,6 +269,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   f.passes = {{name + ".clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::output(), Write, copy}}, {}, {}},
               {name + ".head", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Values), Read, copy}, {SlotRef::output(), Write, copy}}, {}, {}}, std::move(ask)};
   if (!pixels) return f;
+  f.passes.push_back(f.passes[Ask]), f.passes.back().name = name + ".take";
   f.passes.push_back({name + ".report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::output(), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}});
   f.judged = {{name, {Report}}};
   f.capacities = {"places"};
@@ -268,7 +278,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 std::vector<std::vector<A>> outputs(const SizeContext& c) {
   const CardPictures& p = pictures_of(c.frame);
   if (!of_pixels(*c.nodes[0])) return {{sizeof(LightPlacesHead) + A(cells_of(p)) * sizeof(LightPlace)}};
-  return {{sizeof(LightPlacesHead) + room_of(c, p) * sizeof(LightPlace) + tiles_bytes(p)}};
+  return {{sizeof(LightPlacesHead) + room_for_places(c, first_guess(p)) * sizeof(LightPlace) + tiles_bytes(p)}};
 }
 Sizes sizes(const SizeContext& c) {
   Sizes s;
@@ -281,11 +291,10 @@ Sizes sizes(const SizeContext& c) {
   }
   const Node& n = *c.nodes[0];
   const bool pixels = of_pixels(n);
-  if (n.inputs[Pictures].size() != p->products()) s.error = "sheet_light: " + std::to_string(n.inputs[Pictures].size()) + " pictures of cards, and the frame has " + std::to_string(p->products());
+  s.error = unlike(n, *p);
   s.slots = {values_bytes(*p), p->products() * sizeof(A)};
-  const A room = pixels ? room_of(c, *p) : cells_of(*p);
+  const A room = pixels ? room_for_places(c, first_guess(*p)) : cells_of(*p);
   if (pixels) s.slots.push_back(sizeof(LightPlacesHead));
-  if (room >= placed::kMostPlaces) s.error = "sheet_light: " + std::to_string(room) + " places at which cards are lit, past the " + std::to_string(placed::kMostPlaces) + " of a frame";
   s.counts = {{"sheet tiles", p->sheet_tiles, std::nullopt}, {"room", room, std::nullopt}};
   return s;
 }
@@ -295,16 +304,7 @@ void upload(const CpuContext& c) {
   const auto& view = *regions::FrameContext::from(c.frame).producers.view;
   std::byte* to = c.stream[Values].data();
   const auto put = [&](const void* from, std::size_t bytes) { std::memcpy(to, from, bytes), to += bytes; };
-  LightPlacesHead head{};
-  head.rays = kFewRays;
-  if (of_pixels(n)) {
-    head.pad[0] = room_in(c.sizes);
-  } else {
-    const U groups = (cells_of(p) + 63) / 64;
-    constexpr U kRow = 1024;  // light_place.slang's kPlaceRow
-    head.groups[0] = std::min(groups, kRow), head.groups[1] = (groups + kRow - 1) / kRow, head.groups[2] = 1;
-    head.count = cells_of(p);
-  }
+  const LightPlacesHead head = of_pixels(n) ? head_of(0, room_in(c.sizes), kFewRays) : head_of(cells_of(p), cells_of(p), kFewRays);
   put(&head, sizeof head);
   const Frame values{U(p.swept.size()), U(p.thens.size()), view.source->scene3->draw_count, .002f};
   put(&values, sizeof values);
@@ -327,13 +327,7 @@ void record(RecordContext& c) {
   const TableRow row = c.table(*e);
   if (row.bytes.empty()) return;  // the recording has stopped
   const auto address = [&](std::size_t use) { return e->address(c.uses[use][0]); };
-  std::size_t at = UMore + (pixels ? 2 : 0);
-  std::vector<A> all(n.inputs[Pictures].size());
-  for (std::size_t k = 0; k < all.size(); ++k) {
-    std::size_t same = 0;
-    while (n.inputs[Pictures][same].node != n.inputs[Pictures][k].node) ++same;
-    all[k] = same == k ? address(at++) : all[same];
-  }
+  const std::vector<A> all = pictures_at(*e, c, p, UMore + (pixels ? 2 : 0));
   std::memcpy(row.bytes.data(), all.data(), all.size() * sizeof(A));
   Push push{};
   push.frame = address(UValues) + sizeof(LightPlacesHead), push.products = row.address, push.cells = address(pixels ? U(UMore) : U(UPlaces)), push.room = room_in(c.sizes);
@@ -344,7 +338,7 @@ void record(RecordContext& c) {
     if (!s.size || asked[p.cards[k].card]) continue;  // a card's pieces have one light
     asked[p.cards[k].card] = true;
     push.sheet = k, push.card = p.cards[k].card;
-    if (pixels) e->dispatch(c.pipelines[1], &push, sizeof push, s.across(), s.down(), CardPictures::kMoments);
+    if (pixels) e->dispatch(c.pipelines[c.template_index - Ask + 1], &push, sizeof push, s.across(), s.down(), CardPictures::kMoments);
     else e->dispatch(c.pipelines[0], &push, sizeof push, (s.across() + 7) / 8, (s.down() + 7) / 8, CardPictures::kMoments);
   }
   e->end();
@@ -374,7 +368,7 @@ std::vector<Input> add_swept_light(GraphBuilder& b, const scene::FrameDescriptio
 void register_sheets(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_sheets: " + error); };
-  coverage2d::ensure_layer_form(r);
+  coverage2d::ensure_layer_form(r), view3d::ensure_place_forms(r);
   view3d::register_sheet_paper(r);
   for (const bool pixels : {false, true}) {
     NodeKind k;
@@ -404,7 +398,7 @@ void register_sheets(Registry& r) {
     if (pixels) i.forms.inputs.push_back({kLightPlacesForm}), i.forms.inputs.push_back({kPlacedLightForm});
     auto& x = i.exec;
     x.modules = {view3d::shaders::sheet_places()};
-    for (const char* entry : {"csSheetCells", "csSheetPixels"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[0], entry, std::string("sheet_light.") + entry});
+    for (const char* entry : {"csSheetCells", "csSheetAsks", "csSheetPixels"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[0], entry, std::string("sheet_light.") + entry});
     x.plan = plan, x.outputs = outputs, x.sizes = sizes, x.cpu = upload, x.record = record;
     if (pixels) x.judge = judge;
     const std::string kind = i.kind;
@@ -437,7 +431,7 @@ void register_sheets(Registry& r) {
     if (pixels) i.forms.inputs.push_back({kLightPlacesForm}), i.forms.inputs.push_back({view3d::kSheetPaperForm});
     auto& x = i.exec;
     x.modules = {view3d::shaders::sheet_moments()};
-    for (const char* entry : {"csSweptCells", "csSweptPixels"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[0], entry, std::string("sheet_light.") + entry});
+    for (const char* entry : {"csSweptCells", "csSweptAsks", "csSweptPixels"}) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[0], entry, std::string("sheet_light.") + entry});
     x.plan = swept::plan, x.outputs = swept::outputs, x.sizes = swept::sizes, x.cpu = swept::upload, x.record = swept::record;
     if (pixels) x.judge = judge;
     const std::string kind = i.kind;

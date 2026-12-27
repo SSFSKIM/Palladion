@@ -1257,7 +1257,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool shaded, bool lit,
   const U step = c.nodes.front()->params[2].u;
   const auto* cards = f.pictures.at(step);
   if (const U port = picture_port(*c.nodes.front()); port < c.nodes.front()->inputs.size()) {
-    const std::size_t expected = cards ? cards->layers.names.size() + (cards->drawn ? cards->drawn->makers().size() : 0) : 0;
+    const std::size_t expected = cards ? cards->makers() : 0;
     if (c.nodes.front()->inputs[port].size() != expected) {
       s.error = "the view's list of card pictures does not match the prepared step";
       return s;

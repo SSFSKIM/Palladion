@@ -58,11 +58,16 @@ inline constexpr U kMostSorts = 4096;  // dispatches of the pass that fills the 
 /// What `ranks` has where a view shows nothing, or was not drawn.
 U rank_of_nothing(const CardPictures&);
 Bytes bin_bytes(const CardPictures&, const Shape&);
+/// What is told of the light on a frame's cards, where some stand in the scene's (CardPictures::swept).
+struct SheetLight {
+  Bytes corners = 0, places = 0, there = 0;  // at the corners of their tiles, where else it was asked, and there (shadows::add_swept_light's products)
+  U room = 0;                                // records of the last
+};
+SheetLight sheet_light(const shutter_step::Named&, U port);  // of none: nothing
 /// `row`: the pass's table, Slot's Table. Their addresses by Slot, as far as Spans; `products`: of the pictures' products, in
-/// the order of their numbers; `light`: of a frame some of whose cards stand in the scene's light (CardPictures::swept) what is told of it:
-/// at the corners of their tiles, where else it was asked, and there (shadows::add_swept_light's products).
+/// the order of their numbers.
 void record_addresses(gpu::PassEncoder&, gpu::Pipeline*, const graph::TableRow& row, const CardPictures&, const Shape&, std::span<const Bytes> slots, std::span<const Bytes> products, std::span<const float> range,
-                      const std::array<Bytes, 3>& light = {});
+                      const SheetLight& light = {});
 void record_bins(gpu::PassEncoder&, gpu::Pipeline*, const CardPictures&, Bytes ref);
 struct RankPush {  // card_moments.slang's
   Bytes cards, tiles;  // `tiles`: those that the dispatch is for, or null for all

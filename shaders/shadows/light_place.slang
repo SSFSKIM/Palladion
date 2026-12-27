@@ -3,7 +3,8 @@
 struct LightPlace {
     float3 at;     // in the space of the frame's points
     uint normal;   // octahedral, 16 bits a side (surfaces.slang)
-    float clear;   // metres along the normal, towards the lamp, from where rays start
+    uint clear;    // a float: metres along the normal, towards the lamp, from where rays start; or, of a place with `sides`, which starts on its
+                   // plane, any number that is its own whatever else a frame asks (placeTurn), by which its rays lie another way than its neighbours'
     uint whose;    // what it moves with over the shutter: 0 nothing; 1 + a draw; or kCopied | a copy, by its place in engine.copies; or
                    // kNotAsked; or a sheet's, ofSheet
     uint2 sides;   // 0, or the two sides of what it stands for: its rays then start all over that, about `at`
@@ -15,11 +16,13 @@ static const uint kSheetPlace = 0xff000000u;
 uint ofSheet(uint thing, uint moment) { return kSheetPlace | thing << 4 | moment; }
 uint sheetThing(uint whose) { return whose >> 4 & 0xfffffu; }
 uint sheetMoment(uint whose) { return whose & 15u; }
-// `groups`: of 64 places, and where they are more than kPlaceRow groups in rows of so many. `rays`: a place's and lamp's, the few and,
-// in the upper half, the many, multiples of 64; or 0 for placed.slang's own.
-struct LightPlaces { uint3 groups; uint count; uint rays; uint pad[3]; };  // and then the places
+// `groups`: of 64 places, and where they are more than kPlaceRow groups in rows of so many. `room`: how many the list holds; where `count` is
+// more the frame is drawn again. `slots`: merge_places.slang's own, whose PlacesHead this is. `rays`: a place's and lamp's, the few and, in the
+// upper half, the many, multiples of 64; or 0 for placed.slang's own.
+struct LightPlaces { uint3 groups; uint count; uint room; uint slots; uint rays; uint pad; };  // and then the places
 static const uint kPlaceRow = 1024u;  // merge_places.slang writes by it
 LightPlace* placeList(LightPlaces* head) { return (LightPlace*)(head + 1); }
+uint placeTurn(uint2 at, uint sheet, uint moment) { return at.x + at.y * 0x2545f491u + sheet * 0x5bd1e995u + moment * 0x1b873593u; }
 
 // Ways along the plane that `normal` is of, which is as fromOctahedral has it.
 float3 placeSide(float3 normal) { return normalize(abs(normal.z) < .9 ? cross(float3(0, 0, 1), normal) : cross(float3(1, 0, 0), normal)); }

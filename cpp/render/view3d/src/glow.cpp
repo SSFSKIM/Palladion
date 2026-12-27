@@ -210,9 +210,7 @@ Implementation implementation(bool two) {
       std::array<std::uint64_t, moment_step::Spans + 1> slots{};
       for (U k = 0; k < 3; ++k) slots[moment_step::kAsks[k]] = by.address(card(k));
       const float ranges[] = {shutter_step::depth_range(c.frame, shutter_step::part(0, steps).step), shutter_step::depth_range(c.frame, shutter_step::part(1, steps).step)};
-      std::array<std::uint64_t, 3> light{};
-      for (U k = 0; k < n.inputs[SheetLight].size(); ++k) light[k] = by.address(SlotRef::input(SheetLight, std::int32_t(k)));
-      moment_step::record_addresses(*e, c.pipelines[WriteAddresses], c.table(*e), *pictures, shape_of(c.frame), slots, moment_step::products(*pictures, by, Pictures), ranges, light);
+      moment_step::record_addresses(*e, c.pipelines[WriteAddresses], c.table(*e), *pictures, shape_of(c.frame), slots, moment_step::products(*pictures, by, Pictures), ranges, moment_step::sheet_light(by, SheetLight));
       return e->end();
     }
     if (pass == CardBins) {
@@ -319,7 +317,7 @@ void register_glow_light(Registry& r, bool with_cards) {
   PortDecl sheets;
   sheets.name = "sheets", sheets.structure = Structure::Records, sheets.list = true;
   k.inputs = {view, wide, glass, overlay, motion, cards, lined, sheets};
-  coverage2d::ensure_layer_form(r);
+  coverage2d::ensure_layer_form(r), ensure_place_forms(r);
   k.params.push_back(composite->params.at(2));  // the look
   require(r.add_kind(std::move(k), &error));
   require(r.add_implementation(implementation(r.form(kGlassForm) != nullptr), &error));

@@ -11,6 +11,7 @@
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/plane_draw.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/plane_place.h"
 #include "palladion/render/view3d/prepare.h"
@@ -471,6 +472,28 @@ void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U hei
     }
     std::array<CardPictures::Then, CardPictures::kMoments> thens;
     double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+    // Takes in the pixels over which its picture's tiles lie with this map to its cells. Of one that leans the cells are pixels of another
+    // moment: anywhere.
+    const auto lies = [&](const CellsAt& to_cells) {
+      const auto& t = to_cells.turn;
+      const double det = double(t[0]) * t[3] - double(t[1]) * t[2];
+      if (c.leans || !(std::fabs(det) > 0)) return void((lo[0] = lo[1] = 0, hi[0] = width, hi[1] = height));
+      for (const auto& s : c.shown)
+        for (int corner = 0; corner < 4; ++corner) {
+          const double x = kTile * (s.x + (corner & 1 ? s.x1 : s.x0)) - to_cells.from[0], y = kTile * (s.y + (corner & 2 ? s.y1 : s.y0)) - to_cells.from[1];
+          const double at[2] = {(t[3] * x - t[2] * y) / det + .5, (t[0] * y - t[1] * x) / det + .5};
+          for (std::size_t a = 0; a < 2; ++a) lo[a] = std::min(lo[a], at[a] - 1), hi[a] = std::max(hi[a], at[a] + 1);
+        }
+    };
+    // Before the first moment and after the last a reader goes on by half of what lies between two (moment_cards.slang's MomentPlace).
+    const auto beyond = [&](U end, U next) {
+      CellsAt to_cells = cells_at(c, end);
+      const CellsAt by = cells_at(c, next);
+      for (std::size_t a = 0; a < 4; ++a) to_cells.turn[a] += .5f * (to_cells.turn[a] - by.turn[a]);
+      for (std::size_t a = 0; a < 2; ++a) to_cells.from[a] += .5f * (to_cells.from[a] - by.from[a]);
+      lies(to_cells);
+    };
+    beyond(0, 1), beyond(CardPictures::kMoments - 1, CardPictures::kMoments - 2);
     for (U k = 0; k < CardPictures::kMoments; ++k) {
       const double moment = (k + .5) / CardPictures::kMoments;
       CardPictures::Then& then = thens[k];
@@ -499,25 +522,14 @@ void put_swept(CardPictures& p, const scene::FrameDescription& d, U width, U hei
       for (int corner = 0; corner < 4; ++corner) most = std::max(most, of[0][3] * (corner & 1 ? width : 0) + of[1][3] * (corner & 2 ? height : 0) + of[2][3]);
       const bool there = most > 0 && std::isfinite(most);  // else edge on, or behind the camera: nobody asks
       for (std::size_t r = 0; r < 4 && there; ++r) then.across[r] = float(of[0][r] / most), then.down[r] = float(of[1][r] / most), then.from[r] = float(of[2][r] / most);
-      // The pixels over which its picture's tiles lie. Of one that leans the cells are pixels of another moment: anywhere.
-      if (c.leans) lo[0] = lo[1] = 0, hi[0] = width, hi[1] = height;
-      for (const auto& t : c.shown)
-        for (int corner = 0; corner < 4 && !c.leans; ++corner) {
-          const double at[2] = {double(kTile) * (t.x + (corner & 1 ? t.x1 : t.x0)), double(kTile) * (t.y + (corner & 2 ? t.y1 : t.y0))};
-          for (std::size_t a = 0; a < 2; ++a) {
-            const double v = c.moments[k][a] * at[0] + c.moments[k][2 + a] * at[1] + c.moments[k][4 + a];
-            lo[a] = std::min(lo[a], v - 1), hi[a] = std::max(hi[a], v + 1);
-          }
-        }
+      lies(cells);
     }
     if (!(lo[0] <= hi[0])) continue;
-    // Before the first moment and after the last it goes on by half of what it goes between two.
     const std::array<double, 2> frame{double(width), double(height)};
     std::array<U, 2> from{}, up_to{};
     for (std::size_t a = 0; a < 2; ++a) {
-      const double more = (hi[a] - lo[a]) / 14;
-      from[a] = U(std::clamp(lo[a] - more, 0., frame[a])) / CardPictures::kSheetTile;
-      up_to[a] = (U(std::ceil(std::clamp(hi[a] + more, 0., frame[a]))) + CardPictures::kSheetTile - 1) / CardPictures::kSheetTile;
+      from[a] = U(std::clamp(lo[a], 0., frame[a])) / CardPictures::kSheetTile;
+      up_to[a] = (U(std::ceil(std::clamp(hi[a], 0., frame[a]))) + CardPictures::kSheetTile - 1) / CardPictures::kSheetTile;
     }
     if (from[0] >= up_to[0] || from[1] >= up_to[1]) continue;
     const U across = up_to[0] - from[0], down = up_to[1] - from[1];
@@ -875,6 +887,14 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
 }
 }  // namespace
 
+std::vector<std::uint64_t> CardPictures::addresses(const std::function<std::uint64_t(std::size_t maker)>& at) const {
+  std::vector<std::uint64_t> to;
+  const std::size_t kept = layers.names.size();
+  for (std::size_t i = 0; i < kept; ++i) to.push_back(at(i));
+  if (drawn)
+    for (const auto& card : drawn->laid()) to.push_back(at(kept + card.maker) + card.first);
+  return to;
+}
 CellsAt cells_at(const CardPictures::Card& c, U k) {
   CellsAt to;
   if (c.leans) {
@@ -919,8 +939,9 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
       out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, lit, barred, step);
     }
   }
-  // More places than a frame may ask for: those cards are drawn from their paths, as those that no picture holds.
-  if (shutter && lit && out && out->sheet_places > (1u << 22)) return card_pictures(d, width, height, resources, cells, std::move(paths), std::move(soft), ordered, shutter, store, about, step, false);
+  // More corners than one list has: those cards are drawn from their paths, as those that no picture holds, with no shadow on them. The pixels
+  // that ask for themselves always have room (sheet_table.slang's takePlaces).
+  if (lit && out && out->sheet_places > kMostAsked) return card_pictures(d, width, height, resources, cells, std::move(paths), std::move(soft), ordered, shutter, store, about, step, false);
   if (shutter) {
     // The views keep one sheet of what is see-through at a pixel. A card that would lie between two parts of it goes in too.
     const auto& cards = d.scene3->cards;

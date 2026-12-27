@@ -125,7 +125,6 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   register_shutter(r, with);
   register_surfaces_kind(r), register_surfaces(r);
   register_lit_kind(r), register_lit(r, ViewStorage::Stored, TileResolve::PerFrame, true);
-  register_sheet_paper(r);
   register_shutter_lookup(r, with);
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;

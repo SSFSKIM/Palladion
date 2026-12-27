@@ -1,6 +1,7 @@
 // What engine.lit3d's kernels read beside engine.view3d's (shaders/view3d/lit.slang), for view.cpp, whose passes they are.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -46,8 +47,9 @@ WholeAt whole_at(const FrameData&, std::uint64_t records);
 /// The camera, the lamps and, where the frame has it, the light from all round of one step, with the table that a rectangle
 /// and that light need, `bytes` in all, in memory that the CPU fills.
 std::uint64_t bytes(const FrameData&);
-/// The camera of `step` for a view of this width, in the light of step `light`.
-void put(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_t width, std::byte* to);
+/// The camera of `step` for a view of this width, in the light of step `light`. `stand`: with the lamps where they are at that step instead,
+/// as strong as at `light`.
+void put(const FrameData&, std::uint32_t step, std::uint32_t light, std::uint32_t width, std::byte* to, std::optional<std::uint32_t> stand = {});
 /// How many of those bytes come before which lamps light what, which is last (shaders/light/reach.slang); 0 where every one lights all.
 std::uint64_t reach_at(const FrameData&);
 /// And before the light from all round as it is mirrored: another AroundLight than the matte parts', or that one.
@@ -55,7 +57,7 @@ std::uint64_t glints_at(const FrameData&);
 /// lamps_of.slang's Lit, which a pass with `uses` and `front_uses` writes before the view's Shaded, and before it, where the
 /// node has any of the last three ports, its Front, and before that a Lit for each class where it makes looks of such: so many
 /// words of 8 bytes.
-inline constexpr std::uint32_t kLitWords = 65, kFrontWords = 68;
+inline constexpr std::uint32_t kLitWords = 66, kFrontWords = 68;
 template <class Node>
 std::uint32_t head_words(const Node& n) { return kLitWords + (n.inputs.size() <= Front || n.inputs[Front].empty() ? 0 : kFrontWords + (makes_through(kind_of(n)) ? 2 * kLitWords : 0)); }
 std::vector<std::uint64_t> head(const graph::RecordContext&, const gpu::PassEncoder&, const FrameData&, std::uint64_t camera);

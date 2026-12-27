@@ -36,6 +36,7 @@ float4 sheetLight(Sheet sheet, uint draw, uint2 p, float4 shown) {
     arriving.of = lit->sheets, arriving.where = uint2(lit->shares.where[0], lit->shares.where[1]);
     arriving.asked = arriving.of.pixels != 0u;
     if (arriving.asked) arriving.spot = sheetSpot(sheet, (LightPlaces*)arriving.of.pixels, p);
+    if (arriving.spot.own && arriving.spot.place.x >= arriving.of.room) arriving.asked = false;  // the frame is drawn again
     const float3 light = litLight(lit, s, n, gScene.step[0].env.rgb, 1.0 - d.params.z, draw, arriving);
     return float4(select(light >= 0.0, min(light * much, 65024.0), float3(0.0)), shown.a);
 }

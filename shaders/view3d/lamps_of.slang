@@ -56,6 +56,7 @@ struct LitSheets {
     uint64_t sheets;  // Sheet*
     uint64_t pixels;  // LightPlaces*
     SheetShares shares[8];
+    uint room, pad;   // places of `pixels` that all of those have
 };
 
 // Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).

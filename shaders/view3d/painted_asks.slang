@@ -18,7 +18,7 @@ uint codeReads(uint* tables, uint code) { return tables[kTables + 4u * code]; }
 
 // The places that shaders state (merge_places.slang): a head and the entries (light_places.v1, shadows/placed.slang's), and before
 // them a table of slots, each the number of an entry behind a word of merge_places.slang's own.
-struct PlacesHead { Atomic<uint> x, y, z, count, room, slots; uint pad[2]; };  // a dispatch of 64 entries a group; how many; how many fit; how many slots
+struct PlacesHead { Atomic<uint> x, y, z, count, room, slots; uint rays, pad; };  // light_place.slang's LightPlaces: a dispatch of 64 entries a group; how many; how many fit; how many slots; 0 rays
 struct PlaceEntry { float3 at; uint normal; float clear; uint whose; uint pad0, pad1; };
 static const uint kPlaceOfCopy = 1u << 30, kPlaceNumber = 1u << 31, kNoPlace = 0xffffffffu;
 PlaceEntry* entriesOf(PlacesHead* h) { return (PlaceEntry*)(h + 1); }

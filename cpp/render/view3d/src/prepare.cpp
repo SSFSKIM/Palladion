@@ -278,7 +278,8 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
         if (only_as_picture({&d, 1}, card.content->groups))
           throw std::invalid_argument("only a card's picture has a stroke, a gradient, an image or another paint, a soft edge, a blend mode or a group that shows as one, and here "
                                       "the card is drawn from its paths: on a scene-referred card of a frame with something in its air or drawn step by step, where entities are requested, "
-                                      "or where the cards need more than 32 frames' worth of cells in one step");
+                                      "where the cards need more than 32 frames' worth of cells in one step, or where those in the light cover more than a hundred "
+                                      "pictures of 3840 x 2160, or sixteen in a frame that moves");
         for (float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
           if (!(v >= 0 && v <= 1)) throw std::invalid_argument("colour or opacity outside [0, 1]");
         shape = shapes.get(d.geometry.hash, [&] { return outline(d.geometry, resources); });

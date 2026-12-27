@@ -157,6 +157,7 @@ struct Lit {
   Bytes through_heads = 0, through_entries = 0, through_looks = 0;
   Bytes sheets = 0, sheet_pixels = 0;  // LitSheets: addresses, and of each node of lamps its cells' shares and its pixels'
   Bytes sheet_shares[kMostNodes][2]{};
+  U sheet_room = 0, pad = 0;  // of the pixels'
 };
 static_assert(sizeof(Lit) == kLitWords * sizeof(Bytes));
 struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces)
@@ -319,26 +320,28 @@ WholeAt whole_at(const FrameData& f, Bytes records) {
   return out;
 }
 
-void put(const FrameData& f, U k, U light, U width, std::byte* to) {
+void put(const FrameData& f, U k, U light, U width, std::byte* to, std::optional<U> stand) {
   const auto& cameras = f.source->view->steps;
   const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height, (width - f.width) / 2);
   std::memcpy(to, &camera, sizeof camera);
   to += sizeof camera;
   // The step's own light, exposed as the step has it, with the size that the scene gives the lamp.
   const StepUniforms& step = f.view3d.steps.at(light);
-  const SeenThrough through(f, std::min(light, f.view3d.steps3d - 1));
+  const U then = std::min(stand.value_or(light), f.view3d.steps3d - 1);
+  const SeenThrough through(f, then);
   for (U l = 0; l < f.view3d.lights; ++l) {
     const scene::Lamp& of = f.source->scene3->lamps[l];
     // Where it stands: at a step at which it is out, as in the mean of the steps, where it was or will be.
-    const scene::LampValue* v = &of.value.at(std::min(light, f.view3d.steps3d - 1));
+    const scene::LampValue* v = &of.value.at(then);
     if (ir::same_light(*v, scene::LampValue{})) v = &*std::ranges::find_if_not(of.value.values, [](const auto& x) { return ir::same_light(x, scene::LampValue{}); });
     const light::Vec3 much = f.view3d.lamp_light.at(std::size_t(light) * f.view3d.lights + l);
     const light::LampRecord whole =
         of.kind == schema::LightKind::Rectangle ? light::rectangle(v->place, of.width, of.height, of.two_sided, much, 1, 1)
         : of.kind == schema::LightKind::Ball
             ? light::ball(v->at, v->radius, {-v->direction[0], -v->direction[1], -v->direction[2]}, v->angle, v->softness, much, 1, 1)
-            : light::directional(l < kMaxLights ? light::Vec3{step.lightDir[l][0], step.lightDir[l][1], step.lightDir[l][2]} : unit_of(v->direction), much, 1, of.angular_size, 1);
-    light::LampRecord lamp = light::with_parts(whole, v->diffuse, v->specular);
+            : light::directional(!stand && l < kMaxLights ? light::Vec3{step.lightDir[l][0], step.lightDir[l][1], step.lightDir[l][2]} : unit_of(v->direction), much, 1, of.angular_size, 1);
+    const scene::LampValue& shines = stand ? of.value.at(std::min(light, f.view3d.steps3d - 1)) : *v;
+    light::LampRecord lamp = light::with_parts(whole, shines.diffuse, shines.specular);
     if (lamp.kind == light::kRectangle || lamp.kind == light::kSphere) lamp.flags |= through.of(lamp.at) << light::kWithinFrom;
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
@@ -435,7 +438,11 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (const U port = sheets_port(kind_of(*c.nodes.front())); port && port < in.size() && !in[port].empty()) {
     lit.sheet_pixels = e.address(use(port, 1, 0));
     const U nodes = U(in[port].size() - 2) / 2;
-    for (U k = 0; k < nodes && k < kMostNodes; ++k) lit.sheet_shares[k][0] = e.address(use(port, 2 + k, 0)), lit.sheet_shares[k][1] = e.address(use(port, 2 + nodes + k, 0));
+    lit.sheet_room = std::numeric_limits<U>::max();
+    for (U k = 0; k < nodes && k < kMostNodes; ++k) {
+      const U own = use(port, 2 + nodes + k, 0);
+      lit.sheet_shares[k][0] = e.address(use(port, 2 + k, 0)), lit.sheet_shares[k][1] = e.address(own), lit.sheet_room = U(std::min<Bytes>(lit.sheet_room, bytes_of(own) / 8));
+    }
   }
   std::vector<Bytes> words(head_words(*c.nodes.front()));
   if (const U fronts = in.size() > Front ? U(in[Front].size()) : 0) {
@@ -505,11 +512,7 @@ void register_lit_kind(Registry& r) {
   entries.name = "entries", entries.kind = gpu::SlotKind::Bytes, entries.record_bytes = 16, entries.defined_by = "heads";
   looks = entries, looks.name = "looks";
   require(r.add_form({.id = kThroughForm, .components = {heads, entries, looks}, .rounding = "", .lies_as_inputs = true}, &error));
-  Component places, told;
-  places.name = "places", places.kind = gpu::SlotKind::Bytes, places.record_bytes = 32;
-  require(r.add_form({.id = kLightPlacesForm, .components = {places}, .rounding = ""}, &error));
-  told.name = "shares", told.kind = gpu::SlotKind::Bytes, told.record_bytes = 8;
-  require(r.add_form({.id = kPlacedLightForm, .components = {told}, .rounding = "", .lies_as_inputs = true}, &error));
+  ensure_place_forms(r);
   others.record_bytes = kMirrorBytes;
   first.defined_by = "", a.defined_by = others.defined_by = "light";
   a.name = "near", a.format = gpu::Format::R16Float;

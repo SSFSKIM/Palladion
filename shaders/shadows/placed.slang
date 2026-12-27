@@ -38,9 +38,10 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
     o.at = p.at, o.flat = o.normal = normalOf(p.normal);
     const float3 large = max(abs(p.at), abs(f->camera.origin));
     o.off = kBits * max(large.x, max(large.y, large.z));
-    o.lift = o.normal * (p.clear + o.off);
+    const bool wide = any(p.sides != 0u);
+    o.lift = o.normal * ((wide ? 0.0 : asfloat(p.clear)) + o.off);
     o.both = true;
-    if (any(p.sides != 0u)) unpackSides(o.normal, p.sides, o.across, o.down);
+    if (wide) unpackSides(o.normal, p.sides, o.across, o.down);
 #ifdef MOVES
     uint4* moves = (uint4*)(uint64_t(f) + uint64_t(f->moves));
     o.only = kMoments;
@@ -113,7 +114,7 @@ uint shareOf(float2 v) { return v.x > 0.0 ? uint(saturate(v.y / v.x) * 65535.0 +
 void csPlaced(uint3 id : SV_DispatchThreadID) {
     const uint i = id.x + 64u * kPlaceRow * id.y;
     if (i == 0u) gPlaced.list[4] = gPlaced.room, gPlaced.list[5] = gPlaced.places->count;
-    if (i >= min(gPlaced.places->count, gPlaced.room)) return;
+    if (i >= min(min(gPlaced.places->count, gPlaced.places->room), gPlaced.room)) return;
     ShadowFrame* f = gPlaced.frame;
     const LightPlace place = placeList(gPlaced.places)[i];
     if (place.whose == kNotAsked) {
@@ -129,7 +130,7 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
         bool some = false, less = false;
         float narrow = 1e30;
         for (uint k = 0; k < few; ++k) {
-            const float3 v = asked(f, j, s, placeMoment(place), k, few, i);
+            const float3 v = asked(f, j, s, placeMoment(place), k, few, place.clear);
             all += v.xy;
             if (v.z > 0.0) narrow = min(narrow, v.z);
             some = some || v.y > 0.0, less = less || v.y < v.x;
@@ -166,7 +167,7 @@ void csMany(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
         side = sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
         const uint many = manyRays(), moment = placeMoment(place);
         for (uint k = 0; k < many / 64u; ++k) {
-            const float3 v = asked(f, j, s, moment, thread + 64u * k, many, moment < kMoments ? i : ~0u);
+            const float3 v = asked(f, j, s, moment, thread + 64u * k, many, moment < kMoments ? place.clear : ~0u);
             part += v.xy;
             if (v.z > 0.0) narrow = min(narrow, v.z);
         }

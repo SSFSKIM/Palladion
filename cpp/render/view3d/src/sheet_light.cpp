@@ -4,6 +4,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 #include "lit_step.h"
 #include "palladion/render/regions/context.h"
@@ -25,12 +26,13 @@ enum : U { Values, Row, Said, Report };  // own slots
 enum : U { Clear, Paper, Say };         // passes
 enum : U { UValues, URow, UPlaces, UPaper, USaid, UShares };
 constexpr A kSaid = 8;
+constexpr U kMoments = CardPictures::kMoments;
 struct Frame {
-  float env[4], eye[4];
+  float env[4], eye[kMoments][4];
 };
 struct Push {
   A frame, places, to, said;
-  U room, pad = 0;
+  U room, held;
 };
 static_assert(sizeof(Push) == shaders::push::sheet_light::g::size);
 
@@ -39,7 +41,7 @@ const FrameData& view_of(const void* frame) {
   if (!view) throw std::invalid_argument("sheet_light: the frame context holds no view");
   return *view;
 }
-A room_of(const SizeContext& c) { return (std::max<A>(c.learned[0].value_or(c.nodes[0]->params[PExpected].u), 1) + 63) / 64 * 64; }
+A lamps_bytes(const FrameData& f) { return (lit_step::bytes(f) + 15) / 16 * 16; }  // of a moment
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, args = gpu::kStageIndirect;
@@ -56,13 +58,16 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
 }
 Sizes sizes(const SizeContext& c) {
   Sizes s;
-  s.slots = {lit_step::bytes(view_of(c.frame)), sizeof(Frame) + lit_step::kLitWords * sizeof(A), kSaid, kSaid};
+  s.slots = {kMoments * lamps_bytes(view_of(c.frame)), sizeof(Frame) + kMoments * lit_step::kLitWords * sizeof(A), kSaid, kSaid};
   return s;
 }
 void upload(const CpuContext& c) {
   const FrameData& f = view_of(c.frame);
   const U light = c.nodes[0]->params[PLight].u;
-  lit_step::put(f, light, light, f.width, c.stream[Values].data());
+  for (U m = 0; m < kMoments; ++m) {
+    const U then = (2 * m + 1) * f.view3d.steps3d / (2 * kMoments);  // as rays::moment_step has it: where the rays of that moment find the lamp
+    lit_step::put(f, then, light, f.width, c.stream[Values].data() + m * lamps_bytes(f), then);
+  }
 }
 void record(RecordContext& c) {
   if (c.template_index == Clear) return void(c.list.fill(c.pass, 0, kSaid, 0));
@@ -75,21 +80,28 @@ void record(RecordContext& c) {
   const Node& n = *c.nodes[0];
   const auto address = [&](U use) { return e->address(c.uses[use][0]); };
   const U light = n.params[PLight].u;
-  const auto& cameras = f.source->view->steps;
-  const SurfaceCamera eye = surface_camera(cameras[std::min<std::size_t>(light, cameras.size() - 1)], f.width, f.height);
   Frame to{};
   std::copy_n(f.view3d.steps.at(light).env, 3, to.env);
-  std::copy_n(eye.perspective != 0 ? eye.origin : eye.ahead, 3, to.eye), to.eye[3] = eye.perspective;
-  if (eye.perspective == 0) {
-    const float size = std::hypot(to.eye[0], to.eye[1], to.eye[2]);
-    for (int a = 0; a < 3; ++a) to.eye[a] /= size;
+  for (U m = 0; m < kMoments; ++m) {
+    auto& eye = to.eye[m];
+    std::ranges::copy(f.pictures.at(0)->thens.at(m).eye, eye);  // each card's are the same
+    if (eye[3] != 0) continue;
+    const float size = std::hypot(eye[0], eye[1], eye[2]);
+    for (int a = 0; a < 3; ++a) eye[a] /= size;
   }
+  const U room = U(c.sizes.output_bytes[0][0] / 16);
+  U held = room;  // that have shares too
   std::vector<A> shares;
-  for (U k = 0; k < n.inputs[Shares].size(); ++k) shares.push_back(address(UShares + k));
-  const std::vector<A> lit = lit_step::head_of_places(f, address(UValues), shares);
+  for (U k = 0; k < n.inputs[Shares].size(); ++k) {
+    shares.push_back(address(UShares + k));
+    held = U(std::min<A>(held, c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.uses[UShares + k][0]].slot].bytes / 8));
+  }
   std::memcpy(row.bytes.data(), &to, sizeof to);
-  std::memcpy(row.bytes.data() + sizeof to, lit.data(), lit.size() * sizeof(A));
-  const Push p{row.address, address(UPlaces), address(UPaper), address(USaid), U(c.sizes.output_bytes[0][0] / 16)};
+  for (U m = 0; m < kMoments; ++m) {
+    const std::vector<A> lit = lit_step::head_of_places(f, address(UValues) + m * lamps_bytes(f), shares);
+    std::memcpy(row.bytes.data() + sizeof to + m * lit.size() * sizeof(A), lit.data(), lit.size() * sizeof(A));
+  }
+  const Push p{row.address, address(UPlaces), address(UPaper), address(USaid), room, held};
   e->dispatchIndirect(c.pipelines[0], &p, sizeof p, c.uses[UPlaces][0], 0);
   e->end();
 }
@@ -103,12 +115,26 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
+std::uint64_t room_for_places(const SizeContext& c, std::uint64_t expected) {
+  const A room = (std::max<A>({c.learned[0].value_or(0), expected, 1}) + 63) / 64 * 64;
+  return c.demanded(0) ? room : std::min<A>(room, kMostAsked);  // what is learned has some to spare, which is no frame's own need
+}
+
 NodeRef add_sheet_paper(GraphBuilder& b, const scene::FrameDescription& d, NodeRef places, std::span<const NodeRef> shares, U light, U expected) {
   std::vector<Input> arrives;
   for (const NodeRef n : shares) arrives.push_back(Input::of(n));
   return b.add(kSheetPaper, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(light), Value::u32(expected)}, {{Input::of(places)}, std::move(arrives)});
 }
 
+void ensure_place_forms(Registry& r) {
+  std::string error;
+  for (const auto& [id, component, bytes, lies] : {std::tuple{kLightPlacesForm, "places", 32u, false}, {kPlacedLightForm, "shares", 8u, true}, {kSheetPaperForm, "sent", 16u, true}}) {
+    if (r.form(id)) continue;
+    Component one;
+    one.name = component, one.kind = gpu::SlotKind::Bytes, one.record_bytes = bytes;
+    if (!r.add_form({.id = id, .components = {one}, .rounding = "", .lies_as_inputs = lies}, &error)) throw std::logic_error("ensure_place_forms: " + error);
+  }
+}
 void register_sheet_paper(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_sheet_paper: " + error); };
@@ -127,9 +153,7 @@ void register_sheet_paper(Registry& r) {
   k.output = fixed({Domain::Data, Structure::Records, Coverage::None, {}});
   k.reuse = Reuse::Frame;  // read by the places' own numbers
   require(r.add_kind(std::move(k), &error));
-  Component sent;
-  sent.name = "sent", sent.kind = gpu::SlotKind::Bytes, sent.record_bytes = 16;
-  require(r.add_form({.id = kSheetPaperForm, .components = {sent}, .rounding = "", .lies_as_inputs = true}, &error));
+  ensure_place_forms(r);
   Implementation i;
   i.kind = kSheetPaper;
   i.id = "lamps";
@@ -139,7 +163,7 @@ void register_sheet_paper(Registry& r) {
   x.modules = {shaders::sheet_light()};
   x.pipelines = {gpu::ComputePipelineDesc{x.modules[0], "csPaper", "sheet_light.csPaper"}};
   x.plan = plan, x.sizes = sizes, x.cpu = upload, x.record = record, x.judge = judge;
-  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{16 * room_of(c)}}; };
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{16 * room_for_places(c, c.nodes[0]->params[PExpected].u)}}; };
   require(r.add_implementation(std::move(i), &error));
   require(r.prefer(kSheetPaper, gpu::DeviceClass::VulkanCore, {"lamps"}, &error));
 }

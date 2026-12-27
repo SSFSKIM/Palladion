@@ -46,8 +46,8 @@ SheetSpot sheetSpot(Sheet s, LightPlaces* pixels, uint2 p) {
     const uint2 tile = p / kSheetTile;
     o.t = (float2(p % kSheetTile) + .5) / float(kSheetTile), o.own = false;
     o.place = uint4(s.place(tile), s.place(tile + uint2(1, 0)), s.place(tile + uint2(0, 1)), s.place(tile + 1u));
-    const SheetTile asks = sheetTiles(pixels, sheetRoom(pixels))[s.tile(tile)];
-    const uint lane = sheetLane(p);
+    const SheetTile asks = sheetTiles(pixels)[s.tile(tile)];
+    const uint lane = asks.lane(p);
     if (sheetAsks(asks, lane)) o.place = asks.first + sheetRank(asks, lane), o.own = true;
     return o;
 }

@@ -104,6 +104,10 @@ struct CardPictures {
   std::vector<std::uint32_t> words;         // the places, one after another
   std::shared_ptr<const coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
   std::size_t products() const { return layers.names.size() + (drawn ? drawn->cards().size() : 0); }
+  // Of the nodes that make them, as the frame's list of pictures has them: a kept part each, and one for all drawn cards of a sort.
+  std::size_t makers() const { return layers.names.size() + (drawn ? drawn->makers().size() : 0); }
+  // Where each lies, by its number. `at`: a maker's product.
+  std::vector<std::uint64_t> addresses(const std::function<std::uint64_t(std::size_t maker)>& at) const;
   coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;  // that they are parts of
   std::uint64_t tiles = 0;                  // of all that is shown

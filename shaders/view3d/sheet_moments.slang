@@ -2,8 +2,9 @@
 // with a layer of groups for each moment.
 //
 //   csSweptCells   a group 8 x 8 tiles: the corners of those that the sheet's picture may show in about that moment
-//   csSweptPixels  a group a tile, once the light at those has been made into what paper sends: of the tiles that they can't answer
-//                  for the pixels that show the sheet then, each for itself
+//   csSweptAsks    a group a tile, once the light at those has been made into what paper sends: which pixels ask for themselves, of the tiles
+//                  that they can't answer for those that show the sheet then
+//   csSweptPixels  their places
 //
 // No view has the cards, so nothing says here what hides them.
 import palladion.gpu.push;
@@ -28,7 +29,7 @@ struct SweptPush {
     [MayBeNullIn("csSweptCells")] uint4* light;  // of the cells: paperRecord's
     uint sheet;
     uint card;           // in the scene
-    uint room;           // of the pixels' places
+    uint room;
     uint pad;
 };
 [[vk::push_constant]] ConstantBuffer<SweptPush> g;
@@ -38,12 +39,14 @@ bool someAt(SweptSheet s, uint2 tile) {
     const uint word = cardTile(g.products, (uint4*)(wordsOf(g.frame) + s.table), tile).word;
     return (word & 7u) != LAYER_EMPTY;
 }
-// Whether its picture has anything over the pixels from `lo` to `hi` between the moments before and after.
+// Whether its picture has anything over the pixels from `lo` to `hi` between the moments before and after; the first and the last answer for
+// the shutter's ends too.
 bool mayShow(SweptSheet s, uint moment, float2 lo, float2 hi) {
     float2 from = 1e30, to = -1e30;
     const uint first = max(moment, 1u) - 1u, last = min(moment + 1u, kSheetMoments - 1u);
-    [loop] for (uint m = first; m <= last; ++m) {
-        const SheetThen then = thenOf(s, m);
+    const uint ends = moment == 0u || moment == kSheetMoments - 1u ? last + 1u : last;
+    [loop] for (uint m = first; m <= ends; ++m) {
+        const SheetThen then = m <= last ? thenOf(s, m) : thenOf(s, moment).before(thenOf(s, moment == 0u ? 1u : moment - 1u));
         [ForceUnroll] for (uint c = 0; c < 4u; ++c) {
             const float2 at = then.cell(float2((c & 1u) != 0u ? hi.x : lo.x, (c & 2u) != 0u ? hi.y : lo.y));
             from = min(from, at), to = max(to, at);
@@ -58,7 +61,7 @@ bool mayShow(SweptSheet s, uint moment, float2 lo, float2 hi) {
         if (someAt(s, begin + uint2(k % n.x, k / n.x))) return true;
     return false;
 }
-LightPlace placeAt(SweptSheet s, uint moment, float2 px, float wide) {
+LightPlace placeAt(SweptSheet s, uint moment, float2 px, float wide, uint2 own) {
     LightPlace o = {};
     float3 normal, dx, dy;
     o.whose = kNotAsked;
@@ -66,6 +69,7 @@ LightPlace placeAt(SweptSheet s, uint moment, float2 px, float wide) {
     o.whose = ofSheet(g.frame->draws + g.card, moment);
     o.normal = octahedral(normal, 16);
     o.sides = packSides(fromOctahedral(o.normal, 16), dx * wide, dy * wide);
+    if (any(o.sides != 0u)) o.clear = placeTurn(own, g.card, moment);
     return o;
 }
 
@@ -80,7 +84,7 @@ void csSweptCells(uint3 id : SV_DispatchThreadID) {
     // Each of the four tiles about a corner writes the same.
     [loop] for (uint c = 0; c < 4u; ++c) {
         const uint2 corner = tile + uint2(c & 1u, c >> 1u);
-        placeList(g.cells)[s.place(corner, id.z)] = placeAt(s, id.z, float2(kSheetTile * corner), float(kSheetTile));
+        placeList(g.cells)[s.place(corner, id.z)] = placeAt(s, id.z, float2(kSheetTile * corner), float(kSheetTile), corner);
     }
 }
 
@@ -116,32 +120,32 @@ bool cantAnswer(SweptSheet s, uint2 tile, uint moment) {
     return goesThrough(sides);
 }
 groupshared uint groupShown[2];
-groupshared uint groupFirst;
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csSweptPixels(uint3 group : SV_GroupID, uint3 at : SV_GroupThreadID) {
+void csSweptAsks(uint3 group : SV_GroupID, uint3 at : SV_GroupThreadID) {
     const SweptSheet s = sheetsOf(g.frame)[g.sheet];
     const uint2 tile = s.from() + group.xy, p = kSheetTile * tile + at.xy;
     const uint lane = sheetLane(p);
     if (lane < 2u) groupShown[lane] = 0u;
-    if (lane == 2u) groupFirst = ~0u;
     GroupMemoryBarrierWithGroupSync();
     if (mayShow(s, group.z, float2(p), float2(p))) InterlockedOr(groupShown[lane >> 5], 1u << (lane & 31u));
     GroupMemoryBarrierWithGroupSync();
-    SheetTile o = { uint2(groupShown[0], groupShown[1]), 0u, 0u };
-    if (lane == 0u && any(o.bits != 0u) && cantAnswer(s, tile, group.z)) {
-        const uint n = countbits(o.bits.x) + countbits(o.bits.y);
-        uint first;
-        InterlockedAdd(g.pixels->count, n, first);
-        if (first + n <= g.room) {  // or the frame is drawn again
-            const uint last = first + n - 1u;
-            InterlockedMax(g.pixels->groups.x, min(last / 64u, kPlaceRow - 1u) + 1u);
-            InterlockedMax(g.pixels->groups.y, last / (64u * kPlaceRow) + 1u);
-            InterlockedMax(g.pixels->groups.z, 1u);
-            o.first = groupFirst = first;
-            sheetTiles(g.pixels, g.room)[s.tile(tile, group.z)] = o;
-        }
+    const uint2 shown = uint2(groupShown[0], groupShown[1]);
+    if (lane == 0u && any(shown != 0u) && cantAnswer(s, tile, group.z)) sheetAsk(g.pixels, s.tile(tile, group.z), shown);
+}
+groupshared SheetTile groupTile;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csSweptPixels(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+    const SweptSheet s = sheetsOf(g.frame)[g.sheet];
+    const uint2 tile = s.from() + group.xy, p = kSheetTile * tile + uint2(lane & 7u, lane >> 3);
+    if (lane == 0u) {
+        SheetTile* to = sheetTiles(g.pixels) + s.tile(tile, group.z);
+        groupTile = *to;
+        if (any(groupTile.bits != 0u)) groupTile = takePlaces(g.pixels, groupTile), *to = groupTile;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (groupFirst != ~0u && sheetAsks(o, lane)) placeList(g.pixels)[groupFirst + sheetRank(o, lane)] = placeAt(s, group.z, float2(p) + .5, 1.0);
+    const float wide = float(1u << groupTile.level);
+    const uint n = sheetTaken(g.pixels, groupTile, lane);
+    if (n != ~0u) placeList(g.pixels)[n] = placeAt(s, group.z, float2(p) + .5 * wide, wide, p);
 }

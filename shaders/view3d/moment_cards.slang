@@ -83,7 +83,7 @@ struct Cards {
     uint2 size;     // of the picture
     uint count, words;
     float2 range;   // draw_code.slang's, of the two views
-    uint leaningCount, pad;
+    uint leaningCount, lightRoom;  // the second: records of `pixelLight`
     // Of a frame some of whose cards stand in the scene's light, or null: a SweptSheet for each card; the light at the corners of their
     // tiles, paperRecord's; the places of the pixels that ask for themselves, with the table that says which; and the light at those.
     uint64_t sheets;
@@ -308,7 +308,6 @@ struct CardsLit {
 // corners of its tile. A pixel that shows the sheet between two moments and at neither of them has the corners' too.
 PaperLight sheetLight(Cards* cards, SweptSheet s, uint2 pixel, float t) {
     const uint2 tile = pixel / kSheetTile;
-    const uint lane = sheetLane(pixel);
     PaperLight sum = PaperLight();
     if (!s.within(tile)) return sum;
     const float at = clamp(t * float(kSheetMoments) - 0.5, 0.0, float(kSheetMoments - 1u));
@@ -319,9 +318,11 @@ PaperLight sheetLight(Cards* cards, SweptSheet s, uint2 pixel, float t) {
         const float share = k == 0u ? 1.0 - f : f;
         if (share == 0.0) continue;
         const uint m = before + k;
-        const SheetTile asks = sheetTiles(cards->pixelPlaces, sheetRoom(cards->pixelPlaces))[s.tile(tile, m)];
+        const SheetTile asks = sheetTiles(cards->pixelPlaces)[s.tile(tile, m)];
+        const uint lane = asks.lane(pixel);
         if (sheetAsks(asks, lane)) {
-            sum.add(cards->pixelLight[asks.first + sheetRank(asks, lane)], share);
+            const uint n = asks.first + sheetRank(asks, lane);
+            if (n < cards->lightRoom) sum.add(cards->pixelLight[n], share);  // else the frame is drawn again
             continue;
         }
         const float weight = any(asks.bits != 0u) ? 1e-3 * share : share;
