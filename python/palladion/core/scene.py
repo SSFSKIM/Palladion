@@ -464,11 +464,13 @@ class Scene:
         camera = None if self.default_camera is None else self.default_camera(own)
         if camera is not None:
             own = [*own, (camera, 0)]
-        given, mirrored = (self._when(), self.light, self.film_light, self.clean), self.reflections
-        lamps = lighting.default_lamps(own, self.fill_light, *given, mirrored, self.background, self.default_lights)
+        when, mirrored = self._when(), self.reflections
+        lamps = lighting.default_lamps(own, self.fill_light, when, self.light, self.film_light, self.clean, mirrored, self.background, self.default_lights)
         for space, nodes in rooms:
+            # A stage's own lamps are its light, the sun of a sky among them: the light that the scene is named is for one that has none.
+            named = None if any(isinstance(n, N.Light) and n.light_kind in lighting.LAMPS for n, _ in nodes) else self.light
             its = mirrored.copy() if isinstance(mirrored, N.Node) else mirrored
-            for lamp in lighting.default_lamps(nodes, self.fill_light, *given, its, self.background, self.default_lights):
+            for lamp in lighting.default_lamps(nodes, self.fill_light, when, named, self.film_light, self.clean, its, self.background, self.default_lights):
                 lamp._stands_on = space  # a node of its own, `_emit` puts it there
                 lamps.append(lamp)
         return lamps if camera is None else [camera, *lamps]

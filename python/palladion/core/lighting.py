@@ -114,6 +114,9 @@ def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
     return None
 
 
+LAMPS = frozenset((fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball))  # what light comes from, and not from all round
+
+
 def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, frames=None, named: str | None = None,
                   film: str | None = None, clean: bool = False, reflections=True, background=(0.0, 0.0, 0.0),
                   any_lamps: bool = True) -> list[N.Node]:
@@ -139,11 +142,10 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
     stated = {n.light_kind for n, _ in order if isinstance(n, N.Light)}
     if not any_lamps:
         return mirrored()
-    lamps = {fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball}
     if named is not None or not stated:
         figure = any(n.KIND == fb.NodeKind.Rig for n, _ in order)
         what = default_light.SETS[named or film or ("clean" if clean else default_light.WITH_A_FIGURE if figure else default_light.DEFAULT)]
-        out = default_light.lamps(order, what, frames, around=not stated - lamps)
+        out = default_light.lamps(order, what, frames, around=not stated - LAMPS)
         out += mirrored(what)
         if fill is None:
             return out
@@ -151,7 +153,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
             if n.light_kind == fb.LightKind.Fill:
                 n.illuminance = n.illuminance * fill
         return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
-    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - lamps or (lit := first_lit(order)) is None:
+    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - LAMPS or (lit := first_lit(order)) is None:
         return mirrored()
     automatic = N.Light(kind="fill", key=KEY + "fill")
     if fill is not None:
