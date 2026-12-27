@@ -27,6 +27,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from . import plain_reads
 from . import stepping as _stepping
 from .stepping import CALL, TRACING
+from .together import noted
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -729,6 +730,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
                 vars(real)["_follows"] = (*vars(real).get("_follows", ()), *notes)
             else:
                 item._notes[id(real.node)] = notes
+                noted(real.node, notes)
     item = _found(item, h, name, (), {}, of=("look" if prop in _PAINT or isinstance(n, Part) else "place" for _, n, prop, *_ in sets))
     return item if joins is None else Regrouped(item if sets else None, h, joins, _named(now, names, of, joins))
 
