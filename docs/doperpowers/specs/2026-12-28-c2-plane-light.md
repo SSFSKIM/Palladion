@@ -46,6 +46,13 @@ No word is new.
 - *Two sides.* A plan is lit on the side that its layout's eye sees: a ceiling from below, a door on its front until it has opened past its edge, and then on its back.
 - *Where another layer's thing falls on what has shadows within its own drawing,* the picture of the thing alone counts there and not its round limbs, which would take over the other shadows' reach.
 
+## Where the light of a whole scene joins
+
+A lamp over a whole layered scene (`scene.set_light(lamp, ...)`, `C4`) lights drawings that nobody called `set_light` on. They take these shadows by the same records, for nothing about a caster is of who receives it: one Form of its plane for each lamp, one row of blurred pictures.
+
+- *Whole:* a drawing without a light of its own is given one as the compile begins, a FormPaint over its own colours whose form is the plane it is on, with the scene's casters in `Lit.named`; `light/depth.py` does the rest. The spread of its stops and how much a near one takes more are the word's to say.
+- *As a pass over a layer's finished picture* (text, images, whole groups): the question "how much of this lamp reaches this place" is `lamp_in` and `caster_of` for a node whose form is the plane `z = 0`, then `onSheet` and the sheet's read (`ground.h`, `FormReader.sheet`), which need a place, a way and the casters' table. What is missing is that table written for a layer instead of for a draw.
+
 ## What it costs
 
 PENDING

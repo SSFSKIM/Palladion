@@ -56,11 +56,15 @@ def lie(nodes: list, compiler) -> None:
     """As a compile begins: what lies on a plane of the world is level there, unless its author said another form."""
     from palladion.mobject import planes, world
 
-    laid: dict = {}
+    laid, stands = {}, {}  # by the nodes: what lies there, and all that has a place in the world, by what gave it that
     if world.in_use():
         for h in world._handles(compiler):
-            if (said := planes.of(h)) is not None and said.flat and "_stands" in vars(h):
-                laid |= {id(m.node): h for m in h.get_family() if m.node is not None}
+            if vars(h).get("_stands") is None or not isinstance(h._stands, world.Standing):
+                continue
+            its = {id(m.node): h for m in h.get_family() if m.node is not None}
+            stands |= its
+            if (said := planes.of(h)) is not None and said.flat:
+                laid |= its
     for node in nodes:
         lit, h = node.lit, laid.get(id(node))
         by = lit.form if isinstance(lit.form, OnPlane) else None
@@ -68,19 +72,22 @@ def lie(nodes: list, compiler) -> None:
             if by is not None:
                 raise SceneInvalid(f"{_paint._named(node)} is lit as {_said(by.ground)}, and doesn't lie on it: lay it there, `floor.lay_on(ground)`, or say no form= for "
                                    "what stands", node.site)
+            if type(lit.form) is Flat and lit.named and not lit.stuffed and id(node) in stands and any(
+                    stands.get(id(m.node), stands[id(node)]) is not stands[id(node)] for some in lit.named for m in some):
+                node.lit = replace(lit, **_plain())
             continue
         if by is not None and not _is(h, by.ground):
             raise SceneInvalid(f"{_paint._named(node)} is lit as {_said(by.ground)}, and lies on another plane: leave form= out, and it is lit where it lies", node.site)
         if by is None and (lit.form is not None and (type(lit.form) is not Flat or is_expr(lit.form.height) or lit.form.height)):
             continue
-        plain = {} if lit.stuffed else dict(stuff=_laid(), grain=0.0, brush=0.0, torn=0.0)
-        node.lit = replace(lit, form=by or OnPlane(), **plain)
+        node.lit = replace(lit, form=by or OnPlane(), **({} if lit.stuffed else _plain()))
 
 
-def _laid():
+def _plain() -> dict:
+    """The stuff of what is level in a space: marks are laid as we look at a picture, and would tear a soft shadow to blocks."""
     from . import _LAID
 
-    return _LAID
+    return dict(stuff=_LAID, grain=0.0, brush=0.0, torn=0.0)
 
 
 def _said(ground) -> str:
