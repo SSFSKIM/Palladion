@@ -361,6 +361,13 @@ struct PaintPrep {
     EvaluatedPaint::FormLight light;
     double strength = 1, power = 1;
   };
+  struct Sheet {
+    std::uint32_t node = 0, from = 0, to = 0;
+    std::int32_t common = -1;
+    bool apart = false;
+    std::vector<std::uint32_t> layers;  // as a LightPrep's
+  };
+  std::optional<Sheet> stands;
   /// What shades a FormPaint, but for its user.
   struct CasterPrep {
     std::uint32_t node = 0, form = 0xFFFFFFFFu;  // 0xFFFFFFFF: that of its fill as it is drawn
@@ -370,7 +377,14 @@ struct PaintPrep {
     bool apart = false, placed = false;  // as a LightPrep's, and as below
     std::vector<std::uint32_t> layers;   // as a LightPrep's
     bool filled = false;                 // its fill's opacity counts
-    bool lies = false;                   // on `ground`
+    bool lies = false;                   // on `ground`; a picture's, over each place
+    std::shared_ptr<const PaintPrep> picture;  // in place of a form, a SoftPicture of `node`
+    std::optional<Sheet> stands;
+    std::vector<std::shared_ptr<const PaintPrep>> softer;
+    bool shadow = false;
+    double height = 0, far = 0;
+    bool inverse = false;
+    std::uint32_t lamp = 0xFFFFFFFFu;    // 0xFFFFFFFF: every one
   };
   std::vector<CasterPrep> casters;
   std::shared_ptr<const Ground> ground;  // where one of them lies on it
@@ -865,12 +879,17 @@ struct NodePrep : SourcePrep {
   bool uses_paint() const {
     return !shader_values.empty() || shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
-  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
+  /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it and the pictures
+  /// that shade it too.
   template <class F>
   void each_paint(F&& f) const {
     const auto of = [&](const PaintPrep& use) {
       f(use);
       if (use.base) f(*use.base);
+      for (const PaintPrep::CasterPrep& c : use.casters) {
+        if (c.picture) f(*c.picture);
+        for (const auto& by : c.softer) f(*by);
+      }
     };
     if (fill_paint) of(*fill_paint);
     if (stroke_paint) of(*stroke_paint);
@@ -1030,6 +1049,11 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
         for (std::int32_t m = std::int32_t(from); m != (prep.apart ? -1 : prep.common); m = nodes[std::size_t(m)].parent) place(std::uint32_t(m));
       for (const std::uint32_t l : prep.layers) values(l, Ids(stands));
     };
+    const auto sheet = [&](const PaintPrep::Sheet& s) {
+      points(s.node);
+      lies(s.node, s);
+    };
+    if (use.stands) sheet(*use.stands);
     values(use.node, Ids(kFormPaintProps)), values(use.form, Ids(kFormProps)), points(use.form);
     for (const PaintPrep::LightPrep& l : use.lights) {
       values(l.node, Ids(kLightProps)), values(l.lamp, Ids(kLampProps));
@@ -1040,8 +1064,15 @@ void each_taken(const std::vector<NodePrep>& nodes, std::uint32_t user, const Pa
       constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity, S::PropertyId::Brightness};
       constexpr S::PropertyId choice[] = {S::PropertyId::Choice};
       lies(c.node, c);
+      if (c.common == std::int32_t(c.node)) place(c.node);
       for (std::int32_t m = std::int32_t(c.node); m != c.common && !c.placed; m = nodes[std::size_t(m)].parent) values(std::uint32_t(m), Ids(fades));
       values(c.node, Ids(choice));
+      if (c.stands) sheet(*c.stands);
+      if (c.picture) {
+        each_taken(nodes, user, *c.picture, values, points, place);
+        for (const auto& by : c.softer) each_taken(nodes, user, *by, values, points, place);
+        continue;
+      }
       if (c.lies) points(use.ground->form);
       if (c.pieces) points(c.form);
       else nodes[c.node].any_source([&](const SourcePrep& s) {
@@ -1590,11 +1621,11 @@ struct SceneEvaluator::Impl {
     std::array<double, 3> at;
     double unit = 1;
   };
-  /// How `caster`'s space lies in that of `part`, under `common` as a lamp_in's: its map, and how high its origin stands over it.
-  /// NaN as there.
+  /// How `caster`'s space lies in that of `part`, under `common` as a lamp_in's: its map, and how high its origin stands over it;
+  /// and what a unit of the space that it stands in, its parent's, is there. NaN as there.
   struct CasterIn {
     std::array<double, 6> place{};
-    double height = 0;
+    double height = 0, unit = 1;
   };
   CasterIn caster_in(std::uint32_t caster, std::uint32_t part, std::optional<std::int32_t> common, const StepScene& scene) const;
   /// The two under `common`, or, without one, each as `lying` has it.

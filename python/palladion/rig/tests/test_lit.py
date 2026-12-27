@@ -178,6 +178,22 @@ def test_a_feature_has_the_form_of_all_the_head_that_it_moves_on() -> None:
     assert min(features) > .9 * min(own)
 
 
+def test_less_light_reaches_the_inside_of_a_mouth() -> None:
+    head = face()
+    head["teeth"].set_light(share=.9)
+    head.set_light(P.Lamp((2, 2)), share=.5)
+    with pytest.raises(NotImplementedError, match="is a place, and nothing is drawn by it"):
+        head["mouth"].set_light(share=.2)
+    scene = P.Scene()
+    scene.add(head)
+
+    def gains() -> list:
+        return [next(c for c in head[name].node.fill_paint.node.children if isinstance(c, N.FormLight)).gain for name in ("left eye white", "mouth inside", "tongue", "teeth")]
+
+    white, *mouth = as_written(gains, scene=scene)
+    assert np.allclose(np.array(mouth) / white, (.4, .5, .9))
+
+
 def test_a_mark_moved_after_the_light_moves_the_net() -> None:
     square = lambda at: P.Square(1, color=P.BLUE, fill_opacity=1).shift(at)  # noqa: E731
     d = Drawings({"a": square(P.ORIGIN), "b": square(P.RIGHT)}, marks={"a": {"l": (-.5, 0), "r": (.5, 0)}, "b": {"l": (.5, 0), "r": (1.8, .2)}})
@@ -508,3 +524,75 @@ def test_a_hand_of_several_drawings_lies_where_its_joint_was_drawn_and_only_the_
     assert all(o.by is r and np.allclose(o.points.mean(0), (.4, .2), atol=.02) for o in on.values())
     assert on["open"].turns[0][0] == on["fist"].turns[0][0] and on["open"].turns != on["fist"].turns
     assert _shaded(r.set_light(P.Lamp((3, 3)))) == [{"coat": {"open", "fist"}, "open": set(), "fist": set()}]
+
+
+def test_a_head_turns_in_the_light_whichever_of_its_drawings_shows() -> None:
+    from palladion.rig.form import rotation
+
+    from .test_turnaround import view
+
+    way = 1.3 * np.array([.6, .3, .742]) / np.linalg.norm([.6, .3, .742])  # as long as the light is strong
+    h = P.Head(*(view(a) for a in (0, .8)))
+    frame = lambda yaw, pitch: (lambda r: np.vstack([r, np.cross(*r)]))(np.array(rotation(yaw, pitch)))  # noqa: E731
+    level = lambda v, a: np.array([np.cos(a) * v[0] + np.sin(a) * v[1], np.cos(a) * v[1] - np.sin(a) * v[0], v[2]])  # noqa: E731
+    for turn, nod, tilt in ((.4, 0, 0), (.7, -.2, .3), (-.3, .1, 0)):
+        h.set(turn=turn, nod=nod, tilt=tilt)._settle()
+        want = frame(turn, nod).T @ level(way, tilt)  # as the head itself has it
+        for s in h._sides:
+            place, farther = s.view._lamp(("art", s.view._on_skin))(tuple(way * (s.way, 1, 1)), True)
+            own = frame(*s.view.form.view).T @ level(np.array(now([1.0 * v for v in place], "a lamp"), float), s.way * tilt)
+            assert farther == 1 and np.allclose(own * (s.way, 1, 1), want, atol=1e-6), (turn, s.at)
+
+
+@pytest.mark.parametrize("place", [(1.3, 1.15, 1.35), (-1.5, 1, 2.5), (.3, -2, 1.5)])
+def test_a_near_lamp_lights_two_views_of_a_head_alike_where_they_change(place) -> None:
+    """The way to it is measured from a drawing's plane, so without `view.FARTHER` they are .3 of the light apart."""
+    from .test_turnaround import view
+
+    h, face = P.Head(view(0), view(.8)), [(x, y) for y in (.6, .1, -.5) for x in (-.7, -.45, -.2, 0, .2, .45)]
+    h.set(turn=.4)._settle()
+    lights = []
+    for v in h.views[:2]:
+        own = np.array(now([1.0 * c for c in v._lamp(("art", v._on_skin))(place, False)[0]], "a lamp"), float)
+        p = np.array(v.form.at(v.form.lifted(face)))
+        n, way = np.c_[-v.form.slope(p), np.ones(len(p))], own - np.c_[p, np.zeros(len(p))]
+        lights.append((n * way).sum(1) / np.linalg.norm(n, axis=1) / np.linalg.norm(way, axis=1))
+    assert np.abs(lights[0] - lights[1]).max() < .16
+
+
+#: A head and its lamps, a near one and a far one, put into the scene in other ways, and how much larger than of the first the reach of the near lamp is in the head.
+PUT = {"as they are": (lambda s, h, near, far: s.add(near, far, h), 1), "all of it twice as large": (lambda s, h, near, far: s.add(P.Layer(near, far, h).scale(2, about_point=(0, 0, 0))), 1),
+       "all of it small, turned and moved": (lambda s, h, near, far: s.add(P.Layer(near, far, h).scale(.4).rotate(.7).shift((2, 1, 0))), 1),
+       "in two groups": (lambda s, h, near, far: s.add(P.Layer(P.Layer(near, far).scale(3, about_point=(0, 0, 0)), P.Layer(h).scale(3, about_point=(0, 0, 0)))), 1),
+       "the far one in a group of its own": (lambda s, h, near, far: s.add(near, P.Layer(far).scale(.3), h), 1),
+       "the head half as large": (lambda s, h, near, far: s.add(near, far, h.scale(.5, about_point=(0, 0, 0))), 2)}
+
+
+@pytest.mark.parametrize("put", PUT)
+def test_the_light_on_a_turned_head_is_the_same_however_large_it_and_its_lamps_are(put, pld_ir, tmp_path) -> None:  # noqa: F811
+    """A far lamp is as strong as its way is long, and a near one reaches as far as its own lengths say, in the scene or in a group that is scaled."""
+    from .test_turnaround import view
+
+    def own(put) -> list:
+        h, s, lamps = P.Head(view(0), view(.8), mirrored=False).set(turn=.35, nod=.1), P.Scene(fps=10), (P.Lamp((2, 1), front=1.5, reach=3), P.Lamp(direction=(.6, .3, .742)))
+        h.set_light(*lamps)
+        put(s, h, *lamps)
+        s.wait(.1)
+        (tmp_path / "s.wire").write_bytes(s.to_wire())
+        run = lambda *a: subprocess.run([pld_ir, *a], capture_output=True, text=True, check=True).stdout  # noqa: E731
+        run("build", str(tmp_path / "s.wire"), "-o", str(tmp_path / "s.pldn"))
+        nodes = json.loads(run("dump", str(tmp_path / "s.pldn")))["composition"]["nodes"]
+        frame = json.loads(run("evaluate", str(tmp_path / "s.pldn")).splitlines()[0])["nodes"]
+        number = lambda p, name: [float.fromhex(v) for v in p[name]]  # noqa: E731
+        them = [(n["kind"]["value"]["kind"], frame[str(n["id"])]["properties"]) for n in nodes if n["type_name"] == "FormLamp" and nodes[n["parent"]]["type_name"] == "Face"]
+        return [(kind, number(p, "translation"), *(number(p, "lamp_reach") if not kind else ())) for kind, p in them]
+
+    (add, larger), said = PUT[put], own(PUT["as they are"][0])
+    there = own(add)
+    assert len(there) == len(said) == 4
+    for (kind, a, *reach), (kind_, b, *reach_) in zip(there, said):
+        assert kind == kind_ and np.allclose(reach, larger * np.array(reach_))
+        if kind:
+            assert np.linalg.norm(a) == pytest.approx(1) and np.allclose(a, b, atol=1e-6)
+        else:
+            assert larger != 1 or np.allclose(a, b, atol=1e-6)

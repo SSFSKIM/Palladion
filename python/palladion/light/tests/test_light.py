@@ -9,10 +9,11 @@ import palladion as P
 from palladion import expr as X
 from palladion import light as module
 from palladion.core import nodes as N
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.expr import Expr
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
-from palladion.light import STUFFS, Stuff, _made
+from palladion.light import STUFFS, Stuff
 from palladion.light import form as F
 from palladion.mobject.frame import linear_of
 from palladion.rig.reads import as_it_begins
@@ -156,6 +157,12 @@ def test_no_mark_is_left_as_a_sliver(monkeypatch) -> None:
     assert bare[0] < 1e-4 < bare[1]  # and every place is of a mark: its very middle leads nowhere too
 
 
+def _made(node) -> None:
+    """The nodes of its light, with their marks, of a shape in no film."""
+    module._made(node)
+    module._brushed(next(c for c in node.children if isinstance(c, N.FormPaint)))
+
+
 def pictures(*roots, made: bool = True) -> list:
     """The pictures of brush marks that the light of what is lit has, one of each."""
     out = {}
@@ -249,6 +256,88 @@ def test_a_picture_of_marks_is_as_fine_as_the_film_shows_it() -> None:
     assert seen_as(still, lambda: small().set_light(P.Lamp((2, 2))).scale(4), light=False) == pytest.approx(4 * first, abs=2)
     assert seen_as(lambda s, h: s.play(v.animate.set_value(4)), lambda: small().scale(v.value)) == pytest.approx(4 * first, abs=2)
     assert 1400 <= seen_as(lambda s, h: s.play(h.animate.scale(100)), small) < 1600
+
+
+def close(s, h) -> None:
+    """The camera goes close within one play, and back."""
+    s.play(s.camera.frame.animate(rate_func=P.there_and_back).scale(.25))
+
+
+def by_a_value(s, h) -> None:
+    v = P.ValueTracker(1)
+    h.scale(v.value)
+    s.play(v.animate(rate_func=P.there_and_back).set_value(4))
+
+
+@pytest.mark.parametrize("play, larger", [
+    (close, 4),
+    (lambda s, h: s.play(h.animate(rate_func=P.there_and_back).scale(4)), 4),
+    (lambda s, h: (s.play(h.animate.scale(4)), s.play(h.animate.scale(.25))), 4),
+    (by_a_value, 4),
+    (lambda s, h: (h.scale(1 + 3 * X.sin(P.time())), s.wait(4)), 4),
+    (lambda s, h: (s.play(h.animate.scale(4)), s.play(h.animate.scale(.25)), close(s, h)), 4),  # neither is large in the other's time
+    (lambda s, h: (h.scale(2), close(s, h), s.play(h.animate.scale(.5))), 8),
+    (lambda s, h: (h.fix_in_frame(), s.add(P.Dot()), close(s, h)), 1),
+])
+def test_marks_are_as_fine_as_what_is_large_in_between_shows_them(play, larger, pld_ir) -> None:  # noqa: F811
+    small = lambda: P.Circle(.1, fill_opacity=1)  # noqa: E731
+    first = seen_as(lambda s, h: s.wait(1), small)
+    assert seen_as(play, small) == pytest.approx(larger * first, abs=3)
+
+
+def test_marks_are_as_fine_as_a_camera_that_follows_a_value_comes_near(pld_ir) -> None:  # noqa: F811
+    def play(s, h, value):
+        near = P.ValueTracker(1)
+        try:
+            s.camera.frame.set(height=8 / near.value)
+        except (TypeError, NotImplementedError) as e:  # a camera of before C4's goes by its own animations alone
+            pytest.skip(str(e))
+        s.play(near.animate(rate_func=value).set_value(4))
+
+    small = lambda: P.Circle(.1, fill_opacity=1)  # noqa: E731
+    first = seen_as(lambda s, h: s.wait(1), small)
+    for rate in (P.smooth, P.there_and_back):
+        assert seen_as(lambda s, h, rate=rate: play(s, h, rate), small) == pytest.approx(4 * first, abs=3)
+
+
+def window(size: float) -> P.Rectangle:
+    return P.Rectangle(width=2 * size, height=size)
+
+
+@pytest.mark.parametrize("play, larger", [
+    (lambda s, h: s.add(P.View(window(1), width=6).to_corner(P.UR)), 3),  # what lies in the window, three times as large
+    (lambda s, h: s.add(P.View(window(.5), width=6), window(1)), 6),
+    (lambda s, h: s.add(P.View(window(1), width=6).scale(2).fix_in_frame()), 6),
+    (lambda s, h: (s.add(w := window(4), P.View(w, width=8)), s.play(w.animate(rate_func=P.there_and_back).scale(.25))), 4),
+    (lambda s, h: (s.add(v := P.View(window(1), width=2)), s.play(v.animate.scale(5)), s.play(v.animate.scale(.2))), 5),
+    (lambda s, h: (s.add(P.View(window(1), width=6)), close(s, h)), 12),  # with the view the camera comes near the picture in it
+    (lambda s, h: (s.add(P.View(window(1), width=6).fix_in_frame()), close(s, h)), 4),  # nearer than the view shows it, which stays as it is
+    (lambda s, h: (s.add(P.View(width=4).fix_in_frame()), close(s, h)), 4),  # all of the picture, smaller
+    (lambda s, h: s.add(P.View(window(1), width=6, exclude=[h])), 1),
+    (lambda s, h: s.add(d := P.Dot(), P.View(window(1), width=6, only=[d])), 1),
+    (lambda s, h: s.add(P.View(window(1), width=6, only=[h])), 3),
+    (lambda s, h: (h.fix_in_frame(), s.add(P.View(window(1), width=6))), 1),
+    (lambda s, h: (s.add(P.View(window(1), width=6, time=1, speed=0)), s.play(h.animate(rate_func=P.there_and_back).scale(2))), 6),  # as it was at another moment
+])
+def test_marks_are_as_fine_as_a_view_that_enlarges_them_shows_them(play, larger, pld_ir) -> None:  # noqa: F811
+    small = lambda: P.Circle(.1, fill_opacity=1)  # noqa: E731
+    first = seen_as(lambda s, h: s.wait(1), small)
+    assert seen_as(lambda s, h: (play(s, h), s.wait(1)), small) == pytest.approx(larger * first, abs=max(3, .5 * larger + 1))
+
+
+def test_marks_are_as_the_script_leaves_a_thing_where_its_size_is_not_known_between(pld_ir, monkeypatch) -> None:  # noqa: F811
+    small = lambda: P.Circle(.1, fill_opacity=1)  # noqa: E731
+    first = seen_as(lambda s, h: s.wait(1), small)
+
+    def with_a_box(s, h):
+        s.add(box := P.Rectangle(width=2, height=1))
+        h.scale(box.live.get_width())
+        s.wait(1)
+
+    assert seen_as(with_a_box, small) == pytest.approx(2 * first, abs=3)
+    assert seen_as(lambda s, h: (with_a_box(s, h), close(s, h)), small) == pytest.approx(8 * first, abs=3)  # and the camera's is
+    monkeypatch.setattr("palladion.timeline.solve.tool", lambda: None)
+    assert seen_as(close, small) == first
 
 
 @pytest.mark.parametrize("grown, each_in_its_place", [
@@ -718,6 +807,38 @@ def test_a_copy_stands_under_the_same_lamp() -> None:
         warnings.simplefilter("error")
         got = written(scene)
     assert len(got[fb.NodeKind.FormLamp]) == 1 and len(got[fb.NodeKind.FormPaint]) == 2
+
+
+def test_less_light_reaches_what_lies_in_a_hollow(monkeypatch) -> None:
+    lamp, moon, opens = P.Lamp((0, 3)), P.Lamp(direction=(1, 0, .3)), P.ValueTracker(.5)
+    face, mouth, teeth, cave = (P.Square(s, fill_opacity=1) for s in (3, 1, .5, 1))
+    girl = P.VGroup(*(P.Square(fill_opacity=1) for _ in range(2)))
+    girl[1].set_light(share=.5)
+    girl.set_light(lamp, share=.6, palette=P.Palette("#102030", "#203040", "#304050", "#405060"))  # on all of her, times what a part has
+    man = P.VGroup(face, mouth, teeth, cave.shift(4 * P.RIGHT))
+    assert mouth.set_light(share=.4) is mouth and "lit" not in vars(mouth.node)
+    teeth.set_light(share=.4)
+    man.set_light(lamp, moon)
+    teeth.set_light(share=2)  # after it, and in place of what was said before
+    cave.set_light(share=opens.value)
+    twin = mouth.copy()
+    scene = P.Scene()
+    scene.add(man, twin, opens, girl)
+    scene.play(opens.animate.set_value(1))
+    seen, settle = [], module.settle
+    monkeypatch.setattr(module, "settle", lambda *a: (settle(*a), seen.extend((lights(h), h.node.fill_paint.node.shade) for h in (face, mouth, teeth, cave, twin, *girl))))
+    scene.to_wire()
+    (whole, shade), (dim, dark), (more, same), (follows, _), (copied, _), (her, _), (hers, _) = seen
+    for name, light in whole.items():
+        assert dim[name].gain == copied[name].gain == .4 * light.gain and more[name].gain == 2 * light.gain and isinstance(follows[name].gain, Expr)
+    assert her["seam"].gain == .6 * whole["seam"].gain and hers["seam"].gain == .3 * whole["seam"].gain
+    assert same == shade and np.allclose(dark, np.array(shade) * (module.HOLLOW + .4 * (1 - module.HOLLOW)))
+    with pytest.raises(ValueError, match="torn= is of a light, so name its lamps too"):
+        P.Square().set_light(share=.4, torn=.5)
+    with pytest.raises(ValueError, match="share of the light that reaches it is a number from 0"):
+        P.Square().set_light(share=-1)
+    with pytest.raises(NotImplementedError, match="has no shapes"):
+        P.VGroup().set_light(share=.4)
 
 
 def test_a_copied_room_has_a_lamp_of_its_own() -> None:

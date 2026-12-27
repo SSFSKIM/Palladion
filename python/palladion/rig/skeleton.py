@@ -185,17 +185,26 @@ class Skeleton:
         self.order = tuple(self._down(self.root))
         if lost := [n for n in self.rest if n not in self.order]:
             raise ValueError(f"the chains go round in a circle: {_list(lost)} hang from one another and not from {self.root!r}")
-        #: The joints a chain moves: those no chain before it has. What it hangs from is another's, unless it carries the figure. A chain that
-        #: is a stretch of a longer one, a forearm beside its arm, moves none by itself: it is a name for joints of that (`find`).
+        stretch = {c for k, (c, js) in enumerate(self.chains.items())
+                   if any(_within(js, other) and (len(js) < len(other) or n < k) for n, other in enumerate(self.chains.values()) if n != k)}
+        #: The chain that is its back, whichever was named first; None where all its chains come in pairs.
+        self.back = self._back([c for c in self.chains if c not in stretch])
+        #: The joints a chain moves: those no chain before it has, and the one that carries the figure is the back's. What a chain hangs from is another's. One
+        #: that is a stretch of a longer one, a forearm beside its arm, moves none by itself: it is a name for joints of that (`find`).
         self.own: dict[str, tuple[str, ...]] = {}
-        taken: set[str] = set()
-        for k, (c, js) in enumerate(self.chains.items()):
-            stretch = any(_within(js, other) and (len(js) < len(other) or n < k) for n, other in enumerate(self.chains.values()) if n != k)
-            self.own[c] = () if stretch else tuple(j for i, j in enumerate(js) if j not in taken and (i or self.parent[j] is None))
+        taken = {self.root} if self.back else set()
+        for c, js in self.chains.items():
+            self.own[c] = () if c in stretch else tuple(j for i, j in enumerate(js) if j not in taken and (i or self.parent[j] is None) or j == self.root and c == self.back)
             taken |= set(self.own[c])
         #: The pairs of limbs that the body carries by shoulders or hips of their own, each under its left first joint; and the joints they hang from.
         self.carries: dict[str, Carries] = self._carrying()
         self.carriers = tuple(j for j in self.order if any(c.on == j for c in self.carries.values()))
+
+    def _back(self, among: Sequence[str]) -> str | None:
+        """Of the chains from the root that there is one of, a back, a tail, the one that most limbs hang from farther on; else the one that leads highest."""
+        firsts = [set(_up_from(self, js[0])) for c, js in self.chains.items() if c.startswith(SIDES)]
+        return max((c for c in among if self.chains[c][0] == self.root and not c.startswith(SIDES)), default=None,
+                   key=lambda c: (sum(self.chains[c][1] in up for up in firsts), self.rest[self.chains[c][-1]][1]))
 
     def _carrying(self) -> dict[str, Carries]:
         pairs = []
@@ -461,6 +470,14 @@ class Skeleton:
 def _within(js: Sequence[str], other: Sequence[str]) -> bool:
     """Whether a chain's joints follow one another so in another."""
     return any(tuple(other[k:k + len(js)]) == tuple(js) for k in range(len(other) - len(js) + 1))
+
+
+def _up_from(s: Skeleton, joint: str) -> list[str]:
+    """A joint, and all it hangs from up to the root."""
+    out = [joint]
+    while s.parent[out[-1]] is not None:
+        out.append(s.parent[out[-1]])
+    return out
 
 
 def _list(names) -> str:

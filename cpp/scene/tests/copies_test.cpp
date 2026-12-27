@@ -494,17 +494,26 @@ void expect_alike(const Draw2& a, const Draw2& b, const std::string& what) {
   EXPECT_EQ(a.blend, b.blend) << what;
   ASSERT_EQ(bool(a.geometry.path), bool(b.geometry.path)) << what;
   if (a.geometry.path) EXPECT_TRUE(a.geometry.path->verbs == b.geometry.path->verbs && a.geometry.path->points == b.geometry.path->points) << what;
-  ASSERT_EQ(bool(a.picture), bool(b.picture)) << what;
-  if (a.picture) {
-    for (std::size_t k = 0; k < 6; ++k) near(float(a.picture->place[k]), float(b.picture->place[k]), "picture's place");
-    EXPECT_EQ(a.picture->tinted, b.picture->tinted) << what;
-    EXPECT_EQ(a.picture->inverse, b.picture->inverse) << what;
-    ASSERT_TRUE(a.picture->soft && b.picture->soft) << what;
-    EXPECT_EQ(a.picture->soft->sigma, b.picture->soft->sigma) << what;
-    const PictureContent &x = *a.picture->soft->content, &y = *b.picture->soft->content;
+  const auto pictures = [&](const PictureUse& a, const PictureUse& b, const std::string& what) {
+    for (std::size_t k = 0; k < 6; ++k) near(float(a.place[k]), float(b.place[k]), "picture's place");
+    EXPECT_EQ(a.tinted, b.tinted) << what;
+    EXPECT_EQ(a.inverse, b.inverse) << what;
+    ASSERT_TRUE(a.soft && b.soft) << what;
+    EXPECT_EQ(a.soft->sigma, b.soft->sigma) << what;
+    const PictureContent &x = *a.soft->content, &y = *b.soft->content;
     ASSERT_EQ(x.draws.size(), y.draws.size()) << what << ": its picture";
     for (std::size_t d = 0; d < x.draws.size() && !::testing::Test::HasFailure(); ++d) expect_alike(x.draws[d], y.draws[d], what + ": its picture's draw " + std::to_string(d));
     expect_alike(x.groups, y.groups, what + ": its picture");
+  };
+  ASSERT_EQ(bool(a.picture), bool(b.picture)) << what;
+  if (a.picture) pictures(*a.picture, *b.picture, what);
+  ASSERT_EQ(bool(a.form), bool(b.form)) << what;
+  if (a.form) {
+    ASSERT_EQ(a.form->casters.size(), b.form->casters.size()) << what;
+    for (std::size_t k = 0; k < a.form->casters.size(); ++k) {
+      ASSERT_TRUE(a.form->casters[k].picture && b.form->casters[k].picture) << what;
+      pictures(*a.form->casters[k].picture, *b.form->casters[k].picture, what + ": what shades it, " + std::to_string(k));
+    }
   }
   ASSERT_EQ(bool(a.gradient), bool(b.gradient)) << what;
   if (!a.gradient) return;
@@ -943,6 +952,45 @@ TEST(FlatCopies, TakeWhatIsDoneToADrawing) {
     r.blended = done.blended;
     expect_the_same_picture(r, done.name, [&](Twice& t) { return done.seen ? before_a_camera(t) : t.s.group(); }, [&](Twice& t) { done.to(t, t.copies); });
   }
+}
+
+TEST(FlatCopies, StandBeforeALamp) {
+  // What they cover takes one lamp from a wall, in black whatever their colours, and they are the glass before another, in their own.
+  RowsOf r;
+  r.place = kFlowing;
+  r.own[0] = {{P::FillColor, [](Builder& b, E x) { return std::vector<E>{x / 9., b.time(), x / 18.}; }}, {P::FillOpacity, [](Builder&, E x) { return std::vector<E>{x / 9.}; }}};
+  std::size_t seen = 0;
+  const auto wall = [&](Twice& t) {
+    const std::uint32_t wall = t.s.path(0, unit_square());
+    styled(t.s, wall, 0);
+    const E zero = t.s.b.constant(0), one = t.s.b.constant(1);
+    const auto paint = t.s.form_paint(t.s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), {.3, .2, .1});
+    const auto moon = t.s.form_lamp({1, 1, 2}), candle = t.s.form_lamp({-1, 1, 2}), stops = t.s.stop_list({{0, {1, 1, 1}}, {1, {0, 0, 0}, 0}});
+    t.s.form_light(paint, moon, stops), t.s.form_light(paint, candle, stops);
+    auto& shade = t.s.cast(paint, t.copies);
+    shade.picture = t.s.soft_picture(t.copies, {.1, .1}, true), shade.height = .5, shade.lamp = moon;
+    auto& glass = t.s.cast(paint, t.host);
+    glass.picture = t.s.soft_picture(t.host, {.1, .1}), glass.height = .5, glass.lamp = candle, glass.inverse = true;
+    t.s.paint_with(wall, true, paint);
+  };
+  expect_the_same_picture(r, "before a lamp", [](Twice& t) { return t.s.group(); }, wall);
+  Twice a(r, true, [](Twice& t) { return t.s.group(); }, wall);
+  const auto built = a.built();
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  Worker w(o);
+  const auto d = described(w, 7);
+  ASSERT_TRUE(d);
+  for (const Draw2* x : d->overlay[0]->draws)
+    if (x->form) {
+      const auto &shade = x->form->casters.at(0).picture->soft->content->draws, &glass = x->form->casters.at(1).picture->soft->content->draws;
+      for (const Draw2& y : shade)
+        if (y.paint == PaintKind::Solid) EXPECT_EQ(std::tuple(y.color[0], y.color[1], y.color[2]), std::tuple(0.f, 0.f, 0.f));
+      EXPECT_TRUE(std::ranges::any_of(glass, [](const Draw2& y) { return y.color[1] > 0; }));
+      seen += shade.size();
+    }
+  EXPECT_GT(seen, 4u);
 }
 
 TEST(FlatCopies, BlendWhereEachIsOneDraw) {

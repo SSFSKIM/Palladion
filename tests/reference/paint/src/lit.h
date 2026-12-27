@@ -92,6 +92,7 @@ class Reader {
   double bends_by_stroke(P2 low, P2 high, const std::array<double, 6>& m, int level, std::vector<std::pair<P2, P2>>& chords, std::vector<std::array<double, 3>>& lines) const;
 
   const Paint& paint_;
+  const Paint::Form::Piece* plane_ = nullptr;  // in place of heights
   std::optional<NetReader> net_;
   double share_ = 0;                   // of the strokes' middles
   std::array<double, 6> back_{};       // from the paint's space to the drawing's

@@ -2204,10 +2204,10 @@ def _within(v, low, high):
 class Gazes:
     """When an act's looks happen, `[(seconds, (goal, share of the head, whether it blinks, that share for the body)), ...]`, a share None where that part stays as it is, and what they come to for `Figure.said`. `was`: of things that it
     has looked at before, which way round (`sides`) and whether it still does as they begin. `trunk`: what its body has come round to by then, the thing and the share,
-    where that isn't what the first look says."""
+    where that isn't what the first look says. `left`: what it hasn't turned away from altogether by then, though the first look is at something else."""
 
-    def __init__(self, looks_, was: Mapping = {}, stays: float = 0.0, trunk=None):
-        self.looks, self.timed, self.was, self.trunk = looks_, [None] * len(looks_), was, trunk
+    def __init__(self, looks_, was: Mapping = {}, stays: float = 0.0, trunk=None, left=frozenset()):
+        self.looks, self.timed, self.was, self.trunk, self.left = looks_, [None] * len(looks_), was, trunk, left
         #: How far the head has come round already, by its looking there for a while, to what it looks at as they begin.
         self.stays = stays
         #: Which way round it goes to what lies behind its back, 1 to its left, -1 to its right.
@@ -2261,7 +2261,7 @@ class Gazes:
                 if j and self.timed[j].ends <= begins:  # nothing before that is left
                     return None
         side, there = self.was.get(g, (0.0, False))
-        return side if not k and there else None
+        return side if not k and there or g in self.left else None
 
     def rounds(self):
         """Which way round it looks at each thing that has a side at some time: `{goal: [(from what second on, the side)]}`. It has it as long as anything of the look is

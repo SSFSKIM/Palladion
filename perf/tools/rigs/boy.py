@@ -82,7 +82,7 @@ OUT = UP | {"right shoulder": 100 * D, "right elbow": 2 * D, "right hand": -18 *
 scene.play(P.Act(boy, {.32: {"head": 12 * D, "chest": 2 * D}, .7: {"head": 2 * D, "chest": -3 * D}}, overlap=0), P.Do(boy["eye"].set, drawing="shut").at(.36),
            P.Do(boy["eye"].set, drawing="open").at(.5))
 scene.play(P.Walk(boy, by=13, mood="happy", pace=2.5, stand="easy"))
-scene.play(P.Act(boy, {.3: {"chest": -3 * D, "right shoulder": -14 * D, "right elbow": 26 * D}, .63: UP, .82: OUT, 1.04: UP, 1.24: OUT, 1.46: UP, 1.66: OUT,
+scene.play(P.Act(boy, {.3: {"chest": -3 * D, "right shoulder": -14 * D, "right elbow": 26 * D}, .5: {"right hand": {"drawing": "open"}}, .63: UP, .82: OUT, 1.04: UP, 1.24: OUT, 1.46: UP, 1.66: OUT,
                        2.25: boy.rest.only("body", "right arm", "right hand") | {"chest": 7 * D, "head": -4 * D}}, overlap=.045))
 scene.play(P.Walk(boy, by=27, mood="run", pace=3.7), P.Act(boy, {.3: boy.rest.only("body")}))
 

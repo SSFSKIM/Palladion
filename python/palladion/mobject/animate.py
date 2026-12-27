@@ -1417,7 +1417,7 @@ class _View:
                 "TRANSFORM_LIVE: an empty collection has no live box to follow. "
                 "Start it with a VectorizedPoint, or use get_center() without .live for the origin.")
         return [c._box(which, role=self._real) if lamp_of(c._real) is None else c._lamp_box() for c in carriers
-                if lamp_of(c._real) is not False and (c._real is self._real or not is_cutter(c._real))]
+                if (c._real is self._real or not is_cutter(c._real)) and lamp_of(c._real) is not False]
 
     def _lamp_box(self) -> tuple[list, list]:
         """A panel of light has no extent that the engine would know: it is where it stands (`handle.lamp_of`)."""

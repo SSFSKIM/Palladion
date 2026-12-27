@@ -199,7 +199,7 @@ class Figure(Hands, Posable, SpaceHandle):
     maker has it. `girl.sheet(path=...)` draws every word it knows, `girl.act(poses).strip(path=...)` an act before it is played."""
 
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
-    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines", "_tracks", "_steps")
+    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines", "_tracks", "_steps", "_looking")
 
     def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, key: str | None = None):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
@@ -233,6 +233,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self.blinking = self._own(ValueTracker(float(blinking)))
         self.eye_light = self._own(ValueTracker(float(eye_light)))
         self._lines = {}  # what spoken lines have of it, by whether it hears them, the track and the channel's name (`rig.speech`)
+        self._looking: list = []  # the last acts of it that the script has come to, for what they are still about as the next begins
         self._tracks = {False: 0, True: 0}  # how many lines it says and hears
         self._steps, self._walks = {}, []  # what its walks say of its body, by its name, and they (`walking.py`)
         self.loose = {n: how for n, (_, _, how) in F.swinging.items()} | self._springs(loose)
@@ -567,7 +568,7 @@ class Figure(Hands, Posable, SpaceHandle):
         with at_one_line():
             return self._ways_from(keys, start, **how)
 
-    def _ways_from(self, keys, start: Pose, *, blinks=(), begins=None, within=None, overlap=None, push=0.0, when=None, **_round) -> dict:
+    def _ways_from(self, keys, start: Pose, *, blinks=(), begins=None, within=None, overlap=None, push=0.0, when=None, left=frozenset(), **_round) -> dict:
         F, c, seen, self._when = self.plain, self._controls, [], when
         plain, takes = self._takes_apart(keys)
         self._holds_out(plain, takes, start, when)
@@ -584,7 +585,7 @@ class Figure(Hands, Posable, SpaceHandle):
         had = lambda hand, t: next((what if what is None else holding.holding(what.of) for at, h, what in reversed(takes) if h == hand and at <= t + 1e-6), has.get(hand))  # noqa: E731
         laden = lambda hand, t: had(hand, t) is not None  # noqa: E731
         late = self._late(overlap)
-        gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, when) if of is had(hand, u)] for hand in (*c.hands, *F.chains)}
+        gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, start, when) if of is had(hand, u)] for hand in (*c.hands, *F.chains)}
         off = self._kept_off(dict.fromkeys(what.of for _, _, what in takes if what is not None))
         through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=off, laden=laden, gives=gives)  # noqa: E731
         self._fits(plain, takes, start, through, late, when)
@@ -604,15 +605,27 @@ class Figure(Hands, Posable, SpaceHandle):
         seen.sort(key=lambda g: g[0])
         began = [(0.0, (first, share, True, share))] if head == first else [(0.0, (head, share, True, share)), (0.0, (first, None, True, None))]  # its eyes left what its head is still turned to
         anew = seen and seen[0][0] <= 0 and seen[0][1][1] is not None  # looks from its first moment on
-        gazes = Gazes(seen if anew else [*began, *seen], self._looks_round(start), min(max(start.get(("gaze", ("stays", head)), 0.0), 0.0), 1.0), None if anew and seen[0][1][3] is not None else trunk)
+        gazes = Gazes(seen if anew else [*began, *seen], self._looks_round(start), min(max(start.get(("gaze", ("stays", head)), 0.0), 0.0), 1.0), None if anew and seen[0][1][3] is not None else trunk, left)
         t = np.array([max(s, 0.0) for s, _ in gazes.looks])
         values = {w: np.broadcast_to(v, t.shape) for w, v in start.items() if w[0] != "gaze"} | {w: way(t) for w, way in ways.items()}
         values, over = self._numbered(values, [*(g for _, (g, *_) in gazes.looks), *([gazes.trunk[0]] if gazes.trunk else [])])
-        Gazes.measured(swap := Gazes([(s, (over.get(g, g), *how)) for s, (g, *how) in gazes.looks], {over.get(g, g): v for g, v in gazes.was.items()}, trunk=gazes.trunk and (over.get(gazes.trunk[0], gazes.trunk[0]), gazes.trunk[1])), F, values)
+        Gazes.measured(swap := Gazes([(s, (over.get(g, g), *how)) for s, (g, *how) in gazes.looks], {over.get(g, g): v for g, v in gazes.was.items()}, trunk=gazes.trunk and (over.get(gazes.trunk[0], gazes.trunk[0]), gazes.trunk[1]), left={over.get(g, g) for g in left}), F, values)
         gazes.timed, gazes.sides = swap.timed, swap.sides
         shown = [w for w in gazes.values(t) if w != _LIDS and w[1][1] is not None] if seen else []
         old = [w for w in start if seen and w[0] == "gaze" and isinstance(w[1], tuple) and w[1][0] != "round" and start[w] > 1e-9 and w not in shown]
         return ways | {w: _Looking(gazes, w, blinks, 0.0 if anew else start.get(w, 0.0)) for w in (*shown, *old, _LIDS)}  # what it looked at before is over where it looks from the first moment on
+
+    def _on_its_way(self, act, state) -> frozenset:
+        """What it hasn't turned away from altogether as the act begins, of what it has looked at: the act that has it look elsewhere is over before its head has come round."""
+        it = self._itself
+        looks_, it._looking = [a for of in it._looking if (a := of()) is not None and a is not act], [*(of for of in it._looking if of() is not act), weakref.ref(act)][-8:]
+        for last in reversed(looks_):
+            on = {c: w for c, w in last._ways.items() if c[0] == "gaze" and isinstance(c[1], tuple) and c[1][0] in ("head", "body") and c[1][1] is not None}
+            if on:
+                went_, lasts = state.since(act, last) or (0.0, 0.0)
+                t = last._told_at(went_ / lasts) if lasts else last._whole
+                return frozenset(c[1][1] for c, w in on.items() if abs(float(w(t))) > 1e-6) if t < last._whole else frozenset()
+        return frozenset()
 
     @staticmethod
     def _looks_round(says) -> dict:
@@ -639,7 +652,7 @@ class Figure(Hands, Posable, SpaceHandle):
             free = no | {(hand, ("joint", f, k)): 0.0 for f, bones in shape.bones.items() for k in range(len(bones) * (1 + shape.wraps))}
             upright = {(hand, ("leans", i)): 0.0 for i in range(3)} if hand in c.hands else {(hand, (w, i)): 0.0 for w in ("fingers", "palm") for i in range(3)} if hand in F.wrists else {}
             loose = free | ({(hand, k): v for (_, k), v in c.pose({hand: "relaxed"}).items()} if hand in c.hands else {})
-            lost = sorted((u, what) for what, u in self._taken_from(hand, takes, late, when))
+            lost = sorted((u, what) for what, u in self._taken_from(hand, takes, late, start, when))
             if fitted and has is None and moments and any(k[0] == "holds" and k[1][0].hands[k[1][1] - 1][1] == hand for k in start) and not any(v > .5 and isinstance(g.at, Follows) for g, v in of(start, "on").items()):
                 lost.insert(0, (0.0, None))  # that was while others acted
             for t, after in zip([-math.inf, *moments], [*moments, math.inf]):
@@ -966,7 +979,7 @@ class Figure(Hands, Posable, SpaceHandle):
         elif isinstance(tip.at, str):
             raise ValueError(f"what of a thing is put at a place is a point of the scene on it, or a part of it, not {tip.at!r}")
         else:
-            p = holding.moved(holding.back(of.now()), goal_now(tip))
+            p = holding.moved(holding.back(holding.as_it_lay(of, tip.lay)), goal_now(tip))
         return np.asarray(p, float) - of.middle()
 
     def _tips_at(self, hand: str, t: float, of, tip) -> np.ndarray:
@@ -1142,12 +1155,11 @@ class Figure(Hands, Posable, SpaceHandle):
                 del by[hand]
         return out
 
-    def _taken_from(self, hand, takes, late, when) -> list:
+    def _taken_from(self, hand, takes, late, start, when) -> list:
         """When other hands take things, its own and those of other figures in the same play: `[(the thing's `holding`, the second)]`."""
         out = [(holding.holding(what.of), late(h, t)) for t, h, what in takes if h != hand and what is not None]
-        if when is not None:
-            for of in dict.fromkeys([*self._in_hands(self._starts([]), when).values(), *(holding.holding(what.of) for _, h, what in takes if h == hand and what is not None)]):
-                out += [(of, when.own(w.seconds(t))) for w, plans in of.plans.items() if w is not when and w.play == when.play for n, t, _ in plans if of.hands[n - 1][0]() is not self._itself]
+        for of in dict.fromkeys([*self._in_hands(start, when).values(), *(holding.holding(what.of) for _, h, what in takes if h == hand and what is not None)]):
+            out += [(of, t) for t in self._by_others(of, when)]
         return out
 
     def _fit(self, hand, shape, t, *more, late, there=None, giver=None) -> tuple | None:
@@ -1401,6 +1413,9 @@ class Figure(Hands, Posable, SpaceHandle):
         """`late(hand, t)` for `_through_hands`."""
         late = {**OVERLAP, **(overlap if isinstance(overlap, dict) else {} if overlap is None else dict.fromkeys(OVERLAP, overlap))}
         return lambda hand, t: t + late.get(hand, late.get("hands", 0.0)) if t else 0.0
+
+    def _comes_late(self, how):
+        return self._late(how.get("overlap"))
 
     def _at_hand(self, hand: str) -> None:
         for still in (False, "looks", True):

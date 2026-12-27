@@ -8,7 +8,7 @@ import pytest
 import palladion as P
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.tests.test_figure import values
-from palladion.rig.tests.test_ways_to_act import WAYS, in_a_timeline, where_played
+from palladion.rig.tests.test_ways_to_act import REST, WAYS, where_played
 
 from .test_stage import file  # noqa: F401  (a fixture)
 
@@ -29,12 +29,13 @@ class Case:
             self.it[n]
 
     def film(self, tmp, pld_ir) -> np.ndarray:  # noqa: F811
+        if self.s._timeline is None:
+            self.s.wait(REST)
         return np.array([np.concatenate([[float.fromhex(v) for v in r["at " + n]["properties"]["translation"]] for n in PARTS]) for r in values(self.s, tmp, pld_ir)])
 
 
-@pytest.mark.parametrize("way", [pytest.param(w, marks=pytest.mark.xfail(reason="an act of a timeline written as one keeps some mm of how the act before it leaned", strict=True)) if w is in_a_timeline else w
-                                 for w in WAYS], ids=lambda w: w.__name__)
-def test_the_last_frame_is_the_last_pose(way, file, pld_ir, tmp_path) -> None:  # noqa: F811
+@pytest.mark.parametrize("way", WAYS, ids=lambda w: w.__name__)
+def test_it_comes_to_rest_on_its_last_pose(way, file, pld_ir, tmp_path) -> None:  # noqa: F811
     c = Case(file)
     where_played(c, lambda p: P.Act(c.it, {.5: p}))
     (to := tmp_path / "ends").mkdir()

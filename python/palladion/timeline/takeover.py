@@ -179,7 +179,7 @@ class _Part(_When):
     def __init__(self, item, change, interval, clip, release, frames, index):
         super().__init__(*frames, change.window if change is not None else (0., 1.))
         self.item, self.change, self.interval, self.clip, self.release = item, change, interval, clip, release
-        self.index, self.record = index, None
+        self.index, self.record, self.rests = index, None, ()
         self.raw = None if change is None else _said(change)
         self.starts = change is not None and _alike(self.raw, change.window[0])  # from what it finds
         self.accent = self.starts and _alike(self.raw, 1.)
@@ -227,6 +227,7 @@ class Properties:
         self.goes_on = set()  # (id(an animation), id(node), property) of what starts from what it finds, or never shows
         self.made = False  # whether the clips that overlap have been made one
         self.known = {}  # what `as_one` gave: (id(node), property) -> (how many records there were, them)
+        self.rests = {}  # id(the record of a clip) -> [(clip, record)] of what goes on after it (`rests`)
 
     def record(self, compiler, c, interval, clip, release, record) -> None:
         by = c.by or (compiler.current,)
@@ -236,6 +237,10 @@ class Properties:
             self.rewritten.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, release))
             return
         self.written.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, clip, release, record))
+
+    def goes_on_with(self, node, prop, clip, record) -> None:
+        """Notes a clip of what is left of the last change written of `node`'s `prop`, after that: there is none where another takes over before."""
+        self.rests.setdefault(id(self.written[id(node), prop][-1][-1]), []).append((clip, record))
 
     def refuse(self, compiler) -> None:
         """Refuses a change of paint while the object is changed into another. Asked last: what checks more closely says
@@ -337,7 +342,7 @@ class Properties:
                 return None
             by = (c.by or (item,))[0]
             part = _Part(item, c, interval, clip, release, frames, compiler.listed(by))
-            part.record = record
+            part.record, part.rests = record, compiler.properties.rests.get(id(record), ())
             part.returns = returns.finds(by, node)
             out.append(part)
         for part in [*out]:
@@ -411,6 +416,8 @@ class _Run:
         for p in gone:
             if p.clip is not None:
                 self.node.drop_clip(p.clip)
+        for clip, _ in self._left():
+            self.node.drop_clip(clip)
         spans = [self._clip(k, r) for k, r in made]
         for p, by in self.never:
             self._never_shows(p, by)
@@ -430,9 +437,13 @@ class _Run:
         made = [(k, r) for k, r in enumerate(self.reigns) if not self._as_written(k, r)]
         return made, [p for _, r in made for p in r.parts] + [p for p, _ in self.never]
 
+    def _left(self) -> list:
+        """The clips of what would go on after those that another takes over from, with their records."""
+        return [x for p in [*(p for k, r in enumerate(self.reigns) if r.b < r.whole for p in r.parts), *(p for p, _ in self.never)] for x in p.rests]
+
     def _with(self, records, made, gone, spans) -> list:
         """`records` (`Compiler._clip_written`) with those of the reigns `made`, over `spans`, for those of the parts `gone`."""
-        gone = {id(p.record) for p in gone if p.record is not None}
+        gone = {id(p.record) for p in gone if p.record is not None} | {id(record) for _, record in self._left()}
         out = [x for x in records if id(x) not in gone]
         for (k, r), during in zip(made, spans, strict=True):
             final = None if r.lead.release else self._numbers_at(k + 1)

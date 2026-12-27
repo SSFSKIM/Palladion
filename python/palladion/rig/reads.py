@@ -4,7 +4,9 @@ objects (`figure`, `drawn`, `acting`)."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
+from types import SimpleNamespace
 from typing import Mapping
 
 import numpy as np
@@ -18,11 +20,15 @@ from palladion.mobject.values import fold, point
 NONE3 = (None, None, None)
 
 
+#: Whether what is read now is read as the film begins, also what that asks of a joint in its turn (`as_it_begins`).
+_begins = contextvars.ContextVar("palladion_rig_reads_as_it_begins", default=False)
+
+
 def _script():
     """The script's account of the film so far, or None: before a play, and where its scene is gone."""
     from palladion.timeline.script_state import current
 
-    state = current()
+    state = None if _begins.get() else current()
     return None if state is None or state._scene() is None else state
 
 
@@ -47,8 +53,7 @@ def now(values, what: str, later: float = 0.0, instead: Mapping | None = None) -
 
     state = _script()
     ev = _reader()(what, state)
-    ev.later = later
-    ev.instead = instead or {}
+    ev.later, ev.instead = later, instead or {}
     a = np.asarray(values, dtype=object)
     try:
         with np.errstate(all="ignore"):
@@ -81,7 +86,7 @@ def once(key, make):
         return make()
     from . import holding
 
-    key = key, tuple((h.nth, h.bare, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked) if holding._ANY[0] else ()
+    key = key, tuple((h.nth, h.bare, h.foreseen, *map(str, h.asked)) for h in sorted(holding._HELD, key=lambda h: h.nth) if h.bare or h.asked or h.foreseen) if holding._ANY[0] else ()
     if key not in kept:
         kept[key] = make(), make  # which holds on to what the key names by its id
     return kept[key][0]
@@ -89,18 +94,45 @@ def once(key, make):
 
 def is_scene(node) -> bool:
     """Whether what lies in a node has the scene's coordinates: its root's, and the 2D camera's view of it."""
-    from palladion.timeline.view import VIEW_TYPE
+    from palladion.timeline.view import _View  # whose type name a `P.View` has too
 
-    return _is_root(node) or node.type_name == VIEW_TYPE and node.parent is not None and _is_root(node.parent)
+    return _is_root(node) or isinstance(node, _View) and node.parent is not None and _is_root(node.parent)
 
 
-def as_it_begins(value, instead: Mapping | None = None) -> float:
+def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False) -> float:
     """What an expression is as the film begins, or would be with other numbers `instead` of what some of its reads give, or of the
-    "time"."""
+    "time". `of_all`: also where it asks after the last play for a joint that these moved, or for a drawing by itself, of which its node alone says where it is."""
     ev = _reader()("a place", None)
-    ev.instead = instead or {}
-    with np.errstate(all="ignore"):
-        return float(ev.value(value, None))
+    ev.instead, ev.of_all = instead or {}, of_all
+    token = _begins.set(of_all or _begins.get())
+    try:
+        with np.errstate(all="ignore"):
+            return float(ev.value(value, None))
+    finally:
+        _begins.reset(token)
+
+
+@contextlib.contextmanager
+def beginning():
+    """While held, what is read of an object is as the film begins, wherever the plays of the script have left it. Gives `as_it_begins` for many values
+    at once."""
+    from palladion.mobject import plain_reads
+
+    ev = _reader()("a place", None)
+
+    def number(value) -> float:
+        if not isinstance(value, X.Expr):
+            return float(value)
+        ev.held.append(value)  # what was worked out is kept by the ids of what it is made of
+        with np.errstate(all="ignore"):
+            return float(ev.value(value, None))
+
+    was, plain_reads.HOOK[0] = plain_reads.HOOK[0], None
+    try:
+        with plain_reads.Off():
+            yield number
+    finally:
+        plain_reads.HOOK[0] = was
 
 
 def as_left(value, state) -> float:
@@ -122,7 +154,7 @@ def _reader():
             self.state = state
 
         instead: Mapping = {}
-        later = 0.0
+        later, of_all = 0.0, False
 
         def value(self, e, frame):
             if self.state is None and e.op in (X.Op.Time, X.SINCE):  # nothing has begun yet
@@ -147,7 +179,11 @@ def _reader():
             from palladion.mobject.plain_reads import _box_component
             from palladion.timeline.settled import _world
 
-            h = getattr(target, "group", None) or getattr(target.node, "_palladion_owner", None)
+            if (of := target.node.__dict__.get("_moves_with")) is not None and target.channel == "world":  # the hand that has a thing
+                return np.float64(of.matrix_now()[target.component])
+            h = _whose(target)
+            if h is None and self.of_all and target.channel == "world":
+                h = SimpleNamespace(node=target.node)
             if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
                 return super()._read(target, frame)
             if target.channel == "world" and hasattr(h, "_world_now"):  # a part of a solid figure
@@ -167,8 +203,16 @@ def _reader():
     return Now
 
 
+def _whose(target):
+    """The object whose place or box a read is of. One of a plain group's box names the group, and is of a member's node."""
+    h = getattr(target, "group", None)
+    if h is not None and h.node is None:
+        h = next((m for m in h.get_family() if m.node is target.node), None)
+    return h or getattr(target.node, "_palladion_owner", None)
+
+
 def both(node) -> tuple:
-    """A node, and what stands for it in the script's own account of the film where that has it."""
+    """A node or a handle, and what stands for it in the script's own account of the film where that has it."""
     state = _script()
     shadow = None if state is None else state.memo.get(id(node))
     return (node,) if shadow is None else (node, shadow)
@@ -244,6 +288,40 @@ def current_value(t: ValueTracker):
     """What a value is at this line, a number or what it follows."""
     state = _script()
     return (t if state is None else state.state(t)).node.base("value")[0]
+
+
+def goes_by(values, nodes) -> bool:
+    """Whether what these values say goes, in the end, by any of these nodes: a dot that follows the belt, by an updater too."""
+    from palladion.animation.captured import _holds
+    from palladion.animation.updaters import _events
+    from palladion.mobject.handle import Mobject
+    from palladion.timeline.presence import _read_targets, _reads_in_scene, _stated_exprs
+
+    seen, todo, them = set(), [t.node for t in _read_targets([v for v in values if isinstance(v, X.Expr)]) if not t.captured], {*map(id, nodes)}
+    while todo:
+        n = todo.pop()
+        if n is None or id(n) in seen:
+            continue
+        seen.add(id(n))
+        above = [n]
+        while above[-1].parent is not None:  # it is where what holds it is
+            above.append(above[-1].parent)
+        if any(id(a) in them for a in above):
+            return True
+        reads = [] if _is_root(n) else _reads_in_scene(n, ())
+        reads += _read_targets([e for a in above[1:] for e in _stated_exprs(a)])
+        todo += [t.node for t in reads if not t.captured]
+        named, met = [e.fn for a in above if (h := getattr(a, "_palladion_owner", None)) is not None for e in _events(h) if e.kind == "add"], set()
+        while named:
+            v = named.pop()
+            if id(v) in met:
+                continue
+            met.add(id(v))
+            if isinstance(v, Mobject):
+                todo.append(v.node)
+            else:
+                named += _holds(v) or ()
+    return False
 
 
 def pose_known(figure) -> None:

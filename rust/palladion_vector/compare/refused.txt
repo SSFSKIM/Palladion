@@ -2,16 +2,10 @@ suite/filters/feComponentTransfer/mixed-types.svg
 suite/filters/feComponentTransfer/type=table-on-alpha.svg
 suite/filters/feComposite/operator=arithmetic-and-invalid-k1-4.svg
 suite/filters/feComposite/operator=arithmetic-on-sRGB.svg
-suite/filters/feComposite/operator=arithmetic-with-huge-region.svg
-suite/filters/feComposite/operator=arithmetic-with-large-k1-4.svg
 suite/filters/feComposite/operator=arithmetic-with-opacity-on-sRGB.svg
 suite/filters/feComposite/operator=arithmetic-with-opacity.svg
 suite/filters/feComposite/operator=arithmetic-with-some-k1-4.svg
-suite/filters/feComposite/operator=arithmetic-without-k1-4.svg
 suite/filters/feComposite/operator=arithmetic.svg
-suite/filters/feComposite/operator=atop.svg
-suite/filters/feComposite/operator=lighter.svg
-suite/filters/feComposite/operator=xor.svg
 suite/filters/feConvolveMatrix/bias=-0.5.svg
 suite/filters/feConvolveMatrix/bias=0.5.svg
 suite/filters/feConvolveMatrix/bias=9999.svg

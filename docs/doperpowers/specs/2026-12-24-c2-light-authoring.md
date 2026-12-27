@@ -49,7 +49,7 @@ This is a lamp shining on a colour with a little sheen; the seam is the lamp's c
 
 **What is painted on a head** (eyes, brows, a mouth) is lit by the heights of all the head, not by a cutting of them over the place it had when it was lit: a mouth that opened past that place was level there, and a straight edge of light stood in it.
 
-The brush is as large as the root of the body's size times the figure's: a hand is painted with a smaller one than the coat, but not one as much smaller as it is. The image has 1400 pixels to that size, or as many as a 4K frame shows of it where that is fewer: in the larger of its sizes as the film begins and as the script's plays leave it, under the nearest frame the camera had at the end of a play. (The largest size in between is the engine's to know, after the package is written.) The engine reads it between its pixels, so that thin lines appear between two marks on a steep form: fewer pixels draw them wider, and 480 showed at 4K. Where borders are torn it is read at the pixel a place lies in, so that a mark ends where it ends, and 640 then showed as steps on the marks' ends.
+The brush is as large as the root of the body's size times the figure's: a hand is painted with a smaller one than the coat, but not one as much smaller as it is. The image has 1400 pixels to that size, or as many as a 4K frame shows of it where that is fewer: in the largest that the film shows of it, its own size and the camera's taken together, where plays begin and end, between them, and evenly over the film (`light/largest.py`, once every clip is written); and in a `P.View` as much larger as that enlarges it. A size that can't be known then, one that a spring moves or that is another object's box, counts as the film begins and as the script's plays leave it, under the nearest frame the camera had at the end of a play. The engine reads it between its pixels, so that thin lines appear between two marks on a steep form: fewer pixels draw them wider, and 480 showed at 4K. Where borders are torn it is read at the pixel a place lies in, so that a mark ends where it ends, and 640 then showed as steps on the marks' ends.
 
 Such an image is stored as it is, four bytes a pixel: 23.6 MB for a body that fills a 4K frame, and the scholar's film grew from 109 to 131 MB. Its rows' differences packed by zlib are 4.3 MB, without loss. What that needs is a resource that a container holds packed and that is unpacked where the package is opened, so that every reader has the bytes it has now: a flag and the unpacked size in the container's table (`container.h`, `container.py`, `pld-ir`), no change to the schema of the nodes, and 20 ms a body when a film is opened. Smaller still would be the marks themselves, 10,000 of about seven numbers for a body, laid down as the package is opened; but that is the SDK's drawing of them a second time in the engine, to the bit.
 
@@ -74,6 +74,18 @@ A form is in the coordinates of what `set_light` was called on. Typed places sta
 - **How far:** 3 of the thickest radius, which in a drawing reaches into the dark side; shorter, a lit strip is left between the two. Its edge begins crisp and grows by a quarter of the way.
 
 A lamp that a hand holds is let by the hand and by what else it touches; the engine does that.
+
+## How much of the light reaches a part
+
+`mouth.set_light(share=.4)`: the inside of a mouth, a cave, a room behind a window, what is under a cloak. A form says how a place is turned to the lamp and `casts=` what stands before it; neither says that a part lies in a hollow, into which little light finds its way from any side. In the flat drawing that is a dark colour, and light undid it: an open mouth was as bright as the cheeks.
+
+- It is said of the part, not of the light: with no lamp named, before or after the figure is lit, and kept when it is lit anew. `Face` says it of its own mouth, .4 inside, .5 for the tongue and .7 for the teeth (tried at .35, .6 and 1 on the boy's face with a lamp passing).
+- What is said of one shape and what is said of a figure or a group are two numbers, and count one times the other: a face under a hood keeps the dark of its mouth.
+- It is a factor on the gain of every lamp, as if each were weaker there: hot light goes first, then the light, the seam last. A factor on how much each covers would only have made all three thinner.
+- The shade is darker too, down to `HOLLOW` = .4 of itself where none of the lamps' light comes: what lights a shade comes from all round, and a hollow sees little of that. Without it a mouth on the dark side was as light as the cheek.
+- Above 1 it takes more light than the rest, and the shade stays.
+
+A later form could work the share out: a hollow of a depth that the author says, whose own rim takes the lamp from the near side and leaves the far wall lit, moving as the lamp moves. It needs one more reading of the shape's own picture of heights where the way to the lamp leaves the hollow, in the engine. For eyes' sockets, arches, windows and caves that is worth having; for a mouth the number does.
 
 ## Not yet
 

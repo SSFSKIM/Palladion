@@ -148,7 +148,7 @@ def test_shoulders_follow_a_turn_by_one_share_however_they_are_built(side, stand
     f = build(side, by, stands)
     assert bodies(f)
     for yaw in (0.0, .6, 1.57):
-        f.set(turn=yaw - own)
+        f.set(turn=yaw)
         for how, path in bodies(f):
             assert wide(f, how, path) / 3.2 == pytest.approx(math.cos(round_(yaw)) / math.cos(round_(own)), abs=.004), (yaw, how)
     if stands == "body":  # which is one under all views, seen from the front

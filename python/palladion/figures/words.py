@@ -12,6 +12,7 @@ from typing import Callable, Mapping
 from palladion.rig.face import EXPRESSIONS
 from palladion.rig.grips import CURLS, GRIPS
 from palladion.rig.grips import HANDS as DRAWN
+from palladion.rig.holding import lay
 from palladion.rig.pose import Controls, Pose, _number, _told
 from palladion.rig.skeleton import SIDES, _near
 
@@ -127,6 +128,7 @@ class Goal:
     being on wherever that goes, or what gives a point for seconds. `on`: the limb that is put there, if it isn't looked at."""
 
     passes = False  # whether a hand only comes by it, on its way round a thing
+    lay = None  # of a place on a thing in a hand, how that lay when it was said (`rig.holding.lay`)
     wide = 0.0  # of something looked at, how far from its middle the eyes wander on it, in the scene's units
 
     def __init__(self, at, on: str | None = None):
@@ -363,7 +365,8 @@ class SolidControls(Controls):
         by = v.pop("by", None)
         if (part := v.pop("with", None)) is not None:
             if not isinstance(part, str):  # a place on what the hand has
-                out[name, ("tip", Goal(part))] = 1.0
+                out[name, ("tip", tip := Goal(part))] = 1.0
+                tip.lay = lay(tip.at)
             elif part not in GRIPS:
                 raise ValueError(f"{name}: what is put there is one of {', '.join(GRIPS)}, or of what the hand has a place on that, a point of the scene where it is now or a part of it, not {part!r}")
             else:
@@ -423,7 +426,9 @@ class SolidControls(Controls):
             return super().value_at_rest(control)
         return 1.0 if isinstance(what, tuple) and what[0] == "scale" else 0.0
 
-    def pose(self, says=None, figure=None, /, **more):
+    def pose(self, says=None, figure=None, beside=None, /, **more):
+        if beside is not None:
+            raise TypeError(f"a pose is said as one thing; what goes beside it is for a stance that a figure is drawn in, and {says!r} is none")
         return Pose(self.told({**(says or {}), **more}), self, figure)
 
 
