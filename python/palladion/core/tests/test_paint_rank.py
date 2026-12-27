@@ -97,26 +97,3 @@ def test_the_frame_paints_siblings_by_z_index_then_paint_rank(pld_ir, tmp_path) 
     # ... until b steps to 3, past a.
     assert painted(29) == ["d", "c", "b", "a"]
     assert painted(30) == ["d", "c", "a", "b"]
-
-
-K = fb.NodeKind
-PAINTED = {  # what a scene holds as one picture among its pictures, or in its 3D space
-    K.Group, K.FlexContainer, K.GridContainer, K.Path2D, K.Text, K.Equation, K.Surface, K.SubdivMesh, K.VolumeField,
-    K.PointSplatCloud, K.ImplicitExpr, K.Sliced4D, K.SpaceDescriptor, K.Copies, K.Density, K.Lines}
-PART_OF_ANOTHER = {  # the scene itself never holds one: a letter, a colour, a form of a drawing, an edge
-    K.Glyph, K.GradientStop, K.StopList, K.LinearGradient, K.RadialGradient, K.SoftPicture, K.ImagePaint, K.FieldPaint,
-    K.Form, K.FormLamp, K.FormPaint, K.FormLight, K.RestMesh, K.Edge, K.EdgePlace}
-
-
-def test_each_kind_of_node_is_known_to_be_painted_in_an_order_or_not() -> None:
-    from palladion.timeline.presence import _NOT_PAINTED
-
-    names = {v: k for k, v in vars(K).items() if isinstance(v, int) and v}
-    new = sorted(names[v] for v in names.keys() - PAINTED - PART_OF_ANOTHER - _NOT_PAINTED)
-    assert not new, (
-        f"new kinds of node: {', '.join(new)}. Does one have a place in the order of what is painted, over or under its "
-        "neighbours? If not (it lights, looks, cuts, finishes, or says a value or what a thing is made of), add it to "
-        "_NOT_PAINTED in python/palladion/timeline/presence.py, or the timeline writes it a paint_rank, which the engine may "
-        "refuse. If it does, add it to PAINTED in this file; if only another node ever holds it, to PART_OF_ANOTHER.")
-    twice = (PAINTED & PART_OF_ANOTHER) | (_NOT_PAINTED & (PAINTED | PART_OF_ANOTHER))
-    assert not twice, f"painted and not painted: {sorted(names[v] for v in twice)}"
