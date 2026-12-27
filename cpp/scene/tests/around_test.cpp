@@ -126,7 +126,7 @@ TEST(SceneAround, WhatIsOnlyMirroredHasNoSayInWhatSurfacesSendOn) {
     if (around) {
       const auto n = r.light(0, S::LightKind::Environment);
       auto& l = *r.pkg->composition->nodes[n]->kind.AsLight();
-      l.picture = std::make_unique<S::ResourceRef>(r.ref(half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00))));
+      l.picture = std::make_unique<S::ResourceRef>(r.ref(eval::test::half_data(4, 2, std::vector<std::uint16_t>(24, 0x3C00))));
       l.casts_shadows = true, l.unseen = unseen, r.base(n, P::LightDiffuse, constant({0}));
     }
     if (filled) {
