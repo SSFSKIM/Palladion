@@ -3,11 +3,12 @@
 A solid is made before anything is known of the camera, for a 4K picture eight units high (`shapes.sides_for`). In a scene of
 metres the camera stands much nearer, and a cup or a lamp post would show its corners. So as the scene is compiled each
 round thing that is seen from near is made again with the sides that it needs: by the shortest way from it to where the camera
-stands on its course. Of one that moves, that is not known, and it is taken to come as near as what the camera looks at. None is
-made coarser than it was."""
+stands on its course. Of one that moves, that is not known, and it is taken to come as near as what the camera looks at. One that
+grows, or is copied in several sizes, is cut for the largest that it is. None is made coarser than it was."""
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,8 +17,14 @@ from typing import NamedTuple
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Copies, Surface
+from palladion.core import Copies, Surface, lighting
+from palladion.core.default_light import _Then
 from palladion.core.lighting import _Start, _Unknown
+from palladion.core.reach import interval_frames
+from palladion.core.tables import NUMBER, ROW
+from palladion.expr import Op
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.layout.ink import _Over
 from palladion.mobject.values import fold, is_expr
 
 from . import shapes
@@ -71,11 +78,17 @@ def refine(compiler) -> None:
     seen = _seen_from(compiler.s) if found else None
     if seen is None:
         return
-    placed, boxes = _Placed(), {}
-    for n, copied in found:
+    needs, placed, boxes = [], _Placed(compiler), {}
+    token = lighting.WRITTEN.set(placed.written)
+    try:
+        for n, copied in found:
+            r = n.rounder
+            # What is larger is seen a part at a time.
+            needs.append(min(_pixels(n, r, copied, seen, placed, boxes), shapes.PICTURE / 2) if _ENOUGH * r.made < shapes.PICTURE / 2 else 0.0)
+    finally:
+        lighting.WRITTEN.reset(token)
+    for (n, _), pixels in zip(found, needs, strict=True):
         r = n.rounder
-        # What is larger is seen a part at a time.
-        pixels = min(_pixels(n, r, copied, seen, placed, boxes), shapes.PICTURE / 2) if _ENOUGH * r.made < shapes.PICTURE / 2 else 0.0
         if pixels > _ENOUGH * r.made:
             try:
                 r.again(n, pixels / r.radius)
@@ -133,34 +146,179 @@ def _over_the_film(values: list, camera) -> list:
         return []
 
 
-class _Placed(dict):
-    """By the id of a node: its transform into the scene as the film starts, None where that is not known, and whether it moves."""
+class _Largest(_Start):
+    """Where things stand as the film starts, each in the greatest size that it has in it."""
 
-    def __init__(self):
+    def __init__(self, compiler):
         super().__init__()
-        self.start = _Start()
+        self.compiler, self.sizes = compiler, {}
+
+    @functools.cached_property
+    def film(self) -> tuple[dict, float]:
+        """When each interval is, by its id, and how long the film is, in seconds."""
+        from palladion.timeline.solve import SolverMissing
+
+        c = self.compiler
+        if c.core.timeline is None:
+            return {}, 0.0
+        try:
+            spans, end = interval_frames(c.core, c.table_frames, c.known_frames)
+        except (DiagnosticError, SolverMissing) as e:  # which the build says
+            raise _Unknown from e
+        rate = float(c.core.frame_rate)
+        return {k: (a / rate, b / rate) for k, (a, b) in spans.items()}, end / rate
+
+    def then(self, t: float) -> _Then:
+        return _Then(t, lambda: self.film)
+
+    def moments(self) -> np.ndarray:
+        return np.linspace(0, self.film[1], 9)
+
+    @staticmethod
+    def changes(node) -> bool:
+        return bool(node.clips("scale")) or any(map(is_expr, node.base("scale")))
+
+    def component(self, node, prop: int, k: int) -> np.float64:
+        if prop != Surface.scale.pid or not self.changes(node):
+            return super().component(node, prop, k)
+        if id(node) not in self.sizes:
+            times = {0.0, *(self.moments() if any(map(is_expr, node.base("scale"))) else ())}
+            for a, b in (self.film[0].get(id(c.interval), (0.0, 0.0)) for c in node.clips("scale")):
+                times.update(a + (b - a) * s for s in (0.0, *_SHARES, 1.0))
+            got = []
+            for t in sorted(times):
+                try:
+                    got.append([float(self.then(t).component(node, prop, j)) for j in range(3)])
+                except (_Unknown, RecursionError):
+                    continue
+            a = np.array(got).reshape(-1, 3)
+            a = a[np.isfinite(a).all(1)]
+            self.sizes[id(node)] = a[np.abs(a).argmax(0), range(3)] if len(a) else None
+        if (size := self.sizes[id(node)]) is None:
+            raise _Unknown
+        return np.float64(size[k])
+
+    def of_copies(self, copies: Copies) -> np.ndarray:
+        """The greatest size that any of the copies has along each axis."""
+        t, out = copies.table, np.ones(3)
+        c = next((c for c in t.columns if c.name == copies.by["size"]), None)
+        if c is None:
+            return out
+        if c.values is not None or c.formula is None:
+            a = c.values if c.values is not None else np.vstack([s.values[c.name] for s in t.samples])
+            return out * np.nanmax(np.abs(a), 0)
+        most, times = np.zeros(c.width), [0.0]
+        for s in times:
+            rows = _Sizes(self, t, s)
+            try:
+                with np.errstate(all="ignore"):
+                    a = np.stack([np.broadcast_to(np.abs(rows.value(e, None)), t.rows) for e in c.formula], 1)
+                if s == 0 and rows.changes:
+                    times += list(self.moments()[1:])
+            except (_Unknown, RecursionError, NotImplementedError, KeyError):
+                continue
+            most = np.maximum(most, np.where(np.isfinite(a), a, 0).max(0))
+        return out * most if most.any() else out
+
+
+class _Sizes(_Over):
+    """What the rows of a table say at a moment, all at once, by things that are as large as they ever are."""
+
+    def __init__(self, largest: _Largest, table, t: float):
+        number = np.arange(table.rows)
+        super().__init__([number, number if table.numbers is None else np.asarray(table.numbers)], {})
+        self.largest, self.table, self.t, self.changes, self.kept = largest, table, t, False, []
+
+    def value(self, e, frame):
+        r = e.owner
+        if e.op == Op.Time:
+            self.changes = True
+            return self.t
+        if e.op in X.MOMENTS and (written := lighting.WRITTEN.get()) is not None:
+            if id(e) not in self.memo:
+                self.kept.append(new := written(e, None))
+                self.memo[id(e)] = self.value(new, None)
+            return self.memo[id(e)]
+        if e.op == Op.Read:
+            if r.captured or r.channel not in ("world", "property") or r.frame is not None:
+                raise _Unknown
+            if r.channel == "world":
+                return self.largest.stands(r.node)[r.component % 4, r.component // 4]
+            then = self.largest.then(self.t)
+            v = then.component(r.node, r.property, r.component)
+            self.changes = self.changes or then.moves
+            return v
+        if e.op == Op.Column:
+            if e.args or r.table is not self.table:
+                raise _Unknown
+            if r.component in (ROW, NUMBER):
+                return self.params[r.component == NUMBER]
+            c = self.table.columns[r.column]
+            if c.formula is not None:
+                return self.value(c.formula[r.component], None)
+            if c.values is None:
+                raise _Unknown
+            return c.values[:, r.component]
+        return super().value(e, frame)
+
+
+class _Placed(dict):
+    """By the id of a node: its transform into the scene as the film starts, and that with each thing as large as it ever is, None
+    where they are not known, and whether it moves."""
+
+    def __init__(self, compiler):
+        super().__init__()
+        self.start, self.largest = _Start(), _Largest(compiler)
+        self.written = None
+        if X.moments_made:
+            from palladion.timeline.moments import written
+            from palladion.timeline.solve import SolverMissing
+
+            def known(e, node, write=written(compiler)):
+                try:
+                    return write(e, node)
+                except (DiagnosticError, SolverMissing) as why:  # which the build says
+                    raise _Unknown from why
+
+            self.written = known
 
     def of(self, node) -> tuple:
         chain = []
         while node is not None and id(node) not in self:
             chain.append(node)
             node = node.parent
-        whole, moves = (np.eye(4), False) if node is None else self[id(node)]
-        start = self.start
+        whole, large, moves = (one := np.eye(4), one, False) if node is None else self[id(node)]
         for n in reversed(chain):
             moves = moves or bool(n.clips("translation") or n.clips("rotation") or n.clips("angle")) or any(
                 is_expr(v) for name in ("translation", "rotation") for v in n.base(name))
-            try:
-                whole = None if whole is None else whole @ start.placed(n)
-            except _Unknown:
-                whole = None
-            self[id(n)] = whole, moves
-        return whole, moves
+            if isinstance(n, Copies) and n.lies_on:  # it undoes what holds it (`strewn.stand`)
+                whole = large = np.eye(4)
+            else:
+                alike = large is whole and not self.largest.changes(n)
+                whole = self._in(whole, self.start, n)
+                large = whole if alike else self._in(large, self.largest, n)
+            if isinstance(n, Copies) and large is not None:
+                large = large @ np.diag([*self.largest.of_copies(n), 1.0])
+            self[id(n)] = whole, large, moves
+        return whole, large, moves
+
+    @staticmethod
+    def _in(above, places, n):
+        try:
+            return None if above is None else above @ places.placed(n)
+        except _Unknown:
+            return None
 
 
 def _pixels(n, r: Rounder, copied: bool, seen: _Seen, placed: _Placed, boxes: dict) -> float:
     """The most pixels that the radius of `n` takes."""
-    whole, moves = placed.of(n)
+    whole, large, moves = placed.of(n)
+    most = _pixels_so(n, r, copied, seen, whole, moves, boxes)
+    return most if large is None or large is whole else max(most, _pixels_so(n, r, copied, seen, large, moves, boxes))
+
+
+def _pixels_so(n, r: Rounder, copied: bool, seen: _Seen, whole, moves: bool, boxes: dict) -> float:
+    """Those that it takes where it stands by `whole`."""
     size = r.made / shapes.PIXELS_PER_UNIT
     if known := whole is not None:
         across = np.sqrt((whole[:3, :3] ** 2).sum(0))

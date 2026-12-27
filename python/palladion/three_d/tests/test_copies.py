@@ -293,3 +293,36 @@ def test_a_copy_lets_as_much_light_through_as_its_row_says() -> None:
     assert given[fb.PropertyId.Opacity] == given[fb.PropertyId.BaseColor] == fb.Value.ExprRef
     with refused("TABLE_INVALID", "opacity=r.share"):
         P.Rows(place=AT, tint=[P.ManimColor([1, 0, 0, .3])] * 3)
+
+
+def _fill(scene, **at) -> tuple:
+    """What the fill of a scene reads of its surfaces: their area, and their mean colour."""
+    c = package(scene, **at).Composition()
+    lamps = [n for n in (c.Nodes(i) for i in range(c.NodesLength())) if n.KindType() == fb.NodeKind.Light]
+    t, = [t for t in (kind_of(n, fb.Light) for n in lamps) if t.Automatic()]
+    m = t.MeanColor()
+    return t.Area(), m.X(), m.Y(), m.Z()
+
+
+@pytest.mark.parametrize("size", [lambda go: lambda r: P.stops({0: 1, go.end: 2}), lambda go: lambda r: 1 - X.time(since=go) * (1 + r.k)])
+def test_a_frame_alone_has_the_fill_of_the_film_where_sizes_go_by_a_moment(size, pld_ir) -> None:  # noqa: F811
+    s, dot = P.Scene(), P.Cube(1, color=P.RED)
+    s.add(dot)
+    s.wait(1)
+    go = s.play(dot.animate.shift(P.UP))
+    s.add(P.Copies(P.Cube(1, color=P.BLUE), P.Rows(place=np.eye(3), k=[0, 1, 2], size=size(go))))
+    s.wait(1)
+    film = _fill(s)
+    assert _fill(s, at=0) == film
+    assert film[0] > 24
+
+
+def test_a_fill_reads_the_copies_that_lie_on_a_thing() -> None:
+    def area(*more):
+        s, ball = P.Scene(), P.Sphere(color=P.RED)
+        s.add(P.Group(ball, *(m(ball) for m in more)).stretch(-2, 0))
+        return _fill(s)
+
+    bare, studded = area(), area(lambda ball: P.Copies(P.Cube(.1, color=P.BLUE), P.Rows.on(ball, 1000)))
+    assert studded[0] - bare[0] == pytest.approx(1000 * .06 * 2 ** (2 / 3), rel=.01)  # they grow as the thing's volume does
+    assert studded[3] > 2 * bare[3]

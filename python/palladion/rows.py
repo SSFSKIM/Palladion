@@ -394,6 +394,14 @@ class Rows(AlongSamples):
         """The record."""
         return self.node
 
+    def of(self, table: Table) -> Rows:
+        """These rows by `table`, a copy of theirs."""
+        if table is self.table:
+            return self
+        new = object.__new__(type(self))
+        vars(new).update(vars(self), node=table)
+        return new
+
     @staticmethod
     def _one(name: str, kind: str, a: np.ndarray, count) -> bool:
         """Whether one list of numbers is one value for all rows: a point, a colour, a turn, where its length says no count."""
