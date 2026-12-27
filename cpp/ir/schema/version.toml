@@ -129,4 +129,4 @@
 #     (no new fields).
 #     And a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
 version = 86
-fingerprint = "252fa0dcf5496dc3e4863f8424257274a7b9c4ded9d1a142f6e382b14d964615"
+fingerprint = "d76367c28d0854aa5d4c30f0d8b7313bb50e3dffe555392a8ce26c278df45408"
