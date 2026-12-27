@@ -83,7 +83,7 @@ def picture(**given):  # what is of the whole picture and no body: the camera sa
     return lambda: lambda scene, there: scene.camera.set(**(given if there else away))
 
 
-SOLID, FORMULA, AIR = "view3d.opaque|surfaces.view", "exprnodes.kernel|exprnodes.tape", {"metal": "light and mist in the air are not drawn yet"}
+SOLID, FORMULA = "view3d.opaque|surfaces.view", "exprnodes.kernel|exprnodes.tape"
 BY_PATHS = "only a card's picture has a stroke, a gradient"  # said of a card in a moving frame that is drawn step by step
 THINGS = {
     "body": Thing(lambda: P.Group(P.Box(7, 7, .1, color="#8a8f96").shift(.05*P.IN), P.Box(1.2, 1.2, 1.2, color="#c05a3a").move_to((-1.6, 0, .6))), SOLID),
@@ -106,10 +106,10 @@ THINGS = {
     "words": Thing(lambda: P.Group(words("flat", (-1.5, -1, 2.2)), words("cards", (1.4, .6, 2))), "Card|card"),
     "painted card": Thing(lambda: painted("card", (.4, 2, 1.4)), "Card|card", refused={"vulkan": BY_PATHS, "metal": BY_PATHS}),
     "moving words": Thing(lambda: words("move", (0, -1.2, 1.6), moves=.6), "Card|card"),
-    "haze": Thing(lambda: P.Haze(half_at=14), ".air", refused=AIR),
-    "cone": Thing(lambda: P.LightCone((0, 0, 5), (0, 0, 0), radius=1.6, color="#ffe2b0"), ".air", refused=AIR),
-    "halo": Thing(lambda: P.Halo((0, 1, 2), radius=1.2, color="#ffb84e"), ".air", refused=AIR),
-    "cloud": Thing(lambda: P.Cloud(at=(0, 3, 3), width=5), "clouds.walk", refused={"metal": "engine.clouds"}),
+    "haze": Thing(lambda: P.Haze(half_at=14), ".air"),
+    "cone": Thing(lambda: P.LightCone((0, 0, 5), (0, 0, 0), radius=1.6, color="#ffe2b0"), ".air"),
+    "halo": Thing(lambda: P.Halo((0, 1, 2), radius=1.2, color="#ffb84e"), ".air"),
+    "cloud": Thing(lambda: P.Cloud(at=(0, 3, 3), width=5), "clouds.walk"),
     "drawing": Thing(lambda: P.Circle(radius=.8, color="#ffffff").set_fill("#3355aa", .7).shift((2 + X.sin(2*T()), 1, 0)), "coverage2d"),
     "figure": Thing(figure, "coverage2d"),
     "still drawings": Thing(lambda: P.Group(*(P.Circle(radius=2.5, color="#ffffff").set_fill("#aa3377", .3).shift((.02*k - 1, 0, 0)) for k in range(60))), "packLayer"),
