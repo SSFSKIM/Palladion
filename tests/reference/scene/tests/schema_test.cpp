@@ -87,7 +87,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
       {"SurfaceSource", {"NONE", "ParametricSurface", "MeshResource", "SampledMesh", "SkinnedMesh"}},
       {"ShapeBetween", {"Carried", "Mixed"}},
       {"ScaleSpacing", {"Even", "Ratio"}},
-      {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen", "Translucency", "TranslucentColor", "Inside"}},
+      {"SurfaceMapKind", {"Color", "MetalRoughness", "Normal", "Occlusion", "Emission", "Cut", "Specular", "Coat", "CoatNormal", "Anisotropy", "Sheen", "Translucency", "TranslucentColor", "TranslucentStraight", "TranslucentRoughness", "Inside"}},
       {"SurfaceValue", {"X", "Y", "Z", "Formula", "Vertex"}},
       {"Interpolation", {"Encoded", "Linear", "OkLab"}},
       {"Projection", {"Perspective", "Orthographic"}},
@@ -107,7 +107,7 @@ TEST(ExactSceneSchema, EveryValueIsKnown) {
         "Illuminance", "VerticalFov", "OrthoHeight", "NearClip", "FarClip", "ExposureEv100", "ColorByShare", "Power", "LampRadius", "ConeAngle", "ConeSoftness", "HorizonColor",
         "MotionBlur", "LightSpecular", "LightDiffuse", "Specular", "Coat", "CoatRoughness", "Anisotropy", "AnisotropyTurn", "Sheen", "SheenRoughness",
         "GroundColor", "LayerOpacity", "Skew", "FocusDistance", "Aperture", "LensShift",
-        "Translucency", "TranslucentColor",
+        "Translucency", "TranslucentColor", "TranslucentStraight", "TranslucentRoughness",
         // of 2D and of definitions
         "ZIndex", "FillColor", "FillOpacity", "StrokeColor", "StrokeOpacity", "StrokeWidth", "Value", "StrokeScale", "TrimStart", "TrimEnd",
         "DashOffset", "Geometry", "Choice", "PaintRank", "StopOffset", "GradientFrom", "GradientTo", "BlurSigma",

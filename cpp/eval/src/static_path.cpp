@@ -281,7 +281,7 @@ bool read_at_opening(std::span<const NodePrep> nodes, const EvalStep& step) {
       (step.kind == Kind::Paint || step.kind == Kind::Gradient ||
        (property && (step.property == P::BaseColor || step.property == P::Emission || step.property == P::Metalness ||
                      step.property == P::Roughness || step.property == P::ColorByShare || step.property == P::CutColor || step.property == P::RestSize || step.property == P::InsideShare ||
-                     step.property == P::Translucency || step.property == P::TranslucentColor))))
+                     step.property == P::Translucency || step.property == P::TranslucentColor || step.property == P::TranslucentStraight || step.property == P::TranslucentRoughness))))
     return true;
   if (p.kind == S::NodeKind::Density && (step.kind == Kind::Paint || step.kind == Kind::Gradient || (property && (step.property == P::LightColor || step.property == P::Strength || step.property == P::Age)) || step.kind == Kind::Geometry)) return true;
   if (p.kind == S::NodeKind::Lines && (step.kind == Kind::Paint || (property && is_line_look(step.property)))) return true;

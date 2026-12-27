@@ -493,7 +493,9 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::Sheen:
     case schema::PropertyId::SheenRoughness:
     case schema::PropertyId::Translucency:
-    case schema::PropertyId::TranslucentColor: return kind != schema::NodeKind::Surface;
+    case schema::PropertyId::TranslucentColor:
+    case schema::PropertyId::TranslucentStraight:
+    case schema::PropertyId::TranslucentRoughness: return kind != schema::NodeKind::Surface;
     case schema::PropertyId::HorizonColor:
     case schema::PropertyId::GroundColor: {
       const schema::Light* l = n.kind_as_Light();
@@ -598,7 +600,7 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              "");
       continue;
     }
-    if ((id >= P::LightSpecular && id <= P::SheenRoughness) || id == P::Translucency || id == P::TranslucentColor) {
+    if ((id >= P::LightSpecular && id <= P::SheenRoughness) || (id >= P::Translucency && id <= P::TranslucentRoughness)) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name), id >= P::Specular ? " is a Surface's" : " is a Light's", "");
       continue;
     }

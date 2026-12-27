@@ -188,6 +188,10 @@ enum PropertyId : ushort {
                       // throws its shadow. Base 0
   TranslucentColor = 97, // 3: what of the light that goes through is left, a linear colour held to [0, 1]; or what of the surface's
                       // own colour (Surface.own_through). Base 1, 1, 1
+  TranslucentStraight = 98,  // 1: of what goes through, the share that keeps its direction, held to [0, 1]: what stands behind is seen
+                      // through it, and its shadow has the light's colour there. The rest is scattered evenly. Base 0
+  TranslucentRoughness = 99, // 1: how wide that share is spread, as Roughness says of a gloss: its lobe, sent through and not back.
+                      // Base 0, straight on
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.

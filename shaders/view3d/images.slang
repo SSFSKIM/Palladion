@@ -78,10 +78,13 @@ struct SurfaceSheet {
     float3 color;        // what is left of the light that goes through it, as stated;
     float share;         // and how much does
     uint own;            // 1: of the colour that the surface has there; 0: that is all of it
-    uint pad[7];
+    float straight;      // the share of that which keeps its direction, and GGX's alpha of its lobe; 0: straight on
+    float width;
+    uint pad[5];
 };
 // Of a surface that light goes through (kSheet), as wearImages leaves it: the colour of that light, and its share.
 static float4 sSheet = 0.0;
+static float2 sStraight = 0.0;  // and how much of it goes straight on, in how wide a lobe
 PER_PIXEL SurfaceImage* entriesOf(Look d, DrawRec* draws) { return (SurfaceImage*)draws + kImagesARecord * (d.meta.x >> kFirstImageFrom); }
 
 // What cuts holes into a draw: an image, cutters. The raster of triangles' numbers (ids.slang), which is made once, asks too.
@@ -440,7 +443,7 @@ PER_PIXEL bool wearImagesAt(inout Look d, Placed place, DrawRec* draws, Corners 
     if ((head.bits & kHeadSheet) != 0u) {
         const SurfaceSheet s = *(SurfaceSheet*)(entriesOf(d, draws) + 1 + countbits(told) + countbits(more) + (head.bits & kHeadLines) + (head.bits >> 31));
         sheet *= float4(s.color, s.share);
-        sSheet = float4(toLight(s.own != 0u ? sheet.rgb * d.base.rgb : sheet.rgb), sheet.a);
+        sSheet = float4(toLight(s.own != 0u ? sheet.rgb * d.base.rgb : sheet.rgb), sheet.a), sStraight = float2(s.straight, s.width);
     }
     if (lookTurnsAtPixel(d.meta.x)) d.base.rgb = toLight(d.base.rgb);  // whole now
 #ifdef VIEW_LAYERS

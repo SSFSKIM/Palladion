@@ -113,7 +113,8 @@
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: a surface whose points go on from where its source puts them: Surface.bend.
-#     Light through a thin sheet: Translucency and TranslucentColor with their images, and Surface.own_through.
+#     Light through a thin sheet: Translucency and TranslucentColor with their images, Surface.own_through, and how much of it goes
+#     straight on: TranslucentStraight and TranslucentRoughness.
 #     Clear solids: Surface.clear (ClearBody).
 version = 86
-fingerprint = "af91bd0502045de96615331630be14a8e2dd5464e955c6c672be6692a82492b4"
+fingerprint = "21622852ea2e3c2d73b220366bb9999d61d65d6a093c48a0f45bfb167c752fb4"

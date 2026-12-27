@@ -164,9 +164,11 @@ struct SurfaceLines {  // after the images'
   float width;              // px
   std::uint32_t pad[3];
 };
-struct SurfaceSheet {  // scene::Material's through, its colour as stated and through_own
+struct SurfaceSheet {  // scene::Material's through, its colour as stated, through_own, and straight
   float color[3], share;
-  std::uint32_t own, pad[7];
+  std::uint32_t own;
+  float straight, width;  // the share of that which keeps its direction, and GGX's alpha of its lobe; 0: straight on
+  std::uint32_t pad[5];
 };
 struct CutterShapes {
   std::uint32_t shape[4];  // schema::CutterShape

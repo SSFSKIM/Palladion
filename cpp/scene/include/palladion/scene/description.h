@@ -539,6 +539,9 @@ struct Material {
   float through = 0;
   Vec3 through_color{1, 1, 1};
   bool through_own = true;
+  /// And of that light the share that keeps its direction (package.fbs, TranslucentStraight), and the roughness of the lobe that
+  /// it is spread by, 0 for none. The first is 0 of all that isn't a sheet, and the second of all that has none of the first.
+  float straight = 0, straight_roughness = 0;
   float throws = 1;    // so many times what is seen of its emission it lights other things (package.fbs, lights_others); nor another of this
 };
 
@@ -715,6 +718,8 @@ struct Draw3 {
 };
 /// Whether light that falls on one side of it comes out on the other: a lamp behind it lights it, too.
 inline bool is_sheet(const Draw3& d) { return d.material.through > 0; }
+/// Whether some of that light keeps its direction, and so carries the sheet's colour to what lies behind.
+inline bool lets_straight(const Draw3& d) { return is_sheet(d) && d.material.straight > 0; }
 /// The mesh on which the camera sees a sky's picture (Scene3::picture): a box of side 2 that is seen from inside, which no
 /// package holds and every renderer has by this name. Its one draw is as large as the camera sees far and stands wherever
 /// that does, turned as the sky is, so that it moves over the picture as any other thing. Its image is the sky's, read by

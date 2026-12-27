@@ -290,6 +290,8 @@ class PropertyId(object):
     InsideShare = 95
     Translucency = 96
     TranslucentColor = 97
+    TranslucentStraight = 98
+    TranslucentRoughness = 99
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.

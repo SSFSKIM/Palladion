@@ -4202,6 +4202,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
     const auto& color = n[P::TranslucentColor];
     d.material.through = through, d.material.through_own = p.own_through;
     d.material.through_color = {f32(clamp01(color[0])), f32(clamp01(color[1])), f32(clamp01(color[2]))};
+    if ((d.material.straight = f32(clamp01(n[P::TranslucentStraight][0]))) > 0) d.material.straight_roughness = f32(clamp01(n[P::TranslucentRoughness][0]));
   } else {
     std::erase_if(d.maps, [](const SurfaceMap& m) { return m.kind == S::SurfaceMapKind::Translucency || m.kind == S::SurfaceMapKind::TranslucentColor; });
   }

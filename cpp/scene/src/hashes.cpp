@@ -132,7 +132,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.material.specular != 1) n += 4;
   if (d.material.throws != 1) n += 4;
   if (d.layers) n += sizeof(SurfaceLayers);
-  if (is_sheet(d)) n += 4 + 12 + 1;
+  if (is_sheet(d)) n += 4 + 12 + 1 + (lets_straight(d) ? 8 : 0);
   if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
   if (d.clear) n += 9;
   return (n + 63) / 64 * 64;
@@ -203,7 +203,8 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   if (m.throws != 1) put(m.throws);
   static_assert(sizeof(SurfaceLayers) == 32);  // no bytes between them
   if (d.layers) put(*d.layers);
-  if (is_sheet(d)) put(m.through), put(m.through_color), byte(m.through_own);
+  if (is_sheet(d)) put(m.through), put(m.through_color), byte((m.through_own ? 1u : 0u) | (lets_straight(d) ? 2u : 0u));
+  if (lets_straight(d)) put(m.straight), put(m.straight_roughness);
   if (const auto& c = d.copied) {
     put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u));
     if (c->looks) put(c->looks->hash), put(c->own);

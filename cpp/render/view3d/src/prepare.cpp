@@ -524,6 +524,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       if (const auto& d = s.draw(on.draw); scene::is_sheet(d)) {
         abi::SurfaceSheet sheet{};
         std::ranges::copy(d.material.through_color, sheet.color), sheet.share = d.material.through, sheet.own = d.material.through_own;
+        sheet.straight = d.material.straight, sheet.width = d.material.straight_roughness * d.material.straight_roughness;
         std::memcpy(to += sizeof sheet, &sheet, sizeof sheet);
       }
       if (const scene::Draw3& draw = s.draw(on.draw); !draw.cut_by.empty()) {
