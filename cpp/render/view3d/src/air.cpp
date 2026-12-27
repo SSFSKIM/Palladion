@@ -981,7 +981,7 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step
     const std::size_t t = y / 2 * across + x / 2;
     (walked[t] ? out.bodies : has[t] ? out.some : out.none).push_back(y * columns + x);
   };
-  if (!d.scene3->lines.empty()) has.assign(has.size(), true);  // where they are is known on the GPU alone
+  if (p.lines && !d.scene3->lines.empty()) has.assign(has.size(), true);  // where they are is known on the GPU alone
   if (among.empty())
     for (U y = 0; y < rows; ++y)
       for (U x = 0; x < columns; ++x) put(x, y);

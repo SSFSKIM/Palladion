@@ -35,6 +35,7 @@ inline constexpr std::uint32_t kAirTile = 16;  // px
 /// A picture that shows the frame: its size in pixels, and how many of them lie beyond the frame on each side.
 struct AirPicture {
   std::uint32_t width, height, margin = 0;
+  bool lines = true;  // it draws the frame's lines, which may then be anywhere in it
 };
 /// By which look scene light in the air is developed where it meets what is shown as it is, a bare background or a card:
 /// developed.slang's number, 0 where the air holds none. By the preset's view transform. One that has no formula there
