@@ -21,7 +21,6 @@ struct Push {
   uint2* pixels;
   uint* picture;
   uint width, height, pieceCount, ptCount, rowCount, stepCount, mixings, list, room;
-  uint levelFirst;  // where in `steps` a level's first step lies, four bits... see stepsOf
   float4 ground;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
@@ -319,7 +318,12 @@ float areaOf(int4 m) {
   return a/G;
 }
 #if MOVING
-static float w_of(uint k) { return float(2*kPointRank[k]-63)/128.0f; }
+// The places of each eighth of the step (kPointRank).
+static const uint2 kGroup[8] = {
+  uint2(0x04800003u,0x00240300u), uint2(0x40100880u,0x30000050u), uint2(0x0a004020u,0x02014002u), uint2(0x00052010u,0x40100820u),
+  uint2(0x21000044u,0x00c20008u), uint2(0x004a0400u,0x0400a080u), uint2(0x10001300u,0x80080401u), uint2(0x80208008u,0x09001004u)
+};
+float w_of(uint k) { return float(2*kPointRank[k]-63)/128.0f; }
 // How far a piece goes across itself at the middle of a pixel, in 2^-10 px.
 bool fast(Piece p, int2 corner) {
   const float4 m = float4(p.m-corner.xyxy), w = float4(p.w);
