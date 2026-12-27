@@ -244,7 +244,7 @@ TEST(GlowGpu, AnExposureUnderOneIsAnotherLight) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   Drawer draw(*dev);
-  const auto lamp = [](float emits) { return Shot{{{{0, .5f, 0}, {.8f, .8f, .1f}, {}, kBlack, emits}}}; };
+  const auto lamp = [](float emits) { return Shot{{{{0, 0, 0}, {5, 3, .1f}, {}, kBlack, emits}}}; };
   double most = 0;
   for (const float from : {.5f, .62f, .7f}) {
     SCOPED_TRACE(from);
