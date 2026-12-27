@@ -31,11 +31,12 @@ struct Pick final : Chooser {
 
 enum Plane : U { Ow, S, Edge, Store, Counts, Planes };
 constexpr U bytes[] = {8, 8, 4, 64, 4};
+inline A size_of(U plane, U width, U height) { return (A(width) * height + (plane == Store ? light_records(width, height) : 0)) * bytes[plane]; }
 constexpr std::string_view prefix = "tail.check.";
 using Capture = std::array<std::vector<U>, Planes>;
 
 // Only for the pre-sized, non-recycled comparisons. There is exactly one
-// 64-byte store slot per pixel. The actual opening ID is read by the fold.
+// 64-byte store slot per pixel, after the tiles' light. The actual opening ID is read by the fold.
 inline void register_capture(Registry& r, CountLinks counts) {
   ensure_surface_forms(r);
   coverage2d::ensure_layer_form(r);
@@ -62,16 +63,16 @@ inline void register_capture(Registry& r, CountLinks counts) {
     };
     x.sizes = [measure = x.sizes](const SizeContext& c) {
       auto s = measure(c);
-      for (U n : bytes) s.slots.push_back(A(c.width) * c.height * n);
+      for (U p = 0; p < Planes; ++p) s.slots.push_back(size_of(p, c.width, c.height));
       return s;
     };
     x.record = [record = x.record](RecordContext& c) {
       if (!c.tmpl.name.starts_with(prefix)) return record(c);
       const U p = U(c.tmpl.uses.at(1).slot.index + Planes - c.sizes.slots.size());
-      const A pixels = A(c.width) * c.height;
-      if (p == Store && c.sizes.output_bytes.at(0).at(Store) != pixels * bytes[Store])
+      const A pixels = A(c.width) * c.height, size = size_of(p, c.width, c.height);
+      if (p == Store && c.sizes.output_bytes.at(0).at(Store) != size)
         throw std::logic_error("unexpected Y10 store size");
-      c.list.copy(c.pass, p == Counts ? pixels * 4 : 0, 0, pixels * bytes[p]);
+      c.list.copy(c.pass, p == Counts ? pixels * 4 : 0, 0, size);
     };
     std::string error;
     const auto id = impl.id;
