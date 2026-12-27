@@ -238,14 +238,15 @@ void sentBack(AroundLight* c, float3 at, float3 normal, float3 toward, float3 r,
         const float some = dot(min(a + along * lifted, whole * lifted * cap) - lacks * (1.0 - keeps) * three, float3(1)), total = dot(sent, float3(1));
         facing = sent * max(some / max(total, 1e-12), 0.0);
     }
-    if (form == 4.0 || form == 6.0) {  // all by one number for the three: `one`: the least of the mirrored part, `two`: how the cap opens, `three`: where a lobe is a matte's
+    if (form >= 4.0 && form < 8.0) {  // all by one number for the three: `one`: the least of the mirrored part, `two`: how the cap opens, `three`: where a lobe is a matte's
         const float3 weigh = float3(.2627, .678, .0593);
         const float3 sent = max(a + along * lifted, .1 * a * lifted);
         const float has = dot(sent, weigh), most = dot(whole * lifted, weigh), less = dot(lacks * (1.0 - keeps), weigh);
-        const float3 even = sent * (max(min(has, most) - less, 0.0) / max(has, 1e-12));
+        const float3 even = sent * (max(min(has - less, most), 0.0) / max(has, 1e-12));
         if (form == 4.0) facing = even;
+        if (form == 5.0) facing = whole * lifted * (max(min(has - less, most), 0.0) / max(most, 1e-12));  // of the colour of what it gets with nothing near
         const float3 found = max(float3(dot(red, b), dot(green, b), dot(blue, b)), one * a);
-        const float some = dot(found, weigh), top = (2.0 - width) * dot(whole, weigh) * (1.0 + two * smoothstep(.4, .9, open));
+        const float some = dot(found, weigh), top = lerp((2.0 - width) * dot(whole, weigh), some, smoothstep(.4, .9, open));
         from = lerp(found * min(1.0, top / max(some, 1e-12)), facing, smoothstep(three, 1.0, width));
     }
     sFrom = from / all;
