@@ -215,6 +215,23 @@ def _compare(told: _Told, kept, now) -> None:
 _stores: dict[Path, object] = {}
 
 
+@functools.cache
+def _processor() -> tuple:
+    try:
+        from numpy._core._multiarray_umath import __cpu_features__ as features
+    except ImportError:
+        features = {}
+    return os.uname().machine, sorted(k for k, on in features.items() if on)
+
+
+def arithmetic() -> tuple:
+    """What the last bits of NumPy's numbers go by, and what it does where they leave its range: for the key of a `by_content`
+    whose result it computes."""
+    import numpy as np
+
+    return np.__version__, *_processor(), sorted(np.geterr().items())
+
+
 def by_content(kind: str, key: str, make):
     """What `make()` gives, which follows from what `key` is a digest of and from nothing else: read from the store where
     a run before this one made it. For the SDK's own slow steps, as `cached` is for a script's; each `kind` has a folder of
@@ -235,12 +252,36 @@ def by_content(kind: str, key: str, make):
     seconds = time.perf_counter() - began
     with _hushed(), contextlib.suppress(Refused):  # of a store that can't be written to: then it is made each time
         packed = Packed.of(result, None)
-        if found and packed.arrays != found[1].arrays:
+        if found and (packed.arrays, packed.body) != (found[1].arrays, found[1].body):
             raise ResultDiffers(f"one of the {kind} made again from the same bytes gives another result than the one kept, {path}")
         if not found:
             store.save(path, packed, {}, seconds, [])
         result = packed.result()
     return result
+
+
+def kept_bytes(kind: str, key: str) -> bytes | None:
+    """The file that `keep_bytes` left under this key; None where there is none, or where nothing kept is to be used. Whoever reads it must be able to tell
+    a file that is damaged."""
+    with _hushed():
+        if (beside := _store()) is None or os.environ.get("PALLADION_CACHED") == "check":
+            return None
+        path = beside.beside(kind, .25).path(kind, key)
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return None
+        with contextlib.suppress(OSError):
+            os.utime(path)  # when it was last used
+        return data
+
+
+def keep_bytes(kind: str, key: str, data: bytes) -> None:
+    """Keeps these for later runs, as `by_content` does, for what tells itself in bytes of its own; where nothing can be kept, nothing is."""
+    with _hushed(), contextlib.suppress(Refused):
+        if (beside := _store()) is not None:
+            store = beside.beside(kind, .25)
+            store.write(store.path(kind, key), [data])
 
 
 def _store(f=None):

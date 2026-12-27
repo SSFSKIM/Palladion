@@ -18,7 +18,7 @@
 #endif
 #include "around_light.slang"
 static const uint kFillPlaces = 64u, kFillSlabs = 64u;  // places at most; slabs of an axis
-static const float kFillDeep = .4;  // less open than this, a surface gets of what the places say the less; their numbers are fitted with ir/light.h's kSentDeep
+static const float kFillDeep = .4;  // less open than this, a surface gets of what the places say the less (ir/light.h kSentDeep)
 // What the scene's surfaces send back of its lights, as the build measured it (ir's): places in the world, each with what
 // arrives there on a surface that faces `way`: for a colour x + dot(yzw, way).
 struct FillPlace { float4 red, green, blue, less; };
