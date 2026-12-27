@@ -205,7 +205,7 @@ Fragment plan(const NodeShape& node) {
   for (U k = Held; k < kSlots; ++k) pictures.push_back(use(own(k), Write));
   f.passes.push_back(compute("strands.light.clear", std::move(pictures), 2 * abi::kLevels));
 
-  const U all = node.params[RoundsParam].u;
+  const U all = node.param("rounds")->u;
   bool aimed = false, kept = false;
   for (const Round& r : rounds(all)) {
     std::vector<UseTemplate> uses{ask, head, use(out(BodyLook), Read), use(own(CountsOf), Read), use(r.level ? own(Coarse) : out(BodyList), Read), use(out(BodyCells), Read)};

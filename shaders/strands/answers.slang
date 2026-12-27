@@ -49,8 +49,7 @@ Held heldAt(DescriptorHandle<Texture2D<float4>> t, float3 at, uint way, uint lev
 // The ways that a cell asks: about a cone round `t`, by a normal over the sine to it, cut at -1 and 1. And what came from beyond kNearSteps cells, of those.
 static const uint kAsked = 32u, kNearSteps = 6u;
 struct Aim { uint middle, a, b, c, d; };  // the normal's middle and variance; what came: its colour, its ways and their square times how much it was, as halves
-uint twoOf(float a, float b) { return f32tof16(a) | f32tof16(b) << 16; }
-float2 ofTwo(uint x) { return float2(f16tof32(x & 0xffffu), f16tof32(x >> 16)); }
+uint twoOf(float a, float b) { return f2h(a) | f2h(b) << 16; }
 static const float3 kLuma = float3(0.2627, 0.6780, 0.0593);
 struct Came { float3 much; float4 ways; };
 struct Cone { float middle, wide; };
@@ -233,10 +232,10 @@ void csRound(uint3 t3 : SV_DispatchThreadID) {
     if (!asked(t3.x + g.first)) return;
     const Asker a = askerOf(t3.x + g.first, t3.y);
     const Aim aim = g.aims[a.index];
-    const float2 of = ofTwo(aim.middle), y = ofTwo(aim.b), z = ofTwo(aim.c);
+    const float2 of = unpackHalf2(aim.middle), y = unpackHalf2(aim.b), z = unpackHalf2(aim.c);
     const Cone cone = { of.x, of.y };
     const float3x3 ax = axesOf(a.t);
-    Came c = { float3(ofTwo(aim.a), y.x), float4(y.y, z, ofTwo(aim.d).x) };
+    Came c = { float3(unpackHalf2(aim.a), y.x), float4(y.y, z, unpackHalf2(aim.d).x) };
     [loop] for (uint k = 0; k < kAsked; ++k) {
         const Way w = askedWay(cone, ax, k);
         const float end = leaves(a.b, a.at, w.d);

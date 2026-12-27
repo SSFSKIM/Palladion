@@ -27,7 +27,6 @@ int main(int argc, char** argv) {
   std::string why;
   if (!w.open(&why)) return std::fprintf(stderr, "no device: %s\n", why.c_str()), 1;
   w.timed = true;
-  Body first;
   std::vector<std::array<double, 3>> was;
   for (int k = 2; k <= std::max(argc - 1, 2); ++k) {
     U r[3]{};
@@ -44,13 +43,14 @@ int main(int argc, char** argv) {
       if (t.first > .002 * all) std::printf("  %-44s %8.2f ms, %3d times\n", name.c_str(), t.first, t.second);
     // The light at each cell: of an even light, and of each way alone.
     std::vector<std::array<double, 3>> now;
+    constexpr U kWays = palladion::render::strands::abi::kWays;
     double sum = 0, square = 0, off = 0, far = 0, whole = 0, one = 0, ones = 0;
     for (std::size_t i = 0; i < b.answers.size(); ++i) {
       const Answer& x = b.answers[i];
       const double much = half(std::uint16_t(x.a)), own = (x.c & 255) / 255.;
       now.push_back({much * (x.a >> 16 & 255) / 255, much * (x.c >> 16 & 255) / 255, much * (x.a >> 24) / 255});
       one += now.back()[1] + own;
-      if (i % abi::kWays == abi::kWays - 1) one /= abi::kWays, sum += one, square += one * one, ones += 1, one = 0;
+      if (i % kWays == kWays - 1) one /= kWays, sum += one, square += one * one, ones += 1, one = 0;
       if (!was.empty()) off += now.back()[1] - was[i][1], far += (now.back()[1] - was[i][1]) * (now.back()[1] - was[i][1]), whole += was[i][1] + own;
     }
     std::printf("  even light: mean %.4f, rms about it %.4f\n", sum / ones, std::sqrt(std::max(square / ones - sum / ones * (sum / ones), 0.)));

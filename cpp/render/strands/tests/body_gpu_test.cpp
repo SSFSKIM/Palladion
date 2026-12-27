@@ -12,6 +12,11 @@ using D3 = std::array<double, 3>;
 D3 sub(const D3& a, const D3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
 D3 along(const D3& a, const D3& d, double s) { return {a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s}; }
 double dot(const D3& a, const D3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+template <class F>
+void each_cell(U level, F f) {
+  const U side = abi::kGrid >> level;
+  for (U n = 0; n < side * side * side; ++n) f(std::array<U, 3>{n % side, n / side % side, n / (side * side)});
+}
 
 /// A patch of fur a metre across, that leans this way and that, over ground that is as deep as `deep`; of a white that takes no light or of colours.
 Strands tuft(U strands, U each, double deep, bool white) {
@@ -48,7 +53,7 @@ class BodyOnTheGpu : public ::testing::Test {
     if (world().dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "strands are drawn by Vulkan alone as yet";
   }
   void TearDown() override {
-    if (world().dev) EXPECT_TRUE(tk::noErrors(*world().dev));
+    if (world().dev) EXPECT_TRUE(tk::noErrors(*world().dev)) << world().said();
   }
 };
 
@@ -68,37 +73,37 @@ TEST_F(BodyOnTheGpu, HasAsMuchAsItsStrandsAre) {
     for (std::size_t c = 0; c < 3; ++c) way[c] += a * u[c] / size, colour[c] += a * s.colors[3 * i + c];
   }
   EXPECT_NEAR(b.head.width, wide / s.rows(), 1e-4 * wide / s.rows());
-  EXPECT_EQ(b.head.strands, 20000u), EXPECT_EQ(b.head.each, 6u);
-  EXPECT_EQ(b.head.active, b.list.size()), EXPECT_EQ(b.head.groups[0], (b.list.size() + 63) / 64);
+  EXPECT_EQ(b.head.strands, 20000u);
+  EXPECT_EQ(b.head.each, 6u);
+  EXPECT_EQ(b.head.active, b.list.size());
+  EXPECT_EQ(b.head.groups[0], (b.list.size() + 63) / 64);
   const double face = double(b.head.cell) * b.head.cell;
   U deep = 0;
   for (U level = 0; level < abi::kLevels; ++level) {
-    const U side = abi::kGrid >> level;
     double all = 0, tips = 0;
-    for (U z = 0; z < side; ++z)
-      for (U y = 0; y < side; ++y)
-        for (U x = 0; x < side; ++x) {
-          for (int c = 0; c < 3; ++c) all += cell_at(b, 0, level, {x, y, z}, c);
-          tips += cell_at(b, 3, level, {x, y, z}, 2);
-          if (level == 0) deep += cell_at(b, 0, 0, {x, y, z}, 3) > 7.9f;
-        }
+    each_cell(level, [&](std::array<U, 3> at) {
+      for (int c = 0; c < 3; ++c) all += cell_at(b, 0, level, at, c);
+      tips += cell_at(b, 3, level, at, 2);
+      if (level == 0) deep += cell_at(b, 0, 0, at, 3) > 7.9f;
+    });
     const double each = std::pow(8., level) * face;
     EXPECT_NEAR(all * each, area, .004 * area) << "level " << level;
     EXPECT_NEAR(tips * each, way[2], .006 * std::abs(way[2])) << "level " << level;
   }
   // What is solid is a disc a metre across, full from a cell under its face down to three.
   const double disc = M_PI * .25 / face;
-  EXPECT_GT(deep, 1.2 * disc), EXPECT_LT(deep, 3 * disc);
+  EXPECT_GT(deep, 1.2 * disc);
+  EXPECT_LT(deep, 3 * disc);
   // The list has what has strands in it or beside it, each cell once.
   std::vector<bool> asked(abi::kGrid * abi::kGrid * abi::kGrid);
   for (const U w : b.list) {
     const U at = (w & 255) + abi::kGrid * ((w >> 8 & 255) + abi::kGrid * (w >> 16 & 255));
-    EXPECT_FALSE(asked[at]), asked[at] = true;
+    EXPECT_FALSE(asked[at]);
+    asked[at] = true;
   }
-  for (U z = 0; z < abi::kGrid; ++z)
-    for (U y = 0; y < abi::kGrid; ++y)
-      for (U x = 0; x < abi::kGrid; ++x)
-        if (cell_at(b, 0, 0, {x, y, z}, 0) + cell_at(b, 0, 0, {x, y, z}, 1) + cell_at(b, 0, 0, {x, y, z}, 2) > 1e-3f) ASSERT_TRUE(asked[x + abi::kGrid * (y + abi::kGrid * z)]);
+  U missed = 0;
+  each_cell(0, [&](std::array<U, 3> at) { missed += cell_at(b, 0, 0, at, 0) + cell_at(b, 0, 0, at, 1) + cell_at(b, 0, 0, at, 2) > 1e-3f && !asked[at[0] + abi::kGrid * (at[1] + abi::kGrid * at[2])]; });
+  EXPECT_EQ(missed, 0u);
 }
 
 TEST_F(BodyOnTheGpu, WhatIsNearAPointIsWhatRaysMeetThere) {
@@ -185,13 +190,15 @@ TEST_F(BodyOnTheGpu, TheSameStrandsGiveTheSameBytes) {
   ASSERT_NO_FATAL_FAILURE(world().make(s, a));
   ASSERT_NO_FATAL_FAILURE(world().make(s, b));
   EXPECT_EQ(std::memcmp(&a.head, &b.head, sizeof a.head), 0);
-  EXPECT_EQ(a.list, b.list), EXPECT_EQ(a.look, b.look);
-  ASSERT_EQ(a.near.size(), b.near.size()), ASSERT_EQ(a.answers.size(), b.answers.size());
+  EXPECT_EQ(a.list, b.list);
+  EXPECT_EQ(a.look, b.look);
+  ASSERT_EQ(a.near.size(), b.near.size());
+  ASSERT_EQ(a.answers.size(), b.answers.size());
   EXPECT_EQ(std::memcmp(a.near.data(), b.near.data(), a.near.size() * sizeof a.near[0]), 0);
   EXPECT_EQ(std::memcmp(a.answers.data(), b.answers.data(), a.answers.size() * sizeof a.answers[0]), 0);
-  for (U z = 0; z < abi::kGrid; ++z)
-    for (U y = 0; y < abi::kGrid; ++y)
-      for (U x = 0; x < abi::kGrid; ++x) ASSERT_EQ(cell_at(a, 0, 0, {x, y, z}, 3), cell_at(b, 0, 0, {x, y, z}, 3));
+  U other = 0;
+  each_cell(0, [&](std::array<U, 3> at) { other += cell_at(a, 0, 0, at, 3) != cell_at(b, 0, 0, at, 3); });
+  EXPECT_EQ(other, 0u);
 }
 
 TEST_F(BodyOnTheGpu, StrandsThatGrowFromNothingHaveNothingSolid) {
@@ -200,9 +207,9 @@ TEST_F(BodyOnTheGpu, StrandsThatGrowFromNothingHaveNothingSolid) {
   Body b;
   ASSERT_NO_FATAL_FAILURE(world().make(s, b));
   EXPECT_GT(b.head.active, 0u);
-  for (U z = 0; z < abi::kGrid; ++z)
-    for (U y = 0; y < abi::kGrid; ++y)
-      for (U x = 0; x < abi::kGrid; ++x) ASSERT_EQ(cell_at(b, 0, 0, {x, y, z}, 3), 0.f);
+  U solid = 0;
+  each_cell(0, [&](std::array<U, 3> at) { solid += cell_at(b, 0, 0, at, 3) != 0; });
+  EXPECT_EQ(solid, 0u);
   for (const Answer& x : b.answers) ASSERT_LT(half(std::uint16_t(x.a)), 10.f);
 }
 }  // namespace
