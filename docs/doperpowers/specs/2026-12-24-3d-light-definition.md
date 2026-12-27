@@ -288,7 +288,7 @@ Each is lit from the side that it is seen from, its normal turned to the camera,
 
 *What the engine draws faster:* it finds what arrives for the nearest see-through surface of a pixel, and gives the far side of the same thing that times `1 − opacity` (a lamp that stands in the thing: whole). Pane and ball are then within a code of the exact picture (they were up to 6 and 17 codes too light). At every other see-through surface all of the light arrives. So a second pane of opacity .35 behind a first is up to 21 codes too light where the first shades it, and a shell of two walls of .35 up to 42, since three of its four surfaces have more in their way than the engine counts.
 
-## Clear things that bend light (`clear`; coming, 53rd)
+## Clear things that bend light (`clear`)
 
 *(From `Palladion-advisor`'s study 14 of the 3D picture, 2026-12-26; its agent builds the engine's form on `c12/clear-solids`. No picture is judged by this yet.)* Glass, water, ice, gems, amber: a closed thing that is seen into, and that light goes through straight between its faces. It is neither a see-through surface, which bends nothing, nor a body that light wanders in.
 
@@ -339,6 +339,10 @@ Each is lit from the side that it is seen from, its normal turned to the camera,
 | 2.42 | .21254 | .86554 | .19931 | .27049 | .46184 | 1 | .30504 |
 
 **What the engine's first form leaves out,** to be stated with its error against the above: a lamp's rays are asked straight, so a clear thing blocks a lamp that stands outside it as an opaque one does, and its thrown light is worked out by itself and laid on; for a lamp that stands within, the clear thing is a veil of its mean share and colour, unbent, with no shadow of its own; to the sky and to the measured fill it is such a veil too; and the measured fill doesn't count thrown light yet.
+
+*What isn't seen in it yet:* lines, drawings and text that stand in space, and what is itself see-through; they end at its edge, and a `thin` one shows them. A thing with holes or cuts is seen whole. Mirrors see it as opaque. Of a sky that is a picture it shows, straight on, what the view shows, and past the view's edge the sky's three colours. `--light all` refuses it.
+
+*Known faults of the engine's form* (an L4's pictures of 1280 × 720 against 1,024 ways a pixel; codes of 255; 2026-12-27): a wall seen through the water of a glass is 7.5 codes too light; a dull ball's rim, seen almost along itself, up to 18 over 8 pixels; and a white thing behind the glass's wall, where a wall's bend is steepest, has an edge that goes in steps of 2 pixels. Over a whole tumbler it is 1.7 codes too light on the mean, and by 4 × 4 pixels 8.8 off.
 
 ## Light and mist in the air
 
