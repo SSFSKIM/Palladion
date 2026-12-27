@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import subprocess
@@ -63,6 +64,18 @@ def keys(scene, tmp, pld_ir, *extra, at=None) -> list[str]:  # noqa: F811
     subprocess.run([pld_ir, "build", str(tmp / "k.wire"), "-o", str(tmp / "k.pldn")], check=True, capture_output=True)
     out = subprocess.run([pld_ir, "keys", str(tmp / "k.pldn"), *extra], check=True, capture_output=True, text=True).stdout
     return [json.loads(line)["frame_key"] for line in out.splitlines()]
+
+
+@pytest.mark.parametrize("kind", (P.Rig, P.Face, P.Head, P.Drawings), ids=lambda c: c.__name__)
+def test_no_private_method_of_a_figure_has_the_name_of_one_of_every_object(kind) -> None:
+    """It would be called in that one's place, with what that takes."""
+    plain = lambda f: f.__func__ if isinstance(f, (classmethod, staticmethod)) else f  # noqa: E731
+    takes = lambda f: list(inspect.signature(f).parameters)  # noqa: E731
+    first = lambda name, of: next((c for c in of.__mro__ if name in vars(c)), None)  # noqa: E731
+    names = [n for n in dir(kind) if n.startswith("_") and not n.startswith("__") and n != "_original__init__"]
+    pairs = [(n, a, b) for n in names if (a := first(n, kind)) is not (b := first(n, P.Mobject)) and b is not None]
+    methods = [(n, a, *f) for n, a, b in pairs if all(map(inspect.isfunction, f := (plain(vars(a)[n]), plain(vars(b)[n]))))]
+    assert methods and not [f"{a.__name__}.{n}" for n, a, ours, theirs in methods if takes(ours) != takes(theirs)]
 
 
 def test_the_figure_stands_as_it_was_drawn() -> None:

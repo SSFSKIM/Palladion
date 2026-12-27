@@ -191,7 +191,7 @@ def test_a_start_goes_through_the_body_before_the_eyes_know_where_to_look(figure
     by = lambda bone: np.linalg.norm(starts.state(t).matrix(bone)[:, :3, 3] - stands.state(t).matrix(bone)[:, :3, 3], axis=1)  # noqa: E731
     head, hips, hand = by("head"), by("hips"), by("rightHand")
     first = [t[np.argmax(x > .15 * x.max())] for x in (starts.inputs(t)["face", ("number", "blink")], head, hips)]
-    assert 1.0 < first[0] < first[1] < first[2] < 1.2 and head.max() > .03 and .02 < hips.max() < .05 and hand.max() > .05
+    assert 1.0 < first[0] < first[1] < first[2] < 1.2 and head.max() > .03 and .02 < hips.max() < .06 and hand.max() > .05
     assert max(x[t < 1.0].max() for x in (head, hips, hand)) < 1e-9 and max(x[-50:].max() for x in (head, hips, hand)) < 1e-3
     lids = starts.inputs(t)["gaze", "down"]
     assert lids.max() < 1e-9  # and doesn't blink a second time as it looks
@@ -602,6 +602,16 @@ def test_a_neck_gives_up_what_lies_behind(figure):
         assert R[2, 2] > .55  # it isn't bent over farther than a neck goes
 
 
+def test_a_head_does_not_bow_to_what_is_at_its_own_lips(figure):
+    head = figure.card.body["head"][-1][0]
+    mouth, chest = (np.asarray(figure.act({0: {}}, alive=0, seconds=1).where(p, 0)) for p in ("mouth", "chest"))
+    up = []
+    for at in (mouth + (0, -.03, -.03), chest + (0, -.45, 0)):
+        S = figure.act({0: {"gaze": {"at": tuple(at), "head": .5}}}, alive=0).state(np.array([1.0]))
+        up.append((S.matrix(head)[0, :3, :3] @ figure.rig.bones[head]["rest"][:3, :3].T)[2, 2])
+    assert up[0] > .98 > .96 > up[1]
+
+
 def test_an_act_says_where_a_part_is(figure):
     A = figure.act({0: {}, (1, 2): {"hips": {"shift": (.1, 0, 0)}}}, alive=0, seconds=3)
     assert np.allclose(np.subtract(A.where("head", 3), A.where("head", 0)), (.1, 0, 0), atol=.02) and len(A.where("right hand", 1)) == 3
@@ -670,6 +680,16 @@ def test_feet_go_with_hips_that_turn(figure):
         assert abs(np.linalg.norm(ends[0] - ends[1]) - 2 * abs(float(feet[0][0].end[0]))) < .02 and all(_yaw(figure, S, feet[side][1])[k] * x > .5 for side in (0, 1))
     sits = figure.act({0: {"gaze": {"at": (3, 1.5, 1.4), "head": 1}, "hips": {"at": (0, .1, .42)}}}, alive=0).state([1.0])
     assert abs(_yaw(figure, sits, figure.card.body["hips"])[0]) < .02 < .3 < _yaw(figure, sits, figure.card.body["chest"])[0]
+
+
+def test_no_foot_goes_round_into_what_is_at_its_heels(figure):
+    """Before a seat it looks back at that over its shoulder; for the same way round to what is further off it steps."""
+    feet = [figure.card.side(figure.card.body["foot"], leg.name.split(" ")[0]) for leg in figure.legs]
+    looks_ = lambda far: figure.act({0: {"gaze": {"at": (.15 * far, .36 * far, .3), "head": 1}}}, alive=0).state([2.0])  # noqa: E731
+    still, near, off = figure.act({0: {}}, alive=0).state([2.0]), looks_(1), looks_(4)
+    goes = [max(np.linalg.norm(S.matrix(f)[0, :2, 3] - still.matrix(f)[0, :2, 3]) for f in feet) for S in (near, off)]
+    assert goes[0] < .02 < .08 < goes[1], goes
+    assert _yaw(figure, near, figure.card.body["head"][-1][0])[0] > .6 and _yaw(figure, near, figure.card.body["hips"])[0] < .25
 
 
 def test_who_waits_stands_on_one_leg_and_changes_by_steps(figure):

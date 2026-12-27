@@ -413,6 +413,9 @@ def draft(s: Source, name: str) -> str:
     drop = mid[2] - lips[2]
     put = lambda n, bone, p: out.append(f'"{n}" = ["{bone}", {v(p)[1:]}')  # noqa: E731
     put("mouth", "head", front(0, lips[2])), put("chin", "head", front(0, lips[2] - .55 * drop)), put("forehead", "head", front(0, mid[2] + .75 * drop))
+    if "neck" in B:  # half-way up the neck, and not on hair that hangs over it
+        nape = (B["neck"] + head) / 2
+        put("nape", "head", (0, nape[1] + float(np.clip(_front(s, 0, nape[2], -1)[1] - nape[1], .2 * abs(up), .7 * abs(up))), nape[2]))
     for q, x in (("left", 1), ("right", -1)):
         put(f"{q} cheek", "head", front(x * .62 * apart, mid[2] - .6 * drop))
     top = B.get("leftUpperArm", B["head"])[2]
@@ -502,8 +505,8 @@ def _moved(s, key):
     return (P * W[:, None]).sum(0) / W.sum()
 
 
-def _front(s, x, z):
-    """The foremost place of the figure at x and z."""
+def _front(s, x, z, way=1):
+    """The foremost place of the figure at x and z, or with -1 the hindmost."""
     y = np.inf
     for m in s.meshes.values():
         a, b, c = (m["points"][m["faces"][:, i]][:, [0, 2]] for i in range(3))
@@ -514,9 +517,9 @@ def _front(s, x, z):
         u, v = side(b, c) / A, side(c, a) / A
         on = (u >= 0) & (v >= 0) & (u + v <= 1)
         if on.any():
-            Y = m["points"][:, 1][m["faces"][on]]
+            Y = way * m["points"][:, 1][m["faces"][on]]
             y = min(y, (Y[:, 0] * u[on] + Y[:, 1] * v[on] + Y[:, 2] * (1 - u[on] - v[on])).min())
-    return np.array([x, y if np.isfinite(y) else -.1, z])
+    return np.array([x, way * (y if np.isfinite(y) else -.1), z])
 
 
 def main():

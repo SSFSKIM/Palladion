@@ -165,14 +165,17 @@ class _Leaf:
 
 
 def _leave_the_same(a, b) -> bool:
-    """Whether two lists of cuts leave the same numbers."""
+    """Whether two lists of cuts leave the same, what follows a value included."""
+    from .mapped import _apart, _numbers, _Some
+
     def left(cuts):
         return {(id(h) if isinstance(prop, str) else prop, prop if isinstance(prop, str) else None, style): value
                 for cut in cuts for h, prop, value, style in cut.writes}
 
     a, b = left(a), left(b)
     return a.keys() == b.keys() and all(
-        x is y or None not in (x, y) and abs(x - y) < 1e-9 for k in a for x, y in zip(a[k], b[k], strict=True))
+        x is y or None not in (x, y) and not _apart(*(_numbers([v], _Some(0).leaf) for v in (x, y))).any()
+        for k in a for x, y in zip(a[k], b[k], strict=True))
 
 
 class _Turns:
@@ -436,7 +439,7 @@ def _goes_along(leaf, subject) -> bool:
     if (_paints_only(item) or _only_shifts(item)) and all(name in _PAINTS or name == "shift" for name, _, _ in item._calls):
         return True
     return item.mobject is subject and all(
-        name == "shift" or name in _PAINTS or name in ("scale", "rotate") and not kw.keys() & {"about_point", "about_edge", "scale_stroke"}
+        name == "shift" or name in _PAINTS or name in ("scale", "rotate", "turn_to") and not kw.keys() & {"about_point", "about_edge", "scale_stroke"}
         for name, _, kw in item._calls)
 
 
@@ -761,6 +764,7 @@ class ScriptState:
         self._inside: dict[int, object] = {}  # id(a part of such a source) -> the source, whose shadow has other parts
         self.in_layers: dict[int, tuple] = {}  # id(a part of a layer) -> (it, the last item that changed it)
         self.redrawn: set[int] = set()  # ids of what a play gave another outline, so that its node stands otherwise than its shadow's
+        self.turned: dict[int, list] = {}  # id(real) -> what turned its node (`mobject.turn_to`)
         self.outlines: dict = {}  # what the outline of each path that follows values depends on (`mapped._joined`)
         self.plays = 0  # the plays applied
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
@@ -814,6 +818,7 @@ class ScriptState:
     def holds(self, h) -> set | None:
         """The ids of `h`'s family where the film holds one of it, reads one or keeps how one stands: an edit of it is
         then a play of its own."""
+        from palladion.mobject import stage
         from palladion.mobject.handle import _marked, _taken_node
 
         from .asked import reaches
@@ -830,6 +835,8 @@ class ScriptState:
             stack.extend((*x._taken_with(), *x._held_with()))
             if not x.__dict__.get("_lazy"):
                 stack.extend(x._submobjects)
+        # What stands on a stage comes on with no play of its own: with the first view of that.
+        held = held or stage.in_film(h, [x for k, x in self.facts.pinned.items() if k in self.facts.seen]) is not None
         return out if held or reaches([fn for x in self.with_updaters() for fn in _functions(self, x)], out) else None
 
     def with_updaters(self) -> list:
@@ -1219,7 +1226,7 @@ class ScriptState:
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
                 self._fits_now(leaf, waiting)
-                if self._inside and leaf.decision.kind != _NOOP:
+                if self.worn and leaf.decision.kind != _NOOP:
                     self._apart_from_its_whole(leaf.item)
             if (len(unit) > 1 or unit[0].spans) and self._together(unit, writing):
                 self._goes_by(unit, unit[0].kept)
@@ -1784,7 +1791,9 @@ class ScriptState:
         first = min(map(min, ways))
         ways = [[(at - first) // order.core.frame for at in way] for way in ways]
         for i, (leaf, u) in enumerate(edits):
-            leaf.spans, leaf.looks = [(way[i], way[i] + lengths[i]) for way in ways], u.own or bool(u.reads)
+            leaf.spans = [(way[i], way[i] + lengths[i]) for way in ways]
+            leaf.looks = u.own or bool(u.reads) or not _paints_only(leaf.item) and any(  # a shift in what another turns or sizes
+                v is not u and not u.above.isdisjoint(v.writes) for v in uses)
         return True
 
     def _go_along(self, leaves) -> bool:
@@ -1948,7 +1957,7 @@ class ScriptState:
                         after[i].add(earlier)
                     if later is not None:
                         after[later].add(i)
-                        if k not in ux.writes or ux.own:
+                        if k not in ux.writes or ux.own or later < i:  # (paints on one frame are taken as written)
                             if in_turn(i, later):  # what comes after the last such step can share its frame
                                 later = chains.past(k, later, in_turn)
                             if later is not None and on_one_frame(i, later):
@@ -2444,8 +2453,9 @@ class ScriptState:
         if d.kind == _REPLACE and "_comes_out_as" in vars(leaf.item):
             return self._edited(leaf.item, leaf.item.target_mobject, leaf.item._comes_out_as)
         if d.kind == _REPLACE:
-            if (pairs := self._pairs(leaf.item)) is not None:
-                self._edited(leaf.item, self._worn(leaf.item), pairs)
+            worn = self._worn(leaf.item)
+            if (pairs := self._pairs(leaf.item, worn)) is not None:
+                self._edited(leaf.item, worn, pairs)
             else:
                 self._replaced(leaf.item)
             target = d.operands[0] if d.operands else None
@@ -2469,13 +2479,13 @@ class ScriptState:
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
 
-    def _pairs(self, item) -> list | None:
+    def _pairs(self, item, worn) -> list | None:
         """`_member_by_member`, unless an earlier change of shape gave the object other parts than the script's."""
         from palladion.mobject.membership import reachable
 
         if any(id(x) in self._inside or id(x) in self.worn for x in reachable([item.mobjects[0]])):
             return None
-        return _member_by_member(item, self._worn(item))
+        return _member_by_member(item, worn)
 
     @staticmethod
     def _goes_by_a_value(item):
@@ -2500,8 +2510,11 @@ class ScriptState:
         the build, so a read of the whole is not answered here from then on."""
         from palladion.mobject.membership import reachable
 
-        its = {id(x) for h in _touched(item) for x in reachable([h])}
-        for whole in {id(w): w for k in its if (w := self._inside.get(k)) is not None and id(w) not in its}.values():
+        found = [x for h in _touched(item) for x in reachable([h])]
+        its = {id(x) for x in found}
+        wholes = [w for k in its if (w := self._inside.get(k)) is not None]  # and of letters, which none had asked for by then
+        wholes += [o for o in _contributors(found) if id(o) in self.worn]
+        for whole in {id(w): w for w in wholes if id(w) not in its}.values():
             self._mark(whole, _Unknown(item, f"acts on a part of {whole!r} alone, whose parts are not those it was made with "
                                              "since a play gave it another form", _PAINT if _paints_only(item) else None,
                                        remedy=f"Read {whole!r} before that line, or act on the whole of it. "))
@@ -2614,6 +2627,8 @@ class ScriptState:
             target = self.state(item.target_mobject)
             if numbers := _following(target):
                 raise _ShadowUnavailable(numbers[0]._copy_refusal())
+            if getattr(item, "_stays_there", False):  # wherever the plays before it have left the object
+                target = target.copy().move_to(self.state(item.mobject).get_center())
         return target
 
     def _drew(self, item, h, shapes: list, whole: bool) -> None:
@@ -2848,7 +2863,7 @@ class ScriptState:
         stand, an edit of them is under way (a number's `set_value` reads its own style while
         its old parts give way to new ones), and `h` reads itself: an edit of a handle a play
         took is refused before it starts, so such a handle's state is its base."""
-        if not self.plays or self._scene() is None:
+        if not self.plays or self._scene() is None or hasattr(h, "_ANSWERS_ITSELF"):
             return None
         if name == "_plot_data":
             if id(h) in self.replaced:
@@ -2903,7 +2918,8 @@ class ScriptState:
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x, mark in self._marks(family):
             edit, placing = self._copying
-            if mark.refuses(name, h, x) and not (placing and (
+            letter = id(x) in self.worn and not any(x is y for y in family)  # `h` is a part of what looks like another now
+            if (letter or mark.refuses(name, h, x)) and not (placing and (
                     mark.reads is _POINTS or x is h and self.unplaced(h) and len(mark.fields) == 1)):
                 _refuse_unknown(h, name, x, mark, edit)
             partly = True

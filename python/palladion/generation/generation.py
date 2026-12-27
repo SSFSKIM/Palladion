@@ -37,6 +37,7 @@ from palladion.video_files import VideoFile
 
 PROVIDER = "openrouter"
 VIDEO_MODEL = "alibaba/wan-3.0"
+IMAGE_MODEL = "openai/gpt-image-2.6-flare"
 ASSET_ID = ("an asset id is one or more '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 characters, "
             "none ending in .json (C6's grammar)")
 
@@ -473,13 +474,14 @@ class _Generated:
 
 
 class GeneratedImage(_Generated):
-    """A generated image declared by `Scene.image`: a handle, not a drawn node.
+    """A generated image declared by `Scene.image`: a handle, not a drawn node. `P.ImageMobject(image, height=5)` draws it, and
+    `P.ImagePaint(image)` paints with it.
 
     Carries `.request`, `.status` (C6's binding status), `.bound`, `.size` (the final
     rendition's declared output size, whatever the tier and whether or not bound),
     `.entry`, `.blob` and `.media` when bound, and `.plate` (C6's placeholder) when not."""
 
-    def __init__(self, scene, /, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None,
+    def __init__(self, scene, /, asset_id: str, prompt: str, *, model=IMAGE_MODEL, aspect=None, background=None, seed=None,
                  references=(), tier="draft", quality=None, attempt_cap=None, **extra):
         scene._unique(asset_id)  # before anything else the call could refuse
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "aspect": _aspect(scene, aspect)}
@@ -493,6 +495,10 @@ class GeneratedImage(_Generated):
                                    renditions={"final": {"quality": quality}} if quality is not None else None,
                                    attempt_cap=attempt_cap)
         self._bind(file, line)
+
+    def as_picture(self):
+        """Its pixels for whoever draws it (`ImageMobject`, `ImagePaint`): the bound file's, or its plate's until one is bound."""
+        return pixels(Path(self.scene._lock_sources()[1].get(self.blob or self.plate.blob)), repr(self))
 
     def __repr__(self) -> str:
         return f"GeneratedImage({self.asset_id!r}, {self.status.status})"

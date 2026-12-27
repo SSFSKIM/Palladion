@@ -104,6 +104,10 @@ struct Options {
   // Test-only: in place of the row's; 0: whatever they can prove. A Front
   // alone has no other to leave a step to.
   std::optional<uint64_t> front_from;
+  // Test-only: the front passes draw steps on apple_tile too, where the records member has them all.
+  bool steps_everywhere = false;
+  // Test-only: in how many dispatches each of their lists is drawn, on any class (front_cost.h).
+  std::optional<uint32_t> front_parts;
   // Each paint is asked for at each pixel, so that the kernels' pictures are the CPU's to the bit. Else one that is even in a
   // tile is asked for at 25 of its points, and quadratics between them say the rest, to about 2^-11 (coverage2d_lean.slang);
   // and a draw is picked from a few pixels before or after where such a paint of it begins to show.

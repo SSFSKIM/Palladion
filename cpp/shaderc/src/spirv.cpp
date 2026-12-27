@@ -588,11 +588,208 @@ std::vector<std::set<Pointer>> pointers(const Module& m, const Given& given) {
   return std::move(s).pointers();
 }
 
+namespace {
+
+/// Which of a module's instructions can come to matter: what is the same on every way there is followed, so that code behind a branch
+/// that is never taken, or a value that is never chosen, is none of it. The compiler leaves such, where two parts of a struct meet of
+/// which it folds one.
+class Mattering {
+ public:
+  explicit Mattering(const Module& m) : m_(m), known_(m.where.size()), ways_(m.where.size()), matters_(m.where.size(), false) {
+    for (std::uint32_t id = 0; id < known_.size(); ++id)
+      for (const std::uint32_t v : m.constants[id]) known_[id].push_back({Known::One, v});
+    while (follow()) {}
+    trace();
+  }
+  bool operator()(std::uint32_t result) const { return matters_[result]; }
+
+ private:
+  struct Known {
+    enum Kind : std::uint8_t { Nothing, One, Any } kind = Nothing;  // yet; the same on every way so far; or not
+    std::uint32_t v = 0;
+    bool operator==(const Known&) const = default;
+  };
+  using All = std::vector<Known>;
+
+  /// From one block to another: whether a way leads there, by the blocks it may come from.
+  bool leads(std::uint32_t from, std::uint32_t to) { return ways_[to].insert(from).second; }
+  bool reached(std::uint32_t block) const { return block == 0 || !ways_[block].empty(); }  // 0: outside of every function
+
+  static Known joined(Known a, Known b) { return a.kind == Known::Nothing ? b : b.kind == Known::Nothing || a == b ? a : Known{Known::Any}; }
+  All leaves(std::uint32_t id) const {
+    All out = known_[id];
+    out.resize(m_.type_of[id] ? std::max(m_.types[m_.type_of[id]].leaves, 1u) : 1u, Known{out.empty() ? Known::Nothing : Known::Any});
+    return out;
+  }
+  /// Whether all of a condition is known to be the same.
+  Known whole(std::uint32_t id) const {
+    Known out;
+    for (const Known& k : leaves(id)) {
+      if (k.kind == Known::Nothing) return k;
+      out = joined(out, k);
+    }
+    return out;
+  }
+  std::uint32_t leaf_of(std::uint32_t type, std::span<const std::uint32_t> path) const {
+    std::uint32_t leaf = 0;
+    for (const std::uint32_t k : path) {
+      const Type& t = m_.types[type];
+      if (t.kind == Type::Struct) {
+        for (std::uint32_t n = 0; n < k; ++n) leaf += m_.types[t.members[n]].leaves;
+        type = t.members[k];
+      } else {
+        type = t.of, leaf += k * m_.types[type].leaves;
+      }
+    }
+    return leaf;
+  }
+
+  /// Once through all of it; false where nothing new came of that.
+  bool follow() {
+    using namespace spv;
+    bool more = false;
+    std::uint32_t block = 0;
+    for (const Instruction& i : m_.instructions) {
+      const auto o = m_.operands(i);
+      if (i.op == OpFunction) block = 0;
+      if (i.op == OpLabel) {
+        if (!block) more |= leads(i.result, i.result);  // a function's first: every one may be called
+        block = i.result;
+        continue;
+      }
+      if (!reached(block)) continue;
+      if (i.op == OpBranch) more |= leads(block, o[0]);
+      if (i.op == OpSwitch)
+        for (std::size_t k = 1; k < o.size(); k += 2) more |= leads(block, o[k]);
+      if (i.op == OpBranchConditional) {
+        const Known by = whole(o[0]);
+        if (by.kind == Known::Any || (by.kind == Known::One && by.v)) more |= leads(block, o[1]);
+        if (by.kind == Known::Any || (by.kind == Known::One && !by.v)) more |= leads(block, o[2]);
+      }
+      if (!i.result || !i.type || !m_.constants[i.result].empty()) continue;
+      All now;
+      const std::uint32_t n = std::max(m_.types[i.type].leaves, 1u);
+      switch (i.op) {
+        case OpPhi:
+          now.resize(n);
+          for (std::size_t k = 0; k + 1 < o.size(); k += 2) {
+            if (!ways_[block].contains(o[k + 1])) continue;
+            const All one = leaves(o[k]);
+            for (std::size_t x = 0; x < n; ++x) now[x] = joined(now[x], one[x]);
+          }
+          break;
+        case OpSelect: {
+          const All by = leaves(o[0]), yes = leaves(o[1]), no = leaves(o[2]);
+          for (std::size_t x = 0; x < n; ++x) {
+            const Known c = by[by.size() == 1 ? 0 : x % by.size()];
+            now.push_back(c.kind == Known::Nothing ? Known{} : c.kind == Known::One ? (c.v ? yes : no)[x] : joined(yes[x], no[x]));
+          }
+          break;
+        }
+        case OpCopyObject:
+        case OpCopyLogical: now = leaves(o[0]); break;
+        case OpCompositeConstruct:
+          for (const std::uint32_t id : o) {
+            const All one = leaves(id);
+            now.insert(now.end(), one.begin(), one.end());
+          }
+          break;
+        case OpCompositeExtract: {
+          const All of = leaves(o[0]);
+          const std::uint32_t from = leaf_of(m_.type_of[o[0]], o.subspan(1));
+          now.assign(of.begin() + from, of.begin() + from + n);
+          break;
+        }
+        case OpCompositeInsert: {
+          now = leaves(o[1]);
+          const All part = leaves(o[0]);
+          std::ranges::copy(part, now.begin() + leaf_of(i.type, o.subspan(2)));
+          break;
+        }
+        case OpLogicalNot:
+          now = leaves(o[0]);
+          for (Known& k : now)
+            if (k.kind == Known::One) k.v = !k.v;
+          break;
+        case OpLogicalAnd:
+        case OpLogicalOr: {
+          const All a = leaves(o[0]), b = leaves(o[1]);
+          const bool ends = i.op == OpLogicalOr;  // the one that settles it, whatever the other is
+          for (std::size_t x = 0; x < n; ++x) {
+            const auto settled = [&](Known k) { return k.kind == Known::One && bool(k.v) == ends; };
+            now.push_back(settled(a[x]) || settled(b[x]) ? Known{Known::One, ends} : a[x].kind == Known::Nothing || b[x].kind == Known::Nothing ? Known{} : a[x].kind == Known::One && b[x].kind == Known::One ? Known{Known::One, !ends} : Known{Known::Any});
+          }
+          break;
+        }
+        default: now.assign(n, Known{Known::Any});
+      }
+      now.resize(n, Known{Known::Any});
+      if (now != known_[i.result]) known_[i.result] = std::move(now), more = true;
+    }
+    return more;
+  }
+
+  void trace() {
+    using namespace spv;
+    std::vector<std::uint32_t> left;
+    const auto matters = [&](std::uint32_t id) {
+      if (id < matters_.size() && !matters_[id]) matters_[id] = true, left.push_back(id);
+    };
+    std::uint32_t block = 0;
+    std::vector<std::uint32_t> block_of(matters_.size(), 0);
+    for (const Instruction& i : m_.instructions) {
+      if (i.op == OpFunction) block = 0;
+      if (i.op == OpLabel) block = i.result;
+      if (i.result) block_of[i.result] = block;
+      if (!block || !reached(block)) continue;
+      const auto o = m_.operands(i);
+      if (i.op == OpBranchConditional && whole(o[0]).kind == Known::Any) matters(o[0]);
+      else if (i.op == OpSwitch) matters(o[0]);
+      else if (i.op == OpFunctionCall) matters(i.result);
+      else if (!i.result && i.op != OpBranchConditional && i.op != OpBranch && i.op != OpSelectionMerge && i.op != OpLoopMerge && i.op != OpLine && i.op != OpNoLine)
+        for (const std::uint32_t id : o) matters(id);  // an image's operands' mask is taken for an id then, which costs nothing
+    }
+    while (!left.empty()) {
+      const std::uint32_t id = left.back();
+      left.pop_back();
+      if (m_.where[id] < 0) continue;
+      const Instruction& i = m_.instructions[std::size_t(m_.where[id])];
+      const auto o = m_.operands(i);
+      if (i.op != OpLoad && i.op != OpFunctionCall && !known_[id].empty() && std::ranges::all_of(known_[id], [](const Known& k) { return k.kind == Known::One; })) continue;
+      if (i.op == OpPhi) {
+        for (std::size_t k = 0; k + 1 < o.size(); k += 2)
+          if (ways_[block_of[id]].contains(o[k + 1])) matters(o[k]);
+      } else if (i.op == OpSelect) {
+        const Known by = whole(o[0]);
+        if (by.kind != Known::One) matters(o[0]);
+        if (by.kind != Known::One || by.v) matters(o[1]);
+        if (by.kind != Known::One || !by.v) matters(o[2]);
+      } else if (i.op == OpCompositeExtract) {
+        matters(o[0]);
+      } else if (i.op == OpCompositeInsert || i.op == OpVectorShuffle) {
+        matters(o[0]), matters(o[1]);
+      } else if (i.op == OpExtInst) {
+        for (const std::uint32_t k : o.subspan(2)) matters(k);
+      } else {
+        for (const std::uint32_t k : o) matters(k);
+      }
+    }
+  }
+
+  const Module& m_;
+  std::vector<All> known_;                    // by id, of each part
+  std::vector<std::set<std::uint32_t>> ways_;  // by a block, those that lead to it
+  std::vector<bool> matters_;                 // by id
+};
+
+}  // namespace
+
 std::vector<bool> pushed_leaves_read(const Module& m, const Given& given) {
   std::vector<bool> read;
   const auto to = pointers(m, given);
+  const Mattering matters(m);
   for (const Instruction& i : m.instructions) {
-    if (i.op != spv::OpLoad) continue;
+    if (i.op != spv::OpLoad || !matters(i.result)) continue;
     for (const Pointer& p : to[m.operands(i)[0]]) {
       const Instruction& v = m.instructions[std::size_t(m.where[p.variable])];
       if (m.operands(v)[0] != spv::StorageClassPushConstant) continue;

@@ -7,9 +7,11 @@
 
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/outline.h"
+#include "palladion/render/coverage2d/paint_layout.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/scene/encoder.h"
+#include "edge.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
@@ -51,6 +53,7 @@ struct Projector {
   scene::Path32 out;
   std::array<double, 4> box{INFINITY, INFINITY, -INFINITY, -INFINITY};
   Loop loop, cut;
+  int cut_depth = 10;
 
   At seen(At p) const {
     const double over = 1 / at(w, p);
@@ -94,7 +97,7 @@ struct Projector {
         whole = whole && in == c.points + 1, none = none || !in;
       }
     if (whole) loop.pieces.push_back(c);
-    else if (none || depth == 10) loop.pieces.push_back({1, {c.end()}});
+    else if (none || depth == cut_depth) loop.pieces.push_back({1, {c.end()}});
     else {
       const auto two = halves(from, c);
       add(from, two[0], depth + 1), add(two[0].end(), two[1], depth + 1);
@@ -183,8 +186,8 @@ struct Projector {
   }
 };
 
-// How large a unit of the drawing is shown at most, of what is kept of a box.
-double largest(const PlaneMap& map, const std::vector<Row>& keep, const std::array<double, 4>& box) {
+// The corners of what is kept of a box.
+std::vector<At> corners(const std::vector<Row>& keep, const std::array<double, 4>& box) {
   std::vector<At> some{{box[0], box[1]}, {box[2], box[1]}, {box[2], box[3]}, {box[0], box[3]}}, next;
   for (const Row& k : keep) {
     next.clear();
@@ -196,14 +199,89 @@ double largest(const PlaneMap& map, const std::vector<Row>& keep, const std::arr
     }
     std::swap(some, next);
   }
+  return some;
+}
+// How large a unit of the drawing is shown there: the longer side of what it becomes, and the shorter.
+std::array<double, 2> shown_at(const PlaneMap& map, At p) {
+  const double over = 1 / at(map.w, p), px = at(map.x, p) * over, py = at(map.y, p) * over;
+  return maps::widths((map.x[0] - px * map.w[0]) * over, (map.y[0] - py * map.w[0]) * over, (map.x[1] - px * map.w[1]) * over, (map.y[1] - py * map.w[1]) * over);
+}
+// And at most, of what is kept of a box.
+double largest(const PlaneMap& map, const std::vector<Row>& keep, const std::array<double, 4>& box) {
   double most = 0;  // the slopes over w squared are greatest at a corner
-  for (const At p : some) {
-    const double over = 1 / at(map.w, p), px = at(map.x, p) * over, py = at(map.y, p) * over;
-    most = std::max(most, maps::widths((map.x[0] - px * map.w[0]) * over, (map.y[0] - py * map.w[0]) * over, (map.x[1] - px * map.w[1]) * over, (map.y[1] - py * map.w[1]) * over)[0]);
-  }
+  for (const At p : corners(keep, box)) most = std::max(most, shown_at(map, p)[0]);
   return most;
 }
+
+Row cross(const Row& a, const Row& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+
+// The draw as its paint is laid out (scene::OnPlane): in the drawing's axes, as large as the picture shows its nearest part.
+// Null: the picture shows nothing of it.
+std::shared_ptr<const scene::OnPlane> on_plane(const scene::Draw2& d, const PlaneMap& map, const std::vector<Row>& keep, const CpuResources& resources, scene::Path32* rim) {
+  const auto box = draw_box(d, resources);
+  if (!box) return nullptr;
+  const auto some = corners(keep, *box);
+  if (some.empty()) return nullptr;
+  auto out = std::make_shared<scene::OnPlane>();
+  std::array<double, 4> b{INFINITY, INFINITY, -INFINITY, -INFINITY}, seen = b;
+  double scale = 0, least = INFINITY, near = INFINITY, far = 0;
+  for (const At p : some) {
+    const auto [longer, shorter] = shown_at(map, p);
+    const double w = at(map.w, p), x = at(map.x, p) / w, y = at(map.y, p) / w;
+    b = {std::min(b[0], p.x), std::min(b[1], p.y), std::max(b[2], p.x), std::max(b[3], p.y)};
+    seen = {std::min(seen[0], x), std::min(seen[1], y), std::max(seen[2], x), std::max(seen[3], y)};
+    scale = std::max(scale, longer), least = std::min(least, longer), near = std::min(near, w), far = std::max(far, w);
+  }
+  constexpr double kAround = 2, kWidest = 0x1p20;
+  scale = std::min(scale, (kWidest - 2 * kAround) / std::max({b[2] - b[0], b[3] - b[1], 1e-300}));
+  if (!(scale > 0) || !std::isfinite(scale) || !(near > 0)) return nullptr;
+  out->of = std::make_shared<const scene::Draw2>(d);
+  out->frame = {scale, 0, 0, -scale, kAround - scale * b[0], kAround + scale * b[3]};
+  out->width = int(std::ceil(scale * (b[2] - b[0]) + 2 * kAround)), out->height = int(std::ceil(scale * (b[3] - b[1]) + 2 * kAround));
+  out->fine = std::clamp(scale / std::max(least, 1e-300), 1., double(PLANE_MOST)), out->shown = seen;
+  // Back from a place of the picture: these times its places, summed, are the drawing's place and 1, times `det` over w.
+  const std::array<Row, 3> back{cross(map.y, map.w), cross(map.w, map.x), cross(map.x, map.y)};
+  const double det = map.x[0] * back[0][0] + map.x[1] * back[0][1] + map.x[2] * back[0][2];
+  if (det == 0 || !std::isfinite(1 / det)) return nullptr;
+  const double by = near / det;  // so that the third is 1 where it is nearest
+  for (size_t k = 0; k < 3; ++k) {
+    const double x = back[k][0] * by, y = back[k][1] * by, one = back[k][2] * by;
+    out->back[k] = out->frame[0] * x + out->frame[4] * one, out->back[3 + k] = out->frame[3] * y + out->frame[5] * one, out->back[6 + k] = one;
+  }
+  if (rim) {
+    // Clip the reach, not the soft shape a second time. A cut in the drawing is a line in the picture too.
+    std::vector<Row> cuts{{out->back[6], out->back[7], out->back[8]}};
+    for (const Row& k : keep) {
+      Row cut;
+      for (size_t i = 0; i < 3; ++i) cut[i] = by * (k[0] * back[i][0] + k[1] * back[i][1] + k[2] * back[i][2]);
+      cuts.push_back(cut);
+    }
+    for (const At p : corners(cuts, maps::widened(seen, 1, 1))) {
+      rim->verbs.push_back(uint8_t(rim->points.empty() ? curve::Verb::Move : curve::Verb::Line));
+      rim->points.push_back({float(p.x), float(p.y)});
+    }
+    if (!rim->points.empty()) rim->verbs.push_back(uint8_t(curve::Verb::Close));
+  }
+  out->least = .25 * near / far;
+  // A pixel covers as much of the drawing as w cubed over the determinant. One in which the draw shows may have its middle beside it.
+  const double* const q = out->back.data() + 6;
+  const double farthest = near / std::max(near / far - .5 * (std::fabs(q[0]) + std::fabs(q[1])), out->least);
+  out->covers = scale * scale * std::fabs(farthest * farthest * farthest / det);
+  return out;
+}
 }  // namespace
+
+scene::Path32 clipped_edge(const scene::Path32& path, const scene::Affine2d& px, int width, int height, double margin) {
+  check_path(path);
+  Projector p{};
+  p.x = {px[0], px[2], px[4]}, p.y = {px[1], px[3], px[5]}, p.w = {0, 0, 1};
+  p.keep = {before({1, 0, margin}, px), before({-1, 0, width + margin}, px),
+            before({0, 1, margin}, px), before({0, -1, height + margin}, px)};
+  // A curve crossing a cut can be millions of pixels long. Each split quarters its departure from the chord.
+  p.cut_depth = 28;
+  p.draw(path);
+  return std::move(p.out);
+}
 
 std::optional<PlaneDrawing> plane_drawing(const scene::PictureContent& content, const PlaneMap& map, const std::array<double, 4>& window, const CpuResources& resources) {
   std::vector<Row> keep = map.keep;
@@ -213,7 +291,7 @@ std::optional<PlaneDrawing> plane_drawing(const scene::PictureContent& content, 
     for (size_t k = 0; k < 3; ++k) low[k] = v[k] - window[c] * map.w[k], high[k] = window[2 + c] * map.w[k] - v[k];
     keep.push_back(low), keep.push_back(high);
   }
-  scene::Encoder e("palladion.coverage2d.plane.v1");
+  scene::Encoder e("palladion.coverage2d.plane.v2");
   e.hash(content.hash).raw(map.x.data(), sizeof map.x).raw(map.y.data(), sizeof map.y).raw(map.w.data(), sizeof map.w).raw(keep.data(), keep.size() * sizeof(Row));
   PlaneDrawing out;
   out.box = {INFINITY, INFINITY, -INFINITY, -INFINITY};
@@ -228,11 +306,38 @@ std::optional<PlaneDrawing> plane_drawing(const scene::PictureContent& content, 
     std::memcpy(h.bytes.data(), &first, sizeof first);
     return h;
   };
+  // One that shows nothing, but may be what clips a group.
+  const auto unpainted = [](scene::Draw2& d) {
+    if (d.paint == scene::PaintKind::Solid && !d.edge) return;
+    d.paint = scene::PaintKind::Solid, d.color = {}, d.gradient = nullptr, d.picture = nullptr, d.field = nullptr, d.form = nullptr, d.edge = nullptr;
+  };
   std::optional<double> scale;
   made->draws.reserve(content.draws.size());
   for (size_t i = 0; i < content.draws.size(); ++i) {
     const scene::Draw2& d = content.draws[i];
-    if (d.place != scene::Place::Direct || d.paint != scene::PaintKind::Solid || d.geometry.kind == scene::GeometryRef::Kind::Whole) return std::nullopt;
+    if (d.place != scene::Place::Direct) return std::nullopt;
+    // What a paint, or a soft edge, is laid out in. A whole paint gets the plane's outline.
+    std::shared_ptr<const scene::Rest> rest;
+    if (d.paint != scene::PaintKind::Solid || d.edge) {
+      auto rim = whole_pixels(d) ? std::make_shared<scene::Path32>() : nullptr;
+      auto plane = d.color[3] * d.opacity > 0 ? on_plane(d, map, keep, resources, rim.get()) : nullptr;
+      if (plane && rim) out.box = {std::min(out.box[0], plane->shown[0]), std::min(out.box[1], plane->shown[1]), std::max(out.box[2], plane->shown[2]), std::max(out.box[3], plane->shown[3])};
+      if (plane) {
+        auto r = std::make_shared<scene::Rest>();
+        r->plane = std::move(plane), r->hash = name(i);
+        rest = std::move(r);
+      }
+      if (!rest && content.groups.empty()) continue;
+      if (rim) {
+        scene::Draw2 drawn = d;
+        rim->hash = name(i);
+        drawn.geometry = scene::GeometryRef::generated(std::move(rim));
+        drawn.transform = {1, 0, 0, 1, 0, 0}, drawn.stroke.reset(), drawn.rest = rest;
+        if (!rest) unpainted(drawn);
+        made->draws.push_back(std::move(drawn));
+        continue;
+      }
+    }
     maps::Affine2d to = maps::widen(d.transform);
     scene::Path32 own;
     const scene::Path32* path = d.geometry.path.get();
@@ -263,7 +368,8 @@ std::optional<PlaneDrawing> plane_drawing(const scene::PictureContent& content, 
     scene::Draw2 drawn = d;
     p.out.hash = name(i);
     drawn.geometry = {scene::GeometryRef::Kind::Generated, p.out.hash, std::make_shared<const scene::Path32>(std::move(p.out))};
-    drawn.transform = {1, 0, 0, 1, 0, 0}, drawn.stroke.reset(), drawn.fill_rule = rule;
+    drawn.transform = {1, 0, 0, 1, 0, 0}, drawn.stroke.reset(), drawn.fill_rule = rule, drawn.rest = rest;
+    if (!rest) unpainted(drawn);
     made->draws.push_back(std::move(drawn));
   }
   out.content = std::move(made);
@@ -271,7 +377,6 @@ std::optional<PlaneDrawing> plane_drawing(const scene::PictureContent& content, 
 }
 
 namespace {
-Row cross(const Row& a, const Row& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 Row sum(double a, const Row& x, double b, const Row& y, double c = 0, const Row& z = {}) {
   return {a * x[0] + b * y[0] + c * z[0], a * x[1] + b * y[1] + c * z[1], a * x[2] + b * y[2] + c * z[2]};
 }

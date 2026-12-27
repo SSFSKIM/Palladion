@@ -99,7 +99,7 @@ What drawing them lit costs an L4, by `light-transport`, clocks held (tree 0c62f
 
 Describing such a frame takes the CPU 2.4 to 3.8 ms (the boy) and 1.5 to 2.5 ms (the face), of which the nets are .02 to .03 ms and the outlines .1 to .4 ms: the rest is the light's own records, which `light-transport` is looking at.
 
-What a head's own shadows (D11) cost, 2026-12-26, one thread of `palladion-eng5` under load, and an L4's least of 12 beside other jobs:
+What a head's own shadows (D11) cost, 2026-12-26, one thread of a build machine under load, and an L4's least of 12 beside other jobs:
 
 | | Without | With |
 |---|---|---|

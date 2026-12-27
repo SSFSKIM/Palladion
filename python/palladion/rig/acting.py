@@ -378,7 +378,7 @@ class Act(Animation):
                 flicks = compiler.solved_frame(compiler.own(point.narration), "start") * frame + point.offset
             else:
                 flicks = compiler.solved_frame(point.item, point.which) * frame
-            t = float(Fraction(int(flicks) - begins, second) + Fraction(point.later))
+            t = float(Fraction(int(flicks) - begins, second) + (Fraction(compiler.after(point), second) if point._shares else Fraction(point.later)))
             if t < -.5 * frame / second:
                 raise ValueError(f"{point!r} comes {-t:.2f} seconds before the act begins")
             return max(t, 0.0)

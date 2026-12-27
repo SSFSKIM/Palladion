@@ -33,7 +33,7 @@ uint4 softAt(uint at, float3 along) {
 }
 uint4 leanAt(Row row, uint2 p) {
     if ((row.what() & 15u) == PAINT_PICTURE) return pictureAt<false>(g.places, row, p, float2(p));
-    return gradientAt<false, false>(g.paints, g.places, row, float2(p));
+    return gradientAt<false, false>(g.paints, g.places, row, pixelPlace(g.paints, g.places, row, row.what() & 15u, p, false));
 }
 // Whether its points, four pixels apart, show all it has: of a gradient a place at which it bends always is seen by the third
 // differences where it is the only one in the tile; of more, up to one between two points, each has to be too slight to be seen.
@@ -206,12 +206,13 @@ uint4 imageIn(uint at, uint q) {
     sum = sum + by.y * asfloat(sPool[row + 16u]);
     sum = sum + by.z * asfloat(sPool[row + 32u]);
     sum = sum + by.w * asfloat(sPool[row + 48u]);
-    return imageColour(sum, sPool[at + IMAGE_MORE][IMAGE_FLAGS], tint);
+    return imageShown(sum, sPool[at + IMAGE_MORE][IMAGE_FLAGS], tint);
 }
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
+    if (elsewhere(group)) return;
     const uint slot = slotOf(group);
     if (slot >= g.count) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
@@ -237,6 +238,7 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
             const uint line = at + 25u + 5u * (q >> 4) + 2u * ((q >> 3) & 1u);
             uint mode = (paint >> 4) & 15u;
             uint4 c;
+            uint cover = 65536u;
             if (kind == P_OPEN || kind == P_MASK) {
                 on.open(kind == P_MASK);
                 continue;
@@ -265,20 +267,26 @@ void coverage_few(uint3 group : SV_GroupID, uint q : SV_GroupIndex) {
                     if (all(c == 0u)) continue;
                     keep = BLEND_KEEPS(mode) ? 1.0f : float(kOne - c.w) * asfloat(0x33800000u);
                 }
-                uint cover = 65536u, bits = 15u;
+                uint bits = 15u;
                 if (hit != 1u) {
                     const uint v = w.record[hit];
                     cover = v & 0x1FFFFu;
                     bits = v >> 17;
                 }
+#ifndef LIGHT
                 c = scaled(c, cover);
+#endif
                 if (bits != 0u && (g.base >> 31) != 0u) on.top.at.entity = rowOf(w.record[w.first + from + j]).entity();
                 if ((bits & 1u) != 0u) on.top.at.keep.x *= keep;
                 if ((bits & 2u) != 0u) on.top.at.keep.y *= keep;
                 if ((bits & 4u) != 0u) on.top.at.keep.z *= keep;
                 if ((bits & 8u) != 0u) on.top.at.keep.w *= keep;
             }
+#ifdef LIGHT
+            if (any(c != 0u)) on.top.color = mixedLight(on.top.color, blend<false>(mode, on.top.color, c), cover);
+#else
             if (any(c != 0u)) on.top.color = blend<false>(mode, on.top.color, c);
+#endif
         }
         from += count;
         GroupMemoryBarrierWithGroupSync();
