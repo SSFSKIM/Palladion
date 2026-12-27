@@ -224,15 +224,14 @@ inline constexpr std::uint32_t kLinesLater = 4;
 static_assert(sizeof(LinesSeen) == 40);
 
 // edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
-// then an EdgeRing for each mesh and each formula's surface, and the tables of the look.
+// then an EdgeRing for each mesh and each formula's surface, an EdgeTogether for each Residence::together and the number of the first
+// triangle of each draw in those, and the tables of the look.
 struct EdgeFrame {
   std::uint64_t half;
   float apart;
-  std::uint32_t look, triangles, pixels, shares, tables;
-  float depth[2], pixel, perspective;
-  std::uint32_t shades;
-  float exposure, peak;
-  std::uint32_t pad;
+  std::uint32_t look, pixels, together, tables, shades;
+  float depth[2], pixel, perspective, exposure, peak;
+  std::uint32_t pad[2];
 };
 static_assert(sizeof(EdgeFrame) == 64);
 struct EdgeRing {
@@ -240,19 +239,24 @@ struct EdgeRing {
   std::uint32_t across, cells;
 };
 static_assert(sizeof(EdgeRing) == 16);
+struct EdgeTogether {
+  std::uint64_t seams;
+  std::uint32_t first, pad;
+};
+static_assert(sizeof(EdgeTogether) == 16);
 struct EdgeCounts {
-  std::uint32_t asked[3], cut, room[4];  // of triangles, pixels and shares
+  std::uint32_t asked, room, crowded, cut, pad[4];
 };
 static_assert(sizeof(EdgeCounts) == 32);
 struct Edges {
-  std::uint64_t shaded, frame, tiles, open, many, picked, triangles, parts;
-  std::uint32_t from[2], to[2];
-  std::uint64_t store, ow, s, edge, ids, depth;
+  std::uint64_t shaded, frame, tiles, read, write, kept, borrows, counts, report;
+  std::uint32_t from, to;
+  std::uint64_t films, store, ow, s, edge, ids;
 };
 static_assert(sizeof(Edges) == 128);
-struct EdgesStore {
-  std::uint64_t frame, counts, picked, parts, report, store, ow, s, edge;
+struct EdgesKeep {
+  std::uint64_t frame, kept, store, ow, s, edge;
 };
-static_assert(sizeof(EdgesStore) == 72);
+static_assert(sizeof(EdgesKeep) == 48);
 
 }  // namespace palladion::render::view3d::abi

@@ -13,6 +13,7 @@ float peakOfLook() { return g.frame->peak; }
 float ocioTableAt(uint i) { return ((float*)(g.frame + 1))[g.frame->tables + i]; }
 #include "finished.slang"
 #include "edges.slang"
+#include "left_over.slang"
 
 // Whether the samples' values from the least to the greatest differ by more than a share.
 bool differ(float4 ow[2], float4 light[2], float share) { return !(all(ow[1] - ow[0] <= share * ow[1]) && all(light[1] - light[0] <= share * light[1])); }
@@ -29,18 +30,15 @@ void keepGap(uint edge, float3 gap) {
 // A pixel whose samples differ at all has a record of them. Those that ask for the look, at each of their places and as one light, are few
 // in a tile, and near each other: the group's threads share out what they ask, so many at a time.
 static const uint kRound = 64u;
-groupshared uint groupApart[2], groupAsked;
-groupshared uint groupAsks[kRound];  // the pixel's thread, and which of its places: 4 for the pixel as one
+groupshared uint groupAsked;
+groupshared uint groupAsks[kRound], groupEdges[64];  // the pixel's thread, and which of its places: 4 for the pixel as one
+groupshared uint groupPixels[64];
 struct Shown { float3 picture, lab; };
 groupshared Shown groupShown[kRound];
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
-    if (lane < 2u) groupApart[lane] = 0u;
+void apart(uint lane, int2 p, uint edge) {
     if (lane == 0u) groupAsked = 0u;
+    groupPixels[lane] = uint(p.x) | uint(p.y) << 16u, groupEdges[lane] = edge;
     GroupMemoryBarrierWithGroupSync();
-    const int2 p = int2(t.xy);
-    const uint edge = has(p) ? g.edge.Load(int3(p, 0)) : 0u;
     uint asks = 0u, mine = 0u;
     bool apart = false, lit = false;
     if (edge != 0u) {
@@ -64,9 +62,9 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
         for (uint k = from; k < to; ++k) groupAsks[mine + k - round] = k << 8u | lane;
         GroupMemoryBarrierWithGroupSync();
         if (round + lane < asked) {
-            const uint ask = groupAsks[lane], place = ask >> 8u;
-            const int3 q = int3(int2(8u * gid.xy + uint2(ask & 7u, ask >> 3u & 7u)), 0);
-            const float3 picture = placePicture(place < 4u ? partsOfWords(recordWords(g.edge.Load(q), place)) : partsOfPixel(g.ow.Load(q), g.s.Load(q)), 1.0);
+            const uint ask = groupAsks[lane], place = ask >> 8u, whose = ask & 255u, at = groupPixels[whose];
+            const int3 q = int3(int(at & 0xffffu), int(at >> 16u), 0);
+            const float3 picture = placePicture(place < 4u ? partsOfWords(recordWords(groupEdges[whose], place)) : partsOfPixel(g.ow.Load(q), g.s.Load(q)), 1.0);
             groupShown[lane] = { picture, shownLab(picture) };
         }
         GroupMemoryBarrierWithGroupSync();
@@ -80,13 +78,27 @@ void csApart(uint3 t : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint lane : 
         }
         GroupMemoryBarrierWithGroupSync();
     }
-    if (apart && distance(lo, hi) > g.frame->apart) InterlockedOr(groupApart[lane >> 5u], 1u << (lane & 31u));
+    if (apart && distance(lo, hi) > g.frame->apart) {
+        const uint bit = 8u * (uint(p.y) & 7u) + (uint(p.x) & 7u);
+        uint* tile = (uint*)(g.tiles + (uint(p.y) >> 3u) * tilesOf().x + (uint(p.x) >> 3u));
+        InterlockedOr(tile[bit >> 5u], 1u << (bit & 31u));
+    }
     if (lit) keepGap(edge, gap);
-    GroupMemoryBarrierWithGroupSync();
-    const uint2 tiles = tilesOf();
-    if (lane == 0u && all(gid.xy < tiles)) g.tiles[gid.y * tiles.x + gid.x] = uint2(groupApart[0], groupApart[1]);
 }
-
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csApart(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    const int2 p = int2(t.xy);
+    apart(lane, p, has(p) ? g.edge.Load(int3(p, 0)) : 0u);
+}
+// Of a view whose resolve has left the pixels that show more than one surface to a second kernel: none but those has a record.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csApartLeft(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
+    int2 p;
+    const bool some = leftPixel((uint*)g.read, t.xy, 0u, 0u, p);
+    apart(lane, p, some && has(p) ? g.edge.Load(int3(p, 0)) : 0u);
+}
 // The tiles with such pixels in them or beside them: a thread each.
 uint2 up(uint2 m) { return uint2(m.x >> 8u | m.y << 24u, m.y >> 8u); }
 uint2 down(uint2 m) { return uint2(m.x << 8u, m.y << 8u | m.x >> 24u); }
@@ -108,5 +120,32 @@ void csOpen(uint3 t : SV_DispatchThreadID) {
     }
     const uint2 most = ~0x80808080u, least = ~0x01010101u;  // all but the last pixel of each row, and all but the first
     const uint2 open = column[1] | (column[1] & most) << 1u | (column[1] & least) >> 1u | (column[0] & ~most) >> 7u | (column[2] & ~least) << 7u;
-    if (any(open != 0u)) openTiles()[listed(g.open, 1u, 1u)] = {t.x, 0u, open};
+    if (any(open != 0u)) ((EdgeTile*)(g.write + 1))[listed(g.write, 1u, 1u)] = {t.x, 0u, open};
+}
+// Of those pixels the ones whose samples and the nearest round them see more than one triangle: a tile's lie together in the list.
+groupshared uint groupMore[2], groupFrom;
+static const uint kEach = 32u;  // csEach's threads
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csPick(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint entry = gid.y * kEdgeRow + gid.x;
+    EdgeTile tile = {};
+    if (entry < g.read->count) tile = ((EdgeTile*)(g.read + 1))[entry];
+    const int2 p = cornerOf(tile.tile) + int2(lane & 7u, lane >> 3u);
+    if (lane < 2u) groupMore[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (has2(tile.open, lane) && has(p)) {
+        uint id[16];
+        [ForceUnroll] for (uint k = 0; k < 16; ++k) id[k] = has(p + kNear[k].xy) ? loadMS(g.ids, p + kNear[k].xy, kNear[k].z) : ~0u;
+        bool more = false;
+        [ForceUnroll] for (uint k = 1; k < 16; ++k) more = more || (id[k] != id[0] && id[k] != ~0u);
+        if (more) InterlockedOr(groupMore[lane >> 5u], 1u << (lane & 31u));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint2 more = uint2(groupMore[0], groupMore[1]);
+    if (all(more == 0u)) return;
+    if (lane == 0u) groupFrom = listed(g.write, count2(more), kEach);
+    GroupMemoryBarrierWithGroupSync();
+    const uint to = groupFrom + rank2(more, lane);
+    if (has2(more, lane) && to < g.frame->pixels) pixelsOf(g.write)[to] = uint(p.x) | uint(p.y) << 16u;
 }

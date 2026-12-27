@@ -8,23 +8,44 @@ struct EdgeFrame {
     uint2* half;        // half planes over the 64 places, by the way they face and by how far the pixel's middle lies in
     float apart;        // from how much on what a pixel's samples show differs visibly (OKLab times 100)
     uint look;
-    uint triangles, pixels, shares;  // the pools' room
+    uint pixels;        // the lists' room
+    uint together;      // words from the end of this to the EdgeTogethers
     uint tables;        // words from the end of this
+    uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
     float2 depth;       // Lit::depth's
     float pixel;        // SurfaceCamera::pixel, and
     float perspective;  // its
-    uint shades;        // whether a surface that no sample sees may be shaded as shade.slang does
     float exposure;     // the finish's, by which the look sees the light (graph::look_param)
     float peak;         // the brightest that the display shows, in multiples of white
-    uint pad;
+    uint pad[2];
 };
 // Where the triangles on the other sides of a triangle's three are.
 struct EdgeRing {
-    uint* sides;   // three for each, by number in the mesh: itself where a side is the surface's end. Null for a formula's surface,
+    uint* sides;   // three for each, by number in the mesh; or kRingEnd and which of the mesh's ends it is. Null for a formula's surface,
     uint across;   // whose cells of two triangles lie in rows of so many,
-    uint cells;    // so many in all
+    uint cells;    // so many in all. Of a mesh: with which others it stands, and one, or 0; and which of those it is
 };
+static const uint kRingEnd = 1u << 31u;
 EdgeRing* ringsOf(EdgeFrame* f) { return (EdgeRing*)(f + 1); }
+// Meshes that stand in one place, in which one that ends may go on in another (cpp's mesh_seams).
+struct EdgeTogether {
+    uint* seams;  // for each of them where its ends begin; and of each end two: the mesh across it, or kRingEnd, and the triangle
+    uint first;   // words from the end of EdgeFrame to the frame's number of each one's first triangle
+    uint pad;
+};
+// The triangle across an end; `id`, its own, where there is none.
+uint acrossEnd(EdgeFrame* f, EdgeRing ring, uint end, uint id) {
+    if (ring.across == 0u) return id;
+    uint* words = (uint*)(f + 1);
+    const EdgeTogether t = ((EdgeTogether*)(words + f->together))[ring.across - 1u];
+    const uint from = t.seams[ring.cells];
+    if (from == 0u) return id;
+    uint* at = t.seams + from + 2u * end;
+    const uint2 to = uint2(at[0], at[1]);
+    if (to.x == kRingEnd) return id;
+    const uint its = words[t.first + to.x];
+    return its == 0u ? id : its + to.y;  // it has no numbers
+}
 
 // Every list begins with the groups of the dispatch over it and how many it has: a pass writes the next one's while it
 // reads its own, which have to be in different memory for that. Cleared to zero before.
@@ -42,11 +63,13 @@ uint listed(EdgeList* list, uint more, uint per) {
     return n;
 }
 
-// After a view's report, and read back with it: how much of the pools was asked for.
+// After a view's report, and read back with it.
 struct EdgeCounts {
-    uint asked[3];  // of triangles, pixels and shares
-    uint cut;       // tiles that have more triangles in reach than they may name
-    uint room[4];   // of the three
+    uint asked;    // the longest list of pixels,
+    uint room;     // where there is room for so many;
+    uint crowded;  // of them, those with more triangles than one thread keeps,
+    uint cut;      // and those with more than a group does: they stay as their samples have them
+    uint pad[4];
 };
 
 // For each tile of the view which of its pixels, row after row, have samples that differ visibly, two words. Then the open
@@ -55,41 +78,25 @@ struct EdgeTile {
     uint tile, pad;
     uint2 open;    // its pixels that may have to be cleaned
 };
-// The pixels to be cleaned, after their list and this:
-struct EdgeNamed { uint triangles, cut, pad[2]; };
-struct EdgePixel {
-    uint at;       // x | y << 16
-    uint first;    // the triangles that touch it, a number each in the pool of EdgePlanes: words of that pool too
-    uint count;    // how many, and:
-    uint pad;
+// The pixels that get a record (regions/area_record.slang), after their list:
+struct EdgeKept {
+    uint at;    // x | y << 16
+    uint base;  // of the record, in words; ~0: the pool refused it
 };
-static const uint kEdgeSky = 1u << 31u;  // a sample round it sees nothing opaque
-uint countOf(EdgePixel t) { return t.count & 0xffffu; }
-// And of each its surfaces, after this: a word that says where they begin and in the upper four bits how many, 0 to leave the
-// pixel as it is. Then the surfaces.
-struct EdgeParts { uint shares, pad[3]; };
-struct EdgeShare {
-    uint2 places;
-    uint by;    // which of the pixel's own samples see it: what they show is its light. 0: none does,
-    uint lent;  // and four words of light, as a sample stores them, lie after all of the pixel's shares, so many by four on
-};
-// A triangle over its tile: a side is a function of (x, y, 1), in pixels from the tile's corner, not below zero inside,
-// and `z` the raster's depth.
-struct EdgePlane {
-    float3 a;
-    uint id;
-    float3 b;
+EdgeKept* keptOf(EdgeList* list) { return (EdgeKept*)(list + 1); }
+// Their surfaces that none of their samples sees, after their list:
+struct EdgeBorrow {
+    uint2 places;  // of the pixel
+    uint at;
+    uint id;       // the triangle that has most of it, 0 for what lies behind all,
+    float3 z;      // its depth, a function of (x, y, 1) from the pixel's corner,
     uint draw;
-    float3 c;
-    uint flat;   // its own normal in 28 bits, on the side that its corners wind for: a tube's far wall faces the other way
-    float3 z;
-    uint flags;  // kPlane...
+    uint way;      // and its normal in 28 bits
+    uint base;
+    uint k;        // which of the pixel's
+    uint own;      // the nearest of the pixel's own samples that sees another surface of the draw, and one, or 0
 };
-uint* partsOf(EdgeParts* p) { return (uint*)(p + 1); }
-EdgeShare* sharesOf(EdgeParts* p, uint room) { return (EdgeShare*)(partsOf(p) + (room + 3u) / 4u * 4u); }
-static const uint kPlaneOpen = 2u;    // the one across its side c is not named; twice this: a; four times: b
-static const uint kPlaneLast = 16u;   // there is none across its side c, where the mesh ends; and twice and four times this
-static const uint kPlaneLeaves = 1u;  // an image cuts holes into it, or it is a card's: a pixel with it stays as it is
+EdgeBorrow* borrowsOf(EdgeList* list) { return (EdgeBorrow*)(list + 1); }
 
 // The four words of each sample of a pixel that has no record of them: O.r O.g, O.b W, S.r S.g, S.b C (place_picture.slang).
 uint4 wordsOfPixel(float4 ow, float4 s) { return uint4(packHalf2(ow.r, ow.g), packHalf2(ow.b, ow.w), packHalf2(s.r, s.g), packHalf2(s.b, max(-s.a, 0.0))); }
@@ -106,4 +113,15 @@ float2 middleOf(uint2 mask) {
     uint2 sum = 0u;  // by the bits of their positions, of which there are 128 in a pixel
     [ForceUnroll] for (uint b = 2; b < 7; ++b) sum += uint2(count2(mask & kPlaceX[b]), count2(mask & kPlaceY[b])) << b;
     return float2(sum) / (128.0 * float(max(count2(mask), 1u))) + 1.0 / 64.0;
+}
+// The sample nearest to these places.
+uint nearestTo(uint2 places) {
+    const float2 middle = middleOf(places);
+    uint to = 0u;
+    float best = 1e9;
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const float far = distance(placeAt(sampleAt(s)), middle);
+        if (far < best) best = far, to = s;
+    }
+    return to;
 }

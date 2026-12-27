@@ -161,14 +161,15 @@ TEST(View3dMesh, MalformedOrMissingResourceNeverReachesTheDevice) {
   EXPECT_EQ(trace->allocationsMade(), made);
 }
 
-// Which triangle lies across each side: by the corners' places, since those of a hard edge are apart; each its own at the
-// surface's end; and where three meet along one side, they lead round.
+// Which triangle lies across each side: by the corners' places, since those of a hard edge are apart; the mesh's ends counted; and
+// where three meet along one side, they lead round.
 TEST(View3dMesh, ARingLeadsAcrossEachSide) {
   const std::vector<double> square{0,0,0, 1,0,0, 1,1,0, 0,1,0};
-  EXPECT_EQ(rings_of(square, std::vector<std::uint32_t>{0,1,2, 0,2,3}), (std::vector<std::uint32_t>{0,0,1, 0,1,1}));
+  constexpr std::uint32_t end = kRingEnd;
+  EXPECT_EQ(rings_of(square, std::vector<std::uint32_t>{0,1,2, 0,2,3}), (std::vector<std::uint32_t>{end,end+1,1, 0,end+2,end+3}));
   // The same with corners of its own for the second, one of them at minus zero.
   const std::vector<double> apart{0,0,0, 1,0,0, 1,1,0, -0.0,0,0, 1,1,0, 0,1,0};
-  EXPECT_EQ(rings_of(apart, std::vector<std::uint32_t>{0,1,2, 3,4,5}), (std::vector<std::uint32_t>{0,0,1, 0,1,1}));
+  EXPECT_EQ(rings_of(apart, std::vector<std::uint32_t>{0,1,2, 3,4,5}), (std::vector<std::uint32_t>{end,end+1,1, 0,end+2,end+3}));
   const std::vector<double> fan{0,0,0, 1,0,0, 0,1,0, 0,0,1, 0,-1,0};
   const auto three = rings_of(fan, std::vector<std::uint32_t>{0,1,2, 0,1,3, 1,0,4});
   std::vector<std::uint32_t> round{three[0], three[3], three[6]};
@@ -179,6 +180,23 @@ TEST(View3dMesh, ARingLeadsAcrossEachSide) {
     EXPECT_EQ(at == 0, t == 2) << "in one round of three";
   }
   EXPECT_TRUE(rings_of({}, {}).empty());
+}
+
+// Where a mesh ends and another goes on: a row of three squares with one thing beside them that has no end, and one far away.
+TEST(View3dMesh, ASeamLeadsFromPieceToPiece) {
+  constexpr std::uint32_t none = kRingEnd;
+  const auto square = [](double x) { return std::vector<double>{x,0,0, x+1,0,0, x+1,1,0, x,1,0}; };
+  const std::vector<std::uint32_t> two{0,1,2, 0,2,3}, four{0,1,2, 0,2,3, 0,3,1, 1,3,2};
+  const std::vector<double> a = square(0), b = square(1), c = square(2), far = square(9), solid{1,0,0, 2,0,0, 2,1,0, 1,0,5};
+  const std::vector<MeshCorners> pieces{{a, two}, {solid, four}, {b, two}, {c, two}, {far, two}};
+  // A square's ends: below and to the right, of its first triangle; above and to the left, of its second.
+  const std::vector<std::uint32_t> want{5, 0, 13, 21, 29,
+                                        none,0, 2,1, none,0, none,0,
+                                        none,0, 3,1, none,0, 0,0,
+                                        none,0, none,0, none,0, 2,0,
+                                        none,0, none,0, none,0, none,0};
+  EXPECT_EQ(seams_of(pieces), want);
+  EXPECT_EQ(seams_of(std::span(pieces).first(2)), (std::vector<std::uint32_t>{0, 0})) << "one that ends has nobody to go on in";
 }
 
 }  // namespace

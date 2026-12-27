@@ -63,6 +63,7 @@ OverlayRec unpackOverlay(uint4 words) {
 }
 
 #include "place_picture.slang"
+#include "area_record.slang"
 
 // The shares of a pixel's four samples in its backdrop: what the overlay lets through at each.
 float4 sampleShares(OverlayRec ov) {
@@ -71,9 +72,7 @@ float4 sampleShares(OverlayRec ov) {
     return total > 0.0 ? q / total : float4(0.25);
 }
 
-// Whether the overlay lies alike over all of the pixel. Then the pixel can be shown as one. An edge of a drawing covers some part of it, and which
-// surfaces lie there the four samples alone tell: a drawing that ends along a bright solid's edge hides all of it, however much of the pixel
-// that has.
+// Whether the overlay lies alike over all of the pixel, so that it lets the same part of each light through.
 bool liesEven(OverlayRec ov) { return all(abs(ov.b - ov.a) <= 1.0 / 1024.0); }
 
 // One run's contribution before its share: B, the places' picture, then the encoded overlay composite with its two
@@ -96,56 +95,109 @@ float3 underOverlay(float3 B, OverlayRec ov) {
     return overlayOver(ov.o, ov.a, B, ofFinish(OVERLAY_ABOVE));
 }
 
-// The samples that a view keeps of a pixel.
+// The lights that a view keeps of a pixel, apart: its four samples', or five by area (area_record.slang).
 struct StoredPlaces : IPlaces {
     uint4* samples;
+    uint lights;  // 4 or 5, and 1 for a pixel that has one light alone, which isn't here
     Parts place(uint j) {
         const uint4 v = samples[j];
         const float2 sbc = unpackHalf2(v.w);
         return placeWith(float4(unpackHalf2(v.x), unpackHalf2(v.y)), float3(unpackHalf2(v.z), sbc.x), sbc.y);
     }
+    // What each counts for under the overlay.
+    AreaShares shares(OverlayRec ov) {
+        if (lights == 5u) return areasUnder(areaShares(samples), ov.b, ov.a);
+        const AreaShares s = { sampleShares(ov), 0.0, 0u, 0u };
+        return s;
+    }
+    // The same lights as four: a look is taken of each that has a share. Samples of one surface are one, and the first of them that
+    // has nothing left takes the fifth; where all four differ, which is rare, the fifth goes with its nearest.
+    Parts light(uint j, AreaShares q, out float share) {
+        Parts own = shareOf(this, j, q.own, share);
+        if (lights != 5u || !(q.fifth > 0.0)) return own;
+        uint idle = 4u;
+        [loop] for (uint k = 0; k < 4u && idle == 4u; ++k) {
+            float its;
+            shareOf(this, k, q.own, its);
+            if (!(its > 0.0)) idle = k;
+        }
+        if (idle == j) {
+            share = q.fifth;
+            return place(4u);
+        }
+        if (idle != 4u || j != q.nearest) return own;
+        Parts both = { float4(0), float4(0) };
+        gather(both, own, share), gather(both, place(4u), q.fifth);
+        share += q.fifth;
+        both.ow /= share, both.s /= share;
+        return both;
+    }
 };
+float shareOfLight(AreaShares q, uint k) { return k < 4u ? q.own[k] : q.fifth; }
+// Where a view keeps a pixel's lights. False where the pixel has one.
+bool storedAt(View view, uint2 xy, out StoredPlaces stored) {
+    stored.samples = view.samples, stored.lights = 1u;
+    const uint edge = view.edge.Load(int3(xy, 0)), at = (edge & ~kByArea) - 1u;
+    // Zero is an even pixel. So is an index past the store, which only a pixel its view left unwritten can
+    // hold (outside what this fold said it reads): it must not become an address. One compare for both.
+    if (at >= view.records - (edge >> 31u)) return false;
+    stored.samples = view.samples + 4u * at, stored.lights = 4u + (edge >> 31u);
+    return true;
+}
 Parts wholeOf(View view, uint2 xy) {
     const float4 s = view.s.Load(int3(xy, 0));
     // Below 0 its fourth channel is C (place_picture.slang), less. A view of light alone has the cover there otherwise.
     return placeWith(view.ow.Load(int3(xy, 0)), s.xyz, -s.w);
 }
 // The same as one light where the view keeps the pixel's gap and the overlay lies evenly over it: O has the gap then.
-bool wholeWithGap(View view, uint2 xy, uint4* samples, bool even, out Parts p) {
+bool wholeWithGap(View view, uint2 xy, StoredPlaces stored, bool even, out Parts p) {
     float3 gap;
     p = { float4(0), float4(0) };
-    if (!even || !gapOf(samples, gap)) return false;
+    if (!even) return false;
+    if (stored.lights == 5u) {
+        const uint4 w = stored.samples[kAreaGap];
+        if ((w.w & kHasGap) == 0u) return false;
+        gap = asfloat(w.xyz);
+    } else if (!gapOf(stored.samples, gap)) return false;
     p = wholeOf(view, xy);
     p.ow.xyz += gap;
     return true;
 }
-// What a view has at a pixel. A float4 prefix before the LUT supplies the linear background when there is no view. `even`: for whoever shows
-// the pixel as it is, with an overlay that liesEven; without it it's the light, place by place.
+// What a step of several has at a pixel. A float4 prefix before the LUT supplies the linear background when there is no view. `even`: for whoever
+// shows the pixel as it is, with an overlay that liesEven. No view of several steps is drawn by area: a pixel that is has its mean here.
 Places contribution(View view, uint2 xy, bool even = false) {
     if (view.present == 0u) return everywhere({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) });
-    uint edge = view.edge.Load(int3(xy, 0));
-    // Zero is an even pixel. So is an index past the store, which only a pixel its view left unwritten can
-    // hold (outside what this fold said it reads): it must not become an address. One compare for both.
-    if (edge - 1u >= view.records) return everywhere(wholeOf(view, xy));
-    const StoredPlaces stored = { view.samples + 4u * (edge - 1u) };
+    StoredPlaces stored;
+    if (!storedAt(view, xy, stored) || stored.lights == 5u) return everywhere(wholeOf(view, xy));
     Places p;
-    if (wholeWithGap(view, xy, stored.samples, even, p.at[0])) return everywhere(p.at[0]);
+    if (wholeWithGap(view, xy, stored, even, p.at[0])) return everywhere(p.at[0]);
     p.apart = true;
     [ForceUnroll] for (uint j = 0; j < 4; ++j) p.at[j] = stored.place(j);
     return p;
 }
 
-// The same of a one-step exposure for a kernel that looks at the places one by one: its light as one, and where it keeps its samples.
-Mean stepMean(View view, uint2 xy, OverlayRec ov, out StoredPlaces stored) {
-    stored.samples = view.samples;
+// The same of a one-step exposure for a kernel that looks at the lights one by one: the pixel's as one, and where it keeps them. `shown`: by the
+// look of the frame's picture, whose gap the view may have kept.
+Mean stepMean(View view, uint2 xy, OverlayRec ov, out StoredPlaces stored, bool shown = true) {
+    stored.samples = view.samples, stored.lights = 1u;
     if (view.present == 0u) return onlyOf({ float4(g.tables[0], g.tables[1], g.tables[2], 0), float4(0) });
-    const uint edge = view.edge.Load(int3(xy, 0));
-    if (edge - 1u < view.records) {
-        stored.samples = view.samples + 4u * (edge - 1u);
-        Parts p;
-        return wholeWithGap(view, xy, stored.samples, liesEven(ov), p) ? onlyOf(p) : meanOf(stored, sampleShares(ov), 1.0);
+    if (!storedAt(view, xy, stored)) return onlyOf(wholeOf(view, xy));
+    Parts p;
+    if (wholeWithGap(view, xy, stored, shown && liesEven(ov), p)) return onlyOf(p);
+    if (stored.lights == 5u) return { { float4(0), float4(0) }, float3(0), float3(0), false };
+    return meanOf(stored, sampleShares(ov), 1.0);
+}
+// place_picture.slang's pixelPicture of them.
+float3 storedPicture(StoredPlaces stored, OverlayRec ov, Mean mean) {
+    if (nearEnough(mean, 1.0)) return placePicture(mean.p, 1.0);
+    const AreaShares q = stored.shares(ov);
+    float3 sum = float3(0);
+    [loop] for (uint j = 0; j < 4u; ++j) {
+        float share;
+        const Parts own = stored.light(j, q, share);
+        if (share > 0.0) sum += share * placePicture(own, 1.0);
     }
-    return onlyOf(wholeOf(view, xy));
+    return sum;
 }
 // The picture of a one-step exposure at a pixel, from its view and its overlay record (zeros where it has none).
 float3 oneStep(View view, uint2 xy, uint4 overlay) {
@@ -153,5 +205,5 @@ float3 oneStep(View view, uint2 xy, uint4 overlay) {
     if (ov.a == 1.0) return srgbDecode(ov.o);
     StoredPlaces stored;
     const Mean mean = stepMean(view, xy, ov, stored);
-    return closeRun(stored, 1.0, ov, mean);
+    return underOverlay(storedPicture(stored, ov, mean), ov);
 }

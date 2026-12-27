@@ -37,6 +37,12 @@ def section(text, start, end, body=""):
     return replace(text, text[a:b], body)
 
 
+def put(path, text):
+    """A module that comes out as it was stays untouched, and with it what is compiled from it (ninja's restat)."""
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
 def generate(old, out):
     out.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
@@ -45,7 +51,7 @@ def generate(old, out):
         return (old / f"tier1_{name}.slang").read_text()
 
     def emit(name, text):
-        (out / f"{name}.slang").write_text(text.replace("gScene.step.", "gScene.step[0]."))
+        put(out / f"{name}.slang", text.replace("gScene.step.", "gScene.step[0]."))
 
     # What a step has more here: a draw's place and its look are in the scene and not in the view (places.slang).
     def with_scene(text):
@@ -250,7 +256,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
                                    "\n" + replace(solid, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")))
     emit("view_tile_fold", (here / "tile_fold.slang").read_text())
     for name in ("tile_draw", "tile_fold"):
-        (out / f"{name}.metal").write_text((here / f"{name}.metal").read_text())
+        put(out / f"{name}.metal", (here / f"{name}.metal").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
@@ -267,7 +273,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("bent", (here / "bent.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
     emit("view_shape_copies", "#define SHAPE_COPIES\n" + (here / "shape.slang").read_text())
-    emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
+    for name in ("overlay_record", "area_record"):
+        emit(name, (here / f"../regions/{name}.slang").read_text())
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
     emit("glass_samples", (here / "glass_samples.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
@@ -291,7 +298,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
     see = (here / "see_through.slang").read_text()
-    for name in ("fragments", "place_build", "seen"):
+    for name in ("fragments", "place_build", "seen", "film_over"):
         emit(name, (here / f"{name}.slang").read_text())
     for name, defines in (("", ids), ("lit_", ids + "#define VIEW_LIT_THROUGH\n"), ("glass_", "#define VIEW_GLASS\n#define VIEW_PLACES\n")):
         emit(f"view_{name}see", defines + see)
@@ -442,12 +449,17 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     quarters = [sum(1 << k for k in range(64) if (xs[k] >= 64) + 2 * (ys[k] >= 64) == q) for q in range(4)]
     if any(q.bit_count() != 16 for q in quarters):
         raise ValueError("a quarter of a pixel has not sixteen places")
+    alone = {(ys[k] // 16) * 8 + xs[k] // 16: k for k in range(64)}
+    if len(alone) != 64:
+        raise ValueError("two places of a pixel lie in one of its 64 squares")
     emit("sample_layout", pattern + "".join(f"static const uint2 kPlaceQuarter{q} = uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u);\n" for q, m in enumerate(quarters)) + "".join(
         f"static const uint2 kPlace{axis}[7] = {{{', '.join(f'uint2({m & 0xffffffff:#x}u, {m >> 32:#x}u)' for m in (sum(1 << k for k in range(64) if at[k] >> b & 1) for b in range(7)))}}};  // whose position there has bit b\n"
-        for axis, at in (("X", xs), ("Y", ys))))
-    for name in ("pick", "name", "areas", "store"):
+        for axis, at in (("X", xs), ("Y", ys))) + f"static const uint kPlaceAt[64] = {{{', '.join(f'{alone[c]}u' for c in range(64))}}};  // the place in each of a pixel's 64 squares, row after row\n")
+    for name in ("pick", "lend", "keep"):
         emit(f"edges_{name}", (here / f"edges_{name}.slang").read_text())
-    emit("edges_many", "#define EDGES_MANY\n" + (here / "edges_name.slang").read_text())
+    emit("edges_lend_shades", "#define EDGES_SHADES\n" + (here / "edges_lend.slang").read_text())
+    for name, crowded in (("each", ""), ("crowded", "#define EDGES_CROWDED\n")):
+        emit(f"edges_{name}", crowded + (here / "edges_pixel.slang").read_text())
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
@@ -487,9 +499,9 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
-        (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
+        put(out / f"view_{name}_images.slang", "#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
     for name in LAYERED:
-        (out / f"view_{name}_layers.slang").write_text("//! targets spirv\n#define VIEW_LAYERS\n" + (out / f"view_{name}_images.slang").read_text())
+        put(out / f"view_{name}_layers.slang", "//! targets spirv\n#define VIEW_LAYERS\n" + (out / f"view_{name}_images.slang").read_text())
 
 
 if __name__ == "__main__":

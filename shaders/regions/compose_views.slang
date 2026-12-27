@@ -47,11 +47,11 @@ void csViews() {
     ref.to[3] = ref.d;
 }
 
+uint4 overlayOf(uint2 xy, StepRef ref) { return ref.overlay != nullptr ? overlayRecord(ref.overlay, ref.overlayTiles, xy, g.extent.x) : uint4(0u); }
+View viewOf(StepRef ref) { return {ref.samples, ref.records, ref.present, ref.ow, ref.s, ref.edge}; }
 Places stepAt(uint2 xy, StepRef ref, out uint4 raw) {
-    raw = uint4(0u);
-    if (ref.overlay != nullptr) raw = overlayRecord(ref.overlay, ref.overlayTiles, xy, g.extent.x);
-    const View view = {ref.samples, ref.records, ref.present, ref.ow, ref.s, ref.edge};
-    return contribution(view, xy, liesEven(unpackOverlay(raw)));
+    raw = overlayOf(xy, ref);
+    return contribution(viewOf(ref), xy, liesEven(unpackOverlay(raw)));
 }
 
 void compose<let single : bool>(uint3 tid) {
@@ -80,6 +80,10 @@ void compose<let single : bool>(uint3 tid) {
     }
     if (held && !last) return;
 
+    if (steps() == 1u) {  // a view that is drawn by area, too
+        g.picture[xy] = float4(oneStep(viewOf(g.steps[0]), xy, overlayOf(xy, g.steps[0])), 1);
+        return;
+    }
     uint4 raw;
     const Places step = stepAt(xy, g.steps[0], raw);
     Open run;

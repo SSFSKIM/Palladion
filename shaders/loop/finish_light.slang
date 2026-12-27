@@ -72,22 +72,55 @@ struct Light {
     float ink, seenInk;        // which part of each is shown as it was drawn, without a look
 }
 float most(float3 v) { return max(max(v.x, v.y), v.z); }
-// Of a pixel's places the most that a channel of them can show (most of O), and can be lit (most of S), by their shares.
-float2 mostOf(Places p, float4 q) {
-    float2 sum = float2(most(p.at[0].ow.xyz), most(p.at[0].s.xyz));
-    if (!p.apart) return sum;
-    sum *= q[0];
-    [ForceUnroll] for (uint j = 1; j < 4; ++j) sum += q[j] * float2(most(p.at[j].ow.xyz), most(p.at[j].s.xyz));
-    return sum;
-}
-// A pixel's light as it is, before the look, with what shows without one.
-float3 bareOf(Places p, float4 q) {
-    float3 sum = p.at[0].ow.xyz + sceneInSrgb(p.at[0].s.xyz);
-    if (!p.apart) return sum;
-    sum *= q[0];
-    [ForceUnroll] for (uint j = 1; j < 4; ++j) sum += q[j] * (p.at[j].ow.xyz + sceneInSrgb(p.at[j].s.xyz));
-    return sum;
-}
+// A pixel's lights under what lies over them, each with its share: as many as `lights` says, or its one.
+struct Under {
+    StoredPlaces stored;
+    AreaShares shares;
+    Parts one;
+    bool lined;  // with the lines, of which `drawn` are shown as they are
+    LineSpot lines, drawn;
+    __init(StoredPlaces its, OverlayRec ov, Parts whole, bool with, LineSpot light, LineSpot ink) {
+        stored = its, one = whole, lined = with, lines = light, drawn = ink;
+        shares = { float4(1, 0, 0, 0), 0.0, 0u, 0u };
+        if (its.lights > 1u) shares = its.shares(ov);
+    }
+    Parts at(uint k) {
+        const Parts p = stored.lights > 1u ? stored.place(k) : one;
+        if (!lined) return p;
+        float3 O = p.ow.xyz, S = p.s.xyz;
+        float W = p.ow.w, C = p.s.w;
+        linesLaid(lines, drawn, O, W, S, C);
+        const Parts with = { float4(O, W), float4(S, C) };
+        return with;
+    }
+    float3 picture(OverlayRec ov, Mean mean) {
+        if (!lined) return storedPicture(stored, ov, mean);
+        float3 sum = float3(0);
+        [loop] for (uint k = 0; k < stored.lights; ++k) {
+            const float share = shareOfLight(shares, k);
+            if (share > 0.0) sum += share * placePicture(at(k), 1.0);
+        }
+        return sum;
+    }
+    // The most that a channel of them can show (most of O), and can be lit (most of S).
+    float2 most() {
+        float2 sum = float2(0);
+        [loop] for (uint k = 0; k < stored.lights; ++k) {
+            const Parts p = at(k);
+            sum += shareOfLight(shares, k) * float2(::most(p.ow.xyz), ::most(p.s.xyz));
+        }
+        return sum;
+    }
+    // Their light as it is, before the look, with what shows without one.
+    float3 bare() {
+        float3 sum = float3(0);
+        [loop] for (uint k = 0; k < stored.lights; ++k) {
+            const Parts p = at(k);
+            sum += shareOfLight(shares, k) * (p.ow.xyz + sceneInSrgb(p.s.xyz));
+        }
+        return sum;
+    }
+};
 View solidView() { const View v = { gLight.samples, gLight.stored, 1u, gLight.ow, gLight.s, gLight.edge }; return v; }
 LineSpot linesAt(uint which, int2 p) {
     if ((gLight.lines >> which & 1u) == 0u) return (LineSpot)0;
@@ -108,26 +141,18 @@ Light composed(uint2 at, uint2 xy, bool inFrame, float least, bool lined, LineSp
         to.plain = false;
         return to;
     }
-    const float4 shares = sampleShares(ov);
-    Places places;
+    StoredPlaces stored;
+    Mean mean;
     // Two calls: threads of one group that take one view and the other must not share a texture's handle.
     if ((gLight.flags & GLASS) != 0u && gLight.glassNear.Load(int3(at, 0)).y != 0.0) {
         const View whole = { gLight.glassSamples, gLight.glassStored, 1u, gLight.glassOw, gLight.glassS, gLight.glassEdge };
-        places = contribution(whole, at, liesEven(ov));
-    } else places = contribution(solidView(), at, liesEven(ov));
-    if (lined)
-        for (uint j = 0; j < (places.apart ? 4u : 1u); ++j) {
-            const Parts p = places.at[j];
-            float3 O = p.ow.xyz, S = p.s.xyz;
-            float W = p.ow.w, C = p.s.w;
-            linesLaid(lines, drawn, O, W, S, C);
-            places.at[j] = { float4(O, W), float4(S, C) };
-        }
-    const float2 bright = mostOf(places, shares);
+        mean = stepMean(whole, at, ov, stored, false);
+    } else mean = stepMean(solidView(), at, ov, stored, false);
+    const Under under = Under(stored, ov, mean.p, lined, lines, drawn);
+    const float2 bright = under.most();
     // What can't glow is most of a frame.
     if ((bright.x + LOOK_MOST * bright.y) * gLight.exposure <= least && all(ov.o == 0.0)) return to;
-    const Held held = { places };
-    const float3 B = pixelPicture(held, shares, 1.0, places.apart ? meanOf(held, shares, 1.0) : onlyOf(places.at[0])), bare = bareOf(places, shares);
+    const float3 B = under.picture(ov, mean), bare = under.bare();
     to.plain = ov.a == 0.0 && all(ov.o == 0.0);
     const bool above = (gLight.flags & ABOVE) != 0u;
     to.all = (to.plain ? B : overlayOver(ov.o, ov.a, B, above)) * gLight.exposure;
@@ -237,7 +262,10 @@ float layerPart(uint2 at) {
     const int3 on = int3(at, 0);
     float own = most(gLight.glassLight.Load(on).xyz);
     if ((gLight.flags & GLASS_DISPLAY) != 0u) own += most(gLight.glassDisplay.Load(on).xyz);
-    const float2 bright = mostOf(contribution(solidView(), at), float4(0.25));
+    const OverlayRec none = unpackOverlay(uint4(0u));
+    StoredPlaces stored;
+    const Mean mean = stepMean(solidView(), at, none, stored, false);
+    const float2 bright = Under(stored, none, mean.p, false, (LineSpot)0, (LineSpot)0).most();
     const float behind = max(through(on), 0.0) * (bright.x + bright.y);
     return own > 0.0 ? own / (own + behind) : 0.0;
 }

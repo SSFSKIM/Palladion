@@ -194,7 +194,7 @@ def fly(r):
 chips = P.Rows(x=start[:, 0], y=start[:, 1], born=born, vx=speed * np.cos(way), vy=speed * np.sin(way), rise=rise, air=2 * rise / GRAVITY, size=size, gone=gone,
                spin=rng.uniform(-22, 22, COUNT), pull=rng.uniform(34, 70, COUNT), hop=rng.uniform(.0, .035, COUNT), tint=rng.uniform(0, 1, COUNT),
                shown=lambda r: X.where(now > r.born, X.where(now < r.gone + .8, 1, 0), 0),
-               place=fly, turn=lambda r: P.quaternion(r.spin * X.clip(now - r.born, 0, r.air) + 9 * X.maximum(now - r.gone, 0) * r.spin * .2, (.5, .6, .62)))
+               place=fly, turn=lambda r: P.turn(r.spin * X.clip(now - r.born, 0, r.air) + 9 * X.maximum(now - r.gone, 0) * r.spin * .2, (.5, .6, .62)))
 
 rough = rng.uniform(.55, 1.0, (12, 1))
 corners = np.array([(0, 1, 1.6), (0, -1, 1.6), (0, 1, -1.6), (0, -1, -1.6), (1.6, 0, 1), (-1.6, 0, 1), (1.6, 0, -1), (-1.6, 0, -1), (1, 1.6, 0), (-1, 1.6, 0), (1, -1.6, 0), (-1, -1.6, 0)]) / 1.9 * rough * (1, .8, .6)
