@@ -100,7 +100,7 @@ GOES_UP = .25, .5
 #: How long a hand takes at most to what it hits, in seconds.
 STRIKES = .30
 #: What the rest of the body gives to a blow, back as the hand is drawn back and on as it hits: how far the chest nods, and turns with that shoulder; how far that is raised; and how long before the blow and after it.
-THROWS, THROWN = {("chest", "nod"): (.05, -.09), ("chest", "turn"): (.09, -.05), ("shoulder", "up"): (.30, 0.0)}, (.70, .24, .50)
+THROWS, THROWN = {("chest", "nod"): (.08, -.15), ("chest", "turn"): (.15, -.10), ("shoulder", "up"): (.45, -.05)}, (.70, .24, .50)
 #: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
 ROAMS = 50.0
 
@@ -2525,7 +2525,7 @@ def round_box(p, q, middle, turn, half, clear=.085):
 
 
 def _thrown(ways: dict, hits, has) -> dict:
-    """The ways of an act in which hands hit something, `(a hand, a second)`, with what the body gives to that besides what the poses say of it: no two blows are thrown alike."""
+    """The ways of an act in which hands hit something, `(a hand, a second)`, with what the body gives to that besides what the poses say of it: no two blows alike, and the last of several the hardest."""
     out, (sets_out, back, rests) = dict(ways), THROWN
     for hand in dict.fromkeys(h for h, _ in hits):
         side, at = hand.split(" ")[0], sorted(t for h, t in hits if h == hand)
@@ -2534,7 +2534,7 @@ def _thrown(ways: dict, hits, has) -> dict:
             if not has(c[0]):
                 continue
             x = numpy.array([at[0] - sets_out, *(v for t in at for v in (t - back, t)), at[-1] + rests])
-            much = numpy.array([(1.0, .8, 1.15)[k % 3] for k in range(len(at))]) * (-1.0 if way == "turn" and side == "right" else 1.0)
+            much = numpy.array([(.9, .75, 1.0)[k % 3] if k < len(at) - 1 or k == 0 else 1.3 for k in range(len(at))]) * (-1.0 if way == "turn" and side == "right" else 1.0)
             y = numpy.array([0.0, *(v * m for m in much for v in (up, on)), 0.0])
             keep = numpy.r_[True, numpy.diff(x) > .02]
             blow, was = Way(x[keep], y[keep], numpy.zeros(int(keep.sum()))), out.get(c, Way(numpy.zeros(1), numpy.zeros(1), numpy.zeros(1)))
