@@ -1,4 +1,5 @@
 """The last steps anew for what is painted already, on the processor: python3 again.py <name> ...   its colours, relief and eyes, from its pictures; `--form`: its form calmed too."""
+import json
 import sys
 from pathlib import Path
 
@@ -16,7 +17,7 @@ for n in names:
         back = back.reshape(-1)
         whole = back[d["faces"]]
         whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
-        one = calmed(d["points"][first], whole)
+        one = calmed(d["points"][first], whole, 0 if json.loads((f / "words.json").read_text()).get("gloss") == "polished" else 2.5)
         print(n, "calmed by at most", np.linalg.norm(one - d["points"][first], axis=1).max().round(4))
         np.savez(f / "thing.npz", **d | dict(points=one[back], normals=normals_of(one, whole)[back]))
     bare(f, None, 2048)

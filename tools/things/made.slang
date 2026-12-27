@@ -91,7 +91,7 @@ struct Leaf : ISurfaceMaterial {
 // An eye: a clear wet front, and behind it, where the light through the front bends to, a flat iris of fine rays round an open pupil. Beyond the iris it is dark, as
 // under an animal's lids, and the upper lid shades it. `ahead`: which way it looks, in its own space.
 struct Eye : ISurfaceMaterial {
-    struct Params { float3 iris, ahead; float pupil; };
+    struct Params { float3 iris, ahead; float pupil, broad; };
     static const uint reads = 0u;
     static Material eval(Params p, MaterialPoint at) {
         const float3 n = at.own / max(length(at.own), 1e-6);
@@ -100,9 +100,11 @@ struct Eye : ISurfaceMaterial {
         const float xx = dot(X, X), xy = dot(X, Y), yy = dot(Y, Y), vx = dot(at.toEye, X), vy = dot(at.toEye, Y), whole = max(xx * yy - xy * xy, 1e-30);
         const float big = sqrt(xx / max(dot(at.ownX, at.ownX), 1e-30));
         const float3 flat = big * (((vx * yy - vy * xy) / whole) * at.ownX + ((vy * xx - vx * xy) / whole) * at.ownY);
-        const float3 to = normalize(flat - n * dot(flat, n) + n * max(dot(at.toEye, N), 0.02));
+        float3 face = cross(at.ownX, at.ownY), Face = cross(X, Y);  // the triangle's own plane, in both spaces: with the smooth normal the pupil's rim would step from triangle to triangle
+        face *= sign(dot(face, n)) / max(length(face), 1e-30), Face *= sign(dot(Face, at.toEye)) / max(length(Face), 1e-30);
+        const float3 to = normalize(flat + face * max(dot(at.toEye, Face), 0.02));
         const float3 in = refract(-to, n, 1.0 / 1.336);
-        const float deep = 0.74, broad = 0.67;
+        const float broad = p.broad, deep = sqrt(1.0 - broad * broad);
         const float3 hit = n + in * min((dot(n, p.ahead) - deep) / max(-dot(in, p.ahead), 0.05), 3.0);
         const float3 off = hit - p.ahead * deep;
         const float3 side = normalize(cross(p.ahead, abs(p.ahead.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0))), up = cross(p.ahead, side);

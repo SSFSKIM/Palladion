@@ -27,36 +27,62 @@ def read(path):
 def normals_of(P, F):
     n = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
     n = np.stack([np.bincount(F.ravel(), np.repeat(n[:, c], 3), len(P)) for c in range(3)], 1)
-    return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
+    long = np.linalg.norm(n, axis=1, keepdims=True)
+    return np.where(long > 1e-20, n / np.maximum(long, 1e-20), (0, 0, 1.0))  # a point of no triangle, or of flat ones
+
+
+def beside(F, many):
+    """A matrix that takes the mean over each point's neighbours."""
+    from scipy.sparse import coo_matrix, diags
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    e = np.unique(np.sort(e, 1), axis=0)
+    m = coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (many,) * 2).tocsr()
+    return diags(1 / np.asarray(m.sum(1)).ravel().clip(1)) @ m
 
 
 def smoothed(P, F, times, out=.53):
     """Taubin's smoothing: the small relief goes, the size stays. `out` nearer .5 goes on to larger relief, and many times need it: what
-    stays is stretched a little each time."""
-    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
-    e = np.unique(np.sort(np.r_[e], 1), axis=0)
-    n = np.bincount(e.ravel(), minlength=len(P)).clip(1)[:, None]
-    for k in range(2 * times):
-        s = np.stack([np.bincount(e[:, 0], P[e[:, 1], c], len(P)) + np.bincount(e[:, 1], P[e[:, 0], c], len(P)) for c in range(3)], 1) / n
-        P = P + (.5 if k % 2 == 0 else -out) * (s - P)
+    stays is stretched a little each time; 0 is plain smoothing, and draws a form in."""
+    m = beside(F, len(P))
+    for _ in range(times):
+        P = P + .5 * (m @ P - P)
+        P = P - out * (m @ P - P)
     return P
 
 
 def calmed(P, F, much=2.5, small=.012):
     """A form without the small bumps that stand alone on a smooth skin: a mesh maker builds a photograph's specks as studs. Where all is rough round about it stays rough,
-    and what stands out by more than `small` of its size is a stalk or a claw. `much`: how far above what is common a bump may rise; 0: all that is small goes, for a polished stone."""
-    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
-    e = np.unique(np.sort(e, 1), axis=0)
-    n = np.bincount(e.ravel(), minlength=len(P)).clip(1)
-    S = smoothed(P, F, 40, .505)
-    d, small = P - S, small * np.ptp(P, axis=0).max()
-    far = np.linalg.norm(d, axis=1)
-    usual = np.sqrt(far)
+    and what stands out by more than `small` of its size is a stalk or a claw. `much`: how far above what is common a bump may rise; 0: every dent goes, for a polished stone."""
+    S, m = smoothed(P, F, 200, .505) if much else smoothed(P, F, 600, 0), beside(F, len(P))
+    n = normals_of(S, F)
+    d, small = ((P - S) * n).sum(1), small * np.ptp(P, axis=0).max()  # only outwards: a point that slides along the skin tears its picture
+    usual = np.sqrt(np.abs(d))
     for _ in range(400):  # over some tenth of its size
-        usual = .5 * usual + .5 * (np.bincount(e[:, 0], usual[e[:, 1]], len(P)) + np.bincount(e[:, 1], usual[e[:, 0]], len(P))) / n
-    most = much * usual ** 2 + 1e-9
-    stays = np.clip(far / small - 1, 0, 1)
-    return S + d * np.maximum(stays, np.minimum(1, most / np.maximum(far, 1e-12)))[:, None]
+        usual = .5 * (usual + m @ usual)
+    stays = np.clip(np.abs(d) / small - 1, 0, 1)
+    return P - n * (d * (1 - np.maximum(stays, np.minimum(1, much * usual ** 2 / np.maximum(np.abs(d), 1e-12)))))[:, None]
+
+
+def rests(P, most=35.0):
+    """The turn that lets a thing lie as it would come to rest from where it stands: its middle sinks as low as it can by rolling. None beyond `most` degrees."""
+    from scipy.spatial import ConvexHull
+    hull = P[ConvexHull(P).vertices]
+    middle, down, step = (hull.min(0) + hull.max(0)) / 2, np.array([0, 0, -1.0]), .05
+    best = (np.inf, down)
+    for _ in range(1500):
+        far = hull @ down - middle @ down
+        k = far.argmax()
+        best = min(best, (far[k], down), key=lambda b: b[0])
+        arm = hull[k] - middle
+        down = down - step * (arm - arm @ down * down)
+        down /= np.linalg.norm(down)
+        step *= .996
+    down = best[1]
+    axis, c = np.cross(down, (0, 0, -1.0)), -down[2]
+    if c > 1 - 1e-9 or np.degrees(np.arccos(np.clip(c, -1, 1))) > most:
+        return np.eye(3)
+    x = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + x + x @ x / (1 + c)
 
 
 def thing(path, smooth=0):

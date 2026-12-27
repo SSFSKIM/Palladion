@@ -43,23 +43,13 @@ def pixels(path):
     return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
 
 
-def eye(points, at, out, broad, colour, height=1.0, pupil=.45):
+def eye(points, at, out, broad, colour, height=1.0, pupil=.45, iris=.9):
     """An eye set into a form: the form's own lump goes in behind it, and a ball of its own looks `out`, .28 of it before the lids. For a face of any kind.
-    `broad`: how wide it is seen between the lids. The form's points anew, and the ball."""
+    `broad`: how wide it is seen between the lids; `iris`: its share of the ball, .67 a person's; `pupil`: its share of the iris. The form's points anew, and the ball."""
     at, out, r = np.array(at), np.array(out), .56 * broad
     near = np.clip(1.6 - np.linalg.norm(points - at, axis=1) / (.5 * broad), 0, 1)
-    look = P.ShaderMaterial("made.slang", "Eye", iris=tuple(float(v) ** 2.2 for v in colour), ahead=tuple(float(v) for v in out), pupil=pupil)
+    look = P.ShaderMaterial("made.slang", "Eye", iris=tuple(float(v) ** 2.2 for v in colour), ahead=tuple(float(v) for v in out), pupil=pupil, broad=iris)
     return points - near[:, None] * out * .75 * r, P.Sphere(radius=r * height, material=look).move_to((at - .62 * r * out) * height)
-
-
-def polished(points, faces):
-    """A form without its small dents: on a ground and polished stone a mirrored window keeps its straight edges."""
-    from glbs import calmed, normals_of
-    _, first, back = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
-    whole = back.reshape(-1)[faces]
-    whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
-    one = calmed(points[first], whole, 0)
-    return one[back.reshape(-1)], normals_of(one, whole)[back.reshape(-1)]
 
 
 def steeper(n, much):
@@ -85,12 +75,15 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     else:
         look["color"] = P.ImagePaint(f"{name}/{colour}" if deep == 1 else (255 * (pixels(f"{name}/{colour}") / 255.) ** deep).astype(np.uint8))
     c = np.load(folder / "coat.npz") if coat and (folder / "coat.npz").exists() else None
-    relief *= float(np.clip((rough - .1) / .25, 0, 1))  # what is polished has none
+    relief *= .2 if words.get("metal") else float(np.clip((rough - .1) / .25, 0, 1))  # what is polished has none; a metal shows by nothing else
     if c is None and relief and (folder / "relief.png").exists():
         look["normal"] = P.ImagePaint(pixels(f"{name}/relief.png") if relief == 1 else (255 * steeper(pixels(f"{name}/relief.png") / 127.5 - 1, relief) + .5).astype(np.uint8))
     form = dict(d if c is None else c)  # the form under a coat is calmer
-    if words.get("gloss") == "polished" and not words.get("metal"):
-        form["points"], form["normals"] = polished(form["points"], d["faces"])
+    form["normals"] = np.where(np.linalg.norm(form["normals"], axis=1, keepdims=True) > .5, form["normals"], (0, 0, 1.0))
+    if words.get("kind") != "animal" and c is None:  # it lies as it would come to rest
+        from glbs import rests
+        turn = rests(form["points"][np.unique(d["faces"])])
+        form["points"], form["normals"] = form["points"] @ turn.T, form["normals"] @ turn.T
     places, balls = form["points"], []
     for e in json.loads((folder / "eyes.json").read_text()) if (folder / "eyes.json").exists() and not inside else ():
         places, ball = eye(places, height=height, **e)

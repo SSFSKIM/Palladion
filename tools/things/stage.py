@@ -41,8 +41,23 @@ back = (float(E("SIDE", "20")) + float(E("ORBIT", "14")) / 2 * bool(E("SECONDS")
 cloth = P.ShaderMaterial("made.slang", "Ground", blots="made/wood.png", colour=tuple(float(v) for v in E("CLOTH", ".30,.27,.24").split(",")), way=(np.cos(back), np.sin(back)),
                          room=tuple(float(v) for v in E("ROOM", ".16,.17,.2").split(",")), focus=far, tall=.5 / np.tan(fov / 2), soft=float(E("SOFT", ".45")), lamps=LAMPS)
 table = P.Box(80 * s, 80 * s, .1, material=cloth).move_to((0, 0, -.05 + lie * H)).rotate(back, axis=P.OUT, about_point=P.ORIGIN)
+# What shines shows what stands round it: a pale card behind the picture's upper edge, one above and one behind the camera, seen by nothing but the mirrors. They throw shadows, for what throws none is not mirrored either.
+y, x = np.mgrid[0:90, 0:160] / 90 - [[[.5]], [[.89]]]
+paper = np.repeat((255 * np.exp(-((x / .75) ** 6 + (y / .45) ** 6))[..., None]).astype(np.uint8), 3, 2)
+
+
+def card(where, wide_, high_, much, *turns):
+    one = P.Box(wide_ * s, .02 * s, high_ * s, color=P.BLACK, roughness=1, emission=P.ImagePaint(paper, strength=much), lights_others=float(E("CARDS_LIGHT", "1")))
+    for t, axis in turns:
+        one.rotate(t * D, axis=axis)
+    return one.move_to(tuple(v * s for v in where)).rotate(back, axis=P.OUT, about_point=P.ORIGIN)
+
+
+foot = (look[2] + .28 * wide) / s - 9 * np.tan((float(E("UP", "8")) - 5.5) * D) + .15  # just above what the picture shows there
+much = float(E("CARDS", "1"))
+cards = [card((0, 9, foot + 4), 14, 8, .5 * much), card((0, 0, 6), 9, 9, .35 * much, (90, P.RIGHT)), card((1, -12, 3), 12, 6, .25 * much)] if much else []
 it = thing(f"made/{N}", height=H, seen=16 / 9 / wide, coat=E("COAT", "1") == "1", thick=float(E("THICK", ".0004")), rough=float(E("ROUGH")) if E("ROUGH") else None, relief=float(E("RELIEF", "1")), deep=float(E("DEEPER", "1.12")), lamps=LAMPS if E("INSIDE") or E("GLOSS") else (), gloss=float(E("GLOSS", "1")), inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}"))).rotate(float(E("TURN", "0")) * D, axis=P.OUT, about_point=P.ORIGIN)
-scene.add(table, *([] if E("EMPTY") else [it]), window, edge, room, P.Mobject(Light(kind="fill", color=E("FILL", "#14161b"))))
+scene.add(table, *cards, *([] if E("EMPTY") else [it]), window, edge, room, P.Mobject(Light(kind="fill", color=E("FILL", "#14161b"))))
 scene.camera.set(bloom=.6, grain=.6)
 if E("SHOTS"):  # where the film looks from, in the thing's own space: for the second painting (`repaint.py --shots`)
     out, a, orbit = [], -float(E("TURN", "0")) * D, float(E("ORBIT", "14")) if E("SECONDS") else 0

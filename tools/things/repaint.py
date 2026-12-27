@@ -96,7 +96,7 @@ def texture_of(g, body):
 class Thing:
     """The generated mesh with its picture, in our space, its corners apart where the picture is torn. `uv` runs downwards, as glTF has it."""
 
-    def __init__(self, path, smooth=0):
+    def __init__(self, path, smooth=0, gloss=None):
         P, F, g, body = read(path)
         a = g["accessors"][g["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]]
         v = g["bufferViews"][a["bufferView"]]
@@ -109,7 +109,7 @@ class Thing:
         back = back.reshape(-1)
         whole = back[F]
         whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
-        one = smoothed(P[first], whole, smooth) if smooth else calmed(P[first], whole)
+        one = smoothed(P[first], whole, smooth) if smooth else calmed(P[first], whole, 0 if gloss == "polished" else 2.5)
         self.points, self.faces, self.uv, self.normals = one[back], F, uv, normals_of(one, whole)[back]
         self.texture = texture_of(g, body)
 
@@ -504,6 +504,7 @@ def bare(folder, apart, size=4096):
     """The light taken out of every picture, and the colours alone laid on the mesh as the pictures were: texture.png."""
     t0, d = time.time(), np.load(folder / "thing.npz")
     points, faces, uv = d["points"], d["faces"], d["uv"]
+    metal = (folder / "words.json").exists() and json.loads((folder / "words.json").read_text()).get("metal")
     layers, all_ = onto.Layers(points, faces, d["normals"], uv, size), []
     for p in json.loads((folder / "pictures.json").read_text()):
         camera, new = camera_of(p), Image.open(folder / p["file"]).convert("RGB")
@@ -514,7 +515,12 @@ def bare(folder, apart, size=4096):
             apart = apart if hasattr(apart, "pipe") else apart()
             without_light(apart, new, there).save(kept)
         all_.append((p, camera, new, there, *coloured(new, Image.open(kept).convert("RGB"), there)))
-    lows = unslipped([(low, mine, there) for *_, there, _, low, mine in all_])
+    if metal:  # it has no colour but in what it mirrors, and it was photographed in an even, white room: its colours are the photograph's, without the broad light and shade
+        whole = np.median(np.concatenate([mine[there][::50] for *_, there, _, _, mine in all_]), 0)
+        all_ = [(p, camera, new, there, (np.asarray(new, np.float32) - mine) * .7, mine, mine) for p, camera, new, there, _, _, mine in all_]
+        lows = [(.25 * mine + .75 * whole) * 1.25 for *_, mine in all_]
+    else:
+        lows = unslipped([(low, mine, there) for *_, there, _, low, mine in all_])
     for (p, camera, new, there, fine, _, _), low in zip(all_, lows):
         colours = fine + low
         picture(colours).save(folder / p["file"].replace(".png", "-skin.png"))
