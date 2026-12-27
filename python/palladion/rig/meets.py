@@ -102,7 +102,8 @@ class Toward:
         self.across, self.A, self.b, self.rest, self.other, self.M, self.t = across, A, b, rest, other, M, t
         self.off: Smooth | None = None  # how far each place is from any that the other drawing has there
         self.opened = slice(0), 1.0  # which of the other's values open its mouth, and how much of those it has beside the rest (`view.View.opens_by`)
-        self.alone: dict = {}  # how far off the paths of the drawing are, by their numbers, that are drawn by themselves and go somewhere of their own (`twins.onto`)
+        self.alike: dict[int, tuple] = {}  # for the paths, by their numbers, that go into their like: which places of the other drawing are the same (`_found`)
+        self.alone: dict = {}  # how far off those are that are drawn by themselves and go somewhere of their own (`twins.onto`)
         self.goes: set[int] = set()  # those of them that are gone where the two change, a lock back to its root
         self.ear = None  # what of the drawing goes behind the rest (`edge.Ear`), and how what is no painting goes there
         self.flat: Toward | None = None
@@ -123,6 +124,8 @@ class Toward:
         """The weights of the points of an outline, the `nth` of what is drawn. `whole`: it is a drawing by itself that lies under the rest of the head."""
         if self.ear is not None and whole and self.ear.holds(points):
             return self.weights(self.ear.out(points))
+        if nth in self.alike:
+            return self.at(points, *self.alike[nth])
         if nth in self.alone:
             out = self.weights(points)  # a handle's by where it is, as how far off it is was found
             out[:, :2] += 2 * self.alone[nth]  # it is all there when the two are halfway
@@ -137,6 +140,11 @@ class Toward:
     def weights(self, points) -> np.ndarray:
         p = np.asarray(points, float).reshape(-1, 2)
         return self.at(p, self.same(p), self.rest(p))
+
+    def put(self, nth: int, points: np.ndarray, its: Lies, other: Lies, to: np.ndarray) -> None:
+        """Has the `nth` path of the drawing go into another of the other one, whose places are `to` in the head then. As it goes by how that one bends there, the two
+        are one however the head is held."""
+        self.alike[nth] = _found(its, other, to)
 
     def at(self, points: np.ndarray, same: np.ndarray, left: np.ndarray) -> np.ndarray:
         """The weights of points of which it is known which places of the other are the `same`, and what is `left` between the two (`_found`)."""

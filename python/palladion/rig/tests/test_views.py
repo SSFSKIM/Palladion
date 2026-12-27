@@ -295,6 +295,16 @@ def test_a_slow_turn_that_begins_in_a_change_goes_as_one_that_comes_to_it(pld_ir
     assert set(at_once) == set(later) == {(1, 0)}
 
 
+@pytest.mark.parametrize("pose", [{}, {"nod": .3}, {"nod": -.3, "tilt": .25}])
+def test_what_both_views_draw_by_itself_is_one_where_they_change_however_the_head_is_held(pose) -> None:
+    made = lambda turn, at, locks: view(turn, dots(*at)).add(HAIR["cap"](), *map(tuft, locks), over=1.3, loose=SWAY)  # noqa: E731
+    h = P.Head(made(0, ((-.5, -.3), (.5, -.3)), (-.5, .4)), made(.6, ((-.1, -.35), (.72, -.35)), (-.2, .6)), mirrored=False)
+    h.set(turn=h._met[0][0], **pose)._settle()
+    for of in (lambda v: v._skin[1], lambda v: v._front[1:]):
+        for one, other in zip(*(of(v) for v in h.views), strict=True):
+            assert max(off(lies(one), lies(other)), off(lies(other), lies(one))) < .01
+
+
 #: A lock that hangs before a head drawn from one side alone, by what it is drawn as and whether other hair is there.
 LOCKS = {"drawn": lambda: [tuft(.55)], "drawn, of a line": lambda: [tuft(.55, fill_opacity=0, stroke_width=4, stroke_color="#5a3020")],
          "painted": lambda: [painted(tuft(.55), size=(1.2, 1.2), at=(.6, 1.4))],

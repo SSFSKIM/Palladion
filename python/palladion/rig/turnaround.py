@@ -455,8 +455,9 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
     out: dict = {True: {}, False: {}}
     ears = {i: _far_ear(seen[i], 1), j: _far_ear(seen[j], -1)}
     seen_ = lambda k, what, p: p if ears[k] is None or what != "head" else p.but(ears[k].flat)  # noqa: E731
-    paths = {k: {what: [(how, n, (lies[k][how], h, shape)) for how in lies[k] if _part(how) == what for n, (h, shape, *_) in enumerate(seen[k].view._as.art[how])]
-                 for what in ("head", "hair")} for k in (i, j)}
+    # The inside of the hair, which nobody drew, is larger than some hair, and goes with all of that.
+    paths = {k: {what: [(how, n, (lies[k][how], h, shape)) for how in lies[k] if _part(how) == what for n, (h, shape, *_) in enumerate(seen[k].view._as.art[how])
+                        if not seen[k].view._inside(h)] for what in ("head", "hair")} for k in (i, j)}
     twins = {k: {what: pairs(*([p for *_, p in paths[n][what]] for n in (k, other)), LIKE * float(seen[k].view.form.radii[0])) for what in paths[k]} for k, other in ((i, j), (j, i))}
     # What both draw by itself goes from the one to the other by itself, and the rest is laid on the rest without it.
     own = {id(paths[k][what][n][2][1]) for k in twins for what, them in twins[k].items() for n in them}
@@ -485,14 +486,18 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
                     skins = [lies[n][h] for n, h in zip((k, other), on)]
                     out[k == i][how] = goes, _ = returning(lies[k][how], skins, head, way, about, hidden), ((False, how), (False, on[0]), (True, on[1]))
                     if not whole:
-                        back([p for h, _, p in paths[k][what] if h == how], goes, skins, head, way)
+                        back([(lies[k][how], h, shape) for h, shape, *_ in seen[k].view._as.art[how]], goes, skins, head, way)
     for what in (w for w in ("head", "hair") if founds[w] is not None):
         edges = [founds[w] for w in (("head",) if what == "head" else ("head", "hair")) if founds[w] is not None]
-        for k, way in ((i, 1), (j, -1)):
+        for k, other, way in ((i, j, 1), (j, i, -1)):
+            for n, (own, its) in twins[k][what].items():
+                how, nth, (lie, _, shape) = paths[k][what][n]
+                goes, ((_, there),) = out[k == i][how]
+                goes.put(nth, shape.points, lie, lies[other][there], own.onto(its))
             for n, by in onto([p for *_, p in paths[k][what]], twins[k][what], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
                 how, nth, _ = paths[k][what][n]
                 out[k == i][how][0].alone[nth] = by
-                if what == "hair" and n not in twins[k][what]:
+                if what == "hair":
                     out[k == i][how][0].goes.add(nth)
     return out, max((founds[w].apart[0] for w in ("head", "hair") if founds[w] is not None), default=0.0)
 

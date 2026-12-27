@@ -137,9 +137,9 @@ def back(mine: Sequence, goes: Returning, skins: Sequence[Lies], between: Met, w
 
 def onto(mine: Sequence, both: dict, between: Met, way: int, edges: Sequence[Met], near: float, hangs: bool) -> dict:
     """Where the parts of a drawing go that are drawn by themselves, which how the whole drawing goes doesn't say. What `both` views have (`pairs`) is halfway
-    between the two. What only this one has, a nose of a line, the blush of a cheek on the far side, comes to lie in the outline that both have where they change, if
+    between the two (`meets.Toward.put`). What only this one has, a nose of a line, the blush of a cheek on the far side, comes to lie in the outline that both have where they change, if
     it is no farther than `near` from that: seen from the side a nose is the edge of the face. A lock that hangs there goes back to its root. `edges`: whose
-    outlines count; `hangs`: it is hair. Gives how far the points of the nth of mine are then from where they would be."""
+    outlines count; `hangs`: it is hair. Gives how far the points of the nth of mine that has no like are then from where they would be."""
     from scipy.spatial import cKDTree
 
     if not mine:
@@ -148,14 +148,10 @@ def onto(mine: Sequence, both: dict, between: Met, way: int, edges: Sequence[Met
     edge = cKDTree(np.concatenate([np.concatenate([a + (np.roll(a, -1, 0) - a) * u for u in (0, .25, .5, .75)]) for a in lines])) if lines else None
     whole = mine[large(mine)]
     root = cKDTree(between.half(whole[0].there(all_along(whole[2].verbs, whole[2].points)), way)) if hangs else None
-    for k in small(mine):
+    for k in (k for k in small(mine) if k not in both):
         lies, _, shape = mine[k]
-        p = lies.there(shape.points)
-        half = between.half(p, way)
-        if k in both:
-            own, its = both[k]
-            to = (p + own.onto(its)) / 2
-        elif edge is not None and np.median((far := edge.query(half))[0]) < near:
+        half = between.half(lies.there(shape.points), way)
+        if edge is not None and np.median((far := edge.query(half))[0]) < near:
             to = edge.data[far[1]]
             if hangs:
                 off, at = root.query(half)
