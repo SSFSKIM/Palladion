@@ -22,7 +22,7 @@ struct EdgeFrame {
 struct EdgeRing {
     uint* sides;   // three for each, by number in the mesh: itself where a side is the surface's end. Null for a formula's surface,
     uint across;   // whose cells of two triangles lie in rows of so many,
-    uint cells;    // so many in all
+    uint cells;    // so many in all, twice, and one more where the domain runs backwards (the triangles' corners the other way round)
 };
 EdgeRing* ringsOf(EdgeFrame* f) { return (EdgeRing*)(f + 1); }
 

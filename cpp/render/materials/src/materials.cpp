@@ -922,6 +922,8 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
       if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
     } else if (!tiles) {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+      const auto streams = exprnodes::layout_of(draw.kernel);
+      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
     }
     if (draw.inside_of) head.bits = l.insides_at + i * U(sizeof(Inside) / sizeof(U)) - (l.heads_at + i * U(sizeof head / sizeof(U)));  // found_point.slang's
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);

@@ -38,5 +38,24 @@ TEST(ExprLayout, ProductionRegionsAreAThenFThenIThenS) {
   EXPECT_EQ(l.bytes(), l.seam_offset(0) + 3u * 1 * 4);
 }
 
+// A folded surface has A and F again for each side, each over all steps, so that a corner of a side has one number at every step.
+TEST(ExprLayout, TheSidesOfAFoldLieBehindTheSurfacesOwnCorners) {
+  for (const auto [folds, sides] : {std::pair{0u, 0u}, {1u, 2u}, {2u, 2u}, {3u, 4u}}) {
+    SCOPED_TRACE("folds " + std::to_string(folds));
+    const StreamsLayout l = streams_layout(10, 7, 3, false, folds), plain = streams_layout(10, 7, 3);
+    EXPECT_EQ(l.sides(), sides);
+    for (std::uint32_t step = 0; step < 3; ++step)
+      for (std::uint32_t side = 0; side <= sides; ++side) {
+        EXPECT_EQ(l.draw_offset(step) + 24ull * side * l.side_corners(), l.draw_offset(side * 3 + step));
+        EXPECT_EQ(l.flags_offset(step) + 4ull * side * l.side_corners(), l.flags_offset(side * 3 + step));
+      }
+    EXPECT_EQ(l.reach(), sides * 3 * 70 + 70);
+    EXPECT_LE(l.draw_offset(2) + 24ull * l.reach(), l.draw_bytes());
+    EXPECT_EQ(l.flags_offset(0), (1 + sides) * 3ull * 70 * 24);
+    EXPECT_EQ(l.index_offset(0), (1 + sides) * 3ull * 70 * 28);
+    EXPECT_EQ(l.bytes(), plain.bytes() + sides * 3ull * 70 * 28);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::render::exprnodes
