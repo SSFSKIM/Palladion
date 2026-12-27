@@ -32,10 +32,18 @@ target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_AGX_OCIO="
 set(_pld_reference_scene_costs 1331 547 728 187 281 1451 1408 767 1157 741 737 822)  # processor seconds in release
 list(LENGTH _pld_reference_scene_costs _pld_reference_scene_shards)
 math(EXPR _pld_reference_scene_last "${_pld_reference_scene_shards} - 1")
+# The preset's eight places share the machine's processors, so eight threads fill 64 / processors of them (PROCESSORS), all eight on
+# a hosted runner. Counted as one each, three of them left the five tests beside them a seventh of a processor there, and seven ran
+# out of their time.
+cmake_host_system_information(RESULT _pld_processors QUERY NUMBER_OF_LOGICAL_CORES)
+if(_pld_processors LESS 8)
+  set(_pld_processors 8)
+endif()
+math(EXPR _pld_places "(64 + ${_pld_processors} - 1) / ${_pld_processors}")
 foreach(i RANGE ${_pld_reference_scene_last})
   list(GET _pld_reference_scene_costs ${i} _pld_reference_scene_cost)
   add_test(NAME pld_reference_scene_test_shard_${i} COMMAND pld_reference_scene_test --gtest_filter=*)
-  set_tests_properties(pld_reference_scene_test_shard_${i} PROPERTIES LABELS "reference;exact" TIMEOUT 3000 COST ${_pld_reference_scene_cost}
+  set_tests_properties(pld_reference_scene_test_shard_${i} PROPERTIES LABELS "reference;exact" TIMEOUT 3000 PROCESSORS ${_pld_places} COST ${_pld_reference_scene_cost}
     ENVIRONMENT "GTEST_TOTAL_SHARDS=${_pld_reference_scene_shards};GTEST_SHARD_INDEX=${i}")
 endforeach()
 add_test(NAME pld_reference_scene_shards_cover
@@ -48,9 +56,10 @@ target_compile_definitions(pld_reference_scene_test PRIVATE PALLADION_PACKAGE_MO
 # What the package can hold against what this renderer knows of: a second's work, wherever the schema or the SDK changes.
 add_test(NAME pld_reference_scene_schema COMMAND pld_reference_scene_test --gtest_filter=ExactSceneSchema.*)
 set_tests_properties(pld_reference_scene_schema PROPERTIES LABELS "reference;exact-reads")
+math(EXPR _pld_places "(${_pld_places} + 1) / 2")  # it draws with a thread for every two processors
 add_test(NAME pld_exact_frame_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-set_tests_properties(pld_exact_frame_python PROPERTIES LABELS "reference;exact-reads" TIMEOUT 4800  # 1,150 processor seconds, about two at once; the solids cut open and the air 250 of its 670 s
+set_tests_properties(pld_exact_frame_python PROPERTIES LABELS "reference;exact-reads" TIMEOUT 4800 PROCESSORS ${_pld_places}  # 1,150 processor seconds, about two at once; the solids cut open and the air 250 of its 670 s
   ENVIRONMENT "PLD_IR=$<TARGET_FILE:pld-ir>;PLD_EXACT_FRAME=$<TARGET_FILE:pld-exact-frame>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python:${CMAKE_SOURCE_DIR}/python/palladion_materializer/src")
 # It takes nothing of the engine's renderer: neither a header nor a library.
 add_test(NAME pld_exact_frame_apart
