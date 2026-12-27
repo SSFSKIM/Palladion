@@ -179,13 +179,13 @@ struct Room {
     std::erase_if(s.pkg->composition->nodes[sun]->properties, [](const auto& p) { return p->id == P::Illuminance; });
     s.base(sun, P::Illuminance, et::constant({3}));
   }
-  /// "Plain", whose own light goes from one colour to the other in a second.
-  void shines_from_to(std::uint32_t plain, V3 from, V3 to) {
+  /// "Plain", whose own light goes from one colour to the other in a second, and then is still for `after` frames.
+  void shines_from_to(std::uint32_t plain, V3 from, V3 to, std::int64_t after = 0) {
     colour(plain, "colour", {.5, .5, .5}), s.shader_value(plain, "metal", {0}), s.shader_value(plain, "rough", {.5});
     const auto shines = s.shader_value(plain, "light", {0, 0, 0});
-    s.t().root = s.par({s.frames(60)});
+    s.t().root = s.par({s.frames(60 + after)});
     s.pkg->composition->nodes[shines]->properties.clear();
-    const auto goes = [&](std::size_t c) { return (s.b.constant(from[c]) + s.b.time() * (to[c] - from[c])).id; };
+    const auto goes = [&](std::size_t c) { return (s.b.constant(from[c]) + min(s.b.time(), s.b.constant(1)) * (to[c] - from[c])).id; };
     s.base(shines, P::ShaderElement, et::expr({goes(0), goes(1), goes(2), s.b.constant(0).id}));
   }
   /// Instead of the wall, copies of a sheet, each with its row's `paint` as the shader's `field`.
@@ -465,6 +465,18 @@ TEST(ShaderLight, ItIsAskedAtEachMoment) {
   const V3 first = back(*light, Light::Of::Glow), last = back(*light, Light::Of::Glow, [](V3) { return true; }, light->frames.size() - 1);
   EXPECT_GT(first[0], 3 * first[2]);
   EXPECT_GT(last[2], 3 * last[0]);
+}
+
+TEST(ShaderLight, WhereNothingChangesIsKeptWithTheLight) {
+  // A sign that goes from red to blue in a second, by night, and is still for another.
+  Room worn(kGrey);
+  worn.night();
+  worn.shines_from_to(worn.wear(At::SurfaceMaterial, "Plain"), {900, 30, 20}, {20, 30, 900}, 60);
+  const auto light = worn.light();
+  ASSERT_TRUE(light);
+  ASSERT_EQ(light->rests.size(), 1u);
+  EXPECT_NEAR(double(light->rests[0][0]), 60, 1);
+  EXPECT_EQ(light->rests[0][1], light->frames.back());
 }
 
 TEST(ShaderLight, ATextureCounts) {

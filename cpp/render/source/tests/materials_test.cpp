@@ -35,7 +35,8 @@ constexpr U kWide = 160, kHigh = 90;
 constexpr double kCamera = 7;  // its height over the scene's middle
 
 // Same is a material of constants. Told is that too, wherever every part of the point holds what it should of a surface that
-// `turn`, `size` and `at` place; elsewhere it is bright.
+// `turn`, `size` and `at` place; elsewhere it is bright. That is so in a picture: the light that things send on asks a shader
+// without one (eval sent_light.h), so what wears this sends none.
 const std::string kLook = R"(import palladion.shader;
 struct Same : ISurfaceMaterial {
     struct Params { float3 base; float metal, rough; };
@@ -497,6 +498,7 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
     }
     const U shader = s.shader(At::SurfaceMaterial, ask.by == By::Same ? "Same" : "Told", kLook);
     of.shader = shader;
+    if (ask.by == By::Told) of.lights_others = 0;
     s.shader_value(shader, "base", look.base);
     s.shader_value(shader, "metal", {look.metal});
     s.shader_value(shader, "rough", {look.rough});
@@ -973,6 +975,7 @@ struct Swarm : eval::test::Rows {
     const U n = mesh(parent);
     resources.back() = card_mesh(false, rolling);
     pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+    if (told) pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;
     return n;
   }
   /// The value of each field, by the row's columns or by the numbers of row `k`.
