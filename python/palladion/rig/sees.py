@@ -36,9 +36,13 @@ class Sees(Posed):
         """The face that looks at what its poses say, its own or one on it."""
         return None
 
+    def _is_a_figure(self) -> bool:
+        """Whether it has limbs and the body that carries them, which set out each at its time (`setting_out`)."""
+        return bool(self._controls.skeleton.limbs())
+
     @property
     def _ACTS(self) -> dict:
-        long = {...: BY_HOW_FAR} if len(self._controls.skeleton.rest) > 1 else {}
+        long = {...: BY_HOW_FAR} if self._is_a_figure() else {}
         if self._looks() is None:
             return {**Posed._ACTS, "within": long}
         whole = self._controls.sees

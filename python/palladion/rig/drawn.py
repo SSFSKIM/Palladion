@@ -32,7 +32,7 @@ from .points import Mark
 from .pose import Controls, Pose
 from .posed import Posed
 from .reads import Pair, held, hold, now, write
-from .setting_out import BLENDS, OTHER
+from .setting_out import BLENDS
 from .sheet import Seen, Sheet, Ways, spread
 from .skeleton import _list
 from .skin import Added
@@ -231,15 +231,14 @@ class Drawings(Posed):
             says[ALONE, ("drawing", self.names[0])] = 1.0 - sum(says[ALONE, ("drawing", n)] for n in self.names[1:])
         return says
 
-    @property
-    def _ACTS(self) -> dict:
-        return {**Posed._ACTS, "within": {...: OTHER}}
-
     def _change(self) -> dict:
-        """Of drawings that change places each is held until its moment, but in a row, which an act may run through."""
-        if self._keys is not None:
-            return {}
-        return {ALONE: math.inf if self._row is not None else BLENDS if self.apart is None else 0.0}
+        """Of drawings that change places each is held until its moment, but in a row, which an act may run through. By themselves all others go from pose to
+        pose all the time (`setting_out`)."""
+        return {ALONE: 0.0} if self._takes_to_change() == 0 else {}
+
+    def _takes_to_change(self) -> float | None:
+        """How long one takes to become another on a figure; None: as long as the figure has for it."""
+        return None if self._keys is not None else math.inf if self._row is not None else BLENDS if self.apart is None else 0.0
 
     def pose(self, says: Mapping | str | float | None = None, **more) -> Pose:
         """A way of standing, a value to name, mix and go to: `"fist"`, `{"oh": .6}`, `{"turn": .8, "nose": (.1, 0)}`, or a place in a row, `3`."""
