@@ -47,6 +47,15 @@ bool has(const std::string& text, const std::string& code, const std::string& pa
   return text.find(code) != std::string::npos && text.find(part) != std::string::npos;
 }
 
+TEST(SpaceLines, DistinctLineNumbersCannotRoundToTheSameStrip) {
+  Threads s;
+  auto& line = *s.Rows::of(s.table).columns[Threads::kLine];
+  *line.data = s.ref(numbers({}, {16777216, 16777216, 16777217, 16777217}));
+  const auto why = refusal(s);
+  EXPECT_NE(why.find("line"), std::string::npos) << why;
+  EXPECT_NE(why.find("exact"), std::string::npos) << why;
+}
+
 TEST(SpaceLines, WhatIsWrongIsRefusedWithTheNodeAndTheColumn) {
   struct Case {
     std::string what;

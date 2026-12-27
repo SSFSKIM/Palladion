@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 #include "palladion/render/rows/drawing.h"
@@ -103,6 +104,8 @@ struct Arguments {
       if (d.layout.kept[k] == UINT64_MAX) continue;
       auto& column = columns[k];
       const auto& bounds = m.columns[k];
+      // An unwritten place must fail placed() even when the build trial saw a total writer.
+      if (k == d.place) column.absent = std::numeric_limits<float>::quiet_NaN();
       column.stride = 4 * bounds.width;
       column.base = out + 4 * d.layout.kept[k] + Bytes(step) * m.rows * column.stride;
       std::ranges::copy(bounds.least, column.least);
