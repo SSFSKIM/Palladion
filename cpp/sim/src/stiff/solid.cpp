@@ -418,7 +418,7 @@ void rounded(const Skin& s, const std::vector<double>& bends, std::vector<Part>&
   }
   std::vector<Part> balls;
   for (const auto& [c, r] : kept) balls.push_back(ball(c, r, .5));
-  if (balls.size() + out.size() == 1) balls[0].much = 1;
+  if (balls.size() == 1 && out.empty()) balls[0].much = 1;
   else share_planes(balls, where, .02 * s.soft);
   out.insert(out.end(), balls.begin(), balls.end());
 }

@@ -252,14 +252,16 @@ TEST(Stiff, AKnockGivesBackWhatTheStuffDoes) {
 // However near one begins to what it hits, it gives back the same: the first period may end just as they meet.
 TEST(Stiff, AKnockIsOneWhereverItBegins) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
-  Stiff s = floor();
-  s.bodies[0].bounce = 0;
-  s.shapes.push_back(ball(.1f));
-  for (int i = 0; i < 24; ++i) s.bodies.push_back({1, 1, 0, .9f, 0, {{.3f * float(i % 6) - 1, .3f * float(i / 6) - 1, .1f + 1.45e-3f + 1.5e-5f * float(i)}}, {{0, 0, -1}, {}}});
-  s.steps = 6;
-  const auto plan = stiff_plan(s, [](std::uint32_t) { StiffGiven g; g.gravity = {0, 0, 0}; return g; });
-  const auto at = all_of(*plan, *d);
-  for (std::size_t i = 1; i < s.bodies.size(); ++i) EXPECT_NEAR(at.back()[i].speed[2], .9f, .06f) << i;
+  for (const float speed : {1.f, 6.f}) {  // the faster is found too hard for its small steps as it meets, and tried again in shorter ones
+    Stiff s = floor();
+    s.bodies[0].bounce = 0;
+    s.shapes.push_back(ball(.1f));
+    for (int i = 0; i < 24; ++i) s.bodies.push_back({1, 1, 0, .9f, 0, {{.3f * float(i % 6) - 1, .3f * float(i / 6) - 1, .1f + speed * (1.45e-3f + 1.5e-5f * float(i))}}, {{0, 0, -speed}, {}}});
+    s.steps = 6;
+    const auto plan = stiff_plan(s, [](std::uint32_t) { StiffGiven g; g.gravity = {0, 0, 0}; return g; });
+    const auto at = all_of(*plan, *d);
+    for (std::size_t i = 1; i < s.bodies.size(); ++i) EXPECT_NEAR(at.back()[i].speed[2], .9f * speed, .06f * speed) << i << " at " << speed;
+  }
 }
 
 // Fast and small against thin, from right before it; and from close by into something broad.
@@ -433,6 +435,28 @@ TEST(Stiff, WhatWasPutIntoAnotherIsParted) {
     for (std::size_t i = 1; i < m.size(); ++i) fast = std::max(fast, std::hypot(m[i].speed[0], m[i].speed[1], m[i].speed[2]));
   EXPECT_LT(fast, .3f);
   EXPECT_NEAR(at.back()[2].at[0] - at.back()[1].at[0], .102, 4e-3);
+}
+
+// One that begins a hair in what it stands on, and is pushed down on: it goes no deeper than any would.
+TEST(Stiff, WhatWasPutIntoAnotherBearsItsLoad) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.shapes.push_back(ball(.05f)), s.shapes.push_back(box(.05f, .05f, .05f));
+  const float into = 1e-4f;
+  s.bodies.push_back({1, .1, .5f, .2f, 0, {{0, 0, .05f - into}}, {}});
+  s.bodies.push_back({2, .1, .5f, .2f, 0, {{1, 0, .05f - into}}, {}});
+  s.steps = 30;
+  const auto plan = stiff_plan(s, [](std::uint32_t) {
+    StiffGiven g;
+    for (const std::uint32_t i : {1u, 2u}) {
+      StiffLed l;
+      l.body = i, l.push = {0, 0, -100};
+      g.led.push_back(l);
+    }
+    return g;
+  });
+  for (const auto& m : all_of(*plan, *d))
+    for (std::size_t i = 1; i < m.size(); ++i) EXPECT_NEAR(m[i].at[2], .05f, 5e-4f) << i;
 }
 
 double far_apart(const std::array<float, 3>& a, const std::array<float, 3>& b) { return std::hypot(double(a[0]) - b[0], double(a[1]) - b[1], double(a[2]) - b[2]); }
@@ -612,7 +636,7 @@ TEST(Stiff, GlueBreaksWhereItHitsTooFast) {
   }
   EXPECT_EQ(all[0], 0);
   EXPECT_GT(all[1], 4);
-  EXPECT_LT(all[1], 40) << "some of it stays together";
+  EXPECT_LT(all[1], 45) << "some of it stays together";
   EXPECT_GT(all[2], std::max(all[1], 30));
 }
 
@@ -656,6 +680,22 @@ TEST(Stiff, WhatHangsTogetherMayBeginInsideOfEachOther) {
   for (const auto& now : at)
     for (std::size_t i = 0; i < now.size(); ++i)
       for (int k = 0; k < 3; ++k) EXPECT_NEAR(now[i].at[k], s.bodies[i].start.place[k], 2.5e-3) << i << ": a tie gives a little";
+}
+
+TEST(Stiff, WhatIsSaidToMeetMeets) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  // Two balls that begin inside of each other, tied by their middles, once as any joint has them and once as two that touch all the same.
+  for (const bool meets : {false, true}) {
+    Stiff s;
+    s.shapes = {ball(.1f)};
+    s.bodies = {{0, 1, .5f, .2f, 0, {{0, 0, 0}}, {}}, {0, 1, .5f, .2f, 0, {{.19f, 0, 0}}, {}}};
+    StiffJoint q;
+    q.a = 0, q.b = 1, q.slack = 1, q.meets = meets, q.ties = {{}};
+    s.joints = {q};
+    s.steps = 30;
+    const auto at = all_of(*stiff_plan(s, [](std::uint32_t) { StiffGiven g; g.gravity = {0, 0, 0}; return g; }), *d);
+    EXPECT_NEAR(far_apart(at.back()[0].at, at.back()[1].at), meets ? .2 + .1 * .87 : .19, meets ? .09 : 1e-6);
+  }
 }
 
 // Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it

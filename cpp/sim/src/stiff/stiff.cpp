@@ -217,7 +217,10 @@ void hang_together(Fixed& f) {
   for (std::uint32_t i = 0; i < whole.size(); ++i) ++many[whole[i] = top(i)];
   for (std::uint32_t& i : whole)
     if (many[i] == 1) i = ~0u;
+  std::set<std::pair<std::uint32_t, std::uint32_t>> said;  // whether they touch is said already
+  for (const StiffJoint& q : f.stiff.joints) said.insert(std::minmax(q.a, q.b));
   for (const StiffOverlap& o : overlaps_of(f, whole)) {
+    if (said.contains({o.a, o.b})) continue;
     StiffJoint q;
     q.a = o.a, q.b = o.b;
     f.stiff.joints.push_back(std::move(q));
@@ -375,7 +378,7 @@ struct Kept {
   std::uint32_t bodies, touches, at, told, joints, ties;  // told: 1 where the last sample lies behind the rest: whether the next is the same hangs on it
   Course course;
 };
-constexpr char kMagic[16] = "pld.stiff/5";
+constexpr char kMagic[16] = "pld.stiff/6";
 
 // Where the counts are (stiff_scene.slang).
 constexpr std::size_t kPairs = 1, kHits = 2, kHard = 3, kStray = 4, kOver = 5, kDone = 6, kNow = 7, kSwing = 8, kAwake = 9, kFast = 10, kTable = 11, kWrong = 12, kDeep = 13, kNear = 14, kBent = 16, kCounts = 20;
@@ -407,7 +410,7 @@ class StiffSolver final : public StiffPartner {
       return;
     }
     table_ = std::bit_ceil(2 * most_hits_);
-    o_.placed = of(sizeof(Motion) * n), o_.before = of(sizeof(Motion) * n), o_.poses = of(sizeof(Pose) * n), o_.sums = of(52 * n), o_.stirred = of(4 * n), o_.near = of(4 * n), o_.among = of(4 * n), o_.strayed = of(4 * n);
+    o_.placed = of(sizeof(Motion) * n), o_.before = of(sizeof(Motion) * n), o_.poses = of(sizeof(Pose) * n), o_.sums = of(56 * n), o_.stirred = of(4 * n), o_.near = of(4 * n), o_.among = of(4 * n), o_.strayed = of(4 * n);
     o_.pairs = of(8ull * most_pairs_), o_.table = of(4ull * table_), o_.held = of(4ull * std::max(holds_, 1u));
   }
   Card::Sizes sizes() const override {

@@ -130,8 +130,18 @@ static const float kGive = .1;           // of `soft`: the way in which the push
 static const float kTurns = 4;          // how much more one may give way by turning than as a whole before that is so
 static const float kGrip = .7;           // how stiffly it holds along the skin, of how it does across
 static const float kPart = .1;            // metres a second at which two that were put into each other are parted
-static const float kJust = .001;          // of `soft`: so deep they are when that is done, and the spring begins
+static const float kJust = .001;          // of `soft`: so much deeper than they came is no more than rounding
+static const float kLift = 40;            // metres a second squared: what a touch may bear of itself while they part, so that what can't part stores next to nothing
 static const float kSettle = .01;        // seconds in which a knock, which gives back what the stuff does, becomes a lying on, which loses all it can
+
+/// What is in the spring of a touch that is so deep, in kGive.
+float within(float x) { return x < .02 ? .5 * x * x : exp(min(x, 20)) - 1 - x; }
+/// How deep it is with a share of that.
+float depthOf(float share, float x) {
+    const float to = share * within(x);
+    for (int k = 0; k < 8 && x > 1e-6; k++) x = max(x - (within(x) - to) / max(exp(min(x, 20)) - 1, 1e-6), 0);
+    return x;
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -197,13 +207,25 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     const float3 wa = of(a.w) + turned(da, of(a.w)), wb = of(b.w) + turned(db, of(b.w));
     const float3 v = of(a.v) + cross(rows(pa.r, wa), ca) - of(b.v) - cross(rows(pb.r, wb), cb);
     const float vn = dot(v, n), h = G.dt;
-    // Two that were put into each other, as the scene begins or as what joined them breaks: no spring, which would throw them apart with
-    // all that so many places at once would have stored. What it does is to a speed: they come no nearer, and part slowly until they only
-    // just touch. It shows by how deep they are as they begin to touch: deeper than they came in a small step.
+    // What gives way by turning, a splinter by its end, is pushed the less stiffly: it would swing many times as fast as what gives way as a whole.
+    const float ya = yields(ba, pa.r, da, ca, n), yb = yields(bb, pb.r, db, cb, n), full = p.much / max(ba.im + bb.im, (ya + yb) / kTurns) * kBase, low = .25 / (h * h);
+    // They push from as deep on as they were when they began to touch, for the way to there cost them nothing: one that comes fast is some way in
+    // after a single step, and what joined two may break where they reach into each other at hundreds of places, which would all throw at once.
+    // That depth is let be less and less while they bear next to nothing by it, and so they part slowly. Those that were put there show by being
+    // deeper than they came in their last small step, which was a longer one where this is tried again in shorter ones.
     const bool fresh = t.held < 0;
-    const bool into = deep > kJust * r && (t.over > 0 || (fresh && deep > kJust * r + (1.5 * max(-vn, 0) + .1 * length(v)) * h));
-    t.over = into ? deep : 0;
-    const float d = into ? kJust * r : deep;
+    const float came = -vn * max(max(a.step, b.step), h);
+    if (fresh) t.over = deep > kJust * r + 1.5 * max(came, 0) + .1 * length(v) * max(max(a.step, b.step), h) ? deep : -max(deep, 0);
+    const bool put = t.over > 0;
+    float from = min(abs(t.over), max(deep, 0));
+    if (!fresh) {
+        const float bears = kLift / (min(full, put ? low * full / max(max(a.into, b.into), low) : full) * (ya + yb));
+        from = max(from - min(kPart * h, max(bears - (deep - from), 0)), 0);
+        from = max(from, min(from + max(came - kGive * r, 0), deep));  // nor does it cost them what is more than that in one step
+    }
+    t.over = put ? from : -from;
+    const bool into = t.over > 0, meets = into || (fresh && deep > 0 && vn < 0);  // at first they are no deeper than that
+    const float d = deep - from;
     // One that would be through a wall in a step: shorter ones.
     if (G.most == 0 && -vn * h > .35 * r && d - vn * h > 0) InterlockedMin(G.count[HARD], P.at);
     if (d < -.05 * r) {
@@ -214,41 +236,47 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
         return;
     }
     // The push grows with its own size, so that a load of any weight stands; it hangs on where things are and on nothing else.
-    // What gives way by turning, a splinter by its end, is pushed the less stiffly: it would swing many times as fast as what gives way as a whole.
-    const float ya = yields(ba, pa.r, da, ca, n), yb = yields(bb, pb.r, db, cb, n);
-    const float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20)), base = p.much / max(ba.im + bb.im, (ya + yb) / kTurns) * kBase, K = base * soft;
-    // One that is into the other swings on nothing: it counts for its share alone, and no steps get shorter by it.
-    const float Ta = K * ya * (1 + kGrip), Tb = K * yb * (1 + kGrip), low = .25 / (h * h);
-    const float Sa = into ? min(Ta, low / max(G.among[t.a], 1)) : Ta, Sb = into ? min(Tb, low / max(G.among[t.b], 1)) : Tb;
+    const float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20));
+    // Those that were put into each other may be hundreds at once. They push the softer the more they are, so that no steps get shorter by
+    // them; how many is known a step later, and in their first one they do nothing.
+    const float own_a = full * soft * ya * (1 + kGrip), own_b = full * soft * yb * (1 + kGrip), Ta = max(a.into, own_a), Tb = max(b.into, own_b);
+    const float base = full * (into ? min(low / max(fa ? Ta : 0, fb ? Tb : 0), 1) : 1), K = base * soft, Sa = K * ya * (1 + kGrip), Sb = K * yb * (1 + kGrip);
     if ((ra || rb) && dot(v, v) > kStir * kStir) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
-    if (d <= 0) {
+    if (d <= 0 && !meets) {
         if (t.held >= 0 || t.was != 0 || drawn(p)) t.held = -1, t.was = 0, t.rub = to(0), list()[i] = t;
         return;
     }
-    if (fa) InterlockedAdd(G.sums[13 * t.a + 12], int(min(Sa / kRate, 2.1e9 / max(G.among[t.a], 1))));
-    if (fb) InterlockedAdd(G.sums[13 * t.b + 12], int(min(Sb / kRate, 2.1e9 / max(G.among[t.b], 1))));
+    if (fa && !(into && fresh)) InterlockedAdd(G.sums[kSums * t.a + 12], int(min(Sa / kRate, 2.1e9 / max(G.among[t.a], 1))));
+    if (fb && !(into && fresh)) InterlockedAdd(G.sums[kSums * t.b + 12], int(min(Sb / kRate, 2.1e9 / max(G.among[t.b], 1))));
+    if (into && fa) InterlockedAdd(G.sums[kSums * t.a + 13], int(min(own_a / kRate, 2.1e9 / max(G.among[t.a], 1))));
+    if (into && fb) InterlockedAdd(G.sums[kSums * t.b + 13], int(min(own_b / kRate, 2.1e9 / max(G.among[t.b], 1))));
     if (P.last != 0 && depth > .2) InterlockedMax(G.count[DEEP], asuint(depth));
     if (P.last != 0) InterlockedAdd(G.count[NEAR], 1u);
-    // A knock: from when they part it pushes by that part of what it did as they met which leaves the stuff's share of the speed, however
-    // many places meet at once and wherever they lie. What lies on something loses all it can, as does what is put down.
+    // A knock: as they turn round their spring keeps the share of what is in it which leaves the stuff's share of the speed, however many
+    // places meet at once and wherever they lie: they push from deeper on from then. What lies on something loses all it can, as does what is put down.
     if (fresh) {
         const float knocks = saturate((-vn - .05) / .2), e = max(ba.bounce, bb.bounce) * knocks;
         t.held = knocks > 0 && !into ? 0 : 1, t.back = 2 + max(e * e, .004), t.rub = to(0);
     }
     t.held = min(t.held + h / kSettle, 1);
-    const float lies = t.held * t.held, S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = fresh ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
+    const float lies = t.held * t.held, S = max(a.S, into ? min(Ta, low) : Sa) + max(b.S, into ? min(Tb, low) : Sb), w = sqrt(S), tau = fresh ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
     float f = base * r * kGive * (soft - 1), loses = lies;
+    if (t.back < 2 && vn < -.05) t.back += 2;  // pushed in anew
     if (t.back >= 2) {  // they turn round once it has taken their speed, which may be within the step
-        const float turns = vn < 0 ? -vn / (f * (ya + yb) * h) : 0;
-        if (turns < 1) t.back -= 2, f *= lerp(lerp(t.back, 1, lies), 1, turns);
+        // By itself, and with all others that touch the two: what is left of their speed is taken by all together.
+        const float turns = vn < 0 ? -vn / (f * (ya + yb) * h) : 0, among = min(turns * K * (ya + yb) * (1 + kGrip) / S, 1);
+        if (turns < 1) {
+            t.back -= 2;
+            const float keeps = lerp(t.back, 1, lies), away = keeps < 1 ? (depth - depthOf(keeps, depth / kGive) * kGive) * r : 0;
+            f *= lerp(keeps, 1, among), t.over += into ? away : -away;
+        } else {
+            f *= lerp(among, 1, lies);
+        }
     } else {
-        f *= lerp(t.back, 1, lies), loses = max(lies, t.held * (1 - sqrt(t.back)));
+        loses = max(lies, t.held * (1 - sqrt(t.back)));
     }
     f = max(0, f - K * tau * loses * vn);
-    if (into) {  // each does its share of it, by how much of all that touch the two it is, which is known a step later
-        const float share = min(fa ? Sa / max(a.S, Sa) : 1, fb ? Sb / max(b.S, Sb) : 1);
-        f = fresh ? 0 : max(kPart - vn, 0) / ((ya + yb) * h) * share;
-    }
+    if (into && fresh) f = 0;
     // It rubs: a spring from where it took hold, and past the friction's limit that goes along.
     const float3 vt = v - n * vn;
     float3 rub = back(pb.r, vt);

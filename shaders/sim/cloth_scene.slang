@@ -167,11 +167,11 @@ void giveBody(uint i, float3 speed, float3 spin) {
         const float v = round(q[k] / kUnit);
         if (v == 0) continue;
         if (abs(v) <= share) {
-            InterlockedAdd(G.stiff.sums[13 * i + k], int(v));
+            InterlockedAdd(G.stiff.sums[kSums * i + k], int(v));
         } else {
             const float high = floor(clamp(v / 65536, -share, share));
-            InterlockedAdd(G.stiff.sums[13 * i + k], int(clamp(v - high * 65536, 0, 65535)));
-            InterlockedAdd(G.stiff.sums[13 * i + 6 + k], int(high));
+            InterlockedAdd(G.stiff.sums[kSums * i + k], int(clamp(v - high * 65536, 0, 65535)));
+            InterlockedAdd(G.stiff.sums[kSums * i + 6 + k], int(high));
         }
     }
 }
@@ -185,7 +185,7 @@ void swings(uint o, float3 arm, float3 n, float spring) {
     if (G.waits != 0 || !freeOf(G.stiff, o)) return;
     const Body b = G.stiff.body[o];
     const float3 l = twistOf(o, arm, n);
-    InterlockedAdd(G.stiff.sums[13 * o + 12], int(min(spring * (b.im + dot(l * l, of(b.ii))) / kRate, 2.1e9 / max(G.stiff.among[o], 1))));
+    InterlockedAdd(G.stiff.sums[kSums * o + 12], int(min(spring * (b.im + dot(l * l, of(b.ii))) / kRate, 2.1e9 / max(G.stiff.among[o], 1))));
 }
 static const float kEase = .015625;
 static const float kRide = 1e-3;  // m/s
