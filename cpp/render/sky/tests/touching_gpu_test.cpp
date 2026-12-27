@@ -3,6 +3,7 @@
 #include <cmath>
 #include <fstream>
 #include <numbers>
+#include <tuple>
 
 #include "frames.h"
 #include "palladion/gpu/testkit.h"
@@ -215,28 +216,33 @@ Apart most(const Pictures& p) {
 
 // A camera goes along past a thing that lies on the floor: the film of the thing a millimetre higher, that is a tenth of a
 // pixel, where depth alone tells what is seen.
-TEST_F(TouchingSurfaces, TheLaterIsSeenInEachFrame) {
-  for (const Thing thing : {Thing::Glass, Thing::Poster, Thing::Sheet, Thing::Copies, Thing::Boxes, Thing::Drawing, Thing::OnWall})
-    for (const bool film : {false, true}) {
-      if (film && !kFilms) continue;
-      const Pictures lies = draw({.thing = thing}, 0, kFrames, film);
-      if (IsSkipped() || HasFatalFailure()) return;
-      const Pictures over = draw({.thing = thing, .lift = 1e-3}, 0, kFrames, film);
-      const char* const name = kNames[std::size_t(thing)];
-      double mean = 0;
-      std::size_t far = 0;
-      for (std::size_t k = 0; k < lies.size(); ++k) {
-        const Apart a = apart(lies[k], over[k]);
-        mean = std::max(mean, a.mean), far = std::max(far, a.far);
-      }
-      const Apart moves = most(lies), would = most(over);
-      std::printf("[touching] %s, %s: at most %.3f codes and %zu pixels from the one that stands clear; from frame to frame %.3f and %zu, the other %.3f and %zu\n", name,
-                  film ? "blurred" : "sharp", mean, far, moves.mean, moves.far, would.mean, would.far);
-      EXPECT_LT(mean, .25) << name;
-      EXPECT_LT(far, kWide * kHigh / 1000) << name;
-      EXPECT_LT(moves.mean, 1.1 * would.mean + .02) << name;
-    }
+struct ThingThatLies : TouchingSurfaces, testing::WithParamInterface<std::tuple<Thing, bool>> {};
+TEST_P(ThingThatLies, IsSeenInEachFrame) {
+  const auto [thing, film] = GetParam();
+  if (film && !kFilms) GTEST_SKIP() << "a film from two views is Vulkan's";
+  const Pictures lies = draw({.thing = thing}, 0, kFrames, film);
+  if (IsSkipped() || HasFatalFailure()) return;
+  const Pictures over = draw({.thing = thing, .lift = 1e-3}, 0, kFrames, film);
+  double mean = 0;
+  std::size_t far = 0;
+  for (std::size_t k = 0; k < lies.size(); ++k) {
+    const Apart a = apart(lies[k], over[k]);
+    mean = std::max(mean, a.mean), far = std::max(far, a.far);
+  }
+  const Apart moves = most(lies), would = most(over);
+  std::printf("[touching] %s, %s: at most %.3f codes and %zu pixels from the one that stands clear; from frame to frame %.3f and %zu, the other %.3f and %zu\n", kNames[std::size_t(thing)],
+              film ? "blurred" : "sharp", mean, far, moves.mean, moves.far, would.mean, would.far);
+  EXPECT_LT(mean, .25);
+  EXPECT_LT(far, kWide * kHigh / 1000);
+  EXPECT_LT(moves.mean, 1.1 * would.mean + .02);
 }
+INSTANTIATE_TEST_SUITE_P(All, ThingThatLies, testing::Combine(testing::Values(Thing::Glass, Thing::Poster, Thing::Sheet, Thing::Copies, Thing::Boxes, Thing::Drawing, Thing::OnWall), testing::Bool()),
+                         [](const auto& info) {
+                           std::string name = std::string(kNames[std::size_t(std::get<0>(info.param))]) + (std::get<1>(info.param) ? " blurred" : " sharp");
+                           std::erase(name, '\'');
+                           std::ranges::replace(name, ' ', '_');
+                           return name;
+                         });
 
 // Close to the camera, that looks at it straight down, a pixel is finer than the numbers that places are kept in.
 TEST_F(TouchingSurfaces, CloseBefore) {
