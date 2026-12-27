@@ -287,7 +287,8 @@ TEST(Layers, LightIsKeptWhereNothingLiesUnderIt) {
   }
 }
 
-// An author's colours are 8 bits a channel. A tile of many keeps each as itself, also as an overlay's halves have it.
+// An author's colours are 8 bits a channel. A tile of many, two in each of its blocks, keeps each as itself, also as an
+// overlay's halves have it.
 TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
   constexpr uint32_t T = LAYER_TILE, W = 3 * T;
   LayerPlace at;  // the middle one of nine
@@ -296,7 +297,7 @@ TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
   cells.width = cells.height = W, cells.colour = true;
   cells.words.resize(size_t(cells.pitch()) * W);
   for (const uint32_t span : {255u, 223u, 200u, 129u, 128u, 90u, 60u, 34u, 5u}) {
-    const auto code = [&](uint32_t x, uint32_t y, uint32_t k) { return 255 - ((y * W + x) * 37 + k * 11) % (span + 1); };
+    const auto code = [&](uint32_t x, uint32_t y, uint32_t k) { return 255 - ((((y + 3) / 4 * 13 + (x + 3) / 4) * 2 + (x + y) % 2) * 37 + k * 11) % (span + 1); };
     for (uint32_t y = 0; y < W; ++y)
       for (uint32_t x = 0; x < W; ++x)
         for (uint32_t k = 0; k < 4; ++k) {
@@ -306,13 +307,13 @@ TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
           w = (w & (k % 2 ? 0xffffu : 0xffff0000u)) | v << (16 * (k % 2));
         }
     const LayerWords words = pack_layer(cells, at);
-    ASSERT_EQ(words.at(0) & 7, uint32_t(LAYER_FULL));
+    ASSERT_EQ(words.at(0) & 7, uint32_t(LAYER_PAIRS));
     const uint32_t* const v = words.data() + (words[0] >> 4);
     for (uint32_t y = 0; y < T; ++y)
       for (uint32_t x = 0; x < T; ++x)
         for (uint32_t k = 0; k < 4; ++k) {
           const auto wide = [&](uint32_t from) { return double(v[from + k / 2] >> (16 * (k % 2)) & 0xffff); };
-          const uint32_t byte = v[4 + (y + LAYER_BORDER) * LAYER_PITCH + x + LAYER_BORDER] >> (8 * k) & 255;
+          const uint32_t byte = layer_cell(words[0], v, x + LAYER_BORDER, y + LAYER_BORDER) >> (8 * k) & 255;
           ASSERT_NEAR((wide(0) + wide(2) * byte / 255) / 257, double(code(T + x, T + y, k)), .08) << span << ' ' << x << ' ' << y << ' ' << k;
         }
   }
@@ -324,7 +325,7 @@ TEST(Layers, ATileOfFewColoursIsKeptByPairs) {
   constexpr uint32_t T = LAYER_TILE, W = 3 * T;
   LayerPlace at;
   at.across = at.down = at.skip_x = at.skip_y = 1, at.drawn_across = at.drawn_down = 3;
-  const std::array<std::array<int, 4>, 3> colours{{{12, 200, 90, 255}, {230, 41, 17, 255}, {60, 60, 220, 255}}};
+  const std::array<std::array<int, 4>, 3> colours{{{112, 100, 90, 255}, {130, 41, 47, 255}, {60, 60, 220, 255}}};
   for (const bool corner : {false, true}) {
     // The edge leans; past it, from the row 24 on, the third colour.
     const auto value = [&](uint32_t x, uint32_t y, uint32_t k) {

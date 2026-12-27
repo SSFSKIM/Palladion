@@ -29,7 +29,7 @@ struct Pack {
     uint across, down;              // tiles kept
     uint skip_x, skip_y;            // tiles drawn before the first of those
     uint first;                     // word of the tiles' values
-    uint pairs;                     // 1: tiles may be LAYER_PAIRS
+    uint pairs;                     // 1: LAYER_PAIRS in place of LAYER_FULL
     uint* strips;                   // STRIPS: of a drawing on a plane, layer_layout.h's; the node's overlays, from which theirs are counted
     uint4* all_pixels;
     uint4* all_tiles;
@@ -43,6 +43,7 @@ groupshared uint2 sCells[kCells];
 groupshared uint sLeast[4], sMost[4];
 groupshared uint sBent, sKind, sAt;
 groupshared uint4 sBlocks[LAYER_BLOCKS * LAYER_BLOCKS];
+groupshared uint sFar[LAYER_BLOCKS * LAYER_BLOCKS];  // how far off each is at the most, in 255ths of 65535ths
 groupshared uint sOff[2];  // the blocks that keep their cells, a bit each
 groupshared int4 sRows[LAYER_PITCH * 3], sNine[9];
 static const int kFit[3 * LAYER_PITCH] = {LAYER_FIT_0, LAYER_FIT_8, LAYER_FIT_16};
@@ -131,8 +132,8 @@ uint blockCell(uint block, uint k) {  // of its sixteen, its place in the tile
     return min(4u * (block / LAYER_BLOCKS) + k / 4u, LAYER_PITCH - 1u) * LAYER_PITCH + min(4u * (block % LAYER_BLOCKS) + k % 4u, LAYER_PITCH - 1u);
 }
 int4 unpacked(uint c) { return int4(int(c & 255u), int((c >> 8) & 255u), int((c >> 16) & 255u), int(c >> 24)); }
-// A block's cells by two of them: the ends of the line along which they differ most. False: one lies off it.
-bool paired(uint block, uint4 least, uint4 span, out uint4 words) {
+// A block's cells by two of them: the ends of the line along which they differ most. How far the cells lie off it.
+uint paired(uint block, uint4 least, uint4 span, out uint4 words) {
     const int4 unit = int4(span);
     const float kDown = 1.0f / 16777216.0f;
     uint cells[16];
@@ -161,15 +162,16 @@ bool paired(uint block, uint4 least, uint4 span, out uint4 words) {
     const float4 way = float4((unpacked(last) - from) * unit) * kDown;
     const float per = first == last ? 0.0f : over(along(way, way));
     words = uint4(first, last, 0u, 0u);
-    bool on = true;
+    int far = 0;
     [ForceUnroll] for (uint k = 0u; k < 16u; ++k) {
         const int4 its = unpacked(cells[k]);
         const uint at = uint(clamp(along(float4((its - from) * unit) * kDown, way) * per, 0.0f, 1.0f) * 15.0f + 0.5f);
         words[2u + k / 8u] |= at << (4u * (k % 8u));
-        const uint2 two = layerBetween(first, last, at + (at >> 3));
-        on = on && all(abs(unpacked(two.x | (two.y << 8)) - its) * unit <= LAYER_PAIR_OFF * 255);
+        const uint2 two = layerBetween(first, last, at);
+        const int4 off = abs(unpacked(two.x | (two.y << 8)) - its) * unit;
+        far = max(far, max(max(off.x, off.y), max(off.z, off.w)));
     }
-    return on;
+    return uint(far);
 }
 
 [shader("compute")]
@@ -243,11 +245,18 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     // From a whole 255th on, and a whole number of steps to each: an author's colour is 8 bits a channel, and stays itself.
     // Steps of just the span would lie half a 255th off it, and the overlay's halves then take it to the next one.
     const uint4 low = least - least % 257u, steps = 65535u / max(most - low, 1u), span = (65535u + steps / 2u) / steps;
-    if (g.pairs != 0u && sBent != 0u && lane < LAYER_BLOCKS * LAYER_BLOCKS && !paired(lane, low, span, sBlocks[lane])) InterlockedOr(sOff[lane / 32u], 1u << (lane % 32u));
+    const bool block = g.pairs != 0u && sBent != 0u && lane < LAYER_BLOCKS * LAYER_BLOCKS;
+    if (block) sFar[lane] = paired(lane, low, span, sBlocks[lane]);
+    GroupMemoryBarrierWithGroupSync();
+    if (block && sFar[lane] > LAYER_PAIR_OFF * 255) {
+        uint worse = 0u;
+        for (uint k = 0u; k < LAYER_BLOCKS * LAYER_BLOCKS; ++k) worse += uint(sFar[k] > sFar[lane] || (sFar[k] == sFar[lane] && k < lane));
+        if (worse < LAYER_MOST_CELLS) InterlockedOr(sOff[lane / 32u], 1u << (lane % 32u));
+    }
     GroupMemoryBarrierWithGroupSync();
     const uint off = countbits(sOff[0]) + countbits(sOff[1]);
     if (lane == 0u) {
-        const uint kind = all(most == 0u) ? LAYER_EMPTY : one ? LAYER_ONE : sBent == 0u ? LAYER_EIGHTH : g.pairs != 0u && off <= LAYER_MOST_CELLS ? LAYER_PAIRS : LAYER_FULL;
+        const uint kind = all(most == 0u) ? LAYER_EMPTY : one ? LAYER_ONE : sBent == 0u ? LAYER_EIGHTH : g.pairs != 0u ? LAYER_PAIRS : LAYER_FULL;
         uint at = 0u;
         if (kind != LAYER_EMPTY)
             at = bumpTake((BumpCounter*)g.report, kind == LAYER_ONE ? LAYER_ONE_WORDS : kind == LAYER_EIGHTH ? LAYER_EIGHTH_WORDS :

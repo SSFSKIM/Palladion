@@ -103,8 +103,8 @@ Bytes unpacked(uint32_t c) { return {int32_t(c & 255), int32_t(c >> 8 & 255), in
 uint32_t block_cell(uint32_t block, uint32_t k) {  // of its sixteen, its place in the tile
   return std::min<uint32_t>(4 * (block / LAYER_BLOCKS) + k / 4, LAYER_PITCH - 1) * LAYER_PITCH + std::min<uint32_t>(4 * (block % LAYER_BLOCKS) + k % 4, LAYER_PITCH - 1);
 }
-// A block's cells by two of them, as coverage2d_pack.slang's `paired`, in its operations and their order.
-bool paired(uint32_t block, std::span<const uint32_t> all, const std::array<uint16_t, 4>& span, std::array<uint32_t, 4>& words) {
+// A block's cells by two of them, and how far they lie off, as coverage2d_pack.slang's `paired`, in its operations and their order.
+int32_t paired(uint32_t block, std::span<const uint32_t> all, const std::array<uint16_t, 4>& span, std::array<uint32_t, 4>& words) {
   using Four = std::array<float, 4>;
   constexpr float kDown = 1.f / 16777216.f;
   const auto along = [](const Four& a, const Four& b) { return ((a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]) + a[3] * b[3]; };
@@ -139,14 +139,14 @@ bool paired(uint32_t block, std::span<const uint32_t> all, const std::array<uint
   const Four way = off(last);
   const float per = first == last ? 0.f : over(along(way, way));
   words = {first, last, 0, 0};
-  bool on = true;
+  int32_t far = 0;
   for (uint32_t k = 0; k < 16; ++k) {
     const auto at = uint32_t(std::clamp(along(off(cells[k]), way) * per, 0.f, 1.f) * 15.f + .5f);
     words[2 + k / 8] |= at << (4 * (k % 8));
-    const Bytes got = unpacked(layer_between(first, last, at + (at >> 3))), its = unpacked(cells[k]);
-    for (size_t i = 0; i < 4; ++i) on &= std::abs(got[i] - its[i]) * span[i] <= LAYER_PAIR_OFF * 255;
+    const Bytes got = unpacked(layer_between(first, last, at)), its = unpacked(cells[k]);
+    for (size_t i = 0; i < 4; ++i) far = std::max(far, std::abs(got[i] - its[i]) * span[i]);
   }
-  return on;
+  return far;
 }
 }  // namespace
 
@@ -203,9 +203,8 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
       }
       return true;
     };
-    const uint32_t kind = std::ranges::all_of(span, [](uint16_t s) { return s <= LAYER_NEAR; }) ? LAYER_ONE : smooth() ? LAYER_EIGHTH : LAYER_FULL;
-    const uint32_t says = (least[3] == 0xffff ? LAYER_OPAQUE : 0) | uint32_t(out.size()) << 4;
-    out[t] = kind | says;
+    const uint32_t kind = std::ranges::all_of(span, [](uint16_t s) { return s <= LAYER_NEAR; }) ? LAYER_ONE : smooth() ? LAYER_EIGHTH : LAYER_PAIRS;
+    out[t] = kind | (least[3] == 0xffff ? LAYER_OPAQUE : 0) | uint32_t(out.size()) << 4;
     if (kind == LAYER_ONE) put(inside(8, 8));
     else if (kind == LAYER_EIGHTH) {
       for (const auto& n : nine) {
@@ -227,15 +226,15 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
         steps.push_back(w);
       }
       std::array<std::array<uint32_t, 4>, LAYER_BLOCKS * LAYER_BLOCKS> blocks;
-      std::vector<uint32_t> off;  // the blocks that keep their cells
-      for (uint32_t b = 0; b < blocks.size(); ++b)
-        if (!paired(b, steps, span, blocks[b])) blocks[b] = {0, LAYER_PAIRS_WORDS - 4 + LAYER_CELLS_WORDS * uint32_t(off.size()), 0, 0}, off.push_back(b);
-      if (off.size() > LAYER_MOST_CELLS) out.insert(out.end(), steps.begin(), steps.end());
-      else {
-        out[t] = LAYER_PAIRS | says;
-        for (const auto& b : blocks) out.insert(out.end(), b.begin(), b.end());
-        for (const uint32_t b : off) for (uint32_t k = 0; k < LAYER_CELLS_WORDS; ++k) out.push_back(steps[block_cell(b, k)]);
-      }
+      std::vector<std::array<int32_t, 2>> off;  // the blocks that keep their cells: those that are off most
+      for (int32_t b = 0; b < int32_t(blocks.size()); ++b)
+        if (const int32_t far = paired(uint32_t(b), steps, span, blocks[size_t(b)]); far > LAYER_PAIR_OFF * 255) off.push_back({-far, b});
+      std::ranges::sort(off);
+      off.resize(std::min<size_t>(off.size(), LAYER_MOST_CELLS));
+      std::ranges::sort(off, {}, [](const auto& o) { return o[1]; });
+      for (size_t i = 0; i < off.size(); ++i) blocks[size_t(off[i][1])] = {0, LAYER_PAIRS_WORDS - 4 + LAYER_CELLS_WORDS * uint32_t(i), 0, 0};
+      for (const auto& b : blocks) out.insert(out.end(), b.begin(), b.end());
+      for (const auto& [far, b] : off) for (uint32_t k = 0; k < LAYER_CELLS_WORDS; ++k) out.push_back(steps[block_cell(uint32_t(b), k)]);
     }
     while (out.size() % 4) out.push_back(0);
   }

@@ -9,9 +9,10 @@ inline float over(float v) {  // 1 / v
   for (int i = 0; i < 3; ++i) y = y * (2.f - v * y);
   return y;
 }
-// The value `w` sixteenths of the way from one to the other, a byte a channel (layer_cell.slang).
-inline uint32_t layer_between(uint32_t from, uint32_t to, uint32_t w) {
-  const auto two = [&](uint32_t shift) { return ((16 - w) * (from >> shift & 0x00ff00ffu) + w * (to >> shift & 0x00ff00ffu) + 0x00080008u) >> 4 & 0x00ff00ffu; };
+// The value `at` fifteenths of the way from one to the other, a byte a channel (layer_cell.slang).
+inline uint32_t layer_between(uint32_t from, uint32_t to, uint32_t at) {
+  const uint32_t w = (at * 273 + 32) >> 6;
+  const auto two = [&](uint32_t shift) { return ((64 - w) * (from >> shift & 0x00ff00ffu) + w * (to >> shift & 0x00ff00ffu) + 0x00200020u) >> 6 & 0x00ff00ffu; };
   return two(0) | two(8) << 8;
 }
 }  // namespace palladion::render::coverage2d

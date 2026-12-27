@@ -20,8 +20,7 @@ uint32_t layer_cell(uint32_t word, const uint32_t* w, uint32_t col, uint32_t row
   const uint32_t* block = cells + 4 * (row / 4 * LAYER_BLOCKS + col / 4);
   const uint32_t k = 4 * (row % 4) + col % 4;
   if (block[0] < block[1]) return cells[block[1] + k];
-  const uint32_t at = block[2 + k / 8] >> (4 * (k % 8)) & 15;
-  return layer_between(block[0], block[1], at + (at >> 3));
+  return layer_between(block[0], block[1], block[2 + k / 8] >> (4 * (k % 8)) & 15);
 }
 uint32_t layer_tile_words(uint32_t word, const uint32_t* w) {
   switch (word & 7) {

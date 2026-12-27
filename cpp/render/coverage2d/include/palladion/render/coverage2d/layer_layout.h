@@ -26,14 +26,15 @@
 #define LAYER_EIGHTH_WORDS 20
 #define LAYER_FULL_WORDS 488
 // LAYER_PAIRS after its least and span: LAYER_BLOCKS each way, whose last cells past the border repeat it. A block's four
-// words are two of its cells, the greater word first, and where between them each cell lies, four bits a cell. In one whose
-// cells lie elsewhere by more than LAYER_PAIR_OFF the first word is less than the second, which says where after the least
-// and span its 16 cells are.
+// words are two of its cells, the greater word first, and where between them each cell lies, four bits a cell. Of those with
+// a cell that lies elsewhere by more than LAYER_PAIR_OFF, the LAYER_MOST_CELLS that are off most keep their cells: the first
+// word is less than the second, which says where after the least and span the 16 of them are.
 #define LAYER_BLOCKS 6
 #define LAYER_PAIRS_WORDS 148  // before those
 #define LAYER_CELLS_WORDS 16
 #define LAYER_PAIR_OFF 771     // of 65535: three 255ths in one channel of one cell. A pixel is the mean of 2 to 8
-#define LAYER_MOST_CELLS 21    // blocks of such cells, that it still takes less than LAYER_FULL
+#define LAYER_MOST_CELLS 14
+#define LAYER_MOST_WORDS 372   // so a tile takes no more, whatever is in it
 #define LAYER_EDGE_WORDS 200   // what a tile with an edge is taken to need
 // The pack pass's report: a bump counter's four, then the tiles of each kind.
 #define LAYER_REPORT_WORDS 12
