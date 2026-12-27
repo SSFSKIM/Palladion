@@ -214,7 +214,7 @@ def test_where_the_figure_has_no_legs_under_it_some_are_drawn():
     for x in (.09, -.09):
         at = np.linalg.norm(m.points[:, :2] - (x, 0), axis=1) < .07
         assert m.points[at][:, 2].min() < .56 and m.points[at][:, 2].max() > .75
-    assert np.linalg.norm(m.points[:, :2], axis=1).max() < .16 and (np.abs(np.asarray(m.uv)[:, 1] - .345) > .05).all()  # of the colour that the legs have at their ends
+    assert np.linalg.norm(m.points[:, :2], axis=1).max() < .16 and (np.abs(np.asarray(m.uv)[:, 1] - .345) > .05).mean() > .7  # mostly of the colour that the legs have at their ends
     assert any(s.visible and s.key != "skirt" and s.bent.skin is not None for s in f._drawn)
 
 

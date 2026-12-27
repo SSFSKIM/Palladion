@@ -273,6 +273,8 @@ def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, wei
             close[some[(size > .002) & (size < .03)]] = True
             gone[some[size < .03]] = True
     gone = gone | _scraps(P, F, gone, np.where(form.wall & (not skirt), 1, _over(form.cells, form.body)(P[F].mean(1))))
+    if not skirt:  # nor does a shred of it beside an arm
+        gone = gone | _scraps(P, F, gone, np.ones(len(F)), .004, near(P[F].mean(1)) < .02)
     free = np.clip(from_ / .05, 0, 1)[:, None]
     calm = B * ~never  # below there it goes with no leg
     B = (1 - free) * B + free * np.where(calm.sum(1, keepdims=True) > .05, calm / np.maximum(calm.sum(1, keepdims=True), 1e-9), 0)
@@ -351,14 +353,15 @@ def _largest(T: np.ndarray, some: np.ndarray) -> np.ndarray:
     return out
 
 
-def _scraps(P: np.ndarray, F: np.ndarray, gone: np.ndarray, off: np.ndarray, most: float = .01) -> np.ndarray:
-    """What hung together with triangles that go and with little else, less than so many m2 of it, and lies off the body, by `off`: it would go with a limb."""
+def _scraps(P: np.ndarray, F: np.ndarray, gone: np.ndarray, off: np.ndarray, most: float = .01, but: np.ndarray | None = None) -> np.ndarray:
+    """What hung together with triangles that go and with little else, less than so many m2 of it, and lies off the body, by `off`: it would go with a limb. `but`: some
+    triangles that stay, and by which nothing else is held."""
     S = sewn_up(P, F)
     _, of, count = edges_of(S, len(P))
     taken = np.bincount(of[gone].reshape(-1), minlength=len(count)) > 0
-    whose = pieces(S, of, taken)
+    whose = pieces(S, of, taken if but is None else taken | (np.bincount(of[but].reshape(-1), minlength=len(count)) > 0))
     lost, size = np.bincount(whose, taken[of].any(1)) > 0, np.bincount(whose, area := forms.areas(P, F))
-    return ~gone & (lost & (size < most) & (np.bincount(whose, area * off) > .006 * size))[whose]
+    return (~gone if but is None else ~gone & ~but) & (lost & (size < most) & (np.bincount(whose, area * off) > .006 * size))[whose]
 
 
 def _hemmed(P: np.ndarray, T: np.ndarray, least: float) -> tuple[np.ndarray, np.ndarray]:
@@ -933,7 +936,7 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
         way = P - (share[..., None] * g.points[g.faces[on]]).sum(1)
         far = (np.linalg.norm(way, axis=1) < .1) & ((way * _facing(g.points, g.faces)[g.faces[on, 0]]).sum(1) < 0)
     drawn_in = -(np.clip(high + UNDER_IT, 0, .04) * far)[:, None] * out
-    # And where the figure has none under it, what a glance under the hem would find missing: the legs' own next colours, drawn on up to the waist.
+    # And where the figure has none under it, what a glance under the hem would find missing: the legs' own next colours, drawn on.
     fills = None
     if skirt and len(left):
         from scipy.spatial import cKDTree
@@ -946,12 +949,16 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
         bare = some & (way > .015)
         if lower.any() and bare.any():
             some &= cKDTree(c[bare]).query(c)[0] < .05  # as far as it goes in under what is there
-            T_, its = e.faces[some], left[lower]
-            on, _ = Onto(P, its, .006)(c[some])
-            share = nearest_on(e.points[T_], *(P[its[on]][:, None, k] for k in range(3)))
+            T_, corner = e.faces[some], np.zeros((int(some.sum()), 3, 2))
+            high = c[some][:, 2] > levels.hip - .1  # and above the thighs what has the garment's own colour, as if it had an underskirt
+            for on, its, whose in ((~high, left[lower], uv[~gone][lower]), (high, F[form.wall & gone], uv[form.wall & gone])):
+                if on.any():
+                    by, _ = Onto(P, its, .006)(c[some][on])
+                    share = nearest_on(e.points[T_[on]], *(P[its[by]][:, None, k] for k in range(3)))
+                    corner[on] = (share[..., None] * whose[by][:, None]).sum(2)
             used, T_ = np.unique(T_, return_inverse=True)
             T_ = T_.reshape(-1, 3)
-            fills = hidden(f"cloth: legs under {name}", (e.points - 1.5 * UNDER_IT * N)[used], T_, w[used], (share[..., None] * uv[~gone][lower][on][:, None]).sum(2).reshape(-1, 2))
+            fills = hidden(f"cloth: legs under {name}", (e.points - 1.5 * UNDER_IT * N)[used], T_, w[used], corner.reshape(-1, 2))
     return g, ~gone, hidden(f"cloth: {name}, as its guide", Q, T, held), [(hidden(f"cloth: under {name}", e.points, e.faces, w), None, 0), *meets], draft, drawn_in, fills
 
 
