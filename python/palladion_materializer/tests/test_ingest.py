@@ -47,3 +47,8 @@ def test_a_turned_file_is_recorded(tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-display_rotation", "90", "-i", str(tmp_path / "a.mp4"), "-c", "copy",
                     str(tmp_path / "b.mp4")], check=True)
     assert probe_video(tmp_path / "b.mp4")["irregular"] == ["a rotation of 90 degrees"]
+
+
+def test_a_file_in_red_green_and_blue_says_so(tmp_path):
+    colour = make(tmp_path / "a.mkv", "-pix_fmt", "bgra", "-c:v", "ffv1")["colour"]
+    assert (colour["matrix"], colour["range"], colour["transfer"]) == ("rgb", "full", "srgb")
