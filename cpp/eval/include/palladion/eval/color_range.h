@@ -31,8 +31,4 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
                                                               const std::vector<std::uint32_t>& nodes,
                                                               ir::Diagnostics& diagnostics);
 
-/// The box round a Surface node's own points, the least of each coordinate and then the greatest: every vertex of a mesh, and of a
-/// formula 33 by 33 samples at at most 9 instants of the scene. None where it has no point that is a number.
-std::optional<std::array<double, 6>> surface_extent(const ir::Container& package, const SceneEvaluator& scene, std::uint32_t node);
-
 }  // namespace palladion::eval

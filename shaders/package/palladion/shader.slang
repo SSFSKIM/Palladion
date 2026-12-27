@@ -770,6 +770,12 @@ public struct Material {
         return m;
     }
 
+    // For the engine: with what a body sends inside, where it is cut open, on top.
+    public Material shiningBy(float3 more) {
+        Material m = this;
+        m.radiance += more;
+        return m;
+    }
     // For the engine: the 16 bytes a surface's material is handed on in, as light: turned to its primaries, and only then held
     // to what each can be; `exposure` times its radiance.
     public uint4 packed(float exposure) {
@@ -1086,7 +1092,7 @@ public struct InsidePoint {
     public float width;    // how wide what is asked for is there, a pixel or a step on the way, in metres: detail finer than that should
                            // fade, as noise(seed, k * at.place, k * at.width, octaves) does. 0 where the exact line is asked for
     public float seconds;  // the body's time, which is the film's for one that has none of its own
-    public float depth;    // metres to its skin, at rest; below 0 outside. Worked out only for a type that reads it
+    public float depth;    // how far below its skin, in metres at rest; 0 on it. Worked out only for a type that reads it
 }
 
 // What it is made of there. What a type never says stays as it is stated for the whole body: a type that says a colour alone is
@@ -1133,7 +1139,7 @@ public struct Matter {
 
     // For the engine: with what is stated for the whole body where the type says nothing, and all of it held to what it can be.
     public Matter over(float3 color, float3 way, float3 light) {
-        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : light);
+        return Matter(saturate(colorSaid ? ofColor : color), min(waySaid ? ofWay : way, kNoEnd), lightSaid ? ofLight : max(light, 0.0));
     }
     public property bool saysWay { get { return waySaid; } }
 }

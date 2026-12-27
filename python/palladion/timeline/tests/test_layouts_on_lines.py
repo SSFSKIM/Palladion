@@ -39,7 +39,7 @@ def drawn_at(ev, where, f=-1) -> bool:
     """Whether what the film draws at a frame inside a box fills it."""
     mid, half = np.array(where[:2]), np.array(where[2:]) / 2
     inside = [np.asarray(q[:4], float) for q, *_ in look(ev, f % len(ev.frames))]
-    inside = [q for q in inside if (q[:2] > mid - half - .05).all() and (q[2:] < mid + half + .05).all()]
+    inside = [q for q in inside if (q[:2] > mid - half - .04).all() and (q[2:] < mid + half + .04).all()]
     return bool(inside) and np.abs(np.min(inside, 0)[:2] - mid + half).max() < .05 and np.abs(
         np.max(inside, 0)[2:] - mid - half).max() < .05
 

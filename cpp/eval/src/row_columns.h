@@ -110,6 +110,13 @@ struct RowMap {
     }
     m[0][3] = place ? place[0] : 0, m[1][3] = place ? place[1] : 0, m[2][3] = place && place_width == 3 ? place[2] : 0;
   }
+  std::array<double, 16> whole() const {  // as a node's local map is kept: by columns
+    std::array<double, 16> out{};
+    for (std::size_t j = 0; j < 3; ++j)
+      for (std::size_t k = 0; k < 4; ++k) out[4 * k + j] = m[j][k];
+    out[15] = 1;
+    return out;
+  }
 };
 
 /// The rows of a flat NodePrep::CopiesPrep at the instant of `kept`: which of its children each shows, and where. A row that

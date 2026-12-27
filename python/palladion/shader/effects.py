@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from palladion.core import Light, Shader, ShaderValue
+from palladion.core import Inside, Light, Shader, ShaderValue
 from palladion.core.fields import PAST, Axis, FieldColumn, SampledField
 from palladion.core.shaders import REACH_UNITS, WRAPS, Sampler
 from palladion.expr import Expr, _internal, call_site, time, where
@@ -543,8 +543,9 @@ class ShaderMatter(_Shader):
     It belongs to the body and not to its skin: rock keeps its layers when it is moved, turned or bent. The fields are given and
     animated as a `ShaderEffect`'s, and what many bodies share is one thing.
 
-    How it shines belongs to the skin. As a surface's `material=` it would be what the surface was carved out of, and is refused by name until
-    a surface can say where it lies in its body.
+    As a solid's `inside=` it shows where the solid is cut open. As its `material=` the solid is carved out of it: its skin, too, has the
+    colour that the matter has there, at a depth of 0. How it shines, `roughness=` and `metalness=`, belongs to the skin in both. What is
+    drawn is opaque yet: one that says a `way` is refused by name.
 
     `finest` is for one that light goes through: the shortest way, in metres, on which what it says changes. Nothing thinner is sure to be
     met; left out, it is a 64th of the body's longest side."""
@@ -559,9 +560,26 @@ class ShaderMatter(_Shader):
             raise ValueError(f"{cls}(finest={finest!r}): a length in metres above 0, which holds for the whole film")
         super().__init__(file, type_name, values, fields, key=key, matter=True, clock=True)
         # Whether the colour can be the body's own (ShaderMaterial): not where each Matter of the source is made with one.
-        self.__dict__.update(finest=None if finest is None else float(finest), _own=_leaves_color([text for _, text in self.node.source], type_name))
+        self.__dict__.update(_finest=None if finest is None else float(finest), _own=_leaves_color([text for _, text in self.node.source], type_name))
 
     _bounces = ShaderMaterial._bounces
+
+    @property
+    def finest(self):
+        """The shortest way on which it changes, in metres, or None; of a type that has a field of that name the field."""
+        return self.value("finest") if "finest" in self.fields else self._finest
+
+    def _inside(self):
+        """The node by which bodies name it as what they are made of inside, one for all of them."""
+        if (node := self.__dict__.get("_named_inside")) is None or node._from is not self:
+            node = self.__dict__["_named_inside"] = Inside(self.node, self._finest or 0.0, type_name="Inside")
+            node._from = self
+        return node
+
+    def copy(self):
+        new = super().copy()
+        new.__dict__.pop("_named_inside", None)  # it names this one
+        return new
 
 
 _MATTER = Path(__file__).with_name("matter.slang")
@@ -604,10 +622,71 @@ def _said_by(text: str, type_name: str, interfaces: str) -> str:
     return text
 
 
+def _gives_color(code: str, name: str) -> bool:
+    """Whether the statements of a Slang block, up to its end, give `name` its colour on every way through them before one returns."""
+    at, left = 0, False
+
+    def skip() -> None:
+        nonlocal at
+        while at < len(code) and code[at].isspace():
+            at += 1
+
+    def closed() -> None:  # past the parentheses that open next
+        nonlocal at
+        depth, at = 0, code.find("(", at)
+        while 0 <= at < len(code):
+            depth += {"(": 1, ")": -1}.get(code[at], 0)
+            at += 1
+            if depth == 0:
+                return
+        at = len(code)
+
+    def block(given: bool) -> bool:
+        nonlocal at
+        skip()
+        while at < len(code) and code[at] != "}":
+            given = statement(given)
+            skip()
+        at += 1
+        return given
+
+    def statement(given: bool) -> bool:
+        nonlocal at, left
+        skip()
+        if code[at:at + 1] == "{":
+            at += 1
+            return block(given)
+        word = re.compile(r"\[?\w*").match(code, at)[0]
+        if word == "if":
+            closed()
+            one = statement(given)
+            skip()
+            if not re.compile(r"else\b").match(code, at):
+                return given
+            at += 4
+            return statement(given) and one
+        if word in ("for", "while", "switch"):
+            closed()
+            statement(given)
+            return given
+        end = code.find(";", at) + 1 or len(code)
+        said, at = code[at:end], end
+        left = left or word == "return" and not given
+        return given or re.match(rf"{name}\s*\.\s*color\s*=[^=]", said) is not None
+
+    return block(False) and not left
+
+
 def _leaves_color(texts, type_name: str) -> bool:
     """Whether the matter `type_name` of these Slang files makes a Matter that may be left without a colour: `Matter m;`, `Matter()`. The build
     finds that out from the code (eval/shaders.h, kUsesBase), and later than the script needs it."""
-    return any(re.search(r"\bMatter\s+\w+\s*(?:[;,\[]|=\s*\{)|\bMatter\s*\(\s*\)|\(\s*Matter\s*\)", _said_by(t, type_name, "IMatter")) for t in texts)
+    for t in (_said_by(t, type_name, "IMatter") for t in texts):
+        if re.search(r"\bMatter\s*\(\s*\)|\(\s*Matter\s*\)", t):
+            return True
+        for m in re.finditer(r"\bMatter\s+(\w+)\s*(?:[;,\[]|=\s*\{\s*\})", t):
+            if m[0].endswith((",", "[")) or not _gives_color(t[m.end():].lstrip("; \n\t"), m[1]):
+                return True
+    return False
 
 
 def _followed(cls: str, lamp):

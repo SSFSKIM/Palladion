@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "palladion/ir/hash.h"
+#include "palladion/ir/resource_fn.h"
 #include "palladion/render/expr/lowering.h"
 #include "palladion/render/exprnodes/layout.h"
 #include "palladion/scene/description.h"
@@ -72,8 +73,7 @@ class Package {
   /// The surfaces of `keys`, each lowered once (two parameters: a surface's u and v); `resources` gives the bytes of the
   /// ExprGraph resources, and of the tables that those name, by hash. A key whose resource is missing or is no ExprGraph, or that the lowering refuses, is kept
   /// with its error, so a node of it fails by name.
-  static std::shared_ptr<const Package> open(const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resources,
-                                             std::vector<SurfaceKey> keys);
+  static std::shared_ptr<const Package> open(const ir::ResourceFn& resources, std::vector<SurfaceKey> keys);
   /// The surfaces of all of them, each once: what one registry takes for a job over several packages.
   static std::shared_ptr<const Package> join(std::span<const std::shared_ptr<const Package>> packages);
   /// The surface of a draw's kernel and ordered outputs, or null.
