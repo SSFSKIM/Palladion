@@ -10,6 +10,7 @@ namespace {
 constexpr int kWide = 480, kHigh = 270;
 /// The mean that counts as the exact picture, in codes of 8 bits: nobody sees it, and light that is lost is many of them.
 constexpr double kSame = .5;
+constexpr double kRoom = 256;  // for all pixels to be laid by their looks, in frames as small as these too, where most lie on some edge
 constexpr std::uint32_t kRays = 600, kFine = 2000;  // of a pixel; the more where a soft edge would be off by its own grain
 const Rgb kStone{.75, .7, .6}, kDark{.25, .22, .3}, kRed{.8, .15, .1}, kGreen{.2, .6, .25}, kBlue{.15, .25, .8}, kInk{.05, .05, .08};
 
@@ -19,7 +20,7 @@ struct PlanesGpu : ::testing::Test {
     if (ExactPictures::drawing()) return;
     if (!stage) {
       try {
-        stage = std::make_unique<Stage>(32);
+        stage = std::make_unique<Stage>(32, kRoom);
       } catch (const std::exception& e) {
         if (gpu::testkit::required()) FAIL() << e.what();
         GTEST_SKIP() << e.what();

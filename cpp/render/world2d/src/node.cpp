@@ -27,24 +27,34 @@ struct Push {
   U width = 0, height = 0, layers = 0, reads = 0, copies = 0, begin = 0, count = 0, columns = 0;
   U exact = 0, alone = 0;
   float background[4]{};
-  U planes = 0, planes_at = 0;
-  std::uint64_t asked = 0, picture = 0, pad = 0;
+  U planes = 0, planes_at = 0, room = 0, free = 0;
+  std::uint64_t asking = 0, asked = 0, picture = 0, pad = 0;
 };
 using Layout = shaders::push::world2d::g;
 static_assert(sizeof(Push) == Layout::size && offsetof(Push, background) == Layout::offset::background && offsetof(Push, columns) == Layout::offset::columns &&
-              offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, asked) == Layout::offset::asked && offsetof(Push, exact) == Layout::offset::exact && offsetof(Push, planes) == Layout::offset::planes &&
+              offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, asked) == Layout::offset::asked && offsetof(Push, room) == Layout::offset::room && offsetof(Push, asking) == Layout::offset::asking && offsetof(Push, exact) == Layout::offset::exact && offsetof(Push, planes) == Layout::offset::planes &&
               sizeof(Push) == shaders::push::world2d_planes::g::size);
 
-constexpr U kFind = 0, kLay = 1, kFindPlanes = 9, kMeet = 10, kLooksAll = 12, kLooksFew = 13;  // from kFindPlanes on of kWorld2dPlanes alone
+constexpr U kFind = 0, kLay = 1, kFindPlanes = 9, kAsk = 10, kLooksAll = 11;  // from kFindPlanes on of kWorld2dPlanes alone
 U lay_pipeline(const FrameWorld& w) { return U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared); }
 constexpr U words_each(U layers) { return (layers + 7) / 8; }
-/// What pixels ask of their looks (world_lay.slang, "What asks for its looks"): room for records of about a twelfth of them. A tile
-/// that finds none is laid by a slower kernel, to the same picture.
-constexpr std::uint64_t asked_words(std::uint64_t width, std::uint64_t height, std::uint64_t tiles) {
-  const std::uint64_t room = std::max<std::uint64_t>(2 * width * height, 4096);
-  return 16 + 2 * tiles + 2 * (room / 22 + 1) + room;
+/// What pixels ask of their looks (world_lay.slang, "What asks for its looks"): words of records for each pixel of the frame, and so
+/// at the same time how many may ask before the frame is laid by means. About an eighth of them in twos and threes; where all is
+/// sharp only those on the edges ask.
+constexpr double kRoomSoft = 8, kRoomSharp = 2;
+U room_of(const FrameWorld& w, const Options& o) {
+  const bool soft = w.smeared || std::ranges::any_of(w.planes.pictures, &PlanePicture::blurred);
+  const double each = o.room > 0 ? o.room : soft ? kRoomSoft : kRoomSharp;
+  return U(std::clamp(each * w.size[0] * w.size[1], 4096., double(1u << 30)));
 }
-constexpr std::uint64_t kAskedAll = 0, kAskedFew = 16, kAskedTiles = 32;  // bytes: groups to dispatch
+struct Asked {  // words
+  std::uint64_t asking, asked;
+};
+constexpr Asked asked_words(std::uint64_t room) {
+  const std::uint64_t pixels = 4 * (room / (4 * (16 + 2 * 20)) + 1);
+  return {8 + pixels, 12 + 3 * pixels + room};
+}
+constexpr U kLooksKernels = 3;  // the groups of each to dispatch, sixteen bytes, one after another
 
 Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
   using enum gpu::Access;
@@ -53,22 +63,25 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
   f.cpu = true;
   f.slots = {{"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"seen"}};
   const bool planes = s.inputs.size() > kPlanes;
-  if (planes) f.slots.push_back({"asked"});
-  for (const std::string name : {kFindPass, kLayPass, kLooksPass, kMeetPass}) {
-    const bool finds = name == kFindPass, meets = name == kLooksPass || name == kMeetPass;
-    if (meets && !planes) continue;
+  if (planes) f.slots.push_back({"asking"}), f.slots.push_back({"asked"});
+  for (const std::string name : {kFindPass, kLayPass, kAskPass, kLooksPass}) {
+    const bool finds = name == kFindPass, asks = name == kAskPass, looks = name == kLooksPass, late = asks || looks;
+    if (late && !planes) continue;
     PassTemplate p;
     p.name = name;
-    if (!meets) p.cut = CutAxis{kTiles, 1, std::nullopt};
+    if (!late) p.cut = CutAxis{kTiles, 1, std::nullopt};
     Cost c;  // guesses, above what the L4 takes
     c.fixed = Cost::Fs::fs(8'000'000'000);
-    if (meets) c.counts = {{kTilesAll, Cost::Fs::fs(1'000'000'000)}};
+    if (late) c.counts = {{kTilesAll, Cost::Fs::fs(1'000'000'000)}};
     else c.counts = {{finds ? kLooks : kLaid, Cost::Fs::fs(finds ? 500'000 : 60'000'000)}};
     p.cost = c;
     p.uses = {{SlotRef::own(0), Read, gpu::kStageCompute},
               {SlotRef::own(1), finds ? Write : Read, gpu::kStageCompute}};
-    if (!finds) p.uses.push_back({SlotRef::output(), meets ? ReadWrite : Write, gpu::kStageCompute});
-    if (planes) p.uses.push_back({SlotRef::own(2), finds ? Write : meets ? Read : ReadWrite, gpu::kStageCompute | (meets ? gpu::kStageIndirect : 0u)});
+    if (!finds && !asks) p.uses.push_back({SlotRef::output(), looks ? ReadWrite : Write, gpu::kStageCompute});
+    if (planes) {
+      p.uses.push_back({SlotRef::own(2), finds ? Write : late ? Read : ReadWrite, gpu::kStageCompute | (asks ? gpu::kStageIndirect : 0u)});
+      p.uses.push_back({SlotRef::own(3), finds ? Write : looks ? Read : ReadWrite, gpu::kStageCompute | (looks ? gpu::kStageIndirect : 0u)});
+    }
     p.table = U(f.slots.size());
     f.slots.push_back({"products", gpu::SlotKind::Bytes, gpu::Memory::Stream});
     p.uses.push_back({SlotRef::own(*p.table), Read, gpu::kStageCompute});
@@ -82,7 +95,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
   return f;
 }
 
-Sizes sizes(const SizeContext& c) {
+Sizes sizes(const SizeContext& c, const Options& o) {
   Sizes s;
   try {
     const FrameWorld& w = world_of(c.frame);
@@ -95,7 +108,10 @@ Sizes sizes(const SizeContext& c) {
     const std::uint64_t tiles = regions::overlay_tiles(c.width, c.height), planes = w.planes.pictures.size(), looks = tiles * (words_each(w.layers) + planes);
     const std::uint64_t products = std::max<std::uint64_t>(8, 8 * (w.read.size() + w.copies.size() + 2 + w.planes.products()));
     s.slots = {4 * w.table.size(), std::max<std::uint64_t>(4, 4 * looks)};
-    if (in.size() > kPlanes) s.slots.push_back(4 * asked_words(c.width, c.height, tiles));
+    if (in.size() > kPlanes) {
+      const Asked words = asked_words(room_of(w, o));
+      s.slots.push_back(4 * words.asking), s.slots.push_back(4 * words.asked);
+    }
     for (int pass = 0; pass < (in.size() > kPlanes ? 4 : 2); ++pass) s.slots.push_back(products);
     const std::uint64_t each = std::uint64_t(std::ceil(std::max(1., w.screens)));
     s.counts = {{kTiles, tiles, 1}, {kLooks, tiles * (w.layers + planes), w.layers + planes}, {kLaid, tiles * each, 4 * each}, {kTilesAll, tiles, tiles}};
@@ -114,23 +130,22 @@ void record(RecordContext& c, const Options& o) {
   const FrameWorld& w = world_of(c.frame);
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  const bool lay = c.tmpl.name == kLayPass, looks = c.tmpl.name == kLooksPass, meet = c.tmpl.name == kMeetPass || looks, planes = c.nodes.front()->inputs.size() > kPlanes;
+  const bool lay = c.tmpl.name == kLayPass, looks = c.tmpl.name == kLooksPass, ask = c.tmpl.name == kAskPass, planes = c.nodes.front()->inputs.size() > kPlanes;
   Push p;
   p.table = e->address(c.uses[0][0]), p.seen = e->address(c.uses[1][0]);
-  const U first = lay || meet ? 3 : 2, asked = first;  // of the uses past those that all have
-  if (planes) p.asked = e->address(c.uses[asked][0]);
-  p.products = write_products(c, *e, first + U(planes) + 1);
-  if (lay || meet) p.picture = e->handle(c.uses[2][0]);
+  const U first = lay || looks ? 3 : 2, asking = first, asked = first + 1;  // of the uses past those that all have
+  if (planes) p.asking = e->address(c.uses[asking][0]), p.asked = e->address(c.uses[asked][0]), p.room = room_of(w, o);
+  p.products = write_products(c, *e, first + 2 * U(planes) + 1);
+  if (lay || looks) p.picture = e->handle(c.uses[2][0]);
   p.width = c.width, p.height = c.height, p.layers = w.layers, p.reads = U(w.read.size()), p.copies = U(w.copies.size());
-  if (!meet) p.begin = U(c.chunk.begin), p.count = U(c.chunk.end - c.chunk.begin);
+  if (!ask && !looks) p.begin = U(c.chunk.begin), p.count = U(c.chunk.end - c.chunk.begin);
   p.exact = o.exact, p.alone = o.alone, p.planes = U(w.planes.pictures.size()), p.planes_at = w.planes_at;
   std::ranges::copy(w.background, p.background);
-  if (meet) {
+  if (ask || looks) {
     if (!o.exact && looks) {
-      e->dispatchIndirect(c.pipelines[kLooksAll], &p, sizeof p, asked, kAskedAll);
-      e->dispatchIndirect(c.pipelines[kLooksFew], &p, sizeof p, asked, kAskedFew);
+      for (U k = 0; k < kLooksKernels; ++k) e->dispatchIndirect(c.pipelines[kLooksAll + k], &p, sizeof p, asked, 16 * k);
     } else if (!o.exact) {
-      e->dispatchIndirect(c.pipelines[kMeet + U(w.smeared)], &p, sizeof p, asked, kAskedTiles);
+      e->dispatchIndirect(c.pipelines[kAsk], &p, sizeof p, asking, 0);
     }
     e->end();
     return;
@@ -233,10 +248,10 @@ Implementation world_member(bool planes, const Options& options) {
   entry("find");
   for (const char* e : {"lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
     entry(e + std::string(planes ? "Planes" : ""));
-  if (planes) entry("findPlanes"), entry("meetPlanes"), entry("meetSmearedPlanes"), entry("looksAll"), entry("looksFew");
+  if (planes) entry("findPlanes"), entry("askLooksOf"), entry("looksAll"), entry("looksFew"), entry("looksMany");
   if (options.exact) entry("layExact");
   i.exec.plan = plan;
-  i.exec.sizes = sizes;
+  i.exec.sizes = [options](const SizeContext& c) { return sizes(c, options); };
   i.exec.cpu = cpu;
   i.exec.record = [options](RecordContext& c) { record(c, options); };
   return i;

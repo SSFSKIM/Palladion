@@ -24,7 +24,10 @@ struct World {
     float4 background;  // light
     uint planes;      // products: at last the planes' pictures
     uint planesAt;    // their records, in the table
-    uint* asked;      // what of the planes means don't tell
+    uint room;        // words of what they ask
+    uint free;
+    uint* asking;     // which pixels ask, as means don't tell what their planes show; and
+    uint* asked;      // what
     DescriptorHandle<RWTexture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<World> g;
@@ -142,36 +145,37 @@ uint* planeWords(uint tile) { return g.seen + allTiles() * wordsEach() + tile * 
 
 // ---- What asks for its looks (world_planes.slang) ------------------------------------------------------------------
 
-// g.asked: four numbers each of pixels that ask for all looks, of those that ask for a few, and of tiles whose records had no
-// room: groups to dispatch, and how many; how many words the records take; the tiles, and of every tile whether it is among them;
-// the first records of the pixels, by that; and the records. cpp/render/world2d/src/node.cpp has the same places (asked_words).
-static const uint kMeetColumns = 64u, ASKED_WIDE = 0u, ASKED_FEW = 4u, ASKED_TILES = 8u, ASKED_USED = 12u, ASKED_LISTS = 16u;
+// g.asking: groups to dispatch, and how many pixels ask, four numbers; how many words their records would take; and from
+// ASKING_LISTS on the first record of each. g.asked: such four numbers of those that ask for all looks, of those that ask for a
+// few, and of those that ask for all of many things; their first records; and the records. What a dispatch reads its groups from
+// its kernel can't write to, so these are two. cpp/render/world2d/src/node.cpp has the same places (asked_words).
+static const uint kLooksColumns = 64u, ASKED_USED = 4u, ASKING_LISTS = 8u, ASKED_LISTS = 12u, LOOKS_ALL = 0u, LOOKS_FEW = 1u, LOOKS_MANY = 2u;
 // A record: a pixel's things that lie among one another, what lies before them since its last record and what that lets
-// through, what lies behind the last one, and where the next one is, and one, or 0.
-static const uint RECORD_PIXEL = 0u, RECORD_MANY = 1u, RECORD_LIGHT = 2u, RECORD_LEFT = 5u, RECORD_REST = 8u, RECORD_BEHIND = 11u, RECORD_ITEMS = 12u, RECORD_ITEM = 5u;
-uint askedRoom() { return max(2u * g.width * g.height, 4096u); }           // words of records
-uint askedPixels() { return askedRoom() / (RECORD_ITEMS + 2u * RECORD_ITEM) + 1u; }  // that have one, at most
-uint* asked() { return g.asked; }
-uint* askedLooks(bool wide) { return g.asked + ASKED_LISTS + 2u * allTiles() + (wide ? 0u : askedPixels()); }
-uint* askedRecords() { return g.asked + ASKED_LISTS + 2u * allTiles() + 2u * askedPixels(); }
-uint listed(uint list) {  // a place in one of the three, and the groups for it
-    uint at;
-    InterlockedAdd(g.asked[list + 3u], 1u, at);
-    InterlockedMax(g.asked[list + 1u], at / kMeetColumns + 1u);
-    return at;
+// through, what lies behind the last one, where the next one is, and one, or 0, and in the first what the pixel shows by means;
+// and rows of each thing (world_planes.slang, "A pixel's looks").
+static const uint RECORD_PIXEL = 0u, RECORD_MANY = 1u, RECORD_LIGHT = 2u, RECORD_LEFT = 5u, RECORD_REST = 8u, RECORD_BEHIND = 11u, RECORD_MEANS = 12u, RECORD_ITEMS = 16u, RECORD_ITEM = 20u;
+static const uint RECORD_WIDE = 256u;  // of RECORD_MANY: it needs all looks
+uint askedPixels() { return 4u * (g.room / (4u * (RECORD_ITEMS + 2u * RECORD_ITEM)) + 1u); }  // that have one, at most
+uint* askedLooks(uint list) { return g.asked + ASKED_LISTS + list * askedPixels(); }
+uint* askedRecords() { return g.asked + ASKED_LISTS + 3u * askedPixels(); }
+// A place for each lane that asks: one of those that run as one adds them all, as a card lets one after another add to one place.
+uint placed(uint* counts, uint axis, uint each) {
+    const uint all = WaveActiveCountBits(true), before = WavePrefixCountBits(true);
+    uint at = 0u;
+    if (WaveIsFirstLane()) {
+        InterlockedAdd(counts[3], all, at);
+        InterlockedMax(counts[axis], (at + all - 1u) / each + 1u);
+    }
+    return WaveReadLaneFirst(at) + before;
 }
-void askLooks(uint record, bool wide) { askedLooks(wide)[listed(wide ? ASKED_WIDE : ASKED_FEW)] = record; }
-void markTile(uint tile) {
-    uint* m = g.asked + ASKED_LISTS + allTiles() + tile;
-    uint before;
-    if (*m != 0u) return;
-    InterlockedOr(*m, 1u, before);
-    if (before == 0u) g.asked[ASKED_LISTS + listed(ASKED_TILES)] = tile;
+void ask(uint record, bool wide) { g.asking[ASKING_LISTS + placed(g.asking, 0u, 64u)] = record | (wide ? 1u << 31 : 0u); }
+void askLooks(uint record, uint list) {
+    for (uint k = 0u; k < 3u; ++k)
+        if (k == list) askedLooks(k)[placed(g.asked + 4u * k, 1u, kLooksColumns)] = record;
 }
-void clearAsked(uint tile) {  // before anything asks
-    g.asked[ASKED_LISTS + allTiles() + tile] = 0u;
-    if (tile != 0u) return;
-    for (uint i = 0u; i < 16u; ++i) g.asked[i] = i < 12u && (i & 3u) == 0u ? kMeetColumns : i < 12u && (i & 3u) == 2u ? 1u : 0u;
+void clearAsked() {  // before anything asks
+    for (uint i = 0u; i < 8u; ++i) g.asking[i] = i == 1u || i == 2u ? 1u : 0u;
+    for (uint i = 0u; i < 12u; ++i) g.asked[i] = (i & 3u) == 0u ? kLooksColumns : (i & 3u) == 2u ? 1u : 0u;
 }
 // ---- Laying down --------------------------------------------------------------------------------------------------
 
@@ -224,11 +228,10 @@ struct Laid {
 
 #include "world_planes.slang"
 
-// MEETS: the tiles alone that `lay` has marked.
-void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES : bool, let MEETS : bool>(uint3 group, uint lane) {
-    const uint slot = group.y * (MEETS ? kMeetColumns : g.columns) + group.x;
-    if (slot >= (MEETS ? asked()[ASKED_TILES + 3u] : g.count)) return;
-    const uint tile = MEETS ? asked()[ASKED_LISTS + slot] : g.begin + slot, each = wordsEach();
+void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES : bool>(uint3 group, uint lane) {
+    const uint slot = group.y * g.columns + group.x;
+    if (slot >= g.count) return;
+    const uint tile = g.begin + slot, each = wordsEach();
     const uint2 corner = kTile * uint2(tile % across(), tile / across()), pixel = corner + uint2(lane & 15u, lane >> 4);
     const bool inside = pixel.x < g.width && pixel.y < g.height;
     if (!SMEARS && !PLANES && !inside) return;  // else the tile's lanes do some of it together
@@ -277,8 +280,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
         }
         if (PLANES) {
             planes.ready<SMEARS>(turn && last ? -1 : int(top), corner, lane, inside);
-            if (MEETS) planes.settle<TURNS, BLURS>(s, top, last, lane);
-            else planes.lay(s, top, last, tile);
+            planes.lay(s, top, last);
             if (last) break;
         }
         const bool open = any(s.left > 0.0f) && s.mean > 0.0f, multiplies = (flags & WORLD_IS_MULTIPLY) != 0u;
@@ -348,7 +350,7 @@ void layTile<let TURNS : bool, let BLURS : bool, let SMEARS : bool, let PLANES :
         }
     }
     const float3 light = s.light + s.mean * s.left * g.background.xyz;
-    if (inside && !(PLANES && planes.asks(light))) g.picture[pixel] = roundHalf4(float4(light, 1.0f));
+    if (inside) g.picture[pixel] = roundHalf4(float4(PLANES ? planes.shown(light) : light, 1.0f));
 }
 
 // For the tests: every pixel by itself, all layers at each of g.exact instants.

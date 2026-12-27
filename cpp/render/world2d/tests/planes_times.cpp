@@ -72,7 +72,8 @@ int run(int laps, int height, const std::string& only, const std::string& into =
     }
     return 0;
   }
-  Stage stage;
+  const char* room = std::getenv("PLD_WORLD_ROOM");  // for what pixels ask, to time more than a frame gives them
+  Stage stage(128, room ? std::stod(room) : 0);
   const int width = (height * 16 / 9 + 1) / 2 * 2;
   for (const Scenery& s : all) {
     if (!only.empty() && only != s.name) continue;
