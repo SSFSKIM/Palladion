@@ -47,10 +47,15 @@ struct Step {
   bool glass = false;  // there where something translucent casts, and by the modules that can meet it
   bool behind = false;    // it has another kernel for clear glass (below)
   Of part = Of::Between;  // the texture that it has none of, in whose place it is told where a part of it begins (shared_rays.slang)
-  bool still = false;  // of the outlines (outline.slang), which are not told where things move in the shutter: it does nothing then
 };
 constexpr A kOutline = 64;  // bytes, outline.slang's Outline
 constexpr U kList = 1000;
+// Where a step's push has the product of engine.copies, for the kernels of what moves: the field that it has no use for itself.
+A Push::* copies_in(const Step& s) {
+  if (std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) return &Push::between;
+  const std::string_view entry = s.entry;
+  return entry == "csFit" || entry == "csLess" ? &Push::rest : entry == "csDownLess" ? &Push::spare : nullptr;
+}
 using rays::parts::Over;
 Over over_of(const Step& s) { return s.over >= kList ? Over::List : s.over == 8 ? Over::Rows : Over::Whole; }
 const std::vector<Step>& steps() {
@@ -68,15 +73,15 @@ const std::vector<Step>& steps() {
         {"rest", "csRest", kList, rest, false, false, Seen},
         {"rest_through", "csRest", kList + 12, rest, true, true, Seen},
         {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {K, Read}, {Tiles, ReadWrite}, {Outlines, ReadWrite}}},
-        {"outline", "csFit", kList + 20, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, Write}}), false, false, Seen, true},
-        {"less", "csLess", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, Read}, {Less, Write}}), false, false, Seen, true},
-        {"alone", "csAlone", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Seen, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
+        {"outline", "csFit", kList + 20, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Light, Read}, {Outlines, Write}}), false, false, Seen},
+        {"less", "csLess", kList + 8, with(keys, {{S, Read}, {Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Light, Read}, {Outlines, Read}, {Less, Write}}), false, false, Seen},
+        {"alone", "csAlone", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Seen, Read}, {Spare, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}})},
         {"own", "csOwn", kList, own, false, false, Seen},
         {"own_through", "csOwn", kList + kOwnThrough, own, true, true, Seen},
         {"across", "csAcross", kList + 8, with(keys, {{Tiles, Read, true}, {Spare, ReadWrite}, {Width, Read}, {Between, Write}, {Light, Read}, {Rest, Read}}), false, false, Seen},
         {"down", "csDown", kList + 4, with(keys, {{Tiles, Read, true}, {Spare, Read}, {Width, Read}, {Between, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen},
-        {"less_across", "csAcrossLess", kList + 8, with(keys, {{Tiles, Read, true}, {Less, Read}, {LessAcross, Write}}), false, false, Seen, true},
-        {"less_down", "csDownLess", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Outlines, Read}, {LessAcross, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen, true}};
+        {"less_across", "csAcrossLess", kList + 8, with(keys, {{Tiles, Read, true}, {Less, Read}, {LessAcross, Write}}), false, false, Seen},
+        {"less_down", "csDownLess", kList + 4, with(keys, {{S, Read}, {Tiles, Read, true}, {Outlines, Read}, {LessAcross, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}), false, false, Seen}};
   }();
   return all;
 }
@@ -145,7 +150,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     std::vector<UseTemplate> uses;
     const bool sized = !rays::parts::held(pc.device_class);  // by its list
     for (const Used& u : uses_of(s, scenes)) uses.push_back({slot(u.what), u.access, gpu::kStageCompute | (u.sizes && sized ? U(gpu::kStageIndirect) : 0u)});
-    if (copies && std::ranges::any_of(s.uses, [](const Used& u) { return u.what == Of::Scene; })) uses.push_back({SlotRef::input(kCopies), Read, gpu::kStageCompute});
+    if (copies && copies_in(s)) uses.push_back({SlotRef::input(kCopies), Read, gpu::kStageCompute});
     if (both && (s.glass || k == 0)) uses.push_back({slot(Of::Glass), Read, gpu::kStageCompute});
     pass(s.name, gpu::PassKind::Compute, std::move(uses));
     rays::parts::tell(f.passes.back(), pc.device_class, over_of(s));
@@ -339,10 +344,9 @@ void record(RecordContext& c) {
     }
   }
   std::size_t more = used.size();
-  if (more < c.uses.size() && !n.inputs.at(kCopies).empty()) p.between = e->address(c.uses[more++][0]);
+  if (A Push::* const at = copies_in(s); at && more < c.uses.size() && !n.inputs.at(kCopies).empty()) p.*at = e->address(c.uses[more++][0]);
   // Of csFirst too, which looks whether anything translucent is on a way.
   if (more < c.uses.size()) p.glass = e->handle(c.uses[more][0]);
-  if (s.still && some_moves(n)) return e->end();
   gpu::Pipeline* pipeline = c.pipelines[some_moves(n) * steps().size() + mine[at]];
   const auto itself = [&] {
     const auto& d = *regions::FrameContext::from(c.frame).description;
@@ -707,7 +711,7 @@ void register_shadows(Registry& r) {
     auto& x = i.exec;
     x.modules = variants();
     for (const U moves : {0u, 2u})
-      for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[s.still ? 0 : moves + s.glass], s.entry, std::string("shadows.") + s.name});
+      for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[moves + s.glass], s.entry, std::string("shadows.") + s.name});
     // Step::behind's.
     for (const auto& [module, entry] : {std::pair{1u, "csClear"}, {0u, "csRestBehind"}, {0u, "csOwnBehind"}, {3u, "csClear"}, {2u, "csRestBehind"}, {2u, "csOwnBehind"}})
       x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[module], entry, std::string("shadows.behind.") + entry});

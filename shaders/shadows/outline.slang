@@ -11,19 +11,20 @@
 // (csLess, csAcrossLess, csDownLess): where the outline is right the difference is none and the filter has nothing to
 // smear, where it is wrong the rays correct it, and where it says little it isn't used (Outline::trust).
 
+#ifdef MOVES
+static const uint kTerms = 9u;
+#else
 static const uint kTerms = 8u;
+#endif
 struct Outline {
-    float w[kTerms];  // of x / 1 pixel, y, L.x, L.y, 1, q.x q.x, q.x q.y, q.y q.y; lit where the sum is more than 0
+    float w[9];       // of x / 1 pixel, y, L.x, L.y, 1, q.x q.x, q.x q.y, q.y q.y; lit where the sum is more than 0. And, where
+                      // things move, of the ray's moment from the shutter's middle, a whole shutter long
     float4 m;         // q = L + x m.xy + y m.zw
     float trust;      // 0 to 1
     float counts;     // beside others: little where all its rays found one thing, for then it has no outline to go on
-    uint claimed, pad;  // claims() of shared_rays.slang
+    uint claimed;     // claims() of shared_rays.slang
 };
 Outline* outlineAt(uint2 knot, uint lamp) { return (Outline*)g.own + (kNodeLamps * (knot.y * tilesOf().x + knot.x) + lamp); }
-
-// What each ray of a pixel's first surface found, where csRest asked: of each lamp four bits whether a ray was asked and four
-// whether it arrived, by their turn; behind glass none.
-uint marksAt(uint2 p) { return 2u * g.frame->room + p.y * size().x + p.x; }
 
 // A lamp's point as the outline has it.
 float2 onLamp(CastLamp l, float3 from, float3 way, float far) {
@@ -76,7 +77,7 @@ bool onPlane(Plane m, int2 p, uint2 key) {
 // One ray of a pixel's first surface: whether it was asked, whether it arrived, where it starts and where on the lamp it goes.
 struct Told {
     float2 at, on;
-    float weight;
+    float weight, moment;
     bool lit;
 };
 // `turn`: of its rays. Where only the first was asked, that; none where glass is in it.
@@ -95,9 +96,11 @@ bool toldBy(uint2 p, uint lamp, uint turn, uint marks, float light, bool again, 
     const CastPoint a = pointFor(f, lamp, spot, pointOf(share, turn ^ firstOf(share, f->rays)));
     const CastLamp l = lampAt(f, lamp, a);
     const float2 within = spot.within.at(a.pixel);
-    const float3 from = spot.start(a.pixel);
+    const Spot then = spotThen(f, spot, momentOf(a));
+    const float3 from = then.start(a.pixel);
     float far;
-    const float3 way = towards(l, from, a.lamp, spot.normal * sideTo(l, spot), far, o.weight);
+    const float3 way = towards(l, from, a.lamp, then.normal * sideTo(l, then), far, o.weight);
+    o.moment = (float(momentOf(a)) + .5) / float(kMoments) - .5;
     if (!(o.weight > 0.0)) return false;
     o.on = onLamp(l, from, way, far);
     o.at = float2(p) + place + within;
@@ -106,20 +109,34 @@ bool toldBy(uint2 p, uint lamp, uint turn, uint marks, float light, bool again, 
 
 // ---- The fit --------------------------------------------------------------------------------------------------------
 
-static const uint kSamples = 800u, kSums = 50u;  // 36 of the matrix, 8 of the slope, 6 of how fast the outline's sum changes
+static const uint kSamples = 800u;
+static const uint kMatrix = kTerms * (kTerms + 1u) / 2u, kNearSums = kMatrix + kTerms, kSums = kNearSums + 6u;  // a matrix, a slope, and how fast the outline's sum changes
 groupshared float4 sampleOf[kSamples];  // x and y by the window's half size, L
 groupshared uint sampleBits[kSamples / 16u];  // two each: whether there is one, whether it is lit
+#ifdef MOVES
+groupshared float sampleMoment[kSamples];
+#endif
+float momentIn(uint n) {
+#ifdef MOVES
+    return sampleMoment[n];
+#else
+    return 0.0;
+#endif
+}
 groupshared float sums[64][kSums];
 groupshared float fitted[kTerms], fittedSum[kSums];
 groupshared uint groupCount, groupLit, groupWrong;
 
-void terms(float4 s, float4 by, out float t[kTerms]) {
+void terms(float4 s, float moment, float4 by, out float t[kTerms]) {
     const float2 q = s.zw + s.x * by.xy + s.y * by.zw;
     t[0] = s.x, t[1] = s.y, t[2] = s.z, t[3] = s.w, t[4] = 1.0, t[5] = q.x * q.x, t[6] = q.x * q.y, t[7] = q.y * q.y;
+#ifdef MOVES
+    t[8] = moment;
+#endif
 }
 uint cell(uint r, uint c) { return r * (r + 1u) / 2u + c; }  // c <= r
 // Solves `a` x = b by Cholesky; a is lost.
-void solve(inout float a[36], inout float b[kTerms]) {
+void solve(inout float a[kMatrix], inout float b[kTerms]) {
     [ForceUnroll] for (uint r = 0; r < kTerms; ++r) {
         [ForceUnroll] for (uint c = 0; c < r; ++c) {
             float v = a[cell(r, c)];
@@ -142,13 +159,16 @@ void solve(inout float a[36], inout float b[kTerms]) {
 }
 // Each step is Newton's towards the logistic fit, whose outline is sharper from step to step: by how much its sum changes over a
 // half size of the lamp where the edge is.
-static const uint kSteps = 9u;
+static const uint kSteps = 9u, kBlunt = 5u;
 static const float kLast = 20.0, kSharp[kSteps] = { 1.5, 1.5, 2.5, 4.0, 4.0, 7.0, 12.0, kLast, kLast };
 static const float kBend = .05;  // against a curve that a line would do for
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
+#ifdef MOVES
+    sCopies = g.rest;
+#endif
     if (!inList(group.x, kKnots, g.seen)) return;
     const uint2 knot = tileAt(kKnots, group.x);
     const uint lamps = g.own[claimAt(knot)];
@@ -205,6 +225,9 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             Told t;
             if (!toldBy(uint2(q), j, again ? turn : 0u, marks, lightOf(read(light, q))[j], again, spot, s.place, t)) continue;
             sampleOf[n] = float4((t.at - (float2(p) + .5)) / reach, t.on);
+#ifdef MOVES
+            sampleMoment[n] = t.moment;
+#endif
             InterlockedOr(sampleBits[n / 16u], (t.lit ? 3u : 1u) << (2u * (n & 15u)));
             ++count, lit += t.lit ? 1u : 0u;
         }
@@ -224,12 +247,13 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             [ForceUnroll] for (uint c = 0; c < kSums; ++c) a[c] = 0.0;
             float w[kTerms];
             [ForceUnroll] for (uint c = 0; c < kTerms; ++c) w[c] = fitted[c];
-            for (uint n = at; n < kSamples; n += 64u) {
+            // The first few, whose outline is blunt, by a third of the rays.
+            for (uint n = at + (step < kBlunt ? 64u * ((at + step) % 3u) : 0u); n < kSamples; n += step < kBlunt ? 192u : 64u) {
                 const uint bits = sampleBits[n / 16u] >> (2u * (n & 15u)) & 3u;
                 if (bits == 0u) continue;
                 const float4 s = sampleOf[n];
                 float t[kTerms];
-                terms(s, by, t);
+                terms(s, momentIn(n), by, t);
                 const float weight = clamp(1.5 - length(s.xy), .2, 1.0), v = (bits & 2u) != 0u ? 1.0 : 0.0;
                 float slope, bend;
                 if (step == 0u) slope = -(2.0 * v - 1.0) * weight, bend = weight;
@@ -241,11 +265,12 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
                 }
                 [ForceUnroll] for (uint r = 0; r < kTerms; ++r) {
                     [ForceUnroll] for (uint c = 0; c <= r; ++c) a[cell(r, c)] += bend * t[r] * t[c];
-                    a[36u + r] += slope * t[r];
+                    a[kMatrix + r] += slope * t[r];
                 }
                 const float2 q = s.zw + s.x * by.xy + s.y * by.zw;
                 const float near = step == 0u ? 1.0 : bend + 1e-6;
-                a[44] += near, a[45] += near * q.x, a[46] += near * q.y, a[47] += near * q.x * q.x, a[48] += near * q.x * q.y, a[49] += near * q.y * q.y;
+                a[kNearSums] += near, a[kNearSums + 1u] += near * q.x, a[kNearSums + 2u] += near * q.y;
+                a[kNearSums + 3u] += near * q.x * q.x, a[kNearSums + 4u] += near * q.x * q.y, a[kNearSums + 5u] += near * q.y * q.y;
             }
             [ForceUnroll] for (uint c = 0; c < kSums; ++c) sums[at][c] = a[c];
             GroupMemoryBarrierWithGroupSync();
@@ -256,11 +281,11 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             }
             GroupMemoryBarrierWithGroupSync();
             if (at == 0u) {
-                float h[36], b[kTerms];
-                [ForceUnroll] for (uint c = 0; c < 36u; ++c) h[c] = fittedSum[c];
+                float h[kMatrix], b[kTerms];
+                [ForceUnroll] for (uint c = 0; c < kMatrix; ++c) h[c] = fittedSum[c];
                 [ForceUnroll] for (uint c = 0; c < kTerms; ++c) {
-                    const bool bent = c > 4u;
-                    b[c] = -fittedSum[36u + c] - (step > 0u && bent ? kBend * w[c] : 0.0);
+                    const bool bent = c > 4u && c < 8u;
+                    b[c] = -fittedSum[kMatrix + c] - (step > 0u && bent ? kBend * w[c] : 0.0);
                     h[cell(c, c)] += step == 0u ? (bent ? 3.0 : .1) : (bent ? kBend : 0.0) + .01;
                 }
                 solve(h, b);
@@ -272,7 +297,8 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
                 }
                 if (step < kSteps) {
                     // The mean square of how fast the sum changes over L where the edge is.
-                    const float n0 = fittedSum[44], n1 = fittedSum[45], n2 = fittedSum[46], xx = fittedSum[47], xy = fittedSum[48], yy = fittedSum[49];
+                    const float n0 = fittedSum[kNearSums], n1 = fittedSum[kNearSums + 1u], n2 = fittedSum[kNearSums + 2u];
+                    const float xx = fittedSum[kNearSums + 3u], xy = fittedSum[kNearSums + 4u], yy = fittedSum[kNearSums + 5u];
                     const float x0 = b[2], x1 = 2.0 * b[5], x2 = b[6], y0 = b[3], y1 = b[6], y2 = 2.0 * b[7];
                     const float square = x0 * x0 * n0 + x1 * x1 * xx + x2 * x2 * yy + 2.0 * (x0 * x1 * n1 + x0 * x2 * n2 + x1 * x2 * xy) +
                                          y0 * y0 * n0 + y1 * y1 * xx + y2 * y2 * yy + 2.0 * (y0 * y1 * n1 + y0 * y2 * n2 + y1 * y2 * xy);
@@ -292,7 +318,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             const uint bits = sampleBits[n / 16u] >> (2u * (n & 15u)) & 3u;
             if (bits == 0u) continue;
             float t[kTerms], sum = 0.0;
-            terms(sampleOf[n], by, t);
+            terms(sampleOf[n], momentIn(n), by, t);
             [ForceUnroll] for (uint c = 0; c < kTerms; ++c) sum += w[c] * t[c];
             wrong += (sum > 0.0) != ((bits & 2u) != 0u) ? 1u : 0u;
         }
@@ -301,6 +327,9 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         if (at == 0u) {
             [ForceUnroll] for (uint c = 0; c < kTerms; ++c) o.w[c] = w[c];
             o.w[0] /= reach.x, o.w[1] /= reach.y;
+#ifndef MOVES
+            o.w[8] = 0.0;
+#endif
             const float less = max(float(min(shone, all - shone)) / float(all), .02);
             o.counts = 1.0;
             o.trust = saturate(2.0 - 8.0 * float(groupWrong) / float(all) / less);
@@ -333,7 +362,7 @@ About aboutPixel(int2 p, Plane m, bool wide) {
 // The outlines about a place of one as one: the sum's value there for the lamp's middle, how it changes with the place and over
 // the lamp, and its square terms; none where trust is 0.
 struct Seen {
-    float is, trust;
+    float is, trust, passes;  // the last: over the shutter
     float2 by, on;
     float3 bent;
     float4 m;
@@ -357,11 +386,12 @@ Seen seenFrom(About about, uint lamp, float2 at) {
         o.is += part * (v.w[0] * d.x + v.w[1] * d.y + v.w[4] + .5 * dot(bends, q));
         o.by += part * (float2(v.w[0], v.w[1]) + float2(dot(bends, v.m.xy), dot(bends, v.m.zw)));
         o.on += part * (float2(v.w[2], v.w[3]) + bends);
+        o.passes += part * v.w[8];
         o.bent += part * float3(v.w[5], v.w[6], v.w[7]), o.m += part * v.m;
     }
     if (all < 1e-4) return {};
     const float each = 1.0 / all;
-    o.is *= each, o.by *= each, o.on *= each, o.bent *= each, o.m *= each;
+    o.passes *= each, o.is *= each, o.by *= each, o.on *= each, o.bent *= each, o.m *= each;
     return o;
 }
 // Three differences, from -1 to 1, ten bits each; 0: not known.
@@ -378,6 +408,9 @@ float3 lessOf(uint w, out float3 known) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+#ifdef MOVES
+    sCopies = g.rest;
+#endif
     if (!inList(group.x, kNear, g.seen)) return;
     uint of;
     const uint2 id = tileAt(kNear, group.x, of) * 8u + lane.xy;
@@ -388,6 +421,7 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const uint2 key = g.k.Load(int3(p, 0));
     float3 less = 0.0;
     bool3 known = false;
+    uint kept = 0u;
     if (key.y >> 28 != 0u) {
         const Surface s = unpackSurface(key, g.s.Load(int3(p, 0)), kFirstSurface);
         if (s.lit) {
@@ -399,20 +433,23 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             const uint marks = again ? g.spare[marksAt(id)] : 0u;
             const float3 light = lightOf(read(light, p));
             const float2 at = float2(p) + s.place;
+            kept = marks | kDrawnBy;
             for (uint j = 0; j < f->lamps; ++j) {
                 if (!everFaces(f, j, spot)) continue;
                 const Seen o = seenFrom(about, j, at);
+                if (o.trust < .999) kept &= ~kDrawnBy;
                 if (!(o.trust > 0.0)) continue;
                 float sent = 0.0, off = 0.0;
                 for (uint t = 0; t < f->rays; ++t) {
                     Told told;
                     if (!toldBy(id, j, t, marks, light[j], again, spot, s.place, told)) continue;
-                    off += told.weight * ((told.lit ? 1.0 : 0.0) - (o.at(told.at - at, told.on) > 0.0 ? 1.0 : 0.0)), sent += told.weight;
+                    off += told.weight * ((told.lit ? 1.0 : 0.0) - (o.at(told.at - at, told.on) + o.passes * told.moment > 0.0 ? 1.0 : 0.0)), sent += told.weight;
                 }
                 if (sent > 0.0) less[j] = off / sent, known[j] = true;
             }
         }
     }
+    g.spare[marksAt(id)] = kept;
     write(between, p, packLess(less, known));
 }
 
@@ -485,14 +522,13 @@ float2 ontoDisc(float2 on, out float2 by[2]) {
     by[0] = out2.yx, by[1] = out1.yx;
     return float2(s, c) * r;
 }
-static const uint kCells = 6u;  // of the lamp, a side
 // The part of a lamp's light that an outline lets by to a surface, a mean over the pixel.
 float partBy(Seen o, CastLamp l, Spot spot) {
     const bool round = pointsFor(l) == 0u;
-    const float most = length(o.on) * 1.415 + abs(o.bent.x) + abs(o.bent.y) + abs(o.bent.z) + .5 * (abs(o.by.x) + abs(o.by.y));
+    const float most = length(o.on) * 1.415 + abs(o.bent.x) + abs(o.bent.y) + abs(o.bent.z) + .5 * (abs(o.by.x) + abs(o.by.y) + abs(o.passes));
     if (abs(o.is) >= most) return o.is > 0.0 ? 1.0 : 0.0;
     const float3 normal = spot.normal * sideTo(l, spot);
-    const float2 over = square(.5 * o.by);
+    const float2 over = square(.5 * o.by) + float2(.25 * o.passes * o.passes, 0.0);
     // Of a round lamp the cells are a little off, .006 at most, which shows in the dark. By a straight edge the part is known: so
     // how far off they are for the straight edge that the outline nearly is is taken from them.
     float2 edge = 0.0;  // its slope, and its sum at the middle
@@ -509,9 +545,12 @@ float partBy(Seen o, CastLamp l, Spot spot) {
         const float t = clamp(middle / max(length(edge), 1e-9), -1.0, 1.0);
         straight = .5 + (t * sqrt(1.0 - t * t) + asin(t)) * .318309886;
     }
+    // Cells of the lamp, a side: a cell whose edge is straight is exact, so few do where the outline is.
+    const uint cells = abs(o.bent.x) + abs(o.bent.y) + abs(o.bent.z) < .1 * length(o.on) ? 4u : 6u;
+    const float each = 1.0 / float(cells);
     float sent = 0.0, lit = 0.0;
-    for (uint c = 0; c < kCells * kCells; ++c) {
-        const float2 cellAt = (float2(c % kCells, c / kCells) + .5) * (2.0 / float(kCells)) - 1.0;
+    for (uint c = 0; c < cells * cells; ++c) {
+        const float2 cellAt = (float2(c % cells, c / cells) + .5) * (2.0 * each) - 1.0;
         float2 on = cellAt, by[2] = { float2(1.0, 0.0), float2(0.0, 1.0) };
         if (round) on = ontoDisc(cellAt, by);
         float far, weight;
@@ -519,8 +558,8 @@ float partBy(Seen o, CastLamp l, Spot spot) {
         if (!(weight > 0.0)) continue;
         const float2 to = onLamp(l, spot.at, way, far), s = o.slope(to);
         whole = whole && length(to - on) < .05;  // the horizon cuts none of it
-        lit += weight * litPart(o.at(to), sqrt(square(float2(dot(s, by[0]), dot(s, by[1])) / float(kCells)) + over)), sent += weight;
-        if (round) straight -= litPart(middle + dot(edge, on), float2(dot(edge, by[0]), dot(edge, by[1])) / float(kCells)) / float(kCells * kCells);
+        lit += weight * litPart(o.at(to), sqrt(square(float2(dot(s, by[0]), dot(s, by[1])) * each) + over)), sent += weight;
+        if (round) straight -= litPart(middle + dot(edge, on), float2(dot(edge, by[0]), dot(edge, by[1])) * each) * (each * each);
     }
     return sent > 0.0 ? lit / sent + (whole ? straight : 0.0) : 1.0;
 }
@@ -528,6 +567,9 @@ float partBy(Seen o, CastLamp l, Spot spot) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+#ifdef MOVES
+    sCopies = g.spare;
+#endif
     if (!inList(group.x, kEdge, g.seen)) return;
     uint of;
     const uint2 id = tileAt(kEdge, group.x, of) * 8u + lane.xy;
