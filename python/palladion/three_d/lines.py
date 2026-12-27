@@ -332,13 +332,33 @@ def record_part(view, other, a, b) -> None:
     vars(view).setdefault("_cast_ends", {})[id(held), "value"] = held, "value", part
 
 
+def _with_opacity(table: Table, color, opacity) -> str:
+    """The name of the column of `table` that has the opacity of each point beside its colour, white where it has none."""
+    if opacity.kind not in ("number", "whole") or opacity.width != 1:
+        raise ValueError("Lines: 'opacity' is one number per point, from 0 to 1")
+    name = "color and opacity"
+    if any(c.name == name for c in table.columns):  # of other lines of the same rows
+        return name
+    if opacity.values is not None and (color is None or color.values is not None):
+        rgb = np.ones((table.rows, 3)) if color is None else color.values
+        table.constant(name, np.column_stack([rgb, opacity.values]), "color")
+    else:
+        rgb = [1.0] * 3 if color is None else [table.cell("color", k) for k in range(3)]
+        table.formula(name, (*rgb, table.cell("opacity")), "color")
+    return name
+
+
 class Lines(LineHandle):
     """Draw successive points of Rows or ShaderRows, with the stroke and light options of Curve3D.
 
     Of `P.Rows` it reads the column that `place` names, three numbers a row, and `line`, `shown` and `along` where there are such;
-    of `P.ShaderRows` the output that `place` names, `there`, and the constant `line`. Give colour and width to the stroke itself,
-    `color=` and `stroke_width=`, not as shader outputs. Rows with the same `line` that follow one another
-    are one line; one whose `shown` or `there` is 0 parts it. With `closed=True` only lines without a gap close.
+    of `P.ShaderRows` the output that `place` names, `there`, and the constant `line`. Rows with the same `line` that follow one
+    another are one line; one whose `shown` or `there` is 0 parts it. With `closed=True` only lines without a gap close.
+
+    Either can give each point its own `width`, a number that multiplies `stroke_width=`, and `color`, which multiplies the
+    stroke's colour or emission. With this column the stroke starts white, not yellow. `P.Rows` takes colours, and `opacity`, a
+    number from 0 to 1, beside or without them. A shader's `color` has three components (RGB) or four (RGB and opacity), encoded
+    unless `kinds={"color": "light"}` says linear light.
 
     Lines of a shader that works in the space of a thing (`P.ShaderRows(..., frame=actor)`) go along with it, wherever it goes and
     whatever it lies in, and are an object of their own: they come, fade and leave by themselves, also while the thing isn't seen.
@@ -356,7 +376,7 @@ class Lines(LineHandle):
                  casts_shadows=None, key: str | None = None):
         from palladion.rows import Rows
         from palladion.shader import ShaderRows
-        from palladion.theme.colors import PURE_YELLOW
+        from palladion.theme.colors import PURE_YELLOW, WHITE
 
         self.__dict__["rows"] = rows
         if isinstance(rows, ShaderRows):
@@ -373,21 +393,37 @@ class Lines(LineHandle):
             if c.kind != "whole" or c.width != 1 or c.values is None:
                 raise ValueError("Lines: 'line' is a constant whole number for each row")
             named["line"] = "line"
+        if "width" in columns and place != "width":
+            c = columns["width"]
+            if c.kind != "number" or c.width != 1:
+                raise ValueError("Lines: 'width' is one number per point, multiplying stroke_width=")
+            named["width"] = "width"
+        if "color" in columns and place != "color":
+            c = columns["color"]
+            if c.kind not in ("color", "light") or c.width not in (3, 4):
+                raise ValueError("Lines: 'color' is a colour per point: P.Rows(color=[P.RED, P.BLUE, ...]) or a shader's float3 or float4")
+            named["color"] = "color"
+        default = WHITE if "color" in named else PURE_YELLOW
+        if "stroke_width" in columns and place != "stroke_width":
+            raise ValueError("Lines: give stroke_width= to Lines, and call the column of the rows 'width': it multiplies that at each point")
         if rows.table.makers():
-            for name in ("width", "stroke_width", "color", "opacity", "shown", "along"):
+            for name in ("opacity", "shown", "along"):
                 if name == place or name not in columns or columns[name].maker is None:
                     continue
                 if name == "shown":
                     raise ValueError("Lines: for a shader's 'shown', use 'uint there' with range (0, 1)")
                 if name == "along":
                     raise ValueError("Lines: 'along' cannot come from a shader; give the points in stroke order")
-                option = "stroke_width" if name == "width" else name
-                raise ValueError(f"Lines: the shader makes {name!r} per point, but a stroke has one {option}: give {option}= to Lines")
+                raise ValueError("Lines: a shader's 'opacity' is the fourth component of its 'float4 color'; opacity= of Lines is the whole stroke's")
             if "there" in columns:
                 named["shown"] = "there"
         else:
             named.update({n: n for n in ("shown", "along") if n in columns})
-        self._draw(rows.table, columns=named, closed=closed, color=color, default=PURE_YELLOW, stroke_width=stroke_width,
+            if "opacity" in columns and place != "opacity":
+                named["color"] = _with_opacity(rows.table, columns.get(named.get("color")), columns["opacity"])
+            if holes := [n for n in ("width", "opacity") if n in getattr(rows.table, "holes", ()) and n != place]:
+                raise ValueError(f"Lines: {holes[0]!r} is nan at some points: give a number there, and leave points out by 'shown'")
+        self._draw(rows.table, columns=named, closed=closed, color=color, default=default, stroke_width=stroke_width,
                    opacity=opacity, emission=emission, emission_strength=emission_strength, unlit=unlit, blend=blend,
                    motion_blur=motion_blur, smears=smears, cap_style=cap_style, casts_shadows=casts_shadows, key=key)
 
