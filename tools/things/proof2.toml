@@ -1,0 +1,15 @@
+# The second blind proof: three subjects chosen on 2026-12-27 at 02:30Z, before any rule was changed after the first one. Named, with these words and glosses, by
+# an agent that knew only that an animal with a face, a plant or food, and a stone, shell or ore were wanted. `metal` is ours: what an author knows of pyrite.
+[gecko]
+is = "a tokay gecko that lies flat with legs splayed and toes spread, its mottled blue-grey and orange skin dotted with pale spots, head lifted toward the camera"
+kind = "animal"
+gloss = "satin"
+
+[kohlrabi]
+is = "a whole pale green kohlrabi bulb that sits upright on its root end, its smooth round skin faintly flushed with violet near the stalk scars, nothing else attached"
+gloss = "waxy"
+
+[pyrite]
+is = "a single brassy pyrite cube that lies on one flat face, its brassy yellow surface striated in fine parallel lines and catching a warm highlight along one edge"
+gloss = "polished"
+metal = true
