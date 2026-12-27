@@ -60,16 +60,17 @@ def make(job: Job) -> dict:
     if there is None:
         return _as_figure(job, "no face was found on the body")
     pictures = {r: _picture(job, r) for r in ("near_picture", "picture")}
+    own = {r: paint.unlit(p, _picture(job, u)) for (r, p), u in zip(pictures.items(), ("near_unlit", "unlit"))}  # and their colours without light
     shown = None
     if (p := pictures["near_picture"]) is not None and (seen := detect.face(p)) is not None:
         its, seen = paint.together(its, p, seen)
-        shown = p, seen
-        close = paint.as_in_picture(close, its.view, p, paint.between(its.pixels, seen), lambda t: log(f"of the head, {t}"))
+        shown = p, seen, own["near_picture"]
+        close = paint.as_in_picture(close, its.view, shown[2], paint.between(its.pixels, seen), lambda t: log(f"of the head, {t}"))
     if (p := pictures["picture"]) is not None and (seen := detect.face(p)) is not None:
         low, high = body.points.min(0), body.points.max(0)
         v = whole.View([body], (low + high) / 2, 1.06 * float((high - low)[[0, 2]].max()), 900)
         to = paint.between(v.pixels(there.at), seen)
-        body = paint.as_in_picture(body, v, p, paint.nearer(v, p, to), lambda t: log(f"of the body, {t}"))
+        body = paint.as_in_picture(body, v, own["picture"], paint.nearer(v, p, to), lambda t: log(f"of the body, {t}"))
     k, r, t = whole.laid_over(close, its, body, there, log)
     go = lambda x: k * x @ r.T + t  # noqa: E731
     close, its = replace(close, points=go(close.points)), its.moved(go, lambda y: (y - t) @ r / k)
@@ -125,7 +126,8 @@ def make(job: Job) -> dict:
 
 
 def faced(close: Surface, its: marks.Marks, shown: tuple | None, log, fine: bool = True) -> tuple[head.Head, within.Within, Surface | None]:
-    """A generated head with a face that acts, what lies inside that, and its glasses. ``shown``: the picture that it was made from, and the marks there."""
+    """A generated head with a face that acts, what lies inside that, and its glasses. ``shown``: the picture that it was made from, the marks there, and its
+    colours without light."""
     face, frame, picture = plain.Face(), None, None if shown is None else shown[0]
     worn = wears.glasses(close, its, head.Skin(close, its).much, log)
     if shown is not None:

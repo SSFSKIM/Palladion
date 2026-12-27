@@ -14,6 +14,7 @@ from typing import Callable, NamedTuple
 
 import numpy as np
 
+from . import light
 from .bake import covered, encoded, opened, whole, written
 from .colour import lab, linear, looked_up, rgb, step, table, through, tones
 from .glb import Glb, Unread, shown, textures
@@ -53,11 +54,11 @@ class Matter(NamedTuple):
         return looked_up(self.pixels, uv) * self.by / 255
 
 
-def over(g: Glb, picture: bytes) -> dict[str, str]:
+def over(g: Glb, picture: bytes, unlit: bytes | None = None) -> dict[str, str]:
     """Lays a picture on the mesh that was made from it, a plain one (``thin.meant``), in place; what was done, in words. The mesh was paid for and is
-    good without this, so whatever is in the way, it stays as it is, and the words say why."""
+    good without this, so whatever is in the way, it stays as it is, and the words say why. ``unlit``: the same picture without light (``light.py``)."""
     try:
-        return {"picture": _over(g, picture)}
+        return {"picture": _over(g, picture, unlit)}
     except Unsure as e:
         return {"picture": f"its colours stay: {e}"}
     except Unread as e:
@@ -67,7 +68,7 @@ def over(g: Glb, picture: bytes) -> dict[str, str]:
         return {"picture": f"its colours stay: the picture couldn't be laid on it ({type(e).__name__}: {e})"}
 
 
-def _over(g: Glb, picture: bytes) -> str:
+def _over(g: Glb, picture: bytes, unlit: bytes | None) -> str:
     (solid, material, image), seen = _plain(g), _seen(picture)
     worn, pbr, uses = opened(g.picture(image)), material["pbrMetallicRoughness"], dict(textures(material))
     if (factor := np.array(pbr.get("baseColorFactor", (1, 1, 1, 1)), float))[:3].tolist() != [1, 1, 1]:  # it goes into the picture
@@ -78,7 +79,8 @@ def _over(g: Glb, picture: bytes) -> str:
         matter = opened(g.picture(shown(g.doc["textures"][use["index"]])))[..., :3]
     elif use:
         matter = np.array([[(0, 255, 0)]])
-    new, said = painted(solid, worn[..., :3], seen, Matter(matter, np.array([1, pbr.get("roughnessFactor", 1), pbr.get("metallicFactor", 1)])))
+    new, said = painted(solid, worn[..., :3], seen, Matter(matter, np.array([1, pbr.get("roughnessFactor", 1), pbr.get("metallicFactor", 1)])),
+                        None if unlit is None else _seen(unlit, seen.shape))
     if new is not None:
         g.doc["images"][image] = {"bufferView": g.hold(written(np.concatenate([new, worn[..., 3:]], 2), 1)), "mimeType": "image/png"}
         for t in g.doc["textures"]:
@@ -90,18 +92,19 @@ def _over(g: Glb, picture: bytes) -> str:
     return said
 
 
-def _seen(picture: bytes) -> np.ndarray:
-    """The picked picture, on a light ground where it had none, and no larger than is of use."""
+def _seen(picture: bytes, size: tuple | None = None) -> np.ndarray:
+    """The picked picture, on a light ground where it had none, and no larger than is of use; or one that goes with it, as large as that (``size``)."""
     try:
         seen = opened(picture)
     except Unread as e:
         raise Unsure(f"the picked picture {e}") from None
     if min(seen.shape[:2]) < SMALL:
         raise Unsure(f"the picked picture is {seen.shape[1]} x {seen.shape[0]}, too small")
-    if max(seen.shape[:2]) > MOST:  # an author's photo
+    if max(seen.shape[:2]) > MOST or size and seen.shape[:2] != size[:2]:  # an author's photo
         from PIL import Image
 
-        (im := Image.fromarray(seen)).thumbnail((MOST, MOST))
+        im = Image.fromarray(seen)
+        im = im.resize(size[1::-1], Image.Resampling.LANCZOS) if size else (im.thumbnail((MOST, MOST)), im)[1]
         seen = np.asarray(im)
     if seen.shape[2] == 4:
         seen = whole(seen[..., :3] / 255 * (much := seen[..., 3:] / 255) + .8 * (1 - much))
@@ -347,8 +350,8 @@ def laid(v: View, picture: np.ndarray, to: np.ndarray, led: np.ndarray, ground: 
 class Shown:
     """The picture on the solid. Told of places, it says what they wear there (Lab), and how much that holds."""
 
-    def __init__(self, v: View, lay: Laid, picture: np.ndarray, ground: np.ndarray):
-        self.v, self.lay = v, lay
+    def __init__(self, v: View, lay: Laid, picture: np.ndarray, ground: np.ndarray, unlit: np.ndarray | None = None):
+        self.v, self.lay, self.white, self.lit = v, lay, None, None
         self.sharp = _sharp(picture)
         at = lay.at(v.xy)
         self.there = _taken(self.sharp, at, 3) * v.on[..., None]
@@ -359,6 +362,8 @@ class Shown:
         self.sure &= ~((stands < 14) & (np.linalg.norm(lab(v.colour) - ground, axis=2) > 28))  # between hairs and leaves it shows the ground
         self.its = v.on & inside & (stands > 10)  # what stands out of the ground is the thing's own, though it isn't known just where
         self._enough()
+        if unlit is not None:
+            self._without_light(picture, unlit, at, ends, np.median(ground[v.on], 0))
         mine, its = lab(v.colour), self.sure
         # A metal shows the room that it stands in: how light it is itself only the generator says, and its colour and its rust the picture.
         its_own = _soft(np.stack([v.metal * (mine - self.there)[..., 0], v.metal], -1), 8)
@@ -366,7 +371,8 @@ class Shown:
         self.there[..., 0] += self.lift
         self.table, self.by = _led(mine[its], self.there[its])
         self.led = through(self.table, v.colour)
-        self._unlit()
+        if self.lit is None:
+            self._without_lamps()
         self.led_soft = _soft(self.led * v.on[..., None], 2) / (_soft(v.on * 1.0, 2)[..., None] + 1e-6)
         # Near an end the picture may show what is behind it: there it must be of the colour that the solid says.
         soft = _soft(v.on * 1.0, 2)[..., None] + 1e-6
@@ -374,6 +380,22 @@ class Shown:
         near = (1 - step(ends, LOW, 4 * LOW)) * np.maximum(step(beside, 14, 28), 1 - step(stands, 4, 10))
         holds = inside * step(ends, 1, 4) * step(dull, .25, .5) * (1 - near)
         self.holds = np.clip(1.2 * _soft(holds, 1.5), 0, holds)
+
+    def _without_light(self, picture: np.ndarray, unlit: np.ndarray, at: np.ndarray, ends: np.ndarray, ground: np.ndarray) -> None:
+        """Takes the light out of the picture, by the same one without light; nothing where that shows something else."""
+        v, (h, w) = self.v, picture.shape[:2]
+        xy = (np.stack(np.mgrid[:h, :w][::-1], -1) + .5 - self.lay.to[2]) @ np.linalg.inv(self.lay.to[:2])
+        its = _taken(np.where(ends > 1, 1.0, 0.0), xy) > .9
+        its &= ((xy > 0) & (xy < v.shape[::-1])).all(2)
+        self.same = light.same(picture, unlit, its)
+        if self.same < light.SAME:
+            return
+        smooth = _taken(_soft(np.maximum(v.gloss, v.metal), 4) / (_soft(v.on * 1.0, 4) + 1e-3), xy)
+        new = light.out_of(picture, unlit, its, smooth, ground)
+        off = np.abs(_soft((picture - new)[..., 0], 4)[its])
+        self.lit = float(off.mean()), float(np.percentile(off, 99))
+        self.sharp = _sharp(new)
+        self.there = _taken(self.sharp, at, 3) * v.on[..., None]
 
     def _enough(self) -> None:
         if self.sure.sum() < FEW:
@@ -386,12 +408,12 @@ class Shown:
         some = (self.sure / (1 + (off * off).sum(2) / 14 ** 2) ** 2)[..., None]
         return _soft(off * some, 8) / np.maximum(_soft(some, 8), 1e-6)
 
-    def _unlit(self) -> None:
+    def _without_lamps(self) -> None:
         """Takes the lamps out that a polished thing mirrors. They lie on all three colours alike, in patches; what is small, a scratch or a speck, is
         its own. Where they hide it, it has what lies around in the generator's detail."""
         from scipy.ndimage import grey_opening, maximum_filter
 
-        v, self.white = self.v, None
+        v = self.v
         if not (v.gloss > .1).any():
             return
         more = (linear(rgb(self.there)) - linear(rgb(self.led))).min(2) * v.on
@@ -646,8 +668,9 @@ def strayed(places: np.ndarray, own: np.ndarray, new: np.ndarray, at: np.ndarray
 
 
 # -- all of it --------------------------------------------------------------------------------------------------------------------
-def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: Matter | None = None) -> tuple[np.ndarray | None, str]:
-    """What a solid wears (8 bits, (h, w, 3)) anew by the picture that it was made from; and what was done, in words."""
+def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: Matter | None = None,
+            unlit: np.ndarray | None = None) -> tuple[np.ndarray | None, str]:
+    """What a solid wears (8 bits, (h, w, 3)) anew by the picture that it was made from; and what was done, in words. ``unlit``: that picture without light."""
     from scipy.ndimage import binary_dilation
 
     high, wide = worn.shape[:2]
@@ -660,7 +683,7 @@ def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: Matter | No
     j, i = (np.clip((np.mgrid[:h, :w][k] + .5 - to[2][1 - k]) / to[0, 0], 0, v.shape[k] - 1).astype(int) for k in (0, 1))
     ground = Ground(pic, binary_dilation(v.on, iterations=max(v.shape) // 30)[j, i])
     lay = laid(v, pic, to, led, ground.at(v.xy @ to[:2] + to[2]))
-    picked = Shown(v, lay, pic, ground.at(lay.at(v.xy)))
+    picked = Shown(v, lay, pic, ground.at(lay.at(v.xy)), None if unlit is None else lab(unlit / 255.0))
     if alike < SURELY:
         picked.holds[:] = 0
     skin = skin_of(s, worn, picked.table)
@@ -706,6 +729,10 @@ def painted(s: Solid, worn: np.ndarray, picture: np.ndarray, matter: Matter | No
     led_by = f"its colours were {by.mean():.0f} from the picture's in the mean, {by.max():.0f} at most (black to white is 100), and are led to them"
     if len(hid):
         led_by += f"; the hues of what it hides are {np.percentile(stray, 95):.0f} at most (but for a twentieth) from both the picture's and its own"
+    if picked.lit:
+        led_by += "; light and shade of {:.0f} in the mean and {:.0f} at most were taken out of the picture first".format(*picked.lit)
+    elif unlit is not None:
+        led_by += f"; its light and shade stay in it: the picture without light shows something else (the same to {picked.same:.2f} of 1)"
     if alike < SURELY:
         return im, f"{led_by}; the picture itself isn't laid on, the two being alike to {alike:.2f} of 1"
     said = f"laid on {np.mean(picked.holds[v.on] > .5):.0%} of what it shows, parts moved by {bent.mean():.1f} points in the mean, {bent.max():.0f} at most"
