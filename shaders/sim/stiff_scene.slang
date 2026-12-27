@@ -154,3 +154,12 @@ bool holdTogether(uint a, uint b) {
     }
     return false;
 }
+/// Whether they were joined and have parted. Neither met the other until then, so they may reach into each other as they do.
+bool haveParted(uint a, uint b) {
+    if (G.namesN == 0) return false;
+    for (uint h = nameOf(a, b) & (G.namesN - 1); G.names[h] != 0; h = (h + 1) & (G.namesN - 1)) {
+        const uint k = G.names[h] - 1;
+        if (G.joints[k].low == min(a, b) && G.joints[k].high == max(a, b)) return true;
+    }
+    return false;
+}

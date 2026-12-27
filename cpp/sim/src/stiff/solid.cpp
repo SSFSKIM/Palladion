@@ -333,6 +333,15 @@ void edges_of(Skin& s, std::vector<Part>& out, std::vector<double>& bends) {
       if (!gone.contains(std::minmax(v, u))) walk(v, u);
 }
 
+/// Which of them touch what is flat together, and so share how stiffly they push: as many as lie in one plane, as edges do.
+void share_planes(std::vector<Part>& balls, const std::vector<std::pair<V, V>>& where, double off) {
+  for (std::size_t i = 0; i < balls.size(); ++i) {
+    std::size_t many = 0;
+    for (const auto& [at, n] : where) many += dot(n, where[i].second) > .999 && std::abs(dot(sub(at, where[i].first), where[i].second)) < off;
+    balls[i].much = float(.5 * std::min(1., 6. / double(many)));
+  }
+}
+
 /// Balls as large as it holds until none of its rounded skin stands out over them by more than is seen.
 void rounded(const Skin& s, const std::vector<double>& bends, std::vector<Part>& out) {
   struct Place {
@@ -361,6 +370,7 @@ void rounded(const Skin& s, const std::vector<double>& bends, std::vector<Part>&
   }
   std::ranges::stable_sort(places, [](const Place& a, const Place& b) { return a.r > b.r; });
   std::vector<std::pair<V, double>> kept;
+  std::vector<std::pair<V, V>> where;
   const auto over = [](const Part& p, const V& at) {  // how far a place is outside of a part
     double best = 1e300;
     const int n = p.bend > 0 ? 16 : 1;
@@ -379,9 +389,13 @@ void rounded(const Skin& s, const std::vector<double>& bends, std::vector<Part>&
     if (q.r < .5 * s.soft) break;  // an edge is near, whose business it is
     if (std::ranges::any_of(kept, [&](const auto& b) { return len(sub(q.at, b.first)) - b.second < q.off; })) continue;
     if (std::ranges::any_of(out, [&](const Part& p) { return over(p, q.at) < q.off; })) continue;
-    kept.emplace_back(add(q.at, q.n, -q.r), q.r);
+    kept.emplace_back(add(q.at, q.n, -q.r), q.r), where.emplace_back(q.at, q.n);
   }
-  for (const auto& [c, r] : kept) out.push_back(ball(c, r, 1));
+  std::vector<Part> balls;
+  for (const auto& [c, r] : kept) balls.push_back(ball(c, r, .5));
+  if (balls.size() + out.size() == 1) balls[0].much = 1;
+  else share_planes(balls, where, .02 * s.soft);
+  out.insert(out.end(), balls.begin(), balls.end());
 }
 
 /// The pieces that hang together by no point: a chair's legs and its seat, a hollow thing's outside and its inside. What is inside of any
@@ -487,9 +501,8 @@ Solid mesh(const StiffShape& shape, double cells, bool weight = false) {
     const auto at = [&](double t) { return add(add({q.c[0], q.c[1], q.c[2]}, {q.u[0], q.u[1], q.u[2]}, q.bend > 0 ? std::cos(q.bend * t) : t), {q.v[0], q.v[1], q.v[2]}, q.bend > 0 ? std::sin(q.bend * t) : 0); };
     return far(at(0)) < -1.5 * q.r && far(at(.5)) < -1.5 * q.r && far(at(1)) < -1.5 * q.r;
   });
-  const std::size_t edges = s.parts.size();
+  share(s.parts, s.parts.size());
   rounded(skin, bends, s.parts);
-  share(s.parts, edges);
   // A wall is seen by the grid where some of its places lie inside of it: they lie closer for a thin one, and one that is thinner still
   // is felt as thick as they show, by a five hundredth of the whole at most.
   cells = std::clamp(2.5 * longest / std::max(wall, 1e-9 * longest), cells, 256.);

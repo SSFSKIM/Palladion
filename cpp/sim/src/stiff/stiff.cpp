@@ -425,6 +425,22 @@ class StiffSolver final : public StiffPartner {
     measures_.shortest = h_ / periods_ / subs_;
     over_pairs_ = count[kOver] != ~0u && count[kPairs] > most_pairs_ ? count[kPairs] : 0, over_hits_ = count[kOver] != ~0u && count[kHits] > most_hits_ ? count[kHits] : 0;
     swing_ = std::max(swing_, std::bit_cast<float>(count[kSwing]));
+    if (std::getenv("PLD_SIM_SAY")) {
+      std::fprintf(stderr, "SAY at %u level %u swing %.3g deep %.3g near %u hits %u hard %u stray %u done %u\n", at_, course_.level, swing_, std::bit_cast<float>(count[kDeep]), count[kNear], count[kHits], count[kHard], count[kStray], count[kDone]);
+      const std::vector<Motion> now = motions();
+      const Body* const its = reinterpret_cast<const Body*>(f_.constant.data() + f_.at.body);
+      std::vector<std::pair<float, std::uint32_t>> all;
+      for (std::uint32_t k = 0; k < n_; ++k) all.push_back({now[k].S, k});
+      std::ranges::sort(all, std::greater{});
+      for (std::size_t k = 0; k < std::min<std::size_t>(2, all.size()); ++k) {
+        const Body& b = its[all[k].second];
+        std::fprintf(stderr, "   body %u w %.0f mass %.3g gyr2 %.3g %.3g %.3g at %.2f %.2f %.2f\n", all[k].second, std::sqrt(all[k].first), 1 / b.im, b.im / b.ii[0], b.im / b.ii[1], b.im / b.ii[2], now[all[k].second].X[0], now[all[k].second].X[1], now[all[k].second].X[2]);
+      }
+      std::uint32_t quick = 0;
+      for (std::uint32_t k = 0; k < n_; ++k)
+        if (std::hypot(now[k].v[0], now[k].v[1], now[k].v[2]) > std::hypot(now[quick].v[0], now[quick].v[1], now[quick].v[2])) quick = k;
+      std::fprintf(stderr, "   FAST %u v %.2f mass %.3g at %.2f %.2f %.2f of %u\n", quick, std::hypot(now[quick].v[0], now[quick].v[1], now[quick].v[2]), 1 / its[quick].im, now[quick].X[0], now[quick].X[1], now[quick].X[2], n_);
+    }
     Verdict v;
     v.longer = count[kOver] != ~0u, v.shorter = count[kBent] != 0;
     v.finer = count[kHard] != ~0u && count[kHard] <= count[kStray] && course_.level < kFinest, v.again = count[kHard] != ~0u || count[kStray] != ~0u;

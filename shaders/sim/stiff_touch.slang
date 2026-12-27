@@ -53,6 +53,7 @@ void stiffFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
     const Pose pa = G.poses[ia], pb = G.poses[ib];
     const float3 o = of(G.bodies[ia].X) - of(G.bodies[ib].X);
     const float go = pa.go + pb.go + .05 * a.soft;
+    const bool parted = haveParted(ia, ib);
     float3 way;
     for (uint k = l; k < min(a.partN, 65536); k += 64) {
         const Part p = partOf(a, k);
@@ -76,7 +77,7 @@ void stiffFind(uint3 gid : SV_GroupID, uint l : SV_GroupIndex) {
         Touch t;
         t.a = ia, t.b = ib, t.part = k, t.s = s, t.held = -1, t.back = 0, t.was = 0, t.rub = to(0);
         // Who comes near is found before he touches, so this one was put there; unless he came so far in the last small step of a period.
-        t.over = p.r - best > 1.5 * (pa.fast + pb.fast) * G.dt ? max(p.r - best, 0) : 0;
+        t.over = parted || p.r - best > 1.5 * (pa.fast + pb.fast) * G.dt ? max(p.r - best, 0) : 0;
         list()[at] = t;
     }
 }
@@ -128,6 +129,7 @@ void stiffRecall(uint2 id2 : SV_DispatchThreadID) {
 // ---- What a touch does in a small step -------------------------------------------------------------------------------
 
 static const float kGive = .1;           // of `soft`: the way in which the push grows e times as stiff
+static const float kTurns = 4;          // how much more one may give way by turning than as a whole before that is so
 static const float kGrip = .7;           // how stiffly it holds along the skin, of how it does across
 static const float kPart = .1;            // metres a second at which two that were put into each other are parted
 static const float kSettle = .01;        // seconds in which a knock, which gives back what the stuff does, becomes a lying on, which loses all it can
@@ -209,25 +211,28 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
         return;
     }
     // The push grows with its own size, so that a load of any weight stands; it hangs on where things are and on nothing else.
-    const float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20)), base = p.much / (ba.im + bb.im) * kBase, K = base * soft;
-    const float ya = yields(ba, pa.r, da, ca, n), yb = yields(bb, pb.r, db, cb, n), Sa = K * ya * (1 + kGrip), Sb = K * yb * (1 + kGrip);
-    if (fa) InterlockedAdd(G.sums[13 * t.a + 12], int(min(Sa / kRate, 2.1e9 / max(G.among[t.a], 1))));
-    if (fb) InterlockedAdd(G.sums[13 * t.b + 12], int(min(Sb / kRate, 2.1e9 / max(G.among[t.b], 1))));
+    // What gives way by turning, a splinter by its end, is pushed the less stiffly: it would swing many times as fast as what gives way as a whole.
+    const float ya = yields(ba, pa.r, da, ca, n), yb = yields(bb, pb.r, db, cb, n);
+    const float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20)), base = p.much / max(ba.im + bb.im, (ya + yb) / kTurns) * kBase, K = base * soft;
+    const float Sa = K * ya * (1 + kGrip), Sb = K * yb * (1 + kGrip);
     if ((ra || rb) && dot(v, v) > kStir * kStir) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
     if (d <= 0) {
         if (t.held >= 0 || t.was != 0 || drawn(p)) t.held = -1, t.was = 0, t.rub = to(0), list()[i] = t;
         return;
     }
+    if (fa) InterlockedAdd(G.sums[13 * t.a + 12], int(min(Sa / kRate, 2.1e9 / max(G.among[t.a], 1))));
+    if (fb) InterlockedAdd(G.sums[13 * t.b + 12], int(min(Sb / kRate, 2.1e9 / max(G.among[t.b], 1))));
     if (P.last != 0 && depth > .2) InterlockedMax(G.count[DEEP], asuint(depth));
     if (P.last != 0) InterlockedAdd(G.count[NEAR], 1u);
     // A knock: from when they part it pushes by that part of what it did as they met which leaves the stuff's share of the speed, however
     // many places meet at once and wherever they lie. What lies on something loses all it can, as does what is put down.
-    if (t.held < 0) {
+    const bool fresh = t.held < 0;
+    if (fresh) {
         const float knocks = saturate((-vn - .05) / .2), e = max(ba.bounce, bb.bounce) * knocks;
         t.held = knocks > 0 && t.over <= 0 ? 0 : 1, t.back = 2 + max(e * e, .004), t.rub = to(0);
     }
     t.held = min(t.held + h / kSettle, 1);
-    const float lies = t.held * t.held, S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length
+    const float lies = t.held * t.held, S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = fresh ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
     float f = base * r * kGive * (soft - 1), loses = lies;
     if (t.back >= 2) {  // they turn round once it has taken their speed, which may be within the step
         const float turns = vn < 0 ? -vn / (f * (ya + yb) * h) : 0;
