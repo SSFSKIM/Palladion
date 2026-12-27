@@ -2141,6 +2141,12 @@ class PresenceMixin:
                 f"this scene reads {name}, which another scene added: a node is drawn and read by the one scene "
                 "whose tree holds it. Read a copy made for this scene in its place: make `mob_copy = mob.copy()` "
                 f"before the timeline and read `mob_copy` (mob being {name})", *n.site[:2])
+        # Keeping geometry off stage does not hand its figure over or bring the rig's inputs.
+        if any(isinstance(x, rigs.Rig) and "_figure" in vars(x) for x in _subtree(top)):
+            raise ReadRefused(
+                "MANIM_FORM_UNSUPPORTED",
+                f"this scene reads {name} of a figure it never added. To read its solved frame, add the figure "
+                "to the scene (`scene.add(figure)`); hide it if only its motion should show", *n.site[:2])
         self.__dict__.setdefault("_following", []).append((n, top))
         kept.add(id(top))
         self.core.root.add(top)

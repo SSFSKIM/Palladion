@@ -34,7 +34,7 @@ from palladion.three_d.coloring import SpaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
-from . import arms, grasp, lamps, made, record, skin, usual
+from . import arms, drives, grasp, lamps, made, record, skin, usual
 from . import turns as T
 from .figure import OVERLAP, STAYS_IN, WITHIN, Gazes, _rolled, breathes, calmed, darting, darts, not_wide, shifts, speaks, spoken, startled, sways, turned, went
 from .figure import Figure as Plain
@@ -202,12 +202,13 @@ class Figure(Hands, Posable, SpaceHandle):
 
     _BY_WHO_HAS = (*Hands._BY_WHO_HAS, "gives")
     _ACTS = {"overlap": OVERLAP, "push": 0.0, "within": WITHIN, "blinks": ()}
-    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_swings", "_lines", "_tracks", "_steps", "_looking")
+    _KEPT = (*Posable._KEPT, "alive", "blinking", "eye_light", "_parts", "_drives", "_swings", "_lines", "_tracks", "_steps", "_looking")
 
     def __init__(self, name: str, *, alive: float = 1.0, blinking: float = 1.0, eye_light: float = 1.0, levels: int | None = None, loose=None, key: str | None = None):
         F = self.plain = name if isinstance(name, Plain) else Plain(name)
         self._speaks(F._controls)
         self._parts: dict[str, Part] = {}
+        self._drives = {}
         self._off = ()  # what its hands go round (`keep_off`)
         self._when = self._then = None  # when the act that is being worked out is played, and where the figure stands at the second that is asked for (`_as_at`)
         self._out_to = {}
@@ -376,6 +377,21 @@ class Figure(Hands, Posable, SpaceHandle):
     def _placed_members(self) -> list:
         return [*super()._placed_members(), *self.__dict__.get("_parts", {}).values()]
 
+    def _held_with(self) -> list:
+        # A drawing can keep the performance live without the figure being on stage.
+        return [*super()._held_with(), *self._drives.values()]
+
+    def _copied_late(self, new: Figure, memo: dict) -> None:
+        # The shadow owns a rig node, but the part expressions still name the original's.
+        # Make both names designate the same rig when the copy's reads are rebound.
+        memo[id(self.rig)] = new.rig
+        super()._copied_late(new, memo)
+        # Parts are declared in rig order. Those added since the shadow was taken
+        # were copied with the handles above, not with the shadow's node tree.
+        for part in new._parts.values():
+            if part.node.parent is None:
+                new.node.add(part.node)
+
     def _copied(self) -> None:
         super()._copied()
         self._walks = []  # those that are made and not played are the original's
@@ -385,6 +401,8 @@ class Figure(Hands, Posable, SpaceHandle):
             # What is in its hands is one thing, and the original's.
             self._said = {c: v for c, v in self._said.items() if c[0] != "holds"}
             holding._FIGURES.add(self)
+        for drive in self._drives.values():
+            drive.node.figure = self
         for p in self._parts.values():
             p._parents[id(self)] = weakref.ref(self)
         self._unsettled = True
@@ -395,6 +413,15 @@ class Figure(Hands, Posable, SpaceHandle):
         if not isinstance(name, str):
             return super().__getitem__(name)
         return self._itself._part(name)
+
+    def control(self, name: str, shape: str | None = None) -> X.Expr:
+        """A live number for a drawing: `actor.control("blink")`, `actor.control("left eye", "narrow")`,
+        `crane.control("swing")`. Read a named scalar or one part's shape weight, even before playing an act.
+
+        This is the drive, not the final deformation. Blink includes closure from a gaze change; read
+        "eyeBlinkLeft" separately for an individual wink. For the solved pose use `P.frame_of(actor["head"])`.
+        """
+        return drives.control(self._itself, name, shape)
 
     def _looked_at(self) -> Part:
         """What of it others look at, and reach for, who are told to with nothing more said."""
@@ -1967,6 +1994,7 @@ class Figure(Hands, Posable, SpaceHandle):
         told |= {("walk", n): v.node.read("value", 0) for n, v in self._steps.items()}
         # The program knows a goal by its number, so that one made for a scene serves wherever its goals are.
         told |= self._swung()
+        drives.give(self, told)
         over = {g: _numbered_as(g) for g in goals}
         names = {id(o.at): f"{'point' if o.point else 'goal'} {i}" for i, o in enumerate(over.values())}
         inputs = {_with(c, over): X.lift(v) for c, v in told.items()} | {("place", (over[g], i)): X.lift(v) for g, p in goals.items() for i, v in enumerate(p)} | {("place", (over[g], *k)): X.lift(v) for g in goals if g in goes_along for k, v in self._in_others(g).items()}

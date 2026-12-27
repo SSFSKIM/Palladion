@@ -211,6 +211,22 @@ class Figure:
         return self.stands
 
     # -- from words to the rig -----------------------------------------------------------
+    def _drive_numbers(self, values, steps, looks=True, full=lambda v: v):
+        """Contributions to the named numbers themselves, before the rig aims eyes and mixes shapes.
+        Used on both the rig's arrays and a drawing's scalar expressions."""
+        for (part, k), v in steps.items():
+            if part == "word":
+                key = ("face", ("number", k))
+                values[key] = values.get(key, 0.0) + v
+        if looks and self.sees:
+            if ("gaze", "down") in values:
+                b = ("face", ("number", "blink"))
+                values[b] = np.maximum(full(values.get(b, 0.0)), values["gaze", "down"])
+            for k in "xy":  # a walk may look back at where it is to sit
+                if ("eyes", k) in steps:
+                    key = ("face", ("number", f"look {k}"))
+                    values[key] = values.get(key, 0.0) + steps["eyes", k]
+
     def said(self, values: Mapping, n: int, looks: bool = True, goes: bool = True, settled: dict | None = None, hung: dict | None = None, feet: dict | None = None) -> dict:
         """What the rig's own controls are told: `values` a number or an array for each control of a pose, over how the figure stands. Those that
         an act adds: how much of the eyes' way and of the head's each thing looked at has, `("gaze", ("eyes", goal))` and `("gaze", ("head",
@@ -229,12 +245,10 @@ class Figure:
                 add(out, [(f"{name}|{dict(shift='location', turn='rotation_euler', scale='scale')[what[0]]}", what[1], 1.0)], full(v) - (what[0] == "scale"), n)
         seat, sits = self._seated(values, n)
         steps = {w: full(v) for (name, w), v in values.items() if name == "walk"}
-        for (part, k), v in steps.items():  # wheels, chains and words that a way of getting along moves (`going.py`)
+        for (part, k), v in steps.items():  # wheels and chains that a way of getting along moves (`going.py`)
             if part == "bone":
                 bone, _, axis = k.rpartition("|")
                 add(out, [(f"{bone}|rotation_euler", "xyz".index(axis), 1.0)], v, n)
-            elif part == "word":
-                values["face", ("number", k)] = values.get(("face", ("number", k)), 0.0) + v
         bows, sinks = 0.0, 0.0
         if ("hips", ("bows",)) in values:
             bows, sinks = full(values["hips", ("bows",)]), full(values.get(("hips", ("sinks",)), 0.0))
@@ -287,14 +301,9 @@ class Figure:
             head = head - .7 * np.stack([leans[:, 2], -leans[:, 0], -leans[:, 1]], 1)
         if looks:
             head = self._follows(out, head, values, n, seen, came)
-            if ("gaze", "down") in values:
-                b = ("face", ("number", "blink"))
-                values[b] = np.maximum(full(values.get(b, 0.0)), values["gaze", "down"])
+        self._drive_numbers(values, steps, looks, full)
         self._head(out, head, n)
         if looks:
-            for k in "xy":  # a walk may look back at where it is to sit
-                if ("eyes", k) in steps:
-                    values["face", ("number", f"look {k}")] = values.get(("face", ("number", f"look {k}")), 0.0) + steps["eyes", k]
             for k, v in self._look(out, values, n).items():
                 values["face", ("number", k)] = values.get(("face", ("number", k)), 0.0) + v
         for name, v in face_of(values, self._controls).items():
