@@ -181,7 +181,7 @@ static const float kLast = 20.0, kSharp[kSteps] = { 1.5, 2.5, 4.0, 7.0, 12.0, kL
 static const float kHopeless = .8;  // none is trusted that misses half as much
 static const float kBend = .05;  // against a curve that a line would do for
 
-static const uint kSets = 1u, kSetsRare = 4u;
+static const uint kSetsRare = 4u;
 static const float kSays = 4.0;  // how near the outline's sum is to 0 for a ray that says where it runs
 
 // Where a knot's rays are looked for: `row` x `row` places of a window about its pixel, `reach` pixels to each side.
@@ -313,7 +313,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             }
             continue;
         }
-        sets = both ? 1u : at0.same && 5u * min(shone, all - shone) < all ? kSetsRare : kSets;
+        sets = at0.same && 5u * min(shone, all - shone) < all ? kSetsRare : 1u;
         float less = max(float(min(shone, all - shone)) / float(all), .1);  // of few, what an outline misses is little light, which csLess mends
         bool hopeless = false;
         for (uint step = 0; step <= kSteps && !hopeless; ++step) {  // the first is a plain fit to -1 and 1
@@ -321,14 +321,10 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             [ForceUnroll] for (uint c = 0; c < kSums; ++c) a[c] = 0.0;
             float w[kTerms];
             [ForceUnroll] for (uint c = 0; c < kTerms; ++c) w[c] = fitted[c];
-            if (step == kBlunt) {
-                // From here on the outline is sharp, and a ray far from it that it is right of says nothing. So of those looked at, and of more
-                // that weren't yet, the others alone are kept.
-                uint kept = 0u, count = 0u, lit = 0u;
-                for (uint slot = 0u; slot < have; ++slot) {
-                    const Ray r = rayIn(at, slot);
-                    if (r.given && says(w, r, by)) keepRay(at, kept++, r);
-                }
+            if (step == kBlunt && sets > 1u) {
+                // Of the rays not looked at yet those near the outline alone say more of where it runs. The first ones all stay: without them the
+                // outline could grow another side where nothing holds against it.
+                uint kept = have, count = 0u, lit = 0u;
                 for (uint set = 1u; set < sets; ++set)
                     for (uint n = at; n < at0.all(); n += 64u) {
                         Ray r;
