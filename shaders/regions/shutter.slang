@@ -1052,9 +1052,9 @@ void linesPass(uint2 xy, float t, float light, float share, ViewRef r, float2 at
     }
 }
 // Among cards that are read as pictures the lines hide nothing of the light of those that lie before them: how much of the rest each picture of them hides, of
-// what it covers, where all that is seen is `all_` bright. False: no card is there.
-bool linesAmong(uint2 xy, LinedHere here, float all_, out float4 much) {
-    much = float4(1.0);
+// what it covers, where all that is seen is `all_` bright. And what those cards let through (`sent`). False: no card is there.
+bool linesAmong(uint2 xy, LinedHere here, float all_, out float4 much, out float4 sent) {
+    much = sent = float4(1.0);
 #ifndef BARE
     LinedRef* ref = linedRef();
     if ((ref->flags & LINED_CARDS) == 0u) return false;
@@ -1064,16 +1064,15 @@ bool linesAmong(uint2 xy, LinedHere here, float all_, out float4 much) {
     const uint2 pixel = xy - g.p->margin;
     const float away = awayOf(here), z = g.p->depth.x + ((ref->flags & LINED_PARALLEL) != 0u ? g.p->depth.y * away : g.p->depth.y / away);
     const uint until = cardRank(cards, 0u, z), behind = cardsBehind(cards, 0u, float2(xy), z);
-    float4 covers = float4(0.0), hides = float4(0.0);
+    float4 covers = float4(0.0), hides = float4(0.0), through = float4(0.0);
     const bool still = word.still() && !word.cut();
-    float before = 0.0;
+    float before = 0.0, left = 1.0;
     [loop] for (uint q = 0; q < LINE_PARTS; ++q) {
         const float t = (float(q) + 0.5) / float(LINE_PARTS);
         if (t < linesDuring.x - 0.13 || t > linesDuring.y + 0.13) continue;
         if (!still || q == 0u) {
             CardBits bits = CardBits(cards, pixel);
-            float left = 1.0;
-            before = 0.0;
+            before = 0.0, left = 1.0;
             [loop] while (left > 1.0 / 64.0 && bits.more()) {
                 const uint k = bits.next(), leans = cards->of[k].leans;
                 if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
@@ -1085,10 +1084,11 @@ bool linesAmong(uint2 xy, LinedHere here, float all_, out float4 much) {
         [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
             if ((ref->pictures >> which & 1u) == 0u) continue;
             const float cover = ref->light[LINE_PARTS * which + q].Load(int3(int2(pixel), 0)).a;
-            covers[which] += cover, hides[which] += cover * saturate(1.0 - before / max(all_, 1e-20));
+            covers[which] += cover, hides[which] += cover * saturate(1.0 - before / max(all_, 1e-20)), through[which] += cover * left;
         }
     }
-    [ForceUnroll] for (uint which = 0; which < kLined; ++which) much[which] = covers[which] > 0.0 ? hides[which] / covers[which] : 1.0;
+    [ForceUnroll] for (uint which = 0; which < kLined; ++which)
+        if (covers[which] > 0.0) much[which] = hides[which] / covers[which], sent[which] = through[which] / covers[which];
     return true;
 #else
     return false;
@@ -1101,8 +1101,8 @@ float linesOver(inout Parts p, float m, uint2 xy) {
     LinedHere here = linedAt(linedRef(), int2(xy - g.p->margin), linesDuring);
     if (!here.any) return 1.0;
     float own = -1.0;
-    float4 cards = float4(0.0);
-    const bool carded = linesAmong(xy, here, seenOf(p) / m, cards);
+    float4 cards = float4(1.0), sent = float4(1.0);
+    const bool carded = linesAmong(xy, here, seenOf(p) / m, cards, sent);
     [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
         if (here.of[which].area <= 0.0) continue;
         float much = 1.0;
@@ -1112,7 +1112,7 @@ float linesOver(inout Parts p, float m, uint2 xy) {
             if (own < 0.0) own = saturate(m * ownAt(g.views[0], float2(xy) + 0.5) / max(seenOf(p), 1e-20));
             much = 1.0 - here.behind[which] * own;
         }
-        here.of[which].cover = min(here.of[which].cover * much, 1.0);
+        here.of[which].cover = min(here.of[which].cover * much, 1.0), here.of[which].sent = sent[which];
     }
     float3 O = p.ow.xyz / m, S = p.s.xyz / m;
     float W = p.ow.w / m, C = p.s.w / m;

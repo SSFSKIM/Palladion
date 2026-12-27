@@ -366,6 +366,10 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
                     const float own = layerPart(uint2(on));
                     [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].cover *= 1.0 - lines.behind[which] * own;
                 }
+                if (cards) {
+                    const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, 1.0 / awayOf(lines)).w;
+                    [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].sent = sent;
+                }
                 const Light lined = lightAt(uint2(on), uint2(xy), true, VEIL ? min(gLight.level, 1.0) : gLight.level, lines);
                 const float4 whole = min(glowOf(lined.all, levelOf(lined.ink), 1.0 - lined.ink), 200.0);
                 still.add(at, max(whole - glow, 0.0), float2(0.0), float2(0.0), float3(0.0));

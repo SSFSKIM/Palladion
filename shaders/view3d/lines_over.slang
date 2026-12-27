@@ -25,7 +25,7 @@ uint lineSamples(inout LineSpot l, int2 p) {
     [ForceUnroll] for (uint s = 0; s < 4; ++s) those |= loadMS(gRes.opaqueDepth, p, int(s)) <= l.z ? 1u << s : 0u;
     if (those == 0u || those == 15u) return 15u;  // a thing that moves may hide it here and not where the line was looked for
     const float up = 4.0 / float(countbits(those));
-    l.light *= up, l.cover = min(l.cover * up, 1.0), l.area = min(l.area * up, 1.0);
+    l.light *= up, l.cover = l.takes = min(l.cover * up, 1.0), l.area = min(l.area * up, 1.0);
     return those;
 }
 // Over one sample's words.
