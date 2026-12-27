@@ -538,6 +538,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     const Input below = lit(under, first);
     // The first view, which is drawn whole, about a quarter into the shutter.
     seen = {{}, light, layered ? glass[0] : Input::absent(), over(ov.size() / 4), need, {}, {}, cards};
+    if (roots.swept && !cards.empty()) seen->sheets = roots.swept(b, cards, steps / 2);
     // The lines are in no view: they are laid by the picture's tiles, against what the views say stands there at each moment (view3d's lines_tiles.h, solids.h).
     std::vector<Input> drawn;
     if (!s3.lines.empty()) {
