@@ -131,7 +131,7 @@ class ShapesOnTheGpu : public ::testing::Test {
     register_kind(r), register_shapes(r), register_reader(r);
     const auto reg = r.freeze(&error);
     if (!reg) return fail(error);
-    const auto pipelines = graph::Pipelines::warm(*reg, *dev_, nullptr, &error);
+    const auto pipelines = graph::Pipelines::begin(*reg, *dev_, nullptr, &error, 0);
     if (!pipelines) return fail(error);
     auto p = graph::builtin_preset("master-1080p", *reg);
     if (!p) return fail("no preset");
