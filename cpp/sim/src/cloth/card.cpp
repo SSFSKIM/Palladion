@@ -1,6 +1,7 @@
 #include "card.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -35,6 +36,26 @@ std::shared_ptr<gpu::ResidentRange> resident(gpu::Device& device, const std::vec
   std::memcpy(staged->bytes().data(), bytes.data(), bytes.size());
   if (!staged->commit()) throw std::runtime_error(what + " could not be brought to the card: " + staged->refusal());
   return range;
+}
+
+void Pipelines::all() {
+  const bool each = std::getenv("PLD_SIM_EACH") != nullptr;  // as Card has it
+  std::atomic<std::size_t> next = 0;
+  const auto work = [&] {
+    for (std::size_t i; (i = next++) < asked_.size();) {
+      const auto from = std::chrono::steady_clock::now();
+      const Asked& a = asked_[i];
+      *a.into = device_.computePipeline({a.module, a.entry, std::string("sim.") + a.entry});
+      if (each) std::fprintf(stderr, "sim.%s: made in %.2f s\n", a.entry, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+    }
+  };
+  std::vector<std::thread> beside;
+  for (std::size_t n = std::min<std::size_t>({std::max(1u, std::thread::hardware_concurrency()), 16, asked_.size()}); n > 1; --n) beside.emplace_back(work);
+  work();
+  for (std::thread& t : beside) t.join();
+  for (const Asked& a : asked_)
+    if (!*a.into) throw std::runtime_error("the card made no pipeline of the kernel " + std::string(a.entry) + " (" + whose_ + ")");
+  asked_.clear();
 }
 
 Card::Card(gpu::Device& device, Sizes sizes, std::shared_ptr<gpu::ResidentRange> constant) : device_(device), sizes_(sizes), constant_(std::move(constant)) { admit(); }

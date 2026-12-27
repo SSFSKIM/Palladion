@@ -118,13 +118,13 @@ struct Kernels {
   std::shared_ptr<gpu::Pipeline> flow, means, born, carry, pack;
 };
 Kernels kernels_on(gpu::Device& d) {
-  const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
-    auto p = d.computePipeline({std::move(m), entry, std::string("sim.") + entry});
-    if (!p) throw std::runtime_error(std::string("the card made no pipeline of the smoke's kernel ") + entry);
-    return p;
-  };
   using namespace shaders;
-  return {make(gas_flow(), "gasFlow"), make(gas_flow(), "gasMeans"), make(gas_flow(), "gasBorn"), make(gas_stuff(), "gasCarry"), make(gas_stuff(), "gasPack")};
+  Kernels k;
+  Pipelines make(d, "smoke");
+  make(k.flow, gas_flow(), "gasFlow"), make(k.means, gas_flow(), "gasMeans"), make(k.born, gas_flow(), "gasBorn");
+  make(k.carry, gas_stuff(), "gasCarry"), make(k.pack, gas_stuff(), "gasPack");
+  make.all();
+  return k;
 }
 
 struct Kept {  // a state's head; then of each brick its key and what is said of it, the flows' moments, the stuff

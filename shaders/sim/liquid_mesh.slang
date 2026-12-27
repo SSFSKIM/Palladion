@@ -178,14 +178,14 @@ void lqPoints(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
         float len = length(way);
         if (behind && len > 1e-6) way *= 2 * e / len, len = 2 * e;
         float g = 0;
-        for (int i = 0; i < 24 && g < len; i++) {
+        [loop] for (int i = 0; i < 24 && g < len; i++) {
             const float d = wallFar(mask, G.steps, from + way * (g / len));
             if (d < 1e-3 * G.h) { wall = true, y = from + way * (g / len); break; }
             g += d;
         }
     }
     if (!open && !wall) open = true;
-    for (int turn = 0; turn < 4; turn++) {
+    [loop] for (int turn = 0; turn < 4; turn++) {
         if (wall) y += wayOut(mask, G.steps, y) * (-hair() - wallFar(mask, G.steps, y));
         if (open) {
             float3 s;
@@ -198,11 +198,8 @@ void lqPoints(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
     if (open) {
         const float k = .9 * e;
         const float3 z = low + clamp((y - low) / e, .01, .99) * e;
-        for (int a = 0; a < 3; a++) {
-            float3 o = 0;
-            o[a] = k;
-            n[a] = at(0, 5, z + o, mask, G.steps, 3 * G.h) - at(0, 5, z - o, mask, G.steps, 3 * G.h);
-        }
+        n = 0;
+        [loop] for (int i = 0; i < 6; i++) n += apart(i) * at(0, 5, z + k * apart(i), mask, G.steps, 3 * G.h);
     } else n = -wayOut(mask, G.steps, y);
     const float len = length(n);
     n = len > 1e-9 ? n / len : float3(0, 0, 1);

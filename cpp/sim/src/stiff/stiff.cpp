@@ -351,15 +351,17 @@ struct Kernels {
   std::shared_ptr<gpu::Pipeline> begin, widen, pairs, args, find, remember, recall, touch, move, end, back, stay, hold, hold_begin, hold_back, hold_stay;
 };
 Kernels kernels_on(gpu::Device& d) {
-  const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
-    auto p = d.computePipeline({std::move(m), entry, std::string("sim.") + entry});
-    if (!p) throw std::runtime_error(std::string("the card made no pipeline of the stiff bodies' kernel ") + entry);
-    return p;
-  };
   using namespace shaders;
-  return {make(stiff_move(), "stiffBegin"), make(stiff_move(), "stiffWiden"), make(stiff_touch(), "stiffPairs"), make(stiff_touch(), "stiffArgs"), make(stiff_touch(), "stiffFind"), make(stiff_touch(), "stiffRemember"), make(stiff_touch(), "stiffRecall"),
-          make(stiff_touch(), "stiffTouch"), make(stiff_move(), "stiffMove"), make(stiff_move(), "stiffEnd"), make(stiff_move(), "stiffBack"), make(stiff_move(), "stiffStay"),
-          make(stiff_hold(), "stiffHold"), make(stiff_hold(), "stiffHoldBegin"), make(stiff_hold(), "stiffHoldBack"), make(stiff_hold(), "stiffHoldStay")};
+  Kernels k;
+  Pipelines make(d, "stiff bodies");
+  make(k.begin, stiff_move(), "stiffBegin"), make(k.widen, stiff_move(), "stiffWiden");
+  make(k.pairs, stiff_touch(), "stiffPairs"), make(k.args, stiff_touch(), "stiffArgs"), make(k.find, stiff_touch(), "stiffFind");
+  make(k.remember, stiff_touch(), "stiffRemember"), make(k.recall, stiff_touch(), "stiffRecall"), make(k.touch, stiff_touch(), "stiffTouch");
+  make(k.move, stiff_move(), "stiffMove"), make(k.end, stiff_move(), "stiffEnd"), make(k.back, stiff_move(), "stiffBack"), make(k.stay, stiff_move(), "stiffStay");
+  make(k.hold, stiff_hold(), "stiffHold"), make(k.hold_begin, stiff_hold(), "stiffHoldBegin"), make(k.hold_back, stiff_hold(), "stiffHoldBack");
+  make(k.hold_stay, stiff_hold(), "stiffHoldStay");
+  make.all();
+  return k;
 }
 
 struct Course {

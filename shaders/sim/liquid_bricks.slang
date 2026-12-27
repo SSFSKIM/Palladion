@@ -192,25 +192,19 @@ void lqLinks(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const int3 n = g == 3 ? place(b) * 8 + un8(i) : place(b) * 4 + un4(i);
     uint how = 7;
     if (b.near != 0) {
-        float3 x = placeOf(g, n);
-        const float d = wallFar(b.near, P.a, x), least = .02 * G.h;
-        if (d < 1.8 * G.h) {
-            how = NEAR;
-            if (d < least) {
-                x += wayOut(b.near, P.a, x) * (least - d);
-                how |= d < -1.5 * G.h || wallFar(b.near, P.a, x) < 0 ? ALL_WALL : IN_WALL;
-            }
+        float3 x = 0;
+        [loop] for (int a = -1; a < 3 && (how & ALL_WALL) == 0; a++) {
+            int3 one = 0;
+            if (a >= 0) one[a] = 1;
+            float d;
+            const float3 y = outside(b.near, P.a, placeOf(g, n + one), d);
+            if (a < 0) {
+                x = y;
+                if (d < 1.8 * G.h) how = NEAR;
+                if (d < .02 * G.h) how |= d < -1.5 * G.h || wallFar(b.near, P.a, x) < 0 ? ALL_WALL : IN_WALL;
+            } else if (d >= -1.5 * G.h && !parted(b.near, P.a, x, y)) how |= 1u << a;
+            else how &= ~(1u << a);
         }
-        if ((how & ALL_WALL) == 0)
-            for (int a = 0; a < 3; a++) {
-                int3 one = 0;
-                one[a] = 1;
-                const float3 y = placeOf(g, n + one);
-                const float e = wallFar(b.near, P.a, y);
-                if (e < -1.5 * G.h) { how &= ~(1u << a); continue; }
-                if (!parted(b.near, P.a, x, e < least ? outside(b.near, P.a, y) : y)) how |= 1u << a;
-                else how &= ~(1u << a);
-            }
     }
     const uint k = indexOf(g, slot, n);
     if (g < 3) G.faces[k] = how; else if (g == 3) fars(0)[k] = how; else G.cells[k] = how;
@@ -233,23 +227,25 @@ void lqOpen(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         if (d < 1.3 * G.h) {
             int3 one = 0;
             one[c] = 1;
-            const float3 lo = placeOf(4, n - one), hi = placeOf(4, n);
-            const float dl = wallFar(b.near, P.a, lo), dh = wallFar(b.near, P.a, hi);
             open = 0;
-            if (dl > -1.5 * G.h && dh > -1.5 * G.h) {
-                const float3 sl = outside(b.near, P.a, lo), sh = outside(b.near, P.a, hi);
-                const int m = 3;
-                for (int i = 0; i < m * m; i++) {
-                    float3 y = x;
-                    y[(c + 1) % 3] += ((i % m + .5) / m - .5) * G.h, y[(c + 2) % 3] += ((i / m + .5) / m - .5) * G.h;
-                    const float e = wallFar(b.near, P.a, y), part = saturate(.5 + e * m / G.h);
-                    if (part <= 0) continue;
-                    if (e < .02 * G.h) y = outside(b.near, P.a, y);
-                    if (!parted(b.near, P.a, sl, y) && !parted(b.near, P.a, y, sh)) open += part;
-                }
-                open /= m * m;
-                if (open < .02) open = 0;
+            // What the two cells stand for, and nine places of the face: those that neither is parted from.
+            const int m = 3;
+            float3 side[2];
+            bool all2 = true;
+            [loop] for (int i = -2; i < m * m && all2; i++) {
+                float3 y = x;
+                if (i < 0) y = placeOf(4, n - (i == -2 ? one : 0));
+                else y[(c + 1) % 3] += ((i % m + .5) / m - .5) * G.h, y[(c + 2) % 3] += ((i / m + .5) / m - .5) * G.h;
+                float e;
+                y = outside(b.near, P.a, y, e);
+                if (i < 0) { side[i + 2] = y, all2 = e > -1.5 * G.h; continue; }
+                const float part = saturate(.5 + e * m / G.h);
+                bool sees = part > 0;
+                [loop] for (int j = 0; j < 2 && sees; j++) sees = !parted(b.near, P.a, j == 0 ? side[0] : y, j == 0 ? y : side[1]);
+                if (sees) open += part;
             }
+            open /= m * m;
+            if (open < .02) open = 0;
         }
     }
     G.open[k] = open, G.wall[k] = goes;

@@ -179,27 +179,24 @@ struct Kernels {
   Pipe lone, shape, count, points, sides, drops;                                                     // mesh
 };
 Kernels kernels_on(gpu::Device& d) {
-  const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
-    const auto from = std::chrono::steady_clock::now();
-    auto p = d.computePipeline({std::move(m), entry, std::string("sim.") + entry});
-    static const bool each = std::getenv("PLD_SIM_EACH") != nullptr;  // as card.h has it
-    if (each) std::fprintf(stderr, "sim.%s: made in %.2f s\n", entry, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
-    if (!p) throw std::runtime_error(std::string("the card made no pipeline of the liquid's kernel ") + entry);
-    return p;
-  };
   using namespace shaders;
   Kernels k;
-  k.mark = make(liquid_bricks(), "lqMark"), k.mark_up = make(liquid_bricks(), "lqMarkUp"), k.sum_blocks = make(liquid_bricks(), "lqSumBlocks"), k.sum_tops = make(liquid_bricks(), "lqSumTops");
-  k.slots = make(liquid_bricks(), "lqSlots"), k.beside = make(liquid_bricks(), "lqBeside"), k.tally = make(liquid_bricks(), "lqTally"), k.cells = make(liquid_bricks(), "lqCells");
-  k.place = make(liquid_bricks(), "lqPlace"), k.solid = make(liquid_bricks(), "lqSolid"), k.links = make(liquid_bricks(), "lqLinks"), k.open = make(liquid_bricks(), "lqOpen");
-  k.to_faces = make(liquid_flow(), "lqToFaces"), k.faces = make(liquid_flow(), "lqFaces"), k.own = make(liquid_flow(), "lqOwn"), k.film = make(liquid_flow(), "lqFilm"), k.full = make(liquid_flow(), "lqFull"), k.ask = make(liquid_flow(), "lqAsk"), k.rows = make(liquid_flow(), "lqRows"), k.project = make(liquid_flow(), "lqProject");
-  k.spread = make(liquid_flow(), "lqSpread"), k.along = make(liquid_flow(), "lqAlong"), k.move = make(liquid_flow(), "lqMove"), k.apart = make(liquid_flow(), "lqApart");
-  k.coarse = make(liquid_solve(), "lqCoarse"), k.smooth = make(liquid_solve(), "lqSmooth"), k.down = make(liquid_solve(), "lqDown"), k.up = make(liquid_solve(), "lqUp"), k.bottom = make(liquid_solve(), "lqBottom");
-  k.vectors = make(liquid_solve(), "lqVectors"), k.all = make(liquid_solve(), "lqAll"), k.drag = make(liquid_drag(), "lqDrag");
-  k.carry = make(liquid_skin(), "lqCarry"), k.free = make(liquid_skin(), "lqFree"), k.mend = make(liquid_skin(), "lqMend"), k.take = make(liquid_skin(), "lqTake"), k.said = make(liquid_skin(), "lqSaid");
-  k.give = make(liquid_skin(), "lqGive"), k.into = make(liquid_skin(), "lqInto"), k.distance = make(liquid_skin(), "lqDistance");
-  k.lone = make(liquid_mesh(), "lqLone"), k.shape = make(liquid_mesh(), "lqShape"), k.count = make(liquid_mesh(), "lqCount"), k.points = make(liquid_mesh(), "lqPoints");
-  k.sides = make(liquid_mesh(), "lqSides"), k.drops = make(liquid_mesh(), "lqDrops");
+  Pipelines make(d, "liquid");
+  make(k.mark, liquid_bricks(), "lqMark"), make(k.mark_up, liquid_bricks(), "lqMarkUp"), make(k.sum_blocks, liquid_bricks(), "lqSumBlocks");
+  make(k.sum_tops, liquid_bricks(), "lqSumTops"), make(k.slots, liquid_bricks(), "lqSlots"), make(k.beside, liquid_bricks(), "lqBeside");
+  make(k.tally, liquid_bricks(), "lqTally"), make(k.cells, liquid_bricks(), "lqCells"), make(k.place, liquid_bricks(), "lqPlace");
+  make(k.solid, liquid_bricks(), "lqSolid"), make(k.links, liquid_bricks(), "lqLinks"), make(k.open, liquid_bricks(), "lqOpen");
+  make(k.to_faces, liquid_flow(), "lqToFaces"), make(k.faces, liquid_flow(), "lqFaces"), make(k.own, liquid_flow(), "lqOwn"), make(k.film, liquid_flow(), "lqFilm");
+  make(k.full, liquid_flow(), "lqFull"), make(k.ask, liquid_flow(), "lqAsk"), make(k.rows, liquid_flow(), "lqRows"), make(k.project, liquid_flow(), "lqProject");
+  make(k.spread, liquid_flow(), "lqSpread"), make(k.along, liquid_flow(), "lqAlong"), make(k.move, liquid_flow(), "lqMove"), make(k.apart, liquid_flow(), "lqApart");
+  make(k.coarse, liquid_solve(), "lqCoarse"), make(k.smooth, liquid_solve(), "lqSmooth"), make(k.down, liquid_solve(), "lqDown"), make(k.up, liquid_solve(), "lqUp");
+  make(k.bottom, liquid_solve(), "lqBottom"), make(k.vectors, liquid_solve(), "lqVectors"), make(k.all, liquid_solve(), "lqAll");
+  make(k.drag, liquid_drag(), "lqDrag");
+  make(k.carry, liquid_skin(), "lqCarry"), make(k.free, liquid_skin(), "lqFree"), make(k.mend, liquid_skin(), "lqMend"), make(k.take, liquid_skin(), "lqTake");
+  make(k.said, liquid_skin(), "lqSaid"), make(k.give, liquid_skin(), "lqGive"), make(k.into, liquid_skin(), "lqInto"), make(k.distance, liquid_skin(), "lqDistance");
+  make(k.lone, liquid_mesh(), "lqLone"), make(k.shape, liquid_mesh(), "lqShape"), make(k.count, liquid_mesh(), "lqCount"), make(k.points, liquid_mesh(), "lqPoints");
+  make(k.sides, liquid_mesh(), "lqSides"), make(k.drops, liquid_mesh(), "lqDrops");
+  make.all();
   return k;
 }
 

@@ -136,10 +136,11 @@ float wallFar(uint mask, uint when, float3 x, out uint which) {
     return d;
 }
 float wallFar(uint mask, uint when, float3 x) { uint k; return mask == 0 ? 1e6 : wallFar(mask, when, x, k); }
+// What asks for it several times does so in one place of its code, in a loop: a driver takes it in anew at each, and many shapes are much code.
+float3 apart(int i) { float3 e = 0; e[i >> 1] = (i & 1) != 0 ? -1 : 1; return e; }  // of six, one each way along each axis
 float3 wayOut(uint mask, uint when, float3 x) {
-    const float e = .02 * G.h;
-    const float3 g = float3(wallFar(mask, when, x + float3(e, 0, 0)) - wallFar(mask, when, x - float3(e, 0, 0)), wallFar(mask, when, x + float3(0, e, 0)) - wallFar(mask, when, x - float3(0, e, 0)),
-                            wallFar(mask, when, x + float3(0, 0, e)) - wallFar(mask, when, x - float3(0, 0, e)));
+    float3 g = 0;
+    [loop] for (int i = 0; i < 6; i++) g += apart(i) * wallFar(mask, when, x + .02 * G.h * apart(i));
     const float l = length(g);
     return l > 1e-12 ? g / l : float3(0, 0, 1);
 }
@@ -148,19 +149,30 @@ bool parted(uint mask, uint when, float3 a, float3 b) {
     const float l = length(b - a);
     if (mask == 0 || l < 1e-7) return false;
     float s = 0;
-    for (int i = 0; i < 40 && s < l; i++) {
-        const float d = wallFar(mask, when, a + (b - a) * (s / l));
+    [loop] for (int i = 0;; i++) {
+        const bool last = i == 40 || s >= l;
+        const float d = wallFar(mask, when, last ? b : a + (b - a) * (s / l));
         if (d < 0) return true;
-        if (d > l - s) return false;
+        if (last || d > l - s) return false;
         s += max(d, .1 * G.h);
     }
-    return wallFar(mask, when, b) < 0;
+    return false;
 }
-float3 outside(uint mask, uint when, float3 x) {
+/// A place, or where it lies in a wall the nearest outside; `d`: how far from the wall it was.
+float3 outside(uint mask, uint when, float3 x, out float d) {
+    d = 1e6;
     if (mask == 0) return x;
-    const float d = wallFar(mask, when, x), least = .02 * G.h;
-    return d < least ? x + wayOut(mask, when, x) * (least - d) : x;
+    const float least = .02 * G.h;
+    float3 g = 0;
+    [loop] for (int i = -1; i < 6; i++) {
+        const float3 e = i < 0 ? 0 : apart(i);
+        const float to_ = wallFar(mask, when, x + least * e);
+        if (i >= 0) g += e * to_; else if ((d = to_) >= least) return x;
+    }
+    const float l = length(g);
+    return x + (l > 1e-12 ? g / l : float3(0, 0, 1)) * (least - d);
 }
+float3 outside(uint mask, uint when, float3 x) { float d; return outside(mask, when, x, d); }
 
 // ---- Grids: 0, 1, 2 the faces across x, y, z; 3 the surface's places; 4 the cells; 5 the surface's places once more, for `work` -------------------------------------------
 // Of `links`: bits 0 to 2, that no wall is between this place and the next along x, y, z; 3, that it lies in a wall and stands outside of it;
@@ -199,16 +211,19 @@ Eight about(uint o, uint g, float3 x, uint mask, uint when) {
     }
     if (!walls || mask == 0 || e.seen == 0) return e;
     // One of them that it sees, the nearest first, and then what hangs together with that.
-    const float3 from = outside(mask, when, x);
+    float3 from = x;
     uint left = e.seen, got = 0;
-    for (int turn = 0; turn < 8 && left != 0 && got == 0; turn++) {
+    [loop] for (int turn = -1; turn < 8 && left != 0 && got == 0; turn++) {
         int most = 0;
-        float w = -1;
-        for (int i = 0; i < 8; i++) if ((left >> i & 1) != 0 && e.w[i] > w) w = e.w[i], most = i;
-        left &= ~(1u << most);
-        float3 y = placeOf(g, e.n0 + corner(most));
-        if ((how[most] & IN_WALL) != 0) y = outside(mask, when, y);
-        if (!parted(mask, when, from, y)) got = 1u << most;
+        float3 y = x;
+        if (turn >= 0) {
+            float w = -1;
+            for (int i = 0; i < 8; i++) if ((left >> i & 1) != 0 && e.w[i] > w) w = e.w[i], most = i;
+            left &= ~(1u << most);
+            y = placeOf(g, e.n0 + corner(most));
+        }
+        if (turn < 0 || (how[most] & IN_WALL) != 0) y = outside(mask, when, y);
+        if (turn < 0) from = y; else if (!parted(mask, when, from, y)) got = 1u << most;
     }
     for (int turn = 0; turn < 3; turn++)
         for (int i = 0; i < 8; i++)
@@ -276,8 +291,8 @@ bool openAt(uint o, uint g, float3 x, out float v) {
 float3 speedAt(uint o, float3 x, uint mask) {
     float3 v = 0;
     bool open = mask == 0;
-    for (uint g = 0; g < 3 && open; g++) open = openAt(o, g, x, v[g]);
-    if (!open) for (uint g = 0; g < 3; g++) v[g] = at(o, g, x, mask, 0, 0);
+    [loop] for (uint g = 0; g < 3 && open; g++) open = openAt(o, g, x, v[g]);
+    if (!open) [loop] for (uint g = 0; g < 3; g++) v[g] = at(o, g, x, mask, 0, 0);
     return v;
 }
 /// The shapes that come near a place: those of its brick, or where there is none of all.
@@ -297,44 +312,50 @@ float3 carried(uint mask, float3 x, uint from, uint into, float reach) {
 /// How far what lies at a place goes within `s` seconds by the grid's speeds, as they were at the step's part 0; its third order (Ralston's).
 float3 went(uint o, float3 x, float s, uint k, uint mask, float reach) {
     float3 v = 0, by = 0;
-    for (int i = 0; i < 3; i++) {
+    [loop] for (int i = 0; i < 3; i++) {
         v = speedAt(o, carried(mask, x + v * (s * (i == 2 ? .75 : .5)), k, 0, reach), mask);
         by += v * (float(i + 2) / 9);
     }
     return by * s;
 }
-/// From a place at one of the step's parts to where the liquid there goes in the next one, or came from (n = -1). No wall is crossed. Speeds are
-/// those of the step's beginning, in the half `o`; or `flies` it by its own.
-float3 stepped(uint o, float3 x, uint k, int n, uint mask, bool flies, float3 own, inout bool met) {
-    const float s = G.dt / float(max(G.steps, 1)), reach = 4 * G.h, skin = .02 * G.h;
+/// From a place at one of the step's parts, of `s` seconds, to where the liquid there goes in the next one, or came from (n = -1). No wall is crossed.
+/// Speeds are those of the step's beginning, in the half `o`; or `flies` it by its own.
+float3 stepped(uint o, float3 x, uint k, int n, float s, uint mask, bool flies, float3 own, inout bool met) {
+    const float reach = 4 * G.h, skin = .02 * G.h;
     const uint into = uint(int(k) + n);
     float3 by = own * s;
     if (!flies) by = went(o, x, n * s, k, mask, reach);
-    float3 end = x + by;
-    if (mask == 0 || wallFar(mask, into, end) > length(by) + G.h) return end;
-    float3 y = outside(mask, into, carried(mask, x, k, into, reach));
-    for (int turn = 0; turn < 3; turn++) {  // up to the wall, then along it
+    float3 end = x + by, y = x;
+    if (mask == 0) return end;
+    // Up to the wall, then along it: three times at most. How near it is is asked at one place: at the end of all, then on the way, then once more at the end.
+    const float near_ = length(by) + G.h;
+    [loop] for (int turn = -1; turn < 3; turn++) {
         const float3 way = end - y;
         const float l = length(way);
-        if (l < 1e-7) break;
-        float g = 0;
+        if (turn >= 0 && l < 1e-7) break;
+        float g = 0, d = 0;
         bool hit = false;
-        for (int i = 0; i < 48 && g < l; i++) {
-            const float d = wallFar(mask, into, y + way * (g / l));
+        [loop] for (int i = turn < 0 ? 48 : 0; i <= 48; i++) {
+            const bool last = i == 48 || g >= l;
+            d = wallFar(mask, into, last ? end : y + way * (g / l));
+            if (last) break;
             if (d < .5 * skin) { hit = true; break; }
             g += max(d, .02 * G.h);
         }
-        if (!hit && wallFar(mask, into, end) >= .5 * skin) return end;
+        if (turn < 0) {
+            if (d > near_) return end;
+            y = outside(mask, into, carried(mask, x, k, into, reach));
+            continue;
+        }
+        if (!hit && d >= .5 * skin) return end;
         met = true;
-        float3 z = y + way * (clamp(g - .02 * G.h, 0, l) / l);
+        const float3 z = y + way * (clamp(g - .02 * G.h, 0, l) / l);
         const float3 up = wayOut(mask, into, z);
-        const float d = wallFar(mask, into, z);
-        if (d < skin) z += up * (skin - d);
-        float3 rest = end - z;
-        rest += up * max(0, -dot(rest, up));
-        y = z, end = z + rest;
+        y = outside(mask, into, z);
+        const float3 rest = end - y;
+        end = y + rest + up * max(0, -dot(rest, up));
     }
-    for (int i = 0; i < 2; i++) y = outside(mask, into, y);
+    [loop] for (int i = 0; i < 2; i++) y = outside(mask, into, y);
     return y;
 }
 
@@ -346,12 +367,8 @@ float3 gone(uint o, float3 x, int n, uint mask, bool flies, float3 own, inout bo
         const float d = wallFar(mask, when, x, k);
         if (d > (G.toSpeed + length(speedOf(k, when, x))) * G.dt + 2 * G.h) mask = 0;
     }
-    if (mask == 0) {
-        const float s = n * G.dt;
-        return x + (flies ? own * s : went(o, x, s, 0, 0, 0));
-    }
-    const uint parts = clamp(G.steps, 1, 32);
-    for (uint k = 0; k < parts; k++) x = stepped(o, x, n > 0 ? k : parts - k, n, mask, flies, own, met);
+    const uint parts = mask == 0 ? 1 : clamp(G.steps, 1, 32);
+    [loop] for (uint k = 0; k < parts; k++) x = stepped(o, x, n > 0 ? k : parts - k, n, G.dt / float(parts), mask, flies, own, met);
     return x;
 }
 

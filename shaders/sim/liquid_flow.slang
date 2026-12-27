@@ -23,7 +23,7 @@ void lqToFaces(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
         const float keep = P.a == 0 ? 1 - p.free : 1;
         if (keep <= 0) continue;
         const float3 x = of(p.x), v = of(p.v);
-        for (uint n = 0; n < (P.a == 0 ? 3 : 1); n++) {
+        [loop] for (uint n = 0; n < (P.a == 0 ? 3 : 1); n++) {
             const uint g = P.a == 0 ? n : 4;
             const float3 q = x / G.h - shiftOf(g), f = q - floor(q);
             const int3 n0 = int3(floor(q));
@@ -87,23 +87,28 @@ void lqOwn(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
 }
 
 /// How far the surface is, with what lies in a wall or behind one as if the surface met that wall in the angle in which the liquid wets it.
-float beyond(float3 y, float3 x, uint mask, uint when, float none) {
+/// `y`: a place, which it changes to the one that is asked; returned is how much deeper the first lies.
+float beyond(inout float3 y, float3 x, uint mask, uint when) {
     const float3 z = outside(mask, when, y);
-    if (!parted(mask, when, x, z)) return at(0, 3, z, mask, when, none) - length(y - z) * G.wets;
+    if (!parted(mask, when, x, z)) { const float d = length(y - z); y = z; return d; }
     const float3 up = wayOut(mask, when, x);
     const float deep = max(0, -dot(y - x, up));
-    return at(0, 3, y + up * deep, mask, when, none) - deep * G.wets;
+    y += up * deep;
+    return deep;
 }
 /// The surface's curvature, one by metres, positive for a ball of liquid.
 float bent(float3 x, uint mask, uint when) {
     const float e = G.h;
-    const float none = 3 * G.h;
     float v[19];
     static const int3 to_[19] = { int3(0), int3(1, 0, 0), int3(-1, 0, 0), int3(0, 1, 0), int3(0, -1, 0), int3(0, 0, 1), int3(0, 0, -1), int3(1, 1, 0), int3(1, -1, 0), int3(-1, 1, 0), int3(-1, -1, 0),
                                   int3(1, 0, 1), int3(1, 0, -1), int3(-1, 0, 1), int3(-1, 0, -1), int3(0, 1, 1), int3(0, 1, -1), int3(0, -1, 1), int3(0, -1, -1) };
-    const float3 from = outside(mask, when, x);
-    const bool alone = mask == 0 || wallFar(mask, when, x) > 1.5 * e;
-    for (int i = 0; i < 19; i++) v[i] = alone ? at(0, 3, x + e * float3(to_[i]), mask, when, none) : beyond(x + e * float3(to_[i]), from, mask, when, none);
+    float far;
+    const float3 from = outside(mask, when, x, far);
+    [loop] for (int i = 0; i < 19; i++) {
+        float3 y = x + e * float3(to_[i]);
+        const float deep = far > 1.5 * e ? 0 : beyond(y, from, mask, when);
+        v[i] = at(0, 3, y, mask, when, 3 * G.h) - deep * G.wets;
+    }
     const float3 g = float3(v[1] - v[2], v[3] - v[4], v[5] - v[6]) * .5, s = float3(v[1] + v[2], v[3] + v[4], v[5] + v[6]) - 2 * v[0];
     const float xy = .25 * (v[7] - v[8] - v[9] + v[10]), xz = .25 * (v[11] - v[12] - v[13] + v[14]), yz = .25 * (v[15] - v[16] - v[17] + v[18]), l = dot(g, g);
     const float k = (s.x * (g.y * g.y + g.z * g.z) + s.y * (g.x * g.x + g.z * g.z) + s.z * (g.x * g.x + g.y * g.y) - 2 * (xy * g.x * g.y + xz * g.x * g.z + yz * g.y * g.z)) / (l * sqrt(l) + 1e-20 * e);
@@ -209,7 +214,7 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     if (own < 0) {
         const Brick b = bricks(0)[slot];
         bool rim = own > -1.1 * G.h;
-        for (int s = 0; s < 6; s++) {
+        [loop] for (int s = 0; s < 6; s++) {
             const int a = s / 2, up = s & 1;
             int3 one = 0;
             one[a] = 1;
@@ -241,11 +246,12 @@ void lqRows(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
                 const float3 x = placeOf(4, place(b) * 4 + c);
                 const float3 from = (how & IN_WALL) != 0 ? outside(b.near, G.steps, x) : x;
                 full = 0;
-                for (int i = 0; i < 64; i++) {
+                [loop] for (int i = 0; i < 64; i++) {
                     const float3 e = (float3(un4(uint(i))) + .5) * .5 - 1;
                     const float3 y = x + e * G.h;
-                    const float d = wallFar(b.near, G.steps, y);
-                    if (d < -.25 * G.h || parted(b.near, G.steps, d < .02 * G.h ? outside(b.near, G.steps, y) : y, from)) continue;
+                    float d;
+                    const float3 z = outside(b.near, G.steps, y, d);
+                    if (d < -.25 * G.h || parted(b.near, G.steps, z, from)) continue;
                     full += (1 - abs(e.x)) * (1 - abs(e.y)) * (1 - abs(e.z)) * saturate(.5 + d / (.5 * G.h));
                 }
                 full /= 8;  // what the 64 shares come to
@@ -356,7 +362,7 @@ void lqMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     float3 v = of(p.v) - float3(0, 0, G.gravity * G.dt);
     const float fr = p.free;
     if (fr < 1)
-        for (uint g = 0; g < 3; g++) {
+        [loop] for (uint g = 0; g < 3; g++) {
             float3 s;
             const float u = mixed(about(0, g, x0, mask, 0), g, s, 0);
             v[g] = lerp(u, v[g], fr);
@@ -392,12 +398,13 @@ void lqApart(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     if (i >= G.particles) return;
     const float3 x = of(parts(0)[i].x);
     const uint mask = nearOf(0, x), w = G.steps;
-    float3 by = float3(at(0, 0, x, mask, w, 0), at(0, 1, x, mask, w, 0), at(0, 2, x, mask, w, 0));
+    float3 by;
+    [loop] for (uint g = 0; g < 3; g++) by[g] = at(0, g, x, mask, w, 0);
     const float l = length(by);
     if (l > .4 * G.h) by *= .4 * G.h / l;
     float3 y = x + by;
     if (mask != 0) {
-        for (int k = 0; k < 2; k++) y = outside(mask, w, y);
+        [loop] for (int k = 0; k < 2; k++) y = outside(mask, w, y);
         if (parted(mask, w, x, y)) y = x;
     }
     if (!(dot(y, y) < 1e10)) y = x;

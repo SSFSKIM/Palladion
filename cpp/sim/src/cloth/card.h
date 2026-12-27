@@ -11,6 +11,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -19,6 +20,25 @@ namespace palladion::sim {
 
 /// What never changes, on the card. Whoever has it retires it.
 std::shared_ptr<gpu::ResidentRange> resident(gpu::Device& device, const std::vector<std::uint8_t>& bytes, const std::string& what);
+
+/// A solver's kernels, made beside each other: the first time that a card sees a large one its driver takes seconds for it.
+class Pipelines {
+ public:
+  Pipelines(gpu::Device& device, std::string whose) : device_(device), whose_(std::move(whose)) {}
+  void operator()(std::shared_ptr<gpu::Pipeline>& into, std::shared_ptr<const gpu::ShaderModule> module, const char* entry) { asked_.push_back({&into, std::move(module), entry}); }
+  /// Makes all that were asked for, or throws.
+  void all();
+
+ private:
+  struct Asked {
+    std::shared_ptr<gpu::Pipeline>* into;
+    std::shared_ptr<const gpu::ShaderModule> module;
+    const char* entry;
+  };
+  gpu::Device& device_;
+  const std::string whose_;
+  std::vector<Asked> asked_;
+};
 
 class Card {
  public:
