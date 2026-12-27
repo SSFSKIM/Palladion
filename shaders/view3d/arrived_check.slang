@@ -51,13 +51,13 @@ void csArrived(uint3 id : SV_DispatchThreadID) {
     o.even.x = worst(matteAt(e, axis, mul(leans, axes)) - 1.0), o.even.y = worst(glossAt(e, axis, seen) - 1.0);
 
     const Arrived a = found(lobe, rays, false);
-    packArrived(a, 7u, kept);
+    packArrived(a, 64u, kept);
     const Arrived b = unpackArrived(kept);
     float top = 0.0;
     for (uint c = 0u; c < kArrivedWays; ++c) top = max(top, max(max(a.way[c].r, a.way[c].g), a.way[c].b));
     for (uint c = 0u; c < kArrivedWays; ++c) o.even.z = max(o.even.z, worst(a.way[c] - b.way[c]) / top);
     o.even.z = max(o.even.z, max(worst(a.matte - b.matte), worst(a.gloss - b.gloss)) / top);
-    o.even.w = max(abs(b.close - .5), arrivedPixel(kept[3]) == 7u ? 0.0 : 1.0) + max(1.0 - dot(b.lobe.xyz, lobe.xyz), 0.0) + abs(b.lobe.w - lobe.w);
+    o.even.w = max(abs(b.close - .5), arrivedPixel(kept[3]) == 64u ? 0.0 : 1.0) + max(1.0 - dot(b.lobe.xyz, lobe.xyz), 0.0) + abs(b.lobe.w - lobe.w);
 
     float3 matte = 0.0, gloss = 0.0, first = 0.0;
     float m = 0.0, l = 0.0, f = 0.0;

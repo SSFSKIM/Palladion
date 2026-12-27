@@ -11,8 +11,8 @@
 
 namespace palladion::render::view3d {
 
-///   places   kArrivedBytes a place, by rows of the view's cells of n x n pixels, n of 1, 2 or 4. A place is one pixel's first
-///            surface that is lit: which pixel of its cell stands in its third word (arrivedPixel; by rows, from 1; 0: the cell has none).
+///   places   kArrivedBytes a place, by rows of the view's cells of n x n pixels, n of 1, 2, 4 or 8. A place is one pixel's first
+///            surface that is lit: which pixel of its cell stands in its fourth word (arrivedPixel; by rows, from 1; 0: the cell has none).
 inline constexpr char kArrivedForm[] = "arrived.v1";
 enum ArrivedComponent : std::uint32_t { ArrivedPlaces, kArrivedComponents };
 inline constexpr std::uint32_t kArrivedWays = 16, kArrivedBytes = 48;
@@ -24,7 +24,7 @@ constexpr std::uint64_t arrived_places(std::uint32_t width, std::uint32_t height
 }
 /// How wide the cells of a product are, by its bytes; 0: it is of no such view.
 constexpr std::uint32_t arrived_cell(std::uint32_t width, std::uint32_t height, std::uint64_t bytes) {
-  for (const std::uint32_t n : {1U, 2U, 4U})
+  for (const std::uint32_t n : {1U, 2U, 4U, 8U})
     if (bytes == kArrivedBytes * arrived_places(width, height, n)) return n;
   return 0;
 }
