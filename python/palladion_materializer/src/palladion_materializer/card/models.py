@@ -62,9 +62,9 @@ class Models:
     def _input(self, folder: Path, i: int, end: str) -> str:
         """The job's input where ComfyUI looks for one; its name there."""
         (self.root / "in").mkdir(exist_ok=True)
-        for old in (self.root / "in").iterdir():
-            if time.time() - old.stat().st_mtime > 86400:
-                old.unlink()
+        for old in (self.root / "in").iterdir():  # ComfyUI has a folder of its own there
+            if old.is_file() and time.time() - old.stat().st_mtime > 86400:
+                old.unlink(missing_ok=True)
         shutil.copyfile(folder / "in" / str(i), self.root / "in" / f"{folder.name}-{i}{end}")
         return f"{folder.name}-{i}{end}"
 

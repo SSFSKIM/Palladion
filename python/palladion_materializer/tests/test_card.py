@@ -222,6 +222,23 @@ def test_an_old_failure_still_says_what_it_cost(tmp_path):
     assert Jobs(str(tmp_path)).state("pldn-old")["seconds"] == 9 and not (folder / "in").exists()
 
 
+def test_yesterdays_inputs_go_and_a_folder_beside_them_stays(tmp_path, monkeypatch):
+    """ComfyUI makes a folder of its own where it looks for inputs: a day later every mesh failed on it."""
+    import importlib
+    import os
+
+    from palladion_materializer import card as there
+
+    monkeypatch.syspath_prepend(str(Path(there.__file__).parent))
+    old = (tmp_path / "in/3d", tmp_path / "in/pldn-old-0.png", tmp_path / "job/in/0")
+    for at in old:
+        at.parent.mkdir(parents=True, exist_ok=True)
+        at.mkdir() if at.name == "3d" else at.write_bytes(b"x")
+        os.utime(at, (0, 0))
+    assert importlib.import_module("models").Models(tmp_path, 6)._input(tmp_path / "job", 0, ".png") == "job-0.png"
+    assert sorted(p.name for p in (tmp_path / "in").iterdir()) == ["3d", "job-0.png"]
+
+
 def test_a_machine_that_cant_be_reached_loses_nothing(card):
     m, lock = card.checkout("a", manifest(picture()))
     assert card.materialize(m, lock, faults="card:sent=kill").returncode == -9
