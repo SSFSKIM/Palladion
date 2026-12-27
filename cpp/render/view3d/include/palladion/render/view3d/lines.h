@@ -53,7 +53,7 @@ struct LineDraw {
   std::uint32_t first, count, rows, flags;
   float color[4];
   float width, most, blur;
-  std::uint32_t shown, lies, made_shown;
+  std::uint32_t shown, lies, made_fields;
   std::uint64_t made;
 };
 struct LineStep {

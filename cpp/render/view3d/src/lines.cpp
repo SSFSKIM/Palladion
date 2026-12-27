@@ -286,7 +286,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     to.places = work(l.places), to.looks = work(l.looks), to.copies = work(l.copied ? l.copied->places : nullptr);
     if (l.made && made) {
       to.made = made->of_line.at(out->draws.size());
-      a.made_shown = l.made_shown;
+      a.made_fields = l.made_fields;
     }
     if (l.made ? to.made == UINT32_MAX : to.places == UINT32_MAX) throw std::invalid_argument("lines: nothing says where the rows are (entity " + std::to_string(l.entity) + ")");
     const rows::Layout places = rows::layout_of(*l.places);
@@ -294,10 +294,10 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     std::ranges::fill(a.at, Lines::kNone);
     for (U k = 0; k < Lines::kOf; ++k)
       if (const U v = l.values[k]; v != Lines::kNone) {
-        if (l.made && (k == Lines::Place || (k == Lines::Shown && l.made_shown))) {
+        if (l.from_shader(k)) {
           const auto& layout = made->work.at(to.made).layout;
           a.at[k] = U(layout.kept.at(v));
-          a.stride[k] = layout.steps > 1 ? layout.rows * l.made->columns.at(v).width : 0;
+          if (k < Lines::Line) a.stride[k] = layout.steps > 1 ? layout.rows * l.made->columns.at(v).width : 0;
           continue;
         }
         const rows::Layout& in = k < Lines::Line ? places : looks;

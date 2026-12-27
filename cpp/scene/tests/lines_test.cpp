@@ -69,6 +69,11 @@ TEST(SceneLines, NumbersOfTheMakerMoveTheLine) {
   auto& there = s.column(data, "there", Kind::Whole, 1, S::ColumnSource::Made);
   there.maker = maker, there.output = 1, there.least = {0}, there.greatest = {1};
   s.of_lines(ink).shown = 1;
+  auto& tint = s.column(data, "color", Kind::Color, 4, S::ColumnSource::Made);
+  tint.maker = maker, tint.output = 2, tint.least = {0, 0, 0, 0}, tint.greatest = {1, 1, 1, 1};
+  auto& taper = s.column(data, "width", Kind::Number, 1, S::ColumnSource::Made);
+  taper.maker = maker, taper.output = 3, taper.least = {0}, taper.greatest = {1};
+  s.of_lines(ink).color = 2, s.of_lines(ink).width = 3;
   Spans span{s, {}};
   s.tween(s.shader_value(maker, "bend", {0}), P::ShaderElement, span(2, 12), constant({0, 0, 0, 0}), constant({1, 0, 0, 0}));
   span.finish(30);
@@ -78,6 +83,8 @@ TEST(SceneLines, NumbersOfTheMakerMoveTheLine) {
     row.run = 3;
     row.outputs.push_back(std::make_unique<S::ShaderFieldT>(shader_field("place", T::Float, 3)));
     row.outputs.push_back(std::make_unique<S::ShaderFieldT>(shader_field("there", T::Uint)));
+    row.outputs.push_back(std::make_unique<S::ShaderFieldT>(shader_field("color", T::Float, 4)));
+    row.outputs.push_back(std::make_unique<S::ShaderFieldT>(shader_field("width", T::Float)));
   });
   const auto o = open(built);
   ASSERT_TRUE(o);
@@ -86,9 +93,15 @@ TEST(SceneLines, NumbersOfTheMakerMoveTheLine) {
   ASSERT_TRUE(a && b && again && a->scene3 && b->scene3 && again->scene3);
   ASSERT_EQ(a->scene3->lines.size(), 1u);
   const auto& l = a->scene3->lines.front();
-  ASSERT_TRUE(l.made && l.made_shown);
+  ASSERT_TRUE(l.made && l.from_shader(Lines::Shown));
+  EXPECT_TRUE(l.from_shader(Lines::Width) && l.from_shader(Lines::Color));
   ASSERT_EQ(l.made->steps.size(), 8u);
-  ASSERT_EQ(l.made->columns.size(), 2u);
+  ASSERT_EQ(l.made->columns.size(), 4u);
+  EXPECT_EQ(l.values[Lines::Width], 3u);
+  EXPECT_EQ(l.values[Lines::Color], 2u);
+  EXPECT_EQ(l.color_width, 4u);
+  EXPECT_TRUE(l.color_encoded);
+  EXPECT_FALSE(l.looks);
   EXPECT_EQ(l.made->rows, 6u);
   EXPECT_TRUE(l.places->ask->plan.wanted.empty());
   EXPECT_EQ(moving_steps(*a), 8u);

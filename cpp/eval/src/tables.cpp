@@ -295,7 +295,7 @@ bool check_made_readers(const S::Composition& comp, const std::map<std::uint32_t
     const auto unsupported = [&](std::uint32_t k) {
       if (is(k, Source::Made))
         wrong(i, "reads " + column_name(columns, k) + " of " + named(comp, t) + (cloud ? " for a Cloud" : "") +
-                 "; a made column can only give Lines its place or presence");
+                 "; a made column can only give Lines its place, presence, width or color");
     };
     if (copies) {
       for (auto k : {copies->place(), copies->turn(), copies->size(), copies->shown(), copies->which()}) unsupported(k);
@@ -312,7 +312,7 @@ bool check_made_readers(const S::Composition& comp, const std::map<std::uint32_t
         wrong(i, "takes shown from " + column_name(columns, l->shown()) + "; without a made 'there', shown must be constant");
       if (l->line() < columns.size() && !is(l->line(), Source::Constant))
         wrong(i, "takes its line from " + column_name(columns, l->line()) + "; membership of made lines must be constant");
-      for (auto k : {l->start(), l->end(), l->width(), l->color(), l->light(), l->along()}) unsupported(k);
+      for (auto k : {l->start(), l->end(), l->light(), l->along()}) unsupported(k);
       if (m.eye && l->casts_shadows()) wrong(i, "would cast a shadow from rows made for an Eye; a lamp has no such view");
     }
   }

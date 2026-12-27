@@ -1608,9 +1608,9 @@ bool Preparer::rows() {
     for (std::size_t v = 0; v < kLineValues; ++v) {
       if (columns[v] == kNone) continue;
       const auto& column = *source.Get(columns[v]);
-      if (column.source() == S::ColumnSource::Made) {  // check_tables: Place, and optionally Shown, from one maker
+      if (column.source() == S::ColumnSource::Made) {  // check_tables: all made fields from one maker
         made->maker = column.maker();
-        made->made_shown |= LineValue(v) == LineValue::Shown;
+        made->made_fields |= 1u << v;
         made->values[v] = column.output();
         continue;
       }

@@ -646,7 +646,7 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// Of a Lines: what a row says (lines.h LineValue), by its place among the values of `places` or `looks`, kNone for
-  /// nothing. With a maker, Place (and Shown if made_shown) is an output of that shader instead, not in either ask.
+  /// nothing. For a bit set in made_fields the value indexes a shader output instead, not in either ask.
   struct SpaceLinesPrep : RowsPrep {
     const S::Lines* lines = nullptr;
     std::uint32_t maker = kNone;
@@ -654,7 +654,8 @@ struct NodePrep : SourcePrep {
     std::array<double, 3> origin{};  // what its places are counted from in 32 bits
     std::uint32_t rows = 0;
     std::uint8_t color_width = 0;
-    bool made_shown = false, color_encoded = false;
+    std::uint32_t made_fields = 0;
+    bool color_encoded = false;
     bool dots = false, closed = false, covers = true, in_space = false;
     S::LineCap cap = S::LineCap::Round;
     float most_smear = 0;

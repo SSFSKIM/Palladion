@@ -766,12 +766,14 @@ TEST_F(LinesOnTheGpu, MadeRowsPartTheStripAndReturnDuringTheShutter) {
     const U maker = d.shader(S::ShaderPoint::DataRow, "Broken", R"(import palladion.shader;
 struct Broken : IDataRow {
     struct Params { float time; };
-    struct Row { uint there; float3 place; };
+    struct Row { uint there; float3 place; float width; float4 color; };
     static const uint run = 5;
     static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
         for (uint i = 0; i < run; ++i) {
             if (i == 2 || (p.time >= 0.25 && p.time < 0.75)) continue;
             Row r; r.there = 1u; r.place = float3(float(i) - 2.0, 0.0, 0.0);
+            r.width = i < 2 ? 1.0 : 0.5;
+            r.color = p.time < 0.5 ? float4(1, 1, 0, 1) : float4(1, 0, 1, 1);
             rows.put(i, r);
         }
     }
@@ -784,7 +786,12 @@ struct Broken : IDataRow {
     there.least = {0}, there.greatest = {1}, there.maker = maker;
     auto& place = d.column(data, "place", Kind::Place, 3, S::ColumnSource::Made);
     place.least = {-2, -1, -1}, place.greatest = {2, 1, 1}, place.maker = maker, place.output = 1;
+    auto& width = d.column(data, "width", Kind::Number, 1, S::ColumnSource::Made);
+    width.least = {0}, width.greatest = {1}, width.maker = maker, width.output = 2;
+    auto& color = d.column(data, "color", Kind::Color, 4, S::ColumnSource::Made);
+    color.least = {0, 0, 0, 0}, color.greatest = {1, 1, 1, 1}, color.maker = maker, color.output = 3;
     const U line = d.lines(data, 1);
+    d.of_lines(line).width = 2, d.of_lines(line).color = 3;
     d.of_lines(line).shown = 0, d.of_lines(line).closed = true;
     d.pkg->composition->nodes[line]->domain = S::RadiometricDomain::DisplayReferred;
     d.base(line, P::StrokeWidth, constant({.4}));
@@ -796,10 +803,14 @@ struct Broken : IDataRow {
   for (const bool fast : {false, true}) {
     std::vector<std::uint8_t> picture;
     ASSERT_NO_FATAL_FAILURE(draw(s, picture, nullptr, fast, ink));
-    const auto pixel = [&](U x) { return picture[(45 * s.shape.width + x) * (picture.size() / (s.shape.width * s.shape.height))]; };
+    ASSERT_GE(picture.size(), 3u * s.shape.width * s.shape.height);
+    const auto pixel = [&](U x, U channel = 0) { return picture[(45 * s.shape.width + x) * (picture.size() / (s.shape.width * s.shape.height)) + channel]; };
     // Four of eight instants of white light: middle grey in linear, not half a code.
     EXPECT_NEAR(pixel(64), 188, 3) << fast;
     EXPECT_NEAR(pixel(95), 188, 3) << fast;
+    // Green only before the gap, blue only after: neither colour can be held at opening.
+    EXPECT_NEAR(pixel(64, 1), 137, 3) << fast;
+    EXPECT_NEAR(pixel(95, 2), 137, 3) << fast;
     EXPECT_LT(pixel(80), 3) << fast;
   }
 }

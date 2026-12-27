@@ -141,7 +141,7 @@ TEST(MadeRows, TheReaderTakesTheShaderOutputsWithoutAskingForStoredColumns) {
   const auto& line = *prep.nodes[s.ink].space_lines;
   EXPECT_TRUE(prep.materials);
   EXPECT_EQ(line.maker, s.maker);
-  EXPECT_TRUE(line.made_shown);
+  EXPECT_EQ(line.made_fields, (1u << U(LineValue::Place)) | (1u << U(LineValue::Shown)));
   EXPECT_FALSE(prep.rows->stored(s.data, 1));
   EXPECT_FALSE(prep.rows->stored(s.data, 2));
   EXPECT_THROW(prep.rows->keeping(s.data, std::array<U, 1>{1}), std::invalid_argument);
@@ -176,7 +176,7 @@ TEST(MadeRows, AConstantPresenceAndChangingTrimStayInTheOrdinaryAsk) {
   const auto& prep = impl_of(*e);
   const auto& line = *prep.nodes[s.ink].space_lines;
   EXPECT_EQ(line.maker, s.maker);
-  EXPECT_FALSE(line.made_shown);
+  EXPECT_EQ(line.made_fields, 1u << U(LineValue::Place));
   ASSERT_TRUE(line.places);
   const auto& plan = line.places->plan;
   ASSERT_EQ(plan.wanted.size(), 2u);
@@ -189,19 +189,15 @@ TEST(MadeRows, AConstantPresenceAndChangingTrimStayInTheOrdinaryAsk) {
   EXPECT_EQ(places.leaves, (std::vector<float>{0, .25f}));
 }
 
-TEST(MadeRows, EachLineTakesMakerAndTextureInputsAtItsOwnInstant) {
+TEST(MadeRows, EachLineTakesMakerInputsAtItsOwnInstant) {
   Drawing s;
   s.camera();
-  const U map = s.shader(Point::DataTexel, "Map");
-  s.shader_texture(s.maker, "map", {}, map);
   const U bend = s.input(s.maker, s.b.time() * 2.0);
-  const U stretch = s.input(map, s.b.time() + 1.0);
   const U late = s.lines(s.data, 1);
   s.of_lines(late).shown = 2;
   auto& clock = s.pkg->composition->nodes[late]->own_time = std::make_unique<S::ExprRefT>();
   clock->outputs = {(s.b.time() - 0.25).id};
-  const auto built = s.built({{"Crease", {shader_field("bend", Type::Float), shader_field("map", Type::Texture)}},
-                              {"Map", {shader_field("bend", Type::Float)}}},
+  const auto built = s.built({{"Crease", {shader_field("bend", Type::Float)}}},
                              {shader_field("tip", Type::Float, 3), shader_field("there", Type::Uint)});
   ASSERT_TRUE(built);
   const auto e = evaluator(*built);
@@ -213,12 +209,11 @@ TEST(MadeRows, EachLineTakesMakerAndTextureInputsAtItsOwnInstant) {
   for (const auto& scene : steps) {
     for (U node : {s.ink, late}) {
       const double seconds = FrameGrid::seconds(scene.time) - (node == late ? .25 : 0);
-      EXPECT_EQ(impl_of(*e).nodes[node].shader_values, (std::vector<U>{bend, stretch}));
+      EXPECT_EQ(impl_of(*e).nodes[node].shader_values, (std::vector<U>{bend}));
       const auto& paint = scene.nodes[node].paints;
       ASSERT_TRUE(paint);
-      ASSERT_EQ(paint->shader.size(), 2u);
+      ASSERT_EQ(paint->shader.size(), 1u);
       EXPECT_DOUBLE_EQ(paint->shader[0][0], 2 * seconds);
-      EXPECT_DOUBLE_EQ(paint->shader[1][0], seconds + 1);
     }
   }
 }
@@ -294,7 +289,7 @@ TEST(MadeRows, PresenceSurvivesEveryLineReaderAndMembershipIsFixed) {
     s.line.place = 4;
   });
   refuses("Lines", [](Drawing& s) { s.line.line = 2; });
-  refuses("Lines", [](Drawing& s) { s.line.color = 1; });
+  refuses("Lines", [](Drawing& s) { s.line.along = 1; });
   refuses("Lines", [](Drawing& s) { s.line.start = 2; });
 }
 

@@ -59,10 +59,13 @@ struct Drawn {
     LinesHead* head;
     LineDraw* d;
     uint index;
+    bool made(uint field) { return (d->madeFields & (1u << field)) != 0u; }
+    // All columns a maker writes have the same step count, including held answers reused across steps.
+    uint madeRow(uint row, uint step) { return d->stride[LINE_PLACE] == 0u ? row : row + step * d->rows; }
     // Whether row `row` of its copy is there at a step, wherever that may be.
     bool stands(uint copy, uint row, uint step) {
         if (d->at[LINE_SHOWN] != LINE_NONE) {
-            float* shown = d->madeShown != 0u ? d->made : d->places;
+            float* shown = made(LINE_SHOWN) ? d->made : d->places;
             const float s = shown[d->at[LINE_SHOWN] + step * d->stride[LINE_SHOWN] + row];
             if (!finite(s) || s == 0.0) return false;
         }
@@ -133,7 +136,9 @@ struct Drawn {
     float look(uint of, uint row, float none) { return d->at[of] != LINE_NONE ? d->looks[d->at[of] + row] : none; }
     // Its width at a distance, px.
     float width(uint copy, uint row, uint step, float z) {
-        const float w = d->width * look(LINE_WIDTH, row, 1.0);
+        float w = d->width;
+        if (made(LINE_WIDTH)) w *= d->made[d->at[LINE_WIDTH] + madeRow(row, step)];
+        else w *= look(LINE_WIDTH, row, 1.0);
         if ((d->flags & LINE_SPACE) == 0u) return finite(w) ? max(w, 0.0) : 0.0;
         if (parts() && d->matrices != nullptr) {  // a copy that is not there has no size
             const uint2 is = span(copy, row);
@@ -198,19 +203,20 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (l.at(copy, row, 0.5 + blur * (middle - 0.5 * part - 0.5), q)) o.p0 = {q.x, q.y, q.z};
         if (l.at(copy, row, 0.5 + blur * (middle + 0.5 * part - 0.5), q)) o.p1 = {q.x, q.y, q.z};
     }
+    const uint now = givenAt(h, 0.5 + blur * (middle - 0.5));
     float4 c = float4(1.0);
     if (d->at[LINE_COLOR] != LINE_NONE) {
         const uint wide = (d->flags & LINE_ALPHA) != 0u ? 4u : 3u;
-        float* at = d->looks + d->at[LINE_COLOR] + wide * row;
+        const bool fromMaker = l.made(LINE_COLOR);
+        float* at = (fromMaker ? d->made : d->looks) + d->at[LINE_COLOR] + wide * (fromMaker ? l.madeRow(row, now) : row);
         c = float4(at[0], at[1], at[2], wide == 4u ? at[3] : 1.0);
     }
     o.light = l.look(LINE_LIGHT, row, 1.0);
     if (!(finite(c.r) && finite(c.g) && finite(c.b) && finite(c.a) && finite(o.light))) c = float4(0.0), o.light = 0.0;  // no light and no cover
-    o.width = there ? l.width(copy, row, givenAt(h, middle), p.z) : -1.0;
+    o.width = there ? l.width(copy, row, l.made(LINE_WIDTH) ? now : givenAt(h, middle), p.z) : -1.0;
     c = clamp(c, 0.0, 65504.0), o.light = max(o.light, 0.0);
     o.color = {packHalf2(c.r, c.g), packHalf2(c.b, min(c.a, 1.0))};
     o.blur = blur;
-    const uint now = givenAt(h, 0.5 + blur * (middle - 0.5));
     const bool begins = !there || !l.joined(copy, row, now);
     // Whether the next is joined to it says whether it ends its line.
     const bool ends = !there || row + 1u >= d->rows || !l.joined(copy, row + 1u, now) || !l.ever(copy, row + 1u, now);
