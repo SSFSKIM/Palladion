@@ -62,7 +62,7 @@ class Spectrum:
         k, e = self.rings()
         return float((e * k**2 * np.gradient(k)).sum())
 
-    @property
+    @functools.cached_property
     def height(self) -> float:
         """The significant height, that of the highest third of its waves from trough to crest."""
         k, e = self.rings()
@@ -105,6 +105,7 @@ def _strength(speed: float, fetch: float) -> float:
     return ((min(.0016 * math.sqrt(G * fetch / speed**2), .22) * speed**2 / G) / _form(speed, fetch, math.inf, 0.0).height) ** 2
 
 
+@functools.lru_cache(64)
 def wind_sea(speed: float, fetch: float, depth: float = math.inf, way: float = 0.0) -> Spectrum:
     """What a wind of `speed` m/s, 10 m up, makes of `fetch` metres of open water: JONSWAP's spectrum (Hasselmann et al. 1973),
     its waves spread as Hasselmann et al. (1980) found them, in shallow water as Bouws et al. (1985) did. The short waves are
@@ -257,6 +258,15 @@ def largest(c: np.ndarray, length: float, chop: float, in_step: bool = False) ->
 
     return (np.array([most(chop * kx / k), most(chop * ky / k), most(1.0), most(chop * kx * ky / k)]),
             np.array([most(kx), most(ky), most(chop * kx * kx / k), most(chop * ky * ky / k)]))
+
+
+def figures(cs: list, lengths, chop: float, foamed: list, in_step: bool = False) -> dict:
+    """What a sea's shaders are told of its tiles, `foamed` being the waves of those that foam is found from: numbers of each tile, and
+    of each that foam is found from its longer waves."""
+    few = [small(c) for c in foamed]
+    return dict(most=[largest(c, l, chop, in_step) for c, l in zip(cs, lengths)], lost=[slope_lost(c, l) for c, l in zip(cs, lengths)],
+                slopes=sum(slope_all(c, l) for c, l in zip(cs, lengths)), variance=sum(float((np.abs(c) ** 2).sum()) / 2 for c in cs),
+                small=few, small_lost=[slope_lost(c, l, 8) for c, l in zip(few, lengths)])
 
 
 def squeezed(cs: list, lengths, turns, chop: float) -> np.ndarray:
