@@ -148,6 +148,7 @@ struct MirrorTable {
     uint4* knots;
     uint* moved;         // where the view's hits were moved to (moved_place.slang), or null
     uint* marks;         // Cells
+    uint* news;
     CellLight* cells;
     CellStop* stops;
     CellLight* lit[4];   // the cells of the records of this moment's frame, which this node reads; where nothing moves, of those of other
@@ -661,7 +662,7 @@ struct Lights {
 
 Cells cells() {
     Cells o;
-    o.marks = table()->marks, o.kept = table()->cells, o.stops = table()->stops, o.size = g.frame->cells;
+    o.marks = table()->marks, o.news = table()->news, o.kept = table()->cells, o.stops = table()->stops, o.size = g.frame->cells;
     for (uint k = 0u; k < 4u; ++k) o.before[k] = table()->lit[k], o.had[k] = table()->had[k];
     return o;
 }
@@ -791,7 +792,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
 [numthreads(64, 1, 1)]
 void csKeep(uint3 id : SV_DispatchThreadID) {
     const Cells all = cells();
-    if (id.x == 0u) g.own[kCellsTaken] = all.marks[kCellsAll];
+    if (id.x == 0u) g.own[kCellsTaken] = all.marks[0];
     uint place, check;
     CellStop s;
     if (!all.marked(id.x, place, check, s)) return;
