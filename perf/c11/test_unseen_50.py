@@ -69,8 +69,6 @@ def sentences():
             f"Blur costs these seven {times[0]:.1f} to {times[-1]:.1f} times their time",
         ],
         "unseen-2.md": [f"Five minutes of mathematics take {new[0]} s, of science {new[1]}, of 3D under real lamps {new[2]}, of illustrated film {new[3]}"],
-        "README.md": [f"mathematics | {new[0]}, made again {round(family(second, ALL[0], later))} |", f"of their science | {new[1]}, again {round(family(second, ALL[1], later))} |",
-                      f"of their 3D, under lamps | {new[2]}, again {round(family(second, ALL[2], later))} |", f"of their illustrated film | {new[3]}, again {round(family(second, ALL[3], later))} |"],
     }
 
 
