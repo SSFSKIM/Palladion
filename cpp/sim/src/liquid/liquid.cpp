@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
+#include <functional>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -640,7 +642,13 @@ class LiquidSolver final : public Solver, public LiquidState {
   void told(const std::array<std::uint32_t, 32>& c) {
     if (!moved_) return;
     moved_ = false;
-    if (c[7] != 0) throw std::runtime_error("the liquid is no longer one: " + std::to_string(c[7]) + " of its particles went astray");
+    if (c[7] != 0) {
+      std::string where;
+      std::vector<Particle> p(n_);
+      back(P0 + turn_, 0, std::uint64_t(n_) * 64, reinterpret_cast<std::uint8_t*>(p.data()));
+      if (const auto it = std::ranges::find_if(p, [](const Particle& q) { return q.free > 2.5f; }); it != p.end()) where = std::format(" near ({:.3f}, {:.3f}, {:.3f})", it->x[0], it->x[1], it->x[2]);
+      throw std::runtime_error("the liquid is no longer one: " + std::to_string(c[7]) + " of its particles went astray" + where);
+    }
     float fast;
     std::memcpy(&fast, &c[0], 4);
     fastest_ = fast;

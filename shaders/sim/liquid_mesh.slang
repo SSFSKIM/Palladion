@@ -12,31 +12,47 @@ uint* lone() { return G.key; }
 float hair() { return .1 * G.h; }
 static const uint kBall = 18, kBallFaces = 32;
 
-/// Which particles fly alone: too small for the surface's places, and too few to have a skin together.
+/// Which particles fly alone: too small for the surface's places, and too few to have a skin together. And where those that fly together are
+/// drawn, into the other half of the particles: nearer to the middle of those about them, so that a sheet of them is one sheet and no rubble.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqLone(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint i = inRows(gid.xy) * 64 + li;
     if (i >= G.particles) return;
     const Particle p = parts(0)[i];
-    lone()[i] = 0;
-    if (p.free < .99) return;
+    lone()[i] = 0, parts(1)[i].x = p.x;
+    if (p.free < .01) return;
     const float3 x = of(p.x);
-    const int3 c0 = int3(floor(x / G.h));
-    const uint slot = min(slotAt(0, 0, c0 >> 2), G.flows - 1);
+    const float R = 1.5 * G.h;
+    const int3 c0 = int3(floor(x / G.h - .5));
+    const uint slot = min(slotAt(0, 0, int3(floor(x / (4 * G.h)))), G.flows - 1), mask = nearOf(0, x), w = G.steps;
     const int3 base = place(bricks(0)[slot]) * 4;
-    int n = -1;
-    for (int k = 0; k < 27; k++) {
-        const int3 c = c0 + int3(k % 3, k / 3 % 3, k / 9) - 1;
+    const bool wall = mask != 0 && wallFar(mask, w, x) < R;
+    int n = -1, many = -1, mass = 0;
+    int3 lean = 0;
+    [loop] for (int k = 0; k < 64; k++) {
+        const int3 c = c0 + int3(k & 3, k >> 2 & 3, k >> 4) - 1;
         const uint q = beside4(slot, c - base);
         if (q >= G.flows) continue;
         const uint e = q * 64 + in4(c);
-        for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
-            const float3 d = of(parts(0)[j].x) - x;
-            if (dot(d, d) < .64 * G.h * G.h) n++;
+        [loop] for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
+            const float3 y = of(parts(0)[j].x), d = (y - x) / R;
+            const float g = dot(d, d);
+            if (g >= 1 || (wall && parted(mask, w, x, y))) continue;
+            const float m = (1 - g) * (1 - g) * 65536;
+            if (g < .2844444) n++;
+            many++, mass += int(m), lean += int3(round(d * m));
         }
     }
-    lone()[i] = n < 3 ? 1 : 0;
+    if (p.free >= .99 && n < 3) { lone()[i] = 1; return; }
+    float3 by = float3(lean) / float(max(mass, 1)) * R * (.9 * p.free * saturate((many - 4) / 12.));
+    by *= min(1, .5 * G.h / max(length(by), 1e-9));
+    float3 y = x + by;
+    if (wall) {
+        y = outside(mask, w, y);
+        if (parted(mask, w, x, y)) y = x;
+    }
+    parts(1)[i].x = to(y);
 }
 
 /// The liquid's shape at the surface's places: in its surface, and no further into a wall than a hair. At the rim of all bricks there is none, so

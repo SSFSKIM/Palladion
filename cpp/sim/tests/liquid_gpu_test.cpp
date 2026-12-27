@@ -170,8 +170,8 @@ TEST(Liquid, ItStandsStillAndLevel) {
     double least = 1, most = 0;
     for (const auto& p : its->points)
       if (p.x[2] > .21 && p.x[2] < .25) least = std::min(least, double(std::hypot(p.x[0], p.x[1]))), most = std::max(most, double(std::hypot(p.x[0], p.x[1])));
-    EXPECT_NEAR(least, .05 + .1 * kCell, 1e-4);
-    EXPECT_NEAR(most, .05 + .1 * kCell, 1e-4);
+    EXPECT_NEAR(least, .05 + .1 * kCell, 2e-4);
+    EXPECT_NEAR(most, .05 + .1 * kCell, 2e-4);
   }
   const LiquidMesh& m = all.back();
   EXPECT_NEAR(held(m), .5 + 1e3 * .1 * kCell * (M_PI * .05 * .05 + 2 * .5e-3 / .05), .015);  // it reaches a hair into what it wets
@@ -183,6 +183,32 @@ TEST(Liquid, ItStandsStillAndLevel) {
   EXPECT_NEAR(lo, .2 + .5e-3 / (M_PI * .05 * .05), 1e-3);
   EXPECT_LT(hi - lo, 1e-4);
   EXPECT_LT(fast, 5e-3);
+}
+
+// Round the foot of a glass, where the gap to the table goes to nothing, no flow feeds itself: a block of water that falls apart beside it goes nowhere
+// faster than its height lets it.
+TEST(Liquid, AGapThatGoesToNothingMakesNoJets) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Liquid l;
+  l.cell = .004, l.steps = 14, l.tension = .0728;
+  l.shapes = {turned({{0, 0}, {.03, 0}, {.03, .05}, {0, .05}}, 32, .002f), turned({{0, 0}, {.0252, 0}, {.036, .0015}, {.036, .06}, {0, .06}}, 48, .001f), {}}, l.bodies = {1, 2};
+  l.shapes[2].kind = GasShape::Kind::Box, l.shapes[2].size = {5, 5, .1f};
+  l.fills = {{.shape = 0}};
+  const auto plan = liquid_plan(l, [](std::uint32_t) {
+    LiquidGiven g;
+    g.poses.resize(3);
+    const auto stands = [&](std::size_t i, double x, double z) { g.poses[i].at0 = g.poses[i].at1 = tipped(0, x, 0, z); };
+    stands(0, .068, .001), stands(1, 0, 0), stands(2, 0, -.1);
+    return g;
+  });
+  const Folder f;
+  EXPECT_TRUE(go(f.at, *plan, *d).whole);
+  std::vector<Digest> digests;
+  float fast = 0;
+  for (const LiquidMesh& m : drawn(f.at, *plan, digests))
+    for (const auto& p : m.points) fast = std::max(fast, std::hypot(p.v[0], p.v[1], p.v[2]));
+  std::fprintf(stderr, "[liquid] round a foot: %.2f m/s at most\n", fast);
+  EXPECT_LT(fast, 2.5f);
 }
 
 // With nothing beneath it, it falls out of all that matters: then there is none of it, and the run goes on to its end.

@@ -83,7 +83,7 @@ void lqMend(uint3 gid : SV_GroupID, uint3 l : SV_GroupThreadID) {
             for (uint j = G.first[e]; j < min(G.first[e + 1], G.particles); j++) {
                 const float free = parts(0)[j].free;
                 if (free < .01 || (P.b != 0 && G.key[j] != 0)) continue;  // one that flies alone is drawn as a ball
-                const float3 y = of(parts(0)[j].x), u = y / (.5 * G.h) - .5 - float3(base);
+                const float3 y = of(P.b != 0 ? parts(1)[j].x : parts(0)[j].x), u = y / (.5 * G.h) - .5 - float3(base);
                 const int3 lo = max(int3(ceil(u - 3)), 0), hi = min(int3(floor(u + 3)), 7);
                 for (int z = lo.z; z <= hi.z; z++) for (int w = lo.y; w <= hi.y; w++) for (int v = lo.x; v <= hi.x; v++) {
                     const uint to_ = in8(int3(v, w, z));

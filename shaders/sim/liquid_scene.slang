@@ -188,6 +188,7 @@ float valueOf(uint o, uint g, uint i) { return g < 3 ? G.u0[i] : g == 3 ? phi(o)
 
 /// The eight places round x: which are there and no wall parts from it, with their values and shares.
 struct Eight { float w[8], v[8]; int3 n0; float3 f; uint seen; };
+static bool byOpen = false;  // faces count for as much as they are open: a slit has little say in how fast all goes that is about it
 Eight about(uint o, uint g, float3 x, uint mask, uint when) {
     Eight e;
     const float s = sizeOf(g);
@@ -206,6 +207,7 @@ Eight about(uint o, uint g, float3 x, uint mask, uint when) {
         if (last >= slots(o)) continue;
         const uint k = indexOf(g, last, n);
         how[i] = linksOf(o, g, k), e.v[i] = valueOf(o, g, k);
+        if (byOpen && g < 3) e.w[i] *= max(G.open[k], .02);
         if ((how[i] & ALL_WALL) == 0) e.seen |= 1u << i;
         walls = walls || (how[i] & (NEAR | IN_WALL | ALL_WALL)) != 0;
     }
@@ -252,7 +254,7 @@ float mixed(Eight e, uint g, out float3 slope, float none) {
     float lo = 1e30, hi = -1e30;
     for (int i = 0; i < 8; i++) if ((e.seen >> i & 1) != 0) W += e.w[i], m += e.w[i] * e.v[i], mid += e.w[i] * float3(corner(i)), lo = min(lo, e.v[i]), hi = max(hi, e.v[i]);
     if (e.seen == 0) return none;
-    if (W < 1e-3) {  // it sees none but the furthest
+    if (W < 1e-4) {  // it sees none but the furthest
         W = 0, m = 0;
         for (int i = 0; i < 8; i++) if ((e.seen >> i & 1) != 0) W += 1, m += e.v[i];
         return m / W;
@@ -267,6 +269,17 @@ float mixed(Eight e, uint g, out float3 slope, float none) {
     const float c3 = O.x * O.y - D.x * O.z;
     float3 k = float3(c0 * r.x + c1 * r.y + c2 * r.z, c1 * r.x + (D.x * D.z - O.y * O.y) * r.y + c3 * r.z, c2 * r.x + c3 * r.y + (D.x * D.y - O.x * O.x) * r.z) / max(det, 1e-12);
     k = clamp(k, -2 * (hi - lo), 2 * (hi - lo));  // two places that lie nearly in one line with it say little of how it leans
+    if (g < 3) {
+        // Speeds go from the particles to here and back in every step. So none is made faster than the fastest it is made of, neither where it is asked
+        // nor, by how it leans, at any place that a particle gives it back to: in a corner between two walls it would feed itself.
+        for (int i = 0; i < 8; i++) if ((e.seen >> i & 1) != 0) {
+            const float there = dot(k, float3(corner(i)) - mid), room = max(there > 0 ? hi - m : m - lo, 0);
+            if (abs(there) > room) k *= room / abs(there);
+        }
+        const float fast = max(abs(lo), abs(hi)), more = .5 * (hi - lo);
+        slope = k / G.h;
+        return clamp(m + dot(k, e.f - mid), max(lo - more, -fast), min(hi + more, fast));
+    }
     // No further beyond what is about it than half of what that differs by.
     const float by = dot(k, e.f - mid), most = max(by > 0 ? hi + .5 * (hi - lo) - m : m - lo + .5 * (hi - lo), 0);
     const float part = abs(by) > most ? most / abs(by) : 1;

@@ -315,21 +315,23 @@ void lqSpread(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     float s = u[me];
     uint k = k0[me];
     if (k != 1 && (how & ALL_WALL) == 0) {
-        int m = 0;
+        float m = 0;
         const float own = s;
         s = 0;
         for (int a = 0; a < 3; a++) {
             int3 one = 0;
             one[a] = 1;
             const uint n1 = beside4(slot, c + one), n0 = beside4(slot, c - one);
-            if (n1 < G.flows && (how >> a & 1) != 0) { const uint i = indexOf(g, n1, c + one); if (k0[i] == 1) s += u[i], m++; }
-            if (n0 < G.flows) { const uint i = indexOf(g, n0, c - one); if (k0[i] == 1 && (G.faces[i] >> a & 1) != 0) s += u[i], m++; }
+            if (n1 < G.flows && (how >> a & 1) != 0) { const uint i = indexOf(g, n1, c + one); if (k0[i] == 1) { const float w = max(G.open[i], .02); s += w * u[i], m += w; } }
+            if (n0 < G.flows) { const uint i = indexOf(g, n0, c - one); if (k0[i] == 1 && (G.faces[i] >> a & 1) != 0) { const float w = max(G.open[i], .02); s += w * u[i], m += w; } }
         }
-        if (m != 0) s /= m, k = 1; else if (k == 2) s = own, k = 1; else s = 0;
+        if (m > 0) s /= m, k = 1; else if (k == 2) s = own, k = 1; else s = 0;
     }
     v[me] = s, k1[me] = k;
 }
-/// Where a face lies in a wall there is no flow into it: P.a 0 to the other half, 1 all of it back.
+/// What particles are told of a face that a wall takes a part of: how fast its liquid goes in the part that is open, and in the rest as what is
+/// about it goes, but not into the wall. Through a slit it may have to go many times as fast as all about it; told that, the particles beside the slit
+/// would bring it to the next step's wider faces, and so on without an end. P.a 0 to the other half, 1 all of it back.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lqAlong(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
@@ -338,15 +340,17 @@ void lqAlong(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     const uint me = slot * 192 + g * 64 + li;
     if (P.a != 0) { G.u0[me] = G.u1[me]; return; }
     float s = G.u0[me];
-    if ((G.faces[me] & IN_WALL) != 0) {
+    const float open = G.open[me];
+    if ((G.faces[me] & IN_WALL) != 0 || open < .999) {
         const Brick b = bricks(0)[slot];
         const float3 x = outside(b.near, 0, placeOf(g, place(b) * 4 + un4(li)));
         uint k;
         wallFar(b.near, 0, x, k);
+        byOpen = true;
         const float3 n = wayOut(b.near, 0, x), v = speedAt(0, x, b.near);
         const float3 w = speedOf(k, 0, x);
         const float t = G.dt * G.drag / (G.h * G.h);  // a thick one stands with it altogether
-        s = lerp(v + n * dot(w - v, n), w, t / (t + 1))[g];
+        s = lerp(lerp(v + n * dot(w - v, n), w, t / (t + 1))[g], s, open);
     }
     G.u1[me] = s;
 }
@@ -389,7 +393,7 @@ void lqMove(uint3 gid : SV_GroupID, uint li : SV_GroupIndex) {
     if (!(length(v) * G.dt < 64 * G.h) || !(dot(x, x) < 1e10)) {
         v = of(p.v), x = x0;
         for (uint k = 0; k < 9; k++) p.c[k] = 0;
-        if (!(dot(v, v) < 1e8)) { InterlockedAdd(G.count[WRONG], 1); v = 0; }
+        if (!(dot(v, v) < 1e8)) { InterlockedAdd(G.count[WRONG], 1); v = 0, p.free = 3; }
     }
     const bool lost = any(x < of(G.low)) || any(x > of(G.high));
     p.x = to(x), p.v = to(v);

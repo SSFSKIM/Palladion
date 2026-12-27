@@ -65,6 +65,14 @@ def test_it_goes_by_its_vessel_alone_and_a_copy_by_the_copys():
     assert filled[0] != filled[1]
 
 
+def test_its_place_is_that_of_what_it_fills():
+    glass = cup().shift((1, 0, 0))
+    both = P.Group(glass, P.Liquid(glass))
+    other = both.copy().shift((1, 0, 0))
+    assert both[1].get_center() == pytest.approx([1, 0, .06]) and both[1].width == pytest.approx(.1)
+    assert other[1].get_center() == pytest.approx([2, 0, .06])
+
+
 def test_the_wire_may_be_written_twice():
     s = P.Scene()
     glass = cup()

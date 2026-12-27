@@ -107,6 +107,14 @@ class Liquid(SurfaceHandle):
         if opacity is not None:
             node.opacity = opacity
         super().__init__(node)
+        self._filled = things[0]
+
+    def get_critical_point(self, direction):
+        """Of what it fills, the first of several, wherever that goes: nobody knows where the liquid itself will be."""
+        return self._filled.get_critical_point(direction) if isinstance(self._filled, Mobject) else super().get_critical_point(direction)
+
+    def length_over_dim(self, dim: int):
+        return self._filled.length_over_dim(dim) if isinstance(self._filled, Mobject) else super().length_over_dim(dim)
 
     def _has_own_points(self) -> bool:
         return False  # it is where what it fills is
