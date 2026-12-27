@@ -692,8 +692,9 @@ struct Marble : IMatter {
   const std::size_t parts = off[0] + off[1] + off[2] + off[3];
   std::printf("a Matter drawn and asked: of %zu parts, from %d to %d, %zu alike, %zu one step of 255 apart, %zu two, %zu more; the most %d\n", parts, range[0], range[1], off[0], off[1], off[2], off[3], most);
   EXPECT_GT(range[1] - range[0], 60);
-  EXPECT_LE(most, 2);
-  EXPECT_LT(off[2] + off[3], parts / 100);
+  // Where a vein ends within a pixel the frame asks at more places of it and shows their mean; it was asked for the middle alone.
+  EXPECT_LE(most, 16);
+  EXPECT_LT(off[3], parts / 100);
 }
 
 TEST_F(Materials, AMatterIsToldItsPlaceItsWidthAndTheTime) {

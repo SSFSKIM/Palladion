@@ -7,7 +7,6 @@ from __future__ import annotations
 import os
 from collections import deque
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import numpy as np
 
@@ -15,10 +14,9 @@ from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 
-from . import meshes
+from . import meshes, stored
 
 GROUP = 64
-kept: dict[str, Path] = {}  # by its digest in hex, each sample that this process has made, where the store has it
 MOST_VALUES = 4
 HEAD = np.dtype([("magic", "S24"), ("points", "<u4"), ("values", "<u4"), ("places", "<u4"), ("speeds", "<u4"), ("normals", "<u4"),
                  ("value_form", "<u4"), ("low", "<f4", 3), ("high", "<f4", 3), ("value_low", "<f4", 4), ("value_high", "<f4", 4),
@@ -315,29 +313,6 @@ class Shape:
         return min(s.values[k][0] for s in self.samples), max(s.values[k][1] for s in self.samples)
 
 
-def store():
-    """The blob store that this build's files go to, as far as it is known yet: `files.hand` sees to the rest."""
-    from palladion.core.invocation import build_scope
-    from palladion_materializer.blobstore import BlobStore
-
-    scope = build_scope.get()
-    if scope is not None and scope.blob_root is None and (own := getattr(scope.scene, "selected_blob_store", None)) is not None:
-        return own
-    return BlobStore.default(scope.blob_root if scope is not None else None)
-
-
-def _put(where, data: bytes) -> str:
-    """The digest of a file, which is then in the store."""
-    import hashlib
-
-    digest = hashlib.sha256(data).hexdigest()
-    blob = where.get("sha256:" + digest) if where.has("sha256:" + digest) else None
-    if blob is None or blob.stat().st_size != len(data):
-        where.put_bytes(data, expect="sha256:" + digest)
-    kept[digest] = where.get("sha256:" + digest)
-    return digest
-
-
 def _in_turn(work, moments) -> list:
     """What `work` makes of each, in their order, by some threads, few of them ahead."""
     from concurrent.futures import ThreadPoolExecutor  # which brings `queue`: not before a script asks for this (test_preview.py)
@@ -357,7 +332,7 @@ def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: 
     """`moments` gives a dict for each: place, and velocity, normal and values where there are some. Each is a file of the store
     before many more are asked for. Where there are no velocities they are made from the moments beside it, but of a grid that
     the thing slides through, whose points' ways are not its own."""
-    where = store()
+    where = stored.store()
 
     def one(of) -> Written:
         m, before, after = of
@@ -378,6 +353,15 @@ def write_blocks(moments, c: Constant, seconds: float, *, exact: bool, sliding: 
     return _in_turn(one, beside())
 
 
+def _put(where, data: bytes) -> str:
+    """The digest of a file, which is then in the store."""
+    import hashlib
+
+    digest = hashlib.sha256(data).hexdigest()
+    stored.put(where, digest, data)
+    return digest
+
+
 def _written(where, c: Constant, m: dict, speed, exact: bool, faces: tuple | None = None) -> Written:
     data, low, high, error, ranges = block(c, m["place"], speed, m.get("normal"), m["values"], exact=exact)
     fastest = np.zeros(3) if speed is None else np.abs(speed).max(0) * 1.002  # as it is kept
@@ -386,7 +370,7 @@ def _written(where, c: Constant, m: dict, speed, exact: bool, faces: tuple | Non
 
 def write_own(moments, *, normals: str, crease: float | None, exact: bool) -> list[Written]:
     """The same of moments that each have triangles of their own, `faces`, n x 3. Every point brings its normal."""
-    where = store()
+    where = stored.store()
 
     def one(m: dict) -> Written:
         place, tri, normal = m["place"], m["faces"].astype(np.int64), m.get("normal")

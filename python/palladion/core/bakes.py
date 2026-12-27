@@ -3,6 +3,7 @@ samples are. Here a scene's cloths, smokes and liquids become what a package say
 
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import dataclass, field, replace
 
@@ -783,12 +784,10 @@ _NOTHING = (_NOTHING.ljust(24 + 24 + 32 + 32, b"\0") + np.uint64(512).tobytes())
 
 def no_smoke() -> tuple[bytes, int]:
     """The digest and the size of that file, which is then in the store."""
-    from .shapes import kept, store
+    from . import stored
 
-    where = store()
-    blob = where.put_bytes(_NOTHING)
-    digest = blob.removeprefix("sha256:")
-    kept[digest] = where.get(blob)
+    digest = hashlib.sha256(_NOTHING).hexdigest()
+    stored.put(stored.store(), digest, _NOTHING)
     return bytes.fromhex(digest), len(_NOTHING)
 
 
