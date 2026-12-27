@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -117,6 +119,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
   TilesHead h;
   if (!words.empty() && words[0].size() >= sizeof h) std::memcpy(&h, words[0].data(), sizeof h);
+  if (std::getenv("PLD_SAY")) std::fprintf(stderr, "SAY tiles: pairs %u room %u across %u deep %u\n", h.pairs, h.room, h.across, h.deep);  // TRIAL
   if (!h.room) j.exceeded("invalid report of a frame's strands in tiles", 0, 1);
   h.pairs > h.room ? j.overflowed(0, h.pairs) : j.needed(0, h.pairs);
   return j;
