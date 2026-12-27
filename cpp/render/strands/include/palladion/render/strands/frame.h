@@ -126,6 +126,16 @@ graph::NodeRef add_shade(graph::GraphBuilder&, const scene::FrameDescription&, s
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares, graph::NodeRef shade, std::uint32_t step);
 void register_strands_shade(graph::Registry&);  // after register_strands and view3d::register_lit_kind
 
+/// How open it is about a body: `open`, of open.h.slang's places, the mean of what its strands let through of all ways, and by which way more. Input: the body.
+inline constexpr char kStrandsOpen[] = "engine.strands.open", kStrandsOpenForm[] = "strands_open.v1";
+/// A view's engine.sky_light with the bodies that cast shadows in the way of it, in form view3d::kAroundForm. Inputs: the view's surfaces, that product, and of each
+/// such body its product and engine.strands.open.
+inline constexpr char kStrandsAround[] = "engine.strands.around";
+bool shuts_sky(const scene::FrameDescription&);
+/// `round` itself where no body is in the way.
+graph::NodeRef add_around(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, graph::NodeRef surfaces, graph::NodeRef round, std::uint32_t step);
+void register_strands_around(graph::Registry&);  // after register_strands and register_sky
+
 // ---- the picture ----
 /// Which pieces come into which tile of 8 px of the picture, the nearest first (shaders/strands/tiles.slang). Inputs: engine.strands and engine.solids.tiles.
 /// asked   words: what they ask of each tile of engine.solids

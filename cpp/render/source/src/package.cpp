@@ -823,6 +823,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.strands = [&](graph::GraphBuilder& b) {
       return strands::add_strands(b, *description, settings.output_width, settings.output_height, before_strands ? std::optional(rays::add_scene(b, *before_strands)) : std::nullopt);
     };
+    if (roots.around && registry_->kind(strands::kStrandsAround) && strands::shuts_sky(*description))
+      roots.around = [&, others = std::move(roots.around)](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity, bool nearest,
+                                                           const graph::TodayRoots::FirstView* first) -> std::optional<graph::NodeRef> {
+        const auto round = others(b, surfaces, step, whole, opacity, nearest, first);
+        return round ? std::optional(strands::add_around(b, *description, settings.output_width, settings.output_height, surfaces, *round, step)) : round;
+      };
     // And the shade that they throw, in the lamps' shares of every view. A second view looks up the first's shares as they were before that.
     if (roots.lit && registry_->kind(strands::kStrandShares) && strands::throws_shade(*description)) {
       struct Before {

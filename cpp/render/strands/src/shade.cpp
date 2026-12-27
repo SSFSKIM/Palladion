@@ -20,23 +20,6 @@ using enum gpu::Access;
 constexpr U cs = gpu::kStageCompute, kNone = 0xFFFFFFFFu;
 constexpr U over(Address n, U each) { return U((n + each - 1) / each); }
 
-const FrameStrands& strands_of(const void* frame) {
-  const auto& s = regions::FrameContext::from(frame).producers.strands;
-  if (!s) throw std::invalid_argument("the frame context holds no strands (strands::FrameStrands)");
-  return *s;
-}
-UseTemplate use(SlotRef s, gpu::Access a, U stage = cs) { return {s, a, stage}; }
-SlotRef out(U component) { return SlotRef::output(graph::Port::Main, component); }
-NodeKind kind(const char* id, std::vector<PortDecl> ports, std::vector<std::pair<const char*, ParamType>> params) {
-  NodeKind k;
-  k.id = id, k.stage = Stage::Data, k.inputs = std::move(ports), k.reuse = Reuse::Frame;
-  for (const auto& [name, type] : params) {
-    ParamDecl p;
-    p.name = name, p.type = type;
-    k.params.push_back(p);
-  }
-  return k;
-}
 
 // ---- what is left of the light behind them
 struct ShadePush {
@@ -106,12 +89,14 @@ enum SharePass : U { Clear, Mix, Say };
 enum ShareComponent : U { Light, Rest };
 struct SharesHead {
   view3d::SurfaceCamera camera;
-  U bodies = 0, room = 0, others = 0, pad = 0;
+  U bodies = 0, room = 0, pad[2]{};
   float per_texel[2]{}, pad1[2]{};
 };
 static_assert(sizeof(SharesHead) == 96);
 struct SharesPush {
-  Address head = 0, shades = 0, others = 0, rest = 0, shares = 0, most = 0, light = 0, first = 0, k = 0, s = 0, more = 0, shade = 0, smooth = 0;
+  Address head = 0, shades = 0, others = 0, rest = 0, shares = 0, most = 0;
+  U shares_room = 0, pad = 0;
+  Address light = 0, first = 0, k = 0, s = 0, more = 0, shade = 0, smooth = 0;
 };
 static_assert(sizeof(SharesPush) == shaders::push::shares::g::size);
 
@@ -131,10 +116,6 @@ Fragment plan_shares(const NodeShape& node) {
   f.judged = {{"shares", {Report}}};
   f.capacities = {"rest"};
   return f;
-}
-Address rest_room(const SizeContext& c) {
-  const Address pixels = Address(c.width) * c.height;
-  return std::min(3 * pixels, c.learned[0].value_or(view3d::first_rest(pixels)));
 }
 Sizes sizes_shares(const SizeContext& c) {
   Sizes s;
@@ -187,15 +168,9 @@ void record_shares(RecordContext& c) {
   p.shares = address(SlotRef::input(Shares, 0, Rest)), p.most = address(SlotRef::own(Most)), p.light = handle(out(Light)), p.first = handle(SlotRef::input(Shares, 0, Light));
   p.k = handle(seen(view3d::SurfacesK)), p.s = handle(seen(view3d::SurfacesS)), p.more = handle(seen(view3d::SurfacesMore));
   p.shade = handle(SlotRef::input(Shade, 0, StrandShadePicture)), p.smooth = c.device.samplerHandle({});
+  p.shares_room = records_of(c, SlotRef::input(Shares, 0, Rest), 4);
   e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
-}
-Judgement judge_shares(U, std::span<const std::span<const std::byte>> words) {
-  Judgement j;
-  U w[2]{};
-  if (!words.empty() && words[0].size() >= sizeof w) std::memcpy(w, words[0].data(), sizeof w);
-  w[0] > w[1] ? j.overflowed(0, w[0]) : j.needed(0, w[0]);
-  return j;
 }
 }  // namespace
 
@@ -233,14 +208,14 @@ void register_strands_shade(Registry& r) {
   PortDecl bodies, surfaces, shares, shade;
   bodies.name = "bodies", bodies.list = true;
   surfaces.name = "surfaces", shares.name = "shares", shares.list = true, shade.name = "shade";
-  NodeKind of = kind(kStrandShade, {bodies}, {{"view", ParamType::Hash}, {"scene3", ParamType::Hash}, {"width", ParamType::U32}, {"height", ParamType::U32}});
+  NodeKind of = frame_kind(kStrandShade, {bodies}, {{"view", ParamType::Hash}, {"scene3", ParamType::Hash}, {"width", ParamType::U32}, {"height", ParamType::U32}});
   of.output = [](const TypeArgs& a) {
     ProductType t{Domain::Data, Structure::PerPixel, graph::Coverage::None, {}};
     t.raster.grid = Grid::extent(a.params[2].u, a.params[3].u);
     return t;
   };
   require(r.add_kind(std::move(of), &error));
-  NodeKind in = kind(kStrandShares, {surfaces, shares, shade}, {{"view", ParamType::Hash}, {"scene3", ParamType::Hash}, {"node", ParamType::U32}, {"step", ParamType::U32}});
+  NodeKind in = frame_kind(kStrandShares, {surfaces, shares, shade}, {{"view", ParamType::Hash}, {"scene3", ParamType::Hash}, {"node", ParamType::U32}, {"step", ParamType::U32}});
   in.output = as_port(Surfaces);
   require(r.add_kind(std::move(in), &error));
   Implementation s, m;
@@ -254,7 +229,7 @@ void register_strands_shade(Registry& r) {
   s.exec.sizes = sizes_shade, s.exec.record = record_shade;
   s.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{0, strands_of(c.frame).bodies.size() * abi::kLamps * abi::kShadeBytes}}; };
   s.exec.cpu = [](const CpuContext& c) { std::memcpy(c.stream[Input].data(), &strands_of(c.frame).head, sizeof(abi::StrandsHead)); };
-  m.exec.sizes = sizes_shares, m.exec.record = record_shares, m.exec.cpu = upload_shares, m.exec.judge = judge_shares;
+  m.exec.sizes = sizes_shares, m.exec.record = record_shares, m.exec.cpu = upload_shares, m.exec.judge = judge_rest;
   m.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{0, rest_room(c) * 4}}; };
   require(r.add_implementation(std::move(s), &error) && r.add_implementation(std::move(m), &error));
   for (const char* id : {kStrandShade, kStrandShares}) require(r.prefer(id, gpu::DeviceClass::VulkanCore, {id}, &error));

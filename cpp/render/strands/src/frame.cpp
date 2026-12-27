@@ -75,12 +75,6 @@ M34 onto(const view3d::SurfaceCamera& c) {
   return *back;
 }
 
-const FrameStrands& strands_of(const void* frame) {
-  const auto& s = regions::FrameContext::from(frame).producers.strands;
-  if (!s) throw std::invalid_argument("the frame context holds no strands (strands::FrameStrands)");
-  return *s;
-}
-
 // ---- the lamps ----
 light::LampRecord record_of(const scene::Lamp& l, const scene::LampValue& v, double exposure) {
   const light::Vec3 colour{v.color[0], v.color[1], v.color[2]};
@@ -156,9 +150,6 @@ struct PointsPush {
 };
 static_assert(sizeof(FirstPush) == shaders::push::first::g::size && sizeof(RoundPush) == shaders::push::round::g::size && sizeof(PicksPush) == shaders::push::picks::g::size &&
               sizeof(PointsPush) == shaders::push::points::g::size);
-
-UseTemplate use(SlotRef s, gpu::Access a, U stage = cs) { return {s, a, stage}; }
-SlotRef out(U component) { return SlotRef::output(graph::Port::Main, component); }
 
 Fragment plan(const NodeShape& node) {
   constexpr U copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;

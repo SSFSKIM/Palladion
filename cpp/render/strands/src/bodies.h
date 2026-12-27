@@ -1,11 +1,52 @@
-// What frame.cpp and shade.cpp share.
+// What the nodes of this directory share.
 #pragma once
+#include <algorithm>
 #include <cstring>
+#include <span>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "palladion/graph/exec.h"
+#include "palladion/render/regions/context.h"
 #include "palladion/render/strands/frame.h"
+#include "palladion/render/view3d/surfaces.h"
 
 namespace palladion::render::strands {
+
+inline const FrameStrands& strands_of(const void* frame) {
+  const auto& s = regions::FrameContext::from(frame).producers.strands;
+  if (!s) throw std::invalid_argument("the frame context holds no strands (strands::FrameStrands)");
+  return *s;
+}
+inline graph::UseTemplate use(graph::SlotRef s, gpu::Access a, std::uint32_t stage = gpu::kStageCompute) { return {s, a, stage}; }
+inline graph::SlotRef out(std::uint32_t component) { return graph::SlotRef::output(graph::Port::Main, component); }
+/// A kind of data of one frame.
+inline graph::NodeKind frame_kind(const char* id, std::vector<graph::PortDecl> ports, std::vector<std::pair<const char*, graph::ParamType>> params) {
+  graph::NodeKind k;
+  k.id = id, k.stage = graph::Stage::Data, k.inputs = std::move(ports), k.reuse = graph::Reuse::Frame;
+  for (const auto& [name, type] : params) {
+    graph::ParamDecl p;
+    p.name = name, p.type = type;
+    k.params.push_back(p);
+  }
+  return k;
+}
+/// Of who keeps a record of each of a view's other surfaces: room for them, and how the kernel says that it was too little: the most that a pixel names, and the room.
+inline std::uint64_t rest_room(const graph::SizeContext& c) {
+  const std::uint64_t pixels = std::uint64_t(c.width) * c.height;
+  return std::min(3 * pixels, c.learned[0].value_or(view3d::first_rest(pixels)));
+}
+inline graph::Judgement judge_rest(std::uint32_t, std::span<const std::span<const std::byte>> words) {
+  graph::Judgement j;
+  std::uint32_t w[2]{};
+  if (!words.empty() && words[0].size() >= sizeof w) std::memcpy(w, words[0].data(), sizeof w);
+  w[0] > w[1] ? j.overflowed(0, w[0]) : j.needed(0, w[0]);
+  return j;
+}
+
+/// How many records the buffer that a pass uses has room for; 0 where it names none.
+inline std::uint32_t records_of(graph::RecordContext& c, graph::SlotRef s, std::uint32_t each) { return c.names(s) ? std::uint32_t(c.graph.slots[c.graph.uses[c.graph.passes[c.pass].firstUse + c.use(s)].slot].bytes / each) : 0; }
 
 /// Fills a pass's table with the frame's bodies, and in each the addresses of those of its parts that the pass names: `bodies`, the port of the products of
 /// engine.strands.body; `rows`, that of the rows' products, or UINT32_MAX.

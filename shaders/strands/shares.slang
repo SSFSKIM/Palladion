@@ -12,8 +12,8 @@ struct ShareBody {                // of a body that throws shade, as it stands i
 };
 struct SharesHead {
     SurfaceCamera camera;
-    uint bodies, room, others;    // records of `rest`, and of `shares`
-    uint pad;
+    uint bodies, room;            // records of `rest`
+    uint pad[2];
     float2 perTexel, pad1;
 };
 struct Push {
@@ -23,6 +23,7 @@ struct Push {
     uint* rest;
     [MayBeNull] uint* shares;     // of what else stands in their way
     uint* most;                   // the most of `rest` that any pixel names, and `room`
+    uint sharesRoom, pad;         // records of `shares`
     DescriptorHandle<RWTexture2D<uint>> light;
     DescriptorHandle<Texture2D<uint>> first;
     DescriptorHandle<Texture2D<uint2>> k;
@@ -51,7 +52,7 @@ void csShares(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
         SurfaceCamera* camera = (SurfaceCamera*)h;
         [loop] for (uint k = 0; k < count; ++k) {
             const Surface s = surfaceAt(surfaces, p, k);
-            uint word = g.shares == nullptr ? ~0u : k == 0u ? g.first.Load(int3(p, 0)) : s.index < h->others ? g.shares[s.index] : ~0u;
+            uint word = g.shares == nullptr ? ~0u : k == 0u ? g.first.Load(int3(p, 0)) : s.index < g.sharesRoom ? g.shares[s.index] : ~0u;
             if (s.lit) {
                 float3 share = float3(word & 1023u, word >> 10 & 1023u, word >> 20 & 1023u);
                 const float3 place = surfacePoint(camera, p, s) + s.flat * (0.5 * surfacePixel(camera, s));

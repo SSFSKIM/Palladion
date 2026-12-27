@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "bodies.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/strands/frame.h"
 #include "palladion/render/view3d/lines_tiles.h"
@@ -55,8 +56,6 @@ std::string mismatch(const SizeContext& c) {
   if (Address(size.across) * size.down > 1u << 20) return "strands: the picture is too large";
   return "";
 }
-UseTemplate use(SlotRef s, gpu::Access a, U stage = cs) { return {s, a, stage}; }
-SlotRef out(U component) { return SlotRef::output(graph::Port::Main, component); }
 SlotRef own(Slot s) { return SlotRef::own(s); }
 PassTemplate compute(std::string name, std::vector<UseTemplate> uses, Address fs) {
   PassTemplate p{std::move(name), gpu::PassKind::Compute, 0, Axis::None, std::move(uses), {}, {}};

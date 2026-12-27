@@ -1,0 +1,183 @@
+// engine.strands.open and engine.strands.around (frame.h). shaders/strands: open.slang and around.slang have the kernels.
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "bodies.h"
+#include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/prepare.h"
+#include "palladion/shaders/pld_strands_shaders.h"
+
+namespace palladion::render::strands {
+namespace {
+using namespace graph;
+using U = std::uint32_t;
+using Address = std::uint64_t;
+using enum gpu::Access;
+constexpr U kOpens = 24;  // open.h.slang's
+constexpr Address kOpenBytes = Address(kOpens) * kOpens * kOpens * 8;
+
+struct OpenPush { Address head = 0, look = 0, to = 0, cells = 0, smooth = 0; };
+static_assert(sizeof(OpenPush) == shaders::push::open::g::size);
+
+struct AroundHead {
+  view3d::SurfaceCamera camera;
+  U bodies = 0, room = 0, knotted = 0, pad = 0;
+};
+struct AroundBody {
+  float own[3][4];
+  Address head = 0, open = 0;
+  U others = 0, pad[3]{};
+};
+static_assert(sizeof(AroundHead) == 80 && sizeof(AroundBody) == 80);
+struct AroundPush {
+  Address head = 0, bodies = 0, others = 0, rest = 0, round = 0, knots = 0, most = 0, light = 0, a = 0, b = 0, round_light = 0, round_a = 0, round_b = 0, k = 0, s = 0, more = 0;
+};
+static_assert(sizeof(AroundPush) == shaders::push::around::g::size && sizeof(AroundPush) <= gpu::kPushBytes);
+enum Port : U { Surfaces, Round, Bodies, Open };
+enum Slot : U { Values, Table, Most, Report };
+enum Pass : U { Clear, Mix, Say };
+
+Fragment plan(const NodeShape& node, bool knotted) {
+  constexpr U copy = gpu::kStageCopy;
+  Fragment f;
+  f.cpu = true;
+  f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"bodies", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"most"}, {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}};
+  std::vector<UseTemplate> uses{use(SlotRef::own(Values), Read), use(SlotRef::own(Table), Read), use(SlotRef::own(Most), ReadWrite)};
+  for (const U k : {view3d::AroundLightPart, view3d::AroundA, view3d::AroundB, view3d::AroundRest}) uses.push_back(use(out(k), Write)), uses.push_back(use(SlotRef::input(Round, 0, k), Read));
+  if (knotted) uses.push_back(use(SlotRef::input(Round, 0, view3d::AroundKnots), Read));
+  for (const U k : {view3d::SurfacesK, view3d::SurfacesS, view3d::SurfacesMore, view3d::SurfacesRest}) uses.push_back(use(SlotRef::input(Surfaces, 0, k), Read));
+  for (U b = 0; b < node.inputs[Bodies].size(); ++b) uses.push_back(use(SlotRef::input(Bodies, std::int32_t(b), BodyHeadOf), Read)), uses.push_back(use(SlotRef::input(Open, std::int32_t(b)), Read));
+  PassTemplate mix{"strands.around", gpu::PassKind::Compute, 0, Axis::None, std::move(uses), {}, {}};
+  mix.table = Table, mix.cost = Cost{Cost::Fs::fs(200'000'000'000), {}, {}};  // guessed
+  f.passes = {{"strands.around.clear", gpu::PassKind::Fill, 0, Axis::None, {use(SlotRef::own(Most), Write, copy)}, {}, {}}, std::move(mix),
+              {"strands.around.report", gpu::PassKind::Copy, 0, Axis::None, {use(SlotRef::own(Most), Read, copy), use(SlotRef::own(Report), Write, copy)}, {}, {}}};
+  f.judged = {{"around", {Report}}};
+  f.capacities = {"rest"};
+  return f;
+}
+// The bodies that throw shade, in the order of the ports'.
+std::vector<const FrameStrands::Body*> casting(const FrameStrands& all, const scene::Scene3& s) {
+  std::vector<const FrameStrands::Body*> out;
+  for (const auto& b : all.bodies)
+    if (s.lines[b.line].casts_shadows) out.push_back(&b);
+  return out;
+}
+Sizes sizes(const SizeContext& c) {
+  Sizes s;
+  try {
+    s.slots = {sizeof(AroundHead), c.nodes.front()->inputs[Bodies].size() * sizeof(AroundBody), 8, 8};
+    if (casting(strands_of(c.frame), *regions::FrameContext::from(c.frame).description->scene3).size() != c.nodes.front()->inputs[Bodies].size()) s.error = "engine.strands.around: the frame's strands are not the node's inputs";
+  } catch (const std::exception& e) {
+    s.error = e.what();
+  }
+  return s;
+}
+void upload(const CpuContext& c, bool knotted) {
+  const auto& context = regions::FrameContext::from(c.frame);
+  const auto& steps = context.description->view->steps;
+  AroundHead h;
+  h.camera = view3d::surface_camera(steps[std::min<std::size_t>(c.nodes[0]->params[2].u, steps.size() - 1)], context.width(), context.height(), (c.width - context.width()) / 2);
+  h.bodies = U(c.nodes[0]->inputs[Bodies].size()), h.room = U(c.sizes.output_bytes[0][view3d::AroundRest] / view3d::kAroundBytes), h.knotted = knotted;
+  std::memcpy(c.stream[Values].data(), &h, sizeof h);
+}
+void record(RecordContext& c, bool knotted) {
+  if (c.template_index == Clear) return void(c.list.fill(c.pass, 0, 8, 0));
+  if (c.template_index == Say) return void(c.list.copy(c.pass, 0, 0, 8));
+  auto* e = c.open();
+  if (!e) return;
+  const TableRow row = c.table(*e);
+  if (row.bytes.empty()) return;  // the recording is refused
+  const U step = c.nodes[0]->params[2].u;
+  const auto bodies = casting(strands_of(c.frame), *regions::FrameContext::from(c.frame).description->scene3);
+  for (U k = 0; k < bodies.size(); ++k) {
+    AroundBody b;
+    const auto& own = bodies[k]->own[std::min<std::size_t>(step, bodies[k]->own.size() - 1)];
+    std::memcpy(b.own, own.data(), sizeof b.own);
+    b.head = c.address(*e, SlotRef::input(Bodies, std::int32_t(k), BodyHeadOf)), b.open = c.address(*e, SlotRef::input(Open, std::int32_t(k))), b.others = records_of(c, SlotRef::input(Round, 0, view3d::AroundRest), view3d::kAroundBytes);
+    std::memcpy(row.bytes.data() + k * sizeof b, &b, sizeof b);
+  }
+  const auto address = [&](SlotRef s) { return c.address(*e, s); };
+  const auto handle = [&](SlotRef s) { return c.handle(*e, s); };
+  const auto seen = [&](U k) { return SlotRef::input(Surfaces, 0, k); };
+  const auto round = [&](U k) { return SlotRef::input(Round, 0, k); };
+  AroundPush p;
+  p.head = address(SlotRef::own(Values)), p.bodies = row.address, p.others = address(seen(view3d::SurfacesRest)), p.rest = address(out(view3d::AroundRest)), p.round = address(round(view3d::AroundRest)), p.most = address(SlotRef::own(Most));
+  if (knotted) p.knots = address(round(view3d::AroundKnots));
+  p.light = handle(out(view3d::AroundLightPart)), p.a = handle(out(view3d::AroundA)), p.b = handle(out(view3d::AroundB));
+  p.round_light = handle(round(view3d::AroundLightPart)), p.round_a = handle(round(view3d::AroundA)), p.round_b = handle(round(view3d::AroundB));
+  p.k = handle(seen(view3d::SurfacesK)), p.s = handle(seen(view3d::SurfacesS)), p.more = handle(seen(view3d::SurfacesMore));
+  e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+  e->end();
+}
+}  // namespace
+
+bool shuts_sky(const scene::FrameDescription& d) {
+  return d.scene3 && std::ranges::any_of(d.scene3->lines, [](const scene::Lines& l) { return l.strand && l.casts_shadows; });
+}
+NodeRef add_around(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, NodeRef surfaces, NodeRef round, U step) {
+  const auto all = FrameStrands::of(d, width, height);
+  std::vector<graph::Input> bodies, open;
+  if (all)
+    for (const auto* body : casting(*all, *d.scene3)) {
+      const NodeRef of = add_body(b, d.scene3->lines[body->line]);
+      bodies.push_back(graph::Input::of(of)), open.push_back(graph::Input::of(b.add(kStrandsOpen, {}, {{graph::Input::of(of)}})));
+    }
+  if (bodies.empty()) return round;
+  return b.add(kStrandsAround, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(step)}, {{graph::Input::of(surfaces)}, {graph::Input::of(round)}, bodies, open});
+}
+
+void register_strands_around(Registry& r) {
+  std::string error;
+  const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_strands_around: " + error); };
+  require(r.add_form({kStrandsOpenForm, {Component{"open", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 8}}, ""}, &error));
+  const auto port = [](const char* name, Structure of, bool list) {
+    PortDecl p;
+    p.name = name, p.structure = of, p.list = list;
+    return p;
+  };
+  NodeKind open = frame_kind(kStrandsOpen, {port("body", Structure::PerPixel, false)}, {});
+  open.reuse = Reuse::Shared, open.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
+  require(r.add_kind(std::move(open), &error));
+  NodeKind around = frame_kind(kStrandsAround, {port("surfaces", Structure::PerPixel, false), port("round", Structure::PerPixel, false), port("bodies", Structure::PerPixel, true), port("open", Structure::Records, true)},
+                               {{"view", ParamType::Hash}, {"scene3", ParamType::Hash}, {"step", ParamType::U32}});
+  around.output = as_port(Surfaces);
+  require(r.add_kind(std::move(around), &error));
+
+  Implementation o;
+  o.kind = o.id = o.group = kStrandsOpen, o.classes = {gpu::DeviceClass::VulkanCore}, o.forms = {kStrandsOpenForm, "", {{kBodyForm}}};
+  const auto opens = shaders::open(), mixes = shaders::around();
+  o.exec.modules = {opens}, o.exec.pipelines = {gpu::ComputePipelineDesc{opens, "csOpenness", "strands.open"}};
+  o.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    PassTemplate p{"strands.open", gpu::PassKind::Compute, 0, Axis::None, {use(SlotRef::input(0, 0, BodyHeadOf), Read), use(SlotRef::input(0, 0, BodyLook), Read), use(SlotRef::input(0, 0, BodyCells), Read), use(out(0), Write)}, {}, {}};
+    p.cost = Cost{Cost::Fs::fs(2'000'000'000'000), {}, {}};  // guessed
+    f.passes = {std::move(p)};
+    return f;
+  };
+  o.exec.sizes = [](const SizeContext&) { return Sizes{}; };
+  o.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<Address>>{{kOpenBytes}}; };
+  o.exec.record = [](RecordContext& c) {
+    auto* e = c.open();
+    if (!e) return;
+    const OpenPush p{c.address(*e, SlotRef::input(0, 0, BodyHeadOf)), c.address(*e, SlotRef::input(0, 0, BodyLook)), c.address(*e, out(0)), c.handle(*e, SlotRef::input(0, 0, BodyCells)), c.device.samplerHandle({})};
+    e->dispatch(c.pipelines[0], &p, sizeof p, (kOpens * kOpens * kOpens + 63) / 64);
+    e->end();
+  };
+  require(r.add_implementation(std::move(o), &error) && r.prefer(kStrandsOpen, gpu::DeviceClass::VulkanCore, {kStrandsOpen}, &error));
+  for (const bool knotted : {false, true}) {
+    Implementation i;
+    i.kind = kStrandsAround, i.id = i.group = knotted ? "strands.around.knots" : "strands.around", i.classes = {gpu::DeviceClass::VulkanCore};
+    i.forms = {view3d::kAroundForm, "", {{view3d::kSurfacesForm, view3d::kDrawnForm}, {knotted ? view3d::kKnottedForm : view3d::kAroundForm}, {kBodyForm}, {kStrandsOpenForm}}};
+    i.exec.modules = {mixes}, i.exec.pipelines = {gpu::ComputePipelineDesc{mixes, "csAround", "strands.around"}};
+    i.exec.plan = [knotted](std::span<const NodeShape> n, const PlanContext&) { return plan(n.front(), knotted); };
+    i.exec.sizes = sizes, i.exec.judge = judge_rest;
+    i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{0, 0, 0, rest_room(c) * view3d::kAroundBytes}}; };
+    i.exec.cpu = [knotted](const CpuContext& c) { upload(c, knotted); }, i.exec.record = [knotted](RecordContext& c) { record(c, knotted); };
+    require(r.add_implementation(std::move(i), &error));
+  }
+  require(r.prefer(kStrandsAround, gpu::DeviceClass::VulkanCore, {"strands.around.knots", "strands.around"}, &error));
+}
+
+}  // namespace palladion::render::strands
