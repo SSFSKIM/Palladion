@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "../tools/cli.h"
+#include "clips.h"
 #include "effects.h"
 #include "frame.h"
 #include "package.h"
@@ -379,6 +380,7 @@ int run(int argc, char** argv) {
   if (!evaluator) refuse_with(said);
   const scene::ShaderPaints paints(ask.threads);
   const reference::Views views(package);
+  const scene::Clips clips(scene::Clips::usual_blobs());
   if (frame >= evaluator->duration()) throw std::invalid_argument("the scene has " + std::to_string(evaluator->duration()) + " frames");
 
   if (crop[2] && (crop[0] < 0 || crop[1] < 0 || crop[0] + crop[2] > ask.width || crop[1] + crop[3] > ask.height))

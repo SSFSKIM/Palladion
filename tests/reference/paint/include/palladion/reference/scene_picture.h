@@ -27,6 +27,9 @@ void refuse_effects(const ir::Container& package, const eval::EvaluatedScene& at
 using CodeOfPaints = std::function<std::shared_ptr<const PaintCode>(const ir::Container& package, const eval::SceneEvaluator& evaluator,
                                                                     const eval::EvaluatedScene& scene, std::uint32_t shader, std::uint32_t user)>;
 void code_of_paints(CodeOfPaints gives);
+/// In the same way the picture `name` (EvaluatedPaint::image) of Footage `footage`, a file's or a clip's.
+using PicturesOfFootage = std::function<std::shared_ptr<const Pixels>(const ir::Container& package, std::uint32_t footage, const ir::Hash& name)>;
+void pictures_of_footage(PicturesOfFootage gives);
 
 /// While there is one, the views of `package`, and those that they show, can be opened: a picture that shows one is refused else.
 class Views {

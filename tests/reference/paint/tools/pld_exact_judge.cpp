@@ -24,6 +24,7 @@
 #include <random>
 #include <thread>
 
+#include "../../scene/clips.h"
 #include "../../scene/paints.h"
 #include "../../tools/cli.h"
 #include "palladion/eval/opened_package.h"
@@ -196,6 +197,7 @@ int main(int argc, char** argv) {
     }
     const scene::ShaderPaints paints(threads);
     const Views views(opened);
+    const scene::Clips clips(scene::Clips::usual_blobs());
     const auto scene = evaluator->evaluate(evaluator->grid().frame_start(frame));
     if (!under_effects) refuse_effects(opened->container(), scene);
     const auto point = [](const std::string& v) {
