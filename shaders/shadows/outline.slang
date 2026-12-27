@@ -204,7 +204,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         }
         const float2 wide = widths[j] * float2(part[0][j], part[1][j]) / side;
         const bool both = min(wide.x, wide.y) < 10.0;  // a narrow edge by both rays of the pixels near it
-        const float2 reach = both ? float2(10.0) : clamp(wide * .3, 14.0, 72.0);
+        const float2 reach = both ? float2(10.0) : clamp(wide * .3, 14.0, (lamps >> j & 8u) != 0u ? 72.0 : 24.0);  // past where first rays differ, as far as to where they do
         const float2 mx = movesBy(l, middle.at, middle.across, widths[j]), my = movesBy(l, middle.at, middle.down, widths[j]);
         const float4 by = float4(mx * reach.x, my * reach.y);
         if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u, groupVeiled = 0u;

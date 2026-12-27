@@ -385,10 +385,11 @@ uint2 knotOf(uint2 tile, bool wide, uint k) {
     const uint2 last = tilesOf() - 1u, step = uint2(k & 1u, k >> 1);
     return wide ? min((tile & ~1u) + 2u * step, last & ~1u) : min(tile + step, last);
 }
-// `pixels`: how many are as wide as each lamp's edge. Returns whether the knots are every other one.
-bool claims(uint2 tile, float3 pixels) {
+// `pixels`: how many are as wide as each lamp's edge. `past`: of lamps whose first rays agree in the tile, a second bit each. Returns
+// whether the knots are every other one.
+bool claims(uint2 tile, float3 pixels, bool3 past) {
     const bool wide = all(pixels >= kWideEdge || pixels <= 0.0);
-    const uint3 bits = select(pixels > 0.0, uint3(1u, 2u, 4u), uint3(0u));
+    const uint3 bits = select(pixels > 0.0, uint3(1u, 2u, 4u) * select(past, uint3(9u), uint3(1u)), uint3(0u));
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
         const uint2 knot = knotOf(tile, wide, k);
         uint was;
@@ -560,10 +561,12 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= tilesOf())) return;
     const int2 b = int2(id.xy) * 2, last = int2(blocks()) - 1;
     bool here = false, near = false;
+    bool3 differs = false;  // in the tile itself
     float3 sum = 0.0, met = 0.0;
     for (int y = -3; y <= 4; ++y)
         for (int x = -1; x <= 2; ++x) {
             const float3 v = edgeAt(clamp(b + int2(x, y), 0, last));
+            if (all(uint2(int2(x, y)) < 2u)) differs = differs || v > 0.0;
             if (any(v > 0.0)) {
                 sum += v, met += select(v > 0.0, float3(1.0), float3(0.0));
                 near = true;
@@ -605,7 +608,7 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
         }
     }
     const float3 widths = sum / max(met, 1.0);
-    const bool wide = near && claims(id.xy, pixels);
+    const bool wide = near && claims(id.xy, pixels, !differs);
     if (here) list(kEdge, id.xy, wide ? 1u : 0u);
     if (near) list(kNear, id.xy, wide ? 1u : 0u);
     g.tiles[nearAt(id.xy)] = (near ? kIsNear : 0u) | packWidth(widths);
