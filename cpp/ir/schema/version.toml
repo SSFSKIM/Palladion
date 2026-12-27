@@ -65,29 +65,49 @@
 # 68: a node worked out at the opening of the film's frame (Node.at_opening).
 # 69: where a Table stands along its samples is its node's SampleTime, as a SampledField's is, and no longer an expression
 #     of its own (Table.sample_time).
-# 80: the shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
-#     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
-#     And the W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
-#     Color, Luminosity and PlusLighter.
-# 81: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of,
-#     and a Surface's SampleTime.
-#     And a figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
-# 82: a fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader.
-#     And an outline whose points go through one formula of numbers they bring (MappedPath).
-# 83: which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
-# 84: 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
+# 70: 3D light. A lamp at a place: LightKind.Ball with LampRadius, ConeAngle and ConeSoftness, and
 #     Light.stands_in. What a lamp is for: Things, Light.lights and Light.casts. LightSpecular and LightDiffuse. A surface's Specular,
 #     Coat, CoatRoughness, Anisotropy, AnisotropyTurn, Sheen and SheenRoughness with their images, and Surface.strand and scale_tilt.
 #     What surfaces send on of the light: SentLight, Baked.sent_light and Surface.lights_others. In a snapshot the same.
-# 85: a video file as a phone writes it: ClipFile.turned, ClipFile.uneven. A stretch of a sound, and a video's own:
+#     And where the edges of what moves in 3D are developed place by place: PresetSettings.moving_places (preset.fbs).
+# 71: what a shader draws in space: ShaderPoint.AlongRay, DensityKind.Shader, Density.shader, low,
+#     high and detail.
+# 72: solids cut open: Cutter and CutterShape, Node.cut_by, Surface.body, Surface.body_with and CutColor.
+# 73: names that the build places: Composition.names (Names, Name, NamePlace, NameStand), StepSource.Planned, and
+#     BakedTrackData.first and jumps.
+# 74: a mesh whose points are given at moments of time: SampledMesh with its ShapeSamples, ShapeBetween, ShapeMesh, ColorBy.of, and a
+#     Surface's SampleTime. A shader's surface below Copies with values of the row, a copy's own Opacity, and a shader's surface that
+#     lets light through (no new fields). A surface that shuts a space in, which a camera inside sees from within: Surface.closed, closed_box.
+# 75: in the finish a veil of light and darker corners, Glare and Vignette, and a snapshot's; a point
+#     of light: DensityKind.Point.
+# 76: the 52nd's drawings. The shadow of one part on another: FormPaint.casters (FormCaster), shadow_reach, shadow_softness, shadow_lift,
+#     shadow_spread and ground, FormCaster.lies; LightShadowed. FormPaint.torn: borders of light that run along strokes.
+#     The W3C document's other blend modes: BlendMode.ColorDodge, ColorBurn, HardLight, Difference, Exclusion, Hue, Saturation,
+#     Color, Luminosity and PlusLighter.
+#     A figure that a rig bends: Rig, SkinnedMesh, ReadChannel.RigNumber, RigProgram and SkinData with their stages.
+#     A fill or a stroke by a shader: ShaderPoint.Paint, a PaintUse of a Shader. An outline whose points go through one formula of
+#     numbers they bring (MappedPath).
+#     Which way is up in the picture of a camera near straight above what it looks at: Camera.upright, Upright.
+#     A video file as a phone writes it: ClipFile.turned, ClipFile.uneven. A stretch of a sound, and a video's own:
 #     SoundClip.from, duration, levels (SoundLevel) and with_picture.
-# 86: a view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
+#     A view, what a camera sees as a picture: Footage.view (View, ViewGiven, Things), Read.frame of a
 #     Seen read, Composition.camera and laid_for (Eye).
-# 87: drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
-#     (CameraStep.shift, aperture, focus). CutColor has its number here and is no node's: it comes with solids cut open.
-# 88 (placeholder): light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
+#     Drawings on planes (LayerPlane, OnLayer, WorldLayer.plane, on, on_as; PlaneTurn), and the lens of a frame's camera
+#     (CameraStep.shift, aperture, focus).
+# 77: clouds: DensityKind.Cloud, CloudOf (balls of mist by the rows of a Table), Density.detail, low and high of one, and Age.
+# 78: a shape that turns into another inside the object, an outline the build captures and pairs
+#     (LinearPath.captured, OutlineCapture, OutlineEnd, Baked.outlines), among a Glyph's drawings too (Glyph.outlines), an
+#     alternate's own look (PathLook), a box of one drawing alone (Read.drawing), a warp that belongs to the drawing it
+#     began on, and the widths an outline goes to (PathVerbs.widths_to). Morph, MorphData, MorphBake and the property MorphProgress are gone.
+#     One scale from value to colour: ColorScale with its ScaleRange and ScaleSpacing, ExprOp.ScaleColor, ColorBy.scale. And
+#     chance in a formula: ExprOp.Random.
+# 79: lines in a 3D scene and points of light: Lines with its LineWidth, and MotionBlur. The rows of its table are taken where
+#     the table stands, as a Copies' are.
+# 80: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and
+#     greatest.
+# 81 (placeholder): light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
 #     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
 #     softer and shadow.
-# 89: a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
-version = 89
-fingerprint = "c02f9fe7610c617329a1971064610f0e0152bd88ffeacac4bf174c300cffdd9e"
+# 82: a blur whose width grows over the picture: BlurGrowth, BlurHorizon.
+version = 82
+fingerprint = "6f7e80d3153f0da3d8ec8bbb6a1849c6b33b4e7a357ed5249660e9076bbaf480"

@@ -11,6 +11,9 @@ round every 1.2 s still walks across the scene, fades in and turns when the scri
 moves one of its parts counts in the walker's time. (Were the layer's own place in it, a loop would never get to the moment at
 which the layer comes on.)
 
+**Motion blur of one thing** (`set_motion_blur`) is a matter of time too: the film's shutter is open and all else holds still within
+each frame (`_hold_the_rest`).
+
 **A speed that changes** goes on from where the thing is, so the time shown is the sum of the speed so far; a change of the
 others counts at once. Between the changes that sum is a line. While a speed eases from one to another it is a table, since
 an ease is any function."""
@@ -25,7 +28,8 @@ import numpy as np
 from palladion import expr as X
 from palladion.core import FormLamp, FormLight, Group, Tracker
 from palladion.core.fields import SampledField
-from palladion.core.tables import Copies, Table, worked_out
+from palladion.core.nodes import ExprPath, Path, SoftPicture, _Paint
+from palladion.core.tables import Copies, Lines, Table, worked_out
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir import schema_fb as fb
@@ -39,6 +43,7 @@ _IN_CALL = False  # this module's hint that a stepped bake's call is active (`st
 _stepping.register(globals())
 
 WORDS = {"delay": 0.0, "speed": 1.0, "loop": 0.0, "drawings": 0.0, "time": 0.0, "frames_held": 0.0}  # and what each is unsaid
+_REST = {"translation": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,), "skew": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0)}  # of a node that is as its holder is
 _SOON = 1e-7  # seconds: far under a frame, and over what the sums round
 _STEPS = 96  # at least, of the table of a speed that eases, some of them to each frame
 
@@ -344,6 +349,192 @@ class OwnTimeMixin:
 
 
 # -- as the package has it -------------------------------------------------------------------------------------------------------
+def lower(compiler) -> None:
+    """Writes what the layers of the scene say of their time as `Node.own_time` and `Node.shown_frame`, and takes the trackers
+    that held it out of the tree."""
+    _words(compiler)
+    _hold_the_rest(compiler.core)
+
+
+def _hold_the_rest(core) -> None:
+    """Where something is smeared along its own movement (`Node.smears`), the shutter is open for the whole picture (`Scene.shutter_angle`, by which
+    a run draws it), so all that moves and isn't in it nor holds it is drawn as it is when the frame begins. One whose shutter is open for less than
+    another's goes through its frame by that much.
+
+    That is said in the scene's time, outside whatever keeps another, and it is of where a thing is drawn: a group or a layer that moves takes along what
+    it holds, so what isn't smeared in it stands where that was when the frame began (`_drawn_at`)."""
+    smeared, stack = [], [core.root]
+    while stack:
+        n = stack.pop()
+        if n.shown_frame is not None:  # held through the shutter with all it holds
+            continue
+        if n.smears:
+            smeared.append(n)
+        else:
+            stack.extend(n.children)
+    core.shutter_angle = angle = max((n.smears for n in smeared), default=0)
+    if not smeared:
+        return
+    t, long = X.time(), int(core.frame) / FLICKS_PER_SECOND
+    around = {id(m) for n in smeared for m in _above(n)}
+    timed: dict[int, tuple] = {}
+    for n in smeared:
+        outer = next((m for m in _above(n) if m.own_time is not None), n)
+        said, by = timed.setdefault(id(outer), (n.smears, n))
+        if said != n.smears:
+            raise NotImplementedError(f"motion blur by {said:g} and by {n.smears:g} degrees in one layer that has a time of its own (delay=, speed=, loop=, time=): "
+                                      f"say the same of both, made at {by.site[0]}:{by.site[1]} and {n.site[0]}:{n.site[1]}")
+        if by is n and said < angle:
+            share = said / angle - 1.0
+            around |= _drawn_at(outer, own_time=t + share * (t - long * X.floor(t / long + _SOON)))
+    stack = [core.root]
+    while stack:
+        for c in list(stack.pop().children):
+            if id(c) in around or _shows_another(c):
+                stack.append(c)
+            elif not (c.smears or c.casts is not None or isinstance(c, (Tracker, _Paint)) or _never_seen(c)):
+                _drawn_at(c, shown_frame=X.param(0))
+    if any(said < angle for said, _ in timed.values()):
+        _bring_in(core.root)
+
+
+def _above(n) -> list:
+    """What holds it in the scene, the outermost first."""
+    out = []
+    while (n := n.parent) is not None and n.parent is not None:
+        out.append(n)
+    return out[::-1]
+
+
+def _drawn_at(node, **when) -> set[int]:
+    """Has `node` drawn as it is at another time than the picture's, `shown_frame=` or `own_time=`, and where what holds it was then. For that it goes
+    into groups that lead out of the coordinates of what holds it, by its turns and sizes now, and into them again, by those at that time: what a node
+    reads it reads at its own time. Gives the ids of those groups, none where nothing that holds it moves."""
+    above = [m for m in _above(node) if m.type_name != "View"]  # a camera that moves smears all there is
+    first = next((k for k, m in enumerate(above) if _goes(m)), None)
+    if node.group_part == fb.Part.Clip:  # an outline, which nothing goes round: it goes with what holds it
+        first = None
+    if first is None or not all(map(_leads_back, above[first:])) or any(m.keeps_time() for m in above):
+        if node.own_time is None and node.shown_frame is None and _changes(node):
+            for name, e in when.items():
+                setattr(node, name, e)
+        elif "own_time" in when and node.group_part != fb.Part.Clip:
+            group = _around_it(node)
+            group.own_time = when["own_time"]
+            return {id(group)}
+        return set()
+    made, moving = [], above[first:]
+    for m in moving:  # the innermost is the first to be left, so each goes round those before it
+        x, y, z = (m.read("translation", k) for k in range(3))
+        out = [Group(type_name="Back")]
+        out[0].translation = (-x, -y, -z)
+        if _states(m, "rotation"):
+            a, b, c, w = (m.read("rotation", k) for k in range(4))
+            out.append(Group(type_name="Back"))
+            out[-1].rotation = (-a, -b, -c, w)
+        if _states(m, "angle"):
+            out.append(Group(type_name="Back"))
+            out[-1].angle = -m.read("angle")
+        if _states(m, "scale"):
+            out.append(Group(type_name="Back"))
+            out[-1].scale = tuple(1.0 / X.where(v * v > 1e-18, v, 1e-9) for v in (m.read("scale", k) for k in range(3)))  # it may grow from nothing
+        made = [*out[::-1], *made]
+    for m in moving:
+        there = Group(type_name="There")
+        for name, count in (("translation", 3), ("rotation", 4), ("angle", 1), ("scale", 3)):
+            if _states(m, name):
+                setattr(there, name, tuple(m.read(name, k) for k in range(count)) if count > 1 else m.read(name))
+        made.append(there)
+    for name, e in when.items():
+        setattr(made[-len(moving)], name, e)
+    for group in reversed(made):
+        _around_it(node, group)
+        node = group
+    return {id(g) for g in made}
+
+
+def _around_it(node, group=None) -> Group:
+    """Puts a group round a node, in its place among its siblings and in its part in what holds them (a mask), which is the outermost one's."""
+    group, parent = group or Group(type_name="Shutter"), node.parent
+    group.site, group.group_part, group.parent, group.children = node.site, node.group_part, parent, [node]
+    node.group_part = fb.Part.Content
+    parent.children[next(k for k, c in enumerate(parent.children) if c is node)] = group
+    node.parent = group
+    node.give(group, ("z_index", "paint_rank"))
+    return group
+
+
+def _numbers(node, prop: str) -> tuple:
+    v = node.base(prop)
+    return v if isinstance(v, tuple) else (v,)
+
+
+def _states(node, prop: str, rest: tuple | None = None) -> bool:
+    """Whether a property of `node` is ever another than `rest`, or where unsaid than nothing."""
+    return bool(node.clips(prop)) or any(is_expr(x) or x != r for x, r in zip(_numbers(node, prop), rest or _REST[prop], strict=True))
+
+
+def _goes(node) -> bool:
+    """Whether its place, turn or size ever changes."""
+    return any(node.clips(p) or any(map(is_expr, _numbers(node, p))) for p in _REST)
+
+
+def _leads_back(node) -> bool:
+    """Whether what a node holds can be led out of its coordinates: it is a group, no layout places it or what it holds, and it doesn't stand where
+    something that it holds does."""
+    if node.KIND != fb.NodeKind.Group or node.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer) or _states(node, "skew"):
+        return False
+    from palladion.timeline.presence import _read_targets, _stated_exprs
+
+    def held(n) -> list:
+        clips = [v for c in n.clips() for x in (c.start, c.end, c.rate, *c.expr) for v in (x if isinstance(x, tuple) else (x,))]
+        return [v for v in (*_stated_exprs(n), *clips) if is_expr(v)]
+
+    seen, stack = set(), [n for r in _read_targets(held(node)) if not r.captured and (r.node is not node or r.channel != "property") for n in (r.node,)]
+    while stack:
+        n = stack.pop()
+        if id(n) in seen:
+            continue
+        seen.add(id(n))
+        up = n
+        while up is not None:
+            if up is node:
+                return False
+            up = up.parent
+        stack += [r.node for r in _read_targets(held(n)) if not r.captured]
+        stack += [m for m in _above(n) if id(m) not in seen]
+    return True
+
+
+def _never_seen(node) -> bool:
+    """Whether it is a path that is transparent all along, as a figure's joint: something smeared may go by where it is."""
+    return isinstance(node, (Path, ExprPath)) and not node.children and not any(
+        _states(node, p, (0.0,)) for p in ("fill_opacity", "stroke_opacity"))
+
+
+def _shows_another(node) -> bool:
+    """Whether it draws a picture of something that lies outside of it, a shadow on the ground: that is drawn as it stands, at no other time."""
+    inside, pictures, stack = set(), [], [node]
+    while stack:
+        n = stack.pop()
+        inside.add(id(n))
+        pictures += [n.source] if isinstance(n, SoftPicture) else []
+        stack.extend(n.children)
+    return any(id(p) not in inside for p in pictures)
+
+
+def _changes(node) -> bool:
+    from palladion.timeline.presence import _stated_exprs
+
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if n.clips() or n.keeps_time() or _stated_exprs(n):
+            return True
+        stack.extend(n.children)
+    return False
+
+
 def _said(compiler) -> dict[int, dict]:
     """What the layers of the scene say of their time: by the id of a layer's node, its words."""
     words: dict[int, dict] = {}
@@ -392,9 +583,7 @@ def first_seen(compiler, node, solved) -> int | None:
     return first
 
 
-def lower(compiler) -> None:
-    """Writes what the layers of the scene say of their time as `Node.own_time` and `Node.shown_frame`, and takes the trackers
-    that held it out of the tree."""
+def _words(compiler) -> None:
     words = _said(compiler)
     if not words:
         return
@@ -450,7 +639,7 @@ def _bring_in(root) -> None:
         else:
             own = [e for e in _stated_exprs(n) if e is not n.shown_frame and e is not n.own_time]
         own += [x for c in n.clips() for v in (c.start, c.end, c.rate, *c.expr) for x in (v if isinstance(v, tuple) else (v,)) if is_expr(x)]
-        tables, formulas = worked_out(own, [n.table] if isinstance(n, Copies) else ())
+        tables, formulas = worked_out(own, [n.table] if isinstance(n, (Copies, Lines)) else ())
         lamp = [n.lamp] if isinstance(n, FormLight) else []
         rows = [t for t in tables if not isinstance(t, SampledField)]  # a read of a field has its moment by it
         return [*(r.node for r in _read_targets([*own, *formulas])), *rows, *lamp]

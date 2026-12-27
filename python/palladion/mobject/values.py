@@ -24,13 +24,18 @@ from palladion.ir.schema_fb import ExprOp
 
 from . import guards
 
+_F64 = np.float64
+
 
 def fold(v):
     """A number for a number or a constant expression (one that reads no time,
     domain parameter or loop leaf, however it is built: the core's evaluation of
     it, AD3); the expression otherwise."""
-    if type(v) is float:
+    kind = type(v)
+    if kind is float:
         return v
+    if kind is _F64:
+        return float(v)
     if isinstance(v, Expr):
         if v.op == ExprOp.Const:
             return v.value
@@ -43,6 +48,7 @@ def fold(v):
 
 
 _NUMBERS = frozenset((float, int, np.float64))
+_FLOAT = frozenset((float,))
 
 
 def all_numbers(a: np.ndarray) -> bool:
@@ -81,6 +87,8 @@ class Vector(np.ndarray):
     """A point or vector with expressions among its components, or an array of such
     points (a path's control points). A concrete read of the whole (`float()`, `int()`,
     `bool()`, an index) obeys root I1's guards (`guards.py`)."""
+
+    __hash__ = object.__hash__  # a key by what it is and not by its numbers: `scene.camera.labels({town: "Seoul"})`
 
     def __new__(cls, components):
         a = np.empty(len(components), dtype=object)
@@ -258,8 +266,8 @@ def _matmul(a, b):
 
 def point(components):
     """A float64 array when every component is a number; else a `Vector`."""
-    comps = [fold(c) for c in components]
-    if any(isinstance(c, Expr) for c in comps):
+    comps = [c if type(c) is float else fold(c) for c in components]
+    if not _FLOAT.issuperset(map(type, comps)) and any([isinstance(c, Expr) for c in comps]):
         return Vector(comps)
     return np.array(comps, dtype=float).view(Static)
 
@@ -269,6 +277,8 @@ def as_point(v, what: str = "a point"):
     if isinstance(v, Vector):
         comps = list(v)
     elif isinstance(v, np.ndarray) and v.dtype != object:
+        if v.dtype == float and v.shape == (3,) and type(v) in (np.ndarray, Static):
+            return np.array(v).view(Static)
         comps = list(v.astype(float).reshape(-1))
     else:
         try:
@@ -381,6 +391,8 @@ class Lin:
 
 def lin_reduce(values: list[Lin], take_min: bool) -> Lin:
     """The min or max of `values`: exact among values that share an expression."""
+    if len(values) == 1:
+        return values[0]
     by_e: dict[int, Lin] = {}
     for v in values:
         k = id(v.e)

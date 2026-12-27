@@ -17,13 +17,15 @@ import numpy as np
 
 from palladion.core.nodes import FromCurrent
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.theme.colors import _computed
 from palladion.timeline.animation import Change
 
+from .cuts import held_square
 from .form import DEEP, LEANED, TILTED, TURNED, UNEVEN, Form, about_out, around, stands, straight
 from .frame import add, affine_vector, hand, matmul3, mul, own_linear
 from .values import fold, is_expr
 from palladion.core import FROM_CURRENT
-from .membership import owner_of
+from .membership import in_hand, owner_of
 
 _TOL = 1e-12
 
@@ -32,10 +34,13 @@ def _from_current():
     return FROM_CURRENT
 
 
-def _toward(target: tuple, r_of):
+def _toward(target: tuple, r_of, through=None):
+    """From where it is to `target`; `through` two maps, there and back, by whose values it goes in even steps."""
     def value(p, cur):
         r = r_of(p)
-        return tuple(add(c, r * add(t, -c)) for c, t in zip(cur, target, strict=True))
+        ends = (cur, target) if through is None else map(through[0], (_computed(cur), _computed(target)))
+        out = tuple(add(c, r * add(t, -c)) for c, t in zip(*ends, strict=True))
+        return out if through is None else tuple(through[1](_computed(out)))
 
     return value
 
@@ -419,11 +424,12 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     to weigh."""
     from .membership import _is_root
 
-    if node.parent is None or _is_root(node.parent):
+    held = in_hand(node)
+    if held is None and (node.parent is None or _is_root(node.parent)):
         if turns:
             _unturned_by_itself(node, what, subject)
         return None
-    chain = _chain(node)
+    chain = held_square(_chain(node))
     if any(getattr(n, _owner_attr(), None) is None for n in chain):
         raise NotImplementedError(f"{what} moves {subject!r}, whose node is drawn inside another's "
                                   f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
@@ -438,7 +444,7 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     _uncollapsed(what, subject, chain)
     if turns:
         _unturned_by_itself(node, what, subject)
-    W = _world_linear(node.parent, captured)
+    W = _world_linear(node.parent if held is None else held, captured)
     return W, _frame_place(node, W, captured)
 
 

@@ -88,6 +88,7 @@ class _Reading(threading.local):
     """What `steady` holds, for each thread its own: a scene may read from any."""
 
     trees: dict | None = None  # by `id` of the root container: (it, its core nodes, the result, the boxes by core node)
+    groups: dict | None = None  # what `looking` holds, by `(id(handle), anchors)`: (`handle.MEMBERSHIP`, its groups, it)
 
 
 reading = _Reading()
@@ -109,11 +110,28 @@ class steady:
         reading.trees = self.outer
 
 
+class looking(steady):
+    """`steady`, for one asker who reads one object several ways in a row, as its width and its height, or two of its
+    corners: what each handle in it is reduced to is worked out for the first of them (`placement._groups`)."""
+
+    __slots__ = ("held",)
+
+    def __enter__(self):
+        super().__enter__()
+        self.held = reading.groups
+        if self.held is None:
+            reading.groups = {}
+
+    def __exit__(self, *exc):
+        reading.groups = self.held
+        super().__exit__()
+
+
 def member_read(handle) -> None:
     """Asks each owner up the chain above `handle` whether its member may be read now
     (`Owner._member_read`), before the member's own geometry is evaluated; a read of an
     outline an edit before the timeline maps is refused (`typeset.refuse_bent_read`)."""
-    from .typeset import refuse_bent_read
+    from palladion.mobject.typeset import refuse_bent_read  # not a relative name, which costs more: every read asks
 
     refuse_bent_read(handle)
     h = handle
@@ -122,7 +140,19 @@ def member_read(handle) -> None:
         h = o
 
 
-HELD = [False]  # whether anything lies in a hand of a solid figure at some time of the film (`figures.holding`)
+HELD = [False]  # whether anything lies in a hand of a figure at some time of the film (`rig.holding`)
+
+
+def alone(handle) -> bool:
+    """Whether nothing round it places it: no owner, and no hand."""
+    return owner_of(handle) is None and not (HELD[0] and "_lent" in handle.__dict__)
+
+
+def in_hand(node) -> Node | None:
+    """The group in which figures' hands have `node` at some time of the film, or None: an owner that it lies in only as the film is compiled, and that
+    stands as the hand does (`rig.holding.place`)."""
+    of = vars(node).get("_lent") if HELD[0] else None
+    return None if of is None or not of.hands else of.node
 
 
 def _in_hand(h, groups: list) -> list:
@@ -147,7 +177,7 @@ _PROBE = np.vstack([np.zeros(3), np.identity(3)])
 def scene_affine(handle):
     """`(A, b)` with `x_scene = A x + b` for `handle`'s own coordinates (`b` may hold
     expressions), read through the same chain as every read; None when no owner holds it."""
-    if owner_of(handle) is None and not (HELD[0] and "_lent" in handle.__dict__):
+    if alone(handle):
         return None
     (a, off), = to_scene(handle, [(_PROBE.copy(), (None, None, None))])
     return _affine(a, off)
@@ -163,13 +193,17 @@ def scene_edits(handle) -> list:
     if A.dtype != object:
         return [(A, b)]
     out, h, still = [], handle, [0.0, 0.0, 0.0]
-    if HELD[0]:
+    def by_hand(h) -> list:
+        if not HELD[0] or "_lent" not in h.__dict__:
+            return []
         (a, off), = _in_hand(h, [(_PROBE.copy(), (None, None, None))])
-        out = [_affine(a, off)]
+        return [_affine(a, off)]
+
+    out = by_hand(h)
     while (o := owner_of(h)) is not None:
         (a, off), = o._member_groups(h, [(_PROBE.copy(), (None, None, None))])
         A, b = _affine(a, off)
-        out = o._member_edits(h, out, [(L, still) for L in (parts(o.node) if A.dtype == object else [A])]) + [(np.identity(3), b)]
+        out = o._member_edits(h, out, [(L, still) for L in (parts(o.node) if A.dtype == object else [A])]) + [(np.identity(3), b)] + by_hand(o)
         h = o
     return out
 
@@ -184,7 +218,7 @@ def undone(edits: list) -> list:
 
 def _affine(a, off):
     """`(A, b)` from the probe (`_PROBE`) mapped to `a`, with offset `off`."""
-    from .frame import Placed, add
+    from palladion.mobject.frame import Placed, add
 
     A = a.M if isinstance(a, Placed) else (a[1:] - a[0]).T
     return A, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
@@ -229,7 +263,7 @@ def scene_linear(handle):
     """The linear part of the chain above `handle` (each owner's `_member_linear`), or
     None when no owner holds it: what a vector needs, so a shift of a member of a layout
     still open moves it from its slot."""
-    from .frame import matmul3
+    from palladion.mobject.frame import matmul3
 
     A, h = None, handle
     if HELD[0] and "_lent" in h.__dict__:
@@ -252,9 +286,11 @@ def _targets(h) -> list:
 
 def is_item_group(owner) -> bool:
     """Whether `owner` is the group a layout container made over an item of it (`Owner.LAYS_OUT`)."""
+    if not getattr(owner, "LAYS_OUT", False):
+        return False
     from .owner import LayoutOwner
 
-    return getattr(owner, "LAYS_OUT", False) and not isinstance(owner, LayoutOwner)
+    return not isinstance(owner, LayoutOwner)
 
 
 def item_group(handle):
@@ -648,7 +684,7 @@ def _resolve(reach: list, what: str):
     """Who holds what among the owners `reach` holds: each owner's claims (its members'
     family nodes), and each claimed node's owner, the innermost claimant. Refuses
     owners that hold one another and a node two unrelated owners claim."""
-    from .handle import family_nodes
+    from palladion.mobject.handle import family_nodes
 
     owners = {id(h.node): h for h in reach if h._owns_members()}
     claims: dict[int, list[Node]] = {}
@@ -698,7 +734,7 @@ def held(owner) -> list:
     for h in reach:
         if h.node is not None and parent.get(id(h.node)) == oid:
             by_node.setdefault(id(h.node), h)
-    from .handle import family_nodes
+    from palladion.mobject.handle import family_nodes
 
     return [by_node[id(n)] for n in family_nodes(owner._placed_members(), type(owner).__name__) if id(n) in by_node]
 
@@ -843,8 +879,8 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
         for n in claimed_by_root:
             if id(n) in parent:
                 o = n
-                while id(o) in parent:
-                    o = owner_of(id(o))
+                while id(o) in parent or id(o) not in top_level and getattr(o, _OWNER, None) is not None and o.parent is not None:
+                    o = owner_of(id(o)) if id(o) in parent else o.parent  # what goes along with a solid (`cuts.Holder`)
                 if id(o) not in top_level:
                     held_by, whole = _holder(n, owner_of(id(n)))
                     raise ValueError(f"{what}: {held_by}, which is not added with it: "
@@ -875,6 +911,9 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     # Apply: detach what moves or leaves, then attach.
     by_id = {**nodes, **{id(n): n for n in on_root}}
     for oid, h in owners.items():
+        # What a play draws under an object is no member, so no handle claims it: it stays (a text beside it may
+        # declare its glyphs only when a later play asks for them, which settles the whole group again).
+        new_children[oid] += [c for c in h.node.children if vars(c).get("_of_a_play") and c.parent is h.node]
         keep = {id(n) for n in new_children[oid]}
         for c in h.node.children:
             if id(c) not in keep and c.parent is h.node:
@@ -891,7 +930,7 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
             n.parent = h.node
         # (node, handle) by the node's id: the node itself rides along, so a copy or a load
         # re-keys the record by the nodes it now holds.
-        h._held_handles = {id(n): (n, _first(reach_by_node, n, h)) for n in new_children[oid]}
+        h._held_handles = {id(n): (n, _first(reach_by_node, n, h)) for n in new_children[oid] if id(n) in parent}
     if root is None:
         return set()
     keep = {id(n) for n in on_root}

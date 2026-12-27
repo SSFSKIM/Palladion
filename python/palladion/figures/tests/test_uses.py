@@ -1,0 +1,331 @@
+"""What hands do besides taking a thing: use it, have hold of what stays or moves by itself, and have one thing by both."""
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.figures import skin, stage, vrm
+from palladion.rig import holding
+from palladion.rig.tests.test_figure import values
+
+from .test_figures import small
+from .test_grasp import claw
+from .test_stage import FPS, spots
+
+R, L = "right hand", "left hand"
+
+
+@pytest.fixture(scope="module")
+def file(tmp_path_factory):
+    d = tmp_path_factory.mktemp("uses")
+    vrm.Source(small(d / "small.vrm")).write(d / "small")
+    return str(d / "small")
+
+
+def _frames(rows, key) -> np.ndarray:
+    """A thing's matrix at every frame."""
+    return np.array([[float.fromhex(v) for v in r[key]["world"]] for r in rows]).reshape(-1, 4, 4).transpose(0, 2, 1)
+
+
+def _turns(M) -> np.ndarray:
+    return M[:, :3, :3] / np.linalg.norm(M[:, :3, :3], axis=1, keepdims=True)
+
+
+def test_a_pen_writes_with_its_tip_and_lies_down_as_it_lay(file, pld_ir, tmp_path):  # noqa: F811
+    """A point on it goes to the places that are said, and it slants as it is told, until it is told otherwise or put down."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    girl.shift((2, 1, 0)).rotate(.4, axis=(0, 0, 1))
+    A, b = girl._stands_at()
+    at = lambda x, y, z: tuple(float(v) for v in A @ np.array((x, y, z)) + b)  # noqa: E731
+    lay, slant, up = np.array(at(-.2, -.4, 1.1)), np.array((.1, .45, -1.0)), np.array((.1, .45, 1.0))
+    pen = P.Cylinder(radius=.005, height=.15, direction=(1, 0, 0), key="pen").move_to(lay)
+    nib = lay + (.075, 0, 0)
+    s.add(girl, pen)
+    s.play(P.Act(girl, {.8: {R: {"at": pen, "holds": pen}}, 1.6: {R: {"at": at(-.15, -.4, 1.2), "with": tuple(nib), "aims": tuple(slant)}}, 2.2: {R: {"at": at(-.05, -.4, 1.2)}}}))
+    s.play(P.Act(girl, {.6: {R: {"at": at(-.1, -.42, 1.25)}}, 1.2: {R: {"aims": tuple(up)}}}))
+    s.play(P.Act(girl, {.8: {R: {"at": tuple(lay), "holds": None}}, 1.6: {R: {"at": "right side"}}}))
+    M = _frames(values(s, tmp_path, pld_ir), "pen")
+    own = np.linalg.solve(M[0], np.r_[nib, 1])
+    tip = lambda t: (M[round(t * FPS)] @ own)[:3]  # noqa: E731
+    way = lambda t: (tip(t) - M[round(t * FPS), :3, 3]) / .075  # noqa: E731
+    scene = lambda v: A @ (v * (1, -1, 1)) / np.linalg.norm(v)  # noqa: E731  a way of the body, forward as a plus
+    end = [t for t in np.arange(len(M)) / FPS if np.allclose(tip(t), at(-.05, -.4, 1.2), atol=2e-3)]
+    assert end and np.allclose(way(end[-1]), scene(slant), atol=.02)
+    aimed = [t for t in np.arange(len(M)) / FPS if np.allclose(tip(t), at(-.1, -.42, 1.25), atol=2e-3)]
+    assert np.allclose(way(aimed[0]), scene(slant), atol=.03) and np.allclose(way(aimed[-1]), scene(up), atol=.03)  # by the same point in the next act
+    assert np.allclose(M[-1], M[0], atol=3e-3)
+
+
+def test_what_a_hand_has_goes_by_its_middle_again_when_it_is_told_so(file):
+    s, girl, pen = P.Scene(), P.Figure(file, alive=0), P.Cylinder(radius=.005, height=.15, direction=(1, 0, 0)).move_to((-.2, -.4, 1.1))
+    s.add(girl, pen)
+    s.play(P.Act(girl, {.8: {R: {"at": pen, "holds": pen}}, 1.6: {R: {"at": (-.15, -.4, 1.2), "with": (-.125, -.4, 1.1)}}}))
+    assert np.allclose(pen.get_center(), (-.225, -.4, 1.2), atol=2e-3)
+    s.play(P.Act(girl, {.6: {R: {"with": "palm"}}}))
+    assert np.allclose(pen.get_center(), (-.15, -.4, 1.2), atol=2e-3)
+    s.play(P.Act(girl, {.6: {R: {"at": (-.1, -.42, 1.15)}}}))
+    assert np.allclose(pen.get_center(), (-.1, -.42, 1.15), atol=2e-3)
+
+
+def test_a_hand_lying_on_a_mug_drinks_from_it_and_puts_it_down_as_it_stood(file):
+    """It has hold of it first, then takes it without a word of where, tips it at the mouth, and stands it where it is told in a later act."""
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    mug = P.Cylinder(radius=.03, height=.09).move_to((-.2, -.38, 1.1))
+    s.add(girl, mug)
+    s.play(P.Act(girl, {0: {R: {"at": mug, "hold": 1}}, .5: {R: {"holds": mug}}, 1.4: {R: {"at": (-.05, -.3, 1.45), "with": (-.2, -.35, 1.145), "aims": {"up": 1, "back": 2}, "holds": mug}}}))
+    turn = np.array([holding.turned(holding.holding(mug).now()[1], v) for v in np.eye(3)]).T
+    assert np.allclose(turn @ (np.array((0, .03, .045)) / np.hypot(.03, .045)), np.array((0, 2, 1)) / 5 ** .5, atol=.03)
+    assert np.allclose(turn[:, 0], (1, 0, 0), atol=.03)  # it tips and doesn't roll
+    s.play(P.Act(girl, {.8: {R: {"at": (-.1, -.38, 1.1), "holds": None}}, 1.6: {R: {"at": "right side"}}}))
+    turn = np.array([holding.turned(holding.holding(mug).now()[1], v) for v in np.eye(3)]).T
+    assert np.allclose(turn, np.eye(3), atol=.02) and np.allclose(mug.get_center(), (-.1, -.38, 1.1), atol=5e-3)
+
+
+def test_what_a_hand_is_said_again_to_hold_is_used_all_the_same(file):
+    s, girl, pen = P.Scene(), P.Figure(file, alive=0), P.Cylinder(radius=.005, height=.15, direction=(1, 0, 0)).move_to((-.2, -.4, 1.1))
+    s.add(girl, pen)
+    s.play(P.Act(girl, {.8: {R: {"at": pen, "holds": pen}}, 1.6: {R: {"at": (-.15, -.4, 1.2), "holds": pen, "with": (-.125, -.4, 1.1)}}}))
+    assert np.allclose(pen.get_center(), (-.225, -.4, 1.2), atol=2e-3)
+
+
+def test_what_cannot_be_used_so_says_why(file):
+    s, girl, ball = P.Scene(), P.Figure(file, alive=0), P.Sphere(radius=.03).move_to((-.2, -.35, 1.2))
+    s.add(girl, ball)
+    with pytest.raises(ValueError, match="after the one that takes it"):
+        s.play(P.Act(girl, {.5: {R: {"at": ball, "holds": ball, "with": (-.2, -.35, 1.23)}}}))
+    with pytest.raises(ValueError, match="a point of the scene"):
+        P.Act(girl, {.5: {R: {"at": ball, "with": "nib"}}})
+    s, girl, ball = P.Scene(), P.Figure(file, alive=0), P.Sphere(radius=.03).move_to((-.2, -.35, 1.2))
+    s.add(girl, ball)
+    with pytest.raises(ValueError, match="say which"):
+        s.play(P.Act(girl, {.5: {R: {"at": ball, "holds": ball}}, 1.0: {R: {"at": (-.2, -.3, 1.3), "aims": "down"}}}))
+
+
+def test_a_hand_is_told_how_it_uses_a_thing_and_has_none(file):
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    s.add(girl)
+    with pytest.raises(ValueError, match="has nothing"):
+        s.play(P.Act(girl, {.5: {R: {"at": (-.2, -.35, 1.2), "with": (-.2, -.35, 1.23)}}}))
+
+
+def test_hands_on_a_wheel_go_round_with_it(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    way = np.array((0, -np.sin(1.0), np.cos(1.0)))
+    wheel = P.Torus(.15, .012, key="wheel").rotate(1.0, axis=P.RIGHT).move_to((0, -.38, 1.15))
+    s.add(girl, wheel)
+    girl[R], girl[L]
+    s.play(P.Act(girl, {.9: {R: {"at": wheel, "by": (-.15, 0, 0), "hold": 1}, L: {"at": wheel, "by": (.15, 0, 0), "hold": 1}}}), run_time=1.5)
+    assert min(girl._starts([]).get((h, ("fitted",)), 0) for h in (R, L)) == 1
+    s.play(P.Rotate(wheel, .7, axis=tuple(way), about_point=wheel.get_center()), run_time=1)
+    rows = values(s, tmp_path, pld_ir)
+    M, hands = _frames(rows, "wheel")[30:], {h: spots(rows, girl, h)[30:] for h in (R, L)}
+    for p in hands.values():
+        own = np.einsum("nji,nj->ni", _turns(M), p - M[:, :3, 3])  # as the wheel has it
+        assert np.linalg.norm(p[-1] - p[0]) > .07 and np.linalg.norm(own - own[0], axis=1).max() < .012, np.linalg.norm(own - own[0], axis=1).round(3)
+
+
+def test_both_hands_have_a_box_and_it_stays_level(file, pld_ir, tmp_path):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    box = P.Box(.3, .2, .2, key="box").move_to((0, -.42, 1.1))
+    s.add(girl, box)
+    girl[R], girl[L]
+    both = lambda at, has=box: {R: {"at": at, "holds": has}, L: {"at": at, "holds": has}}  # noqa: E731
+    s.play(P.Act(girl, {1.0: both(box), 1.8: both((0, -.36, 1.3)), 2.6: both((.05, -.40, 1.1), None), 3.4: {R: {"at": "right side"}, L: {"at": "left side"}}}))
+    rows = values(s, tmp_path, pld_ir)
+    M, r, l = _frames(rows, "box"), spots(rows, girl, R), spots(rows, girl, L)
+    has = slice(round(1.3 * FPS), round(2.65 * FPS))
+    assert _turns(M)[:, 2, 2].min() > .995 and M[:, 2, 3].max() > 1.28 and np.allclose(M[-1, :3, 3], (.05, -.4, 1.1), atol=5e-3)
+    for p in (r, l):  # each stays where it has it
+        own = np.einsum("nji,nj->ni", _turns(M)[has], p[has] - M[has, :3, 3])
+        assert np.linalg.norm(own - own[-1], axis=1).max() < .012
+    assert r[has, 0].max() < -.08 and l[has, 0].min() > .08
+    assert np.linalg.norm(l[-1] - M[-1, :3, 3]) > .2
+
+
+def test_a_hand_that_had_hold_of_a_rail_helps_with_a_box(file):
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    rail, box = P.Cylinder(radius=.015, height=1, direction=(1, 0, 0)).move_to((.3, -.35, 1.0)), P.Box(.3, .2, .2).move_to((0, -.42, 1.2))
+    s.add(girl, rail, box)
+    s.play(P.Act(girl, {.8: {L: {"at": rail, "by": (-.1, 0, 0), "hold": 1}}}))
+    both = lambda at: {R: {"at": at, "holds": box}, L: {"at": at, "holds": box}}  # noqa: E731
+    s.play(P.Act(girl, {.9: both(box)}))
+    was = np.subtract(girl._part_now(L), box.get_center())
+    s.play(P.Act(girl, {.8: both((0, -.38, 1.35))}))
+    assert np.allclose(np.subtract(girl._part_now(L), box.get_center()), was, atol=.012) and .08 < was[0] < .25
+
+
+def test_a_thing_received_on_a_palm_leaves_the_other_hand_its_tool(file):
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((0, -.95, 0))
+    pen, plate = P.Cylinder(radius=.005, height=.15, direction=(1, 0, 0)).move_to((-.2, -.35, 1.1)), P.Cylinder(radius=.07, height=.015).move_to((.15, -.55, 1.2))
+    s.add(girl, boy, pen, plate)
+    s.play(P.Act(girl, {.8: {R: {"at": pen, "holds": pen}}}), P.Act(boy, {.8: {R: {"at": plate, "holds": plate}}}))
+    nib = tuple(np.add(pen.get_center(), (.075, 0, 0)))
+    s.play(P.Act(boy, {.8: {R: {"at": (.15, -.42, 1.25)}}}), P.Act(girl, {1.4: {L: {"at": plate, "holds": plate, "palm": "up", "flat": 1}, R: {"at": (-.15, -.4, 1.2), "with": nib}}}))
+    assert np.allclose(pen.get_center(), (-.225, -.4, 1.2), atol=5e-3)
+
+
+def test_a_cup_is_taken_as_it_will_be_drunk_from(file, monkeypatch):
+    """At the mouth the elbow hangs lower and the wrist is straighter than of a hold that is found for the table alone, whichever hand it is."""
+    made = {}
+    for ahead in (True, False):
+        if not ahead:
+            monkeypatch.setattr(stage.Figure, "_used", lambda *a: [])
+        for hand, x in ((R, -1), (L, 1)):
+            s, girl = P.Scene(), P.Figure(file, alive=0)
+            cup = P.Cylinder(radius=.03, height=.09).move_to((.2 * x, -.35, 1.05))
+            s.add(girl, cup)
+            s.play(P.Act(girl, {.8: {hand: {"at": cup, "holds": cup}}, 1.6: {hand: {"at": tuple(np.add(girl["head"].get_center(), (0, -.25, -.1)))}}}))
+            F, S, side = girl.plain, girl._state_now(), hand.split(" ")[0]
+            shoulder, elbow, wrist = (S.matrix(F.card.side(F.card.body[b], side))[0, :3, 3] for b in ("arm", "forearm", "hand"))
+            shape = F.hand(side)
+            fingers = S.matrix(F.card.side(F.card.body["hand"], side))[0, :3, :3] @ F.rig.bones[F.card.side(F.card.body["hand"], side)]["rest"][:3, :3].T @ shape.frame[:, 0]
+            made[ahead, hand] = np.array((np.degrees(np.arccos((wrist - elbow) @ fingers / np.linalg.norm(wrist - elbow))), 100 * (elbow - shoulder)[2]))
+    for hand in (R, L):
+        assert made[True, hand].sum() < made[False, hand].sum() - 5, made
+
+
+def test_a_machines_hand_keeps_upright_what_it_carries(pld_ir, tmp_path):  # noqa: F811
+    s, arm = P.Scene(fps=FPS), claw()
+    cup = P.Cylinder(radius=.03, height=.08, key="cup").move_to((.25, -.6, .3))
+    s.add(arm, cup)
+    s.play(P.Act(arm, {1.0: {"claw": {"at": cup, "holds": cup}}, 1.8: {"claw": {"at": (-.2, -.7, .7)}}}))
+    s.play(P.Act(arm, {.8: {"claw": {"at": (-.2, -.7, .5), "with": (-.2, -.7, .74), "aims": "forward"}}}))
+    assert np.allclose(cup.get_center(), (-.2, -.66, .5), atol=5e-3)
+    s.play(P.Act(arm, {.8: {"claw": {"at": (.2, -.65, .3), "holds": None}}}))
+    M = _frames(values(s, tmp_path, pld_ir), "cup")
+    assert np.allclose(_turns(M)[-1], _turns(M)[0], atol=.02) and np.allclose(M[-1, :3, 3], (.2, -.65, .3), atol=5e-3)  # and puts it down as it stood
+    M = M[:round(1.8 * FPS)]
+    assert _turns(M)[:, 2, 2].min() > .999 and np.allclose(M[-1, :3, 3], (-.2, -.7, .7), atol=5e-3)
+
+
+def test_a_shoulder_is_where_the_arm_begins(file):
+    girl = P.Figure(file, alive=0).shift((-.42, -.2, 0))
+    c = girl.plain.card
+    assert np.allclose(girl["left shoulder"].get_center(), girl._stands_at()[1] + girl._state_now().matrix(c.side(c.body["arm"], "left"))[0, :3, 3], atol=1e-6)
+
+
+def test_a_hand_has_hold_of_a_part_of_another_figure_by_its_skin(file):
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    post = P.Figure.made("post", {"post": (0, 0, 0), "knob": ("post", (0, 0, 1.2))}, parts={"post": P.Cylinder(radius=.02, height=1.1).shift((0, 0, .6)), "knob": P.Sphere(radius=.04).shift((0, 0, 1.2))}).shift((-.25, -.35, 0))
+    s.add(girl, post)
+    s.play(P.Act(girl, {.8: {R: {"at": post["knob"], "hold": 1}}}))
+    hand, S, name = girl.plain.hand("right"), girl._state_now(), girl.plain.card.side(girl.plain.card.body["hand"], "right")
+    M = S.matrix(name)[0] @ np.linalg.inv(girl.plain.rig.bones[name]["rest"])
+    palm = (hand.wrist + hand.inside @ hand.frame.T) @ M[:3, :3].T + M[:3, 3]
+    off = np.linalg.norm(palm - post["knob"].get_center(), axis=1) - .04
+    assert abs(off.min()) < .012 and girl._starts([])[R, ("fitted",)] == 1
+
+
+def test_a_machines_hand_holds_out_what_it_gives_until_the_other_has_it(file, pld_ir, tmp_path):  # noqa: F811
+    """Its next pose has it elsewhere, a while after the other takes: it sets out for that then, and not at once with the thing."""
+    s, it, girl = P.Scene(fps=FPS), claw(), P.Figure(file, alive=0)
+    A, b = girl._stands_at()
+    ball = P.Sphere(radius=.03, key="ball").move_to((.05, -1.05, 1.0))
+    out = np.array((.05, -.95, 1.1))
+    girl.shift(out - (A @ np.array((-.2, -.4, 1.1)) + b))
+    s.add(it, girl, ball)
+    s.play(P.Act(it, {.8: {"claw": {"at": ball, "holds": ball}}, 1.4: {"claw": {"at": tuple(out)}}, 3.0: {"claw": {"at": (.1, -.7, 1.5)}}}),
+           P.Act(girl, {2.2: {R: {"at": ball, "holds": ball}}, 3.0: {R: {"at": tuple(out + (0, .03, .1))}}}))
+    M = _frames(values(s, tmp_path, pld_ir), "ball")
+    given = M[round(1.45 * FPS):round(2.2 * FPS)]
+    assert np.allclose(given[:, :3, 3], out, atol=3e-3) and np.allclose(_turns(given), _turns(given[:1]), atol=1e-2)
+
+
+def test_what_is_aimed_goes_round_so_that_the_arm_has_it_easy_and_it_stands_as_it_did(file):
+    """A ring that lies flat is brought to the mouth by an edge of it that has to look the other way for that: it is not turned upside down, nor is the hand between it and the face."""
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    at = np.array((-.15, -.38, 1.1))
+    ring = P.Torus(.035, .012).move_to(at)
+    s.add(girl, ring)
+    s.play(P.Act(girl, {.8: {R: {"at": ring, "holds": ring}}, 1.6: {R: {"at": "mouth", "with": tuple(at + (0, -.047, 0)), "aims": "back"}}}))
+    turn = np.array([holding.turned(holding.holding(ring).now()[1], v) for v in np.eye(3)]).T
+    assert np.allclose(turn @ (0, -1, 0), (0, 1, 0), atol=.03) and turn[2, 2] > .6
+    F, S = girl.plain, girl._state_now()
+    wrist = S.matrix(F.card.side(F.card.body["hand"], "right"))[0, :3, 3]
+    assert wrist[1] < ring.get_center()[1] + .05
+    assert skin.round_about(skin.of(P.Cylinder(radius=.005, height=.15)), np.zeros(3), (0, 0, 1)) < .15 < .6 < skin.round_about(skin.of(P.Torus(.035, .012)), np.zeros(3), (0, 1, 0))
+
+
+def test_a_thing_comes_back_to_ones_other_hand_from_where_another_has_it(file, pld_ir, tmp_path):  # noqa: F811
+    """All in one play: her right hand has it, he takes it and brings it elsewhere, her left hand takes it there. The script knows where it is then, as the film has it."""
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((-.2, -.9, 0))
+    ring = P.Torus(.035, .012, key="ring").move_to((-.2, -.35, 1.15))
+    s.add(girl, boy, ring)
+    s.play(P.Act(girl, {.6: {R: {"at": ring, "holds": ring}}, 1.2: {R: {"at": (-.2, -.45, 1.3)}}, 2.6: {R: {"at": "right side"}}, 3.6: {L: {"at": ring, "holds": ring}}, 4.4: {L: {"at": (.1, -.35, 1.2)}}}),
+           P.Act(boy, {1.8: {R: {"at": ring, "holds": ring}}, 2.6: {R: {"at": (-.02, -.45, 1.15), "palm": "up"}}, 4.4: {R: {"at": "right side"}}}))
+    s.wait(.1)
+    now_ = holding.holding(ring).now()
+    turn = np.array([holding.turned(now_[1], v) for v in np.eye(3)]).T
+    M = _frames(values(s, tmp_path, pld_ir), "ring")
+    assert np.allclose(M[-1, :3, 3], (.1, -.35, 1.2), atol=5e-3) and np.allclose(_turns(M)[-1], turn, atol=.05)
+
+
+@pytest.mark.parametrize("plays", [1, 2])
+def test_who_takes_a_thing_goes_round_the_hand_that_has_it(file, plays, monkeypatch):
+    """In the same play and in a later one, the taker finds its hold with the giver's hand beside the thing."""
+    s, girl, boy = P.Scene(), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.shift((-.1, 0, 0))  # they stand as one, so that both would have it from the same side
+    ring = P.Torus(.05, .015).move_to((-.2, -.35, 1.15))
+    s.add(girl, boy, ring)
+    seen, find = [], stage._gripped_so
+    monkeypatch.setattr(stage, "_gripped_so", lambda *a, **k: seen.append(a[11]) or find(*a, **k))
+    gives, takes = P.Act(girl, {.6: {R: {"at": ring, "holds": ring}}, 1.2: {R: {"at": (-.1, -.48, 1.2)}}}), {.8 + 1.2 * (plays == 1): {R: {"at": ring, "holds": ring}}}
+    s.play(gives, *([P.Act(boy, takes)] if plays == 1 else []))
+    if plays == 2:
+        seen.clear()
+        s.play(P.Act(boy, takes))
+    fingers = girl.plain.hand("right").bones_at(girl._state_now())
+    assert seen[-1] is not None and len(seen[-1]) == len(skin.of_bones(fingers))
+    near = np.linalg.norm(seen[-1], axis=-1)  # from the ring's middle
+    assert near.min() < .06 and near.max() < .4
+
+
+@pytest.mark.parametrize("ends", ["taker puts it down", "it comes back to the same hand"])
+def test_the_script_has_a_thing_where_the_film_has_it_after_two_had_it_in_one_play(file, pld_ir, tmp_path, ends):  # noqa: F811
+    s, girl, boy = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Figure(file, alive=0)
+    boy.rotate(np.pi, axis=(0, 0, 1), about_point=(0, 0, 0)).shift((-.2, -.9, 0))
+    ring = P.Torus(.035, .012, key="ring").move_to((-.2, -.35, 1.15))
+    s.add(girl, boy, ring)
+    back = ends == "it comes back to the same hand"
+    gives = {.6: {R: {"at": ring, "holds": ring}}, 1.2: {R: {"at": (-.2, -.45, 1.3)}}, 2.6: {R: {"at": "right side"}}} | ({3.6: {R: {"at": ring, "holds": ring}}, 4.4: {R: {"at": (-.1, -.35, 1.2)}}} if back else {})
+    takes = {1.8: {R: {"at": ring, "holds": ring}}, 2.6: {R: {"at": (-.12, -.45, 1.15), "palm": "up"}}} | ({4.4: {R: {"at": "right side"}}} if back else {3.4: {R: {"at": (-.15, -.5, 1.0), "holds": None}}, 4.2: {R: {"at": "right side"}}})
+    s.play(P.Act(girl, gives), P.Act(boy, takes))
+    s.wait(.1)
+    now_, at = holding.holding(ring).now(), np.array(ring.get_center())
+    M = _frames(values(s, tmp_path, pld_ir), "ring")
+    assert np.allclose(M[-1, :3, 3], (-.1, -.35, 1.2) if back else (-.15, -.5, 1.0), atol=5e-3) and np.allclose(at, M[-1, :3, 3], atol=5e-3)
+    assert np.allclose(_turns(M)[-1], np.array([holding.turned(now_[1], v) for v in np.eye(3)]).T, atol=.05)
+
+
+def test_a_things_middle_is_aimed_over_another_thing(file):
+    """Its weight is elsewhere than its middle; the place is another thing's, beside that, and the figure stands turned."""
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    girl.shift((1, .5, 0)).rotate(.5, axis=(0, 0, 1))
+    A, b = girl._stands_at()
+    at = lambda *p: tuple(float(v) for v in A @ np.array(p) + b)  # noqa: E731
+    club = P.Group(P.Sphere(radius=.03), P.Cylinder(radius=.006, height=.16, direction=(1, 0, 0)).shift((-.08, 0, 0))).shift(at(-.2, -.38, 1.1))
+    cup = P.Cylinder(radius=.03, height=.08).move_to(at(-.05, -.4, 1.0))
+    s.add(girl, club, cup)
+    middle = np.array(club.get_center())
+    s.play(P.Act(girl, {.8: {R: {"at": club, "holds": club}}, 1.6: {R: {"at": cup, "by": (0, 0, .15), "with": tuple(middle), "aims": "down"}}}))
+    of = holding.holding(club)
+    assert np.allclose(club.get_center(), np.add(cup.get_center(), A @ (0, 0, .15)), atol=5e-3)
+    way = np.array(holding.turned(of.now()[1], tuple(-stage.Figure._weight_of(of))))
+    assert np.allclose(way / np.linalg.norm(way), (0, 0, -1), atol=.03)
+
+
+def test_a_limb_sets_out_no_sooner_for_having_given_something(file):
+    """Told to take half a second for each change, it still does, long after the other has what it held out."""
+    s, it, girl = P.Scene(fps=FPS), claw(), P.Figure(file, alive=0)
+    ball = P.Sphere(radius=.03).move_to((.05, -1.05, 1.0))
+    out = np.array((.05, -.95, 1.1))
+    girl.shift(out - (-.2, -.4, 1.1))
+    s.add(it, girl, ball)
+    F, seen = it.plain, []
+    ways = F.ways
+    F.ways = lambda *a, **k: seen.append(ways(*a, **k)) or seen[-1]
+    s.play(P.Act(it, {.8: {"claw": {"at": ball, "holds": ball}}, 1.4: {"claw": {"at": tuple(out)}}, 5.0: {"claw": {"at": (.1, -.7, 1.5)}}}, within=.5), P.Act(girl, {2.2: {R: {"at": ball, "holds": ball}}}))
+    last = [w for c, w in seen[-1].items() if c[0] == "claw" and isinstance(c[1], tuple) and c[1][0] == "on" and w(5.0) > .99]
+    assert last and all(w(4.4) < 1e-6 for w in last)

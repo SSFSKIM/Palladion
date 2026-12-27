@@ -412,6 +412,69 @@ void setup(Runner& runner, bool full_table = false, bool tiled = false) {
   if (!full_table && !tiled) setup(runner, false, true);
 }
 
+// A fold's second store is told by how far it lies from the first (beside.slang), and a frame may lay either first.
+TEST(RegionsGpu, AStoreIsFoundOnEitherSideOfTheOther) {
+  PLD_GPU_OPEN(d, tk::options());
+  if (!tk::runsKernels(*d)) GTEST_SKIP() << tk::kRunsNoKernels;
+  constexpr U count = 1000;
+  constexpr A runs = (count * 16 + 255) / 256 * 256, rest = (count * 96 + 255) / 256 * 256, whole = runs + rest;
+  struct Push {
+    A runs, out;
+    U rest, count;
+  };
+  const auto pipe = [&](const char* entry) { return d->computePipeline(gpu::ComputePipelineDesc{check::input_check(), entry, entry}); };
+  const auto write = pipe("csBesideWrite"), read = pipe("csBesideRead");
+  ASSERT_TRUE(write && read);
+  for (const bool behind : {true, false}) {
+    SCOPED_TRACE(behind ? "behind it" : "before it");
+    using enum gpu::Access;
+    gpu::PassGraph g;
+    g.slots = {{.memory = gpu::Memory::Scratch, .key = 1, .bytes = whole, .texture = {}}, {.memory = gpu::Memory::Scratch, .key = 2, .bytes = rest, .texture = {}},
+               {.memory = gpu::Memory::Readback, .key = 3, .bytes = whole + rest, .texture = {}}};
+    g.uses = {{0, Write, gpu::kStageCompute}, {0, Read, gpu::kStageCompute}, {1, Write, gpu::kStageCompute},
+              {0, Read, gpu::kStageCopy}, {2, Write, gpu::kStageCopy}, {1, Read, gpu::kStageCopy}, {2, Write, gpu::kStageCopy}};
+    g.passes = {{gpu::PassKind::Compute, 0, 1}, {gpu::PassKind::Compute, 1, 2}, {gpu::PassKind::Copy, 3, 2}, {gpu::PassKind::Copy, 5, 2}};
+    g.lists = {{0, 4}};
+    g.segments = {{0, 1}};
+    auto frame = tk::admit(*d, g);
+    ASSERT_TRUE(frame);
+    auto rec = d->record(frame, g);
+    ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
+    for (const U pass : {0u, 1u}) {
+      auto* e = rec->list(0)->compute(pass);
+      ASSERT_TRUE(e) << rec->refusal();
+      const A at = e->address(0);
+      const Push p{behind ? at : at + rest, pass ? e->address(1) : 0, behind ? U(runs / 256) : U(0) - U(rest / 256), count};
+      e->dispatch(pass ? read.get() : write.get(), &p, sizeof p, (count + 63) / 64);
+      e->end();
+    }
+    ASSERT_TRUE(rec->list(0)->copy(2, 0, 0, whole) && rec->list(0)->copy(3, 0, whole, rest) && rec->list(0)->end()) << rec->refusal();
+    std::vector<std::array<float, 4>> got;
+    rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent&) {
+      const auto data = raw->readback(2);
+      got.resize(data.size() / 16);
+      std::memcpy(got.data(), data.data(), got.size() * 16);
+    });
+    const gpu::SegmentRef seg{rec, 0};
+    const auto serial = d->submit({&seg, 1});
+    ASSERT_NE(serial, 0u) << rec->refusal();
+    d->wait(serial);
+    frame->release();
+    ASSERT_GE(got.size(), (whole + rest) / 16);
+    U there = 0, read_so = 0;
+    for (U i = 0; i < count; ++i)
+      for (U j = 0; j < 3; ++j)
+        for (U half = 0; half < 2; ++half) {
+          const std::array<float, 4> want{float(i), float(j), float(half + 1), 0};
+          there += got[(behind ? runs : 0) / 16 + 6 * i + 2 * j + half] == want;
+          read_so += got[whole / 16 + 6 * i + 2 * j + half] == want;
+        }
+    EXPECT_EQ(there, 6 * count);
+    EXPECT_EQ(read_so, 6 * count);
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
 TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
@@ -577,10 +640,11 @@ TEST(RegionsGpu, LightIsSeenAtTheCoverItWasSentAt) {
     ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "test:reinhard-w4", false, false, false, kept));
     runner.sent = false;
     const auto red = [](const Output& o, U x, U y) { return o.picture[y * width + x][0]; };
-    const float two = reinhard_red(2);
+    const float two = reinhard_red(2), encoded = .75f * (1.055f * std::pow(two, 1 / 2.4f) - .055f);
     EXPECT_NEAR(red(plain, 5, 12), two, 1e-6f);
     EXPECT_NEAR(red(kept, 5, 12), reinhard_red(4) / 2, 1e-3f);  // by a C in halves
     EXPECT_EQ(plain.picture[9 * width + 5], kept.picture[9 * width + 5]);
+    EXPECT_NEAR(red(plain, 5, 9), std::pow((encoded + .055f) / 1.055f, 2.4f), 1e-5f);  // at four places, three of them alike, under a quarter of black
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

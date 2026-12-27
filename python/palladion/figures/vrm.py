@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import files
 from . import turns as T
 from .words import FACE, SIDED
 
@@ -211,25 +212,7 @@ class Source:
         go = np.einsum("ij,njk->nik", self.turn, B[:, :3, :3])
         P = np.einsum("nij,nj->ni", go, P) + B[:, :3, 3] @ self.turn.T
         N, keys = T.unit(np.einsum("nij,nj->ni", go, N)), [np.einsum("nij,nj->ni", go, k) for k in keys]
-        # A file has a point once for each corner whose picture or normal differs; here one of one place and one normal is one again.
-        what = np.round(np.concatenate([P, *keys], 1) * 2e4).astype(np.int64)
-        _, of = np.unique(what, axis=0, return_inverse=True)
-        of = of.ravel()
-        order = np.argsort(of, kind="stable")
-        new, cut = np.empty(len(P), int), np.nonzero(np.diff(of[order], prepend=-1))[0]
-        firsts = []
-        for a, b in zip(cut, [*cut[1:], len(order)]):
-            here = []
-            for q in order[a:b]:
-                for r in here:
-                    if N[firsts[r]] @ N[q] > .5:
-                        new[q] = r
-                        break
-                else:
-                    new[q] = len(firsts)
-                    here.append(len(firsts))
-                    firsts.append(q)
-        firsts = np.array(firsts)
+        firsts, new = files.welded(P, N, keys)
         faces = new[tris]
         keep = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 2] != faces[:, 0])
         self.used |= set(np.unique(bones[w > 0]).tolist())
@@ -253,8 +236,7 @@ class Source:
             rest = np.eye(4)
             rest[:3, 3] = at
             below = [np.linalg.norm(place(c) - at) for c in kids.get(i, ()) if c in need]
-            out.append(dict(name=self.names[i], parent=self.names[up] if up in need else None, rest=rest.tolist(), length=float(max([.02, *below])), deform=True, inherit_rotation=True, inherit_scale="FULL",
-                            local_location=True, connected=False, mode="QUATERNION", location=[0, 0, 0], quaternion=[1, 0, 0, 0], euler=[0, 0, 0], scale=[1, 1, 1], constraints=[], props={}))
+            out.append(files.bone(self.names[i], self.names[up] if up in need else None, rest, max([.02, *below])))
         return out
 
     def _deep(self, i):
@@ -264,37 +246,18 @@ class Source:
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         name = folder.name
-        bones, A, meta, looks, pictures = self.bones(), {}, {}, {}, {}
-        keys = {}
+        A, meta, looks, pictures = {}, {}, {}, {}
         for n, m in self.meshes.items():
-            keys |= {k: 0.0 for k, d in m["keys"] if np.abs(d).max() > 1e-6}
-        at_rest = np.eye(4).tolist()
-        bones.append(dict(bones[0], name="keys", parent=None, rest=at_rest, deform=False, props=keys))
-        drivers = []
-        for n, m in self.meshes.items():
-            F, count = m["faces"], len(m["points"])
-            pairs = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), 1), axis=0)
-            used = np.unique(m["bones"][m["weights"] > 0])
-            number = {b: i for i, b in enumerate(used)}
-            p, j = np.nonzero(m["weights"] > 0)
-            a = dict(points=m["points"], face_sizes=np.full(len(F), 3, np.int32), corners=F.ravel().astype(np.int32), uv=m["uv"].astype(np.float32), slot=np.zeros(len(F), np.int32), smooth_faces=np.ones(len(F), bool), edges=pairs.astype(np.int32),
-                     crease=np.zeros(len(pairs), np.float32), sharp=np.zeros(len(pairs), bool), hidden=np.zeros(count, bool), weight_point=p.astype(np.int32), weight_group=np.array([number[b] for b in m["bones"][p, j]], np.int32), weight=m["weights"][p, j],
-                     normals=m["normals"].astype(np.float32))
-            mine = [(k, d) for k, d in m["keys"] if np.abs(d).max() > 1e-6]
-            for i, (k, d) in enumerate(mine):
-                at = np.nonzero(np.abs(d).max(1) > 1e-7)[0]
-                a[f"key{i}.at"], a[f"key{i}.by"] = at.astype(np.int32), d[at]
-                drivers.append(dict(owner="keys:" + n, path=f'key_blocks["{k}"].value', index=0, type="SCRIPTED", expr="x", mute=False, mods=[], keys=dict(extend="CONSTANT", k=[]),
-                                    vars=[dict(name="x", type="SINGLE_PROP", targets=[dict(id=None, path=f'pose.bones["keys"]["{k}"]', bone="keys", channel=None, space=None, mode=None)])]))
-            meta[n] = dict(groups=[self.names[b] for b in used], stages=[dict(kind="skin", volume=False)], keys=[(k, 0.0, 0.0, 1.0) for k, _ in mine], materials=[m["material"].get("name", "")], matrix=at_rest)
+            a, meta[n] = files.mesh_data(m, self.names.__getitem__, m["material"].get("name", ""))
             A |= {f"{n}/{k}": v for k, v in a.items()}
             looks[n] = self._look(m["material"], pictures)
-        json.dump(dict(name=name, world=at_rest, bones=bones, actions={}, drivers=drivers, shapes={}, licence=self.vrm.get("meta", {})), open(folder / f"{name}.rig.json", "w"), ensure_ascii=False)
+        rig = files.rig_data(name, self.bones(), {n: [k for k, *_ in of["keys"]] for n, of in meta.items()}, licence=self.vrm.get("meta", {}))
+        json.dump(rig, open(folder / f"{name}.rig.json", "w"), ensure_ascii=False)
         np.savez_compressed(folder / f"{name}.skin.npz", meta=json.dumps(meta), **A)
         np.savez_compressed(folder / f"{name}.look.npz", meta=json.dumps(looks), **pictures)
         card = folder / f"{name}.card.toml"
         if not card.exists():
-            card.write_text(draft(self, name) if self.human else self._listed(bones))
+            card.write_text(draft(self, name) if self.human else self._listed(rig["bones"]))
         return folder
 
     def _listed(self, bones):

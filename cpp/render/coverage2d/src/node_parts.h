@@ -62,7 +62,7 @@ inline graph::Implementation member(const char* id) {
   i.kind = kKind;
   i.id = id;
   i.group = kGroup;
-  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}, {regions::kOverlayTiled}, {regions::kShaderPaint}, {regions::kPicture, regions::kPackagePicture}, {kLayerForm}}};
+  i.forms = {regions::kOverlayTiled, graph::kIds, {{kLayerForm}, {regions::kOverlayTiled}, {regions::kShaderPaint}, regions::picture_forms(), {kLayerForm}}};
   i.exec.outputs = [](const graph::SizeContext& c) {
     return std::vector<std::vector<uint64_t>>{
         {regions::overlay_pixel_bytes(c.width, c.height), regions::overlay_tile_bytes(c.width, c.height)}, {}};

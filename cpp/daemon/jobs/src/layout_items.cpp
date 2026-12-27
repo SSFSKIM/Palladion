@@ -10,6 +10,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/ir/named.h"
 
 namespace palladion::daemon::jobs::layout {
 
@@ -32,8 +33,7 @@ bool has_room(const S::Node& n) {
 
 ir::Diagnostic& at_node(ir::Diagnostics& d, const S::ScenePackage& pkg, std::uint32_t i, std::string message) {
   const S::Node* n = pkg.composition()->nodes()->Get(i);
-  const std::string name = n->type_name() ? n->type_name()->str() : "node";
-  ir::Diagnostic& x = d.add(ir::code("LAYOUT_UNSUPPORTED"), name + " (node " + std::to_string(i) + "): " + message);
+  ir::Diagnostic& x = d.add(ir::code("LAYOUT_UNSUPPORTED"), ir::named(*n, i) + ": " + message);
   x.node_id = n->id();
   if (const S::Provenance* p = n->provenance()) {
     if (p->file()) x.file = p->file()->str();
@@ -43,12 +43,7 @@ ir::Diagnostic& at_node(ir::Diagnostics& d, const S::ScenePackage& pkg, std::uin
 }
 
 std::string named(const S::ScenePackage& pkg, std::uint32_t i) {
-  const S::Node& n = *pkg.composition()->nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : std::string("node");
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  s += " (node " + std::to_string(i);
-  if (const S::Provenance* p = n.provenance(); p && p->file()) s += ", " + p->file()->str() + ":" + std::to_string(p->line());
-  return s + ")";
+  return ir::named_with_line(*pkg.composition()->nodes()->Get(i), i);
 }
 
 std::optional<std::string> read_reached(const S::ScenePackage& pkg, const eval::Graph& graph,
@@ -238,12 +233,16 @@ Items::Affine Items::transform(std::uint32_t node, bool translation, ir::Diagnos
   return a;
 }
 
-const S::PathData* Items::path_data(const S::Node& n) const {
+const S::PathData* Items::path_data(std::uint32_t node, ir::Diagnostics& d) {
+  const S::Node& n = *pkg_.composition()->nodes()->Get(node);
   const S::Path2D* p = n.kind_as_Path2D();
-  if (!p || !p->source_as_PathResource() || !p->source_as_PathResource()->data()) return nullptr;
-  const std::uint32_t r = p->source_as_PathResource()->data()->index();
-  if (r >= build_.resource_count()) return nullptr;
-  return flatbuffers::GetRoot<S::PathData>(build_.resource(r).data());
+  if (!p) return nullptr;
+  const S::PathResource* source = p->source_as_PathResource();
+  if (p->source_as_PathSwitch())  // one of several: the one its base Choice picks, whatever it becomes later
+    if (const auto* one = eval::alternate_of(n, eval::drawing_of(n, base(node, S::PropertyId::Choice, d)[0])))
+      source = one->source_as_PathResource();
+  if (!source || !source->data() || source->data()->index() >= build_.resource_count()) return nullptr;
+  return flatbuffers::GetRoot<S::PathData>(build_.resource(source->data()->index()).data());
 }
 
 // A glyph's whole transform in its typeset, for what is beneath it: T(origin) * local * L of its
@@ -333,7 +332,10 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
       break;
     case S::NodeKind::Path2D:
       if (n.kind_as_Path2D()->source_type() == S::PathSource::NONE) break;  // a whole SoftPicture: no box
-      if (const S::PathData* data = path_data(n)) {
+      if (n.kind_as_Path2D()->source_type() == S::PathSource::PathSwitch &&
+          !eval::alternate_of(n, eval::drawing_of(n, base(node, S::PropertyId::Choice, d)[0])))
+        break;  // at rest it draws nothing: a change of shape draws there while it plays
+      if (const S::PathData* data = path_data(node, d)) {
         if (data->points())
           for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2)
             b.add(to_item, data->points()->Get(k), data->points()->Get(k + 1));
@@ -346,6 +348,7 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
     case S::NodeKind::Tracker:
     case S::NodeKind::GradientStop:
     case S::NodeKind::StopList:
+    case S::NodeKind::ColorScale:
     case S::NodeKind::LinearGradient:
     case S::NodeKind::RadialGradient:
     case S::NodeKind::SoftPicture:
@@ -399,11 +402,7 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
   if (holds_view_[node]) {
     const auto* nodes = pkg_.composition()->nodes();
     const std::uint32_t g = pkg_.composition()->view_group();
-    const auto named = [&](std::uint32_t i) {
-      const S::Node& x = *nodes->Get(i);
-      return (x.type_name() ? x.type_name()->str() : std::string("node")) + (x.key() ? "[" + x.key()->str() + "]" : "") +
-             " (node " + std::to_string(i) + ")";
-    };
+    const auto named = [&](std::uint32_t i) { return ir::named(*nodes->Get(i), i); };
     const std::int32_t parent = n.parent();
     const std::string container = parent >= 0 ? named(std::uint32_t(parent)) : "no container";
     // V1's validator's sentence (validate.cpp check_view_group), with no "Composition.view_group: "
@@ -448,7 +447,7 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
     if (upright) e.scale = *s;
     return e;
   }
-  if (const S::PathData* data = path_data(n)) {
+  if (const S::PathData* data = path_data(node, d)) {
     Bounds b;
     if (data->points())
       for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2)

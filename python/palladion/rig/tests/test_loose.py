@@ -7,10 +7,12 @@ import math
 import numpy as np
 import pytest
 
+import palladion as P
 from palladion.core import Scene, Tracker
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig.loose import Loose, hanging
 from palladion.rig.tests.test_drawings import evaluated, number
+from palladion.rig.tests.test_figure import place, values, watched
 
 BONES = [(0, -.2), (0, -.2), (.02, -.2)]
 
@@ -45,6 +47,18 @@ def test_it_hangs_by_its_weight_from_what_turns(pld_ir, tmp_path) -> None:  # no
     _, turns = hanging(BONES[:2], (0, 0), 1.0, Loose(weight=.75), during=s.timeline, dt=1 / 24, keep=s.add, key="tail")
     f = evaluated(s, tmp_path, pld_ir, "0:23")
     assert math.isclose(number(f[0]["tail 0"], "value"), .25) and math.isclose(number(f[-1]["tail 1"], "value"), .0625)
+
+
+def test_a_chain_that_hangs_goes_where_a_pose_throws_it_and_comes_late(pld_ir, tmp_path) -> None:  # noqa: F811
+    s = P.Scene(fps=24)
+    g = P.Rig(joints={"head": (0, 2), **{f"d{i}": (0, 2 - .4 * i) for i in range(1, 5)}}, chains={"drape": "head d1 d2 d3 d4"}, loose={"drape": P.Spring(2.6, .3, weight=.3)})
+    s.add(g)
+    end, = watched(s, g["d4"])
+    s.play(P.Act(g, {.5: {"head": 2.8}}, push=0, overlap=0))
+    s.wait(2)
+    y = np.array([place(f, end)[1] for f in values(s, tmp_path, pld_ir)])
+    assert y[0] == pytest.approx(.4) and y[12] < y[-1] - .5 and y[-1] > 2.8  # thrown over the head, some time after the pose
+    assert np.ptp(y[-3:]) < .1
 
 
 def test_what_hangs_from_nothing_is_named() -> None:

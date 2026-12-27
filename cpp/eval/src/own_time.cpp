@@ -13,6 +13,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/ir/named.h"
 
 namespace palladion::eval {
 
@@ -30,7 +31,7 @@ std::optional<std::int64_t> flick(double seconds) {
 }
 
 /// The properties a node's points follow, its curves' stretch not among them (reads.cpp each_source).
-constexpr P kPointProps[] = {P::TrimStart, P::TrimEnd, P::DashOffset, P::MorphProgress, P::Geometry, P::Choice};
+constexpr P kPointProps[] = {P::TrimStart, P::TrimEnd, P::DashOffset, P::Geometry, P::Choice};
 constexpr P kChoice[] = {P::Choice};  // which places a Glyph
 
 /// Whether none of `ids` of node `i` can differ from one time to another.
@@ -38,8 +39,7 @@ bool still(const SceneEvaluator::Impl& e, std::uint32_t i, std::span<const P> id
   const NodePrep& p = e.nodes[i];
   return std::none_of(ids.begin(), ids.end(), [&](P id) {
     const std::int32_t t = p.track[std::size_t(id)];
-    return p.base[std::size_t(id)].time || (t >= 0 && !e.tracks[std::size_t(t)].clips.empty()) ||
-           (p.morph && is_morph_style(id));
+    return p.base[std::size_t(id)].time || (t >= 0 && !e.tracks[std::size_t(t)].clips.empty());
   });
 }
 bool placed_still(const SceneEvaluator::Impl& e, std::uint32_t i) {
@@ -316,17 +316,22 @@ bool SceneEvaluator::Impl::prepare_domains(
         p.edge = std::move(other);
       }
     }
-    if (p.copies && !p.copies->tables.empty()) {
+    if (const NodePrep::RowsUse* rows = p.uses_rows(); rows && !rows->tables.empty()) {
       constexpr P stands[] = {P::SampleTime};
       const auto each = [&](auto&& take) {
-        for (const std::uint32_t t : p.copies->tables)
+        for (const std::uint32_t t : rows->tables)
           if (!still(*this, t, stands)) take(t);
       };
       const std::uint32_t c = b == 0 ? kHere : seen(b, each);
       if (const bool in = further_in(b, each); c != kHere || in) {
-        auto other = std::make_shared<NodePrep::CopiesPrep>(*p.copies);
-        other->seen_from = c, other->further_in = in;
-        p.copies = std::move(other);
+        const auto stood = [&](auto& of) {
+          auto other = std::make_shared<std::remove_cvref_t<decltype(*of)>>(*of);
+          other->seen_from = c, other->further_in = in;
+          of = std::move(other);
+        };
+        if (p.copies) stood(p.copies);
+        else if (p.space_lines) stood(p.space_lines);
+        else stood(p.density.cloud);
       }
     }
     if (!p.shader_values.empty()) {
@@ -496,7 +501,7 @@ bool SceneEvaluator::Impl::sees_outside(const EvalStep& step) const {
   if (step.kind == EvalStep::Kind::Geometry) {
     if (const auto& trail = nodes[step.node].trail)
       if (domain_of[tracks[trail->track].node] != domain_of[step.node]) return true;
-    if (const auto& copies = nodes[step.node].copies; copies && copies->seen_from != kHere) return true;
+    if (const NodePrep::RowsUse* rows = nodes[step.node].uses_rows(); rows && rows->seen_from != kHere) return true;
   }
   return !d.seen_from.empty() &&
          std::any_of(step.reads.begin(), step.reads.end(), [&](std::uint32_t r) { return d.seen_from[r] != kHere; });
@@ -628,10 +633,7 @@ DomainState SceneEvaluator::Impl::carried(const DomainState& at, std::uint32_t f
 namespace {
 
 std::string node_name(const SceneEvaluator::Impl& e, std::uint32_t i) {
-  const S::Node& n = *e.pkg->composition()->nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : "node";
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  return s + " (node " + std::to_string(i) + ")";
+  return ir::named(*e.pkg->composition()->nodes()->Get(i), i);
 }
 
 ir::Diagnostic& refuse(const SceneEvaluator::Impl& e, ir::Diagnostics& d, const ir::DiagnosticCode& code, std::uint32_t node,

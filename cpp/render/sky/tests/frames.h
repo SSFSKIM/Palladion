@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -19,6 +21,7 @@
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 
 namespace palladion::render::sky::test {
@@ -28,7 +31,8 @@ struct FramesAsk {
   std::string group{};  // choose.h's; or "exact.<rays>" (exact.h)
   std::uint32_t workers = 0, window = 0;        // 0: the engine's
   bool film = false;  // of more steps than one: blurred as a film's frames are, from two views and over half of each
-  std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
+  std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver{};
+  std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
@@ -46,7 +50,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   FramesMade out;
   const std::uint32_t many = ask.group.starts_with("exact.") ? std::uint32_t(std::stoul(ask.group.substr(6))) : 0;
   source::Parts parts;
-  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows;
+  parts.lit = true, parts.two_views = ask.film, parts.rows = workers->brought.rows, parts.shaders = workers->brought.shaders, parts.formulas = workers->brought.formulas;
+  const char* const named = std::getenv("PLD_PRESET");
   if (many)
     parts.outputs = [&](graph::Registry& r) {
       loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r);
@@ -57,6 +62,7 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps, s.shutter_angle = ask.film ? ask.angle : s.shutter_angle;
     for (auto& line : preset.class_preferences) {
       if (!ask.mirror.empty() && (line->node == kSkyMirror || line->node == kMirrorRays)) line->implementations = {ask.mirror};
+      if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
       if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
       if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
     }
@@ -64,10 +70,15 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     for (auto& line : preset.class_preferences)
       if (line->node == kSkyLight) line->implementations = {ask.group};
   };
-  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), "preview", change, parts);
+  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), named ? named : "preview", change, parts);
+  if (workers->scene->may_finish()) {
+    job.registry = source::add_finish(*job.registry);
+    job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
+  }
   if (const auto shaders = workers->brought.shaders) {
     job.registry = source::add_shaders(*job.registry, shaders);
-    job.preset = source::make_preset("preview", *job.registry, device, change);
+    job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
     job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
   }
   loop::EngineOptions options;
@@ -76,10 +87,20 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   options.onInstance = [&](loop::JobId, std::uint32_t, bool, const graph::Instance& i) {
     std::uint32_t lit = 0;
     std::uint64_t room = 0;
-    for (const graph::Unit& u : i.units) room += u.reservation.total();
+    for (const graph::Unit& u : i.units) room += u.reservation.total() + u.reservation.queueScratch + u.reservation.queueTextures;
     for (const graph::Unit& u : i.units)
       for (const std::uint32_t w : u.works) lit += !i.works[w].nodes.empty() && i.works[w].nodes[0]->kind->id == kKeyLight;
     const std::lock_guard lock(m);
+    // PLD_SIZES=<MB>: what of a frame's memory is that large, by the names of its slots, the largest first.
+    if (const char* const least = std::getenv("PLD_SIZES")) {
+      std::vector<std::pair<std::uint64_t, std::string>> large;
+      for (const graph::Unit& u : i.units)
+        for (std::size_t k = 0; k < u.graph.slots.size(); ++k)
+          if (const auto& slot = u.graph.slots[k]; slot.bytes >= std::stoull(least) << 20) large.emplace_back(slot.bytes, k < u.labels.slots.size() ? u.labels.slots[k] : "");
+      std::ranges::sort(large, std::greater());
+      std::fprintf(stderr, "a frame of %.0f MB\n", double(room) / (1 << 20));
+      for (const auto& [bytes, name] : large) std::fprintf(stderr, "  %.0f MB  %s\n", double(bytes) / (1 << 20), name.c_str());
+    }
     out.key_lights += lit, out.room = std::max(out.room, room);
   };
   loop::Engine engine(device, options);

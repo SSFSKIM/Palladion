@@ -69,6 +69,15 @@ def breathing(of: Skeleton, seconds, much=1.0, *, back: str, arms: tuple[str, ..
     return out
 
 
+def filled(of: Skeleton, full, *, back: str, arms: tuple[str, ...] = ()) -> Moves:
+    """The chest so `full`, in breaths (`breathing`), below 0 emptied: the shoulders go up with it, and the chin of a head that is seen from the side."""
+    spine = [j for j in of.find(back) if of.parent[j]]
+    trunk = math.hypot(*of.bone(spine[0]))
+    tops = [(of.limb(c)[0], of.limb(c)[1], c) for c in arms]
+    return Moves(stretch={spine[0]: 1.0 + .012 * full}, turn={mid: -.02 * full for _, mid, _ in tops} | ({spine[-1]: .022 * of.profile * full} if of.profile and len(spine) > 1 else {}),
+                 shift={top: (0.0, .022 * trunk * full) for top, _, c in tops if top in of.own[c]})
+
+
 def leaned(of: Skeleton, turn: Mapping[str, object], arms, m=X):
     """How far the arms in this pose have taken the weight to positive x, against the figure as drawn: about 1 for one arm
     stretched out from hanging, and 0 for two that mirror each other. `turn`: the joints' turns; `arms`: the chains' names."""

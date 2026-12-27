@@ -102,6 +102,22 @@ def test_a_file_is_read_as_the_light_it_holds(tmp_path, monkeypatch, ending, dep
     assert np.allclose(_read(f"harbour.{ending}"), picture, rtol=.02, atol=.02)
 
 
+def test_things_keep_the_light_of_a_sky_off_one_another_unless_it_says_not_to():
+    for sky in ("#9db8d8", P.SkyPicture(harbour(32))):
+        scene = P.Scene(sky=sky)
+        scene.add(P.Box())
+        assert scene.sky.casts_shadows and lights(scene)[0].CastsShadows()
+    for scene in (P.Scene(sky=P.SkyPicture(harbour(), casts_shadows=False)), P.Scene(sky="#9db8d8")):
+        scene.sky.casts_shadows = False
+        scene.add(P.Box())
+        of_sky, *suns = lights(scene)
+        assert not of_sky.CastsShadows() and all(sun.CastsShadows() for sun in suns)
+    with pytest.raises(ValueError, match="whole film"):
+        scene.play(scene.sky.animate.set(casts_shadows=True))
+    with pytest.raises(ValueError, match="True or False"):
+        scene.sky.casts_shadows = "all"
+
+
 def test_what_is_no_sky_is_refused_with_the_reason():
     for said, why in (("photo.jpg", "no light brighter than white"), (np.zeros((4, 4, 3)), "twice as wide as high"), (np.zeros((2, 4, 3)), "gives any light")):
         with pytest.raises(DiagnosticError, match=why):
@@ -160,3 +176,13 @@ def test_a_haze_under_a_sky_has_the_light_of_its_horizon():
         follows = seen and not unlit
         assert (colour.ValueType() == fb.Value.Constant) != follows
         assert n.Domain() == (fb.RadiometricDomain.Inherit if follows else fb.RadiometricDomain.DisplayReferred)
+
+
+def test_colours_are_a_sky_from_overhead_down_to_the_horizon():
+    scene = P.Scene(sky=("#0f1737", "#75405a", "#d98a5e"))
+    sky, high = scene.sky, scene.sky.node.picture.shape[0]
+    rows = sky.node.picture[:, 0].astype(np.float32)
+    top, low, ground = rows[0], rows[high // 2 - 1], rows[-1]
+    assert top[2] > top[0] and low[0] > 3 * low[2] and low.sum() > ground.sum() > 0 and not sky.suns
+    assert P.Scene(sky=P.SkyPicture(("#0f1737", "#d98a5e"), strength=.2)).sky.strength == pytest.approx(.2)
+    assert P.Box(unlit=True).node.domain == fb.RadiometricDomain.DisplayReferred != P.Box().node.domain

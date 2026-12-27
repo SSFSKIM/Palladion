@@ -75,7 +75,7 @@ class Items {
   bool placed(const schema::TypesetResult& t, const Affine& m, Bounds& b, ir::Diagnostics& d,
               std::optional<double>* baseline = nullptr);
   bool contribute(std::uint32_t item, std::uint32_t node, const Affine& to_item, Bounds& b, ir::Diagnostics& d);
-  const schema::PathData* path_data(const schema::Node& n) const;
+  const schema::PathData* path_data(std::uint32_t node, ir::Diagnostics& d);
 
   ir::PackageBuild& build_;
   const schema::ScenePackage& pkg_;

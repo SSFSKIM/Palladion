@@ -195,6 +195,16 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
 
         @functools.wraps(init)
         def __init__(self, *args, **kwargs):
+            if "_paint_stays" in self.__dict__:  # it makes a part of what the whole's constructor makes
+                make(self, args, kwargs)
+                return
+            self._paint_stays = True  # a paint given with a shape lies where it is told, however the shape is made
+            try:
+                make(self, args, kwargs)
+            finally:
+                self.__dict__.pop("_paint_stays", None)
+
+        def make(self, args, kwargs):
             if constant(args, kwargs):
                 init(self, *args, **kwargs)
                 return

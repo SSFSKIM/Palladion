@@ -12,9 +12,10 @@ the one that had it stops there, and goes on with the rest of what it does.
   leaves with the later.
 
 The engine takes one clip of a property at a time, so one that stops early gets a clip that ends there (`Properties`).
-Clips that are written as they are (a spring, an updater's steps, a warp of points) take no part in this. Nor does what
-changes one object into another: it says itself which of the two is there and what it looks like, so another change of
-either's paint meanwhile is refused (`Properties.refuse`).
+Clips that are written as they are (a spring, an updater's steps, a warp of points) take no part in this. Nor does a
+change of shape, which leaves the paint to what changes it meanwhile (`shapes.py`), nor what fades from one object into
+another: it says itself which of the two is there and what it looks like, so another change of either's paint meanwhile
+is refused (`Properties.refuse`).
 """
 
 from __future__ import annotations
@@ -178,7 +179,7 @@ class _Part(_When):
     def __init__(self, item, change, interval, clip, release, frames, index):
         super().__init__(*frames, change.window if change is not None else (0., 1.))
         self.item, self.change, self.interval, self.clip, self.release = item, change, interval, clip, release
-        self.index, self.record = index, None
+        self.index, self.record, self.rests = index, None, ()
         self.raw = None if change is None else _said(change)
         self.starts = change is not None and _alike(self.raw, change.window[0])  # from what it finds
         self.accent = self.starts and _alike(self.raw, 1.)
@@ -226,12 +227,20 @@ class Properties:
         self.goes_on = set()  # (id(an animation), id(node), property) of what starts from what it finds, or never shows
         self.made = False  # whether the clips that overlap have been made one
         self.known = {}  # what `as_one` gave: (id(node), property) -> (how many records there were, them)
+        self.rests = {}  # id(the record of a clip) -> [(clip, record)] of what goes on after it (`rests`)
 
     def record(self, compiler, c, interval, clip, release, record) -> None:
-        if any(map(_rewrites, c.by or (compiler.current,))):
+        by = c.by or (compiler.current,)
+        if any(getattr(x, "_changes_shape", False) for x in by) and (c.prop != "opacity" or self.made):
+            return  # it sees itself to what else has the paint (`shapes._put`), but for the fades of what pairs with nothing
+        if any(map(_rewrites, by)):
             self.rewritten.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, release))
             return
         self.written.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, clip, release, record))
+
+    def goes_on_with(self, node, prop, clip, record) -> None:
+        """Notes a clip of what is left of the last change written of `node`'s `prop`, after that: there is none where another takes over before."""
+        self.rests.setdefault(id(self.written[id(node), prop][-1][-1]), []).append((clip, record))
 
     def refuse(self, compiler) -> None:
         """Refuses a change of paint while the object is changed into another. Asked last: what checks more closely says
@@ -271,15 +280,16 @@ class Properties:
             self.known[key] = len(records), records if run is None else run.records(records)
         return self.known[key][1]
 
-    def _run(self, compiler, node, prop) -> _Run | None:
-        """What is written of `node`'s `prop`, in time; None where nothing overlaps, or nothing says when it plays."""
+    def _run(self, compiler, node, prop, begins: bool = True) -> _Run | None:
+        """What is written of `node`'s `prop`, in time; None where nothing overlaps, or nothing says when it plays. `begins`:
+        whether the node says already what it is before that."""
         writes, returns = self.written[id(node), prop], compiler.returns
         touched = returns.later and any(returns.finds(x, node) or returns.of(x, node) is not None
                                         for item, c, *_ in writes for x in c.by or (item,))
         if not touched and all(compiler.before(a[0], b[0]) for a, b in zip(writes, writes[1:])):
             return None
         parts = self._parts(compiler, node, writes)
-        return None if parts is None else _Run(compiler, node, prop, parts)
+        return None if parts is None else _Run(compiler, node, prop, parts, begins)
 
     @staticmethod
     def _twice(writes):
@@ -291,17 +301,25 @@ class Properties:
                 return by
             seen.add(key)
 
-    def make_one(self, compiler) -> None:
-        """Ends the clips that another takes over from, and has the later start from what it finds."""
+    def make_one(self, compiler, but=None) -> None:
+        """Ends the clips that another takes over from, and has the later start from what it finds. `but`: asked again, for what
+        has been written on what a change of shape draws beside a leaf too (`shapes._shared`), the keys that are done. What
+        such a node begins as is written after this, and what never shows was said of the leaf."""
+        said = [*self.unseen.items()]
         for (nid, prop), writes in [*self.written.items()]:
+            if but is not None and (nid, prop) in but:
+                continue
             node = writes[0][1].node
             if (x := self._twice(writes)) is not None:
                 self.twice.append((x, *as_said(node, prop)[::-1]))
-            elif (run := self._run(compiler, node, prop)) is not None:
+            elif (run := self._run(compiler, node, prop, begins=but is None)) is not None:
                 run.write()
                 self.goes_on |= {(id(x), nid, prop) for p in [p for p, _ in run.never] + [
                     r.lead for k, r in enumerate(run.reigns) if run._anew(k, r.lead)] for x in p.by}
         self.made = True
+        if but is not None:
+            self.unseen = dict(said)
+            return
         for first, later, props in self.unseen.values():
             from .compile import _name
 
@@ -324,7 +342,7 @@ class Properties:
                 return None
             by = (c.by or (item,))[0]
             part = _Part(item, c, interval, clip, release, frames, compiler.listed(by))
-            part.record = record
+            part.record, part.rests = record, compiler.properties.rests.get(id(record), ())
             part.returns = returns.finds(by, node)
             out.append(part)
         for part in [*out]:
@@ -349,7 +367,7 @@ class Properties:
 class _Run:
     """The changes of one property of one node in time."""
 
-    def __init__(self, compiler, node, prop, parts):
+    def __init__(self, compiler, node, prop, parts, begins=True):
         solved = None if compiler is None else compiler._frames(need=False)
         self.compiler, self.node, self.prop = compiler, node, prop
         self.n = getattr(type(node), prop).components
@@ -359,7 +377,7 @@ class _Run:
                   for c in node.clips(prop) if id(c) not in mine]
         self.alone = -1 if None in others else min((first for first, _ in others), default=math.inf)  # up to that frame
         # what it is before all of them, where that is a number
-        self.numbers[0] = None if any(isinstance(v, X.Expr) for v in base) or self.alone < min(
+        self.numbers[0] = None if not begins or any(isinstance(v, X.Expr) for v in base) or self.alone < min(
             p.first for p in parts) else tuple(map(float, base))
         self.never = []  # (a part that another starting on the same frame leaves nothing of, that one)
         self.places = {}  # id(part) -> which of the reigns it is in; for one of `never`, the one that is there instead
@@ -398,6 +416,8 @@ class _Run:
         for p in gone:
             if p.clip is not None:
                 self.node.drop_clip(p.clip)
+        for clip, _ in self._left():
+            self.node.drop_clip(clip)
         spans = [self._clip(k, r) for k, r in made]
         for p, by in self.never:
             self._never_shows(p, by)
@@ -417,9 +437,13 @@ class _Run:
         made = [(k, r) for k, r in enumerate(self.reigns) if not self._as_written(k, r)]
         return made, [p for _, r in made for p in r.parts] + [p for p, _ in self.never]
 
+    def _left(self) -> list:
+        """The clips of what would go on after those that another takes over from, with their records."""
+        return [x for p in [*(p for k, r in enumerate(self.reigns) if r.b < r.whole for p in r.parts), *(p for p, _ in self.never)] for x in p.rests]
+
     def _with(self, records, made, gone, spans) -> list:
         """`records` (`Compiler._clip_written`) with those of the reigns `made`, over `spans`, for those of the parts `gone`."""
-        gone = {id(p.record) for p in gone if p.record is not None}
+        gone = {id(p.record) for p in gone if p.record is not None} | {id(record) for _, record in self._left()}
         out = [x for x in records if id(x) not in gone]
         for (k, r), during in zip(made, spans, strict=True):
             final = None if r.lead.release else self._numbers_at(k + 1)

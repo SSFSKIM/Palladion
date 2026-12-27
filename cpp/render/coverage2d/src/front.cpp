@@ -293,6 +293,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   if (what == What::Step && folds) f.capacities = {kCoverPixels, kCoverChunks};
   if (layer) plan_pack(f, pc, folds, what == What::Cards);
   if (soft) plan_soft(f);
+  f.node_capacities = what == What::Layer;  // what one part needs says nothing of another, and learned from it would fill the store
   if (several)
     for (PassTemplate& each : f.passes) {
       const U room = shapes.front().param(kCardsRoom)->u;
@@ -366,8 +367,9 @@ bool fits_layer(const FitContext& c, bool folds) {
   }
 }
 // The words its product has room for: as counted on the host, or as a pass found, which the largest of another node's may
-// be too, so no more than it can take.
+// be too, so no more than it can take; or that at once (LayerData::whole).
 uint64_t layer_words(const SizeContext& c, const LayerFacts& in) {
+  if (!in.packed && layers(regions::FrameContext::from(c.frame)).whole(layer_name(c.nodes.front()->params).content)) return in.most_words;
   return in.packed ? in.words : std::min<uint64_t>(in.most_words, std::max<uint64_t>(in.words, c.demand(0).value_or(0)));
 }
 std::vector<std::vector<uint64_t>> layer_outputs(const SizeContext& c) {
