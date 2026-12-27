@@ -31,6 +31,11 @@ constexpr uint8_t mix_of(schema::BlendMode mode) {
   }
 }
 
+// Whether its colour may be more than its cover, so that it adds light.
+bool adds_light(const scene::Draw2& d) {
+  return d.blend == schema::BlendMode::Plus || d.brightness > 1 || (d.picture && d.picture->soft && d.picture->soft->content && scene::may_pass_white(*d.picture->soft->content));
+}
+
 // By draw: whether it is a layer that can be laid; one of the others; or neither, since it shows nothing. And what lets
 // through a group that is laid: its clip, or its mask.
 enum What : uint8_t { Nothing, Layer, Other, Matte };
@@ -47,6 +52,7 @@ struct Cut {
     uint8_t mix = 0;  // of a clip, which cuts each of its draws, all of theirs
   };
   std::vector<Unit> units;
+  std::vector<char> starts;  // by draw: a group that is laid does with it
   struct Run {
     size_t first, last;  // of draws with none between that is laid
     uint8_t mix = Covers;
@@ -110,14 +116,22 @@ struct Cut {
   void find_draws() {
     const size_t n = s.draws.size();
     what.assign(n, Nothing), bar = 0;
-    units.assign(n, {});
+    units.assign(n, {}), starts.assign(n, 0);
+    // Whether any takes a factor by channel of what is below; else nobody asks where light is added.
+    const auto shades = [](schema::BlendMode mode) { return (mix_of(mode) & kShades) != 0; };
+    const bool any = std::ranges::any_of(s.draws, shades, [](const auto* d) { return d->blend; }) || std::ranges::any_of(s.groups, shades, &scene::DrawGroup::blend);
+    std::vector<char> lights(n);  // by draw, or by the first of a group: it adds light
+    for (size_t i = 0; any && i < n; ++i) lights[i] = adds_light(*s.draws[i]);
     std::vector<int> set_apart(n + 1), clipped(n + 1);  // changes in how many such groups, that aren't laid, a draw is in
     std::vector<char> matte(n), held(n), shape(n);  // `shape`: it cuts what comes after it
     std::vector<uint8_t> mixes(n);  // by draw, or by the first of a group set apart that no other holds
     size_t whole = 0;               // up to here the last group that isn't laid goes, if it lies in no other
     for (size_t k = 0; k < s.groups.size(); ++k) {
       const scene::DrawGroup& g = s.groups[k];
+      if (g.first >= g.last) continue;
+      if (g.blend == schema::BlendMode::Plus) lights[g.first] = 1;
       if (laid[k]) {
+        starts[g.first] = 1;
         if (g.clipped) matte[g.first] = 1;
         for (size_t i = content_end(g); i < g.last; ++i) matte[i] = 1;
         for (size_t i = g.first; i < g.last; ++i) held[i] = 1;
@@ -128,7 +142,7 @@ struct Cut {
       if ((g.clipped || g.isolated()) && g.first >= whole) units[g.first].end = whole = g.last;
     }
     for (size_t k = 0, end = 0; k < s.groups.size(); ++k)
-      if (const scene::DrawGroup& g = s.groups[k]; !laid[k] && g.isolated() && g.first >= end) mixes[g.first] = mix_of(g.blend), end = g.last;
+      if (const scene::DrawGroup& g = s.groups[k]; !laid[k] && g.isolated() && g.first >= end && g.first < g.last) mixes[g.first] = mix_of(g.blend), end = g.last;
     int apart = 0, clips = 0;
     for (size_t i = 0; i < n; ++i) {
       apart += set_apart[i], clips += clipped[i];
@@ -140,42 +154,43 @@ struct Cut {
         what[i] = Other;
       } else {
         if (!(d.color[3] * d.opacity > 0) || !scene::composed_shows(d, s.header)) continue;
-        const bool is = seen[i].view && (mixes[i] == Covers || (s.base && !held[i] && mixes[i] & (Multiplies | Screens)));
+        const bool is = seen[i].view && (mixes[i] == Covers || (s.base && !held[i] && mixes[i] & (Multiplies | Screens) && !lights[i]));
         if (is && !seen[i].view->shows()) continue;
         what[i] = is ? Layer : Other;
       }
     }
+    bool bright = false;  // what lies below may be above white
     for (size_t i = 0; i < n; ++i) {
+      if (what[i] == Layer) {
+        if (mixes[i] & kShades && bright) bar = i + 1, bright = false;
+        else bright = bright || lights[i];
+      }
       if (what[i] != Other) continue;
       Unit& u = units[i];
       if (!u.end) u.end = i + 1;
-      for (size_t k = i; k < u.end; ++k) u.mix |= mixes[k];
+      for (size_t k = i; k < u.end; ++k) u.mix |= mixes[k] | (lights[k] ? Adds : 0);
       // On what may let light through a factor by channel depends on how much is there; and what is above white is cut
-      // before it is multiplied.
-      if (u.mix & Bends || (u.mix & kShades && (!s.base || held[i] || u.mix & Adds))) bar = u.end;
+      // before it takes one.
+      if (u.mix & Bends || (u.mix & kShades && (!s.base || held[i] || u.mix & Adds || bright))) bar = u.end, bright = false;
+      else bright = bright || u.mix & Adds;
       i = u.end - 1;
     }
   }
 
   // The runs of a stretch of the others with nothing that is laid between, by where each unit of it starts: apart where one
-  // takes a factor by channel and one adds; and else where that has none drawn more often than all as one would be.
+  // takes a factor by channel and what comes after it adds, and else one, so that edges which lie on one another in it are
+  // resolved together.
   void cut_stretch(std::vector<size_t>& stretch) {
-    const auto put = [&](const Run& r) { runs.push_back(r), pieces.push_back({LayerStack::Piece::Run, r.first}); };
     for (size_t from = 0, to = 0; from < stretch.size(); from = to) {
       uint8_t mix = 0;
-      std::vector<Run> parts;
-      size_t costs = 0;
       for (; to < stretch.size(); ++to) {
-        const Unit& u = units[stretch[to]];
-        if (const uint8_t both = mix | u.mix; both & Adds && both & kShades) break;
-        else mix = both;
-        const uint8_t like = u.mix & kShades ? u.mix : uint8_t(Covers);
-        if (parts.empty() || parts.back().mix != like) parts.push_back({stretch[to], u.end, like});
-        parts.back().last = u.end;
+        const uint8_t with = mix | units[stretch[to]].mix;
+        if (with & Adds && with & kShades) break;
+        mix = with;
       }
-      for (const Run& r : parts) costs += r.costs();
-      if (costs <= 2) std::ranges::for_each(parts, put);
-      else put({parts.front().first, parts.back().last, Scales});
+      const uint8_t as = !(mix & kShades) ? Covers : mix == Multiplies || mix == Screens ? mix : Scales;
+      runs.push_back({stretch[from], units[stretch[to - 1]].end, as});
+      pieces.push_back({LayerStack::Piece::Run, stretch[from]});
     }
     stretch.clear();
   }
@@ -188,8 +203,8 @@ struct Cut {
     // What lies on the draws up to the bar, and takes one factor of them, is one run with them.
     size_t from = bar;
     for (; bar && from < s.draws.size(); ++from) {
-      if (what[from] == Nothing && !starts(from)) continue;
-      if (what[from] != Other || starts(from) || units[from].mix & kShades) break;
+      if (what[from] == Nothing && !starts[from]) continue;
+      if (what[from] != Other || starts[from] || units[from].mix & kShades) break;
       from = units[from].end - 1;
     }
     if (bar) runs.push_back({0, from}), pieces.push_back({LayerStack::Piece::Run, 0});
@@ -202,11 +217,6 @@ struct Cut {
       if (what[i] == Other) stretch.push_back(i), i = units[i].end - 1;
     }
     cut_stretch(stretch);
-  }
-  bool starts(size_t draw) const {  // a group that is laid
-    for (size_t k = 0; k < s.groups.size() && s.groups[k].first <= draw; ++k)
-      if (laid[k] && s.groups[k].first == draw) return true;
-    return false;
   }
 
   size_t mattes(size_t group) const { return size_t(s.groups[group].clipped) + (s.groups[group].mask != schema::MaskKind::None); }
@@ -247,7 +257,7 @@ void cut_step(const std::shared_ptr<const scene::OverlayStep>& step, std::vector
               scene::FrameDescription& drawn, std::vector<StepLayers>& read) {
   const scene::OverlayStep& s = *step;
   const size_t n = s.draws.size();
-  Cut c{s, seen, {}, {}, 0, {}, {}, {}};
+  Cut c{s, seen, {}, {}, 0, {}, {}, {}, {}};
   if (cut) c.find();
   if (!cut || std::find(c.what.begin() + std::ptrdiff_t(c.bar), c.what.end(), Layer) == c.what.end()) {
     drawn.overlay.push_back(step);

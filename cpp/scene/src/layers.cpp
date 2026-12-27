@@ -400,6 +400,8 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
   std::vector<Draw2> draws;
   std::array<double, 4> all{INFINITY, INFINITY, -INFINITY, -INFINITY};
   std::size_t from = 0;  // the picture's first node
+  // Whose blend is the layer's draw's: of a group that is the layer itself nothing here has it.
+  const bool lifts = of.blend != S::BlendMode::Normal && of.source < 0, lifts_draw = lifts && outermost(nodes[0].node, of.around) < 0;
   const auto close = [&](std::size_t to) {
     std::vector<DrawGroup> groups;
     if (!e_.grouped.empty()) {
@@ -407,7 +409,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
       if (of.source < 0) runs.below(of.around);
       for (const Listed& l : nodes.subspan(from, to - from)) runs.add(e_.group_of[l.node], l.count);
       groups = this->groups(runs, sc, frame, of.alone ? of.source : -1);
-      if (of.blend != S::BlendMode::Normal && !groups.empty() && groups[0].first == 0 && groups[0].last == draws.size()) groups[0].blend = S::BlendMode::Normal, groups[0].isolate = true;
+      if (lifts && !lifts_draw && !groups.empty() && groups[0].first == 0 && groups[0].last == draws.size()) groups[0].blend = S::BlendMode::Normal, groups[0].isolate = true;
     }
     made->contents.push_back(make_picture_content(std::move(draws), std::move(groups)));
     made->paints.push_back(make_soft_picture(made->contents.back(), {}, S::Interpolation::Encoded, false));
@@ -463,7 +465,7 @@ std::shared_ptr<const LayerPictures> LayerRule::pictures(std::span<const Listed>
         c.scene_map.reset();
         c.width_in_view = 0;
         c.entity = 0;
-        if (of.blend != S::BlendMode::Normal && nodes.size() == 1 && l.count == 1) c.blend = S::BlendMode::Normal;
+        if (lifts_draw) c.blend = S::BlendMode::Normal;
         if (c.stroke) c.stroke->width = float((in_view ? d->width_in_view : double(d->stroke->width)) / size);
         own(c.geometry.path), own(c.gradient), own(c.picture), own(c.field), own(c.form), own(c.edge);
         draws.push_back(std::move(c));
@@ -738,7 +740,7 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
     double size = 1;
     for (std::int32_t a = std::int32_t(space); a >= 0 && std::uint32_t(a) != (in_view ? e_.view_group : eval::kWorldFrame); a = e_.nodes[std::size_t(a)].parent)
       size *= even_size(own_place(sc, a)).value_or(1);  // of an uneven one no stroke is taken
-    return Widths{in_view, size};
+    return Widths{in_view, double(float(size))};  // a space that turns gives one size, but for its last bits
   };
   std::vector<Affine2d> places(runs.size());
   std::vector<char> may(runs.size());

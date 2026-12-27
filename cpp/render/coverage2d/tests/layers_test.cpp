@@ -233,7 +233,7 @@ TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
     const Overlay a = draw(scene.frame, scene.width, scene.height, cells).overlay, b = draw(scene.frame, scene.width, scene.height, cells, false).overlay;
     // Where more than six fragments meet in a pixel some are taken together, by their colours, which differ here.
     const Off off = apart(a, b);
-    if (scene.name == "kept, about others 4" || scene.name == "kept, in shade 6") continue;  // light past white, which is cut off later here
+    if (scene.name == "kept, about others 4") continue;  // light past white, which is cut off later here
     const bool many = scene.name == "kept, in shade 12";  // twenty edges
     EXPECT_LT(off.rms, many ? .2 : .1) << scene.name;
     EXPECT_LT(off.most, many ? 8 : layers->steps[0].runs ? 6 : .2) << scene.name;
@@ -265,12 +265,39 @@ TEST(Layers, ShadesAreLaidOnTheLayersBelow) {
   const std::pair<uint32_t, size_t> once{1, 1}, twice{2, 2}, both{2, 1}, none{1, 0};
   EXPECT_EQ(cut({Multiply, Multiply}), once);
   EXPECT_EQ(cut({Screen}), once);
-  EXPECT_EQ(cut({Normal, Multiply}), twice);
+  EXPECT_EQ(cut({Normal, Multiply}), both);
   EXPECT_EQ(cut({Multiply, Plus}), twice);
   EXPECT_EQ(cut({Exclusion}), both);
   EXPECT_EQ(cut({Multiply, Normal, Multiply}), both);
+  EXPECT_EQ(cut({Plus, Multiply}), none) << "cut off at white before it is multiplied";
   EXPECT_EQ(cut({Darken}), none);
   EXPECT_EQ(cut({Multiply}, std::nullopt), none);
+}
+
+// What lies on layers as a shade gives what it does among them: where edges lie on one another, where a group that shades
+// holds added light, where a shade lies on light past white, and beside groups of nothing.
+TEST(Layers, ShadesGiveWhatTheyDoAmongTheLayers) {
+  using enum schema::BlendMode;
+  const auto sheet = [](float half, scene::Vec4 color, schema::BlendMode blend) {
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-half, -half}, {half, -half * .9f}, {half, half}, {-half * .8f, half}}));
+    d.transform = {1, 0, 0, 1, .3f, .4f}, d.color = color, d.opacity = 1, d.blend = blend;
+    return d;
+  };
+  for (const float ground : {0.f, .5f, 1.f}) {
+    const auto under = KeptScenes::layer(scene::make_picture_content({sheet(300, {ground, ground, ground, 1}, Normal)}), KeptScenes::even(1, 0, false, 0, 0), 1, 1);
+    const auto same = [&](const char* what, std::vector<scene::Draw2> over, std::vector<scene::DrawGroup> groups = {}) {
+      over.insert(over.begin(), under);
+      const auto frame = KeptScenes::frame(std::move(over), 96, 80, std::move(groups), scene::Vec3{1, 1, 1});
+      const Off off = apart(draw(frame, 96, 80).overlay, draw(frame, 96, 80, {}, false).overlay);
+      EXPECT_LT(off.most, 1) << what << " on " << ground;
+    };
+    same("two of one outline", {sheet(20, {1, 1, 1, 1}, Normal), sheet(20, {0, 0, 0, 1}, Multiply)});
+    same("light in a shade", {sheet(20, {.5f, .5f, .5f, 1}, Plus)}, {{.first = 1, .last = 2, .blend = Multiply}});
+    same("a shade on light", {sheet(30, {1, 1, 1, 1}, Plus), sheet(20, {1, 1, 1, 1}, Exclusion), sheet(10, {1, 1, 1, .5f}, Normal)});
+    same("nothing between", {sheet(20, {.5f, .4f, .3f, 1}, Multiply), sheet(10, {.2f, .4f, .3f, .5f}, Normal)}, {{.first = 2, .last = 2, .isolate = true}});
+    same("nothing after", {sheet(20, {.5f, .4f, .3f, 1}, Multiply)}, {{.first = 2, .last = 2, .isolate = true}});
+  }
 }
 
 // A run's name is of its own draws: not of the layers about it, nor, where none of its draws is in the camera's view, of

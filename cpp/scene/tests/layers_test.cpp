@@ -45,6 +45,9 @@ std::vector<std::size_t> layers_of(const OverlayStep& s) {
   return out;
 }
 
+/// Whether a draw of this mode shows over nothing as a normal one does.
+bool alone_is_itself(S::BlendMode m) { return m == S::BlendMode::Normal || m == S::BlendMode::Multiply || m == S::BlendMode::Screen; }
+
 struct Laid {
   std::vector<Draw2> draws;  // composed
   std::vector<DrawGroup> groups;
@@ -80,7 +83,7 @@ Laid laid_out(const OverlayStep& s) {
       if (use.tinted && !light) c.color = {d->color[0], d->color[1], d->color[2], c.color[3]};
       out.draws.push_back(std::move(c));
     }
-    if (of.draws.size() == 1 && of.groups.empty()) out.draws.back().blend = d->blend, pictures.back().blend = S::BlendMode::Normal;
+    if (of.draws.size() == 1 && of.groups.empty() && alone_is_itself(of.draws[0].blend)) out.draws.back().blend = d->blend, pictures.back().blend = S::BlendMode::Normal;
   }
   at.push_back(std::uint32_t(out.draws.size()));
   for (DrawGroup g : s.groups) {
@@ -112,13 +115,15 @@ Laid laid_out(const OverlayStep& s) {
   }
   out.groups.clear();
   // Of one draw it is what the draw does.
+  const std::vector<Draw2> own = out.draws;
+  const auto of_one = [&](const DrawGroup& g) { return g.last - g.first == 1 && !g.clipped && g.mask == MaskKind::None && alone_is_itself(own[g.first].blend); };
   for (std::size_t n = one.size(); n-- > 0;) {
     const DrawGroup& g = one[n];
-    if (g.last - g.first != 1 || g.clipped || g.mask != MaskKind::None) continue;
+    if (!of_one(g)) continue;
     Draw2& d = out.draws[g.first];
     d.opacity *= g.opacity, d.blend = g.isolated() ? g.blend : d.blend;
   }
-  std::ranges::copy_if(one, std::back_inserter(out.groups), [](const DrawGroup& g) { return g.last - g.first != 1 || g.clipped || g.mask != MaskKind::None; });
+  std::ranges::copy_if(one, std::back_inserter(out.groups), [&](const DrawGroup& g) { return !of_one(g); });
   return out;
 }
 
@@ -335,6 +340,25 @@ TEST(SceneLayers, WhatMultipliesOrScreensIsALayerThatDoes) {
   for (const Draw2* d : described(w, 30, true)->overlay[0]->draws) modes.push_back(d->blend);
   using enum S::BlendMode;
   EXPECT_EQ(modes, (std::vector{Normal, Multiply, Screen, Multiply, Multiply, Darken}));
+}
+
+// Of a group that multiplies and moves only its own mode is its layer's: a draw or a group in it that blends otherwise with
+// what is in the group does so in the picture.
+TEST(SceneLayers, WhatBlendsInsideAShadeStaysInItsPicture) {
+  for (const int which : {0, 1, 2}) {  // the shade moves; so, with a group inside; what holds it moves
+    Package s;
+    Spans span{s, {}};
+    auto& nodes = s.pkg->composition->nodes;
+    const auto world = s.group(), shade = s.group(world);
+    s.tween(which == 2 ? world : shade, P::Translation, span(0, 40), constant({0, 0, 0}), constant({3, 1, 0}));
+    nodes[shade]->blend = S::BlendMode::Multiply;
+    const auto inner = which == 1 ? s.group(shade) : shade;
+    if (which == 1) nodes[inner]->blend = S::BlendMode::Atop, sheet(s, inner);
+    const auto d = sheet(s, inner);
+    if (which != 1) nodes[d]->blend = S::BlendMode::Atop;
+    const auto got = frames_of(told(s, span, 40), "inside a shade " + std::to_string(which));
+    ASSERT_EQ(got.size(), 40u);
+  }
 }
 
 // A cloud with a soft edge that drifts by itself is a layer in its own space for as long as it only moves; a plain shape that

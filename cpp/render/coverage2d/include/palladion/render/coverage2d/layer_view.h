@@ -95,7 +95,8 @@ struct StepLayers {
 // Where the step lies on a colour, and so all that is below any draw is opaque, a draw that multiplies or screens takes a
 // factor of it by channel and adds a light. So does all of a run, whatever it holds, and what they are is seen where it is
 // drawn over black, which is the light, and over white, which is both. A run that multiplies alone has no light, and one
-// that screens alone gives white on white, so each is drawn once. A layer may multiply or screen too.
+// that screens alone gives white on white, so each is drawn once. A layer may multiply or screen too. What lies below one that
+// may be above white, as light that is added is, is one run with it: it is cut off at white before it takes the factor.
 // Any other mode but the normal one and plus makes one run of its draw and everything below, whose layers are among its
 // draws, as do those two where the step lies on nothing. The runs are drawn at most kMostRuns times: past that the
 // lowest are one, as there. A pixel's overlay is rounded to halves once more for its runs.
