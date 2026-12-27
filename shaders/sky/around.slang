@@ -143,10 +143,15 @@ uint pixelIn(uint2 size, uint2 p) {
     return (cell.y * cellsOf(size).x + cell.x) * kCell * kCell + on.y * kCell + on.x;
 }
 static const float kStep = .7;
-float4 bytesOf(uint w) { return (float4(uint4(w, w >> 8, w >> 16, w >> 24) & 255u) - 127.0) / 127.0; }
+// By the square: a slope that eight bits as they are would round to none is what a wide shade has, which then goes down in stairs.
+float4 bytesOf(uint w) {
+    const float4 b = (float4(uint4(w, w >> 8, w >> 16, w >> 24) & 255u) - 127.0) / 127.0;
+    return b * abs(b);
+}
 float4 stepsOf(float4 light, uint w) { return bytesOf(w) * (light + .01) * kStep; }
 uint stepBytes(float4 light, float4 step) {
-    const uint4 b = uint4(clamp(step / ((light + .01) * kStep), -1.0, 1.0) * 127.0 + 127.5);
+    const float4 part = clamp(step / ((light + .01) * kStep), -1.0, 1.0);
+    const uint4 b = uint4(sign(part) * sqrt(abs(part)) * 127.0 + 127.5);
     return b.x | b.y << 8 | b.z << 16 | b.w << 24;
 }
 // `px`: from the cell's middle, in pixels.
@@ -427,7 +432,12 @@ struct Plane {
     float3 flat;
     float ahead, x, y;
     float at, tolerance;
+    float3 place;  // from the camera's origin
 };
+float3 placeIn(float2 px, float depth) {
+    const SurfaceCamera c = g.frame->camera;
+    return c.perspective != 0.0 ? depth * (c.ahead + c.across * px.x + c.down * px.y) : depth * c.ahead + c.across * px.x + c.down * px.y;
+}
 float along(Plane m, float2 px, float depth) {
     const float aside = m.x * px.x + m.y * px.y;
     return g.frame->camera.perspective != 0.0 ? depth * (m.ahead + aside) : depth * m.ahead + aside;
@@ -438,7 +448,7 @@ Plane planeOf(uint2 p, uint2 key, out float2 side) {
     Plane m;
     m.flat = fromOctahedral(key.y, 14);
     m.ahead = dot(c.ahead, m.flat), m.x = dot(c.across, m.flat), m.y = dot(c.down, m.flat);
-    m.at = along(m, px, asfloat(key.x));
+    m.at = along(m, px, asfloat(key.x)), m.place = placeIn(px, asfloat(key.x));
     float3 across, down;
     sides(c, sight(c, px), asfloat(key.x), m.flat, across, down);
     side = float2(length(across), length(down));
@@ -984,7 +994,7 @@ void add(inout Layers l, float t, uint take, float reach) {
             const uint other = l.take[k];
             l.at[k] = t, l.take[k] = take, t = u, take = other;
         }
-    if (t < reach) l.restAt = min(l.restAt, t), l.rest = min(l.rest + take, kTakesAll);
+    if (t < kNoMore * reach) l.restAt = min(l.restAt, t), l.rest = min(l.rest + take, kTakesAll);
 }
 // Whether a way comes by what is translucent at all, before `end`.
 bool nearGlass(float3 from, float3 way, float end) {
@@ -1011,8 +1021,7 @@ static const bool kSolid = true;  // the translucent are asked by themselves
 #else
 static const bool kSolid = false;
 #endif
-// What of a fill a thing that lets nothing through leaves where it stands `t` off.
-float leaves(float t, float reach) { return t < reach ? .5 * t / reach : 1.0; }
+#include "leaves.slang"
 #ifdef GLASS
 // What the layers before `far` let through of the sky and of a fill, of which what is behind them leaves so much.
 void letPast(Layers l, float reach, inout Met o) {
@@ -1028,7 +1037,7 @@ void letPast(Layers l, float reach, inout Met o) {
 }
 #endif
 // How far a way is asked: without a sky no further than a fill counts.
-float farthest() { return noSky() ? g.frame->reach : 1e6; }
+float farthest() { return noSky() ? kNoMore * g.frame->reach : 1e6; }
 // All of it in one traversal.
 Met meetAtOnce(CastScene scene, float3 from, float3 way) {
     const RayDesc r = rayOf(from, way, farthest());
@@ -1171,14 +1180,14 @@ void ask(Ask whose, bool moving, Spot s, float3x3 axes, float2 turn, SkyPoint a,
         const float sky = skyPast(still) - skyPast(both), fill = still.fill - both.fill;
         if (sky <= 0.0 && fill <= 0.0) return;
         o.sum.out += band * max(sky, 0.0), o.sum.free += max(fill, 0.0), o.sum.opens = plus(o.sum.opens, says, a.weight * max(noSky() ? fill : sky, 0.0));
-        o.wide += float2(noSky() ? 0.0 : nearness(m.near), nearness(min(m.near, reach))), o.met += float2(noSky() ? 0.0 : 1.0, 1.0);
+        o.wide += float2(noSky() ? 0.0 : nearness(m.near), nearness(min(m.near, kNoMore * reach))), o.met += float2(noSky() ? 0.0 : 1.0, 1.0);
         return;
     }
     const Met m = meet(g.scene, from, way);
     o.sum.out += band * skyPast(m), o.sum.free += m.fill, o.sum.opens = plus(o.sum.opens, says, a.weight * (noSky() ? m.fill : skyPast(m)));
     if (m.near < 1e9) {
-        o.wide += float2(noSky() ? 0.0 : nearness(m.near), m.near < reach ? nearness(m.near) : 0.0);
-        o.met += float2(noSky() ? 0.0 : 1.0, m.near < reach ? 1.0 : 0.0);
+        o.wide += float2(noSky() ? 0.0 : nearness(m.near), m.near < kNoMore * reach ? nearness(m.near) : 0.0);
+        o.met += float2(noSky() ? 0.0 : 1.0, m.near < kNoMore * reach ? 1.0 : 0.0);
     }
 }
 Rays rayed(Ask whose, bool moving, Spot s, uint first, uint count, float2 turn = float2(1, 0)) {
@@ -1304,23 +1313,30 @@ float2 wideNear(int2 p) {
     return sum / max(all, 1e-6);
 }
 
-// Which of a neighbour's surfaces is this one, and how well: its point within a pixel and a half of the plane, its normal
-// within some 25 degrees. None: false.
+// Whether that is this surface too, and how well: its point within a pixel and a half of the plane that lies between both, their
+// normals within some 25 degrees. By its own plane alone each facet of a round thing would share with itself only, and its
+// shade come in one step a facet.
+float alike(Plane m, int2 p, uint2 key) {
+    const float3 flat = fromOctahedral(key.y, 14);
+    if (dot(flat, m.flat) <= .9) return 0.0;
+    return saturate(1.0 - abs(dot(placeIn(float2(p) + .5, asfloat(key.x)) - m.place, m.flat + flat)) * .5 * m.tolerance);
+}
+// Which of a neighbour's surfaces is this one, and how well. None: false.
 bool matching(Plane m, int2 p, out uint index, out float weight) {
     const uint2 first = g.k.Load(texel(p));
     const uint n = first.y >> 28;
     index = kFirstSurface;
     weight = 0.0;
     if (n == 0u) return false;
-    weight = saturate(1.0 - abs(along(m, float2(p) + .5, asfloat(first.x)) - m.at) * m.tolerance);
-    if (weight > 0.0 && dot(fromOctahedral(first.y, 14), m.flat) > .9) return true;
+    weight = alike(m, p, first);
+    if (weight > 0.0) return true;
     if (n == 1u) return false;
     const uint more = g.more.Load(texel(p));
     for (uint j = 0; j + 1u < n; ++j) {
         const uint2 key = g.others[more + j].xy;
-        weight = saturate(1.0 - abs(along(m, float2(p) + .5, asfloat(key.x)) - m.at) * m.tolerance);
+        weight = alike(m, p, key);
         index = more + j;
-        if (weight > 0.0 && dot(fromOctahedral(key.y, 14), m.flat) > .9) return true;
+        if (weight > 0.0) return true;
     }
     return false;
 }

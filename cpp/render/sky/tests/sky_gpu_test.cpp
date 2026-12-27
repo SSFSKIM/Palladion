@@ -17,8 +17,22 @@ using V = std::array<double, 3>;
   if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts()); \
   if (const auto why = view3d::test::surfaces_refusal(*dev); !why.empty()) GTEST_SKIP() << why;
 
-const view3d::raster_test::Meshes& meshes() {
-  static const view3d::raster_test::Meshes m;
+struct Meshes : view3d::raster_test::Meshes {
+  ir::Hash ball;  // of radius 1, of flat facets 7.5 degrees wide with a ball's own normals
+  Meshes() {
+    std::vector<double> p;
+    std::vector<U> at;
+    for (U row = 0; row <= 24; ++row)
+      for (U k = 0; k < 48; ++k)
+        for (const double v : {std::sin(row * M_PI / 24) * std::cos(k * M_PI / 24), std::sin(row * M_PI / 24) * std::sin(k * M_PI / 24), std::cos(row * M_PI / 24)}) p.push_back(v);
+    for (U row = 0; row < 24; ++row)
+      for (U k = 0; k < 48; ++k)
+        for (const U i : {0u, 48u, 49u, 0u, 49u, 1u}) at.push_back(48 * (row + (i >= 48)) + (k + i % 48) % 48);
+    ball = add(p, p, at);
+  }
+};
+const Meshes& meshes() {
+  static const Meshes m;
   return m;
 }
 regions::ResourceFn resources() {
@@ -89,6 +103,8 @@ std::shared_ptr<const scene::FrameDescription> frame(const std::vector<Box>& box
   return d;
 }
 
+/// What a thing leaves of a fill where it stands so many times the reach off.
+double leaves(double x) { return std::min(x < .7 ? x / 2 : .35 + .65 * (x - .7) / (16 / 13. - .7), 1.); }
 /// What arrives at a point of the floor: `way` meets something at a distance, or nothing (infinity).
 Arrives summed(V at, const std::function<double(V at, V way)>& met) {
   constexpr int kSide = 400;
@@ -99,7 +115,7 @@ Arrives summed(V at, const std::function<double(V at, V way)>& met) {
       const V way{r * std::cos(t), r * std::sin(t), std::sqrt(1 - u)};
       const double d = met(at, way);
       if (std::isinf(d)) got[0] += way[2], got[1] += 1 - way[2];
-      got[3] += d < 1.2f ? .5 * d / 1.2f : 1;
+      got[3] += leaves(d / 1.2);
     }
   Arrives out;
   for (int k = 0; k < 4; ++k) out[k] = float(got[k] / (kSide * kSide));
@@ -478,6 +494,65 @@ TEST(SkyGpu, ATileFlushInAFloorLeavesNoSeam) {
         }
       EXPECT_LT(most, .06) << "wall " << wall << ", tile " << tile;
     }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A ball of facets on a table: its underside is told the fill of a round thing, and not one number a facet.
+TEST(SkyGpu, ABallOfFacetsIsShadedAsARoundOne) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  constexpr double kRadius = .15, kReach = .25, kTall = .22, kMiddle = .1;
+  scene::View eye;
+  eye.frame_size = {16, 9};
+  scene::CameraStep c;
+  c.view_from_world = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, -float(kMiddle), -5, 1};
+  c.projection = schema::Projection::Orthographic;
+  c.ortho_height = float(kTall), c.near = .01f, c.far = 100;
+  eye.steps = {c};
+  for (const bool moves : {false, true}) {
+    const auto seen = [&] {
+      scene::DescriptionBuilder b;
+      b.view(eye), b.draw3(draw_of(kFloor));
+      scene::Draw3 ball = draw_of({{0, 0, float(kRadius)}, {float(kRadius), float(kRadius), float(kRadius)}});
+      ball.mesh = meshes().ball;
+      b.draw3(ball);
+      return b.finish();
+    };
+    auto d = std::make_shared<scene::FrameDescription>(*seen());
+    auto a = std::make_shared<scene::Around>();
+    a->reach = float(kReach), a->still = {!moves, !moves};
+    if (moves) a->moving = {{0, {-1, -1, -1}, {1, 1, 1}, 1}, {1, {-1, -1, -1}, {1, 1, 1}, 1}};
+    else a->keys.push_back({seen(), {}});
+    d->around = a;
+    std::vector<Arrives> got;
+    ASSERT_NO_FATAL_FAILURE(w(d, resources(), got));
+    double mean = 0, worst = 0, step = 0;
+    U rows = 0;
+    for (const U x : {w.width / 2, w.width / 2 + 30, w.width / 2 - 45}) {
+      double last = 0;
+      const double across = (x + .5 - w.width / 2.) * kTall / w.height;
+      for (U y = 0, first = 1; y < w.height; ++y) {
+        const double z = kMiddle + (w.height / 2. - y - .5) * kTall / w.height, up = (z - kRadius) / kRadius;
+        if (z < .02 || up > .2 || across * across + (z - kRadius) * (z - kRadius) > .8 * kRadius * kRadius) continue;
+        constexpr int kSide = 200;
+        double open = 0;  // about a normal so far up, past a floor `z` below
+        for (int j = 0; j < kSide; ++j)
+          for (int i = 0; i < kSide; ++i) {
+            const double u = (i + .5) / kSide, r = std::sqrt(u), down = -(std::sqrt(1 - u) * up + r * std::cos(2 * M_PI * (j + .5) / kSide) * std::sqrt(1 - up * up));
+            open += down > 0 ? leaves(z / down / kReach) : 1;
+          }
+        const double by = got[std::size_t(y) * w.width + x][3] - open / (kSide * kSide);
+        mean += std::abs(by), worst = std::max(worst, std::abs(by)), ++rows;
+        if (!first) step = std::max(step, std::abs(by - last));
+        last = by, first = 0;
+      }
+    }
+    std::printf("[sky] a ball of facets%s: the fill off by %.4f, at most %.4f, and from a row to the next %.4f, of %u\n", moves ? " that moves" : "", mean / rows, worst, step, rows);
+    EXPECT_GT(rows, 200u);
+    EXPECT_LT(mean / rows, .01);
+    EXPECT_LT(worst, moves ? .06 : .03);
+    EXPECT_LT(step, moves ? .03 : .01);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
