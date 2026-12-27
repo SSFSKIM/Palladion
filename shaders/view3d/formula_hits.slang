@@ -15,7 +15,7 @@ import palladion.gpu.push;
 #include "moved_place.slang"
 #include "formula_place.slang"
 
-struct Hits {
+struct Hits<Normals> {
     Shaded* shaded;      // a SurfaceCamera follows its step's record
     FormulaTable table;
     uint* lists;
@@ -24,10 +24,25 @@ struct Hits {
     uint lists_count, room;
     uint asks, list;     // the kernel's number, and whose tiles it takes
     DescriptorHandle<Texture2D<uint2>> k;
-    DescriptorHandle<RWTexture2D<uint2>> s;
+    Normals s;
     DescriptorHandle<Texture2D<uint>> more;
 };
-[[vk::push_constant]] ConstantBuffer<Hits> g;
+[[vk::push_constant]] ConstantBuffer<Hits<DescriptorHandle<RWTexture2D<uint2>>>> g;
+// In Metal what holds two words may not be read and written by one texture: there the block twice more has it once for each.
+[[vk::push_constant]] ConstantBuffer<Hits<DescriptorHandle<Texture2D<uint2>>>> gRead;
+[[vk::push_constant]] ConstantBuffer<Hits<DescriptorHandle<WTexture2D<uint2>>>> gWrite;
+[ForceInline] uint2 normalsAt(int2 p) {
+    __target_switch {
+    case metal: return gRead.s.Load(int3(p, 0));
+    default: return g.s.Load(p);
+    }
+}
+[ForceInline] void setNormals(int2 p, uint2 v) {
+    __target_switch {
+    case metal: gWrite.s.Store(p, v); return;
+    default: g.s.Store(p, v); return;
+    }
+}
 
 struct Formula : ISurfacePlace {
     FormulaRange* of;
@@ -96,7 +111,7 @@ void moveOnto(int2 p, uint2 k, inout uint2 s, uint index, uint moved) {
 
     const float off = max(bendOf(t, stand), abs(dot(sight.way, f.flat) * (hit.t - f.depth)));
     float3 normal = normalize(hit.normal * (side / max(max(abs(hit.normal.x), abs(hit.normal.y)), max(abs(hit.normal.z), 1e-30))));
-#ifndef FORMULA_TAPE  // which a preview draws by, for speed
+#if !defined(FORMULA_TAPE) || defined(FORMULA_WHOLE)  // a preview draws by the tape, for speed; a Mac all that it draws
     if (parted(f, t, stand, back, shares)) {
         float3 sum = normal;
         // The surface turns by some degrees inside the pixel: the mean of its normals at the middle and at the highest and the
@@ -128,7 +143,7 @@ void csFormulaHits(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     if (any(xy >= size)) return;
     const int2 p = int2(xy);
     const uint2 k = g.k.Load(int3(p, 0));
-    uint2 s = g.s.Load(p);
+    uint2 s = normalsAt(p);
     const uint count = k.y >> 28;
     if (count == 0u) return;
     const uint2 had = s;
@@ -136,7 +151,7 @@ void csFormulaHits(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     for (uint i = 0u; i < count; ++i) {
         if (i == 0u) {
             moveOnto(p, k, s, kFirstSurface, xy.y * size.x + xy.x);
-            if (any(s != had)) g.s.Store(p, s);
+            if (any(s != had)) setNormals(p, s);
             continue;
         }
         const uint index = first + i - 1u;

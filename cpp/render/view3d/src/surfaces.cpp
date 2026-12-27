@@ -86,7 +86,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, Of of, co
   if (of == Of::Under) f.passes[Numbers].uses.push_back({SlotRef::input(kNear, 0, OpenNear), Read, gpu::kStageFragment});
   f.judged = {{"surfaces", {Report}}};
   f.capacities = {"rest"};
-  if (moves(nodes.front(), formulas)) formulas->plan(f, nodes.front(), FormulaSlots);
+  if (moves(nodes.front(), formulas)) formulas->plan(f, nodes.front(), FormulaSlots, pc.device_class == gpu::DeviceClass::AppleTile);
   else f.passes[FindSurfaces].uses.push_back({SlotRef::output(Port::Main, SurfacesMoved), Write, cs});  // a word that nobody reads: who makes a product names all of it
   return f;
 }
@@ -290,15 +290,16 @@ std::string surfaces_implementation(gpu::DeviceClass cls) { return cls == gpu::D
 namespace {
 void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = false, const std::shared_ptr<const FormulaHits>& kernels = nullptr, bool apple = false) {
   static const auto tape = std::make_shared<const FormulaHits>(FormulaHits::tape());
-  // A Mac shades a formula's surface as its triangles have it.
-  const auto formulas = apple || of == Of::Front ? nullptr : kernels ? kernels : tape;
+  // A Mac asks the interpreter alone, for every preset.
+  static const auto whole = std::make_shared<const FormulaHits>(FormulaHits::tape(true));
+  const auto formulas = of == Of::Front ? nullptr : kernels ? kernels : apple ? whole : tape;
   ensure_surface_forms(r);
   Implementation i;
   std::string name = kind;
   i.kind = kind;
   const auto cls = apple ? gpu::DeviceClass::AppleTile : gpu::DeviceClass::VulkanCore;
   i.id = kernels ? "surfaces.ids.kernel" : surfaces_implementation(cls);
-  if (formulas) i.group = kernels ? exprnodes::kKernelGroup : exprnodes::kTapeGroup;
+  if (formulas && !apple) i.group = kernels ? exprnodes::kKernelGroup : exprnodes::kTapeGroup;
   i.classes = {cls};
   i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
              {"4x sampled R32Uint", [](const auto& f) { return (f.msaa.sampledTargetR32Uint & 4) != 0; }},
@@ -337,7 +338,7 @@ void implement(Registry& r, std::string kind, Of of = Of::View, bool wide = fals
   x.judge = judge;
   std::string error;
   bool ok = r.add_implementation(std::move(i), &error);
-  if (!kernels) ok = ok && r.prefer(kind, cls, {formulas ? std::string(exprnodes::kTapeGroup) : surfaces_implementation(cls)}, &error);
+  if (!kernels) ok = ok && r.prefer(kind, cls, {formulas && !apple ? std::string(exprnodes::kTapeGroup) : surfaces_implementation(cls)}, &error);
   if (!ok) throw std::logic_error("register_surfaces: " + error);
   if (!kernels && !apple) implement(r, std::move(name), of, wide, nullptr, true);
 }

@@ -374,7 +374,6 @@ TEST(LitGpu, APanelFarOffIsASun) {
 // they say only where it is seen.
 TEST(LitGpu, AFormulaIsShadedAsItIsAndNotAsItsTrianglesAre) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
   for (const bool images : {false, true}) {
@@ -409,7 +408,6 @@ TEST(LitGpu, AFormulaIsShadedAsItIsAndNotAsItsTrianglesAre) {
 // pixel, as on the same sheet whose hits are not moved.
 TEST(LitGpu, AFlatFormulasImagesStayWhereTheyAre) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
   const Case ask{.width = 800, .height = 450};
