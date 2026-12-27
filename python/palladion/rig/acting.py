@@ -269,7 +269,7 @@ class Act(Animation):
 
     def _by_hands(self) -> bool:
         """Whether it goes by who has what: its hands take or let go of something, or had it before."""
-        return self._rig._bare(self._poses) is not self._poses or any(c[0] == "holds" for c in self._rig._all_said())
+        return self._rig._bare(self._poses) is not self._poses or any(c[0] == "holds" for c in self._rig._all_said()) or self._rig._by_where(self._poses)
 
     def _in_play(self, play: int, later: float, about) -> None:
         """The script has come to the play in which the act is, `later` seconds after its begin at the least, before any act of it starts there. `about`: how

@@ -19,7 +19,7 @@ from palladion.rig import breath, feels, looks
 from palladion.rig.pose import Pose, Way, _slopes, act
 from palladion.rig.spring import Spring
 
-from . import draft, files, limbs, sheet, standing, walking
+from . import draft, files, limbs, riding, sheet, standing, walking
 from . import turns as T
 from .card import Card, add
 from .tape import np
@@ -283,6 +283,12 @@ class Figure:
             if part == "bone":
                 bone, _, axis = k.rpartition("|")
                 add(out, [(f"{bone}|rotation_euler", "xyz".index(axis), 1.0)], v, n)
+        if ("rides", ("body", 0)) in values:
+            values |= {c: values.get(c, 0.0) + v for c, v in riding.in_body(self, values, n, sits, full(steps.get(("held", ""), 0.0))).items()}
+        if sits is not None and (round_ := self._goes_round("hips", [(w[1], v) for (name, w), v in values.items() if name == "hips" and isinstance(w, tuple) and w[0] == "on"], sits, values, n)) is not None:
+            round_, more = riding.with_seat(round_, sits, n)
+            self._turn(out, c.body["hips"], round_)
+            values |= {c: values.get(c, 0.0) + v for c, v in more.items()}
         bows, sinks = 0.0, 0.0
         if ("hips", ("bows",)) in values:
             bows, sinks = full(values["hips", ("bows",)]), full(values.get(("hips", ("sinks",)), 0.0))
@@ -920,6 +926,7 @@ class Figure:
             to, far, half, held, along_with, places = 0.0, 0.0, 0.0, 0.0, 0.0, []
             lap = None  # the same of a hand that lies on its thigh, since that is where one that hangs is as it sits: and which way that goes and looks
             swings = None  # how much of it swings by its side, and which way the lower arm goes
+            toes = 0.0  # how far a foot hangs
             about = None  # a turn of the hand, with what it holds, about what it is on
             if any((limb, k) in values for k in ("turn", "nod", "tilt")):
                 about = turned(*(np.broadcast_to(np.asarray(values.get((limb, k), 0.0), float), (n,)) for k in ("turn", "nod", "tilt")))
@@ -964,6 +971,9 @@ class Figure:
                     p = p + np.array([0.0, 0.0, float(stands[2])]) + np.stack([0.0 * by[:, 0], 0.0 * by[:, 0], np.broadcast_to(np.asarray(values.get((limb, ("half", g, 2)), 0.0), float), (n,))], 1)
                 if kind == "foot" and sits is not None and (g is goals[-1][0] or self._stands_on(g)):  # under the knees
                     p = p + self._before(limb, S, stands, sits)
+                    if self._thigh(side) and "hips" in self.card.body:
+                        p, falls = riding.hangs(self, side, S, p, sits, np.stack([np.broadcast_to(np.asarray(values.get(("rides", ("legs", i)), 0.0), float), (n,)) for i in range(3)], 1) * (1.0, 1.0, .5))
+                        toes = toes + share[:, 0] * falls
                     if ("hips", ("drawn",)) in values and side == SIDES[self.seed % 2]:
                         p = p + self._leg * self._drawn_back(S, np.asarray(values["hips", ("drawn",)], float) * (1.0 - walks.get("own", 0.0)) * np.ones(n), 1.0 - steps.get(("held", ""), 0.0))
                 places.append((share[:, 0], p - shoulder, np.linalg.norm(p - shoulder, axis=1)))
@@ -1005,6 +1015,8 @@ class Figure:
                 R = turned(walks.get("turn", 0.0) + 0.0 * total, walks.get("nod", 0.0) + 0.0 * total, 0.0 * total) @ R
                 if "toes" in self.card.body and "toes" in walks:  # they stay flat as the heel comes up
                     self._turn(out, self.card.side(self.card.body["toes"], side), turned(0.0 * total, walks["toes"], 0.0 * total))
+            if np.ndim(toes):
+                R = turned(0.0 * total, -riding.TOES * toes, 0.0 * total) @ R
             hand = self.hand(side) if kind == "hand" else None
             if hand is not None:
                 body = S.matrix(self.card.body["chest"])[:, :3, :3] @ self.rig.bones[self.card.body["chest"]]["rest"][:3, :3].T
@@ -1538,6 +1550,16 @@ class Figure:
         at = [self.rig.bones[self.card.side(self.card.body[k], "left")]["rest"][2, 3] for k in ("leg", "foot")]
         return float(at[0] - at[1])
 
+    @functools.cached_property
+    def _trunk_long(self) -> float:
+        """From the hips to where its arms begin, or its head, or half as long as it is."""
+        B, c = self.rig.bones, self.card
+        size = float(numpy.ptp(numpy.array(self.size, float), 0).max())
+        ends = [c.side(c.body[k], "left") if k == "arm" else c.body[k] if k != "head" else c.body[k][0][0] for k in ("arm", "head", "chest") if k in c.body]
+        if "hips" not in c.body or not ends:
+            return .5 * size
+        return max(float(numpy.linalg.norm((B[ends[0]]["rest"][:3, 3] - B[c.body["hips"]]["rest"][:3, 3])[1:])), .1 * size)
+
     @functools.lru_cache(None)
     def _thigh(self, side):
         """How long an upper leg is and a lower one, and how thick the former is before its middle; None where there is no such leg."""
@@ -1557,7 +1579,8 @@ class Figure:
         long, shin, thick = self._thigh(side)
         stands = self.rig.bones[c.side(c.body["foot"], side)]["rest"][:3, 3]
         hip = S.matrix(c.side(c.body["leg"], side))[:, :3, 3]
-        fore = T.unit(stands + self._before(f"{side} foot", S, stands, sits) + np.array([0.0, 0.0, shin]) - hip)
+        foot, _ = riding.hangs(self, side, S, stands + self._before(f"{side} foot", S, stands, sits), sits, 0.0)
+        fore = T.unit(foot + np.array([0.0, 0.0, shin]) - hip)
         up = np.array([0.0, 0.0, 1.0])
         up = T.unit(up - fore * fore[:, 2:])
         across = np.cross(up, fore)  # to its right

@@ -870,7 +870,7 @@ class Walk(Animation):
                 raise ValueError(SITS.format(f))
 
     def _handles(self) -> list:
-        return [self.mobjects[0], *(self._figure._step(n) for n in self._way.rows if n[0] != "place")]
+        return [self.mobjects[0], *(self._figure._step(n) for n in self._way.rows if n[0] != "place"), *(self._figure._step(("gone", k)) for k in "xyz")]
 
     def changes(self) -> list[Change]:
         from palladion.mobject.membership import scene_affine
@@ -886,6 +886,7 @@ class Walk(Animation):
         table = X.SampledTable(0.0, 1.0, np.stack(columns, axis=1))
         at = lambda p, i: X.sampled(table, self.alpha(p), i)  # noqa: E731
         out = [Change(node, "translation", lambda p, cur: tuple(cur[i] + at(p, i) for i in range(3))), Change(node, "angle", lambda p, cur: (cur[0] + at(p, 3),))]
+        out += [Change(f._step(("gone", k)).node, "value", lambda p, cur, i=i: (cur[0] + at(p, i), 0.0)) for i, k in enumerate("xyz")]
         for i, n in enumerate(steps):
             stays = float(steps[n][-1]) if n[0] == "bone" else 0.0  # wheels stay as they have come to stand, and what follows as it lies
             out.append(Change(f._step(n).node, "value", lambda p, cur, i=i: (at(p, 4 + i), 0.0), destination=(stays, 0.0)))

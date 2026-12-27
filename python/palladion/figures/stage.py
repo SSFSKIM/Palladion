@@ -34,7 +34,7 @@ from palladion.three_d.coloring import SpaceHandle, SurfaceHandle, surface_look
 from palladion.three_d.images import ImagePaint
 from palladion.timeline.stepped import Stepped
 
-from . import arms, drives, grasp, lamps, made, record, skin, usual
+from . import arms, drives, grasp, lamps, made, record, riding, skin, usual
 from . import turns as T
 from .figure import OVERLAP, STAYS_IN, WITHIN, Gazes, _rolled, breathing, calmed, darting, darts, not_wide, shifts, speaks, spoken, startled, sways, turned, went
 from .figure import Figure as Plain
@@ -230,6 +230,8 @@ class Figure(Hands, Posable, SpaceHandle):
         self._speaks(F._controls)
         self._parts: dict[str, Part] = {}
         self._drives = {}
+        self._on = {}  # what follows on springs what it is on, a seat, or what else carries it, by that (`_ridden`)
+        self._carried = False  # whether the script moves it otherwise than by its walks
         self._joined = {}  # what its limbs have together with another's, by the limb, that one and its limb (`hand_in_hand`)
         self._off = ()  # what its hands go round (`keep_off`)
         self._when = self._then = None  # when the act that is being worked out is played, and where the figure stands at the second that is asked for (`_as_at`)
@@ -544,6 +546,7 @@ class Figure(Hands, Posable, SpaceHandle):
         """With what follows for goals it doesn't name: a hand is on one thing, and so are the eyes."""
         said = self._all_said()
         plain, takes = self._takes_apart({0.0: pose})
+        self._goes_with_seats(plain)
         self._holds_out(plain, takes, said, None)
         self._uses(plain, takes)
         self._late_now = self._late()
@@ -657,6 +660,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._poses, self._all_takes, self._began = {}, [], start
         keys = F._past_shoulder(F._raised_for(keys, start, self._place_here, self._there_here, laden), start, self._place_here, self._there_here)
         plain, takes = self._takes_apart(keys)
+        self._goes_with_seats(plain)
         self._holds_out(plain, takes, start, when)
         self._uses(plain, takes)
         takes = self._all_takes = self._together(plain, takes, start, when)
@@ -705,6 +709,16 @@ class Figure(Hands, Posable, SpaceHandle):
         shown = [w for w in gazes.values(t) if w != _LIDS and w[1][1] is not None] if seen else []
         old = [w for w in start if seen and w[0] == "gaze" and isinstance(w[1], tuple) and w[1][0] != "round" and start[w] > 1e-9 and w not in shown]
         return ways | {w: _Looking(gazes, w, blinks, 0.0 if anew else start.get(w, 0.0)) for w in (*shown, *old, _LIDS)}  # what it looked at before is over where it looks from the first moment on
+
+    def _by_where(self, poses) -> bool:
+        return any(c[0] == "hips" and isinstance(c[1], tuple) and c[1][0] == "on" and v and isinstance(c[1][1].at, Follows) for p in poses.values() for c, v in p.items())
+
+    def _goes_with_seats(self, plain) -> None:
+        """Who sits down on a thing is turned with it from then on."""
+        for t, says in plain.items():
+            for goal in [c[1][1] for c, v in says.items() if c[0] == "hips" and isinstance(c[1], tuple) and c[1][0] == "on" and v and isinstance(c[1][1].at, Follows) and hasattr(c[1][1].at.of, "get_center")]:
+                with self._as_at(t):  # as it stands by then
+                    says |= {("hips", ("along", goal)): 1.0} | {("hips", ("was", goal, i)): float(v) for i, v in enumerate(self._ways_now(goal, {}))}
 
     def _sinks(self, plain, takes, start, when, late) -> dict:
         """What the weight of a thing does that goes from one hand to another, its own or somebody's: the one that takes it over gives way under it, and the other comes up as it is rid of it.
@@ -2208,6 +2222,62 @@ class Figure(Hands, Posable, SpaceHandle):
                 at += 6
         return out
 
+    def _carried_along(self, items) -> None:
+        """What the film has in it, before it is handed over: whether something moves the figure from place to place but its own walks."""
+        it = self._itself
+        if it.node is None or it._carried:
+            return
+        for item in items:
+            if not getattr(type(item), "_SETS_VALUES", False) and not hasattr(item, "_figure") and any(getattr(m, "_itself", m) is it for x in getattr(item, "mobjects", ()) for m in x.get_family()):
+                it._carried = it._unsettled = True
+                return
+        if any(isinstance(v, X.Expr) for p in ("translation", "rotation", "angle") for v in np.atleast_1d(np.array(it.node.base(p), object))):
+            it._carried = it._unsettled = True
+
+    def _ridden(self, told: dict) -> dict:
+        """How far chest, head and legs are behind what it is on (`riding.py`): what it sits on, and else what moves it in the scene but its own steps."""
+        it, F = self._itself, self.plain
+        seats = [(c[1][1], v) for c, v in told.items() if c[0] == "hips" and isinstance(c[1], tuple) and c[1][0] == "on" and isinstance(c[1][1].at, Follows) and hasattr(c[1][1].at.of, "get_center")]
+        if not it._carried and not seats or not F.card.body or not _moves(self.alive) and fold(self.alive.node.base("value")[0]) == 0:
+            return {}
+        node = it.node
+        m = [node.read_world(i) for i in (0, 1, 2, 4, 5, 6, 8, 9, 10)]
+        ways, size = [m[3 * k:3 * k + 3] for k in range(3)], _length(m[:3])
+        gives = np.minimum(4 * self.alive.node.read("value", 0), 1.0)  # a statue gives way to nothing
+        rows = [(("seat", id(g.at.of)), self._in_scene(g), v) for g, v in seats]
+        if it._carried:  # where its own steps take it is no matter of what carries it
+            gone = [it._steps[n].node.read("value", 0) if (n := ("gone", k)) in it._steps else 0.0 for k in "xyz"]
+            rows.append((("carried",), tuple(node.read_world(12 + i) - v for i, v in enumerate(gone)), 1.0 - np.minimum(sum(v for _, v in seats), 1.0) if seats else 1.0))
+        out = {}
+        for key, places, much in rows:
+            for part, (beat, ratio) in riding.FOLLOW.items():
+                if (key, part) not in it._on:
+                    it._on[key, part] = [it._own(ValueTracker(0.0)) for _ in range(4)]
+                *late, begun = (v.node for v in it._on[key, part])
+                for n, to in zip(late, places):
+                    write(n, "value", (to, 0.0))
+                step = Stepped(functools.partial(_thrown, late, begun, places, beat, ratio, 16 * F._trunk_long * float(np.linalg.norm(self._stands_at()[0][:, 0])), trails=False))
+                for n in (*late, begun):
+                    n._stepped = step
+                off = [begun.read("value", 0) * (n.read("value", 0) - to) for n, to in zip(late, places)]
+                for i, w in enumerate(ways):
+                    c = "rides", (part, i)
+                    out[c] = out.get(c, 0.0) + gives * much * sum(w[k] * off[k] for k in range(3)) / (size * size)
+        if it._carried:  # what is up in its own space, less what was as it was put there
+            x, y, z, w = (float(fold(v)) for v in node.base("rotation"))
+            for i, v in enumerate((2 * (x * z - w * y), 2 * (y * z + w * x))):
+                out["rides", ("up", i)] = gives * (node.read_world(4 * i + 2) / size - v)
+        return out
+
+    def _in_scene(self, goal: Goal) -> tuple:
+        """Where what a goal is on is in the scene, at every moment."""
+        at, of = goal.at, holding.held(goal.at.of)
+        if of is not None and of.hands:
+            return at.beside(of.seen(of.lies(still="looks"), at.of))
+        if isinstance(at.of, Part):
+            return at.beside((at.of.figure._part(at.of.name, still) if (still := self._looks_back(at)) else at.of)._stays())
+        return at(X.time())
+
     # -- what the engine is told -------------------------------------------------------------
     def _write_out(self) -> None:
         """Its program is made for the controls that something is said of, and each is told its value."""
@@ -2242,9 +2312,9 @@ class Figure(Hands, Posable, SpaceHandle):
             if line:
                 speaks(told, line, own, self._controls.shapes["mouth"])
         feels.given(told, t, F.seed)
-        told |= {("walk", n): v.node.read("value", 0) for n, v in self._steps.items()}
+        told |= {("walk", n): v.node.read("value", 0) for n, v in self._steps.items() if n[0] != "gone"}
         # The program knows a goal by its number, so that one made for a scene serves wherever its goals are.
-        told |= self._swung()
+        told |= self._swung() | self._ridden(told)
         drives.give(self, told)
         own = {g: self._by_own(g) for g in goals}
         for g, its in own.items():
@@ -2478,10 +2548,10 @@ def goal_now(goal: Goal):
     return now(goal.at(X.time()), "a place") if callable(goal.at) else goal.at
 
 
-def _thrown(late: list, begun, places: list, beat: float, damping_ratio: float, cut: float, dt: float) -> list:
+def _thrown(late: list, begun, places: list, beat: float, damping_ratio: float, cut: float, dt: float, trails: bool = True) -> list:
     """The steps of one updater that have a point, a tracker for each axis, come after `places` on a spring (`rig.spring.following`). What is put elsewhere
     in an instant, its speed changed by more than `cut`, takes along what hangs from it as that hangs then: a pose from which an act begins throws
-    nothing. `begun` is 0 in the film's first frame, which is before any of them."""
+    nothing. `trails`: it stays behind what goes on evenly; without, it is behind only as that goes faster or slower. `begun` is 0 in the film's first frame, which is before any of them."""
     (a, b), (c, d) = (tuple(map(float, row)) for row in over(dt, beat, damping_ratio))
     last = [Tracker() for _ in places]
     for n, to in zip(last, places):
@@ -2491,7 +2561,7 @@ def _thrown(late: list, begun, places: list, beat: float, damping_ratio: float, 
     out = [(begun, lambda s: (1.0, 0.0))]
     for n, was, to, move in zip(late, last, places, moves):
         going = X.where(jumps, was.read("value", 1), move)
-        lag = going * behind(beat, damping_ratio)
+        lag = going * (behind(beat, damping_ratio) if trails else 0.0)
 
         def step(s, was=was, to=to, going=going, lag=lag):
             off, speed = s.value[0] - was.read("value", 0) + lag, s.value[1] - going
