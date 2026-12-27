@@ -602,6 +602,16 @@ def test_a_neck_gives_up_what_lies_behind(figure):
         assert R[2, 2] > .55  # it isn't bent over farther than a neck goes
 
 
+def test_a_head_does_not_bow_to_what_is_at_its_own_lips(figure):
+    head = figure.card.body["head"][-1][0]
+    mouth, chest = (np.asarray(figure.act({0: {}}, alive=0, seconds=1).where(p, 0)) for p in ("mouth", "chest"))
+    up = []
+    for at in (mouth + (0, -.03, -.03), chest + (0, -.45, 0)):
+        S = figure.act({0: {"gaze": {"at": tuple(at), "head": .5}}}, alive=0).state(np.array([1.0]))
+        up.append((S.matrix(head)[0, :3, :3] @ figure.rig.bones[head]["rest"][:3, :3].T)[2, 2])
+    assert up[0] > .98 > .96 > up[1]
+
+
 def test_an_act_says_where_a_part_is(figure):
     A = figure.act({0: {}, (1, 2): {"hips": {"shift": (.1, 0, 0)}}}, alive=0, seconds=3)
     assert np.allclose(np.subtract(A.where("head", 3), A.where("head", 0)), (.1, 0, 0), atol=.02) and len(A.where("right hand", 1)) == 3

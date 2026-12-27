@@ -82,6 +82,17 @@ def _places(shoulder, balls=(), lines=(), toward=(0, 0, 0), back=(0, 0, 0)):
     return arms.Places.of([(np.array(shoulder, float), np.array((0, 0, -1.0)), np.array((0, 0, 1.0)), (2.5, 2.5), 0.0, 0.0, np.array(balls, float).reshape(-1, 4), np.array(lines, float).reshape(-1, 7), toward, back)], 1.0)
 
 
+@pytest.mark.parametrize("away", (0.0, 3.0))
+def test_a_handle_slides_through_the_hand_to_its_end(away, hand):
+    """A hammer whose end is out of reach where it lies is taken nearer to its head, and is had by the end where it hits."""
+    task, long = _task(P.Group(P.Cylinder(radius=.09, height=2.2, direction=(0, 1, 0)), P.Box(.7, .3, .3).shift((0, 1.1, 0))), hand, (0, 0, 1))
+    task.tips, task.what, task.slides = np.array([[.35, 1.1, 0]]) * long, usual.what(uses=True), True
+    row = lambda which, y: (np.array((-1.6, y, .5)) * long, np.array((0, 0, -1.0)), np.array((0, 0, 1.0)), (1.5 * long, 1.5 * long), 0.0, which, np.zeros((0, 4)), np.zeros((0, 7)), (0, 0, 0), (0, 0, 0))  # noqa: E731
+    task.later = arms.Places.of([row(0.0, away), row(1.0, 0.0)], 1.0)
+    *_, slid = grasp._as_usual(task, hand, grasp.WAYS, 1.0)
+    assert (slid is not None and np.linalg.norm(slid) > .3 * long) if away else (slid is None or np.linalg.norm(slid) < .3 * long)
+
+
 def test_an_arm_keeps_out_of_a_body_and_from_between_a_face_and_the_camera():
     """By the hand's own ways: the fingers along x, the palm to z; the shoulder is behind it and higher."""
     zero, one = np.zeros((1, 3)), np.eye(3)[None]
