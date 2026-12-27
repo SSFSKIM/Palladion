@@ -20,7 +20,7 @@ namespace palladion::scene {
 
 namespace {
 
-constexpr std::string_view kExact[] = {"sqrt",      "fabs",  "floor", "floorf", "ceil",     "nearbyint", "fmod",
+constexpr std::string_view kExact[] = {"sqrt",      "fabs",  "floor", "floorf", "ceil", "ceilf", "nearbyint", "fmod",
                                        "fma",       "nextafter", "nextafterf", "frexp", "ldexp", "copysign",  "lround", "sqrtf", "round", "trunc"};
 constexpr std::string_view kLibrary[] = {"sin",  "cos",  "__sincos_stret", "__sincosf_stret", "tan", "asin",  "acos",
                                          "atan", "atan2", "sinh",          "cosh", "tanh", "exp",

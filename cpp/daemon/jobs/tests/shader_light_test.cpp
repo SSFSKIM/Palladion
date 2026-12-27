@@ -397,15 +397,15 @@ TEST(ShaderLight, EachCopyHasItsOwnNumbers) {
 TEST(ShaderLight, OneCopyOfManyThatGivesLightIsReasonEnough) {
   Room worn(kGrey, false);
   const auto n = worn.wear(At::SurfaceMaterial, "Sign");
-  worn.colour(n, "behind", {0, 0, 0});
+  worn.colour(n, "ahead", {0, 0, 0});
   std::vector<float> places, paint;
   for (int k = 0; k < 400; ++k) {
     places.insert(places.end(), {float(k % 20) * .4f - 3, float(k / 20) * .4f - 4, 1});
     for (int c = 0; c < 3; ++c) paint.push_back(k == 237 ? 9e4f : 0);
   }
-  worn.copies(n, "ahead", {0, 0, 0, .3, 0, 0, .3, .3, 0, 0, .3, 0}, places, paint);
+  worn.copies(n, "behind", {0, 0, 0, .3, 0, 0, .3, .3, 0, 0, .3, 0}, places, paint);
   const auto light = worn.light();
-  ASSERT_TRUE(light);
+  ASSERT_TRUE(light) << "it gives it to the floor behind it";
 }
 
 TEST(ShaderLight, WhatIsSentOnIsTheSameWhoeverFilmsIt) {
@@ -477,9 +477,21 @@ TEST(ShaderLight, WhereNothingChangesIsKeptWithTheLight) {
   worn.shines_from_to(worn.wear(At::SurfaceMaterial, "Plain"), {900, 30, 20}, {20, 30, 900}, 60);
   const auto light = worn.light();
   ASSERT_TRUE(light);
-  ASSERT_EQ(light->rests.size(), 1u);
-  EXPECT_NEAR(double(light->rests[0][0]), 60, 1);
-  EXPECT_EQ(light->rests[0][1], light->frames.back());
+  const auto& frames = light->frames;
+  ASSERT_GT(frames.size(), 1u);
+  ASSERT_EQ(light->gone.size(), std::size_t(frames.back() - frames.front()) + 1);
+  // What shines comes back red at first and then blue: how much less of the one than of the other at a frame.
+  const auto red = [&](std::int64_t frame) {
+    const std::size_t k = std::min<std::size_t>(std::size_t(std::ranges::upper_bound(frames, frame) - frames.begin()), frames.size() - 1);
+    const double on = frame >= frames.back() ? 1 : double(light->gone[std::size_t(frame - frames.front())]);
+    const V3 a = back(*light, Light::Of::Glow, [](V3) { return true; }, k - 1), b = back(*light, Light::Of::Glow, [](V3) { return true; }, k);
+    return (a[0] - a[2]) * (1 - on) + (b[0] - b[2]) * on;
+  };
+  const double from = red(0), to = red(frames.back());
+  EXPECT_GT(from, 0);
+  EXPECT_LT(to, 0);
+  EXPECT_NEAR(red(30), (from + to) / 2, .15 * (from - to));
+  for (std::int64_t f = 61; f < frames.back(); ++f) EXPECT_NEAR(red(f), to, .01 * (from - to)) << f;
 }
 
 TEST(ShaderLight, WhatIsKeptFromBuildToBuildIsOfTheSameShader) {
@@ -638,7 +650,7 @@ struct Asked {
     auto b = ir::PackageBuild::from_wire(wire, d);
     if (!b || !ir::validate_stage(*b, d)) return;
     shaders = std::make_unique<jobs::detail::ShaderStage>(*b);
-    if (!jobs::typeset_stage(*b, d, {}) || !jobs::glyph_stage(*b, d) || !ir::solve_stage(*b, d) || !ir::resolve_stage(*b, d) || !jobs::layout_stage(*b, d) || !ir::bake_stage(*b, d) || !shaders->write(*b, d)) return;
+    if (!jobs::typeset_stage(*b, d, {}) || !jobs::glyph_stage(*b, d) || !ir::solve_stage(*b, d) || !ir::resolve_stage(*b, d) || !jobs::layout_stage(*b, d) || !ir::moving_stage(*b, d) || !shaders->write(*b, d)) return;
     built = b->closed_so_far(d);
     if (built) package = ir::parse_container(built->file, ir::Verify::Structure, d);
   }

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "palladion/shaderc/kernels.h"
+#include "palladion/shaderc/pushed.h"
 #include "palladion/shaderc/wire/shaderc_generated.h"
 
 namespace palladion::shaderc {
@@ -56,7 +57,6 @@ constexpr std::uint32_t kPushedWords = 32;
 constexpr std::uint32_t kGridTextures = 4;
 constexpr std::uint32_t grid_axes(std::uint8_t type) { return type >= kField1 && type <= kField3 ? type - kField1 + 1u : 0u; }
 constexpr std::uint32_t grid_words(std::uint8_t type) { return 3 * grid_axes(type) + 4; }
-enum RepeatWord : std::uint32_t { kOwnExtent = 4, kResultExtent, kRepeatSeed, kBeforeExtent, kPassIndex, kPassCount, kRepeatWords };
 constexpr struct {
   const char* name;
   std::uint32_t size;
@@ -75,17 +75,10 @@ constexpr std::uint32_t kUsesFrom = 16;
 constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
-/// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
-/// always 1, which only code that can give an opacity looks at.
-enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 58, kPointTangent = 61, kPointBase = 65, kPointFrame = 68, kPointCut = 69, kPointInsideGiven = 70, kPointAsks = 71, kPointOne = 72, kPointWords = 73 };
-
 enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 /// Of a shape's paint: the place, its share of the box, and what each changes by to the next pixel in x and y; then these.
 enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords = 14 };
 
-/// What a Matter is told: a place, how wide what is asked for is, the time, the depth; then what holds for the whole body where the type
-/// doesn't say it, its way, its light and its colour; and one word that is always 1, which only code that can say a way looks at.
-enum InsideWord : std::uint32_t { kInPlace = 0, kInWidth = 3, kInSeconds, kInDepth, kInWay, kInLight = 9, kInColor = 12, kInOne = 15, kInsideWords };
 /// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can leave its colour unsaid (and of a surface's: it looks at the
 /// surface's own), it can say a way, and it draws by where a point lies.
 constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;

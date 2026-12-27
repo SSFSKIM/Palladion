@@ -36,6 +36,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/sent_light_kept.h"
 #include "palladion_typeset.h"
+#include "bakes.h"
 #include "shader_stage.h"
 #include "typeset_call.h"
 
@@ -832,7 +833,7 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
                                                 " bytes in the store at " + root.string() + ", and the package says " +
                                                 std::to_string(e.size));
       ok = false;
-    } else if (e.role == "shape") {
+    } else if (e.role == "shape" || e.role == "field") {
       // A film may name some ten thousand of these and 100 GB: each is hashed when a frame first reads it (blobs_at).
     } else {
       // C6-D8: the daemon checks every named blob's digest when it closes the package, so a
@@ -879,16 +880,18 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   std::optional<ir::PackageBuild> build = timed("from_wire", [&] { return ir::PackageBuild::from_wire(wire, d); });
   if (!build) return std::nullopt;
   if (!timed("validate", [&] { return ir::validate_stage(*build, d); })) return std::nullopt;
-  detail::ShaderStage shaders(*build);  // compiled beside the stages below, which read nothing of it
+  detail::ShaderStage shaders(*build);  // compiled beside the stages below, which read nothing of it but for the light
   if (!timed("typeset", [&] { return typeset_stage(*build, d, options.blob_root); })) return std::nullopt;
   if (!timed("glyph", [&] { return glyph_stage(*build, d); })) return std::nullopt;
   if (!timed("solve", [&] { return ir::solve_stage(*build, d); })) return std::nullopt;
   if (!timed("resolve", [&] { return ir::resolve_stage(*build, d); })) return std::nullopt;
   if (!timed("layout", [&] { return layout_stage(*build, d); })) return std::nullopt;
-  const std::shared_ptr<const ir::Blobs> blobs = options.blob_root.empty() ? nullptr : blobs_at(options.blob_root);
-  if (!timed("bake", [&] { return ir::bake_stage(*build, d, options.threads); })) return std::nullopt;
+  if (!timed("bake", [&] { return ir::moving_stage(*build, d, options.threads); })) return std::nullopt;
+  if (!timed("bakes", [&] { return detail::bakes_stage(*build, options.blob_root, d, options.bakes); })) return std::nullopt;
   if (!timed("shaders", [&] { return shaders.write(*build, d); })) return std::nullopt;
-  if (!timed("light", [&] { return ir::light_stage(*build, d, options.threads, shaders.answers(), blobs.get(), options.kept_light); })) return std::nullopt;
+  const std::shared_ptr<const ir::Blobs> blobs = options.blob_root.empty() ? nullptr : blobs_at(options.blob_root);
+  const auto says = shaders.says();
+  if (!timed("light", [&] { return ir::light_stage(*build, d, {options.threads, blobs.get(), options.kept_light, says.get(), shaders.answers()}); })) return std::nullopt;
   if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
   if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;
   std::optional<ir::BuiltPackage> built = timed("finish", [&] { return build->finish(d); });

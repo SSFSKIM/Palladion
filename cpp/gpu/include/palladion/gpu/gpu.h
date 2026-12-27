@@ -168,12 +168,18 @@ struct DeviceOptions {
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
     // Fill the lives: each scratch slot and frame-local texture that is not carried is filled on the GPU before its first
-    // use, and one not kept after its last too, by the pattern (a texture is cleared to it as poison clears a target). A
+    // use, and one not kept after its last too, by the pattern (a texture is cleared to it as poison clears a target); a
+    // product's component before its first producer's first use; and a target Write that discards clears to the pattern. Not
+    // filled: under guard a slot whose size is no multiple of 4, and what only the second half of a continued render pass uses. A
     // kernel that reaches a slot by address from a pass that doesn't declare it finds the pattern there instead of what the
     // slot held, so a picture that keeps its bytes under two patterns has no such access that matters: another slot may take
     // the memory between a slot's last use and the next slot's first. For tests, and slow: the fills stand between two full
     // barriers. Vulkan alone; elsewhere it does nothing. PALLADION_GPU_FILL_LIVES=<pattern> in the environment asks for it too.
     std::optional<uint32_t> fillLives;
+    // With fillLives (and then PALLADION_GPU_SHARE_MEMORY is left aside), the pattern of each slot by its name: its graph's label, which has its node or its product's in it, or
+    // "slot <index>" where it has none. Asked on the threads that record, as a slot is filled: fills.h finds by it the slot
+    // whose contents show though nobody wrote them.
+    std::function<uint32_t(const std::string& slot)> fillOf;
     // Guard: a shader's access past the end of what it was given is an error, with the address and the shader's place,
     // and the access is not made. The layer reads its reports once the work has run, so the error counts against every
     // submission in flight then: keep one in flight to find whose it was. Each byte slot, stream region, resident range
@@ -1868,7 +1874,7 @@ public:
     // Refused on a device made with a mutation on an Apple GPU unless declared MutationSafe.
     virtual PassEncoder* native(uint32_t pass, NativeSafety = NativeSafety::Undeclared) = 0;
     // A Copy pass: `size` bytes from its Read use at srcOffset to its Write use at dstOffset (texture copies: the whole
-    // level `level`, rows of `bytesPerRow`).
+    // level `level`, rows of `bytesPerRow`; a texture whose other levels are to stay is a ReadWrite).
     virtual bool copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level = 0,
                       uint32_t bytesPerRow = 0) = 0;
     // A Fill pass: `size` bytes (a multiple of 4) at `offset` (a multiple of 4) of its use, with a 32-bit value.

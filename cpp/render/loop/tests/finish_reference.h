@@ -2,7 +2,7 @@
 //
 //   glow        what bloom and halation add, two ways. `defined`: each pixel's light, of what glows, spread by the sums of
 //               Gaussians themselves, cut at four and a half of their widths; past the frame's edge the light that the widest
-//               spread has near it. `gridded`: the same through the 4x4 cells and the coarse grids, step by step as finish.h and
+//               spread has near it, as far as the narrower ones have that much. `gridded`: the same through the 4x4 cells and the coarse grids, step by step as finish.h and
 //               glow_source.slang state them, which is what the GPU's glow is held to; the two are compared by the tests.
 //   finished    a pixel through everything else: the light missing where it was spread, the grade, the bend, grain, dither, what
 //               is fixed to the frame.
