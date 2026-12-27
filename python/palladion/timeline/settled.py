@@ -493,7 +493,7 @@ class Cut:
             return node.base(prop)
         return (node if h is None else self.state.state(h).node).base(prop)
 
-    def _lies(self, node, prop, at) -> tuple | None:
+    def _left_at(self, node, prop, at) -> tuple | None:
         """What the plays before this line have left `node`'s `prop` at, where that is numbers."""
         if (h := self.handles.get(id(node)) or self.state.of_node(node)) is not None and prop in getattr(
                 self.state.unknown.get(id(h)), "fields", ()):
@@ -509,7 +509,7 @@ class Cut:
             return change.value(p, cur)
 
         if id(change.chain) not in self.moves:
-            self.moves[id(change.chain)] = Move(item, change.chain, self._base, lay=self._lies)
+            self.moves[id(change.chain)] = Move(item, change.chain, self._base, lay=self._left_at)
         edit, inputs = self.moves[id(change.chain)].expression(change, value, self.at)
 
         def substitute(e):
