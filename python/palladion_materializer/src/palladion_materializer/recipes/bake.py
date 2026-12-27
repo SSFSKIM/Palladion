@@ -40,11 +40,11 @@ def opened(data: bytes) -> np.ndarray:
         raise Unread(f"has a picture that can't be read: {e}") from None
 
 
-def written(points: np.ndarray) -> bytes:
+def written(points: np.ndarray, level: int = 4) -> bytes:
     from PIL import Image
 
     out = io.BytesIO()
-    Image.fromarray(points).save(out, "PNG", compress_level=4)
+    Image.fromarray(points).save(out, "PNG", compress_level=level)
     return out.getvalue()
 
 

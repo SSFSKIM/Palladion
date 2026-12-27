@@ -15,9 +15,10 @@ import numpy as np
 from ... import bodies, standin_figures
 from .. import Job, NotMade, bones, figure, thing, thin
 from ..clean import places
+from ..colour import lab
 from ..glb import Glb, Unread
 from . import detect, head, marks, paint, plain, wears, whole, within
-from .surface import OURS, Surface, calmed, combed, lab, normals, outside, read
+from .surface import OURS, Surface, calmed, combed, normals, outside, read
 
 #: How the triangles are shared out, in thousandths; what lies in a face is small, and its edges show.
 SHARES = {"body": 455, "head": 215, "face": 240, "teeth": 60, "tongue": 8, "glasses": 30}

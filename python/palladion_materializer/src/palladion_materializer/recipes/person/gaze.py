@@ -8,8 +8,8 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ..colour import lab
 from .plain import BROWS, IRIS, LIDS, LIPS_IN, LIPS_OUT, MEET, OVAL, SIDES
-from .surface import lab
 
 
 class Look(NamedTuple):

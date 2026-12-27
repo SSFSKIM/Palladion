@@ -8,7 +8,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from . import Job, NotMade, clean, matter, meshopt, stand, thin
+from . import Job, NotMade, clean, likeness, matter, meshopt, stand, thin
 from .glb import Glb, Unread
 
 _AXIS = {"x": 0, "y": 2, "z": 1}  # the engine's axes in glTF's
@@ -22,7 +22,7 @@ def make(job: Job) -> dict:
     try:
         g = Glb.read(job.input("mesh"))
         named(g, job.form)
-        found = within(g, job.form["limits"], ask) | placed(g, job.form, ask)
+        found = pictured(g, job) | within(g, job.form["limits"], ask) | placed(g, job.form, ask)
         g.compact()
     except Unread as e:
         raise NotMade(f"the mesh {e}") from None
@@ -46,6 +46,13 @@ def asked(parameters: Mapping[str, Any]) -> dict[str, Any]:
 
 def tools() -> dict[str, str]:
     return {**{k: version(k) for k in ("numpy", "scipy", "pillow", "embreex", "xatlas")}, "meshoptimizer": meshopt.VERSION}
+
+
+def pictured(g: Glb, job: Job) -> dict[str, str]:
+    """Lays the picture on the mesh that was made from it, where the job has one and the mesh is as a generator gives it."""
+    if not any(r == "picture" for r, _ in job.inputs) or thin.meant(g, thin.pieces(g)):
+        return {}
+    return likeness.over(g, job.input("picture").read_bytes())
 
 
 def within(g: Glb, limits: Mapping[str, int], ask: Mapping[str, Any], living: bool = False) -> dict[str, str]:

@@ -9,12 +9,13 @@ import numpy as np
 
 from ..bake import covered
 from ..clean import groups
+from ..colour import lab, looked_up, rgb, step
 from ..rays import Rays, across, dot, unit
 from . import plain, wears
 from .fit import Room
 from .marks import Marks, apart
 from .plain import BROWS, LIPS_IN, SIDES
-from .surface import Near, Surface, filled, finer, lab, laid, looked_up, mean_of, normals, rgb, seen, sliced, smoothed, step
+from .surface import Near, Surface, filled, finer, laid, mean_of, normals, seen, sliced, smoothed
 
 #: Of the face's width: how far within the edge of our skin the generated one ends, how far ours goes on under that, and how deep.
 EDGE, UNDER, DIP = .012, .010, .0008

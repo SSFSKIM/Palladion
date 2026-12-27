@@ -8,11 +8,12 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from ..clean import groups
+from ..colour import lab, rgb, step
 from ..rays import Rays, across, dot, unit
 from . import detect, plain
 from .head import Head
 from .plain import IRIS, LIDS, SIDES
-from .surface import Near, Surface, lab, rgb, step
+from .surface import Near, Surface
 
 WHITE = np.array([.90, .865, .835])
 

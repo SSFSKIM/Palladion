@@ -7,12 +7,13 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..clean import groups
+from ..colour import lab, looked_up, step
 from ..rays import Rays, unit
 from .fit import similar
 from .marks import Marks
 from .plain import OVAL
 from .paint import led_into
-from .surface import Near, Surface, View, filled, finer, lab, looked_up, mean_of, painted, sliced, step
+from .surface import Near, Surface, View, filled, finer, mean_of, painted, sliced
 
 JAW = [i for i in OVAL if i not in (10, 338, 297, 332, 284, 251, 389, 356, 127, 162, 21, 54, 103, 67, 109)]
 AROUND, FINE = 240, .56

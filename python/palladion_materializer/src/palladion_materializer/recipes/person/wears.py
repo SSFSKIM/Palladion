@@ -8,11 +8,12 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..clean import groups
+from ..colour import lab, rgb, step
 from ..rays import Rays, unit
 from . import plain
 from .marks import Marks
 from .plain import BROWS, IRIS, SIDES
-from .surface import Surface, lab, rgb, step, tubes, without
+from .surface import Surface, tubes, without
 
 
 @dataclass

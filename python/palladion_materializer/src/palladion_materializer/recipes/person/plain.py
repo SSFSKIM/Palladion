@@ -9,8 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
+from ..colour import step
 from ..rays import Rays, dot, unit
-from .surface import Near, edges, mean_of, normals, step
+from .surface import Near, edges, mean_of, normals
 
 LIDS = {"left": ([263, 466, 388, 387, 386, 385, 384, 398, 362], [263, 249, 390, 373, 374, 380, 381, 382, 362]),
         "right": ([33, 246, 161, 160, 159, 158, 157, 173, 133], [33, 7, 163, 144, 145, 153, 154, 155, 133])}  # upper and lower, from the outer corner

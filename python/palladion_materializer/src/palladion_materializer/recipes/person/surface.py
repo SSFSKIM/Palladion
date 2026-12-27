@@ -10,7 +10,9 @@ import numpy as np
 
 from ..bake import _nearest_on, opened
 from ..clean import cleaned, groups, places
+from ..colour import looked_up, step
 from ..glb import Glb, textures
+from ..over import edges, mean_of, normals, smoothed  # noqa: F401 - others here take them from this module
 from ..rays import Rays, across, dot, in_parts, unit
 
 OURS = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])  # glTF's axes to the engine's
@@ -79,74 +81,7 @@ def read(path: Path) -> Surface:
     return out.only(np.arange(len(out.faces)))
 
 
-# -- colours ------------------------------------------------------------------------------------------------------------------
-def looked_up(picture: np.ndarray, uv: np.ndarray) -> np.ndarray:
-    """A picture's values, 0 to 255, between the four points about each place."""
-    h, w = picture.shape[:2]
-    x, y = np.clip(uv[..., 0], 0, 1) * w - .5, np.clip(uv[..., 1], 0, 1) * h - .5
-    i, j = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
-    a, b = (x - i)[..., None], (y - j)[..., None]
-    p = picture if picture.ndim == 3 else picture[..., None]
-    at = lambda j, i: p[np.clip(j, 0, h - 1), np.clip(i, 0, w - 1)].astype(float)  # noqa: E731
-    return (at(j, i) * (1 - a) + at(j, i + 1) * a) * (1 - b) + (at(j + 1, i) * (1 - a) + at(j + 1, i + 1) * a) * b
-
-
-_XYZ = np.array([[.4124, .3576, .1805], [.2126, .7152, .0722], [.0193, .1192, .9505]]).T / (.9505, 1, 1.089)
-
-
-def linear(c):
-    c = np.asarray(c, float)
-    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
-
-
-def lab(c: np.ndarray) -> np.ndarray:
-    """sRGB from 0 to 1 as CIE Lab, black to white 100."""
-    x = linear(c) @ _XYZ
-    f = np.where(x > .008856, np.cbrt(np.maximum(x, 0)), 7.787 * x + 16 / 116)
-    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
-
-
-def rgb(v: np.ndarray) -> np.ndarray:
-    y = (v[..., 0] + 16) / 116
-    f = np.stack([y + v[..., 1] / 500, y, y - v[..., 2] / 200], -1)
-    x = np.where(f > 6 / 29, np.maximum(f, 0) ** 3, (f - 4 / 29) * 3 * (6 / 29) ** 2)
-    out = np.clip(x @ np.linalg.inv(_XYZ), 0, 1)
-    return np.where(out <= .0031308, 12.92 * out, 1.055 * out ** (1 / 2.4) - .055)
-
-
 # -- over a surface ---------------------------------------------------------------------------------------------------------------
-def step(x, low=0.0, high=1.0):
-    t = np.clip((np.asarray(x, float) - low) / (high - low), 0, 1)
-    return t * t * (3 - 2 * t)
-
-
-def normals(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    n, c, f = len(points), np.repeat(across(points, faces), 3, 0), faces.ravel()
-    return unit(np.stack([np.bincount(f, c[:, k], n) for k in range(3)], 1))
-
-
-def edges(faces: np.ndarray) -> np.ndarray:
-    k = faces.shape[1]
-    e = np.sort(np.concatenate([faces[:, [i, (i + 1) % k]] for i in range(k)]), 1)
-    return np.unique(e[e[:, 0] != e[:, 1]], axis=0)
-
-
-def mean_of(faces: np.ndarray, n: int, long: np.ndarray | None = None):
-    """The matrix that gives each point the mean of its neighbours; ``long``: the points, whose near neighbours count more."""
-    from scipy.sparse import coo_matrix, diags
-
-    e = edges(faces)
-    w = np.ones(len(e)) if long is None else 1 / np.maximum(np.linalg.norm(long[e[:, 0]] - long[e[:, 1]], axis=1), 1e-6)
-    a = coo_matrix((np.r_[w, w], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
-    return diags(1 / np.maximum(np.asarray(a.sum(1)).ravel(), 1e-12)) @ a
-
-
-def smoothed(values: np.ndarray, mean, rounds: int) -> np.ndarray:
-    for _ in range(rounds):
-        values = .5 * values + .5 * (mean @ values)
-    return values
-
-
 def filled(values: np.ndarray, unknown: np.ndarray, mean) -> np.ndarray:
     """Values where they are ``unknown``, as a skin of soap hangs between those around."""
     from scipy.sparse import identity

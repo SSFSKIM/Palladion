@@ -8,10 +8,11 @@ from dataclasses import replace
 import numpy as np
 
 from ..bake import covered
+from ..colour import lab, looked_up, rgb, step, table, tones
 from ..rays import unit
 from . import gaze
 from .marks import apart
-from .surface import Surface, View, edges, lab, looked_up, mean_of, normals, rgb, smoothed, step
+from .surface import Surface, View, edges, mean_of, normals, smoothed
 
 ON = [i for i in range(468) if i % 3 == 0]
 
@@ -74,9 +75,7 @@ def _ground(picture: np.ndarray) -> np.ndarray:
 
 def as_in_picture(s: Surface, v: View, picture: np.ndarray, to: np.ndarray, log=lambda *_: None) -> Surface:
     """The mesh with the colours of the picture, which ``v`` shows as it does. They are moved, not painted over, so what the picture doesn't show goes along."""
-    from scipy.cluster.vq import kmeans2
     from scipy.ndimage import binary_erosion, map_coordinates
-    from scipy.spatial import cKDTree
 
     on = binary_erosion((v.face >= 0).reshape(v.size, v.size), iterations=max(v.size // 80, 1)).ravel()  # at its rim one lies over the other's ground
     mine, theirs, _ = _both(v, picture, to, np.flatnonzero(on), v.picture(0).reshape(-1, 3))
@@ -86,23 +85,18 @@ def as_in_picture(s: Surface, v: View, picture: np.ndarray, to: np.ndarray, log=
         log("its colours stay: the picture doesn't lie over it")
         return s
     mine, theirs = mine[ok], theirs[ok]
-    pick = np.random.default_rng(0).choice(len(mine), min(30000, len(mine)), replace=False)
-    middle, _ = kmeans2(mine[pick], 24, minit="++", seed=1)
-    of = cKDTree(middle).query(mine)[1]
+    middle, of = tones(mine)
     n = np.bincount(of, minlength=len(middle))
     keep = np.flatnonzero(n > .002 * len(mine))
     by = np.array([np.median(theirs[of == i] - mine[of == i], 0) for i in keep]) * (.7, 1, 1)  # a picture has light and shade in it
     middle, n = middle[keep], n[keep]
-    grid = np.stack(np.meshgrid(*[np.linspace(0, 1, 33)] * 3, indexing="ij"), -1).reshape(-1, 3)
-    c = lab(grid)
-    q = np.exp(-((c[:, None] - middle) ** 2).sum(2) / (2 * 11.0 ** 2)) * np.sqrt(n / n.max())
-    table = rgb(c + (q[..., None] * by).sum(1) / (q.sum(1, keepdims=True) + 1e-4)).reshape(33, 33, 33, 3)
+    led = rgb(table(middle, n, by))
     was = s.pictures["colour"]
     flat, out = was.reshape(-1, 3), np.empty((was.shape[0] * was.shape[1], 3), np.uint8)
     for i in range(0, len(flat), 1 << 21):
         at = flat[i:i + (1 << 21)].T * (32 / 255)
         for k in range(3):
-            out[i:i + (1 << 21), k] = np.clip(map_coordinates(table[..., k], at, order=1) * 255 + .5, 0, 255)
+            out[i:i + (1 << 21), k] = np.clip(map_coordinates(led[..., k], at, order=1) * 255 + .5, 0, 255)
     log(f"its colours were {np.average(np.linalg.norm(by, axis=1), weights=n):.0f} away from the picture's in the mean, {np.linalg.norm(by, axis=1).max():.0f} at most (black to white is 100)")
     return replace(s, pictures={**s.pictures, "colour": out.reshape(was.shape)})
 

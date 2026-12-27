@@ -27,14 +27,21 @@ def _onto_up(way: np.ndarray) -> np.ndarray:
 
 def spread(points: np.ndarray, faces: np.ndarray, count: int) -> np.ndarray:
     """Points evenly over the surface, the same each time."""
+    f, share = spread_at(points, faces, count)
+    f = faces[f]
+    return points[f[:, 0]] * share[:, :1] + points[f[:, 1]] * share[:, 1:2] + points[f[:, 2]] * share[:, 2:]
+
+
+def spread_at(points: np.ndarray, faces: np.ndarray, count: int) -> tuple[np.ndarray, np.ndarray]:
+    """Where these are: which triangle each is on, and its share of the three corners."""
     n = across(points, faces)
     area = np.sqrt(dot(n, n))
     rng = np.random.default_rng(0)
-    f = faces[rng.choice(len(faces), count, p=area / area.sum())]
+    f = rng.choice(len(faces), count, p=area / area.sum())
     u, v = rng.random((2, count, 1))
     over = u + v > 1
     u, v = np.where(over, 1 - u, u), np.where(over, 1 - v, v)
-    return points[f[:, 0]] * (1 - u - v) + points[f[:, 1]] * u + points[f[:, 2]] * v
+    return f, np.concatenate([1 - u - v, u, v], 1)
 
 
 def at_rest(points: np.ndarray, faces: np.ndarray) -> np.ndarray:

@@ -7,11 +7,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..colour import step
 from ..rays import unit
 from . import plain
 from .marks import Marks
 from .plain import IRIS, LIDS, MEET, OVAL, SIDES
-from .surface import step
 
 
 #: Marks of the skin under the lower lip, and those of the line of the lips over each.

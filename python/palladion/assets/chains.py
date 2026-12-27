@@ -127,6 +127,7 @@ def steps(kind: str, rid: str, *, words, body, style, front, references, base, p
             more = [{"role": "near", "source": head}, {"role": "picture", "source": picture}, {"role": "near_picture", "source": close}]
         mesh = step("mesh", {"kind": "mesh", "spec": {"provider": "open", "model": "pixal3d"},
                              "conditioning": [{"role": "view_front", "source": picture}]}, approve="on-delivery")
+        more = more or [{"role": "picture", "source": picture}]  # it is laid on the side that it shows
     if kind != "thing":
         rigged = "person" if kind == "person" or body == "upright" else "animal"
         mesh = step("skeleton", {"kind": "skeleton", "spec": {"provider": "open", "model": "skintokens", "body": rigged, **({"fingers": True} if rigged == "person" else {})},
