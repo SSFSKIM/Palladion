@@ -296,6 +296,15 @@ TEST(ExactClear, WhatItStandsOn) {
       for (int c = 0; c < 3; ++c) EXPECT_NEAR(found[k].radiance[c], found[0].radiance[c], 4 * (found[k].error[c] + found[0].error[c]) + 1e-3) << turn << " degrees, case " << k << ", channel " << c;
     EXPECT_GT(length(found[4].radiance - found[0].radiance), 0.05) << turn;  // wet
   }
+  // A film no thicker than what counts as touching stays a film.
+  std::vector<Mean> found;
+  for (const double gap : {1e-3, 0.0}) {
+    World w = even(kOne);
+    w.all_light = true, w.camera = looking(unit({0.5, 0, 1}), 0.02), w.camera.pixel = 1.0 / 1080;
+    w.bodies = {clear_of(box_of("film", {-20, -20, gap}, {20, 20, gap + 2e-5}), 1.5, 0, {0.5, 0.8, 1}, 2e-5), matte(sheet_of("floor", {}, 50), blue)};
+    found.push_back(seen(Stage(w), 1 << 16));
+  }
+  for (int c = 0; c < 3; ++c) EXPECT_NEAR(found[1].radiance[c], found[0].radiance[c], 0.15 * found[0].radiance[c]) << "a film, channel " << c;
 }
 
 TEST(ExactClear, LightThrownThroughIt) {

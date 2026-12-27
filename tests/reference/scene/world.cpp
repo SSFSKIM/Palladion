@@ -389,12 +389,14 @@ void stand_apart(World& world) {
     f.high = {std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}), std::max({a.z, b.z, c.z})};
     return f;
   };
-  // How far off the eye is from the box about it, and what is a hair there: 1/256 of a pixel, or 2^-18 of that.
+  // Seen from the eye, how far apart along their normal two such planes still touch (Stage::near_to), at the box about the triangle.
+  const Vec to_right = cam.place.direction({1, 0, 0}), to_up = cam.place.direction({0, 1, 0}), ahead = cam.place.direction({0, 0, -1});
   const auto hair = [&](const Flat& f) {
     const Vec& e = cam.place.at;
-    const Vec off{std::max({f.low.x - e.x, e.x - f.high.x, 0.0}), std::max({f.low.y - e.y, e.y - f.high.y, 0.0}), std::max({f.low.z - e.z, e.z - f.high.z, 0.0})};
-    const double far = std::max(length(off), cam.near), side = cam.pixel * cam.height * (cam.perspective ? far : 1);
-    return std::max({side * 0x1p-8, far * 0x1p-18, 1e-12 * std::max(largest(f.low), largest(f.high))});
+    const Vec at{std::clamp(e.x, f.low.x, f.high.x), std::clamp(e.y, f.low.y, f.high.y), std::clamp(e.z, f.low.z, f.high.z)}, to = at - e;
+    const double far = length(to), deep = std::max(cam.perspective ? far : std::fabs(dot(to, ahead)), cam.near), side = cam.pixel * cam.height * (cam.perspective ? far : 1);
+    const double upright = std::fabs(dot(f.normal, cam.perspective && far > 0 ? to / far : ahead));
+    return std::max({side * (std::fabs(dot(f.normal, to_right)) + std::fabs(dot(f.normal, to_up))) * 0x1p-8, deep * upright * 0x1p-18, 1e-12 * std::max(largest(f.low), largest(f.high))});
   };
   // Whether two lie in one plane but for a hair, and over one another there by more than an edge.
   const auto touch = [](const Flat& a, const Flat& b, double hair) {
@@ -468,12 +470,14 @@ void stand_apart(World& world) {
     };
     std::map<Vec, Back, Less> back;
     const double side = held_by(*body.shape) * body.place.determinant() < 0 ? 1 : -1;  // inwards, by its fronts
+    // By no more than a part of how thick it is, so that a film isn't turned inside out.
+    const double thin = mean_thickness(*body.shape) * std::cbrt(std::fabs(body.place.determinant())) / 16;
     for (std::size_t i = 0; i < own.size(); ++i) {
       const double h = hair(own[i]);
       if (!met(things, own[i], h) || met(clears, own[i], h)) continue;
       for (const std::uint32_t c : body.shape->triangles[i]) {
         Back& k = back[body.shape->points[c]];
-        k.along += own[i].normal * side, k.by = std::max(k.by, 2 * h);
+        k.along += own[i].normal * side, k.by = std::max(k.by, std::min(2 * h, thin));
       }
     }
     if (back.empty()) continue;
@@ -1008,27 +1012,27 @@ struct Stage::Spot {
 
   /// Whether any part of it may send on what comes from `l`: a coat has a normal of its own, and a thread takes light all round.
   bool takes(const Vec& l) const { return l.z > 0 || round() || (coat && dot(coat->in.z, l) > 0); }
-  /// f (n·l) of what mirrors, part by part, each with the roughness of what sends it and its normal in `frame`: a cloth, no mirror at any, has 1
+  /// f (n·l) of what mirrors, part by part, each with the roughness of what sends it, its lobe's width and its normal in `frame`: a cloth, no mirror at any, has 1
   /// and none, and a thread has none.
   template <class F>
   void each_mirrored(const Vec& l, F&& part) const {
     if (puff) return;
-    if (hair) return part(roughness, hair->outside(l), nullptr);
+    if (hair) return part(roughness, 1.0, hair->outside(l), nullptr);
     constexpr Vec up{0, 0, 1};
-    part(roughness, own_gloss(l), &up);
+    part(roughness, lobe().alpha(), own_gloss(l), &up);
     if (coat)
       if (const Vec c = coat->in.in(l); c.z > 0) {
         const double e = 1 - std::clamp(dot(coat->v, unit(coat->v + c)), 0.0, 1.0), e2 = e * e, sent = coat->much * coat->lobe().shape(coat->v, coat->nv, c) * (0.04 + 0.96 * (e2 * e2 * e));
-        part(coat->roughness, Vec{sent, sent, sent}, &coat->in.z);
+        part(coat->roughness, coat->lobe().alpha(), Vec{sent, sent, sent}, &coat->in.z);
       }
-    if (cloth) part(1.0, sheen * cloth->density(l), nullptr);
+    if (cloth) part(1.0, 1.0, sheen * cloth->density(l), nullptr);
   }
   /// What of a glow from `l` that lights `k` times what it shows is mirrored, over what that is where it lights as it shows: whole
   /// in a polished part, and in one that is rough as on what is matte.
   Vec thrown(const Vec& l, double k) const {
     if (k == 1) return {1, 1, 1};
     Vec all, some;
-    each_mirrored(l, [&](double r, const Vec& sent, const Vec*) {
+    each_mirrored(l, [&](double r, double, const Vec& sent, const Vec*) {
       all += sent, some += sent * (1 + (k - 1) * as_matte(r));
     });
     const auto part = [](double of, double all) { return all > 0 ? of / all : 1; };
@@ -1038,7 +1042,7 @@ struct Stage::Spot {
     if (puff) return {};
     if (!coat && !cloth && !hair) return own_gloss(l);
     Vec out;
-    each_mirrored(l, [&](double, const Vec& sent, const Vec*) { out += sent; });
+    each_mirrored(l, [&](double, double, const Vec& sent, const Vec*) { out += sent; });
     return out;
   }
   /// The same of what it sends on evenly; or of what went into a thread and comes out of it.
@@ -1594,7 +1598,7 @@ double Stage::near_to(const Vec& normal, const Ray& ray, double at, bool eyes) c
   const Camera& cam = world_.camera;
   const double far = length(ray.along), depth = eyes ? cam.near + at : at;
   // A pixel's side there, and how much deeper the surface lies one to the right and one down.
-  const double side = cam.pixel * cam.height * (cam.perspective || !eyes ? (eyes ? depth : depth * far) : 1);
+  const double side = cam.pixel * cam.height * (cam.perspective ? eyes ? depth : depth * far : 1);
   const double upright = std::fabs(dot(normal, ray.along));
   double along = 0;
   if (eyes) along = std::fabs(dot(normal, cam.place.direction({1, 0, 0}))) + std::fabs(dot(normal, cam.place.direction({0, 1, 0})));
@@ -1614,15 +1618,15 @@ double Stage::near_to(const Met& m, const Ray& ray, bool eyes) const {
 
 void Stage::lay(const Ray& ray, bool eyes, std::vector<Met>& met) const {
   std::stable_sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
-  if (met.size() < 2) return;
   // Of those that touch the first of a group, which isn't handed on from one to the next, the later draw is in front, and the later copy.
   const auto above = [](const Met& a, const Met& b) { return a.order != b.order ? a.order > b.order : a.card && b.card && a.of > b.of; };
   for (std::size_t i = 0, last; i < met.size(); i = last) {
     last = i + 1;
+    met[i].first = met[i].at;
     if (last == met.size() || !(met[last].at - met[i].at <= near_to(met[i], ray, eyes))) continue;
     const double own = near_to(met[i], ray, eyes);
     // By the lesser slope of two: a sheet that is seen on edge doesn't touch what stands behind it.
-    while (last < met.size() && met[last].at - met[i].at <= std::min(own, near_to(met[last], ray, eyes))) ++last;
+    while (last < met.size() && met[last].at - met[i].at <= std::min(own, near_to(met[last], ray, eyes))) met[last++].first = met[i].at;
     for (std::size_t k = i + 1; k < last; ++k)
       for (std::size_t j = k; j > i && above(met[j], met[j - 1]); --j) std::swap(met[j], met[j - 1]);
   }
@@ -2677,8 +2681,8 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     const auto sent_to_gloss = [&](const Vec& left) {
       if (!sent_there || s.round() || world_.fill.rule == Fill::Rule::First) return sent * left;
       Vec parts, gets;
-      s.each_mirrored(l, [&](double roughness, const Vec& part, const Vec* n) {
-        parts += part, gets += part * (n ? Fill::along(*sent_there, straight, s.frame.out(*n), roughness * roughness) * from_all.opened * left : from_all.even - from_all.stated);
+      s.each_mirrored(l, [&](double, double alpha, const Vec& part, const Vec* n) {
+        parts += part, gets += part * (n ? Fill::along(*sent_there, straight, s.frame.out(*n), alpha) * from_all.opened * left : from_all.even - from_all.stated);
       });
       const auto over = [](double a, double b) { return b > 0 ? a / b : 0; };
       return Vec{over(gets.x, parts.x), over(gets.y, parts.y), over(gets.z, parts.z)};
@@ -3505,8 +3509,12 @@ double Stage::before_eye(const Ray& seen, const Eye& eye, std::vector<Met>& met,
 
 /// Whether a surface, met by a ray from the near clip, lies before a line.
 bool Stage::hides(const Met& m, const Ray& seen, const Strip& strip) const {
-  const double at = world_.camera.near + m.at;
-  return std::fabs(at - strip.at) > near_to(m, seen, true) ? at < strip.at : m.order > world_.lines[strip.line].order();
+  if (m.face != Met::kNoFace) return world_.camera.near + m.at < strip.at * (1 - kSame);
+  // It touches a group where it touches the first of it, as every other does.
+  Met first = m;
+  first.at = m.first;
+  const double off = strip.at - world_.camera.near - m.first;
+  return std::fabs(off) > near_to(first, seen, true) ? off > 0 : m.order > world_.lines[strip.line].order();
 }
 
 double Stage::lets(const Ray& seen, const Eye& eye, const Strip& strip) const {
@@ -3533,7 +3541,7 @@ Stage::Front Stage::front(double x, double y, double aspect) const {
   thread_local std::vector<Met> met;
   before_eye(ray, Eye{cam.place.at, cam.place.x, cam.place.y, cam.place.z}, met);
   for (const Met& m : met) {
-    if (!m.card && m.opacity < 1) continue;
+    if ((m.card ? world_.cards[m.of].sheet->at(m.x, m.y).alpha : m.opacity) < 1) continue;
     const Vec n = m.card ? unit(cross(world_.cards[m.of].place.x, world_.cards[m.of].place.y)) : on(world_.bodies[m.of], m.surface).g;
     return {cam.near + m.at, dot(n, ray.along) > 0 ? -n : n};
   }

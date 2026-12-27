@@ -448,7 +448,7 @@ class Stage {
   static constexpr std::uint32_t kStores = 32;
   /// Of the picture's point (x, y), both 0 to 1 from its top left corner, `aspect` its width over its height.
   Seen see(double x, double y, double aspect, const Point& point, const Search& search, std::vector<Layer>* layers = nullptr) const;
-  /// The first opaque thing, or a card, that the eye sees at a place of the picture, by a lens without width: how deep it lies, and its true
+  /// The first opaque thing that the eye sees at a place of the picture, by a lens without width: how deep it lies, and its true
   /// surface's normal; at 0 there is none.
   struct Front {
     double depth = 0;
@@ -473,6 +473,7 @@ class Stage {
     Meeting surface;
     double x, y;     // of a card's own space
     double opacity;  // of a body
+    double first = 0;    // where the nearest of those that it touches lies, itself perhaps
     int face = kNoFace;  // of a clear body: which of the faces along the ray; or that the ray begins in one
     static constexpr int kNoFace = -1, kWithin = -2;
   };

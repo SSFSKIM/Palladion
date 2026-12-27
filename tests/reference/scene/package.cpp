@@ -201,10 +201,15 @@ std::vector<Off> departure(const schema::ParametricSurface& s, const Formula& fo
       }
       return most;
     };
-    // Its other two sides are the first ones of those beside it.
-    double middle = departs(a, c, x, y, x1, y1), along_u = departs(a, b, x, y, x1, y), along_v = departs(a, d, x, y, x, y1);
-    if (end_x) along_v = std::max(along_v, departs(b, c, x1, y, x1, y1));
-    if (end_y) along_u = std::max(along_u, departs(d, c, x, y1, x1, y1));
+    // All four sides, though two cells share each: the other one may be cut finer there while this one stays as it is. And within each of the
+    // two triangles, since a bend may be nothing along all of these lines.
+    const double along_u = std::max(departs(a, b, x, y, x1, y), departs(d, c, x, y1, x1, y1)), along_v = std::max(departs(a, d, x, y, x, y1), departs(b, c, x1, y, x1, y1));
+    double middle = departs(a, c, x, y, x1, y1);
+    for (const bool upper : {false, true}) {
+      if (middle > enough) break;
+      const Vec flat = (a + c + (upper ? d : b)) / 3, m = point((x + x1 + (upper ? x : x1)) / 3, (y + y1 + (upper ? y1 : y)) / 3), e = m - flat;
+      middle = std::max(middle, finite(e) ? length(e) * pixels(m) : length(a - c) * pixels(a));
+    }
     out[k] = {float(std::max(along_u, along_u >= along_v ? middle : 0.)), float(std::max(along_v, along_v >= along_u ? middle : 0.))};
   };
   constexpr std::size_t kSome = 256;
