@@ -1531,6 +1531,7 @@ void csLight(uint3 id : SV_DispatchThreadID) {
             }
             const float grey = greyOf(sends / its.tint);
             light += sends / its.tint, squares += grey * grey, n += 1.0, sure = sure && its.sure;
+            if (sure) break;  // another would say the same
         }
     n = max(n, 1.0);
     const float mean = greyOf(light) / n;
