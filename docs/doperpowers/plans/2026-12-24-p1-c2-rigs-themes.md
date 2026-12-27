@@ -234,7 +234,7 @@ What is in this first table says so as it is written, or stays as it was before;
 | A thing in a hand, or attached, whose carrier changes its shape by a `Transform` | Refused in the words of any `Transform` of what others read live, which speak of a tracker | `ReplacementTransform` of the carrier and `attach_to` again does it; the message should name what is attached |
 | A solid hand sent on in under .6 s after it has put a thing down | The thing goes some 2 mm with it in the frame in which it is let go | Older than `attach_to`; nobody sees it |
 | A figure turned as a whole together with the thing in its hand, while that hand is on a place of the scene | The thing turns a little further than the group, as the hand does about its wrist | The hand stays where it is told to be and the arm behind it turns; let the hand go with the body first |
-| A thing at a distance (`at_distance`) attached to another | Not tried | The order of `c3/core-beside` comes first |
+| A thing at a distance (`at_distance`) attached to another | Both at one distance build, and the script reads the place that the film draws; the order among other distances and a camera that travels are not tried | The order of `c3/core-beside` comes first |
 | Which variable of the script holds a thing | A message names its key, or its kind and the line it was made at; a joint by its name | A variable's name is known only by reading the script's source |
 
 Found while time of its own was tested (2026-12-25) and while heads were put on bodies that turn (2026-12-26), and these do draw or say something wrong, each in a corner:

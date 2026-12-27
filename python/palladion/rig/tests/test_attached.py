@@ -179,6 +179,18 @@ def test_a_hat_nods_with_the_head_and_comes_off_by_a_hand(pld_ir, tmp_path) -> N
     assert np.allclose(off[-1], (-1.2, 2.6), atol=.02) and np.linalg.norm(np.diff(x, axis=0), axis=2).max() < .2
 
 
+def test_upright_it_stands_on_the_part_that_it_touches() -> None:
+    """The plate of a tray, and not as high as its rim goes."""
+    s = P.Scene(fps=FPS)
+    tray = P.VGroup(P.Rectangle(width=1.3, height=.06), P.Rectangle(width=.05, height=.3).move_to((-.6, .15, 0)), P.Rectangle(width=.05, height=.3).move_to((.6, .15, 0)))
+    candle = P.Rectangle(width=.1, height=.36).move_to((.3, .21, 0))
+    s.add(tray, candle)
+    candle.attach_to(tray, upright=True)
+    s.play(P.Rotate(tray, .4, about_point=(0, 0, 0), run_time=.4))
+    foot = now(tuple(candle.get_center())[:2], "a place") - (0, .18)
+    assert np.allclose(foot, (.3 * math.cos(.4) - .03 * math.sin(.4), .3 * math.sin(.4) + .03 * math.cos(.4)), atol=1e-6)
+
+
 def test_attached_to_a_hand_it_goes_with_that(pld_ir, tmp_path) -> None:  # noqa: F811
     """Which knows nothing of it: it says `at` of the hand, not of the thing."""
     s, g = P.Scene(fps=FPS), girl()

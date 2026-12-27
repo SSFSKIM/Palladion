@@ -22,6 +22,7 @@ from . import holding
 from .reads import _begins, beginning, now, once
 
 NAME = holding.NAME
+_PARTS = 64  # of what has more it is the whole that something stands on
 _SAME = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
 
 
@@ -192,8 +193,12 @@ class Carrier:
     def _nearest(self, p) -> np.ndarray:
         if self.part() is not None:
             return np.array(self.stands_now()[0])
-        corners = holding._corners(self.to)
-        return np.clip(p, np.minimum(corners[:3], corners[3:]), np.maximum(corners[:3], corners[3:]))
+        parts = [m for m in self.to.get_family() if m.node is not None and not getattr(m, "submobjects", ())]
+        if not 1 < len(parts) <= _PARTS:
+            parts = [self.to]
+        # Of a tray with a rim the plate is what a cup stands on, though all of the tray goes higher.
+        near = [np.clip(p, np.minimum(c[:3], c[3:]), np.maximum(c[:3], c[3:])) for c in map(holding._corners, parts)]
+        return min(near, key=lambda q: float(np.linalg.norm(q - p)))
 
     def _away(self, p) -> float:
         return float(np.linalg.norm(np.asarray(p) - self._nearest(p)))
