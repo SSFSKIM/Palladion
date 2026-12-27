@@ -47,7 +47,8 @@ struct Skin {
   std::vector<V> points;
   std::span<const std::array<std::uint32_t, 3>> faces;
   std::vector<std::array<V, 7>> out;  // of each face, outward at each part
-  bool open;
+  std::vector<std::uint8_t> thin;     // of each face, the parts where one meets that is so thin that no numbers tell which way it looks
+  bool open, hollow = false;          // hollow: it looks inward
   struct Node {
     V low, high;
     std::uint32_t first, count, right;  // count 0: its children are the next one and `right`
@@ -55,10 +56,29 @@ struct Skin {
   std::vector<Node> nodes;
   std::vector<std::uint32_t> order;
 
-  Skin(std::span<const std::array<float, 3>> p, std::span<const std::array<std::uint32_t, 3>> f, bool is_open) : faces(f), out(f.size()), open(is_open), order(f.size()) {
+  Skin(std::span<const std::array<float, 3>> p, std::span<const std::array<std::uint32_t, 3>> f, bool is_open) : faces(f), out(f.size()), thin(f.size(), 0), open(is_open), order(f.size()) {
     for (const auto& q : p) points.push_back({q[0], q[1], q[2]});
     std::vector<V> corner(points.size(), V{});
     std::map<std::pair<std::uint32_t, std::uint32_t>, V> edge;
+    std::vector<char> thin_corner(points.size(), 0), thin_face(f.size(), 0);
+    std::map<std::pair<std::uint32_t, std::uint32_t>, char> thin_edge;
+    double far_off = 0, volume = 0;
+    for (const auto& q : f)
+      for (const std::uint32_t v : q)
+        for (const double x : points[v]) far_off = std::max(far_off, std::abs(x));
+    for (std::size_t i = 0; i < f.size(); ++i) {
+      const V &a = points[f[i][0]], &b = points[f[i][1]], &c = points[f[i][2]], n = cross(sub(b, a), sub(c, a));
+      const double longest = std::sqrt(std::max({dot(sub(b, a), sub(b, a)), dot(sub(c, b), sub(c, b)), dot(sub(a, c), sub(a, c))}));
+      volume += dot(sub(a, points[f[0][0]]), n);
+      if (std::sqrt(dot(n, n)) > longest * std::max(1e-5 * far_off, 1e-4 * longest)) continue;
+      thin_face[i] = 1;
+      for (std::size_t k = 0; k < 3; ++k) thin_corner[f[i][k]] = 1, thin_edge[std::minmax(f[i][k], f[i][(k + 1) % 3])] = 1;
+    }
+    hollow = volume < 0;
+    for (std::size_t i = 0; i < f.size(); ++i) {
+      thin[i] = std::uint8_t(thin_face[i]);
+      for (std::size_t k = 0; k < 3; ++k) thin[i] |= std::uint8_t((thin_edge.contains(std::minmax(f[i][k], f[i][(k + 1) % 3])) ? 2 << k : 0) | (thin_corner[f[i][k]] ? 16 << k : 0));
+    }
     for (std::size_t i = 0; i < f.size(); ++i) {
       const V n = unit(cross(sub(points[f[i][1]], points[f[i][0]]), sub(points[f[i][2]], points[f[i][0]])));
       out[i][0] = n, order[i] = std::uint32_t(i);
@@ -92,8 +112,19 @@ struct Skin {
     nodes[me].right = std::uint32_t(nodes.size());
     split(first + half, count - half);
   }
+  /// Whether a place is in what the skin goes round, by how much of all that is seen from there it covers.
+  bool within(const V& p) const {
+    double sum = 0;
+    for (const auto& f : faces) {
+      const V a = sub(points[f[0]], p), b = sub(points[f[1]], p), c = sub(points[f[2]], p);
+      const double la = std::sqrt(dot(a, a)), lb = std::sqrt(dot(b, b)), lc = std::sqrt(dot(c, c));
+      sum += std::atan2(dot(a, cross(b, c)), la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb);
+    }
+    return sum / (2 * 3.14159265358979323846) + (hollow ? 1 : 0) > .5;
+  }
   double far(const V& p) const {
     double best = std::numeric_limits<double>::infinity(), sign = 1;
+    bool unsure = false;
     const auto box = [&](const Node& n) {
       double d = 0;
       for (std::size_t a = 0; a < 3; ++a) {
@@ -118,9 +149,10 @@ struct Skin {
         const auto& f = faces[order[k]];
         const Near w = nearest(p, points[f[0]], points[f[1]], points[f[2]]);
         const V d = sub(p, w.at);
-        if (const double dd = dot(d, d); dd < best) best = dd, sign = dot(d, out[order[k]][std::size_t(w.part)]) < 0 ? -1 : 1;
+        if (const double dd = dot(d, d); dd < best) best = dd, unsure = thin[order[k]] >> w.part & 1, sign = dot(d, out[order[k]][std::size_t(w.part)]) < 0 ? -1 : 1;
       }
     }
+    if (unsure && !open) sign = within(p) ? -1 : 1;
     return std::sqrt(best) * (open ? 1 : sign);
   }
 };
