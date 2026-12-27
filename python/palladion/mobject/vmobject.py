@@ -74,7 +74,7 @@ from palladion.theme import constants as C
 from palladion.theme.colors import BLACK
 from palladion.theme.default import current_theme
 
-from . import guards
+from . import guards, turn_to
 from . import manim_math as mm
 from .frame import (Frame, Placed, Turned, add, add_column, affine_vector, hand, inverse, is_live, less, linear_of, map_rows,
                     matrix_quaternion, moved_place, mul, numbers, stand_plain, tilts, unrounded)
@@ -912,6 +912,7 @@ class VMobject(VectorFamily, Mobject):
         self._paints_go(size * mm.rotation_matrix(angle, axis))
         self._set_points(mm.put_on_ends(self._pts, curr_start, start, size, angle, axis), breaks=self._breaks)
         self.rotate_sheen_direction(float(angle), axis)
+        turn_to.note(self, mm.rotation_matrix(angle, axis))
         return True
 
     # -- the primitives of placement ---------------------------------------------------

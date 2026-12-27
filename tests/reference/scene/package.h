@@ -50,6 +50,7 @@ void seen_within(World& world, const std::set<std::uint32_t>& around);
 struct Choices {
   std::optional<double> fill_reach;  // metres; without it the package's, or 1.2
   bool fill_whole = false;  // Fill::whole
+  Fill::Rule fill_rule = Fill::Rule::Second;
   int mirror_steps = 0;     // World::steps
   Primaries primaries = Primaries::Rec2020;  // World::primaries
   bool all_light = false;   // World::all_light: no fill, and a sky sends nothing on
@@ -65,6 +66,8 @@ struct Choices {
   /// Each drawing of a card as a sheet by itself, lit alone and laid on those below it as light, as engines did until
   /// c12/card-pictures.
   bool card_paths = false;
+  /// Where the files lie that a package names by what they hold: the points of meshes that change over time.
+  std::string blobs;
   /// Every card is a drawing, which mirrors: a package does not tell it from an annotation, which does not.
   bool cards_mirror = false;
   /// The frame's finish is laid on by whoever asked (finish_of), so it is not among what isn't drawn.
@@ -82,7 +85,8 @@ bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator
 /// shows without a look then gives bloom from white on: in a frame without 3D every place, by finish_of with `flat`.
 bool has_solids(const ir::Container& package);
 /// The finish of a frame that starts at `opens`, or none where it changes nothing. One that changes nothing itself stands for the bend
-/// above white alone, which a scene that may go there has at every moment: on PQ (`pq`) every one that says a finish.
+/// above white alone, which a scene that may go there has at every moment: on PQ (`pq`) every one that says a finish, and so
+/// everywhere one that has 3D as well: what is fixed to the frame lies over the picture in all frames of such a scene.
 std::optional<Finish> finish_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t opens, bool pq = false, bool flat = false);
 
 /// Reads the instants of a frame, and gives them the shapes they have in common.

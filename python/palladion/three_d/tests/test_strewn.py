@@ -185,6 +185,16 @@ def test_how_far_within_another_one_begins():
     assert (P.Rows.on(P.Group(a, b), 400, where=lambda r: ~(r.inside_by > 0)).stood == P.Rows.on(P.Group(a, b), 400, where=lambda r: ~r.inside).stood).all()
 
 
+def test_how_deep_is_said_of_a_skin_that_faces_inwards_or_has_a_hole():
+    ball = P.Sphere().node.mesh
+    v, f = ball[0].reshape(-1, 3) + (1.5, 0, 0), ball[1].reshape(-1, 3)
+    said = [P.Rows.on(P.Group(P.Sphere(), P.Mesh(v, g)), 900, where=lambda r: r.inside_by > .3).stood for g in (f, f[:, ::-1], np.delete(f, 700, 0))]
+    for one in said:
+        assert np.minimum(np.linalg.norm(one, axis=1), np.linalg.norm(one - (1.5, 0, 0), axis=1)).max() < .705
+    tube = P.Curve3D(lambda t: (X.cos(t), X.sin(t), t / 4), t_range=(0, 6), thickness=.2)
+    assert P.Rows.on(P.Group(tube, P.Box(.2, .2, 3).shift(P.RIGHT)), 50, where=lambda r: r.inside_by > .01).count == 50
+
+
 def test_what_says_too_much_or_too_little_names_the_word_for_it():
     ball = P.Sphere()
     with pytest.raises(DiagnosticError, match=r'r.random\("chance2"\)'):

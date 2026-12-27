@@ -109,7 +109,9 @@
 # 82: what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
 #     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
 #     and InsideShare with its image, SurfaceMapKind.Inside.
-# 83: a surface whose points go on from where its source puts them: Surface.bend.
-# 84 (the number is given at the merge): triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
-version = 84
-fingerprint = "0b088e510575d7ccc3ab41173eaaa84e775bbe2086797c591c13f8a48d108ec5"
+# 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
+#     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
+# 84: a surface whose points go on from where its source puts them: Surface.bend.
+# 85 (the number is given at the merge): triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
+version = 85
+fingerprint = "81d627178ca3205273ad3c22451b6955c86da0f593f8fab645f95d8a17043e22"

@@ -314,7 +314,7 @@ def test_a_frame_alone_has_the_fill_of_the_film_where_sizes_go_by_a_moment(size,
     s.wait(1)
     film = _fill(s)
     assert _fill(s, at=0) == film
-    assert film[0] > 24
+    assert film[0] >= 24  # none is left out: a cube has 6 and each of the three as much, or more where it starts larger
 
 
 def test_a_fill_reads_the_copies_that_lie_on_a_thing() -> None:

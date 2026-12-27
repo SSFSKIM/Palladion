@@ -728,11 +728,6 @@ def room(node, part: str, ends, who: str, line: int) -> None:
                                   "across), and a shape that turns into another carries only one that lies in its own box "
                                   "(direction, center)")
     own, use = read(node, part), paint_of(node, part)
-    if isinstance(own, Gradient):  # one that shows one colour now has its stops all the same
-        most = max((len(g.stops) for n in others if isinstance(g := read(n, part), Gradient)), default=0)
-        if most > len(own.stops):
-            lay(node, part, own, most, use)
-            own, use = read(node, part), paint_of(node, part)
     if not found:
         return
     for g in found:
@@ -742,6 +737,11 @@ def room(node, part: str, ends, who: str, line: int) -> None:
         lay(node, part, as_gradient(_computed(_base(node, f"{part}_color")), found[0]), count)
     elif len(own.stops) < count:
         lay(node, part, own, count, use)
+
+
+def grow(node, part: str, count: int) -> None:
+    """Writes the gradient of `node`'s `part`, which no animation has a clip on yet, as `count` colours that paint the same."""
+    lay(node, part, read(node, part), count, paint_of(node, part))
 
 
 def now(n, prop: str) -> tuple:

@@ -102,9 +102,9 @@ class Stage {
     if (!device) throw std::runtime_error("no device: " + why);
     store->draw_on(device->deviceClass());
     registry = make({.alone = std::getenv("PLD_WORLD_ALONE") != nullptr}), exact = make({.exact = instants});
-    pipelines = graph::Pipelines::warm(*registry, *device, nullptr, &why, 4);
+    pipelines = graph::Pipelines::begin(*registry, *device, nullptr, &why, 0);
     if (!pipelines) throw std::runtime_error(why);
-    exact_pipelines = graph::Pipelines::warm(*exact, *device, nullptr, &why, 4);
+    exact_pipelines = graph::Pipelines::begin(*exact, *device, nullptr, &why, 0);
     if (!exact_pipelines) throw std::runtime_error(why);
     products = resolver(), exact_products = resolver();
   }

@@ -16,7 +16,7 @@ from palladion.core.nodes import CloudLook
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import Hull, is_live, map_points, matrix_quaternion, mul, numbers
-from palladion.mobject.values import as_point, fold, is_expr
+from palladion.mobject.values import as_middle, as_point, fold, is_expr
 from palladion.rows import Rows
 from palladion.theme import constants as C
 from palladion.theme.colors import WHITE
@@ -86,7 +86,7 @@ class Halo(_Shining):
         if is_expr(core) or not core:
             _refuse(f"{what}(lamp={lamp!r}): the share of its radius that its bright middle takes, a number above 0 and up to 1")
         node = Density(kind="halo", core=core, key=key, type_name=what)
-        node.translation, node.scale = tuple(as_point(center, "center")), (r, r, r)
+        node.translation, node.scale = tuple(as_middle(center, what)), (r, r, r)
         node.strength = _strength(strength, what)
         if opacity is not None:
             node.opacity = opacity
@@ -306,7 +306,8 @@ class Cloud(InTheAir):
     mist of it, that more light comes through, and 3 denser. `unlit=True` shows it flat, in its colour. It is moved, turned,
     scaled and faded as solids are, and `age` is how far its life has come: its puffs rise out of its base one after another,
     boil, and fray away. 0 is nothing yet, 1 full grown, as it is made, and 2 gone, so a sky seen in time lapse is clouds
-    whose ages differ, all going on. It throws no shadow on other things yet."""
+    whose ages differ, all going on. Its shadow falls on solids and
+    land where the lamp casts one, though not yet on another cloud."""
 
     def __init__(self, kind="cumulus", at=C.ORIGIN, width=None, height=None, color=WHITE, *, seed: int = 1, wind=None, density=1, age=1,
                  detail: float = .5, opacity=None, unlit: bool = False, key: str | None = None):

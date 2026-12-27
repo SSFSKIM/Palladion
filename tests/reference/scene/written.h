@@ -23,11 +23,14 @@ struct Told {
   Vec own, own_x, own_y;
   Vec normal, normal_x, normal_y, flat, to_eye;
   bool front = true;
+  bool cut = false, inside_given = false;  // a face that a cutter left; and `base` is the colour stated of what it is made of inside
+  double depth = 0;  // metres below the skin of the body at rest: of such a face
+  Vec below;  // the light that this gives there, which comes on top of what the surface's own code says it sends
   std::array<std::array<double, 2>, 2> uv{}, uv_x{}, uv_y{};  // two sets
   Vec color{1, 1, 1};
   double alpha = 1, value = 0;
   Vec base;
-  double frame = 0;
+  double frame = 0;  // metres that the picture's height covers there
   Vec tangent;
   double hand = 0;
 };
@@ -40,6 +43,16 @@ struct Answered {
   std::optional<Vec> normal;       // of any length
   double spread = 0;
   bool alone = false;  // `light` is all it sends
+};
+
+/// What a body is made of below its skin, asked at a place of a surface that lies in it: the cut face that names it, or the skin of what
+/// is carved out of it.
+struct Matter {
+  Place rest;    // from the surface's own space to that of the body at rest, in metres
+  Vec light;     // what is stated for the whole body where the code says nothing of it; its colour is Told's `base`
+  double metalness = 0, roughness = 0.5;  // the body's own
+  double seconds = 0;
+  std::uint32_t seed = 0;
 };
 
 /// How much light arrives at a painted surface, as the page has it; its colours over sRGB's primaries, in cd/m2.
@@ -103,11 +116,30 @@ struct Grid {
   std::array<double, 4> mixed(const Of& of, const std::array<double, 3>& samples, unsigned width, bool value) const;
 };
 
+/// A frame's colours or what a pass makes of them, four numbers to a pixel, rows from the top: light over sRGB's primaries, 1 is white, held to nothing.
+struct Pixels {
+  std::uint32_t width = 0, height = 0;
+  std::vector<float> rgba;
+};
+/// A place of a shape as its paint is told of it, y up, and of the shape's box, 0 to 1 from its lowest corner. `..._x` and `..._y`: the
+/// change to a place a 1024th of a pixel to the right and below, so that nothing in it is too fine to be seen: a pixel has the mean of many places.
+struct PaintedPlace {
+  static constexpr double kFiner = 1024;
+  std::array<double, 2> at{}, at_x{}, at_y{}, box{}, box_x{}, box_y{};
+};
+/// A shape's paint: sRGB-encoded and premultiplied, 0 to 1.
+class Painter {
+ public:
+  virtual ~Painter() = default;
+  virtual std::array<double, 4> at(const PaintedPlace& place) const = 0;
+};
+
 /// A shader's code, made to run here.
 class Code {
  public:
-  /// What calls it: a surface's material, a painted surface, what makes a texture, and what makes one in several passes.
-  enum class Kind : std::uint8_t { Material, Painted, Texel, Passes };
+  /// What calls it: a surface's material, a painted surface, what makes a texture, what makes one in several passes, what a body is made of;
+  /// what changes a frame's pixel from its own colour, from those round it too, or in several passes from all; and a shape's paint.
+  enum class Kind : std::uint8_t { Material, Painted, Texel, Passes, Matter, Frame, FrameFilter, FramePasses, Paint };
   struct File {
     std::string path, text;  // the path as an import finds it
   };
@@ -143,8 +175,15 @@ class Code {
   ~Code();
   Code(const Code&) = delete;
   std::unique_ptr<const Written> with(Values values) const;
+  std::unique_ptr<const Written> with(Values values, const Matter& matter) const;  // of a Matter
   /// The texture that it makes, of a Texel or Passes; each texel by itself.
   std::shared_ptr<const Numbers> make(Values values, std::uint32_t seed, std::uint32_t width, std::uint32_t height, int threads) const;
+  /// The most that a number may be which an effect hands on: a float of 16 bits holds no more.
+  static constexpr float kMostHanded = 65504;
+  /// What it makes of a frame, one of the three kinds that change one. `units`: the frame's height in its own units. `reach`, of a FrameFilter:
+  /// how many pixels away it reads. An answer that is no number stays none.
+  Pixels over(Values values, std::uint32_t seed, const Pixels& frame, double units, int reach, int threads) const;
+  std::unique_ptr<const Painter> painter(Values values, std::uint32_t seed) const;  // of a Paint
   /// Whose C++ it is.
   static std::string compiler();
 

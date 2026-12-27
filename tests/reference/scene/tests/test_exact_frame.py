@@ -7,6 +7,7 @@ import itertools
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,53 @@ def test_colour_by_a_coordinate(tmp_path):
 
 
 WIDE = (32, 18)
+
+
+def at_x(picture, x, half):
+    """The pixels of the middle row whose middle lies nearest x, of a picture `half` units wide on each side."""
+    w = picture.shape[1]
+    return picture[picture.shape[0] // 2, int((x / half + 1) / 2 * w)]
+
+
+def test_colour_by_a_scale(tmp_path):
+    from palladion.core.scales import ColorScale
+    red, blue, green = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0)
+    scale = ColorScale(((red, 0.0), (red, 0.5), (blue, 0.5), (blue, 1.0)), ratio=True, missing=green)
+    scale.value = (0.1, 10.0)  # by ratio the middle is 1
+    s = Surface(**SHEET, key="sheet", color_by=ColorBy("x", scale.stops))
+    s.color_scale, s.roughness, s.base_color = scale, 1.0, (0.0, 0.0, 0.0)
+    c = camera()
+    c.vertical_fov = 2 * math.atan(0.5)  # 3 units high, and 5.33 wide
+    _, picture, _ = draw(tmp_path, Mobject(Group(scale)), s, sun(), c, size=WIDE)
+    lit = encoded(2 / math.pi)
+    for x, want in {-1.0: green, 0.05: red, 0.9: red, 1.1: blue, 2.5: blue}.items():
+        assert np.allclose(at_x(picture, x, 8 / 3), np.array(want) * lit, atol=1e-4), x
+
+
+def test_a_mesh_by_samples(tmp_path, monkeypatch):
+    # A small sheet that comes up a unit in half a second, slowly at both ends, and turns from black to white.
+    import palladion as P
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "blobs"))
+    square, faces = np.array([(-.5, -.5, 0), (.5, -.5, 0), (.5, .5, 0), (-.5, .5, 0)]), [(0, 1, 2), (0, 2, 3)]
+
+    def content(sliding):  # each time anew: a thing is in one scene
+        sheet = P.Mesh.from_samples(2, dict(place=np.stack([square, square + (0, 0, 1)]), velocity=np.zeros((2, 4, 3)), foam=np.array([[0.0] * 4, [1.0] * 4])), faces,
+                                    sliding=sliding, exact=True, color_by="foam", palette=["#000000", "#ffffff"], color_range=(0, 1), roughness=1.0)
+        c = camera()
+        c.vertical_fov = 2 * math.atan(1 / 3)  # a unit above and below the middle at the sheet's first height
+        return sheet, sun(), c
+
+    for sliding, frame in itertools.product((False, True), (0, 8, 59)):
+        _, picture, _ = draw(tmp_path, *content(sliding), size=(36, 36), options=("--frame", str(frame)))
+        w = min(frame / 30, 1)
+        z = w if sliding else w * w * (3 - 2 * w)
+        white = w ** 3  # so far along in OKLab from black to white
+        assert np.allclose(picture[18, 18], encoded(white * 2 / math.pi) if frame else 0, atol=1e-3), (sliding, frame)
+        if frame:
+            light = np.where(picture <= 0.04045, picture / 12.92, ((picture + 0.055) / 1.055) ** 2.4)
+            assert math.sqrt(light[:, :, 0].sum() / (white * 2 / math.pi)) == pytest.approx(18 * 3 / (3 - z), rel=2e-3), (sliding, frame)
+    run, picture, _ = draw(tmp_path, *content(False), options=("--blobs", str(tmp_path / "elsewhere")))
+    assert picture is None and "--blobs" in run.stderr
 
 
 def square(color=(1.0, 0.0, 0.0), opacity=1.0, key="square"):
@@ -235,7 +283,7 @@ def test_a_lid_under_a_sky(tmp_path):
     _, picture, _ = room(False)  # everywhere, while nothing else comes from all round
     assert np.allclose(picture, encoded(0.4), atol=4e-3)
     _, picture, record = room(True)  # a black lid keeps all of it off, and what comes in from the sides brings next to nothing
-    assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured 52" and "sky_sent_on" not in record
+    assert picture.max() < encoded(0.01) and record["fill_rule"] == "measured-2" and "sky_sent_on" not in record
 
 
 def test_the_daylight_of_an_automatic_fill(tmp_path):
@@ -410,6 +458,10 @@ def test_light_and_mist_in_the_air(tmp_path):
     assert record["air"] == {"light": 1, "mist": 1, "dims": "what is seen"} and record["left_out"] == {"gloss": 0}
     _, picture, record = draw(tmp_path, sheet(), sun(), *air(), wide(), size=(65, 65), options=("--unchecked", "--leave-out", "air"))
     assert np.allclose(picture[32, 32], encoded(np.full(3, 1 / math.pi)), atol=1e-3) and record["left_out"] == {"air": 2, "gloss": 0} and "air" not in record
+    # A square that is fixed to the frame lies over all of it.
+    _, picture, record = draw(tmp_path, sheet(), sun(), *air(), square(opacity=0.5), wide(), size=(144, 81), options=("--unchecked",))
+    behind = encoded(seen(3) + np.array([0.3, 0.1, 0.2]) * math.exp(-0.15))
+    assert np.allclose(picture[40, 72], 0.5 * behind + [0.5, 0, 0], atol=4e-3) and record["overlay"], picture[40, 72]
     # A written puff that hides three quarters, and a glow over it, on nothing else.
     puff = density(kind="ball", covers=True, color=(0.8, 0.8, 0.8), opacity=0.75, domain="display", place=(0, 0, 1))
     glow = density(kind="halo", core=0.1, color=(0.5, 0.5, 0.5), domain="display", place=(0, 0, 2.2), size=.3)
@@ -435,6 +487,28 @@ def test_looks_and_primaries(tmp_path):
     alone = np.fromfile(tmp_path / "out" / "film" / "picture.f32", "f4")
     draw(tmp_path, paint(), sun(), camera(), options=("--look", "film"))
     assert np.allclose(np.fromfile(tmp_path / "out" / "picture.f32", "f4"), alone, atol=2e-4)
+
+
+def test_solids_cut_open(tmp_path):
+    # A ball about a smaller one, cut by the half space towards the camera: each shows its own face, the outer one the colour
+    # it states, the inner one what its image's mean makes of its own. The cutter is a child of the ball, and moves with it.
+    import palladion as P
+
+    def balls(smaller_last):
+        pixels = np.zeros((2, 4, 4), np.uint8)
+        pixels[..., 3], pixels[:, :2, 1] = 255, 255  # half of it green, half black
+        outer, inner = P.Sphere(radius=1.2, color="#ffffff", inside="#ff0000"), P.Sphere(radius=0.6, color=P.ImagePaint(pixels))
+        group = P.Group(*((outer, inner) if smaller_last else (inner, outer))).shift(0.2 * P.RIGHT)
+        outer.cut_by(P.HalfSpace(P.OUT))
+        inner.cut_by(P.HalfSpace(P.OUT))
+        return group
+
+    lit = 2 / math.pi
+    for smaller_last in (True, False):  # in either order: the two half spaces lie alike
+        _, picture, record = draw(tmp_path, balls(smaller_last), sun(), camera(), size=(64, 64), options=("--leave-out", "overlay"))
+        middle, ring = picture[32, 32 + 5], picture[32, 32 + 25]
+        assert np.allclose(middle, [0, encoded(0.5 * lit), 0], atol=2e-3), (smaller_last, middle)
+        assert np.allclose(ring, [encoded(lit), 0, 0], atol=2e-3), (smaller_last, ring)
 
 
 def test_a_crop_is_part_of_the_picture(tmp_path):
@@ -747,6 +821,88 @@ P.run(scene)
 
 
 @pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_what_a_body_is_made_of_inside(tmp_path):
+    # Layers along x in metres of the body as it was made: on a cut face, on the skin of what is carved out of them, and by a
+    # surface's own shader that knows where it is cut.
+    (tmp_path / "ground.slang").write_text("""
+import palladion.shader;
+struct Ground : IMatter {
+    struct Params { [Color] float3 low, high; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        return Matter(at.place.x < 0.1 ? p.low : p.high * float3(1.0, at.seconds, at.width < 0.001 ? 1.0 : 0.0));
+    }
+};
+struct Glow : IMatter {
+    struct Params { float much; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        Matter m;
+        m.color = float3(0.0, 1.0, 0.0), m.light = float3(p.much, 0.0, 0.0);
+        return m;
+    }
+};
+struct Rind : IMatter {
+    struct Params { [Color] float3 rind, core; float thick; };
+    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(at.depth < p.thick ? p.rind : p.core); }
+};
+struct Fruit : ISurfaceMaterial {
+    struct Params { [Color] float3 skin; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) {
+        return metalRough(at.cut ? (at.own.y < 0.0 ? at.base : float3(0.0, 0.0, 1.0)) : p.skin, 0.0, 1.0);
+    }
+};
+""")
+    scene = """
+import math
+import palladion as P
+from palladion.core import Light
+ground = P.ShaderMatter("ground.slang", "Ground", low="#ff0000", high="#ffffff")
+sun = Light(kind="directional", angular_size=0.0, casts_shadows=True)
+sun.color, sun.illuminance = (1.0, 1.0, 1.0), 2
+scene = P.Scene(fps=60, background="#000000")
+scene.camera.finish = None
+ball = P.Sphere(radius=0.3, color="#808080", inside=ground).scale(1.5).move_to((-0.5, 0, 0))
+box = P.Box(0.8, 0.4, 0.4, material=ground, roughness=1).move_to((0.5, 0.5, -0.2))
+fruit = P.Sphere(radius=0.4, material=P.ShaderMaterial("ground.slang", "Fruit", skin="#ffffff"), inside="#00ff00").move_to((0.5, -0.4, 0))
+lit = P.Sphere(radius=0.2, material=P.ShaderMaterial("ground.slang", "Fruit", skin="#ffffff"), inside=P.ShaderMatter("ground.slang", "Glow", much=0.3)).move_to((-0.5, 0.7, 0))
+rind = P.Box(0.3, 0.2, 0.3, color="#808080", inside=P.ShaderMatter("ground.slang", "Rind", rind="#ff0000", core="#0000ff", thick=0.05)).scale(2).move_to((-0.5, -0.75, 0))
+for one in (ball, fruit, lit, rind): one.cut_by(P.HalfSpace(P.OUT))
+scene.add(ball, box, fruit, lit, rind, P.Mobject(sun))
+scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
+scene.wait(1)
+P.run(scene)
+"""
+    def drawn(name, scene, refused=None):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "ground.slang").write_text((tmp_path / "ground.slang").read_text())
+        out = tmp_path / name / "out"
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], built(tmp_path / name, scene), "--frame", "30", "--size", "80x80", "--threads", "2", "--out", out, "--surface", "matte", "--look", "none", "--unchecked"],
+                             capture_output=True, text=True)
+        if refused:
+            assert run.returncode == 3 and all(word in run.stderr for word in refused), run.stderr
+            return None
+        assert run.returncode == 0, run.stderr
+        return np.fromfile(out / "picture.f32", "<f4").reshape(80, 80, 3)
+
+    picture, lit = drawn("all", scene), 2 / math.pi / 1.2
+    alone = drawn("alone", scene.replace("scene.add(ball, box, fruit, lit, rind,", "scene.add(ball,"))  # nothing beside it wears a shader
+    # Said to be closed, and without one of its sides: how deep a place lies in it, nobody can say.
+    drawn("open", scene.replace("rind = P.Box(0.3, 0.2, 0.3, ", "rind = P.Mesh([(-.2, -.2, -.2), (.2, -.2, -.2), (0, .2, -.2), (0, 0, .2)], [(0, 2, 1), (0, 1, 3), (1, 2, 3)], closed=True, key='bowl', "),
+          refused=("bowl", "a body whose surfaces are not closed"))
+    half = float(encoded(np.array(0.5 * lit)))
+    full = float(encoded(np.array(lit)))
+    shines = float(encoded(np.array(0.3 / 1.2)))  # of the inside, on top of what the surface's shader says
+    # On the ball, which is drawn half as large again, the layer ends at .15 from its middle; the time is half a second.
+    red, late = (full, 0, 0), (full, half, full)
+    for (x, y), color in {(-0.45, 0.02): red, (-0.2, 0.02): late, (0.4, 0.5): red, (0.7, 0.5): late, (0.5, -0.5): (0, full, 0), (0.5, -0.3): (0, 0, full), (-0.5, 0.6): (shines, full, 0), (-0.5, 0.8): (shines, 0, full),
+                          (-0.5, -0.75): (0, 0, full), (-0.5, -0.83): (0, 0, full), (-0.5, -0.9): red, (-0.75, -0.75): red, (-0.68, -0.83): (0, 0, full)}.items():
+        got = picture[int((1 - y) * 40), int((1 + x) * 40)]
+        assert np.allclose(got, color, atol=5e-3), (x, y, got, color)
+        if y == 0.02:
+            assert np.allclose(alone[int((1 - y) * 40), int((1 + x) * 40)], color, atol=5e-3), (x, y)
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
 def test_what_a_shader_makes_and_numbers_on_a_grid(tmp_path):
     # A strip 8 texels wide that is made in three passes, and in it a number for a shader; and a grid that moves.
     (tmp_path / "look.slang").write_text("""
@@ -812,6 +968,115 @@ P.run(scene)
         v = [k ^ k >> 16 for k in v] if turn == 0 else v
     assert np.allclose(picture[..., 1], encoded((v[0] >> 8) / 2**24), atol=2e-3), (picture[0, 0, 1], v)
     assert json.loads((out / "record.json").read_text())["shaders"]["types"] == "Reads Seed Steps"
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_a_surface_moved_by_numbers_that_a_shader_makes(tmp_path):
+    # Numbers half a metre apart, 0 and 1 in turn, a thousandth of a metre high and shown as they are: over two of them the mean
+    # is a half everywhere, and over a quarter of a metre the tent between them with its corners cut.
+    (tmp_path / "look.slang").write_text("""
+import palladion.shader;
+struct Turns : IDataTexel {
+    struct Params { int unused; };
+    typealias Texel = float;
+    static float eval(Params p, uint2 xy, uint2 extent, uint seed) { return float(xy.x & 1u); }
+};
+struct Height : IPaintedSurface {
+    struct Params { int unused; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(float3(1000.0 * at.own.z)); }
+};
+""")
+    package = built(tmp_path, """
+import math
+import palladion as P
+turns = P.ShaderField("look.slang", "Turns", x=(0, 8, "repeat"), y=(0, 2, "repeat"), cells=(16, 4), range=(0, 1), unused=0)
+scene = P.Scene(fps=4, background="#000000")
+scene.camera.finish = None
+look = P.ShaderMaterial("look.slang", "Height", unused=0)
+scene.add(P.ParametricSurface(lambda u, v: (u, v, .001 * turns(u, v, width=1)), u_range=(-9, 0), v_range=(-9, 9), material=look))
+scene.add(P.ParametricSurface(lambda u, v: (u, v, .001 * turns(u, v, width=.25)), u_range=(0, 9), v_range=(-9, 9), material=look))
+scene.camera.set(look_at=(0, 0, 0), distance=3, azimuth=-90 * P.DEGREES, elevation=90 * P.DEGREES, fov=2 * math.atan(1 / 3))
+scene.wait(1)
+P.run(scene)
+""")
+    out = tmp_path / "out"
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--shutter", "1", "--size", "32x8", "--threads", "2", "--out", out, "--look", "none", "--unchecked"], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    picture = np.fromfile(out / "picture.f32", "<f4").reshape(8, 32, 3)[..., 0]
+    assert np.allclose(picture[:, :16], encoded(0.5), atol=2e-3), picture[2]
+    x = np.arange(4096) / 1024 + 1 / 2048  # of four metres, a pixel 256 of them
+    tent = np.mean([1 - np.abs(1 - 2 * ((x + d) % 1)) for d in (np.arange(256) + .5) / 1024 - .125], axis=0)
+    assert np.allclose(picture[:, 16:], encoded(tent.reshape(16, 256).mean(1)), atol=3e-3), picture[2]
+
+
+@pytest.mark.skipif("PLD_PALLADIOND" not in os.environ, reason="a shader is built by the engine's own build (PLD_PALLADIOND names palladiond)")
+def test_effects_of_a_packages_own_shaders(tmp_path):
+    # Three on a drawing: one by a pixel's own colour and place, one that looks two pixels to the right, one that isn't visible; and a caption, which in a
+    # scene without a finish lies under them, and in one with a finish at some time over them.
+    (tmp_path / "look.slang").write_text("""
+import palladion.shader;
+struct Tint : IFrameEffect {
+    struct Params { [Color] float3 ink; [Range(0, 1)] float amount; };
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed) { return float4(lerp(colour.rgb, p.ink, p.amount * step(0.0, at.position.x)), colour.a); }
+};
+struct Aside : IFrameFilter {
+    struct Params { int far; };
+    static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed) { return frame.load(int2(p.far, 0)); }
+};
+""")
+    pictures = {}
+    for name, line in dict(plain="", none="scene.camera.add_effects(tint, aside)", later="scene.camera.add_effects(tint, aside)\nscene.wait(1)\nscene.play(scene.camera.animate(run_time=1).set(exposure=1))").items():
+        where = tmp_path / name
+        where.mkdir()
+        shutil.copy(tmp_path / "look.slang", where)
+        package = built(where, f"""
+import palladion as P
+scene = P.Scene(fps=4, background="#204060")
+flat = dict(fill_opacity=1, stroke_width=0)
+scene.add(P.Rectangle(width=5, height=4, fill_color=P.LinearGradient("#ff8040", "#102030"), **flat).shift(.3 * P.RIGHT))
+scene.add(P.Square(2, fill_color="#ffffff", **flat).move_to((4.5, 1, 0)).fix_in_frame())
+tint = P.ShaderEffect("look.slang", "Tint", ink="#ff0000", amount=.5)
+aside = P.ShaderEffect("look.slang", "Aside", reach=.1, far=5)
+scene.wait(1)
+{line}
+scene.wait(1)
+P.run(scene)
+""")
+        def frame(out, *options):
+            run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "5", "--size", "128x72", "--threads", "2", "--out", out, *options], capture_output=True, text=True)
+            assert run.returncode == 0, run.stderr
+            return np.fromfile(out / "picture.f32", "<f4").reshape(-1, 128, 3)
+        pictures[name] = frame(where / "out")
+        if name == "none":
+            record = json.loads((where / "out" / "record.json").read_text())
+            assert record["effects"] == ["Tint", "Aside"] and np.fromfile(where / "out" / "error.f32", "<f4").max() < .25
+            # In bands, and finished afterwards by the package; not without it.
+            both = where / "both" / "unfinished"
+            both.mkdir(parents=True)
+            for k, band in enumerate(("0,0,128x30", "0,30,128x42")):
+                frame(where / f"part{k}", "--crop", band)
+                for f in (where / f"part{k}" / "unfinished").iterdir():
+                    (both / f.name).write_bytes(f.read_bytes() if f.name == "about.txt" or k == 0 else (both / f.name).read_bytes() + f.read_bytes())
+            finish = [os.environ["PLD_EXACT_FRAME"], "--finish-of", both.parent, "--out", where / "of_parts"]
+            refused = subprocess.run(finish, capture_output=True, text=True)
+            assert refused.returncode == 3 and "name the package" in refused.stderr, refused.stderr
+            assert subprocess.run([finish[0], package, *finish[1:]]).returncode == 0
+            assert np.abs(np.fromfile(where / "of_parts" / "picture.f32", "<f4").reshape(72, 128, 3) - pictures[name]).max() < 1e-3
+    def effects(picture):
+        light = np.where(picture <= .04045, picture / 12.92, ((np.maximum(picture, .04045) + .055) / 1.055) ** 2.4)
+        ink = np.array([1.0, 0, 0])
+        light[:, 64:] = light[:, 64:] * .5 + ink * .5
+        x = np.minimum(np.arange(128) + 1, 127)  # .1 units are 0.9 pixels: one
+        return encoded(light[:, x])
+    # The caption too, and it is a box whose edges lie on no pixel's: 9 pixels a unit.
+    under = effects(pictures["plain"].astype(float))
+    assert np.abs(pictures["none"] - under).max() < 2e-3
+    assert np.allclose(pictures["later"][20:30, 97:112], 1, atol=1e-5) and not np.allclose(pictures["none"][20:30, 97:112], 1, atol=1e-2)
+    outside = np.ones(128, bool)
+    outside[92:116] = False
+    assert np.abs(pictures["later"] - under)[:, outside].max() < 2e-3
 
 
 # ---------------------------------------------------------------- coat, brushed metal, cloth and hair, summed here by the page
@@ -1043,15 +1308,15 @@ def test_the_finish(tmp_path):
     a, z = encoded(2 * light), encoded(.18)
     odds = (a / (1 - a)) ** 1.3 * (z / (1 - z)) ** -.3
     assert np.allclose(seen, odds / (1 + odds), atol=1e-4)
-    assert record["finish"]["is"] == "finish-1" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
+    assert record["finish"]["is"] == "finish-2" and record["finish"]["exposure"] == 2 and "finish" not in record["left_out"]
     given, record, _ = drawn(saturation=0, options=("--finish", "exposure=2,contrast=1.3"))  # in place of the scene's own
     assert np.array_equal(given, seen) and record["finish"]["given"] == "--finish"
     seen, record, _ = drawn(exposure=1, contrast=1.3, options=("--leave-out", "finish"))
     assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "left out"
     assert drawn()[1]["finish"]["is"] == "none"
-    # One that begins within the shutter: this frame has none.
+    # One that begins within the shutter: this frame has it at rest.
     seen, record, _ = drawn(options=("--shutter", "4"), comes={"exposure": 3})
-    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "none"
+    assert np.allclose(seen, encoded(light), atol=1e-4) and record["finish"]["is"] == "finish-2" and record["finish"]["exposure"] == 1
     # On PQ what is above white bends by the page's numbers, and where no finish is said it is cut off at the peak.
     pq = ("--output", "pq")
     seen, record, out = drawn(exposure=math.log2(3 / light), options=pq)
@@ -1070,6 +1335,10 @@ def test_the_finish(tmp_path):
     caption = lambda: square((0.2, 0.6, 0.4)).fix_in_frame()
     seen, _, _ = drawn(caption, exposure=-3)
     assert np.allclose(seen[9, 16], [.2, .6, .4], atol=1e-5) and np.allclose(seen[0, 0], encoded(light / 8), atol=1e-4)
+    # Half a black that is fixed to the frame, over a lamp of four times white: over the bend in a scene that has a finish at some time, also as it begins.
+    dark = lambda: P.VGroup(square((1, 1, 1)).set_brightness(4), square((0, 0, 0), .5, "dark").fix_in_frame())
+    assert np.allclose(drawn(dark, comes={"saturation": 1.5})[0][9, 16], .5, atol=1e-3)  # as it begins
+    assert np.allclose(drawn(dark, saturation=1.0001)[0][9, 16], .5, atol=1e-3)
     # A frame in two parts, finished together: the same as whole, as far as the points of the two are the same.
     whole, _, _ = drawn(caption, bloom=1, bloom_from=.1, halation=1)
     parts = []
@@ -1083,8 +1352,25 @@ def test_the_finish(tmp_path):
         (both / name).write_bytes(data if name == "about.txt" else data + parts[1][name])
     subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], check=True)
     assert np.allclose(np.fromfile(tmp_path / "joined" / "picture.f32", "f4").reshape(-1, 32, 3), whole, atol=1e-3)
+    # Parts whose numbers mean something else, by their form's number, are not finished.
+    said = (both / "about.txt").read_text()
+    for other, why in ((said.replace("parts 4", "parts 1"), "in form 1"), (said.split("\n", 1)[1], "without a form's number")):
+        (both / "about.txt").write_text(other)
+        run = subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True, text=True)
+        assert run.returncode == 1 and why in run.stderr and "draw them again" in run.stderr, run.stderr
+    (both / "about.txt").write_text(said)
     (both / "value.f32").write_bytes(parts[0]["value.f32"])  # a part is missing
     assert subprocess.run([os.environ["PLD_EXACT_FRAME"], "--finish-of", tmp_path / "both", "--out", tmp_path / "joined"], capture_output=True).returncode
+
+
+def beside_the_edge(shares, sums, insides):
+    """What is spread, with what is missing past the frame's edge made up for: as bright as the widest finds it, as far as the narrower do."""
+    far = sums[-1] / insides[-1]
+    near = far.copy()
+    for s, i in zip(sums[:-1], insides[:-1]):
+        t = np.clip(np.divide(s / i, far, out=np.zeros_like(far), where=far != 0), 0, 1)
+        near *= t * (2 - t)
+    return sum(share * (s + (1 - i) * near) for share, s, i in zip(shares, sums, insides))
 
 
 def finished(lights, words, size, pq=False):
@@ -1103,6 +1389,8 @@ def finished(lights, words, size, pq=False):
         at = np.arange(n)[:, None] + fine
         return ((erf((z - at) / (s * 2 ** .5)) - erf((a - at) / (s * 2 ** .5))) / 2).mean(1)
 
+    kBloom, kHalation = ((5, .4), (22, .33), (95, .27)), ((7, .7), (20, .3))
+    spread = {widths: [np.zeros((h, w, 3)) for _ in widths] for widths in (kBloom, kHalation)}
     x = np.zeros((h, w, 3))
     for color, (x0, y0, x1, y1), *some in lights:
         there = some[0] if some else 1
@@ -1112,13 +1400,13 @@ def finished(lights, words, size, pq=False):
         m = whole.max()
         g, r = there * whole * max(m - f, 0) / m, there * max(m - max(f, 1), 0)
         x -= b * cover[..., None] * g
-        for much, light, widths in ((b, g, ((5, .4), (22, .33), (95, .27))), (k, r * np.array([1, .22, .04]), ((7, .7), (20, .3)))):
+        for much, light, widths in ((b, g, kBloom), (k, r * np.array([1, .22, .04]), kHalation)):
             came = lambda s: along(y0, y1, h, s)[:, None] * along(x0, x1, w, s)[None]
-            inside = lambda s: along(0, h, h, s)[:, None] * along(0, w, w, s)[None]
-            last = widths[-1][0] / 1080 * h
-            for wide, share in widths:
-                s = wide / 1080 * h
-                x += (much * share * (came(s) + (1 - inside(s)) * came(last) / inside(last)))[..., None] * light
+            for (wide, share), sum_ in zip(widths, spread[widths]):
+                sum_ += much * came(wide / 1080 * h)[..., None] * light
+    for widths, sums in spread.items():
+        insides = [(along(0, h, h, wide / 1080 * h)[:, None] * along(0, w, w, wide / 1080 * h)[None])[..., None] for wide, _ in widths]
+        x += beside_the_edge([share for _, share in widths], sums, insides)
     c, z = words.get("contrast", 1), words.get("contrast_around", .18)
     if c > 1:
         a, j = enc(x), float(enc(np.array(z)))
@@ -1187,7 +1475,7 @@ def test_the_finish_of_a_frame_without_3d(tmp_path):
         seen, record, error = drawn(content(), **words)
         off = 255 * np.abs(seen - finished(lights, words, size))
         assert off.max() < .2, (words, off.max(), np.unravel_index(off.argmax(), off.shape))
-        assert record["finish"]["is"] == "finish-1" and record["flat"] and error.max() < .5, (words, error.max())
+        assert record["finish"]["is"] == "finish-2" and record["flat"] and error.max() < .5, (words, error.max())
     # A caption lies over it as it is, in a frame of several instants too.
     caption = lambda: square((0.2, 0.6, 0.4), key="caption").move_to((-4.2, .3, 0)).fix_in_frame()
     seen = drawn([*content(), caption()], bloom=1, bloom_from=.6, options=("--shutter", "4"))[0]
@@ -1329,9 +1617,7 @@ def test_the_finish_over_layers_in_the_world(tmp_path):
                 return ((ends[:, :-1] - ends[:, 1:]) / 2).reshape(m, n, -1).mean(1)
             by = [along(size[1]), along(size[0])]
             return by[0] @ v @ by[1].T, by[0].sum(1)[:, None] * by[1].sum(1)[None]
-        light, inside = came(v, widths[-1][0] / 1080 * size[1])
-        last = light / inside
-        return sum(share * (light + (1 - inside) * last) for wide, share in widths for light, inside in [came(v, wide / 1080 * size[1])])
+        return beside_the_edge([share for _, share in widths], *zip(*(came(v, wide / 1080 * size[1]) for wide, _ in widths)))
     g, r = np.maximum(h - .6, 0), np.maximum(h - 1, 0)
     glow = b * spread(g, ((5, .4), (22, .33), (95, .27))) + mean(h) - b * mean(g)
     halo = k * spread(r, ((7, .7), (20, .3)))
@@ -1344,5 +1630,5 @@ def test_the_finish_over_layers_in_the_world(tmp_path):
     assert seen[27, 100].max() < flat[27, 100].max()
     # Glare would have its angles by the camera that sees them.
     assert without_3d(tmp_path, size, [box((1.0, 1.0, 1.0), (2, -1), "b", 4.0).at_distance(20)], options=("--crop", "0,0,128x1"), fov=.6, **words)[1] is not None
-    told = dict(line.split(" ", 1) for line in (tmp_path / "out" / "unfinished" / "about.txt").read_text().splitlines()[:4])
+    told = dict(line.split(" ", 1) for line in (tmp_path / "out" / "unfinished" / "about.txt").read_text().splitlines()[:5])
     assert abs(float(told["half_tan"]) - math.tan(.3)) < 1e-9
