@@ -28,7 +28,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 26";
+constexpr const char* kRenderer = "exact-3d 28";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -80,6 +80,8 @@ const char* kUsage =
     "  --light KIND          page: by the light definition's rules; all: all the light that the scene's surfaces throw on one\n"
     "                        another, matte or mirrored, however often, and in place of that no fill and nothing sent on\n"
     "                        by a sky (page)\n"
+    "  --thrown N            the light that lamps send through clear things is followed by so many ways from them (16777216), and\n"
+    "  --thrown-over PIXELS  found where it lands over what lies so near, a radius (0.35)\n"
     "  --places N            a pixel is the mean of 4 (a rotated grid), 8, 16 or 64 places in it, the light at each exact,\n"
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
@@ -89,6 +91,7 @@ const char* kUsage =
     "  --cards-mirror        every 2D thing in the world is a drawing, which surfaces mirror, and none an annotation, which\n"
     "                        they do not: the package does not tell them apart, so without this both are refused where\n"
     "                        surfaces mirror what stands about them\n"
+    "  --blobs DIR           the blob store with the points of meshes that change over time (PALLADION_BLOB_ROOT, or where the SDK has it)\n"
     "  --threads N           (half of the processors)\n"
     "  --leave-out A,B       kinds of content to draw the frame without, named in the record:\n";
 
@@ -98,6 +101,9 @@ std::string joined(const std::vector<std::string>& v) {
   return v.size() > 8 ? s + " and " + std::to_string(v.size() - 8) + " more" : s;
 }
 
+/// Of the files of a frame before its finish: another one whenever a number in them comes to mean something else. 2: the last of
+/// a place's numbers (`Places`) is the part of it that is shown without a look. Before that no number was written.
+constexpr int kParts = 2;
 /// A frame before its finish, as files: what the numbers are of in `about.txt`.
 void write_unfinished(const std::string& dir, const std::array<int, 2>& whole, const scene::Unfinished& u, const scene::Finish& finish, const scene::Output& output, const std::string& look, scene::Primaries primaries, const std::vector<float>& fixed) {
   std::filesystem::create_directories(dir);
@@ -111,7 +117,7 @@ void write_unfinished(const std::string& dir, const std::array<int, 2>& whole, c
   put("value", u.value), put("value_error", u.value_error), put("taken", u.taken), put("taken_error", u.taken_error), put("bloom", u.bloom), put("bloom_error", u.bloom_error);
   put("halation", u.halation), put("halation_error", u.halation_error), put("glare", u.glare), put("glare_error", u.glare_error), put("fixed", fixed);
   char about[512];
-  std::snprintf(about, sizeof about, "width %d\nof_height %d\ncells %d\nhalf_tan %.17g\noutput %s\nbends %d\nlook %s\nprimaries %s\n", whole[0], whole[1], u.cells, u.half_tan, output.rec2020 ? "pq" : "srgb", int(output.bends), look.c_str(), primaries == scene::Primaries::Srgb ? "srgb" : "rec2020");
+  std::snprintf(about, sizeof about, "parts %d\nwidth %d\nof_height %d\ncells %d\nhalf_tan %.17g\noutput %s\nbends %d\nlook %s\nprimaries %s\n", kParts, whole[0], whole[1], u.cells, u.half_tan, output.rec2020 ? "pq" : "srgb", int(output.bends), look.c_str(), primaries == scene::Primaries::Srgb ? "srgb" : "rec2020");
   const std::string text = about + scene::written_out(finish);
   write_raw(dir + "/about.txt", text.data(), text.size());
 }
@@ -138,7 +144,9 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   std::string word, look, primaries, screen;
   bool bends = true;
   scene::Unfinished u;
-  int height = 0;
+  int height = 0, parts = 0;
+  if (!(in >> word >> parts) || word != "parts" || parts != kParts)
+    throw std::runtime_error("the parts in " + from + "/unfinished are written " + (in && word == "parts" ? "in form " + std::to_string(parts) : "without a form's number") + " and this finishes form " + std::to_string(kParts) + ": draw them again");
   if (!(in >> word >> u.width >> word >> height >> word >> u.cells >> word >> u.half_tan >> word >> screen >> word >> bends >> word >> look >> word >> primaries)) throw std::runtime_error("no about.txt of a frame before its finish");
   const scene::Finish finish = scene::read_finish(about.substr(std::size_t(in.tellg())));
   const auto get = [&](const char* name) {
@@ -188,6 +196,7 @@ int run(int argc, char** argv) {
   std::string surface;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
+  scene::World::Thrown thrown{.many = 1u << 24};
   std::uint32_t most = 1048576;
   bool neighbours = false;
   std::optional<int> mirror_steps;
@@ -236,6 +245,13 @@ int run(int argc, char** argv) {
       ask.look_at = at == "place" ? scene::LookAt::Place : scene::LookAt::Pixel;
     } else if (a == "--tolerance") ask.tolerance = std::stod(next());
     else if (a == "--seed") ask.seed = std::stoull(next());
+    else if (a == "--thrown") {
+      thrown.many = std::stoull(next());
+      if (thrown.many < 1 || thrown.many > 1ull << 32) throw std::invalid_argument("--thrown takes 1 to 4294967296");
+    } else if (a == "--thrown-over") {
+      thrown.radius = std::stod(next());
+      if (!(thrown.radius > 0) || !std::isfinite(thrown.radius)) throw std::invalid_argument("--thrown-over takes a radius over 0");
+    }
     else if (a == "--samples-times") ask.times = std::uint32_t(std::stoul(next()));
     else if (a == "--most") most = std::uint32_t(std::stoul(next()));
     else if (a == "--crop") {
@@ -243,6 +259,7 @@ int run(int argc, char** argv) {
     } else if (a == "--least") ask.least = std::max(16u, std::uint32_t(std::stoul(next())) / scene::kBatches), least_stated = true;
     else if (a == "--unchecked") unchecked = true;
     else if (a == "--only") only = next();
+    else if (a == "--blobs") choices.blobs = next();
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
     else if (a == "--shutter") {
@@ -285,6 +302,14 @@ int run(int argc, char** argv) {
   if (!parts.empty()) {
     if (!file.empty() || out.empty()) throw std::invalid_argument("--finish-of takes a directory, and --out another");
     return finish_of_parts(parts, out, ask.threads);
+  }
+  if (choices.blobs.empty()) {  // as palladion_materializer.blobstore finds it
+    const auto said = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };
+    choices.blobs = said("PALLADION_BLOB_ROOT");
+    if (choices.blobs.empty()) {
+      const std::string home = said("PALLADION_HOME"), data = said("XDG_DATA_HOME");
+      choices.blobs = (!home.empty() ? home : (!data.empty() ? data : said("HOME") + "/.local/share") + "/palladion") + "/blobs";
+    }
   }
   if (file.empty() || (out.empty() && !motion) || frame < 0 || ask.width < 1 || ask.height < 1 || angle < 1 || angle > 360 || instants < 1)
     throw std::invalid_argument("needs a package, --frame, --size and --out");
@@ -406,6 +431,7 @@ int run(int argc, char** argv) {
     if (look.empty()) look = worlds[0].look;
     for (scene::World& w : worlds) scene::seen_within(w, around);
     const scene::Trees trees(worlds);
+    for (scene::World& w : worlds) w.thrown = {(thrown.many + worlds.size() - 1) / worlds.size(), thrown.radius, ask.seed};
     for (scene::World& w : worlds) all.stages.push_back(std::make_unique<const scene::Stage>(std::move(w), trees, ask.threads));
     return all;
   };
@@ -641,6 +667,17 @@ int run(int argc, char** argv) {
     again("mirror_steps", instants, further);
   }
 
+  const auto has_clear = [&] {  // at any instant
+    return std::ranges::any_of(all.stages, [](const auto& stage) { return std::ranges::any_of(stage->world().bodies, [](const scene::Body& b) { return b.clear.has_value(); }); });
+  };
+  if (!flat && !unchecked && has_clear()) {
+    // Light that is thrown is told by its mean about a place: over half as far, by as many ways for each.
+    const scene::World::Thrown was = thrown;
+    thrown.radius /= 2, thrown.many *= 4;
+    again("thrown_over", instants, choices);
+    thrown = was;
+  }
+
   const std::array<int, 2> whole{ask.width, ask.height};
   if (crop[2]) {
     const auto cut = [&](auto& of, std::size_t each) {
@@ -758,6 +795,8 @@ int run(int argc, char** argv) {
     if (ask.places.empty()) j.kv("pixel", "whole");
     else j.kv("pixel", std::to_string(ask.places.size()) + " places");
     j.kv("least", int(ask.least) * scene::kBatches);
+    if (!flat && has_clear())
+      j.key("thrown_light").obj().kv("ways", (unsigned long long)thrown.many).kv("over_pixels", thrown.radius).end();
     // A light that comes to a pixel by less than about so much of the lens, the shutter, its area or the directions from what
     // it shows may be missing from it, and from the errors stated: the pixels with the fewest points met it with a chance of 19 in 20.
     if (!flat && drawn) j.kv("least_share", 3.0 / fewest);

@@ -96,9 +96,9 @@ BIG = """
 [[job]]
 name = "big"
 hosts = ["r", "c"]
-run = 'truncate -s 65M "$PALLADION_ARTIFACTS/frames.raw"; printf "a last line without its newline"'
+run = 'truncate -s 129M "$PALLADION_ARTIFACTS/frames.raw"; printf "a last line without its newline"'
 """
-OVER = "its artifacts are 65.0 MiB, over the cap of 64 MiB, so none are copied"
+OVER = "its artifacts are 129.0 MiB, over the cap of 128 MiB, so none are copied"
 
 
 def test_artifacts_over_the_cap_fail_the_node_before_any_copy_and_stay_on_the_machine(remote, tmp_path):
@@ -113,7 +113,7 @@ def test_artifacts_over_the_cap_fail_the_node_before_any_copy_and_stay_on_the_ma
     assert "/artifacts/" not in (home / "rsync.log").read_text()
     assert list((rd / "c/big/artifacts").iterdir()) == []  # nothing left for CI to upload
     for kept in (there, rd / "c/big/artifacts.over-cap"):  # a measurement a named fetch can still read
-        assert (kept / "frames.raw").stat().st_size == 65 * 2**20
+        assert (kept / "frames.raw").stat().st_size == 129 * 2**20
 
 
 def test_the_hosted_runner_keeps_no_over_cap_artifacts(remote, tmp_path):

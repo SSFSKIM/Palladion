@@ -719,6 +719,7 @@ class Compiler(PresenceMixin):
         self.member_group: dict[int, AnimationGroup] = {}  # member id -> the outermost lagged group holding it
         self.clock_writes: list = []  # (node, property, member, its group): a clip on a lagged group's clock
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
+        self.gave_way: dict[int, tuple] = {}  # (`presence.choose`)
         iv = self.item(root)
         root = played(root)
         if root._at is not None:
@@ -752,6 +753,8 @@ class Compiler(PresenceMixin):
         self._check_member_targets()
         self._write_generated()
         self._updaters("_plan_updaters")
+        if "shapes" in self.__dict__:
+            self.shapes.even()
         self.emit_leaves()
         self.properties.make_one(self)  # the clips that overlap, before anything reads them
         if "shapes" in self.__dict__:
@@ -760,6 +763,7 @@ class Compiler(PresenceMixin):
         self.moves.make_one(self)  # which measures copies of what the others have painted
         self._updaters("_emit_updaters")
         self._check_clocked()
+        self._check_bends()
         if self.only is None:
             self.stands.check()
         spin.refuse_deep(self._declaring_handles() if self.stands.writes else (), self.stands.tilters)
@@ -1391,6 +1395,16 @@ class Compiler(PresenceMixin):
             return _Write.SET if said.sets else _Write.KEEP if said.later else _Write.PERSIST
         if said is None and (item is None or not resumes_binding(node, prop)):
             return _Write.PERSIST
+        mode = self._live_mode(node, prop, interval, by, absolute)
+        if mode in (_Write.OVERRIDE, _Write.OFFSET, _Write.SKIP) and self.maps.took_off(self, node, prop, item):
+            # Nothing is left for the hold to give back: what is written lasts, as that of any number does.
+            writers = by or (item,)
+            return _Write.MAP if by is not None and len(writers) == 1 and prop in writers[0]._mapped_props else _Write.KEEP
+        return mode
+
+    def _live_mode(self, node: Node, prop: str, interval, by: tuple | None, absolute: bool) -> _Write:
+        """The mode of a write to what follows a value."""
+        item = self.current
         writers = by or (item,)
         moves = by is not None and any(mapped.maps(w, prop) for w in writers)
         maps = moves and len(writers) == 1
@@ -1626,13 +1640,13 @@ class Compiler(PresenceMixin):
 
     def followed(self, node: Node, item: Item) -> list[str]:
         """The properties of `node` that follow an expression when `item` plays: those it was made with (`_followed`),
-        unless a line has given them another value since, and those a line gave one to follow (`mapped.Bindings`)."""
+        unless a line has given them another value since or a placement took them off it (`mapped.Maps.took_off`), and
+        those a line gave one to follow (`mapped.Bindings`)."""
         made = _followed(node)
         given = [p for (nid, p) in self.bindings.of if nid == id(node)]
-        if not given:
-            return made
         said = {p: self.bindings.at(node, p, item) for p in dict.fromkeys([*made, *given])}
-        return [p for p, at in said.items() if (p in made if at is None else at.live)]
+        return [p for p, at in said.items() if (p in made if at is None else at.live) and not (
+            self.maps.took_off(self, node, p, item))]
 
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
@@ -2414,6 +2428,25 @@ class Compiler(PresenceMixin):
                         f"the group's whole interval whatever its window, and {type(w).__name__} writes it too while "
                         "that interval lasts, where the engine holds one clip of a property at a time: play them one "
                         "after the other in a Succession or a Sequential, so each has its own interval")
+
+    def _check_bends(self) -> None:
+        """Refuses two animations that bend one outline at the same time (a wave, a homotopy), which the engine does by one
+        clip at a time."""
+        for (nid, prop), writers in self.absolute_writers.items():
+            if prop != "geometry" or len(writers) < 2 or nid not in self.touched:
+                continue
+            node, its = self.touched[nid][0], list({id(w): w for w in writers}.values())
+            for i, b in enumerate(its):
+                for a in its[:i]:
+                    if self.before(a, b) or self.before(b, a):
+                        continue
+                    spans = self._solved_pair(self._timed(a), self._timed(b))
+                    if spans is None or max(s for s, _ in spans) >= min(e for _, e in spans):
+                        continue
+                    raise DiagnosticError(
+                        "PROPERTY_CONFLICT", f"{_written(a)} and {_written(b)} bend the outline of {_name(node)} at once, and one "
+                        "outline is bent by one at a time.", *b.site[:2], fix=f"{self.put_in_order(a, b)}. Or make the two one, "
+                        "`P.Homotopy(lambda x, y, z, t: ..., mob)`, whose function does both.")
 
     def _assign_during(self) -> None:
         """Each animation's own interval (`Animation.during`), before any is asked anything."""

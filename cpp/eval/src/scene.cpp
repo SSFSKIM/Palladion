@@ -489,6 +489,7 @@ class Preparer {
   bool color_by(std::uint32_t i, const S::ColorBy& c);
   struct LayersStated {
     bool any = false, drawn_out = false;  // a coat, a sheen or an anisotropy; the last alone, where it is or may come to be over 0
+    bool gloss = false;  // any of them, or a Specular
   };
   /// By its properties, its images and the tracks that move it.
   LayersStated layers_stated(std::uint32_t i, const S::Node& n, const S::Surface& s);
@@ -2026,6 +2027,7 @@ bool Preparer::geometry(std::uint32_t i) {
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       const LayersStated layers = p.domain == S::RadiometricDomain::DisplayReferred ? LayersStated{} : layers_stated(i, n, s);
       p.overlaid = layers.any, e_.overlaid = e_.overlaid || layers.any;
+      e_.glosses = e_.glosses || layers.gloss;
       if (p.overlaid && s.shader() != 0xFFFFFFFFu) {
         d_.add(ir::code("NOT_DRAWN_YET"), name + ": it has a shader's material and a coat, a sheen or a gloss drawn out, which lie over a surface without one alone yet");
         return false;
@@ -2606,14 +2608,16 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
 Preparer::LayersStated Preparer::layers_stated(std::uint32_t i, const S::Node& n, const S::Surface& s) {
   using P = S::PropertyId;
   const auto state = [](LayersStated& to, P id, bool some) {
-    if (id < P::Coat || id > P::SheenRoughness) return;
+    if (id < P::Specular || id > P::SheenRoughness) return;
+    to.gloss = true;
+    if (id == P::Specular) return;
     to.any = true, to.drawn_out = to.drawn_out || (id == P::Anisotropy && some);
   };
   if (!layers_moved_) {
     layers_moved_.emplace();
     if (comp_->tracks())
       for (const S::Track* t : *comp_->tracks())
-        if (t->property() >= P::Coat && t->property() <= P::SheenRoughness) state((*layers_moved_)[t->node()], t->property(), true);
+        if (t->property() >= P::Specular && t->property() <= P::SheenRoughness) state((*layers_moved_)[t->node()], t->property(), true);
   }
   const auto moved = layers_moved_->find(i);
   LayersStated out = moved == layers_moved_->end() ? LayersStated{} : moved->second;
