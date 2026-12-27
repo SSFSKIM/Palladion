@@ -71,8 +71,10 @@ bool facesLamp(Lamp l, float3 at, float3 normal) {
     if (l.kind == kLampSphere) return dot(l.at - at, normal) > -l.size;
     return l.kind > kLampSun || dot(l.at, normal) > (l.kind == kLampSun ? -l.size : 0.0);
 }
-// A lamp that the sample's surface turns away from was not asked for there, and what arrives of it reads as all; the places of the pixel that
-// face it take what arrives of it round about, at the same draw's surfaces that do.
+// How much of a lamp arrives is another thing on the other side of a narrow surface: there it stands in its own shadow, or turns away from the lamp,
+// which was then not asked for and reads as all. So a surface that faces elsewhere than the sample does takes what arrives round about, of the same
+// draw's surfaces that face the lamp the more the nearer they are and the more they lie as it does.
+float alike(float cosine) { const float c = max(cosine, 0.05), square = c * c; return square * square * square * square; }
 struct Arrives : IArriving {
     ArrivesAt at;
     float2 beside[8];
@@ -82,7 +84,8 @@ struct Arrives : IArriving {
     Round around(Lit* lit, float up) { return at.around(lit, up); }
     float4 mirrored(Lit* lit) { return at.mirrored(lit); }
 };
-Arrives arrivesAt(Known k, uint draw) {
+static const float kAlike = 0.97;  // a cosine
+Arrives arrivesAt(Known k, uint draw, float3 normal) {
     Lit* lit = litOf(SHADED);
     Lamp* lamps = (Lamp*)(lit->camera + 1);
     Arrives o;
@@ -91,9 +94,14 @@ Arrives arrivesAt(Known k, uint draw) {
     o.lacks = 0u;
     const float3 at = surfacePoint(lit->camera, k.q, k.at);
     float3 sum[8];
+    const float facing = dot(k.at.normal, normal), own = alike(facing);
     for (uint j = 0; j < 8; ++j) {
         o.beside[j] = 1.0, sum[j] = 0.0;
-        if (j < lit->lamps && castsShares(lit, j) && !facesLamp(lamps[j], at, k.at.normal)) o.lacks |= 1u << j;
+        if (j >= lit->lamps || !castsShares(lit, j)) continue;
+        const bool faces = facesLamp(lamps[j], at, k.at.normal);
+        if (faces && facing > kAlike) continue;
+        o.lacks |= 1u << j;
+        if (faces) sum[j] = float3(shareAt(lit, j, k.q, k.at), 1.0) * own;
     }
     if (o.lacks == 0u) return o;
     static const int2 kWays[8] = { int2(2, 0), int2(-2, 0), int2(0, 2), int2(0, -2), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
@@ -106,9 +114,9 @@ Arrives arrivesAt(Known k, uint draw) {
             const Surface s = surfaceAt(lit->surfaces, q, n);
             if (!s.lit || drawOf(SHADED, s.triangle) != draw) continue;
             const float3 there = surfacePoint(lit->camera, q, s);
+            const float weight = alike(dot(s.normal, normal)) / float(kFar[i >> 3u]);
             for (uint j = 0; j < 8; ++j) {
                 if ((o.lacks >> j & 1u) == 0u || !facesLamp(lamps[j], there, s.normal)) continue;
-                const float weight = 1.0 / float(kFar[i >> 3u]);
                 sum[j] += float3(shareAt(lit, j, q, s), 1.0) * weight;
             }
         }
@@ -134,7 +142,7 @@ float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
 #else
 bool knownOf(inout Known k) { return true; }
 struct Arrives {};
-Arrives arrivesAt(Known k, uint draw) { return {}; }
+Arrives arrivesAt(Known k, uint draw, float3 normal) { return {}; }
 float3 lightAt(Piece t, float2 at, Known k, Arrives arriving, float apart) {
     Look d = lookOf(t.chunk);
     d.meta.y = t.place.mirrored ? 1u : 0u;
@@ -173,8 +181,6 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint draw = drawOf(SHADED, it.id);
     if ((chunkOf(SHADED, it.id).looks & kFlagDisplay) != 0u || !knownOf(known)) return;
 
-    const Arrives arriving = arrivesAt(known, draw);
-
     // Which of the pixel's triangles are this surface's: as edges_areas.slang has it.
     const float3 here = float3(float2(uint2(p) & 7u), 1.0);
     const uint many = countOf(t);
@@ -189,6 +195,10 @@ void csShade(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (plane.draw == draw && dot(fromOctahedral(plane.flat, 14), way) > kKey && any((covered(plane, here) & places) != 0u)) ++members;
     }
     const uint every = max((members + kMost - 1u) / kMost, 1u);
+    const Piece named = pieceOf(it.id);
+    float3 normal = named.normalAt(float2(p) + middleOf(places));
+    if (named.t.front == named.place.mirrored) normal = -normal;
+    const Arrives arriving = arrivesAt(known, draw, normal);
     float3 sum = 0.0;
     float weighs = 0.0;
     uint nth = 0u;
