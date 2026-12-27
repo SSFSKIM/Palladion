@@ -118,6 +118,11 @@ TEST(Package, Film) {
     ctx.graph = f->graph.get(), ctx.canonical = f->canonical.get(), ctx.plan = f->plan.get();
     ctx.registry = registry, ctx.preset = preset.get(), ctx.resolver = resolver.get(), ctx.capacities = &capacities;
     ctx.pipelines = pipelines, ctx.device = dev.get(), ctx.frame = f->contexts.front()->context();
+    if (!f->neighbours.empty())  // what its glossy things mirror is told by the frames beside it too
+      ctx.frame_at = [&](std::int32_t offset) -> const void* {
+        const auto it = f->neighbours[0].find(offset);
+        return it == f->neighbours[0].end() ? nullptr : it->second->context();
+      };
     ctx.node_frame = [&](const ir::Hash& node) -> const void* {
       const auto it = f->others.find(node);
       return it == f->others.end() ? nullptr : it->second->context();
