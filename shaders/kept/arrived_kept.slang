@@ -13,7 +13,7 @@ struct Keep {
     float weight;       // how far to the second
     float apart;        // by how much of the brighter one they may differ,
     float little;       // and by how much more in any case
-    uint pad0, pad1;
+    float brightBefore, brightAfter;  // what the frame's exposure makes of a key's light
     Finder find;
 };
 struct Push {
@@ -44,7 +44,7 @@ Arrived recordOf(uint* w) {
     [ForceUnroll] for (uint k = 0u; k < kArrivedWords; ++k) r[k] = w[k];
     return unpackArrived(r);
 }
-Taken takenFrom(uint key, Whose whose, float3 at, float3 normal) {
+Taken takenFrom(uint key, float bright, Whose whose, float3 at, float3 normal) {
     Taken o = {};
     Finder* find = finder();
     float3 then = normal;
@@ -107,9 +107,10 @@ Taken takenFrom(uint key, Whose whose, float3 at, float3 normal) {
             o.light.way[k] += much * a.way[arrivedCell(normalize(float3(along.xy, max(along.z, 1e-3))))];
         }
     }
-    o.light.matte /= o.sum, o.light.close /= o.sum;
-    for (uint k = 0u; k < kArrivedWays; ++k) o.light.way[k] /= o.sum;
-    if (shines > 0.0) o.light.gloss /= shines, o.light.lobe = float4(mul(axes, lobe.xyz), lobe.w);
+    const float share = bright / o.sum;
+    o.light.matte *= share, o.light.close /= o.sum;
+    for (uint k = 0u; k < kArrivedWays; ++k) o.light.way[k] *= share;
+    if (shines > 0.0) o.light.gloss *= bright / shines, o.light.lobe = float4(mul(axes, lobe.xyz), lobe.w);
     else o.light.gloss = o.light.matte, o.light.lobe = float4(0, 0, 1, -1);
     return o;
 }
@@ -134,10 +135,10 @@ void csArrivedKept(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uin
             const Surface s = unpackSurface(g.k.Load(int3(p, 0)), g.s.Load(int3(p, 0)), kFirstSurface);
             const Whose whose = whoseIs(find, g.t, s.triangle);
             const float3 at = surfacePoint(&find->camera, p, s);
-            Taken a = takenFrom(f->before, whose, at, s.normal);
+            Taken a = takenFrom(f->before, f->brightBefore, whose, at, s.normal);
             bool told = a.sum > 1e-3;
             if (told && f->after != f->before) {
-                const Taken b = takenFrom(f->after, whose, at, s.normal);
+                const Taken b = takenFrom(f->after, f->brightAfter, whose, at, s.normal);
                 told = b.sum > 1e-3 && agree(a.light.matte, b.light.matte) && (a.light.lobe.w < 0.0 || b.light.lobe.w < 0.0 || agree(a.light.gloss, b.light.gloss));
                 if (told) {
                     const float t = f->weight;

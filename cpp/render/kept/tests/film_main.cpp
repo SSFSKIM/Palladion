@@ -6,6 +6,8 @@
 //       the node's kind, its number among the frame's nodes of that kind and the pass's name. EVERY: only runs of 12 frames, one
 //       every so many, of which the first four don't count.
 //   PLD_KEYS=1         its light is read from key instants (render/kept)
+//   PLD_WAYS=32        all light but the lamps' own that comes to its places is found by whole paths (traced::kLightArrived), so many ways a place
+//   PLD_ARRIVED_KEYS=64  and read from key instants, whose places have so many (render/kept/arrived.h)
 //   PLD_PICTURES=DIR   writes DIR/N.ppm     PLD_RAYS=fine: many rays for every place, for a picture to compare with
 //   PLD_WARM=<seconds> draws the beginning over and over before what counts     PLD_WHOLE=1: no pass is timed, the submissions alone
 //   PLD_ALONE=1        nothing is kept from one frame to the next: each is drawn as if it were asked for alone
@@ -20,6 +22,7 @@
 
 #include "../../sky/tests/world.h"
 #include "palladion/ir/container.h"
+#include "palladion/render/kept/arrived.h"
 #include "palladion/render/kept/kept.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
@@ -79,6 +82,14 @@ TEST(Package, Film) {
   ASSERT_TRUE(registry);
   const auto preset = source::make_preset("master-1080p", *registry, *dev, [&](schema::PresetT& p) {
     p.settings->output_width = width, p.settings->output_height = height, p.settings->shutter_steps = steps, p.settings->shutter_angle = steps > 1 ? 180 : 360;
+    const auto name = [&](const char* kind, const std::string& group) {
+      auto line = std::make_unique<schema::ClassPreferenceT>();
+      line->node = kind, line->device_class = schema_class(dev->deviceClass()), line->implementations = {group};
+      std::erase_if(p.class_preferences, [&](const auto& l) { return l->node == line->node; });
+      p.class_preferences.push_back(std::move(line));
+    };
+    if (const std::string ways = text("PLD_WAYS", ""); !ways.empty()) name("engine.light_arrived", "paths." + ways);
+    if (const std::string ways = text("PLD_ARRIVED_KEYS", ""); !ways.empty()) name(kArrivedKey, ways);
     if (!fine) return;
     for (auto& line : p.class_preferences) {
       if (line->node == shadows::kLampSharesKind || line->node == shadows::kLampSharesFromFirst) line->implementations = {"shared_rays.4.32"};
@@ -150,7 +161,7 @@ TEST(Package, Film) {
       for (bool one = true; const auto& [name, us] : of) out << (std::exchange(one, false) ? "\"" : ",\"") << name << "\":" << std::round(us * 10) / 10;
       out << "},\"kept\":{";
       for (bool one = true; const auto& [name, words] : said)
-        if (name.find("light_kept") != std::string::npos || name.find("lamp_shares") != std::string::npos || name.find("sky_light") != std::string::npos) {
+        if (name.find("light_kept") != std::string::npos || name.find("arrived_kept") != std::string::npos || name.find("lamp_shares") != std::string::npos || name.find("sky_light") != std::string::npos) {
           out << (std::exchange(one, false) ? "\"" : ",\"") << name << "\":[";
           for (std::size_t w = 0; w < words.size(); ++w) out << (w ? "," : "") << words[w];
           out << "]";

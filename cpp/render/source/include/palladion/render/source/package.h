@@ -92,7 +92,8 @@ struct Blur {
   bool beside = false;  // a frame may share its light with those beside it (graph/neighbours.h)
   bool cards = false;
   bool all_light = false;  // scene::WorkerOptions'
-  bool light_keys = false;  // its light is read from key instants (scene/light_keys.h)
+  bool light_keys = false;      // what arrives of its lamps and its sky is read from key instants (scene/light_keys.h)
+  bool arriving_keys = false;   // and so is the light that comes to its places from all else (render/kept/arrived.h)
   bool operator==(const Blur&) const = default;
 };
 bool has_3d(const scene::FrameDescription&);
@@ -156,11 +157,11 @@ class SceneWorkers final {
   const Brought brought;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn = {});
   // What its light is found from at other instants, one for all jobs under that shutter.
-  std::shared_ptr<const scene::LightScenes> lights(const eval::Shutter& shutter);
+  std::shared_ptr<const scene::LightScenes> lights(const eval::Shutter& shutter, scene::LightOf what = scene::LightOf::Shares);
 
  private:
   const Ahead ahead_;
-  std::vector<std::pair<eval::Shutter, std::shared_ptr<const scene::LightScenes>>> lights_;
+  std::vector<std::pair<std::pair<eval::Shutter, scene::LightOf>, std::shared_ptr<const scene::LightScenes>>> lights_;
   std::mutex mutex_;
   std::vector<Describer> idle_;
 };
@@ -218,7 +219,7 @@ class InSteps final {
 
 // Where a frame's place among its scene's key instants is (scene/light_keys.h).
 struct KeySource {
-  std::shared_ptr<const scene::LightScenes> scenes;
+  std::shared_ptr<const scene::LightScenes> scenes, arriving;  // by scene::LightOf; null: nothing of the kind is read from them
   std::int64_t frame = 0;  // of frames that are one picture the first
 };
 class LitScenes;
@@ -259,7 +260,8 @@ class FrameMaker final {
     return out;
   }
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
-  bool light_from_keys() const { return lit_ != nullptr; }
+  // The key instants of `frame` that it reads some of a frame's light from; none where it finds all of it in the frame.
+  std::optional<KeySource> keys_of(SceneWorkers&, std::int64_t frame) const;
 
  private:
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;

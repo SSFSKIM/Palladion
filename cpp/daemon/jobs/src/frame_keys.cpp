@@ -181,7 +181,8 @@ ir::Hash named(const Shown& own, const Near& near, std::int64_t frame) {
 }
 
 std::shared_ptr<const scene::LightScenes> lights_of(const std::shared_ptr<const scene::OpenedScene>& scene, const render::source::Blur& blur) {
-  return blur.light_keys && !blur.all_light ? scene::LightScenes::of(scene, blur.shutter) : nullptr;
+  if (blur.all_light || !(blur.light_keys || blur.arriving_keys)) return nullptr;
+  return scene::LightScenes::of(scene, blur.shutter, blur.arriving_keys ? scene::LightOf::Arriving : scene::LightOf::Shares);  // the former show all that the latter do
 }
 
 Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d, const render::source::Blur& blur, std::int64_t frame,

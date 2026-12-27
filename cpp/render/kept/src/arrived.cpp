@@ -1,5 +1,7 @@
 #include "palladion/render/kept/arrived.h"
 
+#include <cmath>
+
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/shaders/pld_kept_shaders.h"
@@ -11,6 +13,37 @@ namespace {
 using namespace step;
 
 A places_bytes(U width, U height, U cell, U each) { return each * view3d::arrived_places(width, height, cell); }
+
+// ---- engine.arrived_joined -----------------------------------------------------------------------------------------------------------
+
+namespace arrived_joined {
+
+enum Port : U { Surfaces, Found, Kept };
+struct Push {  // arrived_joined.slang's
+  A camera, found, kept, asked, to, k, s;
+  U cell, pad;
+};
+static_assert(sizeof(Push) == shaders::push::arrived_joined::g::size);
+
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
+  Fragment f;
+  f.cpu = true;
+  f.slots = {stream("camera")};
+  std::vector<UseTemplate> uses{own(0, Read), in(Surfaces, 0, view3d::SurfacesK), in(Surfaces, 0, view3d::SurfacesS), in(Found, 0, 0), out(0, Write)};
+  if (!nodes[0].inputs[Kept].empty()) uses.push_back(in(Kept, 0, ArrivedKeptPlaces)), uses.push_back(in(Kept, 0, ArrivedKeptAsked));
+  f.passes = {pass("arrived.join", std::move(uses))};
+  return f;
+}
+void record(RecordContext& c) {
+  Recorder r(c);
+  if (!r.e) return;
+  const U cell = c.nodes[0]->params[0].u;
+  const Push p{r.address(SlotRef::own(0)), r.address(SlotRef::input(Found)), r.address(SlotRef::input(Kept, 0, ArrivedKeptPlaces)), r.address(SlotRef::input(Kept, 0, ArrivedKeptAsked)), r.address(SlotRef::output()),
+               r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesK)), r.handle(SlotRef::input(Surfaces, 0, view3d::SurfacesS)), cell, 0};
+  r.e->dispatch(c.pipelines[0], &p, sizeof p, groups((c.width + cell - 1) / cell), groups((c.height + cell - 1) / cell));
+}
+
+}  // namespace arrived_joined
 
 // ---- engine.arrived_key --------------------------------------------------------------------------------------------------------------
 
@@ -47,11 +80,10 @@ namespace arrived_kept {
 enum Port : U { Surfaces, Keys, Copied, Rows, Made };
 constexpr Ports kPlaces{Copied, Rows, Made};
 enum Slot : U { Values, Table, Counts, Report };
-enum Param : U { Step, Cell, Before, After, Weight, Apart, Little };
+enum Param : U { Step, Cell, Before, After, Weight, Apart, Little, BrightBefore, BrightAfter };
 struct Head {  // arrived_kept.slang's Keep, before its Finder
   U cell = 0, before = 0, after = 0;
-  float weight = 0, apart = 0, little = 0;
-  U pad[2]{};
+  float weight = 0, apart = 0, little = 0, bright_before = 1, bright_after = 1;
 };
 struct Push {
   A f, t, places, asked, report, k, s;
@@ -90,7 +122,7 @@ void cpu(const CpuContext& c) {
   const Node& n = *c.nodes[0];
   const auto& view = view_of(c.frame);
   const U step = step_of(n, Step);
-  const Head h{n.params[Cell].u, n.params[Before].u, n.params[After].u, n.params[Weight].f[0], n.params[Apart].f[0], n.params[Little].f[0]};
+  const Head h{n.params[Cell].u, n.params[Before].u, n.params[After].u, n.params[Weight].f[0], n.params[Apart].f[0], n.params[Little].f[0], n.params[BrightBefore].f[0], n.params[BrightAfter].f[0]};
   std::memcpy(c.stream[Values].data(), &h, sizeof h);
   put_finder(view, step, camera_of(view, step, c.width), keys_of(c.frame), c.stream[Values].data() + sizeof h);
 }
@@ -116,6 +148,8 @@ void record(RecordContext& c) {
 }  // namespace arrived_kept
 }  // namespace
 
+NodeRef add_arrived_joined(GraphBuilder& b, NodeRef surfaces, NodeRef found, U cell, U step, std::optional<NodeRef> kept) { return b.add(kArrivedJoined, {Value::u32(cell), Value::u32(step)}, {{Input::of(surfaces)}, {Input::of(found)}, list(kept)}); }
+
 NodeRef add_arrived_key(GraphBuilder& b, NodeRef surfaces, NodeRef arrived, U cell) { return b.add(kArrivedKey, {Value::u32(cell)}, {{Input::of(surfaces)}, {Input::of(arrived)}}); }
 
 NodeRef add_arrived_kept(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, const FrameData& keys, std::span<const NodeRef> lights, std::optional<NodeRef> copies, U cell, const ArrivedRules& rules) {
@@ -124,7 +158,9 @@ NodeRef add_arrived_kept(GraphBuilder& b, const scene::FrameDescription& d, Node
   for (const NodeRef n : lights) of.push_back(Input::of(n));
   Reads reads = reads_of(b, d, step, keys);
   const auto& pair = keys.levels[0];
-  return b.add(kArrivedKept, {Value::u32(step), Value::u32(cell), Value::u32(pair.before), Value::u32(pair.after), Value::f32(pair.weight), Value::f32(rules.apart), Value::f32(rules.little)},
+  // Light is kept as the exposure of its instant shows it.
+  const auto bright = [&](U key) { return Value::f32(float(std::exp2(keys.keys.at(key).seen->view->exposure_ev100 - d.view->exposure_ev100))); };
+  return b.add(kArrivedKept, {Value::u32(step), Value::u32(cell), Value::u32(pair.before), Value::u32(pair.after), Value::f32(pair.weight), Value::f32(rules.apart), Value::f32(rules.little), bright(pair.before), bright(pair.after)},
                {{Input::of(surfaces)}, std::move(of), list(copies), std::move(reads.rows), std::move(reads.made)});
 }
 
@@ -152,12 +188,34 @@ void register_arrived(Registry& r) {
   const std::vector<std::string> surfaces{view3d::kSurfacesForm, view3d::kDrawnForm};
   const auto add = [&](NodeKind k, Implementation i) {
     k.stage = Stage::Data, k.output = as_port(0);  // as large as the surfaces
-    i.kind = k.id, i.id = "keys", i.classes = {gpu::DeviceClass::VulkanCore};
+    i.kind = k.id, i.classes = {gpu::DeviceClass::VulkanCore};
     const std::string id = k.id;
     require(r.add_kind(std::move(k), &error));
+    if (id == kArrivedKey) {
+      for (const U ways : kArrivedKeyWays) i.group = i.id = std::to_string(ways), require(r.add_implementation(Implementation(i), &error));
+      return require(r.leave_out(id, gpu::DeviceClass::VulkanCore, &error));
+    }
+    i.group = i.id = "cells";
     require(r.add_implementation(std::move(i), &error));
-    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {"keys"}, &error));
+    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {"cells"}, &error));
   };
+  const auto camera = [](const SizeContext&) { Sizes s; s.slots = {sizeof(view3d::SurfaceCamera)}; return s; };
+  {
+    NodeKind k;
+    k.id = kArrivedJoined, k.reuse = Reuse::Frame;
+    k.inputs = {port("surfaces"), port("found"), port("kept", false, true)}, k.params = {param("cell", ParamType::U32), param("step", ParamType::U32)};
+    Implementation i;
+    i.forms = {view3d::kArrivedForm, "", {surfaces, {view3d::kArrivedForm}, {kArrivedKeptForm}}};
+    i.exec.modules = {shaders::arrived_joined()};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csArrivedJoined", "arrived.join"}};
+    i.exec.plan = arrived_joined::plan, i.exec.record = arrived_joined::record, i.exec.sizes = camera;
+    i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{places_bytes(c.width, c.height, c.nodes[0]->params[0].u, view3d::kArrivedBytes)}}; };
+    i.exec.cpu = [](const CpuContext& c) {
+      const auto camera = camera_of(view_of(c.frame), step_of(*c.nodes[0], 1), c.width);
+      std::memcpy(c.stream[0].data(), &camera, sizeof camera);
+    };
+    add(std::move(k), std::move(i));
+  }
   {
     NodeKind k;
     k.id = kArrivedKey, k.reuse = Reuse::Shared;
@@ -167,7 +225,7 @@ void register_arrived(Registry& r) {
     i.exec.modules = {shaders::arrived_key()};
     i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csArrivedKey", "arrived_key.pack"}};
     i.exec.plan = arrived_key::plan, i.exec.record = arrived_key::record;
-    i.exec.sizes = [](const SizeContext&) { Sizes s; s.slots = {sizeof(view3d::SurfaceCamera)}; return s; };
+    i.exec.sizes = camera;
     i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{places_bytes(c.width, c.height, c.nodes[0]->params[0].u, kArrivedKeyBytes)}}; };
     i.exec.cpu = [](const CpuContext& c) {
       const auto camera = camera_of(view_of(c.frame), 0, c.width);
@@ -179,7 +237,7 @@ void register_arrived(Registry& r) {
     NodeKind k;
     k.id = kArrivedKept, k.reuse = Reuse::Frame;
     k.inputs = {port("surfaces"), port("keys", false, true), port("copies", true, true), port("rows", true, true), port("made", true, true)};
-    k.params = {param("step", ParamType::U32), param("cell", ParamType::U32), param("before", ParamType::U32), param("after", ParamType::U32), param("weight", ParamType::F32), param("apart", ParamType::F32), param("little", ParamType::F32)};
+    k.params = {param("step", ParamType::U32), param("cell", ParamType::U32), param("before", ParamType::U32), param("after", ParamType::U32), param("weight", ParamType::F32), param("apart", ParamType::F32), param("little", ParamType::F32), param("bright_before", ParamType::F32), param("bright_after", ParamType::F32)};
     Implementation i;
     i.forms = {kArrivedKeptForm, "", {surfaces, {kArrivedKeyForm}, {view3d::kCopiesForm}, {rows::kForm}, view3d::surface_forms()}};
     i.exec.modules = {shaders::arrived_kept()};

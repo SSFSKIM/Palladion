@@ -5,7 +5,8 @@
 //                         Shared by all frames that read it. Whoever found the light can be exchanged.
 //   engine.arrived_kept   of one view of a frame: the light of those of its places that two keys tell of, finished, and which places
 //                         are left to be asked. Who finds light then finds it for the listed places alone, into a product of its own in
-//                         arrived.v1, in which nothing is said of the others; sky::kArrivedJoined takes both and hands on one that is whole.
+//                         arrived.v1, in which nothing is said of the others.
+//   engine.arrived_joined  arrived.v1 of all of a view's places: what was found, with what those about a place have, and what was known.
 //
 // The scene of a key has everything that the frame shows in 3D (scene::LightOf::Arriving): another colour is other light here.
 #pragma once
@@ -21,6 +22,7 @@
 namespace palladion::render::kept {
 
 inline constexpr char kArrivedKey[] = "engine.arrived_key", kArrivedKeyForm[] = "arrived_key.v1";
+inline constexpr char kArrivedJoined[] = "engine.arrived_joined";
 inline constexpr char kArrivedKept[] = "engine.arrived_kept", kArrivedKeptForm[] = "arrived_kept.v1";
 
 /// Of a key, a cell of its picture by rows: the twelve words of arrived.v1, then the place's point in the key's space and its smooth normal.
@@ -47,6 +49,8 @@ inline graph::Form arrived_kept_form() {
   return f;
 }
 
+/// `found`: a maker's of `surfaces`, in view3d::kArrivedForm; `kept`: engine.arrived_kept's of the same surfaces, where it was asked for what that left.
+graph::NodeRef add_arrived_joined(graph::GraphBuilder&, graph::NodeRef surfaces, graph::NodeRef found, std::uint32_t cell, std::uint32_t step, std::optional<graph::NodeRef> kept = {});
 /// `cell`: pixels on a side of its cells. `surfaces`: of the key's view; `arrived`: what comes to them, in view3d::kArrivedForm.
 graph::NodeRef add_arrived_key(graph::GraphBuilder&, graph::NodeRef surfaces, graph::NodeRef arrived, std::uint32_t cell);
 struct ArrivedRules {
@@ -57,7 +61,10 @@ struct ArrivedRules {
 graph::NodeRef add_arrived_kept(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::uint32_t step, const FrameData& keys, std::span<const graph::NodeRef> lights,
                                 std::optional<graph::NodeRef> copies, std::uint32_t cell, const ArrivedRules& = {});
 
-/// Both kinds; after view3d's, its surfaces' and rows'. Vulkan alone.
+/// How many ways of each place a preset may ask for at a key, by naming the group for kArrivedKey, "64": none does of itself, and then no key is
+/// made. Who finds the light is the preset's too, by a group of its kind, and that says how many a frame's own places have.
+inline constexpr std::uint32_t kArrivedKeyWays[] = {8, 16, 32, 64, 128, 256, 512, 1024};
+/// The three kinds; after view3d's, its surfaces', rows' and those that make view3d::kArrivedForm. Vulkan alone.
 void register_arrived(graph::Registry&);
 
 }  // namespace palladion::render::kept

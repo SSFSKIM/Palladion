@@ -25,6 +25,7 @@
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/sky/sky.h"
 #include "palladion/render/source/package.h"
+#include "palladion/render/traced/traced.h"
 #include "palladion/scene/light_scene.h"
 
 namespace palladion::render::source {
@@ -40,6 +41,8 @@ struct LitAt {
   std::vector<rays::Scenes> casters;                         // by view3d::share_nodes; none: nothing is in any lamp's way
   /// What its light from all round is asked by, to be copied for each graph; none: no such light falls on it, or nothing is in its way.
   std::optional<sky::Lit> sky;
+  /// Of a scene for the light that arrives (scene::LightOf::Arriving), in place of both: what that is followed through; none: it shows no surface.
+  std::optional<traced::Things> things;
   std::shared_ptr<const exprnodes::Package> formulas;        // Brought::formulas
   std::shared_ptr<const shapes::Residents> samples;          // of its shapes over time; none without
   std::shared_ptr<const regions::FrameContext> context;      // of every node of it
@@ -55,7 +58,7 @@ class LitScenes final {
   /// The last ones are kept, by what they show: a scene that comes again is not made again. Null for a null scene. Throws what
   /// the frame itself would be refused for, by std::invalid_argument or std::runtime_error.
   std::shared_ptr<const LitAt> of(const std::shared_ptr<const scene::LightScene>& scene, std::uint32_t margin,
-                                  const regions::ResourceFn& resources, const Brought& brought) const;
+                                  const regions::ResourceFn& resources, const Brought& brought, scene::LightOf what = scene::LightOf::Shares) const;
 
  private:
   struct Impl;

@@ -164,7 +164,7 @@ class LoopPictures final : public PicturePath {
       return std::nullopt;
     }
     if (loose) add_loose(*description, frame, (*loose)[package]);
-    const auto lights = by_.blur.light_keys ? scene(package)->lights(by_.blur.shutter) : nullptr;
+    const auto lights = lights_of(scene(package)->scene, by_.blur);
     return shown_by(*scene(package)->scene, *description, by_.blur, frame, lights.get());
   }
 

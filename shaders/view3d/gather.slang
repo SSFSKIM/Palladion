@@ -13,8 +13,7 @@
 // nearBy is all of the first for one place, whoever asks: it knows a place, how many rays, and the numbers that they begin at.
 #define SENDS_ONLY
 #include "mirror.slang"
-#include "arrived.slang"
-#include "kept/asked_arrived.slang"
+#include "arrived_join.slang"
 
 struct Asker {
     Scattering s;
@@ -98,20 +97,18 @@ Surfaces surfaces() {
 }
 uint placeIn(uint2 cell) { return arrivedPlace(table()->k, table()->s, size(), g.frame->grid, cell); }
 uint* wordsOf(uint* all, uint2 cell) { return all + kArrivedWords * (cell.y * places().x + cell.x); }
-Arrived kept(uint* all, uint2 cell, out uint pixel) {
-    uint w[kArrivedWords];
-    uint* from = wordsOf(all, cell);
-    for (uint k = 0u; k < kArrivedWords; ++k) w[k] = from[k];
-    pixel = arrivedPixel(w[3]);
-    return unpackArrived(w);
-}
 void keepAt(uint* all, uint2 cell, Arrived a, uint pixel) {
     uint w[kArrivedWords];
     packArrived(a, pixel, w);
     uint* to = wordsOf(all, cell);
     for (uint k = 0u; k < kArrivedWords; ++k) to[k] = w[k];
 }
-int2 pixelIn(uint2 cell, uint pixel) { return int2(cell * g.frame->grid + uint2((pixel - 1u) % g.frame->grid, (pixel - 1u) / g.frame->grid)); }
+// What the first pass has found, and with it what is known from elsewhere.
+ArrivedCells found(bool goes) {
+    const ArrivedCells o = { camera(), table()->k, table()->s, (uint*)g.rays, goes ? (uint*)g.kept : (uint*)nullptr, goes ? g.tiles : (uint*)nullptr, g.frame->grid };
+    return o;
+}
+int2 pixelIn(uint2 cell, uint pixel) { return found(false).pixelIn(cell, pixel); }
 // A frame's cells in so many dispatches one after another, by rows, `pass` which: no one of them holds the card for long.
 static const uint kBands = 4u;
 
@@ -143,74 +140,27 @@ void csGatherAsked(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     if (all(cell < places()) && of.here(cell)) gatherAt(cell);
 }
 
-// At what sum of how far apart they are, against what is near, and how differently they face one says nothing of another; and how many
-// cells to each side are asked.
-static const float kSaysNothing = .4;
-static const int kAsks = 2;
-// What a cell has found, or `goes`: what is known of it from elsewhere.
-uint* foundAt(uint2 cell, bool goes) { return goes && !asked().here(cell) ? (uint*)g.kept : (uint*)g.rays; }
-void joinAt(uint2 cell, bool goes) {
-    uint* from = foundAt(cell, goes);
-    uint* to = (uint*)g.more;
-    uint pixel;
-    const Arrived mine = kept(from, cell, pixel);
-    if (pixel == 0u) {
-        wordsOf(to, cell)[3] = 0u;
-        return;
-    }
-    const int2 p = pixelIn(cell, pixel);
-    const Surface f = surfaceAt(surfaces(), p, 0u);
-    const float3 at = surfacePoint(camera(), p, f);
-    const float3x3 axes = openFrame(f.normal);
-    const float4 lobe = float4(mul(mine.lobe.xyz, axes), mine.lobe.w);
-    Arrived o = mine;
-    float close = 0.0, some = 0.0, sum = 1.0, shines = mine.lobe.w >= 0.0 ? 1.0 : 0.0;
-    // How close things are is what these few rays know least: one that has met none near would take what it is told for its own.
-    for (int y = -kAsks; y <= kAsks; ++y)
-        for (int x = -kAsks; x <= kAsks; ++x) {
-            const int2 q = int2(cell) + int2(x, y);
-            if (any(q < 0) || any(q >= int2(places())) || arrivedPixel(wordsOf(foundAt(uint2(q), goes), uint2(q))[3]) == 0u) continue;
-            close += f16tof32(wordsOf(foundAt(uint2(q), goes), uint2(q))[2] & 65535u), some += 1.0;
-        }
-    o.close = close / some;
-    for (int y = -kAsks; y <= kAsks; ++y)
-        for (int x = -kAsks; x <= kAsks; ++x) {
-            const int2 q = int2(cell) + int2(x, y);
-            if (all(int2(x, y) == 0) || any(q < 0) || any(q >= int2(places()))) continue;
-            uint which;
-            const Arrived a = kept(foundAt(uint2(q), goes), uint2(q), which);
-            if (which == 0u) continue;
-            const int2 there = pixelIn(uint2(q), which);
-            const Surface other = surfaceAt(surfaces(), there, 0u);
-            Arrived near = a;
-            near.close = max(a.close, o.close);
-            const float by = standsFor(near, surfacePoint(camera(), there, other) - at, f.normal, other.normal, kSaysNothing);
-            if (by <= 0.0) continue;
-            sum += by, o.matte += by * matteAt(a, other.normal, f.normal);
-            if (mine.lobe.w >= 0.0 && a.lobe.w >= 0.0) shines += by, o.gloss += by * glossAt(a, other.normal, lobe);
-            const float3x3 back = mul(openFrame(other.normal), transpose(axes));
-            for (uint k = 0u; k < kArrivedWays; ++k) {
-                const float3 along = mul(back, cellWay(k));
-                o.way[k] += by * a.way[arrivedCell(normalize(float3(along.xy, max(along.z, 1e-3))))];
-            }
-        }
-    o.matte /= sum, o.gloss = mine.lobe.w >= 0.0 ? o.gloss / shines : o.matte;
-    for (uint k = 0u; k < kArrivedWays; ++k) o.way[k] /= sum;
-    keepAt(to, cell, o, pixel);
-}
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csJoin(uint3 id : SV_DispatchThreadID) {
-    if (all(id.xy < places())) joinAt(id.xy, false);
+    if (any(id.xy >= places())) return;
+    uint pixel;
+    const Arrived a = joinedAt(found(false), id.xy, pixel);
+    if (pixel != 0u) keepAt((uint*)g.more, id.xy, a, pixel);
+    else wordsOf((uint*)g.more, id.xy)[3] = 0u;
 }
 // `pass`: 1: what was asked is left as it was found.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csJoinAsked(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= places())) return;
-    const bool here = asked().here(id.xy);
-    if (here && g.pass == 0u) return joinAt(id.xy, true);
-    uint* from = wordsOf(foundAt(id.xy, true), id.xy);
+    const ArrivedCells of = found(true);
+    uint pixel;
+    if (g.pass == 0u && !of.known(id.xy)) {
+        const Arrived a = joinedAt(of, id.xy, pixel);
+        if (pixel != 0u) return keepAt((uint*)g.more, id.xy, a, pixel);
+    }
+    uint* from = of.wordsOf(id.xy);
     uint* to = wordsOf((uint*)g.more, id.xy);
     for (uint k = 0u; k < kArrivedWords; ++k) to[k] = from[k];
 }
@@ -229,6 +179,7 @@ void csSeen(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     if (all(id.xy < size())) {
         const uint2 p = id.xy;
         uint2* to = (uint2*)g.more;
+        const ArrivedCells of = found(false);
         const uint count = surfaceCount(surfaces(), int2(p)), pixels = size().x * size().y, n = g.frame->grid;
         const float2 middle = (float2(p) - .5 * float(n - 1u)) / float(n);
         const int2 low = int2(floor(middle));
@@ -256,12 +207,12 @@ void csSeen(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 const int2 q = low - 1 + int2(kTurn[i] % 4, kTurn[i] / 4);
                 if (any(q < 0) || any(q >= int2(places()))) continue;
                 uint pixel;
-                const Arrived a = kept((uint*)g.rays, uint2(q), pixel);
+                const Arrived a = of.one(uint2(q), pixel);
                 if (pixel == 0u) continue;
                 const int2 there = pixelIn(uint2(q), pixel);
                 const Surface other = surfaceAt(surfaces(), there, 0u);
                 const float2 part = saturate(1.0 - abs(middle - float2(q)));
-                const float by = max(part.x * part.y, 1e-3) * standsFor(a, surfacePoint(camera(), there, other) - here, f.normal, other.normal, kSaysNothing);
+                const float by = max(part.x * part.y, 1e-3) * standsFor(a, surfacePoint(camera(), there, other) - here, f.normal, other.normal, kArrivedApart);
                 if (by <= 0.0) continue;
                 sum += by, matte += by * matteAt(a, other.normal, s.normal), gloss += by * glossAt(a, other.normal, float4(lobe.way, lobe.sharp));
             }

@@ -34,6 +34,7 @@ struct LitScenes::Impl {
     ir::Hash seen;
     std::uint32_t margin = 0;
     const void* formulas = nullptr;
+    scene::LightOf what = scene::LightOf::Shares;
     std::shared_ptr<const LitAt> made;
   };
   std::mutex mutex;
@@ -49,15 +50,15 @@ struct LitScenes::Impl {
     return sized.emplace_back(margin, std::move(out)).second;
   }
   std::shared_ptr<const LitAt> find(const Entry& what) {
-    const auto it = std::ranges::find_if(kept, [&](const Entry& e) { return e.seen == what.seen && e.margin == what.margin && e.formulas == what.formulas; });
+    const auto it = std::ranges::find_if(kept, [&](const Entry& e) { return e.seen == what.seen && e.margin == what.margin && e.formulas == what.formulas && e.what == what.what; });
     if (it == kept.end()) return nullptr;
     std::rotate(it, it + 1, kept.end());
     return kept.back().made;
   }
-  std::shared_ptr<const LitAt> make(const scene::LightScene& scene, std::uint32_t margin, regions::ResourceFn resources, const Brought& brought);
+  std::shared_ptr<const LitAt> make(const scene::LightScene& scene, std::uint32_t margin, regions::ResourceFn resources, const Brought& brought, scene::LightOf what);
 };
 
-std::shared_ptr<const LitAt> LitScenes::Impl::make(const scene::LightScene& scene, std::uint32_t margin, regions::ResourceFn resources, const Brought& brought) {
+std::shared_ptr<const LitAt> LitScenes::Impl::make(const scene::LightScene& scene, std::uint32_t margin, regions::ResourceFn resources, const Brought& brought, scene::LightOf what) {
   auto out = std::make_shared<LitAt>();
   out->origin = scene.origin, out->margin = margin, out->preset = preset_of(margin);
   const schema::PresetSettingsT& settings = *out->preset->table.settings;
@@ -72,13 +73,18 @@ std::shared_ptr<const LitAt> LitScenes::Impl::make(const scene::LightScene& scen
   }
   const auto& d = out->description;
   const auto mesh_bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
-  if (shadows::casts(*d) && registry->kind(shadows::kLampSharesKind)) {
+  const bool shares = what == scene::LightOf::Shares;
+  if (!shares) {
+    out->things = traced::Things::of(d, mesh_bytes);
+    if (!out->things->seen) out->things.reset();
+  }
+  if (shares && shadows::casts(*d) && registry->kind(shadows::kLampSharesKind)) {
     rays::Casters::Choice choice;
     choice.bytes = mesh_bytes;
     out->casters = shadows::scenes_of(d, 1, choice);
     if (std::ranges::none_of(out->casters, [](const rays::Scenes& s) { return s.opaque || s.translucent; })) out->casters.clear();
   }
-  if (d->around && registry->kind(sky::kSkyLight)) out->sky = sky::Lit::of(d, *out->preset, mesh_bytes);
+  if (shares && d->around && registry->kind(sky::kSkyLight)) out->sky = sky::Lit::of(d, *out->preset, mesh_bytes);
   if (out->sky && !out->sky->asks()) out->sky.reset();
 
   regions::Producers data;
@@ -107,6 +113,7 @@ std::shared_ptr<const LitAt> LitScenes::Impl::make(const scene::LightScene& scen
   const auto add = [&](const std::shared_ptr<const rays::Casters>& c) {
     if (c && std::ranges::find(all, c) == all.end()) all.push_back(c);
   };
+  if (out->things) all = out->things->all();
   for (const rays::Scenes& s : out->casters)
     for (const auto& c : s.all()) add(c);
   if (!all.empty())
@@ -132,14 +139,14 @@ LitScenes::LitScenes(std::shared_ptr<const graph::RegistrySnapshot> registry, st
 LitScenes::~LitScenes() = default;
 
 std::shared_ptr<const LitAt> LitScenes::of(const std::shared_ptr<const scene::LightScene>& scene, std::uint32_t margin,
-                                           const regions::ResourceFn& resources, const Brought& brought) const {
+                                           const regions::ResourceFn& resources, const Brought& brought, scene::LightOf of) const {
   if (!scene) return nullptr;
-  Impl::Entry what{scene->seen->digest, margin, brought.formulas.get(), nullptr};
+  Impl::Entry what{scene->seen->digest, margin, brought.formulas.get(), of, nullptr};
   {
     const std::lock_guard lock(i_->mutex);
     if (auto held = i_->find(what)) return held;
   }
-  what.made = i_->make(*scene, margin, resources, brought);  // by two threads at once now and then: the same
+  what.made = i_->make(*scene, margin, resources, brought, of);  // by two threads at once now and then: the same
   const std::lock_guard lock(i_->mutex);
   if (auto held = i_->find(what)) return held;
   if (i_->kept.size() == Impl::kKept) i_->kept.erase(i_->kept.begin());
