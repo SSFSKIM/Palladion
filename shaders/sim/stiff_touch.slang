@@ -217,7 +217,9 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     // What gives way by turning, a splinter by its end, is pushed the less stiffly: it would swing many times as fast as what gives way as a whole.
     const float ya = yields(ba, pa.r, da, ca, n), yb = yields(bb, pb.r, db, cb, n);
     const float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20)), base = p.much / max(ba.im + bb.im, (ya + yb) / kTurns) * kBase, K = base * soft;
-    const float Sa = K * ya * (1 + kGrip), Sb = K * yb * (1 + kGrip);
+    // One that is into the other swings on nothing: it counts for its share alone, and no steps get shorter by it.
+    const float Ta = K * ya * (1 + kGrip), Tb = K * yb * (1 + kGrip), low = .25 / (h * h);
+    const float Sa = into ? min(Ta, low / max(G.among[t.a], 1)) : Ta, Sb = into ? min(Tb, low / max(G.among[t.b], 1)) : Tb;
     if ((ra || rb) && dot(v, v) > kStir * kStir) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
     if (d <= 0) {
         if (t.held >= 0 || t.was != 0 || drawn(p)) t.held = -1, t.was = 0, t.rub = to(0), list()[i] = t;

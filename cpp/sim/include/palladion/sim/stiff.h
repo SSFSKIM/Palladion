@@ -61,6 +61,7 @@ struct StiffJoint {
   float slows = 0;             // how much of the spin that they have against each other is lost, a second
   float eases = 0;             // 0 to below 1: by how much it gives way further when a pull lasts, within hundredths of a second, so that what bounces on it comes to rest
   bool meets = false;          // whether the two touch each other all the same
+  float stiff = 1;             // above 0 to 1: how stiffly it holds, of the stiffest
 };
 
 /// Of one body in one step, where that is more than falling and being pushed.
@@ -100,7 +101,8 @@ struct StiffOverlap {
 };
 
 /// Says how much joints bear (StiffJoint::most), each by the area of its break, so that what they hold together begins to break where it hits something
-/// hard as fast as `speed`, metres a second.
+/// hard as fast as `speed`, metres a second. And how stiffly they hold, by that area too: a sliver that held as stiffly as a whole face
+/// would take what the faces beside it should bear, and break of it.
 struct StiffGlue {
   std::uint32_t joint = 0;
   double area = 0, speed = 0;

@@ -160,7 +160,7 @@ void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& jo
     const bool two = q.b != StiffJoint::kNoBody;
     if (q.a >= bodies.size() || (two && q.b >= bodies.size()) || q.a == q.b) throw std::runtime_error(who + " holds a body that there is not, or one to itself");
     if (q.ties.empty()) throw std::runtime_error(who + " holds its bodies at no place");
-    if (!(q.slack >= 0) || !(q.most >= 0) || !(q.slows >= 0) || !(q.eases >= 0 && q.eases < 1) || !std::isfinite(q.slack + q.most + q.slows)) throw std::runtime_error(who + " has a slack, a strength or a loss that is less than nothing, or eases wholly");
+    if (!(q.slack >= 0) || !(q.most >= 0) || !(q.slows >= 0) || !(q.eases >= 0 && q.eases < 1) || !std::isfinite(q.slack + q.most + q.slows) || !(q.stiff > 0 && q.stiff <= 1)) throw std::runtime_error(who + " has a slack, a strength, a stiffness or a loss that is less than nothing, or eases wholly");
     const Body &a = bodies[q.a], &b = bodies[two ? q.b : q.a];
     const double ima = a.im, imb = two ? b.im : 0;
     Joint r{};
@@ -181,7 +181,7 @@ void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& jo
         if (!(std::abs(x) <= kFarthest)) throw std::runtime_error(who + " holds its bodies at a place that is no number");
       Tie g{};
       g.a = f3(pa), g.b = f3(pb);
-      const double K = ima + imb > 0 ? kBase / (ima + imb) / double(q.ties.size()) : 0, ya = K * yields(a, pa), yb = two ? K * yields(b, pb) : 0;
+      const double K = ima + imb > 0 ? q.stiff * kBase / (ima + imb) / double(q.ties.size()) : 0, ya = K * yields(a, pa), yb = two ? K * yields(b, pb) : 0;
       g.K = float(K), g.Sa = float(ya), g.Sb = float(yb);
       swing[q.a] += ya;
       if (two) swing[q.b] += yb;
@@ -876,7 +876,7 @@ class StiffPlan final : public Plan {
     }
     number(double(f_.stiff.joints.size()));
     for (const StiffJoint& q : f_.stiff.joints) {
-      number(q.a), number(q.b), number(q.slack), number(q.most), number(q.slows), number(q.eases), number(q.meets), number(double(q.ties.size()));
+      number(q.a), number(q.b), number(q.slack), number(q.most), number(q.slows), number(q.eases), number(q.meets), number(q.stiff), number(double(q.ties.size()));
       add(q.way.data(), 12), add(q.ties.data(), q.ties.size() * sizeof(StiffTie));
     }
     return ir::blake3(all);
@@ -1017,9 +1017,9 @@ void stiff_glue(Stiff& s, const std::vector<StiffGlue>& glue) {
     if (q.a >= of.size() || q.b >= of.size()) throw std::runtime_error("joint " + std::to_string(g.joint) + " is glue and holds no two bodies");
     of[whole(q.a)] = whole(q.b);
   }
-  std::vector<double> mass(of.size(), 0), area(of.size(), 0), many(of.size(), 0);
+  std::vector<double> mass(of.size(), 0), area(of.size(), 0), many(of.size(), 0), faces(of.size(), 0);
   for (std::uint32_t i = 0; i < of.size(); ++i) mass[whole(i)] += s.bodies[i].mass, many[whole(i)] += 1;
-  for (const StiffGlue& g : glue) area[whole(s.joints[g.joint].a)] += g.area;
+  for (const StiffGlue& g : glue) area[whole(s.joints[g.joint].a)] += g.area, faces[whole(s.joints[g.joint].a)] += 1;
   // A piece that hits something hard is stopped in the time of a touch's swing, and so the breaks round it are pulled at by the pieces beside it: as hard
   // however many there are behind those, for a knock goes on from piece to piece.
   constexpr double kHit = .8;  // by trying: twenty-seven blocks in a cube that comes down on a corner
@@ -1028,6 +1028,7 @@ void stiff_glue(Stiff& s, const std::vector<StiffGlue>& glue) {
     const std::uint32_t i = whole(q.a);
     const double force = kHit * g.speed * 3000 * mass[i] / many[i], each = 2 * area[i] / many[i];
     q.most = each > 0 ? float(std::max(force * g.area / each, 1e-20)) : 0;
+    q.stiff = each > 0 ? float(std::clamp(g.area * faces[i] / area[i], 1e-3, 1.)) : 1;
   }
 }
 StiffWeight stiff_weight(const StiffShape& shape) {
