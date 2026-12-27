@@ -18,6 +18,7 @@
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/strands.h"
 #include "palladion/shaders/pld_strands_shaders.h"
 #include "bodies.h"
 
@@ -429,6 +430,17 @@ std::shared_ptr<const scene::FrameDescription> as_moving(std::shared_ptr<const s
   view->hash = scene::view_hash(*view);
   auto out = std::make_shared<scene::FrameDescription>(*d);
   out->view = std::move(view);
+  scene::seal(*out);
+  return out;
+}
+
+std::shared_ptr<const scene::FrameDescription> left_out(std::shared_ptr<const scene::FrameDescription> d) {
+  if (!d->scene3 || !scene::has_strands(*d->scene3)) return d;
+  auto scene3 = std::make_shared<scene::Scene3>(*d->scene3);
+  std::erase_if(scene3->lines, [](const Lines& l) { return l.strand != 0; });
+  scene3->hash = scene::scene3_hash(*scene3);
+  auto out = std::make_shared<scene::FrameDescription>(*d);
+  out->scene3 = std::move(scene3);
   scene::seal(*out);
   return out;
 }
