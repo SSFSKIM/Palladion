@@ -695,6 +695,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::invalid_argument& e) {
     return refuse(e.what());
   }
+  if (view3d::has_strands(*description)) return refuse("strands (hair, fur, fibres: Lines.strand) are not drawn yet");
   // The views that it shows, each made as a frame of its own size is; before anything is found by the description.
   std::vector<std::shared_ptr<loop::Described>> views;
   try {

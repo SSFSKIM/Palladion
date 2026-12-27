@@ -645,6 +645,9 @@ struct NodePrep : SourcePrep {
     bool dots = false, closed = false, covers = true, in_space = false;
     S::LineCap cap = S::LineCap::Round;
     float most_smear = 0;
+    std::uint32_t strand = 0;  // package.fbs Lines.strand: over 0, they are strands of so many rows each
+    float scale_tilt = 0;
+    bool casts_shadows = false;
   };
   std::shared_ptr<const SpaceLinesPrep> space_lines;
   const RowsPrep* by_rows() const { return copies ? static_cast<const RowsPrep*>(copies.get()) : space_lines.get(); }

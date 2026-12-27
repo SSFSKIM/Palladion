@@ -278,7 +278,11 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     return U(std::ranges::find(out->works, w->hash, [](const auto& x) { return x->hash; }) - out->works.begin());
   };
   Bytes points = 0;
-  for (const Lines& l : s.lines) {
+  std::vector<const Lines*> lines;  // that are no strands, by draw
+  for (const Lines& l : s.lines)
+    if (!l.strand) lines.push_back(&l);
+  for (const Lines* const drawn : lines) {
+    const Lines& l = *drawn;
     Draw to{};
     abi::LineDraw& a = to.draw;
     to.places = work(l.places), to.looks = work(l.looks), to.copies = work(l.copied ? l.copied->places : nullptr);
@@ -286,7 +290,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     const rows::Layout places = rows::layout_of(*l.places);
     const rows::Layout looks = l.looks ? rows::layout_of(*l.looks) : rows::Layout{};
     std::ranges::fill(a.at, Lines::kNone);
-    for (U k = 0; k < Lines::kOf; ++k)
+    for (U k = 0; k < std::size(a.at); ++k)  // all but Ground, a strand's
       if (const U v = l.values[k]; v != Lines::kNone) {
         const rows::Layout& in = k < Lines::Line ? places : looks;
         a.at[k] = U(in.kept.at(v));
@@ -303,7 +307,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     }
     if (const Bytes most = std::min<Bytes>(kMostLinePoints, Bytes(kBlock) * kBlock * kBlock / h.steps); points > most) {
       std::string whose;
-      for (const Lines& x : s.lines) whose += (whose.empty() ? "" : ", ") + std::to_string(Bytes(x.rows) * (x.copied ? rows::layout_of(*x.copied->places).rows : 1)) + " of entity " + std::to_string(x.entity);
+      for (const Lines* x : lines) whose += (whose.empty() ? "" : ", ") + std::to_string(Bytes(x->rows) * (x->copied ? rows::layout_of(*x->copied->places).rows : 1)) + " of entity " + std::to_string(x->entity);
       throw std::invalid_argument("lines: a frame of " + std::to_string(steps) + " shutter steps draws at most " + std::to_string(most) +
                                   " rows of all its Lines and their copies together, and this one has " + whose + "; give them fewer rows, or let fewer show at once");
     }
@@ -338,7 +342,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     out->draws.push_back(to);
   }
   h.draws = U(out->draws.size()), h.points = U(points);
-  h.ordered = std::ranges::any_of(s.lines, &Lines::covers);  // what only adds may do so in any order
+  h.ordered = std::ranges::any_of(lines, [](const Lines* l) { return l->covers; });  // what only adds may do so in any order
   h.cameras_at = sizeof h / 4;
   h.draws_at = h.cameras_at + steps * U(sizeof(abi::LineCamera) / 4);
   h.steps_at = h.draws_at + h.draws * U(sizeof(abi::LineDraw) / 4);
@@ -347,10 +351,10 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
   std::vector<U> fewest;
   for (U i = 0; i < h.draws; ++i) {
     out->draws[i].draw.lies = Lines::kNone;
-    if (s.lines[i].covers) fewest.push_back(i);
+    if (lines[i]->covers) fewest.push_back(i);
   }
   std::ranges::stable_sort(fewest, {}, [&](U i) { return out->draws[i].draw.count; });
-  if (fewest.size() > 1 || (fewest.size() == 1 && (s.lines[fewest[0]].dots || s.lines[fewest[0]].copied || s.lines[fewest[0]].values[Lines::Line] != Lines::kNone)))
+  if (fewest.size() > 1 || (fewest.size() == 1 && (lines[fewest[0]]->dots || lines[fewest[0]]->copied || lines[fewest[0]]->values[Lines::Line] != Lines::kNone)))
     for (U all = 0; const U i : fewest) {
       if ((all += out->draws[i].draw.count) > kMostLyingPoints) break;
       out->draws[i].draw.lies = 0;

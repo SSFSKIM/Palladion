@@ -127,6 +127,51 @@ Draw2 in_view_draw() {
   return d;
 }
 
+std::shared_ptr<const eval::RowWork> work(std::uint8_t first) {
+  auto w = std::make_shared<eval::RowWork>();
+  w->hash = filled(first);
+  return w;
+}
+/// Lines of 6 rows, dots with a colour of their own, at two steps of the shutter.
+Lines a_thread() {
+  Lines l;
+  l.places = work(50), l.looks = work(60);
+  l.values[Lines::Place] = 0, l.values[Lines::Color] = 0;
+  l.origin = {1. / 3, 0, -2};
+  l.color_width = 3, l.color_encoded = true, l.rows = 6, l.dots = true, l.in_space = true, l.cap = S::LineCap::Square;
+  l.domain = S::RadiometricDomain::SceneReferred;
+  l.color = {.5f, 0, 2}, l.opacity = .25f, l.width = .01f, l.most_smear = 3, l.blur = .5f;
+  l.pose = {Pose{}, Pose{}};
+  l.pose[1].at = {0, 1. / 7, 0};
+  l.part = {{0, .75f}};
+  l.entity = 12;  // in no hash
+  return l;
+}
+/// Two strands of 3 rows that grow out of something.
+Lines a_coat() {
+  Lines l = a_thread();
+  l.dots = false, l.color = {};
+  l.strand = 3, l.base_color = {.25f, .5f, .125f}, l.roughness = .375f, l.specular = .75f, l.scale_tilt = -.0625f, l.casts_shadows = true, l.lamps = 5;
+  l.values[Lines::Ground] = 1;
+  return l;
+}
+/// hashes.h's bytes of one, up to where strands have more; `kind`: 1 of dots, 2 of strands.
+Pre lines_pre(const Lines& l, std::uint8_t kind) {
+  constexpr std::uint32_t none = 0xFFFFFFFFu;
+  Pre p("palladion.scene.lines.v1");
+  p.u8(std::uint8_t(S::Look::Vivid)).u64(1).hash(filled(50)).u8(1).hash(filled(60));
+  for (const std::uint32_t v : {0u, none, none, none, none, none, 0u, none, none}) p.u32(v);
+  for (const double v : l.origin) p.f64(v);
+  p.u8(3).u8(1).u32(6).u8(kind).u8(0).u8(1).u8(1).u8(std::uint8_t(S::LineCap::Square)).u8(std::uint8_t(S::RadiometricDomain::SceneReferred));
+  p.f32s(l.color).f32(.25f).f32(.01f).f32(3).f32(.5f).u64(2);
+  for (const Pose& x : l.pose) {
+    p.f32s(x.turn);
+    for (const double v : x.at) p.f64(v);
+  }
+  p.u64(1).f32(0).f32(.75f).u8(0);
+  return p;
+}
+
 /// The whole of a blurred picture with a group and a draw of its own.
 Draw2 picture_draw() {
   Draw2 inside = generated_draw();
@@ -777,6 +822,13 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("sections-world", sections, [&](Bytes* b) {
     return sections_digest(w.v.hash, w.s.hash, steps, b, S::Look::Film, {}, std::span(&layer, 1));
   });
+  {  // Lines in space, whose bytes are those from before there were strands; and strands.
+    const Lines thread = a_thread(), coat = a_coat();
+    put("lines-thread", lines_pre(thread, 1), [&](Bytes* b) { return lines_hash({&thread, 1}, S::Look::Vivid, b); });
+    Pre strands = lines_pre(coat, 2);
+    strands.u32(3).f32s(Vec3{.25f, .5f, .125f}).f32(.375f).f32(.75f).f32(-.0625f).u8(1).u64(5).u32(1);
+    put("lines-strands", strands, [&](Bytes* b) { return lines_hash({&coat, 1}, S::Look::Vivid, b); });
+  }
   return out;
 }
 
