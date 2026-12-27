@@ -67,7 +67,7 @@ struct MirrorFrame {
   U keeps;
   float asks, cell_least;
   float quiet;
-  U pad[3];
+  U stops, pad[2];
 };
 static_assert(sizeof(MirrorFrame) == 256);
 struct MirrorTable {
@@ -100,7 +100,7 @@ constexpr A kTilesHead = 32;                                // bytes
 // cells.slang's.
 constexpr A kCell = 16, kStop = 24, kCellsHead = 32;  // bytes
 constexpr U kMostCells = 1u << 22;  // no more than one dispatch of 64 a group lights
-constexpr U kFirstStops = 2, kOwnStops = 2;
+constexpr U kStops = 2;
 constexpr U kLit = 4;                                       // the word of it where Light's dispatch is, which See counts
 
 // From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
@@ -306,10 +306,10 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
   s.slots = {view.slots[0], view.slots[1], view.slots[id_step::kAddresses], places(*c.nodes[0], f).bytes, kOwnHead + 8 * own, tells ? kRay * q.first * places_all : 16, std::max<A>(tells ? kRay * q.own * own : (kPiece + 2 * kSays) * pieces_room(c) + (kApart + 2 * kShown) * own, 16), kOwnHead, sizeof(MirrorTable) + sizeof(A) * c.nodes[0]->inputs[Rows].size(), (tells ? 1 : 2) * kKept * places_all, kSide * places_all + (tells ? 0 : 4 * pixels), view.slots[view3d::raster_step::kMeshes], kTilesHead + 4 * ((A(grid.width) + 7) / 8) * ((A(grid.height) + 7) / 8), 16, 16, 16, 16};
   if (tells) {
     const A cells = cells_of(c, q);
-    s.slots[Marks] = kCellsHead + 8 * cells, s.slots[News] = kCellsHead + 4 * cells, s.slots[Stops] = kStop * std::max(kFirstStops * q.first * places_all, kOwnStops * q.own * own);
+    s.slots[Marks] = kCellsHead + 8 * cells, s.slots[News] = kCellsHead + 4 * cells, s.slots[Stops] = kStop * kStops * std::max(q.first * places_all, q.own * own);
   } else if (q.own != 0) {
     const A pieces = pieces_room(c), cells = cells_of(c, q);
-    s.slots[Marks] = kCellsHead + 8 * cells, s.slots[News] = kCellsHead + 4 * cells, s.slots[Cells] = kCell * cells, s.slots[Stops] = kStop * kFirstStops * pieces;
+    s.slots[Marks] = kCellsHead + 8 * cells, s.slots[News] = kCellsHead + 4 * cells, s.slots[Cells] = kCell * cells, s.slots[Stops] = kStop * kStops * pieces;
   }
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";
   else if (std::max(q.first * places_all, pixels + rest) > UINT32_MAX) s.error = "sky mirror: more surfaces than 32 bits count";
@@ -331,7 +331,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.quiet = .015f, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
+  f.first = q.first, f.own = rays_of(q, makes_record(n)), f.grid = grid_of(c.width, c.height), f.mine = mine_of(c.width, c.height), f.evens = kEvens, f.same = .03f, f.leans = .05f, f.tires = 2, f.pools = 1, f.mixes = kMixes, f.narrow = kNarrow, f.wide = kWide, f.wide_plain = kWidePlain, f.little = .08f, f.widely = .05f, f.blends = 1, f.deep = 4, f.open = 0, f.slides = 2, f.cells = U(kept_bytes(c) / kCell), f.cell_step = .5f, f.keeps = 4, f.cell_least = 1, f.quiet = .015f, f.stops = kStops, f.asks = asks_first(n) ? 4.f : 0.f, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f, f.seen = q.seen / 10.f, f.times = q.times;
   f.overs = f.grid > 1 ? 4 : 5, f.turns = .5f, f.found = .5f, f.bent = .5f, f.dulls = .5f, f.chance = 2, f.far = .02f, f.slack = .5f, f.patches = 3, f.alike = 3;
   f.turn = makes_record(n) ? n.params[kSet].u : 0, f.records = makes_record(n) ? 0 : U(n.inputs[Told].size() + n.inputs[Others].size());
   f.set = set_of(d.view->steps[std::min<std::size_t>(step, d.view->steps.size() - 1)]);

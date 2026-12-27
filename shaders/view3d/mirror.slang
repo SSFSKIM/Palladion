@@ -117,7 +117,8 @@ struct MirrorFrame {
                        // more than so many times the lobe from one of its places to the next; 0: there is none
     float cellLeast;   // and no smaller than so many times what places lie apart where they are seen
     float quiet;       // csEven leaves alone what is off by less than so much of itself
-    uint pad0, pad1, pad2;
+    uint stops;        // of a ray, how many things that it meets one after another mark cells; what it would meet after them sends what things there do
+    uint pad0, pad1;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -666,7 +667,6 @@ Cells cells() {
     for (uint k = 0u; k < 4u; ++k) o.before[k] = table()->lit[k], o.had[k] = table()->had[k];
     return o;
 }
-static const uint kFirstStops = 2u, kOwnStops = 2u;  // of a ray, that mark cells; what it would meet after them sends what things there do
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long as the
 // things it meets are polished and what comes by them would be seen, no more than `stops` or `steps` of them. After the last a lobe
 // finds the sky where that is open, and of a fill what the nearness of things leaves. `width`: the lobe's that the way was taken from.
@@ -986,7 +986,7 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at :
                 g.sides[here] = sideOf(f, v);
                 const Mirrors m = mirrorsOf(v.s, v.flat);
                 for (uint i = 0; i < g.frame->first; ++i)
-                    g.rays[to + i] = rayFor<false>(v, m, p, i, (to + i) * kFirstStops, kFirstStops);
+                    g.rays[to + i] = rayFor<false>(v, m, p, i, (to + i) * g.frame->stops, g.frame->stops);
             }
         }
     }
@@ -1004,7 +1004,7 @@ void csFirstLit(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const Surfaces surfaces = { table()->others, table()->k, table()->s, table()->more };
     const Asking v = askingOf(uint2(pixel), surfaceAt(surfaces, pixel, 0u));
     const Mirrors m = mirrorsOf(v.s, v.flat);
-    for (uint i = 0; i < g.frame->first; ++i) g.rays[rayAt(p) + i] = rayFor<true>(v, m, p, i, (rayAt(p) + i) * kFirstStops, kFirstStops);
+    for (uint i = 0; i < g.frame->first; ++i) g.rays[rayAt(p) + i] = rayFor<true>(v, m, p, i, (rayAt(p) + i) * g.frame->stops, g.frame->stops);
 }
 
 // Of a ray of a surface at `at`, for the one that `v` is.
@@ -1142,7 +1142,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     const Asking v = askingOf(p, f);
     const uint2 place = g.frame->records != 0u ? p : p / g.frame->grid;
     const uint i = g.frame->first + time * g.frame->own + id.x % g.frame->own;
-    rayFor<false>(v, mirrorsOf(v.s, v.flat), place, i, id.x * kOwnStops, kOwnStops);
+    rayFor<false>(v, mirrorsOf(v.s, v.flat), place, i, id.x * g.frame->stops, g.frame->stops);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -1152,7 +1152,7 @@ void csOwnLit(uint3 id : SV_DispatchThreadID) {
     uint time, times;
     if (!listedAt(id.x / g.frame->own, p, f, time, times)) return;
     const Asking v = askingOf(p, f);
-    g.more[id.x] = rayFor<true>(v, mirrorsOf(v.s, v.flat), p / g.frame->grid, g.frame->first + time * g.frame->own + id.x % g.frame->own, id.x * kOwnStops, kOwnStops);
+    g.more[id.x] = rayFor<true>(v, mirrorsOf(v.s, v.flat), p / g.frame->grid, g.frame->first + time * g.frame->own + id.x % g.frame->own, id.x * g.frame->stops, g.frame->stops);
 }
 float3 placeOf(SurfaceCamera v, int2 p, float depth) {
     const float2 at = float2(p) + .5;
@@ -1335,7 +1335,7 @@ bool wayTo(uint n, out Way w) {
 void csMark(uint3 id : SV_DispatchThreadID) {
     Way w;
     Lights says;
-    if (wayTo(id.x, w)) sentFar<false>(w.o.hit, w.o.from, w.o.way, w.v.s.width, w.o.share, w.o.moment, w.u, id.x * kFirstStops, kFirstStops, 1.0, says);
+    if (wayTo(id.x, w)) sentFar<false>(w.o.hit, w.o.from, w.o.way, w.v.s.width, w.o.share, w.o.moment, w.u, id.x * g.frame->stops, g.frame->stops, 1.0, says);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -1346,7 +1346,7 @@ void csLight(uint3 id : SV_DispatchThreadID) {
     Way w;
     if (wayTo(id.x, w)) {
         Lights its;
-        const float3 sends = sentFar<true>(w.o.hit, w.o.from, w.o.way, w.v.s.width, w.o.share, w.o.moment, w.u, id.x * kFirstStops, kFirstStops, 1.0, its);
+        const float3 sends = sentFar<true>(w.o.hit, w.o.from, w.o.way, w.v.s.width, w.o.share, w.o.moment, w.u, id.x * g.frame->stops, g.frame->stops, 1.0, its);
         Piece s = w.s;
         s.tint = sharedExponent(its.tint), s.normal |= packHalf2(0.0, 1.0 / max(w.o.hit.far + its.past, 1e-4)), s.ray |= sayLeans(its.leans);
         pieces()[id.x] = s;
