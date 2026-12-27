@@ -31,6 +31,7 @@ from comfy import ROOT, Comfy, Graph  # noqa: E402
 from glbs import calmed, eyes_of, normals_of, one_piece, read, sealed, smoothed  # noqa: E402
 
 EVEN = "Cross-polarised photograph: no shine, no highlights, no reflections anywhere, only the plain colours of the surface. Flat, even, shadowless light from all sides, plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."
+TENT = "Photograph of bare metal in a white light tent: an even, soft shine from all sides without one hot spot, every fine ridge, scratch and crystal line of the metal straight, crisp and sharp. Plain light grey background, no cast shadow on the ground, all of it in focus and sharp from front to back."  # polarised, a metal looks like leather
 HOLD = "exactly the same position, outline, pose, size and framing: nothing moves, nothing is added"
 SHEET = (
     "The first picture is a sheet with {n} views of one computer model of {what}, turned a little from view to view. Make each view a real photograph of the same single subject, in exactly the same place "
@@ -206,12 +207,12 @@ def picture(x):
 
 
 class Painter:
-    def __init__(self, comfy, name, words, thing, folder, size, high, soft=4.0):
+    def __init__(self, comfy, name, words, thing, folder, size, high, soft=4.0, metal=False):
         self.comfy, self.name, self.what, self.thing, self.folder, self.high = comfy, name, words, thing, folder, high
         self.under = np.asarray(picture(thing.texture).resize((size, size), Image.BICUBIC)).astype(np.float32)
         self.photo, self.pictures = onto.Layers(thing.points, thing.faces, thing.normals, thing.uv, size), []
         self.now, self.sure = self.under, np.zeros((size, size), np.float32)
-        self.places, self.soft = {}, soft  # pixels of 1024
+        self.places, self.soft, self.light = {}, soft, TENT if metal else EVEN  # pixels of 1024
         self.t0 = time.time()
 
     def say(self, *what):
@@ -225,7 +226,7 @@ class Painter:
         """The first picture whose outline is the mesh's, or the best of `seeds`."""
         found = None
         for seed in range(1, seeds + 1):
-            g, (a, b) = redrawn(text, view, models, mask, seed, f"repaint/{self.name}-{prefix}", wide, high, keep=keep)
+            g, (a, b) = redrawn(text.replace(EVEN, self.light), view, models, mask, seed, f"repaint/{self.name}-{prefix}", wide, high, keep=keep)
             files = self.comfy.run(g)
             new, cut = Image.open(files[a][0]).convert("RGB"), np.asarray(Image.open(files[b][0]).convert("L")) / 255.
             same = judge(new, cut) if judge else agree(cut, there)
@@ -448,7 +449,7 @@ def coloured(photo, colours, there):
     # What is left of a broad soft shine is a pale patch with a rim: there the photograph is brighter beside the model's colours than round about.
     light = np.log((mine @ grey + 12) / (low @ grey + 12))
     round_ = g(light * on, 4 * wide) / (g(on, 4 * wide) + 1e-4)
-    take = np.maximum(take, step(g((light - round_) * on, wide / 2), .03, .1))
+    take = np.maximum(take, step(g((light - round_) * on, wide / 2), .015, .06))
     much = np.clip((low @ grey + 12) / (mine @ grey + 12), .6, 1.7)[..., None]
     return (a - mine) * much * (1 - take[..., None]) + (b - low) * take[..., None], low, mine
 
@@ -477,12 +478,29 @@ def unslipped(all_, step=12, some=4000, most=16):
     return out
 
 
-def relief(texture, points, faces, uv, deep=.0045, broad=.006):
+GRAIN = {"waxy": ((.03, .015), (.009, .03)), "wet": ((.02, .02), (.006, .04)), "satin": ((.006, .05),)}  # by gloss: how wide its dents are, shares of its size, and how steep
+
+
+def noise(p, seed):
+    """Smooth hills and hollows in space, about 1 wide and between -1 and 1: by place and not by where a picture has it, so that no seam shows."""
+    cell = np.floor(p).astype(np.int64)
+    t = (p - cell).astype(np.float32)
+    t, out = t * t * t * (t * (t * 6 - 15) + 10), np.zeros(len(p), np.float32)
+    for c in np.ndindex(2, 2, 2):
+        q = (cell + c).astype(np.uint64)
+        h = q[:, 0] * np.uint64(0x9E3779B97F4A7C15) ^ q[:, 1] * np.uint64(0xC2B2AE3D27D4EB4F) ^ (q[:, 2] + np.uint64(seed)) * np.uint64(0x165667B19E3779F9)
+        h = (h ^ h >> np.uint64(29)) * np.uint64(0xBF58476D1CE4E5B9)
+        out += np.prod([t[:, k] if c[k] else 1 - t[:, k] for k in range(3)], 0) * ((h >> np.uint64(40)).astype(np.float32) / 2 ** 23 - 1)
+    return out
+
+
+def relief(texture, points, faces, uv, deep=.0045, broad=.006, gloss=None):
     """The fine relief that the paint tells of, as a normal map: what is darker than round about lies deeper, a pit, the gap between two barbs. Lengths are shares of the height."""
     from scipy.ndimage import binary_erosion
     from scipy.ndimage import gaussian_filter as g
     size = len(texture)
-    on = onto.texels(uv, faces, size)[0] >= 0
+    who, at = onto.texels(uv, faces, size)
+    on = who >= 0
     a, b, c = (faces[:, k] for k in range(3))
     area = np.linalg.norm(np.cross(points[b] - points[a], points[c] - points[a]), axis=1).sum()
     texel = np.sqrt(area / on.sum())  # how long one is on the thing
@@ -491,6 +509,11 @@ def relief(texture, points, faces, uv, deep=.0045, broad=.006):
     fine = soft(luma, .8) - soft(luma, broad / texel)
     usual = 2.5 * soft(np.sqrt(np.abs(fine)), 8 * broad / texel) ** 2 + 1e-4  # how strong it is round about: a speck alone on a smooth skin is a colour, not a pit
     fine = np.clip(usual * np.tanh(fine / usual), -.15, .15) * deep / texel
+    if gloss in GRAIN:  # what is smooth to the eye is not smooth to a lamp: the edge of its shine breaks up
+        w_ = np.stack([at[on][:, 0], at[on][:, 1], 1 - at[on].sum(1)], 1)
+        p = np.einsum("ij,ijk->ik", w_, points[faces[who[on]]]) / np.ptp(points[np.unique(faces)], axis=0).max()
+        for k, (wide, steep) in enumerate(GRAIN[gloss]):
+            fine[on] += noise(p / wide + 100, k) * steep * wide / .77 * np.ptp(points[np.unique(faces)], axis=0).max() / texel
     inner = binary_erosion(on, iterations=2)
     x, y = (np.where(inner & np.roll(on, 1, k) & np.roll(on, -1, k), (np.roll(fine, -1, k) - np.roll(fine, 1, k)) / 2, 0) for k in (1, 0))
     n = np.stack([-x, y, np.ones_like(x)], -1)  # y upwards in the picture
@@ -521,7 +544,8 @@ def bare(folder, apart, size=4096):
     """The light taken out of every picture, and the colours alone laid on the mesh as the pictures were: texture.png."""
     t0, d = time.time(), np.load(folder / "thing.npz")
     points, faces, uv = d["points"], d["faces"], d["uv"]
-    metal = (folder / "words.json").exists() and json.loads((folder / "words.json").read_text()).get("metal")
+    words = json.loads((folder / "words.json").read_text()) if (folder / "words.json").exists() else {}
+    metal = words.get("metal")
     layers, all_ = onto.Layers(points, faces, d["normals"], uv, size), []
     for p in json.loads((folder / "pictures.json").read_text()):
         camera, new = camera_of(p), Image.open(folder / p["file"]).convert("RGB")
@@ -543,7 +567,7 @@ def bare(folder, apart, size=4096):
         picture(colours).save(folder / p["file"].replace(".png", "-skin.png"))
         layers.add(camera, colours.clip(0, 255), there, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
     texture, sure = layers.texture(np.asarray(Image.open(folder / "first.png")).astype(np.float32))
-    picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png"), relief(texture, points, faces, uv).save(folder / "relief.png")
+    picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png"), relief(texture, points, faces, uv, gloss=words.get("gloss")).save(folder / "relief.png")
     eyes(folder)
     print(f"{folder.name} {time.time() - t0:4.0f} s  the light taken out", flush=True)
 

@@ -9,7 +9,7 @@ import numpy as np
 import palladion as P
 
 
-GLOSS = {"polished": .09, "wet": .2, "satin": .42, "waxy": .36, "dull": .62}  # an author's word, a roughness
+GLOSS = {"polished": .09, "wet": .2, "satin": .42, "waxy": .3, "dull": .62}  # an author's word, a roughness
 SHINES = {"eyes": .06, "nose": .35, "claws": .35}
 
 
@@ -75,7 +75,7 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0004, deep=1.0, rough=
     else:
         look["color"] = P.ImagePaint(f"{name}/{colour}" if deep == 1 else (255 * (pixels(f"{name}/{colour}") / 255.) ** deep).astype(np.uint8))
     c = np.load(folder / "coat.npz") if coat and (folder / "coat.npz").exists() else None
-    relief *= .2 if words.get("metal") else float(np.clip((rough - .1) / .25, 0, 1))  # what is polished has none; a metal shows by nothing else
+    relief *= .8 if words.get("metal") else float(np.clip((rough - .1) / .25, 0, 1))  # what is polished has none; a metal shows by nothing else
     if c is None and relief and (folder / "relief.png").exists():
         look["normal"] = P.ImagePaint(pixels(f"{name}/relief.png") if relief == 1 else (255 * steeper(pixels(f"{name}/relief.png") / 127.5 - 1, relief) + .5).astype(np.uint8))
     form = dict(d if c is None else c)  # the form under a coat is calmer

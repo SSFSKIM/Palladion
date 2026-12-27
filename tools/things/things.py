@@ -85,7 +85,7 @@ def main():
             folder.mkdir(parents=True, exist_ok=True)
             shutil.copy(C.ROOT / f"tmp/th/{n}.png", C.ROOT / "in" / f"{n}-first.png")
             fur = "fur" in w.get("coat", "")
-            p = Painter(card, n, w["is"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0, w.get("gloss"), w["kind"] != "animal"), folder, SIZE, 1024, 4.0 if fur else 1.0)
+            p = Painter(card, n, w["is"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0, w.get("gloss"), w["kind"] != "animal"), folder, SIZE, 1024, 4.0 if fur else 1.0, w.get("metal", False))
             if own(n):
                 p.kept()
             elif painted(n):
