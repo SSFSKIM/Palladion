@@ -104,6 +104,11 @@ s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="
       .shift([X.where(X.time() >= 4.5, 1.0, -1.0), 0, 0]))
 s.timeline = P.Sequential(P.Wait(3.0), P.Wait(3.0))
 '''
+# Its box has no place for a moment between two frames: where the shutter opens it can be drawn, and not at the shutter's second step.
+DIPS = '''
+s.add(P.Mobject(core.Surface(positions=corners - (0, 0, 3), indices=faces, key="dips"))
+      .shift([X.sqrt(X.where(X.abs(X.time() - 30.1 / 60) < .05 / 60, -1.0, 1.0)), 0, 0]))
+'''
 CURVED = '''
 def ripple(u, v):
     return u, v, 0.4 * X.cos(3 * u - 2 * X.time()) + 0.3 * v * X.cos(v)
@@ -521,6 +526,12 @@ def main() -> int:
             p, out = with_room(between, "--shutter-angle", "180")
             hold(p.returncode == 1 and "could ever hold" in p.stderr and "--shutter-steps 1 draws it sharp" in p.stderr and not out.exists(),
                  f"asked for by its angle: refused, with the ways out: {p.stderr.strip()[-300:]}")
+            dips = scene("dips", SOLID + DIPS + RUN)
+            for flags in ((), ("--shutter-angle", "180")):
+                p = run("master", dips, "--preset", "master-1080p", "--size", small, "--sink", "readback", "--no-cache", "--json", "--out", scratch / "dips.mkv", *flags)
+                why = json.loads(p.stdout)["encode"]["blur_refused"] if p.returncode == 0 else p.stderr
+                hold(bool(flags) == (p.returncode != 0) and (flags or "a moment of its blurred frames" in (why or "")),
+                     f"a frame that has no picture at one moment, {' '.join(flags) or 'nothing said'}: {(why or '')[-300:]}")
             if encoder:
                 told, seen = [], []
                 for flags in ((), SHARP):
