@@ -707,14 +707,14 @@ class Face(Acting):
 
     def _middles(self, places) -> dict:
         f = self.form
-        self._shows = {f"{s} eye" for s in places["eyes"]}  # what is seen in this view: the other eye is where it is on the far side
+        self._in_sight = {f"{s} eye" for s in places["eyes"]}  # what is seen in this view: the other eye is where it is on the far side
         out = {f"{s} eye": f.lifted([f.front(p).mean(0)])[0] for s, p in places["eyes"].items()}
         for a, b in (SIDES, SIDES[::-1]):
-            if len(places["eyes"]) == 1 and f"{a} eye" in self._shows:
+            if len(places["eyes"]) == 1 and f"{a} eye" in self._in_sight:
                 out[f"{b} eye"] = out[f"{a} eye"] * (-1, 1, 1)
         if self._mouth_at is not None:
             out["mouth"] = f.lifted([self._mouth_at])[0]
-            self._shows.add("mouth")
+            self._in_sight.add("mouth")
         return out | {"chin": f.lifted(f.front([self._chin]))[0]}
 
     def _others(self, places) -> dict:
@@ -953,7 +953,7 @@ class Face(Acting):
         """What stands out of a head and what lies deep in it, for light: the nose, the eyes' hollows, the cheeks beside the mouth."""
         r, out = float(self.form.radii[0]), np.zeros(len(points))
         parts = [(self.form.centre + at, min(high, NOSE * r), wide) for at, high, wide in self.form.raised]
-        eyes = {n: np.array(self._rest(n)) for n in self._middle if n.endswith("eye") and n in self._shows}
+        eyes = {n: np.array(self._rest(n)) for n in self._middle if n.endswith("eye") and n in self._in_sight}
         mouth, chin = (np.array(self._rest(n if n in self._middle else "chin")) for n in ("mouth", "chin"))
         for n, at in eyes.items():
             parts += [(at, -.10 * r, .20 * r), (at + .62 * (mouth - at) + .30 * (at - mouth) * (1, 0), .07 * r, .24 * r)]

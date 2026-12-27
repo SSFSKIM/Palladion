@@ -127,7 +127,7 @@ class Head(Acting):
             self._next_views, self._met, self._last = _join(seen, self._meets, mirrors)
         # A mouth opens as high in every view as in the one nearest to the front, less by a little from the side, where there is only the chin below it.
         size = lambda s: math.sqrt(abs(np.linalg.det(s.M))) * s.view.features.high  # noqa: E731
-        high = size(min((s for s in seen if "mouth" in s.view._shows), key=lambda s: abs(s.at), default=seen[0]))
+        high = size(min((s for s in seen if "mouth" in s.view._in_sight), key=lambda s: abs(s.at), default=seen[0]))
         self._tall = [high / size(s) * (1 - (LESS * math.sin(s.at) ** 2 if s.view.form.side else 0)) for s in seen]
         super().__init__(key=key, **layer)
         self._shown, self._comes = self._own(Pair()), self._own(ValueTracker(0.0))
@@ -396,7 +396,7 @@ def _meets(seen: tuple) -> np.ndarray:
     out = np.zeros((len(ROUND), len(seen), 2))
     for i, j, half in _neighbours(seen):
         a, b = seen[i], seen[j]
-        both = [n for n in KNOWN[:3] if all(s.own(n) in s.view._shows for s in (a, b))]  # in one order, by which their mean is rounded
+        both = [n for n in KNOWN[:3] if all(s.own(n) in s.view._in_sight for s in (a, b))]  # in one order, by which their mean is rounded
         if 0 < half <= APART / 2 and both:
             whole = np.mean([b.place(n, a.at + half) - a.place(n, a.at + half) for n in both], axis=0) / 2
             for k, s, way in ((i, a, 1), (j, b, -1)):  # nothing where it is seen from its own side, all of it where they change
@@ -451,7 +451,7 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
     lies = {k: {how: _lies(seen[k], how, yaw, _whole(meets, k, yaw)) for how, art in seen[k].view._as.art.items() if art} for k in (i, j)}
     shown = {k: _shown(seen[k].view) for k in (i, j)}
     marks = [tuple(seen[k].place(n, yaw) + _whole(meets, k, yaw) for k in (i, j)) for n in KNOWN
-             if all(s.own(n) in s.known and (not n.endswith("eye") or s.own(n) in s.view._shows) for s in (seen[i], seen[j]))]
+             if all(s.own(n) in s.known and (not n.endswith("eye") or s.own(n) in s.view._in_sight) for s in (seen[i], seen[j]))]
     out: dict = {True: {}, False: {}}
     ears = {i: _far_ear(seen[i], 1), j: _far_ear(seen[j], -1)}
     seen_ = lambda k, what, p: p if ears[k] is None or what != "head" else p.but(ears[k].flat)  # noqa: E731
@@ -532,7 +532,7 @@ def _tip(s: _Seen, painted: Sequence[Painted]) -> np.ndarray | None:
     """The tip of a nose at the edge of the face: what is painted farthest out between the eye and the mouth. Of two eyes the near one counts."""
     view = s.view
     near = SIDES[1] if math.sin(view.form.view[0]) > 0 else SIDES[0]
-    eye = next((n for n in (f"{near} eye", *(f"{side} eye" for side in SIDES)) if n in view._shows), None)
+    eye = next((n for n in (f"{near} eye", *(f"{side} eye" for side in SIDES)) if n in view._in_sight), None)
     if eye is None or "mouth" not in s.known:
         return None
     (_, high), (_, low) = view.form.at([s.known[eye], s.known["mouth"]])

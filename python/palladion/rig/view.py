@@ -81,7 +81,7 @@ class Own:
         # All of a drawing counts or nothing, as all of it goes one way.
         if them := [a for of in drawings.values() if stand is None or not face._is_body(np.concatenate([drawn.points for _, drawn, *_ in of])) for a in of]:
             self.edge = Edge(them, self.form)
-            self._sit(face._shows, edged := self.form.edged(self.edge.deep))
+            self._sit(face._in_sight, edged := self.form.edged(self.edge.deep))
         else:
             edged = self.form.edged(lambda q: np.broadcast_to((1.0, 0.0), (len(q), 2)))
         self.opening = self._opening(face)
