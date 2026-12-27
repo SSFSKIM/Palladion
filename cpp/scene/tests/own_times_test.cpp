@@ -859,6 +859,74 @@ TEST(SceneOwnTimes, WhatAFrameHasOnceIsOfItsOpeningInTheThingsOwnTime) {
   expect_same("opened in their own time", *o.built);
 }
 
+/// Which of a frame's eight moments show what the moment before does not; of a held frame, one moment is described.
+std::array<bool, 8> changing(const Opened& o, std::int64_t frame) {
+  Worker w(o.scene);
+  ir::Diagnostics d;
+  const auto got = w.describe(frame, {8}, d);
+  std::array<bool, 8> out{};
+  EXPECT_TRUE(got && (got->overlay.size() == 8 || got->overlay.size() == 1)) << messages(d);
+  if (!got || got->overlay.size() != 8) return out;
+  const auto drawn = [&](std::size_t k) {
+    std::vector<std::uint8_t> bytes;
+    for (const Draw2* r : got->overlay[k]->draws) {
+      const auto one = draw2_encoding(*r);
+      bytes.insert(bytes.end(), one.begin(), one.end());
+    }
+    return bytes;
+  };
+  for (std::size_t k = 1; k < 8; ++k) out[k] = drawn(k) != drawn(k - 1);
+  return out;
+}
+
+TEST(SceneOwnTimes, AMoveThatStartsOrEndsWhileTheShutterIsOpen) {
+  // A square moves over [3, 7) of its own frames and its time is late by two frames and a half, so it sets off in the middle
+  // of frame 5 and stops in the middle of frame 9.
+  Package s(24);
+  Spans span{s, {}};
+  const auto late = s.group();
+  own_time(s, late, s.b.time() - s.b.constant(2.5 / 24));
+  const auto moves = s.path(late, unit_square());
+  styled(s, moves);
+  s.tween(moves, P::Translation, span(3, 4), constant({0, 0, 0}), constant({3, 0, 0}));
+  const auto alone = opened(s, span, 12);
+  ASSERT_TRUE(alone.scene);
+  expect_same("a move while the shutter is open", *alone.built);
+  EXPECT_EQ(changing(alone, 4), (std::array<bool, 8>{}));
+  EXPECT_EQ(changing(alone, 5), (std::array<bool, 8>{0, 0, 0, 0, 1, 1, 1, 1}));
+  EXPECT_EQ(changing(alone, 7), (std::array<bool, 8>{0, 1, 1, 1, 1, 1, 1, 1}));
+  EXPECT_EQ(changing(alone, 9), (std::array<bool, 8>{0, 1, 1, 1, 1, 0, 0, 0}));
+  EXPECT_EQ(changing(alone, 10), (std::array<bool, 8>{}));
+}
+
+TEST(SceneOwnTimes, AMoveCutByAScenesEdge) {
+  // What moves over [2, 10) is shown over [4, 8), and again at the end: its scene opens and closes while it moves. A worker
+  // that goes from any of the frames to any other has at each what a new one has.
+  Package s(24);
+  Spans span{s, {}};
+  const auto scene = s.group(), n = s.path(scene, unit_square()), other = s.path(0, unit_square());
+  styled(s, n), styled(s, other);
+  s.tween(n, P::Translation, span(2, 8), constant({0, 0, 0}), constant({3, 1, 0}));
+  s.tween(n, P::FillOpacity, span(7, 3), constant({1}), constant({0.2}));
+  s.base(other, P::Angle, expr({s.b.time().id}));
+  for (const auto& [at, on] : {std::pair{0, 0.0}, {4, 1.0}, {8, 0.0}, {11, 1.0}})
+    s.tween(scene, P::Visible, span(at, 0), constant({on}), constant({on}));
+  const auto o = opened(s, span, 14);
+  ASSERT_TRUE(o.scene);
+  expect_same("a move cut by a scene's edge", *o.built);
+  Worker goes(o.scene);
+  ir::Diagnostics d;
+  for (std::int64_t from = 0; from < 14; ++from)
+    for (std::int64_t to = 0; to < 14; ++to)
+      for (const std::uint32_t angle : {360u, 180u}) {
+        ASSERT_TRUE(goes.describe(from, {8, angle}, d)) << messages(d);
+        Worker fresh(o.scene);
+        const auto a = goes.describe(to, {8, angle}, d), b = fresh.describe(to, {8, angle}, d);
+        ASSERT_TRUE(a && b) << messages(d);
+        ASSERT_EQ(a->digest, b->digest) << from << " to " << to << " at " << angle;
+      }
+}
+
 TEST(SceneOwnTimes, AThingStoppedAtAnInstantNeverVaries) {
   Package s(24);
   Spans span{s, {}};
