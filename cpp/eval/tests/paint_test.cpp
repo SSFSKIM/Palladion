@@ -1126,6 +1126,17 @@ TEST(Footage, WhatCannotBeShownIsRefusedByName) {
   with("colour is not specified", [](S::FootageT& f) { f.file->matrix = 2; });
   with("1 to 16384 pixels a side", [](S::FootageT& f) { f.file->width = 20000; });
   with("not in the package's blob table", [](S::FootageT& f) { f.file->blob = 7; });
+  // A cut-out: a matte is a second file of the same shape, and only its brightness counts.
+  const auto matted = [](S::FootageT& f) {
+    f.file->alpha = S::ClipAlpha::Straight;
+    f.file->matte = std::make_unique<S::ClipFileT>(*f.file);
+    f.file->matte->alpha = S::ClipAlpha::None;
+  };
+  EXPECT_EQ(said_of([&](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(s.footage(0, matted))); }), "");
+  with("both are alike", [&](S::FootageT& f) { matted(f), f.file->matte->width = 32; });
+  with("says that it has no alpha", [&](S::FootageT& f) { matted(f), f.file->alpha = S::ClipAlpha::None; });
+  with("a matte of its own", [&](S::FootageT& f) { matted(f), f.file->matte->alpha = S::ClipAlpha::Straight; });
+  with("its matte has no frames", [&](S::FootageT& f) { matted(f), f.file->matte->frames = 0; });
   says("which is no Footage", [](Package& s, std::uint32_t n) { s.paint_with(n, true, s.video_paint(n)); });
   says("an image or a video, one of the two", [](Package& s, std::uint32_t n) {
     const auto image = s.image_paint(image_data(1, 1, {1, 2, 3, 4}));
