@@ -15,10 +15,10 @@ namespace {
 using Words = std::vector<std::uint32_t>;
 using Bytes = std::vector<std::uint8_t>;
 
-Bytes quad(const Words& vertices, const Words& numbers) {
+Bytes quad(const Words& vertices, const Words& numbers, const Words& shares = {}) {
   schema::ShapeMeshT m;
   m.points = 4, m.indices = {0, 1, 2, 2, 3, 0};
-  m.vertices = vertices, m.numbers = numbers;
+  m.vertices = vertices, m.numbers = numbers, m.shares = shares;
   flatbuffers::FlatBufferBuilder b;
   b.Finish(schema::ShapeMesh::Pack(b, &m));
   return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
@@ -33,6 +33,19 @@ TEST(PointOrder, OnlyTheComposedOrderNeedsAnInverse) {
   EXPECT_EQ(order(quad({}, {0, 2, 3, 1})), (Words{0, 3, 1, 2}));
   // Vertices 0, 1, 2, 3 have author numbers 2, 0, 3, 1.
   EXPECT_EQ(order(quad({1, 0, 2, 3}, {0, 2, 3, 1})), (Words{1, 3, 0, 2}));
+}
+
+TEST(PointOrder, UvSeamsDoNotSplitAPosedPointOrItsNormal) {
+  // One point has two UVs but both vertices use the same normal. The last vertex's
+  // index is also the number of points; it cannot double as the missing sentinel.
+  const auto seam = quad({1, 2, 1, 3, 0}, {}, {0, 1, 0, 3, 4});
+  EXPECT_EQ(order(seam), (Words{4, 0, 1, 3}));
+  EXPECT_TRUE(order(quad({0, 1, 2, 3, 0}, {}, {0, 1, 2, 3, 0})).empty());
+  // Even shared normals never merge distinct point identities.
+  EXPECT_EQ(order(quad({0, 2, 1, 3}, {}, {0, 0, 0, 0})), (Words{0, 2, 1, 3}));
+  EXPECT_THROW(order(quad({1, 2, 1, 3, 0}, {}, {0, 1, 2, 3, 4})), std::invalid_argument);
+  EXPECT_THROW(order(quad({1, 2, 1, 3, 3}, {}, {0, 1, 0, 3, 3})), std::invalid_argument);
+  EXPECT_THROW(order(quad({1, 2, 1, 3, 0}, {0, 1, 2, 2}, {0, 1, 0, 3, 3})), std::invalid_argument);
 }
 
 TEST(PointOrder, RefusesAmbiguousOrMissingPointsAtOpen) {

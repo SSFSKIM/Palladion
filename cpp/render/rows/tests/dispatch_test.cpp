@@ -31,7 +31,7 @@ TEST(MadeRows, StepInEachRequestedColumnAndPoseInFieldOrder) {
   for (std::uint32_t i = 0; i != 2; ++i) {
     auto call = std::make_shared<scene::ShaderCall>();
     call->point = schema::ShaderPoint::DataRow;
-    call->point_counts = {3, 5};
+    call->point_counts = {2, 5};  // three posed vertices for two points: one UV seam
     call->values = {41 + i, std::bit_cast<std::uint32_t>(0.5f)};
     call->seed = 13 + i;
     auto& step = made->steps.emplace_back();
@@ -89,7 +89,7 @@ TEST(MadeRows, StepInEachRequestedColumnAndPoseInFieldOrder) {
   auto first = read<package::PointsInput>(table, run.points);
   auto second = read<package::PointsInput>(table, run.points + sizeof(first));
   EXPECT_EQ(first.positions, 0x2000u + 32 + 96);  // three vertices and their values, aligned to 16
-  EXPECT_EQ(first.count, 3u);
+  EXPECT_EQ(first.count, 2u);  // the inverse has one index per point, not per vertex
   EXPECT_EQ(first.stride, 24u);
   EXPECT_EQ(first.engine_of, 0x5000u);
   EXPECT_EQ(first.to_row[3], 6);

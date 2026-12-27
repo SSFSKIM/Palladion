@@ -33,7 +33,7 @@ inline void check(const Drawing& d, Bytes limit) {
         src.layout.step_bytes() > (limit - src.offset) / src.layout.steps || m.points[k].reordered != !src.order.is_zero())
       throw std::invalid_argument("the posed group, steps or numbering do not match Points field " + std::to_string(k));
     for (const auto& s : m.steps)
-      if (s.call->point_counts[k] != src.layout.vertices)
+      if (!s.call->point_counts[k] || s.call->point_counts[k] > src.layout.vertices || s.call->point_counts[k] != m.steps.front().call->point_counts[k])
         throw std::invalid_argument("wrong number of posed vertices for Points field " + std::to_string(k));
   }
   for (std::size_t i = 0; i < l.kept.size(); ++i) {
@@ -70,7 +70,7 @@ struct Arguments {
       const auto& src = d.sources[k];
       package::PointsInput point;
       point.positions = groups[src.group] + src.offset + src.layout.vertices_at(src.layout.steps == 1 ? 0 : step);
-      point.count = src.layout.vertices;
+      point.count = call.point_counts[k];  // the inverse is per author point; UV seams can add posed vertices
       point.stride = shapes::PosedLayout::kVertex;
       if (!src.order.is_zero()) point.engine_of = pins[frame.orders.at(src.order)];
       std::ranges::copy(at.maps[k].to_row, point.to_row);
