@@ -44,7 +44,7 @@ namespace testkit = palladion::gpu::testkit;
 ::testing::AssertionResult validated(const gpu::Device& d) {
   if (!graphCheckOptions().validation)
     return ::testing::AssertionFailure() << "graph-check's cases run under validation, and this process asks for none "
-                                            "(PALLADION_GPU_NO_VALIDATION or PALLADION_GPU_API_VALIDATION_ONLY is set)";
+                                            "(PALLADION_GPU_NO_VALIDATION is set, or on Metal PALLADION_GPU_API_VALIDATION_ONLY)";
   const gpu::ValidationState v = d.validationState();
   if (!v.api) return ::testing::AssertionFailure() << "the " << testkit::executor() << " device reports no API validation ("
                                                    << v.detail << ")";
