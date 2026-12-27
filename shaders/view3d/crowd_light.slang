@@ -86,9 +86,10 @@ void crowdLight(uint3 id : SV_DispatchThreadID) {
             const Leaf l = { lerp(a.corner, b.corner, f), lerp(a.across, b.across, f), lerp(a.up, b.up, f) };
             float3 one, more;
             lightOf(l, look, colour, thing, comes, one, more);
-            const float late = same ? f : areaOf(l) * areaOf(a) >= 0.0 ? 0.0 : 1.0;
-            by[k] += (1.0 - late) * one, beside[k] += (1.0 - late) * more, weight[k] += 1.0 - late;
-            by[next] += late * one, beside[next] += late * more, weight[next] += late;
+            // By how large it is in the picture then: what flashes up as it is seen from its edge is a thin line.
+            const float mine = areaOf(l), late = same ? f : mine * areaOf(a) >= 0.0 ? 0.0 : 1.0, large = abs(mine) + 1e-12;
+            by[k] += (1.0 - late) * large * one, beside[k] += (1.0 - late) * large * more, weight[k] += (1.0 - late) * large;
+            by[next] += late * large * one, beside[next] += late * large * more, weight[next] += late * large;
         }
     }
     for (uint k = 0; k < head.poses; ++k) {

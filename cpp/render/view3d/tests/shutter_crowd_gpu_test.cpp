@@ -198,32 +198,35 @@ TEST_P(CopiesOverAShutter, AreThePictureOfManySteps) {
     ASSERT_TRUE(pl_) << why;
   }
   const bool still = !c.shot.moves;
-  std::vector<std::uint8_t> bare, eight, one;
+  std::vector<std::uint8_t> bare, eight, eight_bare, one;
   std::vector<float> exact, exact_bare;
   ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, true, one));
   ASSERT_NO_FATAL_FAILURE(draw(c, How::OneView, 8, false, bare));
   ASSERT_NO_FATAL_FAILURE(truth(c, true, exact));
   ASSERT_NO_FATAL_FAILURE(truth(c, false, exact_bare));
   ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, true, eight));
+  ASSERT_NO_FATAL_FAILURE(draw(c, How::Steps, still ? 1 : 8, false, eight_bare));
   const std::string name = c.name;
   keep(name + "-one", c.shot, one), keep(name + "-exact", c.shot, exact), keep(name + "-eight", c.shot, eight), keep(name + "-bare", c.shot, bare), keep(name + "-exact_bare", c.shot, exact_bare);
-  const Off mine = off(one, exact), room = off(bare, exact_bare), today = off(eight, exact), changed = off(exact, exact_bare);
+  const Off mine = off(one, exact), room = off(bare, exact_bare), today = off(eight, exact), room_today = off(eight_bare, exact_bare), changed = off(exact, exact_bare);
   // Where the view without copies is what it should be, all of the rest is theirs.
   const Off own = off(one, exact, &bare, &exact_bare), its = off(eight, exact, &bare, &exact_bare);
-  std::printf("%-22s one view %.2f, at most %.0f; without copies %.2f, at most %.0f; eight steps %.2f, at most %.0f; where the view is right, %.0f%%: %.2f, at most %.0f, and eight steps %.2f, at most %.0f; the copies change %.1f\n", c.name, mine.mean, mine.worst, room.mean, room.worst, today.mean,
-              today.worst, 100 * own.share, own.mean, own.worst, its.mean, its.worst, changed.mean);
+  // The limit is the eight steps' own error in the same case, over the whole frame, and what the view is off by more than they are without
+  // any copies: its faults have tests of their own (shutter_gpu_test.cpp). Under half a code it is mostly how the picture was rounded: a
+  // right one is .29 off by that, and the eight steps less, for they are rounded as the reference's own steps are.
+  const double view = std::max(room.mean * room.mean - room_today.mean * room_today.mean, 0.), limit = std::sqrt(std::max(today.mean * today.mean, .25) + view);
+  std::printf("%-22s one view %.2f of %.2f allowed, at most %.0f; without copies %.2f, at most %.0f; eight steps %.2f, at most %.0f, without copies %.2f; where the view is right, %.0f%%: %.2f, at most %.0f, and eight steps %.2f, at most %.0f; the copies change %.1f\n",
+              c.name, mine.mean, limit, mine.worst, room.mean, room.worst, today.mean, today.worst, room_today.mean, 100 * own.share, own.mean, own.worst, its.mean, its.worst, changed.mean);
   EXPECT_GT(changed.mean, 5) << "the copies are hardly seen";
-  // The limit is the eight steps' own error in the same case, over the whole frame. The mask passes nothing: it says where to look.
-  // Under half a code it is mostly how the picture was rounded: a right one is .29 off by that, and the eight steps less, for they are
-  // rounded as the reference's own steps are.
-  EXPECT_LE(mine.mean, std::max(today.mean, .5)) << (own.mean <= its.mean ? "the excess is the view's: where that is right without copies, they are nearer than eight steps" : "the excess is the copies' own");
+  EXPECT_LE(mine.mean, limit);
+  EXPECT_LE(own.mean, std::max(its.mean, 1.)) << "where the view is right without copies; a code more or less isn't seen";
 }
 
 Shot still(Shot s = {}) { return s.moves = false, s; }
 Shot lit(Shot s = {}) { return s.shown = false, s.light = true, s; }
 Shot cards(Shot s = {}) { return s.opaque = true, s; }
 INSTANTIATE_TEST_SUITE_P(Cards, CopiesOverAShutter,
-                         ::testing::Values(Case{"few", cards({.rows = 200}), {}}, Case{"dense", cards({.rows = 2000, .large = .25}), {}}, Case{"turning", cards({.rows = 600, .spin = 3, .shown = false, .light = true, .matte = true}), {}},
+                         ::testing::Values(Case{"few", cards({.rows = 200}), {}}, Case{"dense", cards({.rows = 2000, .large = .25}), {}}, Case{"turning", cards({.rows = 600, .spin = 3, .shown = false, .light = true, .matte = true}), {}}, Case{"tumbling", cards({.rows = 600, .spin = 1, .shown = false, .light = true, .matte = true}), {}},
                                            Case{"wall", cards({.rows = 2000, .large = .1, .shift = .3, .from = 8, .wall = true}), {.way = 0}}, Case{"wall_slow", cards({.rows = 2000, .large = .1, .shift = .02, .from = 8, .wall = true}), {.way = 0}},
                                            Case{"small", cards({.rows = 4000, .large = .03}), {}}, Case{"large", cards({.rows = 60, .large = 1}), {}}, Case{"cards_glass", cards({.rows = 400}), {.glass = true}},
                                            Case{"mixed", {.rows = 200, .light = true, .mixed = true, .matte = true}, {}}, Case{"mixed_glass", {.rows = 200, .light = true, .mixed = true, .matte = true}, {.glass = true}}),

@@ -33,7 +33,7 @@ static const uint kBoth = 4u;      // some of the frame's copies are light and s
 static const uint kParted = 8u;    // something among them lets others through
 static const uint kFlagDisplay = 2u;  // of a look: shown as it is
 
-static const uint kMomentOf[8] = { 0u, 2u, 1u, 3u, 2u, 0u, 3u, 1u };  // of a half's four, by the places in the first half and in the second
+static const uint kMomentOf[4] = { 0u, 2u, 1u, 3u };  // of a half's four, by the places: each place looks at even distances of time
 uint2 tileAt(uint sample) { return uint2(sample & 3u, sample >> 2); }
 
 struct Varying {
@@ -51,7 +51,7 @@ Varying vsCards(uint vertex : SV_VertexID, uint sample : SV_InstanceID) {
     const uint i = crowdFound(head)->fine + crowdFound(head)->coarse + vertex / 6, c = vertex % 6, e = c < 3 ? c : c == 3 ? 2 : c == 4 ? 1 : 3;
     float* words = gDraw.copies + i * crowdStride(head->poses) + 9 * head->poses;
     const Leaf from = leafAt(gDraw.copies, head->poses, i, gDraw.slice), to = leafAt(gDraw.copies, head->poses, i, gDraw.slice + 1);
-    const float t = 0.5 * (float(sample >> 2) + (float(kMomentOf[sample]) + 0.5) / 4.0);  // of the slice
+    const float t = 0.5 * (float(sample >> 2) + (float(kMomentOf[sample & 3u]) + 0.5) / 4.0);  // of the slice
     const Leaf now = { lerp(from.corner, to.corner, t), lerp(from.across, to.across, t), lerp(from.up, to.up, t) };
     Varying o;
     o.uv = float2((e & 1) != 0 ? 1.0 : 0.0, (e & 2) != 0 ? 1.0 : 0.0);
