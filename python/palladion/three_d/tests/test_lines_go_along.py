@@ -174,6 +174,7 @@ def test_a_group_of_both_is_as_large_as_the_thing_and_stands_beside_others(ink, 
             s.play(both.animate.shift(P.RIGHT))
         with pytest.raises(TypeError, match="Only the frame knows"):
             both[0].get_center()
+        s.to_wire()
 
 
 def test_an_owner_of_both_carries_them_once(ink, tmp_path):
@@ -232,6 +233,21 @@ def test_a_thing_that_is_not_in_the_scene_is_refused_and_not_shown(ink):
     s.wait(1)
     with pytest.raises(ValueError, match="not in the scene"):
         s.to_wire()
+
+
+def test_lines_that_are_made_and_copied_later_in_the_film(ink, actor, tmp_path):
+    s, a = P.Scene(fps=10), actor()
+    s.add(a)
+    s.play(a.animate.shift(P.UP))
+    both = P.Group(a, ink(a))
+    s.add(both)
+    both.shift(P.RIGHT)
+    other = both.copy()
+    s.add(other)
+    s.play(P.Rotate(other, 1, about_point=P.ORIGIN), a.animate.shift(P.LEFT))
+    film = Film(s, tmp_path)
+    one, two = (film.goes_along(k) for k in range(2))
+    assert np.allclose(one[10], two[10]) and not np.allclose(one[-1], two[-1])
 
 
 def test_what_holds_the_thing_may_come_later_and_have_time_of_its_own(ink, tmp_path):
