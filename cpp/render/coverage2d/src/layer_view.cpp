@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "layer_stack.h"
+#include "layer_words.h"
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/strips.h"
@@ -96,6 +97,59 @@ Cells drawn_cells(const CellsJob& job, const CpuResources& resources, SoftStore&
   return out;
 }
 
+namespace {
+using Bytes = std::array<int32_t, 4>;
+Bytes unpacked(uint32_t c) { return {int32_t(c & 255), int32_t(c >> 8 & 255), int32_t(c >> 16 & 255), int32_t(c >> 24)}; }
+uint32_t block_cell(uint32_t block, uint32_t k) {  // of its sixteen, its place in the tile
+  return std::min<uint32_t>(4 * (block / LAYER_BLOCKS) + k / 4, LAYER_PITCH - 1) * LAYER_PITCH + std::min<uint32_t>(4 * (block % LAYER_BLOCKS) + k % 4, LAYER_PITCH - 1);
+}
+// A block's cells by two of them, as coverage2d_pack.slang's `paired`, in its operations and their order.
+bool paired(uint32_t block, std::span<const uint32_t> all, const std::array<uint16_t, 4>& span, std::array<uint32_t, 4>& words) {
+  using Four = std::array<float, 4>;
+  constexpr float kDown = 1.f / 16777216.f;
+  const auto along = [](const Four& a, const Four& b) { return ((a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]) + a[3] * b[3]; };
+  std::array<uint32_t, 16> cells;
+  std::array<Four, 16> d;
+  Bytes mean{};
+  for (uint32_t k = 0; k < 16; ++k) {
+    cells[k] = all[block_cell(block, k)];
+    for (size_t c = 0; c < 4; ++c) mean[c] += unpacked(cells[k])[c] * span[c];
+  }
+  std::array<Four, 4> m{};
+  for (size_t k = 0; k < 16; ++k) {
+    for (size_t c = 0; c < 4; ++c) d[k][c] = float(unpacked(cells[k])[c] * span[c] - (mean[c] >> 4)) * kDown;
+    for (size_t c = 0; c < 4; ++c) for (size_t e = 0; e < 4; ++e) m[c][e] += d[k][c] * d[k][e];
+  }
+  size_t of = 0;
+  for (size_t c = 1; c < 4; ++c) if (m[c][c] > m[of][of]) of = c;
+  const Four axis{along(m[0], m[of]), along(m[1], m[of]), along(m[2], m[of]), along(m[3], m[of])};
+  size_t lo = 0, hi = 0;
+  float low = along(d[0], axis), high = low;
+  for (size_t k = 1; k < 16; ++k) {
+    const float p = along(d[k], axis);
+    if (p < low) low = p, lo = k;
+    if (p > high) high = p, hi = k;
+  }
+  const uint32_t first = std::max(cells[lo], cells[hi]), last = std::min(cells[lo], cells[hi]);
+  const auto off = [&](uint32_t c) {
+    Four out;
+    for (size_t i = 0; i < 4; ++i) out[i] = float((unpacked(c)[i] - unpacked(first)[i]) * span[i]) * kDown;
+    return out;
+  };
+  const Four way = off(last);
+  const float per = first == last ? 0.f : over(along(way, way));
+  words = {first, last, 0, 0};
+  bool on = true;
+  for (uint32_t k = 0; k < 16; ++k) {
+    const auto at = uint32_t(std::clamp(along(off(cells[k]), way) * per, 0.f, 1.f) * 15.f + .5f);
+    words[2 + k / 8] |= at << (4 * (k % 8));
+    const Bytes got = unpacked(layer_between(first, last, at + (at >> 3))), its = unpacked(cells[k]);
+    for (size_t i = 0; i < 4; ++i) on &= std::abs(got[i] - its[i]) * span[i] <= LAYER_PAIR_OFF * 255;
+  }
+  return on;
+}
+}  // namespace
+
 LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
   constexpr int B = LAYER_BORDER, P = LAYER_PITCH, T = LAYER_TILE;
   if (!cells.colour || cells.width != T * at.drawn_across || cells.height != T * at.drawn_down) throw std::invalid_argument("coverage2d: another part's cells");
@@ -150,7 +204,8 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
       return true;
     };
     const uint32_t kind = std::ranges::all_of(span, [](uint16_t s) { return s <= LAYER_NEAR; }) ? LAYER_ONE : smooth() ? LAYER_EIGHTH : LAYER_FULL;
-    out[t] = kind | (least[3] == 0xffff ? LAYER_OPAQUE : 0) | uint32_t(out.size()) << 4;
+    const uint32_t says = (least[3] == 0xffff ? LAYER_OPAQUE : 0) | uint32_t(out.size()) << 4;
+    out[t] = kind | says;
     if (kind == LAYER_ONE) put(inside(8, 8));
     else if (kind == LAYER_EIGHTH) {
       for (const auto& n : nine) {
@@ -165,10 +220,21 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
         span[i] = uint16_t((65535u + steps / 2) / steps);
       }
       put(least), put(span);
+      std::vector<uint32_t> steps;
       for (const auto& c : own) {
         uint32_t w = 0;
         for (size_t i = 0; i < 4; ++i) w |= (uint32_t(c[i] - least[i]) * 510 + span[i]) / (2u * span[i]) << (8 * i);
-        out.push_back(w);
+        steps.push_back(w);
+      }
+      std::array<std::array<uint32_t, 4>, LAYER_BLOCKS * LAYER_BLOCKS> blocks;
+      std::vector<uint32_t> off;  // the blocks that keep their cells
+      for (uint32_t b = 0; b < blocks.size(); ++b)
+        if (!paired(b, steps, span, blocks[b])) blocks[b] = {0, LAYER_PAIRS_WORDS - 4 + LAYER_CELLS_WORDS * uint32_t(off.size()), 0, 0}, off.push_back(b);
+      if (off.size() > LAYER_MOST_CELLS) out.insert(out.end(), steps.begin(), steps.end());
+      else {
+        out[t] = LAYER_PAIRS | says;
+        for (const auto& b : blocks) out.insert(out.end(), b.begin(), b.end());
+        for (const uint32_t b : off) for (uint32_t k = 0; k < LAYER_CELLS_WORDS; ++k) out.push_back(steps[block_cell(b, k)]);
       }
     }
     while (out.size() % 4) out.push_back(0);
@@ -345,7 +411,7 @@ std::shared_ptr<const LayerWords> window_words(const LayerWords& all, const Laye
       if (kind == LAYER_EMPTY) continue;
       (*out)[y * window.across + x] = (word & 15) | uint32_t(out->size()) << 4;
       const auto from = all.begin() + (word >> 4);
-      out->insert(out->end(), from, from + (kind == LAYER_ONE ? LAYER_ONE_WORDS : kind == LAYER_EIGHTH ? LAYER_EIGHTH_WORDS : LAYER_FULL_WORDS));
+      out->insert(out->end(), from, from + layer_tile_words(word, &*from));
     }
   return out;
 }

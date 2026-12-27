@@ -14,18 +14,19 @@ float4 cardWeights(float t) {
 // or with BETWEEN, for a card that has moved since it was drawn, those round the place.
 float4 cardCells<let BETWEEN : bool>(LayerSpot spot) {
     if (spot.word == 0u) return float4(0);
-    if ((spot.word & 7u) != LAYER_FULL || asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]) > 1.2) return layerIn<true>(spot.place, spot.word, spot.words, spot.q);
+    if (!layerFine(spot.word) || asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]) > 1.2) return layerIn<true>(spot.place, spot.word, spot.words, spot.q);
     const uint4 ends = ((uint4*)spot.words)[0];
     const uint2 own = uint2(spot.q) + uint(LAYER_BORDER);
-    float4 bytes = layerBytes(spot.words[4u + own.y * uint(LAYER_PITCH) + own.x]);
+    float4 bytes = layerBytes(layerCell(spot.word, spot.words + 4, own.x, own.y));
     const float2 at = spot.q - 0.5, base = floor(at), t = at - base;
     if (BETWEEN && any(t != 0.0)) {
         const uint2 from = uint2(int2(base) + LAYER_BORDER);
         const float4 x = cardWeights(t.x), y = cardWeights(t.y);
         bytes = float4(0);
         [ForceUnroll] for (uint b = 0; b < 4; ++b) {
-            uint* row = spot.words + (4u + (from.y + b - 1u) * uint(LAYER_PITCH) + from.x - 1u);
-            bytes += y[b] * (x.x * layerBytes(row[0]) + x.y * layerBytes(row[1]) + x.z * layerBytes(row[2]) + x.w * layerBytes(row[3]));
+            float4 row[4];
+            [ForceUnroll] for (uint a = 0; a < 4; ++a) row[a] = layerBytes(layerCell(spot.word, spot.words + 4, from.x + a - 1u, from.y + b - 1u));
+            bytes += y[b] * (x.x * row[0] + x.y * row[1] + x.z * row[2] + x.w * row[3]);
         }
     }
     const float4 v = (layerWide(ends.xy) + bytes * layerWide(ends.zw) * (1.0f / 255.0f)) * (1.0f / 65535.0f);
@@ -33,19 +34,20 @@ float4 cardCells<let BETWEEN : bool>(LayerSpot spot) {
 }
 // The same from linear reads of the cells instead of their exact mean over the pixel: a few 255ths off where lines are
 // thin, which a mean of several moments hides.
-float4 cardBetween4(uint* cells, float2 q) {
+float4 cardBetween4(uint word, uint* cells, float2 q) {
     const float2 at = q - 0.5, base = floor(at), t = at - base;
-    uint* row = cells + (uint(int(base.y) + LAYER_BORDER) * uint(LAYER_PITCH) + uint(int(base.x) + LAYER_BORDER));
-    return lerp(lerp(layerBytes(row[0]), layerBytes(row[1]), t.x), lerp(layerBytes(row[LAYER_PITCH]), layerBytes(row[LAYER_PITCH + 1]), t.x), t.y);
+    const uint2 from = uint2(int2(base) + LAYER_BORDER);
+    return lerp(lerp(layerBytes(layerCell(word, cells, from.x, from.y)), layerBytes(layerCell(word, cells, from.x + 1u, from.y)), t.x),
+                lerp(layerBytes(layerCell(word, cells, from.x, from.y + 1u)), layerBytes(layerCell(word, cells, from.x + 1u, from.y + 1u)), t.x), t.y);
 }
 // `exact`: that mean all the same.
 float4 cardCellsNear(LayerSpot spot, bool exact) {
     const float wide = asfloat(spot.place[LAYER_WIDE / 4][LAYER_WIDE % 4]), h = 0.25 * wide;
-    if (exact || (spot.word & 7u) != LAYER_FULL || wide < 1.2) return cardCells<true>(spot);
+    if (exact || !layerFine(spot.word) || wide < 1.2) return cardCells<true>(spot);
     const uint4 ends = ((uint4*)spot.words)[0];
     uint* cells = spot.words + 4;
-    const float4 b = 0.25 * (cardBetween4(cells, spot.q + float2(-h, -h)) + cardBetween4(cells, spot.q + float2(h, -h)) +
-                             cardBetween4(cells, spot.q + float2(-h, h)) + cardBetween4(cells, spot.q + float2(h, h)));
+    const float4 b = 0.25 * (cardBetween4(spot.word, cells, spot.q + float2(-h, -h)) + cardBetween4(spot.word, cells, spot.q + float2(h, -h)) +
+                             cardBetween4(spot.word, cells, spot.q + float2(-h, h)) + cardBetween4(spot.word, cells, spot.q + float2(h, h)));
     return clamp((layerWide(ends.xy) + b * layerWide(ends.zw) * (1.0f / 255.0f)) * (1.0f / 65535.0f), float4(0.0), float4(1.0));
 }
 // What the card shows at a pixel: display-linear light times alpha. What a colour has beyond its alpha is light that was

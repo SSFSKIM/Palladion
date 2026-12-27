@@ -56,7 +56,7 @@ U layer_slot(LayerSlot s, bool folds) { return (folds ? kOwn : U(Cover)) + s; }
 using PackLayout = bin::shaders::push::coverage2d_pack::g;
 struct PackPush {
   uint64_t pixels, tiles, out, report, front;
-  U drawn_across, drawn_down, across, down, skip_x, skip_y, first, pad = 0;
+  U drawn_across, drawn_down, across, down, skip_x, skip_y, first, pairs = 0;
   uint64_t strips = 0, all_pixels = 0, all_tiles = 0;
 };
 static_assert(sizeof(PackPush) == PackLayout::size && offsetof(PackPush, first) == PackLayout::offset::first);
@@ -740,7 +740,7 @@ void record_pack(RecordContext& c, const std::vector<Drawing>& all) {
     const auto slot = [&](LayerSlot s) { return d.at[layer_slot(s, d.upload.folds)]; };
     PackPush p{e->address(c.uses[0][0]) + slot(LayerPixels), e->address(c.uses[1][0]) + slot(LayerTiles), e->address(c.uses[2][0]) + d.out,
                      e->address(c.uses[3][0]) + slot(PackReport), e->address(c.uses[4][0]) + d.at[Report],
-                     at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first()};
+                     at.drawn_across, at.drawn_down, at.across, at.down, at.skip_x, at.skip_y, at.first(), U(!cards)};
     e->bump({c.uses[3][0], slot(PackReport), U(d.words), LAYER_FULL_WORDS});
     if (cards && d.plane) p.strips = e->address(c.uses[5][0]) + d.at[Constants] + 4 * kConstantWords, p.all_pixels = e->address(c.uses[0][0]), p.all_tiles = e->address(c.uses[1][0]);
     e->dispatch(c.pipelines[d.upload.folds ? U(PackLayer) : U(p.strips ? CardStrips : CardPack)], &p, sizeof p, at.across, at.down);

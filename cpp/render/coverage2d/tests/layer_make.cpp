@@ -221,14 +221,14 @@ struct Off {
   uint64_t n = 0;
 };
 // A made part against the CPU's cells: every cell that its tiles say something of, borders too. Of 255.
-void compare(const std::vector<uint32_t>& words, const LayerPlace& at, const Cells& cells, Off& off, std::array<uint64_t, 4>& kinds, uint64_t& used, uint64_t& opaque) {
+void compare(const std::vector<uint32_t>& words, const LayerPlace& at, const Cells& cells, Off& off, std::array<uint64_t, 5>& kinds, uint64_t& used, uint64_t& opaque) {
   int shown = 0;
   std::fprintf(stderr, "%u x %u tiles at %d %d, %u x %u drawn\n", at.across, at.down, at.x, at.y, at.drawn_across, at.drawn_down);
   for (uint32_t t = 0; t < at.tiles(); t += shown ? 997 : 1) {
     const uint32_t w = words.at(t), kind = w & 7, *v = words.data() + (w >> 4);
-    if (kind > LAYER_FULL || (kind && (w >> 4) < at.first())) throw std::runtime_error("a tile's word says nothing known");
+    if (kind > LAYER_PAIRS || (kind && (w >> 4) < at.first())) throw std::runtime_error("a tile's word says nothing known");
     ++kinds.at(kind), opaque += (w & LAYER_OPAQUE) != 0;
-    const uint32_t takes = kind == LAYER_FULL ? LAYER_FULL_WORDS : kind == LAYER_EIGHTH ? LAYER_EIGHTH_WORDS : kind == LAYER_ONE ? LAYER_ONE_WORDS : 0;
+    const uint32_t takes = layer_tile_words(w, v);
     if ((w >> 4) + takes > words.size()) throw std::runtime_error("a tile past the layer's end");
     used += takes;
     const auto wide = [](const uint32_t* p, int i) { return float(p[i / 2] >> (16 * (i & 1)) & 0xffff); };
@@ -243,8 +243,8 @@ void compare(const std::vector<uint32_t>& words, const LayerPlace& at, const Cel
             const auto of = [](float x) { return std::array{.5f * (x - 1) * (x - 2), x * (2 - x), .5f * x * (x - 1)}; };
             const auto wx = of(float(x) / 8), wy = of(float(y) / 8);
             for (size_t b = 0; b < 3; ++b) for (size_t a = 0; a < 3; ++a) got += wx[a] * wy[b] * wide(v + 2 * (3 * b + a), i);
-          } else if (kind == LAYER_FULL)
-            got = wide(v, i) + wide(v + 2, i) * float(v[4 + (y + LAYER_BORDER) * LAYER_PITCH + x + LAYER_BORDER] >> (8 * i) & 255) / 255;
+          } else if (kind >= LAYER_FULL)
+            got = wide(v, i) + wide(v + 2, i) * float(layer_cell(w, v, uint32_t(x + LAYER_BORDER), uint32_t(y + LAYER_BORDER)) >> (8 * i) & 255) / 255;
           const double d = std::fabs(got - (in ? float(cells.at(uint32_t(cx), uint32_t(cy), uint32_t(i))) : 0.f)) / 257;
           if (d > 8 && ++shown < 12) std::fprintf(stderr, "tile %u (%u, %u) kind %u cell %d %d channel %d: %.1f for %.1f\n", t, t % at.across, t / at.across, w & 15, x, y, i, double(got) / 257, in ? double(cells.at(uint32_t(cx), uint32_t(cy), uint32_t(i))) / 257 : 0.);
           off.sum += d, off.most = std::max(off.most, d), ++off.n;
@@ -276,7 +276,7 @@ int main(int argc, char** argv) try {
     std::vector<LayerName> names;
     for (const auto& [x, y] : layer_parts(*box, cells)) names.push_back({content->hash, cells, x, y});
     Off off;
-    std::array<uint64_t, 4> kinds{};
+    std::array<uint64_t, 5> kinds{};
     int again = 0;
     uint64_t used = 0, opaque = 0, tiles = 0, given = 0;
     double ms = 0, host = 0;
@@ -306,7 +306,7 @@ int main(int argc, char** argv) try {
       ms += least, tiles += in->facts->place.tiles(), given += std::min<uint64_t>(in->facts->most_words, std::max<uint64_t>(in->facts->words, demand));
     }
     std::printf("%-14s %5zu %7llu %6llu %6llu %7llu %6llu %6llu %5.1f %5.2f %5d | %7.4f %6.3f | %6.2f %6.1f\n", l.name.c_str(), names.size(), (unsigned long long)tiles,
-                (unsigned long long)kinds[0], (unsigned long long)kinds[1], (unsigned long long)kinds[2], (unsigned long long)kinds[3], (unsigned long long)opaque,
+                (unsigned long long)kinds[0], (unsigned long long)kinds[1], (unsigned long long)kinds[2], (unsigned long long)(kinds[3] + kinds[4]), (unsigned long long)opaque,
                 4e-6 * double(used + tiles), double(given) / double(std::max<uint64_t>(used, 1)), again, off.sum / double(off.n), off.most, ms, host);
     std::fflush(stdout);
     sum += ms, bytes += 4e-6 * double(used + tiles), room += 4e-6 * double(given + tiles);

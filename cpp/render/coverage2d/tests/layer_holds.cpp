@@ -124,8 +124,8 @@ int main(int argc, char** argv) try {
       for (uint32_t t = 0; t < tiles; ++t) ++kinds[(*words)[t] & 7];
       std::lock_guard lock(mutex);
       need += facts->words, most += facts->most_words, held += took, shares.push_back(double(took) / std::max(facts->words, 1u));
-      std::printf("%d %s %.4g %d %d tiles %u none %u one %u eighth %u full %u need %u most %u hold %u\n", f, n.content.hex().substr(0, 6).c_str(), n.cells[0], n.x, n.y, tiles,
-                  kinds[LAYER_EMPTY], kinds[LAYER_ONE], kinds[LAYER_EIGHTH], kinds[LAYER_FULL], facts->words, facts->most_words, took);
+      std::printf("%d %s %.4g %d %d tiles %u none %u one %u eighth %u full %u pairs %u need %u most %u hold %u\n", f, n.content.hex().substr(0, 6).c_str(), n.cells[0], n.x, n.y, tiles,
+                  kinds[LAYER_EMPTY], kinds[LAYER_ONE], kinds[LAYER_EIGHTH], kinds[LAYER_FULL], kinds[LAYER_PAIRS], facts->words, facts->most_words, took);
     });
   }
   std::ranges::sort(shares);

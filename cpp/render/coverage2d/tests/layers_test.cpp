@@ -318,6 +318,45 @@ TEST(Layers, ATileKeepsTheColoursOfAnAuthor) {
   }
 }
 
+// Where a tile's cells lie between two of their block's they are kept as that: the two as they are, the others within
+// three 255ths. A block where they don't, as about a corner of three colours, keeps each.
+TEST(Layers, ATileOfFewColoursIsKeptByPairs) {
+  constexpr uint32_t T = LAYER_TILE, W = 3 * T;
+  LayerPlace at;
+  at.across = at.down = at.skip_x = at.skip_y = 1, at.drawn_across = at.drawn_down = 3;
+  const std::array<std::array<int, 4>, 3> colours{{{12, 200, 90, 255}, {230, 41, 17, 255}, {60, 60, 220, 255}}};
+  for (const bool corner : {false, true}) {
+    // The edge leans; past it, from the row 24 on, the third colour.
+    const auto value = [&](uint32_t x, uint32_t y, uint32_t k) {
+      const double in = std::clamp(double(x) - 20.3 - .37 * double(y - T) + .5, 0., 1.);
+      const auto& past = colours[corner && y >= 24 ? 2 : 1];
+      return colours[0][k] + in * (past[k] - colours[0][k]);
+    };
+    Cells cells;
+    cells.width = cells.height = W, cells.colour = true;
+    cells.words.resize(size_t(cells.pitch()) * W);
+    for (uint32_t y = 0; y < W; ++y)
+      for (uint32_t x = 0; x < W; ++x)
+        for (uint32_t k = 0; k < 4; ++k) cells.words[size_t(y) * cells.pitch() + 2 * x + k / 2] |= uint32_t(value(x, y, k) * 257 + .5) << (16 * (k % 2));
+    const LayerWords words = pack_layer(cells, at);
+    ASSERT_EQ(words.at(0) & 7, uint32_t(LAYER_PAIRS));
+    const uint32_t* const v = words.data() + (words[0] >> 4);
+    const uint32_t takes = layer_tile_words(words[0], v);
+    EXPECT_EQ(words.size(), (words[0] >> 4) + takes);
+    if (corner) EXPECT_GT(takes, uint32_t(LAYER_PAIRS_WORDS));
+    else EXPECT_EQ(takes, uint32_t(LAYER_PAIRS_WORDS));
+    EXPECT_LT(takes, uint32_t(LAYER_FULL_WORDS) / 2);
+    for (uint32_t y = 0; y < LAYER_PITCH; ++y)
+      for (uint32_t x = 0; x < LAYER_PITCH; ++x)
+        for (uint32_t k = 0; k < 4; ++k) {
+          const auto wide = [&](uint32_t from) { return double(v[from + k / 2] >> (16 * (k % 2)) & 0xffff); };
+          const double got = (wide(0) + wide(2) * (layer_cell(words[0], v, x, y) >> (8 * k) & 255) / 255) / 257;
+          const double want = value(T + x - LAYER_BORDER, T + y - LAYER_BORDER, k);
+          ASSERT_NEAR(got, want, want == std::floor(want) ? .08 : 3.6) << corner << ' ' << x << ' ' << y << ' ' << k;
+        }
+  }
+}
+
 TEST(Layers, OnlyWhatTheFrameSeesIsNamed) {
   KeptScenes make(9);
   const auto c = make.content(60, 3, true, false);

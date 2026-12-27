@@ -39,7 +39,7 @@ float4 sheetCell(uint word, uint* w, uint2 in) {
     } else {
         const uint4 ends = ((uint4*)w)[0];
         const uint2 at = in + uint(LAYER_BORDER);
-        v = layerWide(ends.xy) + layerBytes(w[4u + at.y * uint(LAYER_PITCH) + at.x]) * layerWide(ends.zw) * (1.0f / 255.0f);
+        v = layerWide(ends.xy) + layerBytes(layerCell(word, w + 4, at.x, at.y)) * layerWide(ends.zw) * (1.0f / 255.0f);
     }
     v = clamp(v * (1.0f / 65535.0f), float4(0.0f), float4(1.0f));
     if ((word & LAYER_OPAQUE) != 0u) v.w = 1.0f;

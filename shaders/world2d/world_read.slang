@@ -58,12 +58,12 @@ float4 roughIn(uint4* L, uint word, uint* w, float2 p) {
     const float4 at = float4(0.0f, 1.0f, 2.0f, 3.0f);
     const float4 x = clamp(min(b.x - first.x - at, 1.0f) - max(a.x - first.x - at, 0.0f), 0.0f, 1.0f);
     const float4 y = clamp(min(b.y - first.y - at, 1.0f) - max(a.y - first.y - at, 0.0f), 0.0f, 1.0f);
-    uint row = uint(int(first.y) + LAYER_BORDER) * uint(LAYER_PITCH) + uint(int(first.x) + LAYER_BORDER);
+    const uint2 from = uint2(int2(first) + LAYER_BORDER);
     float4 v = float4(0.0f);
-    [ForceUnroll] for (uint j = 0u; j < 4u; ++j, row += uint(LAYER_PITCH)) {
+    [ForceUnroll] for (uint j = 0u; j < 4u; ++j) {
         if (y[j] <= 0.0f) break;
-        float4 line = x[0] * layerBytes(cells[row]) + x[1] * layerBytes(cells[row + 1u]) + x[2] * layerBytes(cells[row + 2u]);
-        if (x[3] > 0.0f) line += x[3] * layerBytes(cells[row + 3u]);
+        float4 line = x[0] * layerBytes(layerCell(word, cells, from.x, from.y + j)) + x[1] * layerBytes(layerCell(word, cells, from.x + 1u, from.y + j)) + x[2] * layerBytes(layerCell(word, cells, from.x + 2u, from.y + j));
+        if (x[3] > 0.0f) line += x[3] * layerBytes(layerCell(word, cells, from.x + 3u, from.y + j));
         v += y[j] * line;
     }
     v = layerWide(ends.xy) + (v * (1.0f / (side * side)) * layerWide(ends.zw)) * (1.0f / 255.0f);
@@ -86,7 +86,7 @@ float4 keptAt<let TURNS : bool, let ROUGH : bool>(uint4* L, float2 q) {
     uint* words = (uint*)g.products[part[1].x];
     const uint word = words[own.y * where.z + own.x];
     if ((word & 7u) == LAYER_EMPTY) return float4(0.0f);
-    if (ROUGH && (word & 7u) == LAYER_FULL) return roughIn(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
+    if (ROUGH && layerFine(word)) return roughIn(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
     return layerIn<TURNS>(L, word, words + (word >> 4), p - float2(tile * LAYER_TILE));
 }
 

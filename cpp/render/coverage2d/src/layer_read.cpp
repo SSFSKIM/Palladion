@@ -4,6 +4,8 @@
 #include <bit>
 #include <cmath>
 
+#include "layer_words.h"
+
 namespace palladion::render::coverage2d {
 namespace {
 using Four = std::array<float, 4>;
@@ -11,6 +13,27 @@ using Four = std::array<float, 4>;
 std::array<float, 3> parabola(float x) { return {(.5f * (x - 1.f)) * (x - 2.f), x * (2.f - x), (.5f * x) * (x - 1.f)}; }
 Four wide(const uint32_t* w) { return {float(w[0] & 0xffff), float(w[0] >> 16), float(w[1] & 0xffff), float(w[1] >> 16)}; }
 }  // namespace
+
+uint32_t layer_cell(uint32_t word, const uint32_t* w, uint32_t col, uint32_t row) {
+  const uint32_t* cells = w + 4;
+  if ((word & 7) == LAYER_FULL) return cells[row * LAYER_PITCH + col];
+  const uint32_t* block = cells + 4 * (row / 4 * LAYER_BLOCKS + col / 4);
+  const uint32_t k = 4 * (row % 4) + col % 4;
+  if (block[0] < block[1]) return cells[block[1] + k];
+  const uint32_t at = block[2 + k / 8] >> (4 * (k % 8)) & 15;
+  return layer_between(block[0], block[1], at + (at >> 3));
+}
+uint32_t layer_tile_words(uint32_t word, const uint32_t* w) {
+  switch (word & 7) {
+    case LAYER_EMPTY: return 0;
+    case LAYER_ONE: return LAYER_ONE_WORDS;
+    case LAYER_EIGHTH: return LAYER_EIGHTH_WORDS;
+    case LAYER_FULL: return LAYER_FULL_WORDS;
+  }
+  uint32_t words = LAYER_PAIRS_WORDS;
+  for (uint32_t b = 0; b < LAYER_BLOCKS * LAYER_BLOCKS; ++b) words += w[4 + 4 * b] < w[5 + 4 * b] ? LAYER_CELLS_WORDS : 0;
+  return words;
+}
 
 std::vector<uint32_t> LayerView::table() const {
   std::vector<uint32_t> out(place.begin(), place.end());
@@ -36,7 +59,6 @@ Span span_of(float a, float r, float per) {
   const uint32_t one = until(1), two = until(2), three = until(3);
   return {int(c0), int(c1 - c0), s, b - c1, {one, two - one, three - two, 256 - three}};
 }
-float over(float v);
 float dot4(const Four& a, const Four& b) { return ((a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]) + a[3] * b[3]; }
 Four less(const Four& a, const Four& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]}; }
 // How much more the cell c[2] holds up to t than its mean times t, by the two before it and the two behind. Between cells
@@ -62,13 +84,6 @@ float under(float x) {  // the integral up to x of what the cell at 0 counts
   return (in(x + .5f) + line(in(x + 1.5f))) - line(in(x - .5f));
 }
 float weight(float d, float half) { return under(half - d) - under(-half - d); }
-
-// 1 / v as the kernels take it.
-float over(float v) {
-  float y = std::bit_cast<float>(0x7EF311C7u - std::bit_cast<uint32_t>(v));
-  for (int i = 0; i < 3; ++i) y = y * (2.f - v * y);
-  return y;
-}
 }  // namespace
 
 std::array<float, 4> LayerView::at(int x, int y) const {
@@ -103,7 +118,14 @@ std::array<float, 4> LayerView::at(int x, int y) const {
         for (size_t i = 0; i < 4; ++i) v[i] += (wx[a] * wy[b]) * c[i];
       }
   } else {
-    const auto cell = [&](int cx, int cy, size_t i) { return w[4 + (cy + LAYER_BORDER) * LAYER_PITCH + cx + LAYER_BORDER] >> (8 * i) & 255; };
+    std::array<uint32_t, LAYER_PITCH * LAYER_PITCH> held;
+    const uint32_t* cells = kind == LAYER_FULL ? w + 4 : held.data();
+    if (kind != LAYER_FULL) {  // those that a pixel here can read
+      const auto place = [](float q, int by) { return uint32_t(std::clamp(int(q) + by + LAYER_BORDER, 0, LAYER_PITCH - 1)); };
+      for (uint32_t row = place(qy, -5); row <= place(qy, 5); ++row)
+        for (uint32_t col = place(qx, -5); col <= place(qx, 5); ++col) held[row * LAYER_PITCH + col] = layer_cell(word, w, col, row);
+    }
+    const auto cell = [&](int cx, int cy, size_t i) { return cells[size_t((cy + LAYER_BORDER) * LAYER_PITCH + cx + LAYER_BORDER)] >> (8 * i) & 255; };
     const float r = real(LAYER_WIDE);
     if (!place[LAYER_TURNED]) {
       // The cells by their shares; and what the pixel's four sides cut off other than that, each by the line of cells across

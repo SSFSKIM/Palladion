@@ -19,13 +19,24 @@
 #define LAYER_ONE 1
 #define LAYER_EIGHTH 2
 #define LAYER_FULL 3
+#define LAYER_PAIRS 4  // as LAYER_FULL, but its cells in blocks of 4 x 4
 #define LAYER_OPAQUE 8
 // What each takes, so that every one of them starts at a multiple of four.
 #define LAYER_ONE_WORDS 4
 #define LAYER_EIGHTH_WORDS 20
 #define LAYER_FULL_WORDS 488
+// LAYER_PAIRS after its least and span: LAYER_BLOCKS each way, whose last cells past the border repeat it. A block's four
+// words are two of its cells, the greater word first, and where between them each cell lies, four bits a cell. In one whose
+// cells lie elsewhere by more than LAYER_PAIR_OFF the first word is less than the second, which says where after the least
+// and span its 16 cells are.
+#define LAYER_BLOCKS 6
+#define LAYER_PAIRS_WORDS 148  // before those
+#define LAYER_CELLS_WORDS 16
+#define LAYER_PAIR_OFF 771     // of 65535: three 255ths in one channel of one cell. A pixel is the mean of 2 to 8
+#define LAYER_MOST_CELLS 21    // blocks of such cells, that it still takes less than LAYER_FULL
+#define LAYER_EDGE_WORDS 200   // what a tile with an edge is taken to need
 // The pack pass's report: a bump counter's four, then the tiles of each kind.
-#define LAYER_REPORT_WORDS 8
+#define LAYER_REPORT_WORDS 12
 
 // A layer's place in the paint table (PAINT_LAYER), binary32 unless said, then LAYER_PART_WORDS for each of its parts that
 // the frame can see, row after row.
