@@ -97,7 +97,11 @@ struct Arrived {
 };
 /// `formulas`: as add_view's; `surfaces`: view3d::kSurfaces' product of the same view and `step`.
 graph::NodeRef add_arrived(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, const graph::Input& surfaces, std::uint32_t step, const Arrived& = {});
-/// Its kind and implementation; after the view's, its surfaces' and the rays' kinds.
+/// How many ways a preset may ask for, by naming the group for the kind: none does of itself. The node's `ways` says how many are followed.
+inline constexpr std::uint32_t kArrivedPaths[] = {8, 16, 32, 64, 128, 256, 512, 1024, 4096};
+std::string paths_group(std::uint32_t ways);         // "paths.32"
+std::uint32_t paths_of(std::string_view group);      // 0: no such group
+/// Its kind and implementations; after the view's, its surfaces' and the rays' kinds.
 void register_arrived(graph::Registry&);
 
 /// How many rounds a node has whose surfaces wear shaders.

@@ -42,7 +42,7 @@ struct FramesAsk {
   std::uint32_t overflow = ~0u;  // the frame, by the order they are begun in, whose every capacity is one: it overflows and is drawn again
   bool pictures = false;  // cards in the world are read as pictures, by N5's 2D function
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
-  std::string gather{};  // one of gather.h's qualities; none where empty
+  std::string gather{};  // one of gather.h's qualities, or of traced.h's paths; none where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
   bool keys = false;     // its light is read from key instants (render/kept)
 };
@@ -85,8 +85,8 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     }
     if (!ask.gather.empty()) {
       auto line = std::make_unique<schema::ClassPreferenceT>();
-      line->node = kGather, line->device_class = graph::schema_class(device.deviceClass()), line->implementations = {ask.gather};
-      std::erase_if(preset.class_preferences, [](const auto& l) { return l->node == kGather; });
+      line->node = ask.gather.starts_with("paths.") ? "engine.light_arrived" : kGather, line->device_class = graph::schema_class(device.deviceClass()), line->implementations = {ask.gather};
+      std::erase_if(preset.class_preferences, [&](const auto& l) { return l->node == line->node; });
       preset.class_preferences.push_back(std::move(line));
     }
     if (!many) return choose(preset, ask.group);

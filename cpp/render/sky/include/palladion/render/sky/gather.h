@@ -13,6 +13,8 @@ namespace palladion::render::sky {
 inline constexpr char kGather[] = "engine.arrived_near";
 /// In view3d::kArrivedSeenForm, for engine.lit3d. The same inputs, and that product.
 inline constexpr char kArrivedSeen[] = "engine.arrived_seen";
+/// What those about a place have found, joined to its own, of places that another maker found (traced::kLightArrived). The same inputs, and that product.
+inline constexpr char kArrivedJoined[] = "engine.arrived_joined";
 /// `first`: rays of a place; `joins`: whether a place takes what those about it have found.
 struct GatherQuality {
   std::uint32_t first;

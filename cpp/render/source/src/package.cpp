@@ -841,7 +841,19 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       };
     };
     if (registry_->kind(sky::kSkyMirror)) roots.mirrored = along(&sky::Lit::mirror);
-    if (registry_->kind(sky::kGather)) roots.arrived = along(&sky::Lit::arrived);
+    if (const std::string by = registry_->kind(traced::kLightArrived) ? preset.group(traced::kLightArrived) : ""; !by.empty()) {
+      things = traced::Things::of(description, mesh_bytes);
+      if (!things->seen) things.reset();
+      else roots.arrived = [&, ways = traced::paths_of(by)](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, graph::NodeRef surfaces, const std::vector<graph::Input>& shares, graph::NodeRef around,
+                                                             const std::vector<graph::Input>& materials, std::uint32_t step, std::uint32_t light, bool whole) {
+        std::vector<std::array<std::optional<graph::NodeRef>, 2>> by_node;
+        for (const shadows::CastScenes& s : add_casters(b)) by_node.push_back({s.opaque, s.translucent});
+        const graph::NodeRef found = traced::add_arrived(b, *description, *things, formulas, graph::Input::of(surfaces), step, {sky::gather_cell(settings.output_height), ways});
+        return lit->arrived(b, formulas, surfaces, shares, around, materials, step, light, whole, by_node, found);
+      };
+    } else if (registry_->kind(sky::kGather)) {
+      roots.arrived = along(&sky::Lit::arrived);
+    }
   }
   // Of a shutter's own two views each knows a draw from the others, and only those that kernels shade a copy from another.
   const bool copies = roots.two_views && description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->copied; });

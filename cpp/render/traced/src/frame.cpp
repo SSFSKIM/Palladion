@@ -219,7 +219,7 @@ void put(const CpuContext& c, bool shown) {
     std::memcpy(to + at.casting, casting.data(), casting.size() * sizeof(U)), f.casting = U(at.casting / 4);
   }
   if (at.veiled) {
-    const std::vector<U> veiled = veiled_of(*regions::FrameContext::from(c.frame).producers.rays->scenes.back(), s.draw_count);  // Things::all's order
+    const std::vector<U> veiled = veiled_of(*regions::FrameContext::from(c.frame).producers.rays->scenes.at(n.inputs[Casters].empty() ? 1 : 2), s.draw_count);  // Things::all's order
     std::memcpy(to + at.veiled, veiled.data(), veiled.size() * sizeof(U)), f.veiled = U(at.veiled / 4);
   }
   f.things = U(at.things / 4);

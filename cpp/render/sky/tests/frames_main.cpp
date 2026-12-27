@@ -7,7 +7,7 @@
 //       EDGES: from how much on a sharp frame's edges are cleaned, one of view.h's kEdgeContrasts; 0 none, "-" the engine's own.
 //       OVERFLOW: the frame, by the order they are begun in, that is made too small and drawn again; "-": none.
 //       poison, guard: the device's options of those names.
-//       ARRIVED=<group>: with all the light but the lamps' found by rays, by one of gather.h's qualities.
+//       ARRIVED=<group>: with all the light but the lamps' found by rays, by one of gather.h's qualities, or by whole paths, paths.32 (traced.h).
 //       BESIDE=0: what is mirrored is not shared with the frames beside each.
 //       Writes the frames one after another to OUT, and a line of JSON for each on standard output: its number, the hash
 //       of its bytes and its key views; then of the whole, how many key views it has and how often one was lit.

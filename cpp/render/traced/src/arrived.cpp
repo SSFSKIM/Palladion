@@ -72,6 +72,13 @@ NodeRef add_arrived(GraphBuilder& b, const scene::FrameDescription& d, const Thi
                {formulas, scene(things.seen), scene(things.casters.opaque), scene(things.casters.translucent), rays::met::add_looks(b, *d.scene3), {surfaces}});
 }
 
+std::string paths_group(U ways) { return "paths." + std::to_string(ways); }
+U paths_of(std::string_view group) {
+  for (const U ways : kArrivedPaths)
+    if (group == paths_group(ways)) return ways;
+  return 0;
+}
+
 void register_arrived(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_arrived: " + error); };
@@ -99,7 +106,7 @@ void register_arrived(Registry& r) {
   require(r.add_kind(std::move(kind), &error));
 
   Implementation i;
-  i.kind = kLightArrived, i.id = "traced.arrived";
+  i.kind = kLightArrived;
   i.classes = {gpu::DeviceClass::VulkanCore};
   i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
   i.forms = {view3d::kArrivedForm, "", frame::forms()}, i.forms.inputs.push_back({view3d::kSurfacesForm, view3d::kDrawnForm});
@@ -110,8 +117,8 @@ void register_arrived(Registry& r) {
   const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{shaders::traced_arrived(), shaders::traced_arrived_images()}, {shaders::traced_arrived_glass(), shaders::traced_arrived_glass_images()}};
   view3d::images_step::with_images(x, pairs);
   x.plan = plan, x.outputs = outputs, x.sizes = [](const SizeContext& c) { return frame::sizes(c); }, x.cpu = [](const CpuContext& c) { frame::put(c); }, x.record = record;
-  require(r.add_implementation(std::move(i), &error));
-  require(r.prefer(kLightArrived, gpu::DeviceClass::VulkanCore, {"traced.arrived"}, &error));
+  for (const U ways : kArrivedPaths) i.id = i.group = paths_group(ways), require(r.add_implementation(i, &error));
+  require(r.leave_out(kLightArrived, gpu::DeviceClass::VulkanCore, &error));
 }
 
 }  // namespace palladion::render::traced

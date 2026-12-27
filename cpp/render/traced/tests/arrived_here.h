@@ -62,6 +62,7 @@ struct ArrivedWorld {
     register_arrived(r);
     register_arrived_reader(r);
     std::string why;
+    EXPECT_TRUE(r.prefer(kLightArrived, gpu::DeviceClass::VulkanCore, {paths_group(32)}, &why)) << why;
     registry = r.freeze(&why);
     EXPECT_TRUE(registry) << why;
     pipelines = Pipelines::begin(*registry, d, nullptr, &why, 0);
