@@ -13,3 +13,12 @@ static const int kG2SampleY[64] = {
   65, 67, 69, 71, 73, 75, 77, 79, 80, 83, 85, 87, 89, 91, 93, 95,
   97, 99, 101, 103, 105, 107, 109, 111, 112, 115, 117, 119, 121, 123, 125, 127
 };
+// Where each of the 64 lies in the time of a step in which a drawing's border moves (moving.h): the rank of its time among
+// them, 0 to 63. Annealed so that all of them, and those of each half, quarter and eighth of the step by themselves, part
+// evenly along a border of any slant that moves at up to 16 px a step: rms .015, .026, .043 and .073 of a pixel.
+static const int kPointRank[64] = {
+  0, 5, 34, 58, 24, 20, 39, 8, 55, 50, 40, 12, 49, 29, 17, 59,
+  30, 45, 27, 47, 11, 62, 42, 1, 35, 23, 4, 18, 52, 36, 15, 56,
+  53, 22, 61, 33, 13, 28, 9, 41, 7, 6, 48, 26, 60, 43, 19, 46,
+  21, 32, 2, 54, 31, 3, 37, 38, 57, 16, 44, 63, 14, 10, 25, 51
+};
