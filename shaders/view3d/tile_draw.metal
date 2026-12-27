@@ -9,6 +9,11 @@ struct TileOut {
     float depth [[depth(any)]];  // a sample behind the opaque surface keeps what it has
 };
 
+// Where the next of a sample's layers lies, in kNodeBits, has room above it for how near to the layer another touches it: in
+// halves of a power of two, not more than it is. tile_fold.metal reads it.
+constant uint kNodeBits = 26u, kNodeMask = (1u << kNodeBits) - 1u;
+static inline uint nearCode(float near) { return uint(clamp(ceil(-2.0f * log2(max(near, 0x1p-31f))), 0.0f, 63.0f)) << kNodeBits; }
+
 // Adds a layer (its key and colour) of draw `draw` at depth z. Of two surfaces no further apart than `near` the later draw is in front
 // (tier1_depth.slang), and what the depth test asks says so: as much nearer than the layer is, or as much farther. Its own depth
 // orders it among the layers.
@@ -22,11 +27,11 @@ static inline TileOut tileAdd(TileIn at, float z, float near, uint draw, uint3 l
     }
     const uint4 words = uint4(as_type<uint>(z), layer);
     if (at.header.z == 0u) {
-        o.first = words;
+        o.first = words, o.header.w = nearCode(near);
     } else if (const uint to = tileTake_0(p, kernelContext)) {
         device uint* node = kernelContext->gScene_0->nodes_0 + ulong(to - 1u) * 5u;
-        node[0] = at.header.w, node[1] = words.x, node[2] = words.y, node[3] = words.z, node[4] = words.w;
-        o.header.w = to;
+        node[0] = nearCode(near) | (at.header.w & kNodeMask), node[1] = words.x, node[2] = words.y, node[3] = words.z, node[4] = words.w;
+        o.header.w = (at.header.w & ~kNodeMask) | to;
     }
     o.header.z = at.header.z + 1u;
     return o;

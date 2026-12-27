@@ -71,7 +71,7 @@ struct Split {
 };
 constexpr Bytes kFewestNodes = 1024;
 // What the nodes of one band may take. A Mac's largest buffer is half its memory or more, which a frame alone would fill.
-constexpr Bytes kMostNodeBytes = Bytes(1) << 30;
+constexpr Bytes kMostNodeBytes = Bytes(1) << 30;  // a node's number has 26 bits (tile_draw.metal)
 
 enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Meshes, Header, First, Depth, Nodes };
 enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, MeshesUse, OutputUse, More };
