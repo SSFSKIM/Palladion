@@ -26,6 +26,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import cached_property, cmp_to_key
+from itertools import islice
 
 from palladion.core import Camera, Density, Node, Shader, Surface, object_of
 from palladion.core import rigs
@@ -38,6 +39,7 @@ from palladion.mobject.membership import SEAT
 
 from .animation import Animation, Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession, _called, _written
+from .in_time import InTime
 from .members import WhichOne, which
 from palladion.expr import Expr, reads_in
 from .named_order import NamedOrder, is_flat, pairs_of, things_of
@@ -1305,6 +1307,10 @@ class PresenceMixin:
                 out[key] = verdict(c, [], range(len(changes)))
         return out
 
+    @cached_property
+    def _changes_in_time(self) -> InTime:
+        return InTime(lambda e, f: self._instant_order(e, f) < 0)
+
     def _verdict_at(self, present: bool, changes: list, c: tuple) -> bool:
         """`_on_screen`'s verdict for one introduction `c` that is not among `changes`,
         weighed against every change once: whether the latest changes the tree proves
@@ -1312,6 +1318,13 @@ class PresenceMixin:
         unordered against it."""
         order = self._instant_order
         latest: list = []
+        if self.__dict__.get("_solved") and (n := self._changes_in_time.count(changes, lambda e: order(e, c) < 0)) is not None:
+            for e in islice(changes, n, None):
+                if (r := order(e, c)) > 0:
+                    break
+                if r == 0 and e[0] == "out":
+                    return False
+            return changes[n - 1][0] == "in" if n else present
         for e in changes:
             r = order(e, c)
             if r == 0 and e[0] == "out":

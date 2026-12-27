@@ -1108,6 +1108,12 @@ class _Cuts:
         frames = c._interval_frames(iv, solved) if (solved := c.__dict__.get("_solved")) else None
         return id(iv) in c.brief or (frames is not None and frames[0] == frames[1])
 
+    def about(self, node, prop: str, iv):
+        """The clips on `node.prop`, but for those that are known to have no part in the frame on which `iv` starts."""
+        c = self.compiler
+        frames = c._interval_frames(iv, solved) if (solved := c.__dict__.get("_solved")) else None
+        return node.clips(prop) if frames is None else c.clips_about(node, prop, frames[0], frames[0])
+
     def follows(self, b, a) -> bool:
         """Whether instant `b` comes after instant `a`, at the same frame."""
         c, key = self.compiler, (id(b), id(a))
@@ -1134,8 +1140,10 @@ def _compose(node, clip, cuts) -> None:
     def whole(c) -> bool:
         return c.kind in ("tween", "progress") and not c.additive and not c.release
 
-    for first in node.clips():
-        if first.prop is not clip.prop or not cuts.follows(clip.interval, first.interval):
+    if not cuts.instant(clip.interval):
+        return
+    for first in cuts.about(node, clip.prop.name, clip.interval):
+        if not cuts.follows(clip.interval, first.interval):
             continue
         if not whole(first) or not whole(clip):
             return
@@ -1241,9 +1249,9 @@ class _Before:
         return self._late(iv) or all(id(x) in c.places for x in (here, there)) and c.before(here, there)
 
     def _changed(self, node, prop, but=None) -> bool:
-        clips = node.clips(prop)
         if self.earlier or (id(node), prop) in self.live:
             return (id(node), prop) in self.live
+        clips = self.cuts.about(node, prop, self.interval)
         if any(c is not but and self._here(c.interval) and self._late(c.interval) for c in clips):
             return True
         # An earlier step of the frame gives way to this instant's own (`_compose`): the copy keeps it.
@@ -1319,7 +1327,7 @@ class _Before:
         values = [] if prop == "geometry" else [*_components(self._base(node, prop))]
         if prop in ("geometry", "choice"):  # a glyph has the second alone
             values += N.outline_exprs(node, drawing)
-        for c in node.clips(prop):
+        for c in node.clips(prop) if self.earlier else self.cuts.about(node, prop, self.interval):
             for v in () if self._elsewhere(c.interval) else (c.start, c.end, c.expr):
                 values += v if isinstance(v, tuple) else (v,)
         return _read_targets([v for v in values if isinstance(v, X.Expr)])
