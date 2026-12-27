@@ -489,8 +489,8 @@ struct Window {
   std::array<int, 2> whose(int i, int j) const { return part_of.value_or(std::array{i, j}); }
   // Of a drawing on a plane (slant.h) the cells lie on the frame: from there to the picture's coordinates and back.
   const Stack* stack = nullptr;
-  // The edges in a cell from which on `unsure` is told of it in place of making it, as it is of detail too fine for it: smaller
-  // cells have fewer each, and the time goes with their number's cube. A pixel of plain colours is made whatever it has.
+  // The edges in a cell from which on `unsure` is told of it in place of making it: smaller cells have fewer each, and
+  // the time goes with their number's cube.
   std::size_t crowded = std::numeric_limits<std::size_t>::max();
   struct Level {
     std::vector<Outline> outlines;  // by region, in cells
@@ -569,7 +569,7 @@ struct Window {
   }
 
   struct Work {  // of one row
-    explicit Work(const Window& i) : left(i.pieces(), 1), boxes(i.boxes()), crowded(i.crowded) {
+    explicit Work(const Window& i) : left(i.pieces(), 1), boxes(i.boxes()) {
       if (i.ready->pieces.empty()) mixers.emplace_back(i.picture, i.shaders, i.pixels);
       for (const auto& p : i.ready->pieces) mixers.emplace_back(p->picture, p->shaders, i.pixels && i.by_pixel(std::size_t(&p - i.ready->pieces.data())));
     }
@@ -584,7 +584,6 @@ struct Window {
     std::vector<std::uint32_t> candidates, covering;
     std::map<std::uint32_t, int> wind;
     std::vector<std::pair<std::uint32_t, double>> detail;  // the draws whose paint has detail that no seams name: its periods
-    std::vector<std::uint32_t> uneven;  // those whose light has more borders than are named, ascending
     bool near = false;        // among the seams are chords, which leave slivers beside them that no cutting needs to find
     bool varies = false;      // the stack says so of this cell
     bool unresolved = false;  // a pixel had detail too fine to be sure of
@@ -598,7 +597,7 @@ struct Window {
     const std::function<Rgba(const Rgba&)>* gives = nullptr;
     int cells = 1;
     std::vector<Rgba> parts;
-    std::size_t crowded;
+    bool leaves = false;     // a cell with detail too fine for it isn't made, but told of as not sure
     std::size_t more = 250;  // into so many parts may an integral of it be cut, at level 0
     double loose = 1;  // so many times as much as else may its integrals be off by
   };
@@ -674,13 +673,10 @@ struct Window {
     return std::all_of(draws.begin(), draws.end(), [&](std::uint32_t d) { return shaders[d].constant(); });
   }
 
-  static constexpr std::size_t kFewBorders = 12;
-  static constexpr int kFewLevels = 2;
   // The paints' seams in pixel (i, j) as cuts of no region.
   void add_seams(Work& w, int i, int j, int level) const {
     w.lines.clear();
     w.detail.clear();
-    w.uneven.clear();
     w.near = false;
     const auto own = whose(i, j);
     const P2 middle{own[0] + 0.5, own[1] + 0.5};
@@ -729,11 +725,7 @@ struct Window {
       if (pixels && shader.has_beside()) beside = shader.beside(own[0], own[1], deep(level));
       if (const double periods = shader.seams(about->first, about->second, level, painted(level), w.lines, w.circles, w.chords, beside ? &*beside : nullptr); periods > 0)
         w.detail.emplace_back(d, among() && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
-      const std::size_t before = w.cell.size();
       put(w.chords);
-      // Where many borders of light meet in a pixel, cutting it along all of them takes the square of their number, and parting it where
-      // it is uneven far less.
-      if (this->pixels && shader.lit() && !shader.torn() && w.cell.size() > before + kFewBorders) w.cell.resize(before), w.uneven.push_back(d);
       seam_lines(w, i, j, back);
       for (const auto& c : w.circles) {
         if (forth != nullptr) {
@@ -1050,13 +1042,11 @@ struct Window {
             find_covering(w);
             double periods = 0;
             int least = 1;  // where many cells go to the pixel, in each of which a border of light may lie at the same place
-            const auto uneven = [&](std::uint32_t d) { return shaders[d].code() || std::binary_search(w.uneven.begin(), w.uneven.end(), d); };
-            if (std::any_of(w.covering.begin(), w.covering.end(), uneven)) least = 2 + level;
             for (const auto& [d, n] : w.detail)
               if (std::binary_search(w.covering.begin(), w.covering.end(), d)) periods = std::max(periods, n), least = std::max(least, shaders[d].code() ? 2 + level : !pixels || !shaders[d].torn() ? 1 : shaders[d].squares() ? 3 + 2 * level : 2 + level);
             const bool known = periods <= kMostPeriods;
             if (!known) w.unresolved = true, periods = 2;  // its value need not take long
-            const bool code = std::any_of(w.covering.begin(), w.covering.end(), uneven);
+            const bool code = std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].code(); });
             const bool squares = known && std::any_of(w.covering.begin(), w.covering.end(), [&](std::uint32_t d) { return shaders[d].squares(); });
             const Rgba part = constant(w.covering) && !w.varies ? t.area() * mix(0.25 * (t.l0 + t.l1 + t.r0 + t.r1), 0.5 * (s0 + s1))
                          : squares            ? by_squares(w, t, level, mix, periods, least)
@@ -1153,7 +1143,6 @@ struct Window {
           const bool rays = stack != nullptr && stack->by_ray;  // what is behind a cell is then its own
           plain = !rays && constant(w.candidates);
           w.detail.clear();
-          w.uneven.clear();
           w.middle = corner + P2{(i + 0.5) * cell_size.x, (j + 0.5) * cell_size.y};
           if (fading)
             for (std::size_t n = 0; n < w.left.size(); ++n)
@@ -1174,13 +1163,9 @@ struct Window {
             });
             add_seams(w, i, j, k);
           }
-          if (unsure && w.crowded != std::numeric_limits<std::size_t>::max() && !(pixels && plain) && [&] {
-                // Of a frame's pixel the points of a light alone take so long that many edges are too many, or a third level is. So is a
-                // torn one of whose strokes' pixels it has too many for each to be named.
-                const bool lit = !pixels || std::any_of(w.candidates.begin(), w.candidates.end(), [&](std::uint32_t d) { return shaders[d].lit(); });
-                return (lit && w.cell.size() > w.crowded) || (pixels && lit && k > kFewLevels) ||
-                       std::any_of(w.detail.begin(), w.detail.end(), [&](const auto& d) { return d.second > kMostPeriods || (d.second >= 1 && pixels && shaders[d.first].torn()); });
-              }()) {
+          // Of a torn light too much is also what the strokes' image has too many pixels in the cell for each to be named.
+          const bool fine = w.leaves && std::any_of(w.detail.begin(), w.detail.end(), [&](const auto& d) { return d.second > kMostPeriods || (d.second >= 1 && shaders[d.first].torn()); });
+          if ((w.cell.size() > crowded || fine) && unsure) {
             plain = false;
             unsure(i);
             return;
