@@ -178,7 +178,7 @@ class Mesh(SurfaceHandle):
         For more, a dict in place of the points: `(dict(place=points, velocity=v, foam=foam), faces)`. No point is any of the next
         moment's, so only `velocity`, metres a second, says how each goes on from there: motion blur shows it, and so does slow
         motion, in which a thing without it jumps from one moment to the next. `normal` and numbers of your own at each point are as
-        in `from_samples`, and so are `time`, `exact`, `normals` and `crease`. Where nothing is there give one triangle without a size."""
+        in `from_samples`, and so are `time`, `exact`, `normals` and `crease`. Where nothing is there, give no faces: `(points, [])`."""
         what = f"{cls.__name__}.flip_book"
         step = _step(what, fps)
         if normals not in ("smooth", "flat"):
@@ -251,8 +251,12 @@ def _with_faces(what: str, moments):
     for k, pair in enumerate(moments):
         if not isinstance(pair, (tuple, list)) or len(pair) != 2:
             shapes.refuse(f"{what}: moment {k} is no pair (points, faces)")
-        m = _moment(what, k, pair[0])
-        yield {**m, "faces": triangles(pair[1], len(m["place"]))}
+        points, faces = pair
+        if len(faces) == 0:  # nothing is there: a triangle without a size
+            faces = [(0, 1, 2)]
+            points = {n: np.tile((0., 0., float(n == "normal")), (3, 1)) if n in _OWN else np.zeros(3) for n in (points if isinstance(points, dict) else ("place",))}
+        m = _moment(what, k, points)
+        yield {**m, "faces": triangles(faces, len(m["place"]))}
 
 
 def _moments(what: str, samples):

@@ -34,7 +34,7 @@ def test_a_liquid_is_a_run_and_a_surface_whose_moments_have_their_own_faces():
     solver = p.table(fb.LiquidSolver, bake.Solver())
     assert solver.Cell() == pytest.approx(.1 / 40) and solver.Weight() == 1030 and solver.FillsLength() == 1
     f = solver.Fills(0)
-    assert (p.nodes[f.Of(0)].TypeName(), f.OfLength(), f.Whole(), f.Litres(), f.Level()) == (p.nodes[1].TypeName(), 1, False, .2, 0)
+    assert (p.nodes[f.Of(0)].TypeName(), f.OfLength(), f.Whole(), f.Litres(), f.Level()) == (b"Turned", 1, False, .2, 0)
     assert [r.Node() for r in p.reads(bake)] != [] and f.Of(0) not in [r.Node() for r in p.reads(bake)]
     assert bake.Gravity().Z() == pytest.approx(-9.81, abs=.01)
 

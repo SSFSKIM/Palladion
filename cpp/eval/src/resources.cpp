@@ -289,7 +289,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       }
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
-      if (const auto* m = s->source_as_SampledMesh()) check(m->mesh(), "mesh", shape_mesh_problem);
+      if (const auto* m = s->source_as_SampledMesh(); m && m->mesh()) check(m->mesh(), "mesh", shape_mesh_problem);
       if (const auto* m = s->source_as_SkinnedMesh()) (m->mesh() ? check(m->mesh(), "mesh", shape_mesh_problem) : void()), check(m->skin(), "skin", skin_data_problem);
     } else if (const S::Rig* rig = n.kind_as_Rig()) {
       check(rig->program(), "program", rig_program_problem);

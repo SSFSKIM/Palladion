@@ -243,8 +243,9 @@ def test_a_flip_book_has_faces_of_its_own_at_each_moment(own_store):
     for s, (p, f) in zip(shape.samples, moments, strict=True):
         got, tri = read(own_store, s), own_faces(own_store, s)
         assert len(got["place"]) == len(p) and len(tri) == len(f)
-        one = lambda x: np.sort(x.view([("", x.dtype)] * 9).ravel())  # noqa: E731
-        assert (one(np.round(got["place"][tri].reshape(-1, 9), 3) + 0.) == one(np.round(p[f].reshape(-1, 9).astype(np.float64), 3) + 0.)).mean() > .5  # the others at a rounding's edge
+        middle = lambda x: x.astype(np.float64).mean(1)  # noqa: E731
+        apart = np.linalg.norm(middle(got["place"][tri])[:, None] - middle(p[f])[None], axis=2)
+        assert apart.min(1).max() < 1e-3 and len(set(apart.argmin(1))) == len(f)  # each triangle is there once
         assert np.abs(got["velocity"] + got["place"]).max() < 4e-3
         away = np.linalg.norm(got["place"], axis=1)
         assert (np.abs((got["normal"] * got["place"]).sum(1)) > .97 * away).all()  # it is round

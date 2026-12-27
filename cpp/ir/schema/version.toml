@@ -126,4 +126,4 @@
 # 91 (likewise): liquids: LiquidSolver (LiquidFill) in BakeSolver, and samples with faces of their own: SampledMesh without a mesh,
 #     ShapeSample.mesh, count and triangles, and ShapeMesh.bare.
 version = 91
-fingerprint = "f86ad509de6e1bf5cb8f832a710891ba8e33fef216eff57700239e560b7521e9"
+fingerprint = "a6d9a884e3d0048d517004534f6d0a814c70bf0c1f59e7c172b928951c87389d"
