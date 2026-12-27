@@ -132,8 +132,8 @@ class Asset(Step):
         raise RequestRefused("MANIFEST_INVALID", f"{self._called}: {message}", *self._site)
 
     def _picture_of(self, owner, other: "Asset") -> dict:
-        """The picture that the other one was made from: the same one, changed, is drawn from it."""
-        source = next((c["source"] for s in other.steps for c in s.request.get("conditioning", ()) if c["role"] == "view_front"), None)
+        """The picture that the other one was made from, all of it and not its face from near: the same one, changed, is drawn from it."""
+        source = next((c["source"] for s in reversed(other.steps) for c in s.request.get("conditioning", ()) if c["role"] == "view_front"), None)
         if source is None:
             self._refuse(f"based_on={other.asset_id!r} was made from no picture")
         if source["kind"] != "asset" or "scope" in source:

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 VERSION = "1.3.0"
-ABSOLUTE, PRUNE, PERMISSIVE, REGULARIZE_LIGHT, FOLDS = 4, 8, 32, 64, 128  # of simplify's options
+LOCK_BORDER, ABSOLUTE, PRUNE, PERMISSIVE, REGULARIZE_LIGHT, FOLDS = 1, 4, 8, 32, 64, 128  # of simplify's options
 
 
 @lru_cache

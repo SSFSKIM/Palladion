@@ -292,6 +292,19 @@ def test_reference_video_pin_has_no_size():
         validate_entry(entry)
 
 
+def test_a_picture_that_went_to_a_drawer_as_it_was_has_no_size():
+    req = {"kind": "image", "spec": {"provider": "open", "model": "flux-2-klein-4b", "prompt": "p", "aspect": [1, 1]},
+           "conditioning": [{"role": "base", "source": {"kind": "blob", "blob": H2}}]}
+    entry = video_entry(request=req)
+    entry.update(kind="image", tier="draft", go_ahead=None, media={"container": "png", "width": 1024, "height": 1024}, rendition={})
+    entry["conditioning"] = [{"role": "base", "kind": "blob", "key": H2, "blob": H2}]
+    entry["accepted"] = [{"by": "owner", "at": "2026-12-08T10:00:00Z", "from_request_hash": H}]
+    validate_entry(entry)
+    entry["conditioning"][0]["width"] = 640
+    with pytest.raises(MaterializerError):
+        validate_entry(entry)
+
+
 def test_honour_entry(store, tmp_path):
     entry = speech_entry(store)
     assert honour_entry(entry, store) == store.path(entry["blob"])

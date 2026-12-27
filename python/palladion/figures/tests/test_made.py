@@ -253,6 +253,14 @@ def test_a_bone_may_be_called_keys():
     assert np.ptp(P0[:, 0]) == pytest.approx(2.0) and np.allclose(S.matrix("keys")[0, :3, 3], (0, -.3, .5)) and S.matrix("keys")[0, 2, 2] < .95
 
 
+def test_a_shape_goes_round_by_its_middle():
+    f = P.Figure.made("lid", {"head": (0, 0, 0)}, parts={"head": P.Box()}, own={"shut": ["key:shut 1"]},
+                      skins=P.Skin(P.Box(1, .2, .1), along=("head",), shapes={"shut": lambda p: p + (0, 0, -1), "shut.mid": lambda p: p + (0, -.2, 0)}))
+    F = f.plain
+    at = lambda much: F.file.skins.points(f.meshes[0], F.rig(F.said(dict(F.pose({"shut": much}).items()), 1), 1), "end")[0].mean(0)  # noqa: E731
+    assert np.allclose([at(0), at(.5), at(1.0)], [(0, 0, 0), (0, -.2, -.5), (0, 0, -1)], atol=1e-6)
+
+
 def test_two_look_at_each_other_who_are_told_each_other_whole(pld_ir, tmp_path):  # noqa: F811
     s = P.Scene(fps=FPS)
 
