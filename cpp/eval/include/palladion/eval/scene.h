@@ -684,6 +684,15 @@ class SceneEvaluator {
   /// and the same numbers have the same points, to the bit. Neither says anything of what colours it.
   ir::Hash surface_function(std::uint32_t node) const;
   std::vector<double> surface_points_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+  /// Of a surface that is copied (package.fbs Copies): each copy of it that is there in `scene`, by its row, and what leads from the
+  /// surface's own space to where that copy is in the Copies' space; and what decides all that. None for any other node.
+  struct Copy {
+    std::uint32_t row = 0;
+    Mat4 at{};
+  };
+  std::vector<Copy> copies_of(std::uint32_t node, const EvaluatedScene& scene) const;
+  ir::Hash copies_key(std::uint32_t node, const EvaluatedScene& scene) const;
+  std::optional<std::uint32_t> copied_by(std::uint32_t node) const;
   /// Whether it is certain that `node` lies, turns and is as large in the scene, or in `within` above it, at one time as at any other.
   bool stands_still(std::uint32_t node, std::int32_t within = -1) const;
 

@@ -2,6 +2,7 @@
 #include "palladion/sim/stiff.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <thread>
 #include <utility>
 
 #include "../cloth/card.h"
@@ -140,13 +142,27 @@ Fixed fixed_of(Stiff s) {
   std::vector<Shape> shapes;
   std::vector<Part> parts;
   std::vector<float> grids;
+  std::vector<Solid> solids(s.shapes.size());
+  std::vector<std::string> wrong(solids.size());
+  {
+    std::atomic<std::size_t> next{0};
+    const auto work = [&] {
+      for (std::size_t i; (i = next.fetch_add(1)) < solids.size();) {
+        try {
+          solids[i] = solid_of(s.shapes[i], s.shapes[i].open && behind(s, std::uint32_t(i)));
+        } catch (const std::exception& e) {
+          wrong[i] = e.what();
+        }
+      }
+    };
+    std::vector<std::thread> beside;
+    for (std::size_t n = std::min<std::size_t>({std::max(1u, std::thread::hardware_concurrency()), 16, solids.size()}); n > 1; --n) beside.emplace_back(work);
+    work();
+    for (std::thread& t : beside) t.join();
+  }
   for (std::size_t i = 0; i < s.shapes.size(); ++i) {
-    Solid q;
-    try {
-      q = solid_of(s.shapes[i], s.shapes[i].open && behind(s, std::uint32_t(i)));
-    } catch (const std::runtime_error& e) {
-      throw std::runtime_error("shape " + std::to_string(i) + ": " + e.what());
-    }
+    if (!wrong[i].empty()) throw std::runtime_error("shape " + std::to_string(i) + ": " + wrong[i]);
+    Solid q = std::move(solids[i]);
     if (q.parts.empty()) throw std::runtime_error("shape " + std::to_string(i) + ": it has no place on its skin that could touch anything: it is thinner than a fiftieth of a hundredth of its size everywhere");
     if (q.parts.size() > kMostParts) throw std::runtime_error("shape " + std::to_string(i) + ": its skin has " + std::to_string(q.parts.size()) + " edges and corners that could touch something, and " + std::to_string(kMostParts) + " are the most: give it a mesh with fewer points");
     Shape r{};
@@ -710,7 +726,7 @@ class StiffPlan final : public Plan {
     }
     number(f_.stiff.step), number(f_.tries), number(double(f_.stiff.shapes.size())), number(double(f_.stiff.bodies.size()));
     for (const StiffShape& s : f_.stiff.shapes) {
-      number(double(s.kind)), number(s.open), number(double(s.points.size())), number(double(s.faces.size()));
+      number(double(s.kind)), number(s.open), number(s.back), number(double(s.points.size())), number(double(s.faces.size()));
       add(s.size.data(), 12), add(s.points.data(), s.points.size() * 12), add(s.faces.data(), s.faces.size() * 12);
     }
     for (const StiffBody& b : f_.stiff.bodies) {

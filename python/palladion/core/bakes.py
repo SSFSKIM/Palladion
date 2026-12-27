@@ -359,8 +359,8 @@ def _skins(emitter, n: Node, things: tuple[Node, ...], does: str, but: frozenset
                 found = True
                 continue
             stack.extend(reversed(q.children))
-            if does != "has" and (copies := next((a for a in _above(q) if isinstance(a, Copies)), None)) is not None and (loose is None or (t := copies.__dict__.get("loose")) is None or t.run is not loose):
-                raise NotImplementedError(f"P.{n.type_name}: {copies.type_name}, which it {does}, is copied, and that is not worked out yet: only what stands for itself is. Say each of them, P.Group(*[thing.copy().move_to(place) for place in places])")
+            if does != "has" and (copies := next((a for a in _above(q) if isinstance(a, Copies)), None)) is not None and (t := copies.__dict__.get("loose")) is not None and t.run is not loose:
+                raise NotImplementedError(f"P.{n.type_name}: {copies.type_name}, which it {does}, are loose in a P.Loose of their own, and what acts on each other goes in one: name them all there")
             if isinstance(q, Surface) and q is not n:
                 if q.__dict__.get("cloth") is not None:
                     raise NotImplementedError(f"P.{n.type_name}: that it {does} a cloth is not worked out yet")

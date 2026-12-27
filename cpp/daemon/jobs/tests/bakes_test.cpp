@@ -862,6 +862,67 @@ TEST(Loose, WhatTakesStepsGoesByNoRun) {
   EXPECT_EQ(said([](Blocks& f) { return std::vector{f.b.constant(0).id, f.b.constant(0).id, f.read(f.floor, S::ReadChannel::PointsBox, 2).id}; }), "");
 }
 
+// What bends is stiff pieces, each going its own way; how many and which is pieces_test's.
+TEST(Loose, WhatTheyTouchMayBend) {
+  const auto on = [](const std::function<E(Blocks&, E)>& high) {
+    return [high](Blocks& f) {
+      const E u = f.b.param(0), v = f.b.param(1);
+      f.on().node = f.surface(0, f.b.constant(4) * u - f.b.constant(2), f.b.constant(4) * v - f.b.constant(2), high(f, u));
+      f.base(f.on().node, P::Translation, constant({0, 0, 0}));
+    };
+  };
+  const auto still = on([](Blocks& f, E u) { return f.b.constant(0) * u; });
+  const auto rises = on([](Blocks& f, E u) { return f.b.constant(.1) * u * f.b.time(); });
+  EXPECT_EQ(shared(stiff_names(still), stiff_names(rises)), 0u) << "a sheet of one piece, and one of several";
+  EXPECT_EQ(stiff_names(rises), stiff_names(rises));
+  const auto twice = on([](Blocks& f, E u) { return f.b.constant(.2) * u * f.b.time(); });
+  EXPECT_EQ(shared(stiff_names(rises), stiff_names(twice)), 0u);
+  Blocks torn;
+  on([](Blocks& f, E u) { return f.b.constant(20) * u * u * f.b.time(); })(torn);
+  EXPECT_NE(refused(torn).find("which is stretched or bent at"), std::string::npos) << refused(torn);
+}
+
+// Copies stand in the way each by itself, where their rows say.
+TEST(Loose, WhatTheyTouchMayBeCopies) {
+  const auto pegs = [](Blocks& f, std::vector<float> at, bool sway = false) {
+    const std::uint32_t rows = f.rows(std::uint32_t(at.size() / 3));
+    S::TableT& t = *f.pkg->composition->nodes[rows]->kind.AsTable();
+    t.samples[0]->values[0] = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(at)));
+    if (sway) {
+      std::vector<float> there = at;
+      for (std::size_t k = 0; k < there.size(); k += 3) there[k] += .1f;
+      auto next = std::make_unique<S::TableSamplesT>();
+      for (std::size_t c = 0; c < 4; ++c) next->values.push_back(std::make_unique<S::ResourceRef>(*t.samples[0]->values[c]));
+      next->values[0] = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(there)));
+      t.samples.push_back(std::move(next)), t.sample_step = 10 * f.frame;
+    }
+    S::CopiesT c;
+    c.table = rows, c.place = 0;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const std::uint32_t copies = f.add(std::move(k), 0, "Copies"), peg = f.cube({0, 0, 0}, {.1, .1, .1});
+    f.pkg->composition->nodes[peg]->parent = std::int32_t(copies);
+    S::BakeBodyT q;
+    q.node = peg;
+    f.run().reads.push_back(std::make_unique<S::BakeReadT>()), f.run().reads.back()->what.Set(std::move(q));
+  };
+  const auto with = [&](std::vector<float> at, bool sway = false) { return stiff_names([&, at, sway](Blocks& f) { pegs(f, at, sway); }); };
+  const auto plain = with({1, 0, .5, 1, 1, .5});
+  EXPECT_EQ(plain, with({1, 0, .5, 1, 1, .5}));
+  EXPECT_EQ(shared(plain, with({1, 0, .5, 1, 1.2f, .5})), 0u);
+  EXPECT_EQ(shared(plain, stiff_names()), 0u);
+  const auto sways = with({1, 0, .5, 1, 1, .5}, true);
+  EXPECT_GE(shared(plain, sways), 1u) << "they begin at the same places";
+  EXPECT_LT(shared(plain, sways), 30u);
+  Blocks f;
+  pegs(f, {0, 0, .1f, 1, 1, .5});
+  ir::Diagnostics d;
+  j::BuildOptions o;
+  o.blob_root = starts().at;
+  EXPECT_TRUE(j::build_package(f.wire(), d, o));
+  EXPECT_NE(messages(d).find("reach into each other: Box at line"), std::string::npos) << "where a copy is, a block is: " << messages(d);
+}
+
 TEST(Loose, ItGoesInTheTimeOfTheLayerThatItLiesIn) {
   Blocks f(2, 30);
   f.run().gives.clear(), f.run().solver.AsStiffSolver()->things.clear(), f.run().reads.pop_back();

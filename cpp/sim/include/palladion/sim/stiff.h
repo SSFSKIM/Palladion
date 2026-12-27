@@ -19,6 +19,7 @@ struct StiffShape {
   std::vector<std::array<float, 3>> points;
   std::vector<std::array<std::uint32_t, 3>> faces;
   bool open = false;            // it has a rim: a sheet, that has no inside. It holds on the side on which the loose ones begin; nothing loose looks so
+  float back = 0;               // metres that such a sheet's back lies behind it; 0: as a sheet of its size has it
 };
 
 struct StiffPose {

@@ -21,7 +21,7 @@ string(SHA256 _points "${_points}")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gen/palladion/daemon/jobs/points_text.h"
   CONTENT "#pragma once\nnamespace palladion::daemon::jobs {\ninline constexpr char kPointsText[] = \"points/1 @_points@ @CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@\";\n}\n" @ONLY)
 
-pld_library(pld_daemon_build SOURCES src/build.cpp src/bakes.cpp src/layout.cpp src/layout_css.cpp src/layout_items.cpp
+pld_library(pld_daemon_build SOURCES src/build.cpp src/bakes.cpp src/pieces.cpp src/layout.cpp src/layout_css.cpp src/layout_items.cpp
   src/layout_poses.cpp src/layout_state.cpp src/layout_text.cpp src/layout_avoid.cpp
   src/opened_packages.cpp src/publish_order.cpp src/saved_shaders.cpp src/shader_stage.cpp
   DEPS pld_shaderc pld_scene pld_sim pld_typeset pld_curve pld_daemon_item_outline pld_daemon_font_files pld_eval PUBLIC_DEPS pld_ir_build pld_ir)
@@ -43,6 +43,9 @@ target_include_directories(pld_daemon_opened_packages_test PRIVATE "${CMAKE_SOUR
 # Simulations (P3): what a run's names hang on, and what the build puts in of what the store has.
 pld_test(pld_daemon_bakes_test SOURCES tests/bakes_test.cpp DEPS pld_daemon_build pld_eval pld_ir_build pld_sim)
 target_include_directories(pld_daemon_bakes_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # bakes.h
+
+pld_test(pld_daemon_pieces_test SOURCES tests/pieces_test.cpp DEPS pld_daemon_build)
+target_include_directories(pld_daemon_pieces_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")  # pieces.h
 
 # A Morph through the build job (C3 V2): K1's bake stage bakes it after layout.
 pld_test(pld_daemon_morph_build_test SOURCES tests/morph_build_test.cpp DEPS pld_daemon_build pld_eval)

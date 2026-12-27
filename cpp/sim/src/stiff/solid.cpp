@@ -505,7 +505,7 @@ Solid solid_of(const StiffShape& shape, bool turned_over) {
       StiffShape sheet = shape;
       if (turned_over)
         for (Face& f : sheet.faces) std::swap(f[1], f[2]);
-      Solid q = mesh(backed(sheet, .015 * std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]})), 256);
+      Solid q = mesh(backed(sheet, shape.back > 0 ? double(shape.back) : .015 * std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]})), 256);
       q.volume = 0;  // nobody weighs it
       return q;
     }

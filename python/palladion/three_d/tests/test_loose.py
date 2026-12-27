@@ -132,12 +132,21 @@ def test_a_group_that_holds_together_is_let_go_by_its_name():
     assert sum(isinstance(r, fb.BakePin) for r in p.reads(things(p)[0])) == 1
 
 
-def test_what_is_copied_stands_in_no_ones_way_yet():
+def test_what_is_copied_stands_in_the_way_as_what_it_is_a_copy_of():
     pegs = P.Copies(P.Sphere(radius=.05), P.Rows(place=[(0, 0, 0), (1, 0, 0)]))
     scene = P.Scene()
     scene.add(pegs, P.Loose(P.Sphere(radius=.1).shift((0, 0, 1)), touches=pegs))
     scene.play(P.Wait(1))
-    with pytest.raises(NotImplementedError, match="is copied"):
+    p = Package(scene)
+    assert sum(isinstance(r, fb.BakeBody) for r in p.reads(things(p)[0])) == 1
+
+
+def test_copies_that_are_loose_elsewhere_say_so():
+    beads = P.Copies(P.Sphere(radius=.05), P.Rows(place=[(0, 0, 0), (1, 0, 0)]))
+    scene = P.Scene()
+    scene.add(P.Loose(beads), P.Loose(P.Sphere(radius=.1).shift((0, 0, 1)), touches=beads))
+    scene.play(P.Wait(1))
+    with pytest.raises(NotImplementedError, match="a P.Loose of their own"):
         Package(scene)
 
 

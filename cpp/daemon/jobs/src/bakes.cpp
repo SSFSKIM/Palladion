@@ -22,6 +22,7 @@
 #include "palladion/sim/stiff.h"
 #include "palladion/sim/together.h"
 #include "palladion/daemon/jobs/points_text.h"
+#include "pieces.h"
 
 namespace palladion::daemon::jobs::detail {
 
@@ -147,12 +148,15 @@ struct Seen {
   std::vector<double> there;                  // of each wind: 0 hidden, 1 there, and between them as it fades
   std::vector<char> shown;                    // of each vent, whether it is there, however faint
   std::vector<std::vector<double>> formulas;  // of each surface asked for, that a formula or a rig gives, what its points hang on
+  std::vector<ir::Hash> copies;               // of each surface asked for that is copied, what decides where its copies are
 };
 class Times {
  public:
   Times(const eval::SceneEvaluator& e, std::vector<std::uint32_t> nodes, std::vector<std::pair<std::uint32_t, S::PropertyId>> values, std::vector<std::uint32_t> there,
         std::vector<std::uint32_t> shown, std::vector<std::uint32_t> formulas, const S::Bake& run, std::function<std::pair<std::int64_t, double>(std::int64_t)> told = [](std::int64_t t) { return std::pair{t, 1.}; })
       : told_(std::move(told)), e_(e), as_(as_of(run)), metres_(run.metres()), nodes_(std::move(nodes)), values_(std::move(values)), there_(std::move(there)), shown_(std::move(shown)), formulas_(std::move(formulas)), rests_(run.from_rest()) {}
+  /// And of these, that are copied, where the copies are.
+  void copied(std::vector<std::uint32_t> of) { copied_ = std::move(of); }
   void want(std::int64_t t) { at_.try_emplace(t); }
   void look() {  // at the moments that were asked for since the last time
     std::vector<std::pair<const std::int64_t, Seen>*> all;
@@ -171,6 +175,7 @@ class Times {
         for (const auto& [n, p] : values_) all[i]->second.values.push_back(s.nodes[n][p]);
         for (const std::uint32_t n : there_) all[i]->second.there.push_back(s.nodes[n].visible ? std::clamp(s.nodes[n].opacity, 0., 1.) : 0);
         for (const std::uint32_t n : shown_) all[i]->second.shown.push_back(s.nodes[n].visible);
+        for (const std::uint32_t n : copied_) all[i]->second.copies.push_back(e_.copies_key(n, s));
         for (const std::uint32_t n : formulas_) {
           all[i]->second.formulas.push_back(e_.surface_points_inputs(n, s));
           if (const std::vector<float> bent = e_.skin_inputs(n, s); !bent.empty()) all[i]->second.formulas.back().assign(bent.begin(), bent.end());
@@ -200,6 +205,7 @@ class Times {
   const std::vector<std::uint32_t> nodes_;
   const std::vector<std::pair<std::uint32_t, S::PropertyId>> values_;
   const std::vector<std::uint32_t> there_, shown_, formulas_;
+  std::vector<std::uint32_t> copied_;
   const bool rests_;
   std::map<std::int64_t, Seen> at_;
 };
@@ -424,6 +430,31 @@ struct Moment {
   bool between = false;             // whether the next one counts
   std::int64_t at = 0, beside = 0;  // of a formula; the same: it stands
 };
+/// `see`: with what it hangs on, at `t` and beside it.
+Moment moment_of(const Times& see, const Bent& k, std::int64_t t, std::int64_t beside, bool leaps) {
+  Moment m;
+  m.at = t, m.beside = leaps ? t : beside;
+  if (!k.mesh) {
+    if (see[t].formulas[k.asked] == see[beside].formulas[k.asked]) m.beside = t;
+    return m;
+  }
+  const std::int64_t step = k.mesh->sample_step(), last = std::int64_t(k.mesh->samples()->size() - 1);
+  const auto along = [&](std::int64_t at) {
+    const double f = std::nearbyint(see[at].values[k.asked][0] * double(eval::kFlicksPerSecond));
+    return !(f > 0) ? 0 : f / double(step) >= double(last) ? last * step : std::int64_t(f);
+  };
+  const std::int64_t here = along(t);
+  m.sample = std::uint32_t(here / step), m.share = double(here % step) / double(step), m.between = m.share > 0;
+  if (m.beside == t) return m;
+  const std::int64_t there = along(beside);
+  m.rate = held(double(there - here) / double(beside - t), kRate);
+  // Points that are mixed go straight from sample to sample, so at one they have two speeds: that of the side where the step is.
+  if (!m.between && there != here && k.mesh->between() == S::ShapeBetween::Mixed) {
+    m.between = true;
+    if (there < here) --m.sample, m.share = 1;
+  }
+  return m;
+}
 /// Its points in its own units, and what they change by a second.
 void points_of(const Setup& u, const Bent& b, const Moment& m, std::vector<V3>& at, std::vector<V3>* speed) {
   if (!b.mesh) {
@@ -541,6 +572,30 @@ Skin skin_of(const Setup& u, std::uint32_t node) {
   return out;
 }
 
+/// Of a surface that is copied, all its copies as one skin in its own space, as they are at the run's first moment `t`. They have to stay.
+Skin with_copies(const Setup& u, std::uint32_t node, Skin skin, std::int64_t t) {
+  const eval::EvaluatedScene s = u.evaluator.evaluate_as(as_of(u.bake), u.seen(t), u.told(t));
+  const auto still = u.evaluator.copies_key(node, s);
+  for (std::uint32_t n = 1; n <= u.last(); ++n)
+    if (u.evaluator.copies_key(node, u.evaluator.evaluate_as(as_of(u.bake), u.seen(u.moment(n)), u.told(u.moment(n)))) != still)
+      not_yet("meets the copies of " + called(u.comp, node) + ", which go their own ways at " + std::to_string(eval::FrameGrid::seconds(u.moment(n))) + " s, and that is worked out for loose things alone; copies that stand, or that are moved all as one, are met");
+  Mat4 from{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (std::int64_t a = node; a != std::int64_t(*u.evaluator.copied_by(node)); a = u.comp.nodes()->Get(std::uint32_t(a))->parent()) from = times(s.nodes[std::size_t(a)].local, from);
+  const auto turned = back(from);
+  if (!turned) refuse("touches " + called(u.comp, node) + ", which has no size when it begins");
+  const std::vector<std::array<std::uint32_t, 3>> faces = std::move(skin.faces);
+  const std::vector<std::vector<V3>> all = std::move(skin.at);
+  skin.faces.clear(), skin.at.assign(all.size(), {});
+  for (const eval::SceneEvaluator::Copy& c : u.evaluator.copies_of(node, s)) {
+    const Mat4 m = times(*turned, c.at);
+    const std::uint32_t first = std::uint32_t(skin.at[0].size());
+    for (const auto& f : faces) skin.faces.push_back({first + f[0], first + f[1], first + f[2]});
+    for (std::size_t k = 0; k < all.size(); ++k)
+      for (const V3& p : all[k]) skin.at[k].push_back({m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]});
+  }
+  return skin;
+}
+
 /// How many of the points, evenly taken, lie inside a closed body: a cloth that begins there has no way out.
 std::pair<std::size_t, std::size_t> inside(const sim::ClothBody& body, const std::vector<std::array<float, 3>>& points, const std::vector<char>& pinned) {
   std::array<float, 3> low = body.points[0], high = low;
@@ -566,6 +621,101 @@ std::pair<std::size_t, std::size_t> inside(const sim::ClothBody& body, const std
     in += round > 6.283185307;  // half of all round it
   }
   return {in, asked};
+}
+
+/// work(i) for each i below `count`, several at once. What the first of them throws is thrown.
+void side_by_side(std::size_t count, const std::function<void(std::size_t)>& work) {
+  std::atomic<std::size_t> next{0};
+  std::vector<std::exception_ptr> wrong(count);
+  const auto hand = [&] {
+    for (std::size_t i; (i = next.fetch_add(1)) < count;) {
+      try { work(i); } catch (...) { wrong[i] = std::current_exception(); }
+    }
+  };
+  std::vector<std::thread> hands;
+  for (std::size_t n = std::min<std::size_t>({std::max(1u, std::thread::hardware_concurrency()), 16, count}); n > 1; --n) hands.emplace_back(hand);
+  hand();
+  for (std::thread& t : hands) t.join();
+  for (const std::exception_ptr& e : wrong)
+    if (e) std::rethrow_exception(e);
+}
+/// A surface whose points move by themselves, as the stiff pieces that it goes in (pieces.h), and where each is at every moment that was
+/// looked at: `see`, whose node `world` it is.
+struct InPieces {
+  std::vector<Piece> all;
+  std::map<std::int64_t, std::vector<Motion>> at;  // seen from where it is at the first moment
+  double off = 0;
+  std::int64_t where = 0;  // and when it is off by so much
+};
+InPieces in_pieces(const Setup& u, const Bent& k, const Times& see, std::size_t world, const Mat4& into) {
+  constexpr std::size_t kLooks = 24, kMostPieces = 128, kRow = 48;
+  constexpr double kOff = .003;  // of its longest side
+  const std::string name = called(u.comp, k.node);
+  std::vector<std::int64_t> when;
+  for (const auto& [t, seen] : see.all()) when.push_back(t);
+  std::vector<std::size_t> like(when.size());  // the first moment of those in a row at which nothing of it is otherwise
+  const auto same = [&](std::int64_t a, std::int64_t b) {
+    return see[a].world[world] == see[b].world[world] && (k.mesh ? see[a].values[k.asked] == see[b].values[k.asked] : see[a].formulas[k.asked] == see[b].formulas[k.asked]);
+  };
+  for (std::size_t i = 1; i < when.size(); ++i) like[i] = same(when[i], when[0]) ? 0 : same(when[i], when[i - 1]) ? like[i - 1] : i;
+  const auto points = [&](std::int64_t t, const std::vector<std::uint32_t>& picks) {
+    std::vector<V3> at;
+    points_of(u, k, moment_of(see, k, t, t, false), at, nullptr);
+    const Mat4 m = times(into, see[t].world[world]);
+    std::vector<V3> out(picks.size());
+    for (std::size_t v = 0; v < picks.size(); ++v) {
+      const V3& p = at.at(picks[v]);
+      for (std::size_t r = 0; r < 3; ++r) out[v][r] = m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r];
+      if (!std::isfinite(out[v][0] + out[v][1] + out[v][2])) refuse("touches " + name + ", a point of which is nowhere at " + std::to_string(eval::FrameGrid::seconds(t)) + " s");
+    }
+    return out;
+  };
+  std::set<std::size_t> looked{0};
+  for (std::size_t i = 1; i <= kLooks; ++i) looked.insert(like[(when.size() - 1) * i / kLooks]);
+  InPieces out;
+  for (int round = 0;; ++round) {
+    const std::vector<std::size_t> looks(looked.begin(), looked.end());
+    Skin skin = skin_of(u, k.node);
+    skin.at.assign(looks.size(), {});
+    side_by_side(looks.size(), [&](std::size_t i) {
+      points_of(u, k, moment_of(see, k, when[looks[i]], when[looks[i]], false), skin.at[i], nullptr);
+    });
+    // Its points that are one, and its faces that have a size, by how it is in its own space.
+    std::vector<std::uint32_t> picks;
+    const sim::ClothBody body = body_of(name, skin, rows(times(into, see[when[0]].world[world]), kPlace), true, picks);
+    std::vector<std::vector<V3>> at(looks.size());
+    side_by_side(looks.size(), [&](std::size_t i) { at[i] = points(when[looks[i]], picks); });
+    double wide = 0;
+    for (std::size_t a = 0; a < 3; ++a) {
+      const auto [low, high] = std::ranges::minmax(at[0], {}, [&](const V3& p) { return p[a]; });
+      wide = std::max(wide, high[a] - low[a]);
+    }
+    Pieces its = pieces_of(at, body.faces, kOff * wide, kMostPieces);
+    // Where each is at every moment: from what it is at the nearest one looked at on, a row of moments after another.
+    std::vector<std::vector<Motion>> motions(when.size());
+    std::vector<double> off(when.size(), 0);
+    side_by_side((when.size() + kRow - 1) / kRow, [&](std::size_t row) {
+      const std::size_t from = row * kRow;
+      std::vector<Motion> near = its.motions[std::size_t(std::ranges::min_element(looks, {}, [&](std::size_t l) { return std::max(l, from) - std::min(l, from); }) - looks.begin())];
+      for (std::size_t i = from; i < std::min(from + kRow, when.size()); ++i) {
+        if (like[i] == 0) { motions[i].resize(its.all.size()); continue; }
+        if (like[i] != i && like[i] >= from) { motions[i] = motions[like[i]]; continue; }
+        const std::vector<V3> now = points(when[like[i]], picks);
+        for (std::size_t p = 0; p < its.all.size(); ++p) {
+          near[p] = motion_of(at[0], now, its.all[p].of, near[p]);
+          for (const std::uint32_t v : its.all[p].of) off[i] = std::max(off[i], length(less(near[p](at[0][v]), now[v])));
+        }
+        motions[i] = near;
+      }
+    });
+    const std::size_t worst = std::size_t(std::ranges::max_element(off) - off.begin());
+    if (off[worst] > 3 * its.off && round < 3 && looked.insert(like[worst]).second) continue;  // something happened between two looks
+    if (off[worst] > .06 * wide)
+      not_yet("touches " + name + ", which is stretched or bent at " + std::to_string(eval::FrameGrid::seconds(when[worst])) + " s so much that " + std::to_string(kMostPieces) + " stiff pieces miss it by " + std::to_string(int(std::lround(1000 * off[worst]))) + " mm");
+    out.all = std::move(its.all), out.off = off[worst], out.where = when[worst];
+    for (std::size_t i = 0; i < when.size(); ++i) out.at[when[i]] = std::move(motions[i]);
+    return out;
+  }
 }
 
 /// Stiff bodies as a run has them (stiff_run), and which of them a surface is.
@@ -868,30 +1018,7 @@ ClothRun cloth_run(const Setup& u, const S::ClothSolver& solver, const StiffRun*
       from_start[p] = *turned;
     }
   // What bends is asked for its points by name, a name being made of all that they hang on.
-  const auto moment = [&](const Bent& k, std::int64_t t, std::int64_t beside, bool leaps) {
-    Moment m;
-    m.at = t, m.beside = leaps ? t : beside;
-    if (!k.mesh) {
-      if (see[t].formulas[k.asked] == see[beside].formulas[k.asked]) m.beside = t;
-      return m;
-    }
-    const std::int64_t step = k.mesh->sample_step(), last = std::int64_t(k.mesh->samples()->size() - 1);
-    const auto along = [&](std::int64_t at) {
-      const double f = std::nearbyint(see[at].values[k.asked][0] * double(eval::kFlicksPerSecond));
-      return !(f > 0) ? 0 : f / double(step) >= double(last) ? last * step : std::int64_t(f);
-    };
-    const std::int64_t here = along(t);
-    m.sample = std::uint32_t(here / step), m.share = double(here % step) / double(step), m.between = m.share > 0;
-    if (m.beside == t) return m;
-    const std::int64_t there = along(beside);
-    m.rate = held(double(there - here) / double(beside - t), kRate);
-    // Points that are mixed go straight from sample to sample, so at one they have two speeds: that of the side where the step is.
-    if (!m.between && there != here && k.mesh->between() == S::ShapeBetween::Mixed) {
-      m.between = true;
-      if (there < here) --m.sample, m.share = 1;
-    }
-    return m;
-  };
+  const auto moment = [&](const Bent& k, std::int64_t t, std::int64_t beside, bool leaps) { return moment_of(see, k, t, beside, leaps); };
   const auto name = [&](const Bent& k, const Moment& m) {
     std::vector<std::uint8_t> all = k.about;
     const auto add = [&](const void* p, std::size_t n) { all.insert(all.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
@@ -925,6 +1052,11 @@ ClothRun cloth_run(const Setup& u, const S::ClothSolver& solver, const StiffRun*
     const std::array<float, 12> to = rows(seen_from(pins.size() + q, before), kPlace);
     Skin skin = skin_of(u, bodies[q]);
     std::vector<std::uint32_t> picks;
+    if (u.evaluator.copied_by(bodies[q])) {
+      if (skin.at.empty()) not_yet("touches " + called(u.comp, bodies[q]) + ", which is copied and no mesh that keeps its shape");
+      skin = with_copies(u, bodies[q], std::move(skin), before);
+      if (skin.faces.empty()) refuse("touches " + called(u.comp, bodies[q]) + ", of which there is no copy when it begins");
+    }
     if (next == bent.size() || bent[next].body != q) {
       cloth.bodies.push_back(body_of(called(u.comp, bodies[q]), skin, to, false, picks));
       continue;
@@ -1179,6 +1311,10 @@ std::unique_ptr<sim::Plan> gas_run(const Setup& u, const S::GasSolver& solver) {
                                                     : std::ranges::any_of(see.all(), [&](const auto& m) { return m.second.formulas[asked[k]] != see[before].formulas[asked[k]]; });
         if (bends) not_yet("comes out of or goes round " + name + ", whose points move by themselves, which is not done yet; what is moved, turned and scaled whole is");
         points_of(u, Bent{.node = things[k].node, .mesh = f.source_as_SampledMesh(), .skin = f.source_as_SkinnedMesh() != nullptr}, Moment{0, 0, 0, false, before, before}, skin.at.emplace_back(), nullptr);
+      }
+      if (u.evaluator.copied_by(things[k].node)) {
+        skin = with_copies(u, things[k].node, std::move(skin), before);
+        if (skin.faces.empty()) refuse("comes out of or goes round " + name + ", of which there is no copy when it begins");
       }
       std::vector<std::uint32_t> picks;
       sim::ClothBody body = body_of(name, skin, rows(first, kPlace), false, picks);
@@ -1608,51 +1744,159 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
   if (b.space() != kNone) nodes.push_back(b.space());
   std::vector<std::size_t> asked(touched.size(), kNone);
   std::vector<std::uint32_t> formulas;
+  std::vector<std::pair<std::uint32_t, S::PropertyId>> samples;
   for (std::size_t q = 0; q < touched.size(); ++q) {
-    nodes.push_back(touched[q]->node());
+    nodes.push_back(u.evaluator.copied_by(touched[q]->node()).value_or(touched[q]->node()));  // of what is copied, the space of its copies
     const S::Surface& s = *u.comp.nodes()->Get(touched[q]->node())->kind_as_Surface();
     if (s.source_as_ParametricSurface() || s.source_as_SkinnedMesh()) asked[q] = formulas.size(), formulas.push_back(touched[q]->node());
+    if (const S::SampledMesh* m = s.source_as_SampledMesh(); m && m->samples()->size() > 1) asked[q] = samples.size(), samples.push_back({touched[q]->node(), S::PropertyId::SampleTime});
     if (s.source_as_SampledMesh() && worked_out(u.comp, touched[q]->node())) not_yet("touches " + called(u.comp, touched[q]->node()) + ", which is worked out itself; two that act on each other are not done yet");
   }
-  Times see(u.evaluator, nodes, {}, {}, {}, formulas, b);
-  const bool moves = !led.empty() || !formulas.empty() || std::any_of(nodes.begin() + std::ptrdiff_t(led.size()), nodes.end(), [&](std::uint32_t n) { return !u.evaluator.stands_still(n); });
+  Times see(u.evaluator, nodes, samples, {}, {}, formulas, b);
+  const bool moves = !led.empty() || !formulas.empty() || !samples.empty() || std::any_of(nodes.begin() + std::ptrdiff_t(led.size()), nodes.end(), [&](std::uint32_t n) { return !u.evaluator.stands_still(n); });
+  std::vector<std::size_t> many_of(touched.size(), kNone);
+  std::vector<std::uint32_t> copied;
+  bool still = true;
+  for (std::size_t q = 0; q < touched.size(); ++q)
+    if (u.evaluator.copied_by(touched[q]->node())) many_of[q] = copied.size(), copied.push_back(touched[q]->node());
+  if (!copied.empty()) {  // whether their copies go their own ways
+    Times rows(u.evaluator, {}, {{copied[0], S::PropertyId::Translation}}, {}, {}, {}, b);
+    rows.copied(copied);
+    for (std::uint32_t n = 0; n <= u.last(); ++n) rows.want(u.moment(n)), rows.want(std::max(first, u.moment(n) - little));
+    rows.look();
+    still = std::ranges::all_of(rows.all(), [&](const auto& m) { return m.second.copies == rows[first].copies; });
+  }
+  see.copied(copied);
   see.want(first);
-  for (std::uint32_t n = 1; moves && n <= u.last(); ++n) see.want(u.moment(n)), see.want(u.moment(n - 1) + little), see.want(u.moment(n) - little);
+  for (std::uint32_t n = 1; (moves || !still) && n <= u.last(); ++n) see.want(u.moment(n)), see.want(u.moment(n - 1) + little), see.want(u.moment(n) - little);
   for (const Lead* l : led) see.want(let_go[l->body]);
   see.look();
   std::size_t at = led.size();
   if (b.space() != kNone && see.goes(at++, first, last)) not_yet("lies in a space that moves. Let the things lie in the scene itself, and give what they stand on in touches=");
 
+  std::vector<std::size_t> touches;  // of each body behind the loose ones, which of the touched it is of
+  struct Row {  // copies in the way, each a body
+    struct One { std::uint32_t body; std::array<double, 3> by; V3 middle; double size; };
+    std::size_t node = 0;  // the space that they lie in, among those that are looked at
+    bool goes = false;
+    std::map<std::int64_t, std::vector<eval::SceneEvaluator::Copy>> at;  // the first moment, and those at which any is elsewhere
+    std::map<std::uint32_t, One> body;                                  // by row
+    std::optional<Pose> pose(const Mat4& m, std::uint32_t row) const {
+      const One& o = body.at(row);
+      Mat4 k = m;
+      for (std::size_t c = 0; c < 3; ++c)
+        for (std::size_t r = 0; r < 3; ++r) k[4 * c + r] /= o.by[c];
+      auto p = pose_of(k);
+      if (!p || std::abs(p->second - 1) > 1e-5) return std::nullopt;
+      p->first.at = plus(p->first.at, turned(p->first.turn, times(o.middle, o.size)));
+      return p->first;
+    }
+  };
+  std::vector<Row> rows_of;
   struct Body { std::uint32_t body; std::size_t node; Mat4 back; };
   std::vector<Body> moved;
+  struct Bends { std::uint32_t body; std::vector<V3> middles; std::map<std::int64_t, std::vector<Motion>> at; };  // from which body on its pieces are
+  std::vector<Bends> bends;
   for (std::size_t q = 0; q < touched.size(); ++q, ++at) {
     const std::uint32_t node = touched[q]->node();
     const std::string name = called(u.comp, node);
-    if (asked[q] != kNone && std::ranges::any_of(see.all(), [&](const auto& m) { return m.second.formulas[asked[q]] != see[first].formulas[asked[q]]; })) not_yet("touches " + name + ", whose points move by themselves, which is not done yet; what is moved and turned whole is");
-    if (const S::SampledMesh* m = u.comp.nodes()->Get(node)->kind_as_Surface()->source_as_SampledMesh(); m && m->samples()->size() > 1) not_yet("touches " + name + ", whose points move by themselves, which is not done yet; what is moved and turned whole is");
+    const S::Surface& of = *u.comp.nodes()->Get(node)->kind_as_Surface();
+    const auto put = [&](sim::StiffShape s) {  // about its middle, so of its own kind: a table is a box wherever it stands
+      std::array<float, 3> low = s.points[0], high = low;
+      for (const auto& p : s.points)
+        for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p[a]), high[a] = std::max(high[a], p[a]);
+      sim::StiffBody one;
+      for (std::size_t a = 0; a < 3; ++a) one.start.place[a] = (low[a] + high[a]) / 2;
+      for (auto& p : s.points)
+        for (std::size_t a = 0; a < 3; ++a) p[a] -= one.start.place[a];
+      if (!s.open) told_by_numbers(s);
+      one.shape = shape_of(std::move(s)), one.friction = float(touched[q]->friction()), one.bounce = float(touched[q]->bounce());
+      run.bodies.push_back(one), touches.push_back(q);
+      return one.start.place;
+    };
+    if (u.evaluator.copied_by(node)) {
+      if (asked[q] != kNone && (of.source_as_SampledMesh() || std::ranges::any_of(see.all(), [&](const auto& m) { return m.second.formulas[asked[q]] != see[first].formulas[asked[q]]; })))
+        not_yet("touches the copies of " + name + ", whose points move by themselves");
+      Row& its = rows_of.emplace_back();
+      its.node = at;
+      std::vector<std::int64_t> when;
+      for (const auto& [t, seen] : see.all())
+        if (t == first || see[t].copies[many_of[q]] != see[first].copies[many_of[q]]) when.push_back(t);
+      for (const std::int64_t t : when) its.at[t];
+      const auto scene_at = [&](std::int64_t t) { return u.evaluator.evaluate_as(as_of(b), t, 1); };
+      its.at[first] = u.evaluator.copies_of(node, scene_at(first));
+      if (double(when.size()) * double(its.at[first].size()) > 3e7) not_yet("touches the copies of " + name + ", so many of which go their own ways for so long that there is no room for it");
+      side_by_side(when.size(), [&](std::size_t i) { its.at.at(when[i]) = u.evaluator.copies_of(node, scene_at(when[i])); });
+      its.goes = when.size() > 1 || see.goes(at, first, last);
+      std::vector<std::uint32_t> picks;
+      const sim::ClothBody one = body_of(name, skin_at_first(node), rows(Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, kPlace), false, picks);
+      std::map<std::array<double, 3>, std::pair<std::uint32_t, V3>> looks;  // by how it is stretched, a shape and where its middle is
+      for (const auto& [t, all] : its.at)
+        for (const eval::SceneEvaluator::Copy& c : all) {
+          if (its.body.contains(c.row)) continue;
+          const Mat4 m = times(times(into, see[t].world[at]), c.at);
+          std::array<double, 3> by{length({m[0], m[1], m[2]}), length({m[4], m[5], m[6]}), length({m[8], m[9], m[10]})};
+          if (!(std::ranges::min(by) > 1e-9)) continue;  // there is nothing of it
+          double size = 1;
+          if (std::ranges::max(by) - std::ranges::min(by) < 1e-6 * by[0]) size = by[0], by = {1, 1, 1};
+          else for (double& k : by) k = held(k, kPlace);
+          const auto [look, fresh] = looks.try_emplace(by);
+          if (fresh) {
+            sim::StiffShape s;
+            s.kind = sim::StiffShape::Kind::Mesh, s.points = one.points, s.faces = one.faces, s.open = one.open;
+            std::array<double, 3> low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+            for (auto& p : s.points)
+              for (std::size_t a = 0; a < 3; ++a) p[a] = float(p[a] * by[a]), low[a] = std::min(low[a], double(p[a])), high[a] = std::max(high[a], double(p[a]));
+            V3& mid = look->second.second;
+            for (std::size_t a = 0; a < 3; ++a) mid[a] = held((low[a] + high[a]) / 2, kPlace);
+            for (auto& p : s.points)
+              for (std::size_t a = 0; a < 3; ++a) p[a] = float(p[a] - mid[a]);
+            if (!s.open) told_by_numbers(s);
+            look->second.first = shape_of(std::move(s));
+          }
+          sim::StiffBody body;
+          body.shape = look->second.first, body.size = float(size), body.friction = float(touched[q]->friction()), body.bounce = float(touched[q]->bounce());
+          its.body[c.row] = {std::uint32_t(run.bodies.size()), {size * by[0], size * by[1], size * by[2]}, look->second.second, size};
+          const auto p = its.pose(m, c.row);
+          if (!p) not_yet("touches the copies of " + name + ", one of which is skewed or mirrored");
+          body.start = stiff(*p);
+          out.of[node].push_back(std::uint32_t(run.bodies.size()));
+          run.bodies.push_back(body), touches.push_back(q);
+        }
+      if (its.body.empty()) refuse("touches the copies of " + name + ", of which there is none while it runs");
+      continue;
+    }
+    if (asked[q] != kNone && (of.source_as_SampledMesh() || std::ranges::any_of(see.all(), [&](const auto& m) { return m.second.formulas[asked[q]] != see[first].formulas[asked[q]]; }))) {
+      InPieces its = in_pieces(u, Bent{.node = node, .mesh = of.source_as_SampledMesh(), .skin = of.source_as_SkinnedMesh() != nullptr, .asked = asked[q]}, see, at, into);
+      Bends& to = bends.emplace_back(Bends{std::uint32_t(run.bodies.size()), {}, std::move(its.at)});
+      std::array<double, 3> low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+      for (const Piece& piece : its.all)
+        for (const V3& p : piece.points)
+          for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p[a]), high[a] = std::max(high[a], p[a]);
+      const double thick = .015 * std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
+      for (const Piece& piece : its.all) {
+        sim::StiffShape s;
+        s.kind = sim::StiffShape::Kind::Mesh, s.open = piece.open, s.back = piece.open ? float(thick) : 0;
+        for (const V3& p : piece.points) s.points.push_back(three(p, kPlace));
+        s.faces = piece.faces;
+        const auto mid = put(std::move(s));
+        to.middles.push_back({mid[0], mid[1], mid[2]});
+      }
+      continue;  // a cloth of the same run meets it as it is, and not as its pieces
+    }
     std::vector<std::uint32_t> picks;
     sim::ClothBody skin = body_of(name, skin_at_first(node), rows(times(into, see[first].world[at]), kPlace), false, picks);
     sim::StiffShape s;
     s.kind = sim::StiffShape::Kind::Mesh, s.points = std::move(skin.points), s.faces = std::move(skin.faces), s.open = skin.open;
-    // It is of its own kind about its middle: a table is a box wherever it stands.
-    std::array<float, 3> low = s.points[0], high = low;
-    for (const auto& p : s.points)
-      for (std::size_t a = 0; a < 3; ++a) low[a] = std::min(low[a], p[a]), high[a] = std::max(high[a], p[a]);
-    sim::StiffBody one;
-    const auto mid = [&](std::size_t a) { return (low[a] + high[a]) / 2; };
-    for (auto& p : s.points)
-      for (std::size_t a = 0; a < 3; ++a) p[a] -= mid(a);
-    for (std::size_t a = 0; a < 3; ++a) one.start.place[a] = mid(a);
-    if (!s.open) told_by_numbers(s);
-    one.shape = shape_of(std::move(s)), one.friction = float(touched[q]->friction()), one.bounce = float(touched[q]->bounce());
+    const std::uint32_t me = std::uint32_t(run.bodies.size());
+    const auto mid = put(std::move(s));
     if (see.goes(at, first, last)) {
       const auto to_first = back(times(into, see[first].world[at]));
       if (!to_first) refuse("touches " + name + ", which has no size when it begins");
-      Mat4 shift{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, one.start.place[0], one.start.place[1], one.start.place[2], 1};
-      moved.push_back({std::uint32_t(run.bodies.size()), at, times(*to_first, shift)});
+      Mat4 shift{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, mid[0], mid[1], mid[2], 1};
+      moved.push_back({me, at, times(*to_first, shift)});
     }
-    out.of[node].push_back(std::uint32_t(run.bodies.size()));
-    run.bodies.push_back(one);
+    out.of[node].push_back(me);
   }
 
   std::vector<sim::StiffGiven> given(u.last() + 1);
@@ -1709,8 +1953,31 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
         if (!p || std::abs(p->second - 1) > 1e-6) not_yet("touches " + called(u.comp, nodes[q.node]) + ", which grows, shrinks or is stretched at " + std::to_string(eval::FrameGrid::seconds(t)) + " s; what is moved and turned is worked out");
         return p->first;
       });
+    for (const Row& its : rows_of) {
+      if (!its.goes) continue;
+      const auto all = [&](std::int64_t t) -> const auto& { const auto found = its.at.find(t); return found == its.at.end() ? its.at.at(first) : found->second; };
+      const auto one = [&](std::int64_t t, std::uint32_t row) -> std::optional<Pose> {
+        const auto& copies = all(t);
+        const auto c = std::ranges::lower_bound(copies, row, {}, &eval::SceneEvaluator::Copy::row);
+        if (c == copies.end() || c->row != row) return std::nullopt;
+        const auto p = its.pose(times(times(into, see[t].world[its.node]), c->at), row);
+        if (!p) not_yet("touches copies of which one grows, shrinks or is stretched at " + std::to_string(eval::FrameGrid::seconds(t)) + " s; what is moved and turned is worked out");
+        return p;
+      };
+      for (const auto& [row, its_body] : its.body) {
+        const auto ends = one(t1, row);
+        if (!ends) now.led.push_back({.body = its_body.body, .how = sim::StiffLed::How::Away});
+        else leads_it(its_body.body, [&, r = row](std::int64_t t) { return one(t, r).value_or(*ends); });
+      }
+    }
+    for (const Bends& q : bends)
+      for (std::uint32_t k = 0; k < q.middles.size(); ++k)
+        leads_it(q.body + k, [&](std::int64_t t) {
+          const Motion& m = q.at.at(t)[k];
+          return Pose{m.turn, m(q.middles[k])};
+        });
     std::erase_if(now.led, [&](const sim::StiffLed& l) {  // what stands where it began needs no word
-      return l.body >= loose && l.at0 == run.bodies[l.body].start && l.at1 == l.at0 && l.going0 == sim::StiffSpeed{} && l.going1 == sim::StiffSpeed{};
+      return l.body >= loose && l.how == sim::StiffLed::How::Led && l.at0 == run.bodies[l.body].start && l.at1 == l.at0 && l.going0 == sim::StiffSpeed{} && l.going1 == sim::StiffSpeed{};
     });
     std::ranges::sort(now.led, {}, &sim::StiffLed::body);
   }
@@ -1732,7 +1999,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
   names.resize(run.bodies.size());
   for (const S::StiffThing* t : *solver.things())
     for (const std::uint32_t row : *t->rows()) names[told.body[t->to()][row]] = called(u.comp, t->within()) + " at line " + std::to_string(line_of(u.comp, t->within())) + (t->rows()->size() > 1 ? ", copy " + std::to_string(row) : "");
-  for (std::size_t q = 0; q < touched.size(); ++q) names[loose + q] = called(u.comp, touched[q]->node()) + " at line " + std::to_string(line_of(u.comp, touched[q]->node()));
+  for (std::size_t q = 0; q < touches.size(); ++q) names[loose + q] = called(u.comp, touched[touches[q]]->node()) + " at line " + std::to_string(line_of(u.comp, touched[touches[q]]->node()));
   out.given = [given = std::move(given), many = std::move(many), of_many = std::move(of_many)](std::uint32_t n) {
     sim::StiffGiven now = given.at(n);
     for (std::size_t k = 0; k < many.size(); ++k) {
@@ -1750,8 +2017,14 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
   return out;
 }
 /// Which of them reach into each other where they begin.
-std::string overlaps_of(const std::vector<sim::StiffOverlap>& into_each_other, const std::vector<std::string>& names) {
+std::string overlaps_of(const std::vector<sim::StiffOverlap>& all, const std::vector<std::string>& names) {
   std::string overlaps;
+  std::vector<sim::StiffOverlap> into_each_other;  // of one that goes in pieces, once
+  for (const sim::StiffOverlap& o : all) {
+    const auto same = std::ranges::find_if(into_each_other, [&](const sim::StiffOverlap& k) { return k.a == o.a && names[k.b] == names[o.b]; });
+    if (same == into_each_other.end()) into_each_other.push_back(o);
+    else if (o.deep > same->deep) *same = o;
+  }
   for (std::size_t k = 0; k < into_each_other.size() && k < 4; ++k) {
     char deep[32];
     std::snprintf(deep, sizeof deep, "%.3g mm", 1000 * into_each_other[k].deep);

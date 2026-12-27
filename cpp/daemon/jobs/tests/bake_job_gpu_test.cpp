@@ -235,6 +235,30 @@ TEST(BakeJob, WhatIsLetGoFallsOnWhatStandsAndLiesThere) {
   EXPECT_EQ(high(1, 38), high(1, 40)) << "and rests";
 }
 
+// The ground heaves up under them and bends as it does.
+TEST(BakeJob, WhatBendsCarriesWhatLiesOnIt) {
+  Studio s;
+  palladion::eval::test::Blocks blocks(2, 40);
+  const auto u = blocks.b.param(0), v = blocks.b.param(1), x = blocks.b.constant(2) * u - blocks.b.constant(1);
+  blocks.on().node = blocks.surface(0, x, blocks.b.constant(2) * v - blocks.b.constant(1), blocks.b.time() * (blocks.b.constant(.2) + blocks.b.constant(.3) * x * x));
+  blocks.base(blocks.on().node, P::Translation, palladion::eval::test::constant({0, 0, 0}));
+  s.build(blocks);
+  const auto& r = s.bake();
+  ASSERT_TRUE(r.whole()) << diagnostics(r.outcome());
+  s.build(blocks);
+  std::ifstream in(s.pkg, std::ios::binary);
+  const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+  ir::Diagnostics d;
+  const auto c = ir::parse_container(bytes, ir::Verify::Full, d);
+  const auto e = palladion::eval::SceneEvaluator::create(*c, d);
+  ASSERT_TRUE(e);
+  const auto high = [&](std::size_t block, int frame) { return e->evaluate(frame * blocks.frame).nodes[blocks.blocks[block]].world[14]; };
+  for (const int frame : {25, 39}) {
+    EXPECT_NEAR(high(0, frame), .1 + .2 * frame / 30., 8e-3) << frame;
+    EXPECT_NEAR(high(1, frame), .3 + .2 * frame / 30., 8e-3) << frame;
+  }
+}
+
 // Copies are held where they begin, let go together, each as large as its row says.
 TEST(BakeJob, CopiesFallAsLargeAsEachIs) {
   Studio s;
