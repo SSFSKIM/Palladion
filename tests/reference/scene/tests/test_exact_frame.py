@@ -324,7 +324,7 @@ def test_footage_on_a_surface(tmp_path, monkeypatch):
     made = tmp_path / "home" / "one.mkv"
     made.parent.mkdir()
     (made.parent / "palladion.json").write_text('{"format": "palladion.project/1", "project": "p"}\n')
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x4080c0:s=64x64:r=2:d=1", "-vf", "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,format=yuv420p", "-c:v", "ffv1", made], check=True)
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x4080c0:s=64x64:r=2:d=1,format=gbrp", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv", "-c:v", "ffv1", made], check=True)
     floor = Box(18, 18, .2, color=VideoPaint(str(made))).shift((0, 0, -.1))
     run, picture, _ = draw(tmp_path, floor, sun(), camera(), options=("--surface", "matte"))
     assert run.returncode == 0, run.stderr
