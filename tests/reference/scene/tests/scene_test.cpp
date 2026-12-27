@@ -957,63 +957,68 @@ TEST(ExactScene, ColoursAndOpacitiesOfCorners) {
 TEST(ExactScene, WhatSurfacesSendOn) {
   // The definition's sum, written out: two places reach the point, from 1 and 2 metres off, and one does not. By both rules.
   for (const Fill::Rule rule : {Fill::Rule::First, Fill::Rule::Second}) {
-  const bool first = rule == Fill::Rule::First;
-  World w;
-  w.fill.rule = rule;
-  w.surfaces = Surfaces::Matte, w.camera = looking(slanted(20), 1e-6);
-  const Vec color{0.6, 0.4, 0.8};
-  w.bodies = {floor_of({color, 0, 1})};
-  const Fill::Sent near{{{0.5, 0.2, 0.05, 0.1, 0.3}, {0.4, 0, 0, 0.2, 0.1}, {0.3, 0, 0.1, -0.1, 0}}}, off{{{0.1, -0.2, 0, 0.1, 0.1}, {0.2, 0, 0, 0, 0.1}, {0.3, 0, 0.1, 0.1, 0}}}, none{{{9, 9, 9, 9, 9}, {9, 0, 0, 0, 0}, {9, 0, 0, 0, 0}}};
-  w.fill.places = {{{1, 0, 0}, 1, near}, {{0, -2, 0}, 2, off}, {{0, 0, 50}, 1, none}};
-  const double pn = 1 / 20.25, po = 1 / 81.0, vn = pn * std::pow(1 - pn, 3), vo = po * std::pow(1 - 4 * po, 3);
-  const auto number = [&](std::size_t c, std::size_t k) { return (vn * near[c][k] + vo * off[c][k]) / (vn + vo); };
-  const std::array<double, 3> of{color.x, color.y, color.z};
-  // On a floor under something wide only what is kept off along z counts: `open` of even light, and its way `up`.
-  const auto even = [&](double open, double up) {
-    std::array<double, 3> out{};
-    for (std::size_t c = 0; c < 3; ++c) {
-      const double keeps = open / (1 - 0.9 * of[c] * (1 - open));
-      const double sum = number(c, 0) + keeps / open * number(c, 3) * up - (1 - keeps) * number(c, 4);
-      out[c] = first ? std::min(open / 0.1, 1.0) * std::max(sum, 0.1 * keeps * number(c, 0))
-                     : std::min(open / 0.4, 1.0) * std::max(std::min(sum, keeps / open * std::max(number(c, 0) + number(c, 3), 0.0)), 0.0);
+    const bool first = rule == Fill::Rule::First;
+    World w;
+    w.fill.rule = rule;
+    w.surfaces = Surfaces::Matte, w.camera = looking(slanted(20), 1e-6);
+    const Vec color{0.6, 0.4, 0.8};
+    w.bodies = {floor_of({color, 0, 1})};
+    const Fill::Sent near{{{0.5, 0.2, 0.05, 0.1, 0.3}, {0.4, 0, 0, 0.2, 0.1}, {0.3, 0, 0.1, -0.1, 0}}}, off{{{0.1, -0.2, 0, 0.1, 0.1}, {0.2, 0, 0, 0, 0.1}, {0.3, 0, 0.1, 0.1, 0}}}, none{{{9, 9, 9, 9, 9}, {9, 0, 0, 0, 0}, {9, 0, 0, 0, 0}}};
+    w.fill.places = {{{1, 0, 0}, 1, near}, {{0, -2, 0}, 2, off}, {{0, 0, 50}, 1, none}};
+    const double pn = 1 / 20.25, po = 1 / 81.0, vn = pn * std::pow(1 - pn, 3), vo = po * std::pow(1 - 4 * po, 3);
+    const auto number = [&](std::size_t c, std::size_t k) { return (vn * near[c][k] + vo * off[c][k]) / (vn + vo); };
+    const std::array<double, 3> of{color.x, color.y, color.z};
+    // On a floor under something wide only what is kept off along z counts: `open` of even light, and its way `up`.
+    const auto even = [&](double open, double up) {
+      std::array<double, 3> out{};
+      for (std::size_t c = 0; c < 3; ++c) {
+        const double keeps = open / (1 - 0.9 * of[c] * (1 - open));
+        const double sum = number(c, 0) + keeps / open * number(c, 3) * up - (1 - keeps) * number(c, 4);
+        out[c] = first ? std::min(open / 0.1, 1.0) * std::max(sum, 0.1 * keeps * number(c, 0))
+                       : std::min(open / 0.4, 1.0) * std::max(std::min(sum, keeps / open * std::max(number(c, 0) + number(c, 3), 0.0)), 0.0);
+      }
+      return Vec{out[0], out[1], out[2]};
+    };
+    expect_code(one_code(w), color * even(1, 1), "in the open", 0.05);
+    // What stands `t` off keeps all but t / 2R of it off, within the reach R.
+    const auto kept = [&](double high) {
+      double open = 0, shut = 0;
+      constexpr int n = 200000;
+      for (int k = 0; k < n; ++k) {
+        const double z = std::sqrt((k + 0.5) / n), t = high / z, gives = t < 1.2 ? t / 2.4 : 1;
+        open += gives / n, shut += (1 - gives) * z / n;
+      }
+      return std::pair{open, 1 - 1.5 * shut};
+    };
+    for (const double high : {0.6, 0.05}) {  // half the reach; and so near that the least share holds
+      const auto [open, up] = kept(high);
+      w.bodies.resize(1), w.bodies.push_back(pane(high, {}, 1));
+      expect_everywhere(w, color * even(open, up), high > 0.1 ? "under a lid" : "under a near one", 0.03);
+      // A stated fill beside it gets the same lift.
+      w.fill.radiance = {0.2, 0.3, 0.1};
+      Vec stated;
+      for (const auto c : {&Vec::x, &Vec::y, &Vec::z}) stated.*c = w.fill.radiance.*c * open / (1 - 0.9 * color.*c * (1 - open));
+      expect_everywhere(w, color * (even(open, up) + stated), "with a stated fill", 0.03);
+      w.fill.radiance = {};
     }
-    return Vec{out[0], out[1], out[2]};
-  };
-  expect_code(one_code(w), color * even(1, 1), "in the open", 0.05);
-  // What stands `t` off keeps all but t / 2R of it off, within the reach R.
-  const auto kept = [&](double high) {
-    double open = 0, shut = 0;
-    constexpr int n = 200000;
-    for (int k = 0; k < n; ++k) {
-      const double z = std::sqrt((k + 0.5) / n), t = high / z, gives = t < 1.2 ? t / 2.4 : 1;
-      open += gives / n, shut += (1 - gives) * z / n;
-    }
-    return std::pair{open, 1 - 1.5 * shut};
-  };
-  for (const double high : {0.6, 0.05}) {  // half the reach; and so near that the least share holds
-    const auto [open, up] = kept(high);
-    w.bodies.resize(1), w.bodies.push_back(pane(high, {}, 1));
-    expect_everywhere(w, color * even(open, up), high > 0.1 ? "under a lid" : "under a near one", 0.03);
-    // A stated fill beside it gets the same lift.
-    w.fill.radiance = {0.2, 0.3, 0.1};
-    Vec stated;
-    for (const auto c : {&Vec::x, &Vec::y, &Vec::z}) stated.*c = w.fill.radiance.*c * open / (1 - 0.9 * color.*c * (1 - open));
-    expect_everywhere(w, color * (even(open, up) + stated), "with a stated fill", 0.03);
-    w.fill.radiance = {};
-  }
-  // To a mirror it comes by the way that it sees, under the lid as much less; and never under three tenths of what is even. Or by the second
-  // rule never over twice what comes along its normal, and less where little even light comes at all.
-  w.surfaces = Surfaces::Mirror, w.bodies.resize(1), w.bodies[0].roughness = 0;
-  const Vec v = slanted(20), to{-v.x, -v.y, v.z};
-  const auto seen = [&](std::size_t c) {
-    const double comes = number(c, 0) + number(c, 1) * to.x + number(c, 2) * to.y + number(c, 3) * to.z;
-    return first ? std::max(comes, 0.3 * number(c, 0)) : std::min(std::max(comes, 0.0), 2 * std::max(number(c, 0) + number(c, 3), 0.0));
-  };
-  expect_code(one_code(w), {seen(0), seen(1), seen(2)}, "in a mirror", 0.05);
-  w.bodies.push_back(pane(0.6, {}, 1));
-  expect_everywhere(w, Vec{seen(0), seen(1), seen(2)} * (0.6 / v.z / 2.4) * (first ? 1 : std::min(kept(0.6).first / 0.4, 1.0)), "under the lid", 0.05);
-  w.bodies.back() = pane(0.05, {}, 1);
-  expect_everywhere(w, Vec{seen(0), seen(1), seen(2)} * (0.05 / v.z / 2.4) * (first ? 1 : std::min(kept(0.05).first / 0.4, 1.0)), "under the near lid", 0.05);
+    // To a mirror it comes by the way that it sees, under the lid as much less; and never under three tenths of what is even. Or by the second
+    // rule never over twice what comes along its normal, and less where little even light comes at all.
+    w.surfaces = Surfaces::Mirror, w.bodies.resize(1), w.bodies[0].roughness = 0;
+    const Vec v = slanted(20), to{-v.x, -v.y, v.z};
+    const auto seen = [&](std::size_t c) {
+      const double comes = number(c, 0) + number(c, 1) * to.x + number(c, 2) * to.y + number(c, 3) * to.z;
+      return first ? std::max(comes, 0.3 * number(c, 0)) : std::min(std::max(comes, 0.0), 2 * std::max(number(c, 0) + number(c, 3), 0.0));
+    };
+    expect_code(one_code(w), {seen(0), seen(1), seen(2)}, "in a mirror", 0.05);
+    w.bodies.push_back(pane(0.6, {}, 1));
+    expect_everywhere(w, Vec{seen(0), seen(1), seen(2)} * (0.6 / v.z / 2.4) * (first ? 1 : std::min(kept(0.6).first / 0.4, 1.0)), "under the lid", 0.05);
+    w.bodies.back() = pane(0.05, {}, 1);
+    expect_everywhere(w, Vec{seen(0), seen(1), seen(2)} * (0.05 / v.z / 2.4) * (first ? 1 : std::min(kept(0.05).first / 0.4, 1.0)), "under the near lid", 0.05);
+    // Where no place reaches all of them count, by another fall.
+    Fill far;
+    far.places = {{{100, 0, 0}, 1, near}, {{0, 0, 300}, 2, off}};
+    const double fn = pn * std::pow(1 + 1e4 * pn, -4), fo = po * std::pow(1 + 9e4 * po, -4);
+    EXPECT_NEAR(far.sent({})[0][1], (fn * 0.2 - fo * 0.2) / (fn + fo), 1e-12);
   }
   // To a rougher one less than twice, by its width: from below its horizon much comes, and it has (2 - alpha) of what its normal has.
   Fill::Sent slanting{};
@@ -1041,11 +1046,6 @@ TEST(ExactScene, WhatSurfacesSendOn) {
     const Vec by_places = light(w);
     for (int c = 0; c < 3; ++c) EXPECT_NEAR(by_places[c], by_sky[c], 2e-3 * by_sky[c]) << "metalness " << metal;
   }
-  // Where no place reaches all of them count, by another fall.
-  Fill far;
-  far.places = {{{100, 0, 0}, 1, near}, {{0, 0, 300}, 2, off}};
-  const double fn = pn * std::pow(1 + 1e4 * pn, -4), fo = po * std::pow(1 + 9e4 * po, -4);
-  EXPECT_NEAR(far.sent({})[0][1], (fn * 0.2 - fo * 0.2) / (fn + fo), 1e-12);
 }
 
 TEST(ExactScene, ASkyThatNothingKeepsOff) {
