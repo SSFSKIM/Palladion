@@ -103,13 +103,16 @@ LookCell lookAt(BodyOf b, float cosine, float turned, float spread) {
     }
     return mixed(of[0], of[1], z - float(k));
 }
-// And over all turns: what each part sends back of an even light, and that times the cosine of the turn, of twice and three times it.
-LookRow rowAt(BodyOf b, float cosine) {
+// And over all turns: what each part sends back of an even light, and that times the cosine of the turn, of twice and three times it; how far on the mean light goes
+// inside for parts 1 and 2; and what strandCell says of the rest.
+struct Turns { float3 all, once, twice, thrice; float2 inside; float3 rest; };
+Turns rowAt(BodyOf b, float cosine) {
     const float x = saturate(cosine) * float(kCos - 1u);
     const uint i = min(uint(x), kCos - 2u);
-    const float f = x - float(i);
+    float v[17];
     const LookRow p = b.rows[i], q = b.rows[i + 1u];
-    const LookRow o = { lerp(p.all, q.all, f), lerp(p.once, q.once, f), lerp(p.twice, q.twice, f), lerp(p.thrice, q.thrice, f), lerp(p.inside, q.inside, f), lerp(p.rest, q.rest, f) };
+    [ForceUnroll] for (uint n = 0; n < 17u; ++n) v[n] = lerp(p.of[n], q.of[n], x - float(i));
+    const Turns o = { float3(v[0], v[1], v[2]), float3(v[3], v[4], v[5]), float3(v[6], v[7], v[8]), float3(v[9], v[10], v[11]), float2(v[12], v[13]), float3(v[14], v[15], v[16]) };
     return o;
 }
 float3 restOf(float3 rest, float3 loss) {
@@ -119,14 +122,14 @@ float3 restOf(float3 rest, float3 loss) {
 // What each part sends back, by colour, of light of any breadth: `turn` is the cosine of the turn from the eye to where most of it comes from, `sure` how far it
 // all comes from there: the mean cosine of its turns from that, 1 for a lamp and 0 for light from all round. Between, as a normal wrapped round has it.
 struct Parts4 { float3 of[4]; };
-Parts4 partsOf(LookRow r, float3 loss, float turn, float sure) {
+Parts4 partsOf(Turns r, float3 loss, float turn, float sure) {
     const float s2 = sure * sure, two = 2.0 * turn * turn - 1.0;
     const float3 a = max(r.all + 2.0 * r.once * (sure * turn) + 2.0 * r.twice * (s2 * s2 * two) + 2.0 * r.thrice * (s2 * s2 * s2 * s2 * sure * turn * (2.0 * two - 1.0)), 0.0);
     Parts4 o;
     o.of[0] = a.x, o.of[1] = a.y * exp(-loss * r.inside.x), o.of[2] = a.z * exp(-loss * r.inside.y), o.of[3] = restOf(r.rest, loss);
     return o;
 }
-Parts4 partsOf(LookRow r, float3 loss, float3 eye, float3 side) {  // eye: unit, across the strand; side: the mean of the light's ways there
+Parts4 partsOf(Turns r, float3 loss, float3 eye, float3 side) {  // eye: unit, across the strand; side: the mean of the light's ways there
     const float sure = min(length(side), 1.0);
     return partsOf(r, loss, dot(eye, side) / max(sure, 1e-6), sure);
 }

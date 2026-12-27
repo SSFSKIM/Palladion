@@ -37,14 +37,17 @@ void csSmooth(uint3 t : SV_DispatchThreadID) {
 [numthreads(1, 1, 1)]
 void csRows(uint3 t : SV_DispatchThreadID) {
     if (t.x >= kCos) return;
-    LookRow o = (LookRow)0;
+    float3 all = 0.0, once = 0.0, twice = 0.0, thrice = 0.0;
+    float2 inside = 0.0;
     [loop] for (uint k = 0; k < kTurns; ++k) {
         const LookCell x = cellsOf()[t.x * kTurns + k];
         const float3 w = float3(x.w0, x.w1, x.w2) * ((k == 0u || k + 1u == kTurns ? 1.0 : 2.0) * kStrandPi / float(kTurns - 1u));
         const float a = kStrandPi * float(k) / float(kTurns - 1u);
-        o.all += w, o.once += w * cos(a), o.twice += w * cos(2.0 * a), o.thrice += w * cos(3.0 * a), o.inside += w.yz * float2(x.m1, x.m2);
+        all += w, once += w * cos(a), twice += w * cos(2.0 * a), thrice += w * cos(3.0 * a), inside += w.yz * float2(x.m1, x.m2);
     }
-    o.inside /= max(o.all.yz, 1e-20), o.rest = strandCell(strandAsked(), max(float(t.x) / float(kCos - 1u), 1e-3), 0.0).rest;
+    inside /= max(all.yz, 1e-20);
+    const float3 rest = strandCell(strandAsked(), max(float(t.x) / float(kCos - 1u), 1e-3), 0.0).rest;
+    const LookRow o = { { all.x, all.y, all.z, once.x, once.y, once.z, twice.x, twice.y, twice.z, thrice.x, thrice.y, thrice.z, inside.x, inside.y, rest.x, rest.y, rest.z } };
     LookRow* rows = (LookRow*)(g.look + kLookCells * 5u);
     rows[t.x] = o;
 }

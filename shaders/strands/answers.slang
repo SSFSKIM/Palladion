@@ -80,7 +80,7 @@ float3 sentBack(BodyOf b, Strand look, Cell y, float3 colour, float3 tips, float
     const float stray = 0.5 * (1.0 - one);  // the variance of its strands' ways, to each side
     const float sv = dot(v, ty), cv = sqrt(max(1.0 - sv * sv, 1e-3));
     const float3 side = (v - ty * sv) / cv, loss = strandLoss(look, colour);
-    const LookRow row = rowAt(b, cv);
+    const Turns row = rowAt(b, cv);
     const float4 lean = float4(look.lean[0].x, look.lean[1].x, look.lean[2].x, 0.0) * (cv * clamp(dot(tips, ty), -1.0, 1.0));
     const float4 wide = look.along * max(1.0 - sv * sv, 0.05);
     const float sl = dot(to, ty), x = sv + sl;
@@ -137,14 +137,15 @@ struct Asker {
     float3 at, to, t;
     float coherent;
 };
-bool askerOf(uint i, uint way, out Asker a) {
-    a = (Asker)0;
-    if (i >= g.counts->cells[g.level]) return false;
-    a.b = bodyOf(g.head, g.look, g.cells, g.smooth), a.look = strandOf(g.ask->roughness, g.ask->tilt, g.ask->specular);
+bool asked(uint i) { return i < g.counts->cells[g.level]; }
+Asker askerOf(uint i, uint way) {
+    Asker a;
+    a.b = bodyOf(g.head, g.look, g.cells, g.smooth);
+    a.look = strandOf(g.ask->roughness, g.ask->tilt, g.ask->specular);
     a.cell = cellOf(g.list[i]), a.way = way, a.index = way * g.room + i;
     a.at = askedAt(a.b, a.cell, g.level), a.to = wayOf(g.batch + way, kWays);
     a.t = mainWay(cellAt(a.b, a.at, g.level), kGuess, 8u, a.coherent);
-    return true;
+    return a;
 }
 Held heldHere(Asker a) {
     const Held h = { g.held.Load(int3(heldTexel(a.cell, a.way, HELD_LIGHT, g.level), 0)), g.held.Load(int3(heldTexel(a.cell, a.way, HELD_WAYS, g.level), 0)) };
@@ -160,15 +161,16 @@ void csClear(uint3 t : SV_DispatchThreadID) { g.to[t.xy] = 0.0; }
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFirst(uint3 t3 : SV_DispatchThreadID) {
-    Asker a;
-    if (askerOf(t3.x + g.first, t3.y, a)) hold(a, float4(0.0, 0.0, 0.0, through(a.b, a.at, a.to, 0.0, 1e6)), 0.0);
+    if (!asked(t3.x + g.first)) return;
+    const Asker a = askerOf(t3.x + g.first, t3.y);
+    hold(a, float4(0.0, 0.0, 0.0, through(a.b, a.at, a.to, 0.0, 1e6)), 0.0);
 }
 // And what the coarser cells next to these have, to begin with.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csBegin(uint3 t3 : SV_DispatchThreadID) {
-    Asker a;
-    if (!askerOf(t3.x + g.first, t3.y, a)) return;
+    if (!asked(t3.x + g.first)) return;
+    const Asker a = askerOf(t3.x + g.first, t3.y);
     const uint way = g.batch + a.way;
     const Held h = heldAt(g.held1, a.at, way - g.batch1, g.level + 1u);
     hold(a, float4(h.light.rgb, through(a.b, a.at, a.to, 0.0, 1e6)), h.ways);
@@ -177,8 +179,8 @@ void csBegin(uint3 t3 : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csWhole(uint3 t3 : SV_DispatchThreadID) {
-    Asker a;
-    if (!askerOf(t3.x + g.first, t3.y, a)) return;
+    if (!asked(t3.x + g.first)) return;
+    const Asker a = askerOf(t3.x + g.first, t3.y);
     const Held h = heldHere(a);
     const Cone cone = coneOf(a.look, a.to, a.t, a.coherent, h.light, h.ways);
     const float3x3 ax = axesOf(a.t);
@@ -196,8 +198,8 @@ void csWhole(uint3 t3 : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csFar(uint3 t3 : SV_DispatchThreadID) {
-    Asker a;
-    if (!askerOf(t3.x + g.first, t3.y, a)) return;
+    if (!asked(t3.x + g.first)) return;
+    const Asker a = askerOf(t3.x + g.first, t3.y);
     const Held h = heldHere(a);
     const Cone cone = coneOf(a.look, a.to, a.t, a.coherent, h.light, h.ways);
     const float3x3 ax = axesOf(a.t);
@@ -228,8 +230,8 @@ void csFar(uint3 t3 : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csRound(uint3 t3 : SV_DispatchThreadID) {
-    Asker a;
-    if (!askerOf(t3.x + g.first, t3.y, a)) return;
+    if (!asked(t3.x + g.first)) return;
+    const Asker a = askerOf(t3.x + g.first, t3.y);
     const Aim aim = g.aims[a.index];
     const float2 of = ofTwo(aim.middle), y = ofTwo(aim.b), z = ofTwo(aim.c);
     const Cone cone = { of.x, of.y };
@@ -248,9 +250,9 @@ void csRound(uint3 t3 : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csKeep(uint3 t3 : SV_DispatchThreadID) {
-    Asker a;
     const uint i = t3.x + g.first;
-    if (!askerOf(i, t3.y, a)) return;
+    if (!asked(i)) return;
+    const Asker a = askerOf(i, t3.y);
     const Held h = heldHere(a);
     g.answers[i * kWays + g.batch + a.way] = answerOf(h.light.rgb, h.ways, float2(h.light.w, through(a.b, a.at, a.to, kNear, 1e6)));
 }
