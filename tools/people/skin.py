@@ -25,6 +25,7 @@ import wrap as W
 from palladion.figures.draft import _pieces
 from people import Mesh
 
+LIPS = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185]
 SKIN = ("face", "head", "figure", "hand.L", "hand.R", "neck")
 ease = lambda x: (x := np.clip(x, 0, 1)) * x * (3 - 2 * x)  # noqa: E731
 
@@ -40,6 +41,8 @@ def read(folder):
         own = f"{k}/color" in L
         out[k] = Mesh(z[f"{k}/points"].astype(float), F, uv, {}, {}, dict(picture="c" if own else None, color=(.05, .03, .02)), {"c": L[f"{k}/color"]} if own else {})
         if "parts" in (told := json.loads(str(z["meta"]))[k]) and f"{k}/part" in z:
+            if k == "head":
+                out[k].hair = z[f"{k}/part"] == told["parts"].index("hair")
             out[k].bare = z[f"{k}/part"] == told["parts"].index("skin") if "skin" in told["parts"] else np.zeros(len(F), bool)
     return out, L
 
@@ -110,10 +113,12 @@ def main():
     # Its tone is that of the picture where most light falls: what is taken out as light differs from picture to picture.
     on = core & keep
     was, bare = linear(pic[""][on]), linear(pic["-albedo"][on])
-    lit = np.percentile(was @ grey, 55) / max(np.median(bare @ grey), 1e-4)
+    lit = np.clip(np.percentile(was @ grey, 55) / max(np.median(bare @ grey), 1e-4), .5, 1.8)
     hue = (np.median(was, 0) / np.median(was @ grey)) / (np.median(bare, 0) / np.median(bare @ grey))
-    tone = np.clip(lit, .5, 1.8) * np.clip(hue, .3, 3)
-    albedo = encoded(linear(pic["-albedo"]) * tone).astype(np.float32)
+    tone = lit * np.clip(hue, .3, 3) ** .6  # a lamp of one colour from one side: not all of it is the skin's
+    # Lips keep the hue that the picture has: brown skin made rosier would make them pink.
+    lips, full, bare = gaussian_filter(drawn(LIPS, 1.06).astype(np.float32), .012 * wide)[..., None], linear(pic[""]), linear(pic["-albedo"])
+    albedo = encoded(bare * tone * (1 - lips) + full * np.clip(lit * (bare @ grey) / np.maximum(full @ grey, 1e-3), .4, 2.5)[..., None] * lips).astype(np.float32)
     print(f"tone {np.round(tone, 2)}", flush=True)
     # Where it says nothing, what it says round that.
     full, k = albedo * share[..., None], share[..., None].astype(np.float32)
@@ -168,9 +173,11 @@ def main():
     plain[np.nonzero(plain)[0][red > np.percentile(red, 60)]] = False
     flesh, target = np.median(W._lab(mine[plain] / 255), 0), np.median(linear(theirs[plain]), 0)
 
-    def toned(c, X, all_of_it=False):
-        lab, lin = W._lab(c / 255), linear(c)
-        like = np.ones(len(c)) if all_of_it else 1 - ease((np.linalg.norm((lab - flesh) / (45, 16, 16), axis=1) - .7) / .5)
+    def toned(c, X, near=False, sure_=0.0):
+        lab, lin, wide_of = W._lab(c / 255), linear(c), (45, 13, 28) if near else (45, 16, 16)
+        like = np.maximum(1 - ease((np.linalg.norm((lab - flesh) / wide_of, axis=1) - .7) / .5), sure_)
+        if near:  # skin in a bluish shadow is still redder than hair, a helmet or a shirt
+            like = like * ease((lab[:, 1] / max(flesh[1], 5) - .35) / .3)
         # How bright it is against what lies about it, by points of a coarse net.
         cell = .012 * tall
         _, first, back, many = np.unique(np.floor(X / cell).astype(int), axis=0, return_index=True, return_inverse=True, return_counts=True)
@@ -179,11 +186,32 @@ def main():
         d, i = cKDTree(X[first]).query(X[first], min(24, len(first)))
         g = np.exp(-(d / cell) ** 2 / 6)
         mean = (y[i] * g).sum(1) / np.maximum((m[i] * g).sum(1), 1e-6)
+        round_ = (m[i] * g).sum(1) / (many[i] * g).sum(1)  # a few such specks on a helmet aren't skin
+        like = like * (ease((round_[back] - .3) / .25) if near else 1)
         rel = np.clip((lin @ grey) / np.maximum(mean[back], 1e-4), .5, 1.7) ** .7
-        return encoded(lin * (1 - like[:, None]) + target * rel[:, None] * like[:, None])
-    tall = max(np.ptp(m.P[:, 2]) for m in meshes.values())
+        return encoded(lin * (1 - like[:, None]) + aim(X) * rel[:, None] * like[:, None])
+
+    def aim(X):
+        """The tone that skin there has: next to the face that of the face's nearest skin, further off its middle one."""
+        if beside is None:
+            return target
+        d, i = beside[0].query(X, workers=8)
+        k = ease(1 - d / (.45 * wide_))[:, None]
+        return target * (1 - k) + beside[1][i] * k
+    beside = None
+    tall = max(m.P[:, 2].max() for m in meshes.values()) - min(m.P[:, 2].min() for m in meshes.values())
+    wide_ = np.ptp(F.P[:, 0])
+    seen_at = v.pixels(F.P)[:, :2]
+    ears = [F.P[np.linalg.norm(seen_at - a[i, :2], axis=1).argmin()] * (1.08, 1, 1) + (0, .12 * wide_, 0) for i in (234, 454)]
     im[at] = toned(mine, X) * (1 - seen[:, None]) + theirs * seen[:, None]
     L["face/color"] = relief.filled(np.clip(im + .5, 0, 255).astype(np.uint8).reshape(side, side, 3), there.reshape(side, side))
+    c = linear(S.looked_up(L["face/color"][..., :3], uv.reshape(-1, 2)))[np.unique(T, return_index=True)[1]]
+    X = F.P[np.unique(T)]
+    lab = W._lab(encoded(c) / 255)
+    ok = np.linalg.norm((lab - np.median(W._lab(theirs[plain] / 255), 0)) / (24, 9, 12), axis=1) < 1
+    d, i = cKDTree(X[ok]).query(X[ok], 60)
+    g = np.exp(-(d / (.05 * wide_)) ** 2)[..., None]
+    beside = cKDTree(X[ok]), (c[ok][i] * g).sum(1) / g.sum(1)
     for name in SKIN[1:]:
         if (was := L.get(f"{name}/color")) is None:
             continue
@@ -193,8 +221,14 @@ def main():
             L[f"{name}/color"] = np.tile(np.clip(encoded(target) + .5, 0, 255).astype(np.uint8), (s, z, 1))
             continue
         _, _, t, at, _, X = texels(meshes[name], s, z)
-        c = toned(im[at], X)
-        if hasattr(meshes[name], "bare"):  # what is worn keeps its colour, and what was taken for skin but is paler: a white shirt
+        sure_ = 0.0
+        if name == "head" and hasattr(meshes[name], "hair"):  # the ears are skin, however red
+            ear = np.minimum(*(np.linalg.norm(X - q, axis=1) for q in ears))
+            F_ = meshes[name].F
+            hair = meshes[name].hair[np.r_[np.arange(len(F_)), np.nonzero(F_[:, 2] != F_[:, 3])[0]][t]]
+            sure_ = ease((.26 * wide_ - ear) / (.05 * wide_)) * ~hair * ease((W._lab(im[at] / 255)[:, 1] / max(flesh[1], 5) - .4) / .3)
+        c = toned(im[at], X, name == "head", sure_)
+        if name != "head" and hasattr(meshes[name], "bare"):  # what is worn keeps its colour, and what was taken for skin but is paler: a white shirt
             F_, bare = meshes[name].F, meshes[name].bare
             t = np.r_[np.arange(len(F_)), np.nonzero(F_[:, 2] != F_[:, 3])[0]][t]
             k = bare[t].astype(float)
@@ -234,7 +268,7 @@ def main():
         shutil.copytree(old, new)
         for f in new.iterdir():
             f.rename(new / f.name.replace(old.name, new.name))
-    np.savez(new / f"{new.name}.look.npz", **L)
+    np.savez_compressed(new / f"{new.name}.look.npz", **L)
     print("written", new, flush=True)
 
 

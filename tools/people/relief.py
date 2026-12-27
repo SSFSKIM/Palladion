@@ -80,7 +80,7 @@ def across(m, X, N, chunk=400000):
 
     def some(i):
         x, d = X[i:i + chunk].astype(np.float32), N[i:i + chunk]
-        k = used[tree.query(x, 4)[1]]
+        k = used[tree.query(x, 16)[1]]  # two sheets may lie on each other there, in an armpit
         ok = np.einsum("nkj,nj->nk", n[k], d) > .15
         r = np.arange(len(x))
         two = about[k[r, ok.argmax(1)]]
@@ -108,6 +108,7 @@ def baked(dense, thin, size):
     if "relief" in dense.pictures:
         lean = S.looked_up(dense.pictures["relief"], there) / 127.5 - 1
         m = unit(al * lean[:, :1] + ov * lean[:, 1:2] + m * np.maximum(lean[:, 2:], .15))
+    m = np.where((m * n).sum(1)[:, None] > .05, m, n)
     on = np.zeros(size * size, bool)
     on[at] = True
     to = distance_transform_edt(~on.reshape(size, size), return_distances=False, return_indices=True)
@@ -197,7 +198,7 @@ def thinned(m, triangles, keep=(), bones=.6, bends=.8, lock=None, picture=True):
 
 #: How many triangles of a figure go to what: two thirds to the head, which is seen nearest, a third of them to the lids and the lips. Hair of many
 #: small locks has many triangles when it is generated, and so it keeps more: a share of what it had, no fewer and no more than so many.
-SHARE = {"face": 14000, "head": (.15, 10000, 24000), "figure": 12000, "hand.L": 1600, "hand.R": 1600, "teeth_base": 900, "cornea.L": 400, "cornea.R": 400}
+SHARE = {"face": 14000, "head": (.17, 12000, 28000), "figure": 12000, "hand.L": 1600, "hand.R": 1600, "teeth_base": 900, "cornea.L": 400, "cornea.R": 400}
 MOVES = ("eyeBlinkLeft", "eyeBlinkRight", "jawOpen", "mouthSmileLeft", "mouthSmileRight")
 
 

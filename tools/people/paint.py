@@ -26,6 +26,30 @@ def rgb(lab):
     return np.where(l <= .0031308, 12.92 * l, 1.055 * l ** (1 / 2.4) - .055)
 
 
+def moved(m, mine, theirs, much=(1, 1, 1)):
+    """The colours of a mesh moved as these of it (Lab) go to those: stuff by stuff, and what is like them along with them. How far, and how many were so."""
+    pick = np.random.default_rng(0).choice(len(mine), min(30000, len(mine)), replace=False)
+    mids, _ = kmeans2(mine[pick], 24, minit="++", seed=1)
+    of = cKDTree(mids).query(mine)[1]
+    n = np.bincount(of, minlength=len(mids))
+    keep = n > .002 * len(mine)
+    off = np.array([np.median(theirs[of == i] - mine[of == i], 0) if keep[i] else np.zeros(3) for i in range(len(mids))]) * much
+    mids, off, n = mids[keep], off[keep], n[keep]
+    g = np.stack(np.meshgrid(*[np.linspace(0, 1, 33)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    lab = W._lab(g)
+    q = np.exp(-((lab[:, None] - mids) ** 2).sum(2) / (2 * 11.0 ** 2)) * np.sqrt(n / n.max())
+    lab = lab + (q[..., None] * off).sum(1) / (q.sum(1, keepdims=True) + 1e-4)
+    table = rgb(lab).reshape(33, 33, 33, 3)
+    tex = m.pictures[m.look["picture"]]
+    flat, out = tex.reshape(-1, 3), np.empty((tex.shape[0] * tex.shape[1], 3), np.uint8)
+    for i in range(0, len(flat), 2_000_000):
+        c = flat[i:i + 2_000_000].T * (32 / 255.0)
+        for k in range(3):
+            out[i:i + 2_000_000, k] = np.clip(map_coordinates(table[..., k], c, order=1) * 255 + .5, 0, 255)
+    m.pictures = {**m.pictures, m.look["picture"]: out.reshape(tex.shape)}
+    return off, n
+
+
 def as_in_picture(m, path, kind, log=print):
     """The colours of a generated mesh brought back to those of the picture that it was made from: a generator shifts them, a head and its body each
     their own way. What both show is matched by the landmarks of a face or a body; the colours are moved, not painted over, so what the picture
@@ -51,25 +75,7 @@ def as_in_picture(m, path, kind, log=print):
     near = np.linalg.norm(mine - theirs, axis=1) < 48
     near &= (theirs[:, 0] > 20) | (theirs[:, 0] > .6 * mine[:, 0])  # what is nearly black in a picture (velvet) has lost its colour there, not in the mesh
     mine, theirs = mine[near], theirs[near]
-    pick = np.random.default_rng(0).choice(len(mine), min(30000, len(mine)), replace=False)
-    mids, _ = kmeans2(mine[pick], 24, minit="++", seed=1)
-    of = cKDTree(mids).query(mine)[1]
-    n = np.bincount(of, minlength=len(mids))
-    keep = n > .002 * len(mine)
-    off = np.array([np.median(theirs[of == i] - mine[of == i], 0) if keep[i] else np.zeros(3) for i in range(len(mids))]) * (.55, 1, 1)
-    mids, off, n = mids[keep], off[keep], n[keep]
-    g = np.stack(np.meshgrid(*[np.linspace(0, 1, 33)] * 3, indexing="ij"), -1).reshape(-1, 3)
-    lab = W._lab(g)
-    q = np.exp(-((lab[:, None] - mids) ** 2).sum(2) / (2 * 11.0 ** 2)) * np.sqrt(n / n.max())
-    lab = lab + (q[..., None] * off).sum(1) / (q.sum(1, keepdims=True) + 1e-4)
-    table = rgb(lab).reshape(33, 33, 33, 3)
-    tex = m.pictures[m.look["picture"]]
-    flat, out = tex.reshape(-1, 3), np.empty((tex.shape[0] * tex.shape[1], 3), np.uint8)
-    for i in range(0, len(flat), 2_000_000):
-        c = flat[i:i + 2_000_000].T * (32 / 255.0)
-        for k in range(3):
-            out[i:i + 2_000_000, k] = np.clip(map_coordinates(table[..., k], c, order=1) * 255 + .5, 0, 255)
-    m.pictures = {**m.pictures, m.look["picture"]: out.reshape(tex.shape)}
+    off, n = moved(m, mine, theirs, (.55, 1, 1))
     log(f"its colours were {np.average(np.linalg.norm(off, axis=1), weights=n):.0f} away from the picture's in the mean, {np.linalg.norm(off, axis=1).max():.0f} at most (black to white is 100)")
     return m
 
@@ -190,10 +196,10 @@ CLOTH = (0, .30, .44, .52, .70, 1), (.22, .30, .44, .66, .78, .96)
 
 
 def stuffs(m, skin, hair, gloss=None):
-    """Hair shines, skin a little, cloth as the generator's `gloss` at each point has it: by how much of either each point is; and which of it is skin,
+    """Hair shines softly, skin a little more, cloth as the generator's `gloss` at each point has it: by how much of either each point is; and which of it is skin,
     for the light that goes into that."""
     h, s = np.clip(hair, 0, 1), np.clip(skin, 0, 1) * (1 - np.clip(hair, 0, 1))
-    rough(m, .52 * h + .50 * s + (.74 if gloss is None else np.interp(gloss, *CLOTH)) * (1 - h - s))
+    rough(m, .64 * h + .50 * s + (.74 if gloss is None else np.interp(gloss, *CLOTH)) * (1 - h - s))
     rough(m, s, name="flesh")  # where light goes into it, not cloth or hair
 
 

@@ -161,11 +161,32 @@ def neck(under, face, colour):
     T = T[on[T].all(1)]
     if len(T) < 40:  # a large head sits on the shoulders
         return None
+    return _own(under, T, colour)
+
+
+def scalp(under, face, shown, colour):
+    """Our own scalp out of the body `under` a figure, of the hair's colour: what shows where generated hair has holes. Only where it lies inside what
+    is `shown` of the head, and not at the ears."""
+    X, wide = under["points"], face.wide
+    ear, brow = face.at[[234, 454]].mean(0), face.at[10]
+    on = (X[:, 1] > ear[1] + .24 * wide) & (X[:, 2] > ear[2] - .24 * wide) | (X[:, 2] > brow[2] + .12 * wide)
+    for q in (234, 454):
+        on &= np.linalg.norm(X - face.at[q] - (0, .1 * wide, 0), axis=1) > .24 * wide
+    P, N = np.concatenate([m.P for m in shown]), np.concatenate([S.normals(m.P, S.triangles(m)[0]) for m in shown])
+    i = np.nonzero(on)[0]
+    d, k = cKDTree(P).query(X[i], 6)
+    on[i] = (np.einsum("nkj,nkj->nk", X[i][:, None] - P[k], N[k]).max(1) < -.012 * wide)
+    T = under["faces"][on[under["faces"]].all(1)]
+    return _own(under, T, colour, rough=.8) if len(T) > 40 else None
+
+
+def _own(under, T, colour, rough=.55):
+    X, W_, at = under["points"], under["weights"], {n: i for i, n in enumerate(under["bones"])}
     used, T = np.unique(T, return_inverse=True)
     T = T.reshape(-1, 3)
     grey = np.asarray(colour, float)
     lin = np.where(grey <= .04045, grey / 12.92, ((grey + .055) / 1.055) ** 2.4)
-    return Mesh(X[used], np.c_[T, T[:, 2]], np.zeros((len(T), 4, 2)), {n: W_[used, i] for n, i in at.items() if W_[used, i].max() > 1e-3}, {}, dict(rough=.55, color=[float(x) for x in lin]), {"flesh": np.full((8, 8), 255, np.uint8)}, divide=0)
+    return Mesh(X[used], np.c_[T, T[:, 2]], np.zeros((len(T), 4, 2)), {n: W_[used, i] for n, i in at.items() if W_[used, i].max() > 1e-3}, {}, dict(rough=rough, color=[float(x) for x in lin]), {"flesh": np.full((8, 8), 255, np.uint8)}, divide=0)
 
 
 def told_again(old, faces, m):

@@ -232,6 +232,7 @@ class Ours:
         near = np.linalg.norm(m.P - w - t[:, None] * tall * a, axis=1) < .06 * tall
         arm = near & (t > -.06) & (t < -.03)
         self.under = np.zeros(len(m.P))  # how far what is left of the arm goes under this
+        self.on_arm = np.zeros(len(P))
         self.sleeve = not (arm.sum() > 8 and (like[arm] < 16).mean() > .6)
         self.gone = np.zeros(len(m.P), bool)
         self.gone[f.k[f.mine & (f.D > .3 * f.far)]] = True
@@ -263,7 +264,7 @@ class Ours:
         if not self.sleeve:
             TM = S.triangles(m)[0]
             u = np.clip((.004 - s) / .03, 0, 1)
-            u = u * u * (3 - 2 * u)
+            u = self.on_arm = u * u * (3 - 2 * u)
             c, b = W.nearest(m.P, TM, P)
             n = (S.normals(m.P, TM)[c] * b[..., None]).sum(1)
             self.mesh.P = P + ((m.P[c] * b[..., None]).sum(1) + n * 1e-4 * tall - P) * u[:, None]
@@ -274,7 +275,12 @@ class Ours:
             E, many = np.unique(E[E[:, 0] != E[:, 1]], axis=0, return_counts=True)
             self.mesh.lock = np.zeros(len(P), bool)
             self.mesh.lock[E[many == 1]] = True
-            self.under = np.where(near, np.clip((t + .043) * tall * .4, 0, .003 * tall), 0)
+            across = np.linalg.svd(a[None])[2][1:]
+            round_ = lambda X: np.arctan2(*((X - w) @ across.T).T)  # noqa: E731
+            e = self.mesh.P[self.mesh.lock]
+            q = np.argsort(round_(e))
+            begins = np.interp(round_(m.P), round_(e)[q], ((e - w) @ a / tall)[q], period=2 * np.pi)  # its edge is no straight ring
+            self.under = np.where(near, np.clip((t - begins - .003) * tall * .3, 0, .003 * tall), 0)
             import paint
 
             paint.led_into(self.mesh, u, m, TM)

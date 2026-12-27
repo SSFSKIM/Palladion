@@ -9,6 +9,7 @@ from scipy.ndimage import distance_transform_edt, map_coordinates
 from scipy.sparse import coo_matrix, diags, identity
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import splu
+from scipy.spatial import cKDTree
 
 from palladion.figures.draft import _pieces
 
@@ -412,6 +413,13 @@ class Headed:
         self.gone |= np.bincount(of[kept[:, 0]], minlength=n)[of[FT[:, 0]]] < 60  # shards
         used, F = np.unique(m.F[~self.gone], return_inverse=True)
         return Mesh(P[used], F.reshape(-1, m.F.shape[1]), m.uv[~self.gone], {k: v[used] for k, v in m.W.items()}, {}, m.look, m.pictures, m.divide)
+
+    def edge(self, X):
+        """How far places are from our skin's own edge, where the head goes on."""
+        E = np.sort(np.concatenate([self.skin[:, [0, 1]], self.skin[:, [1, 2]], self.skin[:, [2, 0]]]), 1)
+        E, many = np.unique(E, axis=0, return_counts=True)
+        P = self.face.P[E[many == 1]]
+        return cKDTree(np.concatenate([P[:, 0], P.mean(1), P[:, 1]])).query(X, workers=8)[0]
 
     def joined(self, m):
         """Bones and shapes of a mesh made our skin's own where it lies on or under that, so that the two part nowhere."""

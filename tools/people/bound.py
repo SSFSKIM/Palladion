@@ -408,7 +408,10 @@ def cut_loose(m, on, braid, hair, number, top=(), seam=None):
             by = (~own).astype(float)
             for _ in range(5):
                 by = np.maximum(by, (mean @ by > 0) * 1.0)
-            good = np.nonzero(own & (by == 0) & (m.W["#skin"] < .5))[0]
+            good, worn = own & (by == 0), m.W["#skin"] < .5
+            if (good & worn).any():  # not of a bare arm's colour where a sleeve is near; but a cream shirt is like skin too
+                good &= worn | (cKDTree(m.P[good & worn]).query(m.P)[0] > .035 * np.ptp(m.P[:, 2]))
+            good = np.nonzero(good)[0]
             one = np.full(len(m.P), -1)
             one[F.ravel()] = np.arange(F.size)
             good = good[one[good] >= 0]
