@@ -68,13 +68,13 @@ float4 pld_nearest_thing(raytracing::acceleration_structure<raytracing::instanci
 }
 // Which instance has a surface's place `at`, whose triangle's side is `flat`: 1 + its row, or 0 where none has. A ray's other hits
 // tell by it that they are the same copy's. The place is on it by `past`; or between its triangles, where those meet at an angle, and
-// `off` from them.
+// no more than `off` from them.
 [ForceInline] uint standsAt(CastScene scene, float3 at, float3 flat, float past, float off, uint mask) {
-    [ForceUnroll] for (uint k = 0; k < 2; ++k) {
-        const float by = k == 0 ? 2.0 * past : off;
-        const Thing met = nearestThing(scene, at - flat * by, flat, 0.0, 2.0 * by, mask);
-        if (met.at >= 0.0) return 1u + met.row;
-    }
+    const Thing on = nearestThing(scene, at - flat * 2.0 * past, flat, 0.0, 4.0 * past, mask);
+    if (on.at >= 0.0) return 1u + on.row;
+    const Thing over = nearestThing(scene, at, flat, 0.0, off, mask), under = nearestThing(scene, at, -flat, 0.0, off, mask);
+    if (over.at >= 0.0 && (under.at < 0.0 || over.at < under.at)) return 1u + over.row;
+    if (under.at >= 0.0) return 1u + under.row;
     return 0u;
 }
 // From where on in its way a ray looks (its TMin: a place moved there would round to before what it is past), within `upTo`, to be
