@@ -132,13 +132,14 @@ struct FrameData final {
   // `also`: what else the frame reads, asked for with its meshes, since a frame reads one set. `pictures`: of the cards that
   // are read as pictures. `kept`: the scene's, for frames that follow one another.
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore&,
-            std::vector<loop::ResidentRequest> also = {}, std::shared_ptr<const CardPictures> pictures = nullptr, DrawSets* kept = nullptr);
+            std::vector<loop::ResidentRequest> also = {}, CardFrames pictures = {}, DrawSets* kept = nullptr);
   /// Of another view that reads no mesh or image `of` does not read, from the set that `of` has, so that a frame which draws both
   /// reads one. Throws std::invalid_argument, by the mesh's name, for one that is not in it.
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, const FrameData& of);
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
-  const std::shared_ptr<const CardPictures> pictures;  // null: every card is drawn from its paths
+  const CardFrames pictures;
+  const std::uint32_t picture_chunks;  // reserve the same numbers for the copies at every step
   const std::shared_ptr<const Residence> residence;
   const std::shared_ptr<const DrawSet> set;
   const std::vector<std::uint8_t> kept;  // per run of the scene: which parts of it are read from the residence (kKept...)
@@ -155,7 +156,7 @@ struct FrameData final {
   std::uint32_t index_count(std::uint32_t draw) const { return set->index_count(draw); }
   const TriangleIds& triangle_ids() const { return set->ids; }
   // The chunks of a step: the set's, and one for each card read as a picture, whose number is card_id's.
-  std::uint32_t chunk_count() const { return set->ids.chunks + (pictures ? std::uint32_t(pictures->cards.size()) : 0); }
+  std::uint32_t chunk_count() const { return set->ids.chunks + picture_chunks; }
   std::uint32_t card_id(std::uint32_t card) const { return ((set->ids.chunks + card) << set->ids.bits) + 1; }
   // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
   void put_images(std::span<std::byte> records) const;
@@ -178,7 +179,7 @@ struct FrameData final {
  private:
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&,
             const std::function<std::shared_ptr<const Residence>(const scene::Scene3&, std::uint32_t steps3d)>&, const loop::ResidentStore&,
-            std::shared_ptr<const CardPictures> = nullptr);
+            CardFrames = {});
   ChunkRange range(int from, int to) const { return {set->parts[from], set->parts[to] - set->parts[from]}; }
   const loop::ResidentStore* store_;  // of the samplers
   struct Head {
