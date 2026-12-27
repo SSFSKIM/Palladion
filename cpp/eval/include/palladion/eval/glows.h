@@ -48,6 +48,8 @@ Mat4 resting(const Mat4& m);
 
 /// Whether a surface gives off light that reaches others, as far as what the package states of it says.
 bool wants_glows(const schema::ScenePackage& package);
+/// Before its shaders are baked: whether one might, by a surface that wears one.
+bool may_want_glows(const schema::ScenePackage& package);
 /// Of a package with its other bakes.
 std::optional<Glows> bake_glows(const ir::Container& package, ir::Diagnostics& diagnostics);
 

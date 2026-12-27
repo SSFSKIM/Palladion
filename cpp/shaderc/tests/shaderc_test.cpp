@@ -948,7 +948,7 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   const wire::CompiledT& c = *r->compiled;
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 3);
-  EXPECT_EQ(c.reads, 3u | 1u << 28);  // and it draws by its place
+  EXPECT_EQ(c.reads, 3u | 1u << 26 | 1u << 28);  // and it shines, and draws by its place
   EXPECT_EQ(c.kernel, surface_kernel());
   ASSERT_EQ(c.codes.size(), 2u);
   EXPECT_GT(c.operations, 100u);
@@ -1193,7 +1193,7 @@ std::string matter_says(const std::string& text, std::vector<std::uint32_t> word
   EXPECT_EQ(c->ended, wire::Ended::Well);
   return c->checked ? said(c->checked->messages) : "no answer";
 }
-constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
+constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kShines = 1u << 26, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
 
 TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
   struct Case {
@@ -1205,10 +1205,10 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
       // A colour alone: opaque unless the body states a way.
       {"        return Matter(p.x * noise(seed, at.place, at.width));", 0, {"inside.rest", "inside.way", "inside.light"}},
       {"        return Matter(saturate(at.depth / p.x));", kReadsDepth, {"inside.way", "inside.light"}},
-      {"        Matter m;\n        m.light = p.x * at.seconds;\n        return m;", kUsesBase, {"at.seconds", "inside.way"}},
+      {"        Matter m;\n        m.light = p.x * at.seconds;\n        return m;", kUsesBase | kShines, {"at.seconds", "inside.way"}},
       {"        return Matter(p.x, 1.0 / max(at.place.x, 0.0));", kGivesWay | kDrawsByPlace, {"inside.rest", "inside.light"}},
-      {"        return Matter(0.0, p.x, 0.0);", kGivesWay, {}},
-      {"        Matter m;\n        if (at.place.x > 0.0) m.color = p.x;\n        else m.light = p.x;\n        return m;", kUsesBase | kDrawsByPlace, {"inside.rest", "inside.way", "inside.light"}},
+      {"        return Matter(0.0, p.x, 0.0);", kGivesWay | kShines, {}},
+      {"        Matter m;\n        if (at.place.x > 0.0) m.color = p.x;\n        else m.light = p.x;\n        return m;", kUsesBase | kShines | kDrawsByPlace, {"inside.rest", "inside.way", "inside.light"}},
       // It says a way at some places only, and the body's stands at the others.
       {"        Matter m = Matter(p.x);\n        if (at.depth > 0.1) m.way = 0.01;\n        return m;", kReadsDepth | kGivesWay, {"inside.way", "inside.light"}},
       // One of two whole ones, neither of which says a way or leaves its colour unsaid.
@@ -1232,6 +1232,36 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
     std::remove(path.c_str());
     EXPECT_EQ(matter_says(made_of(c.body)), "") << c.body;
   }
+}
+
+TEST(Shaderc, WhatGivesLightHasAKernelThatAsksItsPieces) {
+  struct Case {
+    std::string text;
+    bool matter, shines;
+  };
+  const Case cases[] = {
+      {material("        return metalRough(0.5, 0.0, p.x).emitting(p.x * at.color.rgb * at.uv.x + at.frame);", "float x;", "kReadsUv | kReadsColor"), false, true},
+      {material("        return at.own.x > p.x ? Material::lightOnly(p.x) : metalRough(0.5, 0.0, p.x);"), false, true},
+      {material("        return metalRough(0.5, 0.0, p.x);"), false, false},
+      {made_of("        Matter m = Matter(p.x);\n        m.light = noise(seed, at.place, at.width, 3) * at.seconds;\n        return m;"), true, true},
+      {made_of("        return Matter(p.x);"), true, false},
+  };
+  for (const Case& c : cases)
+    for (const bool asked : {true, false}) {
+      auto q = compile(c.text, "E", false, true);
+      q.compile->material = !c.matter, q.compile->matter = c.matter, q.compile->shines = asked;
+      const auto r = client().ask(q);
+      ASSERT_TRUE(r->compiled);
+      ASSERT_EQ(said(r->compiled->messages), "") << c.text;
+      EXPECT_EQ((r->compiled->reads & kShines) != 0, c.shines) << c.text;
+      ASSERT_EQ(r->compiled->shining.size(), c.shines && asked ? 2u : 0u) << c.text;
+      if (r->compiled->shining.empty()) continue;
+      const auto& code = r->compiled->shining[0]->code;
+      const std::string path = ::testing::TempDir() + "pld_shining_" + std::to_string(::getpid()) + ".spv";
+      std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(code.data()), std::streamsize(code.size()));
+      EXPECT_EQ(std::system((std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path).c_str()), 0);
+      std::remove(path.c_str());
+    }
 }
 
 TEST(ShadercMatter, WhatItCannotBeIsToldAtTheLine) {

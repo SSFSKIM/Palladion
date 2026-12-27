@@ -107,13 +107,6 @@ struct View {
   U lists = 0, room = 0, listed = 0, again_listed = 0, pairs = 0, deeps = 0;
 };
 static_assert(sizeof(View) == 120);
-struct Look {
-  float own[3][4]{};  // its last column the surface's own colour
-  U values = 0, code = 0, lamps = ~0u;  // the places of the lamps that a painted one names, in the frame's, eight bits each; of a
-                                        // Matter's face its metal and its roughness, sixteen each
-  U cut = 0;                            // kCut, kInsideGiven, kInsideLit; and of a painted one from bit 8 on the lamps' shares that it needn't have
-};
-static_assert(sizeof(Look) == 64);
 struct Run {
   U first, count;
 };
@@ -927,22 +920,8 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
       for (U at = 0; at < std::min<U>(U(lamps.size()), f.view3d.lights); ++at)
         if (lamps[at].named == call.of->of->lamps[n]) named = (named & ~(255u << 8 * n)) | at << 8 * n;
     word(U(l.codes_at + d.looks().size()) + i, named);
-    view3d::abi::ImageHead head{};
     const scene::Draw3& draw = f.source->scene3->draw(look.draw);
-    if (!tiles && draw.kind == scene::Draw3::Kind::Mesh) {
-      const auto mesh = f.mesh(look.draw);
-      head.uv[0] = mesh.skin.uv, head.uv[1] = mesh.skin.uv2, head.tangent = mesh.skin.tangent, head.color = mesh.skin.color, head.value = mesh.skin.value;
-      head.skin = f.residents()->address(mesh.place);
-    } else if (!tiles && draw.kind == scene::Draw3::Kind::Shape) {
-      const auto place = f.residence->faces.at(draw.shape->mesh);
-      const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
-      head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
-      if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
-    } else if (!tiles) {
-      head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
-      const auto streams = exprnodes::layout_of(draw.kernel);
-      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
-    }
+    view3d::abi::ImageHead head = tiles ? view3d::abi::ImageHead{} : corners_of(d, look.draw);
     if (draw.inside_of) head.bits = l.insides_at + i * U(sizeof(Inside) / sizeof(U)) - (l.heads_at + i * U(sizeof head / sizeof(U)));  // found_point.slang's
     put(l.tables + l.heads_at * sizeof(U) + i * sizeof head, head);
     Look out;
@@ -997,30 +976,7 @@ void cpu(const CpuContext& c, gpu::DeviceClass cls) {
   if (!l.twice.empty()) std::memcpy(to + l.twice_at, l.twice.data(), l.twice.size() * sizeof(Layout::Twice));
   if (!d.wears().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U), d.wears().data(), d.wears().size() * sizeof(FrameData::Wear));
   if (!d.fields().empty()) std::memcpy(to + l.tables + l.wears_at * sizeof(U) + d.wears().size() * sizeof(FrameData::Wear), d.fields().data(), d.fields().size() * sizeof(FrameData::Field));
-  for (const auto& call : d.calls()) {
-    std::byte* at = to + l.values + call.values * sizeof(U);
-    const auto& words = call.of->words_at(k);
-    std::memcpy(at, words.data(), words.size() * sizeof(U));
-    at += words.size() * sizeof(U);
-    std::size_t texture = 0, sampler = 0;
-    if (const auto* fields = row_of(d, call.code).fields())
-      for (const S::ShaderField* field : *fields) {
-        if (field->type() <= S::ShaderFieldType::Bool) continue;
-        if (eval::grid_axes(field->type())) {
-          for (U k = 0; k < scene::kFieldTextures; ++k, at += sizeof(Bytes)) {
-            const std::int64_t place = call.of->images[texture++];
-            const Bytes handle = place < 0 ? 0 : d.shaders().residents()->handle(std::uint32_t(place));
-            std::memcpy(at, &handle, sizeof handle);
-          }
-          continue;
-        }
-        Bytes handle = 0;  // of a texture that a shader makes: written on the GPU
-        if (field->type() == S::ShaderFieldType::Sampler) handle = call.of->samplers[sampler++];
-        else if (const std::int64_t place = call.of->images[texture++]; place >= 0) handle = d.shaders().residents()->handle(std::uint32_t(place));
-        std::memcpy(at, &handle, sizeof handle);
-        at += sizeof handle;
-      }
-  }
+  for (const auto& call : d.calls()) put_values(d, call, k, to + l.values + call.values * sizeof(U));
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += sizeof camera + c.stream[Initial].size();
 }
 
@@ -1370,6 +1326,52 @@ loop::ResidentRequest skins_request(std::vector<ir::Hash> skins, const view3d::R
   auto loader = std::make_shared<Loader>();
   loader->resources = resources;
   return {"materials.skin", 1, gpu::ResidentUsage::Bytes, std::move(skins), std::move(loader)};
+}
+
+view3d::abi::ImageHead corners_of(const FrameData& d, U at) {
+  const auto& f = d.view();
+  const scene::Draw3& draw = f.source->scene3->draw(at);
+  view3d::abi::ImageHead head{};
+  if (draw.kind == scene::Draw3::Kind::Mesh) {
+    const auto mesh = f.mesh(at);
+    head.uv[0] = mesh.skin.uv, head.uv[1] = mesh.skin.uv2, head.tangent = mesh.skin.tangent, head.color = mesh.skin.color, head.value = mesh.skin.value;
+    head.skin = f.residents()->address(mesh.place);
+  } else if (draw.kind == scene::Draw3::Kind::Shape) {
+    const auto place = f.residence->faces.at(draw.shape->mesh);
+    const shapes::Faces faces = shapes::faces_of(f.residents()->layout(place));
+    head.uv[0] = faces.uv, head.color = faces.color, head.skin = f.residents()->address(place);
+    if (const auto* posed = f.view3d.list->surface(at)) head.value = posed->posed.values_at();
+  } else {
+    head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+    const auto streams = exprnodes::layout_of(draw.kernel);
+    head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
+  }
+  return head;
+}
+
+void put_values(const FrameData& d, const FrameData::Call& call, std::size_t step, std::byte* at) {
+  const auto& words = call.of->words_at(step);
+  std::memcpy(at, words.data(), words.size() * sizeof(U));
+  at += words.size() * sizeof(U);
+  std::size_t texture = 0, sampler = 0;
+  const auto* fields = row_of(d, call.code).fields();
+  if (!fields) return;
+  for (const S::ShaderField* field : *fields) {
+    if (field->type() <= S::ShaderFieldType::Bool) continue;
+    if (eval::grid_axes(field->type())) {
+      for (U k = 0; k < scene::kFieldTextures; ++k, at += sizeof(Bytes)) {
+        const std::int64_t place = call.of->images[texture++];
+        const Bytes handle = place < 0 ? 0 : d.shaders().residents()->handle(std::uint32_t(place));
+        std::memcpy(at, &handle, sizeof handle);
+      }
+      continue;
+    }
+    Bytes handle = 0;  // of a texture that a shader makes: written on the GPU
+    if (field->type() == S::ShaderFieldType::Sampler) handle = call.of->samplers[sampler++];
+    else if (const std::int64_t place = call.of->images[texture++]; place >= 0) handle = d.shaders().residents()->handle(std::uint32_t(place));
+    std::memcpy(at, &handle, sizeof handle);
+    at += sizeof handle;
+  }
 }
 
 FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_ptr<const package::FrameData> shaders, std::size_t skins_at, std::vector<TileShape> tiles) : view_(std::move(view)), shaders_(std::move(shaders)), tiles_(std::move(tiles)) {

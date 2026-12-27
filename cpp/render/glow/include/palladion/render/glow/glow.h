@@ -28,9 +28,15 @@
 #include "palladion/render/view3d/takes.h"
 #include "palladion/scene/description.h"
 
+namespace palladion::render::materials {
+class FrameData;
+}
+namespace palladion::render::package {
+class Package;
+}
 namespace palladion::render::glow {
 
-inline constexpr char kKind[] = "engine.glow", kForm[] = "glow.cells.v1", kImplementation[] = "glow", kGroup[] = "glow";
+inline constexpr char kKind[] = "engine.glow", kWornKind[] = "engine.glow_worn", kForm[] = "glow.cells.v1", kImplementation[] = "glow", kGroup[] = "glow";
 
 /// A mesh as far as the choice of what there is room for needs it.
 struct MeshSize {
@@ -73,8 +79,22 @@ struct Shining {
     std::int32_t places = -1, looks = -1;            // of `works`
     std::uint64_t matrices = 0, which = 0, own_light = 0;  // words in those
     std::uint32_t child = 0;
+    std::int32_t code = -1;  // of `codes`: whose light an author's shader says
+  };
+  /// Whom an author's shader says the light of comes first, by shader: its triangles, among them all.
+  struct Code {
+    ir::Hash program;  // ShaderCall::program
+    std::uint32_t from = 0, to = 0;
+  };
+  /// How large the picture is where a thing stands, which a shader is told (MaterialPoint.frame).
+  struct Eye {
+    float at[3]{}, ahead[3]{};  // in the scene; the second of unit length
+    float tall = 0;             // metres that the picture's height covers, one ahead or anywhere
+    std::uint32_t perspective = 0;
   };
   std::vector<Shine> shines;
+  std::vector<Code> codes;
+  Eye eye;
   std::vector<abi::Body> bodies;
   std::uint32_t triangles = 0;
   std::uint32_t key_bits = 0;
@@ -106,10 +126,15 @@ graph::NodeRef add_light(graph::GraphBuilder&, const Shining&, graph::NodeRef ce
 struct FrameData {
   std::shared_ptr<const Shining> shining;
   std::shared_ptr<const view3d::FrameData> view;
+  std::shared_ptr<const materials::FrameData> materials{};  // where some of it wears an author's shader
 };
 
 void ensure_form(graph::Registry&);
 void register_glow(graph::Registry&);
+/// kWornKind: the same of a frame in which shaders of the package say what light things give (palladion.shader's emitting, lightOnly and
+/// Matter.light), each asked at the pieces that its surfaces are cut into (shaders/graph piece_points.slang). Nothing where none of
+/// them does, or register_glow was not called.
+void add_worn(graph::Registry&, std::shared_ptr<const package::Package>);
 void register_glow_light(graph::Registry&);  // after the lit views' kinds
 
 }  // namespace palladion::render::glow

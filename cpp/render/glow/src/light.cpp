@@ -89,7 +89,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   using enum gpu::Format;
   f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"table", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"counts"}, {"tiles"}, {"listed"}, {"blocks"}, {"list"}, {"own"}, {"sums"},
              {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, texture("whole", RGBA16Float), texture("way", RGBA16Float), texture("asked", RGBA16Float), texture("seen", RGBA16Float),
-             texture("spread", RG16Float), texture("bend", RG16Float), texture("wide", RG16Float), texture("rows_asked", RGBA16Float), texture("rows_seen", RGBA16Float), texture("share", RGBA16Float), texture("index", R32Uint)};
+             texture("spread", RG16Float), texture("bend", RG16Float), texture("wide", RGBA16Float), texture("rows_asked", RGBA16Float), texture("rows_seen", RGBA16Float), texture("share", RGBA16Float), texture("index", R32Uint)};
   PassTemplate clear;
   clear.name = "glow_light.clear", clear.kind = gpu::PassKind::Fill, clear.uses = {{SlotRef::own(Counts), Write, gpu::kStageCopy}};
   f.passes.push_back(std::move(clear));
@@ -131,7 +131,7 @@ Sizes sizes(const SizeContext& c) {
   Sizes s;
   const Rooms r = rooms(c);
   const Bytes tiles = 2ull * ((c.width + kTile - 1) / kTile) * ((c.height + kTile - 1) / kTile), quarter = Bytes((c.width + 3) / 4) * ((c.height + 3) / 4);
-  s.slots = {4ull * kDots + 4 * view3d::chunk_draws(*data_of(c.frame).view).size(), sizeof(View) + 8 * kTextures, kCounts, 16 * tiles, 4 * r.listed, 48 * quarter, 8 * r.list, 28 * r.list, 16 * r.list, kCounts};
+  s.slots = {4ull * kDots + 4 * view3d::chunk_draws(*data_of(c.frame).view).size(), sizeof(View) + 8 * kTextures, kCounts, 16 * tiles, 4 * r.listed, 48 * quarter, 16 * r.list, 28 * r.list, 16 * r.list, kCounts};
   s.slots.resize(kSlots);
   s.extents.resize(kSlots);
   const std::array<U, 2> half{(c.width + 1) / 2, (c.height + 1) / 2};
@@ -220,7 +220,7 @@ void record(RecordContext& c) {
     }
   }
   v.textures = row.address + sizeof v;
-  v.room = g.room.cells, v.listed_room = U(c.sizes.slots[Listed] / 4), v.list_room = U(c.sizes.slots[List] / 8);
+  v.room = g.room.cells, v.listed_room = U(c.sizes.slots[Listed] / 4), v.list_room = U(c.sizes.slots[List] / 16);
   v.rest_room = U(c.sizes.output_bytes[0][view3d::GlowLightRest] / view3d::kGlowLightBytes);
   v.rays = kRays, v.rays_own = kRaysOwn;
   std::memcpy(row.bytes.data(), &v, sizeof v);

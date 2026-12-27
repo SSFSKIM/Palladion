@@ -1165,12 +1165,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         return rays::FrameData::Mesh{m, m.place};
       });
     }
-    if (shining) data.glow = std::make_shared<const glow::FrameData>(glow::FrameData{shining, view_of()});
     if (lit) data.around = lit->around(data.view);
     if (asks_shaders)
       data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_,
                                                                 std::array{std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)});
     if (worn) data.materials = std::make_shared<const materials::FrameData>(data.view, data.shaders, before_skins);
+    if (shining) data.glow = std::make_shared<const glow::FrameData>(glow::FrameData{shining, view_of(), data.materials});
     const std::array read_by{first, data.coverage ? data.coverage->residents() : nullptr, data.layers ? data.layers->residents() : nullptr, samples ? samples->set() : nullptr};
     result->residents = store_->join(read_by);
     if (lit) result->others = lit->contexts(*result->graph, data.view, resources, brought.formulas, data.rows, data.shaders, samples, *key_views_);

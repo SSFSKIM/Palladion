@@ -10,6 +10,7 @@
 #include "palladion/ir/light_colour.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/glow/glow.h"
+#include "palladion/render/view3d/view.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shapes/groups.h"
 #include "palladion/scene/encoder.h"
@@ -161,6 +162,12 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
 
   const auto gives = [](const Draw3& w) { return w.material.throws > 0 && (w.material.emission != scene::Vec3{} || (w.copied && w.copied->own[3] != eval::kNone)); };
   out->takes = view3d::takes_of(s, gives);
+  const auto of_shader = [&](const Draw3& w) -> std::int32_t {  // or -1
+    if (!w.shader) return -1;
+    const auto at = std::ranges::find(out->codes, w.shader->program, &Code::program);
+    if (at == out->codes.end()) return out->codes.push_back({w.shader->program}), std::int32_t(out->codes.size() - 1);
+    return std::int32_t(at - out->codes.begin());
+  };
   std::vector<std::uint8_t> marks(s.draw_count);
   std::vector<Boxed> boxes;
   std::uint64_t all = 0, least = 0;  // triangles; and the pieces that they are if none is cut
@@ -214,7 +221,9 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
     for (std::size_t k = 0; k < w.maps.size(); ++k)
       if (w.maps[k].kind == schema::SurfaceMapKind::Emission) x.image = std::int32_t(k);
     x.light = {w.material.emission[0], w.material.emission[1], w.material.emission[2]};
-    if (x.image >= 0) x.flags |= kTurns, ++out->images;
+    x.code = of_shader(w);
+    if (x.code >= 0) x.light = {1, 1, 1}, x.image = -1, x.looks = -1;  // times what the shader says
+    else if (x.image >= 0) x.flags |= kTurns, ++out->images;
     else ir::turn_to_light(x.light);
     if (w.double_sided) x.flags |= kBothSides;
     const bool imaged = !out->takes.words.empty() && out->takes.words[of.draw] >> 31;  // its image says how opaque it is, too
@@ -226,10 +235,16 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
   if (out->shines.empty()) return nullptr;
   const U every = U((all + kMostTriangles - 1) / kMostTriangles);
   std::uint64_t first = 0;
+  std::ranges::stable_sort(out->shines, {}, [](const Shine& x) { return U(x.code); });
   for (Shine& x : out->shines) {
     if (every > 1 && x.triangles >= 64 * every) x.every = every, x.part *= float(every);
     x.first = U(first);
     const std::uint64_t some = std::uint64_t((x.triangles + x.every - 1) / x.every) * x.rows;
+    if (x.code >= 0) {
+      Code& of = out->codes[std::size_t(x.code)];
+      if (of.to == 0) of.from = x.first;
+      of.to = U(first + some);
+    }
     first += some, least += some * (x.flags & kBothSides ? 2 : 1);
   }
   if (least >> 24) throw std::length_error("glow: " + std::to_string(least) + " triangles that give off light in one frame, over the 16,777,216 that are summed up");
@@ -256,11 +271,26 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
   e.u32(out->triangles).u32(out->key_bits).u32(out->room.items).u32(out->room.cells).u32(out->room.leaves).u32(out->room.bits);
   for (const Shine& x : out->shines) {
     e.u32(x.body).u32(x.triangles).u32(x.rows).u32(x.first).u32(x.every).f32s(x.own).f32s(x.below).f32s(x.light).f32(x.part).u32(x.flags);
+    e.u32(U(x.code));
+    if (x.code >= 0) {
+      const Draw3& w = s.draw(x.draw);
+      e.hash(w.shader->hash).raw(w.material.base_color.data(), sizeof w.material.base_color).f32(w.material.metalness).f32(w.material.roughness);
+    }
     e.u32(U(x.surface)).u64(x.vertices).u64(x.indices).u32(U(x.places)).u32(U(x.looks)).u64(x.matrices).u64(x.which).u64(x.own_light).u32(x.child);
     e.present(x.image >= 0);
     if (x.image < 0) continue;
     const scene::SurfaceMap& m = s.draw(x.draw).maps[std::size_t(x.image)];
     e.hash(m.image).raw(m.to_image.data(), sizeof m.to_image).u32(U(m.wrap_u)).u32(U(m.wrap_v)).u32(m.pixelated).u32(m.uv_set).f32(m.strength);
+  }
+  if (!out->codes.empty()) {
+    const auto& views = d->view->steps;
+    const view3d::SurfaceCamera c = view3d::surface_camera(views[views.size() / 2], 1000, 1000, 0);
+    const auto cross = [](const float* a, const float* b, int k) { return double(a[(k + 1) % 3]) * b[(k + 2) % 3] - double(a[(k + 2) % 3]) * b[(k + 1) % 3]; };
+    double long_ = 0, along = 0;
+    for (int k = 0; k < 3; ++k) long_ += cross(c.down, c.across, k) * cross(c.down, c.across, k), along += cross(c.down, c.across, k) * c.ahead[k];
+    for (int k = 0; k < 3; ++k) out->eye.at[k] = float(c.origin[k] + s.origin[k]), out->eye.ahead[k] = float(cross(c.down, c.across, k) / std::copysign(std::sqrt(long_), along));
+    out->eye.tall = 1000 * std::hypot(c.across[0], c.across[1], c.across[2]), out->eye.perspective = c.perspective != 0;
+    e.raw(&out->eye, sizeof out->eye).raw(out->anchor.data(), sizeof out->anchor);
   }
   out->hash = e.done();
   out->description = std::move(d);
@@ -268,6 +298,7 @@ std::shared_ptr<const Shining> Shining::of(std::shared_ptr<const scene::FrameDes
 }
 
 NodeRef add(GraphBuilder& b, const Shining& g) {
+  const bool worn = !g.codes.empty();
   std::vector<Input> surfaces, rows, scene;
   if (!g.surfaces.empty()) {
     const std::vector<Input> all = formula_surfaces(b, *g.description->scene3);
@@ -275,7 +306,9 @@ NodeRef add(GraphBuilder& b, const Shining& g) {
   }
   for (const auto& w : g.works) rows.push_back(Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
   if (g.casters) scene.push_back(Input::of(rays::add_scene(b, *g.casters)));
-  return b.add(kKind, {Value::of(g.hash), Value::u32(g.key_bits)}, {std::move(surfaces), std::move(rows), std::move(scene)});
+  std::vector<Value> of{Value::of(g.hash), Value::u32(g.key_bits)};
+  if (worn) of.push_back(Value::u32(U(g.codes.size())));
+  return b.add(worn ? kWornKind : kKind, std::move(of), {std::move(surfaces), std::move(rows), std::move(scene)});
 }
 
 }  // namespace palladion::render::glow

@@ -25,8 +25,22 @@ struct Shine {              // a draw that gives off light; cpp/render/glow's
     uint draw;              // whose word that is, where `takes` is not null
     uint flags;
     uint every;             // one triangle of so many stands for them: a mesh so fine that all of them would be too many
+    uint worn;              // 1 + its Worn, where an author's shader says what light it gives: that kernel then takes what is written here times
+                            // its own answer
+};
+struct Worn {               // what the corners hold: view3d/corner_values.slang's ImageHead
+    uint* skin;
+    uint uv[2], color, value;
+    uint across, down;
+    uint reads;             // of the shader (palladion.shader's kReads*)
+    uint look, code;        // of the frame's looks, and whose shader it is
     uint pad;
 };
+struct Code {
+    uint from, to;          // triangles
+    uint words, pad;        // of a point
+};
+struct PieceRun { uint first, count, words, at; };  // piece_points.slang's
 static const uint kBothSides = 1, kTurns = 2, kImageUv2 = 4;  // `flags`
 struct Body {
     float place[12];
@@ -45,6 +59,13 @@ struct Build {
     uint* order;
     uint shineCount, triangles, room;
     uint bits;         // of a place, three times: below the body's
+    Worn* worn;        // by shine
+    Code* codes;
+    PieceRun* runs;    // by code
+    uint* points;
+    uint* wornArgs;    // four words a code: the dispatch over its pieces
+    uint codeCount, perspective;
+    float eye[3], tall, ahead[3], pad0, anchor[3], pad1;
 };
 struct Push {
     Build* build;
@@ -245,6 +266,85 @@ float3 lightOf(Shine* s, Face f, float3 by, float wide) {
     }
     return max(light, 0.0);
 }
+// Whose pieces lie where: those of one shader lie one after another, as its triangles do.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csRuns() {
+    Build* b = g.build;
+    const uint all = b->starts[b->triangles];
+    uint at = 0;
+    for (uint k = 0; k < b->codeCount; ++k) {
+        const Code c = b->codes[k];
+        const uint first = min(b->starts[c.from], all), count = min(b->starts[c.to], all) - first;
+        b->runs[k].first = first, b->runs[k].count = count, b->runs[k].words = c.words, b->runs[k].at = at;
+        b->wornArgs[4 * k] = (count + 63) / 64, b->wornArgs[4 * k + 1] = 1, b->wornArgs[4 * k + 2] = 1, b->wornArgs[4 * k + 3] = 0;
+        at += count * c.words;
+    }
+}
+
+float2 wornUv(Worn* w, uint i, uint set) {
+    if (w->across != 0) return float2(i % w->across, i / w->across % w->down) / float2(w->across - 1, w->down - 1);
+    uint* at = w->skin + w->uv[set] + 2 * i;
+    return float2(asfloat(at[0]), asfloat(at[1]));
+}
+float4 wornColor(Worn* w, uint i) { uint* at = w->skin + w->color + 4 * i; return float4(asfloat(at[0]), asfloat(at[1]), asfloat(at[2]), asfloat(at[3])); }
+void put2(uint* to, float2 v) { to[0] = asuint(v.x), to[1] = asuint(v.y); }
+void put3(uint* to, float3 v) { to[0] = asuint(v.x), to[1] = asuint(v.y), to[2] = asuint(v.z); }
+void put4(uint* to, float4 v) { put3(to, v.xyz), to[3] = asuint(v.w); }
+// A piece as an author's shader is asked about it: piece_points.slang's record. `p`: in the anchored world; `by`: how much the
+// triangle's corners count at the piece's.
+void writePoint(Build* b, Shine* s, Face f, Body body, Piece p, float3 by[3], bool back, uint* to) {
+    Worn* w = b->worn + (s->worn - 1);
+    const float3 anchor = float3(b->anchor[0], b->anchor[1], b->anchor[2]), a = corner(p, 0), x = corner(p, 1) - a, y = corner(p, 2) - a, middle = a + (x + y) * (1.0 / 3.0) + anchor;
+    const float3 m = (by[0] + by[1] + by[2]) * (1.0 / 3.0), dx = by[1] - by[0], dy = by[2] - by[0];  // each of the two sums to 0
+    // From the mesh to the scene, along its three axes.
+    float3 axis[3] = { float3(1, 0, 0), float3(0, 1, 0), float3(0, 0, 1) };
+    for (uint k = 0; k < 3; ++k) {
+        if (s->rows != nullptr) {
+            Rows row;
+            for (uint j = 0; j < 12; ++j) row[j] = s->rows[12 * f.row + j];
+            axis[k] = wayBy(row, wayBy(s->below, axis[k]));
+        }
+        axis[k] = wayBy(body.place, wayBy(s->own, axis[k]));
+    }
+    float3 own[3], out[3];
+    for (uint k = 0; k < 3; ++k) own[k] = vertexOf(s, f.at[k]), out[k] = float3(s->vertices[6 * f.at[k] + 3], s->vertices[6 * f.at[k] + 4], s->vertices[6 * f.at[k] + 5]);
+    const float3 ux = cross(axis[1], axis[2]), uy = cross(axis[2], axis[0]), uz = cross(axis[0], axis[1]);
+    const float side = back ? -1.0 : 1.0, hand = dot(axis[0], ux) < 0 ? -1.0 : 1.0;
+    const float3 n = out[0] * m.x + out[1] * m.y + out[2] * m.z, flat = normalize(cross(x, y));
+    const float3 leans = (ux * n.x + uy * n.y + uz * n.z) * (side * hand);
+    const float3 normal = dot(leans, leans) > 0 ? normalize(leans) : flat;
+    to[0] = w->look | (back ? 0u : 1u << 31);
+    put3(to + 1, middle), put3(to + 4, x), put3(to + 7, y);
+    const float3 o1 = own[1] - own[0], o2 = own[2] - own[0];
+    put3(to + 10, own[0] + o1 * m.y + o2 * m.z), put3(to + 13, o1 * dx.y + o2 * dx.z), put3(to + 16, o1 * dy.y + o2 * dy.z);
+    put3(to + 19, normal), put3(to + 22, flat);
+    const float3 way = middle - float3(b->eye[0], b->eye[1], b->eye[2]);
+    to[25] = asuint(b->tall * (b->perspective != 0 ? max(dot(way, float3(b->ahead[0], b->ahead[1], b->ahead[2])), .1 * length(way)) : 1.0));
+    uint at = 26;
+    [ForceUnroll] for (uint set = 0; set < 2; ++set) {
+        if ((w->reads & (1u << set)) == 0) continue;
+        const float2 v = wornUv(w, f.at.x, set), v1 = wornUv(w, f.at.y, set) - v, v2 = wornUv(w, f.at.z, set) - v;
+        put2(to + at, v + v1 * m.y + v2 * m.z), put2(to + at + 2, v1 * dx.y + v2 * dx.z), put2(to + at + 4, v1 * dy.y + v2 * dy.z);
+        at += 6;
+        if (set != 0) continue;
+        const float turns = v1.x * v2.y - v2.x * v1.y < 0 ? -1.0 : 1.0;  // corner_values.slang's triangleTangent
+        const float3 t = (o1 * v2.y - o2 * v1.y) * turns, along = axis[0] * t.x + axis[1] * t.y + axis[2] * t.z;
+        put4(to + at, dot(along, along) > 0 ? float4(normalize(along), turns * hand) : float4(0.0));
+        at += 4;
+    }
+    if ((w->reads & 4u) != 0) {
+        const float4 v = wornColor(w, f.at.x), v1 = wornColor(w, f.at.y) - v, v2 = wornColor(w, f.at.z) - v;
+        put4(to + at, v + v1 * m.y + v2 * m.z), put4(to + at + 4, v1 * dx.y + v2 * dx.z), put4(to + at + 8, v1 * dy.y + v2 * dy.z);
+        at += 12;
+    }
+    if ((w->reads & 8u) != 0) {
+        float* v = s->vertices + w->value;
+        const float3 all = float3(v[f.at.x], v[f.at.y], v[f.at.z]);
+        put3(to + at, float3(dot(all, m), dot(all, dx), dot(all, dy)));
+    }
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csPieces(uint3 id: SV_DispatchThreadID) {
@@ -290,6 +390,18 @@ void csPieces(uint3 id: SV_DispatchThreadID) {
     for (uint c = 0; c < 3; ++c) { const float3 v = pointBy(body.place, q[c]); p.corner[3 * c] = v.x, p.corner[3 * c + 1] = v.y, p.corner[3 * c + 2] = v.z; }
     p.light[0] = light.x, p.light[1] = light.y, p.light[2] = light.z;
     b->pieces[id.x] = p;
+    if (s->worn != 0) {
+        float3 each[3];
+        for (uint c = 0; c < 3; ++c) {
+            const float2 v = float2(at[c].x * (1 - at[c].y), at[c].x * at[c].y);
+            const float3 w = float3(1 - v.x - v.y, v);
+            each[c] = cut.first == 0 ? w : cut.first == 1 ? w.zxy : w.yzx;
+            if (f.turned) each[c] = each[c].xzy;
+        }
+        if (back) { const float3 o = each[1]; each[1] = each[2], each[2] = o; }
+        PieceRun* run = b->runs + b->worn[s->worn - 1].code;
+        writePoint(b, s, f, body, p, each, back, b->points + (run->at + (id.x - run->first) * run->words));
+    }
     const uint3 where = uint3(clamp(floor(mid * body.perHalf), 0.0, float((1u << body.bits) - 1)));
     uint64_t key = uint64_t(s->body);
     for (uint bit = b->bits; bit-- > 0;) key = key << 3 | uint64_t((where.z >> bit & 1) << 2 | (where.y >> bit & 1) << 1 | (where.x >> bit & 1));

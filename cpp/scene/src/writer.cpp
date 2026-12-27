@@ -4112,7 +4112,7 @@ void Writer::glows(Scene3& t) {
   t.each_draw([&](std::uint32_t k, const Draw3& d) {
     const eval::Glows::Of* of = e_.glows->of(drawn_[k].node);
     const bool own = d.copied && d.copied->own[3] != eval::kNone;  // a copy may shine where the others don't
-    if (!of || !(d.material.throws > 0) || (d.material.emission == Vec3{} && !own)) return;
+    if (!of || !(d.material.throws > 0) || (d.material.emission == Vec3{} && !own && !d.shader)) return;
     t.glow.draws.push_back({k, of->body}), place[of->body] = -2;
   });
   if (!t.glow.any()) return;
@@ -4172,7 +4172,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i, bool share
   d.material.roughness = f32(n[P::Roughness][0]);
   d.material.specular = f32(std::max(n[P::Specular][0], 0.0));
   if (!e_.colourless || !no_colour(emission)) d.material.emission = {f32(emission[0]), f32(emission[1]), f32(emission[2])};
-  if ((d.material.emission != Vec3{} || (p.copied >= 0 && e_.rows->own(i, P::Emission) != eval::kNone)) && p.shader < 0) d.material.throws = p.lights_others;
+  if (p.shader >= 0 ? p.shader_shines : d.material.emission != Vec3{} || (p.copied >= 0 && e_.rows->own(i, P::Emission) != eval::kNone)) d.material.throws = p.lights_others;
   if (const float share = p.color_by ? f32(clamp01(n[P::ColorByShare][0])) : 0; share > 0) {
     const eval::NodePrep::ColorByPrep& by = *p.color_by;
     if (share == 1) d.material.base_color = {0, 0, 0, alpha};

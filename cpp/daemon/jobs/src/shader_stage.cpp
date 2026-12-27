@@ -15,6 +15,7 @@
 
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/body_places.h"
+#include "palladion/eval/glows.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
@@ -24,6 +25,7 @@
 #include "palladion/render/expr/lowering.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/shaders.h"
+#include "palladion/shaderc/kernels.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {

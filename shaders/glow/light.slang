@@ -47,7 +47,8 @@ struct View {  // what a pass is told, in a row of its table: cpp/render/glow's 
     uint4* tiles;        // two a tile: where its list begins, how many cells are in it, the depth from which on a surface is of the second
     uint* listed;        // the cells of the tiles' lists, by number
     Block* blocks;
-    uint2* list;         // the surfaces that ask for themselves: the pixel, and which of its surfaces
+    uint4* list;         // the surfaces that ask for themselves: the pixel; which of its surfaces, and in 255ths from the eighth bit on how much
+                         // what they hear themselves counts beside what the places about say, which is the rest, in halves
     Own* own;
     uint4* sums;
     uint* counts;        // the dispatches over the list, three words, and its length; from the eighth on how many cells the tiles list, how many
@@ -628,7 +629,8 @@ void csBend(uint3 id: SV_DispatchThreadID) {
     }
     write2(Bend, int2(id.xy), by);
 }
-// Each place's widths in pixels; the first below 0 where the pixels there ask for themselves.
+// Each place's widths in places; and how far the pixels there have to ask for themselves, 0 to 1. Between the two the light is mixed, so that
+// no line runs where one way of asking begins.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csWide(uint3 id: SV_DispatchThreadID) {
@@ -649,9 +651,9 @@ void csWide(uint3 id: SV_DispatchThreadID) {
     const float2 bends = by > 0 ? by / sum : 1e9;
     const float fast = narrow.y > 0 ? narrow.x / narrow.y : 0;
     const float2 wide = fast > 0 ? read2(Spread, int2(id.xy)) / fast : float2(1e9);
-    const bool dense = min(bends.x, bends.y) < kDense;
-    const float2 win = max(min(clamp(kReach * wide, 1, kWidest), bends * (dense ? .5 : 1)), 1);
-    write2(Wide, int2(id.xy), float2(narrow.y > 0 && read4(Way, int2(id.xy)).w > 0 && (dense || min(wide.x, wide.y) < kLeast) ? -win.x : win.x, win.y));
+    const float bent = saturate((kWidest - min(bends.x, bends.y)) / (kWidest - kDense)), slim = saturate(2 - min(wide.x, wide.y) / kLeast);
+    const float2 win = max(min(clamp(kReach * wide, 1, kWidest), bends * (1 - .5 * bent)), 1);
+    write4(Wide, int2(id.xy), float4(win, narrow.y > 0 && read4(Way, int2(id.xy)).w > 0 ? max(bent, slim) : 0, 0));
 }
 // The places' filter: rows, then columns. A neighbour counts where it lies on the place's plane and faces the same way.
 struct Sum { float3 asked, seen; };
@@ -679,7 +681,7 @@ void csAcross(uint3 id: SV_DispatchThreadID) {
     if (any(id.xy >= half2())) return;
     Sum o = {};
     const int2 q = int2(id.xy);
-    if (read4(Whole, q).w > 0) o = along(id.xy, int2(1, 0), abs(read2(Wide, q).x), Asked, Seen);
+    if (read4(Whole, q).w > 0) o = along(id.xy, int2(1, 0), read4(Wide, q).x, Asked, Seen);
     write4(RowsAsked, q, float4(o.asked, 0)), write4(RowsSeen, q, float4(o.seen, 0));
 }
 [shader("compute")]
@@ -689,7 +691,7 @@ void csDown(uint3 id: SV_DispatchThreadID) {
     float3 o = 0;
     const int2 q = int2(id.xy);
     if (read4(Whole, q).w > 0) {
-        const Sum s = along(id.xy, int2(0, 1), read2(Wide, q).y, RowsAsked, RowsSeen);
+        const Sum s = along(id.xy, int2(0, 1), read4(Wide, q).y, RowsAsked, RowsSeen);
         o = select(s.asked > 1e-20, s.seen / max(s.asked, 1e-20), 0);
     }
     write4(Share, q, float4(o, 0));
@@ -697,9 +699,9 @@ void csDown(uint3 id: SV_DispatchThreadID) {
 
 // ---- Each surface -----------------------------------------------------------------------------------------------------
 
-// From the places about it that lie on it, each turned to its own normal. What they count for; `alone`: they say that it asks for itself.
-float readAt(int2 px, Spot s, out float3 light_, out bool alone) {
-    light_ = 0, alone = false;
+// From the places about it that lie on it, each turned to its own normal. What they count for; `alone`: how far they say that it asks for itself.
+float readAt(int2 px, Spot s, out float3 light_, out float alone) {
+    light_ = 0, alone = 0;
     const float tol = stepOf(s);
     float sum = 0;
     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
@@ -713,10 +715,10 @@ float readAt(int2 px, Spot s, out float3 light_, out bool alone) {
         if (f <= 0) continue;
         const Surface o = surfaceOf(p, 0);
         if (abs(dot(surfacePoint(eye(), p, o) - s.at, s.flat)) > tol || dot(o.normal, s.normal) < kAlike) continue;
-        alone |= read2(Wide, q).x < 0;
+        alone = max(alone, read4(Wide, q).z);
         const float3 way = read4(Way, q).xyz;
         const float k = (max(dot(way, s.normal), 0) + .1) / (max(dot(way, o.normal), 0) + .1);
-        alone |= k < .5 || k > 2;  // turned so far that it has to look for itself
+        if (k < .5 || k > 2) alone = 1;  // turned so far that it has to look for itself
         light_ += m.rgb * read4(Share, q).rgb * (f * k), sum += f;
     }
     if (sum > 0) light_ /= sum;
@@ -734,6 +736,7 @@ void csRead(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     const int2 p = int2(id.xy);
     uint count = 0, mine = 0, at = 0;
+    uint3 own[4];
     if (all(id.xy < size())) {
         count = countAt(p);
         if (count == 0) write4(Light, p, 0);
@@ -741,8 +744,9 @@ void csRead(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
             const Surface f = surfaceOf(p, k);
             float3 light_ = 0;
             if (f.lit) {
-                bool alone;
-                if (readAt(p, spotOf(p, f, false), light_, alone) <= 0 || alone) mine |= 1u << k;
+                float alone;
+                if (readAt(p, spotOf(p, f, false), light_, alone) <= 0) alone = 1;
+                if (alone > 1.0 / 255) mine |= 1u << k, own[k] = uint3(k | uint(alone * 255 + .5) << 8, halves(light_.x, light_.y), halves(light_.z, 0));
             }
             keep(p, f.index, light_);
             if (k + 1 == count && k > 0) InterlockedMax(gRest, f.index + 1);
@@ -759,7 +763,7 @@ void csRead(uint3 id: SV_DispatchThreadID, uint lane: SV_GroupIndex) {
     if (any(id.xy >= size())) return;
     uint to = gFound + at;
     for (uint k = 0; k < count; ++k)
-        if ((mine >> k & 1) != 0) { if (to < g.view->listRoom) g.view->list[to] = uint2(id.x | id.y << 16, k); ++to; }
+        if ((mine >> k & 1) != 0) { if (to < g.view->listRoom) g.view->list[to] = uint4(id.x | id.y << 16, own[k]); ++to; }
     write1(Index, p, (mine & 1) != 0 && gFound + at < g.view->listRoom ? gFound + at + 1 : 0);
 }
 [shader("compute")]
@@ -770,11 +774,13 @@ void csAll() {  // the dispatches over the list
     c[0] = (many + 63) / 64, c[1] = 1, c[2] = 1, c[3] = many;
     c[12] = g.view->listedRoom, c[13] = g.view->listRoom, c[14] = g.view->restRoom;
 }
+// `whole`: what is heard here with the places' part in it.
+float3 mixed(uint i, float3 whole) { const uint4 l = g.view->list[i]; return lerp(float3(wholes(l.z), wholes(l.w).x), whole, float(l.y >> 8) / 255); }
 bool listedAt(uint i, out int2 p, out uint k) {
     p = 0, k = 0;
     if (i >= g.view->counts[3]) return false;
-    const uint2 l = g.view->list[i];
-    p = int2(l.x & 0xffff, l.x >> 16), k = l.y;
+    const uint2 l = g.view->list[i].xy;
+    p = int2(l.x & 0xffff, l.x >> 16), k = l.y & 255;
     return true;
 }
 [shader("compute")]
@@ -789,7 +795,7 @@ void csOwn(uint3 id: SV_DispatchThreadID) {
     o.whole = h.m * g.view->scale;
     o.asked[0] = halves(h.asked.x, h.asked.y), o.asked[1] = halves(h.asked.z, h.count), o.seen[0] = halves(h.seen.x, h.seen.y), o.seen[1] = halves(h.seen.z, h.stopped);
     if (k == 0) g.view->own[id.x] = o;
-    else keep(p, f.index, o.whole * select(h.asked > 1e-20, h.seen / max(h.asked, 1e-20), 0));  // no neighbour is known for these
+    else keep(p, f.index, mixed(id.x, o.whole * select(h.asked > 1e-20, h.seen / max(h.asked, 1e-20), 0)));  // no neighbour is known for these
 }
 // Among the listed: rows, then columns. As wide as the places about say, at most 12.
 float2 widthsAt(int2 px, Spot s, out float tol) {
@@ -805,7 +811,7 @@ float2 widthsAt(int2 px, Spot s, out float tol) {
         const int2 p = int2(pixelOf(uint2(q), which));
         const Surface f = surfaceOf(p, 0);
         if (abs(dot(surfacePoint(eye(), p, f) - s.at, s.flat)) > 2 * step || dot(f.normal, s.normal) < .9) continue;
-        o = min(o, abs(read2(Wide, q))), some = true;
+        o = min(o, read4(Wide, q).xy), some = true;
     }
     return some ? min(o, 12) : 2;
 }
@@ -845,5 +851,5 @@ void csOwnDown(uint3 id: SV_DispatchThreadID) {
     const Spot s = spotOf(p, surfaceOf(p, 0), false);
     float tol;
     const Sum o = mineAlong(p, s, int2(0, 1), widthsAt(p, s, tol).y, tol, false);
-    keep(p, kFirstSurface, g.view->own[id.x].whole * select(o.asked > 1e-20, o.seen / max(o.asked, 1e-20), 0));
+    keep(p, kFirstSurface, mixed(id.x, g.view->own[id.x].whole * select(o.asked > 1e-20, o.seen / max(o.asked, 1e-20), 0)));
 }

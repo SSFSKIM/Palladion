@@ -10,6 +10,7 @@
 
 #include "palladion/eval/property_set.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/shaders.h"
 #include "palladion/ir/glow.h"
 #include "palladion/ir/light.h"
 #include "frame_light.h"
@@ -28,6 +29,7 @@ constexpr std::uint32_t kGrid = 65;     // of a formula's corners along u and al
 constexpr double kMore = 1.5;           // times what those moments show, of what bends or is copied: it may be more between them
 constexpr double kFine = 256;           // cells that the way from the camera to a body holds: finer ones can't be told apart
 constexpr std::uint32_t kEnough = 4 * ir::kMostGlowCells;
+constexpr double kSaid = 10;            // cd/m2
 constexpr std::size_t kMostApart = 2000;  // surfaces of one frame that are told apart by where they stand
 
 /// How many cells of a side what lies in them touches, about, and into how many pieces it is cut for them.
@@ -182,12 +184,22 @@ class Finder {
 
   bool shines(std::uint32_t i) const {
     const NodePrep& p = e_.nodes[i];
-    if (!(p.lights_others > 0) || p.domain == S::RadiometricDomain::DisplayReferred || p.shader >= 0) return false;
+    if (!(p.lights_others > 0) || p.domain == S::RadiometricDomain::DisplayReferred || (p.shader >= 0 && !(p.shader_shines && shared(i)))) return false;
     for (std::uint32_t l = 0; l < e_.nodes.size(); ++l)
       if (e_.nodes[l].stands_in >= 0 && is_under(e_.nodes, i, e_.nodes[l].stands_in)) return false;
+    if (p.shader >= 0) return true;
     const auto& base = p.base[std::size_t(P::Emission)];
     if (base.program || p.track[std::size_t(P::Emission)] >= 0 || (e_.rows && e_.rows->own(i, P::Emission) != kNone)) return true;
     return std::ranges::any_of(std::array{0, 1, 2}, [&](int k) { return base.values[std::size_t(k)] > 0; });
+  }
+
+  /// Of copies, whether their shader is given the same for all of them.
+  bool shared(std::uint32_t i) const {
+    const NodePrep& p = e_.nodes[i];
+    if (p.copied < 0) return true;
+    return std::ranges::none_of(e_.nodes[std::size_t(p.copied)].copies->look_of, [&](const auto& of) {
+      return (of.first == i && (of.second == P::Emission || of.second == P::BaseColor)) || (of.second == P::ShaderElement && e_.nodes[of.first].parent == p.shader);
+    });
   }
 
   std::uint32_t frame_of(std::uint32_t i) const {
@@ -282,7 +294,8 @@ class Finder {
         const auto bright = [&](std::span<const double> c) {
           return (ir::kGlowWeights[0] * std::max(c[0], 0.) + ir::kGlowWeights[1] * std::max(c[1], 0.) + ir::kGlowWeights[2] * std::max(c[2], 0.)) * p.lights_others * std::clamp(n.opacity, 0., 1.);
         };
-        const double own = bright(n[P::Emission]);
+        // What a shader gives is not known here. It is about as bright as a thing that is seen to glow, which decides only whose rays are told apart.
+        const double own = p.shader >= 0 ? bright(std::array{kSaid, kSaid, kSaid}) : bright(n[P::Emission]);
         if (p.copied < 0) {
           light += own * f->area * spread(n.world);
           put(t, held, f, n.world, multiply(back, n.world), eye);
@@ -460,6 +473,11 @@ Mat4 resting(const Mat4& m) {
   return {x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0], 0, m[12], m[13], m[14], 1};
 }
 
+bool may_want_glows(const S::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  return nodes && std::ranges::any_of(*nodes, [](const S::Node* n) { const S::Surface* f = n->kind_as_Surface(); return f && f->shader() != 0xFFFFFFFFu && f->lights_others() > 0; }) && lets_glows_light(package);
+}
+
 bool wants_glows(const S::ScenePackage& package) {
   const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
   bool camera = false, shines = false;
@@ -468,6 +486,8 @@ bool wants_glows(const S::ScenePackage& package) {
     camera = camera || n.kind_type() == S::NodeKind::Camera;
     if (const S::Surface* f = n.kind_as_Surface(); f && f->lights_others() > 0 && n.domain() != S::RadiometricDomain::DisplayReferred && n.properties())
       shines = shines || std::ranges::any_of(*n.properties(), [](const S::Property* p) { return p->id() == P::Emission; });
+    if (const S::Surface* f = n.kind_as_Surface(); f && f->lights_others() > 0 && f->shader() != 0xFFFFFFFFu)
+      if (const std::int64_t row = baked_shader(package, f->shader()); row >= 0) shines = shines || (package.baked()->shaders()->Get(std::uint32_t(row))->reads() & kShines);
   }
   if (!shines && package.composition() && package.composition()->tracks())
     shines = std::ranges::any_of(*package.composition()->tracks(), [](const S::Track* t) { return t->property() == P::Emission; });
