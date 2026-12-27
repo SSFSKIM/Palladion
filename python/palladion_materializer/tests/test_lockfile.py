@@ -300,9 +300,9 @@ def test_a_picture_that_went_to_a_drawer_as_it_was_has_no_size():
     entry["conditioning"] = [{"role": "base", "kind": "blob", "key": H2, "blob": H2}]
     entry["accepted"] = [{"by": "owner", "at": "2026-12-08T10:00:00Z", "from_request_hash": H}]
     validate_entry(entry)
-    entry["conditioning"][0]["width"] = 640
-    with pytest.raises(MaterializerError):
-        validate_entry(entry)
+    for pin in ({**entry["conditioning"][0], "width": 640}, {**entry["conditioning"][0], "key": H}, None):  # one that was scaled is another file, and says its size
+        with pytest.raises(MaterializerError):
+            validate_entry({**entry, "conditioning": [pin]})
 
 
 def test_honour_entry(store, tmp_path):

@@ -158,7 +158,7 @@ def _conditioning(ck: Checker, entry: dict) -> None:
         w = f"$.conditioning[{i}]"
         # A picture that went as it was (to a mesh, a skeleton, a texture, a drawer of our own) has no size of its own here.
         image = want["role"] in caps.IMAGE_ROLES and (entry["kind"] not in caps.SOLID_KINDS or want["kind"] == "render")
-        image = image and not (entry["kind"] == "image" and want["kind"] != "render" and "width" not in pin and "height" not in pin)
+        image = image and not (entry["kind"] == "image" and want["kind"] != "render" and isinstance(pin, dict) and not {"width", "height"} & pin.keys())
         ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()),
                optional=("frame", "index") if want["kind"] == "render" else ("container",) if not image else ())
         if "container" in pin:
@@ -167,6 +167,8 @@ def _conditioning(ck: Checker, entry: dict) -> None:
             raise ck.fail(w, f"pin is {pin['role']}/{pin['kind']}, request has {want['role']}/{want['kind']}")
         ck.string(pin["key"], f"{w}.key")
         ck.blob_id(pin["blob"], f"{w}.blob")
+        if not image and want["kind"] != "render" and pin["key"] != pin["blob"]:
+            raise ck.fail(f"{w}.blob", "went as it was, so it is the input's own; a picture that was scaled says its width and height")
         # A render pin's record of its frame (C6-D7): the descriptor as given and the index it
         # resolved to. No check compares them; neither is part of request identity.
         if "frame" in pin:
