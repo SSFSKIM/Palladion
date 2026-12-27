@@ -210,8 +210,9 @@ public static const uint kLooksTwice = 1u, kLooksAll = 2u, kFewPlaces = 4u;
 // What no pixel's own answer tells: a line much thinner than a pixel lies between their middles, and one that comes and goes as the
 // camera moves is the worst there is. So a point is asked at a second place of its pixel too, only to see whether the answers part. The
 // place is another for each of four by four pixels, so that a line of a quarter of a pixel's width, whichever way it runs, is met by one
-// of any four along it. Without kLooksAll only every other pixel is asked twice, as on a chessboard, by the first half of a run's threads,
-// which hardware runs as one; then it is one of any eight.
+// of any four along it. Without kLooksAll only every other pixel is asked twice, as on a chessboard; then it is one of any eight.
+public bool isProbed(uint target, uint asking) { return (target & kOfRest) == 0u && ((asking & kLooksAll) != 0u || ((target ^ target >> 15) & 1u) == 0u); }
+// The same of a tile that a run fills, by the first half of its threads, which hardware runs as one.
 public uint probed(uint i, uint asking) { return (asking & kLooksAll) != 0u ? i : 2u * i + (i >> 2 & 1u); }
 public float2 probeWay(uint target, uint asking) {
     const float4 off = float4(-0.375, 0.125, -0.125, 0.375);

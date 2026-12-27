@@ -39,6 +39,12 @@ int2 sizeOf() { return int2(g.origin >> 16); }
 bool within(int2 p) { return all(p >= 0) && all(p < sizeOf()); }
 uint asked(uint plane, int2 p) { return g.asked[askedPlace(plane, uint(sizeOf().x) | uint(sizeOf().y) << 16, materialTarget(p))]; }
 uint askedAt(int2 p) { return asked(kAskedAt, p); }
+// And of the pixel's surface `k`, whose place among the further ones is `index`. The room for those is learned: 0 past it, where the frame is
+// drawn again if an author's shader is among them.
+uint askedOf(int2 p, uint k, uint index) {
+    if (k == 0u) return askedAt(p);
+    return index < g.view->pairs ? g.asked[askedPlace(kAskedAt, uint(sizeOf().x) | uint(sizeOf().y) << 16, kOfRest | index)] : 0u;
+}
 
 // An answer as an eye takes it (seenAnswer).
 float4 seen(uint4 record) { return seenAnswer(unpackMaterial(record, float3(0.0, 0.0, 1.0))); }
@@ -56,7 +62,7 @@ bool beside(Surfaces surfaces, int2 p, uint2 mine, out float4 answer) {
         const uint index = k == 0u ? 0u : surfaces.more.Load(int3(p, 0)) + k - 1u;
         const uint triangle = k == 0u ? surfaces.s.Load(int3(p, 0)).y : surfaces.rest[index].w;
         if (any(whose(triangle) != mine)) continue;
-        if (k == 0u && askedAt(p) == 0u) return false;
+        if (askedOf(p, k, index) == 0u) return false;  // nobody has answered for it
         answer = k == 0u ? ofSeenWord(asked(kAskedSeen, p)) : seen(g.others[index]);
         return true;
     }
@@ -208,7 +214,7 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
     }
     for (uint k = 0u; k < count; ++k) {
         const Surface s = surfaceAt(surfaces, p, k);
-        const uint of = k == 0u ? word : g.asked[askedPlace(kAskedAt, uint(sizeOf().x) | uint(sizeOf().y) << 16, kOfRest | s.index)];
+        const uint of = k == 0u ? word : askedOf(p, k, s.index);
         if (of == 0u) continue;
         const uint2 mine = whose(s.triangle);
         const float4 here = k == 0u ? ofSeenWord(asked(kAskedSeen, p)) : seen(g.others[s.index]);

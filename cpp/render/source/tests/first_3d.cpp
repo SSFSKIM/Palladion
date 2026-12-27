@@ -19,6 +19,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/loop/finish.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
@@ -160,6 +161,9 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (const char* output = std::getenv("PLD_OUTPUT")) settings.output_transform = output;  // of a timed run to surfaces: "PQ"
+    if (const std::string_view often = std::getenv("PLD_OFTEN") ? std::getenv("PLD_OFTEN") : ""; !often.empty())  // every, film or quick
+      for (auto& line : preset.class_preferences)
+        if (materials::asks(line->node)) line->implementations = {materials::group_of(often == "every" ? materials::Often::Every : often == "quick" ? materials::Often::Quick : materials::Often::Film)};
     if (mode == "passes") source::rate::time_nodes(preset);
   };
   loop::EngineJob job = source::make_job(d, build, "preview", change, parts);

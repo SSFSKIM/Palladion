@@ -406,7 +406,8 @@ U least_shift(Bytes runs, std::size_t codes) {
   return shift;
 }
 
-Layout layout(const FrameData& d, U places, Bytes blocks, Bytes runs, Bytes rest, Bytes further, Bytes list_room, Bytes again, bool lit, Bytes bound_ps, gpu::DeviceClass cls) {
+// `pixels`: of the view.
+Layout layout(const FrameData& d, Bytes pixels, U places, Bytes blocks, Bytes runs, Bytes rest, Bytes further, Bytes list_room, Bytes again, bool lit, Bytes bound_ps, gpu::DeviceClass cls) {
   Layout l;
   const U codes = U(d.codes().size());
   l.run_room = U(runs), l.point_room = U(blocks), l.rest_room = U(rest), l.further_room = U(further), l.list_room = U(list_room);
@@ -423,7 +424,8 @@ Layout layout(const FrameData& d, U places, Bytes blocks, Bytes runs, Bytes rest
     U shift = least_shift(l.again_run_room, codes);
     const Bytes run_ps = kAgainPlaces * kAgainRun * point_ps(d, k, cls);
     while ((Bytes(1) << shift) < l.again_run_room && (!bound_ps || (run_ps << (shift + 1)) <= bound_ps)) ++shift;
-    const bool asks = !(l.codes[k].reads & kAskedOnce) && (!bound_ps || (run_ps << shift) <= bound_ps);
+    // By its price where every pixel is listed, and not by the room that earlier frames made it have: or a picture hung on them.
+    const bool asks = !(l.codes[k].reads & kAskedOnce) && (!bound_ps || (run_ps << least_shift(pixels / kAgainRun + 1, codes)) <= bound_ps);
     l.twice.push_back({shift, l.again_slab_count, k * l.again_run_room, asks ? U((l.again_run_room + (Bytes(1) << shift) - 1) >> shift) : 0});
     l.again_slab_count += l.twice.back().count;
   }
@@ -461,7 +463,7 @@ Layout layout_of(const Context& c, const Sizes& s, gpu::DeviceClass cls) {
   // As `sizes` had it: the counts carry the rooms, so that an attempt's CPU work and its recording see one layout.
   const auto total = [&](std::string_view name) { return std::ranges::find(s.counts, name, &Count::name)->total; };
   const FrameData& d = data_of(c.frame);
-  return layout(d, U(total("copies")), total("blocks"), total("runs"), total("rest"), total("further"), total("lists"), total("again"), lit(*c.nodes.front()), total("bound"), cls);
+  return layout(d, Bytes(c.width) * c.height, U(total("copies")), total("blocks"), total("runs"), total("rest"), total("further"), total("lists"), total("again"), lit(*c.nodes.front()), total("bound"), cls);
 }
 
 U widest(const FrameData& d, bool through) {
@@ -550,7 +552,7 @@ Sizes sizes(const SizeContext& c, gpu::DeviceClass cls) {
     return s;
   }
   const U copies = tiled(node) ? U(std::min<Bytes>(rest, std::max<Bytes>(c.learned[2].value_or(32768), 1))) : places_of(d, c.frame, listed);
-  const Layout l = layout(d, copies, blocks, runs, rest, further, list_room, again, lit, c.dispatch_bound_ps, cls);
+  const Layout l = layout(d, pixels, copies, blocks, runs, rest, further, list_room, again, lit, c.dispatch_bound_ps, cls);
   if ((l.points - l.looks) / sizeof(U) > UINT32_MAX) s.error = "the materials of a frame's copies take more than is numbered";
   if (!s.error.empty()) return s;
   s.slots.assign(kSlots, 0);
