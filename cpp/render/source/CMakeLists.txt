@@ -43,7 +43,7 @@ add_test(NAME pld_classroom_rate_report_test COMMAND "${Python3_EXECUTABLE}" -m 
 find_package(Vulkan REQUIRED)  # driver_memory.cpp counts calls to it
 add_executable(pld-first-3d tests/first_3d.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-first-3d PRIVATE pld_package_source pld_loop_finish pld_view3d_glow pld_view3d_raster_outputs pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
-  pld_loop_sinks pld_view3d pld_gpu_trace Vulkan::Vulkan ${CMAKE_DL_LIBS})
+  pld_loop_sinks pld_render_materials pld_view3d pld_gpu_trace Vulkan::Vulkan ${CMAKE_DL_LIBS})
 add_executable(pld-source-2d tests/video_2d.cpp tests/driver_memory.cpp)
 target_link_libraries(pld-source-2d PRIVATE pld_package_source pld_loop_finish pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs
   pld_loop_sinks pld_overlay2d pld_coverage2d_node pld_view3d Vulkan::Vulkan ${CMAKE_DL_LIBS})
