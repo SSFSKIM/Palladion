@@ -103,7 +103,11 @@ TEST(Package, Film) {
     s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : 360;
   });
   const auto made_at = Clock::now();
-  job.pipelines = source::warm_pipelines(*registry, *job.preset, *dev);
+  // Ask only for what is actually dispatched. A cold warm of the entire
+  // registry compiles cards in air even for a film with neither, for minutes.
+  std::string why;
+  job.pipelines = graph::Pipelines::begin(*registry, *dev, nullptr, &why, 4, job.preset.get(), [] { return false; });
+  ASSERT_TRUE(job.pipelines) << why;
   std::fprintf(stderr, "pipelines %.1f s\n", std::chrono::duration<double>(Clock::now() - made_at).count());
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene, brought), all, job.registry, job.preset, store,
@@ -123,7 +127,7 @@ TEST(Package, Film) {
   std::map<U, std::future<std::shared_ptr<const loop::Described>>> ahead;
   std::map<ir::Hash, U> last_asked;
   std::size_t known = 0;
-  const auto begun = Clock::now();
+  auto begun = Clock::now();
   std::size_t at = 0;
   for (U k = 0; k < all.size(); ++k) {
     const bool warm_up = k < warming;
@@ -152,6 +156,12 @@ TEST(Package, Film) {
       if (tries) resolver.forget();
       const Instantiated made = instantiate(ctx);
       ASSERT_TRUE(made.instance) << all[k] << ": " << made.error;
+      const auto needed = graph::unmade(*made.instance, *dev);
+      if (!needed.empty()) {
+        const auto wait = Clock::now();
+        ASSERT_EQ(job.pipelines->await(needed), "");
+        std::fprintf(stderr, "made %zu in %.3f s\n", needed.size(), std::chrono::duration<double>(Clock::now() - wait).count());
+      }
       std::vector<std::uint8_t> bytes;
       std::vector<std::pair<std::string, A>> times;
       bool again = false;
@@ -159,6 +169,7 @@ TEST(Package, Film) {
       const auto before = Clock::now();
       ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, nullptr, nullptr, &gpu));
       if (again) continue;
+      if (warm_up && k == 0) begun = Clock::now();
       if (warm_up || !counted[k - warming]) break;
       if (!pictures.empty()) {
         std::ofstream pic(pictures + "/" + std::to_string(all[k]) + ".rgba", std::ios::binary);
