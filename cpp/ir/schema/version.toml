@@ -117,5 +117,15 @@
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
+#     And light and shadow over what is drawn. What is flat shades a form by its picture, or lets a lamp's light by:
+#     FormCaster.picture, height, far, inverse and lamp. Floors and walls: FormShape.Plane, FormPaint.stands and FormCaster.stands,
+#     softer and shadow.
+#     And simulations: Bake with its BakeSolver (ClothSolver, ClothPart, Fabric) and what it reads (BakeRead, BakeInput,
+#     BakeWind, BakePin, BakeBody), Wind and Pin with Velocity, Gusts and Slack, and a Pin's Strength.
+#     And smoke: DensityKind.Gas with its GasOf (GasMoment), and what works it out: GasSolver (GasSource) in BakeSolver,
+#     Vent with Heat and Outward, and BakeVent.
+#     And stiff things: StiffSolver in BakeSolver with its StiffThing and StiffJoint, a BakeBody's friction and bounce, runs that go
+#     together (Bake.with), a figure's garment as cloth (Rig.rest); and rows of a table that a rig, or what leads one node, goes by
+#     (no new fields).
 version = 86
-fingerprint = "d43ced59e1c6f67192b786d770ac0b51897d34c54094ff0d83282d2b13a88a1b"
+fingerprint = "47e695d82147024160c91d249fc48d10604c24240731344deed866cb016fa85c"

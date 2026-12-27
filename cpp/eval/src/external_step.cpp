@@ -10,6 +10,7 @@
 #include <string>
 #include <tuple>
 
+#include "palladion/eval/bakes.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/step_bake.h"
@@ -350,6 +351,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
   // page's refusal 8 of the traced kind, which the external kind refuses the same): a StepTrail's
   // geometry (drawn from the step clips' samples).
   const TrailReach trails(*e.pkg);
+  const RunReach runs(comp, e.graph, graph.steps());  // and what a simulation gives, all of which are worked out after it
   std::map<std::uint32_t, bool> allowed;  // read -> whether it may be served
   auto read_allowed = [&](std::uint32_t r, const StepClipPlan& at, const std::string& as) {
     if (auto it = allowed.find(r); it != allowed.end()) return it->second;
@@ -360,6 +362,9 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, at,
               as + read_name(r) + " can take the geometry of the StepTrail " + node_name(comp, *trail) +
                   ": trails are drawn from step clips' samples, baked after them, so the builder cannot read one");
+      ok = false;
+    } else if (const auto run = r < declared_reads ? runs.of_read(r) : runs.from(adhoc[r - declared_reads].positions)) {
+      at_clip(d, ir::code("BAKE_NOT_DONE_YET"), comp, at, as + read_name(r) + " " + *run + ", which a simulation works out after the steps are taken: " + RunReach::kSay);
       ok = false;
     }
     allowed[r] = ok;

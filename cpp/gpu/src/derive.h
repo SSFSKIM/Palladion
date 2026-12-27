@@ -131,6 +131,12 @@ struct SlotFacts {
     int32_t lastWriteSegment = -1;  // -1: the graph does not write it
     int32_t firstSegment = -1;
     std::vector<uint32_t> segments;  // the segments that use it, ascending
+    struct Stages {
+        uint32_t all = 0, reads = 0;  // of all its uses, and of those that read it
+        friend bool operator==(const Stages&, const Stages&) = default;
+    };
+    std::vector<Stages> stages;       // in each of `segments`
+    std::vector<uint32_t> writes;     // the passes that use it by more than a Read, ascending
     Obligations final;               // what the graph leaves (kept slots; a product's writes)
     // A use of it is a ReadWrite at kStageCompute alone: it can hold an unguarded bump pool's header, whose fills and
     // copies the recording tracks (gpu.h, PassEncoder::bump); every other slot's cost nothing.
