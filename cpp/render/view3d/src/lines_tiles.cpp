@@ -170,7 +170,7 @@ void record_tiles(RecordContext& c) {
 }
 
 // ---- The picture of them
-bool veils(const void* frame) { return shutter_step::has_layer(*regions::FrameContext::from(frame).description->scene3); }
+bool veils(const void* frame) { return shutter_step::has_layer(frame); }
 // Where a frame's cards are read as pictures (moment_step.h) their slots are its own, and what fills them comes before the lines.
 enum LayPass : U { CardAddresses, ClearBins, CardBins, Lay };
 enum LayPipeline : U { CsLay, CsLayVeils, CsLayCards, CsLayVeilsCards, WriteAddresses, SortBins };
@@ -222,7 +222,10 @@ void record_drawn(RecordContext& c) {
   const bool cards = !c.nodes.front()->inputs[Pictures].empty();
   const auto pass = LayPass(c.template_index + (cards ? 0 : Lay));
   const auto* pictures = cards ? shutter_step::pictures_of(c.frame) : nullptr;
-  if (pass == ClearBins) return c.list.fill(c.pass, 0, moment_step::bin_bytes(*pictures, shape_of(c.frame)), 0);
+  if (pass == ClearBins) {
+    c.list.fill(c.pass, 0, moment_step::bin_bytes(*pictures, shape_of(c.frame)), 0);
+    return;
+  }
   auto* e = c.open();
   if (!e) return;
   const Named by{c, e};

@@ -84,7 +84,7 @@ std::string mismatch(const SizeContext& c) {
   if (f.producers.shutter->margin != p[Margin].u || p[Margin].u % kSolidTile || p[Steps].u != f.producers.view->view3d.steps3d) return "a frame's solid things: the views are others than its data says";
   if (n.inputs[Motion].size() != kViews || n.inputs[Seen].size() != kViews) return "a frame's solid things are looked up in two views";
   if (Size(c.frame).tiles >= 1u << (32 - kRoomAt)) return "a frame's solid things: the picture is too large";
-  if (n.inputs.size() > Layer && n.inputs[Layer].size() != (has_layer(*f.description->scene3) ? kViews : 0)) return "a frame's solid things: a transparent layer for each of the views where the frame has any";
+  if (n.inputs.size() > Layer && n.inputs[Layer].size() != (has_layer(c.frame) ? kViews : 0)) return "a frame's solid things: a transparent layer for each of the views where the frame has any";
   return "";
 }
 
@@ -135,7 +135,7 @@ void upload(const CpuContext& c) {
   const Places places = places_of(data);
   Params p = params_of(c.frame, size.wide, size.high, c.nodes.front()->params[Steps].u, {});
   // As the lookup has it: the nearness kept is one over the distance, but where it is compared with a transparent layer's (kKept).
-  if (has_layer(*regions::FrameContext::from(c.frame).description->scene3)) p.flags |= kLayered;
+  if (has_layer(c.frame)) p.flags |= kLayered;
   else p.far = 0;
   std::memcpy(c.stream[Moves].data(), &p, sizeof p);
   for (U v = 0; v < kViews; ++v) put_motions(data, v, {size.wide, size.high}, c.stream[Moves].subspan(places.of[v]));
@@ -154,7 +154,7 @@ SolidsPush push_of(const RecordContext& c, const Named& by, SlotRef moves) {
   const U steps = c.nodes.front()->params[Steps].u;
   p.scale = part(0, steps).scale;  // both views'
   if (camera_of(c.frame, 0).projection != schema::Projection::Perspective) p.flags |= kParallel;
-  if (has_layer(*f.description->scene3)) p.flags |= kKept | (display_glass(c.frame) ? kDisplayGlass : 0);
+  if (has_layer(c.frame)) p.flags |= kKept | (display_glass(c.frame) ? kDisplayGlass : 0);
   return p;
 }
 // Both views' records, of which the first node reads no pictures of theirs.
@@ -247,7 +247,7 @@ Sizes sizes(const SizeContext& c) {
 std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   const Address pixels = kPixels * room_of(c);
   const auto& scene = regions::FrameContext::from(c.frame).description->scene3;
-  return {{kAskedBytes * Size(c.frame).tiles, kSolidBytes * pixels, scene && has_layer(*scene) ? kVeilBytes * pixels : kVeilBytes}};
+  return {{kAskedBytes * Size(c.frame).tiles, kSolidBytes * pixels, scene && has_layer(c.frame) ? kVeilBytes * pixels : kVeilBytes}};
 }
 Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   Judgement j;
