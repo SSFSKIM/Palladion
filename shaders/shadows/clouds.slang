@@ -23,7 +23,8 @@ struct Push {
     uint4* others;      // Surfaces::rest
     uint* shares;       // what arrives: engine.lamp_shares' two
     uint* rest;
-    uint sharesRoom, pad;  // records of `shares`; 0: all of the light arrives
+    uint sharesRoom;       // records of `shares`; 0: all of the light arrives
+    uint first8;           // which row of groups the dispatch begins with
     DescriptorHandle<Texture2D<uint>> firstShares;
     DescriptorHandle<RWTexture2D<uint>> first;
     DescriptorHandle<Texture2D<uint2>> k;
@@ -95,6 +96,7 @@ Here hereAt(Clouded* f, uint2 id, uint4* others, DescriptorHandle<Texture2D<uint
 [numthreads(8, 8, 1)]
 void csClouds(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     Clouded* f = gClouds.frame;
+    id.y += 8u * gClouds.first8;
     Here h = hereAt(f, id.xy, gClouds.others, gClouds.k, gClouds.s, gClouds.more, gClouds.pictures, gClouds.linear);
     if (all(id.xy == 0u)) gClouds.head[1] = f->room;
     h.asks(at);
