@@ -491,9 +491,9 @@ def _towards(seen: tuple, i: int, j: int, yaw: float, meets: np.ndarray) -> tupl
         edges = [founds[w] for w in (("head",) if what == "head" else ("head", "hair")) if founds[w] is not None]
         for k, other, way in ((i, j, 1), (j, i, -1)):
             for n, (own, its) in twins[k][what].items():
-                how, nth, (lie, _, shape) = paths[k][what][n]
+                how, nth, (lie, *_) = paths[k][what][n]
                 goes, ((_, there),) = out[k == i][how]
-                goes.put(nth, shape.points, lie, lies[other][there], own.onto(its))
+                goes.put(nth, lie, lies[other][there], *own.onto(its))
             for n, by in onto([p for *_, p in paths[k][what]], twins[k][what], founds[what], way, edges, DRAWN * float(seen[k].view.form.radii[0]), what == "hair").items():
                 how, nth, _ = paths[k][what][n]
                 out[k == i][how][0].alone[nth] = by
