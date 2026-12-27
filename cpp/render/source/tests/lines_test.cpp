@@ -1555,7 +1555,7 @@ TEST_F(LinesOnTheGpu, OfOddShapesInMotion) {
   line({{14, 80}, {44, 80}, {44, 48}}, {.1, .2, 0}, 8, {.9, .5, .2});
   line({{66, 52}, {104, 52}, {84, 82}}, {.1, .1, 0}, 6, {.3, .8, .4}).part = {0, .3};
   Strand& fades = line({{112, 50}, {152, 50}}, {0, -.5, 0}, 4, {4, 4, 4});
-  fades.light = true, fades.alphas = {1, 0}, fades.lights = {0, 1.5};
+  fades.light = true, fades.colours = {{1, 1, 1}, {1, 1, 1}}, fades.alphas = {1, 0}, fades.lights = {0, 1.5};
   EXPECT_LT(against(s, "odd-motion").mean, 6);
 }
 

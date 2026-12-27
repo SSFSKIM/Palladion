@@ -94,6 +94,21 @@ float4 quarters(uint flags, Box b, float d0, float v, float bend, float t0, floa
     return parts * 4.0;
 }
 
+// Of each quarter, how much of it and of the pixel a wide line's round end covers, at two times of each: `in0` is how far within its two ends the pixel lies at first, and
+// `go` how that changes; `n` the line's normal.
+float4 roundEnd(float2 n, float d0, float v, float bend, float2 in0, float2 go, float t0, float t1, float r) {
+    float4 parts = float4(0.0);
+    [ForceUnroll] for (uint k = 0; k < 8u; ++k) {
+        const float from = 0.125 * float(k), lasts = min(t1, from + 0.125) - max(t0, from);
+        if (lasts <= 0.0) continue;
+        const float t = clamp(from + 0.0625, t0, t1);
+        const float2 in = in0 + go * t, to = float2(d0 + t * (v + bend * (1.0 - t)), max(-in.x, 0.0) - max(-in.y, 0.0));
+        const float far = length(to);
+        parts[k / 2u] += area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far) * lasts;
+    }
+    return parts * 4.0;
+}
+
 // Of the solid thing at a pixel in the shutter's eighths, at four of them: how near it is where the line is, `aside` of the pixel's middle.
 float4 solidAt(SolidMoments of, float4 time, float4x2 aside) {
     const uint4 m = uint4(clamp(8.0 * time, 0.0, 7.0));
@@ -175,7 +190,8 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         const float share = saturate(dot(on.xy, x) - on.z), half = shuts.w + its.z * share, r = max(half, 0.5), thin = half / r;
         // slip: how far the line's nearest place lies beside the pixel along itself, past its end; w: its half width, where it ends less; scale: what it covers there counts so much; whole: and of its area; most: how much of the shutter it takes along itself;
         // slides: how fast its end goes along it there
-        float w = r, scale = thin, whole = 1.0, most = 1.0, slides = 0.0, disc = -1.0, wide = 0.0, slip = 0.0;
+        float w = r, scale = thin, whole = 1.0, most = 1.0, slides = 0.0, wide = 0.0, slip = 0.0;
+        float2 inFirst = float2(0.0), goesIn = float2(0.0);
         if ((flags & QUICK_ENDS) != 0u) {
             const float4 ends = loadAligned<16>((float4*)at + 8);
             // How far within its first end and its last one the pixel lies, at the opening and at the close: each goes its own way.
@@ -213,17 +229,11 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
                     whole = lerp(part, 1.0, smoothstep(0.25, 1.0, max(abs(v), along))), slides = along;
                     if (round[end] == 0.0) scale *= part;
                     else {
-                        // Of a thin round end the line is thinner there and the pixel has less along it, both together as much; a wide one that hardly moves is a disc
-                        // past the line's end.
-                        const float past = min(at_[end], 0.0);
-                        if ((flags & QUICK_ROUND) != 0u) wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(0.25, 1.0, max(along, abs(v)) * (p.y - p.x)));
-                        const float third = pow(part, 1.0 / 3.0), full = past == 0.0 ? wide : 0.0;
-                        w *= lerp(third, 1.0, full), scale *= lerp(third * third, 1.0, full);
-                        if (past != 0.0 && wide > 0.0) {
-                            const float2 n = normalize(lerp(opens.xy, shuts.xy, tm)), to = float2(d0 + v * tm, end == 0u ? past : -past);
-                            const float far = length(to);
-                            disc = area1(square((n * to.x + float2(n.y, -n.x) * to.y) / max(far, kTiny)), r - far);
-                        }
+                        // Of a thin round end the line is thinner there and the pixel has less along it, both together as much; of a wide one that goes slowly the
+                        // eye sees that it is round.
+                        if ((flags & QUICK_ROUND) != 0u) wide = smoothstep(0.7, 1.4, r) * (1.0 - smoothstep(5.0, 8.0, max(along, abs(v)))), inFirst = in0, goesIn = go;
+                        const float third = pow(part, 1.0 / 3.0);
+                        w *= third, scale *= third * third;
                     }
                     if ((flags & QUICK_POINT) != 0u) scale *= lerp(thin, 1.0, saturate(at_.x + at_.y));  // it is small both ways
                 }
@@ -254,8 +264,8 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             if ((flags & QUICK_HIDES) != 0u) parts = select(all_ > part, (1.0 - pow(1.0 - all_, part / max(all_, 1e-6))) / scale, parts);
             line = dot(all_, float4(0.25));
         }
-        if (disc >= 0.0) parts = lerp(parts * scale, disc * 4.0 * (clamp(float4(0.25, 0.5, 0.75, 1.0), t0, t1) - clamp(float4(0.0, 0.25, 0.5, 0.75), t0, t1)) * thin, wide);
-        else parts *= scale;
+        parts *= scale;
+        if (wide > 0.0) parts = lerp(parts, roundEnd(normalize(opens.xy + shuts.xy), d0, v, bend, inFirst, goesIn, t0, t1, r) * thin, wide);
         const float c = dot(parts, float4(0.25));
         if (c <= 0.0) continue;
         // How much of the pixel it touches in the shutter, and how much longer than the mean of the places that it touches those see it that see it longest.

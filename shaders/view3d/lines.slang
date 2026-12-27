@@ -118,19 +118,20 @@ struct Drawn {
         if (steps == 1u) return seen(copy, row, 0u, p);
         const float x = time * float(steps) - 0.5;
         float3 q;
-        if (parts()) {
-            const uint2 two = about(copy, row, x);
-            p = float3(0.0);
-            if (two.x == LINE_NONE) return false;
-            placed(copy, row, two.x, p), placed(copy, row, two.y, q);
-            if (two.y != two.x) p += (q - p) * ((x - float(two.x)) / float(two.y - two.x));
-            return true;
+        bool is = true;
+        if (!parts()) {
+            const uint k = uint(clamp(floor(x), 0.0, float(steps - 2u)));
+            const bool a = seen(copy, row, k, p), b = seen(copy, row, k + 1u, q);
+            is = x - float(k) < 0.5 ? a : b;
+            if (a && b) p += (q - p) * (x - float(k));
+            if (a == b) return is;
         }
-        const uint k = uint(clamp(floor(x), 0.0, float(steps - 2u)));
-        const bool a = seen(copy, row, k, p), b = seen(copy, row, k + 1u, q);
-        if (a && b) p += (q - p) * (x - float(k));
-        else if (b) p = q;
-        return x - float(k) < 0.5 ? a : b;
+        const uint2 two = about(copy, row, x);  // where it comes or goes it is on its way
+        p = float3(0.0);
+        if (two.x == LINE_NONE) return false;
+        placed(copy, row, two.x, p), placed(copy, row, two.y, q);
+        if (two.y != two.x) p += (q - p) * ((x - float(two.x)) / float(two.y - two.x));
+        return is;
     }
     float look(uint of, uint row, float none) { return d->at[of] != LINE_NONE ? d->looks[d->at[of] + row] : none; }
     // Its width at a distance, px.

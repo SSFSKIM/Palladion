@@ -60,6 +60,13 @@ Pose1 poseAt(float2 b, float2 c, float2 u, float arc, float len, Ends e) {
     p.ends = float2(e.sharpB ? dot(u, b) : start, e.sharpC ? dot(u, c) : start + len);
     return p;
 }
+// How far a row's point is, at a time, from where the parabola through its three places in the picture has it: what comes near goes the faster there.
+float2 nearerThan(LinesHead* h, uint point, float2 b0, float2 bm, float2 b1, float t) {
+    const LinePoint p = linePoints(h)[point];
+    const float3 a = v3(p.p0), m = v3(p.pm), c = v3(p.p1), at = a + t * (4.0 * m - 3.0 * a - c + 2.0 * t * (a + c - 2.0 * m));
+    if (t == 0.0 || t == 1.0 || h->perspective == 0u || at.z < lineCamera(h, 0u).near) return float2(0.0);
+    return pixelOf(h, at) - bent(b0, bm, b1, t);
+}
 // Seen from its other side.
 Pose1 turned(Pose1 p) { return { -p.n, -p.ends.yx, p.b, p.c }; }
 // A joint's plane, which stands `s` from its place at the time ta and `t` at tb: dot(xy, x) - z is when it passes x.
@@ -142,7 +149,7 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     const bool nearC = longest < kEndless && min(min(e.len0 - e.arc0 - i.jb.w, e.lenm - e.arcm - i.ja.w), e.len1 - e.arc1 - i.more.x) < beside_;
     if (e.sharpB || e.sharpC || nearB || nearC) {
         f |= QUICK_ENDS;
-        if (R > 0.7 && (cap1 == 1u || cap2 == 1u) && max(least, along) < 2.0) f |= QUICK_ROUND;
+        if (R > 0.7 && (cap1 == 1u || cap2 == 1u) && max(least, along) < 8.0) f |= QUICK_ROUND;
         if (point) f |= QUICK_POINT;
     }
     o.on.w = asfloat(f);
@@ -248,7 +255,9 @@ void csSet(uint3 id : SV_DispatchThreadID) {
         Pose1 at[2];
         [ForceUnroll] for (uint m = 0u; m < 2u; ++m) {
             const float t = cuts[j][m];
-            const float2 b = bent(s.sB0, s.Bm, s.sB1, t), c = bent(s.sC0, s.Cm, s.sC1, t);
+            float2 b = bent(s.sB0, s.Bm, s.sB1, t), c = bent(s.sC0, s.Cm, s.sC1, t);
+            if (s.own.x) b += nearerThan(h, s.b, s.B0, s.Bm, s.B1, t);
+            if (s.own.y) c += nearerThan(h, s.c, s.C0, s.Cm, s.C1, t);
             // Of its line as much lies before it and after it as this piece of it is long then, against what it is half-way between.
             const float as_ = longest >= kEndless ? 1.0 : clamp(length(c - b) / max(lerp(i.jb.w, i.more.x, t), 1e-3), 0.0, 4.0);
             at[m] = poseAt(b, c, t == 0.0 ? s.u0 : t == 1.0 ? s.u1 : way(b, c, s.um), lerp(e.arc0, e.arc1, t) * as_, lerp(e.len0, e.len1, t) * as_, e);

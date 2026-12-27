@@ -113,6 +113,8 @@ struct Stand {
     float2 goes;          // how much farther away the line is at the close than at the opening on either end's cross-section, over how far that is in the middle
     uint there;           // LinePoint's, of both rows
     float seen;           // the share of the shutter that its line is seen for
+    uint b, c;            // its two rows' points
+    bool2 own;            // whether what the picture knows of either end's way is that row's own, though it may be behind the camera at first or at last
 };
 // From when to when it is there, one time after another, and how many those are: of more than four the last has all that is left.
 uint timesThere(LinesHead* h, Stand s, out float2 times[4]) {
@@ -200,7 +202,8 @@ bool pieceOf(LinesHead* h, uint step, uint shown, uint k, out Piece o, out Stand
     const bool far = h->perspective == 0u;
     const float2 awayB = far ? v2(sb.near) : 1.0 / max(v2(sb.near), 1e-20), awayC = far ? v2(sc.near) : 1.0 / max(v2(sc.near), 1e-20);
     const float2 goes = float2(cutB || opens.cut.x || shuts.cut.x ? o.more.y : awayB.y - awayB.x, cutC || opens.cut.y || shuts.cut.y ? o.more.y : awayC.y - awayC.x) / o.z.xy;
-    s = { Bm, Cm, B0, C0, B1, C1, sB0, sC0, sB1, sC1, um, u0, u1, caps, cutB, cutC, openB, openC, goes, s.there, s.seen };
+    s = { Bm, Cm, B0, C0, B1, C1, sB0, sC0, sB1, sC1, um, u0, u1, caps, cutB, cutC, openB, openC, goes, s.there, s.seen, i, inext,
+          { !cutB && (!opens.cut.x || opens.late > 0.0) && (!shuts.cut.x || shuts.late > 0.0), !cutC && (!opens.cut.y || opens.late > 0.0) && (!shuts.cut.y || shuts.late > 0.0) } };
     return true;
 }
 
