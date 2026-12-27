@@ -162,7 +162,7 @@ def test_an_elbow_that_went_out_by_itself_comes_home_and_one_that_was_told_stays
         s, girl = P.Scene(), P.Figure(file, alive=0)
         ball = P.Sphere(radius=.03).move_to((.25, -.3, 1.25))
         s.add(girl, ball)
-        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.3, -.25, 1.3), "holds": None}}}))
+        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.35, -.15, 1.35), "holds": None}}}))
         went = girl._starts([])
         s.play(P.Act(girl, {.8: {R: {"at": (-.2, -.4, 1.2)}}}))
         now = girl._starts([])
