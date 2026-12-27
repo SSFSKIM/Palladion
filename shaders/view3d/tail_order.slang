@@ -128,7 +128,7 @@ uint tailFold(uint s, uint limit, TAIL_ACC acc) {
         const uint out = over ? held.count : leaves(held, f);
         for (uint j = 0; j < out; ++j) layerOn(acc, held.all[j]);
         if (!over) {
-            hold(held, out, f, touchingAt(asfloat(tailKeys[n]), asfloat(tailKeys[n + 1]), asfloat(tailKeys[n + 2]), asfloat(tailKeys[n + 3])));
+            hold(held, out, f, touchingAt(tailFrag(n, 0).z, tailFrag(n, 1).z, tailFrag(n, 2).z, tailFrag(n, 3).z));
             ++layers;
             prev = f;
         }
