@@ -88,6 +88,10 @@ class LayerStore {
   uint64_t room(const LayerName&, const LayerFacts&) const;
   void found(const LayerName&, const LayerFacts&, uint64_t words);
   const std::shared_ptr<LayerCells>& cells() const;  // for frame_layers
+  // What device draws the parts: on apple_tile the CPU draws and packs those that the front passes would take too long for
+  // (LayerFacts::packed). Said by who knows it, before the first part; a store is of one device's.
+  void draw_on(gpu::DeviceClass);
+  std::optional<gpu::DeviceClass> device_class() const;
   // f(i) of every i below n, on threads of the store's own beside this one; alone on this one while another call has them.
   void share(size_t n, const std::function<void(size_t)>& f);
 
@@ -121,9 +125,9 @@ class LayerData {
   // the part when it had less. A part that turns out larger than its room is made again, and with it all that its unit makes.
   uint64_t room(const LayerName&, const LayerFacts&, std::optional<uint64_t> found) const;
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }  // the frame's; null: none
-  // What a part is laid out as, `window` of it; `known`: what is known of the part, or null.
+  // What a part is laid out as, `window` of it, for a device of that class; `known`: what is known of the part, or null.
   static LayerInput lay_out(const LayerName&, const std::shared_ptr<const scene::PictureContent>&, const CpuResources&, LayerCells&, bin::PathStore*,
-                            SoftStore*, const LayerFacts* known, const LayerPlace* window = nullptr);
+                            SoftStore*, const LayerFacts* known, const LayerPlace* window = nullptr, std::optional<gpu::DeviceClass> device = {});
 
  private:
   struct Slot;

@@ -66,6 +66,8 @@ class StillFinder {
   /// `scaled`: a node whose StrokeScale is no change either, for whoever scales the strokes himself with what it gives
   /// (the view group's, which its overlay step's header has).
   StillTimes find(std::span<const std::uint32_t> nodes, std::uint32_t space, std::uint32_t scaled = eval::kWorldFrame);
+  /// The same of all that a card in the world holds, in `card`'s own space, with what fades and masks the card as one.
+  StillTimes find_card(std::span<const std::uint32_t> nodes, std::uint32_t card);
   /// The same of node `node` alone in the space of its parent, but for what fades a group around it as one
   /// (NodePrep::fades), which is that group's.
   StillTimes find_link(std::uint32_t node, std::uint32_t scaled);
@@ -91,6 +93,8 @@ class StillFinder {
   void take_paint(std::uint32_t node, bool own = false);  // `own`: without what fades a group around it as one
   void take_size(std::uint32_t node);
   StillTimes found(std::span<const std::uint32_t> nodes);
+  void gather(std::span<const std::uint32_t> nodes);  // their changes into out_
+  void add_mask(std::uint32_t node, bool fades);      // find_mask's, after what out_ has; `fades`: and when its own fading changes
   template <class Of>
   void take_of(std::uint32_t node, Of&& of);  // the node's steps that `of` picks
   void take_properties(std::uint32_t node, std::span<const S::PropertyId> ids);

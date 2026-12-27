@@ -2,10 +2,12 @@
 // refusals. Nothing a kernel computes is checked here (compose_gpu_test.cpp).
 #include <algorithm>
 #include <map>
+#include <mutex>
 #include <set>
 #include <thread>
 
 #include "../../view3d/tests/store.h"
+#include "../src/front_cost.h"
 #include "groups_fixture.h"
 #include "kept_scenes.h"
 #include "layers2d_fixture.h"
@@ -408,6 +410,114 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   const auto in = graph::instantiate(f.ic);
   EXPECT_FALSE(in.instance);
   EXPECT_NE(in.error.find("P6 tile segments"), std::string::npos) << in.error;
+}
+
+// The dispatches of each pass as it was recorded, by its label.
+std::map<std::string, uint64_t> dispatches_of(NodeFrame& f, const graph::Instance& in) {
+  std::map<std::string, uint64_t> out;
+  std::mutex mutex;
+  f.ic.recorded_dispatches = [&](uint32_t, uint32_t pass, uint64_t n) {
+    const std::lock_guard lock(mutex);
+    out[in.units.at(0).labels.passes.at(pass)] += n;
+  };
+  const auto r = record_unit(f, in, 0);
+  EXPECT_TRUE(r.error.empty()) << r.error;
+  if (r.frame) r.frame->release();
+  f.ic.recorded_dispatches = {};
+  return out;
+}
+bin::Upload upload_of(const Frame& d, Size size = {1920, 1080}) { return bin::build(*d, 0, int(size.width), int(size.height)); }
+uint64_t count_of(const std::vector<graph::Count>& all, std::string_view name) { return std::ranges::find(all, name, &graph::Count::name)->total; }
+
+// On apple_tile, whose watchdog ends a long dispatch, a list that may take long is drawn in several, each priced below the
+// graph's ceiling; and at once on vulkan_core, which has none.
+TEST(CoverageNode, ALongListIsDrawnInPartsOnAppleTile) {
+  using namespace parts;
+  const Frame light = knots(40), heavy = knots(300, 400);
+  EXPECT_EQ(timed(FineAny, upload_of(light)).parts, 1u);
+  const Timed any = timed(FineAny, upload_of(heavy));
+  EXPECT_GT(any.parts, 4u);
+  EXPECT_LE(any.parts, kMostParts);
+  EXPECT_GT(any.parts * any.ns, 54'618'000u);  // what the list took at once on an M2 Pro
+  EXPECT_LT(any.ns, graph::kAppleTileHardDispatchNs);
+  EXPECT_EQ(count_of(front_counts(upload_of(heavy)), "any_ns"), any.ns);
+  Options o = fronted();
+  o.steps_everywhere = true;
+  for (const DeviceClass c : kClasses) {
+    auto dev = gpu::trace::TraceDevice::running(c);
+    for (const Frame& d : {light, heavy}) {
+      NodeFrame f(*dev, registry(o), d, nothing(), {1920, 1080});
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      ASSERT_TRUE(f.fronted(*in.instance));
+      const bool cut = c == DeviceClass::AppleTile && d == heavy;
+      for (const auto& [label, n] : dispatches_of(f, *in.instance)) {
+        if (label.ends_with(".any")) EXPECT_EQ(n, cut ? any.parts : 1u) << label;
+        if (label.ends_with(".draws")) EXPECT_EQ(n, 1u) << label;
+      }
+    }
+  }
+}
+
+// A group a tile in foldAny: a part past the last tile can do no work. Depth alone is not parallelism.
+TEST(CoverageNode, DeepFoldsHaveNoEmptyParts) {
+  for (const uint32_t tiles : {1u, 8u, 32u}) {
+    const auto u = upload_of(heaps({.depth = 720, .tiles = tiles, .radius = .5f, .held = true}));
+    ASSERT_TRUE(u) << u.refusal;
+    ASSERT_EQ(u.bounds.deep_tiles, tiles);
+    const auto fold = parts::timed(parts::FoldAny, u);
+    EXPECT_LE(fold.parts, tiles);
+    EXPECT_GT(fold.ns, 2'131'700u);  // least time for one of these tiles alone on an M2 Pro
+    EXPECT_LT(fold.ns, graph::kAppleTileHardDispatchNs);
+  }
+}
+
+// A kept layer with a tile that would take too long by itself, which no parts help, is drawn by the CPU there, and by the front
+// passes elsewhere; and so is one that a frame makes for itself alone.
+TEST(CoverageNode, ALayerTooLongForAppleTileIsTheCpus) {
+  using coverage2d::testing::KeptScenes;
+  std::vector<scene::Draw2> dense = knot_draws(20'000, 1);
+  dense[0].transform = {1, 0, 0, 1, 0, 0};  // in the middle
+  const auto kept = scene::make_picture_content(std::move(dense), {});
+  const Frame d = KeptScenes::frame({KeptScenes::layer(kept, KeptScenes::even(1, 0, false, 0, 0), 1, 1)}, 160, 96);
+  for (const DeviceClass c : kClasses)
+    for (const bool alone : {false, true}) {
+      auto dev = gpu::trace::TraceDevice::running(c);
+      NodeFrame f(*dev, registry(fronted()), d, nothing(), {160, 96}, 1, {}, nullptr, {}, true, LightSteps::Cpu, nullptr, {}, alone);
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const auto in = graph::instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      std::set<std::string> by;
+      for (const graph::Work& w : in.instance->works) by.insert(w.implementation);
+      const bool cpu = c == DeviceClass::AppleTile;
+      EXPECT_EQ(by.contains("coverage2d.layer.packed"), cpu);
+      EXPECT_EQ(by.contains(alone ? "coverage2d.parts" : "coverage2d.layer"), !cpu);
+      EXPECT_EQ(f.makers, alone && !cpu ? 1u : 0u);
+    }
+}
+
+// Each of several uploads is drawn by dispatches of its own: what one lasts is the longest's, and their work the sum.
+TEST(CoverageNode, SeveralUploadsLastAsLongAsTheLongest) {
+  using namespace parts;
+  const auto one = front_counts(upload_of(knots(300, 100))), other = front_counts(upload_of(knots(300, 40)));
+  std::vector<graph::Count> all;
+  join_counts(all, other), join_counts(all, one);
+  ASSERT_EQ(all.size(), one.size());
+  for (size_t k = 0; k < all.size(); ++k)
+    EXPECT_EQ(all[k].total, one[k].per_dispatch ? std::max(one[k].total, other[k].total) : one[k].total + other[k].total) << all[k].name;
+  EXPECT_LT(count_of(all, "any_ns"), count_of(one, "any_ns") + count_of(other, "any_ns"));
+  // The pictures of the layers that change are drawn so, and by the CPU's records where one of them would last too long.
+  for (const DeviceClass c : kClasses)
+    for (const bool dense : {false, true}) {
+      auto dev = gpu::trace::TraceDevice::running(c);
+      PicturesWorld world(*dev, fronted());
+      const Frame a = knots(300, 100), b = dense ? knots(12'000) : knots(300, 40);
+      const auto drawn = DrawnLayers::make({{a->overlay[0], 1920, 1080, 1}, {b->overlay[0], 1920, 1080, 1}}, nothing(), nullptr);
+      const auto got = run_pictures(world, drawn, nothing(), nullptr, false);
+      EXPECT_EQ(got.error, "");
+      EXPECT_EQ(got.member, dense && c == DeviceClass::AppleTile ? "coverage2d.layers.records" : "coverage2d.layers");
+    }
 }
 
 // A step with kept layers is one pass that lays them and what its runs show, each a node of its own; what shows nothing is

@@ -1304,6 +1304,17 @@ TEST_P(FrameGpuTest, RefusesWhatTheFrameDoesNotDrawWithRegisteredDiagnostics) {
     };
     refused(with([](S::Draw2DT& d) { d.stroke = std::make_unique<S::StrokeT>(); }), "TIER1_CARD_UNSUPPORTED");
     refused(with([](S::Draw2DT& d) { d.opacity = 1.5f; }), "TIER1_CARD_UNSUPPORTED");
+    refused(with([](S::Draw2DT& d) { d.blend = S::BlendMode::Multiply; }), "TIER1_CARD_UNSUPPORTED");
+    for (const S::DrawGroup& g : {S::DrawGroup(0, 2, 0, S::MaskKind::None, false, false, S::BlendMode::Normal, 0.5f),
+                                  S::DrawGroup(0, 2, 0, S::MaskKind::None, true, false, S::BlendMode::Normal, 1.f),
+                                  S::DrawGroup(0, 2, 1, S::MaskKind::Alpha, false, false, S::BlendMode::Normal, 1.f)}) {  // a fade, a clip, a mask
+      cf::Built b = c.built;
+      S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
+      ASSERT_EQ(t.tier1->cards[0]->draws.size(), 2u);
+      t.tier1->cards[0]->groups = {g};
+      b.snapshot = pack(t);
+      refused(b, "TIER1_CARD_UNSUPPORTED");
+    }
     refused(with([](S::Draw2DT& d) {
               S::InlinePathT ip;
               ip.verbs = {0, 1, 1, 4};

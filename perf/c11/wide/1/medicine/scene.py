@@ -305,7 +305,7 @@ for name, on, (n, size, step) in (("near", how_far < 3.2, (40, .025, .0115)), ("
 spin = unit(rng.normal(0, 1, (w, 3)))
 drifting = P.Rows(at=wide_at, axis=spin, phase=rng.uniform(0, TAU, w),
                   place=lambda r: (r.at[0] + .25 * X.sin(.5 * t + r.phase), r.at[1] - .28 * t, r.at[2] - .30 * t + .2 * X.sin(.7 * t + 2 * r.phase)),
-                  turn=lambda r: P.quaternion(r.phase + .5 * t, (r.axis[0], r.axis[1], r.axis[2])), size=float(S))
+                  turn=lambda r: P.turn(r.phase + .5 * t, (r.axis[0], r.axis[1], r.axis[2])), size=float(S))
 scene.add(P.Copies(far_one(K.protein(ANTIBODY, 5, .055, .050, 3), "drift"), drifting, key="antibodies.drift"))
 
 # ------------------------------------------------------------------------------------------------ motes in the light, close by

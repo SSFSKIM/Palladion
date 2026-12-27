@@ -1572,6 +1572,28 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
     return lib;
 }
 
+// A library's function, with the pipeline's values for its module's constants.
+MTL4FunctionDescriptor* functionOf(id<MTLLibrary> lib, const ShaderModule& m, const std::string& entry, const Constants& of) {
+    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
+    fd.library = lib, fd.name = str(entry);
+    if (m.constants.empty()) return fd;  // one that reads any is specialised, though every value be the module's own
+    MTLFunctionConstantValues* values = [MTLFunctionConstantValues new];
+    for (const ConstantValue& c : of) {
+        const auto it = std::ranges::find(m.constants, c.name, &ShaderConstant::name);
+        if (it == m.constants.end()) continue;  // the core has refused it
+        const bool on = c.value != 0;
+        switch (it->type) {
+            case ShaderConstant::Type::Bool: [values setConstantValue:&on type:MTLDataTypeBool atIndex:it->id]; break;
+            case ShaderConstant::Type::Uint: [values setConstantValue:&c.value type:MTLDataTypeUInt atIndex:it->id]; break;
+            case ShaderConstant::Type::Int: [values setConstantValue:&c.value type:MTLDataTypeInt atIndex:it->id]; break;
+            case ShaderConstant::Type::Float: [values setConstantValue:&c.value type:MTLDataTypeFloat atIndex:it->id]; break;
+        }
+    }
+    MTL4SpecializedFunctionDescriptor* sd = [MTL4SpecializedFunctionDescriptor new];
+    sd.functionDescriptor = fd, sd.constantValues = values;
+    return sd;
+}
+
 uint32_t entrySlots(const ShaderEntry& e) { return e.pushMask ? e.pushMask : 1u << e.pushIndex; }
 
 std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
@@ -1588,12 +1610,9 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
         error = "compute pipeline '" + d.label + "': " + error;
         return nullptr;
     }
-    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
-    fd.library = lib;
-    fd.name = str(d.entry);
     MTL4ComputePipelineDescriptor* pd = [MTL4ComputePipelineDescriptor new];
     pd.label = str(d.label);
-    pd.computeFunctionDescriptor = fd;
+    pd.computeFunctionDescriptor = functionOf(lib, mod, d.entry, d.constants);
     NSError* err = nil;
     bool hit = false;
     if (serializer) {
@@ -1609,6 +1628,12 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
     ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
     if (!s) {
         error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+    }
+    // A kernel of many registers may be given fewer lanes a group than the GPU's most.
+    if (const uint64_t lanes = uint64_t(e->threads[0]) * e->threads[1] * e->threads[2]; lanes > s.maxTotalThreadsPerThreadgroup) {
+        error = "compute pipeline '" + d.label + "': its groups have " + std::to_string(lanes) + " threads, and this GPU gives it at most " +
+                std::to_string(s.maxTotalThreadsPerThreadgroup);
         return nullptr;
     }
     auto p = std::make_shared<MtlPipe>();
@@ -1637,14 +1662,8 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
     }
     MTL4RenderPipelineDescriptor* pd = [MTL4RenderPipelineDescriptor new];
     pd.label = str(d.label);
-    MTL4LibraryFunctionDescriptor* vf = [MTL4LibraryFunctionDescriptor new];
-    vf.library = lib, vf.name = str(d.vertex);
-    pd.vertexFunctionDescriptor = vf;
-    if (!d.fragment.empty()) {
-        MTL4LibraryFunctionDescriptor* ff = [MTL4LibraryFunctionDescriptor new];
-        ff.library = lib, ff.name = str(d.fragment);
-        pd.fragmentFunctionDescriptor = ff;
-    }
+    pd.vertexFunctionDescriptor = functionOf(lib, mod, d.vertex, d.constants);
+    if (!d.fragment.empty()) pd.fragmentFunctionDescriptor = functionOf(lib, mod, d.fragment, d.constants);
     pd.rasterSampleCount = std::max(1u, d.samples);
     pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     static const MTLBlendFactor bf[] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSourceAlpha,
@@ -1712,11 +1731,9 @@ std::shared_ptr<Pipeline> MtlBackend::tilePipeline(const TilePipelineDesc& d, st
         error = what + ": " + error;
         return nullptr;
     }
-    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
-    fd.library = lib, fd.name = str(d.entry);
     MTL4TileRenderPipelineDescriptor* pd = [MTL4TileRenderPipelineDescriptor new];
     pd.label = str(d.label);
-    pd.tileFunctionDescriptor = fd;
+    pd.tileFunctionDescriptor = functionOf(lib, mod, d.entry, d.constants);
     pd.rasterSampleCount = d.samples;
     pd.threadgroupSizeMatchesTileSize = YES;
     for (size_t i = 0; i < d.colors.size(); ++i) pd.colorAttachments[i].pixelFormat = toMtl(d.colors[i]);

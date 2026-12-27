@@ -94,11 +94,13 @@ inline void register_reader(Registry& r) {
 /// Runs an instance's units one after another. `out` gets what its outputs wrote for the CPU, one after another; `again`: something was
 /// larger than its room, which `capacities` has learned. `times`, where the context asks for them: each pass's name and
 /// nanoseconds. `why`: what each verdict that asked for the frame again demanded, by kind and capacity. `said`: the words that
-/// each node's report came back with.
+/// each node's report came back with. `span`: nanoseconds from the first timed pass's begin to the last one's end, of each unit, added
+/// up; less than the sum of `times` where passes run together.
 inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, CapacityTable& capacities, std::vector<std::uint8_t>& out, bool& again,
                 std::vector<std::pair<std::string, A>>* times = nullptr, std::map<std::string, U>* why = nullptr,
-                std::map<std::string, std::vector<U>>* said = nullptr) {
+                std::map<std::string, std::vector<U>>* said = nullptr, A* span = nullptr) {
   std::string error;
+  if (span) *span = 0;
   for (U n = 0; n < inst.units.size() && !again; ++n) {
     const Unit& unit = inst.units[n];
     auto a = view3d::testing::serial_admit(d, unit.reservation);
@@ -134,6 +136,7 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
     ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
     std::optional<U> open;
     std::string name;
+    A begun = ~A(0), ended = 0;
     for (U p = 0; times && p < unit.passes.size(); ++p) {
       if (unit.passes[p].kind != PassSite::Kind::Timestamp) {
         if (open && unit.passes[p].kind == PassSite::Kind::Work) name = unit.labels.passes.at(p);
@@ -141,10 +144,12 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
         open = p;
       } else {
         const auto from = rec->timestamp(*open), to = rec->timestamp(p);
-        if (from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet && *from <= *to) times->emplace_back(name, *to - *from);
+        if (from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet && *from <= *to)
+          times->emplace_back(name, *to - *from), begun = std::min(begun, A(*from)), ended = std::max(ended, A(*to));
         open.reset();
       }
     }
+    if (span && begun < ended) *span += ended - begun;
     a.frame->release();
     d.reclaim();
   }
@@ -180,7 +185,7 @@ struct World {
     std::string why;
     registry = r.freeze(&why);
     EXPECT_TRUE(registry) << why;
-    pipelines = Pipelines::warm(*registry, d, nullptr, &why);
+    pipelines = Pipelines::begin(*registry, d, nullptr, &why, 0);
     EXPECT_TRUE(pipelines) << why;
   }
 

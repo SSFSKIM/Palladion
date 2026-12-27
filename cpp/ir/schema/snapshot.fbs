@@ -70,7 +70,8 @@
 // step is not in the frame.
 //
 // Tier-1 coordinates: a view-relative world frame, the world's axes (Z-up, metres)
-// with its origin at the camera's position at the first step, so float32 holds precision.
+// with its origin next to the camera's position at the first step, a whole number of cells
+// from the world's own (eval/src/lens.h counted_from), so float32 holds precision.
 
 include "common.fbs";
 
@@ -331,6 +332,9 @@ table InWorldCard {
   domain:RadiometricDomain (id: 2);
   draws:[Draw2D] (id: 3);       // paint order; a glyph's sub-id is its position here
   lamps:ushort (id: 4);         // as Tier1Draw's
+  /// As an overlay step's. The card is a sheet of its own: what is on it blends with what is below it there, and not
+  /// with what the sheet lies before.
+  groups:[DrawGroup] (id: 5);
 }
 
 /// The Tier-1 section, always present. A frame whose section has no draws and no
