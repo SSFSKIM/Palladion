@@ -92,7 +92,7 @@ tile_sort::Where tiles_at(const Member& m) {
 
 lines_step::Where lines_at(const Member& m, U product) {
   const U first = m.lines_slots(), own = first + (m.lined ? 2 * lines_step::kParts : U(lines_step::kSlots));
-  return {SlotRef::own(Tables), SlotRef::own(Values), SlotRef::own(Refs), motion(ViewLists), motion(ViewKinds), {SlotRef::own(own), SlotRef::own(own + 1)},
+  return {SlotRef::own(Tables), SlotRef::own(Values), SlotRef::own(Refs), last(m, ViewLists), last(m, ViewKinds), {SlotRef::own(own), SlotRef::own(own + 1)},
           std::nullopt, SlotRef::input(Formulas, std::int32_t(product)), first, m.lined};
 }
 bool lined(const void* frame) { return !regions::FrameContext::from(frame).description->scene3->lines.empty(); }
@@ -409,8 +409,10 @@ void record(RecordContext& c, const Member& member, U lines_first) {
     }
     if (member.middle) {
       PosedRef p;
+      const Address lists = by.address(moved(0, ViewLists)), all = Address(tiles(width)) * tiles(height);
       p.posed = by.address(SlotRef::own(Motions)), p.shown = by.handle(moved(0, ViewNear));
-      if (shapes) p.ways = by.address(moved(0, ViewLists)) + kAllThings * Address(tiles(width)) * tiles(height);
+      p.blocks = lists + 5 * kThings * all;
+      if (shapes) p.ways = lists + kAllThings * all;
       put_record(*e, c.pipelines[CsRefs], refs + kViews * kGivenRef, p);
       p.shown = asked.below ? by.handle(SlotRef::own(BelowNear)) : 0, p.ways = 0;
       put_record(*e, c.pipelines[CsRefs], refs + kViews * kGivenRef + sizeof p, p);

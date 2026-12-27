@@ -123,6 +123,7 @@ float2 moved<let shapes : bool>(int2 xy, out bool changing, uint i = 0u) {
         }
         motion = wayOver(g.posed, set, float2(xy) + 0.5, depth, ways, depths, g.ways, curved, from);
         if (curved) InterlockedOr(sharedBent[i / 32u], 1u << (i % 32u));
+        if (samples != 15u) InterlockedOr(sharedSplit[i / 32u], 1u << (i % 32u));
         sharedSet[i] = set;
         sharedDepth[i] = bends(set) ? asfloat(packed(from)) : depth;
         near = keepShown(depth, samples, set);
@@ -162,7 +163,7 @@ void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
     if (i == 0u) sharedFlags = 0u;
     sharedMotion[i] = 0u;
 #ifdef POSED
-    if (i < 8u) sharedBent[i] = 0u;
+    if (i < 8u) sharedBent[i] = sharedSplit[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #endif
     bool changing = false;
@@ -174,6 +175,7 @@ void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
     const uint at = group.y * tiles.x + group.x;
 #ifdef POSED
     listThings(i, ours, (sharedBent[i / 32u] >> (i % 32u) & 1u) != 0u, float2(group) * 16.0 + 8.0, g.posed, g.own + at);
+    keepBlocks(i, ours, (Block*)(g.own + 3u * tiles.x * tiles.y) + kBlocks * at);
     if (i == 0u && g.flags >> 1u > 1u) g.own[2u * tiles.x * tiles.y + at].n = 0u;  // motion.slang's csGlassMotion fills it
 #else
     distinct(i, ours, kMost, g.tolerance, g.own + at);

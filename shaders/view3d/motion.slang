@@ -106,6 +106,7 @@ float2 resolve<let lights : uint>(int2 xy, uint i = 0u) {
         if (any(float3(c[1].w, c[2].w, c[3].w) != c[0].w))
             for (int k = 0; k < 4; ++k)
                 if (c[k].w == 0.0 || (c[k].w != code && (setsOf(g.posed)[drawOf(c[k].w)] != set || !goesOn(keptDepth(near, rangeOf()), keptDepth(loadMS(g.depth, xy, k), rangeOf()))))) samples &= ~(1u << k);
+        if (samples != 15u) InterlockedOr(sharedSplit[i / 32u], 1u << (i % 32u));
         g.shown.Store(xy, keepShown(near, samples, set));
 #else
         const DrawMotion d = g.draws[drawOf(code)];
@@ -182,7 +183,7 @@ void tile<let lights : uint, let glass : bool>(uint2 group, uint2 place, uint i)
     if (i == 0u) sharedFlags = 0u;
     sharedMotion[i] = 0u;
 #ifdef POSED
-    if (i < 8u) sharedBent[i] = 0u;
+    if (i < 8u) sharedBent[i] = sharedSplit[i] = 0u;
     GroupMemoryBarrierWithGroupSync();
 #endif
     if (ours) sharedMotion[i] = packed(resolve<lights>(int2(xy), i));
@@ -190,6 +191,7 @@ void tile<let lights : uint, let glass : bool>(uint2 group, uint2 place, uint i)
     const uint at = group.y * tiles.x + group.x;
 #ifdef POSED
     listThings(i, ours, (sharedBent[i / 32u] >> (i % 32u) & 1u) != 0u, float2(group) * 16.0 + 8.0, g.posed, g.own + at);
+    keepBlocks(i, ours, (Block*)(g.own + 3u * tiles.x * tiles.y) + kBlocks * at);
     if (!glass) return;
     if (i == 0u) g.own[2u * tiles.x * tiles.y + at].n = 0u;  // csGlassMotion's
 #else

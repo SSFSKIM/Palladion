@@ -25,9 +25,10 @@ inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kLists = 2 * 2;  // lists
 inline constexpr Address kOwn = 2 * kViews;
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr Address kThings = 8 + 5 * 4 * kMost;  // things.slang's, of one view in the middle
+inline constexpr Address kBlocks = 16 * 8;             // and its squares of 4 pixels, of a tile
 // The bytes a tile of ViewLists, of one view in the middle: the things that come to it, layer after layer; from kOwnThings on its
-// own, the transparent layer's where a second view's would be; and after all tiles' the ways of what bends, pixel by pixel.
-inline constexpr Address kOwnThings = 2 * kThings, kAllThings = 5 * kThings;
+// own, the transparent layer's where a second view's would be, and its squares; and after all tiles' the ways of what bends, pixel by pixel.
+inline constexpr Address kOwnThings = 2 * kThings, kAllThings = 5 * kThings + kBlocks;
 inline constexpr Address kWay = 12;  // poses.slang's Ways, of a pixel and layer
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
@@ -169,8 +170,8 @@ struct PosedMoved {
 // shutter_pose.slang's PosedRef, of a given view.
 struct PosedRef {
   U pad[4]{};
-  Address posed = 0, ways = 0;
-  U pad2[12]{};
+  Address posed = 0, ways = 0, blocks = 0;
+  U pad2[10]{};
   Address shown = 0;
   U pad3[6]{};
 };

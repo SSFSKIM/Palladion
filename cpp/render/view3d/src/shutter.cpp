@@ -529,7 +529,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     if (!pictures.empty()) for (U s : {moment_step::ranks(v), moment_step::front(v), moment_step::behind(v)}) uses.push_back(own(cards + s, Read, cs));
     uses.push_back(own(slot(v, Color), Read, cs));
     if (v) return;
-    if (middle) uses.push_back(own(slot(v, Motions), Read, cs)), uses.push_back(own(kShown, Read, cs));
+    if (middle) uses.push_back(own(slot(v, Motions), Read, cs)), uses.push_back(own(kShown, Read, cs)), uses.push_back(own(Own, Read, cs));
     if (middle && glassy) uses.push_back(own(kWays, Read, cs));
     if (glassy) for (GlassShared s : {SharpOw, SharpS, Samples}) uses.push_back(own(glass.shared(s), Read, cs));
   };
@@ -853,7 +853,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   s.slots[Queue] = tile_sort::queue_bytes(n);
   s.slots[Second] = 32 + n * 4;
   if (member.middle) {  // a list for each layer; the second one's own begins where the second view's would
-    s.slots[Own] = 3 * n * kThings, s.slots[Lists] = 2 * n * kThings;
+    s.slots[Own] = n * (3 * kThings + kBlocks), s.slots[Lists] = 2 * n * kThings;
     s.slots[Counts] = 2 * n * 4, s.slots[Given] = 2 * n * kGiven * 4;
   }
   s.slots[Meshes] = raster_step::addresses_bytes(*f.producers.view);
@@ -1189,6 +1189,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       more.samples = address(SlotRef::own(slot(0, Motions)));
       more.display = handle(kShown);
       if (member.glass) more.ow = address(SlotRef::own(kWays));
+      more.s = address(SlotRef::own(Own)) + 3 * Address(tiles(width)) * tiles(height) * kThings;
       e->dispatch(c.pipelines[CsRefs], &more, sizeof more, 1);
     }
     if (!view) {
