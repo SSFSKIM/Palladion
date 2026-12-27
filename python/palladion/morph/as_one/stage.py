@@ -27,6 +27,7 @@ from palladion.morph import laid as L
 
 from .contour import TOLD, Silhouette, _within, means, pair
 from .drawn import Drawn, Piece, copied, cover
+from .inside import Inside
 
 V = fb.PathVerb
 #: From where to where of the way: what is painted small in the first one goes (in the second it comes as long before the end), what is painted large goes over, what is small
@@ -43,8 +44,6 @@ WIDE = 3.0
 #: Two drawings are of one thing where they are less apart than this, and it is so sure on the mean that what is painted in the one is what is painted in the other. Then the paint goes
 #: over at once, from here to there, and the lines are told at these shares of the way.
 LITTLE, SURE, AT_ONCE, AT = .25, .75, (.32, .68), (0.0, .25, .5, .75, 1.0)
-#: On so many squares each way it is told how what is painted inside goes.
-INNER = 56
 
 
 def eased(r, a: float, b: float, m=X):
@@ -80,6 +79,8 @@ class Curve:
         self.lines = pair(*self.sides, marks, AT if self.one else None)
         #: The rings of all lines, a row a place: x and y of each part.
         self.rings = [r for line in self.lines for r in np.split(line.parts.reshape(len(line.parts), -1), np.cumsum(line.counts)[:-1])]
+        #: The two as the lines alone take them halfway, laid on each other again.
+        self.met = self._met() if self.one else None
         #: What each goes with, found once however often a stage is made.
         self.bent = [_Bent(d, self, of) for of, d in enumerate((first, second))]
 
@@ -93,6 +94,13 @@ class Curve:
         y, x = np.nonzero(cover(ring_verbs([len(p) for p in self.laid.outline]), line, low, cell, (n, n)) > .9)
         there = self.laid.back(low + np.stack([x + .5, y + .5], 1) * cell, 0)
         return float(self.laid.sure(there, 0).mean()) if len(there) else 0.0
+
+    def _met(self) -> Inside:
+        """The two halfway, and how what is painted in the one is brought onto the same of the other."""
+        half = slice(2 * (len(AT) // 2), 2 * (len(AT) // 2) + 2)
+        cut = lambda f: [ring for line in self.lines for ring in np.split(f(line), np.cumsum(line.counts)[:-1])]  # noqa: E731
+        return Inside(cut(lambda x: x.parts[:, len(AT) // 2]), [cut(lambda x, of=of: x.ends[of]) for of in (0, 1)], self.sides,
+                      [lambda p, way=Way(self, of, alone=True): way._means(p)[:, half] for of in (0, 1)])
 
     def parts(self, r, m=X) -> list:
         """How much each part of a line counts at the share `r`: the line's as it is told at each of `AT`; or what is large of the first, of the second, what is small of the first,
@@ -123,9 +131,9 @@ def shares(r) -> list:
 class Way:
     """How drawing `of` goes, from its own coordinates, as a way of bending: x and y for each part of the lines."""
 
-    def __init__(self, curve: Curve, of: int):
+    def __init__(self, curve: Curve, of: int, alone: bool = False):
         self.curve, self.of = curve, of
-        self.inner = self._inner() if curve.one else None
+        self.inner = curve.met if not alone else None
 
     def __len__(self) -> int:
         return 2 * self.curve.lines[0].parts.shape[1]
@@ -146,44 +154,16 @@ class Way:
                 out[mine] = means(its, p[mine], line.counts) @ line.parts.reshape(len(its), -1)
         return out
 
-    def _inner(self) -> tuple:
-        """Of drawings of one thing: how far off its place in the other one the lines alone take what is painted inside, on even squares, where it is sure what its place is."""
-        from scipy import ndimage
-
-        c, n = self.curve, INNER
-        ends = np.concatenate([line.ends[self.of] for line in c.lines])
-        low, high = ends.min(0), ends.max(0)
-        cell = float((high - low).max()) / n
-        low = (low + high) / 2 - n / 2 * cell
-        y, x = np.mgrid[:n, :n]
-        p = low + np.stack([x.ravel() + .5, y.ravel() + .5], 1) * cell
-        off = np.min([_off(line.ends[self.of][:line.counts[0]], p) for line in c.lines], 0)
-        inside = np.flatnonzero(off < 0)
-        q, last = p[inside], -1 if self.of == 0 else 0
-        there = self._means(q).reshape(len(q), -1, 2)[:, last]
-        size = float((high - low).max())
-        d = c.laid.same(q, self.of) - there
-        much = c.laid.sure(q, self.of) * np.clip(-off[inside] / (.05 * size), 0, 1) * (np.linalg.norm(d, axis=1) < .12 * size)
-        field, weight = np.zeros((2, n, n)), np.zeros((n, n))
-        field[:, y.ravel()[inside], x.ravel()[inside]] = (d * much[:, None]).T
-        weight[y.ravel()[inside], x.ravel()[inside]] = much
-        room = np.zeros((n, n))
-        room[y.ravel()[inside], x.ravel()[inside]] = np.clip(-off[inside] / (.06 * size), 0, 1)
-        soft = ndimage.gaussian_filter(weight, 1.5)
-        return low, cell, [ndimage.gaussian_filter(f, 1.5) / np.maximum(soft, .15) * room for f in field]
-
     def weights(self, points) -> np.ndarray:
         side = self.curve.sides[self.of]
         p = (np.asarray(points, float).reshape(-1, 2) - side.middle) * side.size
         out = self._means(p)
         if self.inner is not None:
-            from scipy import ndimage
-
-            low, cell, field = self.inner
-            at = ((p - low) / cell - .5).T[::-1]
-            d = np.stack([ndimage.map_coordinates(f, at, order=1) for f in field], 1)
-            for k, a in enumerate(AT):
-                out[:, 2 * k:2 * k + 2] += (a if self.of == 0 else 1 - a) * d
+            half = 2 * (len(AT) // 2)
+            much = [2 * (a if self.of == 0 else 1 - a) for a in AT]
+            for k, (q, m) in enumerate(zip(self.inner.slid(p, out[:, half:half + 2], self.of, much), much)):
+                if m:
+                    out[:, 2 * k:2 * k + 2] = self._means(q)[:, 2 * k:2 * k + 2]
         return out
 
     def poses(self) -> list[np.ndarray]:
