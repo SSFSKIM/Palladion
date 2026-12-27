@@ -61,6 +61,12 @@ uint4 packUnits(float4 c, float4 keep) {
                  halfOfUnit(1.0f - keep.x) | (halfOfUnit(1.0f - keep.y) << 16),
                  halfOfUnit(1.0f - keep.z) | (halfOfUnit(1.0f - keep.w) << 16));
 }
+// A cell of a blurred picture instead (C_CELLS): R,G; B,A of sixteen bits, (65535 c + 2^23) / 2^24. The one in the last
+// word says that these are a value, whatever the first is.
+uint4 packCells(uint4 c) {
+    const uint4 v = (c >> 8) + uint4((int4((c & 255u) << 16) + (1 << 23) - int4(c)) >> 24);
+    return uint4(v.x | (v.y << 16), v.z | (v.w << 16), 0u, 1u);
+}
 uint4 packY5(uint4 c, float4 keep) {
     return uint4(halfOfFixed(c.x) | (halfOfFixed(c.y) << 16), halfOfFixed(c.z) | (halfOfFixed(c.w) << 16),
                  halfOfUnit(1.0f - keep.x) | (halfOfUnit(1.0f - keep.y) << 16),
