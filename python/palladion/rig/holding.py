@@ -601,6 +601,8 @@ class Hands:
 
     A figure says besides where a hand is at every moment (`_limb_at`), and `_foresees`, `_gripped` and `_brings`."""
 
+    _BY_WHO_HAS = ("holds", "tip", "aims")  # what a pose says of a hand that means something only by what the hand has: `(hand, (one of these, …))`
+
     def _value(self, control):
         if control[0] != "holds":
             return super()._value(control)
@@ -660,7 +662,7 @@ class Hands:
     def _bare(self, keys: dict) -> dict:
         """The poses of an act without all that goes by who has what as it begins: what its hands take and let go of, and do with what they have. So it is
         known until it is played."""
-        goes_by = lambda c: c[1] == "aims" or isinstance(c[1], tuple) and c[1][0] in ("holds", "tip", "aims")  # noqa: E731
+        goes_by = lambda c: c[1] == "aims" or isinstance(c[1], tuple) and c[1][0] in self._BY_WHO_HAS  # noqa: E731
         if not any(goes_by(c) for p in keys.values() for c in p):
             return keys
         return {t: Pose({c: v for c, v in p.items() if not goes_by(c)}, p.of, p.figure) for t, p in keys.items()}
