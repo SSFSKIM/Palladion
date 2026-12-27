@@ -19,6 +19,8 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
+#include "palladion/graph/preset.h"
+#include "palladion/render/sky/gather.h"
 #include "palladion/render/sky/mirror.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
@@ -36,6 +38,7 @@ struct FramesAsk {
   std::optional<float> edges{};  // one of view.h's kEdgeContrasts; else the engine's
   float angle = 180;  // of a film's shutter
   std::string mirror{};  // one of mirror.h's qualities; the engine's own where empty
+  std::string gather{};  // one of gather.h's qualities; none where empty
   bool beside = true;    // what is mirrored is shared with the frames beside each
 };
 struct FramesMade {
@@ -66,6 +69,12 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
       if (ask.edges && view3d::cleans(line->node)) line->implementations = {view3d::edge_group(*ask.edges)};
       if (line->node == graph::kRecord && !ask.beside) line->implementations.clear();
       if (line->node == graph::kRecord && ask.beside && !ask.mirror.empty()) line->implementations = {ask.mirror};
+    }
+    if (!ask.gather.empty()) {
+      auto line = std::make_unique<schema::ClassPreferenceT>();
+      line->node = kGather, line->device_class = graph::schema_class(device.deviceClass()), line->implementations = {ask.gather};
+      std::erase_if(preset.class_preferences, [](const auto& l) { return l->node == kGather; });
+      preset.class_preferences.push_back(std::move(line));
     }
     if (!many) return choose(preset, ask.group);
     for (auto& line : preset.class_preferences)

@@ -20,6 +20,10 @@ set_tests_properties(pld_render_sky_frames_gpu_test PROPERTIES TIMEOUT 5400)  # 
 pld_test(pld_render_mirror_gpu_test SOURCES tests/mirror_gpu_test.cpp DEPS ${_frames} pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_mirror_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
 set_tests_properties(pld_render_mirror_gpu_test PROPERTIES TIMEOUT 5400)  # its many pipelines, as in view3d/CMakeLists.txt
+# All the light but the lamps' that comes to places, by rays: beside the closed form where nothing is in the way, and beside many rays.
+pld_test(pld_render_gather_gpu_test SOURCES tests/gather_gpu_test.cpp DEPS ${_frames} pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
+target_include_directories(pld_render_gather_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/view3d/tests")
+set_tests_properties(pld_render_gather_gpu_test PROPERTIES TIMEOUT 5400)  # its many pipelines, as in view3d/CMakeLists.txt
 # Copies that move by formulas: whoever draws them, and beside a node for each.
 pld_test(pld_render_copies_frames_gpu_test SOURCES tests/copies_frames_gpu_test.cpp DEPS ${_frames} pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_copies_frames_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
@@ -29,7 +33,7 @@ pld_test(pld_render_shapes_frames_gpu_test SOURCES tests/shapes_frames_gpu_test.
 target_include_directories(pld_render_shapes_frames_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests")
 set_tests_properties(pld_render_shapes_frames_gpu_test PROPERTIES TIMEOUT 7200)  # its many pipelines, and six films of some 850 s each on an L4
 if(APPLE)  # Metal reads its validation switches when the process starts
-  set_tests_properties(pld_render_sky_gpu_test pld_render_sky_frames_gpu_test pld_render_mirror_gpu_test pld_render_copies_frames_gpu_test pld_render_shapes_frames_gpu_test PROPERTIES ENVIRONMENT
+  set_tests_properties(pld_render_sky_gpu_test pld_render_sky_frames_gpu_test pld_render_mirror_gpu_test pld_render_gather_gpu_test pld_render_copies_frames_gpu_test pld_render_shapes_frames_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 # What each pass of a package's frames costs. Run by hand (tests/times_main.cpp).
