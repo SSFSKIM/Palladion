@@ -55,6 +55,10 @@ public:
             }
             return draw();
         };
+        {
+            const std::lock_guard<std::mutex> l(state_->m);
+            state_->seen.clear();  // what another drawing had
+        }
         try {
             const std::string one = with(false, {});
             out.equal = with(true, {}) == one;
