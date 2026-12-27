@@ -596,6 +596,37 @@ struct Glass : IPaintedSurface {
   }
 }
 
+TEST_F(Materials, EachStepOfAShutterHasItsShareOfChangingPaint) {
+  // Nine columns on a plate that stands still: each of the first eight is white at one step alone, the ninth always.
+  const auto scene = built({.more = [](eval::test::Package& s, U, U) {
+    const U n = s.mesh(0);
+    s.resources.back() = eval::test::mesh_data({-9, -6, 2, 9, -6, 2, 0, 12, 2}, {0, 1, 2});
+    const U shader = s.shader(At::PaintedSurface, "Steps", R"(import palladion.shader;
+struct Steps : IPaintedSurface {
+    struct Params { float now; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const int column = clamp(int(floor(at.position.x / 0.8 + 4.5)), 0, 8), step = int(floor(p.now + 0.01));
+        return shown(float3(column == 8 || column == step ? 1.0 : 0.0));
+    }
+};)");
+    s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+    const U now = s.shader_value(shader, "now", {0});
+    s.pkg->composition->nodes[now]->properties.clear();
+    const auto zero = s.b.constant(0.);
+    s.base(now, P::ShaderElement, eval::test::expr({(s.b.time() * 480.).id, zero.id, zero.id, zero.id}));
+  }});
+  Pictures out;
+  ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8}, out));
+  ASSERT_EQ(out.size(), 1u);
+  const auto each = out[0].size() / (kWide * kHigh);
+  for (int k = 0; k < 9; ++k) {
+    const int x = int(kWide) / 2 + int(std::lround((k - 4) * 0.8 * 19.4));
+    EXPECT_NEAR(out[0][std::size_t(int(kHigh) / 2 * int(kWide) + x) * each], k == 8 ? 255 : 99, 2) << "step " << k;
+  }
+}
+
 TEST_F(Materials, ChangingPaintSharesItsTimeWithWhatItCoversAndWhatCoversIt) {
   enum Case { Overlay, Enters, Between };
   for (const Case which : {Overlay, Enters, Between}) {
