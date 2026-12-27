@@ -110,7 +110,15 @@ Laid laid_out(const OverlayStep& s) {
     both.opacity = one.back().opacity * g.opacity, both.isolate = one.back().isolate || g.isolate;
     one.back() = both;
   }
-  out.groups = std::move(one);
+  out.groups.clear();
+  // Of one draw it is what the draw does.
+  for (std::size_t n = one.size(); n-- > 0;) {
+    const DrawGroup& g = one[n];
+    if (g.last - g.first != 1 || g.clipped || g.mask != MaskKind::None) continue;
+    Draw2& d = out.draws[g.first];
+    d.opacity *= g.opacity, d.blend = g.isolated() ? g.blend : d.blend;
+  }
+  std::ranges::copy_if(one, std::back_inserter(out.groups), [](const DrawGroup& g) { return g.last - g.first != 1 || g.clipped || g.mask != MaskKind::None; });
   return out;
 }
 
