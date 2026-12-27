@@ -80,6 +80,8 @@ const char* kUsage =
     "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
     "  --fill-rule N         what surfaces get of the light that is sent on, by the page as it is since 27 December 2026 (2), or before (1)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
+    "  --without LIGHTS      as if these gave no light: sent (what is measured of the light that surfaces send on), fill, sky, lamps,\n"
+    "                        lamp:NAME; what the picture then lacks is theirs\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
     "  --mirror-steps N      so many times over: what stands in a mirror shows its own neighbours with one step less (1)\n"
@@ -183,8 +185,32 @@ int finish_of_parts(const std::string& from, const std::string& out, int threads
   return 0;
 }
 
+/// Takes lights out of a scene, to see what each of them brings.
+void put_out(scene::World& w, const std::set<std::string>& lights) {
+  if (lights.contains("sent")) w.fill.places.clear();
+  if (lights.contains("fill")) {
+    w.fill.radiance = {};
+    if (w.fill_mirrored) w.fill_mirrored = scene::Vec{};
+  }
+  if (lights.contains("sky")) {
+    w.sky = {};
+    if (w.sky_mirrored) w.sky_mirrored = scene::Sky{};
+  }
+  for (const std::string& one : lights) {
+    if (!one.starts_with("lamp")) continue;
+    std::string all;
+    std::size_t out = 0;
+    for (scene::Lamp& lamp : w.lamps) {
+      if (one == "lamps" || lamp.name == one.substr(5)) lamp.color = {}, ++out;
+      all += (all.empty() ? "" : ", ") + lamp.name;
+    }
+    if (!out && one != "lamps") throw std::invalid_argument("--without " + one + ": the scene's lamps are " + all);
+  }
+}
+
 int run(int argc, char** argv) {
   std::string file, out, look, only, parts;
+  std::set<std::string> unlit;  // of --without
   std::optional<scene::Finish> finish_given;
   bool pq = false;
   std::int64_t frame = -1;
@@ -269,6 +295,12 @@ int run(int argc, char** argv) {
       surface = next();
       if (surface != "matte" && surface != "mirror" && surface != "defined") throw std::invalid_argument("--surface takes defined, matte or mirror");
       if (surface == "defined") surface.clear();
+    } else if (a == "--without") {
+      std::istringstream all(next());
+      for (std::string w; std::getline(all, w, ',');) {
+        if (w != "sent" && w != "fill" && w != "sky" && w != "lamps" && !(w.starts_with("lamp:") && w.size() > 5)) throw std::invalid_argument("--without takes sent, fill, sky, lamps and lamp:NAME");
+        unlit.insert(w);
+      }
     } else if (a == "--mirror") {
       const std::string m = next();
       if (m != "neighbours" && m != "sky") throw std::invalid_argument("--mirror takes neighbours or sky");
@@ -420,6 +452,7 @@ int run(int argc, char** argv) {
     for (const std::int64_t t : times_of(many)) {
       scene::Reading one = reader.at(t, held ? std::optional(opens) : std::nullopt);
       if (!surface.empty()) one.world.surfaces = surface == "matte" ? scene::Surfaces::Matte : scene::Surfaces::Mirror;
+      put_out(one.world, unlit);
       worlds.push_back(std::move(one.world)), around.merge(one.around_the_eye);
       all.overlays.push_back(one.overlay), all.fixed.push_back(one.fixed);
       told.departure = std::max(told.departure, one.departure), told.chords = std::max(told.chords, one.chords);
@@ -756,6 +789,11 @@ int run(int argc, char** argv) {
         return all;
       };
       j.key("shaders").obj().kv("types", list(own.types)).kv("compiler", scene::Code::compiler()).kv("module", own.module).kv("shared", list(own.shared)).end();
+    }
+    if (!unlit.empty()) {
+      std::string all;
+      for (const std::string& one : unlit) all += (all.empty() ? "" : ",") + one;
+      j.kv("without", all);
     }
     j.key("left_out").obj();
     for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
