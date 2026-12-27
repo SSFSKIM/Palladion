@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import sys
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
@@ -20,7 +21,7 @@ from . import at_line, plain_reads
 from . import stepping as _stepping
 from .frame import (Turned, _quaternion_of, _turn_in_space, _unit, add, affine_vector, along_axes, in_plane, is_live, less, linear_of,
                     matmul3, matrix, matrix_quaternion, mul, multiplied, quaternion_matrix, solid, turned)
-from .membership import owner_of, scene_linear
+from .membership import owner_of, scene_affine, scene_linear
 from .stepping import CALL, TRACING
 from .values import as_point, fold, is_expr
 
@@ -29,6 +30,7 @@ _stepping.register(globals())
 
 _TOL = 1e-12
 _ALWAYS = "write `x.always.turn_to(value)` at a line, which turns it as the value says at each instant"
+_WIDE = {"rotation": 4, "angle": 1, "skew": 3, "scale": 3}  # how many numbers each part of a node's own map has
 _HALF = 1e-9  # of a whole turn: within it a half turn goes counterclockwise
 
 
@@ -74,6 +76,14 @@ def so_far(h) -> Way:
     return way
 
 
+def _known(h) -> Way | None:
+    """`so_far(h)`, None where that isn't known: turned by so much more, it stays unknown."""
+    try:
+        return so_far(h)
+    except NotImplementedError:
+        return None
+
+
 def note(h, L) -> None:
     """An edit has mapped `h` and all it holds by `L`. A mirror, as of `flip`, is no turn of a drawing: that is turned the other way
     from then on, and stays mirrored."""
@@ -95,10 +105,10 @@ def note(h, L) -> None:
         if code.co_name == "__init__" and code.co_argcount:
             made.add(id(frame.f_locals.get(code.co_varnames[0])))
         frame = frame.f_back
-    had = [(m, so_far(m)) for i, m in family.items() if i not in made and (
+    had = [(m, _known(m)) for i, m in family.items() if i not in made and (
         "_turn" in m.__dict__ or (o := owner_of(m)) is None or id(o) not in family)]
     for m, way in had:
-        if (now := _after(m, way, L, plane)) is not way:
+        if way is not None and (now := _after(m, way, L, plane)) is not way:
             m._turn = now
 
 
@@ -235,9 +245,17 @@ def _mirrored(h):
     return out
 
 
+def _stands(part, state):
+    """What stands for `part` at this line of the script: itself, where no play has changed it or what holds it."""
+    if state is None or (at := state.state(part)) is not part:
+        return part if state is None else at
+    o = owner_of(part)  # one asked for after a play, as a letter: it stands in what holds it as that does by now
+    return part if o is None or state.state(o) is o else state._temporary(part)
+
+
 def now(h, state=None) -> Way:
     """How `h` is turned at this line of the script."""
-    if state is None or (lead := _lead(h, state)) is None or (stands := state.state(lead.part)) is lead.part:
+    if state is None or (lead := _lead(h, state)) is None or (stands := _stands(lead.part, state)) is lead.part:
         return so_far(h)
     if None not in (sides := (_mirrored(stands), _mirrored(lead.part))) and sides[0] != sides[1]:
         raise NotImplementedError(f"turn_to(...) of {h!r}: a play has mirrored it since it was made, and which way round it was made is not "
@@ -320,6 +338,7 @@ class _Told(NamedTuple):
     lead: _Lead
     flat: bool  # whether it turns in the picture's plane
     own: list | None  # the middle, in the coordinates of the lead's node; None where the box in the scene says it as it starts
+    edge: object  # which edge of that box it is, where it is turned by quarters and so has the middle of what was made
 
 
 def _told(h, to, edge) -> _Told | None:
@@ -329,22 +348,69 @@ def _told(h, to, edge) -> _Told | None:
     if (lead := _lead(h, state)) is None:
         return None
     part = lead.part
-    stands = part if state is None else state.state(part)
+    stands = _stands(part, state)
     if _live(lead.rest) or _live(_lies(stands)) or _live(way := now(h, state)):
         raise NotImplementedError(f"`.animate.turn_to` of {h!r}, whose turn follows a value: play what that follows "
                                   "(`tracker.animate.set_value(...)`)")
     drawn = [m for m in h._carriers() if m.node is not None]
     flat = to.q is None and way.q is None and lead.rest.q is None and not any(
         solid(m.node) or spin._deep(m) or spin.tilted(m.node) for m in drawn)
-    own = _in_part(stands.node, _middle(h, way, edge, state)) if edge is not None and owner_of(part) is None else None
-    was = linear_of(part.node), part.node.base("translation")
+    own = None if edge is None else _in_part(stands, _in_owner(stands, _middle(h, way, edge, state)))
+    was = linear_of(part.node), place_of(part)
     if not flat:
         for m in drawn:
             spin.lie_flat(m)  # a path that numbers had tilted: its node is turned then
         lead = _lead(h, state)
     if own is not None:  # in the coordinates that the part has by now
-        own = _in_part(part.node, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])])
-    return _Told(h, lead, flat, own)
+        own = _in_part(part, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])])
+    quarter = way.q is None and abs(math.remainder(way.angle, math.tau / 4)) <= _TOL
+    return _Told(h, lead, flat, own, _matrix(_whole(way)) @ np.asarray(edge, float) if edge is not None and quarter else None)
+
+
+def beside(item, core) -> None:
+    """Before `item` is played: a group's `turn_to` in it, before which something else in it moves a part of the group by itself,
+    turns about the middle that the group has by then, or is refused where the box it has then does not say that."""
+    from palladion.timeline.animation import Parallel, Sequential, held
+    from palladion.timeline.order import Order, _chain
+    from palladion.timeline.script_state import _NOOP, ScriptState, _paints_only, _touched
+
+    leaves, stack = [], [(item, None)]  # each with the group on whose clock it is, or itself
+    while stack:
+        x, on = stack.pop()
+        if not (inner := held(x)):
+            leaves.append((x, on or x))
+        on = on if on is not None or isinstance(x, (Sequential, Parallel)) or _chain(x) is not None else x
+        stack.extend((y, on) for y in inner)
+    order = None
+    for chain, on in leaves:
+        out = [*chain.__dict__.get("_turned_to", ())]
+        for k, told in enumerate(out):
+            if told.own is None or told.whole is told.lead.part:
+                continue
+            parts, before = {id(m) for m in told.whole._carriers()}, []
+            for x, begins in leaves:
+                if x is chain or parts.isdisjoint(id(m) for h in _touched(x) for m in h.get_family()):
+                    continue
+                order = order or Order(item, core)
+                if not order.no_sooner(on, begins) and not _paints_only(x) and ScriptState._decide(x, None).kind != _NOOP:
+                    before.append(x)
+            if (alone := next((x for x in before if not _moves(x, told.whole)), None)) is None:
+                continue
+            if told.edge is None or any(_moves(x, told.whole) and _turning(x) for x in before):
+                raise NotImplementedError(
+                    f"`.animate.turn_to(...)` of {told.whole!r}, a part of which {type(alone).__name__} at {alone.site[0]}:{alone.site[1]} "
+                    "moves by itself before it in the same play: where the middle of the whole is by then is not known where that is "
+                    "turned otherwise than by quarters. Play one after the other, or give `about_point=`")
+            out[k] = told._replace(own=None)
+        if any(a is not b for a, b in zip(out, chain.__dict__.get("_turned_to", ()))):
+            chain._turned_to = out
+            chain._replay_views({})
+
+
+def _turning(x) -> bool:
+    """Whether `x` may leave what it moves turned otherwise than it was."""
+    views = getattr(x, "_views", None)
+    return views is None or any(getattr(v, "_turned", False) for v in views.views.values())
 
 
 def record(view, to, about_point=None, about_edge=None) -> None:
@@ -376,7 +442,7 @@ def record(view, to, about_point=None, about_edge=None) -> None:
         raise NotImplementedError(f"`.animate` turns {h!r} before `turn_to(...)` in one chain, which says how it is turned in the "
                                   "end: leave the other turn out, or write it as an animation of its own")
     if edge is not None:
-        about_point = view.get_critical_point(edge) if told.own is None else _goes(part.node, told.own, before, views.captured)
+        about_point = view.get_critical_point(edge if told.edge is None else told.edge) if told.own is None else _goes(part, told.own, before, views.captured)
     if told.flat:
         off = less(to.angle, add(_angle(part, views.captured), rest.angle))
         by = add(off, mul(math.tau, X.floor(add(.5 + _HALF, mul(-1.0 / math.tau, off)))))
@@ -412,18 +478,45 @@ def _starts(part, captured) -> Way:
     return _read(np.array([[node.read_world(4 * j + i, captured=captured) for j in range(3)] for i in range(3)], dtype=object))
 
 
-def _in_part(node, at) -> list | None:
-    """The point `at` of the scene in the coordinates of `node`, as it lies there; None where that is not known in numbers."""
-    M, place = np.asarray(linear_of(node)), node.base("translation")
-    if is_live(*at, *place, *M.reshape(-1)) or abs(np.linalg.det(M.astype(float))) < 1e-9:
+def _in_owner(h, at):
+    """The point `at` of the scene in the coordinates of what holds `h`; None where that is not known in numbers."""
+    if (held := scene_affine(h)) is None:
+        return at
+    A, b = held
+    if is_live(*at, *b, *np.asarray(A).reshape(-1)) or abs(np.linalg.det(np.asarray(A, float))) < 1e-9:
+        return None
+    return np.linalg.solve(np.asarray(A, float), np.asarray(at, float) - np.asarray(b, float))
+
+
+def place_of(h) -> tuple:
+    """Where the origin of the node of `h` is, in the coordinates that it lies in: of a letter, from where its text sets it."""
+    at = h.node.base("translation")
+    return tuple(add(a, b) for a, b in zip(at, h._set_at(), strict=True)) if hasattr(type(h), "_set_at") else at
+
+
+def _in_part(h, at) -> list | None:
+    """The point `at`, in the coordinates that the node of `h` lies in, in its own; None where that is not known in numbers."""
+    M, place = np.asarray(linear_of(h.node)), place_of(h)
+    if at is None or is_live(*at, *place, *M.reshape(-1)) or abs(np.linalg.det(M.astype(float))) < 1e-9:
         return None
     out = np.linalg.solve(M.astype(float), np.asarray(at, float) - np.asarray(tuple(place), float))
     return [0.0 if abs(v) < _TOL else float(v) for v in out]
 
 
-def _goes(node, own, before, captured) -> list:
-    """Where the point `own` of `node` is as the animation starts, once the chain's edits `before` have taken it along."""
-    p = [add(sum((mul(node.read_world(4 * j + i, captured=captured), v) for j, v in enumerate(own) if v), 0.0),
+def _goes(h, own, before, captured) -> list:
+    """Where the point `own` of the node of `h` is as the animation starts, once the chain's edits `before` have taken it along."""
+    node = h.node
+    if hasattr(type(h), "_set_at"):  # the font's own scale is in the world matrix of a letter: so by its text's
+
+        def starts(name):
+            v = tuple(node.read(name, i, captured=captured) for i in range(_WIDE[name]))
+            return v if len(v) > 1 else v[0]
+
+        M = linear_of(SimpleNamespace(current=starts))
+        at = zip(affine_vector(M, own, (0.0, 0.0, 0.0)), h._set_at(), strict=True)
+        own = [add(add(a, b), h.node.read("translation", i, captured=captured)) for i, (a, b) in enumerate(at)]
+        node = owner_of(h).node
+    p = [add(sum((mul(node.read_world(4 * j + i, captured=captured), v) for j, v in enumerate(own) if is_expr(v) or v), 0.0),
              node.read_world(12 + i, captured=captured)) for i in range(3)]
     for op in before:
         p = [add(a, b) for a, b in zip(p, op[1])] if op[0] == "shift" else affine_vector(op[1], p, op[2])
@@ -433,7 +526,7 @@ def _goes(node, own, before, captured) -> list:
 def check(chain, compiler) -> None:
     """Of a chain with `turn_to`, once every clip is written: whether anything turned the thing in the same play otherwise than its
     line knew."""
-    for whole, (part, _), flat, _ in chain._turned_to:
+    for whole, (part, _), flat, *_ in chain._turned_to:
         node = part.node
         others = [w for prop in ("rotation", "angle") for w in compiler.writers(node, prop) if w is not chain and not compiler.before(chain, w)]
         if apart := next((w for w in others if not _moves(w, whole)), None):

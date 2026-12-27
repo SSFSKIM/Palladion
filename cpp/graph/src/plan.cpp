@@ -256,12 +256,17 @@ std::string undefined_read(const PassTemplate& pt, std::span<const PassTemplate>
     return u.slot.space == SlotRef::Space::Input && u.slot.product == Port::Main &&
            (u.accumulate ? rep > 0 : u.access != gpu::Access::Write);
   };
+  // What the pass reads, and what was copied into that, over any number of copies.
   std::vector<UseTemplate> uses = pt.uses;
-  for (const UseTemplate& u : pt.uses) {
+  std::vector<std::uint8_t> followed(passes.size());
+  for (std::size_t i = 0; i < uses.size(); ++i) {
+    const UseTemplate u = uses[i];
     if (u.slot.space == SlotRef::Space::Input || u.access == gpu::Access::Write) continue;
-    for (const PassTemplate& copy : passes) {
+    for (std::size_t p = 0; p < passes.size(); ++p) {
+      const PassTemplate& copy = passes[p];
       const auto is = [&](const UseTemplate& c) { return c.slot == u.slot && c.access == gpu::Access::Write; };
-      if (copy.kind != gpu::PassKind::Copy || std::ranges::none_of(copy.uses, is)) continue;
+      if (copy.kind != gpu::PassKind::Copy || followed[p] || std::ranges::none_of(copy.uses, is)) continue;
+      followed[p] = 1;
       for (const UseTemplate& c : copy.uses)
         if (c.access != gpu::Access::Write) uses.push_back(c);
     }
@@ -396,8 +401,11 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
       if ((u.parts != 0 || u.accumulate) && u.access == gpu::Access::Read)
         return where + " declares a read as a part or an accumulator";
     }
-    if (std::string e = undefined_read(pt, f.passes, shapes, kinds, reg); !e.empty()) return where + " " + e;
   }
+  // Of what every pass names, which is held to be there by now: what one reads another may have copied.
+  for (std::size_t p = 0; p < f.passes.size(); ++p)
+    if (std::string e = undefined_read(f.passes[p], f.passes, shapes, kinds, reg); !e.empty())
+      return "pass " + std::to_string(p) + " '" + f.passes[p].name + "' " + e;
   if (std::string e = check_tables(f); !e.empty()) return e;
   for (const JudgedPoint& j : f.judged) {
     if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";

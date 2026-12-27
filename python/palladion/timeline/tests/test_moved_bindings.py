@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.animation.tests.golden import Evaluated, look
 from palladion.animation.tests.ink import corners, outlines
 from palladion.animation.tests.test_transform_owned_build import _run
@@ -624,6 +625,85 @@ def test_what_follows_an_object_that_a_play_took_off_another_goes_with_the_first
     # the shift takes `c`, half as far again as `b`, to (2.5, 3.75): the middle of the three is then (1.5, 2.125)
     for key, at in (("a", [-1, -1.625, 0]), ("b", [.5, -.625, 0]), ("c", [.25, .5625, 0])):
         assert center(ev, key, 20) == pytest.approx(at, abs=1e-6), key
+
+
+@pytest.mark.parametrize("held", [None, True], ids=["lasts", "given_back"])
+@pytest.mark.parametrize("of", [lambda v: X.minimum(v, 0.), lambda v: X.where(v < 0, v, 0.), lambda v: 2 * X.floor(v / 2),
+                                lambda v: X.maximum(v, -9.) * X.maximum(-v, 0.) / 4], ids=["held_at_most", "where", "step", "product"])
+def test_what_a_value_comes_to_does_not_say_that_a_move_took_its_place_off_it(pld_ir, of, held):
+    """A shift takes no coordinate off its value, though the value comes to one number over a range of it."""
+    v = P.ValueTracker(-2.)
+    d = P.Dot((of(v.value), 0, 0), key="d")
+    s = P.Scene(fps=10)
+    s.add(d, v)
+    s.play(d.animate.shift(P.UP))
+    read = [d.get_center()]
+    s.play(d.animate(**{} if held is None else {"suspend_mobject_updating": held}).shift(P.UP))
+    read.append(d.get_center())
+    s.play(v.animate.set_value(-4.))
+    read.append(d.get_center())
+    s.wait(.1)
+    x, y = [float(of(k)) for k in (-2., -4.)], 2 if held is None else 1
+    assert np.allclose(read, [(x[0], 1, 0), (x[0], y, 0), (x[1], y, 0)])
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame, at in zip((10, 20, 30), read):
+        assert center(ev, "d", frame) == pytest.approx(at, abs=1e-6), frame
+
+
+def _beside(d, hold):
+    first, then = d.animate.move_to(P.RIGHT), d.animate(suspend_mobject_updating=hold).shift(P.UP)
+    return then.at(first.end), first
+
+
+def _remapped(d, hold):  # written after the leaves
+    first = P.Succession(d.animate.move_to(P.RIGHT), P.Wait(.5), rate_func=P.smooth)
+    return P.Sequential(first, d.animate(suspend_mobject_updating=hold).shift(P.UP)),
+
+
+def _with_an_instant(d, hold):
+    return d.animate(suspend_mobject_updating=hold).shift(P.UP), d.animate(run_time=0).move_to(P.RIGHT)
+
+
+@pytest.mark.parametrize("hold", [True, False])
+@pytest.mark.parametrize("plays", [_beside, _remapped, _with_an_instant])
+def test_a_placement_that_the_film_plays_first_is_first_wherever_the_script_writes_it(pld_ir, plays, hold):
+    v = P.ValueTracker(-2.)
+    d = P.Dot((v.value, 0, 0), key="d")
+    s = P.Scene(fps=10)
+    s.add(d, v)
+    s.play(*plays(d, hold))
+    assert np.allclose(d.get_center(), (1, 1, 0))
+    s.play(v.animate.set_value(-4.))
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame in (len(ev.frames) - 11, len(ev.frames) - 1):
+        assert center(ev, "d", frame) == pytest.approx((1, 1, 0), abs=1e-6), frame
+
+
+def test_an_authors_animation_may_keep_its_own_subjects(pld_ir):
+    from palladion.timeline.animation import Animation
+
+    class Cut(Animation):
+        introducer, remover = False, True
+
+        def __init__(self, *mobjects):
+            super().__init__(P.Group(*mobjects), run_time=0)
+            self.subjects = mobjects
+
+        def introduces(self):
+            return ()
+
+        def removes(self):
+            return self.subjects
+
+    v = P.ValueTracker(-2.)
+    d, other = P.Dot((v.value, 0, 0), key="d"), P.Square()
+    s = P.Scene(fps=10)
+    s.add(d, v, other)
+    s.play(d.animate.move_to(P.RIGHT))
+    s.play(Cut(other), d.animate.shift(P.UP))
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert center(ev, "d", len(ev.frames) - 1) == pytest.approx((1, 1, 0), abs=1e-6)
 
 
 LATER = {

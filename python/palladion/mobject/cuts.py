@@ -723,13 +723,13 @@ def cutters_of(node: Node) -> list:
 
 def standing(handles: list, also: list) -> list:
     """The cutters that stand in the scene by themselves and that none of `handles`, which are on it, brings."""
-    from .membership import owner_of, reachable
+    from .membership import everything, owner_of  # asked before the equations' pages are bound
 
     if not ANY[0]:
         return []
-    on, out = reachable(handles), {}
+    on, out = [*everything(handles)], {}
     here = {id(h) for h in on}
-    for h in reachable([*on, *also]):
+    for h in everything([*on, *also]):
         if h.node is None:
             continue
         for n in _inside(h.node):

@@ -106,52 +106,79 @@ C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, floa
     }
     half = sum * inverse(all);
   }
-  float hard = EDGE_LEAST, along = 1, share = 0;  // of a pixel: half its softness, and the stretch of a read
-  if (!place.leans) {
-    half = std::max(half, hard);
-    share = inside(w, c, x, y, half);
-  } else {
+  const bool stops = w[EDGE_FLAGS] & EDGE_STOPS;
+  float hard = EDGE_LEAST, least = 1, along = 1, share = 0;  // `least`: the pixel's shorter side
+  Ellipse e{};
+  float reads = 1;
+  if (place.leans) {
     // As soft as the pixel's shorter side, and read along the longer.
-    const Ellipse e = ellipse_of(place.on.turn);
-    hard = EDGE_LEAST * std::clamp(e.least, 1.f, fine), half = std::max(half, hard);
-    const float n = std::clamp(std::ceil((e.most * .666666687f) * inverse(half)), 1.f, EDGE_ALONG);
-    along = e.most * inverse(n);
-    for (uint32_t k = 0; k < uint32_t(n); ++k) {
-      const float to = (float(k) - .5f * (n - 1.f)) * along, u = place.on.x + to * e.x, v = place.on.y + to * e.y;
-      const float cu = std::floor(u) - float(int(w[EDGE_CORNER])), cv = std::floor(v) - float(int(w[EDGE_CORNER + 1]));
-      // Its cells hold all that the edge reaches.
-      if (!(cu >= 0.f && cv >= 0.f && cu < float(w[EDGE_COLUMNS] << w[EDGE_SHIFT]) && cv < float(w[EDGE_ROWS] << w[EDGE_SHIFT]))) continue;
-      share = share + inside(w, cell_of(w, int(std::floor(u)), int(std::floor(v))), u + EDGE_AT_X, v + EDGE_AT_Y, half);
-    }
-    share = std::clamp(share * inverse(n), 0.f, 1.f);
+    e = ellipse_of(place.on.turn);
+    least = std::clamp(e.least, 1.f, fine), hard = EDGE_LEAST * least;
   }
+  half = std::max(half, hard);
   const float per = inverse(half);
-  if (!(w[EDGE_FLAGS] & EDGE_STOPS) && !w[EDGE_GRAIN]) {
-    const uint32_t v = fixed(share);
-    return {v, v, v, v};
+  if (place.leans) {
+    reads = std::clamp((e.most * .666666687f) * per, 1.f, EDGE_ALONG);
+    if (!stops) reads = std::ceil(reads);
+    along = e.most * inverse(reads);
   }
-
-  float t = .5f * depth_of(share), stretch = .5f * per;  // of t, over the pixel
-  if (place.leans) stretch = stretch * std::max(along, hard);
+  float own = .5f * per, offset = 0, over = 1;  // the depths that a pixel sees which is as wide as it is high
+  if (place.leans) own = own * least;
+  float stretch = own;
+  if (place.leans) stretch = .5f * per * std::max(along, least);
   if (w[EDGE_GRAIN]) {
     const auto [light, left] = grain_at(pictures[(w[EDGE_GRAIN] - 1) / (PICTURE_WORDS / 4)], place);
     // The more grain, the harder the edge that it moves about. An edge that is hard already has none.
-    const float much = (real(EDGE_STRENGTH) * left) * (1.f - hard * per), over = inverse(std::max(1.f - much, stretch));
-    if (t > -.5f && t < .5f) t = std::clamp((t + much * (light - .5f)) * over, -.5f, .5f);
-    stretch = stretch * over;
+    const float much = (real(EDGE_STRENGTH) * left) * (1.f - hard * per);
+    over = inverse(std::max(1.f - much, stretch)), offset = much * (light - .5f);
+    own = own * over, stretch = stretch * over;
   }
-  if (!(w[EDGE_FLAGS] & EDGE_STOPS)) {
-    const uint32_t v = fixed(std::clamp(share_at(2.f * t), 0.f, 1.f));
+  const auto depth = [&](float part) {
+    const float t = .5f * depth_of(part);
+    return t > -.5f && t < .5f ? std::clamp((t + offset) * over, -.5f, .5f) : t;
+  };
+  const auto colour = [&](float t) {
+    if (!(t < .5f)) return F4{};  // past the edge's end, whatever its last colour is
+    const List colours{edge.list->words.data(), edge.list->entries(), w[EDGE_BITS]};
+    // Past the softness a depth no longer says how far the rim lies: there a long pixel sees no more of it than a flat one.
+    const float span = std::max(own, std::min(stretch, 4.f - 8.f * std::fabs(t)));
+    F4 of = edge_colour(colours, {real(EDGE_PER), real(EDGE_START), real(EDGE_PLAIN)}, t, span, 0);
+    of[3] = std::clamp(of[3] * kWhole, 0.f, 1.f);
+    for (size_t k = 0; k < 3; ++k) of[k] = std::clamp(of[k] * kWhole, 0.f, of[3]);
+    return of;
+  };
+  F4 sum{};
+  if (!place.leans) share = inside(w, c, x, y, half);
+  else {
+    for (uint32_t k = 0; float(k) < reads; ++k) {
+      // The last read grows from nothing, so that the others keep their places as it begins.
+      const float weight = std::min(1.f, reads - float(k));
+      const float to = (float(k) - .5f * (reads - weight)) * along, u = place.on.x + to * e.x, v = place.on.y + to * e.y;
+      const float cu = std::floor(u) - float(int(w[EDGE_CORNER])), cv = std::floor(v) - float(int(w[EDGE_CORNER + 1]));
+      if (!(cu >= 0.f && cv >= 0.f && cu < float(w[EDGE_COLUMNS] << w[EDGE_SHIFT]) && cv < float(w[EDGE_ROWS] << w[EDGE_SHIFT]))) continue;
+      const float part = inside(w, cell_of(w, int(std::floor(u)), int(std::floor(v))), u + EDGE_AT_X, v + EDGE_AT_Y, half);
+      if (!stops || reads == 1) share = share + part;
+      else {
+        const F4 of = colour(depth(part));
+        if (!(of[3] > 0)) continue;
+        const float by = weight * of[3], unit = inverse(of[3]);
+        for (size_t j = 0; j < 3; ++j) sum[j] = sum[j] + by * light_of(std::min(1.f, of[j] * unit));
+        sum[3] = sum[3] + by;
+      }
+    }
+    if (stops && reads > 1) {
+      if (!(sum[3] > 0)) return kClear;
+      const float unit = inverse(sum[3]), alpha = std::min(1.f, sum[3] * inverse(reads));
+      for (size_t j = 0; j < 3; ++j) sum[j] = code_of(std::clamp(sum[j] * unit, 0.f, 1.f)) * alpha;
+      sum[3] = alpha;
+    } else if (!stops) share = std::clamp(share * inverse(reads), 0.f, 1.f);
+  }
+  if (!stops) {
+    const uint32_t v = fixed(w[EDGE_GRAIN] ? std::clamp(share_at(2.f * depth(share)), 0.f, 1.f) : share);
     return {v, v, v, v};
   }
-  if (!(t < .5f)) return kClear;  // past the edge's end, whatever its last colour is
-  const List colours{edge.list->words.data(), edge.list->entries(), w[EDGE_BITS]};
-  const F4 of = edge_colour(colours, {real(EDGE_PER), real(EDGE_START), real(EDGE_PLAIN)}, t, stretch, 0);
-  const float alpha = std::clamp(of[3] * kWhole, 0.f, 1.f);
-  C4 out;
-  for (size_t k = 0; k < 3; ++k) out[k] = fixed(std::clamp(of[k] * kWhole, 0.f, alpha));
-  out[3] = fixed(alpha);
-  return out;
+  if (reads == 1) sum = colour(depth(share));
+  return {fixed(sum[0]), fixed(sum[1]), fixed(sum[2]), fixed(sum[3])};
 }
 
 }  // namespace palladion::render::coverage2d

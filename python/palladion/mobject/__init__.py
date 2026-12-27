@@ -37,7 +37,7 @@ from .style import STROKE_WIDTH_UNIT, apply_style
 from .typeset import (MeasureProvider, MeasureProviderUnavailable, MeasureProviderUnset, RecordedBoxes, Typeset,
                       TypesetMeasureError, TypesetRequest, current_measure_provider, measure_provider,
                       register_default_measure_provider, set_measure_provider, using_measure_provider)
-from .tracker import ComplexValueTracker, ValueTracker
+from .tracker import ComplexValueTracker, ValueTracker, at_opening
 from .values import Vector, as_point, point
 from .vmobject import VectorizedPoint, VMobject
 
@@ -47,4 +47,4 @@ from .vmobject import VectorizedPoint, VMobject
 np = _np
 
 __all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
-           "InWorld", "Layer", "Shadow", "Glow", "CastShadow", "SVGMobject", "ImageMobject", "VideoMobject", "View", "Stage", "trace", "ValueTracker", "ComplexValueTracker", "np", *_helpers]
+           "InWorld", "Layer", "Shadow", "Glow", "CastShadow", "SVGMobject", "ImageMobject", "VideoMobject", "View", "Stage", "trace", "ValueTracker", "ComplexValueTracker", "at_opening", "np", *_helpers]

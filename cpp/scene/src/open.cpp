@@ -423,6 +423,11 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     const detail::EvalStep& step = e.order[s];
     using P = schema::PropertyId;
     const eval::NodePrep& p = e.nodes[step.node];  // a clip's place and a mask's are fixed, and no frame paints a Source
+    // Follow the receiver, not the ShaderElement in isolation: its clock may be the receiver's own.
+    if (step.kind == detail::EvalStep::Kind::Gradient && o.varies->step_ever(s) &&
+        (p.kind == schema::NodeKind::Surface || p.kind == schema::NodeKind::Density) &&
+        std::ranges::any_of(p.shader_values, [&](std::uint32_t v) { return e.nodes[v].at_hit && (p.shader_from != eval::kHere || o.varies->node_varies(v)); }))
+      o.shading_steps.push_back(s);
     if (step.kind == detail::EvalStep::Kind::Property && o.varies->step_ever(s) &&
         p.part == schema::Part::Content && !p.sourced &&
         (step.property == P::ZIndex || step.property == P::PaintRank || (step.property == P::Order && p.ordered)))

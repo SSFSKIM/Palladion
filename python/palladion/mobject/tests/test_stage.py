@@ -73,6 +73,24 @@ def test_each_has_its_own_light(pld_ir):
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
+def test_the_light_that_a_scene_is_named_is_for_a_stage_without_lamps_of_its_own():
+    def suns(stage):
+        s = P.Scene(fps=60, light="evening")
+        s.add(P.Box(1, 1, 1), P.View(stage, width=4))
+        s.wait(1)
+        comp = composition(s)
+        [room] = spaces(comp)
+        lamps = 0
+        for i in of_kind(comp, fb.NodeKind.Light):
+            light = fb.Light()
+            light.Init(comp.Nodes(i).Kind().Bytes, comp.Nodes(i).Kind().Pos)
+            lamps += under(comp, i, room) and light.Kind() in (fb.LightKind.Directional, fb.LightKind.Rectangle, fb.LightKind.Ball)
+        return lamps
+
+    assert suns(P.Stage(P.Box(1, 1, 1), sky="clear")) == len(P.ClearSky().suns) == 1  # the sun of its sky alone
+    assert suns(P.Stage(P.Box(1, 1, 1), sky="#88aacc")) == suns(P.Stage(P.Box(1, 1, 1))) > 1
+
+
 def test_a_window_on_a_flat_one(pld_ir):
     s = P.Scene(fps=60)
     thing, window = P.Dot((1, 0, 0)), P.Rectangle(width=4, height=2)
@@ -109,6 +127,25 @@ def test_a_view_on_a_stage_and_one_that_nothing_shows(pld_ir):
     assert len(spaces(comp)) == 3 and len(views(comp)) == 2
     Evaluated(pld_ir.exe, s, pld_ir.tmp)
     assert unseen.camera is unseen.camera
+
+
+def test_a_view_that_comes_again_among_others(pld_ir):
+    """What comes and goes has a place in the order of the scene from moment to moment; the set itself is no picture in it."""
+    s = P.Scene(fps=60)
+    seen, dot = P.View(P.Stage(P.Sphere(radius=.6)), width=5), P.Dot()
+    s.add(seen, dot)
+    s.wait(.1)
+    s.remove(seen)
+    s.wait(.1)
+    s.add(seen)
+    s.wait(.1)
+    s.bring_to_front(dot)
+    s.wait(.1)
+    comp = composition(s)
+    (room, _), = spaces(comp).items()
+    (shown,) = of_kind(comp, fb.NodeKind.Footage)
+    assert len(views(comp)) == 1 and not under(comp, shown, room)
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
 
 
 def test_what_a_stage_is_refused_for():
@@ -265,3 +302,19 @@ def test_what_surfaces_send_on_is_measured_for_each_room_and_camera(pld_ir):
     whole, without = sent(False), sent(True)
     assert len(whole) == len(without) == 2 and all(g["places"] and g["lights"] for g in whole)
     assert [g["places"] for g in whole] == [g["places"] for g in without]
+
+
+@pytest.mark.parametrize("play", [lambda c: c.animate.shift(P.UP), lambda c: c.animate.set_opacity(.5)], ids=["shift", "opacity"])
+def test_a_stage_that_was_played_is_seen_by_a_camera_that_nobody_asked_for(pld_ir, play):
+    s, cell = P.Scene(fps=60), P.Stage(P.Box(1, 1, 1))
+    s.add(P.View(cell, width=4))
+    s.play(play(cell), run_time=.2)
+    s.wait(.1)
+    s.write_wire(pld_ir.tmp / "wire")
+    Evaluated(pld_ir.exe, s, pld_ir.tmp)
+
+
+@pytest.mark.parametrize("thing", [P.Circle, lambda: P.Box(1, 1, 1)], ids=["flat", "solid"])
+def test_a_stage_has_no_order_among_what_is_drawn(thing):
+    with pytest.raises(ValueError, match="say it of the view that shows it"):
+        P.Stage(thing()).set_z_index(3)

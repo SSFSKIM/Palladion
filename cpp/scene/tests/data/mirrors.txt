@@ -95,7 +95,9 @@ frame_snapshot.cpp	c6d15ffd67fd976a53c2b12479013879
 # read graph, varies.cpp and presence.cpp alike; and its Age and its rows are read at the opening like all of a Density.
 # C5 read (schema 81): what a bend reads of time is in surface_time, whatever the surface's source: varies.cpp takes it so too.
 # C5 (schema 82): RestSize and InsideShare are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
-static_path.cpp	51965664f6e2642d418efa58403a0256
+# Drawing from a performance: read_at_opening still supplies Varies::one_epoch and index_presence. The user's
+# gradient takes its direct shader numbers at each step (writer.cpp shade_at); no new read channel.
+static_path.cpp	6c83304e1e4b490b5eedd9d52925dc02
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
@@ -143,6 +145,8 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # (NodePrep::shader_values), which varies.cpp takes through gradient_follows, those under a form's lights too (paint_uses_under, as
 # each_paint has them); they move and thin no path.
 # C12-densities (schema 77): a Cloud's step waits for its table's rows and for where the table stands, as a Copies' does (uses_rows).
+# C12 cards on the 52nd (schema 81): both of the above, a sheet's own places and each layer that a lamp, a caster and what they light
+# lie under with the turn of its plane, which PictureWaits carries as before.
 # C5 (schema 82): a Surface's paint waits for the values of its Inside and of that one's Matter, as for its own Shader's; varies.cpp
 # follows them by the same graph.
 # The cards' sheets and far lamps (a far one's Translation is waited for wherever it stands) and the insides' values, joined and read

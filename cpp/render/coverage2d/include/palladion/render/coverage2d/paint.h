@@ -183,13 +183,14 @@ struct PixelPlace {
 class Nets {
  public:
   // `px` takes the draw's geometry to pixels. 1 + its place in `placed`; 0: no triangle of it has an area, and it paints nothing.
-  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height);
+  // On a plane the grid is sized for the picture's pixels, not the frame at rest.
+  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, size_t pixels = 0);
   // A plane, `px` taking the picture's places to pixels; `within`: the draw's own net.
   uint32_t lean(const scene::OnPlane& plane, const scene::Affine2d& px, uint32_t within);
   std::vector<PlacedNet> placed;
 
  private:
-  std::vector<std::tuple<ir::Hash, scene::Affine2d, uint32_t>> known_;
+  std::vector<std::tuple<ir::Hash, scene::Affine2d, int, int, size_t, uint32_t>> known_;
 };
 
 struct Placed;
