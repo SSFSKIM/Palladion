@@ -174,10 +174,6 @@ static const float kNothing = 5e-5;   // of white: a lamp that gives less at mos
 static const float kFloor = 3e-3;     // light beside which another isn't seen
 static const float kEven = .25;       // the part of the first rays that the tile's lamps share evenly, or a weak one goes unasked
 static const uint kTries = 2u;
-static const float kCounts = .02;     // of the light of a tile's one kind of surface: a lamp that gives it less counts for the others alone
-// What csSort leaves of a tile for csNeed, in words: of each lamp what is at stake, of all the light, and two for each block, the lamps
-// that count for the surface that it remembers.
-static const uint kStakes = 73u, kCounting = 65u;
 static const float kFewDo = 8.0;      // of a lamp that needs no more rays than this each surface asks one first, not two
 
 groupshared int gLow[3], gHigh[3];
@@ -186,7 +182,6 @@ groupshared Skin gSkin[6];
 groupshared uint gHas[6];
 groupshared float3 gFlat[4];
 groupshared float gPixel[4], gWeigh[64][6], gShine[64][6], gSum[6], gTo[65], gCan[64];
-groupshared uint gCounts[8];
 groupshared uint gMiss[4][2], gHit[4][2], gMissHere[4][2], gHitHere[4][2];
 int ordered(float x) {
     const int i = asint(x);
@@ -202,7 +197,6 @@ void csSort(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
     ManyLamps* m = manyOf(f);
     if (at < 3u) gLow[at] = 0x7fffffff, gHigh[at] = int(0x80000000);
     if (at < 6u) gHas[at] = 0u;
-    if (at < 8u) gCounts[at] = 0u;
     if (at < 4u) {
         gRep[at] = ~0u;
         for (uint h = 0; h < 2; ++h) gMiss[at][h] = gHit[at][h] = gMissHere[at][h] = gHitHere[at][h] = 0u;
@@ -277,7 +271,6 @@ void csSort(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
         most = max(most, w), sum += w, tints = max(tints, w * y * (1.0 - y) * gSkin[c].tint);
     }
     gTo[at] = sum;
-    for (uint c = 0; c < 4; ++c) if (gWeigh[at][c] > kCounts * gSum[c]) InterlockedOr(gCounts[2u * c + (at >> 5)], 1u << (at & 31u));
     GroupMemoryBarrierWithGroupSync();
     if (at == 0u) {
         float all = 0.0, many = 0.0, run = 0.0;
@@ -289,7 +282,7 @@ void csSort(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
         gTo[64] = run;
     }
     GroupMemoryBarrierWithGroupSync();
-    uint* stake = part(m->stake) + kStakes * tileIndex(group.xy);
+    uint* stake = part(m->stake) + 65u * tileIndex(group.xy);
     stake[at] = f2h(most) | uint(sqrt(saturate(gTo[at + 1u] - gTo[at])) * 255.0 + .5) << 16 | uint(saturate(tints * 4.0) * 255.0 + .5) << 24;
     if (gTo[64] > 0.0 && ((id.x ^ id.y) & 1u) == 0u)
         for (uint k = 0; k < x.count; ++k) {
@@ -329,7 +322,6 @@ void csSort(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
     if (at == 0u) for (uint l = 0; l < f->lamps; ++l) if (gCan[l] > 0.0) active |= lampBit(l);
     GroupMemoryBarrierWithGroupSync();
     if (at == 0u) {
-        for (uint c = 0; c < 8; ++c) stake[kCounting + c] = gCounts[c];
         stake[64] = asuint(max(max(max(gSum[0], gSum[1]), max(gSum[2], gSum[3])), max(gHas[4] != 0u ? gSum[4] : 0.0, gHas[5] != 0u ? gSum[5] : 0.0)));
         ManyTile t = {};
         t.open = active;
@@ -354,32 +346,7 @@ static const float kWeak = .05;    // a lamp that may give less than this part o
 static const float kTogether = .08;  // as long as all of them, the weakest first, give less than this
 static const float kTint = .02;    // and one whose two parts' shares, were they one, could be off by this part has both
 static const float kStrong = .3;   // of one that may give more the 40 x 40 pixels about the tile are heard, not 24 x 24
-groupshared uint4 gSeen[36], gPure[36];
-groupshared uint gLike[36];  // which of the tile's four blocks' surfaces the block's own lies like, a bit each
-groupshared float gArea[4];
-// How much a block's first rays count, of the 6 x 6 about a tile.
-float hearsOf(uint b) {
-    const uint2 c = uint2(b % 6u, b / 6u);
-    const float2 e = select(c == 0u || c == 5u, float2(.1), select(c == 1u || c == 4u, float2(.4), float2(.75)));
-    return e.x * e.y;
-}
-uint likeOf(int2 tile, int2 q) {
-    const SurfaceCamera camera = g.frame->camera;
-    if (any(q < 0) || any(q >= int2(blocksOf()))) return 0u;
-    const uint2 there = uint2(blockAt(q)[0], blockAt(q)[1]);
-    if (there.y >> 28 == 15u) return 0u;
-    const float3 on = blockPoint(camera, q, there), normal = fromOctahedral(there.y & 0xfffffffu, 14);
-    uint o = 0u;
-    for (uint k = 0; k < 4; ++k) {
-        const int2 b = tile * 2 + int2(k & 1u, k >> 1);
-        const uint2 seen = uint2(blockAt(b)[0], blockAt(b)[1]);
-        if (seen.y >> 28 == 15u) continue;
-        const float3 flat = fromOctahedral(g.k.Load(int3(b * 4 + int2(seen.y >> 28 & 3u, seen.y >> 30), 0)).y, 14);
-        const float pixel = 3.0 * (camera.perspective != 0.0 ? camera.pixel * asfloat(seen.x) : camera.pixel);
-        if (liesAlike(blockPoint(camera, b, seen), flat, pixel, on, dot(fromOctahedral(seen.y & 0xfffffffu, 14), normal)) > 0.0) o |= 1u << k;
-    }
-    return o;
-}
+groupshared uint4 gSeen[36];
 groupshared uint gFar[4], gFlags[8], gTwo[2];
 groupshared float gPart[64], gStake[64], gDoubt[64], gThere;
 [shader("compute")]
@@ -389,13 +356,10 @@ void csNeed(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     const uint2 tile = group.xy;
     if (any(tile >= tilesOf())) return;
     ManyTile* out_ = g.tables + tileIndex(tile);
-    uint* stake = part(manyOf(f)->stake) + kStakes * tileIndex(tile);
+    uint* stake = part(manyOf(f)->stake) + 65u * tileIndex(tile);
     const uint2 active = out_->open;
     const int2 last = int2(blocksOf()) - 1;
-    if (at < 36u) {
-        const int2 q = int2(tile) * 2 + int2(at % 6u, at / 6u) - 2;
-        gSeen[at] = read4(g.seen, clamp(q, 0, last)), gPure[at] = read4(g.pure, clamp(q, 0, last)), gLike[at] = likeOf(int2(tile), q);
-    }
+    if (at < 36u) gSeen[at] = read4(g.seen, clamp(int2(tile) * 2 + int2(at % 6u, at / 6u) - 2, 0, last));
     if (at < 8u) gFlags[at] = 0u;
     if (at < 4u) gFar[at] = 0u;
     if (at < 2u) gTwo[at] = 0u;
@@ -410,21 +374,13 @@ void csNeed(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     const uint h = at >> 5, bit = 1u << (at & 31u);
     float hit = 0.0, asked = 0.0;
     bool some = false, none = false;  // rays reached it; missed it
-    uint kinds = 0u, reach = 0u, miss = 0u;  // of the tile's blocks, a bit each: those for whose surface it counts, and what rays of such ones say
     if (here) for (uint b = 0; b < 36u; ++b) {
+        const uint2 c = uint2(b % 6u, b / 6u);
         const bool reached = (gSeen[b][2u + h] & bit) != 0u, missed = (gSeen[b][h] & bit) != 0u;
-        const float e = hearsOf(b);
-        if (reached || missed) asked += e;
-        hit += e * (reached ? missed ? .5 : 1.0 : 0.0);
+        const float2 e = select(c == 0u || c == 5u, float2(.1), select(c == 1u || c == 4u, float2(.4), float2(.75)));
+        if (reached || missed) asked += e.x * e.y;
+        hit += e.x * e.y * (reached ? missed ? .5 : 1.0 : 0.0);
         some = some || reached, none = none || missed;
-        if ((gPure[b][2u + h] & bit) != 0u) reach |= gLike[b];
-        if ((gPure[b][h] & bit) != 0u) miss |= gLike[b];
-    }
-    if (here) for (uint k = 0; k < 4; ++k) if ((stake[kCounting + 2u * k + h] & bit) != 0u) kinds |= 1u << k;
-    if (at < 4u) {
-        float area = 0.0;
-        for (uint b = 0; b < 36u; ++b) if ((gLike[b] >> at & 1u) != 0u) area += hearsOf(b);
-        gArea[at] = area * (128.0 / 6.25);  // rays, of 128
     }
     const float most = here ? h2f(stake[at] & 0xffffu) : 0.0, root = float(stake[at] >> 16 & 255u) * (1.0 / 255.0), chance = root * root, share = asked > 0.0 ? hit / asked : .5;
     gPart[at] = most * share, gStake[at] = most;
@@ -436,11 +392,7 @@ void csNeed(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     if (most > kStrong * gThere) some = some || (gFar[2u + h] & bit) != 0u, none = none || (gFar[h] & bit) != 0u;
-    // Another surface's rays say nothing of one that lies otherwise: a floor's miss a lamp that the back of a chair on it sees.
-    float rays = 128.0;
-    for (uint k = 0; k < 4; ++k) if ((kinds >> k & 1u) != 0u) rays = min(rays, gArea[k]);
-    const bool doubt = here && (some == none || most > kRisk * gThere * (chance * rays + 1.0));
-    const bool alike = (kinds & ~reach) == 0u || (kinds & ~miss) == 0u;  // each of them says for itself what all say
+    const bool doubt = here && (some == none || most > kRisk * gThere * (chance * 128.0 + 1.0));
     gDoubt[at] = doubt ? most : 0.0;
     GroupMemoryBarrierWithGroupSync();
     float below = 0.0;
@@ -450,7 +402,7 @@ void csNeed(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         InterlockedOr(gFlags[2u + h], bit);
         if (float(stake[at] >> 24) * (.25 / 255.0) > kTint * gThere) InterlockedOr(gTwo[h], bit);
     }
-    else if (here && (some || (gFar[2u + h] & bit) != 0u || !none || !alike)) InterlockedOr(gFlags[some && !none && alike ? h : 4u + h], bit);
+    else if (here && (some || (gFar[2u + h] & bit) != 0u || !none)) InterlockedOr(gFlags[some && !none ? h : 4u + h], bit);
     GroupMemoryBarrierWithGroupSync();
     if (at != 0u) return;
     // From here on: what light the tile has of the lamps that no surface asks for itself.
@@ -693,7 +645,7 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
     const uint share = shareOf(id);
     // Two rays, or four where an edge's window holds few pixels: a third and fourth after the tile has said so.
     for (uint k = 0; k < min(x.count, 4u); ++k) for (uint j = 0; j < slots.many; ++j) gFound[at][k][j] = 0.0;
-    uint* stake = part(manyOf(f)->stake) + kStakes * tileIndex(tile);
+    uint* stake = part(manyOf(f)->stake) + 65u * tileIndex(tile);
     const float open = asfloat(stake[64]) + kFloor;
     [loop] for (uint turn = 0; turn < 2; ++turn) {
         [loop] for (uint k = 0; k < min(x.count, 4u); ++k) {
@@ -1039,7 +991,7 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
             [ForceUnroll] for (uint j = 0; j < kSlots; ++j) if (j < slots.many) partly[axis][j] = all_[j] / 7.0, cover[j] *= partly[axis][j], pixels[axis][j] = max(pixels[axis][j] * all_[j] / (2.0 + 2.0 * (reach[axis][j].x + reach[axis][j].y)), 1.0);
         }
         // Its window is too small, or too little of it lies on its surface.
-        uint* firsts = part(manyOf(f)->stake) + kStakes * tileIndex(id / 8u);
+        uint* firsts = part(manyOf(f)->stake) + 65u * tileIndex(id / 8u);
         uint asks = 0u, steps = 0u, crosses = 0u;
         bool row = true, column = true;
         [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
@@ -1052,7 +1004,7 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         }
         if (asks == 0u) continue;
         const Skin skin = skinOf(f, s, spotOf(f, id, s).at);
-        float gives[6], there = asfloat(part(manyOf(f)->stake)[kStakes * tileIndex(id / 8u) + 64u]) + kFloor;
+        float gives[6], there = asfloat(part(manyOf(f)->stake)[65u * tileIndex(id / 8u) + 64u]) + kFloor;
         [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
             gives[j] = 0.0;
             if (j < slots.many) gives[j] = givesIn(slots, j, skin), there += gives[j] * shareIn(mine, j);
@@ -1200,7 +1152,7 @@ void csOwn() {
             const bool done = asked >= most || tried >= kPoints || (asks < 64u && !shared && settledBy(asked, o, all_ || (two && shareIn(light, j) != shareIn(light, j + 1u)) ? -1.0 : shareIn(light, j), crosses));
             if (!done) continue;
             const float2 whole = float2(o.arrived, o.sent), shine = float2(o.shone, o.shines), rest = two ? max(whole - shine, 0.0) : whole;
-            const uint first_ = part(m->stake)[kStakes * tileIndex(uint2(p) / 8u) + j] != 0u ? 1u : f->rays;
+            const uint first_ = part(m->stake)[65u * tileIndex(uint2(p) / 8u) + j] != 0u ? 1u : f->rays;
             put(slots, j, first_, skin, rest, asked, all_, along, light, hefts);
             if (two) put(slots, j + 1u, first_, skin, shine, asked, all_, along, light, hefts);
             left &= left - 1u, j = firstbitlow(left), asked = tried = 0u, o = {};
