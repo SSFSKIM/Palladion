@@ -525,8 +525,7 @@ TEST(SentLight, WhatAViewShowsIsLookedAtToo) {
       const auto shown = s.view(std::move(v));
       if (of == Of::AnInsetOfAMoment) s.base(shown, P::SampleTime, constant({.2}));
       const auto card = s.path(0, unit_square());
-      s.pkg->composition->nodes[card]->kind.AsPath2D()->fill_paint = std::make_unique<S::PaintUseT>();
-      s.pkg->composition->nodes[card]->kind.AsPath2D()->fill_paint->node = s.video_paint(shown);
+      s.paint_with(card, true, s.video_paint(shown));
     }
     const auto b = build(s);
     EXPECT_TRUE(b) << (b ? "" : refusal(s));
