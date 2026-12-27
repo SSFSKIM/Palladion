@@ -118,6 +118,7 @@ class Facts:
         self.took: dict = {}  # id -> what it took the place of
         self.unsure: dict = {}  # id of a change of that -> it, and the two items that nothing puts in order
         self.edits: dict = {}  # id -> an object, what it meant when a line last changed it by its name, that method, the line
+        self.moment = None  # of `members`, of what `play` takes now
         self.by, self.coming = None, []  # the item that asks, in a play, and what its replacements bring
         self.doubt = None  # two items that nothing puts in order, by which its answer goes
         self.front = list(scene._foreground)
@@ -297,15 +298,16 @@ class Facts:
             if id(s) in done:
                 continue
             done.add(id(s))
-            self.by, self.doubt, now = s.item, None, [s]
-            if s.rank == _SWAP:
-                now += [x for x in said[n + 1:] if x.rank == _SWAP and id(x) not in done and self._together(s, x, order)]
+            self.by, self.doubt, self.moment, now = s.item, None, None, [s]
+            if s.rank in (_SWAP, _COMES):  # those of one moment each find what was there before all of them
+                now += [x for x in said[n + 1:] if x.rank in (_SWAP, _COMES) and id(x) not in done and self._together(s, x, order)]
                 done.update(map(id, now))
-                self._change_places(now, rivals)
-            else:
-                k = len(self.members.moments)
-                s.do(*s.args, self._unasked(s, rivals)) if s.asks else s.do(*s.args)
-                s.made = [c for moment in self.members.moments[k:] for c in moment.changes]
+            if its := [x for x in now if x.rank == _SWAP]:
+                self._change_places(its, rivals)
+            for x in (x for x in now if x.rank != _SWAP):
+                self.by, k = x.item, len(self.moment.changes) if self.moment is not None else 0
+                x.do(*x.args, self._unasked(x, rivals)) if x.asks else x.do(*x.args)
+                x.made = [] if self.moment is None else self.moment.changes[k:]
             for s in now:
                 beside = [r for r in rivals.get(id(s), ()) if id(r) in done]
                 for r in (r for r in beside if r.made and s.made):
@@ -481,7 +483,7 @@ class Facts:
         """`handles` come on by their own names."""
         its = [h for h in handles if self.members.touches(h)]
         if its:
-            self.members.begin()
+            self._begins()
         for h in its:
             self._take(self.by, None, h)
 
@@ -498,8 +500,14 @@ class Facts:
             self._again(off)
             self._put([] if on else handles, its)
 
+    def _begins(self) -> None:
+        """What is said of who stands for whom from here on begins with what `play` takes with this."""
+        if self.moment is None:
+            self.members.begin()
+            self.moment = self.members.moments[-1]
+
     def _grow(self, into, joins, before, leaves) -> None:
-        self.members.begin()
+        self._begins()
         self.members.grow(self.by, into, joins, before, leaves)
 
     def _put(self, given, family) -> None:
@@ -578,7 +586,7 @@ class Facts:
         for s, w in places:
             w.unknown, w.z = self._unasked(s, rivals), self._depths(w)
         if names:
-            self.members.begin()
+            self._begins()
         for s, w in names:
             self.by = w.item
             s.made = [*(s.made or ()), change := self._take(w.item, w.old, w.new)]

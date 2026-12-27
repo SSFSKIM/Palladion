@@ -11,7 +11,8 @@ from palladion.ir.diagnostics import DiagnosticError
 
 from ._base import ManimAnimation
 
-# What draws and goes along from the film's start -> (what was named to, if that is still there; with what; how that lay; the line).
+# What draws and goes along from the film's start -> (what was named to, if that is still there; with what; what draws that, the first
+# of which it goes by; how that lay; the line).
 FIRST: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
@@ -55,7 +56,7 @@ def before_the_film(h, to, site) -> None:
     for x in tops(h):
         FIRST.pop(x, None)
         if to is not None:
-            FIRST[x] = weakref.ref(h), to, place(holder(to)), site
+            FIRST[x] = weakref.ref(h), to, None, place(holder(to)), site
 
 
 def place(h) -> list:
@@ -69,16 +70,19 @@ def place(h) -> list:
 
 
 def from_the_start(h) -> tuple | None:
-    """`(what `h`, which draws, goes along with from the film's start, the line that says so)`."""
+    """`(what `h`, which draws, goes along with from the film's start, what draws that then, the line that says so)`. First asked
+    before the first play: what a play or a later line puts in a group is not in it then."""
     if (got := FIRST.get(h)) is None:
         return None
-    named, to, was, site = got
-    now = place(holder(to))
+    named, to, its, was, site = got
+    its = its or [x for x in to.get_family() if x.node is not None]
+    now = place(its[0])
     if len(now) != len(was) or any(None not in (a, b) and abs(a - b) > 1e-9 for a, b in zip(was, now)):
         raise AttachRefused(f"{h if named() is None else named()!r}.attach_to({to!r}) is written before the first play, and the second was moved, turned or sized "
                             "after that, before it too: the two go along from the film's start. Write that line once both stand "
                             "in their places", site)
-    return to, site
+    FIRST[h] = named, to, its, was, site
+    return to, its, site
 
 
 def attached(h, to) -> Attach:

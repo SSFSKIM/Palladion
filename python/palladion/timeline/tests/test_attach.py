@@ -316,3 +316,128 @@ def test_the_hand_follows_something_from_a_line(stage, pld_ir, tmp_path) -> None
     s.wait(.1)
     its, = middles(pld_ir, s, tmp_path, "cup")
     assert np.allclose(its[-1] - its[0], (0, 1))
+
+
+@pytest.fixture
+def beside():
+    """`cup` goes along with a label, which an `always` keeps beside `hand`; `hand` and `third` are in a layer."""
+    s, hand, cup = P.Scene(fps=10), triangle("hand", -2, 0), triangle("cup", -1, 1)
+    label, third = triangle("label", 0, 0).next_to(hand, RIGHT), triangle("third", -2, -1)
+    layer = P.Layer(hand, third)
+    s.add(layer, cup, label)
+    label.always.next_to(hand, RIGHT)
+    s.wait(.1)
+    cup.attach_to(label)
+    return s, hand, cup, label, layer
+
+
+def test_a_move_takes_what_goes_along_with_what_follows_once(beside, pld_ir, tmp_path) -> None:
+    s, hand, cup, _, layer = beside
+    s.play(P.VGroup(layer, cup).animate.shift(RIGHT), run_time=.2)
+    P.VGroup(hand, cup).shift(RIGHT)
+    s.wait(.1)
+    its, those = middles(pld_ir, s, tmp_path, "cup", "hand")
+    assert np.allclose(its[:, 0], [-.5, -.5, 0, 1.5, 1.5]) and np.allclose(its - those, its[0] - those[0])
+
+
+def test_a_turn_that_takes_it_two_ways_is_refused(beside) -> None:
+    s, hand, cup, _, layer = beside
+    s.play(P.VGroup(layer, cup).animate.rotate(1.), run_time=.2)
+    with pytest.raises(AttachRefused, match="and what .*'label'.*, with which it goes along, goes by, each by a way of its own"):
+        s.to_wire()
+
+
+def test_the_second_of_a_move_takes_it_along_as_that_turns(beside, pld_ir, tmp_path) -> None:
+    """The label, in the group that turns, goes beside the hand and turns there, and takes the cup along."""
+    s, hand, cup, label, layer = beside
+    s.play(P.VGroup(layer, cup, label).animate.rotate(1.), run_time=.2)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    (a, b), (c, d) = ([ev.points(x, k)[:, :2] for k in (0, len(ev.frames) - 1)] for x in ("label", "cup"))
+    turn, place = np.linalg.lstsq(np.c_[a, np.ones(len(a))], b, rcond=None)[0][:2], b[0]
+    assert np.allclose(turn, [[np.cos(1), np.sin(1)], [-np.sin(1), np.cos(1)]], atol=1e-4)
+    assert np.allclose(d, (c - a[0]) @ turn + place, atol=1e-4)
+
+
+def test_what_is_put_where_a_follower_is_as_what_that_follows_is_replaced(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    label, new = triangle("label", 0, 0).next_to(hand, RIGHT), triangle("new", 1, 1)
+    label.always.next_to(hand, RIGHT)
+    s.add(label)
+    s.wait(.1)
+    cup.move_to(label)
+    s.play(P.ReplacementTransform(hand, new), run_time=.2)
+    its, those = middles(pld_ir, s, tmp_path, "cup", "label")
+    assert np.allclose(its[1:], those[0]) and not np.allclose(those[-1], those[0])
+
+
+@pytest.mark.parametrize("joins", [False, True])
+def test_a_line_reads_what_a_layer_takes_along_while_that_moves(joins, pld_ir, tmp_path) -> None:
+    """Also where one has joined the layer, whose members a move of it moves then."""
+    s, layer, cup = P.Scene(fps=10), P.Layer(triangle("hand", -2, 0)), triangle("cup", -1, 1)
+    s.add(layer, cup)
+    s.wait(.1)
+    cup.attach_to(layer)
+    if joins:
+        layer.add(triangle("third", -2, -1))
+    s.play(layer.animate.scale(.5), cup.animate.shift(RIGHT), run_time=.2)
+    said = cup.get_center()[:2]
+    P.VGroup(layer, cup).shift(UP)
+    also = cup.get_center()[:2]
+    s.wait(.1)
+    its, = middles(pld_ir, s, tmp_path, "cup")
+    assert np.allclose(also, said + UP[:2]) and np.allclose(its[-1], also, atol=1e-5)
+
+
+def test_it_goes_along_from_the_start_with_a_group_that_changes_later(stage, pld_ir, tmp_path) -> None:
+    s, hand, cup = stage
+    group = P.VGroup(hand)
+    cup.attach_to(group)
+    s.wait(.1)
+    new = triangle("new", 0, 0)
+    s.play(P.ReplacementTransform(hand, new), run_time=.2)
+    group.add(triangle("third", 0, -1))
+    s.play(new.animate.shift(RIGHT), run_time=.2)
+    assert np.allclose(cup.get_center()[:2], [2.5, 1.3])
+    s.wait(.1)
+    its, = middles(pld_ir, s, tmp_path, "cup")
+    assert np.allclose(its[-1], [2.5, 1.3])
+
+
+@pytest.mark.parametrize("attached", [False, True])
+@pytest.mark.parametrize("lasts", [0, .2])
+def test_a_line_finds_a_follower_before_what_the_lines_after_it_do(attached, lasts, stage, pld_ir, tmp_path) -> None:
+    """The label follows the hand, whose place another takes: that one is moved at the same frame, or takes it then."""
+    s, hand, cup = stage
+    label, new = triangle("label", 0, 0).next_to(hand, RIGHT), triangle("new", 1, 1)
+    label.always.next_to(hand, RIGHT)
+    s.add(label)
+    s.wait(.1)
+    goes = P.Polygon.attach_to if attached else P.Polygon.move_to
+    if lasts:
+        s.play(P.ReplacementTransform(hand, new), run_time=lasts)
+        goes(cup, label)
+        new.shift(RIGHT)
+    else:
+        goes(cup, label)
+        s.play(P.ReplacementTransform(hand, new), run_time=0)
+    s.wait(.1)
+    its, those = middles(pld_ir, s, tmp_path, "cup", "label")
+    then = those[-1] - (1, 0) if lasts else those[0]  # where the label was at the line
+    assert not np.allclose(those[-1], then) and np.allclose(its[-1], its[0] + those[-1] - then if attached else then)
+
+
+def test_a_line_does_not_say_where_it_is_once_what_the_other_follows_moves(stage) -> None:
+    """The label follows the hand, whose place another takes; so does the other's cup, and where that is is known until then."""
+    s, hand, cup = stage
+    label, new, other = triangle("label", 0, 0).next_to(hand, RIGHT), triangle("new", 1, 1), triangle("other", 0, -1)
+    label.always.next_to(hand, RIGHT)
+    s.add(label)
+    s.play(P.ReplacementTransform(hand, new), run_time=.2)
+    cup.attach_to(label)
+    s.add(other)
+    s.play(P.ReplacementTransform(cup, other), run_time=.2)
+    assert np.allclose(other.get_center()[:2], [.5, -.7])
+    s.play(new.animate.shift(RIGHT), run_time=.2)
+    with pytest.raises(DiagnosticError, match="to a place that is not known here"):
+        other.get_center()

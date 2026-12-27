@@ -347,15 +347,15 @@ class Members:
     def others(self, place: Place, when, gone: bool = False) -> list:
         """What had `place`, or one that it came from, until one before that was back, or what stands for it; where that is
         there still (`gone`: or not)."""
-        out, stack = {}, [place]
+        out, stack = {}, [(place, False)]
         while stack:
-            p = stack.pop()
-            stack += p.was
+            p, had = stack.pop()
+            stack += [(w, had) for w in p.was]
             if p.beside is not None:
-                stack.append(p.beside)
-                with contextlib.suppress(WhichOne):  # with others it became one: that is none of these
-                    if (x := self.name(p.beside.h, when)) is not place.h and (gone or when.there(x) and not when.leaves(x)):
-                        out[id(x)] = x
+                stack.append((p.beside, True))
+            with contextlib.suppress(WhichOne):  # with others it became one: that is none of these
+                if had and (x := self.name(p.h, when)) is not place.h and (gone or when.there(x) and not when.leaves(x)):
+                    out[id(x)] = x
         return list(out.values())
 
     def replaced(self, h, when) -> list | None:
@@ -407,13 +407,18 @@ class Members:
             return group and id(target) not in now.over and any(
                 id(target) in self._family(p.h, when, k) for p in places if all(p is not q for q in but))
 
+        for p in places:  # what had the place beside one that is back, and gives it to that one now
+            while p.beside is not None and (c := now.over.get(id(p.beside.h))) is not None and c.over.get(id(p.beside.h)) is p.h:
+                q = Place(p.h, p.was, p.by, p.beside.beside, p.given)
+                places = [q if x is p else x for x in places]
+                p = q
         for p in places:
             # what a name meant may be gone, and the object itself go over to something else
             change, went = next(((c, h) for h in ([p.h] if group else p.ever()) if (c := now.over.get(id(h))) is not None),
                                 (None, p.h))
             if p.given is not None or change is None or (target := change.over.get(id(went))) is None or has(target, [p]):
                 continue
-            its = self._back(p, target) or (Place(target, (p,), change),)
+            its = self._home(p, target) or (Place(target, (p,), change),)
             places = [x for q in places for x in (its if q is p else (q,))]
         for change in now.changes:
             for went, those, target in change.several:
@@ -425,19 +430,19 @@ class Members:
                     places = [one if p is its[0] else p for p in places if p is its[0] or all(p is not q for q in its)]
                 else:
                     lacks = [*lacks, ([p.h for p in its], target, change)]
-        for p in places:
-            while _back(p, now.came) is not None and (back := _back(p, frozenset().union(*(
-                    c.came for c in now.changes if c is not p.by)))) is not None and not any(
-                    id(q.h) in self._family(o.h, when, k) for q in back for o in places if o is not p):
-                its = [Place(q.h, q.was, q.by, p) for q in back]  # and of several that are back, the one that was there first
+        for p in (stack := list(places)):  # of several that are back in one place, the one that was there first
+            if all(p is not q for q in places) or _back(p, now.came) is None:
+                continue
+            others = {i for o in places if o is not p for i in self._family(o.h, when, k)}
+            came = {i for c in now.changes if c is not p.by for i in c.came} - others
+            if (back := _back(p, came)) is not None and others.isdisjoint(id(q.h) for q in back):
+                its = [Place(q.h, q.was, q.by, p) for q in back]
                 places = [x for q in places for x in (its if q is p else [q])]
-                if len(its) > 1:
-                    break
-                p = its[0]
+                stack += places  # what stood in the way of one may do so no more
         return places, [x for x in lacks if all(id(h) not in now.came for h in x[0])]
 
     @staticmethod
-    def _back(place: Place, target) -> tuple:
+    def _home(place: Place, target) -> tuple:
         """The place or places that `place` took over by which `target` stood there before: there and back again. What had
         one of these until another before it was back is beside them still."""
         beside, those = place.beside, {id(target)}

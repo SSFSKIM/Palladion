@@ -65,7 +65,7 @@ class Along:
 
     def writes(self, writes: set) -> set:
         """`writes`, the ids of what a leaf writes, with those of what goes along with it."""
-        out = set(writes)
+        out = self._whole(writes, [to for _, to in self.goes])
         while more := {id(x) for what, to in self.goes if self._chain(to) & out for x in reachable(what)} - out:
             out |= more
         return out
@@ -160,11 +160,16 @@ class Along:
             v for n in _above(self.state.state(by).node) if hasattr(n, "translation") for prop in PLACING
             for v in _components(n.base(prop)) if is_expr(v)]
         its, by_time = led.reads(exprs)
-        return by_time or not moved.isdisjoint(its) or bool(its) and bool(self.state.updated or self.state._updater_seen)
+        facts, now = self.state.facts, {}
+        for m in (m for moment in facts.members.moments for c in moment.changes for s, _ in c.went for m in reachable([s])):
+            if m.node is not None and id(m.node) in its:  # what has taken the place of one that is read
+                now |= {id(x.node): x for x in reachable([facts.members.name(m, facts)]) if x.node is not None}
+        return by_time or not moved.isdisjoint(its.keys() | now.keys()) or bool(its) and bool(self.state.updated or self.state._updater_seen)
 
     def after(self, unit: list) -> None:
         """Has what goes along with something that `unit` moved stand where that took it."""
-        moved = [{i for x in reachable(self.state._may_touch(leaf)) for i in (id(x), id(self.state.made_for(x)))} for leaf in unit]
+        moved = [self._whole({i for x in reachable(self.state._may_touch(leaf)) for i in (id(x), id(self.state.made_for(x)))},
+                             [h.to for h in self.all]) for leaf in unit]
         took = [set(ids) for ids in moved]  # and what went along with that
         self.state._answers.clear()
         self.state._standing.clear()
@@ -296,6 +301,17 @@ class Along:
         while h is not None:
             out.add(id(h))
             h = self._in(h)
+        return out
+
+    def _whole(self, ids: set, its: list) -> set:
+        """`ids` with those of the layers among `its` and what draws them whose members have changed and are all among `ids`: who
+        moves all of them moves the layer."""
+        out, members = set(ids), self.state.facts.members
+        for h in its:
+            while h is not None:
+                if h._owns_members() and members.touches(h) and (acts := members.acts(h, self.state.facts)) and all(id(x) in out for x in acts):
+                    out.add(id(h))
+                h = self._in(h)
         return out
 
     def _in(self, h):

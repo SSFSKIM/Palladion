@@ -247,3 +247,31 @@ def test_a_move_takes_its_subject_off_the_value_that_places_it(given, pld_ir, tm
     for frame in range(len(ev.frames)):
         pts, p = ev.points("x", frame), min(frame / 4, 1.)
         np.testing.assert_allclose((pts.min(0) + pts.max(0)) / 2, (p, 2 * p, 0), atol=1e-6)
+
+
+def test_a_dot_that_goes_round_a_circle_and_then_round_nothing(pld_ir, tmp_path) -> None:
+    """Where the dot is on every frame, by numbers: the circle is there before the dot goes round it, and the dot is taken round a
+    point after that."""
+    import numpy as np
+
+    import palladion as P
+
+    s = P.Scene(fps=30)
+    circle, dot = P.Circle(radius=1, key="circle"), P.Dot(key="dot", z_index=1)
+    s.add(P.Line((3, 0, 0), (5, 0, 0)), dot)
+    s.play(P.GrowFromCenter(circle))
+    s.play(dot.animate.move_to(circle.get_right()))
+    s.play(P.MoveAlongPath(dot, circle, run_time=2, rate_func=P.linear))
+    s.play(P.Rotating(dot, about_point=(2, 0, 0), run_time=1.5))
+    s.wait(1)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+
+    def at(f) -> tuple:
+        if f < 60:
+            return P.smooth(max(f - 30, 0) / 30), 0.
+        turn = 2 * np.pi * (f - 60) / 60 if f < 120 else 2 * np.pi * min((f - 120) / 45, 1.)
+        return (np.cos(turn), np.sin(turn)) if f < 120 else (2 - np.cos(turn), -np.sin(turn))
+
+    for f in range(len(ev.frames)):
+        points = ev.points("dot", f)[:, :2]
+        assert np.allclose((points.min(0) + points.max(0)) / 2, at(f), atol=2e-3), f

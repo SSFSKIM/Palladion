@@ -224,8 +224,9 @@ class Followers:
         self.members._refuse_part(h, lacks, when)
         for m in members_now(h):
             p = next((p for p in places if any(x is m for x in p.ever())), None)
-            other = None if p is None else p.beside.h if p.beside is not None and self._both(p, when) else next(iter(
-                self.members.others(p, self.compiler.lens.moment(when.change.item))), None)
+            at = self.compiler.lens.moment(when.change.item)
+            other = None if p is None else p.beside.h if p.beside is not None and self._both(p, when) else next((
+                x for x in self.members.others(p, when) if at.there(x) and not at.leaves(x)), None)
             if other is not None:
                 raise FollowRefused(
                     f"{when.node.key or when.node.type_name} follows {which(h)}, which held {which(p.h)} until {which(other)} took "
@@ -314,12 +315,14 @@ class Followers:
             t = Tracker(label="follows")
             t.site = item.site
             iv = c.lens.interval(item)
-            if self._glides(item):
-                t.value = (0.0, 0.0)
-                t.tween("value", start=(0.0, 0.0), to=(1.0, 0.0), during=iv, rate=item.rate_func, site=item.site)
+            if c.lens.late(item) or isinstance(item, FadeTransform):
+                c.write_ranks(t, 0.0, [(_Event(0.0, iv, "end", item, 0), 1.0)], prop="value")
             else:
-                edge = "end" if c.lens.late(item) or isinstance(item, FadeTransform) else "start"
-                c.write_ranks(t, 0.0, [(_Event(0.0, iv, edge, item, 0), 1.0)], prop="value")
+                # Over all of its time, as what comes is drawn over: what another takes of a read where this begins, `x.move_to(w)`
+                # directly before it, finds what was there before both.
+                t.value = (0.0, 0.0)
+                t.tween("value", start=(0.0 if self._glides(item) else 1.0, 0.0), to=(1.0, 0.0), during=iv, rate=item.rate_func,
+                        site=item.site)
             c.presence_trackers.append(t)
             got = self._shares[id(item)] = t.read("value", 0)
         return got

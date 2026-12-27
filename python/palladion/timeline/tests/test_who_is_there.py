@@ -466,3 +466,25 @@ def test_one_that_went_round_and_is_home_is_the_groups(x) -> None:
         x.s.play(R(getattr(x, p), getattr(x, q)))
     x.s.play(IN(x.b))
     assert list(g) == [x.a]
+
+
+def test_what_gave_the_place_back_does_not_have_it_any_more(x) -> None:
+    g = P.VGroup(x.a)
+    x.s.add(g)
+    x.s.play(R(x.a, x.b))
+    x.s.play(IN(x.a))
+    x.s.play(R(x.b, x.a))
+    x.s.play(IN(x.b))
+    assert list(g) == [x.a]
+
+
+def test_a_group_whose_two_come_again_at_once_has_both(x, pld_ir) -> None:
+    g = P.VGroup(x.a, x.b)
+    x.s.add(g)
+    x.s.play(R(x.a, x.b), R(x.b, x.c))
+    x.s.play(OUT(g))
+    x.s.play(IN(x.b), IN(x.a))
+    assert list(g) == [x.a, x.b]
+    x.s.play(OUT(g))
+    x.s.wait(.1)
+    assert last(pld_ir, x.s) == ""
