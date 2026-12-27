@@ -21,7 +21,6 @@ from palladion.core.nodes import SurfaceMap
 from palladion.core.tables import Copies, Lines, Table
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import cos, sin
-from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import srgb_to_linear
 
