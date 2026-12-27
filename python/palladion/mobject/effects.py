@@ -508,13 +508,25 @@ def _together(src, up, nodes: list) -> Group:
 def _upright(src, pictures: list) -> None:
     """Has the `pictures` of `src`, which leans, be of a group that holds it alone and stands where it does: a blur is as wide as
     it says along the two axes of what it is of, and round only where these are square."""
+    from palladion.expr import Op
+
+    from palladion.timeline.view import replace_reads
+
+    def leaf(e):
+        if e.op == Op.Read and e.owner.channel == "world" and e.owner.node is src and e.owner.frame is None:
+            return group.read_world(e.owner.component, captured=e.owner.captured)
+        return None
+
     up, group = src.parent, Group(type_name="Upright")
     group.site, group.parent, group.group_part = src.site, up, src.group_part
     up.children[next(i for i, c in enumerate(up.children) if c is src)] = group
     group.children[:], src.parent, src.group_part = [src], group, fb.Part.Content
     for p in pictures:
         p.source = group
-        p.blur_sigma = tuple(v * measure(src, k) for k, v in enumerate(p.base("blur_sigma")))
+        if vars(p).get("by_the_scene"):  # it goes by where that lies in the scene
+            replace_reads(p, leaf)
+        else:
+            p.blur_sigma = tuple(v * measure(src, k) for k, v in enumerate(p.base("blur_sigma")))
 
 
 def measure(src, k: int):
