@@ -574,6 +574,28 @@ float lampOpens(uint probes, Lamp l, uint lamp, uint part, Met m, Scattering s, 
     return open / float(n);
 }
 
+// What the lamps send on by a matte thing, of one of them, drawn by how much it would give.
+float3 lampsBy(Met m, uint draw, uint moment, inout Numbers u) {
+    const uint2 mine = g.frame->lights != 0u ? lampsThatLight(words() + g.frame->lights, draw) : uint2(~0u);
+    const Lobe lobe = lobeOf(m.s);
+    const float of = u.next().x;
+    float sum = 0.0;
+    uint which = ~0u;
+    float3 kept = 0.0;
+    for (uint k = 0u; k < g.frame->lamps; ++k) {
+        if (!hasLamp(mine, k)) continue;
+        const LampLight one = lampLight<kLitLamps>(m.s, lobe, lamps()[k]);
+        if (one.cosine <= 0.0) continue;
+        const float3 all = one.diffusePart();
+        const float weighs = dot(all, float3(1));
+        if (weighs <= 0.0) continue;
+        sum += weighs;
+        if (frac(of + float(k) * .618034) * sum < weighs) which = k, kept = all / weighs;
+    }
+    if (which == ~0u) return 0.0;
+    const uint cast = castsBy(which);
+    return kept * sum * (cast == 0u ? 1.0 : lampOpen(lamps()[which], which, cast - 1u, m, m.s, 1.0, u, moment));
+}
 // What comes to a matte place along one of its ways, by its numbers `a`, which `step` others came before.
 float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
     const GlintLight c = *(GlintLight*)sky();
@@ -591,6 +613,8 @@ float3 lightsAbout(Met m, float2 a, uint step, uint moment, inout Numbers u) {
         const Met next = metAt(met, at, along, met.far * .3);
         const float3 of = min(next.s.diffuse + next.s.f0, 1.0);
         const float left = 1.0 - past, stays = left * max(of.r, max(of.g, of.b));
+        // Of itself, and by its lamps: what is measured says that of what stands further off alone.
+        if (left > 0.0) comes += sends * left * (next.s.emitted * thrown(met.draw, 1.0) + lampsBy(next, met.draw, moment, u));
         if (u.next().x >= stays) break;
         sends *= of * (left / stays);
         const float2 b = u.next();
