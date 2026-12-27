@@ -1211,12 +1211,8 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
     s.error = "clouds are not drawn yet by what draws this view";
     return s;
   }
-  if (apple && has_lines(*f.source)) {
-    s.error = "lines in space are drawn by Vulkan alone as yet";
-    return s;
-  }
   if (air && !airy) {
-    s.error = "light and mist in the air are not drawn yet by what draws this view";
+    s.error = has_lines(*f.source) ? "lines in space are not drawn by what draws this view" : "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
   if (!shaded && f.source->scene3 && has_layers(*f.source->scene3)) {
