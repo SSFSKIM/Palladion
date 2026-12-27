@@ -1177,7 +1177,7 @@ void AirShutter::put(U own, U look, U bodies, std::span<std::byte> to, const Air
       if (there && last.lo[0] <= last.hi[0])
         for (int c = 0; c < 2; ++c) both.lo[c] = std::min(last.lo[c], now.lo[c]), both.hi[c] = std::max(last.hi[c], now.hi[c]);
       Sight unmoved = eye;
-      unmoved.moved = {};
+      unmoved.moved[0] = unmoved.moved[1] = 0;
       mark(bits, words, across, U(walked + i), there ? tiles_of(both, unmoved, p) : Tiles{});
       last = now;
     }
