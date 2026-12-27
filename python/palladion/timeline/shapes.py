@@ -1608,7 +1608,7 @@ class Shapes:
                     across = (-y, x, 0.0) if frame is None else _solve(frame[0], (-y, x, 0.0))
                 if follows:
                     along, across = (v and tuple(0.0 if f else x for f, x in zip(follows, v, strict=True)) for v in (along, across))
-            if follows and (apart is None or len(shape.nodes) > 1):
+            if follows and (apart is None or len(shape.nodes) > 1) and not getattr(item, "_of_itself", False):
                 self._rest_on(shape, node, follows)
 
             def value(p, cur, along=along, across=across, stood=stood):

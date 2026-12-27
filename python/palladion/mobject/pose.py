@@ -552,8 +552,10 @@ def _own_now(state, m) -> Own | None:
     if is_live(*(v for p in PLACING for v in at[p])):
         return None
     (S, b), own = _affine(at), drawn and drawn.own[id(m.node)]
-    if drawn is None or own is None:
-        return None if drawn is not None else Own(S, b)
+    if drawn is None:
+        return Own(S, b)
+    if own is None or is_live(*(v for p in PLACING for v in drawn.at[0][p])):
+        return None
     T, c = _affine(drawn.at[0])
     L = S @ np.linalg.inv(T)
     return Own(L @ own.linear, L @ (own.place - c) + b, tuple((L @ A, by) for A, by in own.ways))

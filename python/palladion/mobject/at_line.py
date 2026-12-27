@@ -428,7 +428,7 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
         new = of[id(one)]
         new._submobjects = [m for m in new._submobjects if id(m) in ours]
         items.append(item := Transform(one, new, run_time=0))
-        item._comes_out_as = [(real, of[id(real)]) for real in _family(one)]
+        item._comes_out_as, item._of_itself = [(real, of[id(real)]) for real in _family(one)], True
     item = Parallel(*items) if len(items) > 1 else items[0] if items else None
     if painted:  # by one item, which paints the whole of `h`
         painted = h.animate(run_time=0)._paint_each([real for real, *_ in painted], [_look(*x) for x in painted])

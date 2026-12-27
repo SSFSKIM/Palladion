@@ -471,3 +471,68 @@ def test_what_fills_an_empty_part_lies_where_that_does(name, release, tmp_path, 
     s.rest()
     names = {tuple(look): n for look, n in zip(_looks(_run(s.scene, tmp_path / "alone", pld_ir), 0), "RBGW", strict=True)}
     assert "".join(names[tuple(x)] for x in _looks(ev, 3)) == want
+
+
+def _valued(seed: int):
+    """A history whose ends, and what holds them, follow values that go on while the shapes change and after."""
+    def make(s):
+        r = random.Random(seed)
+        values = [P.ValueTracker(r.uniform(.5, 1.5)) for _ in range(3)]
+
+        def follow(x):
+            v = r.choice(values).value
+            r.choice([lambda: x.always.set_x(v), lambda: x.always.set_y(v - 1), lambda: x.always.move_to((v, 1 - v, 0)),
+                      lambda: x.always.set_width(v), lambda: x.always.set_opacity(v / 2), lambda: x.always.shift(v * UP),
+                      lambda: x.always.scale(v), lambda: x.set_fill(opacity=v / 2)])()
+            return x
+
+        def leaf():
+            x = r.choice([lambda: sq(r.uniform(.4, 1.2)), lambda: ci(r.uniform(.2, .6))])()
+            return x.set_color(r.choice([P.RED, P.GREEN, P.BLUE])).shift((r.uniform(-2, 2), r.uniform(-1.5, 1.5), 0))
+
+        def thing(chance, group):
+            x = P.VGroup(*(leaf() for _ in range(r.randint(1, 3)))) if group else leaf()
+            if r.random() < chance:
+                follow(x[r.randrange(len(x))] if group and r.random() < .5 else x)
+            return x
+
+        a = thing(.8, group := r.random() < .6)
+        held = r.choice([None, None, P.Layer, P.VGroup])
+        g = a if held is None else held(sq(.3).shift(3 * RIGHT), a)
+        if held is P.Layer:
+            g.scale(r.choice([1, .5])).rotate(r.choice([0, .4]))
+        if held and r.random() < .5:
+            follow(g)
+        s.scene.add(g)
+
+        def move():
+            s.play(*(v.animate.set_value(r.uniform(.5, 1.5)) for v in r.sample(values, r.randint(1, 2))))
+
+        for _ in range(r.randint(1, 3)):
+            b = thing(.4, group if r.random() < .7 else not group)
+            s.scene.add(b)
+            s.rest()
+            x = a[r.randrange(len(a))] if group and r.random() < .25 else a
+            s.to(x, b, *([r.choice(values).animate.set_value(1.)] if r.random() < .15 else ()), **({"lag_ratio": .3} if r.random() < .2 else {}))
+            s.scene.remove(b)
+            for _ in range(r.randint(0, 2)):
+                if r.random() < .5:
+                    move()
+                elif r.random() < .5:
+                    a.shift(LEFT)
+                    s.rest()
+                else:
+                    s.play(a.animate.scale(.8))
+        return (a, *a) if group else (a,)
+
+    return make
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_random_histories_that_go_by_values(seed, tmp_path, pld_ir):
+    try:
+        n = len(_valued(seed)(Film()))
+    except REFUSED:
+        pytest.skip("a line of it is refused by name")
+    for k in range(min(n, 3)):
+        _asked(tmp_path, pld_ir, _valued(seed), k)
