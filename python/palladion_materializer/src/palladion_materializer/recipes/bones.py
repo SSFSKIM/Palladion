@@ -574,7 +574,8 @@ def _hung_on(tree: Tree, trunk: list[int], tips: list[int], feet: list[list[int]
     legs = {b for f in feet for e in f for b in tree.up(e)}
     top = max(P[trunk[-1], 2], P[trunk[-2], 2])
     for (_, sign), tip in zip(SIDES, tips):
-        way = [b for b in tree.up(tip) if b not in trunk][::-1]
+        up = tree.up(tip)
+        way = up[: next(k for k, b in enumerate(up) if b in trunk)][::-1]  # the root may lie behind the trunk
         near = 0.4 * sign * (P[way[1], 0] - middle) if len(way) > 1 else 0
         for b, p in enumerate(tree.parents):
             if near > 0 and p in trunk and b not in trunk and b not in legs and b != way[0] and P[b, 2] < top:

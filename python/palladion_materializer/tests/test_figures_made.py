@@ -437,12 +437,12 @@ def posed(path, card, said):
 
 
 @pytest.mark.parametrize("body", WINGED)
-@pytest.mark.parametrize("seed, turned", [(0, 0), (1, -40)])
-def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(tmp_path, body, seed, turned):
+@pytest.mark.parametrize("seed, turned, root", [(0, 0, None), (1, -40, None), (2, -40, "tail 1")])
+def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(tmp_path, body, seed, turned, root):
     b = held_out(body)
     c, s = np.cos(np.radians(turned)), np.sin(np.radians(turned))
     b.moved(lambda p: (c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]))
-    done = run(tmp_path, rig(body, seed, stray=False, of=b), body, extent=list(WINGED[body]), wings=2, parameters={"wings": 2, "faced": True, "level": "none", "turned": str(turned)})
+    done = run(tmp_path, rig(body, seed, stray=False, of=b, root=root), body, extent=list(WINGED[body]), wings=2, parameters={"wings": 2, "faced": True, "level": "none", "turned": str(turned)})
     path, card = tmp_path / "out" / done["main"], tomllib.loads((tmp_path / "out" / "card.toml").read_text())
     at = places(path)
     assert {f"{s} wing {k}" for s in ("left", "right") for k in range(1, 6)} <= set(at) and at["left wing 5"][0] > at["left wing 2"][0] > 0
@@ -451,7 +451,10 @@ def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(
     trunk = np.abs(points[wing < 0.1][:, 0]).max()
     assert np.ptp(points[:, 2]) == pytest.approx(high, rel=0.03)  # it is as high as was said with its wings shut
     assert np.abs(points[:, 0]).max() < 1.5 * trunk < 0.35 * span
+    assert points[wing > 0.9][:, 2].max() < at["left wing 2"][2] + 0.12 * high  # on the flank, not up behind the back
+    rump = points[(wing == 0) & (points[:, 1] > at["hips"][1])]
     points, wing = posed(path, card, {"wings open": 1})
+    assert np.array_equal(rump, points[(wing == 0) & (points[:, 1] > at["hips"][1])]) and len(rump) > 20  # its tail stays where it is
     assert np.ptp(points[:, 0]) > 0.8 * span and np.ptp(points[wing > 0.9][:, 2]) < 0.12 * span
     up, down = (posed(path, card, {"wings open": 1, "flaps": v})[0][wing > 0.9][:, 2] for v in (1, -1))
     assert up.max() > points[wing > 0.9][:, 2].max() + 0.1 * span and down.min() < points[wing > 0.9][:, 2].min() - 0.1 * span

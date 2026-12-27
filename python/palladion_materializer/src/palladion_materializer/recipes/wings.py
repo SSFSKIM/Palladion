@@ -124,9 +124,8 @@ def laid(its: Named, points: np.ndarray, faces: np.ndarray, tall: float) -> Laid
     keep = [i for i in range(len(names)) if i not in {*wing["left"], *wing["right"]}]
     out = Named([names[i] for i in keep], [], its.places[keep], its.weights[:, keep])
     out.parents = [out.names.index(names[its.parents[i]]) if its.parents[i] >= 0 else -1 for i in keep]
-    trunk = its.weights[:, _trunk(names)].sum(1)
-    body, cell = points[trunk > 0.5], 0.03 * tall
-    wide = _wide(points[trunk > 0.9], cell)
+    trunk, cell = _trunk(its, points), 0.03 * tall
+    body, wide = points[trunk > 0.5], _wide(points[trunk > 0.9], cell)
     for side, sign in SIDES:
         much = its.weights[:, wing[side]].sum(1)
         on = np.flatnonzero(much > 0.5)
@@ -174,8 +173,15 @@ def laid(its: Named, points: np.ndarray, faces: np.ndarray, tall: float) -> Laid
     return Laid(out, points, turns, folded(out, points))
 
 
-def _trunk(names: Sequence[str]) -> list[int]:
-    return [i for i, n in enumerate(names) if n == "hips" or n.startswith("spine")]
+def _trunk(its: Named, points: np.ndarray) -> np.ndarray:
+    """How much each point is of the trunk. A rigger gives the breast to the neck and the flanks to the legs, so theirs is what is no higher than the shoulders."""
+    names, hips = its.names, its.places[its.names.index("hips")]
+    shoulder = np.mean([its.places[names.index(f"{s} wing 1")] for s, _ in SIDES], 0)
+    low = points[:, 2] < shoulder[2] + 0.1 * np.ptp(points[:, 2])
+    near = np.linalg.norm(points - hips, axis=1) < 0.5 * np.ptp(points[:, 2])
+    much = lambda *of: its.weights[:, [i for i, n in enumerate(names) if n.startswith(of)]].sum(1)  # noqa: E731
+    return much("hips", "spine") + much("neck") * low + much("tail") * near + much(*(f"{s}{f} leg 1" for s, _ in SIDES for f in ("", " front", " hind"))) * near
+
 
 
 def _fan(local: np.ndarray, wrist: np.ndarray, tip: np.ndarray) -> tuple[np.ndarray, float]:
@@ -195,12 +201,16 @@ def folded(its: Named, points: np.ndarray) -> dict[str, float]:
     """How far a wing is turned, pushed together and shortened so that it lies on the flank; the same for both sides."""
     names, best = its.names, []
     at = dict(zip(names, its.places))
-    body = points[its.weights[:, _trunk(names)].sum(1) > 0.6]
-    # Which way its trunk goes: its longest, between head and tail.
-    q = body[:, 1:] - body[:, 1:].mean(0)
-    axis = np.linalg.svd(q, full_matrices=False)[2][0]
-    axis = axis if axis[0] > 0 else -axis
-    long = float(np.ptp(q @ axis))
+    body = points[_trunk(its, points) > 0.6]
+    # Which way its trunk goes: from the shoulders to its rump or to where its tail begins, whichever is further.
+    legs = its.weights[:, [i for i, n in enumerate(names) if " leg " in n]].sum(1)
+    back = points[(_trunk(its, points) > 0.6) & (legs < 0.3)][:, 1:] - np.mean([at[f"{s} wing 2"] for s, _ in SIDES], 0)[1:]
+    far = np.linalg.norm(back, axis=1) * (back[:, 0] > 0)
+    axis = unit(back[far >= np.quantile(far, 0.98)].mean(0))
+    # Its wrist lies below the shoulder, on the breast: from there the fan goes up a little to end at the tail.
+    down = min(0.3 * float(np.ptp(body[:, 1:] @ (-axis[1], axis[0]))) / float(far.max()), 0.5)
+    axis = np.array([np.cos(a := np.clip(np.arctan2(axis[1], axis[0]) + np.arcsin(down), -1.4, 0.0)), np.sin(a)])
+    long = float(np.ptp(body[:, 1:] @ axis))
     cell = 0.04 * long
     for side, sign in SIDES:
         mine = [names.index(f"{side} wing {k}") for k in range(1, 6)]
@@ -213,7 +223,7 @@ def folded(its: Named, points: np.ndarray) -> dict[str, float]:
         wide = _wide(flank, cell)
         arm = abs(wrist[0] - root[0])
         fan = float(np.abs(p[:, 0]).max()) - arm
-        sweep = np.radians(78) - float(np.arctan2(fingers[1] - wrist[1], abs(fingers[0] - wrist[0])))
+        sweep = np.radians(88) - float(np.arctan2(fingers[1] - wrist[1], abs(fingers[0] - wrist[0])))
         squeeze = min(0.62 * float(np.ptp(flank[:, 2])), 0.8 * arm) / (1.15 * arm)
         rest = max(float(flank[:, 1].max()), 0.4 * long)  # from the shoulder to the trunk's end
         short = min(1.0, 1.25 * rest / max(float(np.quantile(p[:, 1], 0.98)), 0.95 * fan))
@@ -225,7 +235,7 @@ def folded(its: Named, points: np.ndarray) -> dict[str, float]:
                 off = sign * (pose[:, 0] + root[0]) - has
                 ok = np.isfinite(off)
                 if ok.sum() >= 20:
-                    cost = float(np.mean(np.where(off[ok] < 0, -1.6 * off[ok], off[ok]))) / long + 0.15 * float(1 - ok.mean()) + 0.01 * abs(yaw)
+                    cost = float(np.mean(np.where(off[ok] < 0, -1.6 * off[ok], off[ok]))) / long + 0.15 * float(1 - ok.mean()) + 0.05 * abs(yaw)
                     found = min(found, (cost, roll, yaw))
         best.append((*found[1:], squeeze, short, sweep))
     return dict(zip(("slope", "roll", "yaw", "squeeze", "short", "sweep"), map(float, (np.arctan2(-axis[1], axis[0]), *np.mean(best, 0)))))
