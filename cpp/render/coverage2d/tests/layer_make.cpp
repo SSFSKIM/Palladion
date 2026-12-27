@@ -224,13 +224,15 @@ struct Off {
 void compare(const std::vector<uint32_t>& words, const LayerPlace& at, const Cells& cells, Off& off, std::array<uint64_t, 5>& kinds, uint64_t& used, uint64_t& opaque) {
   int shown = 0;
   std::fprintf(stderr, "%u x %u tiles at %d %d, %u x %u drawn\n", at.across, at.down, at.x, at.y, at.drawn_across, at.drawn_down);
-  for (uint32_t t = 0; t < at.tiles(); t += shown ? 997 : 1) {
+  for (uint32_t t = 0; t < at.tiles(); ++t) {
     const uint32_t w = words.at(t), kind = w & 7, *v = words.data() + (w >> 4);
     if (kind > LAYER_PAIRS || (kind && (w >> 4) < at.first())) throw std::runtime_error("a tile's word says nothing known");
     ++kinds.at(kind), opaque += (w & LAYER_OPAQUE) != 0;
+    if (kind == LAYER_PAIRS && (w >> 4) + LAYER_PAIRS_WORDS > words.size()) throw std::runtime_error("a tile past the layer's end");
     const uint32_t takes = layer_tile_words(w, v);
     if ((w >> 4) + takes > words.size()) throw std::runtime_error("a tile past the layer's end");
     used += takes;
+    if (shown && t % 997) continue;  // enough is said of it
     const auto wide = [](const uint32_t* p, int i) { return float(p[i / 2] >> (16 * (i & 1)) & 0xffff); };
     for (int y = -LAYER_BORDER; y < LAYER_TILE + LAYER_BORDER; ++y)
       for (int x = -LAYER_BORDER; x < LAYER_TILE + LAYER_BORDER; ++x) {
