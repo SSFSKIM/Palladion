@@ -168,7 +168,7 @@ std::vector<Count> list_counts(const TileLists& l) {
           {kComplexTiles, complex, std::min(complex, 1u)},
           {kComplexEntries, x.batch_entries, x.worst.batch_entries},
           {kComplexMasks, x.payload, x.worst.payload},
-          {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true},
+          {kComplexDepth, x.worst.entries, x.worst.entries, true},
           {kLevelEntries, l.level_entries, l.most_level_entries}};
 }
 
@@ -211,7 +211,8 @@ ListAxis list_axis(const TileLists& l, uint64_t base, bool ids = false) {
 class ListTotals {
  public:
   explicit ListTotals(size_t edged = 0, size_t complex = 0) {
-    for (size_t k = 0; k < 6; ++k) of_[k].reserve(k < 3 ? edged : complex);
+    for (const size_t k : {0, 1, 2}) of_[k].reserve(edged);
+    for (const size_t k : {3, 4, 5, 7}) of_[k].reserve(complex);
   }
   // The first unit behind these lists.
   uint64_t add(const TileLists& l, const CpuStep& step, uint64_t base) {
@@ -223,19 +224,20 @@ class ListTotals {
         const uint64_t unit = x.at + k, entries = x.complex ? w.batch_entries : w.entries;
         const size_t first = x.complex ? 3 : 0;
         put(first, unit, 1), put(first + 1, unit, entries), put(first + 2, unit, w.payload);
+        if (x.complex) put(7, unit, w.entries);
         if (x.levels) put(6, unit, std::max<uint32_t>(step.counts()[tile].levels, kFewLevels) * entries);
       }
     return axis.end;
   }
-  // A dispatch waits for the longest of its tiles' trips, which are its entries: the depths read the entries' totals.
+  // A dispatch waits for the longest walk of a lane, over a tile's entries once: each batch of its complex pixels has a
+  // group of its own. An edged tile's work is that walk, so its depth reads the entries' totals.
   void give(std::vector<Count>& counts) {
     for (size_t k = 0; k < of_.size(); ++k) of(counts, kNames[k]).prefix = std::make_shared<const std::vector<Count::Upto>>(std::move(of_[k]));
     of(counts, kEdgedDepth).prefix = of(counts, kEdgedEntries).prefix;
-    of(counts, kComplexDepth).prefix = of(counts, kComplexEntries).prefix;
   }
 
  private:
-  static constexpr std::array kNames{kEdgedTiles, kEdgedEntries, kEdgedPayload, kComplexTiles, kComplexEntries, kComplexMasks, kLevelEntries};
+  static constexpr std::array kNames{kEdgedTiles, kEdgedEntries, kEdgedPayload, kComplexTiles, kComplexEntries, kComplexMasks, kLevelEntries, kComplexDepth};
   static Count& of(std::vector<Count>& counts, std::string_view name) { return *std::ranges::find(counts, name, &Count::name); }
   void put(size_t k, uint64_t unit, uint64_t work) {
     if (work) of_[k].push_back({unit + 1, (of_[k].empty() ? 0 : of_[k].back().total) + work});

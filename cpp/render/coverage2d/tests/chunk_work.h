@@ -41,7 +41,7 @@ inline AxisWork axis_work(std::span<const StepData* const> drawn) {
           const uint64_t trips = complex ? uint64_t((c.complex + 31u) / 32) * c.entries : c.entries;
           out.of[complex ? kComplexTiles : kEdgedTiles][at] = 1;
           out.of[complex ? kComplexEntries : kEdgedEntries][at] = trips;
-          out.of[complex ? kComplexDepth : kEdgedDepth][at] = trips;
+          out.of[complex ? kComplexDepth : kEdgedDepth][at] = c.entries;  // a lane's: a batch has a group of its own
           out.of[complex ? kComplexMasks : kEdgedPayload][at] = complex ? 2 * c.masks : c.simple;
           if (list != (complex ? &l.complex : &l.edged)) out.of[kLevelEntries][at] = std::max<uint64_t>(c.levels, 2) * trips;
         }
