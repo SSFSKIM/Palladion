@@ -109,7 +109,7 @@ class Lamp(Dot):
     `behind=leaves`: only where they aren't. Either is drawn where that light or shade is to fall on the picture as the film begins,
     isn't seen itself, and moves and turns as any object does; the lamp's own moves carry the light over what it falls on. It stands
     `away` before the picture: half of the way to a near lamp, and for a far one as far as it is wide. `soft` is how wide its edge
-    is, in how thick its shapes are, and wider on what lies farther from it.
+    is, in how thick its shapes are, and wider on what lies farther from it; 0 is a hard edge, as sharp as a drawn shape's.
 
     In a drawing that has a `P.Ground`, `front=ground.under(foot)` is how far away a lamp is that stands or hangs over that place,
     what it shines through is drawn where its light falls on the floor or the wall that is there, `away=ground.wall(-1)` has that
@@ -249,8 +249,9 @@ class Lamp(Dot):
     reach = _word("reach", "How far from a lamp for drawings its light is half as strong, a tracker; 0: as strong everywhere.")
     direction = _word("direction", "Where the light of a lamp far away comes from, its own turn included: a point, and as a tracker is, "
                                    "`sun.direction.animate.set_value((.3, .5, .7))`, on the shortest way round.")
-    soft = _word("soft", "How wide the edge is of what it shines through or past, in how thick that is drawn, or how much wider the shadows of one "
-                         "without that get on a ground for each unit they come: a tracker, or None where nobody said it.")
+    soft = _word("soft", "How wide the edge is of what it shines through or past, in how thick that is drawn, and 0 as sharp as a drawn shape's in a "
+                         "picture of any size; or how much wider the shadows of one without that get on a ground for each unit they come: a "
+                         "tracker, or None where nobody said it.")
     through = _word("through", "What it shines through, or None: an object like any other, `lamp.through.animate.shift(...)`.")
     behind = _word("behind", "What it shines past, or None: an object like any other.")
     away = _word("away", "How far before the picture that stands, or the surface it stands in, as it was made; None where nobody said it.")
