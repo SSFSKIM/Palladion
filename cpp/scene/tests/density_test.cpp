@@ -180,6 +180,18 @@ TEST(SceneDensity, WithAllLightASmallSolidThatShinesStaysOne) {
   EXPECT_EQ(brightest(*d).material.in_air, 0);
 }
 
+// What the camera cuts off shows no light in the air either.
+TEST(SceneDensity, ASmallSolidThatShinesIsCutOffAsItIs) {
+  Lamp l;
+  l.s.base(l.eye, P::NearClip, constant({950}));
+  l.s.base(l.eye, P::FarClip, constant({5000}));
+  const Air a = air(l.s, l.span, 40);
+  ASSERT_TRUE(a.scene);
+  Worker w(a.scene);
+  EXPECT_TRUE(described(w, 36)->scene3->densities.empty()) << "910 away";
+  EXPECT_EQ(described(w, 39)->scene3->densities.size(), 1u) << "977 away";
+}
+
 // A frame that moves keeps its blur, which knows of nothing in the air, unless there is something in it already.
 TEST(SceneDensity, ASmallSolidThatShinesChangesNoFramesBlur) {
   for (const bool haze : {false, true}) {

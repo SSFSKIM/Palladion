@@ -140,12 +140,17 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
 // Material::in_air): as bright as the thing itself, a box or a plate that faces the camera, and the floor mirrors that as before.
 TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
   PLD_MIRROR_OPEN(dev);
-  for (const double deep : {.0035, 0.}) {
-    SCOPED_TRACE(deep);
+  struct Form {
+    const char* name;
+    double deep, turned;  // half way through, and about the vertical, radians
+  };
+  for (const Form& form : {Form{"a box", .0035, 0}, Form{"a box, one edge ahead", .0035, .785398}, Form{"a plate", 0, 0}}) {
+    SCOPED_TRACE(form.name);
     Picture of[2];
     for (const bool spreads : {false, true}) {
       Room room(4);
-      room.floor(.02), room.block({0, -.5, 0}, {.0035, .0035, deep}, {0, 0, 0}, 0, 1, {9, 6, 4});
+      room.floor(.02);
+      room.base(room.block({0, -.5, 0}, {.0035, .0035, form.deep}, {0, 0, 0}, 0, 1, {9, 6, 4}), P::Rotation, constant({0, std::sin(form.turned / 2), 0, std::cos(form.turned / 2)}));
       room.base(room.picture_finish(), spreads ? P::Bloom : P::Contrast, constant({spreads ? .06 : 1.}));
       const auto scene = room.open();
       ASSERT_TRUE(scene);
@@ -165,7 +170,7 @@ TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
       return all;
     };
     const double seen[2] = {light(of[0], 945), light(of[1], 945)}, mirrored[2] = {light(of[0], 1035), light(of[1], 1035)};
-    std::printf("[mirror] a small lamp as itself and by a ball: %.2f and %.2f pixels of white, in the mirror %.2f and %.2f\n", seen[0], seen[1], mirrored[0], mirrored[1]);
+    std::printf("[mirror] %s, a small lamp as itself and by a ball: %.2f and %.2f pixels of white, in the mirror %.2f and %.2f\n", form.name, seen[0], seen[1], mirrored[0], mirrored[1]);
     EXPECT_GT(seen[0], 1);
     EXPECT_NEAR(seen[1] / seen[0], 1, .35);
     EXPECT_GT(mirrored[0], 1);

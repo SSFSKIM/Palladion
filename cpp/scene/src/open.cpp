@@ -204,29 +204,22 @@ bool closed(const schema::MeshData& mesh) {
   return !edges.empty();
 }
 
-/// OpenedScene::Impl::shining: of a solid whose light is one colour, brighter than white at some time.
-std::shared_ptr<const Facing> shining(const eval::SceneEvaluator& scene, const eval::SceneEvaluator::Impl& e, const eval::EvaluatedScene& resident, std::uint32_t i, bool varies) {
-  const eval::NodePrep& p = e.nodes[i];
-  if (p.domain == schema::RadiometricDomain::DisplayReferred || p.shader >= 0 || p.copied >= 0 || std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == schema::SurfaceMapKind::Emission || m.kind == schema::SurfaceMapKind::Cut; })) return nullptr;
-  const auto& light = resident.nodes[i][schema::PropertyId::Emission];
-  if (!varies && !(std::max({light[0], light[1], light[2]}) > 1)) return nullptr;
-  auto to = std::make_shared<Facing>();
-  if (p.geometry.kind != eval::NodeGeometry::Kind::Mesh) return to;
-  const auto bytes = scene.resource(p.geometry.resource);
-  if (!bytes) return nullptr;
-  const auto& mesh = *flatbuffers::GetRoot<schema::MeshData>(bytes->data());
+/// Of a mesh that is seen from all sides; null of a sheet that has a back.
+std::shared_ptr<const Facing> facing(const schema::MeshData& mesh, bool double_sided) {
   // A line of sight goes in and out of a closed solid. A sheet is met once, and one that has a back without light is not a lamp all round.
   const bool solid = closed(mesh);
-  if (!solid && !p.double_sided) return nullptr;
+  if (!solid && !double_sided) return nullptr;
+  auto to = std::make_shared<Facing>();
   using V = std::array<double, 3>;
   const auto at = [&](std::uint32_t k) { return V{mesh.positions()->Get(3 * k), mesh.positions()->Get(3 * k + 1), mesh.positions()->Get(3 * k + 2)}; };
+  V low{INFINITY, INFINITY, INFINITY}, high{-INFINITY, -INFINITY, -INFINITY};
   // Those that look nearly one way, or against it, are one: a fortieth of the way round at most.
   constexpr int kCells = 24;
   std::map<std::array<int, 2>, V> cells;
   for (std::uint32_t k = 0; k + 2 < mesh.indices()->size(); k += 3) {
     const V a = at(mesh.indices()->Get(k)), b = at(mesh.indices()->Get(k + 1)), c = at(mesh.indices()->Get(k + 2));
     V u, v;
-    for (std::size_t x = 0; x < 3; ++x) u[x] = b[x] - a[x], v[x] = c[x] - a[x];
+    for (std::size_t x = 0; x < 3; ++x) u[x] = b[x] - a[x], v[x] = c[x] - a[x], low[x] = std::min({low[x], a[x], b[x], c[x]}), high[x] = std::max({high[x], a[x], b[x], c[x]});
     const double half = solid ? .25 : .5;
     V n{half * (u[1] * v[2] - u[2] * v[1]), half * (u[2] * v[0] - u[0] * v[2]), half * (u[0] * v[1] - u[1] * v[0])};
     const double all = std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]);
@@ -236,8 +229,50 @@ std::shared_ptr<const Facing> shining(const eval::SceneEvaluator& scene, const e
     V& cell = cells[{int(std::lround(kCells * n[0] / all)), int(std::lround(kCells * n[1] / all))}];
     for (std::size_t x = 0; x < 3; ++x) cell[x] += n[x];
   }
+  if (cells.empty()) return nullptr;
   for (const auto& [_, n] : cells) to->faces.push_back({float(n[0]), float(n[1]), float(n[2])});
-  return to->faces.empty() ? nullptr : to;
+  // The foremost along each of 98 ways, some 20 degrees apart.
+  std::set<std::uint32_t> rim;
+  for (int way = 0; way < 125; ++way) {
+    const V w{way % 5 - 2., way / 5 % 5 - 2., way / 25 - 2.};
+    if (std::max({std::abs(w[0]), std::abs(w[1]), std::abs(w[2])}) < 2) continue;
+    double most = -INFINITY;
+    std::uint32_t found = 0;
+    for (const std::uint32_t k : *mesh.indices()) {
+      const V p = at(k);
+      if (const double far = w[0] * p[0] + w[1] * p[1] + w[2] * p[2]; far > most) most = far, found = k;
+    }
+    rim.insert(found);
+  }
+  for (const std::uint32_t k : rim) {
+    const V p = at(k);
+    to->rim.push_back({float(p[0] - .5 * (low[0] + high[0])), float(p[1] - .5 * (low[1] + high[1])), float(p[2] - .5 * (low[2] + high[2]))});
+  }
+  return to;
+}
+
+/// OpenedScene::Impl::shining. `changes`: by node, whether its emission does.
+std::vector<std::shared_ptr<const Facing>> shining(const OpenedScene::Impl& o, const std::vector<char>& changes) {
+  const eval::SceneEvaluator::Impl& e = *o.e;
+  std::vector<std::shared_ptr<const Facing>> to(e.nodes.size());
+  const auto round = std::make_shared<const Facing>();
+  std::map<std::pair<const void*, bool>, std::shared_ptr<const Facing>> known;  // by mesh
+  for (const std::uint32_t i : o.parts3.nodes) {
+    const eval::NodePrep& p = e.nodes[i];
+    const auto& light = o.resident.nodes[i][schema::PropertyId::Emission];
+    if (!changes[i] && !(std::max({light[0], light[1], light[2]}) > 1)) continue;
+    if (p.domain == schema::RadiometricDomain::DisplayReferred || p.shader >= 0 || p.copied >= 0 || std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == schema::SurfaceMapKind::Emission || m.kind == schema::SurfaceMapKind::Cut; })) continue;
+    if (p.geometry.kind != eval::NodeGeometry::Kind::Mesh) {
+      to[i] = round;
+      continue;
+    }
+    const auto bytes = o.evaluator->resource(p.geometry.resource);
+    if (!bytes) continue;
+    const auto [found, first] = known.try_emplace({bytes->data(), p.double_sided});
+    if (first) found->second = facing(*flatbuffers::GetRoot<schema::MeshData>(bytes->data()), p.double_sided);
+    to[i] = found->second;
+  }
+  return to;
 }
 
 }  // namespace
@@ -447,8 +482,20 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   const std::span<const char> varying = o.varies->nodes_varying();
   std::vector<char> drawn_varying(varying.begin(), varying.end());  // what is copied, with the rows that it is copied for
   o.shining.assign(count, nullptr);
-  for (const std::uint32_t i : e.finish >= 0 ? o.parts3.nodes : decltype(o.parts3.nodes){})  // one that shines is each frame's own: from far away a small one is drawn otherwise
-    if ((o.shining[i] = shining(*o.evaluator, e, o.resident, i, varying[i] != 0))) drawn_varying[i] = 1;
+  if (e.finish >= 0) {
+    std::vector<char> glows(count, 0), spreads(1, 0);  // whose emission changes, and whether what the finish spreads does
+    for (std::uint32_t s = 0; s < e.order.size(); ++s) {
+      const detail::EvalStep& step = e.order[s];
+      if (step.kind != detail::EvalStep::Kind::Property) continue;
+      using P = schema::PropertyId;
+      if (step.property == P::Emission && !glows[step.node]) glows[step.node] = o.varies->step_ever(s);
+      if (std::int32_t(step.node) == e.finish && (step.property == P::Bloom || step.property == P::Halation || step.property == P::Glare) && o.varies->step_ever(s)) spreads[0] = 1;
+    }
+    const auto& finish = o.resident.nodes[std::size_t(e.finish)];
+    if (spreads[0] || finish[schema::PropertyId::Bloom][0] > 0 || finish[schema::PropertyId::Halation][0] > 0 || finish[schema::PropertyId::Glare][0] > 0) o.shining = shining(o, glows);
+    for (std::size_t i = 0; i < count; ++i)
+      if (o.shining[i]) drawn_varying[i] = 1;  // each frame's own: from far away a small one is drawn otherwise
+  }
   for (const std::uint32_t i : o.parts3.nodes)
     if (e.nodes[i].copied >= 0) drawn_varying[i] |= varying[std::size_t(e.nodes[i].copied)];
   o.parts3.part(drawn_varying);

@@ -601,9 +601,10 @@ struct ShaderPlan;
 }
 
 /// How much of a solid is seen from anywhere: its faces' areas along their normals, in its own space, those of a closed one at half. Seen along a way
-/// w, it covers the sum of |face . w|; more than that where it has hollows. Of none, the ellipsoid in its box.
+/// w, it covers the sum of |face . w|; less than that where it has hollows. `rim`: points of it from the middle of its box, of which one is its
+/// foremost nearly, whichever way it is seen. Of none, the ellipsoid in its box.
 struct Facing {
-  std::vector<std::array<float, 3>> faces;
+  std::vector<std::array<float, 3>> faces, rim;
 };
 
 struct OpenedScene::Impl {

@@ -3969,11 +3969,18 @@ void Writer::small_lamps() {
         if (!(wide > 0)) { poses.clear(); break; }
         for (double& x : u) x /= wide;
         const V v = cross(to, u);
-        double uu = 0, uv = 0, vv = 0, deep = 0;
-        for (const V& h : half) uu += dot(h, u) * dot(h, u), uv += dot(h, u) * dot(h, v), vv += dot(h, v) * dot(h, v), deep += dot(h, to) * dot(h, to);
+        double uu = 0, uv = 0, vv = 0, deep = 0;  // and from its middle to its foremost point
+        for (const V& h : half) uu += dot(h, u) * dot(h, u), uv += dot(h, u) * dot(h, v), vv += dot(h, v) * dot(h, v);
+        if (facing->rim.empty())
+          for (const V& h : half) deep += std::abs(dot(h, to));
+        const V on{dot(column(0), to), dot(column(1), to), dot(column(2), to)};
+        for (const auto& f : facing->rim) deep = std::max(deep, -(f[0] * on[0] + f[1] * on[1] + f[2] * on[2]));
         const double size = std::sqrt(uu + vv);
-        deep = std::max(std::sqrt(deep), .05 * size);  // a flat one has a ball of some depth too
-        if (!(size > 0) || (perspective && far <= 2 * deep)) { poses.clear(); break; }
+        deep = std::max(deep, .05 * size);  // a flat one has a ball of some depth too
+        // What the camera cuts off, near or far, is the solid's to show.
+        const V ahead{-eye[8], -eye[9], -eye[10]};
+        const double away = dot(V{place[0] - eye[12], place[1] - eye[13], place[2] - eye[14]}, ahead) / std::sqrt(dot(ahead, ahead));
+        if (!(size > 0) || (perspective && far <= 2 * deep) || away - 1.2 * deep <= camera.near || away + deep >= camera.far) { poses.clear(); break; }
         const double first = std::max(std::sqrt(uu), .02 * size), second = std::max(std::sqrt(std::max(uu * vv - uv * uv, 0.)) / first, .02 * size);
         // As wide as it but thin, and as near as its front.
         constexpr double kWide = 1.3, kThin = .05;

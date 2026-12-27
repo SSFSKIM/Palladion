@@ -327,6 +327,14 @@ def test_a_copied_point_of_light_is_gone_where_its_row_is() -> None:
     assert [[at(t)[1] for at in seen] for t in (.5, 1.5, 2.)] == [[True, True], [True, False], [True, True]]
 
 
+def test_a_copied_point_of_light_turns_the_shorter_way() -> None:
+    turn = [[(0, 0, np.sin(a / 2), np.cos(a / 2))] for a in np.radians([170, 190])]
+    turn[1] = [tuple(-np.array(turn[1][0]))]  # the same turn, said the other way
+    got, = P.Copies(P.PointSource((1, 0, 0)), P.Rows.from_samples(1, dict(place=np.zeros((2, 1, 3)), turn=turn))).node.children
+    q = np.array([value(X.lift(v), .5) for v in got.base("rotation")])
+    assert np.allclose(np.abs(q / np.linalg.norm(q)), (0, 0, 1, 0), atol=1e-6)
+
+
 def test_a_read_of_a_drawings_place_is_no_read_of_copies() -> None:
     s = P.Scene()
     path = P.VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])

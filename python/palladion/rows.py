@@ -125,7 +125,7 @@ def _without_columns(root: Expr, table: Table, at) -> Expr:
 def _over_time(table: Table, c, component: int, at) -> Expr | float:
     if isinstance(at, Expr):
         _refuse(f"rows[...].{c.name}: samples are read of a row that a whole number names, not an expression.")
-    y, slope = [], []
+    y, slope, turns = [], [], []
     for s in table.samples:  # a row that is not there stays where it last was
         k = at if s.rows is None else int(np.searchsorted(s.rows, at))
         there = s.rows is None or k < len(s.rows) and s.rows[k] == at
@@ -134,12 +134,17 @@ def _over_time(table: Table, c, component: int, at) -> Expr | float:
             if name is not None and not (out is slope and c.kind == "turn"):
                 got = s.values[name].reshape(s.count, n, width)[:, k, component] if there else np.full(s.count, np.nan)
                 out.extend(got.astype(float))
+                if c.kind == "turn":
+                    turns.append(s.values[name].reshape(s.count, n, width)[:, k] if there else np.full((s.count, width), np.nan))
     y = np.array(y)
     known = np.flatnonzero(np.isfinite(y))
     if not len(known):
         _refuse(f"rows[{at}].{c.name}: that row is there at no moment.")
     held = known[np.clip(np.searchsorted(known, np.arange(len(y)), "right") - 1, 0, None)]
     y, last = y[held], len(y) - 1
+    if turns and last:  # a turn and its opposite are one: each the way that is nearer to the one before
+        q = np.concatenate(turns)[held]
+        y = y * np.cumprod(np.concatenate([[1.], np.where((q[1:] * q[:-1]).sum(1) < 0, -1., 1.)]))
     if last == 0:
         return float(y[0])
     x = table.read("value") * (FLICKS_PER_SECOND / table.step)
