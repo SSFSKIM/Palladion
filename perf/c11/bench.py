@@ -18,7 +18,7 @@ import screen
 import validity
 from pressure import pressure, replication, transfer
 
-DESIGN = Path(__file__).resolve().parents[2] / "docs/doperpowers/specs/2026-12-11-below-package-design.md"
+CEILING = Path(__file__).with_name("ceiling.md")
 
 
 def _unique(pairs):
@@ -33,9 +33,8 @@ def parse(line):
 
 def section5():
     """Read the actual table: projections and component figures must stay labelled as such."""
-    text = DESIGN.read_text().split("\n## 5. ", 1)[1].split("\n## 6. ", 1)[0].split("\n### ", 1)[0]
     rows = {}
-    for line in text.splitlines():
+    for line in CEILING.read_text().splitlines():
         if line.startswith("| ") and not line.startswith("| Workload |"):
             key, today, target, route = map(str.strip, line.strip("|").split("|"))
             evidence.require(key not in rows, "duplicate design row")
