@@ -17,8 +17,23 @@ import numpy as np
 import onto
 from glbs import normals_of, smoothed
 
-LONG, SHORT = .038, .018
+LONG, SHORT = .06, .02
 BARE = "eye", " ear", "long feathers", "beak", "claw", "hoof", "hoove", "horn", "bare"  # parts whose words say so carry no hair
+
+
+def melted(p, faces, much, wide):
+    """The form without what is finer than `wide`, as far as `much` says at each point."""
+    e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    e = np.unique(np.sort(e, 1), axis=0)
+    n = np.bincount(e.ravel(), minlength=len(p)).clip(1)[:, None]
+    step = np.median(np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1))
+    mean = lambda x: np.stack([np.bincount(e[:, 0], x[e[:, 1], c], len(x)) + np.bincount(e[:, 1], x[e[:, 0], c], len(x)) for c in range(x.shape[1])], 1) / n  # noqa: E731
+    much = np.repeat(much[:, None], 2, 1)
+    for _ in range(20):
+        much = .5 * much + .5 * mean(much)
+    for _ in range(int(4 * (wide / step) ** 2)):
+        p = p + .5 * much[:, :1] * (mean(p) - p)
+    return p
 
 
 def thickness(points, at, n, most, some=20000):
@@ -108,7 +123,7 @@ def turned(x, z):
     return Rotation.from_matrix(R).as_quat()
 
 
-def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60, beard=False, leaf=False):
+def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=.022, beard=False, leaf=False):
     from PIL import Image
     from scipy.spatial import cKDTree
     folder, rng = Path(folder), np.random.default_rng(seed)
@@ -119,23 +134,30 @@ def coat(folder, many=200000, long=LONG, short=SHORT, seed=1, tuft=.35, calm=60,
     parts = json.loads((folder / "parts.json").read_text())
     bare = np.max([pic(f"part-{k}.png", "L") for k, w in enumerate(parts) if any(b in w for b in BARE) and (folder / f"part-{k}.png").exists()] or [np.zeros((4, 4), np.float32)], 0)
     front = next((np.asarray(p) for w, p in parts.items() if p and "nose" in w), points[points[:, 1].argmin()])
-    # Under a coat the generator's own relief, tufts of clay, goes; what is bare keeps its form.
+    # Under a coat the generator's own relief, tufts and flaps of clay, melts away where the body is thick; eyes, nose, ears and paws keep their form.
     _, first, back = np.unique(np.round(points * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
     back = back.reshape(-1)
     whole = back[faces]
     whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
-    if leaf or many < 20000:  # what still shows between them keeps its form
-        calm = 0
-    round_, own = smoothed(points[first], whole, calm, .505), np.clip(3 * onto.sampled(bare, *uv.T) - .5, 0, 1)[first]
-    for _ in range(12):  # the border between the two is wide
-        own = own + .5 * (np.bincount(whole.ravel(), own[np.roll(whole, 1, 1)].ravel(), len(own))[:, None] / np.bincount(whole.ravel(), minlength=len(own)).clip(1)[:, None] - own) if own.max() > 0 else own
-    whole_points = points[first] * own + round_ * (1 - own)
-    points, n = whole_points[back], normals_of(whole_points, whole)[back]
+    scale, one = np.ptp(points, axis=0).max(), points[first]
+    round_ = smoothed(one, whole, 60, .505)
+    if not leaf and many >= 20000:
+        body = thickness(round_, one, normals_of(round_, whole), .3 * scale)
+        melt = np.clip(body / (.45 * scale / 2) - .1, 0, 1) * np.clip(1.5 - 3 * onto.sampled(bare, *uv[first].T)[:, 0], 0, 1)
+        for p in parts.values():
+            if p:  # the parts named are few, and small: the eyes, the nose
+                melt *= np.clip(np.linalg.norm(one - p, axis=1) / (.12 * scale) - .35, 0, 1)
+        eyes = onto.sampled(pic("part-0.png", "L"), *uv[first].T)[:, 0] > .5 if (folder / "part-0.png").exists() else np.zeros(len(one), bool)
+        if eyes.any():
+            melt *= np.clip(cKDTree(one[eyes]).query(one, workers=4)[0] / (.05 * scale) - .3, 0, 1)
+        one = melted(one, whole, melt, calm * scale)
+        round_ = smoothed(one, whole, 20, .505)
+    points, n = one[back], normals_of(one, whole)[back]
     normals = np.where(np.linalg.norm(n, axis=1, keepdims=True) > .5, n, normals)
     a, b, c = (faces[:, k] for k in range(3))
     area = np.linalg.norm(np.cross(points[b] - points[a], points[c] - points[a]), axis=1)
     share = area * np.clip(1.5 - 3 * onto.sampled(bare, *uv[faces].mean(1).T)[:, 0], 0, 1)
-    scale, tries = np.ptp(points, axis=0).max(), 3 * many
+    tries = 3 * many
     f = rng.choice(len(faces), tries, p=share / share.sum())
     u, v = rng.random(tries), rng.random(tries)
     u, v = np.where(u + v > 1, 1 - u, u), np.where(u + v > 1, 1 - v, v)

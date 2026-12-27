@@ -13,7 +13,7 @@ SHINES = {"eyes": .06, "nose": .35, "claws": .35}
 
 
 def strand(points=7, sides=3, bend=.55, thin=.018):
-    """A hair along z from 0 to 1 that bends towards x, thick below and pointed above: points, triangles."""
+    """A hair along z from 0 to 1 that bends towards x, thick below and pointed above: points, triangles, and how far along and round it each is."""
     t = np.linspace(0, 1, points)
     line = np.stack([bend * t ** 2, 0 * t, t * (1 - .18 * bend * t)], 1)
     r = thin * np.maximum(1 - t ** 1.6, .06)
@@ -24,7 +24,7 @@ def strand(points=7, sides=3, bend=.55, thin=.018):
         for j in range(sides):
             i, n = (j + 1) % sides, sides
             F += [(k * n + j, k * n + i, k * n + n + i), (k * n + j, k * n + n + i, k * n + n + j)]
-    return ring.reshape(-1, 3), np.array(F)
+    return ring.reshape(-1, 3), np.array(F), np.stack([np.repeat(t, sides), np.tile(np.arange(sides) / sides, points)], 1)
 
 
 def leaf(rows=9, wide=.42, bend=.22, over=7):
@@ -42,7 +42,7 @@ def pixels(path):
     return np.asarray(ImagePaint(str(path)).pixels)[..., :3]
 
 
-def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, deep=1.0, rough=.62, shine=None, inside=None, lamps=(), colour="texture.png", high=1080, **surface):
+def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, deep=1.0, rough=.62, shine=None, inside=None, lamps=(), gloss=1.0, colour="texture.png", high=1080, **surface):
     name, folder = folder, Path(__file__).parent / folder
     d = np.load(folder / "thing.npz")
     uv = np.stack([d["uv"][:, 0], 1 - d["uv"][:, 1]], 1)
@@ -81,8 +81,9 @@ def thing(folder, height=1.0, seen=1.0, coat=True, thick=.0005, deep=1.0, rough=
     coats = []
     for k in np.unique(kind):
         one = np.flatnonzero(kind == k)
-        points, faces = strand(thin=min(thick * wider / float(np.median(long[one])), .2), points=7 if wider < 2 else 4)
-        hair = lambda r, points=points, faces=faces: P.Mesh(points, faces, material=P.ShaderMaterial("made.slang", "Hair", root=(r.a0, r.a1, r.a2), tip=(r.b0, r.b1, r.b2), skin=(r.n0, r.n1, r.n2), rough=.5, own=.45))  # noqa: E731
+        points, faces, uv = strand(thin=min(thick * wider / float(np.median(long[one])), .2), points=7 if wider < 2 else 4)
+        kind_of = (lambda **k: P.ShaderMaterial("made.slang", "Fur", gloss=gloss, through=.5, lamps=list(lamps), **k)) if lamps else (lambda **k: P.ShaderMaterial("made.slang", "Hair", rough=.5, own=.45, **k))
+        hair = lambda r, points=points, faces=faces, uv=uv: P.Mesh(points, faces, uvs=uv, material=kind_of(root=(r.a0, r.a1, r.a2), tip=(r.b0, r.b1, r.b2), skin=(r.n0, r.n1, r.n2)))  # noqa: E731
         rows = P.Rows(place=c["place"][one] * height, turn=c["turn"][one], size=c["size"][one] * height,
                       **{f"{n}{i}": c[v][one, i] if n == "n" else c[v][one, i] ** deep for n, v in (("a", "root"), ("b", "tip"), ("n", "skin")) for i in range(3)})
         coats.append(P.Copies(hair, rows))

@@ -12,6 +12,34 @@ struct Hair : ISurfaceMaterial {
     }
 };
 
+// The same hair in the light of lamps that the scene names: what goes round among the hairs falls as on the body, and each hair by itself has a pale line
+// of the lamp where it leans rightly, a second one in its own colour, wider and nearer to its root, and lets light through that comes from behind.
+// The mesh's u runs along the hair.
+struct Fur : IPaintedSurface {
+    struct Params { float3 root, tip, skin; float gloss, through; };
+    static const uint reads = kReadsUv;
+    static const uint lamps = 3;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        const float t = saturate(at.own.z);
+        const float3 c = lerp(p.root * lerp(0.45, 1.0, smoothstep(0.0, 0.55, t)), p.tip, smoothstep(0.5, 1.0, t)), clear = sqrt(max(c, 0.0));
+        const float3 T = at.tangent.xyz / max(length(at.tangent.xyz), 1e-6);
+        float3 sum = c * (light.around + light.rest);
+        [ForceUnroll] for (int k = 0; k < 3; ++k) {
+            const ArrivingLamp l = light.lamps[k];
+            const float3 both = l.toLamp + at.toEye, h = both / max(length(both), 1e-6);
+            const float th = dot(T, h), tl = dot(T, l.toLamp), tv = dot(T, at.toEye);
+            const float side = sqrt(saturate(1.0 - tl * tl)), body = dot(p.skin, l.toLamp);
+            const float3 over = l.toLamp - T * tl, back = at.toEye - T * tv;
+            const float behind = saturate(-dot(over, back) / max(length(over) * length(back), 1e-3));
+            const float u = (th - 0.10) / 0.10, v = (th + 0.13) / 0.22, first = exp(-u * u), second = exp(-v * v), b2 = behind * behind;
+            const float3 round = c * saturate((body + 0.35) / 1.35) * lerp(1.0, side, 0.5);
+            const float open = saturate((body + 0.5) / 0.7);
+            sum += l.light * l.arrives.value * (round + open * p.gloss * side * (0.10 * first + 0.45 * clear * second) + p.through * side * clear * b2 * b2 * b2);
+        }
+        return asLight(sum);
+    }
+};
+
 // A stand-in for C5's light inside things, for the eye to judge by: by colour, the further light goes in the further round a lamp's light
 // reaches, and the less a shadow's edge and a small pit show; and a clear wet skin over it.
 struct Juicy : IPaintedSurface {

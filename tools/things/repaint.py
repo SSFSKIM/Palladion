@@ -1,6 +1,6 @@
 """A generated mesh painted anew by the picture model, sharp and without light, from all round and then from the shot's own cameras.
 
-    python3 repaint.py subjects.toml name ... [--sides 0:8,55:8,...] [--shots shots.json] [--size 4096]     with a card, under l4-run
+    python3 repaint.py subjects.toml name ... [--shots shots.json] [--size 4096]     with a card, under l4-run
 
 1. *A sheet:* all sides of the mesh on one picture, redrawn as a whole: so the thing has one look, and no face behind. Each is brought back to the
    mesh's own pose by a slow warp and laid on it as a first painting.
@@ -51,6 +51,8 @@ NEAR = (
 PARTS = "Turn this sheet of photographs into a sheet of flat colour maps, in exactly the same places and outlines: {parts}, and everything else plain black, the background black too. Only plain flat colours, no shading, no texture, no lines."
 PLAIN = {"red": (0, .7), "green": (1, .5)}  # which channel, and how pure it has to be; two at a time: of four, one or two went wrong
 SPOT = "Turn this sheet of photographs into a sheet of black pictures, in exactly the same places: everything is plain black but for the tip of the nose, beak or snout, which is a plain white spot in each view where it is seen."
+SHEET_OF = [(0, 8), (60, 8), (-60, 8), (180, 15), (120, 8), (-120, 8)]  # from which sides, degrees round it and up
+SIDES_OF = [(0, 8), (50, 8), (-50, 8), (100, 8), (-100, 8), (145, 8), (-145, 8), (180, 25), (0, 60)]
 OF_KIND = {"animal": ["the eyes", "the bare inside of the ears"]}
 
 
@@ -377,30 +379,81 @@ def camera_of(p):
 
 
 def without_light(apart, new, on, seeds=3):
-    """The picture's colours alone. Now and then the model leaves most of the thing black: then again."""
+    """The picture's colours alone. Now and then the model leaves most of the thing black, or one flat colour without its seeds: then again, and at last the picture as it is."""
+    from scipy.ndimage import gaussian_filter as g
+    fine = lambda x: np.median(np.abs(x - g(x, len(x) / 90))[on]) / (x[on].mean() + 10)  # noqa: E731
+    was = np.asarray(new.convert("L"), np.float32)
     for seed in range(42, 42 + seeds):
         colours = apart(new, seed=seed)["albedo"]
-        was, now = (np.asarray(x.convert("L"), float)[on] for x in (new, colours))
-        if ((now < 8) & (was > 40)).mean() < .03:
+        now = np.asarray(colours.convert("L"), np.float32)
+        if ((now < 8) & (was > 40))[on].mean() < .03 and fine(now) > .25 * fine(was):
             return colours
-    print("light not taken out: most of it came out black", flush=True)
+    print("   the light not taken out of one picture", flush=True)
     return new
+
+
+def coloured(photo, colours, there):
+    """The photograph without its light. The broad colours are the model's, which tells light from paint. What is finer is the photograph's own, for the
+    model smooths seeds and hairs away, but not where the photograph shines, or lies in a crack, and the model's does not. The fine part, the broad one, and
+    the photograph's own broad one, all of 255."""
+    from scipy.ndimage import gaussian_filter as g
+    step = lambda x, lo, hi: (t := np.clip((x - lo) / (hi - lo), 0, 1)) * t * (3 - 2 * t)  # noqa: E731
+    a, b = (np.asarray(x, np.float32) for x in (photo, colours))
+    on, wide, grey = there.astype(np.float32), len(a) / 45, np.array([.3, .59, .11], np.float32)
+    broad = lambda x, w: np.stack([g(x[..., c] * w, wide) for c in range(3)], -1) / (g(w, wide) + 1e-4)[..., None]  # noqa: E731
+    low, take = broad(b, on), np.zeros_like(on)
+    for _ in range(3):
+        mine = broad(a, on * (1 - .95 * take))
+        more = (a - mine) @ grey / (mine @ grey + 12) - (b - low) @ grey / (low @ grey + 12)
+        take = np.maximum(step(more, .12, .4), .7 * step(-more, .4, .8))
+        take = np.clip(g(take, len(a) / 1000) * 1.3, 0, 1)
+    much = np.clip((low @ grey + 12) / (mine @ grey + 12), .6, 1.7)[..., None]
+    return (a - mine) * much * (1 - take[..., None]) + (b - low) * take[..., None], low, mine
+
+
+def unslipped(all_, step=12, some=4000, most=16):
+    """The broad colours of all pictures (each with the photograph's own, and where the thing is) so that one photographed colour loses its light in every
+    picture as it does in the others: now and then the model takes a red for a dark one, in one picture alone."""
+    from scipy.ndimage import gaussian_filter as g
+    from scipy.ndimage import zoom
+    from scipy.spatial import cKDTree
+    rng, had, off, out = np.random.default_rng(0), [], [], []
+    for low, mine, there in all_:
+        k = rng.choice(np.flatnonzero(there), some)
+        had.append(mine.reshape(-1, 3)[k]), off.append((low - mine).reshape(-1, 3)[k])
+    for i, (low, mine, there) in enumerate(all_):
+        others = [k for k in range(len(all_)) if k != i] or [i]
+        tree, offs = cKDTree(np.concatenate([had[k] for k in others])), np.concatenate([off[k] for k in others])
+        slip = (low - mine)[::step, ::step] - np.median(offs[tree.query(mine[::step, ::step], 160, workers=8)[1]], 2)
+        on = there[::step, ::step].astype(np.float32)
+        slip = np.stack([g(slip[..., c] * on, 2) / (g(on, 2) + 1e-3) for c in range(3)], -1)
+        slip -= np.clip(slip, -most, most)
+        slip = np.stack([zoom(slip[..., c], np.array(low.shape[:2]) / slip.shape[:2], order=1) for c in range(3)], -1)
+        out.append(low - slip)
+        print(f"   slip {np.abs(slip[there]).mean():.0f}", end="")
+    print(flush=True)
+    return out
 
 
 def bare(folder, apart, size=4096):
     """The light taken out of every picture, and the colours alone laid on the mesh as the pictures were: texture.png."""
     t0, d = time.time(), np.load(folder / "thing.npz")
     points, faces, uv = d["points"], d["faces"], d["uv"]
-    layers = onto.Layers(points, faces, d["normals"], uv, size)
+    layers, all_ = onto.Layers(points, faces, d["normals"], uv, size), []
     for p in json.loads((folder / "pictures.json").read_text()):
         camera, new = camera_of(p), Image.open(folder / p["file"]).convert("RGB")
         q = onto.seen(points, *camera)
         there = np.isfinite(onto.depths(q[:, :2] * new.width, q[:, 2], faces, new.width))
         kept = folder / p["file"].replace(".png", "-colour.png")
         if not kept.exists() or kept.stat().st_mtime < (folder / p["file"]).stat().st_mtime:
+            apart = apart if hasattr(apart, "pipe") else apart()
             without_light(apart, new, there).save(kept)
-        colours = Image.open(kept)
-        layers.add(camera, np.asarray(colours), there, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
+        all_.append((p, camera, new, there, *coloured(new, Image.open(kept).convert("RGB"), there)))
+    lows = unslipped([(low, mine, there) for *_, there, _, low, mine in all_])
+    for (p, camera, new, there, fine, _, _), low in zip(all_, lows):
+        colours = fine + low
+        picture(colours).save(folder / p["file"].replace(".png", "-skin.png"))
+        layers.add(camera, colours.clip(0, 255), there, much=p["good"] ** 4 * sharp(np.asarray(new.convert("L"), float), there), over=p["over"])
     texture, sure = layers.texture(np.asarray(Image.open(folder / "first.png")).astype(np.float32))
     picture(texture).save(folder / "texture.png"), picture(sure * 255).save(folder / "sure.png")
     print(f"{folder.name} {time.time() - t0:4.0f} s  the light taken out", flush=True)
@@ -409,12 +462,10 @@ def bare(folder, apart, size=4096):
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("words", type=Path), a.add_argument("names", nargs="+"), a.add_argument("--size", type=int, default=4096), a.add_argument("--high", type=int, default=1024)
-    a.add_argument("--sheet", default="0:8,60:8,-60:8,180:15,120:8,-120:8"), a.add_argument("--sides", default="0:8,50:8,-50:8,100:8,-100:8,145:8,-145:8,180:25,0:60")
     a.add_argument("--shots", type=Path, help="{name: [{eye, to, half}, ...]}: places near by, in the thing's own space"), a.add_argument("--do", default="all", choices=("all", "paint", "shots", "parts", "bare"), help="paint; shots: only from near by, on what is painted; parts: only where they are; bare: the light taken out"), a.add_argument("--keep", type=float, default=.375), a.add_argument("--card-gb", type=float, default=8)
     a = a.parse_args()
     who = tomllib.loads(a.words.read_text())
     shots = json.loads(a.shots.read_text()) if a.shots else {}
-    pairs = lambda text: [tuple(map(float, s.split(":"))) for s in text.split(",")]  # noqa: E731
     with Comfy(card_gb=a.card_gb) if a.do != "bare" else contextlib.nullcontext() as comfy:
         for n in a.names if comfy else ():
             folder = HERE / "made" / n
@@ -425,21 +476,20 @@ def main():
             if a.do in ("shots", "parts"):
                 p.again(near=a.do == "parts")
             else:
-                p.sheet(pairs(a.sheet), f"{n}-first.png")
-                for k, side in enumerate(pairs(a.sides)):
+                p.sheet(SHEET_OF, f"{n}-first.png")
+                for k, side in enumerate(SIDES_OF):
                     p.side(k, side)
             for k, s in enumerate(shots.get(n, []) if a.do != "parts" else []):
                 p.shot(k, onto.looking(s["eye"], s["to"], s["half"]), keep=a.keep)
             if a.do != "shots" and (words := who[n].get("parts", OF_KIND.get(who[n]["kind"]))):
-                p.parts(pairs(a.sheet), words)
+                p.parts(SHEET_OF, words)
                 if who[n]["kind"] == "animal":
-                    p.nose(pairs(a.sheet))
+                    p.nose(SHEET_OF)
             p.done()
     if a.do in ("all", "bare"):
         from apart import Apart
-        apart = Apart()
         for n in a.names:
-            bare(HERE / "made" / n, apart, a.size)
+            bare(HERE / "made" / n, Apart, a.size)
 
 
 if __name__ == "__main__":
