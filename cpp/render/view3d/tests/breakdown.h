@@ -227,7 +227,7 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
   stamp(U(g.uses.size()), u.passes.back().work, 0, End);
   ++g.lists.back().passCount;
   // No trailing work after the end stamp, so one commit per stamp.
-  ASSERT_LE(meter.sites.size(), meter.focus ? 12u : 64u);
+  ASSERT_LE(meter.sites.size(), meter.focus ? 12u : 64u + views);  // a view's first clearing stands by itself
   ASSERT_LE(meter.sites.size(), d.facts().limits.timestampsPerSubmission);
   ASSERT_EQ(check_unit(u, d.deviceClass()), "");
 }
