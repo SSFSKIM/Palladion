@@ -8,7 +8,7 @@ static const uint kGroupsAcross = 256u;  // of each of them
 // which of the two ways a place goes changes no byte.
 static const uint kPiece = 32u, kPieces = 16384u;
 // Where paths are followed in waves (traced.slang, ASKS): so many groups of samples a round, and the most rounds.
-static const uint kRoundOf = 1u << 14, kRounds = 16u;
+static const uint kRoundOf = 1u << 14, kRounds = 64u;
 // What of a sample is looked at to say by how much a sum may be off: light, and what is shown beside it in display-linear light.
 float brightness(float3 light, float3 shown) { return lightLuminance(light) + dot(shown, float3(0.2126, 0.7152, 0.0722)); }
 // A sum over a pixel's samples, whose quarters take turns.

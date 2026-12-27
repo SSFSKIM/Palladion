@@ -31,6 +31,8 @@ class SumsSource final : public loop::JobSource {
     /// When a sum is good enough, and after how many sums a frame ends though none was.
     traced::Enough enough;
     std::uint32_t most = 1;
+    /// And after so many samples a pixel in the mean; 0: no such end.
+    float most_samples = 0;
     /// How many sums of a description are in the store (loop::Engine::standing, with the job's own); none: a frame that was begun
     /// before is made from the beginning.
     std::function<loop::Engine::Standing(const loop::Described&)> standing{};
@@ -61,6 +63,7 @@ class SumsSource final : public loop::JobSource {
   };
   // The sum that stood in the store as the first of a frame's positions was described; 0: none did.
   std::uint32_t begun(std::uint32_t stream, std::uint32_t frame);
+  bool ends(const traced::State&) const;  // whether a frame gets no more, good or not
   void next_frames();  // under m_: positions up to and with the next frame that has a sum
   void extend(std::unique_lock<std::mutex>);
   // The source of so many sums. A few are kept, those asked for last: each has whole graphs of its frames, as long as their sums.

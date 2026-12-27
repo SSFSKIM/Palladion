@@ -63,8 +63,9 @@ struct Enough {
   bool operator()(const State::After& a) const { return (a.worst <= codes && a.samples > kFewest - .5f) || (samples && a.samples >= float(samples)); }
   static constexpr float kFewest = 8;
 };
-/// After so many sums a frame ends, whatever it is off by: `samples` a pixel of this size in the mean, about.
-std::uint32_t most_sums(std::uint32_t width, std::uint32_t height, std::uint32_t samples);
+/// After so many sums a frame ends, whatever it is off by: `samples` a pixel of this size in the mean, about, or 16,384 sums. `asked`: of those in
+/// which shaders are asked (kLightSumMaterials), which have a quarter of the others' samples: from about a million pixels on they end sooner.
+std::uint32_t most_sums(std::uint32_t width, std::uint32_t height, std::uint32_t samples, bool asked = false);
 /// How many parts may be on their way at once (the job's window), where the store of products holds `limit` bytes: each has its sum in
 /// it beside the one that the first goes on from. 0: there is no room for one. With more than it holds, sums would be made again.
 std::uint32_t at_once(std::uint32_t width, std::uint32_t height, std::uint64_t limit);

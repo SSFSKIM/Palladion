@@ -36,12 +36,13 @@ void enlist(Asks* a, uint turn, uint look, uint slot) {
 
 #ifdef MET_WORDS
 #include "found_point.slang"
-// The place where a ray along `way` meets a thing: as found_point.slang has it of a view's. `wide`: how wide a pixel is there.
-void ask(Asks* a, uint turn, uint slot, uint look, Hit h, float3 from, float3 way, float wide) {
+// The place where a ray meets a thing: as found_point.slang has it of a view's. `by`: how, but for the thing's own space.
+void ask(Asks* a, uint turn, uint slot, uint look, Hit h, float3 from, SeenBy by) {
     uint* words = (uint*)a;
     const uint reads = words[a->told + look] >> 16;
     const MetTriangle t = triangleOf(h, chunkOfHit(h));
-    const SeenBy seen = { way, wide }, by = heldSeen(seen);
+    const float3 way = by.way;
+    by = heldSeen(by);
     MaterialPoint at = {};
     at.position = from + way * h.far;
     at.own = t.c.point(t.w);
@@ -51,12 +52,12 @@ void ask(Asks* a, uint turn, uint slot, uint look, Hit h, float3 from, float3 wa
     const float3 n = t.place.normal(t.c.normal(t.w)) * side;
     const float size = max(length(n), 1e-30);
     at.normal = n / size;
-    float3 x, y;
-    waysAcross(by.way, by.wide / a->view[turn].steps, x, y);
+    const float3 x = by.x * (by.wide / a->view[turn].steps), y = by.y * (by.wide / a->view[turn].steps);
     const float3 wx = t.shares(besideOn(by.way, at.flatNormal, x)), wy = t.shares(besideOn(by.way, at.flatNormal, y));
     const float3 nx = t.place.normal(t.c.normal(wx)) * side / size, ny = t.place.normal(t.c.normal(wy)) * side / size;
     at.normalX = nx - at.normal * dot(at.normal, nx), at.normalY = ny - at.normal * dot(at.normal, ny);
     readMesh(at, (ImageHead*)(words + a->heads) + look, t.c, t.place, t.w, wx, wy, reads);
+    by.ownX = t.c.point(wx), by.ownY = t.c.point(wy);
     uint* to = words + (a->view[turn].asked + a->view[turn].stride * slot);
     writeMaterialPoint(to, reads, kOfRest | slot, look, at);
     writeSeen(to + materialPointWords(reads), by);

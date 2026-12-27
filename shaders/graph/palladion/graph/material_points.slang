@@ -63,31 +63,43 @@ public float3 throughFlat(uint* from) { return fromOctahedral(from[2] & 0xffffff
 
 // A place that somebody asks about, who has written it (shaders/view3d/asked.slang): light that goes from thing to thing meets surfaces where no
 // view shows them. Each lies in a slot of its asker's, whose number a material's list has, and the answer goes to the record of that number.
-// With it goes which way it is met, and how wide a pixel is there, across that way.
+// With it goes how it is met: a view's middle, and a look's one place, know that of none but what the view shows of a thing that stands still.
 public struct SeenBy {
-    public float3 way;   // unit, to the place
-    public float wide;   // 0: as the view sees it
+    public float3 way;         // unit, to the place
+    public float wide;         // how wide a pixel is there; 0: as the view sees it
+    public float3 x, y;        // its two sides, for each of `wide`: what is beside a line that goes along `way`
+    public float3 ownX, ownY;  // and MaterialPoint's, by the place that the thing has there
 };
-public static const uint kSeenWords = 2u;
+public static const uint kSeenWords = 9u;
 public MaterialRun runOf(MaterialView* view, MaterialRun* runs, uint n) {
     if (view->through != kAsked) return runs[n];
     const MaterialRun r = { runs[0].first + n, runs[0].count };  // a list without holes
     return r;
 }
+// As it is read again, but for the changes in the thing's own space, which nobody works with before.
 public SeenBy heldSeen(SeenBy by) {
-    by.way = fromOctahedral(octahedral(by.way));
+    const float2 a = fromHalves(halves(by.x.x, by.x.y)), b = fromHalves(halves(by.x.z, by.y.x)), c = fromHalves(halves(by.y.y, by.y.z));
+    by.way = fromOctahedral(octahedral(by.way)), by.x = float3(a, b.x), by.y = float3(b.y, c);
     return by;
 }
-public void writeSeen(uint* to, SeenBy by) { to[0] = octahedral(by.way), to[1] = asuint(by.wide); }
+public void writeSeen(uint* to, SeenBy by) {
+    to[0] = octahedral(by.way), to[1] = asuint(by.wide);
+    to[2] = halves(by.x.x, by.x.y), to[3] = halves(by.x.z, by.y.x), to[4] = halves(by.y.y, by.y.z);
+    const float own = max(max(length(by.ownX), length(by.ownY)), 1e-30);  // a thing's own scale is any, and a half's reach is not
+    by.ownX /= own, by.ownY /= own;
+    to[5] = asuint(own), to[6] = halves(by.ownX.x, by.ownX.y), to[7] = halves(by.ownX.z, by.ownY.x), to[8] = halves(by.ownY.y, by.ownY.z);
+}
 public SeenBy readSeen(uint* from) {
-    const SeenBy by = { fromOctahedral(from[0]), asfloat(from[1]) };
+    const float2 a = fromHalves(from[2]), b = fromHalves(from[3]), c = fromHalves(from[4]), d = fromHalves(from[6]), e = fromHalves(from[7]), f = fromHalves(from[8]);
+    const float own = asfloat(from[5]);
+    const SeenBy by = { fromOctahedral(from[0]), asfloat(from[1]), float3(a, b.x), float3(b.y, c), float3(d, e.x) * own, float3(e.y, f) * own };
     return by;
 }
 // Two ways across one, as `right` and `down` are to a line of sight.
-public void waysAcross(float3 way, float wide, out float3 x, out float3 y) {
+public void waysAcross(float3 way, out float3 x, out float3 y) {
     const float side = way.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (side + way.z), b = way.x * way.y * a;
-    x = float3(1.0 + side * way.x * way.x * a, side * b, -side * way.x) * wide;
-    y = float3(b, side + way.y * way.y * a, -way.y) * wide;
+    x = float3(1.0 + side * way.x * way.x * a, side * b, -side * way.x);
+    y = float3(b, side + way.y * way.y * a, -way.y);
 }
 
 // How many words a point has: what the material reads of the mesh comes after the rest, in the order of the bits.
@@ -180,9 +192,9 @@ public MaterialPoint completed(MaterialPoint at, MaterialView view, MaterialLook
     // A line's way for each unit of depth adds `across` a pixel, and depth is what `ahead`'s has 1 of.
     const float depth = view.perspective != 0.0 ? dot(way, normalizedAhead(view)) : 1.0;
     float3 x = view.across * depth, y = view.down * depth;
-    if (asked) waysAcross(way, by.wide / view.steps, x, y);
+    if (asked) x = by.x * (by.wide / view.steps), y = by.y * (by.wide / view.steps);
     at.positionX = besideOn(way, at.flatNormal, x), at.positionY = besideOn(way, at.flatNormal, y);
-    at.ownX = own(look, at.positionX), at.ownY = own(look, at.positionY);
+    at.ownX = asked ? by.ownX : own(look, at.positionX), at.ownY = asked ? by.ownY : own(look, at.positionY);
     at.toEye = -normalize(way);
     at.frame = length(x) * view.steps * view.high;
     at.steps = view.steps;

@@ -59,10 +59,11 @@ std::optional<traced::State> SumsSource::state(U frame) const {
 SumsSource::Met SumsSource::met(U frame) const {
   const auto s = state(frame);
   if (!s || with_.enough({s->worst, s->samples})) return Met::Yes;
-  if (s->parts >= with_.most) return Met::Ended;
+  if (ends(*s)) return Met::Ended;
   constexpr float kNear = 1.1f;  // what a place says of itself is no truer
   return s->worst <= with_.enough.codes * kNear ? Met::Yes : Met::LightFoundLate;
 }
+bool SumsSource::ends(const traced::State& s) const { return s.parts >= with_.most || (with_.most_samples > 0 && s.samples >= with_.most_samples); }
 U SumsSource::begun(U stream, U frame) {
   if (!with_.standing) return 0;
   {
@@ -118,7 +119,7 @@ void SumsSource::told(U, U pos, std::span<const std::byte> words) {
     std::memcpy(&after, words.data() + sizeof state + good * sizeof after, sizeof after);
     if (with_.enough(after)) break;
   }
-  if (good < state.parts || state.parts >= with_.most) {
+  if (good < state.parts || ends(state)) {
     at_.push_back({frame_, 0, std::min(good + 2, with_.most)});
     ++frame_;
     next_frames();

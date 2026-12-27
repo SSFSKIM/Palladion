@@ -49,7 +49,7 @@ enum Pass : U { WriteAddresses, Clear, Begin, Groups, Recall, Paths, Measure, Ro
 // (materials::Asked), what the shaders say, and a further wave.
 enum Wave : U { AskedGroups, Answers, Further, kInWave };
 constexpr U kWaves = 64;             // even: a round begins with the lists of turn 0, which the last groups of the one before have made empty
-constexpr U kRoundOf = 1 << 14, kMostRounds = 16, kWaits = 64, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
+constexpr U kRoundOf = 1 << 14, kMostRounds = 64, kWaits = 64, kAskersAcross = 128;  // traced_state.slang's and traced.slang's
 constexpr U kAskedPiece = 8;         // samples that one thread follows there: in a room each asks five or ten times
 constexpr U kAskedSamples = 4 << 20; // and a node's of all pixels
 constexpr U in_round() { return 1 + kInWave * kWaves; }
@@ -275,6 +275,7 @@ Sizes sizes(const SizeContext& c, const materials::Asked* asked) {
   if (c.dispatch_limit && std::max<A>((std::max(c.width, c.height) + 7) / 8, (places_of(c.width, c.height) + 63) / 64) > c.dispatch_limit) s.error = "all the light: a larger picture than one dispatch covers";
   else if (c.slot_bytes_limit && A(c.width) * c.height * kQuarters > c.slot_bytes_limit) s.error = "all the light: a slot exceeds the contiguous byte limit";
   else if (asked && c.nodes[0]->params[kRounds].u != rounds(c.width, c.height)) s.error = "all the light: the graph was made for a picture of another size";
+  else if (asked && rounds(c.width, c.height) > kMostRounds) s.error = "all the light: a larger picture than the rounds cover in which shaders are asked";
   else if (asked) asked->sizes(c, room_of(c.width, c.height), s);
   return s;
 }
@@ -457,16 +458,16 @@ U at_once(U width, U height, A limit) {
   return U(std::clamp<A>(limit / 4 * 3 / sum, 1, 3) - 1);  // the rest is for the scene's structures; two keep the card busy: a part is long
 }
 A told_bytes(U sums) { return sizeof(State) + sizeof(State::After) * A(sums); }
-U most_sums(U width, U height, U samples) {
-  const U doublings = std::bit_width(samples);  // no place gets more at once than it had
-  return U(std::min<A>((A(width) * height * samples + kSamples - 1) / kSamples + doublings, 1 << 14));
+U most_sums(U width, U height, U samples, bool asked) {
+  const U doublings = std::bit_width(samples), each = asked ? kAskedSamples : kSamples;  // no place gets more at once than it had
+  return U(std::min<A>((A(width) * height * samples + each - 1) / each + doublings, 1 << 14));
 }
 
 std::vector<U> held(const scene::FrameDescription& d) {
   std::vector<U> out;
   for (const auto& p : d.scene3->runs)
     for (const scene::Draw3& w : p.run->draws)
-      if (std::ranges::any_of(w.material.base_color, [](float k) { return k > 1; })) out.push_back(w.entity);
+      if (!p.run->display && std::ranges::any_of(std::span(w.material.base_color).first(3), [](float k) { return k > 1; })) out.push_back(w.entity);
   return out;
 }
 std::string refusal(const scene::FrameDescription& d) {

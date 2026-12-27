@@ -99,9 +99,13 @@ struct Path {
     uint bit;              // the moment's, as the structures have it
     TracedMoment* moment;
 };
-bool meets(uint take, Path path, uint draw, uint triangle, uint step) {
+// A number for each layer that a path meets on its way: copies of a thing have its draw and its triangles.
+float byLayer(Path path, uint step, uint instance, uint draw, uint triangle) {
+    return unitOf(seedOf(seedOf(path.numbers.seed ^ path.numbers.index * 0x9e3779b9u, step), seedOf(seedOf(draw, instance), triangle)));
+}
+bool meets(uint take, Path path, uint instance, uint draw, uint triangle, uint step) {
     if (take >= kTakesAll) return true;
-    return take != 0u && unitOf(seedOf(seedOf(path.numbers.seed ^ path.numbers.index * 0x9e3779b9u, step), seedOf(draw, triangle))) >= lets(take);
+    return take != 0u && byLayer(path, step, instance, draw, triangle) >= lets(take);
 }
 // Which draw a structure's part is of.
 uint drawOf(uint first, uint geometry) {
@@ -119,7 +123,7 @@ Hit firstOn(float3 from, float3 way, float begin, float end, Path path, uint ste
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             const uint draw = q.CandidateInstanceID() + q.CandidateGeometryIndex(), triangle = q.CandidatePrimitiveIndex();
-            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
+            if (meets(takes(draw, triangle, q.CandidateTriangleBarycentrics(), q.CandidateObjectRayOrigin() + q.CandidateTriangleRayT() * q.CandidateObjectRayDirection(), q.CandidateObjectToWorld3x4(), 0.0), path, q.CandidateInstanceIndex(), draw, triangle, step)) q.CommitNonOpaqueTriangleHit();
         }
 #else
     RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
@@ -453,7 +457,7 @@ float3 ended(Walk w, uint n) {
 uint answered(inout Walk w, Hit h, uint4 words) {
     Met m = metAt(h, w.from, w.way, 0.0, w.step != 0u);
     const MaterialRecord r = unpackMaterial(words, m.s.normal);
-    if (r.opacity < 1.0 && unitOf(seedOf(seedOf(w.path.numbers.seed ^ w.path.numbers.index * 0x9e3779b9u, 0x300u + w.step), seedOf(h.draw, h.triangle))) >= r.opacity) {
+    if (r.opacity < 1.0 && byLayer(w.path, 0x300u + w.step, h.instance, h.draw, h.triangle) >= r.opacity) {
         w.begin = asfloat(asuint(h.far) + 8u);
         return kGoesOn;
     }
@@ -469,6 +473,22 @@ uint answered(inout Walk w, Hit h, uint4 words) {
     m.s.width = widthInPixel(m.s.width, 0.0, r.spread);
     m.shown = false, m.shut = 0.0;
     return sendOn(w, h, m) ? kGoesOn : kEnds;
+}
+// How a path meets a thing: what the eye sees straight as its camera's pixels lie there, and the rest as wide as a pixel at the length of the whole path.
+SeenBy seenBy(Walk w, Hit h) {
+    const SurfaceCamera eye = w.path.moment->camera;
+    SeenBy by = {};
+    by.way = w.way;
+    if (w.step != 0u) {
+        by.wide = eye.pixel * (eye.perspective != 0.0 ? w.gone + h.far : 1.0);
+        waysAcross(w.way, by.x, by.y);
+        return by;
+    }
+    const float3 axis = cross(eye.down, eye.across);
+    const float deep = eye.perspective != 0.0 ? h.far * dot(w.way, axis) / dot(eye.ahead, axis) : 1.0;  // a line's way for each unit of it adds `across` a pixel
+    by.wide = max(length(eye.across), length(eye.down)) * deep;
+    by.x = eye.across * (deep / by.wide), by.y = eye.down * (deep / by.wide);
+    return by;
 }
 // A thread that waits for an answer.
 struct Waits {
@@ -519,11 +539,8 @@ void csPaths(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint inde
         if (does == kGoesOn) does = follow(o.walk, o.hit);
         if (does == kGoesOn) continue;
         if (does == kAsks) {
-            const Walk w = o.walk;
-            const SurfaceCamera eye = w.path.moment->camera;
-            const float long = w.step == 0u && eye.perspective != 0.0 ? o.hit.far * dot(w.way, normalize(cross(eye.down, eye.across))) : w.gone + o.hit.far;
             *keptAt(slot) = reinterpret<Kept>(o);
-            ask(g.asks, g.wave & kTurn, slot, askedLook(g.asks, o.hit.draw), o.hit, w.from, w.way, eye.pixel * (eye.perspective != 0.0 ? abs(long) : 1.0));
+            ask(g.asks, g.wave & kTurn, slot, askedLook(g.asks, o.hit.draw), o.hit, o.walk.from, seenBy(o.walk, o.hit));
             return;
         }
         const float3 got = ended(o.walk, o.n);

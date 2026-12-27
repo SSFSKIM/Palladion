@@ -30,7 +30,7 @@ struct GroupsPush {
 };
 static_assert(sizeof(GroupsPush) == view3d::shaders::push::asked_groups::g::size);
 constexpr U kAsked = 2;            // of a View's `through`
-constexpr U kSeenWords = 2;        // material_points.slang's
+constexpr U kSeenWords = 9;        // material_points.slang's
 constexpr float kFiner = 1024;     // than the picture's pixels, so that a shader filters nothing that a sample could see
 constexpr U kMostSlabs = 128;
 static_assert(kMostSlabs >= kMostCodes);

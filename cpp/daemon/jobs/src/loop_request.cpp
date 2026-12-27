@@ -690,7 +690,8 @@ std::shared_ptr<source::SumsSource> LoopRequest::by_sums(const Making& by, std::
     throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: this device has no room to keep the light of a picture of " + std::to_string(width) + "x" + std::to_string(height));
   const auto standing = [&engine, preset = by.preset, registry = by.registry, epoch = by.epoch](const loop::Described& d) { return engine.standing(d, *preset, *registry, epoch); };
   return std::make_shared<source::SumsSource>(source::SumsSource::With{
-      .of = std::move(of), .has = std::move(has), .enough = light, .most = render::traced::most_sums(width, height, kMostLightSamples), .standing = standing, .whole = std::move(whole)});
+      .of = std::move(of), .has = std::move(has), .enough = light, .most = render::traced::most_sums(width, height, kMostLightSamples, by.registry->kind(render::traced::kLightSumMaterials) != nullptr),
+      .most_samples = float(kMostLightSamples), .standing = standing, .whole = std::move(whole)});
 }
 
 ir::Hash LoopRequest::as_good(const ir::Hash& name) const {
