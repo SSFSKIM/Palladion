@@ -176,7 +176,7 @@ The number and the form are agreed with palladion-architecture-design, whose the
 2. **No key is silently wrong.** What can change a package kernel's output, and where it enters:
    - *The frame key, through the node's hash:* `point`; the source closure and the type's name; every value; every bound texture and sampler; a data texel's format and extent; and a filter's reach with its unit, since its loads are clamped to it. A repeat count that reads the output's extent (M5) enters as its expression and not as its value, or the preset would enter the frame key.
    - *The render key:* `Baked.generator`, for a frame whose graph holds a package kernel. The render epoch covers the daemon's build, and this code was made by whatever build made the package; without it, a rebuilt package would be answered with the frames of a wrapper since repaired. It is not in the frame key, which names the picture and not the tool.
-   - *The seed* is taken from the author's own files and the type's name alone. With the published module and the compiler in it, each point added to that module would change the grain of every existing film.
+   - *The seed* is a hash of the type's name alone (since 2026-12-27; the author's files were in it before). An author who edits a shader, or only its comment, keeps the pattern that was looked at, and two versions side by side differ by what was edited. With the published module and the compiler in it, each point added to that module would change the grain of every existing film. Another pattern is a number of the author's own in `random` or `noise`.
    - *Nothing else can be read.* The scan refuses, in the SPIR-V: any pointer, binding, group memory or input the shader was not given; a texture or sampler whose handle does not come from `Params` or, for a filter, from the frame it was handed; any other use of a handle's bits, which are a table's index on one backend and a resource id on the other; and an undefined value. In the author's source it refuses what makes code differ by target or bypasses the compiler (`__target_switch`, `__intrinsic_asm`, `spirv_asm` and their kin), since only the SPIR-V is scanned.
 3. **The scan reads code that holds only the author's.** Where the engine's wrapper loads values through an address, the scanned build is one whose values are pushed; block size is no limit to a module that is never run. **No picture is drawn from code that was not scanned**, a Mac's preview included, so SPIR-V is made on every host.
 4. **Two forms, one picture.** A frame effect has a separate form that runs on any engine build and a specialised one inside the engine's pass, contraction off in both. **Which one runs is the engine's choice by time measured on that machine** and enters no key. A specialised form shares its registers with the engine's pass, and on NVIDIA a kernel that spills runs several times slower, so fusing is not assumed to win. The answer is fixed for a shader when its package's registry snapshot is made (the form is registered or it is not), so the lowering stays a function of its snapshot and no frame can change it.
@@ -474,6 +474,22 @@ The controls’ whole frames were within 0.1 ms in every pair. Their 12-frame RG
   So where something glows a mean of materials is hardly better than nothing, and two pieces are enough. Open: a pixel with a silhouette and a material's edge in it (three pieces), with whoever weighs a pixel's pieces by their areas.
 - **What it opens:** pictures, lettering and maps as materials, at any distance, by code that knows nothing of pixels.
 
+**How much each picture takes (2026-12-27).** What M13 costs a frame where nothing has an edge is the second look alone, so it is asked for where it can tell anything and by the film's purpose.
+
+- *Only what draws by its place.* The compiler's scan of the finished code says whether a type's own code hangs on the point's place, uv or `own` otherwise than through the light and the engine's `noise` (`draws_by_place`, `kDrawsByPlace` in `reads`). A type that doesn't is asked once; its edges are found by its neighbours all the same.
+- *Three levels*, implementations of one pass (`render::materials::Often`). Stills, and films by `--edges every`: a second place in every pixel, and 16 places where answers bend. Films: a second place in every other pixel, as on a chessboard. Preview videos: no second place, and 8 places.
+- *Even tiles.* An 8 by 8 group whose answers all lie within a code leaves one word for it, and `bends.slang` passes over a group with only such about it, without reading a record.
+- **What the second look is for:** lines a fifth to a half of a pixel wide (480x270, 48 frames of a slow orbit, against 1024 places a pixel). Without it they are rows of dashes that jump from frame to frame.
+
+  | second look | rms, codes | rms after 3x3 pixels are averaged | the error's change from frame to frame, rms | pixels off by over 60 |
+  |---|---|---|---|---|
+  | none | 10.6 | 5.8 | 6.1 | 1.9 % |
+  | every other pixel | 4.3 | 1.8 | 3.4 | .17 % |
+  | every pixel | 3.8 | 1.4 | 3.1 | .10 % |
+
+- **What stays:** `noise` at a grazing angle. Its octaves fade by one width, that of the pixel's longer side on the surface, so far away it is smoother across the view than it need be. A width for each axis is the way out; it is a change of the published function.
+- **Edges that an author softens by hand** are `past(edge, x, width)`, `striped(x, share, width)` and `rising(x, width)` in `palladion.shader`: the exact mean of a step, of stripes and of a rising ramp over a pixel's width. A 2D effect or a paint has no second places, so there they are the way to an edge without steps.
+
 ### M14: what a body is made of (2026-12-26, `c12/n6-matter`)
 
 The point `Matter` of [Inside](../specs/2026-12-25-inside-a-body.md): `static Matter at(Params p, InsidePoint at, uint seed)`, an `IMatter`. The point, its compiler, its trial, `P.ShaderMatter` and its first asker are here; the record `Inside` and the cut are `C5-cut-open`'s.
@@ -515,7 +531,7 @@ The point `Matter` of [Inside](../specs/2026-12-25-inside-a-body.md): `static Ma
 
 `at.valueX`, `valueY`, `colorX` and `colorY` are there for authors as `uvX` is, and `kAskedOnce` in a painted type's `reads` keeps it at one place a pixel, for a type that softens its own edges.
 
-Still to do: times of this; see-through fragments, which have no neighbours to be compared with (they could be asked at their second place and at all others where the two differ, for twice the price); a frame that is drawn once for each step of its shutter (`Views::Each`, a fallback) could ask four places a step instead of sixteen; then the trial's switch `PLD_EDGES` in `materials.cpp` goes.
+Still to do: times of this; see-through fragments, which have no neighbours to be compared with (they could be asked at their second place and at all others where the two differ, for twice the price); a frame that is drawn once for each step of its shutter (`Views::Each`, a fallback) could ask four places a step instead of sixteen.
 
 *The lit half, and two materials in a pixel (2026-12-27).* One kernel's text serves painted surfaces, lit ones and a body's faces (`shipped_surface`); what differs is where its points come from (a lit one is found by the kernel, and its entry says the pixel's place and not a record's).
 
