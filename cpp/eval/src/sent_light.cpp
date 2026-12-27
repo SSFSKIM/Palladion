@@ -41,7 +41,8 @@ constexpr std::size_t kShines = 16;       // things that change how they shine, 
 constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // Codes of 255, root mean square: what more places must bring, and what may lack at a moment by the numbers of others. The rays'
 // own chance is in all that is compared, so it is squares that are taken from each other, and at points that no number was found by.
-constexpr double kHeld = .01, kSmooth = 3;  // how firmly numbers are held to those of fewer places, and to those of places near by
+constexpr double kHeld = .003, kSmooth = 1;  // how firmly numbers are held to those of fewer places, and to those of places near by
+constexpr float kWithin = .75f;          // a place's reach, over how far off its points are
 constexpr float kApart = .05f;           // places less near than that, against their reaches, are no neighbours
 constexpr double kSteep = 1.2;           // how much more or less light than evenly comes from the way that has the most or the least
 constexpr float kDullest = .3f;           // the square of a roughness
@@ -1809,7 +1810,7 @@ struct Places {
       float next = Extent::kFar;
       for (std::size_t j = 0; j < out.at.size(); ++j)
         if (const V3 d = out.at[j] - out.at[k]; j != k) next = std::min(next, dot(d, d));
-      out.reach.push_back(std::max({float(std::sqrt(square[k] / many[k])), out.at.size() > 1 ? .35f * std::sqrt(next) : 0, 1e-4f}));
+      out.reach.push_back(std::max({float(std::sqrt(square[k] / many[k])), out.at.size() > 1 ? .35f * std::sqrt(next) : 0, 1e-4f}) * kWithin);
     }
     return out;
   }
@@ -1987,7 +1988,7 @@ class Fit {
 
  private:
   static constexpr std::size_t kAtOnce = 8;  // lights that are solved for together
-  static constexpr int kTurns = 400;
+  static constexpr int kTurns = 40;  // from the numbers of a fourth of the places there is little left to go
   using Block = std::array<float, 16>;  // the lower half of five by five, row by row; two places' block is the same either way round
   struct Side {
     std::array<std::vector<Block>, 3> of;  // by colour, then as col_
@@ -2441,18 +2442,30 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     tones[i] = shown(luminance((all.matte[i] + all.mirror[i]) * light) * all.exposure[i]) / 255;
   }
   Places places;
-  Numbers one;
-  double lacked = 0;
+  Numbers one, half;
   gather.fill(looks[0].in);
+  // Fewer places take fewer points to be told by: whether they do is asked of the odd points, which no `half` is made of.
+  const auto thinned = [&](std::uint32_t n) {
+    Seen some = all;
+    some.thin(std::max<std::size_t>(4096, 256 * std::size_t(n)));
+    return some;
+  };
+  std::size_t by = 0;
   for (std::uint32_t n = 1; n <= options.most_places; n *= 4) {
     Places more = Places::among(all, tones, n, threads);
     if (n > 1) more.look(Tracer(looks[0].in), all.x, all.n, threads);
-    const Reached there(more, all.x, threads);
+    const Seen some = thinned(n);
+    const Reached there(more, some.x, threads);
     const Numbers held = n > 1 ? carried(places, one, more, lights) : Numbers{};
-    const Fit of(more, there, all, lights, threads, much, n > 1 ? &held : nullptr);
-    const double now = lacks(there, of.numbers(false), all, much, 1, 2, threads);
+    const Fit of(more, there, some, lights, threads, much, n > 1 ? &held : nullptr);
+    Numbers its = of.numbers(false);
+    const double now = lacks(there, its, some, much, 1, 2, threads);
     times.lacked.push_back(now);
-    if (n == 1 || beside(lacked, now) > kEnough) places = std::move(more), one = of.numbers(), lacked = now;
+    if (n == 1 || beside(lacks(Reached(places, some.x, threads), half, some, much, 1, 2, threads), now) > kEnough) places = std::move(more), one = of.numbers(), half = std::move(its), by = some.size();
+  }
+  if (by < all.size()) {
+    const Numbers held = one;
+    one = Fit(places, Reached(places, all.x, threads), all, lights, threads, much, &held).numbers();
   }
   gather.release(looks[0].in);
   took(times.fitted);
