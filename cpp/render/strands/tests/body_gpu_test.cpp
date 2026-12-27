@@ -84,16 +84,16 @@ TEST_F(BodyOnTheGpu, HasAsMuchAsItsStrandsAre) {
     each_cell(level, [&](std::array<U, 3> at) {
       for (int c = 0; c < 3; ++c) all += cell_at(b, 0, level, at, c);
       tips += cell_at(b, 3, level, at, 2);
-      if (level == 0) deep += cell_at(b, 0, 0, at, 3) > 7.9f;
+      if (level == 0) deep += cell_at(b, 0, 0, at, 3) > 3;
     });
     const double each = std::pow(8., level) * face;
     EXPECT_NEAR(all * each, area, .004 * area) << "level " << level;
     EXPECT_NEAR(tips * each, way[2], .006 * std::abs(way[2])) << "level " << level;
   }
-  // What is solid is a disc a metre across, full from a cell under its face down to three.
+  // What is solid is a disc a metre across, from half a cell under its face to three and a half: two or three cells deep.
   const double disc = M_PI * .25 / face;
-  EXPECT_GT(deep, 1.2 * disc);
-  EXPECT_LT(deep, 3 * disc);
+  EXPECT_GT(deep, 1.7 * disc);
+  EXPECT_LT(deep, 3.2 * disc);
   // The list has what has strands in it or beside it, each cell once.
   std::vector<bool> asked(abi::kGrid * abi::kGrid * abi::kGrid);
   for (const U w : b.list) {

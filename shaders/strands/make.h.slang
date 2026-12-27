@@ -38,3 +38,6 @@ struct Counts {
     uint cells[kLevels];
     uint room, entriesRoom, pad;         // what there was
 };
+
+// A piece of a strand in a bin's list: its ends in the bins' cube, 21 bits a side, the row that it begins with, and how thick it is at most (as a power of two).
+struct Filed { uint a, b, c, d, e; };

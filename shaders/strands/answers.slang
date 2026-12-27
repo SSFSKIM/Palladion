@@ -80,16 +80,15 @@ float3 sentBack(BodyOf b, Strand look, Cell y, float3 colour, float3 tips, float
     const float sv = dot(v, ty), cv = sqrt(max(1.0 - sv * sv, 1e-3));
     const float3 side = (v - ty * sv) / cv, loss = strandLoss(look, colour);
     const Turns row = rowAt(b, cv);
-    const float4 lean = float4(look.lean[0].x, look.lean[1].x, look.lean[2].x, 0.0) * (cv * clamp(dot(tips, ty), -1.0, 1.0));
-    const float4 wide = look.along * max(1.0 - sv * sv, 0.05);
-    const float sl = dot(to, ty), x = sv + sl;
-    const float3 off = v + to - ty * x;
+    const float leans = clamp(dot(tips, ty), -1.0, 1.0), sl = dot(to, ty);
+    const float3 off = v + to - ty * (sv + sl);
     const Parts4 own = partsOf(row, loss, dot(side, to - ty * sl) * rsqrt(max(1.0 - sl * sl, 1e-3)), 1.0);
-    const float4 m = cutNormal(x + lean, sv, wide + stray * dot(off, off));
+    const float4 m = strandAlong(seenAs(look, sv, leans, stray * dot(off, off) / max(cv * cv, 0.05)), sl);
     float3 sends = (own.of[0] * m[0] + own.of[1] * m[1] + own.of[2] * m[2] + own.of[3] * m[3]) * h.light.w;
-    const float mean = dot(h.ways.xyz, ty), spread = clamp(h.ways.w - mean * mean, 0.0, 0.3333);
+    const float mean = dot(h.ways.xyz, ty);
+    const Lobe lobe = lobeOf(mean, h.ways.w);
     const Parts4 held = partsOf(row, loss, side, (h.ways.xyz - ty * mean) * rsqrt(max(1.0 - h.ways.w, 0.05)));
-    const float4 n = cutNormal(sv + mean + lean, sv, wide + uncut(spread) + stray * cv * cv);
+    const float4 n = strandAlong(seenAs(look, sv, leans, lobe.wide + stray), lobe.middle);
     sends += (held.of[0] * n[0] + held.of[1] * n[1] + held.of[2] * n[2] + held.of[3] * n[3]) * h.light.rgb;
     return sends / (2.0 * kStrandPi);
 }

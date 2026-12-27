@@ -30,7 +30,7 @@ struct Ask {
 };
 struct Counts { U active = 0, entries = 0, cells[abi::kLevels]{}, room = 0, entries_room = 0, pad = 0; };
 struct RowsAt { Address places = 0, shown = 0, widths = 0, colors = 0, ground = 0; };
-constexpr Address kPartBytes = 32, kNearBytes = 16, kAnswerBytes = 12, kAimBytes = 20;
+constexpr Address kPartBytes = 32, kNearBytes = 16, kAnswerBytes = 12, kAimBytes = 20, kFiledBytes = 20;
 constexpr U kPart = 4096, kKept = 19, kBlock = 256;  // rows to a part of the box; numbers to a cell; how many are summed at a time
 constexpr U kCells = abi::kGrid * abi::kGrid * abi::kGrid, kBins = 8 * kCells;
 constexpr U side_of(U level) { return abi::kGrid >> level; }
@@ -53,7 +53,7 @@ struct SumsPush { Address of = 0, above = 0; U count = 0, third = 0; };
 struct NearPush {
   Address ask = 0;
   RowsAt rows;
-  Address head = 0, bins = 0, entries = 0, near = 0, counts = 0;
+  Address head = 0, bins = 0, entries = 0, near = 0, counts = 0, order = 0;
   U first = 0, pad = 0;
   Address cells = 0, smooth = 0;
 };
@@ -73,17 +73,17 @@ constexpr U kBatches[abi::kLevels] = {8, 16, abi::kWays};
 constexpr U kRounds = 6 | 12 << 8 | 32 << 16;
 constexpr U rounds_of(U all, U level) { return all >> (8 * level) & 255; }
 
-enum Slot : U { AskOf, Parts, Sums, Roots, Marks, Coarse, CountsOf, Bins, Entries, Report, Aims, Held, kSlots = Held + 2 * abi::kLevels };
+enum Slot : U { AskOf, Parts, Sums, Roots, Marks, Coarse, CountsOf, Bins, Entries, Seats, Order, Report, Aims, Held, kSlots = Held + 2 * abi::kLevels };
 constexpr U held(U level, U which) { return Held + 2 * level + which; }
 enum Pass : U {
-  Look, Smooth, Box, Head, ClearSums, ClearRoots, ClearBins, ClearCounts, Pieces, RootsOf, Ground, Volumes, Mark, MarksUp, MarksTop, MarksDown, List,
-  BinsOf, BinsUp, BinsNext, BinsTop, BinsDown, Fits, Tell, File, Near, ClearHeld, Rounds
+  Look, Smooth, Box, Head, ClearSums, ClearRoots, ClearBins, ClearSeats, ClearCounts, Pieces, RootsOf, Ground, Volumes, Mark, MarksUp, MarksTop, MarksDown, List,
+  BinsOf, BinsUp, BinsNext, BinsTop, BinsDown, Fits, Tell, File, SeatsOf, SeatsUp, SeatsNext, SeatsTop, SeatsDown, Seat, Near, ClearHeld, Rounds
 };
 enum Port : U { RowsPort };
 enum Param : U { Which, RoundsParam };
 enum Capacity : U { CellsRoom, EntriesRoom };
 enum Pipeline : U {
-  CsLook, CsSmooth, CsRows, CsSides, CsParts, CsHead, CsStrands, CsRoots, CsGround, CsVolumes, CsMark, CsList, CsCounts, CsScan, CsFinish, CsCount, CsFile, CsNear,
+  CsLook, CsSmooth, CsRows, CsSides, CsParts, CsHead, CsStrands, CsRoots, CsGround, CsVolumes, CsMark, CsList, CsCounts, CsScan, CsFinish, CsCount, CsFile, CsSeats, CsSeat, CsNear,
   CsClear, CsFirst, CsBegin, CsWhole, CsFar, CsRound, CsKeep
 };
 
@@ -137,7 +137,7 @@ struct Size {
 struct Room {
   U cells, entries;
   explicit Room(const SizeContext& c)
-      : cells(U(std::clamp<Address>(c.learned[CellsRoom].value_or(64), 1, kCells))), entries(U(std::clamp<Address>(c.learned[EntriesRoom].value_or(64), 1, UINT32_MAX / 4))) {}
+      : cells(U(std::clamp<Address>(c.learned[CellsRoom].value_or(64), 1, kCells))), entries(U(std::clamp<Address>(c.learned[EntriesRoom].value_or(64), 1, UINT32_MAX))) {}
 };
 
 // ---- the passes ----------------------------------------------------------------------------------------------------------
@@ -159,7 +159,7 @@ constexpr U lit_at_once(U level) { return kLit / kBatches[level] / 64 * 64; }
 Fragment plan(const NodeShape& node) {
   Fragment f;
   f.cpu = true, f.node_capacities = true;
-  f.slots = {{"ask", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"parts"}, {"sums"}, {"roots"}, {"marks"}, {"coarse"}, {"counts"}, {"bins"}, {"entries"},
+  f.slots = {{"ask", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"parts"}, {"sums"}, {"roots"}, {"marks"}, {"coarse"}, {"counts"}, {"bins"}, {"entries"}, {"seats"}, {"order"},
              {"report", gpu::SlotKind::Bytes, gpu::Memory::Readback}, {"aims"}};
   for (U level = 0; level < abi::kLevels; ++level)
     for (const char* which : {".a", ".b"}) {
@@ -176,12 +176,13 @@ Fragment plan(const NodeShape& node) {
   const auto fill = [](const char* name, SlotRef s) { return PassTemplate{name, gpu::PassKind::Fill, 0, Axis::None, {use(s, Write, gpu::kStageCopy)}, {}, {}}; };
   constexpr U each_level = abi::kLevels, slices = kMostPoints / kPieces;
   f.passes = {compute("strands.look", {ask, use(out(BodyLook), Write)}),
-              compute("strands.look.smooth", {ask, use(out(BodyLook), ReadWrite)}, 2),
+              compute("strands.look.smooth", {ask, use(out(BodyLook), ReadWrite)}, 3),
               compute("strands.box", rows({use(own(Parts), Write)}), 1, "points", 40'000),
               compute("strands.head", rows({use(own(Parts), Read), use(out(BodyHeadOf), Write)})),
               fill("strands.clear.sums", own(Sums)),
               fill("strands.clear.roots", own(Roots)),
               fill("strands.clear.bins", own(Bins)),
+              fill("strands.clear.seats", own(Seats)),
               fill("strands.clear.counts", own(CountsOf)),
               compute("strands.pieces", rows({head, use(own(Sums), ReadWrite)}), slices, "points", 8'000'000),
               compute("strands.roots", rows({head, use(own(Roots), ReadWrite)}), slices, "strands", 200'000),
@@ -200,7 +201,13 @@ Fragment plan(const NodeShape& node) {
               compute("strands.counts", {ask, use(own(Marks), Read), use(own(CountsOf), ReadWrite), use(out(BodyHeadOf), ReadWrite)}),
               {"strands.report", gpu::PassKind::Copy, 0, Axis::None, {use(own(CountsOf), Read, gpu::kStageCopy), use(own(Report), Write, gpu::kStageCopy)}, {}, {}},
               compute("strands.file", rows({head, use(own(CountsOf), Read), use(own(Bins), ReadWrite), use(own(Entries), Write)}), slices, "points", 2'000'000),
-              compute("strands.near", rows({head, use(own(CountsOf), Read), use(own(Bins), Read), use(own(Entries), Read), use(out(BodyCells), Read), use(out(BodyNear), Write)}), kMostPoints / kNears, "points", 300'000'000)};
+              compute("strands.seats", rows({head, use(own(Seats), ReadWrite)}), slices, "points", 400'000),
+              compute("strands.seats.up", {use(own(Seats), ReadWrite)}),
+              compute("strands.seats.next", {use(own(Seats), ReadWrite)}),
+              compute("strands.seats.top", {use(own(Seats), ReadWrite)}),
+              compute("strands.seats.down", {use(own(Seats), ReadWrite)}),
+              compute("strands.seat", rows({head, use(own(Seats), ReadWrite), use(own(Order), Write)}), slices, "points", 400'000),
+              compute("strands.near", rows({head, use(own(CountsOf), Read), use(own(Bins), Read), use(own(Entries), Read), use(own(Order), Read), use(out(BodyCells), Read), use(out(BodyNear), Write)}), kMostPoints / kNears, "points", 300'000'000)};
   std::vector<UseTemplate> pictures;
   for (U k = Held; k < kSlots; ++k) pictures.push_back(use(own(k), Write));
   f.passes.push_back(compute("strands.light.clear", std::move(pictures), 2 * abi::kLevels));
@@ -241,6 +248,7 @@ constexpr Address marks_at(U level) {
   return at;
 }
 constexpr U kBinBlocks = over(kBins, kBlock), kBinTops = over(kBinBlocks, kBlock);
+constexpr U kSeatBlocks = over(kCells, kBlock), kSeatTops = over(kSeatBlocks, kBlock);
 static_assert(kBinTops <= kBlock && over(blocks_of(0), kBlock) <= kBlock);
 constexpr Address coarse_at(U level) { return level < 2 ? 0 : cells_of(1); }
 
@@ -260,7 +268,8 @@ Sizes sizes(const SizeContext& c) {
   s.slots.assign(kSlots, 0);
   s.slots[AskOf] = sizeof(Ask), s.slots[Parts] = kPartBytes * std::max(over(n.points, kPart), 1u), s.slots[Sums] = 4ull * kKept * kCells, s.slots[Roots] = 4ull * kCells;
   s.slots[Marks] = 4 * marks_at(abi::kLevels), s.slots[Coarse] = 4 * (coarse_at(2) + cells_of(2)), s.slots[CountsOf] = s.slots[Report] = sizeof(Counts);
-  s.slots[Bins] = 4ull * (Address(kBins) + kBinBlocks + kBinTops), s.slots[Entries] = 4ull * room.entries;
+  s.slots[Bins] = 4ull * (Address(kBins) + kBinBlocks + kBinTops), s.slots[Entries] = kFiledBytes * room.entries;
+  s.slots[Seats] = 4ull * (kCells + kSeatBlocks + kSeatTops + 1), s.slots[Order] = 4 * std::max<Address>(n.points, 1);
   s.slots[Aims] = kAimBytes * std::max<Address>(Address(room.cells) * kBatches[0], Address(cells_of(1)) * kBatches[1]);
   s.extents.assign(kSlots, {0, 0});
   for (U level = 0; level < abi::kLevels; ++level)
@@ -279,7 +288,7 @@ std::vector<std::vector<Address>> outputs(const SizeContext& c) {
 void upload(const CpuContext& c) {
   const Lines& l = lines_of(c.frame, *c.nodes.front());
   const Size n(l);
-  Ask a{{}, l.width, l.roughness, l.specular, l.scale_tilt, l.color_encoded, n.strands, n.each, U(c.sizes.output_bytes[0][BodyList] / 4), U(c.sizes.slots[Entries] / 4)};
+  Ask a{{}, l.width, l.roughness, l.specular, l.scale_tilt, l.color_encoded, n.strands, n.each, U(c.sizes.output_bytes[0][BodyList] / 4), U(c.sizes.slots[Entries] / kFiledBytes)};
   for (int k = 0; k < 3; ++k) a.base[k] = l.base_color[k];
   std::memcpy(c.stream[AskOf].data(), &a, sizeof a);
 }
@@ -299,6 +308,7 @@ void record(RecordContext& c) {
     case ClearSums: c.list.fill(c.pass, 0, c.sizes.slots[Sums], 0); return;
     case ClearRoots: c.list.fill(c.pass, 0, c.sizes.slots[Roots], 0); return;
     case ClearBins: c.list.fill(c.pass, 0, c.sizes.slots[Bins], 0); return;
+    case ClearSeats: c.list.fill(c.pass, 0, c.sizes.slots[Seats], 0); return;
     case ClearCounts: c.list.fill(c.pass, 0, sizeof(Counts), 0); return;
     case Tell: c.list.copy(c.pass, 0, 0, sizeof(Counts)); return;
     default: break;
@@ -329,7 +339,8 @@ void record(RecordContext& c) {
   const Address ask = address(own(AskOf)), head = address(out(BodyHeadOf)), counts = address(own(CountsOf)), marks = address(own(Marks)), bins = address(own(Bins));
   const U room = U(c.sizes.output_bytes[0][BodyList] / 4);
   CellsPush cells{ask, rows, head, address(own(pass == Box || pass == Head ? Parts : Sums)), address(own(Roots)), 0, 0, 0};
-  NearPush near{ask, rows, head, bins, address(own(Entries)), address(out(BodyNear)), counts, 0, 0, 0, 0};
+  const Address seats = address(own(Seats)), seat_blocks = seats + 4ull * kCells, seat_tops = seat_blocks + 4ull * kSeatBlocks;
+  NearPush near{ask, rows, head, pass == SeatsOf || pass == Seat ? seats : bins, address(own(Entries)), address(out(BodyNear)), counts, address(own(Order)), 0, 0, 0, 0};
   const Address bin_blocks = bins + 4ull * kBins, bin_tops = bin_blocks + 4ull * kBinBlocks;
   switch (pass) {
     case Look: run(CsLook, LookPush{ask, address(out(BodyLook))}, over(129, 8), 33); break;
@@ -370,6 +381,12 @@ void record(RecordContext& c) {
     case BinsDown: run(CsFinish, SumsPush{bins, bin_blocks, kBins, kBinBlocks}, kBinBlocks); break;
     case Fits: run(CsCounts, ListPush{head, marks, 0, counts, ask}, 1); break;
     case File: slices(CsFile, near, n.pieces, kPieces); break;
+    case SeatsOf: slices(CsSeats, near, n.points, kPieces); break;
+    case SeatsUp: run(CsScan, SumsPush{seats, seat_blocks, kCells}, kSeatBlocks); break;
+    case SeatsNext: run(CsScan, SumsPush{seat_blocks, seat_tops, kSeatBlocks}, kSeatTops); break;
+    case SeatsTop: run(CsScan, SumsPush{seat_tops, seat_tops + 4ull * kSeatTops, kSeatTops}, 1); break;
+    case SeatsDown: run(CsFinish, SumsPush{seats, seat_blocks, kCells, kSeatBlocks}, kSeatBlocks); break;
+    case Seat: slices(CsSeat, near, n.points, kPieces); break;
     case Near:
       near.cells = handle(out(BodyCells)), near.smooth = c.device.samplerHandle({});
       slices(CsNear, near, n.points, kNears);
@@ -440,7 +457,7 @@ void register_body(Registry& r) {
   add(look, {"csLook", "csSmooth", "csRows", "csSides"});  // in Pipeline's order
   add(cells, {"csParts", "csHead", "csStrands", "csRoots", "csGround", "csVolumes", "csMark", "csList", "csCounts"});
   add(sums, {"csScan", "csFinish"});
-  add(near, {"csCount", "csFile", "csNear"});
+  add(near, {"csCount", "csFile", "csSeats", "csSeat", "csNear"});
   add(answers, {"csClear", "csFirst", "csBegin", "csWhole", "csFar", "csRound", "csKeep"});
   i.exec.plan = [](std::span<const NodeShape> nodes, const PlanContext&) { return plan(nodes.front()); };
   i.exec.sizes = sizes, i.exec.outputs = outputs, i.exec.cpu = upload, i.exec.record = record, i.exec.judge = judge;
