@@ -5,7 +5,8 @@ a crisp one over it. The engine carries the picture from where the object is and
 whatever the object does the shadow does. What turns the object into its shadow is an affine map of the scene, `M`: larger
 about the lamp, or flat along the ground. The picture's own turn, size and shift, in the coordinates of a path that is
 itself turned, make any such map: the path's turn `U` gives `U R S U^-1 = M`. `U` is the path's turn in the scene, so
-whatever a group of all of it does to the shadow's layer, the path itself undoes."""
+whatever a group of all of it does to the shadow's layer, the path itself undoes. On a card in the world the card is the
+scene: each thing counts by its place on the card that it lies on, and how the card stands does not (`on_its_card`)."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from palladion.core.properties import LINEAR
 from palladion.ir import schema_fb as fb
 
 from . import effects
+from .embed import on_its_card
 from .frame import standing
 from .handle import Mobject
 from .layer import Layer
@@ -93,9 +95,12 @@ class CastShadow(Layer):
 
     def _settle(self, *of) -> None:
         """As the package is written: the pictures are of all of the nodes `of`, the object's own and then what is drawn where
-        the object is not, and each blur is in the measure of what it blurs."""
+        the object is not, and each blur is in the measure of what it blurs. Only now is it known what lies on a card."""
+        from palladion.timeline.view import replace_reads
+
         for part in list(self):
             first = part.node
+            replace_reads(first, on_its_card)
             old = first.fill_paint.node
             blur = old.base("blur_sigma")
             for other in of[1:]:

@@ -392,10 +392,10 @@ class Engine {
   void readCharge(Event& e);
   void learnTiming(const Event& e);
   void learnFits(const Event& e);
+  void learnSettled(const Event& e);
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
-  std::uint64_t estimateOf(const Estimates::Key& k);
   void poolLoop();
   void streamLoop(StreamRt* s);
   void dispatch(Effect e);
@@ -426,7 +426,13 @@ class Engine {
   bool remakeForRecord(const Effect&, Event&);
   std::uint64_t growthFor(const graph::Unit& unit, gpu::Frame& frame);
   std::uint64_t chargeOf(const gpu::Reservation&) const;
-  static std::uint64_t chargeOf(const gpu::Frame&);
+  // What a frame's units are charged together: what each has of its own, and beside it their shares of the queue's memory,
+  // the largest of each kind, since they use one chunk in turn (sharingOne).
+  struct Asks {
+    std::uint64_t own = 0, shared = 0;
+    std::uint64_t whole() const { return own + shared; }
+  };
+  Asks asksOf(const graph::Instance& frame) const;
   // Makes a fresh attempt's instance with the most views a pass that fit the job's memory, or with one view where a
   // refusal ends the job (the plan, "The composite's views per pass").
   struct Chosen {
@@ -435,17 +441,21 @@ class Engine {
   graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, Resolver&, const Described& desc,
                                     std::uint64_t estimate, Chosen& chosen);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
-  // chunks it is made of.
-  bool fitsAFrame(const graph::Instance& frame, JobId job) const;
+  // chunks it is made of; `times`: that many such frames at once.
+  bool fitsAFrame(const graph::Instance& frame, JobId job, std::uint32_t times = 1) const;
   // ... and what the system leaves the frames now (gpu::Budget::bound).
   bool fitsNow(const graph::Instance& frame, JobId job) const;
   // Whether what keeps the frame's unit from hosting is over once what it reads is trusted, and it doesn't fit as it is.
   bool fitsLater(const graph::Instance& frame, JobId job, const Resolver&) const;
   // Instantiates; again, with every product hosted that may be, where the frame doesn't fit as it is.
+  static graph::Instantiated sharingOne(graph::Instantiated made, const std::vector<std::shared_ptr<gpu::Frame>>& carried = {});
   graph::Instantiated instantiate(const Effect& e, const graph::InstanceContext& ctx, Resolver&);
   // Whether as many such frames as the job needs at once fit the room its class can always count on. `gpuNs` is the time
   // of one, 0 while nothing has measured it.
-  bool fitsItsFrames(std::uint64_t need, std::uint64_t gpuNs, JobId job) const;
+  bool fitsItsFrames(const Asks& need, std::uint64_t gpuNs, JobId job) const;
+  // Event::enough, for a job whose frames take the GPU so long (0: not known). Under eM_.
+  static std::uint32_t enoughFrames(std::uint64_t gpuNs, const JobRt& job);
+  void worked(const Effect& e, std::uint64_t ns);  // a pool thread's time for one position
   void registerPlacement(Req req, gpu::RoomTicket ticket = {}, bool product = false);  // empty to recheck
   static bool reclaimFreed(const gpu::Reclaimed&);  // whether this step returned non-speculative memory
   // What is over and waits to be destroyed, outside every lock. Its memory is on its way back, so whoever finds no room
@@ -627,6 +637,14 @@ class Engine {
   };
   static constexpr std::uint32_t kFitsAfterOverflow = 16;
   std::map<std::string, Fits, std::less<>> fits_;  // under eM_
+  // By what a frame's sizes are learned by, its shot's name and the forms of its products: whether the last such frame was
+  // good as first drawn. The next then keeps nothing for a retry but its roots (graph::InstanceContext::keep_roots_only),
+  // so that the rest shares memory, where the device's slots do. A shot's first frame, and the first after one that was
+  // drawn again, keep it all, unless no second would then fit beside it.
+  using Shape = std::pair<std::string, std::set<std::string>>;
+  static Shape shapeOf(const Described& d);
+  static constexpr std::size_t kShapes = 1024;
+  std::map<Shape, bool> settled_;  // under eM_
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to

@@ -25,7 +25,7 @@ def one():
     rng, scene = np.random.default_rng(1), P.Scene(fps=60)
     flat = rng.uniform(-2.6, 2.6, (40, 2))
     rows = P.Rows(x=flat[:, 0], y=flat[:, 1], late=rng.uniform(0, 1, 40), size=rng.uniform(.1, .25, 40),
-                  place=lambda r: (r.x, r.y, .4 + .3*X.sin(5*t + r.late)), turn=lambda r: P.quaternion(3*t + r.number, P.OUT),
+                  place=lambda r: (r.x, r.y, .4 + .3*X.sin(5*t + r.late)), turn=lambda r: P.turn(3*t + r.number, P.OUT),
                   tint=lambda r: P.interpolate_color(P.BLUE_E, P.TEAL_A, r.late))
     veins = P.ShaderMaterial(LOOK, "Veins", grain=.7, stone="#e8e4dc", vein="#39424f")
     lamp = Light(kind="directional", casts_shadows=True)
