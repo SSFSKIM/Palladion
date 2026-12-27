@@ -52,7 +52,7 @@ def test_a_film_is_named_without_its_channel_or_its_part():
 
 def test_every_field_has_free_films_and_the_best_pairs_hide_whose_is_whose(tmp_path):
     free = json.loads((wide.HERE/"free.json").read_text())
-    assert set(free)-{"missing"} == set(wide.FIELDS) and all(len(free[f]) >= 3 and all(r["file"].startswith("http") and r["terms"] for r in free[f]) for f in wide.FIELDS)
+    assert set(free)-{"missing"} == {*wide.FIELDS, *wide.KINDS} and all(len(films) >= 3 and all(r["file"].startswith("http") and r["terms"] for r in films) for f, films in free.items() if f != "missing")
     for name, rate, names in (("ours", 60, ["food", "music", "history"]), ("theirs", 24, ["food-1", "food-2", "music-1", "history-1", "history-2", "physics-1", "physics-2", "chemistry-1"])):
         for shot in names:
             (tmp_path/name/shot).mkdir(parents=True)
