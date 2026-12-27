@@ -30,6 +30,15 @@ if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_views_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
+# Every pipeline of a daemon's registries, made and not drawn with. Where the driver has kept none of them that takes minutes.
+pld_test(pld_source_forms_gpu_test SOURCES tests/forms_gpu_test.cpp
+  DEPS pld_package_source pld_exprnodes pld_coverage2d_node pld_gpu_testkit
+  LABELS gpu)
+set_tests_properties(pld_source_forms_gpu_test PROPERTIES TIMEOUT 5400)
+if(APPLE)
+  set_tests_properties(pld_source_forms_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 # Frames that share their light with those beside them.
 pld_test(pld_source_neighbours_gpu_test SOURCES tests/neighbours_test.cpp
   DEPS pld_package_source pld_exprnodes pld_ir_build pld_gpu_testkit pld_loop_engine pld_loop_mix pld_loop_sinks pld_loop_neighbours_check_shaders pld_view3d pld_overlay2d pld_coverage2d_node
