@@ -130,8 +130,7 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
 
     stated = {n.light_kind for n, _ in order if isinstance(n, N.Light)}
     if named is not None or not stated:
-        name = named or film or ("clean" if clean else default_light.DEFAULT)
-        what = default_light.FIGURE if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order) else default_light.SETS[name]
+        what = _set_of(order, named, film, clean)
         out = default_light.lamps(order, what, frames, around=not stated - LAMPS)
         if fill is None:
             return out
@@ -139,13 +138,47 @@ def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None, fr
             if n.light_kind == fb.LightKind.Fill:
                 n.illuminance = n.illuminance * fill
         return out if fill != 0 else [n for n in out if n.light_kind != fb.LightKind.Fill]
-    if not (DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0) or stated - LAMPS or (lit := first_lit(order)) is None:
+    if not _fills(order, fill) or stated - LAMPS or (lit := first_lit(order)) is None:
         return []
     automatic = N.Light(kind="fill", key=KEY + "fill")
     if fill is not None:
         automatic.illuminance = fill
     automatic.site = lit.site
     return [automatic]
+
+
+def _set_of(order: list[tuple[N.Node, int]], named: str | None, film: str | None, clean: bool):
+    from palladion.core import default_light
+
+    if not (named or film or clean) and any(n.KIND == fb.NodeKind.Rig for n, _ in order):
+        return default_light.FIGURE
+    return default_light.SETS[named or film or ("clean" if clean else default_light.DEFAULT)]
+
+
+def _fills(order: list[tuple[N.Node, int]], fill: float | None) -> bool:
+    """Whether a scene that states a lamp, and nothing from all round, gets an automatic fill."""
+    return DEFAULT_FILL or all(n.filled for n, _ in order if isinstance(n, N.Light)) if fill is None else fill != 0
+
+
+def sends_on(order: list[tuple[N.Node, int]], fill: float | None = None, named: str | None = None, film: str | None = None,
+             clean: bool = False, defaults: bool = True) -> bool:
+    """Whether the build may measure the light that the surfaces of `order` send on (`wants_sent_light`, cpp/eval/src/sent_light.cpp),
+    given what `default_lamps` is, which adds to what is stated only with `defaults`. It says so of a few in which nothing is measured."""
+    if first_lit(order) is None:
+        return False
+    lights = [n for n, _ in order if isinstance(n, N.Light)]
+    stated, around = {n.light_kind for n in lights}, (fb.LightKind.Sky, fb.LightKind.Environment)
+    if any(n.automatic or n.light_kind in around and n.casts_shadows for n in lights):
+        return True
+    glow = N.Surface.emission.pid
+    if any(isinstance(n, N.Surface) and n.lights_others > 0 and (glow in n._props or any(c.prop.pid == glow for c in n._clips)) for n, _ in order):
+        return True
+    if not defaults:
+        return False
+    if named is None and stated:
+        return not stated - LAMPS and _fills(order, fill)
+    what = _set_of(order, named, film, clean)
+    return not stated - LAMPS and (what.sent and fill != 0 or what.sky is not None)
 
 
 def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, frame: tuple[float, float] = (16.0, 9.0)) -> bool:
