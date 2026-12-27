@@ -71,9 +71,9 @@ struct Room : eval::test::Rows {
     const auto read = [&](std::uint32_t of_, std::uint32_t part) { return b.column(reads(rows, of_, part)).id; };
     base(n, P::BaseColor, eval::test::expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Emission, eval::test::expr({read(2, 0), read(2, 1), read(2, 2)}));
   }
-  explicit Room(double ev = 0) {
+  explicit Room(double ev = 0, double angle = std::atan(1)) {
     const auto eye = camera();
-    base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({ev}));
+    base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({ev})), base(eye, P::VerticalFov, constant({angle}));
     const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.4, .5, .6})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6})), base(fill, P::Illuminance, constant({.2}));
@@ -148,7 +148,7 @@ TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
     SCOPED_TRACE(form.name);
     Picture of[2];
     for (const bool spreads : {false, true}) {
-      Room room(4);
+      Room room(4, 2 * std::atan(.2));
       room.floor(.02);
       room.base(room.block({0, -.5, 0}, {.0035, .0035, form.deep}, {0, 0, 0}, 0, 1, {9, 6, 4}), P::Rotation, constant({0, std::sin(form.turned / 2), 0, std::cos(form.turned / 2)}));
       room.base(room.picture_finish(), spreads ? P::Bloom : P::Contrast, constant({spreads ? .06 : 1.}));
