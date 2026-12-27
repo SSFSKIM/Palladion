@@ -488,6 +488,8 @@ The controls’ whole frames were within 0.1 ms in every pair. Their 12-frame RG
   | every other pixel | 4.3 | 1.8 | 3.4 | .17 % |
   | every pixel | 3.8 | 1.4 | 3.1 | .10 % |
 
+- **What stays, marks lit at a place of their own** (`ILitAtPlace`): all places of a pixel are told the light of the mark in its middle. So the edge between two marks is smooth in what hangs on the mark itself, its colour or its shape, and has steps where the light alone tells them apart, along the border of a shadow. The way: each point keeps a hash of the place it stated (merge_places.slang has it), a place aside states its own, and takes the light of the neighbouring pixel whose hash is the same. That puts `place` into the kernel of the second asking, so it is first to be a kernel of its own, or every surface pays its registers.
+- **What may be asked again is a matter of price and of the picture's size,** never of how many points earlier frames listed (`layout`): the most a frame of that size can take must fit in 128 dispatches of the length that a dispatch may have.
 - **What stays:** `noise` at a grazing angle. Its octaves fade by one width, that of the pixel's longer side on the surface, so far away it is smoother across the view than it need be. A width for each axis is the way out; it is a change of the published function.
 - **Edges that an author softens by hand** are `past(edge, x, width)`, `striped(x, share, width)` and `rising(x, width)` in `palladion.shader`: the exact mean of a step, of stripes and of a rising ramp over a pixel's width. A 2D effect or a paint has no second places, so there they are the way to an edge without steps.
 
