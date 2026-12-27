@@ -14,6 +14,7 @@ from palladion.rig.tests.test_head import PLACES
 
 
 WAS: dict = {}  # what a picture's place, size and blur were
+TAKES: dict = {}  # and how much of a light it took
 
 
 @pytest.fixture
@@ -28,6 +29,7 @@ def shaded(monkeypatch):
                 for by in seen[-1]:
                     if by.picture is not None:  # before the scene is put back as the script left it
                         WAS[id(by.picture)] = tuple(by.picture.base(name) for name in ("translation", "scale", "blur_sigma"))
+                        TAKES[id(by.picture)] = by.node.base("opacity")
 
         monkeypatch.setattr(module, "settle", also)
         scene.to_wire()
@@ -174,6 +176,9 @@ def test_the_lips_shade_what_is_in_a_mouth(shaded) -> None:
     scene.add(face)
     inside, tongue, teeth = ([c for c in casters if c.inverse] for casters in shaded(scene, face["mouth inside"], face["tongue"], face["teeth"]))
     assert len(inside) == len(tongue) == 1 and not teeth and inside[0].height > tongue[0].height > 0 and inside[0].lies and inside[0].lamp is lamp._lamp
+    # Light falls in from all of the opening: the lips take a share of it, and their shadow has no edge that one sees on a tooth.
+    assert TAKES[id(inside[0].picture)] == module.LIPS_TAKE and tongue[0].picture is inside[0].picture
+    assert .3 < WAS[id(inside[0].picture)][2][0] / inside[0].height < .5
 
 
 def test_a_copied_lamp_has_a_window_of_its_own(shaded) -> None:
