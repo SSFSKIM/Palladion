@@ -13,6 +13,7 @@
 #include <iostream>
 #include <thread>
 
+#include "../../scene/paints.h"
 #include "../../tools/cli.h"
 #include "palladion/eval/opened_package.h"
 #include "palladion/reference/scene_picture.h"
@@ -54,6 +55,7 @@ int main(int argc, char** argv) {
       for (const auto& d : said.items()) std::cerr << d.to_json() << "\n";
       return 2;
     }
+    const scene::ShaderPaints paints(threads);
     if (frame >= evaluator->duration()) throw std::runtime_error("the scene has " + std::to_string(evaluator->duration()) + " frames");
     std::vector<std::uint8_t> only;
     if (!only_path.empty()) {

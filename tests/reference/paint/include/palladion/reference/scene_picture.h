@@ -4,6 +4,8 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <vector>
 
 #include "palladion/eval/scene.h"
@@ -17,6 +19,13 @@ namespace palladion::reference {
 void refuse_finish(const ir::Container& package, const eval::EvaluatedScene& at);
 /// Refuses a package's own effects on the whole frame that show at `at`: none of the functions below looks at them.
 void refuse_effects(const ir::Container& package, const eval::EvaluatedScene& at);
+
+/// What a paint by a shader of the package paints: `shader`, its node, as `user` has it in the frame of which `scene` is an instant.
+/// The library that runs such code lies above this one, so a program that has it says so here, once, before it asks for a picture;
+/// without it, or where it gives nothing, such a paint is refused.
+using CodeOfPaints = std::function<std::shared_ptr<const PaintCode>(const ir::Container& package, const eval::SceneEvaluator& evaluator,
+                                                                    const eval::EvaluatedScene& scene, std::uint32_t shader, std::uint32_t user)>;
+void code_of_paints(CodeOfPaints gives);
 
 /// A frame without 3D. `scene` is `evaluator`'s of `package` at the instant. Refuses 3D. A finish isn't looked at.
 Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,

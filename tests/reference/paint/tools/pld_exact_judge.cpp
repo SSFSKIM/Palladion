@@ -1,6 +1,7 @@
 // pld-exact-judge: a real frame's pixels by exact area against points of the definition.
 //
 //   pld-exact-judge PACKAGE --frame N --size WxH [--pixels N] [--draws D] [--seed S] [--threads N]
+//                   [--under-effects]     (the picture that the package's own effects are given; else a frame with any is refused)
 //                   [--steps S --angle A]  (with a layer in the world: of the light of those layers over that shutter)
 //   pld-exact-judge PACKAGE --frame N --size WxH --tell X,Y    (what covers the middle of that pixel)
 //   pld-exact-judge PACKAGE --frame N --size WxH --screen X,Y  (the overlay of a frame with 3D, at a point)
@@ -21,6 +22,7 @@
 #include <random>
 #include <thread>
 
+#include "../../scene/paints.h"
 #include "../../tools/cli.h"
 #include "palladion/eval/opened_package.h"
 #include "palladion/reference/image.h"
@@ -153,6 +155,7 @@ int main(int argc, char** argv) {
     int width = 0, height = 0, pixels = 400, threads = std::max(1, int(std::thread::hardware_concurrency()) / 4);
     unsigned seed = 1;
     eval::Shutter shutter;
+    bool under_effects = false;  // the picture that they are given
     int draws = 1;  // of each blurred picture at each point
     std::string tell, screen, local;
     double per_unit = 0;
@@ -164,6 +167,7 @@ int main(int argc, char** argv) {
       else if (k == "--angle") shutter.angle = std::uint32_t(std::stoul(a.next(k)));
       else if (k == "--pixels") pixels = std::stoi(a.next(k));
       else if (k == "--draws") draws = std::stoi(a.next(k));
+      else if (k == "--under-effects") under_effects = true;
       else if (k == "--tell") tell = a.next(k);
       else if (k == "--screen") screen = a.next(k);
       else if (k == "--local") local = a.next(k);
@@ -179,8 +183,9 @@ int main(int argc, char** argv) {
       for (const auto& d : said.items()) std::cerr << d.to_json() << "\n";
       return 2;
     }
+    const scene::ShaderPaints paints(threads);
     const auto scene = evaluator->evaluate(evaluator->grid().frame_start(frame));
-    refuse_effects(opened->container(), scene);
+    if (!under_effects) refuse_effects(opened->container(), scene);
     const auto point = [](const std::string& v) {
       const std::size_t comma = v.find(',');
       return P2{std::stod(v.substr(0, comma)), std::stod(v.substr(comma + 1))};
