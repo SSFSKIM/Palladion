@@ -824,6 +824,7 @@ class Loops {
       case OpImageFetch:
       case OpImageGather:
       case OpImageRead: return {0, 1};
+      case OpImageWrite: return {g_.call ? Work::kWriteAsOperations : 0, 0};
       case OpDot: return {2.0 * type_of(o[0]).leaves - 1, 0};
       case OpMatrixTimesVector:
       case OpVectorTimesMatrix: return {2.0 * std::max(type_of(o[0]).leaves, type_of(o[1]).leaves), 0};
@@ -914,13 +915,19 @@ class Loops {
     out_.operations = std::uint64_t(std::min(operations, 0x1p62));
     out_.reads = std::uint64_t(std::min(reads, 0x1p62));
     const double all = operations + reads * Work::kReadAsOperations;
-    if (all <= Work::kAdvised) return;
+    if (all <= (g_.call ? Work::kAdvisedCall : Work::kAdvised)) return;
     Place place;
     if (heaviest_ > 0)
       for (std::size_t k = blocks_[at_heaviest_].from; k < blocks_[at_heaviest_].end && place.line == 0; ++k)
         if (const Instruction& i = m_.instructions[k]; authors(i) && cost(i) != std::pair(0.0, 0.0)) place = {m_.strings[i.file], i.line};
     char s[384];
-    if (all > Work::kMost) {
+    if (g_.call) {
+      const bool most = all > Work::kMostCall;
+      std::snprintf(s, sizeof s, "takes up to %.2g operations in one call, with each loop at its limit, %s", all,
+                    most ? "and one thread of the GPU would be at it for a tenth of a second and more; lower the limits of the loops round this line, or give fewer rows at a call"
+                         : "most of them here. A call is one thread, which does them one after another: at the limits every frame waits for it, however few calls there are");
+      (most ? out_.faults : out_.advice).push_back({place, s});
+    } else if (all > Work::kMost) {
       std::snprintf(s, sizeof s, "takes up to %.2g operations at one pixel, with each loop at its limit, and may take %.0g; lower the limits of the loops round this line", all, Work::kMost);
       out_.faults.push_back({place, s});
     } else {

@@ -245,10 +245,10 @@ class _Shader(Mobject):
         """The field `name` as it is at each instant, an expression: a number, a colour, a vector's tuple, or a list of
         rows."""
         if name not in self.fields:
-            held = name in self.node.textures or name in self.node.samplers
+            held = "a mesh" if name in self.node.points else "a texture or a sampler" if name in self.node.textures or name in self.node.samplers else None
             raise AttributeError(f"{self!r} has no field {name!r} of numbers" + (
                 ": it is a function, which your script has and may call itself" if name in self._formulas else
-                ": it is a texture or a sampler, which the shader alone reads" if held else
+                f": it is {held}, which the shader alone reads" if held else
                 f"; it was given {', '.join(self.fields) or 'none'}"), name=name, obj=self)
         got = [r.get_value() for r in self.fields[name]]
         kind = self._kinds[name]
@@ -295,6 +295,8 @@ class _Shader(Mobject):
             if name in self._formulas:
                 raise ValueError(f"{what}: a function holds for the whole film. Let it go by what moves, a ValueTracker's `get_value()` or another "
                                  "field's value, and move that")
+            if name in self.node.points:
+                raise ValueError(f"{what}: a mesh holds for the whole film; it moves by its own points, and rows of another are another {type(self).__name__}")
             if name in self.node.textures or name in self.node.samplers:
                 raise ValueError(f"{what}: a texture and a sampler hold for the whole film; give them where the "
                                  f"{type(self).__name__} is made, and mix two textures in the shader by a number")
@@ -500,8 +502,9 @@ class ShaderMaterial(_Shader):
     many may share it: a field that moves then moves on all of them, and one that should go its own way takes a `copy()`. The
     fields are given and animated as a `ShaderEffect`'s.
 
-    A numerical field follows each instant at which the surface is shaded, including during a blurred frame.
-    Texture contents and a copy's own per-row look still hold for the frame. For a choice tied to a texture,
+    A numerical field follows each instant at which the surface is shaded, including during a blurred frame, one that a
+    copy reads from its row as well. Texture contents hold for the frame, and so do the colour, roughness, metalness,
+    opacity and emission that a copy's surface has by its row. For a choice tied to a texture,
     use `P.at_opening(value)`; for a moving mark, prefer the receiver's own coordinates where possible.
     A shortcut which shades one or two views cannot show a continuous streak of paint sliding on a still surface.
 
@@ -908,7 +911,7 @@ def refuse_as_object(what: str, mobjects) -> None:
                             "`scene.camera.remove_effects(effect)`")
         if isinstance(m, ShaderTexture):
             raise TypeError(f"{what}({m!r}): a texture draws nothing: give it to the shader that reads it")
-        if isinstance(m, Field):
+        if isinstance(m, Field) or isinstance(m, _Shader) and m.node.data_row:
             raise TypeError(f"{what}({m!r}): {m._draws_nothing}")
         if isinstance(m, (ShaderMaterial, ShaderMatter)):
             raise TypeError(f"{what}({m!r}): a material draws nothing of its own: give it to a surface, "

@@ -75,10 +75,11 @@ void csTileCopies(uint3 id : SV_DispatchThreadID) {
         uint* to = words + o.values;
         for (uint k = 0u; k < w.words; ++k) to[k] = from[k];
         Field* fields = (Field*)(g.tables + g.wears + 4u * w.first);
-        uint2* params = (uint2*)((uint*)g.draws + d.params);
+        uint4* params = (uint4*)((uint*)g.draws + d.params);  // abi::CopyParam, at the tile's step
         for (uint k = 0u; k < w.count; ++k) {
-            const uint2 loc = params[k];
-            to[fields[k].word] = bitsOf(fields[k], asuint(d.values[loc.x + loc.y * tile.row]));
+            const uint4 loc = params[k];
+            float* source = loc.w != 0u ? d.numbers : d.values;
+            to[fields[k].word] = bitsOf(fields[k], asuint(source[loc.x + loc.y * tile.row]));
         }
     }
     g.worn[g.first + i] = o;

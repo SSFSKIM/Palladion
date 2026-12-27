@@ -6,7 +6,8 @@ struct TileShape {
 struct TileDraw {
     float* matrices;
     float* values;
-    uint stride, steps, params, pad;
+    float* numbers;  // what its shader is told by the row
+    uint stride, steps, params, pad[3];
     TileShape shape;
     float over[9], below[9];
     uint own[5], align;

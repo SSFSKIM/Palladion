@@ -51,7 +51,7 @@ class ShaderStage {
     std::string type;
     ir::Hash formulas;  // Shader.formula_key
     std::string fault;  // of a formula that no code can be written for
-    bool texel = false, full = false, material = false, paint = false, space = false, matter = false;
+    bool texel = false, full = false, material = false, paint = false, space = false, matter = false, rows = false;
     std::uint32_t node = 0;  // the first that names it
     std::future<std::shared_ptr<const shaderc::wire::ReplyT>> reply;
     std::shared_ptr<const shaderc::wire::ReplyT> got;

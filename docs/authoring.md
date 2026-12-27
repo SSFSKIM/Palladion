@@ -573,7 +573,7 @@ P.run(scene)
 ```
 
 - **`P.Rows(name=values, ...)`** has a column for each name: an array with a value a row, one value for all, or a function of the row, worked out at every moment: `place=lambda r: (r.x, r.y, .2*X.sin(X.time() + r.x))`. A row has its columns, `r.tint`, its `r.number` and the `r.count` of them all. The names are yours but for those that say where a copy stands: `place`, `turn` (an angle about z, `P.turn(angle, axis)`, `P.turn(x=ahead, z=normal)` for where its own axes point, or a rotation matrix), `size` (one number, or three), `shown`, and `which`.
-- **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness`, an `opacity` and an `emission` may differ, and so may what a material of [your own](#a-surface-of-your-own) or a [painted](#a-surface-that-is-painted) one is given: `lambda r: P.Cube(material=P.PaintedMaterial(r.tint, fill=r.fill))`. A shader number that depends on the row holds its value at the opening of the shutter, like the other looks by row. A number shared by all copies follows the shading instant. The shape is one for all: scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
+- **What each has of its own:** make the thing by a function of the row, as here. A colour, a `roughness`, a `metalness`, an `opacity` and an `emission` may differ, and so may what a material of [your own](#a-surface-of-your-own) or a [painted](#a-surface-that-is-painted) one is given: `lambda r: P.Cube(material=P.PaintedMaterial(r.tint, fill=r.fill))`. With motion blur the numbers of such a shader follow the instant that is shaded, by the row or shared by all; the surface's own colour, `roughness`, `metalness`, `opacity` and `emission` by the row stay as they are when the shutter opens. The shape is one for all: scale it by `size`, or copy a list of things and say `which`, from 0, each row is: `P.Copies([oak, birch], P.Rows(place=spots, which=kinds))`.
 - **A simulation** is `P.Rows.from_samples(fps, dict(place=positions, turn=turns), size=sizes)`, each array moment by row by numbers. Between two moments a copy goes straight on, or by its `velocity=` and `spin=` where they are among the samples: with them 24 a second look smooth. `there=` says which rows exist at a moment, and `time=.25*X.time()` plays it slowly.
 - **The whole field** is an object: move it, turn it, fade it, `P.FadeIn(field)`. One copy, `field[17]`, is there to be read: a label stands beside it, the camera follows it, `field[17].get_center()` places something else.
 - A row may read another, `nodes[r.start].place`, so that the edges of a network follow its nodes.
@@ -1688,6 +1688,53 @@ struct Strokes : ILitAtPlace {
 - **Put the place on the surface**, as `on` does for a flat face; on a ball it is `normalize(middle)`, and the normal too. A place under the surface lies in the thing's own shadow: single marks go dark in full light. So the place of what bends or breathes has to move with it, or a larger `clear` has to reach over the way it goes. **The normal is the front's**, whichever side the camera sees: the engine turns it over for the back. On a copy both are in the copied thing's own space, so a way in the scene comes in turned back and times the row's `size`, where a point is divided by it.
 - Say the same place from every pixel of a mark: a middle from a grid, a cell or a table, never one worked out from the pixel. A place of its own for each pixel is right too, and dear.
 - `light.open` and `light.around` stay the pixel's own; give the marks' borders a wobble of their own in `eval`.
+
+### Lines made from a moving surface
+
+Use this for ink redrawn from the performance: a crease that comes with the smile, a contour that goes by the view. Here each cheek gets its own stroke. Take two point numbers per cheek from the mesh's original vertex list, counting from zero, not from a list of triangles. There needn't be a joint at any of them.
+
+```python
+cheek = P.ShaderRows("ink.slang", "Cheek", count=66, frame=actor,
+                     line=[0] * 33 + [1] * 33,
+                     range={"place": ((-1, -1, 0), (1, 1, 3)), "width": (0, 1), "there": (0, 1)},
+                     skin=actor.mesh("face"), a=42, b=56, c=108, d=122,  # replace with your mesh's two pairs
+                     smile=actor.control("mouth", "smile"))
+scene.add(actor, P.Lines(cheek, color="#713035", stroke_width=1.5))
+```
+
+```slang
+import palladion.shader;
+struct Cheek : IDataRow {
+    struct Params { Points skin; Eye eye; int a; int b; int c; int d; float smile; };
+    struct Row { float3 place; float width; uint there; };
+    static const uint run = 33;
+    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
+        PosedPoint a = p.skin.at(at.run == 0 ? p.a : p.c);
+        PosedPoint b = p.skin.at(at.run == 0 ? p.b : p.d);
+        for (int i = 0; i < 33; ++i) {
+            float t = float(i) / 32.0;
+            float3 n = normalize(lerp(a.normal, b.normal, t));
+            float3 q = lerp(a.place, b.place, t);
+            float3 seen = p.eye.seen(q);
+            if (seen.z <= 0 || dot(n, -p.eye.ray(seen.xy).towards) < 0.15) continue;
+            Row r;
+            float arch = 4*t*(1-t);
+            r.place = q + n * (0.001 + 0.006 * p.smile * arch);
+            r.width = arch * smoothstep(0.0, 0.6, p.smile);  // taper both ends, deepen with the smile
+            r.there = 1;
+            rows.put(i, r);
+        }
+    }
+};
+```
+
+- **Space:** `frame=actor` means metres in the actor's own coordinates here. The lines go along with that frame; leave it out to work in scene space. `skin.at(i)` gives a point and unit normal in that frame; `skin.local(i)` gives them in the mesh's coordinates. Use a drawn, sampled or skinned mesh with one unambiguous point and normal per number. A texture seam can share a point; a hard edge with two different normals cannot.
+- **View:** declare `Eye` only when needed. It belongs to the view showing the drawing, not a camera you pass in. `seen` gives right and up from the picture's middle in half-heights, then depth in metres. `ray` takes the first two back to a line of sight. The same drawing can answer differently in two views.
+- **Order:** `count` is the number of rows. One call fills `run` consecutive rows, starting at `at.run * run`, so `count` must divide into whole runs. The index in `rows.put(i, r)` is **within this call**, 0 to 32 for **each** cheek. `line=` gives a fixed line number per row, independently of where the runs end. A gap breaks a stroke: declare `uint there` and give it bounds 0 and 1 when a point may be absent. Leave out its `put` or write zero for `there`. Give a different branch its own rows, not the same ones at a new place: that would be a fast move.
+- **Bounds:** give `range` in the order of the fields of `Row`, with the least and greatest of each component. Use the stroke's own coordinates. If a stroke flattens against a plane, check these bounds: the shader's answers are held within them. For a place called `tip` give `kinds={"tip": "place"}` and `P.Lines(cheek, place="tip")`. Python cannot read the resulting points or lay things out by their box.
+- **Ink by point:** `P.Lines` reads `width` and `color` by name from either kind of rows. `width` multiplies `stroke_width=`, `color` tints the stroke (white by default with this column), and both vary evenly between points. Try `P.Lines(P.Rows(place=points, width=[0, 1, 0], color=[P.RED, P.WHITE, P.BLUE]))` for three points; `opacity=[0, 1, 0]` beside them fades the ends. In a shader use `float3 color` for RGB or `float4 color` for RGB and opacity. The RGB is sRGB unless you give `kinds={"color": "light"}` for linear light.
+- **What the type may hold:** `Params` takes numbers, vectors, matrices, arrays of them, `Points` and an `Eye`; a texture, a sampler, a grid or a function of the script's is refused at its line. A field of `Row` is a float, an int or a uint, 1 to 4 wide, and a whole number is exact to 16777216. A call may walk for hundreds of steps from one row to the next, which is what it is good for (a contour followed, a hair combed), as long as each loop has a limit; no call sees what another gave.
+- **What the build tells you:** it runs calls of yours on the mesh at rest and bent a little. A value that is no number, one that is never set in a row that is there, and a row past `run` are errors at their line; a point asked for past the last (the last is given), and values past `range` with how many of the rows had them, are advice. A type that may leave out a row and has no `there` is refused. In a type that has one, each row that is put gives it, 1 where it is there.
 
 ### Something in space of your own
 

@@ -22,6 +22,7 @@ from palladion.ir import schema_fb as fb
 
 from . import effects
 from . import stepping as _stepping
+from .along import maker_of
 from .animate import FLOWS
 from .handle import Mobject
 from .membership import _PROBE, _affine, last_held, owner_of
@@ -280,7 +281,7 @@ class Layer(OwnTimeMixin, Owner):
     def _between(self, h, src, dst):
         """The map that keeps `h` where it is drawn as it goes from `src` to `dst`; None where the two agree, and for what
         stands where something else puts it (`PLACES_ITSELF`: a rig's joints, and what holds a part of it)."""
-        if getattr(type(h), "PLACES_ITSELF", False):
+        if getattr(type(h), "PLACES_ITSELF", False) or maker_of(h.node) is not None:  # or that goes along with another thing
             return None
         sides = []
         for o in (src, dst):

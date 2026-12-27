@@ -124,7 +124,7 @@ void make_plain(Scene3& scene) {
         draw.shader = draw.cut_shader = nullptr, draw.inside_of.reset(), draw.skin = {};
         if (!draw.copied || draw.copied->params.empty()) continue;
         auto copied = std::make_shared<Copied>(*draw.copied);
-        copied->params.clear();
+        copied->numbers.reset(), copied->params.clear();
         draw.copied = std::move(copied);
       }
       p.run = make_run3(std::move(plain));

@@ -1,4 +1,5 @@
 #include "palladion/scene/description.h"
+#include "palladion/scene/made_rows.h"
 
 #include <set>
 #include <algorithm>
@@ -79,7 +80,10 @@ std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> 
     r.layers |= d.layers != nullptr;
     r.images |= !d.maps.empty() || d.layers || d.lines || d.vertex_colors || (d.color_by && (d.color_by->scale || d.color_by->value > schema::SurfaceValue::Z));
     r.cut |= !d.cut_by.empty();
-    if (d.copied) r.copied = true, r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps});
+    if (d.copied) {
+      r.copied = true;
+      r.steps = std::max({r.steps, std::uint32_t(d.copied->below.size()), d.copied->places->steps, d.copied->numbers ? d.copied->numbers->steps : 1u});
+    }
     if (d.kind == Draw3::Kind::Shape) {
       r.sampled = true, r.steps = std::max(r.steps, std::uint32_t(d.shape->at.size()));
     } else if (d.kind == Draw3::Kind::Kernel) {
@@ -314,7 +318,9 @@ bool shape_changes(const Draw3& d) {
   return false;
 }
 bool rows_move(const Draw3& d) { return d.copied && (d.copied->places->steps > 1 || d.copied->below.size() > 1); }
-bool paint_changes(const Draw3& d) { return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1); }
+bool paint_changes(const Draw3& d) {
+  return (d.shader && d.shader->moments() > 1) || (d.cut_shader && d.cut_shader->moments() > 1) || (d.copied && d.copied->numbers && d.copied->numbers->steps > 1);
+}
 
 std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
@@ -331,6 +337,7 @@ std::size_t moving_steps(const FrameDescription& d) {
       if (a.shader) n = std::max(n, a.shader->moments());
     }
     for (const Lines& l : d.scene3->lines) {
+      if (l.made) n = std::max(n, l.made->steps.size());
       n = std::max({n, l.pose.size(), l.part.size(), l.places ? std::size_t(l.places->steps) : 1});
       if (l.copied) n = std::max({n, l.copied->below.size(), l.copied->places ? std::size_t(l.copied->places->steps) : 1});
     }
@@ -934,8 +941,13 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         if (x.shape && !std::ranges::all_of(x.shape->bent, [&](const auto& b) { return b && b->size() == x.shape->bent[0]->size(); })) in.fail(at + ".shape", "is bent by nothing, or by other numbers at one step than at another");
         if (x.copied && (!x.copied->places || !x.copied->places->ask->placing || x.copied->below.empty()))
           in.fail(at + ".copied", "copies without places");
-        if (x.copied && !x.copied->params.empty() && (!x.shader || !x.copied->looks || x.copied->params.back().word >= x.shader->values.size()))
-          in.fail(at + ".copied.params", "values of the copies' own for a shader that has no such");
+        if (x.copied)
+          for (const Copied::Param& p : x.copied->params) {
+            const auto& w = p.at == Copied::Param::At::Hit ? x.copied->numbers : x.copied->looks;
+            if (!x.shader || p.word >= x.shader->values.size() || !w || !w->ask || (w->steps != 1 && w->steps != shutter_steps) || p.value >= w->ask->plan.wanted.size() ||
+                p.component >= w->ask->plan.values[w->ask->plan.wanted[p.value]].width)
+              in.fail(at + ".copied.params", "values of the copies' own for a shader that has no such");
+          }
         for (const Pose& p : x.model)
           if (p.turn[12] != 0 || p.turn[13] != 0 || p.turn[14] != 0) in.fail(at + ".model", "a translation beside its place");
         if (x.shader) in.shader(at + ".shader", x.shader.get(), Integrity::For::Surface, shutter_steps);
@@ -986,6 +998,12 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       const std::string at = "tier1.lines[" + std::to_string(k) + "]";
       if (!l.places || l.places->ask->placing || !l.rows) in.fail(at + ".places", "lines without points");
       for (std::uint32_t v = 0; v < Lines::kOf; ++v) {
+        if (l.from_shader(v)) {
+          const auto width = v == Lines::Place ? 3u : v == Lines::Color ? l.color_width : 1u;
+          if (!l.made || l.values[v] >= l.made->columns.size() || l.made->columns[l.values[v]].width != width)
+            in.fail(at + ".made", "is no such output of the shader");
+          continue;
+        }
         const auto& work = v < Lines::Line ? l.places : l.looks;
         if (l.values[v] == Lines::kNone ? v == Lines::Place : !work || l.values[v] >= work->ask->plan.wanted.size())
           in.fail(at + ".values[" + std::to_string(v) + "]", "is no value of its work");

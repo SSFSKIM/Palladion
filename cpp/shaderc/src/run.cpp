@@ -511,7 +511,7 @@ void RunnerOps::standard(std::uint32_t f) {
   }
 }
 
-Runner::Runner(const Module& m, const Given& given) : m_(m), engines_(m.strings.size()), reg_(m.where.size()), memory_of_(m.where.size()), function_(m.where.size()) {
+Runner::Runner(const Module& m, const Given& given) : m_(m), engines_(m.strings.size()), call_(given.call), reg_(m.where.size()), memory_of_(m.where.size()), function_(m.where.size()) {
   for (std::size_t k = 0; k < m.strings.size(); ++k)
     engines_[k] = given.is_engines(m.strings[k]);
   std::uint32_t regs = 0, last = 0;
@@ -764,6 +764,14 @@ Outcome Runner::within(std::uint64_t& left, std::span<const std::uint32_t> push,
               x.out.odd[k] = fault_at(l.from - 1, born(b.op, b.op == OpExtInst ? m_.words[b.at + 1] : 0, std::isnan(as_float(l.v))));
             }
           }
+          if (!call_) break;
+          for (const auto& odd : x.out.odd)
+            if (odd) {
+              x.out.stored = false;
+              x.out.fault = Fault{odd->at.line ? odd->at : fault_at(pc, {}).at, "gives what is no finite number, from " + odd->what};
+              return std::move(x.out);
+            }
+          x.out.writes.push_back({x.out.at, x.out.bits, pc});
           break;
         }
         case OpImageQuerySizeLod:

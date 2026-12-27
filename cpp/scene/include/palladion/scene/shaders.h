@@ -34,6 +34,7 @@ struct MetCall {
     std::vector<std::int64_t> frames;
   };
   std::vector<From> from;
+  std::vector<std::uint32_t> rows;  // of a DataRow's: the Shader nodes that make it, ascending
 };
 std::optional<std::vector<MetCall>> shader_calls(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics);
 

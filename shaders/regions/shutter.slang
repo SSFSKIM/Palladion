@@ -1075,7 +1075,6 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
 // ---- the frame's lines
 // The part of the shutter that the light is of, over which they are laid: all of it, but where the overlay is another one at another step.
 static float2 linesDuring = float2(0.0, 1.0);
-<<<<<<< HEAD
 #if defined(GIVEN) && !defined(SOLIDS)
 bool lined() { return kLines; }
 // While the light is summed: what the pixel shows in each quarter of the shutter, as the lines' pictures have it, and how much of that is a transparent layer's
@@ -1160,7 +1159,8 @@ bool linesAmong(uint2 xy, LinedHere here, out float4 front, out float4 sent) {
 #endif
 }
 // Over the sums `p` of `m` instants at a pixel, the farthest of their pictures first. Returns how much of what is behind them they leave.
-float linesOver(inout Parts p, float m, uint2 xy) {
+// `over`: the cards over it (placePicture), of which they leave as much but for those that lie before them.
+float linesOver(inout Parts p, inout float4 over, float m, uint2 xy) {
     const float4 behindThem = linesBehind, beforeThem = linesBefore;
     const float all = dot(behindThem, float4(1.0));
     Parts front = linesFront;
@@ -1170,8 +1170,11 @@ float linesOver(inout Parts p, float m, uint2 xy) {
     const float behind = behindOf(here);
     if (all <= 0.0 && behind > 0.0 && g.views[0].layered != 0u) front = layerThere(g.views[0], float2(xy) + 0.5, m);  // nothing moves
     here.front = { behind / m * front.ow, behind / m * front.s.xyz };
-    float4 cards, sent;
-    if (linesAmong(xy, here, cards, sent)) here.front = { float4(cards.xyz, 0.0) + cards.w * here.front.ow, cards.w * here.front.s };
+    float4 cards, sent, before = float4(0.0);
+    if (linesAmong(xy, here, cards, sent)) {
+        here.front = { float4(cards.xyz, 0.0) + cards.w * here.front.ow, cards.w * here.front.s };
+        before = min(float4(cards.xyz, 1.0 - cards.w), over);
+    }
     [ForceUnroll] for (uint which = 0; which < kLined; ++which) {
         if (here.of[which].area <= 0.0) continue;
         if (all > 0.0) {  // what it hides of that, of all: as much as is there while it is
@@ -1182,10 +1185,11 @@ float linesOver(inout Parts p, float m, uint2 xy) {
         }
         here.of[which].sent = sent[which];
     }
-    float3 O = p.ow.xyz / m, S = p.s.xyz / m;
+    float3 O = p.ow.xyz / m + over.xyz, S = p.s.xyz / m;
     float W = p.ow.w / m, C = p.s.w / m;
     const float left = linesLaid(here, O, W, S, C);
-    p = { m * float4(O, W), m * float4(S, C) };
+    over = before + left * (over - before);
+    p = { m * float4(O - over.xyz, W), m * float4(S, C) };
     return left;
 }
 #else
@@ -1195,37 +1199,16 @@ float seenOf(Parts p) { return 0.0; }
 static float4 linesBehind = float4(0.0);
 float4 inQuarters(float from, float to) { return float4(0.0); }
 void linesPass(uint2 xy, float t, float lasts, float light, float share, ViewRef r, float2 at, Over over, Layer layer) {}
-float linesOver(inout Parts p, float m, uint2 xy) { return 1.0; }
+float linesOver(inout Parts p, inout float4 over, float m, uint2 xy) { return 1.0; }
 #endif
-#ifndef NO_LIGHT
-void linesOver(inout Exposure e, float m, uint2 xy) {
-    sentAllAlong(e, m);  // what a line leaves of the light is no part of the time
-    const float left = linesOver(e.all, m, xy);
-=======
-// `front`: the cards over it (placePicture), of which they leave as much, and that is how much they leave of what is behind them.
-float linesOver(inout Parts p, inout float4 front, float m, uint2 xy, uint place) {
-    LinedRef* ref = linedRef();
-    const int2 on = int2(xy - g.p->margin);
-    LineSpot light, drawn;
-    const bool any = lineSpot(ref, 0u, on, linesDuring, light), other = lineSpot(ref, 1u, on, linesDuring, drawn);
-    if (!any && !other) return 1.0;
-    if (place < kAllPlaces) ofPlace(ref, xy, place, light), ofPlace(ref, xy, place, drawn);
-    float3 O = p.ow.xyz / m + front.xyz, S = p.s.xyz / m;
-    float W = p.ow.w / m, C = p.s.w / m;
-    const float left = linesLaid(light, drawn, O, W, S, C);
-    front *= left;
-    p = { m * float4(O - front.xyz, W), m * float4(S, C) };
-    return left;
-}
-void linesOver(inout Parts p, float m, uint2 xy, uint place) {
-    float4 none = float4(0);
-    linesOver(p, none, m, xy, place);
+void linesOver(inout Parts p, float m, uint2 xy) {
+    float4 none = float4(0.0);
+    linesOver(p, none, m, xy);
 }
 #ifndef NO_LIGHT
 void linesOver(inout Exposure e, float m, uint2 xy) {
     sentAllAlong(e, m);  // what a line leaves of the light is no part of the time
-    const float left = linesOver(e.all, e.front, m, xy, kAllPlaces);
->>>>>>> 7bc3d8f86f
+    const float left = linesOver(e.all, e.front, m, xy);
     e.across *= left, e.down *= left;
 }
 // The places of a pixel over which nothing moves, behind cards that let `through` so much of it all along, and its variance.
@@ -1246,7 +1229,7 @@ struct StillPlaces : IPlaces {
         if (lined()) linesOver(p, 1.0, xy);
         return p;
     }
-    bool one() { return !lined() && stillOne(glass, xy); }  // a line covers each of them apart
+    bool one() { return stillOne(glass, xy); }  // what lines are over a pixel is over all of it
 };
 // Those among cards, which are walked through once for all.
 struct AmongPlaces : IPlaces {
@@ -2008,11 +1991,7 @@ void shadePlaces<let kind : uint>(uint first, uint i) {
             bool moved = false, hidden = false;
             own = exposed<kind, kAgain, PLACES>(tile, xy, j, 0u, kOverlays, starts, moved, hidden);
             if (!kAgain && hidden) InterlockedOr(placeHidden[mine], 1u);
-<<<<<<< HEAD
-            if (lined()) linesOver(own, 1.0, xy);
-=======
-            if (lined()) linesOver(own.all, own.front, 1.0, xy, kAllPlaces);
->>>>>>> 7bc3d8f86f
+            if (lined()) linesOver(own.all, own.front, 1.0, xy);
         }
         if (share > 0.0) shown = share * placePicture(own.all, 1.0, own.front);
     }

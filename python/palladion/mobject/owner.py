@@ -32,6 +32,7 @@ from palladion.core import Node
 from .cuts import is_cutter
 from .frame import frame_of
 from .handle import Mobject
+from . import along
 from .membership import _PROBE, _affine, drawn_through, held, register_owner
 
 _CONTAINERS = ("FlexContainer", "GridContainer")
@@ -133,9 +134,10 @@ class Owner(Mobject):
         """The point groups of what this owner's node holds, each mapped through
         `_member_groups`: in the coordinates this owner is drawn in. `placed`: as
         placement reads take them, a member that gives a box (`_base_box`) by its box."""
-        out = []
-        for h in held(self):
-            if not self._boxed(h):
+        out, members = [], held(self)
+        apart = along.left_out([self, *members]) if along.ANY[0] else ()
+        for h in members:
+            if id(h) in apart or not self._boxed(h):
                 continue
             if not (h._owns_members() and not h.RIGID) and not (h._reads_own(anchors) if placed else h._carries()):
                 continue

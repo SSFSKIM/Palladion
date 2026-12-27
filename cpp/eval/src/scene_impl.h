@@ -57,6 +57,19 @@ namespace S = palladion::schema;
 
 using Vec4 = std::array<double, 4>;
 
+/// Shaders whose inputs this node takes at its own instant. A Lines takes a maker's inputs like a material's,
+/// but the maker supplies geometry, not a look (shaders_worn).
+inline std::vector<std::uint32_t> shaders_given(const S::Composition& comp, std::uint32_t i) {
+  const auto* lines = comp.nodes()->Get(i)->kind_as_Lines();
+  if (!lines) return shaders_worn(comp, i);
+  const auto* table = lines->table() < comp.nodes()->size() ? comp.nodes()->Get(lines->table())->kind_as_Table() : nullptr;
+  if (table && table->columns() && lines->place() < table->columns()->size()) {
+    const auto* place = table->columns()->Get(lines->place());
+    if (place->source() == S::ColumnSource::Made) return {place->maker()};
+  }
+  return {};
+}
+
 /// What each step of a node takes of the node's own properties (scene.cpp run_step): its transform's (with its
 /// parent's world, and a Glyph's Choice, whose item's placement is in it), the linear part's among them, and its
 /// paint's (with its parent's, and those of the nodes it may be ordered by: Ordered).
@@ -608,11 +621,12 @@ struct NodePrep : SourcePrep {
     std::shared_ptr<const RowAsk> places;  // at every step of a shutter
     std::shared_ptr<const RowAsk> looks;   // at the frame's instant; null for nothing
   };
-  /// Of a Copies: the columns by which its rows are placed. Its looks are what the surfaces below it have by the row, one
-  /// ask for all of them, whose k-th value wanted is look_of[k]: a surface's property, or the ShaderElement of a value of its
-  /// shader.
+  /// The surfaces below a Copies ask for their properties at opening (look_of) and their shader's
+  /// numbers at the instant of shading (number_of). Each list is in its own ask's order.
   struct CopiesPrep : RowsPrep {
     std::vector<std::pair<std::uint32_t, S::PropertyId>> look_of;
+    std::shared_ptr<const RowAsk> numbers;
+    std::vector<std::uint32_t> number_of;  // ShaderValue nodes
     /// Of 2D nodes (copies.h flat_copies): its rows are worked out here and each copy's draws written one after another, so it
     /// has neither `places` nor `looks`, but `rows`, whose wanted columns these are (kNone for none), the row itself where one
     /// may be absent, and what a node below it has by the row. No frame paints what is below it but through it. One of solids
@@ -635,13 +649,15 @@ struct NodePrep : SourcePrep {
   };
   std::shared_ptr<const CopiesPrep> copies;
   /// Of a Lines: what a row says (lines.h LineValue), by its place among the values of `places` or `looks`, kNone for
-  /// nothing; and what the node says itself.
+  /// nothing. For a bit set in made_fields the value indexes a shader output instead, not in either ask.
   struct SpaceLinesPrep : RowsPrep {
     const S::Lines* lines = nullptr;
+    std::uint32_t maker = kNone;
     std::array<std::uint32_t, kLineValues> values = [] { std::array<std::uint32_t, kLineValues> v; v.fill(kNone); return v; }();
     std::array<double, 3> origin{};  // what its places are counted from in 32 bits
     std::uint32_t rows = 0;
     std::uint8_t color_width = 0;
+    std::uint32_t made_fields = 0;
     bool color_encoded = false;
     bool dots = false, closed = false, covers = true, in_space = false;
     S::LineCap cap = S::LineCap::Round;
@@ -851,8 +867,8 @@ struct NodePrep : SourcePrep {
   std::shared_ptr<const EdgePrep> edge;  // a path's
   float cut = 0;
   /// The Shader node of a Surface's material (package.fbs Surface.shader), and what this one or those a path paints with are
-  /// given: the ShaderValue nodes of them and of those whose textures they read, and the SampledField nodes they read, ascending.
-  /// And of a surface coloured by a scale the ColorScale.
+  /// given: the ShaderValue nodes of them and of those whose textures they read, and the SampledField and Footage nodes
+  /// they read, ascending. Likewise for a Lines' maker. And of a surface coloured by a scale the ColorScale.
   std::int32_t shader = -1;
   bool at_hit = false;  // ShaderValue of a surface or volume: asked at the instant it shades, not the opening
   std::vector<std::uint32_t> shader_values;

@@ -520,6 +520,17 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
     if (p.paints_2d()) join(need[opacity_of[j] >= 0 ? std::size_t(opacity_of[j]) : j], present_[n]);
   }
 
+  // A row maker's frame is read directly at each shutter step. Its transform can move even when the line has
+  // no varying Geometry step to lead to it, and the frame itself may draw nothing.
+  if (e_.space_lines)
+    for (const auto& p : e_.nodes) {
+      if (!p.space_lines || p.space_lines->maker == eval::kNone) continue;
+      const auto frame = e_.pkg->composition()->nodes()->Get(p.space_lines->maker)->kind_as_Shader()->frame();
+      if (frame >= count) continue;
+      const auto s = transform_step[frame];
+      if (s >= 0 && slot_of[std::size_t(s)] >= 0) need[std::size_t(slot_of[std::size_t(s)])] = all;
+    }
+
   // 4. Closed under what a step reads: an item's need joined into each item it reads, until nothing grows (latest
   // first, as a step reads earlier ones). What reads a paint step other than its children's paint steps reads all of
   // it (its opacity item, which reads its visibility item).

@@ -22,6 +22,7 @@ struct Draw {
     uint* which;      // which child each row shows (rows.h), at the first step
     float* matrices;  // where each stands: three rows of four
     float* values;    // what each row has of its look
+    float* numbers;   // what its shader is told, step after step
     uint whichStride, matrixStride;  // words from a step to the next
     uint rows, child;
     uint firstUnit, units, kind;
@@ -29,7 +30,7 @@ struct Draw {
     Chunk chunk;      // the first one's, with all its triangles
     uint chunks;      // each copy's
     uint own[5];      // of the first row, words in `values`: its colour, metalness, roughness, emission, opacity; kNone: it is the look's
-    uint params, paramCount;  // what its shader is called with by the row, among the Params
+    uint params, paramCount, paramSteps, pad;  // what its shader is called with by the row, among the Params
     Look look;
 };
 struct Step {
@@ -50,9 +51,10 @@ struct Head {
     uint paramsAt;            // words from here
     uint pad[3];
 };
-struct Param { uint at, width; };  // a number of the first row, a word in the draw's `values`; and the words to the next row's, with kBare
+// A number that a shader is called with: the first row's word, and those to the next row's, with kBare, and to the next step's; in the
+// draw's `numbers` (1) or its `values` (0).
+struct Param { uint at, width, step, number; };
 static const uint kBare = 1u << 31;  // it may be infinite or no number: a formula of the shader's goes by it
-uint numberOf(Draw d, Param p, uint row) { return asuint(d.values[p.at + (p.width & ~kBare) * row]); }
 static const uint kShown = 16;     // the word of the product that says how many places there are
 struct Push {
     Draw* draws;
@@ -82,17 +84,27 @@ void rowOf(Draw d, uint step, uint row, out float4 r[3]) {
     r[0] = at[0], r[1] = at[1], r[2] = at[2];
 }
 
-// Whether the row has all of its own look, which is worked out as the shutter opens: one that comes later has none until the
-// next frame, and is not drawn before.
+bool isNumber(float v) { return (asuint(v) & 0x7F800000u) != 0x7F800000u; }
+// Whether the row has all that it is drawn with. Its look is worked out as the shutter opens: one that comes later has none
+// until the next frame, and is not drawn before. Its shader's numbers it needs at the instants at which it is there.
 bool looked(Draw d, uint row) {
     bool all = true;
     for (uint k = 0; k < 5; ++k)
         for (uint j = 0; d.own[k] != kNone && j < (k % 3 == 0 ? 3 : 1); ++j)
-            all = all && (asuint(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]) & 0x7F800000u) != 0x7F800000u;
+            all = all && isNumber(d.values[d.own[k] + (k % 3 == 0 ? 3 * row + j : row)]);
     for (uint k = 0; k < d.paramCount; ++k) {
         const Param p = params()[d.params + k];
-        // One that isn't there as the shutter opens has no numbers at all.
-        all = all && ((numberOf(d, p, row) & 0x7F800000u) != 0x7F800000u || (p.width & kBare) != 0 && d.which[row] == d.child);
+        const bool bare = (p.width & kBare) != 0;
+        float* source = p.number != 0 ? d.numbers : d.values;
+        const uint own = p.at + (p.width & ~kBare) * row;
+        if (bare) {
+            // Whatever it is where the row is there, which it is at some step: only what is held needs it as the shutter opens.
+            all = all && (p.number != 0 || d.which[row] == d.child);
+            continue;
+        }
+        if (p.number == 0 || d.paramSteps == 1) { all = all && isNumber(source[own]); continue; }
+        for (uint s = 0; s < d.paramSteps; ++s)
+            all = all && (d.which[s * d.whichStride + row] != d.child || isNumber(source[own + s * p.step]));
     }
     return all;
 }
@@ -237,7 +249,9 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         own[0] = d.chunk.draw;
         for (uint k = 0; k < d.paramCount; ++k) {
             const Param p = params()[d.params + k];
-            own[1 + k] = numberOf(d, p, row);
+            float* source = p.number != 0 ? d.numbers : d.values;
+            for (uint s = 0; s < d.paramSteps; ++s)
+                own[1 + s * d.paramCount + k] = asuint(source[p.at + (p.width & ~kBare) * row + s * p.step]);
         }
     }
     Chunk* chunks = (Chunk*)(gPush.out + head.chunksAt);

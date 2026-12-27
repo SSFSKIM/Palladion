@@ -200,6 +200,7 @@ static_assert(sizeof(FoundPush) <= gpu::kPushBytes);
 struct CopiedPush {
   Bytes copies, places, looks, tables, worn;
   U own_at, own_stride, draws, wears, first, values, stride, room;
+  U step, pad;
 };
 static_assert(sizeof(CopiedPush) == view3d::shaders::push::copied_materials::g::size);
 constexpr U kTables = 8;  // the words of Tables before its codes
@@ -277,15 +278,15 @@ struct Layout {
 // the projected texel grid to the copy. The rows supply the axis out of the plane as well:
 // the place at which a stroke asks for light need not lie on its card.
 struct TileDraw {
-  Bytes matrices, values;
-  U stride, steps, params, pad;
+  Bytes matrices, values, numbers;
+  U stride, steps, params, pad[3];
   float place[3][4];
   std::array<std::array<scene::Vec2, 3>, 2> uv;
   float over[9], below[9];
   U own[5], align;
   view3d::abi::Look look;
 };
-static_assert(sizeof(TileDraw) == 288);
+static_assert(sizeof(TileDraw) == 304);
 struct TilePush {
   Bytes shaded, tiles, draws, tables, worn, reported;
   U draw_at, wears, first, values, stride, room;
@@ -320,7 +321,7 @@ void middle_axes(float (&out)[9], const Steps& steps, bool middle) {
     for (int r = 0; r < 3; ++r) out[c * 3 + r] = float(mat[4 * c + r]);
 }
 
-void tile_addresses(RecordContext& c, gpu::Pipeline* pipeline, const FrameData& d, const Layout& l) {
+void tile_addresses(RecordContext& c, gpu::Pipeline* pipeline, const FrameData& d, const Layout& l, U step) {
   auto* e = c.open();
   if (!e) return;
   const TableRow row = c.table(*e);
@@ -363,15 +364,21 @@ void tile_addresses(RecordContext& c, gpu::Pipeline* pipeline, const FrameData& 
     std::ranges::fill(t.own, UINT32_MAX);
     if (copy.looks) {
       const auto values = rows::layout_of(*copy.looks);
-      const auto& plan = copy.looks->ask->plan;
       t.values = input(*copy.looks);
       for (std::size_t j = 0; j < copy.own.size(); ++j)
         if (copy.own[j] != UINT32_MAX) t.own[j] = U(values.kept.at(copy.own[j]));
-      t.params = U((params_at - kTileHead) / 4) + 2 * params;
-      for (const auto& p : copy.params) {
-        const view3d::abi::CopyParam param{U(values.kept.at(p.value) + p.component), plan.values.at(plan.wanted.at(p.value)).width};
-        std::memcpy(row.bytes.data() + params_at + (params++) * sizeof param, &param, sizeof param);
-      }
+    }
+    if (copy.numbers) t.numbers = input(*copy.numbers);
+    // Its shader's numbers at the step that the tile is lit at, as those that all rows share (`cpu`).
+    t.params = U((params_at + params * sizeof(view3d::abi::CopyParam) - kTileHead) / sizeof(U));
+    for (const auto& p : copy.params) {
+      const bool number = p.at == scene::Copied::Param::At::Hit;
+      const auto& work = number ? *copy.numbers : *copy.looks;
+      const auto values = rows::layout_of(work);
+      const U width = work.ask->plan.values.at(work.ask->plan.wanted.at(p.value)).width;
+      const Bytes at = values.kept.at(p.value) + p.component + Bytes(std::min(step, values.steps - 1)) * values.rows * width;
+      const view3d::abi::CopyParam param{U(at), width, 0, U(number)};
+      std::memcpy(row.bytes.data() + params_at + (params++) * sizeof param, &param, sizeof param);
     }
     std::memcpy(row.bytes.data() + kTileHead + k * sizeof t, &t, sizeof t);
   }
@@ -1065,7 +1072,7 @@ void record(RecordContext& c, const Impl& im) {
   if (at >= Gather && !lit(node)) at += 2;
   if (at >= Bend && !asks_again(node)) at += 2;
   const Bytes room = stated ? std::ranges::find(c.sizes.counts, "stated", &Count::name)->total : 0;
-  if (tiles && at == WriteAddresses) return tile_addresses(c, c.pipelines[CsAddresses], d, l);
+  if (tiles && at == WriteAddresses) return tile_addresses(c, c.pipelines[CsAddresses], d, l, node.params[2].u);
   if (at == WriteAddresses) return id_step::record_addresses(c, c.pipelines[CsAddresses], lit(node));
   if (at == Initialize || at == InitializeReported || at == Keep) {
     c.list.copy(c.pass, 0, 0, at == Initialize ? l.runs : c.sizes.slots[Reported]);
@@ -1156,7 +1163,7 @@ void record(RecordContext& c, const Impl& im) {
       const view3d::Copies& all = view3d::Copies::of_frame(c.frame, d.view());
       const Bytes product = e->address(c.uses[1][0]);
       const CopiedPush push{product, product + all.places_of(node.params[2].u), product + Bytes(all.head.looks_at) * sizeof(U), work + l.tables, work + l.looks,
-                            all.head.own_at, all.head.own_stride, U(kTables + 4 * l.codes.size()), l.wears_at, l.copy_first(), U((l.copy_values - l.looks) / sizeof(U)), l.stride, l.places};
+                            all.head.own_at, all.head.own_stride, U(kTables + 4 * l.codes.size()), l.wears_at, l.copy_first(), U((l.copy_values - l.looks) / sizeof(U)), l.stride, l.places, node.params[2].u, 0};
       constexpr U kAcross = 32768;  // copied_materials.slang's
       const U groups = (l.places + 63) / 64;
       e->dispatch(c.pipelines[CsCopied], &push, sizeof push, std::min(groups, kAcross), (groups + kAcross - 1) / kAcross);
@@ -1412,6 +1419,7 @@ FrameData::FrameData(std::shared_ptr<const view3d::FrameData> view, std::shared_
     if (!draw.copied) return;
     copied_ = true;
     w.own = U(std::ranges::any_of(draw.copied->own, [](U k) { return k != UINT32_MAX; })) | U(draw.shader->point == S::ShaderPoint::Matter) << 1;
+    if (draw.copied->numbers && draw.copied->numbers->steps > 1) w.own |= 4u;  // copied_materials.slang: kChanging
     const U call = looks_.back().call;
     w.words = (call + 1 < calls_.size() ? calls_[call + 1].values : value_words_) - calls_[call].values;
     w.first = U(fields_.size()), w.count = U(draw.copied->params.size());

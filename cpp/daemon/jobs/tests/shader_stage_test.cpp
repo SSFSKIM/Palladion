@@ -16,6 +16,7 @@
 #include "palladion/ir/shader_source.h"
 #include "palladion/shaderc/client.h"
 #include "palladion/shaderc/kernels.h"
+#include "rig_build.h"
 #include "saved_shaders.h"
 #include "scene_build.h"
 #include "shader_stage.h"
@@ -467,6 +468,90 @@ TEST(ShaderStage, AFaultIsToldWhereItIs) {
   Film a = film(with("p.amount), c.a", "log(0.6 - p.amount)), c.a"));
   a.s.shader_of(a.grade);
   holds(refused(std::move(a)), "the logarithm of");
+}
+
+/// Lines over a bent sheet of four points, two rows to a point, by a type that works in the space of a group ten metres along x.
+struct Creases : et::BentSheet {
+  std::uint32_t away;
+  explicit Creases(const std::string& place, const std::string& row = "float3 place; uint there;", std::uint32_t rows = 8) {
+    away = group();
+    base(away, P::Translation, et::constant({10, 0, 0}));
+    draw(text_of(place, row), 0.25, rows);
+  }
+  static std::string text_of(const std::string& place, const std::string& row) {
+    return "import palladion.shader;\nstruct Crease : IDataRow {\n    struct Params { Points skin; float lift; };\n    struct Row { " + row + " };\n    static const uint run = 2;\n" +
+                             "    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {\n        const PosedPoint q = p.skin.at(int(at.run));\n        for (int i = 0; i < run; ++i) rows.put(i, { " + place + ", 1u });\n    }\n};\n";
+  }
+  void draw(const std::string& text, double lift, std::uint32_t rows) {
+    const std::uint32_t maker = shader(At::DataRow, "Crease", text);
+    shader_value(maker, "lift", {lift});
+    auto points = std::make_unique<S::ShaderPointsT>();
+    points->field = "skin", points->surface = mesh;
+    shader_of(maker).points.push_back(std::move(points)), shader_of(maker).frame = away;
+    S::TableT t;
+    t.rows = rows, t.sample_step = ev::kFlicksPerSecond / 24;
+    const auto made = [&](std::string name, S::ColumnKind kind, std::uint32_t output, std::vector<double> least, std::vector<double> greatest) {
+      auto c = std::make_unique<S::ColumnT>();
+      c->name = std::move(name), c->kind = kind, c->width = std::uint8_t(least.size()), c->source = S::ColumnSource::Made, c->maker = maker, c->output = output;
+      c->least.assign(least.begin(), least.end()), c->greatest.assign(greatest.begin(), greatest.end());
+      t.columns.push_back(std::move(c));
+    };
+    made("place", S::ColumnKind::Place, 0, {-10, 0, 0}, {-9, 1, 1}), made("there", S::ColumnKind::Whole, 1, {0}, {1});
+    S::NodeKindUnion k;
+    k.Set(std::move(t));
+    S::LinesT l;
+    l.table = add(std::move(k), 0, "Table"), l.place = 0, l.shown = 1;
+    S::NodeKindUnion n;
+    n.Set(std::move(l));
+    add(std::move(n), away, "Lines");
+  }
+};
+std::pair<std::string, std::optional<ir::BuiltPackage>> built_of(Creases s) {
+  ir::Diagnostics d;
+  auto b = jobs::build_package(s.wire(), d);
+  EXPECT_EQ(b.has_value(), !d.has_errors()) << said(d);
+  return {said(d), std::move(b)};
+}
+
+TEST(ShaderStage, WhatGivesRowsIsBuiltAndTriedOnTheMeshAsItLies) {
+  const auto [says, built] = built_of(Creases("q.place + p.lift * q.normal"));
+  EXPECT_EQ(says, "");
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  ASSERT_EQ(c->package()->baked()->shaders()->size(), 1u);
+  const S::BakedShader& b = *c->package()->baked()->shaders()->Get(0);
+  EXPECT_EQ(b.point(), At::DataRow);
+  EXPECT_EQ(b.run(), 2u);
+  ASSERT_EQ(b.outputs()->size(), 2u);
+  EXPECT_EQ(b.outputs()->Get(0)->name()->str(), "place");
+  EXPECT_EQ(b.outputs()->Get(0)->size(), 3);
+  EXPECT_EQ(b.outputs()->Get(1)->type(), S::ShaderFieldType::Uint);
+  ASSERT_EQ(b.fields()->size(), 2u);
+  EXPECT_EQ(b.fields()->Get(0)->type(), S::ShaderFieldType::Points);
+  ASSERT_EQ(b.codes()->size(), 2u);
+  EXPECT_EQ(b.codes()->Get(0)->kernel()->str(), "data_row.v1");
+}
+
+TEST(ShaderStage, AFaultOfWhatGivesRowsIsToldWhereItIs) {
+  const auto holds = [](const std::string& s, const std::string& what) { EXPECT_NE(s.find(what), s.npos) << "wanted: " << what << "\nsaid: " << s; };
+  // The sheet's x goes from 0 to 1, which in the group's space is -10 to -9: a root that only the one or the other has.
+  EXPECT_EQ(built_of(Creases("float3(sqrt(q.place.x + 10.5) - 10.5 + p.lift, 0.0, 0.0)")).first, "");
+  holds(built_of(Creases("float3(sqrt(-9.5 - q.place.x), 0.0, 0.0)")).first, "SHADER_SOURCE look.slang:8 \"Crease\" gives what is no finite number, from the square root of a negative number");
+  // Past the bounds that the script gives the column, and past the points of the mesh: told, and no fault.
+  const auto [past, ok] = built_of(Creases("p.skin.at(int(at.run) + 1).place + float3(0.5, 0.0, 0.0)"));
+  EXPECT_TRUE(ok);
+  holds(past, "asks for point 4 of `skin`, whose last is 3");
+  holds(past, "gives `place` past what the script says it lies between in ");
+  // Two that draw with one type over one mesh, the second from its third point on and with half the rows: each is tried with what is its own.
+  const std::string two = "p.skin.at(int(at.run) + (p.lift > 1.0 ? 2 : 0)).place";
+  Creases both(two);
+  both.draw(Creases::text_of(two, "float3 place; uint there;"), 2, 4);
+  EXPECT_EQ(built_of(std::move(both)).first, "");
+  // More rows than calls give, and an output that the script does not have as the type does.
+  holds(built_of(Creases("q.place", "float3 place; uint there;", 7)).first, "runs of 2");
+  EXPECT_FALSE(built_of(Creases("q.place", "float3 tip; uint there;")).second);
 }
 
 TEST(ShaderStage, AFieldThatNothingReadsIsTold) {

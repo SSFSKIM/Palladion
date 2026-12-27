@@ -632,11 +632,16 @@ struct Copied {
   /// metalness, the roughness and the emission which of `looks`' values it is, eval::kNone for the material's own.
   std::shared_ptr<const eval::RowWork> looks;
   std::array<std::uint32_t, 5> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
-  /// And of the values that its shader is called with (ShaderCall::values, which hold 0 there): the `word`-th is a copy's own,
-  /// component `component` of `looks`' value `value`, before what the field makes of a number of the scene. `bare`, 0 or 1: a formula of
-  /// the shader's goes by it (eval::kGivenField), so it may be infinite or no number, which else keeps a copy from being drawn.
+  /// A shader gets a copy's own numbers at its shading instants. Ordinary looks (including a
+  /// Matter's stated emission) hold at opening. Each Param replaces one word of ShaderCall::values (which holds 0 there)
+  /// by a component of a value from one of the two asks, before the field's conversion. `bare`, 0 or 1: a formula of the
+  /// shader's goes by it (eval::kGivenField), so it may be infinite or no number, which else keeps a copy from being drawn.
+  std::shared_ptr<const eval::RowWork> numbers;
   struct Param {
-    std::uint32_t word = 0, value = 0, component = 0, bare = 0;
+    enum class At : std::uint32_t { Opening, Hit };
+    std::uint32_t word = 0, value = 0, component = 0;
+    At at = At::Opening;
+    std::uint32_t bare = 0;
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word
@@ -905,8 +910,13 @@ struct Density {
 
 /// Lines in space, and points of light (package.fbs Lines): their points are the rows of a table, which engine.rows works out,
 /// and the GPU alone knows where they are (view3d/lines.h). No FrameSnapshot holds one.
+struct MadeRows;
 struct Lines {
-  /// What a row says, by its place in `values`. Those from Line on are read at the frame's instant, the others at each step.
+  // Fields made by a shader index its outputs instead of columns of places or looks.
+  std::shared_ptr<const MadeRows> made;
+  std::uint32_t made_fields = 0;
+  bool from_shader(std::uint32_t field) const { return (made_fields & (1u << field)) != 0; }
+  /// What a row says, by its place in `values`. Ordinary fields from Line on are read at the frame instant; made ones at each step.
   enum Of : std::uint8_t { Place, Shown, Start, End, Line, Width, Color, Light, Along, kOf };
   std::shared_ptr<const eval::RowWork> places;  // of Place, Shown, Start and End, those that the package names, kept in this order
   std::shared_ptr<const eval::RowWork> looks;   // of the others; null where it names none
@@ -1161,6 +1171,8 @@ struct Around {
 
 /// A shader of the package as a frame calls it (package.fbs Shader): its code by name, and what its Params holds.
 struct ShaderCall {
+  /// A DataRow's point counts in Params order, also available in the build trial before any surface has been posed.
+  std::vector<std::uint32_t> point_counts;
   schema::ShaderPoint point = schema::ShaderPoint::FrameEffect;
   /// What its pixels follow of its code (hashes.h shader_program_hash). Never the code itself.
   Hash program;
@@ -1317,7 +1329,8 @@ std::vector<Section> sections(const FrameDescription& d);
 /// Whether the copies of a draw go about over the shutter otherwise than with the draw's own model, so that no one matrix says where its
 /// surface went; not of one that is no copy.
 bool rows_move(const Draw3& d);
-/// Whether what a draw shows may be another at another step of the shutter though nothing of it moves: its shaders' numbers change.
+/// Whether what a draw shows may be another at another step of the shutter though nothing of it moves: its shaders' numbers change,
+/// those that all its copies share or those that each reads of its row (Copied::numbers).
 bool paint_changes(const Draw3& d);
 /// Whether a surface has another shape at some step of the shutter: by its formula's leaves, by a field that a shader makes, or
 /// as a mesh whose points are given over time.

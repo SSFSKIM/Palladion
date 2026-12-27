@@ -1,4 +1,5 @@
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/made_rows.h"
 
 #include <algorithm>
 
@@ -128,7 +129,7 @@ std::size_t draw3_length(const Draw3& d) {
   if (d.material.specular != 1) n += 4;
   if (d.material.throws != 1) n += 4;
   if (d.layers) n += sizeof(SurfaceLayers);
-  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
+  if (d.copied) n += 32 + 4 + 8 + sizeof(Mat4) * d.copied->below.size() + 1 + (d.copied->looks ? 32 + sizeof d.copied->own : 0) + (d.copied->numbers ? 32 : 0) + (d.copied->params.empty() ? 0 : 8 + sizeof(Copied::Param) * d.copied->params.size());
   return (n + 63) / 64 * 64;
 }
 
@@ -196,8 +197,10 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   static_assert(sizeof(SurfaceLayers) == 32);  // no bytes between them
   if (d.layers) put(*d.layers);
   if (const auto& c = d.copied) {
-    put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u));
+    put(c->places->hash), put(c->child), vec(c->below), byte((c->looks ? 1u : 0u) | (c->params.empty() ? 0u : 2u) | (c->numbers ? 4u : 0u));
     if (c->looks) put(c->looks->hash), put(c->own);
+    if (c->numbers) put(c->numbers->hash);
+    static_assert(sizeof(Copied::Param) == 20);  // no bytes between them
     if (!c->params.empty()) vec(c->params);
   }
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
@@ -338,7 +341,7 @@ Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage) 
   Encoder e(kLinesDomain, preimage);
   e.u8(std::uint8_t(look)).count(all);
   for (const Lines& l : all) {
-    e.hash(l.places ? l.places->hash : Hash{}).present(bool(l.looks));
+    e.hash(l.made ? l.made->hash : l.places ? l.places->hash : Hash{}).present(bool(l.looks));
     if (l.looks) e.hash(l.looks->hash);
     for (const std::uint32_t v : l.values) e.u32(v);
     e.raw(l.origin.data(), sizeof l.origin).u8(l.color_width).u8(l.color_encoded).u32(l.rows);
@@ -571,6 +574,7 @@ Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
   for (const ShaderCall::Texture& t : c.textures) e.present(t.maker() != nullptr).hash(texture_hash(t));
   e.count(c.samplers);
   for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
+  if (c.point == schema::ShaderPoint::DataRow) e.count(c.point_counts).raw(c.point_counts.data(), sizeof(std::uint32_t) * c.point_counts.size());
   if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);
   if (c.point == schema::ShaderPoint::FrameFilter) e.u8(std::uint8_t(c.reach_unit)).f32(c.reach);
   if (c.point == schema::ShaderPoint::PaintedSurface) {

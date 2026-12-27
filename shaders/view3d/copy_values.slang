@@ -2,6 +2,7 @@
 struct Wear { uint first, count, words, own; };  // of a draw's look: its Fields; the words of its Params; kOwnLook, kMatter
 static const uint kOwnLook = 1u;  // its copies have looks of their own
 static const uint kMatter = 2u;   // it is carved out of a Matter, whose metal and roughness are the look's `lamps` (material_points.slang)
+static const uint kChanging = 4u;  // the row's numbers follow the steps
 struct Field { uint word, how; float low, high; };  // of a number of the row: which word of the Params, and what the field makes of it
 static const uint kType = 3u, kHeld = 4u, kColour = 8u, kBare = 16u;  // of `how`: float, int, uint, bool; held to low and high; sRGB-encoded; as it is
 float decoded(float c) {

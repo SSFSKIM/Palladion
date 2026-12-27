@@ -91,6 +91,8 @@ class Copies(Owner):
     def __init__(self, thing, rows: Rows, *, key: str | None = None):
         if not isinstance(rows, Rows):
             raise TypeError(f"Copies(thing, rows): rows are a P.Rows(place=...), not {type(rows).__name__}")
+        if rows.table.makers():
+            raise TypeError("Copies: a table made by a shader is read only by P.Lines, not by copies")
         made = thing
         if callable(thing) and not isinstance(thing, Mobject):
             with of_a_row():

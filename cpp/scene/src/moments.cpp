@@ -347,7 +347,9 @@ bool rows_come_or_go(const Lines& l) {
     return to;
   };
   const auto any = [](const std::vector<char>& in, std::uint32_t value) { return value != eval::kNone && in[value]; };
-  if (l.places && l.places->steps > 1) {
+  // Only the maker can tell which slots survive. Equal endpoints do not rule out holes.
+  if (l.from_shader(Lines::Shown)) return true;
+  if (!l.made && l.places && l.places->steps > 1) {
     const Changes its = of(*l.places);
     const auto& wanted = l.places->ask->plan.wanted;
     if (any(its.rows, wanted[l.values[Lines::Place]]) || (l.values[Lines::Shown] != Lines::kNone && any(its.values, wanted[l.values[Lines::Shown]]))) return true;
@@ -372,6 +374,22 @@ bool comes_or_goes(const Scene3& s) {
            return placed.run->steps > 1 && std::ranges::any_of(placed.run->draws, [&](const Draw3& d) { return one(d.model, [](const Pose& p) -> const auto& { return p.turn; }); });
          }) || std::ranges::any_of(s.cards, [&](const Card& c) { return one(c.plane, [](const Mat4& m) -> const auto& { return m; }); }) ||
          std::ranges::any_of(s.lines, rows_come_or_go);
+}
+
+bool numbers_of_other_rows(const Scene3& s) {
+  return std::ranges::any_of(s.runs, [](const Scene3::Placed& placed) {
+    return placed.run->copied && std::ranges::any_of(placed.run->draws, [](const Draw3& d) {
+      if (!d.copied || !d.copied->numbers || !d.copied->places) return false;
+      const eval::RowWork &numbers = *d.copied->numbers, &places = *d.copied->places;
+      const std::uint32_t table = numbers.ask->table;
+      const eval::RowTable& rows = *numbers.tables->table(table);
+      if (numbers.steps != 1 || !rows.ever_absent() || std::ranges::find(places.of, table) == places.of.end() || std::ranges::find(numbers.of, table) == numbers.of.end()) return false;
+      const auto had = rows.rows_key(numbers.moment(0, table));
+      for (std::uint32_t k = 0; k < places.steps; ++k)
+        if (rows.rows_key(places.moment(k, table)) != had) return true;
+      return false;
+    });
+  });
 }
 
 static Between::Place place_of(const Pose& p) {
