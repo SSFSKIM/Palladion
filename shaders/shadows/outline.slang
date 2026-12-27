@@ -121,20 +121,24 @@ void terms(float4 s, float4 by, out float t[kTerms]) {
 uint cell(uint r, uint c) { return r * (r + 1u) / 2u + c; }  // c <= r
 // Solves `a` x = b by Cholesky; a is lost.
 void solve(inout float a[36], inout float b[kTerms]) {
-    for (uint r = 0; r < kTerms; ++r) {
-        for (uint c = 0; c <= r; ++c) {
+    [ForceUnroll] for (uint r = 0; r < kTerms; ++r) {
+        [ForceUnroll] for (uint c = 0; c < r; ++c) {
             float v = a[cell(r, c)];
-            for (uint k = 0; k < c; ++k) v -= a[cell(r, k)] * a[cell(c, k)];
-            a[cell(r, c)] = r == c ? sqrt(max(v, 1e-9)) : v / a[cell(c, c)];
+            [ForceUnroll] for (uint k = 0; k < c; ++k) v -= a[cell(r, k)] * a[cell(c, k)];
+            a[cell(r, c)] = v * a[cell(c, c)];
         }
+        float v = a[cell(r, r)];
+        [ForceUnroll] for (uint k = 0; k < r; ++k) v -= a[cell(r, k)] * a[cell(r, k)];
+        a[cell(r, r)] = rsqrt(max(v, 1e-9));  // the diagonal is kept as what divides by it
     }
-    for (uint r = 0; r < kTerms; ++r) {
-        for (uint k = 0; k < r; ++k) b[r] -= a[cell(r, k)] * b[k];
-        b[r] /= a[cell(r, r)];
+    [ForceUnroll] for (uint r = 0; r < kTerms; ++r) {
+        [ForceUnroll] for (uint k = 0; k < r; ++k) b[r] -= a[cell(r, k)] * b[k];
+        b[r] *= a[cell(r, r)];
     }
-    for (int r = int(kTerms) - 1; r >= 0; --r) {
-        for (uint k = uint(r) + 1u; k < kTerms; ++k) b[r] -= a[cell(k, uint(r))] * b[k];
-        b[r] /= a[cell(uint(r), uint(r))];
+    [ForceUnroll] for (uint n = 0; n < kTerms; ++n) {
+        const uint r = kTerms - 1u - n;
+        [ForceUnroll] for (uint k = r + 1u; k < kTerms; ++k) b[r] -= a[cell(k, r)] * b[k];
+        b[r] *= a[cell(r, r)];
     }
 }
 // Each step is Newton's towards the logistic fit, whose outline is sharper from step to step: by how much its sum changes over a
