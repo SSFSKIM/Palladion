@@ -235,7 +235,7 @@ TEST(View3dPrepare, TheAirIsSeenWhereASurfaceThereIs) {
 TEST(View3dPrepare, TheAirOfAShutterIsThatOfEachOfItsMoments) {
   constexpr double kTurn = .06, kSpin = .3;  // radians over the shutter
   const auto frame_at = [&](std::vector<double> times) {
-    scene::View view = looking(kLooks[0]);
+    scene::View view = looking(kLooks[1]);
     const scene::CameraStep lens = view.steps[0];
     view.steps.clear();
     std::vector<scene::Pose> swings, goes;
@@ -264,7 +264,7 @@ TEST(View3dPrepare, TheAirOfAShutterIsThatOfEachOfItsMoments) {
     scene::DescriptionBuilder b;
     b.view(view);
     scene::Density haze{.kind = scene::Density::Kind::Haze, .covers = true, .color = {.1f, .1f, .1f}, .amount = .02f, .shape = {2, 0}};
-    haze.pose = {scene::Pose{.turn = identity}};
+    haze.pose = {scene::Pose(identity)};
     scene::Density cone{.kind = scene::Density::Kind::Cone, .color = {1, 1, 1}, .amount = 1, .shape = {.05f, 0}}, halo{.kind = scene::Density::Kind::Halo, .color = {1, .5f, 0}, .amount = 1, .shape = {.1f, 0}};
     cone.pose = swings, halo.pose = goes;
     b.density(haze), b.density(cone), b.density(halo), b.overlay_step({});
