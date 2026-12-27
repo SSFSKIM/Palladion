@@ -36,6 +36,8 @@ class AlphaMap {
       }
     finish();
   }
+  // Of which it is known only that nothing lies outside `boxes`, x0, y0, x1, y1.
+  AlphaMap(uint32_t width, uint32_t height, std::span<const std::array<double, 4>> boxes);
   // What lies in the blocks of its pixels from (x0, y0) to (x1, y1); past its edges are the outermost.
   uint8_t in(double x0, double y0, double x1, double y1) const;
   size_t bytes() const {

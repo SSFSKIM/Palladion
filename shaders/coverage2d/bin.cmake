@@ -4,5 +4,5 @@ pld_gpu_shader_library(pld_coverage2d_bin_shaders NO_CONTRACT
     coverage2d_fine_folds.slang coverage2d_tile_folds.slang coverage2d_batch_folds.slang coverage2d_record_folds.slang
     coverage2d_fold.slang coverage2d_fold_deep.slang coverage2d_fold_any.slang coverage2d_cover.slang coverage2d_cover_deep.slang
     coverage2d_pixels.slang coverage2d_lay.slang coverage2d_pack.slang coverage2d_pack_strips.slang coverage2d_tile_light.slang coverage2d_batch_light.slang coverage2d_fine_light.slang
-    coverage2d_tile_folds_light.slang coverage2d_batch_folds_light.slang coverage2d_fine_folds_light.slang coverage2d_gather.slang
+    coverage2d_tile_folds_light.slang coverage2d_batch_folds_light.slang coverage2d_fine_folds_light.slang coverage2d_gather.slang coverage2d_soft.slang
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/regions")
