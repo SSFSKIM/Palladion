@@ -1222,7 +1222,9 @@ private:
         if (why.empty() && encoder_->limits.most) {
             const VideoFormat& f = encoder_->format();
             cells_ = HevcCells::create(encoder_->wholeSets(), CellFit::cuts(f.width), true, &noCells);
-            if (cells_) rule_.emplace(f.width, f.height, encoder_->limits.most, ahead(encoder_->ring()), encoder_->limits.under, true);
+            // Where no cells are chosen the pictures are whole and not in halves: the lower half drifted from its frames in some
+            // videos (docs/doperpowers/plans/2026-12-25-c12-n4-cells.md, "A finish with grain"). output_check.py shows it.
+            if (cells_) rule_.emplace(f.width, f.height, encoder_->limits.most, ahead(encoder_->ring()), encoder_->limits.under, false);
         }
         begun_ = why.empty();
         std::lock_guard l(m_);
@@ -1427,7 +1429,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
            " key " + std::to_string(keyInterval(o)) +
            (o.format.bits == 10 ? " main10 left" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every") +
            (toldToSplit(o.format.height) ? " split" : "") +
-           (cells.most ? " cells/3 " + std::to_string(cells.most) + " under " + std::to_string(cells.under) + " ahead " +
+           (cells.most ? " cells/4 " + std::to_string(cells.most) + " under " + std::to_string(cells.under) + " ahead " +
                              std::to_string(ahead(std::max(o.ring, 1u)))
                        : "");
 }
