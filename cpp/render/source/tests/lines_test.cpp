@@ -1809,14 +1809,17 @@ TEST_F(LinesOnTheGpu, WithAGlow) {
   EXPECT_LT(most, 12);
 }
 
-TEST_F(LinesOnTheGpu, InMist) {
-  Shot s = crossing(true, 1);
+/// Lines of light and of colour before solids and a wall, all in mist, which is light and covers.
+Shot in_mist(U steps) {
+  Shot s = crossing(true, steps);
   s.panels.resize(2);
   s.panels.push_back({seen_at(s.shape, -20, 110, 12), seen_at(s.shape, 180, 110, 12) - seen_at(s.shape, -20, 110, 12), seen_at(s.shape, -20, -20, 12) - seen_at(s.shape, -20, 110, 12), {.05, .05, .08}});
   s.mist = .09;
   for (U k = 0; k < s.strands.size(); k += 2) s.strands[k].light = false, s.strands[k].colour = {.9, .7, .2};
-  EXPECT_LT(against(s, "mist").mean, 6);
+  return s;
 }
+TEST_F(LinesOnTheGpu, InMist) { EXPECT_LT(against(in_mist(1), "mist").mean, 6); }
+TEST_F(LinesOnTheGpu, InMistInMotion) { EXPECT_LT(against(in_mist(8), "mist-motion").mean, 6); }
 
 /// Scenes that nobody chose.
 Shot any(U seed) {
