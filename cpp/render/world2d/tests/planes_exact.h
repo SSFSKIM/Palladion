@@ -80,7 +80,8 @@ class ExactPictures {
     for (const char c : name)
       if (std::isalnum(static_cast<unsigned char>(c))) file += c;
       else if (!file.empty() && file.back() != '-') file += '-';
-    return std::string(PLD_PLANES_EXACT) + "/" + file + ".exact";
+    const char* at = std::getenv("PLD_PLANES_KEPT");  // where they lie on a machine that has not built the test
+    return std::string(at ? at : PLD_PLANES_EXACT) + "/" + file + ".exact";
   }
   /// The value that its neighbours to the left, above and between speak for (as in JPEG-LS).
   static int guess(const Values& v, int width, int x, int y, int c) {
