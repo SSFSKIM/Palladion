@@ -28,7 +28,7 @@ set_tests_properties(pld_render_copies_frames_gpu_test PROPERTIES TIMEOUT 1800)
 # Meshes whose points are data over time: whoever draws them, and beside plain meshes that have the same points.
 pld_test(pld_render_shapes_frames_gpu_test SOURCES tests/shapes_frames_gpu_test.cpp DEPS ${_frames} pld_shapes pld_ir_build pld_eval pld_gpu_testkit LABELS gpu)
 target_include_directories(pld_render_shapes_frames_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/render/shapes/tests")
-set_tests_properties(pld_render_shapes_frames_gpu_test PROPERTIES TIMEOUT 1800)
+set_tests_properties(pld_render_shapes_frames_gpu_test PROPERTIES TIMEOUT 7200)  # its many pipelines, and six films of some 850 s each on an L4
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_render_sky_gpu_test pld_render_sky_frames_gpu_test pld_render_mirror_gpu_test pld_render_copies_frames_gpu_test pld_render_shapes_frames_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
