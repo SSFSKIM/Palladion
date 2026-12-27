@@ -503,9 +503,9 @@ def test_the_hosted_jobs_run_for_a_landing_a_labelled_pull_request_main_and_by_h
 
 
 def test_what_a_push_to_main_starts_nothing_for_is_what_a_landing_lets_main_move_by():
-    gate = gate_module()
+    areas = gate_module().areas
     assert [p for p in ("docs/a/b.md", "CLAUDE.md", "cpp/CLAUDE.md", "docs.md", "CLAUDE.md.in", "tools/docs/x", "README.md")
-            if gate.is_document(p)] == ["docs/a/b.md", "CLAUDE.md"]
+            if areas.is_document(p)] == ["docs/a/b.md", "CLAUDE.md"]
 
 
 @pytest.mark.parametrize("role, line, says", [
