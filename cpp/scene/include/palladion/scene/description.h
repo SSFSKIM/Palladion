@@ -618,11 +618,16 @@ struct Copied {
   /// metalness, the roughness and the emission which of `looks`' values it is, eval::kNone for the material's own.
   std::shared_ptr<const eval::RowWork> looks;
   std::array<std::uint32_t, 5> own{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
-  /// And of the values that its shader is called with (ShaderCall::values, which hold 0 there): the `word`-th is a copy's own,
-  /// component `component` of `looks`' value `value`, before what the field makes of a number of the scene. `bare`, 0 or 1: a formula of
-  /// the shader's goes by it (eval::kGivenField), so it may be infinite or no number, which else keeps a copy from being drawn.
+  /// A shader gets a copy's own numbers at its shading instants. Ordinary looks (including a
+  /// Matter's stated emission) hold at opening. Each Param replaces one word of ShaderCall::values (which holds 0 there)
+  /// by a component of a value from one of the two asks, before the field's conversion. `bare`, 0 or 1: a formula of the
+  /// shader's goes by it (eval::kGivenField), so it may be infinite or no number, which else keeps a copy from being drawn.
+  std::shared_ptr<const eval::RowWork> numbers;
   struct Param {
-    std::uint32_t word = 0, value = 0, component = 0, bare = 0;
+    enum class At : std::uint32_t { Opening, Hit };
+    std::uint32_t word = 0, value = 0, component = 0;
+    At at = At::Opening;
+    std::uint32_t bare = 0;
     bool operator==(const Param&) const = default;
   };
   std::vector<Param> params;  // by word
@@ -998,7 +1003,8 @@ struct Scene3 {
   Within<FillValue> fill;
   ir::SentAround sent;  // what the scene's surfaces send on
   std::optional<SkyPicture> picture;  // where one is there at a step
-  /// The view-relative world's origin in the world: the camera's place at the first shutter step. The view, the
+  /// The view-relative world's origin in the world: next to the camera's place at the first shutter step, and the same from
+  /// frame to frame while the camera is near it (eval/src/lens.h counted_from). The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
   /// frame without a draw.
   Vec3d origin{};
@@ -1343,7 +1349,7 @@ class DescriptionBuilder {
   void draw3(Draw3 d);
   void run3(std::shared_ptr<const Run3> run);
   void cutters(std::vector<Cutter> c);
-  /// Where the camera stands (Scene3::origin): zero until told, so that a draw given by a matrix is seen as given.
+  /// Scene3::origin: zero until told, so that a draw given by a matrix is seen as given.
   void origin(const Vec3d& at);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,

@@ -1697,13 +1697,18 @@ bool Preparer::rows() {
         for (const S::PropertyId id : {S::PropertyId::BaseColor, S::PropertyId::Metalness, S::PropertyId::Roughness, S::PropertyId::Emission, S::PropertyId::Opacity})
           if (e_.nodes[k].copied == std::int32_t(i))
             if (const std::uint32_t column = e_.rows->own(k, id); column != kNone) columns.push_back(column), made->look_of.push_back({k, id});
+      if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+      std::vector<std::uint32_t> numbers;
       std::set<std::uint32_t> shaders;
       for (std::uint32_t k = i + 1; k < e_.nodes.size(); ++k)
         if (const S::Surface* f = e_.nodes[k].copied == std::int32_t(i) ? comp_->nodes()->Get(k)->kind_as_Surface() : nullptr; f && shaders.insert(f->shader()).second)
           for (const std::uint32_t v : values_of(*comp_, f->shader()))
             if (const std::uint32_t column = e_.rows->own(v, S::PropertyId::ShaderElement); column != kNone)
-              columns.push_back(column), made->look_of.push_back({v, S::PropertyId::ShaderElement});
-      if (!columns.empty()) made->looks = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, columns));
+              numbers.push_back(column), made->number_of.push_back(v);
+      if (!numbers.empty()) {
+        made->numbers = std::make_shared<const RowAsk>(e_.rows->keeping(made->table, numbers));
+        columns.insert(columns.end(), numbers.begin(), numbers.end());
+      }
       for (const std::uint32_t k : {c.place(), c.turn(), c.size(), c.shown(), c.which()})
         if (k != kNone) columns.push_back(k);
       made->columns = std::move(columns);

@@ -22,6 +22,7 @@ struct Push {
     uint values;         // where the places' own Params begin, in words from `worn`
     uint stride;         // of them, words
     uint room;           // places
+    uint step, pad;
 };
 [[vk::push_constant]] ConstantBuffer<Push> g;
 
@@ -54,7 +55,8 @@ void csCopiedMaterials(uint3 t : SV_DispatchThreadID) {
         uint* to = words + o.values;
         for (uint k = 0u; k < w.words; ++k) to[k] = from[k];
         Field* fields = (Field*)(g.tables + g.wears + 4u * w.first);
-        for (uint k = 0u; k < w.count; ++k) to[fields[k].word] = bitsOf(fields[k], own[1u + k]);
+        const uint start = 1u + ((w.own & kChanging) != 0u ? g.step * w.count : 0u);
+        for (uint k = 0u; k < w.count; ++k) to[fields[k].word] = bitsOf(fields[k], own[start + k]);
     }
     g.worn[g.first + place] = o;
 }

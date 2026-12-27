@@ -114,6 +114,7 @@ void record(RecordContext& c) {
         for (U& own : to.own)
           if (own != UINT32_MAX) own = U(of.kept.at(own));
       }
+      if (d.numbers != UINT32_MAX) to.numbers = rows_at(d.numbers);
       to.which_stride = U(l.which_of(1) - l.which), to.matrix_stride = U(l.matrices_of(1) - l.matrices);
       std::memcpy(row.bytes.data() + i * sizeof to, &to, sizeof to);
     }
@@ -184,13 +185,23 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
     if (std::ranges::any_of(own, [](U k) { return k != UINT32_MAX; }))
       d.draw.chunk.looks = d.draw.chunk.places, out->looks = true;  // of the run of the places: numbered as they are
     d.draw.params = U(out->params.size()), d.draw.param_count = U(draw.copied->params.size());
-    if (d.draw.param_count) {
-      const eval::RowPlan& plan = out->works[d.values]->ask->plan;
-      const rows::Layout l = rows::layout_of(*out->works[d.values]);
-      for (const scene::Copied::Param& p : draw.copied->params)
-        out->params.push_back({U(l.kept.at(p.value) + p.component), plan.values[plan.wanted.at(p.value)].width | (p.bare ? abi::kBareParam : 0)});
+    d.draw.param_steps = 1;
+    if (const auto& numbers = draw.copied->numbers) {
+      d.numbers = U(std::ranges::find(out->works, numbers->hash, [](const auto& w) { return w->hash; }) - out->works.begin());
+      d.draw.param_steps = numbers->steps;
     }
-    if (draw.shader) h.own_stride = std::max(h.own_stride, 1 + d.draw.param_count);
+    if (d.draw.param_count) {
+      const auto layout = [&](U work) { return work == UINT32_MAX ? rows::Layout{} : rows::layout_of(*out->works[work]); };
+      const rows::Layout opening = layout(d.values), shading = layout(d.numbers);
+      for (const scene::Copied::Param& p : draw.copied->params) {
+        const bool number = p.at == scene::Copied::Param::At::Hit;
+        const auto& l = number ? shading : opening;
+        const auto& plan = out->works.at(number ? d.numbers : d.values)->ask->plan;
+        const U width = plan.values[plan.wanted.at(p.value)].width;
+        out->params.push_back({U(l.kept.at(p.value) + p.component), width | (p.bare ? abi::kBareParam : 0), l.steps > 1 ? width * c.rows : 0, U(number)});
+      }
+    }
+    if (draw.shader) h.own_stride = std::max(h.own_stride, 1 + d.draw.param_count * d.draw.param_steps);
     d.draw.chunks = U((Bytes(triangles) + (Bytes(1) << bits) - 1) >> bits);
     units += d.draw.units, chunks += Bytes(c.rows) * d.draw.chunks, places += c.rows;
     if (units > kMostCopyUnits || ((chunks + f.chunk_count()) << bits) > UINT32_MAX / 3)  // an indirect draw counts corners
@@ -205,7 +216,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
   if (at > UINT32_MAX) throw std::invalid_argument("copies: too many triangles to list");
   h.places_at = U(at);
   if (const Bytes looks = at + Bytes(out->steps) * places * (sizeof(abi::Place) / 4); out->looks && looks > UINT32_MAX) throw std::invalid_argument("copies: too many places to list");
-  else if (const Bytes own = looks + (out->looks ? places * (sizeof(abi::Look) / 4) : 0); h.own_stride && own > UINT32_MAX) throw std::invalid_argument("copies: too many places to list");
+  else if (const Bytes own = looks + (out->looks ? places * (sizeof(abi::Look) / 4) : 0); h.own_stride && own + places * h.own_stride > UINT32_MAX) throw std::invalid_argument("copies: too many places to list");
   else h.looks_at = U(looks), h.own_at = U(own);
   h.params_at = U((sizeof(abi::CopyHead) + boxes.size() * out->steps * sizeof(abi::CopyStep)) / 4);
   out->places = prepare_copies(*f.source, f.width, f.height, out->steps, boxes);

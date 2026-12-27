@@ -498,8 +498,9 @@ class ShaderMaterial(_Shader):
     many may share it: a field that moves then moves on all of them, and one that should go its own way takes a `copy()`. The
     fields are given and animated as a `ShaderEffect`'s.
 
-    A numerical field follows each instant at which the surface is shaded, including during a blurred frame.
-    Texture contents and a copy's own per-row look still hold for the frame. For a choice tied to a texture,
+    A numerical field follows each instant at which the surface is shaded, including during a blurred frame, one that a
+    copy reads from its row as well. Texture contents hold for the frame, and so do the colour, roughness, metalness,
+    opacity and emission that a copy's surface has by its row. For a choice tied to a texture,
     use `P.at_opening(value)`; for a moving mark, prefer the receiver's own coordinates where possible.
     A shortcut which shades one or two views cannot show a continuous streak of paint sliding on a still surface.
 

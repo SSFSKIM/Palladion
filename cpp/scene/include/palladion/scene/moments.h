@@ -45,6 +45,9 @@ inline constexpr double kNoSide = 1e-6;
 /// shutter then, and by two moments alone it would grow out of a point, or shrink into one, all the while. Or whether a row of its
 /// lines, or of what copies them, may be there at one step and not at another.
 bool comes_or_goes(const Scene3&);
+/// Whether the shader numbers that some copies read of their rows, taken at one instant of their own (Worker::Shade::AtMiddle), are
+/// of other rows than stand there: such a copy would be left out, or painted by numbers that it hasn't.
+bool numbers_of_other_rows(const Scene3&);
 /// That of its lines alone.
 bool rows_come_or_go(const Lines&);
 

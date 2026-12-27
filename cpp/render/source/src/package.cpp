@@ -277,6 +277,7 @@ std::shared_ptr<const scene::FrameDescription> Describer::at_two(std::int64_t fr
       }))
     return nullptr;
   if (!still && scene::comes_or_goes(*two->scene3)) return nullptr;  // the two don't tell when
+  if (blur.middle && scene::numbers_of_other_rows(*two->scene3)) return nullptr;
   // Where a row is between the two, no renderer works out yet.
   if (!still && std::ranges::any_of(two->scene3->runs, [](const auto& placed) { return placed.run->copied; })) return nullptr;
   const bool changes = !still && scene::light_steps(*two->scene3).value_or(2) > 1;  // the light

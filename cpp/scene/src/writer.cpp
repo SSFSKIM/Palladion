@@ -281,7 +281,12 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     ctx_.counts->sections_ns +=
         std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
   }
-  if (ctx_.shading && !shading3_.empty()) shade_at(*ctx_.shading(), 0);
+  if (ctx_.shading && (!shading3_.empty() || std::ranges::any_of(rows3_, [](const Rows3& r) { return r.shading.has_value(); }))) {
+    const Scene& middle = *ctx_.shading();
+    shade_at(middle, 0);
+    for (Rows3& r : rows3_)
+      if (r.shading) r.shade_once(rows_at(middle, r.node));
+  }
   const std::size_t once = unresolved_.size(), once_incomplete = incomplete_.size();
   std::vector<std::uint32_t> guess;  // the guess only chooses whether the frame is written again
   if (m > 1 && ctx_.inline_guess) guess = *ctx_.inline_guess;
@@ -447,7 +452,8 @@ eval::RowTables::Instant Writer::rows_at(const Scene& sc, std::uint32_t user) co
 
 Writer::Rows3 Writer::rows3(const Scene& sc, std::uint32_t copies) const {
   const eval::NodePrep::CopiesPrep& c = *prep(copies).copies;
-  Rows3 out{copies, {e_.rows, c.places}, nullptr};
+  Rows3 out{copies, {e_.rows, c.places}, nullptr, {}, nullptr};
+  if (c.numbers) out.shading.emplace(e_.rows, c.numbers);
   if (c.looks) {
     eval::RowWorking looks(e_.rows, c.looks);
     looks.step(rows_at(sc, copies));
@@ -471,12 +477,16 @@ std::shared_ptr<Copied> Writer::copied(std::uint32_t i, const Rows3& rows) const
       if (size) out->looks = rows.looks;
     } else if (node == i) {
       out->own[std::size_t(std::find(ids.begin(), ids.end(), property) - ids.begin())] = k, out->looks = rows.looks;
-    } else if (shader >= 0 && property == P::ShaderElement && prep(node).parent == shader) {
-      const auto [first, size, bare] = o_.shaders->words(std::uint32_t(shader), node);
-      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x, bare});
-      out->looks = rows.looks;
     }
   }
+  if (shader >= 0)
+    for (std::uint32_t k = 0; k < c.number_of.size(); ++k) {
+      const auto node = c.number_of[k];
+      if (prep(node).parent != shader) continue;
+      const auto [first, size, bare] = o_.shaders->words(std::uint32_t(shader), node);
+      for (std::uint32_t x = 0; x < size; ++x) out->params.push_back({first + x, k, x, Copied::Param::At::Hit, bare});
+      out->numbers = rows.numbers;
+    }
   std::ranges::sort(out->params, {}, &Copied::Param::word);
   return out;
 }
@@ -561,7 +571,11 @@ void Writer::sections_at(const Scene& sc, std::size_t moment) {
     const auto& g = node(sc, s.node).geometry;
     g.bent ? s.bent.push_back(g.bent) : s.along.push_back(g.along);
   }
-  for (Rows3& r : rows3_) r.places.step(rows_at(sc, r.node));
+  for (Rows3& r : rows3_) {
+    const auto at = rows_at(sc, r.node);
+    r.places.step(at);
+    if (r.shading) r.shading->step(at);
+  }
   for (Copied3& c : copied3_) c.below.push_back(mat4f(below(sc, c.node, rows3_[c.rows].node)));
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   for (std::size_t k = 0; k < airs3_.size(); ++k) scene3_->densities[k].pose.push_back(pose(sc, airs3_[k]));
@@ -1927,7 +1941,7 @@ void Writer::plane_eyes() {
   if (!ctx_.stand || !ctx_.stand->any_plane()) return;
   const std::vector<eval::FrameLayers::Seer> eyes = ctx_.stand->eyes();
   if (eyes.empty()) return;
-  for (std::size_t k = 0; k < 3; ++k) origin_[k] = eyes[0].pose[12 + k];
+  origin_ = eval::counted_from(eyes[0].pose, eval::nearest_height(S::Projection::Perspective, eyes[0].fov, eyes[0].near, 0));
   camera_steps_.clear();
   for (const eval::FrameLayers::Seer& e : eyes) {
     CameraStep step;
@@ -3750,7 +3764,9 @@ const Standing<Shown3>* Writer::shared_run3(std::uint32_t x) {
         auto at = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first.node == std::uint32_t(over); });
         if (at == rows.end()) {
           at = rows.insert(at, {rows3(sc, std::uint32_t(over)), nullptr});
-          at->first.places.step(rows_at(sc, std::uint32_t(over)));
+          const auto instant = rows_at(sc, std::uint32_t(over));
+          at->first.places.step(instant);
+          at->first.shade_once(instant);
           at->second = std::make_shared<const eval::RowWork>(at->first.places.done());
         }
         auto c = copied(i, at->first);
@@ -3892,7 +3908,11 @@ void Writer::tier1_first() {
   eyes3_.clear(), eye3_ = {};
   for (Kernel3& kd : kernels3_) kd.params.clear(), kd.textures.clear();
   for (Shape3& s : shapes3_) s.along.clear(), s.bent.clear();
-  for (Rows3& r : rows3_) r.places = {e_.rows, prep(r.node).copies->places};
+  for (Rows3& r : rows3_) {
+    const auto& c = *prep(r.node).copies;
+    r.places = {e_.rows, c.places};
+    if (r.shading) r.shading.emplace(e_.rows, c.numbers);
+  }
   for (Copied3& c : copied3_) c.below.clear();
   for (Placed& p : cards3_) p.per_step.clear();
   for (Density& a : scene3_->densities) a.pose.clear();
@@ -3913,7 +3933,7 @@ void Writer::tier1_first() {
   const Scene& s0 = *scenes_[0];
   const std::uint32_t camera = std::uint32_t(e_.camera);
   const eval::Mat4& cam = world(at(s0, camera), Reader::W9);
-  origin_ = {cam[12], cam[13], cam[14]};
+  origin_ = eval::counted_from(cam, eval::nearest_height(prep(camera).projection, node(s0, camera)));
   exposure_ = f32(node(s0, camera)[P::ExposureEv100][0]);
 }
 
@@ -3947,7 +3967,10 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   }
   for (const Shape3& s : shapes3_) runs3_[s.run].draws[s.draw].shape = s.bent.empty() ? shape_at(prep(s.node), s.along) : bent_at(prep(s.node), s.bent);
   std::vector<std::shared_ptr<const eval::RowWork>> places;
-  for (Rows3& r : rows3_) places.push_back(std::make_shared<const eval::RowWork>(r.places.done()));
+  for (Rows3& r : rows3_) {
+    places.push_back(std::make_shared<const eval::RowWork>(r.places.done()));
+    if (r.shading) r.numbers = std::make_shared<const eval::RowWork>(r.shading->done());
+  }
   for (Copied3& c : copied3_) {
     auto made = copied(c.node, rows3_[c.rows]);
     made->places = places[c.rows];

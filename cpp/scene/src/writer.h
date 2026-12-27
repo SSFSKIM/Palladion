@@ -520,6 +520,14 @@ class Writer {
     std::uint32_t node = 0;
     eval::RowWorking places;
     std::shared_ptr<const eval::RowWork> looks;
+    std::optional<eval::RowWorking> shading;
+    std::shared_ptr<const eval::RowWork> numbers;
+    void shade_once(const eval::RowTables::Instant& at) {
+      if (!shading) return;
+      shading->step(at);
+      numbers = std::make_shared<const eval::RowWork>(shading->done());
+      shading.reset();
+    }
   };
   Rows3 rows3(const Scene& sc, std::uint32_t copies) const;
   /// The place in rows3_ of those that node i is copied for, put there at its first.

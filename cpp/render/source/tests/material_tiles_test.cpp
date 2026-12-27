@@ -199,16 +199,20 @@ struct Cards : eval::test::Rows {
 
     const U print = shader(schema::ShaderPoint::PaintedSurface, "Print", kLook), marks = shader(schema::ShaderPoint::PaintedSurface, probe == Probe::Gleam ? "Gleam" : "Mark", kLook);
     shader_of(marks).lamps = {lamp};
-    const auto by_row = [&](U shader, const char* field, U column, U width) {
+    // With Probe::Turning what is told of the ink changes too, and is the row's own at 3/4 of the frame, the step that a tile is lit at.
+    const auto by_row = [&](U shader, const char* field, U column, U width, bool changes = false) {
       const U v = shader_value(shader, field, std::vector<double>(width, 0));
       pkg->composition->nodes[v]->properties.clear();
       std::vector<U> out;
-      for (U k = 0; k < width; ++k) out.push_back(b.column(reads(of, column, k)).id);
+      for (U k = 0; k < width; ++k) {
+        const auto v = b.column(reads(of, column, k));
+        out.push_back((changes ? v * (b.time() * 80.) : v).id);
+      }
       while (out.size() < 4) out.push_back(b.constant(0).id);
       base(v, P::ShaderElement, eval::test::expr(out));
     };
-    by_row(print, "ink", ink, 2), by_row(print, "share", share, 1);
-    by_row(marks, "size", mark, 1), by_row(marks, "ink", mark_ink, 1);
+    by_row(print, "ink", ink, 2, probe == Probe::Turning), by_row(print, "share", share, 1);
+    by_row(marks, "size", mark, 1), by_row(marks, "ink", mark_ink, 1, probe == Probe::Turning);
     std::vector<double> corners, uvs;
     for (const auto& [u, v] : {std::pair{0., 0.}, {1., 0.}, {1., 1.}, {0., 1.}}) {
       const auto own = own_at(u, v);
