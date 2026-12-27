@@ -113,13 +113,16 @@ float4 awayAt(float first, float last, float2 goes, float4 share, float4 time, b
 }
 
 #ifdef CARDS
+static const float kUnseen = 1.0 / 1024.0;
 // What the cards before something so far away let through of it, at a pixel and a time of the shutter.
-float cardsLeave(Cards* cards, uint2 pixel, float time, float away, float2 depth, bool parallel_) {
+float cardsLeave(Cards* cards, uint2 pixel, float time, float away, bool parallel_) {
+    const uint view = time < 0.5 ? 0u : 1u;  // where each of the shutter's halves has its cards
+    const float2 depth = lineCameras(g.head)[givenAt(g.head, view == 0u ? 0.25 : 0.75)].depth;
     const float z = depth.x + (parallel_ ? depth.y * away : depth.y / away);
-    const uint until = cardRank(cards, 0u, z), behind = cardsBehind(cards, 0u, float2(pixel + g.margin), z);
+    const uint until = cardRank(cards, view, z), behind = cardsBehind(cards, view, float2(pixel + g.margin), z);
     CardBits bits = CardBits(cards, pixel);
     float left = 1.0;
-    [loop] while (left > 1.0 / 64.0 && bits.more()) {
+    [loop] while (left > kUnseen && bits.more()) {
         const uint k = bits.next(), leans = cards->of[k].leans;
         if (leans != 0u ? (behind >> (leans - 1u) & 1u) != 0u : k >= until) continue;
         CardReader card = CardReader(cards, k);
@@ -157,7 +160,8 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         const float d0 = dot(opens.xy, x) - opens.z, d1 = dot(shuts.xy, x) - shuts.z, v = d1 - d0;
         if (min(d0, d1) > opens.w || max(d0, d1) < -opens.w) continue;
         const float4 on = loadAligned<16>((float4*)at + 4);
-        const uint flags = asuint(on.w);
+        uint flags = asuint(on.w);
+        if (abs(v) < 4.0) flags &= ~QUICK_FAST;  // beside its ends it may go otherwise than at them
         // When its line is there, and in that when the pixel is this piece's.
         float2 is = float2(0.0, 1.0);
         if ((flags & QUICK_COMES) != 0u) is = at->during;
@@ -315,11 +319,10 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
 #ifdef CARDS
             if (carded) {
                 const float4 away = (fa * la + fb_ * lb) / (la + lb), when = (clamp(from + 0.125, p.x, p.y) - 0.5) * seenFor.x + 0.5;
-                const float2 depth = lineCamera(g.head, 0u).depth;
                 [ForceUnroll] for (uint q = 0; q < 4u; ++q)
                     if (parts[q] > 0.0) {
-                        const float left = cardsLeave((Cards*)g.cards, pixel, when[q], away[q], depth, parallel_);
-                        if (left > 1.0 / 64.0) dims[q] *= left;
+                        const float left = cardsLeave((Cards*)g.cards, pixel, when[q], away[q], parallel_);
+                        if (left > kUnseen) dims[q] *= left;
                         else parts[q] = 0.0;
                     }
             }
@@ -340,7 +343,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         if (g.shown != 0u) area *= thin;  // what a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places
         const float front = (z * (1.0 + lerp(goesAway.x, goesAway.y, share) * (0.5 * (t0 + t1) - 0.5)) * nearer.x - nearer.y) * 0.999;
         more += float4(high, behind, clamp(front, 0.0, 65024.0), 1.0) * (area * (1.0 - more.w));
-        if (all(open < 1.0 / 512.0)) break;  // nobody sees what lies behind that
+        if (all(open < (g.shown != 0u ? 1.0 / 512.0 : 1e-6))) break;  // nobody sees what lies behind that; of light there may be any much
     }
     g.part0[pixel] = float4(min(light[0], 65024.0), 1.0 - open.x);
     g.part1[pixel] = float4(min(light[1], 65024.0), 1.0 - open.y);

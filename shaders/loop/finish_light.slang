@@ -361,10 +361,12 @@ void moved<let cards : bool, let VEIL : bool>(uint3 t) {
         if (gLight.lines != nullptr && all(xy >= 0) && all(xy < extent)) {
             LinedHere lines = linedAt(gLight.lines, xy, float2(0.0, 1.0));
             if (lines.any) {
-                // What lies behind the transparent layer hides nothing of its light.
-                if (layered) {
-                    const float own = layerPart(uint2(on));
-                    [ForceUnroll] for (uint which = 0; which < kLined; ++which) lines.of[which].cover *= 1.0 - lines.behind[which] * own;
+                if (layered) {  // what lies behind the transparent layer hides nothing of its light
+                    const float behind = behindOf(lines);
+                    const float4 lit = gLight.glassLight.Load(int3(on, 0));
+                    float3 shown = float3(0.0);
+                    if ((gLight.flags & GLASS_DISPLAY) != 0u) shown = gLight.glassDisplay.Load(int3(on, 0)).xyz;
+                    lines.front = { behind * float4(shown, lit.w), behind * lit.xyz };
                 }
                 if (cards) {
                     const float sent = cardsBefore(gLight.cards, uint2(xy), 0.5, 1.0 / awayOf(lines)).w;

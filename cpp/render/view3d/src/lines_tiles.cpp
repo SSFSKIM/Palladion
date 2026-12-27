@@ -79,10 +79,11 @@ PassTemplate compute(const char* name, std::vector<UseTemplate> uses, const char
 
 // ---- Which pieces come into which tile
 // What there is room for: as much as earlier frames needed, or at first what lines in films do. A line crosses few tiles beside its pieces' own, and few of its pieces go unevenly.
+constexpr U kMostEntries = UINT32_MAX / 4;
 Lists rooms_of(const SizeContext& c) {
   const Address points = lines_of(c.frame).head.points, tiles = Size(c.frame).tiles;
   Lists l;
-  l.entries_room = U(std::min<Address>(c.learned[EntriesRoom].value_or(4 * points + 64 * tiles), UINT32_MAX / 4)), l.times_room = U(std::clamp<Address>(c.learned[TimesRoom].value_or(points / 8 + 256), 1, 3 * points + 1));
+  l.entries_room = U(std::min<Address>(c.learned[EntriesRoom].value_or(4 * points + 64 * tiles), kMostEntries)), l.times_room = U(std::clamp<Address>(c.learned[TimesRoom].value_or(points / 8 + 256), 1, 3 * points + 1));
   return l;
 }
 Address pieces(const SizeContext& c) { return lines_of(c.frame).head.points + Address(rooms_of(c).times_room); }
@@ -135,7 +136,8 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   if (!words.empty() && words[0].size() >= sizeof l) std::memcpy(&l, words[0].data(), sizeof l);
   if (!l.entries_room) j.exceeded("invalid report of a frame's lines", 0, 1);
   const auto say = [&](U capacity, U room, U need) { need > room ? j.overflowed(capacity, need) : j.needed(capacity, need); };
-  say(EntriesRoom, l.entries_room, l.entries), say(TimesRoom, l.times_room, l.times);
+  l.entries > kMostEntries ? j.overflowed(EntriesRoom, kUnmeetableDemand) : say(EntriesRoom, l.entries_room, l.entries);
+  say(TimesRoom, l.times_room, l.times);
   return j;
 }
 void record_tiles(RecordContext& c) {

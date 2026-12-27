@@ -18,7 +18,7 @@
 namespace surfaces {
 #include "../view3d/surfaces.slang"
 }
-static const uint PARALLEL = 256u;  // of the push' flags: lines of sight are
+static const uint PARALLEL = 256u, FIRST = 2048u;  // of the push' flags: lines of sight are; csGather's first reader
 
 // A view's surfaces, behind the ViewRefs (cpp's solids.cpp).
 struct SolidsRef {
@@ -155,10 +155,11 @@ void csReach(uint3 id : SV_DispatchThreadID) {
         [loop] for (uint m = 0; m <= n; ++m) {  // the last is its own place
             float2 d = float2(0.0);
             if (m < n) d = -unpacked(reach.v[m]) / float(kTile);
-            const int steps = m < n ? 1 + int(min((f1 - f0) * max(abs(d.x), abs(d.y)), 500.0)) : 0;
+            const int steps = m < n ? 1 + int(min(2.0 * (f1 - f0) * max(abs(d.x), abs(d.y)), 500.0)) : 0;
+            const float2 pad = more + 0.5 * (f1 - f0) * abs(d) / float(max(steps, 1));  // what it goes over from one of them to the next, a tile's corner too
             [loop] for (int i = 0; i <= steps; ++i) {
                 const float2 p = float2(own) + d * (f0 + (f1 - f0) * float(i) / float(max(steps, 1)));
-                const int2 lo = max(int2(floor(p + 0.01 - more)), int2(0)), hi = min(int2(floor(p + 0.99 + more)), int2(tiles) - 1);
+                const int2 lo = max(int2(floor(p + 0.01 - pad)), int2(0)), hi = min(int2(floor(p + 0.99 + pad)), int2(tiles) - 1);
                 [loop] for (int y = lo.y; y <= hi.y; ++y)
                     [loop] for (int x = lo.x; x <= hi.x; ++x) {
                         const float4 span = g.spans[v * tileCount() + uint(y) * tiles.x + uint(x)];
@@ -178,7 +179,7 @@ uint roomFor() { return g.flags >> 12u; }
 [numthreads(64, 1, 1)]
 void csGather(uint3 id : SV_DispatchThreadID) {
     const uint2 picture = (g.p->size - 2u * g.p->margin + kSolidTile - 1u) / kSolidTile;
-    if (id.x == 0u) g.queue[1] = 1u, g.queue[2] = 1u, g.queue[3] = roomFor();
+    if (id.x == 0u && (g.flags & FIRST) != 0u) g.queue[1] = 1u, g.queue[2] = 1u, g.queue[3] = roomFor();
     if (id.x >= picture.x * picture.y) return;
     const uint more = g.reader[id.x];
     if (more == 0u) return;
@@ -223,7 +224,9 @@ void csSolids(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
                 on = at - f * motionAt<0>(r, at);
                 on = at - f * motionAt<0>(r, on);
             } else if (!still) on = place<0, false>(v, tile, at, t, starts.own, starts.solid, starts.here, from).at;
-            const Stands it = standsAt(from, on, on - offset + 0.5, t);
+            Stands it = { 0.0, float2(0.0) };
+            [loop] for (uint w = 0; w < g.p->views; ++w)  // threads of one group that take one view and the other must not share a texture's handle
+                if (w == from) it = standsAt(w, on, on - offset + 0.5, t);
             solid.near[m / 2u] |= nearCode(it.near, its) << 16u * (m % 2u), solid.lean[m / 2u] |= (leanCode(it.lean.x) | leanCode(it.lean.y) << 8u) << 16u * (m % 2u);
         }
         if (half == 0u) continue;
@@ -238,15 +241,17 @@ void csSolids(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
                 const Hit hit = place<1, false>(v, tile, middle, when, starts.ownGlass, starts.glassy, starts.hereGlass, from);
                 on = hit.at, is = hit.near != kNone;
             }
-            const ViewRef o = g.views[from];
             const int3 p = clamped(on);
-            const float2 near = o.near1.Load(p);
-            if (is && near.x > 0.0) {
-                const float2 depth = from == 0u ? g.p->depth.xy : g.p->depth.zw;
-                const float raster = depthOf(near.x, g.p->range[from]);
+            [loop] for (uint w = 0; w < g.p->views; ++w) {
+                if (w != from) continue;
+                const ViewRef o = g.views[w];
+                const float2 near = o.near1.Load(p);
+                if (!is || !(near.x > 0.0)) continue;
+                const float2 depth = w == 0u ? g.p->depth.xy : g.p->depth.zw;
+                const float raster = depthOf(near.x, g.p->range[w]);
                 const float far = (raster - depth.x) / depth.y;  // one over the distance, or that
                 layer.x = (g.flags & PARALLEL) != 0u ? 1.0 / max(far, 1e-6) : max(far, 0.0);
-                if (near.y != 0.0) layer.x = nearThen(from, drawOf(near.y), float2(p.xy) + 0.5, layer.x, past(o, when));
+                if (near.y != 0.0) layer.x = nearThen(w, drawOf(near.y), float2(p.xy) + 0.5, layer.x, past(o, when));
                 float4 display = float4(0);
                 if ((g.flags & DISPLAY_GLASS) != 0u) display = o.display.Load(p);
                 layer.y = layerOf(o.glass.Load(p), display).through;
