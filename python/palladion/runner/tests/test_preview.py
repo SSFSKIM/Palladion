@@ -238,6 +238,60 @@ B._LoaderBasics.exec_module = lambda self, module: (read.append(module.__name__)
     assert (code, out.splitlines()[:1]) == (0, ["True []"]), said
 
 
+SCIPY_READ = """import importlib._bootstrap_external as B, sys
+read, was = [], B._LoaderBasics.exec_module
+B._LoaderBasics.exec_module = lambda self, module: (read.append(module.__name__), was(self, module))[1]
+""" + BASE + """def build():
+    IMPORT
+    print("read", [name for name in read if name.startswith("scipy")][:3])
+    print(sorted(name for name in sys.modules if name.startswith("scipy")))
+    s = Scene(fps=30)
+    s.add(Dot(key="a"))
+    s.timeline = Wait(.5)
+    END
+    return s
+""" + RUN
+
+
+def test_the_scipy_a_script_uses_is_loaded_by_the_next_spare(bench):
+    """And by the one after a run that failed; and gone once a script that used none has ended well."""
+    script = bench.script("scipy", "")
+    used = lambda: [name for p in bench.runtime.glob("spare-*.used") for name in p.read_text().split()]
+
+    def run(line, end=""):
+        script.write_text(SCIPY_READ.replace("IMPORT", line).replace("END", end))
+        code, out, said = bench.in_spare(lambda: bench.preview(script, "--build"))
+        assert code == (1 if end else 0), said
+        return [line for line in out.splitlines() if line.startswith(("read", "["))]
+
+    run("from scipy.spatial import cKDTree")
+    assert "scipy.spatial" in used() and "scipy.ndimage" not in used()
+    fresh = bench.run("python3", script, "--build")[1].splitlines()
+    assert "scipy" in fresh[0] and run("from scipy.spatial import cKDTree") == ["read []", fresh[1]]
+    run("import scipy.ndimage", "raise ValueError")
+    assert {"scipy.spatial", "scipy.ndimage"} <= set(used())
+    assert run("from scipy.spatial import cKDTree") == ["read []", fresh[1]]  # and not ndimage, which is loaded
+    for line in ("0", "import scipy.sparse"):  # it sets a filter of `warnings`: there once a script imports it, and not before
+        run("import scipy.sparse")
+        assert "scipy.sparse" in used()
+        line = f"import warnings; warnings.filterwarnings('error', 'mine'); {line}; print([str(f) for f in warnings.filters])"
+        got = run(line)
+        assert ("matrix subclass" in got[0]) == ("sparse" in line) and got[1] == "read []"
+        assert got[0] == bench.run("python3", script, "--build")[1].splitlines()[0]
+    run("pass")
+    assert used() == []
+
+
+def test_a_list_of_scipy_that_nobody_can_read_costs_no_spare(bench):
+    script = bench.script("unread", DOT)
+    bench.in_spare(lambda: bench.preview(script, "--build"))
+    (path,) = bench.runtime.glob("spare-*.sock")
+    for left in (b"\xff\xfe scipy", b"scipy.nothing of this name\n"):
+        path.with_name(path.name + ".used").write_bytes(left)
+        for _ in range(3):
+            assert bench.in_spare(lambda: bench.preview(script, "--build"))[0] == 0
+
+
 @pytest.mark.parametrize("spelled", ["scene.py", "./scene.py", "../process/scene.py", "link.py"])
 def test_the_script_is_named_as_the_caller_named_it(bench, spelled):
     script = bench.script("process", SCRIPTS["process"])
@@ -507,12 +561,17 @@ def test_another_start_up_environment_is_a_fresh_run_and_a_changed_sdk_file_is_t
         b.close()
 
 
-def test_what_the_load_reads_is_what_the_keeper_watches(tmp_path):
+@pytest.mark.parametrize("scipy", [False, True], ids=["sdk", "scipy"])
+def test_what_the_load_reads_is_what_the_keeper_watches(tmp_path, scipy):
     """Every file the load opens is stamped (or is a module's compiled form), and every environment
     variable it reads is one that callers must share (`read_at_start` in preview.cpp)."""
     source = (SDK.parent / "cpp/daemon/cli/src/preview.cpp").read_text()
     prefixes = tuple(re.findall(r'"([^"]*)"', source.split("kPrefixes[] = {")[1].split("};")[0]))
     boot = "".join(re.findall(r'^    "(.*)"', source.split("kBoot =")[1].split(";\n\n")[0], re.M))
+    used = tmp_path / "used"
+    if scipy:
+        used.write_text(re.search(r"^SCIPY = \((.*?)\)", (SDK / "palladion/runner/spare.py").read_text(), re.M | re.S)[1]
+                        .replace('"', "").replace(",", " "))
     probe = f"""
 import fcntl, os, socket, sys, json
 opened, read = set(), set()
@@ -535,12 +594,13 @@ threading.Thread(target=hear).start()
 exec({boot!r})
 """
     env = {k: v for k, v in os.environ.items()} | {"PYTHONPATH": f"{SDK}:{SDK / 'palladion_materializer' / 'src'}"}
-    p = subprocess.run([sys.executable, "-c", probe], env=env, capture_output=True, text=True, timeout=60)
+    p = subprocess.run([sys.executable, "-c", probe, str(used)], env=env, capture_output=True, text=True, timeout=60)
     assert p.returncode == 0 and not p.stderr, p.stderr
     text, opened, read = json.loads((tmp_path / "heard").read_text())
     lines = text.splitlines()
     files = {line.split(" ", 5)[5] for line in lines if line.startswith("file ")}
     assert len(files) > 200 and lines[-1] == "ready"
+    assert any("/scipy/signal/" in f for f in files) == scipy
     mine = {f for f in opened if f.startswith(str(SDK.parent)) and "__pycache__" not in f}
     assert mine <= files
     assert [v for v in read if not (v + "=").startswith(prefixes)] == []

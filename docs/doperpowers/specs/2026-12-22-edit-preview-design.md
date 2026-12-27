@@ -65,7 +65,26 @@
 | the other 18, medians | 62 | 28 | |
 
 - **The author's own arithmetic is most of the slowest ones.** `@P.cached` takes it away from the second edit on, and the run names the functions worth it.
-- **Next here:** SciPy loaded by the ready process where the last run imported it, 0.2 to 0.35 s in one such shot of ten. The light's measuring for the one frame alone (3d-light has it, for the 55th): it takes 55 to 830 ms on the L4 host.
+- **SciPy is loaded ahead** where the last run used it (step 5): the script of down_landscape 790 → 520 ms. No other of the 26 imports it, but the light painted on characters does.
+
+The whole wait, from the save to the picture, on a quiet L4 host in the 53rd (4dbc43495, 1080p, one colour changed at each save, medians of 4 in ms; its processor runs Python at about half the Mac's speed). "Bake" is part of the build: the light that surfaces send on, traced anew because a colour of the scene changed.
+
+| | picture | script | compile | build | of it bake | frame |
+|---|---:|---:|---:|---:|---:|---:|
+| saddle | 14,619 | 13,043 | 648 | 437 | 11 | 405 |
+| reading_room | 12,228 | 11,365 | 887 | 463 | 3 | 121 |
+| before_play | 9,085 | 1,632 | 127 | 6,624 | **6,379** | 678 |
+| open_sea | 6,671 | 3,787 | 1,720 | 684 | 326 | 423 |
+| down_landscape | 5,781 | 1,884 | 612 | 2,675 | **2,131** | 527 |
+| saddle, again | 4,153 | 1,609 | 70 | 2,133 | **2,093** | 325 |
+| hub_gear, again | 3,388 | 978 | 353 | 1,609 | **1,485** | 403 |
+| diorama | 2,642 | 2,192 | 148 | 97 | 74 | 186 |
+| container_port, again | 2,064 | 1,055 | 99 | 574 | 469 | 324 |
+| reading_room, again | 1,969 | 1,135 | 321 | 192 | 3 | 262 |
+| the other 15, medians | 463 | 60 | 53 | 38 | 23 | 169 |
+
+- The order of size is the scripts, then the bake, then the frame, 150 to 680 ms where a lesson's is 10. 3d-light takes the bake for the one frame alone, and leaves out what a colour doesn't change (the 55th).
+- A new daemon's first look at such a shot takes 1 to 26 s, most of it the script and functions that `@P.cached` keeps afterwards.
 
 **What authors ask for is mostly not `--at`.** Of 202 runs that agents started to look at shots of theirs (23 to 26 December, counted in their transcripts), 93 asked for `--strip A-B`, mostly with `--lint`, 40 for `--at`, 39 for `--storyboard` and 5 for a sheet alone. Only 18 went through `palladion preview`, all of them `--at`; the others were `python3 scene.py`. And an agent sees nothing before the command ends. So these are the waits that count next. Eight lesson-length shots on a quiet L4 host (the 51st's line, medians of 3, then of the eight, start of the command to its end, in ms):
 
@@ -107,6 +126,7 @@
 - *Shown on Linux and macOS:* all 18 supported examples and about 30 small scripts give the same package, exit status, stdout and stderr as `python3 scene.py`; the scripts fail in eight ways, forget an import, read their standard input, or die by a signal (`test_preview.py`). The spare is as fast as forking a ready process, which I tried first.
 - *Costs:* the next spare takes about 0.2 s to be ready (palladion-cpu), so a second edit within that time, or a second build at once, pays part or all of the old start.
 - `report.json` says which process built the scene, and how long the script itself took.
+- *SciPy comes ready as well, where the last run used it:* importing it takes 0.1 to 0.6 s, and most scripts need none, so a run leaves the names of the SciPy packages it used in a file beside the keeper's socket, and the next spare loads those. It costs 20 to 60 MB more while such a script is worked on. A script that forgets an import still fails: a package that wasn't asked for isn't given with another, but for what SciPy itself would load on first use. A run that failed only adds names, so one mistake in the script doesn't lose them.
 
 **2. Expression nodes in C++** (#653). The class, its arithmetic and its intern table, with the same code in Python where there is no build. A build makes hundreds of thousands of them.
 - *Measured on the L4, a private branch:* recap 885 → 639 ms, formula 776 → 690, vertex_form 216 → 172, live_tangent 226 → 197; the others stay as they are. Same graphs, same packages.
@@ -117,7 +137,7 @@
 - *Shown:* 936 of 936 frames of 39 scenes (24 each) have the whole package's `frame_key`, a hash of the values drawn, as have all 100,017 frames asked of the test suite's scenes on the 48th (`timeline/tests/oneframe_plugin.py`, to be run again when the compile changes). New authors' scenes found one case that ours had not, a 3D surface's function named by its scene's numbering (#867); 858 frames of 24 of their files are right since. The whole wire is the same bytes before and after.
 - *Quiet L4, 1080p, script + compile + build + frame without the command's own 10 ms or so, medians of 7, in ms:* recap at 8 s 602 → 352 and at 20 s 604 → 373, formula at 12 s 639 → 518 and at 30 s 645 → 535, linearity 512 → 371, thin_film 812 → 677; vertex_form (135) and live_tangent (159) stay as they are, since nearly all of such a short scene is on screen: their script takes 55 and 79, the compile 34 and 41, the package 17 and 13, the frame 28 and 26. In C11's 11-minute film the compile still takes 1.8 of 2.1 s, since it decides over the whole film (palladion-cpu, not a quiet timing). Build and frame together are now 40 to 60 ms in the lesson scenes, whatever the scene's length.
 - *A copy of the process does it* (`fork`, `runner/first.py`), beside the whole build. An author's functions run while a scene is written, so doing both in one process spent what a script gives once: its random draws, a recorded bake, the edits it is warned of. This way the whole build is the one without `--at`, to the byte and to the last warning, each process still builds once, and neither waits for the other. A script with threads of its own is not copied.
-- *The whole build says whether it was the frame*, by the render key. The same key: the picture stands. Another: it is drawn again in its place, the run says so, and `report.json` has it as our fault (`first_frame.same`). A copy that fails, dies or hangs leaves the picture to the whole build, and the report says why (`first_frame.none`).
+- *The whole build says whether it was the frame*, by the render key. The same key: the picture stands. Another: it is drawn again in its place, the run says so, and `report.json` has it as our fault (`first_frame.same`). A copy that fails, dies or hangs leaves the picture to the whole build, and the report says why (`first_frame.none`). One that has handed its scene to the daemon is waited for, up to a minute: until the 54th it was stopped after a second, and the whole build began the same picture again.
 - *Done, what comes after the frame is left out as well* (#952, the 50th landing). `timeline/later.py` goes through the timeline with the earliest moment each item can start, without solving it, and takes out what can't start by the frame's end; where that can't be told without the rest, nothing is taken out. The one-frame compile on palladion-cpu, whole timeline → without the later part, in ms: recap at 15 s 104 → 47, formula at 20 s 100 → 54, fourier 70 → 41, kirchhoff 110 → 56, vector_spaces 118 → 83. The nearer to the end the frame is, the less it saves: over 46 scenes a median of 18 ms at the first frames, 8 in the middle, 0 near the end.
   - I had set this aside, because about 4 pictures in 100 then have another key than the whole scene's (24 of 658 now, in eight scenes: an object that a later play takes apart is drawn in parts all along, a camera moves later). The whole build finds each and draws it again, and the script's kept answers note that moment, so its next 20 runs ask for the whole timeline there and their first picture is right.
 
