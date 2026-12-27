@@ -124,7 +124,14 @@ float3 restOf(float3 rest, float3 loss) {
 struct Parts4 { float3 of[4]; };
 Parts4 partsOf(Turns r, float3 loss, float turn, float sure) {
     const float s2 = sure * sure, two = 2.0 * turn * turn - 1.0;
-    const float3 a = max(r.all + 2.0 * r.once * (sure * turn) + 2.0 * r.twice * (s2 * s2 * two) + 2.0 * r.thrice * (s2 * s2 * s2 * s2 * sure * turn * (2.0 * two - 1.0)), 0.0);
+    const float3 one = 2.0 * sure * r.once, second = 2.0 * s2 * s2 * r.twice, third = 2.0 * s2 * s2 * s2 * s2 * sure * r.thrice;
+    // Three terms of a narrow one go below 0 beside it. What is held up to 0 there is taken off the rest, so that all turns together send back what they do: the
+    // mean over a turn, by twelve of them.
+    const float h = 0.8660254;
+    const float3 all = max(r.all + one + second + third, 0.0) + max(r.all - one + second - third, 0.0) +
+                       2.0 * (max(r.all + h * one + 0.5 * second, 0.0) + max(r.all - h * one + 0.5 * second, 0.0) + max(r.all + 0.5 * one - 0.5 * second - third, 0.0) +
+                              max(r.all - 0.5 * one - 0.5 * second + third, 0.0) + max(r.all - second, 0.0));
+    const float3 a = max(r.all + one * turn + second * two + third * (turn * (2.0 * two - 1.0)), 0.0) * (12.0 * r.all / max(all, 1e-20));
     Parts4 o;
     o.of[0] = a.x, o.of[1] = a.y * exp(-loss * r.inside.x), o.of[2] = a.z * exp(-loss * r.inside.y), o.of[3] = restOf(r.rest, loss);
     return o;
@@ -144,6 +151,18 @@ float4 cutNormal(float4 x, float at, float4 square) {
 }
 // The variance of a normal whose part between the sines -1 and 1 has the variance `spread`, which is a third at most.
 float uncut(float spread) { return spread / max(1.0 - 9.0 * spread * spread, 0.02); }
+
+// A strand seen from where its angle has this sine, that leans by `tips` of its scales' tilt (1: towards its tip, -1: the other way about), its parts' lobes wider by
+// `more`: for strandAlong, which is right at any width.
+StrandSeen seenAs(Strand s, float sine, float tips, float4 more) {
+    StrandSeen o;
+    o.cosine = strandCosine(sine), o.along = s.along + more;
+    [ForceUnroll] for (uint p = 0; p < 4; ++p) {
+        const float x = tips * s.lean[p].x, y = sqrt(1.0 - x * x);
+        o.sines[p] = sine * y + o.cosine * x, o.cosines[p] = abs(o.cosine * y - sine * x);
+    }
+    return o;
+}
 
 float3x3 axesOf(float3 n) {  // the third of them n
     const float s = n.z >= 0.0 ? 1.0 : -1.0, a = -1.0 / (s + n.z), b = n.x * n.y * a;

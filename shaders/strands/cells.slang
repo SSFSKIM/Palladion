@@ -157,9 +157,9 @@ void csGround(uint3 t : SV_DispatchThreadID) {
     float deep;
     if (s >= g.ask->strands || !rootOf(s, at, n, deep)) return;
     // A face that leans passes through more cells for its size. What is thin still lets nothing through: it is a cell and a half thick about its middle; what isn't
-    // begins half a cell under its face, so that light passes along that.
+    // begins half a cell under its face, so that light passes along that. A fifth more than fills it, for roots don't stand evenly.
     const float reach = min(deep, 4.0), thick = max(reach - 1.0, 1.5), from = 0.5 * (reach - thick);
-    const float share = 1.0 / (float(g.roots[indexOf(uint3(clamp(at, 0.0, float(kGrid) - 0.5)))]) * dot(abs(n), 1.0));
+    const float share = 1.2 / (float(g.roots[indexOf(uint3(clamp(at, 0.0, float(kGrid) - 0.5)))]) * dot(abs(n), 1.0));
     const uint row = s * g.ask->each, steps = 6u;
     const float3 colour = colourAt(row, row, 0.0);
     const float much = share * thick / float(steps);
