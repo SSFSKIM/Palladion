@@ -118,7 +118,6 @@
 # 86: a surface whose points go on from where its source puts them: Surface.bend.
 #     What is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere), LaidOn and TakenAlong; below a
 #     Copies whose rows place it on other things, once a row.
-#     What is painted onto surfaces: SurfaceMark, MarkLay, MarkSides, MarkSource (Thrown, Along, Everywhere), LaidOn and TakenAlong.
 # 86: a video file with an alpha, its own or a second file's: ClipFile.alpha, matte, ClipAlpha.
 #     And how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
 version = 86
