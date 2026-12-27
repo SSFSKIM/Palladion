@@ -14,6 +14,7 @@
 #include <tuple>
 
 #include "palladion/eval/time.h"
+#include "palladion/ir/field_block.h"
 #include "palladion/ir/schema.h"
 #include "palladion/ir/shape_block.h"
 #include "palladion/sim/cloth.h"
@@ -1240,6 +1241,14 @@ bool bakes_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir:
         }
         auto sample = std::make_unique<S::GasMomentT>();
         sample->bricks = at->second, sample->fastest = vec(s.fastest);
+        try {
+          const ir::Blobs::Held file = blobs->open(ir::Hash{s.digest}, false);
+          std::string why;
+          if (const auto head = ir::field_head(file.bytes.first(std::min(file.bytes.size(), sizeof(ir::FieldHead))), file.bytes.size(), why)) sample->cell = head->cell, sample->thickest = head->most[0] * head->factor[0];
+        } catch (const std::runtime_error& e) {
+          d.add(ir::code("LOCK_BLOB_MISSING"), "a moment of " + run.state.called + " can't be read: " + e.what()).node_id = to.id;
+          return false;
+        }
         if (s.low[0] < s.high[0]) {
           sample->low = vec(s.low), sample->high = vec(s.high);
           for (std::size_t a = 0; a < 3; ++a) least[a] = some ? std::min(least[a], s.low[a]) : s.low[a], most[a] = some ? std::max(most[a], s.high[a]) : s.high[a];

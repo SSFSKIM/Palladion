@@ -1456,6 +1456,9 @@ table GasMoment {
   low:Vec3 (id: 1);                   // where what is in it lies; neither: nothing is
   high:Vec3 (id: 2);
   fastest:Vec3 (id: 3);               // the most that anything in it goes along each axis, a second
+  // What its file's head says too, for who plans a picture without the file:
+  cell:float (id: 4);                 // metres, of level 0; over 0 where something is in it
+  thickest:float (id: 5);             // the largest optical depth a metre, or more; 0: nothing is in it
 }
 
 /// It is scene light, unless its domain is DisplayReferred: then its colour is what is shown. A light's colour, times
