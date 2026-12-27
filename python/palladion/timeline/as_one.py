@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Group, Tracker
+from palladion.core import Group, Shader, Tracker
 from palladion.core import nodes as N
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
@@ -87,7 +87,7 @@ def nothing(node) -> float:
 
 
 def _draws(tops) -> list:
-    return [n for top in tops for n in _subtree(top) if isinstance(n, N.DRAWS)]
+    return [n for top in tops for n in _subtree(top) if isinstance(n, N.DRAWS) and not any(a.group_part == fb.Part.Source for a in _above(n))]
 
 
 @dataclass(eq=False)
@@ -257,6 +257,9 @@ class One(Shape):
             outer.add(inner)
             inner.add(copy)
             self.wraps.append((outer, inner))
+        from .as_one_picture import light_on_copies
+
+        light_on_copies(self.copies, (n for t in self.tops[1] for n in _subtree(t)))
         self.room.add(self.landed)
         if not shown:
             raise self._refusal(1, f"it draws nothing. {_FADE}")
@@ -349,12 +352,14 @@ class One(Shape):
         if node.type_name == "Unpaired" or seen != own and seen is not None:
             raise CantLay("an earlier change of shape, part by part, left it with an outline that only the build has",
                           "Give that one as_one=True too, or write it `ReplacementTransform(x, y)` and go on from y")
-        if vars(node).get("lit") is not None:
-            raise CantLay(f"its {node.type_name} has light on it", f"Take that off, `a.set_light(None)`, or {_FADE[0].lower()}{_FADE[1:]}")
+        if isinstance(node, N.Glyph):
+            from palladion.morph.as_one.picture import glyph
+
+            return glyph(node, self._letters, self.number)
         for part in ("fill", "stroke"):
             use = getattr(node, f"{part}_paint", None)
-            if use is not None and not isinstance(use.node, N._Gradient) and not (isinstance(use.node, N.ImagePaint) and use.node.pixels is not None):
-                raise CantLay(f"its {node.type_name} is painted by a film or a shader", _FADE)
+            if use is not None and isinstance(use.node, Shader):
+                raise CantLay(f"its {node.type_name} is painted by a shader, which cannot be drawn inside a picture", _FADE)
         if self.amid is not None and any(n is self.amid.made for n in _above(node)):
             return Line(node.verbs, points_of(node.terms, self._values), node.widths)
         line = line_of(node)
@@ -439,7 +444,13 @@ class One(Shape):
         amid = self.amid if k == 0 else None
         if amid is not None:
             tops = (amid.made,)
-        self._refuse_casts(k)
+        from .as_one_picture import needs_picture, picture, refuse_cast_outside
+
+        sheet = needs_picture(tops, self.room)
+        if sheet:
+            refuse_cast_outside(self, tops)
+        else:
+            self._refuse_casts(k)
         host = self.tops[0 if self.drawer == "source" else 1][0]
         arounds, rel = [self._around(t) for t in tops], [(0.0, 0.0)]
         for t in tops[1:]:
@@ -467,6 +478,8 @@ class One(Shape):
         strokes = [self._strokes(t) * (float(self.number(t, "stroke_scale")[0]) if holds else 1.0) for t in tops]
         its = [(t, (*m[:4], *at), w) for t, m, at, w in zip(tops, arounds, rel, strokes, strict=True)]
         drawn = Drawn(its, number, self._line, self._live, self._values).seen()
+        if sheet:
+            drawn.picture = picture(self, its, number)
         drawn.after = self._painted(drawn, lambda to: Drawn(its, lambda node, prop: to.get((id(node), prop)) or number(node, prop), self._line))
         return SimpleNamespace(drawn=drawn, arounds=arounds, rel=rel, shown=shown, strokes=strokes)
 
@@ -553,7 +566,7 @@ class One(Shape):
 
         if self.built:
             return
-        self.built, self._numbers = True, {}
+        self.built, self._numbers, self._letters = True, {}, {}
         c, k = self.shapes.compiler, 0
         if self.amid is not None:
             self.amid.build()
@@ -619,6 +632,8 @@ class One(Shape):
         """Gives what the object lands as the numbers the target has as the change begins."""
         for top in self.tops[1] if self.lands else ():
             for a in _subtree(top):
+                if isinstance(a, (N.Form, N.FormPaint, N.FormLight, N.FormLamp)):
+                    continue  # a landing still reads its lamps
                 for prop in a.property_names().values():
                     base = a.base(prop)
                     if prop != "choice" and (prop, a) != ("translation", top) and (a.clips(prop) or any(

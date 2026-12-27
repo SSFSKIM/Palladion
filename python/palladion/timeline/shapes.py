@@ -1904,7 +1904,8 @@ class Shapes:
             node = its[0].node
             steps = []
             nothing = -1.0 if isinstance(node, N.Glyph) and N.own_drawing(node) != 1 else 0.0
-            before = float(self.own(node)) if its[0].own else 0.0
+            base = float(self.own(node)) if its[0].own else nothing  # glyph choice zero is visible
+            before = base
             for pair, after in zip(its, [*its[1:], None]):
                 s, iv, k = pair.shape, pair.shape.clock.interval, order[id(pair.shape)]
                 steps.append((_Event(0.0, iv, "start", s.item, k), node, float(pair.choice)))
@@ -1924,7 +1925,6 @@ class Shapes:
                     before = float(pair.after if pair.turn else pair.choice)
                 if end is not None and (after is None or self.over(s.item, after.shape.item)):
                     steps.append((_Event(0.0, iv, "end", s.item, k + 1), node, end))
-            base = float(self.own(node)) if its[0].own else 0.0
             c.write_ranks(node, base, [(e, v) for g in c._in_time(steps) for e, _, v in g], prop="choice")
         for s in self.all:
             iv, k = s.clock.interval, order[id(s)]

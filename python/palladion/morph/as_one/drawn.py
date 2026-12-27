@@ -124,7 +124,7 @@ class Piece:
             much = float(self.value(f"{part}_opacity")[0])
             if much <= 0 or part == "stroke" and self.wide <= 0:
                 continue
-            a = cover(self.line.verbs, self.points, low, cell, size, node.fill_rule) if part == "fill" else \
+            a = cover(self.line.verbs, self.points, low, cell, size, getattr(node, "fill_rule", fb.FillRule.NonZero)) if part == "fill" else \
                 stroked(self.line, self.points, self.wide, low, cell, size)
             use, on = getattr(node, f"{part}_paint", None), a > 0
             if use is None:
@@ -264,6 +264,7 @@ class Drawn:
     """What several nodes draw together, `tops` pairs of a node and the map from its parent's coordinates to the drawing's. `live(node, prop)`: what goes on changing meanwhile, or None. `after`: the same drawing as something paints it
     meanwhile, and how far that has come."""
 
+    picture: N.Group | None = None
     after: tuple | None = None
 
     def __init__(self, tops: Sequence[tuple], number: Callable, line_of: Callable, live: Callable | None = None, values: Callable | None = None):

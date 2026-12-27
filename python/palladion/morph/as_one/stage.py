@@ -287,6 +287,8 @@ class _Bent:
         self.nets = {key: (n.rest, way.weights(n.at)) for key, n in drawing.nets.items()}
         #: In how many things that stand in gaps each gap lies.
         self.deep = [sum(bool(_within(p, g.whole[0][:1])[0]) for h in side.gaps if h is not g for p in h.within) for g in side.gaps]
+        if drawing.picture is not None:
+            return  # its only outline is the outside of the net
         its = [((id(p), part), got) for p in drawing.leaves if len(p.points) for part, got in flat(p, cell)]
         weights = way.weights(np.concatenate([places for _, (_, places, _) in its]))
         cuts = np.cumsum([0, *(len(places) for _, (_, places, _) in its)])
@@ -298,7 +300,7 @@ class _Side:
     """One of the two drawings on its way."""
 
     def __init__(self, drawing: Drawn, curve: Curve, of: int, r, out: N.Group):
-        self.drawing, self.curve, self.r = drawing, curve, r
+        self.drawing, self.curve, self.r, self.of = drawing, curve, r, of
         self.parts, self.bent = curve.parts(r), curve.bent[of]
         self.grows = 1.0 if abs(curve.grows - 1) < 1e-6 else X.exp((r if of == 0 else r - 1.0) * math.log(curve.grows))
         n = self.bent.net
@@ -353,9 +355,14 @@ class _Side:
         core.visible = X.where(much > 0.0, 1.0, 0.0)
         if self.gaps:  # what has closed is as the paint beside it
             self.clipped(core).add(*self.far([w for whole, _, _ in self.gaps for w in whole], self.closing, "Closed", eased(self.closed, 0.0, .01), 2, fb.BlendMode.Normal))
-        for t in self.drawing.tops:
-            if (made := copied(t, self._line, self._net, self.grows)) is not None:
-                core.add(made)
+        if self.drawing.picture is not None:
+            from .picture import carry
+
+            carry(self, core)
+        else:
+            for t in self.drawing.tops:
+                if (made := copied(t, self._line, self._net, self.grows)) is not None:
+                    core.add(made)
         out.add(core)
 
     def _net(self, node) -> N.RestMesh:

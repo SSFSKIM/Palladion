@@ -33,8 +33,8 @@ void include(std::map<int, Window>& wanted, const Affine2d& back, std::span<cons
     box[k + 2] = std::min(box[k + 2], view[k + 2]);
     if (box[k] >= box[k + 2]) return;
   }
-  if (size >= .999) join(wanted[coarse], box);
-  if (size <= 1.501 || coarse == -30) join(wanted[coarse + 1], box);
+  if (size > 1.00001) join(wanted[coarse], box);
+  if (size < 1.5) join(wanted[coarse + 1], box);
 }
 }  // namespace
 
@@ -57,18 +57,21 @@ bool sheet(const scene::SoftPicture& soft, const PlacedNet& net, const maps::Aff
       const double density = std::ldexp(1., it->first);
       const Affine2d scale{density, 0, 0, -density, 0, 0};
       const auto extent = mapped(scale, box), seen = mapped(scale, *it->second);
+      if (std::max(soft.sigma[0], soft.sigma[1]) * density > 1365) break;
       Box cells;
       for (size_t k = 0; k < 2; ++k) {
         // Stable edges for a moving net. Windows that already contain the entire drawing cost no extra blocks.
-        cells[k] = std::max(std::floor(extent[k]) - 2, 256 * std::floor((seen[k] - 32) / 256));
-        cells[k + 2] = std::min(std::ceil(extent[k + 2]) + 2, 256 * std::ceil((seen[k + 2] + 32) / 256));
+        const double taps = std::ceil(3 * soft.sigma[k] * density);
+        cells[k] = std::max(std::floor(extent[k]) - taps - 2, 256 * std::floor((seen[k] - taps - 32) / 256));
+        cells[k + 2] = std::min(std::ceil(extent[k + 2]) + taps + 2, 256 * std::ceil((seen[k + 2] + taps + 32) / 256));
       }
       const double W = cells[2] - cells[0], H = cells[3] - cells[1];
       if (!(W > 0 && H > 0)) continue;
       if (W * H > left || W > 16384 || H > 16384) break;
       left -= W * H;
       const Affine2d grid{density, 0, 0, -density, -cells[0], -cells[1]};
-      CellsJob job{soft.content, grid, uint32_t(W), uint32_t(H), {!soft.alpha, false, 0}, {}, {}, true, {}};
+      const bool linear = !soft.alpha && soft.light == schema::Interpolation::Linear;
+      CellsJob job{soft.content, grid, uint32_t(W), uint32_t(H), {!soft.alpha, linear, 0}, {}, {}, !linear, {}};
       for (size_t i = 0; i < 2; ++i) {
         const double s = soft.sigma[i] * density;
         if (s > 0) (i ? job.across : job.along) = bell_pass(s * s, i != 0);

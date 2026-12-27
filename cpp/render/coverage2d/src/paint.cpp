@@ -683,7 +683,7 @@ F4 sheet_at(std::span<const PlacedPicture> levels, bool colour, const RestPlace&
     const float low = middle[a] - .5f * w, high = middle[a] + .5f * w;
     const float factor = share * inverse(w * h);
     const Cells& cells = **level.kept;
-    if (middle[0] < -32 || middle[1] < -32 || middle[0] > float(cells.width) + 32 || middle[1] > float(cells.height) + 32) continue;
+    if (!(middle[0] >= -32 && middle[1] >= -32 && middle[0] <= float(cells.width) + 32 && middle[1] <= float(cells.height) + 32 && std::isfinite(slope))) continue;
     for (int x = int(std::floor(low)); float(x) < high; ++x) {
       const float l = std::max(low, float(x)), r = std::min(high, float(x + 1));
       const float y0 = middle[b] + slope * (.5f * (l + r) - middle[a]), lo = y0 - .5f * h, hi = y0 + .5f * h;

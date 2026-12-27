@@ -230,7 +230,7 @@ def _exe(name: str, *where: str) -> str:
 class Film:
     """A scene as the engine has it. `ask`: values by name, given at every frame."""
 
-    def __init__(self, scene, tmp_path, **ask):
+    def __init__(self, scene, tmp_path, *, pictures_only=False, **ask):
         self.seats = {}
         for name, v in ask.items():
             its = [Tracker(key=f"{name} {k}") for k in range(len(v))]
@@ -241,6 +241,8 @@ class Film:
         self.wire = scene.to_wire()
         self.at = tmp_path / f"{len(list(tmp_path.iterdir()))}.pldn"
         (wire := self.at.with_suffix(".wire")).write_bytes(self.wire)
+        if pictures_only:  # the picture tool runs the full build, including typesetting; pld-ir does not
+            return
         self._ask("build", wire, "-o", self.at)
         self.ids = {n.get("key"): str(n["id"]) for n in json.loads(self._ask("dump", self.at))["composition"]["nodes"]}
         self.frames = self.evaluated()
@@ -501,10 +503,22 @@ def _after_parts(art):
     return s
 
 
-def _words(art):
-    s = scene_of(a := P.Text("Hello"))
-    s.play(P.Transform(a, art(SHIP), as_one=True))
-    return s
+@pytest.mark.parametrize("kind", ["light", "text", "formula"])
+def test_a_picture_bends_what_has_no_bendable_paint(kind, tmp_path):
+    if kind == "light":
+        a = disc().set_light(P.Lamp(direction=(-1, 1, .5)))
+    else:
+        a = P.Text("Fine") if kind == "text" else P.MathTex("x^2")
+    s = scene_of(a)
+    s.wait(.2)
+    s.play(P.Transform(a, disc(2), as_one=True), run_time=1, rate_func=P.linear)
+    s.wait(.2)
+    film = Film(s, tmp_path, pictures_only=True)
+    before, first, bent, last = [film.picture(k, 1920)[..., :3] for k in (3, 4, 8, 24)]
+    assert before.max() > .1 and bent.max() > .1 and last.max() > .1
+    assert np.abs(first - before).sum() < .08 * before.sum()
+    assert np.abs(first - bent).sum() > .05 * before.sum()
+    assert np.array_equal(bent, film.picture(8, 1920)[..., :3])
 
 
 def _nothing(art):
@@ -536,7 +550,6 @@ def _a_computed_curve(art):
     (_part_meanwhile, "no parts on its way"),
     (_parts_inside, "as_one=True too"),
     (_after_parts, "as_one=True too"),
-    (_words, "FadeTransform"),
     (_nothing, "draws nothing"),
     (_all_clear, "nothing of it is seen"),
     (_no_size, "with <Square>: nothing of it is seen"),

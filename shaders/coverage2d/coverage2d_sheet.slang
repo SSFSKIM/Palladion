@@ -23,9 +23,10 @@ uint4 sheetAt(uint4* places, Row row, RestPlace p) {
         const uint size = record[PICTURE_SIZE / 4][PICTURE_SIZE % 4];
         const uint2 extent = uint2(size & 0xffffu, size >> 16);
         const float2 at = (t.xy * p.at.x + t.zw * p.at.y) + asfloat(head.zw);
-        if (any(at < float2(-32.0f)) || any(at > float2(extent) + float2(32.0f))) continue;
+        if (!(all(at >= float2(-32.0f)) && all(at <= float2(extent) + float2(32.0f)))) continue;
         const float2 middle = swap ? at.yx : at;
         const float slope = (dx.x * dx.y + dy.x * dy.y) * inverse(square);
+        if (!isfinite(slope)) continue;
         const float w = clamp(len, 1.0f, 3.0f * SHEET_RATIO), h = clamp(breadth, 1.0f, 3.0f);
         const float low = middle.x - 0.5f * w, high = middle.x + 0.5f * w;
         const float factor = share * inverse(w * h);

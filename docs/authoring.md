@@ -858,7 +858,8 @@ P.run(scene)
 - **`same=[((0, 2), (.3, 2.4))]`** says places that are the same, each where it is seen as the change begins, the first drawing's before the second's. `same=["tail"]` goes by a part both have, and `same=[(fox["tail"], cat["brush"])]` by parts of other names. It means `as_one` too. The build warns, with the place, where a pair has nothing alike to go by; give it one there, or one more key drawing between the two.
 - The object moves, turns, fades and takes a tint meanwhile, and a second change `as_one` may begin before the first is over. `ReplacementTransform` does the same and leaves the second object, with its parts.
 - After `Transform(a, b, as_one=True)`, `a` is one thing: act on the whole of it. For `b`'s parts afterwards, write `ReplacementTransform` and go on with `b`.
-- Refused, with what to write in its place: text and formulas, a graph that is still computed, light on a drawing, a film or a shader as its paint, a shadow or glow that a part has by itself (give it to the whole), `lag_ratio=`. Where it can't, `P.FadeTransform` fades the one into the other.
+- Lit drawings, text, formulas and film bend as [pictures on a net](doperpowers/specs/2026-12-27-c2-bent-pictures.md), even opposite plain paths. Lamps still act on the drawing, before the bend. A film matches by the outline it paints, not what moves inside.
+- Refused, with what to write in its place: a graph that is still computed, shader paint, casting onto a separate drawing by `casts=`, `lag_ratio=`. Where it can't, `P.FadeTransform` fades the one into the other.
 - It looks best short, .6 to 1.5 s, on something that also moves. A figure that takes pose after pose is a [figure](#a-figure-that-acts).
 
 ### Your own video

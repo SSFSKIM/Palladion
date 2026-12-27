@@ -69,6 +69,22 @@ def test_it_begins_when_it_comes_on_screen_and_stays_on_its_last_frame(files, se
     assert np.allclose(seconds(s, [0, 1, 1.5, 3, 4.9, 6.9]), [0, 0, .5, 2, 3.9, 4 - 1 / 30])
 
 
+def test_the_picture_bent_as_one_reads_the_movies_own_clock(files):
+    from palladion.core.tests.test_paints import kind_of, nodes_of
+    from palladion.ir import schema_fb as fb
+
+    lake = P.VideoMobject("lake.mp4", width=3, sound=False)
+    s = P.Scene(fps=20)
+    s.add(lake)
+    s.wait(.5)
+    s.play(P.Transform(lake, P.Circle(fill_opacity=1), as_one=True))
+    nodes = nodes_of(s)
+    clocks = [kind_of(n, fb.ImagePaint).Footage() for n in nodes if n.KindType() == fb.NodeKind.ImagePaint]
+    movies = [n for n in clocks if n != 0xffffffff]
+    assert len(movies) == 2 and len(set(movies)) == 1
+    assert any(n.KindType() == fb.NodeKind.SoftPicture for n in nodes)
+
+
 def test_a_trim_a_speed_a_delay_and_a_loop(files, seconds):
     def shown(at, **how):
         s = P.Scene(fps=60)
