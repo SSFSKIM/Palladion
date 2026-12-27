@@ -32,7 +32,10 @@ struct BodyHead {
     float3 from; float cell;        // the cube's lowest corner, and a cell's side, in the space of the strands' rows
     uint active, room;              // how many cells have something in them or beside them, and how many there is room for
     uint strands, each;             // how many strands, and points of each
-    uint3 groups; uint pad;         // of 64 active cells: an indirect dispatch's
+    uint3 groups;                   // of 64 active cells: an indirect dispatch's
+    float width;                    // the mean of the strands' widths over their points, in the same space
+    float3 least; uint pad1;        // the box outside which there is nothing, in cells from the cube's corner
+    float3 most; uint pad2;
 };
 // `cells`: the volumes of its picture, with levels, all but the way of what is solid times how much there is. How much: what strands lying across a line of
 // sight cover of a cell's face, to a cell's length.

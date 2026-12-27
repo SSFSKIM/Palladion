@@ -4042,6 +4042,8 @@ std::shared_ptr<const Scene3> Writer::tier1() {
       for (std::size_t c = 0; c < t.cards.size(); ++c) reach.add(cards3_[c].node, t.cards[c].domain == S::RadiometricDomain::SceneReferred, false);
       for (std::size_t k = 0; k < airs3_.size(); ++k)
         if (t.densities[k].lit) t.densities[k].lamps = reach.lights(airs3_[k]);
+      for (std::size_t k = 0; k < lines3_.size(); ++k)
+        if (t.lines[k].strand) t.lines[k].lamps = reach.lights(lines3_[k].node);
       reach.done();
       t.draw_lamps = std::move(reach.rows), t.lamps_of = std::move(reach.of);
     }
@@ -4214,7 +4216,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
 
 std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
   // At the opening; its places, its poses and its parts per step are added by sections_at, and what it is copied for by tier1().
-  static_assert(std::size_t(Lines::kOf) == eval::kLineValues && int(Lines::Line) == int(eval::LineValue::Line) && int(Lines::Along) == int(eval::LineValue::Along) &&
+  static_assert(std::size_t(Lines::kOf) == eval::kLineValues && int(Lines::Line) == int(eval::LineValue::Line) && int(Lines::Ground) == int(eval::LineValue::Ground) &&
                 Lines::kNone == eval::kNone);
   const eval::NodePrep& p = prep(i);
   const eval::NodePrep::SpaceLinesPrep& said = *p.space_lines;
@@ -4223,9 +4225,13 @@ std::optional<Lines> Writer::lines(const Scene& s0, std::uint32_t i) {
   Lines l;
   l.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   const bool drawn = l.domain == S::RadiometricDomain::DisplayReferred;
-  const auto& color = n[drawn ? P::StrokeColor : P::Emission];
+  const auto& color = n[said.strand ? P::BaseColor : drawn ? P::StrokeColor : P::Emission];
   if (e_.colourless && no_colour(color)) return std::nullopt;
-  for (std::size_t c = 0; c < 3; ++c) l.color[c] = drawn ? decoded(color[c]) : std::max(f32(color[c]), 0.f);
+  for (std::size_t c = 0; c < 3; ++c) (said.strand ? l.base_color : l.color)[c] = drawn ? decoded(color[c]) : std::max(f32(color[c]), 0.f);
+  if (said.strand) {
+    l.strand = said.strand, l.scale_tilt = said.scale_tilt, l.casts_shadows = said.casts_shadows, l.lamps = ~std::uint64_t{0};
+    l.roughness = f32(n[P::Roughness][0]), l.specular = f32(std::max(n[P::Specular][0], 0.0));
+  }
   l.opacity = f32(clamp01(n.opacity) * (drawn ? clamp01(n[P::StrokeOpacity][0]) : 1));
   l.width = f32(stroke_width(at(s0, i), Reader::W9));
   l.covers = said.covers;

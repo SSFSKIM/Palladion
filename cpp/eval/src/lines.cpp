@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <span>
 #include <string>
 #include <utility>
@@ -15,23 +16,45 @@ namespace palladion::eval {
 namespace S = palladion::schema;
 
 std::array<std::uint32_t, kLineValues> line_columns(const S::Lines& l) {
-  return {l.place(), l.shown(), l.start(), l.end(), l.line(), l.width(), l.color(), l.light(), l.along()};
+  return {l.place(), l.shown(), l.start(), l.end(), l.line(), l.width(), l.color(), l.light(), l.along(), l.ground()};
 }
 
 namespace {
 
-/// Whether a node states a BaseColor that is over 0, or may be at some time.
-bool has_base_color(const S::Composition& comp, std::uint32_t node) {
+/// Whether a node states a colour or light, `id`, that is over 0, or may be at some time.
+bool states(const S::Composition& comp, std::uint32_t node, S::PropertyId id) {
   if (const auto* tracks = comp.tracks())
     for (const S::Track* t : *tracks)
-      if (t->node() == node && t->property() == S::PropertyId::BaseColor && t->clips() && t->clips()->size()) return true;
+      if (t->node() == node && t->property() == id && t->clips() && t->clips()->size()) return true;
   if (const auto* properties = comp.nodes()->Get(node)->properties())
     for (const S::Property* p : *properties)
-      if (p->id() == S::PropertyId::BaseColor) {
+      if (p->id() == id) {
         const S::Constant* c = p->value_as_Constant();
         return !c || !c->values() || std::any_of(c->values()->begin(), c->values()->end(), [](double v) { return !(v <= 0); });
       }
   return false;
+}
+
+/// What strands may not have, of what lines may.
+void check_strands(const S::Composition& comp, std::uint32_t i, const S::Lines& l, bool drawn, RowChecks& check) {
+  const ir::DiagnosticCode& kInvalid = ir::code("LINES_INVALID");
+  if (l.strand() == 1) check.refuse(kInvalid, i, "has strands of 1 row each, and a strand goes from a root to a tip: 2 rows at least");
+  if (const S::Table* t = l.table() < comp.nodes()->size() ? comp.nodes()->Get(l.table())->kind_as_Table() : nullptr; t && t->rows() % l.strand())
+    check.refuse(kInvalid, i, "has strands of " + std::to_string(l.strand()) + " rows each, and " + check.named(l.table()) + " has " + std::to_string(t->rows()) +
+                                  " rows, which are not a whole number of them");
+  const auto not_theirs = [&](bool stated, const char* what) {
+    if (stated) check.refuse(kInvalid, i, std::string("is of strands, and ") + what);
+  };
+  not_theirs(l.dots(), "has dots, which are joined to nothing: a strand's rows are joined from its root to its tip");
+  not_theirs(l.closed(), "is closed: a strand's tip is not joined to its root");
+  not_theirs(!l.covers(), "does not cover: a strand hides what is behind it by its opacity");
+  not_theirs(l.width_in() != S::LineWidth::Space, "takes its width in units of the frame: a strand is as thick as it is in its own space (LineWidth.Space)");
+  not_theirs(l.line() != kNone, "names a column for which row is of which line: every `strand` rows that follow one another are one strand");
+  not_theirs(l.light() != kNone, "names a column of how much light each row sends: a strand has no light of its own, and is lit by the scene's");
+  not_theirs(drawn, "is DisplayReferred, a drawing that no light is on: strands are lit by the scene's");
+  not_theirs(!drawn && states(comp, i, S::PropertyId::Emission), "has an emission over 0: a strand has no light of its own, and is lit by the scene's");
+  if (!(std::fabs(l.scale_tilt()) < std::numbers::pi / 2))
+    check.refuse(kInvalid, i, "has a scale_tilt of " + std::to_string(l.scale_tilt()) + ", which is no angle of less than a quarter turn, in radians");
 }
 
 }  // namespace
@@ -50,11 +73,14 @@ bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics
     domain.push_back(inherits ? domain[std::size_t(n.parent())] : n.domain());
     const S::Lines* l = n.kind_as_Lines();
     if (!l) continue;
-    if (l->casts_shadows()) check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of lines that cast shadows, which are not drawn yet: leave casts_shadows out");
-    if (domain[i] != S::RadiometricDomain::DisplayReferred && has_base_color(*comp, i))
+    const bool drawn = domain[i] == S::RadiometricDomain::DisplayReferred, strands = l->strand() != 0;
+    if (strands) check_strands(*comp, i, *l, drawn, check);
+    else if (l->ground() != kNone) check.refuse(kInvalid, i, "names a column as its ground, what a strand grows from, and has no strands");
+    if (!strands && l->casts_shadows()) check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of lines that cast shadows, which are not drawn yet: leave casts_shadows out");
+    if (!strands && !drawn && states(*comp, i, S::PropertyId::BaseColor))
       check.refuse(ir::code("NOT_DRAWN_YET"), i, "is of lines with a base_color over 0, which the scene's lamps would light: that is not drawn yet. "
                                                  "Their own light is their emission");
-    if (l->closed() && l->dots()) check.refuse(kInvalid, i, "is closed and has dots, which are joined to nothing");
+    if (!strands && l->closed() && l->dots()) check.refuse(kInvalid, i, "is closed and has dots, which are joined to nothing");
     if (!(l->most_smear() >= 0) || !std::isfinite(l->most_smear()))
       check.refuse(kInvalid, i, "has a most_smear of " + std::to_string(l->most_smear()) + ", which is no finite number of at least 0");
     const S::Table* t = check.table_of(kInvalid, i, l->table());
@@ -63,24 +89,27 @@ bool check_lines(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics
     for (std::int32_t up = n.parent(); up >= 0 && up < std::int32_t(i); up = nodes->Get(std::uint32_t(up))->parent())
       if (const S::Copies* over = nodes->Get(std::uint32_t(up))->kind_as_Copies(); over && over->table() < count)
         if (const S::Table* of = nodes->Get(over->table())->kind_as_Table()) copies = of->rows();
-    if (t->rows() * copies > kMostLineRows)
+    const std::uint32_t most = strands ? kMostStrandRows : kMostLineRows;
+    if (t->rows() * copies > most)
       check.refuse(kInvalid, i, "is drawn for the " + std::to_string(t->rows()) + " rows of " + check.named(l->table()) +
                                     (copies > 1 ? ", for each of " + std::to_string(copies) + " copies," : ",") + " and at most " +
-                                    std::to_string(kMostLineRows) + " can be, of all lines that show in a frame together");
+                                    std::to_string(most) + " can be, of all lines that show in a frame together");
     if (l->place() == kNone) check.refuse(kInvalid, i, "names no column of " + check.named(l->table()) + " as its place, a Place 3 wide");
     using K = S::ColumnKind;
     const auto number = [](const char* what, std::uint32_t column) { return RowChecks::Wanted{what, column, {{K::Number, 1}}, "a Number 1 wide"}; };
     const RowChecks::Wanted wanted[] = {{"place", l->place(), {{K::Place, 3}}, "a Place 3 wide"},
                                         {"line", l->line(), {{K::Whole, 1}}, "a Whole 1 wide"},
                                         number("width", l->width()),
-                                        {"color", l->color(), {{K::Color, 3}, {K::Color, 4}, {K::Light, 3}, {K::Light, 4}}, "a Color or a Light 3 or 4 wide"},
+                                        strands ? RowChecks::Wanted{"color", l->color(), {{K::Color, 3}, {K::Light, 3}}, "a Color or a Light 3 wide, as a strand has no opacity by the row"}
+                                                : RowChecks::Wanted{"color", l->color(), {{K::Color, 3}, {K::Color, 4}, {K::Light, 3}, {K::Light, 4}}, "a Color or a Light 3 or 4 wide"},
                                         number("light", l->light()),
                                         {"shown", l->shown(), {{K::Number, 1}, {K::Whole, 1}}, "a Number or a Whole 1 wide"},
                                         number("start", l->start()),
                                         number("end", l->end()),
-                                        number("along", l->along())};
+                                        number("along", l->along()),
+                                        {"ground", l->ground(), {{K::Place, 3}}, "a Place 3 wide"}};
     check.columns(kInvalid, i, l->table(), wanted);
-    if (l->light() != kNone && domain[i] == S::RadiometricDomain::DisplayReferred) {
+    if (!strands && l->light() != kNone && drawn) {
       const S::Column* x = t->columns() && l->light() < t->columns()->size() ? t->columns()->Get(l->light()) : nullptr;
       check.refuse(kInvalid, i, "takes its light from the column \"" + (x && x->name() ? x->name()->str() : "") +
                                     "\" and is DisplayReferred, a drawing that sends no light: its colours by the row are a color's");
@@ -137,7 +166,7 @@ void line_points(const S::Lines& l, const RowTables& tables, const RowTables::In
       done();
       continue;
     }
-    const double line = number(l.line(), r, 0);
+    const double line = l.strand() ? double(r / l.strand()) : number(l.line(), r, 0);
     if (!points.empty() && line != of) done();
     if (points.empty()) of = line, from = std::clamp(number(l.start(), r, start), 0.0, 1.0), to = std::clamp(number(l.end(), r, end), 0.0, 1.0);
     points.push_back(p);

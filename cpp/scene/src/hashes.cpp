@@ -332,13 +332,15 @@ Hash lines_hash(std::span<const Lines> all, schema::Look look, Bytes* preimage) 
   for (const Lines& l : all) {
     e.hash(l.places ? l.places->hash : Hash{}).present(bool(l.looks));
     if (l.looks) e.hash(l.looks->hash);
-    for (const std::uint32_t v : l.values) e.u32(v);
+    for (std::size_t v = 0; v < Lines::Ground; ++v) e.u32(l.values[v]);
     e.raw(l.origin.data(), sizeof l.origin).u8(l.color_width).u8(l.color_encoded).u32(l.rows);
-    e.u8(l.dots).u8(l.closed).u8(l.covers).u8(l.in_space).u8(std::uint8_t(l.cap)).u8(std::uint8_t(l.domain));
+    e.u8(std::uint8_t(l.dots | (l.strand ? 2 : 0))).u8(l.closed).u8(l.covers).u8(l.in_space).u8(std::uint8_t(l.cap)).u8(std::uint8_t(l.domain));
     e.f32s(l.color).f32(l.opacity).f32(l.width).f32(l.most_smear).f32(l.blur).count(l.pose);
     for (const Pose& p : l.pose) e.f32s(p.turn).raw(p.at.data(), sizeof p.at);
     e.count(l.part).raw(l.part.data(), sizeof(Vec2) * l.part.size()).present(bool(l.copied));
     if (const auto& c = l.copied) e.hash(c->places ? c->places->hash : Hash{}).u32(c->child).count(c->below).raw(c->below.data(), sizeof(Mat4) * c->below.size());
+    if (l.strand)  // lines that are none have the bytes from before there were any
+      e.u32(l.strand).f32s(l.base_color).f32(l.roughness).f32(l.specular).f32(l.scale_tilt).u8(l.casts_shadows).u64(l.lamps).u32(l.values[Lines::Ground]);
   }
   return e.done();
 }

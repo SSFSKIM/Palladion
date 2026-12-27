@@ -10343,6 +10343,8 @@ def CopiesEnd(builder):
 # DisplayReferred, it is a drawing: StrokeColor times StrokeOpacity is what is shown, no light, look or haze on it. Else it is
 # light of its own, Emission; with a BaseColor over 0 it is lit too, as a round thread. StrokeWidth, Opacity, TrimStart to
 # TrimEnd (the share of every line that is there) and MotionBlur are both kinds'. Solids hide it.
+#
+# Or, with `strand`, it is a body of strands that the scene's light goes round and through: hair, fur, fibres.
 class Lines(object):
     __slots__ = ['_tab']
 
@@ -10489,8 +10491,39 @@ class Lines(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Its lines are strands of a material that light goes round and through. How many rows each has, the same for all, 2 at least:
+    # rows 0 to strand - 1 are the first, from its root to its tip. 0: they are no strands. Their look is the node's BaseColor
+    # (times each row's color), Roughness and Specular, as a Surface has them, and their light the scene's: they have no Emission.
+    # They come in no order: the first part of them has to be an even thinning of all, since a picture draws only so many, from
+    # the first on, as it can show, each wider by as much. Their width is of Space, they cover, and there may be 2^22 rows of
+    # them, copies counted. They have no `line` (these are the lines), `light`, `closed` or `dots`, and a color of 3 numbers.
+    # Lines
+    def Strand(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # By how much their glints lean from the mirrored way towards the root, in radians, as the scales of a hair tilt.
+    # Lines
+    def ScaleTilt(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(40))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.035
+
+    # Of each strand, read at its first row: a Place 3 wide, the way out of what it grows from, as long as that is deep there, in
+    # this node's space: what is solid to the light under the body. Its length is over 0, and longer than a twentieth of the whole
+    # body is as good as endless. None: they grow from nothing.
+    # Lines
+    def Ground(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(42))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def LinesStart(builder):
-    builder.StartObject(17)
+    builder.StartObject(20)
 
 def LinesAddTable(builder, table):
     builder.PrependUint32Slot(0, table, 0)
@@ -10542,6 +10575,15 @@ def LinesAddEnd(builder, end):
 
 def LinesAddAlong(builder, along):
     builder.PrependUint32Slot(16, along, 4294967295)
+
+def LinesAddStrand(builder, strand):
+    builder.PrependUint32Slot(17, strand, 0)
+
+def LinesAddScaleTilt(builder, scaleTilt):
+    builder.PrependFloat64Slot(18, scaleTilt, 0.035)
+
+def LinesAddGround(builder, ground):
+    builder.PrependUint32Slot(19, ground, 4294967295)
 
 def LinesEnd(builder):
     return builder.EndObject()

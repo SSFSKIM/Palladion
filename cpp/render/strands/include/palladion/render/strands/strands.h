@@ -31,9 +31,14 @@ namespace abi {
 struct BodyHead {
   float from[3], cell;
   std::uint32_t active, room, strands, each;
-  std::uint32_t groups[3], pad;
+  std::uint32_t groups[3];
+  float width;
+  float least[3];
+  std::uint32_t pad1;
+  float most[3];
+  std::uint32_t pad2;
 };
-static_assert(sizeof(BodyHead) == 48);
+static_assert(sizeof(BodyHead) == 80);
 inline constexpr std::uint32_t kGrid = 88, kSlices = 11, kLevels = 3, kCellVolumes = 6, kWays = 48, kLookBytes = 5 * 33 * 129 * 20 + 33 * 68;
 inline constexpr std::uint32_t kVolumeWidth = kGrid * kSlices, kVolumeHeight = kGrid * (kGrid / kSlices), kLevelsHeight = kVolumeHeight + kVolumeHeight / 4 + kVolumeHeight / 16;
 }  // namespace abi

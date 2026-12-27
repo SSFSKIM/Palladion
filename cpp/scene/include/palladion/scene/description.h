@@ -854,12 +854,13 @@ struct Density {
 
 /// Lines in space, and points of light (package.fbs Lines): their points are the rows of a table, which engine.rows works out,
 /// and the GPU alone knows where they are (view3d/lines.h). No FrameSnapshot holds one.
+/// With `strand` it is a body of strands (hair, fur, fibres): what is said for them alone stands last, and is 0 or none on any other.
 struct Lines {
   /// What a row says, by its place in `values`. Those from Line on are read at the frame's instant, the others at each step.
-  enum Of : std::uint8_t { Place, Shown, Start, End, Line, Width, Color, Light, Along, kOf };
+  enum Of : std::uint8_t { Place, Shown, Start, End, Line, Width, Color, Light, Along, Ground, kOf };
   std::shared_ptr<const eval::RowWork> places;  // of Place, Shown, Start and End, those that the package names, kept in this order
   std::shared_ptr<const eval::RowWork> looks;   // of the others; null where it names none
-  std::array<std::uint32_t, kOf> values{kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone};  // which of its work's
+  std::array<std::uint32_t, kOf> values{kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone, kNone};  // which of its work's
   Vec3d origin{};                               // what Place is counted from in 32 bits
   std::uint8_t color_width = 0;                 // of Color: 3 or 4, 0 without one
   bool color_encoded = false;                   // and whether it is a Color, sRGB-encoded, or a Light
@@ -868,7 +869,7 @@ struct Lines {
   bool in_space = false;                        // `width` in units of its own space, else of the frame
   schema::LineCap cap = schema::LineCap::Round;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
-  Vec3 color{};         // linear: what is shown, or the light that it sends
+  Vec3 color{};         // linear: what is shown, or the light that it sends; of strands 0
   float opacity = 1;    // from 0 to 1, StrokeOpacity's too where it is shown as it is
   float width = 0;      // over 0; its StrokeScale is in it
   float most_smear = 0; // in its own widths; 0: no end
@@ -877,6 +878,13 @@ struct Lines {
   std::vector<Vec2> part;  // the share of every line that is there, from and to; per shutter step, or one
   std::shared_ptr<const Copied> copied;  // null: drawn once
   std::uint32_t entity = 0;
+  // Of strands (package.fbs Lines.strand), read at the frame's instant. Ground, among `looks`, is said of each at its first row.
+  std::uint32_t strand = 0;     // how many rows each has, from its root to its tip; 0: they are no strands
+  Vec3 base_color{};            // linear, over Rec. 2020's primaries, as Material's is; the rows' colours multiply it
+  float roughness = 0, specular = 0;  // as Material's
+  float scale_tilt = 0;         // radians, towards the root
+  bool casts_shadows = false;
+  std::uint64_t lamps = 0;      // which of the frame's lamps light them, a bit for each (as Density::lamps)
   static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 };
 

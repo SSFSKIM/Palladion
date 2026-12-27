@@ -105,5 +105,6 @@
 #     the table stands, as a Copies' are.
 # 80: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and
 #     greatest.
-version = 80
+# 81: strands, which the scene's light goes round and through: Lines.strand, scale_tilt and ground. Specular is theirs too.
+version = 81
 fingerprint = "a636972a588efa19ccc4518537d1f3c98af48ef79d695263a0cff4c3e5d5a166"
