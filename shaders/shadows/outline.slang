@@ -80,16 +80,20 @@ struct Told {
     float weight, moment;
     bool lit;
 };
-// `turn`: of its rays. Where only the first was asked, that; none where glass is in it.
-bool toldBy(uint2 p, uint lamp, uint turn, uint marks, float light, bool again, Spot spot, float2 place, out Told o) {
+// `turn`: of its rays. Where only the first was asked, that.
+static const uint kUntold = 0u, kTold = 1u, kVeiled = 2u;  // the last: what is translucent took a part of it
+uint toldBy(uint2 p, uint lamp, uint turn, uint marks, float light, bool again, Spot spot, float2 place, out Told o) {
     ShadowFrame* f = g.frame;
     o = {};
+    bool veiled;
     if (again) {
         const uint of = marks >> (8u * lamp);
-        if ((of >> turn & 1u) == 0u) return false;
+        if (turn >= f->rays) return kUntold;
+        veiled = (of >> turn & 1u) == 0u;
         o.lit = (of >> (4u + turn) & 1u) != 0u;
     } else {
-        if (turn != 0u || (light > 0.0 && light < .999)) return false;
+        if (turn != 0u) return kUntold;
+        veiled = light > 0.0 && light < .999;
         o.lit = light > 0.0;
     }
     const uint share = shareOf(p);
@@ -101,10 +105,11 @@ bool toldBy(uint2 p, uint lamp, uint turn, uint marks, float light, bool again, 
     float far;
     const float3 way = towards(l, from, a.lamp, then.normal * sideTo(l, then), far, o.weight);
     o.moment = (float(momentOf(a)) + .5) / float(kMoments) - .5;
-    if (!(o.weight > 0.0)) return false;
+    if (!(o.weight > 0.0)) return kUntold;
+    if (veiled) return kVeiled;
     o.on = onLamp(l, from, way, far);
     o.at = float2(p) + place + within;
-    return true;
+    return kTold;
 }
 
 // ---- The fit --------------------------------------------------------------------------------------------------------
@@ -125,7 +130,7 @@ float momentIn(uint n) {
 }
 groupshared float sums[64][kSums];
 groupshared float fitted[kTerms], fittedSum[kSums];
-groupshared uint groupCount, groupLit, groupWrong;
+groupshared uint groupCount, groupLit, groupWrong, groupVeiled;
 
 void terms(float4 s, float moment, float4 by, out float t[kTerms]) {
     const float2 q = s.zw + s.x * by.xy + s.y * by.zw;
@@ -205,10 +210,10 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
         const float2 reach = both ? float2(10.0) : clamp(wide * .3, 14.0, 24.0);
         const float2 mx = movesBy(l, middle.at, middle.across, widths[j]), my = movesBy(l, middle.at, middle.down, widths[j]);
         const float4 by = float4(mx * reach.x, my * reach.y);
-        if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u;
+        if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u, groupVeiled = 0u;
         if (at < kSamples / 16u) sampleBits[at] = 0u;
         GroupMemoryBarrierWithGroupSync();
-        uint count = 0u, lit = 0u;
+        uint count = 0u, lit = 0u, veiled = 0u;
         for (uint n = at; n < (both ? 800u : 784u); n += 64u) {
             const uint row = both ? 20u : 28u, i = n % row, k = n / row % row;
             const uint turn = both ? n / 400u : i + k & 1u;
@@ -223,7 +228,9 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             const bool again = (read(width, q) & kWeighs) != 0u;
             const uint marks = again ? g.spare[marksAt(uint2(q))] : 0u;
             Told t;
-            if (!toldBy(uint2(q), j, again ? turn : 0u, marks, lightOf(read(light, q))[j], again, spot, s.place, t)) continue;
+            const uint told = toldBy(uint2(q), j, again ? turn : 0u, marks, lightOf(read(light, q))[j], again, spot, s.place, t);
+            veiled += told == kVeiled ? 1u : 0u;
+            if (told != kTold) continue;
             sampleOf[n] = float4((t.at - (float2(p) + .5)) / reach, t.on);
 #ifdef MOVES
             sampleMoment[n] = t.moment;
@@ -231,13 +238,15 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             InterlockedOr(sampleBits[n / 16u], (t.lit ? 3u : 1u) << (2u * (n & 15u)));
             ++count, lit += t.lit ? 1u : 0u;
         }
-        InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit);
+        InterlockedAdd(groupCount, count), InterlockedAdd(groupLit, lit), InterlockedAdd(groupVeiled, veiled);
         GroupMemoryBarrierWithGroupSync();
         const uint all = groupCount, shone = groupLit;
+        // An outline tells what is opaque alone.
+        const float clear = saturate(1.0 - 8.0 * float(groupVeiled) / float(max(all, 1u)));
         o.m[0] = mx.x, o.m[1] = mx.y, o.m[2] = my.x, o.m[3] = my.y;
         if (all < 64u || shone == 0u || shone == all) {
             if (at == 0u) {
-                o.w[4] = shone == 0u ? -kLast : kLast, o.trust = all < 64u ? 0.0 : 1.0, o.counts = .005;
+                o.w[4] = shone == 0u ? -kLast : kLast, o.trust = all < 64u ? 0.0 : clear, o.counts = .005;
                 *outlineAt(knot, j) = o;
             }
             continue;
@@ -337,7 +346,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             const float2 middle = float2(fittedSum[kNearSums + 1u], fittedSum[kNearSums + 2u]) / max(fittedSum[kNearSums], 1e-9);
             const float2 bends = float2(2.0 * w[5] * middle.x + w[6] * middle.y, w[6] * middle.x + 2.0 * w[7] * middle.y), over = float2(w[2], w[3]) + bends;
             const float wants = length(float2(dot(over, mx), dot(over, my))), has = length(float2(o.w[0] + dot(bends, mx), o.w[1] + dot(bends, my)));
-            o.trust *= saturate(2.0 - .4 * has / max(wants, 1e-9));
+            o.trust *= clear * saturate(2.0 - .4 * has / max(wants, 1e-9));
             *outlineAt(knot, j) = o;
         }
         GroupMemoryBarrierWithGroupSync();
@@ -448,7 +457,7 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                 float sent = 0.0, off = 0.0;
                 for (uint t = 0; t < f->rays; ++t) {
                     Told told;
-                    if (!toldBy(id, j, t, marks, light[j], again, spot, s.place, told)) continue;
+                    if (toldBy(id, j, t, marks, light[j], again, spot, s.place, told) != kTold) continue;
                     off += told.weight * ((told.lit ? 1.0 : 0.0) - (o.at(told.at - at, told.on) + o.passes * told.moment > 0.0 ? 1.0 : 0.0)), sent += told.weight;
                 }
                 if (sent > 0.0) less[j] = off / sent, known[j] = true;

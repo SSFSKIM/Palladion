@@ -185,7 +185,7 @@ uint letsAt(int2 p, uint index) { return 2u * g.frame->room + size().x * size().
 float3 letsPast(int2 p, uint index, bool some) { return some && (index == kFirstSurface || roomFor(index)) ? lightOf(g.spare[letsAt(p, index)]) : float3(1.0); }
 
 // What each ray of a pixel's first surface found, where csRest asked: of each lamp four bits whether a ray was asked and four whether it
-// arrived, by their turn; behind glass none. And from csLess on a bit where outlines draw all of its lamps' light.
+// arrived, by their turn; none for a ray that glass let by in part. And from csLess on a bit where outlines draw all of its lamps' light.
 uint marksAt(uint2 p) { return 2u * g.frame->room + p.y * size().x + p.x; }
 static const uint kDrawnBy = 1u << 31;
 
@@ -495,6 +495,7 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                 if (!everFaces(f, j, spot)) continue;
                 if ((asks >> j & 1u) == 0u) {
                     light[j] = light0[j];
+                    if (light0[j] <= 0.0 || light0[j] >= .999) marks |= (light0[j] > 0.0 ? 255u : 15u) << (8u * j);  // all rays near by found this
                     continue;
                 }
                 Asked o = {};
@@ -527,18 +528,15 @@ void restTile<let behind : bool>(uint3 group, uint3 lane, uint at) {
                 for (uint t = 1; t < rays; ++t) {
                     const float2 before = float2(o.arrived, o.sent);
                     ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, pointOf(share, (t ^ first))), o);
-                    if (o.sent > before.y) marks |= (o.arrived > before.x ? 17u : 1u) << (8u * j + t);
+                    const float sent = o.sent - before.y, arrived = o.arrived - before.x;
+                    if (sent > 0.0 && (arrived <= 0.0 || arrived >= .999 * sent)) marks |= (arrived > 0.0 ? 17u : 1u) << (8u * j + t);
                 }
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent * lets[j], weight[j] = o.sent / float(rays);
                 if (o.met > 0.0) width[j] = o.width / o.met;
             }
             keepLight(p, s.index, packLight(light));
             keepWord(p, s.index, packWidth(weight) | kWeighs);
-#ifndef GLASS
             if (k == 0u) g.spare[marksAt(id)] = some ? 0u : marks;
-#else
-            if (k == 0u) g.spare[marksAt(id)] = 0u;
-#endif
             low = min(low, light), high = max(high, light);
             widths += width, met += select(width > 0.0, float3(1.0), float3(0.0));
         }
