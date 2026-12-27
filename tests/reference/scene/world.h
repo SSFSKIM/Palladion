@@ -401,6 +401,13 @@ class Stage {
   };
   /// Of the picture's point (x, y), both 0 to 1 from its top left corner, `aspect` its width over its height.
   Seen see(double x, double y, double aspect, const Point& point, const Search& search, std::vector<Layer>* layers = nullptr) const;
+  /// The first opaque thing, or a card, that the eye sees at a place of the picture, by a lens without width: how deep it lies, and its true
+  /// surface's normal; at 0 there is none.
+  struct Front {
+    double depth = 0;
+    Vec normal;
+  };
+  Front front(double x, double y, double aspect) const;
   /// Whether something that shows a colour of its own may stand before light.
   bool layered() const { return layered_; }
 
