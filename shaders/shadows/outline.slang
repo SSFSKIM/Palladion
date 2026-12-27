@@ -115,7 +115,7 @@ uint toldBy(uint2 p, uint lamp, uint turn, uint marks, float light, bool again, 
 // ---- The fit --------------------------------------------------------------------------------------------------------
 
 static const uint kSamples = 800u;
-static const uint kMatrix = kTerms * (kTerms + 1u) / 2u, kNearSums = kMatrix + kTerms, kSums = kNearSums + 6u;  // a matrix, a slope, and how fast the outline's sum changes
+static const uint kMatrix = kTerms * (kTerms + 1u) / 2u, kNearSums = kMatrix + kTerms, kMissed = kNearSums + 6u, kSums = kMissed + 1u;  // a matrix, a slope, and how fast the outline's sum changes
 groupshared float4 sampleOf[kSamples];  // x and y by the window's half size, L
 groupshared uint sampleBits[kSamples / 16u];  // two each: whether there is one, whether it is lit
 #ifdef MOVES
@@ -164,8 +164,9 @@ void solve(inout float a[kMatrix], inout float b[kTerms]) {
 }
 // Each step is Newton's towards the logistic fit, whose outline is sharper from step to step: by how much its sum changes over a
 // half size of the lamp where the edge is.
-static const uint kSteps = 9u, kBlunt = 5u;
-static const float kLast = 20.0, kSharp[kSteps] = { 1.5, 1.5, 2.5, 4.0, 4.0, 7.0, 12.0, kLast, kLast };
+static const uint kSteps = 7u, kBlunt = 5u;
+static const float kLast = 20.0, kSharp[kSteps] = { 1.5, 2.5, 4.0, 7.0, 12.0, kLast, kLast };
+static const float kHopeless = .8;  // none is trusted that misses half as much
 static const float kBend = .05;  // against a curve that a line would do for
 
 [shader("compute")]
@@ -248,7 +249,9 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
             }
             continue;
         }
-        for (uint step = 0; step <= kSteps; ++step) {  // the first is a plain fit to -1 and 1
+        const float less = max(float(min(shone, all - shone)) / float(all), .1);  // of few, what an outline misses is little light, which csLess mends
+        bool hopeless = false;
+        for (uint step = 0; step <= kSteps && !hopeless; ++step) {  // the first is a plain fit to -1 and 1
             float a[kSums];
             [ForceUnroll] for (uint c = 0; c < kSums; ++c) a[c] = 0.0;
             float w[kTerms];
@@ -268,6 +271,7 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
                     [ForceUnroll] for (uint c = 0; c < kTerms; ++c) sum += w[c] * t[c];
                     const float is = 1.0 / (1.0 + exp(-clamp(sum, -30.0, 30.0)));
                     slope = (is - v) * weight, bend = is * (1.0 - is) * weight;
+                    a[kMissed] += (sum > 0.0) != (v > 0.0) ? 1.0 : 0.0;
                 }
                 [ForceUnroll] for (uint r = 0; r < kTerms; ++r) {
                     [ForceUnroll] for (uint c = 0; c <= r; ++c) a[cell(r, c)] += bend * t[r] * t[c];
@@ -286,7 +290,9 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
                 fittedSum[at] = sum;
             }
             GroupMemoryBarrierWithGroupSync();
-            if (at == 0u) {
+            // Many small things, whose edges no outline is: the first full look at it says so, and the sharper ones would not change that.
+            hopeless = step == kBlunt && fittedSum[kMissed] > kHopeless * less * float(all);
+            if (at == 0u && !hopeless) {
                 float h[kMatrix], b[kTerms];
                 [ForceUnroll] for (uint c = 0; c < kMatrix; ++c) h[c] = fittedSum[c];
                 [ForceUnroll] for (uint c = 0; c < kTerms; ++c) {
@@ -336,9 +342,8 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
 #ifndef MOVES
             o.w[8] = 0.0;
 #endif
-            const float less = max(float(min(shone, all - shone)) / float(all), .1);  // of few, what an outline misses is little light, which csLess mends
             o.counts = 1.0;
-            o.trust = saturate(2.0 - 5.0 * float(groupWrong) / float(all) / less);
+            o.trust = hopeless ? 0.0 : saturate(2.0 - 5.0 * float(groupWrong) / float(all) / less);
             // An edge far sharper on the surface than one of its width, or that no lamp's point moves, is a chance of few rays.
             const float2 middle = float2(fittedSum[kNearSums + 1u], fittedSum[kNearSums + 2u]) / max(fittedSum[kNearSums], 1e-9);
             const float2 bends = float2(2.0 * w[5] * middle.x + w[6] * middle.y, w[6] * middle.x + 2.0 * w[7] * middle.y), over = float2(w[2], w[3]) + bends;
@@ -565,6 +570,25 @@ float partBy(Seen o, CastLamp l, Spot spot) {
     const uint cells = abs(o.bent.x) + abs(o.bent.y) + abs(o.bent.z) < .05 * length(o.on) ? 5u : 8u;
     const float each = 1.0 / float(cells);
     float sent = 0.0, lit = 0.0;
+    // What `towards` says of a lamp that lies above the horizon whole, and no nearer than its size: its points are where they are asked
+    // for, and their weights a short sum.
+    const float3 to = l.at - spot.at;
+    const float2 half = float2(l.halfU, l.halfV), rise = half * float2(dot(l.u, normal), dot(l.v, normal));
+    const float high = l.kind == kCastSun ? -dot(l.away, normal) : dot(to, normal), square2 = dot(to, to);
+    const float2 aside = 2.0 * half * float2(dot(to, l.u), dot(to, l.v));
+    if (l.kind != kCastBall && high > abs(rise.x) + abs(rise.y) && (l.kind == kCastSun || square2 > 16.0 * dot(half, half) && (l.kind == kCastTwoSided || dot(to, l.away) < 0.0))) {
+        for (uint c = 0; c < cells * cells; ++c) {
+            const float2 cellAt = (float2(c % cells, c / cells) + .5) * (2.0 * each) - 1.0;
+            float2 on = cellAt, by[2] = { float2(1.0, 0.0), float2(0.0, 1.0) };
+            if (round) on = ontoDisc(cellAt, by);
+            const float2 s = o.slope(on);
+            const float far2 = dot(half * half, on * on) + (l.kind == kCastSun ? 1.0 : square2 + dot(aside, on));
+            const float weight = (high + dot(rise, on)) * (l.kind == kCastSun ? rsqrt(far2) : 1.0 / (far2 * far2));
+            lit += weight * litPart(o.at(on), sqrt(square(float2(dot(s, by[0]), dot(s, by[1])) * each) + over)), sent += weight;
+            if (round) straight -= litPart(middle + dot(edge, on), float2(dot(edge, by[0]), dot(edge, by[1])) * each) * (each * each);
+        }
+        return lit / sent + (round ? straight : 0.0);
+    }
     for (uint c = 0; c < cells * cells; ++c) {
         const float2 cellAt = (float2(c % cells, c / cells) + .5) * (2.0 * each) - 1.0;
         float2 on = cellAt, by[2] = { float2(1.0, 0.0), float2(0.0, 1.0) };
@@ -572,9 +596,9 @@ float partBy(Seen o, CastLamp l, Spot spot) {
         float far, weight;
         const float3 way = towards(l, spot.at, on, normal, far, weight);
         if (!(weight > 0.0)) continue;
-        const float2 to = onLamp(l, spot.at, way, far), s = o.slope(to);
-        whole = whole && length(to - on) < .05;  // the horizon cuts none of it
-        lit += weight * litPart(o.at(to), sqrt(square(float2(dot(s, by[0]), dot(s, by[1])) * each) + over)), sent += weight;
+        const float2 at = onLamp(l, spot.at, way, far), s = o.slope(at);
+        whole = whole && length(at - on) < .05;  // the horizon cuts none of it
+        lit += weight * litPart(o.at(at), sqrt(square(float2(dot(s, by[0]), dot(s, by[1])) * each) + over)), sent += weight;
         if (round) straight -= litPart(middle + dot(edge, on), float2(dot(edge, by[0]), dot(edge, by[1])) * each) * (each * each);
     }
     return sent > 0.0 ? lit / sent + (whole ? straight : 0.0) : 1.0;
