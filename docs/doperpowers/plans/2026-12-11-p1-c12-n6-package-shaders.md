@@ -557,7 +557,7 @@ Measured on palladion-eng1 (16 processors, at a load of about 11 from others' wo
 
 In that shot what comes back of a unit of the strongest lamp, in red, green and blue, was .045 .050 .063 with one colour a material and is .022 .017 .011 now; and what its shaders give of their own came to .044 .025 .012 where .002 .002 .003 was counted. A floor by a wall that a shader paints red gets the light of a floor by a red wall within 1%.
 
-**Left:** the answers are for one way of looking, so a shader that changes with `toEye` (a film of oil) counts as it is from square on. Light of its own past 65,408 cd/m2 is cut there, as the material's record is. `pld-ir light` has no code to run and takes `BaseColor`.
+**Left:** what a body is made of (`P.ShaderMatter`) has no colour in its examined code, so it counts by its `BaseColor`; so does the face of a body that is cut open, by the cut's colour or the body's, though in a frame the skin's shader draws it (`at.cut`): a ray meets a face without a triangle, and the points that are asked have one. A field that another shader makes (`ColumnSource.Made`) isn't made for them either. And the answers are for one way of looking, so a shader that changes with `toEye` (a film of oil) counts as it is from square on. Light of its own past 65,408 cd/m2 is cut there, as the material's record is. `pld-ir light` has no code to run and takes `BaseColor`.
 
 ## A table along a surface
 

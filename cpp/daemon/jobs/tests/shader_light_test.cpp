@@ -44,6 +44,21 @@ struct Halves : ISurfaceMaterial {
     static const uint reads = 0u;
     static Material eval(Params p, MaterialPoint at) { return metalRough(at.position.y < 0.0 ? p.near : p.far, 0.0, 0.5); }
 };
+struct Sided : ISurfaceMaterial {
+    struct Params { float3 front, back; };
+    static const uint reads = 0u;
+    static Material eval(Params p, MaterialPoint at) { return metalRough(at.front ? p.front : p.back, 0.0, 0.5); }
+};
+struct Valued : ISurfaceMaterial {
+    struct Params { float3 colour; };
+    static const uint reads = kReadsColor;
+    // The colour where the corners' own colours change as they do on the sheet, two ways that the point says how long they are.
+    static Material eval(Params p, MaterialPoint at) {
+        const float wide = length(at.positionX), high = length(at.positionY);
+        const bool goes = abs(length(float2(at.colorX.x / wide, at.colorY.x / high)) - 0.125) < 0.01;
+        return metalRough(goes ? p.colour : float3(0.0, 1.0, 0.0), 0.0, 0.5);
+    }
+};
 struct Pictured : ISurfaceMaterial {
     struct Params { [Color] Tex2D picture; Sampler smp; };
     static const uint reads = kReadsUv;
@@ -286,6 +301,71 @@ TEST(ShaderLight, ItsMetalAndItsOwnLightCountToo) {
   const auto n = dark.wear(At::SurfaceMaterial, "Halves");
   dark.colour(n, "near", kRed), dark.colour(n, "far", kBlue);
   EXPECT_FALSE(dark.light()) << "nothing asks for it";
+}
+
+TEST(ShaderLight, ABodyThatIsCutIsAskedOnItsSkinAlone) {
+  const auto cut = [](bool worn) {
+    Room r(kGrey);
+    std::vector<double> p;
+    for (int k = 0; k < 8; ++k)
+      for (std::size_t a = 0; a < 3; ++a) p.push_back((k >> a & 1) ? std::array{1., 2., 2.}[a] : std::array{-1., -2., 0.}[a]);
+    const auto solid = r.s.mesh(r.lit);
+    r.s.resources.back() = et::mesh_data(p, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5});
+    r.s.base(solid, P::BaseColor, et::constant({kRed[0], kRed[1], kRed[2]}));
+    r.s.pkg->composition->nodes[solid]->kind.AsSurface()->body = true;
+    if (worn) {
+      const auto n = r.s.shader(At::SurfaceMaterial, "Plain", kLook);
+      r.colour(n, "colour", kRed), r.colour(n, "light", {0, 0, 0}), r.s.shader_value(n, "metal", {0}), r.s.shader_value(n, "rough", {.5});
+      r.s.pkg->composition->nodes[solid]->kind.AsSurface()->shader = n;
+    }
+    S::CutterT c;
+    c.shape = S::CutterShape::HalfSpace;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    const auto cutter = r.s.add(std::move(k), r.lit, "Cutter");
+    r.s.base(cutter, P::Rotation, et::constant({.5, .5, .5, .5})), r.s.base(cutter, P::Translation, et::constant({.2, 0, 0}));  // its z along x
+    r.s.pkg->composition->nodes[solid]->cut_by = {cutter};
+    r.s.base(solid, P::CutColor, et::constant({kBlue[0], kBlue[1], kBlue[2]}));
+    return r.light();
+  };
+  const auto a = cut(false), b = cut(true);
+  ASSERT_TRUE(a && b);
+  alike(back(*b, Light::Of::Lamp), back(*a, Light::Of::Lamp), .02);
+}
+
+TEST(ShaderLight, ItsFrontIsTheFormulasWhicheverWayItIsGiven) {
+  const auto sided = [](bool backwards) {
+    Room r(kGrey);
+    auto& b = r.s.b;
+    const auto u = b.param(0), v = b.param(1);
+    const auto wall = r.s.surface(r.lit, b.constant(-3) - v * .5, b.constant(-4) + u * 8.0, v * 2.0);  // cross(u, v) looks over the floor
+    if (backwards) {
+      auto& f = *r.s.pkg->composition->nodes[wall]->kind.AsSurface()->source.AsParametricSurface();
+      std::swap(f.u_min, f.u_max);
+    }
+    const auto n = r.wear(At::SurfaceMaterial, "Sided");
+    r.colour(n, "front", kRed), r.colour(n, "back", kBlue);
+    r.s.pkg->composition->nodes[r.wall]->kind.AsSurface()->shader = 0xFFFFFFFFu;
+    r.s.base(r.wall, P::Visible, et::constant({0}));
+    r.s.pkg->composition->nodes[wall]->kind.AsSurface()->shader = n;
+    return r.light();
+  };
+  for (const bool backwards : {false, true}) {
+    const auto light = sided(backwards);
+    ASSERT_TRUE(light);
+    const V3 red = back(*light, Light::Of::Lamp, [](V3 p) { return p[0] < 0; });
+    EXPECT_GT(red[0], 1.5 * red[2]) << backwards;
+  }
+}
+
+TEST(ShaderLight, HowTheCornersColoursChangeIsToldToo) {
+  Room plain(kRed), worn(kGrey);
+  // Along y, 8 long, from 0 to 1.
+  worn.data(worn.wall, {-3, -4, 0, -3, 4, 0, -4, 4, 4, -4, -4, 4}, {0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0});
+  worn.colour(worn.wear(At::SurfaceMaterial, "Valued"), "colour", kRed);
+  const auto a = plain.light(), b = worn.light();
+  ASSERT_TRUE(a && b);
+  alike(back(*b, Light::Of::Lamp), back(*a, Light::Of::Lamp), .02);
 }
 
 TEST(ShaderLight, APatternCountsWhereItIs) {
