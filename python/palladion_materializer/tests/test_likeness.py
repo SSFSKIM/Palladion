@@ -10,7 +10,7 @@ from PIL import Image
 
 from palladion_materializer import recipes
 from palladion_materializer.formats.recipes import DEFAULT
-from palladion_materializer.recipes import likeness
+from palladion_materializer.recipes import light, likeness
 from palladion_materializer.recipes.bake import covered, opened
 from palladion_materializer.recipes.colour import lab, linear, table
 from palladion_materializer.recipes.glb import Glb
@@ -142,6 +142,20 @@ def test_the_light_of_a_picture_goes_and_what_is_coloured_stays(tmp_path, solid)
     iris = at_eye(at, .03)
     assert iris.sum() > 5 and np.median(lab(c[iris] / 255)[:, 2]) < -25
     assert "shows something else" in other and (kept == was).all() and "light" not in as_lit
+
+
+def test_a_ground_that_says_nothing_of_the_light_is_taken_for_white(monkeypatch):
+    y, x = np.mgrid[:60, :80] / 60
+    own = np.stack([.5 + .2 * np.sin(9 * x), .3 + .1 * y, .2 + 0 * x], -1)
+    seen, its, smooth = own * (.5 + .4 * x[..., None]), np.ones(x.shape, bool), np.zeros(x.shape)
+    iris = (x - .7) ** 2 + (y - .5) ** 2 < .02
+    own[iris], seen[iris] = .15, (.3, .4, .8)  # a colour that is to come back
+    seen = lab(seen)
+    of = lambda *ground: light.out_of(seen, lab(own), its, smooth, lab(np.array(ground, float)))  # noqa: E731
+    for dark in ((0, 0, 0), (0, .02, .1), (0, .2, .9)):
+        assert np.abs(of(*dark) - of(.8, .8, .8)).max() < 1e-6
+    assert np.abs(of(.85, .8, .7) - of(.8, .8, .8)).max() > .01  # a lamp's own hue counts
+    assert (light.out_of(seen, lab(own), its, smooth, np.full(3, np.nan)) == seen).all() and light.same(seen, seen, ~its) == 0
 
 
 def test_dark_hair_behind_takes_no_hue_from_the_blue_coat_that_a_generator_paints_as_dark(tmp_path, solid):
