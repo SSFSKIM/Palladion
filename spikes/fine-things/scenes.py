@@ -209,8 +209,29 @@ def head(name, colour, n=100000, points=20, thick=4e-5, roughness=.3, long=.22, 
     return body(name, p, r, tone, tone, roughness=roughness, mesh=mesh, skin=(.72, .55, .47), lamps=lamps, sky=[light((.30, .32, .36)) * .3, light((.25, .25, .27)) * .3, light((.15, .13, .12)) * .3], cam=camera(eye, at, 16))
 
 
+def ball(name="ball", colour=(.72, .56, .40), n=100000, points=7, tall=.16, thick=.0015):
+    """A ball of radius 1 with fur all over it, which leans one way and that: ground with no end, and nothing bare."""
+    rng = np.random.default_rng(7)
+    k = np.arange(n) + .5
+    z, a = 1 - 2 * k / n, 2.39996323 * k
+    out = np.stack([np.sqrt(1 - z * z) * np.cos(a), np.sqrt(1 - z * z) * np.sin(a), z], 1)
+    side = np.cross(out, rng.normal(size=(n, 3)))
+    side *= (.7 * np.abs(rng.normal(size=n)) / np.linalg.norm(side, axis=1))[:, None]
+    t = np.linspace(0, 1, points)[None, :, None]
+    p = out[:, None] * (1 + tall * t) + side[:, None] * tall * t ** 2
+    r = thick * np.maximum(1 - np.linspace(0, 1, points) ** 1.6, .06)
+    m = 400  # the ball's faces, by turns and heights
+    u, v = np.meshgrid(np.arange(2 * m), np.arange(m + 1), indexing="ij")
+    at = np.stack([np.sin(np.pi * v / m) * np.cos(np.pi * u / m), np.sin(np.pi * v / m) * np.sin(np.pi * u / m), np.cos(np.pi * v / m)], -1).reshape(-1, 3)
+    i = lambda x, y: (x % (2 * m)) * (m + 1) + y
+    u, v = (w.reshape(-1) for w in np.meshgrid(np.arange(2 * m), np.arange(m), indexing="ij"))
+    faces = np.concatenate([np.stack([i(u, v), i(u, v + 1), i(u + 1, v)], 1)[v > 0], np.stack([i(u + 1, v), i(u, v + 1), i(u + 1, v + 1)], 1)[v < m - 1]])
+    return body(name, p, np.broadcast_to(r, (n, points)), colour, colour, mesh=(at * .9995, faces), skin=colour, sky=np.ones((3, 3)), cam=camera((0, -9, 0), (0, 0, 0), 16))
+
+
 BLACK, WHITE, BLOND, BROWN = (.06, .045, .04), (.93, .92, .90), (.80, .62, .40), (.30, .17, .10)
 ALL = dict(
+    ball=ball, white_ball=lambda: ball("white_ball", (1., 1., 1.)),
     rabbit=rabbit, rabbit2=rabbit2, white_rabbit=lambda: rabbit("white_rabbit", colour=(.94, .93, .91)), black_rabbit=lambda: rabbit("black_rabbit", colour=(.07, .06, .055)),
     lock_black=lambda: lock("lock_black", BLACK), lock_white=lambda: lock("lock_white", WHITE), lock_blond=lambda: lock("lock_blond", BLOND),
     head_black=lambda: head("head_black", BLACK), head_white=lambda: head("head_white", WHITE), head_blond=lambda: head("head_blond", BLOND), head_brown=lambda: head("head_brown", BROWN))
