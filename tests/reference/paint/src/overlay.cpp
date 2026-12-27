@@ -61,9 +61,9 @@ std::vector<std::uint8_t> by_levels(const area::Window& m, bool ground, const st
   return unsure;
 }
 
-// A pixel as the mean of 4 by 4 parts of it, and each of those that isn't fine by two levels as that of 4 by 4 of its own: a few
-// narrow borders of light or a stop cross most parts where they are straight, or not at all, where the whole pixel would be cut
-// along all of them at once. What is read once for the pixel is read for the whole of it.
+// A pixel with detail too fine for it, as the mean of 4 by 4 parts of it, and each of those that isn't fine by two levels as that of
+// 4 by 4 of its own. What is read once for the pixel is read for the whole of it. The chords are the frame's at the levels 1 to 3, the
+// last of which leave less than 0.01 codes of a pixel.
 class Parted {
  public:
   Parted(const area::Window& of, bool ground, int i, int j) : of_(of), ground_(ground), pixel_{i, j} {}
@@ -75,8 +75,6 @@ class Parted {
   };
   /// `fine`: what may change of a part, in codes. Of a smaller one it is more, as those that aren't fine at once are few among its like.
   Mean mean(double fine) { return mean({double(pixel_[0]), double(pixel_[1])}, 1, 1, fine); }
-
-  static constexpr std::size_t kCrowded = 64;  // edges in a part, or in a pixel
 
  private:
   static constexpr int kParts = 4, kDeepest = 3, kAll = kParts * kParts;
@@ -98,7 +96,6 @@ class Parted {
   Mean mean(P2 corner, double side, int depth, double fine) {
     area::Window w(of_.ready, {.tolerance_codes = of_.options.tolerance_codes, .max_level = of_.options.max_level, .threads = 1});
     w.width = w.height = kParts, w.corner = corner, w.cell_size = {side / kParts, side / kParts}, w.part_of = pixel_, w.finer = depth;
-    if (depth < kDeepest) w.crowded = kCrowded;
     std::array<Rgba, kAll> value{};
     std::array<std::array<double, 4>, kAll> off{};
     std::array<std::uint8_t, kAll> wanted, unsure{};
@@ -106,7 +103,7 @@ class Parted {
     const int last = depth < kDeepest ? 1 : 2;
     for (int k = 0; k <= last && std::any_of(wanted.begin(), wanted.end(), [](std::uint8_t v) { return v != 0; }); ++k) {
       auto made = std::make_unique<area::Window::Level>();
-      const auto& from = edges(std::min(k + depth, of_.options.max_level));
+      const auto& from = edges(k + 1);
       made->outlines.resize(of_.picture.regions.size());
       for (std::size_t r = 0; r < made->outlines.size(); ++r) {
         for (Edge q : from[r]) {
@@ -118,6 +115,7 @@ class Parted {
       w.levels.clear(), w.levels[k] = std::move(made);
       area::Window::Work work(w);
       work.loose = 1 << (depth + 1);  // of a part it is as large a share of what may change
+      work.leaves = depth < kDeepest;
       work.more = 24;  // what that leaves open is seen in smaller parts
       std::array<Rgba, kAll> now{};
       for (int y = 0; y < kParts; ++y) w.row(work, k, y, ground_, &wanted[std::size_t(y * kParts)], &now[std::size_t(y * kParts)], [&](int x) { unsure[std::size_t(y * kParts + x)] = 1; });
@@ -163,10 +161,8 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
   out.rgba.resize(pixels * 4);
   out.error.assign(pixels * 4, 0);
   out.level.assign(pixels, 1);
-  // What is too much for a pixel at once is drawn in parts of it.
-  const bool parted = m.options.max_level > area::Window::kFewLevels;
   const auto unsure = by_levels(
-      m, on == Ground::Background, only, 1, nullptr, [&](area::Window::Work& w) { if (parted) w.crowded = Parted::kCrowded; },
+      m, on == Ground::Background, only, 1, nullptr, [&](area::Window::Work& w) { w.leaves = true; },
       [&](std::size_t p, int k, const Rgba& v, const Rgba*) {
         const double now[4] = {v.r, v.g, v.b, v.a};
         for (std::size_t q = 0; q < 4; ++q) {
@@ -180,7 +176,7 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
         return std::all_of(e, e + 4, [&](float v) { return double(v) <= m.options.tolerance_codes; });  // no NaN is
       });
   std::vector<std::size_t> hard;
-  for (std::size_t p = 0; parted && p < pixels; ++p)
+  for (std::size_t p = 0; p < pixels; ++p)
     if (unsure[p] != 0) hard.push_back(p);
   area::parallel_for(int(hard.size()), m.options.threads, [&](int n) {
     const std::size_t p = hard[std::size_t(n)];
@@ -190,13 +186,10 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
     for (int k = 1; k <= 3 && !mean.unsure && !std::all_of(mean.off.begin(), mean.off.end(), [&](double v) { return v <= m.options.tolerance_codes; }); ++k) mean = of.mean(m.options.tolerance_codes / (1 << (2 * k)));
     const double now[4] = {mean.value.r, mean.value.g, mean.value.b, mean.value.a};
     for (std::size_t q = 0; q < 4; ++q) out.rgba[p * 4 + q] = now[q], out.error[p * 4 + q] = float(std::min(mean.off[q], 255.0));
-    out.level[p] = std::uint8_t(area::Window::kFewLevels + mean.deepest);
+    out.level[p] = std::uint8_t(1 + mean.deepest);
   });
-  for (std::size_t p = 0; p < pixels; ++p) {
-    if (unsure[p] != 0 && !parted) std::fill_n(&out.error[p * 4], 4, 255.0F);
-    for (std::size_t q = 0; q < 4; ++q)
-      if (std::isnan(out.error[p * 4 + q])) out.error[p * 4 + q] = 255;
-  }
+  for (float& e : out.error)
+    if (std::isnan(e)) e = 255;
   // What may be off in a view is off here by as much, or by as many times that as the blends with a slope above 1 make of it.
   double times = 1;
   const auto by = [&](Blend b) {
