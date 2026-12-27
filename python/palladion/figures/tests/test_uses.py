@@ -608,3 +608,16 @@ def test_a_thing_is_taken_for_where_it_goes_until_another_has_it(file, monkeypat
     s.play(P.Act(girl, {2.2: {R: {"at": cup, "holds": cup}}}), P.Act(boy, {.8: {R: {"at": cup, "holds": cup}}, 1.6: {R: {"gives": girl}}, 3.2: {R: {"at": "forehead"}}}))
     gave = [until for hand, t, until in seen if t == .8]
     assert gave and 2.0 < min(gave) < 3.0, seen
+
+
+def test_a_hammer_goes_up_all_the_way_from_one_blow_to_the_next(file, pld_ir, tmp_path):  # noqa: F811
+    """It springs back and goes on up from there; it doesn't wait over the nail."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    hammer = P.Group(P.Cylinder(radius=.008, height=.16, direction=(1, 0, 0)), P.Box(.03, .03, .06, key="hammer").shift((.08, 0, 0))).move_to((-.2, -.38, 1.1))
+    s.add(girl, hammer)
+    hit = {R: {"at": (-.15, -.42, 1.05), "with": tuple(hammer[1].get_center() + (0, 0, .03)), "aims": "down", "hits": 1}}
+    s.play(P.Act(girl, {.8: {R: {"at": hammer, "holds": hammer}}, 2.0: hit, 3.3: hit}))
+    high = spots(values(s, tmp_path, pld_ir), girl, R)[round(2.0 * FPS):round(3.25 * FPS), 2]
+    top = int(np.argmax(high))
+    rises = np.diff(high[round(.25 * FPS):top - round(.1 * FPS)])
+    assert high[top] > high[0] + .1 and (rises > 1e-4).all(), rises

@@ -26,6 +26,8 @@ HANDS: dict[str, dict] = {
     "relaxed": dict(index=(.14, .23, .10), middle=(.19, .28, .12), ring=(.24, .33, .15), pinky=(.28, .38, .17), thumb=(-.24, .36, .10), spread=.02),
     "open": dict(index=(.0, .10, .06), middle=(.05, .14, .08), ring=(.07, .16, .09), pinky=(.05, .17, .10), thumb=(-.12, -.04, .02), spread=.11),
 }
+#: How much more a loose one closes that hangs by its side.
+HANGING = dict(index=(.12, .24, .08), middle=(.17, .28, .10), ring=(.21, .30, .11), pinky=(.24, .30, .12), thumb=(.06, .06, .16), spread=(-.03,))
 #: And a loose one that goes up, its palm shown to somebody.
 RAISED = dict(index=(.05, .16, .09), middle=(.12, .22, .12), ring=(.17, .26, .14), pinky=(.16, .28, .15), thumb=(-.02, .10, .08), spread=.075)
 

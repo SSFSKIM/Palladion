@@ -202,7 +202,7 @@ def test_hands_take_carry_put_down_and_hand_over(file, pld_ir, tmp_path):  # noq
     assert gone.max() < .16, np.flatnonzero(gone > .16)  # it never jumps, taken, let go or handed over
     assert np.allclose(at[:12], home) and np.allclose(at[round(1.45 * FPS)], raised, atol=2e-3)
     assert np.allclose(at[round(2.4 * FPS)], there, atol=2e-3)
-    assert np.allclose(at[-1], (-.2, -.67, 1.2), atol=2e-3)
+    assert np.allclose(at[-1], (-.2, -.67, 1.2), atol=8e-3)  # in a hand in the air, which is never quite still
 
 
 def test_a_solid_figure_and_a_drawn_one_hand_a_thing_to_each_other(file, pld_ir, tmp_path):  # noqa: F811

@@ -1145,8 +1145,8 @@ class Figure(Hands, Posable, SpaceHandle):
                     says |= {(hand, ("on", Goal(self._between(hand, to, has[hand], by, t), hand))): 1.0}
 
     def _between(self, hand: str, to: Follows, of, by, t: float) -> tuple:
-        """Where a hand holds a thing out to somebody at a second of the act, in the scene, as both then stand: half-way from shoulder to shoulder and no farther than either reaches with a bent elbow, before the two where they stand side by side, as high as a
-        lower arm is that comes forward from an elbow that hangs, below both faces, and over what stands there."""
+        """Where a hand holds a thing out to somebody at a second of the act, in the scene, as both then stand: half-way from shoulder to shoulder, no farther than this one reaches and where the other one's elbow is still bent, before the two where they stand side by side, a hand's
+        length and more under their shoulders, below both faces, and over what stands there. (CMU's recordings 22_13 and 23_13: 1.25 m from hips to hips, the one who gives reaches out by .97 of an arm, the other by .6 to .7.)"""
         who = getattr(to.of, "figure", to.of)
         A, b = self._stands_at()
         S, size = self._state_now(), float(np.linalg.norm(A[:, 0]))
@@ -1183,9 +1183,9 @@ class Figure(Hands, Posable, SpaceHandle):
             before = goes(self, A) + goes(who, W)
             before = before - before @ way * way  # before the two of them, as much as they stand side by side
             much = min(float(np.linalg.norm(before)) / 2, 1.0)
-            along = float(np.clip(max(.5 * far, far - .72 * reach), .3 * min(long, far), .8 * long))
+            along = float(np.clip(max(.5 * far, far - .8 * reach), .3 * min(long, far), 1.12 * long))  # an arm and its palm, and the other's bent and with its own
             p = mine + along * way + .42 * min(long, reach) * much * before / max(float(np.linalg.norm(before)), 1e-9)
-            p[2] = .35 * (mine[2] - .42 * long) + .65 * (theirs[2] - .42 * reach) if hand not in self.plain.chains else theirs[2] - .42 * reach
+            p[2] = .35 * (mine[2] - .30 * long) + .65 * (theirs[2] - .30 * reach) if hand not in self.plain.chains else theirs[2] - .30 * reach
         tris = skin.of(of.thing())
         half = .06 * long if tris is None else float(np.linalg.norm(np.ptp(tris.reshape(-1, 3), 0))) / 2
         p[2] = min([p[2], *(low - half for low in faces if low > mine[2] - long)])
