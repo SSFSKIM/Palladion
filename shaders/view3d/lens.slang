@@ -223,7 +223,7 @@ static const float kApart = 0.05;  // px that what is mirrored goes from its sur
 // `mirrored`: of the near part, and how far it goes.
 void put(int2 at, float4 near, float4 far, float2 discs, uint2 sets, float4 mirrored, float4 nearDrawn = float4(0), float4 farDrawn = float4(0)) {
     const bool apart = near.a > kNone && mirrored.a > kApart;
-    if (apart) near.rgb = max(near.rgb - mirrored.rgb, 0.0);
+    if (apart) { mirrored.rgb = min(mirrored.rgb, max(near.rgb, 0.0)); near.rgb -= mirrored.rgb; }  // no more than it has
     if ((refs()->panes & kThings) != 0u) written()->apart.Store(at, apart ? float4(mirrored.rgb, 0.0) : float4(0));
     written()->near.Store(at, near);
     written()->far.Store(at, far);
@@ -1153,7 +1153,7 @@ bool mirroredAt<let step : uint, let pane : bool>(float2 h, float2 px, float2 o,
     const float2 size = float2(lens()->size);
     const uint mine = whose.Load(int3(int2(h), 0));
     if (mine == 0u) return false;
-    float2 at = h, u = 0.0, v = 0.0, from = 0.0, to = 0.0;
+    float2 at = h, u = 0.0, v = 0.0, from = 0.0, to = 0.0, here = 0.0;
     bool found = false;
     for (uint k = 0; k < 7u; ++k) {
         const int3 t = int3(int2(floor(at)), 0);
@@ -1164,9 +1164,12 @@ bool mirroredAt<let step : uint, let pane : bool>(float2 h, float2 px, float2 o,
         const float2 goes = (u * o.x + v * o.y) * less - onWay(from, to, 2.0 * moment - 1.0), off = px + goes - at;
         if (k == 0u) {
             if (dot(off, off) < 0.09 * cell * cell) return false;
+            here = goes;
             m.wide = sqrt(max(dot(u, u), dot(v, v))); m.moves = length(to - from);
-        } else if (dot(off, off) < 0.5625 + 0.0025 * dot(goes, goes)) {
-            found = true; at += off;
+        } else if (dot(off, off) < 0.5625 + 0.0004 * dot(goes, goes)) {
+            // A surface that is bent otherwise there shows something else: its edge, beside a flat face that would show what lies beyond that.
+            const float2 other = goes - here;
+            found = dot(other, other) < 1.0 + 0.16 * dot(here, here); at += off;
             break;
         }
         at += k < 4u ? off : 0.5 * off;
