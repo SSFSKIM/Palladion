@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import sys
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import numpy as np
@@ -29,6 +30,7 @@ _stepping.register(globals())
 
 _TOL = 1e-12
 _ALWAYS = "write `x.always.turn_to(value)` at a line, which turns it as the value says at each instant"
+_WIDE = {"rotation": 4, "angle": 1, "skew": 3, "scale": 3}  # how many numbers each part of a node's own map has
 _HALF = 1e-9  # of a whole turn: within it a half turn goes counterclockwise
 
 
@@ -440,7 +442,7 @@ def record(view, to, about_point=None, about_edge=None) -> None:
         raise NotImplementedError(f"`.animate` turns {h!r} before `turn_to(...)` in one chain, which says how it is turned in the "
                                   "end: leave the other turn out, or write it as an animation of its own")
     if edge is not None:
-        about_point = view.get_critical_point(edge if told.edge is None else told.edge) if told.own is None else _goes(part.node, told.own, before, views.captured)
+        about_point = view.get_critical_point(edge if told.edge is None else told.edge) if told.own is None else _goes(part, told.own, before, views.captured)
     if told.flat:
         off = less(to.angle, add(_angle(part, views.captured), rest.angle))
         by = add(off, mul(math.tau, X.floor(add(.5 + _HALF, mul(-1.0 / math.tau, off)))))
@@ -501,9 +503,20 @@ def _in_part(h, at) -> list | None:
     return [0.0 if abs(v) < _TOL else float(v) for v in out]
 
 
-def _goes(node, own, before, captured) -> list:
-    """Where the point `own` of `node` is as the animation starts, once the chain's edits `before` have taken it along."""
-    p = [add(sum((mul(node.read_world(4 * j + i, captured=captured), v) for j, v in enumerate(own) if v), 0.0),
+def _goes(h, own, before, captured) -> list:
+    """Where the point `own` of the node of `h` is as the animation starts, once the chain's edits `before` have taken it along."""
+    node = h.node
+    if hasattr(type(h), "_set_at"):  # the font's own scale is in the world matrix of a letter: so by its text's
+
+        def starts(name):
+            v = tuple(node.read(name, i, captured=captured) for i in range(_WIDE[name]))
+            return v if len(v) > 1 else v[0]
+
+        M = linear_of(SimpleNamespace(current=starts))
+        at = zip(affine_vector(M, own, (0.0, 0.0, 0.0)), h._set_at(), strict=True)
+        own = [add(add(a, b), h.node.read("translation", i, captured=captured)) for i, (a, b) in enumerate(at)]
+        node = owner_of(h).node
+    p = [add(sum((mul(node.read_world(4 * j + i, captured=captured), v) for j, v in enumerate(own) if is_expr(v) or v), 0.0),
              node.read_world(12 + i, captured=captured)) for i in range(3)]
     for op in before:
         p = [add(a, b) for a, b in zip(p, op[1])] if op[0] == "shift" else affine_vector(op[1], p, op[2])
