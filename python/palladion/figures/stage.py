@@ -571,6 +571,7 @@ class Figure(Hands, Posable, SpaceHandle):
 
     def _ways_from(self, keys, start: Pose, *, blinks=(), begins=None, within=None, overlap=None, push=0.0, when=None, left=frozenset(), **_round) -> dict:
         F, c, seen, self._when = self.plain, self._controls, [], when
+        keys = F._raised_for(keys, start, self._place_here, self._there_here)
         plain, takes = self._takes_apart(keys)
         self._holds_out(plain, takes, start, when)
         self._uses(plain, takes)
@@ -954,7 +955,7 @@ class Figure(Hands, Posable, SpaceHandle):
                 on = any(c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" for c in plain[u])
                 if any(u == at and h == hand for at, h, _ in takes) or self._turns(plain[u], hand) or much == LIFTED and not on or self._tips.get((hand, u), (None, None))[1] is not None:
                     continue  # it says so itself
-                self._winds[hand, u] = tip, _wound_up(T.unit(way[None])[0], much)
+                self._winds[hand, u] = tip, _wound_up(T.unit(way[None])[0], much * min(.3 + .7 * float(plain[t][hand, ("hits",)]), 1.0))
 
     @staticmethod
     def _turns(says, hand: str) -> bool:

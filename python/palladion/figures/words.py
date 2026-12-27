@@ -384,8 +384,8 @@ class SolidControls(Controls):
             if thing is not None and not hasattr(thing, "live"):
                 raise ValueError(f"{name}: what it holds is a thing of the scene, or None for nothing any longer, not {thing!r}")
             out[name, ("holds", None if thing is None else Follows(thing))] = 1.0
-        if v.pop("hits", None):
-            out[name, ("hits",)] = 1.0
+        if (hard := v.pop("hits", None)):
+            out[name, ("hits",)] = number(name, hard)
         for k in ("turn", "nod", "tilt"):
             if k in v:
                 out[name, k] = number(name, v.pop(k))

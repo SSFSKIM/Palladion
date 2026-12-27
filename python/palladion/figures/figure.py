@@ -99,6 +99,9 @@ THUMB = (.66, .24), (.45, .24), (.45, .24)
 GOES_UP = .25, .5
 #: How long a hand takes at most to what it hits, in seconds.
 STRIKES = .30
+#: Where a hand is drawn back to before it hits, by its arm's length and from its shoulder: out to its side, to the front, and against the blow; how long before the blow it is there at most; and
+#: how far back a pose before has it for none to be put in.
+DRAWN_BACK, DRAWN_FOR, IS_BACK = (.42, .60, .40), .32, .12
 #: What the rest of the body gives to a blow, back as the hand is drawn back and on as it hits: how far the chest nods, and turns with that shoulder; how far that is raised; and how long before the blow and after it.
 THROWS, THROWN = {("chest", "nod"): (.08, -.15), ("chest", "turn"): (.15, -.10), ("shoulder", "up"): (.45, -.05)}, (.70, .24, .50)
 #: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
@@ -1637,7 +1640,8 @@ class Figure:
         `stops`: seconds at which a hand doesn't pass, since it takes something or lets go. `off`: boxes of the scene that hands go round (`round_box`).
         `laden`: whether a hand holds something at a second; then it sets out no sooner than is usual, for another may be about to take that from it.
         `gives`: the seconds from which another has what a hand had, by hand; it goes away then and not before, quickly if need be."""
-        hits = {(c[0], t) for t, p in keys.items() for c in p if c[1] == ("hits",)}
+        keys = self._raised_for(keys, start, place or self._place_now, there or self._to_scene)
+        hits = {(c[0], t): float(v) for t, p in keys.items() for c, v in p.items() if c[1] == ("hits",)}
         if hits:
             keys = {t: Pose({c: v for c, v in p._says.items() if c[1] != ("hits",)}, p.of) for t, p in keys.items()}
         if off:
@@ -1653,8 +1657,48 @@ class Figure:
         place = place or self._place_now
         ways = self._onward(ways if told else self._by_how_far(ways, begins or {}, place, laden, gives), place, stops)
         ways = self._sits_down(ways)
-        ways, softly = _struck(_thrown(ways, [(h, t) for h, t in hits if h in hands], self._has_joint), hits) if hits else (ways, {})
+        ways, softly = _struck(_thrown(ways, {(h, t): v for (h, t), v in hits.items() if h in hands}, self._has_joint), hits) if hits else (ways, {})
         return carried(ways, {*self._controls.limbs, *self.chains, "left elbow", "right elbow"}, hands, softly)
+
+    def _raised_for(self, keys, start, place, there) -> dict:
+        """The poses with one more before each in which a hand hits a place of the scene, where it isn't drawn back for that yet: beside its shoulder, on the other side of it than the blow goes to, and
+        as far as the blow is hard. Two hands that meet as they hit, a clap, come from where they are."""
+        hits = {(c[0], t): float(v) for t, p in keys.items() for c, v in p.items() if c[1] == ("hits",) and c[0] in self._controls.hands and v > 0}
+        if not hits or "arm" not in self.card.body:
+            return keys
+        def is_at(hand, t):
+            """Where a pose of a second has a hand; False where it says nothing of that, None where that is no place of the scene."""
+            goal = next((c[1][1] for c, v in (start if t is None else keys[t]).items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5), None)
+            if goal is None:
+                return False
+            if isinstance(goal.at, str) or (p := place(goal, t or 0.0)) is None:
+                return None
+            says = start if t is None else keys[t]
+            return numpy.asarray(p, float) + [float(says.get((hand, ("by", goal, i)), 0.0)) for i in range(3)]
+
+        out = dict(keys)
+        for (hand, t), hard in sorted(hits.items()):
+            p, side = is_at(hand, t), hand.split(" ")[0]
+            before = [u for u in sorted(keys) if u < t and any(c[0] == hand and (c[1] == ("off",) or isinstance(c[1], tuple) and c[1][0] in ("on", "holds")) for c in keys[u])]
+            if p is None or p is False or any(h != hand and u == t for h, u in hits):
+                continue
+            shoulder, wrist = (self.rig.bones[self.card.side(self.card.body[k], side)]["rest"][:3, 3] for k in ("arm", "hand"))
+            long, x = float(numpy.linalg.norm(wrist - shoulder)), 1.0 if side == "left" else -1.0
+            way = numpy.array([float(keys[t].get((hand, ("aims", i)), 0.0)) for i in range(3)]) * (1, -1, 1)
+            if not way.any():
+                way = numpy.array([0.0, 0.0, -1.0] if p[2] < shoulder[2] - .3 * long else [0.0, -1.0, 0.0])
+            way, (aside, front, back) = way / numpy.linalg.norm(way), DRAWN_BACK
+            to = shoulder + long * (numpy.array([aside * x, -front, 0.0]) - back * way)
+            to[0] += .35 * (p[0] - to[0])
+            to = p + min(hard, 1.0) * (to - p)
+            was = is_at(hand, before[-1] if before else None)
+            gap = t - (before[-1] if before else 0.0)
+            if gap < .16 or was is not None and was is not False and not (hand, before[-1] if before else None) in hits and (was - p) @ -way > IS_BACK * long:
+                continue
+            goal = Goal(tuple(float(v) for v in there(to, t)), hand)
+            at = t - min(DRAWN_FOR * (.5 + .5 * min(hard, 1.0)), .42 * gap)
+            out[at] = Pose({**(out[at]._says if at in out else {}), (hand, ("on", goal)): 1.0}, keys[t].of)
+        return dict(sorted(out.items()))
 
     def _has_joint(self, name: str) -> bool:
         """Whether a pose may turn a part of the body by this name."""
@@ -2534,7 +2578,7 @@ def _thrown(ways: dict, hits, has) -> dict:
             if not has(c[0]):
                 continue
             x = numpy.array([at[0] - sets_out, *(v for t in at for v in (t - back, t)), at[-1] + rests])
-            much = numpy.array([(.9, .75, 1.0)[k % 3] if k < len(at) - 1 or k == 0 else 1.3 for k in range(len(at))]) * (-1.0 if way == "turn" and side == "right" else 1.0)
+            much = numpy.array([(.9, .75, 1.0)[k % 3] if k < len(at) - 1 or k == 0 else 1.3 for k in range(len(at))]) * [min(hits[hand, t], 1.5) for t in at] * (-1.0 if way == "turn" and side == "right" else 1.0)
             y = numpy.array([0.0, *(v * m for m in much for v in (up, on)), 0.0])
             keep = numpy.r_[True, numpy.diff(x) > .02]
             blow, was = Way(x[keep], y[keep], numpy.zeros(int(keep.sum()))), out.get(c, Way(numpy.zeros(1), numpy.zeros(1), numpy.zeros(1)))

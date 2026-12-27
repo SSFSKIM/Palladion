@@ -291,3 +291,20 @@ def test_a_wrist_gives_more_to_the_little_finger_and_what_no_hold_can_help_hides
     of = lambda *rows: float(arms.cost(arms.Places.of(rows, side), long, np.zeros((1, 3)), np.eye(3)[None])[0])  # noqa: E731
     assert of(bent(.38)) < of(bent(-.38)) - .05  # as a hammer comes down, not as it is drawn back
     assert of(bent(.1, 5.0, 0), bent(-.6, 0.0, 1)) == pytest.approx(of(bent(.1, 0.0, 0), bent(-.6, 0.0, 1)))
+
+
+def test_a_hand_is_drawn_back_beside_its_shoulder_for_a_blow(file):
+    """By itself, where no pose before has it back; less for a tap; and a clap comes from where the hands are."""
+    F = P.Figure(file, alive=0).plain
+    name, long = F.hand("right").bone, float(np.linalg.norm(np.subtract(*(F.rig.bones[F.card.side(F.card.body[k], "right")]["rest"][:3, 3] for k in ("hand", "arm")))))
+    shoulder = F.rig.bones[F.card.side(F.card.body["arm"], "right")]["rest"][:3, 3]
+    down = {"at": (-.2, -.35, 1.0)}
+    where = lambda act, t: act.state(np.atleast_1d(np.asarray(t, float))).matrix(name)[:, :3, 3]  # noqa: E731
+    top = lambda **how: where(F.act({1.0: {R: {**down, **how}}, 1.8: {R: {**down, **how}}}, alive=0), [.72, 1.52])  # noqa: E731
+    full, tap, none = top(hits=1), top(hits=.3), top()
+    assert (full[:, 2] > shoulder[2]).all() and (np.linalg.norm(full - shoulder, axis=1) < 1.05 * long).all() and (full[:, 0] < -.1).all()
+    assert .15 * long < tap[1, 2] - none[1, 2] < .6 * (full[1, 2] - none[1, 2])
+    own = {.7: {R: {"at": (-.3, -.3, 1.25)}}, 1.0: {R: {**down, "hits": 1}}}  # as the author has it raised
+    assert set(F._raised_for({t: F._controls.pose(p) for t, p in own.items()}, {}, F._place_now, F._to_scene)) == set(own)
+    clap = {1.0: {h: {"at": (0, -.35, 1.2), "hits": 1} for h in (R, "left hand")}}
+    assert set(F._raised_for({t: F._controls.pose(p) for t, p in clap.items()}, {}, F._place_now, F._to_scene)) == set(clap)
