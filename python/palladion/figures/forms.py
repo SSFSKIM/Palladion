@@ -428,7 +428,8 @@ def sheet(form: Form, P, F, top: float | None = None, off: float = .004) -> tupl
         """How far it is over the sheet to the next of some points."""
         return dijkstra(net, indices=np.flatnonzero(some), min_only=True, limit=limit) if some.any() else np.full(len(V), np.inf)
 
-    far, _, _ = beside()
+    far, _, normal = beside()
+    far = np.where(normal[:, 2] < -.6, .025, far)  # what faces down shuts a hem: it would hang from that as a fringe
     far = .5 * far + .5 * (M @ far)
     # A slit that is narrow, a place that no wall lies on, is shut, as a coat is where one side of it lies over the other; and a strip as narrow goes.
     shut = way(way(far < off, 2 * _SLIT) >= _SLIT, 2 * _SLIT) >= _SLIT
@@ -438,6 +439,9 @@ def sheet(form: Form, P, F, top: float | None = None, off: float = .004) -> tupl
         far = np.maximum(far, V[:, 2] - top + off)
     deep = way(way(far >= off, 2 * _STRIP) >= _STRIP, 2 * _STRIP)
     far = np.where(deep > 1.3 * _STRIP, np.maximum(far, 1.2 * off), far)
+    far = np.clip(far, 0, 2 * off)
+    for _ in range(8):  # its rim has no steps
+        far = .5 * far + .5 * (M @ far)
     V, G = trimmed(_spanned(V, M, bare), G, far, off)
     whole = pieces(G, edges_of(G, len(V))[1], np.zeros(3 * len(G), bool))
     size = np.bincount(whole, areas(V, G))
@@ -446,16 +450,16 @@ def sheet(form: Form, P, F, top: float | None = None, off: float = .004) -> tupl
     E, _, count = edges_of(G, len(V))
     rim = E[count == 1]
     many = np.maximum(np.bincount(rim.reshape(-1), minlength=len(V)), 1)[:, None]
-    for _ in range(12):
+    on = np.unique(rim)
+    for by in (.6, -.61) * 40:
         to = np.zeros_like(V)
         np.add.at(to, rim[:, 0], V[rim[:, 1]]), np.add.at(to, rim[:, 1], V[rim[:, 0]])
-        on = np.unique(rim)
-        V[on] += .5 * (to[on] / many[on] - V[on])
+        V[on] += by * (to[on] / many[on] - V[on])
     # And it has no fold that is sharper than cloth has: what is drawn of it has the maker's again.
-    M, on = neighbours(G, len(V)), np.isin(np.arange(len(V)), rim)[:, None]
+    M, fixed = neighbours(G, len(V)), np.isin(np.arange(len(V)), on)[:, None]
     for _ in range(_SOFT):
         for by in (.6, -.61):  # and in turn out again, or it would shrink
-            V = np.where(on, V, V + by * (M @ V - V))
+            V = np.where(fixed, V, V + by * (M @ V - V))
     return V, G
 
 
