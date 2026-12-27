@@ -1026,6 +1026,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::FormLamp:
       case schema::NodeKind::FormPaint:
       case schema::NodeKind::FormLight:
+      case schema::NodeKind::WideLight:
       case schema::NodeKind::RestMesh:
       case schema::NodeKind::Edge:
       case schema::NodeKind::EdgePlace:
