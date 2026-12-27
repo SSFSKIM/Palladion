@@ -4786,6 +4786,7 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 bool SceneEvaluator::draws_3d() const { return impl_->draws_3d(); }
+bool SceneEvaluator::has_world() const { return impl_->in_world; }
 bool SceneEvaluator::Impl::draws_3d() const {
   if (sees_sky()) return true;
   for (std::size_t i = 0; i < nodes.size(); ++i)

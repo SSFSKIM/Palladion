@@ -594,6 +594,8 @@ class SceneEvaluator {
   std::int64_t duration() const;
   /// Whether it has a node that is drawn in the 3D pass: a surface, or a card.
   bool draws_3d() const;
+  /// Whether a layer of it stands in the world.
+  bool has_world() const;
   /// The first node whose mesh has a colour at each vertex, which the package's own table does not say; -1: none.
   std::int32_t colored_by_vertices() const;
 

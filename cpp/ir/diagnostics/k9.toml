@@ -72,6 +72,11 @@ severity = "warning"
 summary = "The frame loop, which draws a finished video, a frame or a sheet by default, does not draw this one: its device, its preset, its encoder or something in the scene. The present renderer drew it instead, whole. The result is right; making it took longer than the frame loop would have. Of a frame or a sheet only the daemon's log says so."
 fix = "Nothing has to change. The message says what the loop refused; PALLADION_FRAME_PATH=present asks for the present renderer without the attempt."
 
+[DRAWN_SHARP]
+severity = "warning"
+summary = "A finished video has motion blur in its frames with 3D without being asked to. Here such a frame did not fit into the memory that frames have, or drawing it failed, so the whole video was drawn sharp: never a part of it, which would be seen where it changes. On a Mac a blurred frame is made of eight pictures and takes several times a sharp one's memory. The message says how much was needed and how much there is."
+fix = "Nothing has to change. For the blur, take one of the ways that the message names: a smaller size, or fewer steps of the shutter with --shutter-steps, which shows what is fast as separate edges. --shutter-steps 1 asks for a sharp video without the attempt."
+
 [TEN_BITS_REFUSED]
 severity = "warning"
 summary = "A finished video's samples have 10 bits by default, and this device's encoder did not take them. The video was made with 8 bits instead, whole: slow gradients may show bands."

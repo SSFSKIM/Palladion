@@ -89,6 +89,7 @@ struct PackageFacts {
   std::string casts = {};                 // the first lamp that shows less without shadows (lamp_that_casts below); "": none
   bool sooner_by_present = false;         // the other way round, and only by time (sooner_by_present below)
   bool draws_3d = false;
+  bool in_world = false;                  // a layer stands in the world
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand

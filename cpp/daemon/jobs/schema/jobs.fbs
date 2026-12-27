@@ -548,6 +548,9 @@ table ChunkPlanReply {
   renderer: string;      // who draws: "loop" or "present"
   refused: string;       // why the frame loop does not, where the daemon's choice fell on it first; else empty
   bits: ubyte;           // of the video's samples: 8 or 10
+  // Of how many separate pictures each frame with 3D is made, where the video is blurred without being asked to and this device
+  // blurs so, which takes as many times longer. Else 0.
+  blur_steps: ubyte;
 }
 
 // A part of a film (chunk_encode's `parts`): a shot's frames, or a passage's.
@@ -657,4 +660,9 @@ table ChunkEncodeReply {
   processor_frames: ulong;
   processor_draws: uint;     // the most shapes that one such refusal was about
   processor_why: string;     // that refusal, by its name in the engine
+  // Nothing is wrong, but the blur that nobody asked for is not to be had: a frame of it has no room here, or drawing it failed.
+  // `refused` says why, and the client asks for the whole film again with one step of the shutter: it is all blurred, or all
+  // sharp. A blur that was asked for is refused as anything else is.
+  refused_blur: bool;
+  blur_steps: ubyte;         // as ChunkPlanReply's; of a `look` too
 }

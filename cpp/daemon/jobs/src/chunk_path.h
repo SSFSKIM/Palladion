@@ -28,6 +28,7 @@ struct ChunkMaker {
   std::string stream;  // streamSettings: files of equal streams join
   media::VideoFormat format;
   render::source::Blur blur;  // as it is drawn
+  std::uint32_t unasked = 0;  // of how many separate pictures a frame with 3D is made, where nobody asked for its blur; else 0
 };
 
 struct ChunkFile {

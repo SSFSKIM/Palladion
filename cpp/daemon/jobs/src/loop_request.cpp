@@ -146,17 +146,18 @@ std::string overlay_of(const W::RenderSettings* s) {
 }
 
 // How a request's motion blur is drawn. An angle asks for it, however it is drawn best: from two views of a frame on
-// Vulkan. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
+// Vulkan, and on a Mac as the mean of eight pictures. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
 // kFilmAngle and of 3D alone: a frame with nothing in the 3D pass stays sharp, and is drawn as ever. Every such video is
 // one drawing's, with 3D or without, so that a film of both is one job. A number of steps is just that, and one step is no
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
   if (light_samples(s)) return {};  // every sample has a moment of its own
-  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
-  if (s && s->shutter_angle()) return {.two_views = true};
+  if ((s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
+  const bool views = device.deviceClass() == gpu::DeviceClass::VulkanCore;
+  if (s && s->shutter_angle()) return {.two_views = views};
   const bool film = what == LoopRequest::For::Video && finished(s);
-  return {.two_views = film, .only_3d = film};
+  return {.two_views = film && views, .only_3d = film};
 }
 
 // Whether what stands still in a space that moves is kept as a picture, which the preset decides and the size it is asked
@@ -402,8 +403,11 @@ void Running::refuse_failure(loop::JobId id) const {
   if (!id) id = jobs_.back();
   const loop::Failure failure = engine.failure(id);
   if (failure == loop::Failure::None) return;
-  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id))
-    throw LoopRefusal(engine.failureText(id));
+  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted(id)) {
+    LoopRefusal said(engine.failureText(id));
+    engine.read([&](const loop::Core& c) { said.needs = c.failureNeeds(id); });
+    throw said;
+  }
   throw JobError(engine.failureText(id));
 }
 
@@ -663,7 +667,26 @@ std::uint32_t LoopRequest::window() const {
   const auto& of = *preset->table.settings;
   if (samples) return std::max(1u, render::traced::at_once(of.output_width, of.output_height, g.device->derivedBudget().limit()));
   constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
-  return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
+  return (how.two_views || how.only_3d) && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
+}
+
+std::uint32_t LoopRequest::steps() const { return how.two_views ? 1 : std::max(1u, preset->table.settings->shutter_steps); }
+
+std::string LoopRequest::less(std::uint64_t needs) const {
+  const double most = double(g.device->frameBudget().limit()), all = double(needs);
+  // What an M2 Pro's frames of eight steps needed, 8.7 GB at 1080p and 27.9 at 4K: a part that no size changes, and the rest by pixels.
+  const double whatever = std::min(double(2300u << 20), all / 2);
+  const std::uint32_t w = preset->table.settings->output_width, h = preset->table.settings->output_height;
+  std::string out;
+  for (const std::uint32_t side : {1440u, 1080u, 720u, 540u, 360u}) {
+    const double by = double(side) / std::min(w, h);
+    if (by >= 1 || whatever + (all - whatever) * by * by > .95 * most) continue;
+    const auto even = [&](std::uint32_t n) { return std::to_string(2 * std::uint32_t(std::lround(n * by / 2))); };
+    out = "--size " + even(w) + "x" + even(h) + " should have room for it";
+    break;
+  }
+  if (steps() > 4 && .6 * all < most) out += std::string(out.empty() ? "" : ", ") + "--shutter-steps 4 takes less and shows what is fast as separate edges";
+  return out;
 }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobSource> from, std::uint32_t positions,

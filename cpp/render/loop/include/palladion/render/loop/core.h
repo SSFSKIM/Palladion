@@ -1030,6 +1030,7 @@ class Core {
   bool loadPaused() const { return loadPaused_; }  // the load guard holds the master jobs back
   Failure failure(JobId) const;
   std::string failureText(JobId) const;
+  std::uint64_t failureNeeds(JobId) const;  // the bytes of the frame that is larger than all that frames may hold, where that ended it; else 0
   // The position that ended the job, where one did: (stream of the job, position).
   std::optional<std::pair<std::uint32_t, std::uint32_t>> failedAt(JobId) const;
   std::uint32_t committed(JobId, std::uint32_t stream) const;
@@ -1291,6 +1292,7 @@ class Core {
     bool stopped = false, finished = false;
     Failure failure = Failure::None;
     std::string text;
+    std::uint64_t needs = 0;  // failureNeeds
     std::optional<std::pair<std::uint32_t, std::uint32_t>> failedAt;  // (stream, position)
     std::vector<std::uint32_t> streams;  // indices into streams_
     std::uint32_t live = 0;        // recordings live and submissions outstanding now

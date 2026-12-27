@@ -517,7 +517,7 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
                    rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), /*sooner_by_present=*/{},
-                   package.evaluator().draws_3d()};
+                   package.evaluator().draws_3d(), package.evaluator().has_world()};
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);

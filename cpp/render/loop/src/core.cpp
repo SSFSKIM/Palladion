@@ -1856,6 +1856,7 @@ void Core::onInstantiated(const Event& e) {
   // Also where all it reads has come to be trusted since it was walked: that is what it is to walk again for.
   a->walksAgain = e.over && a->rounds.size() == 1 && config_.mutation != Mutation::JudgedBeforeTrust;
   if (config_.frameLimit && total > config_.frameLimit && a->rounds.size() == 1 && !a->walksAgain) {
+    if (Job& j = jobs_.at(a->job); !j.stopped) j.needs = total;
     failJob(*a, Failure::Impossible,
             "a frame needs " + std::to_string((total >> 20) + 1) + " MB of the card, more than the " + std::to_string(config_.frameLimit >> 20) +
                 " MB that frames could ever hold: fewer steps of the shutter, a smaller picture or shapes of fewer points need less");
@@ -5978,6 +5979,11 @@ Failure Core::failure(JobId id) const {
 std::string Core::failureText(JobId id) const {
   auto it = jobs_.find(id);
   return it == jobs_.end() ? std::string{} : it->second.text;
+}
+
+std::uint64_t Core::failureNeeds(JobId id) const {
+  auto it = jobs_.find(id);
+  return it == jobs_.end() ? 0 : it->second.needs;
 }
 
 std::optional<std::pair<std::uint32_t, std::uint32_t>> Core::failedAt(JobId id) const {

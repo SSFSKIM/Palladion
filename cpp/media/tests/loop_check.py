@@ -24,8 +24,9 @@ with a surface given as a formula, which the `master` presets draw with code of 
 - motion blur: the frames of the loop's own program at the steps and the angle that are drawn, from two views of a frame
   where an angle is asked for (no Mac's), other chunks for another shutter and the same for the same one however it was asked
   for, and the picture of no blur wherever nothing moves;
-- in a finished video of which nothing is said, the frames with 3D have the motion blur of 180 degrees (no Mac's) and those
-  of shapes alone have none, in one job for a film of both;
+- in a finished video of which nothing is said, the frames with 3D have the motion blur of 180 degrees and those of shapes
+  alone have none, in one job for a film of both; where such a frame is made of separate pictures and has no room, the video is
+  the sharp one whole and says why, and one whose blur was asked for is refused;
 - beside it the daemon of the present renderer (PALLADION_FRAME_PATH=present), from the same binaries and in the same
   directory: its own process, and neither takes a chunk of the other's (`--alone` leaves out this and the next, on a host
   where that renderer has no device);
@@ -498,8 +499,36 @@ def main() -> int:
         _, _, still = finished("both", *SHARP)
         _, half, moving = finished("both", "--shutter-angle", "180")
         unsaid, keys, shown = finished("both")
-        hold(not unlike(shown, moving if by_views else still) and (not by_views or (keys == half and unsaid["rendered"] == 0)),
-             "nothing said of a shutter: a finished video with 3D has " + ("180 degrees" if by_views else "none"))
+        hold(np.array_equal(shown, moving) and unlike(shown, still) and keys == half and unsaid["rendered"] == 0 and
+             (unsaid["blur_steps"], unsaid["blur_refused"]) == (0 if by_views else 8, None),
+             f"nothing said of a shutter: a finished video with 3D has 180 degrees, of {unsaid['blur_steps'] or 'no'} separate pictures")
+        if not by_views:
+            def with_room(mb: int, *flags, sink: str = "readback") -> tuple[subprocess.CompletedProcess, Path]:
+                its = {**env, "PALLADION_RUNTIME_DIR": str(runtime / f"room{mb}"), "PALLADION_LOOP_FRAMES_MB": str(mb)}
+                if its not in its_own:
+                    its_own.append(its)
+                out = scratch / ("room.mp4" if sink == "hardware" else "room.mkv")
+                out.unlink(missing_ok=True)
+                return run("master", packages["both"], "--preset", "master-1080p", "--size", small, "--sink", sink, "--no-cache", "--json",
+                           "--out", out, *flags, env=its), out
+            needs = re.compile(r"a frame needs (\d+) MB of the card, more than the 1 MB")
+            each = [int(needs.search(with_room(1, *flags)[0].stderr)[1]) for flags in (SHARP, ("--shutter-angle", "180"))]
+            between = sum(each) // 2
+            p, out = with_room(between)
+            hold(p.returncode == 0 and (e := json.loads(p.stdout)["encode"])["blur_steps"] == 0 and "a blurred frame needs" in e["blur_refused"]
+                 and "DRAWN_SHARP" in p.stderr and np.array_equal(pixels(out, *small_at), still),
+                 f"a frame of it needs {each[1]} MB, a sharp one {each[0]}, and there are {between}: the sharp video, and why: {p.stderr.strip()[-400:]}")
+            p, out = with_room(between, "--shutter-angle", "180")
+            hold(p.returncode == 1 and "could ever hold" in p.stderr and "--shutter-steps 1 draws it sharp" in p.stderr and not out.exists(),
+                 f"asked for by its angle: refused, with the ways out: {p.stderr.strip()[-300:]}")
+            if encoder:
+                told, seen = [], []
+                for flags in ((), SHARP):
+                    p, out = with_room(between, *flags, sink="hardware")
+                    told.append(json.loads(p.stdout)["encode"]["blur_refused"] if p.returncode == 0 else p.stderr[-300:])
+                    seen.append([c["key"] for c in json.loads(Path(f"{out}.json").read_text())["chunks"]] if p.returncode == 0 else p.stderr)
+                hold("a blurred frame needs" in (told[0] or "") and told[1] is None and seen[0] == seen[1],
+                     f"the same of the hardware sink, whose film is planned while it is drawn: {told}")
         _, _, flat = finished("shapes", *SHARP)
         hold(np.array_equal(finished("shapes")[2], flat), "and one of shapes none")
         (scratch / "mixed.film.json").write_text(json.dumps({"format": "palladion.film/2", "rate": [60, 1], "music": [], "passages": [], "shots": [

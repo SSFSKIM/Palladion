@@ -177,6 +177,11 @@ class LoopRequest {
   // A stream's window in the engine: this machine's, and fewer frames where they are blurred. Each of those
   // holds about a gigabyte at 1080p: more at once keep the GPU no busier, and wait for memory that the driver has to make.
   std::uint32_t window() const;
+  // Of how many pictures one is made that is blurred by separate ones: 1 where it is sharp, or blurred from two views.
+  std::uint32_t steps() const;
+  // What would take less than such a picture, which needs so many bytes and has no room: a size and a number of steps, as far as
+  // that can be told from here. A clause, or nothing.
+  std::string less(std::uint64_t needs) const;
   // `of`, a source of frames with the first so many of their sums, as the source of them made part by part (source/sums.h). `has`: by
   // frame, whether it has 3D.
   std::shared_ptr<render::source::SumsSource> in_parts(const Making&, std::function<std::shared_ptr<render::loop::JobSource>(std::uint32_t sums)> of,

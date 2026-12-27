@@ -165,6 +165,7 @@ class LoopChunks final : public ChunkPath {
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = by_.device;
     m_.blur = by_.blur;
+    if (by_.how.only_3d && by_.steps() > 1) m_.unasked = by_.steps();
     by_.warm();  // a plan's, beside the frames' keys
 #ifdef PLD_LOOP_ENCODER
     std::string later;  // a draw asks again, and says why there is none
@@ -212,11 +213,14 @@ class LoopChunks final : public ChunkPath {
         return out;
       } catch (const LoopRefusal& e) {
         ended();
-        if (errors()) by_.refuse(e);  // something did fail
+        if (errors()) refused_for_good(e);  // something did fail
         bool freed = false;
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
         if (!freed) {
-          LoopRefusal said(by_.in_job(e), e.package, e.of_bits);
+          if (m_.unasked && !e.of_bits) sharp_instead(e, e.needs);
+          std::string why = by_.in_job(e);
+          if (e.needs && by_.steps() > 1) why += "; " + (by_.less(e.needs).empty() ? "" : by_.less(e.needs) + ", ") + "--shutter-steps 1 draws it sharp";
+          LoopRefusal said(why, e.package, e.of_bits);
           said.file = e.file;
           tell_refused(said);
           throw said;
@@ -230,8 +234,35 @@ class LoopChunks final : public ChunkPath {
         refused_->take();  // they are drawn again
       } catch (const std::runtime_error& e) {
         ended();
-        by_.refuse(e);
+        refused_for_good(e);
       }
+  }
+
+  [[noreturn]] void refused_for_good(const std::runtime_error& e) const {
+    try {
+      by_.refuse(e);
+    } catch (const JobError& said) {
+      if (m_.unasked) sharp_instead(said, 0);
+      throw;
+    }
+  }
+  // A blur that nobody asked for fails no video: whatever ended it, it is asked for again without, whole. `needs`: as LoopRefusal has it.
+  [[noreturn]] void sharp_instead(const std::runtime_error& e, std::uint64_t needs) const {
+    std::string why = by_.in_job(e);
+    if (needs) {
+      const auto room = [](std::uint64_t bytes) {
+        char said[32];
+        const double mb = double(bytes) / (1u << 20);
+        std::snprintf(said, sizeof said, mb < 1000 ? "%.0f MB" : "%.1f GB", mb < 1000 ? mb : mb / 1024);
+        return std::string(said);
+      };
+      const std::string less = by_.less(needs);
+      why = "a blurred frame needs " + room(needs) + ", and frames have " + room(g_.device->frameBudget().limit()) + " here" + (less.empty() ? "" : "; " + less);
+    }
+    LoopRefusal said(why);
+    said.of_blur = true;
+    tell_refused(said);
+    throw said;
   }
 
   template <class To>  // ChunkCounts, LoopRefusal
@@ -345,6 +376,7 @@ class LoopChunks final : public ChunkPath {
         const std::optional<std::uint32_t> at = run.engine.failedAt(id);
         const std::size_t shot = at ? source->shot_at(*at) : 0;
         LoopRefusal said(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
+        said.needs = e.needs;
         if (at) said.file = files.at(*at);
         throw said;
       }

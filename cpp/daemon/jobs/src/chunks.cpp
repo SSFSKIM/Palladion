@@ -83,6 +83,13 @@ void require_drawable(const ChunkAsk& a, bool by_loop) {
   }
 }
 
+// Of how many pictures the frames are made that a request's video has blurred, by separate ones and unasked: 0 where none is.
+std::uint8_t blur_steps(const ChunkMaker& maker, std::span<const ChunkPackage> packages) {
+  return std::ranges::any_of(packages, [](const ChunkPackage& p) { return p.facts.draws_3d || p.facts.in_world; }) ? std::uint8_t(maker.unasked) : 0;
+}
+
+std::string drawn_sharp(const std::string& why) { return "the whole video is drawn sharp: " + why; }
+
 // Into the log, one line for each video: a run over many scenes counts them.
 void tell_refusal(const std::string& why) {
   std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this video: %s\n", why.c_str());
@@ -293,6 +300,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   b.add_width(format.width);
   b.add_height(format.height);
   b.add_bits(std::uint8_t(drawn.bits));
+  b.add_blur_steps(blur_steps(maker, packages));
   b.add_rate_num(format.rate.num);
   b.add_rate_den(format.rate.den);
   b.add_device(dev);
@@ -465,7 +473,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
         if (const std::string key = name(keys.subspan(std::size_t(c.first), std::size_t(c.count))); !shelf.kept || !shelf.kept->find(key))
           left += c.count;
     }
-    return short_reply(true, [&](auto& b) { b.add_frames_left(std::uint64_t(left)); });
+    return short_reply(true, [&](auto& b) { b.add_frames_left(std::uint64_t(left)), b.add_blur_steps(blur_steps(maker, *packages)); });
   }
 
   if (std::error_code ec; fs::create_directory(out, ec), ec) throw JobError("chunk_encode: cannot create " + out.string() + ": " + ec.message());
@@ -491,6 +499,11 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   try {
     counts = path.draw_planned(files, d);
   } catch (const LoopRefusal& e) {
+    if (e.of_blur) {
+      d.add(ir::code("DRAWN_SHARP"), drawn_sharp(e.what()));
+      const auto why = fbb.CreateString(e.what());
+      return short_reply(true, [&](auto& b) { b.add_refused(why), b.add_refused_blur(true); });
+    }
     // Every part's plan is asked for next, and then the loop again, which refuses it by name and says whose frames it is about.
     const bool shorter = e.of_bits && drawn.may_shorten;
     if (!shorter && !drawn.may_refuse) throw;
@@ -543,6 +556,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
     b.add_bitstream_bytes(counts.bitstream_bytes);
     b.add_frame_bytes_read_on_cpu(counts.frame_bytes_read_on_cpu);
     b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
+    b.add_blur_steps(blur_steps(maker, *packages));
     b.add_backend_errors(path.errors());
     b.add_store_error(se);
     b.add_processor_frames(counts.processor_frames);
@@ -603,7 +617,8 @@ JobReply chunk_encode_job(const JobRequest& q) {
         done.push_back(W::CreateChunkDoneDirect(fbb, c.key.c_str(), false, &c.sources));
         frames += c.sources.size(), rendered += std::uint64_t(std::ranges::count(c.sources, W::ChunkFrameSource::Rendered));
       }
-    d.add(bits ? ir::code("TEN_BITS_REFUSED") : ir::code("FRAME_LOOP_REFUSED"), why);
+    const bool blur = e && e->of_blur;
+    d.add(blur ? ir::code("DRAWN_SHARP") : bits ? ir::code("TEN_BITS_REFUSED") : ir::code("FRAME_LOOP_REFUSED"), blur ? drawn_sharp(why) : why);
     const auto oc = outcome(fbb, false, d);
     const auto dv = fbb.CreateVector(done);
     const auto text = fbb.CreateString(why);
@@ -618,6 +633,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     b.add_refused(text);
     if (e) b.add_processor_frames(e->processor_frames), b.add_processor_draws(e->processor_draws), b.add_processor_why(pw);
     b.add_refused_bits(bits);
+    b.add_refused_blur(blur);
     b.add_refused_package(package);
     b.add_refused_chunk(key);
     b.add_job_seconds(seconds_since(start));
@@ -688,6 +704,10 @@ JobReply chunk_encode_job(const JobRequest& q) {
                            .make_room = [&] { return makes_room(q, start); }},
                           d);
     } catch (const LoopRefusal& e) {
+      if (e.of_blur) {
+        keep_sources();
+        return refused(e.what(), e.package, false, {}, &e);
+      }
       if (e.of_bits && drawn.may_shorten) {
         std::fprintf(stderr, "palladiond: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", e.what());
         return refused(e.what(), e.package, true, {}, &e);
