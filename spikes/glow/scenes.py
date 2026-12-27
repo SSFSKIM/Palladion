@@ -843,4 +843,39 @@ class Near:
     def look(self, t, W, H): return camera((.66, -.62, 1.22), (.1, -.04, 1.17), 40, W, H)
 
 
-SCENES = {c.name: c for c in (Hollow, Stream, Screen, Neon, Fire, Cracks, Swarm, Near)}
+# ---- three neon tubes before a white wall, pink below and blue above, and a dark ball beside them
+class Tubes:
+    name, times, dt, exposure, wide = "tubes", [0.0], 1 / 24, 1.0, 30
+    at, high, thick = np.array([[.7, 1.2, .55], [1.5, 1.2, .55], [2.3, 1.2, .55]]), 2.6, .07
+
+    def rest(self):
+        b = Build()
+        b.box((-4.3, 1.5, -1), (4.7, 1.7, 4), (.88, .88, .86))
+        b.box((-4.5, -4.2, -1.2), (4.5, 1.8, -1), (.68, .68, .66))
+        a, h = np.linspace(0, 2 * np.pi, 97)[:-1], np.linspace(-np.pi / 2, np.pi / 2, 49)
+        c = np.cos(h)[:, None]
+        b.grid(np.array([-1.7, .45, -.2]) + .8 * np.stack([c * np.cos(a), c * np.sin(a), np.repeat(np.sin(h)[:, None], 96, 1)], -1), (.011, .008, .007), (False, True))
+        return b.arrays()
+
+    def body(self, t):
+        z, a, out, light = np.linspace(-.5, .5, 81), np.linspace(0, 2 * np.pi, 49)[:-1], [], []
+        ring = lambda r, h: np.stack([r * np.cos(a), r * np.sin(a), np.broadcast_to(h, a.shape)], -1)
+        for at in self.at:
+            side = np.stack([ring(self.thick, h * self.high) for h in z])
+            for p, way in ((side, (1, 1, 0)), (np.stack([ring(1e-4, -self.high / 2), side[0]]), (0, 0, 1)), (np.stack([side[-1], ring(1e-4, self.high / 2)]), (0, 0, 1))):
+                v, n, tr = grid(p, (False, True))
+                f = v[tr]
+                m = f.mean(1)
+                back = np.sum(np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]) * m * way, 1) < 0
+                f[back] = f[back][:, ::-1]
+                s = np.clip((m[:, 2] / self.high + .35) / .7, 0, 1)[:, None]
+                s = s * s * (3 - 2 * s)
+                out.append(f + at), light.append(9 * ((1 - s) * [1, .028, .352] + s * [.021, .578, 1]))
+        return np.concatenate(out).reshape(-1, 9).astype(np.float32), np.concatenate(light).astype(np.float32)
+
+    def look(self, t, W, H):
+        a, e, to = np.radians(-96), np.radians(12), np.array([.2, .6, .35])
+        return camera(to + 8.2 * np.array([np.cos(e) * np.cos(a), np.cos(e) * np.sin(a), np.sin(e)]), to, self.wide, W, H)
+
+
+SCENES = {c.name: c for c in (Hollow, Stream, Screen, Neon, Fire, Cracks, Swarm, Near, Tubes)}

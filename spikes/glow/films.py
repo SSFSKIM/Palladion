@@ -2,8 +2,9 @@
 
     films.py SCENE TIME [--dark] [--frames N] [the runner's flags]
 
---frames N: of the neon sign alone, whose car drives on: so many frames of 30 a second from TIME, the car and the sign as one group that
-moves and all else at rest.
+--frames N, so many of 30 a second from TIME: of the neon sign, whose car drives on, the car and the sign as one group that moves and all
+else at rest; and of the screen, whose picture runs on, all else at rest.
+--stir: what shines drifts by 3 cm a second, and the camera by 10, so that nothing of a frame can be taken from the one before: for times.
 --dark: every paint a twentieth as light and the exposure twenty times as long. Then what the scene sends on of the light is below
 1 % of what the glow sends it, and `--light all`, which follows every way to its end, is the exact form of the first arrival alone.
 Without it the scene has a measured fill as well. The fire is left out: it is a density and no surface.
@@ -21,7 +22,7 @@ import palladion  # noqa: E402
 from palladion import Mobject, Scene, Wait  # noqa: E402
 from palladion.core import Camera, Group, Light, Surface  # noqa: E402
 from palladion.core.nodes import ImagePaint, PaintUse, SurfaceMap  # noqa: E402
-from palladion.expr import time  # noqa: E402
+from palladion.expr import floor, time  # noqa: E402
 import scenes  # noqa: E402
 
 LEVELS = 40
@@ -66,7 +67,7 @@ def surfaces(mesh, dark):
     return out
 
 
-def shining(s, t):
+def shining(s, t, frames=1):
     f, light = s.body(t)
     f = np.float64(f).reshape(-1, 3, 3)
     # Nothing is left of a triangle without an area.
@@ -77,12 +78,14 @@ def shining(s, t):
         at, x, u, z = s.place(t)
         w, h = 640, 360
         a, b = np.meshgrid((np.arange(w) + .5) / w, 1 - (np.arange(h) + .5) / h)
-        c = s.film(a.ravel(), b.ravel(), t).reshape(h, w, 3)
+        c = np.concatenate([s.film(a.ravel(), b.ravel(), t + k / 30).reshape(h, w, 3) for k in range(frames)])
         most = c.max()
         e = c / most
         e = np.where(e > .0031308, 1.055 * np.maximum(e, 1e-9) ** (1 / 2.4) - .055, 12.92 * e)
-        paint = ImagePaint(np.dstack([np.uint8(np.round(e * 255)), np.full((h, w), 255, np.uint8)]), key="film")
-        uv = np.stack([.5 - (f - at) @ u / s.w, .5 + (f - at) @ z / s.h], -1)
+        paint = ImagePaint(np.dstack([np.uint8(np.round(e * 255)), np.full((h * frames, w), 255, np.uint8)]), key="film")
+        if frames > 1:  # one below another, and the strip runs up by one a frame
+            paint.translation = (0, floor(time() * 30 + .5) / frames, 0)
+        uv = np.stack([.5 - (f - at) @ u / s.w, 1 - (.5 - (f - at) @ z / s.h) / frames], -1)
         q = Surface(None, paint, positions=f.reshape(-1, 3), indices=np.arange(len(f) * 3).reshape(-1, 3), uvs=uv.reshape(-1, 2), key="screen")
         q.maps = (SurfaceMap("emission", PaintUse(paint)),)
         q.emission = (most,) * 3
@@ -122,10 +125,14 @@ def driving(s, t, frames, dark):
     return [*out, group]
 
 
-def film(name, t, dark, frames=1):
+def film(name, t, dark, frames=1, stir=False):
     s = scenes.SCENES[name]()
     scene = Scene(fps=30, background="#000000", default_lights=False)
-    nodes = [*(driving(s, t, frames, dark) if frames > 1 else [*resting(s, t, dark), *shining(s, t)]), eye(s.look(t, 1920, 1080), s.exposure * (20 if dark else 1))]
+    nodes = [*(driving(s, t, frames, dark) if frames > 1 and s.name == "neon" else [*resting(s, t, dark), *shining(s, t, frames)]), eye(s.look(t, 1920, 1080), s.exposure * (20 if dark else 1))]
+    if stir:
+        glow, at = Group(*[n for n in nodes if n.key.startswith("glow") or n.key == "screen"], key="stirred"), nodes[-1].translation
+        nodes = [n for n in nodes[:-1] if not (n.key.startswith("glow") or n.key == "screen")] + [glow, nodes[-1]]
+        glow.translation, nodes[-1].translation = (.03 * time(), 0, 0), (at[0] + .1 * time(), at[1], at[2])
     if not dark:
         nodes.append(Light(kind="fill", key="fill"))
         if getattr(s, "sky", 0):
@@ -143,5 +150,6 @@ if __name__ == "__main__":
         k = rest.index("--frames")
         frames = int(rest[k + 1])
         del rest[k:k + 2]
-    sys.argv = [sys.argv[0], *rest]
-    palladion.run(film(name, t, dark, frames))
+    stir = "--stir" in rest
+    sys.argv = [sys.argv[0], *(a for a in rest if a != "--stir")]
+    palladion.run(film(name, t, dark, frames, stir))
