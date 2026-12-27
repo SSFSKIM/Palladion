@@ -4,7 +4,7 @@ import sys, os, time, numpy as np, torch, torch.nn.functional as F
 from shots import *
 from PIL import Image
 torch.set_grad_enabled(False); D = "cuda"; import faulthandler; faulthandler.dump_traceback_later(70, repeat=True)
-which, *more = sys.argv[1:]; opt = dict(a.split("=") for a in more if "=" in a); shot = "girl" if which.startswith("girl") else "wipe"; box = dict(wipe=(0, 1024), girl=(640, 1536))[shot]; W, H = box[1] - box[0], 864
+which, *more = sys.argv[1:]; opt = dict(a.split("=") for a in more if "=" in a); shot = which.split("_")[0]; box = dict(wipe=(0, 1024), girl=(640, 1536))[shot[:4]]; W, H = box[1] - box[0], 864
 Y, X = torch.meshgrid(torch.arange(H, device=D) + .5, torch.arange(W, device=D) + .5, indexing="ij"); G = torch.stack([X, Y]).float()
 read = lambda p, crop=False: torch.from_numpy(np.asarray(Image.open(p).convert("RGB"))[:, slice(*box) if crop else slice(None)].copy()).to(D).permute(2, 0, 1).float() / 255
 def at(f, p, mode="bilinear"): return F.grid_sample(f[None], torch.stack([p[0] / W * 2 - 1, p[1] / H * 2 - 1], -1)[None], mode=mode, padding_mode="border", align_corners=False)[0]
@@ -97,6 +97,7 @@ def save(r, o, f, p):
 t0 = time.time(); shots, run, widest = [], [], 0
 for f in fs:  # the guide at the film's own frames
     i, k = gone(f / 60); (_, p), (_, q) = b[i], b[i + 1]
+    if f"{p}__{q}" in opt.get("hold", "").split(","): p = q = p if k < gapof(p, q)[1][-1] / 2 else q  # nobody knows the way here: the drawings themselves, one and then the other
     if p == q or k < .02: g, tau = painting(p), 0.0
     else:
         G_, L = gapof(p, q); tau = k / L[-1]; j = min(int(np.searchsorted(L, k, side="right")) - 1, len(G_) - 2); u = (k - L[j]) / (L[j + 1] - L[j]); widest = max(widest, (L[j + 1] - L[j])); g = G_[j] if u < .04 else G_[j + 1] if u > .96 else mid(G_[j], G_[j + 1], float(u))

@@ -23,31 +23,32 @@ Way 4 is the one to build.
 
 - **Near steps** (the strokes, a turning head, cloth that stirs, water): plain interpolation as the guide. It is free, quick and stays with what is painted.
 - **A limb across the body, a body that goes down, anything that is uncovered**: the video model as the guide.
-- **Legs that pass each other**: neither is good yet. The paintings stand half a stride apart, and the two legs look alike. The interpolator breaks the swinging foot for two or three frames; the model shows a third leg for about ten, and told in words how two legs take turns it made her hop. The girl's film uses the interpolator there, the smaller fault. One more painting in such a gap should cure it; that has not been tried.
-- **How the build can tell.** The interpolator lays the two moved paintings over each other; the share of the figure where it takes some of both while the two show unlike paint is the doubt of a step. With the line drawn at 0.11 it found by itself every step where an arm or the whole body was lost (0.15 to 0.32), at the price of one harmless one (the apron's folds, 0.23). It does not see a small swinging foot (0.07 to 0.10, as much as steps that are good), so the author still looks, and can name the guide for a gap. Two measures tried first did not separate the steps at all: how sure the match is, and whether each painting's paint can be found again half way.
+- **Legs that pass each other**: neither is good. The paintings stand half a stride apart, and the two legs look alike. The interpolator breaks the swinging foot for some six frames; the model shows a third leg for about ten, and told in words how two legs take turns it made her hop. **Three drawings more** (the foot just lifted, the legs side by side, the foot about to come down; an image model from the two neighbours, $0.05 each) leave about two frames with a soft foot. Two of the new gaps, two frames long each, are held instead of filled. `girl-with-three-drawings-more.mp4` and `girl-full-after-three-more.mp4`.
+- **How the build can tell.** The interpolator lays the two moved paintings over each other; the share of the figure where it takes some of both while the two show unlike paint is the doubt of a step. With the line drawn at 0.11 it found by itself every step where an arm or the whole body was lost (0.15 to 0.32), at the price of one harmless one (the apron's folds, 0.23). It does not see a small swinging foot (0.07 to 0.10, as much as steps that are good), so the author still looks, and can name the guide for a gap. Three others did not separate the steps at all: how sure the match is, whether each painting's paint can be found again half way, and whether one thing stands in two places (`check.py`: 0.000 to 0.003 for the third leg).
 - **From the key paintings alone**, without the painted in-betweens, the smith is right and the girl is not (she kicks, and lifts her hands out again). The painted in-betweens keep the model on the author's way; where the build is in doubt it can say between which two paintings one more would help.
+
+## An eye on every step
+
+`ask.py` shows a vision model eight moments of a gap and asks what is wrong. 58 gaps, two passes with Claude Sonnet 5.6, one cent a gap: all 13 that I hold for wrong were named both times (three with a third leg, two with a leg or foot no body has, eight with a limb half clear or melted), and two or three more, among them a hand that was there. Claude Haiku 5.5 at a fifteenth of the price missed the longest third leg. Two figures of one film, and the judge of what is wrong was I.
+
+## The way without finished pictures
+
+`way.py` cuts each painting into pieces that move alike, lays them on nets, gives every place the moment when it is handed over, and carries what neither painting shows as patches. Six gaps: 22 to 65 KB for the nets, edges and moments, 21 to 204 KB for the patches. Frames made so look like way 4's, but with thin ragged bits at the edge of a sleeve and faint cracks on the wall at four times the size, and in the two hardest gaps 3.4 and 5.9 % of the picture is still the guide's. The design that follows from it: [the way between two pictures](../../specs/2026-12-28-c2-between-pictures-design.md).
+
+On an L4, the whole 2D node, the least of 80 with other jobs beside it (`nets.py`, two paintings over the frame, one half clear over the other):
+
+| | 1080p | 4K |
+|---|---|---|
+| Two pictures | .18 ms | .68 ms |
+| Each on one net | .57 ms | 2.24 ms |
+| Each in 12 pieces with nets | .68 ms | 2.42 ms |
 
 ## Time
 
 The film's paintings stand for half a second and change within a tenth. A figure that goes on moving at those moments still darts from pose to pose, however good the frames between. When each move is given a part of the standing before and after it (up to 0.26 s before, 0.14 s after), neighbouring frames lie closer together and the arm no longer crosses in four of them. So the timing of the moves is the author's as much as the paintings are, and the default has to be the one for continuous motion.
 
-## What to build
+## Cost
 
-**The primitive: a row of paintings with a way between each two.** For every gap the package holds, at steps along the way, small fields that say where each place of the picture lies in the one painting and in the other, how much each of them counts, and a patch of paint for what neither shows. The renderer samples the two paintings through these fields at any time, shutter step and size. A frame stays a pure function of package, time and settings; nothing learned runs at render time. How much room the fields take in a package has not been measured.
+On the L40S. Match and paint: about 0.6 s a frame of film, once, 6 to 8 GB of the card. The video model: 131 s for nine gaps, 6 GB of the card with its weights read in from main memory (22 GB of it), 24 GB of the card without. The eye and six tries of the three drawings cost $1.60 together; no paid video model was used.
 
-- **The author** gives the paintings and the moments, as now. The default is continuous. `beat=12` (or 8) holds the drawings as the film does today, and a single gap can be told which guide to take, or be held.
-- **The build** works the ways out once per pair of paintings and keeps them in the blob store by the paintings' content, so a change of timing costs nothing. It reports the steps it is in doubt of, with a picture of the worst moment.
-- **The guide** is the interpolator by default, on the build machine. The video model comes through the materializer, either the open one on a machine of ours or a paid one, and only for the gaps that need it.
-
-**What else it opens** (none of it tried yet). Creatures, cloth, flames, smoke and water that exist as paintings; faces between painted expressions; a turnaround into a turning figure; storyboards into an animatic; a place in two lights or two seasons; a figure drawn on twos in a scene whose camera moves at 60, which now can also blur by the shutter, since the fields are its motion. A rig with parts and this can stand in one shot; where a rig exists it stays the better way for long acting, since a row of paintings has only the poses that were painted.
-
-**Where it caps what a film can show.**
-- Each figure moves only along the row it was painted in. It isn't directable the way a rig is.
-- The model's picture is about 1024 pixels wide, and what neither painting shows comes at that sharpness.
-- Very fast hands (across the picture in four frames) are soft. A shutter would blur those frames anyway, and moves with more time have fewer of them.
-- Light that is painted into the figure moves with it. The light of the scene goes over it as over any painting.
-- Where the model has no idea of the anatomy, a painting must be added.
-
-**Cost, measured on the L40S.** Match and paint: about 0.6 s a frame of film, once, 6 to 8 GB of the card. The video model: 131 s for nine gaps, 6 GB of the card with its weights read in from main memory (22 GB of it), 24 GB of the card without. Nothing was spent on paid models.
-
-**The trial's scripts**, in the order in which they run: `prep.py` puts the paintings in the room as the film does, `stepped.py` makes the film as it is, `vfi.py` way 1, `roma.py` and `carry2.py` way 2, `ltx.py` way 3, `matte.py` cuts the figures out, `pick.py` measures the doubt of each gap and chooses its guide (0.11), `film.py` makes way 4, `films.sh` the films side by side. The weights and the guides stay on the L40S in `~/.local/share/c2-between/`, whose `setup.sh` sets a new machine up in a few minutes.
+**The trial's scripts**, in the order in which they run: `prep.py` puts the paintings in the room as the film does, `stepped.py` makes the film as it is, `vfi.py` way 1, `roma.py` and `carry2.py` way 2, `ltx.py` way 3, `matte.py` cuts the figures out, `pick.py` measures the doubt of each gap and chooses its guide (0.11), `film.py` makes way 4, `films.sh` the films side by side; `drawn.py` puts a drawing made later into the room, `strips.py` and `ask.py` are the eye, `way.py` and `nets.py` the two trials for the design. The guides, paintings and scripts stay on the L40S in `~/.local/share/c2-between/` (3 GB); its `setup.sh` sets a new machine up in a few minutes and says where the video model is to be had again.
