@@ -902,8 +902,9 @@ class Scene:
 
     def creature(self, asset_id: str, words: str | None = None, **more):
         """Asks for an animal, or a being of fancy, by what it is: `scene.creature("heron", "a grey heron", body="bird",
-        height=.95)`, which acts as `P.Figure(heron)`. `body`: "four-legged", "bird", "upright", "fish" or "snake", which its
-        stand-in acts with before it is there. `wings=2`: what opens its wings and flies, a bird, a bat or a dragon alike. The other arguments are `thing`'s."""
+        height=.95)`, which acts as `P.Figure(heron)`. `body`: "four-legged", "bird" (long neck and legs), "songbird" (short
+        ones: a sparrow, an owl, a bat), "upright", "fish" or "snake", which its stand-in acts with before it is there. `wings=2`:
+        what opens its wings and flies, a bird, a bat or a dragon alike. The other arguments are `thing`'s."""
         from palladion.assets import Asset
 
         return Asset(self, "creature", asset_id, words, **more)

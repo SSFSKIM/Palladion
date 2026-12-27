@@ -102,6 +102,7 @@ def card(body: str, bones: Bones, spots: Mapping[str, Sequence[float]], wings: M
     """The card of a creature. ``spots``: places of its skin by name: ``left eye`` and ``right eye``, those of ``PLACES``, ``left ear's end``, and
     ``ground``, a point as high as what it stands on.
     A word that this kind of body has is there even where nothing of it shows, as of one without ears: an act that says it plays on."""
+    body = "bird" if body == "songbird" else body  # another build with the same words
     at = lambda b: bones[b][1]  # noqa: E731
     put = lambda b, p: [b, *(_short(v) for v in p)]  # noqa: E731
     spine, neck, snout, tail = (row(bones, n) for n in ("spine", "neck", "snout", "tail"))

@@ -86,7 +86,7 @@ def make(job: Job) -> dict:
             "tools": {**thing.tools(), **found, "bones": said + (f", weights of {lost} points taken from bones that are elsewhere" if lost else "")}}
 
 
-def _stood(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any], body: str, has: int) -> dict[str, str]:
+def _stood(g: Glb, form: Mapping[str, Any], ask: Mapping[str, Any], body: str, has: int = 0) -> dict[str, str]:
     """``thing.placed``, but which way it looks its bones say, where they can: a head that is turned makes a mesh alike on no side."""
     if has and ask["level"] == "rest":
         ask = {**ask, "level": "feet"}

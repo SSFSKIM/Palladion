@@ -44,11 +44,11 @@ STYLE = {
 }
 ASPECT = {"person": [7, 12], "creature": [5, 4], "wings": [4, 3], "thing": [5, 4]}
 #: How wide, deep and high each kind of body is, until somebody says.
-BODIES = {"four-legged": (.35, 1.4, 1.0), "bird": (.4, .8, 1.0), "upright": (.6, .4, 1.0), "fish": (.25, 1.0, .4), "snake": (.15, 1.0, .1)}
+BODIES = {"four-legged": (.35, 1.4, 1.0), "bird": (.4, .8, 1.0), "songbird": (.5, 1.2, 1.0), "upright": (.6, .4, 1.0), "fish": (.25, 1.0, .4), "snake": (.15, 1.0, .1)}
 
 
 #: The same of those with wings, open, from tip to tip.
-WINGED = {"bird": (1.9, .8, 1.0), "four-legged": (2.6, 1.4, 1.0)}
+WINGED = {"bird": (1.9, .8, 1.0), "songbird": (1.8, 1.2, 1.0), "four-legged": (2.6, 1.4, 1.0)}
 
 
 def room(kind: str, body: str | None, wings: int = 0) -> tuple:
@@ -143,7 +143,8 @@ def steps(kind: str, rid: str, *, words, body, wings, style, front, references, 
         mesh = step("skeleton", {"kind": "skeleton", "spec": {"provider": "open", "model": "skintokens", "body": rigged, **({"fingers": True} if rigged == "person" else {})},
                                  "conditioning": [{"role": "mesh", "source": mesh}]}, approve="on-delivery")
     recipe = {"creature": "figure"}.get(kind, kind)
-    parameters = {**stands, "body": body, **({"wings": wings} if wings else {})} if kind == "creature" else stands
+    # To its recipe a bird is a bird: only the stand-in is told one by its build.
+    parameters = {**stands, "body": "bird" if body == "songbird" else body, **({"wings": wings} if wings else {})} if kind == "creature" else stands
     out.append({"id": rid, "kind": "made", "recipe": {"name": recipe, "version": DEFAULT[recipe].version, "parameters": parameters},
                 "form": form, "inputs": [{"role": "mesh", "source": mesh}, *more], "asked": asked("")})
     return out

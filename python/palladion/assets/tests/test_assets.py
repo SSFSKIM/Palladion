@@ -88,7 +88,8 @@ def test_wings_are_asked_for_by_their_number_and_drawn_open(scene):
     picture, *_, thing = [s.request for s in (*dragon.steps, dragon)]
     assert thing["recipe"]["parameters"]["wings"] == thing["form"]["wings"] == 2 and dragon.size[0] > 2 * dragon.size[2]
     assert "wing" in picture["spec"]["prompt"] and picture["spec"]["prompt"] != scene.creature("bear", "a bear", body="four-legged", height=2).steps[0].request["spec"]["prompt"]
-    assert "wings" not in scene.creature("owl", "an owl", body="bird", height=.3).form
+    owl = scene.creature("owl", "an owl", body="songbird", height=.3)
+    assert "wings" not in owl.form and owl.form["card"] == "songbird" and owl.request["recipe"]["parameters"]["body"] == "bird"  # a build of the stand-in alone
     young = scene.creature("young", "small and grey", based_on=dragon, height=1)
     assert young.form["wings"] == 2
     for body, wings in ("fish", 2), ("bird", 6):
