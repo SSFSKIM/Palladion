@@ -15,6 +15,7 @@
 #include "palladion/eval/opened_package.h"
 #include "palladion/eval/outline_capture.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/watch.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
@@ -141,7 +142,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
                    count(baked->outlines()) || count(baked->trails()) || count(baked->color_ranges()) || count(baked->given()) ||
-                   count(baked->shaders()) || baked->shader_build() || baked->sent_light()))) {
+                   count(baked->shaders()) || baked->shader_build() || baked->sent_light() || baked->jumps()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -661,33 +662,49 @@ struct Measured {
   bool wanted(const schema::ScenePackage& package) const { return answers ? eval::may_want_sent_light(package) : eval::wants_sent_light(package); }
 };
 
-/// What the surfaces send on of the scene's light (sent_light.h), on the package with every bake and shader: writes `baked.sent_light`.
-bool sent_light(PackageBuild& build, Diagnostics& diagnostics, const Measured& how) {
-  if (!how.wanted(build.view())) {
-    if (const auto i = eval::glow_that_lights_nothing(build.view())) {
-      const schema::Node& n = *build.view().composition()->nodes()->Get(*i);
-      Diagnostic& diag = diagnostics.add(code("GLOW_LIGHTS_NOTHING"), "node " + std::to_string(*i) + (n.key() && n.key()->size() ? " \"" + n.key()->str() + "\"" : "") +
-                                                                          " shines, and lights nothing round it, as none of the scene's lights throws shadows");
-      diag.node_id = n.id();
-      if (const auto* p = n.provenance()) {
-        if (p->file()) diag.file = p->file()->str();
-        diag.line = p->line();
-      }
-    }
-    return true;
+/// Says GLOW_LIGHTS_NOTHING of a scene where something shines and no light asks for what surfaces send on.
+void glows(PackageBuild& build, Diagnostics& diagnostics) {
+  if (eval::wants_sent_light(build.view())) return;
+  const auto i = eval::glow_that_lights_nothing(build.view());
+  if (!i) return;
+  const schema::Node& n = *build.view().composition()->nodes()->Get(*i);
+  Diagnostic& diag = diagnostics.add(code("GLOW_LIGHTS_NOTHING"), "node " + std::to_string(*i) + (n.key() && n.key()->size() ? " \"" + n.key()->str() + "\"" : "") +
+                                                                      " shines, and lights nothing round it, as none of the scene's lights throws shadows");
+  diag.node_id = n.id();
+  if (const auto* p = n.provenance()) {
+    if (p->file()) diag.file = p->file()->str();
+    diag.line = p->line();
   }
+}
+
+/// Whether a scene has a Camera and Surfaces.
+bool in_3d(const schema::ScenePackage& package) {
+  bool camera = false, surface = false;
+  if (const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr)
+    for (const schema::Node* n : *nodes) camera = camera || n->kind_type() == schema::NodeKind::Camera, surface = surface || n->kind_type() == schema::NodeKind::Surface;
+  return camera && surface;
+}
+
+/// How a 3D scene goes from frame to frame (watch.h), on the package with every other bake and its shaders: writes `baked.jumps`. And what its surfaces
+/// send on of its light (sent_light.h): writes `baked.sent_light`.
+bool frames_and_light(PackageBuild& build, Diagnostics& diagnostics, const Measured& how) {
+  const bool measured = how.wanted(build.view());
+  if (!measured && !in_3d(build.view())) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = how.kept, .threads = how.threads, .answers = how.answers, .blobs = how.blobs});
+  const eval::SceneWatch watch = eval::watch_scene(*package, how.threads, how.answers);
+  if (!watch.jumps.empty()) baked(build).jumps = watch.jumps;
+  if (!measured) return true;
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = how.kept, .threads = how.threads, .answers = how.answers, .watch = &watch, .blobs = how.blobs});
   if (!sent) return false;
   if (sent->places.empty()) return true;
   auto out = std::make_unique<schema::SentLightT>();
   for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
   out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
-  for (const auto& r : sent->rests) out->rests.insert(out->rests.end(), r.begin(), r.end());
+  out->gone = sent->gone;
   for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
   schema::ColumnDataT numbers;
   numbers.singles.resize(3 * eval::SentLight::kNumbers * sent->numbers.size());
@@ -707,10 +724,10 @@ std::vector<std::uint32_t> giving_views(PackageBuild& build) {
   return views;
 }
 
-/// What surfaces send on in each Space, before each other camera that a view sees through, and with the values that a view gives: writes
-/// it to `baked.given`.
+/// How the scene goes from frame to frame and what surfaces send on in each Space, before each other camera that a view sees through, and
+/// with the values that a view gives: writes both to `baked.given`.
 bool given_light(PackageBuild& build, Diagnostics& diagnostics, const Measured& how) {
-  if (!how.wanted(build.view())) return true;
+  if (!in_3d(build.view())) return true;
   const std::vector<std::uint32_t> views = giving_views(build);
   std::vector<std::uint32_t> lit = eval::views_lit_apart(*build.view().composition());
   lit.insert(lit.end(), views.begin(), views.end());
@@ -719,8 +736,8 @@ bool given_light(PackageBuild& build, Diagnostics& diagnostics, const Measured& 
     const auto bytes = gives ? eval::view_scene(build.view(), i, diagnostics) : eval::whole_view_scene(build.view(), i, diagnostics);
     if (!bytes) return false;
     PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
-    baked(own).sent_light = nullptr;
-    if (!sent_light(own, diagnostics, how)) return false;
+    baked(own).sent_light = nullptr, baked(own).jumps.clear();
+    if (!frames_and_light(own, diagnostics, how)) return false;
     auto sent = std::move(baked(own).sent_light);
     if (sent) {
       const auto b = own.resource(sent->numbers->index());
@@ -729,7 +746,7 @@ bool given_light(PackageBuild& build, Diagnostics& diagnostics, const Measured& 
     auto& given = baked(build).given;
     auto of = std::ranges::find_if(given, [&](const auto& g) { return g->view == i; });
     if (of == given.end()) of = given.insert(of, std::make_unique<schema::GivenBakesT>()), (*of)->view = i;
-    (*of)->sent_light = std::move(sent);
+    (*of)->sent_light = std::move(sent), (*of)->jumps = std::move(baked(own).jumps);
   }
   return true;
 }
@@ -844,7 +861,8 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
 bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const eval::OpenSurfaceAnswers& answers, const Blobs* blobs,
                  eval::KeptSentLight* kept_light) {
   const Measured how{threads, answers, blobs, kept_light};
-  return sent_light(build, diagnostics, how) && given_light(build, diagnostics, how);
+  glows(build, diagnostics);
+  return frames_and_light(build, diagnostics, how) && given_light(build, diagnostics, how);
 }
 
 bool entity_stage(PackageBuild& build, Diagnostics& diagnostics) {

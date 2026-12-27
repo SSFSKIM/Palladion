@@ -678,7 +678,7 @@ struct Stripe : IPaintedSurface {
   }
 }
 
-TEST_F(Materials, PaintAloneCanChangeBetweenTheTwoViews) {
+TEST_F(Materials, PaintAloneCanChangeWithinTheShutter) {
   // The plate is red for the first half of the exposure and green for the second. Even behind a still
   // blue veil the changing paint counts, not just the nearest layer's motion.
   for (const bool glass : {false, true}) {
@@ -721,21 +721,24 @@ struct Glass : IPaintedSurface {
     const auto d = Describer(scene).describe(0, {.shutter = {8, 360}, .size = {kWide, kHigh}, .lit = true}, diagnostics);
     ASSERT_TRUE(d) << eval::test::messages(diagnostics);
     ASSERT_EQ(scene::scene3_steps(*d), 2u);
-    Pictures out;
-    ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = true}, out));
-    ASSERT_EQ(out.size(), 1u);
-    const auto each = out[0].size() / (kWide * kHigh);
-    ASSERT_GE(each, 3u);
-    const auto* c = out[0].data() + (kHigh / 2 * kWide + kWide / 2) * each;
-    // Linear-light red and green: 0.5 each, or 0.125 after two half-transparent layers.
-    EXPECT_NEAR(c[0], glass ? 99 : 188, 2);
-    EXPECT_NEAR(c[1], glass ? 99 : 188, 2);
-    EXPECT_NEAR(c[2], glass ? 188 : 0, 2);
-    if (glass) {
-      const auto* clear = c - 40 * each;
-      EXPECT_NEAR(clear[0], 0, 2);
-      EXPECT_NEAR(clear[1], 137, 2);
-      EXPECT_NEAR(clear[2], 0, 2);
+    for (const bool two_views : {true, false}) {  // at every step too, where nothing moves but the paint
+      SCOPED_TRACE(two_views);
+      Pictures out;
+      ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = two_views}, out));
+      ASSERT_EQ(out.size(), 1u);
+      const auto each = out[0].size() / (kWide * kHigh);
+      ASSERT_GE(each, 3u);
+      const auto* c = out[0].data() + (kHigh / 2 * kWide + kWide / 2) * each;
+      // Linear-light red and green: 0.5 each, or 0.125 after two half-transparent layers.
+      EXPECT_NEAR(c[0], glass ? 99 : 188, 2);
+      EXPECT_NEAR(c[1], glass ? 99 : 188, 2);
+      EXPECT_NEAR(c[2], glass ? 188 : 0, 2);
+      if (glass) {
+        const auto* clear = c - 40 * each;
+        EXPECT_NEAR(clear[0], 0, 2);
+        EXPECT_NEAR(clear[1], 137, 2);
+        EXPECT_NEAR(clear[2], 0, 2);
+      }
     }
   }
 }
@@ -1283,6 +1286,7 @@ struct Swarm : eval::test::Rows {
   bool rolling = false;
   bool marks = false;  // painted in brush marks, in the soft shadow of a card that stands still
   bool carved = false;  // out of a Matter, each with a metal, a polish and a light of its own
+  bool lights = true;   // and these light others
   bool beside = false;  // the floor goes along, whatever the copies do
   bool halves = false;  // red without the lamp and green with it, under a card that goes past
   bool ruled = false;   // its colour is a formula's, which goes by numbers that are infinite, -0 or none for every other row
@@ -1300,7 +1304,7 @@ struct Swarm : eval::test::Rows {
     const U n = mesh(parent);
     resources.back() = card_mesh(false, rolling);
     pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
-    if (told) pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;
+    if (told || !lights) pkg->composition->nodes[n]->kind.AsSurface()->lights_others = 0;
     return n;
   }
   /// The value of each field, by the row's columns or by the numbers of row `k`.
@@ -1506,11 +1510,23 @@ TEST_F(Materials, WhatAFormulaOfACopyGoesByIsItsRows) {
 
 TEST_F(Materials, ACopyOfWhatIsCarvedHasItsRowsPolishAndLight) {
   Pictures copies, nodes, plain;
-  Swarm of_rows, of_nodes, same;
-  of_rows.carved = of_nodes.carved = true, of_nodes.copies = false;
-  ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(1), {}, copies));
-  ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(1), {}, nodes));
-  expect_near(copies, nodes);
+  for (const bool lights : {false, true}) {
+    SCOPED_TRACE(lights ? "lights others" : "is only seen");
+    Swarm of_rows, of_nodes;
+    of_rows.carved = of_nodes.carved = true, of_rows.lights = of_nodes.lights = lights, of_nodes.copies = false;
+    ASSERT_NO_FATAL_FAILURE(draw(of_rows.open(1), {}, copies));
+    ASSERT_NO_FATAL_FAILURE(draw(of_nodes.open(1), {}, nodes));
+    if (!lights) {
+      expect_near(copies, nodes);
+      continue;
+    }
+    // What they send on is measured by rays that go to the copies by the brightest of them, and to things by each: a dark metal shows by
+    // how little the two are apart.
+    const auto [most, many] = apart(copies.at(0), nodes.at(0));
+    EXPECT_LE(most, 8);
+    EXPECT_LT(many, copies.at(0).size() / 100);
+  }
+  Swarm same;
   ASSERT_NO_FATAL_FAILURE(draw(same.open(1), {}, plain));  // neither metal nor light
   EXPECT_GT(apart(copies.at(0), plain.at(0)).second, copies.at(0).size() / 50);
 }
