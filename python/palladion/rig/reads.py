@@ -4,7 +4,9 @@ objects (`figure`, `drawn`, `acting`)."""
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
+from types import SimpleNamespace
 from typing import Mapping
 
 import numpy as np
@@ -18,11 +20,15 @@ from palladion.mobject.values import fold, point
 NONE3 = (None, None, None)
 
 
+#: Whether what is read now is read as the film begins, also what that asks of a joint in its turn (`as_it_begins`).
+_begins = contextvars.ContextVar("palladion_rig_reads_as_it_begins", default=False)
+
+
 def _script():
     """The script's account of the film so far, or None: before a play, and where its scene is gone."""
     from palladion.timeline.script_state import current
 
-    state = current()
+    state = None if _begins.get() else current()
     return None if state is None or state._scene() is None else state
 
 
@@ -93,13 +99,17 @@ def is_scene(node) -> bool:
     return _is_root(node) or isinstance(node, _View) and node.parent is not None and _is_root(node.parent)
 
 
-def as_it_begins(value, instead: Mapping | None = None) -> float:
+def as_it_begins(value, instead: Mapping | None = None, of_all: bool = False) -> float:
     """What an expression is as the film begins, or would be with other numbers `instead` of what some of its reads give, or of the
-    "time"."""
+    "time". `of_all`: also where it asks after the last play for a joint that these moved, or for a drawing by itself, of which its node alone says where it is."""
     ev = _reader()("a place", None)
-    ev.instead = instead or {}
-    with np.errstate(all="ignore"):
-        return float(ev.value(value, None))
+    ev.instead, ev.of_all = instead or {}, of_all
+    token = _begins.set(of_all or _begins.get())
+    try:
+        with np.errstate(all="ignore"):
+            return float(ev.value(value, None))
+    finally:
+        _begins.reset(token)
 
 
 @contextlib.contextmanager
@@ -144,7 +154,7 @@ def _reader():
             self.state = state
 
         instead: Mapping = {}
-        later = 0.0
+        later, of_all = 0.0, False
 
         def value(self, e, frame):
             if self.state is None and e.op in (X.Op.Time, X.SINCE):  # nothing has begun yet
@@ -172,6 +182,8 @@ def _reader():
             if (of := target.node.__dict__.get("_moves_with")) is not None and target.channel == "world":  # the hand that has a thing
                 return np.float64(of.matrix_now()[target.component])
             h = _whose(target)
+            if h is None and self.of_all and target.channel == "world":
+                h = SimpleNamespace(node=target.node)
             if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
                 return super()._read(target, frame)
             if self.state is not None:

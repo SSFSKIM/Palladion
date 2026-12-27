@@ -240,6 +240,9 @@ class Stages:
             raise ValueError(f"drawn({name!r}, turn=...): where the figure's joints are in depth follows from all its sides: say them before `add` puts its first drawings on it")
         if odd := next((n for n in places if n not in self.skeleton.rest and n not in self._marks), None):
             raise ValueError(f"drawn({name!r}): {odd!r} is no joint and no mark of the figure: {_near(odd, (*self.skeleton.rest, *self._marks))}")
+        if self._lands:
+            raise ValueError(f"drawn({name!r}, turn=...): its {next(iter(self._lands))!r} lands on things (`lands`), which are where they are seen, not where it is posed: "
+                             "a chain lands on a figure that is seen from one side")
         if self._views is None:
             self._views = Views(self.skeleton)
             self._controls.view = self._views.own

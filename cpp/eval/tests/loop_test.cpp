@@ -30,10 +30,13 @@ void expect_identical(const ReferenceExpr& loop, const ReferenceExpr& unrolled) 
   std::vector<Dual> da(3), db(3);
   std::vector<Err> ea(3), eb(3);
   std::vector<Interval> ia(3), ib(3);
+  std::vector<double> va(3);
   for (const auto& s : testing::sample_points(loop)) {
     const Point pt{loop.time, std::span<const double>(s.data(), loop.params)};
     a.bound(pt, da, ea);
     b.bound(pt, db, eb);
+    a.evaluate(pt, va);  // for its values alone, which goes another way
+    for (int k = 0; k < 3; ++k) EXPECT_EQ(bits(va[k]), bits(da[k].v)) << loop.id << " at " << s[0];
     for (int k = 0; k < 3; ++k) {
       EXPECT_EQ(bits(da[k].v), bits(db[k].v)) << loop.id << " at " << s[0];
       for (int t = 0; t < kTangents; ++t)
@@ -108,6 +111,42 @@ TEST(Loops, NestedLoopsAndStatesOfBothTypes) {
     for (int i = 0; i < 4; ++i)
       for (int j = 1; j < 5; ++j) dwant += (i + 1.0) * j * std::pow(xv, j - 1);
     EXPECT_NEAR(d[0].d[0], dwant, 1e-12 * std::max(1.0, std::fabs(dwant))) << xv;
+  }
+}
+
+TEST(Loops, ProgramsThatShareLoopsJoinedGiveEachItsOwn) {
+  // Two loops, one after the other, and one in the second's body; every program reads other results of them, in and out of order.
+  Builder b;
+  const E x = b.param(0), w = b.op(ExprOp::Sin, x * 3.0);
+  const auto one = b.loop(6, {x, w}, [&](E k, std::span<const E> s) -> std::vector<E> { return {s[1] + k * x, s[0] * 0.5 - s[1]}; });
+  const auto two = b.loop(3, {one[1], b.constant(1), b.boolean(true)}, [&](E, std::span<const E> s) -> std::vector<E> {
+    const auto in = b.loop(4, {s[1], s[0]}, [&](E j, std::span<const E> t) -> std::vector<E> { return {t[1] - j, t[0] + t[1]}; });
+    return {in[1] / 3.0, in[0] + s[0], b.op(ExprOp::And, s[2], lt(in[0], in[1]))};
+  });
+  const std::vector<std::vector<std::uint32_t>> of = {{two[1].id, one[0].id}, {two[0].id, two[2].id}, {(one[1] + two[1]).id}, {(x * 2.0).id}, {(one[0] - w).id}};
+  std::vector<Program> each;
+  for (const auto& outputs : of) each.push_back(compile(b.graph, outputs, 1));
+  std::vector<const Program*> all;
+  for (const Program& p : each) all.push_back(&p);
+  const Program joined = Program::joined(all);
+  ASSERT_EQ(joined.output_count(), 7u);
+  EXPECT_TRUE(each[0].shares_loop(each[1]) && each[4].shares_loop(each[0]) && !each[3].shares_loop(each[0]) && !each[3].shares_loop(each[3]));
+  EXPECT_TRUE(joined.reads_param(0, 1) && !joined.reads_param(1, 4));
+  for (double xv : {-1.5, 0.0, 0.7, 2.0}) {
+    const double at[1] = {xv};
+    std::vector<double> v(7);
+    std::vector<Dual> d(7);
+    joined.evaluate(Point{0, at}, v);
+    joined.evaluate(Point{0, at}, d);
+    std::size_t k = 0;
+    for (const Program& p : each) {
+      std::vector<double> own(p.output_count());
+      p.evaluate(Point{0, at}, own);
+      for (const double o : own) {
+        EXPECT_EQ(bits(v[k]), bits(o)) << k << " at " << xv;
+        EXPECT_EQ(bits(d[k++].v), bits(o)) << " at " << xv;
+      }
+    }
   }
 }
 
