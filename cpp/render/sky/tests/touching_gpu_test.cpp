@@ -253,9 +253,10 @@ TEST_F(TouchingSurfaces, CloseBefore) {
   }
 }
 
-// Added before the floor, what lies on it is behind it, whether the shutter is open for a moment or for longer.
+// Added before the floor, what lies on it is behind it, whether the shutter is open for a moment or for longer. Not so a
+// drawing while the shutter is open: there a card is asked for by a depth alone, and lies over all that it touches.
 TEST_F(TouchingSurfaces, TheOrderOfAddingSays) {
-  for (const auto& [thing, film] : {std::pair{Thing::Poster, false}, {Thing::Sheet, false}, {Thing::Drawing, false}, {Thing::OnWall, false}, {Thing::Drawing, true}, {Thing::OnWall, true}}) {
+  for (const auto& [thing, film] : {std::pair{Thing::Poster, false}, {Thing::Sheet, false}, {Thing::Drawing, false}, {Thing::OnWall, false}, {Thing::Poster, true}, {Thing::Sheet, true}}) {
     if (film && !kFilms) continue;
     const Pictures under = draw({.thing = thing, .after = false}, 0, 12, film);
     if (IsSkipped() || HasFatalFailure()) return;
