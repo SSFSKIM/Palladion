@@ -16122,12 +16122,13 @@ def CreateSentLightKey(builder, of, node):
 
 # What the scene's surfaces send on of its light, over every bounce, measured by the build from what the camera sees
 # (cpp/eval sent_light.h). A surface at x that faces n gets from each light, times that light, in each colour
-#   min(o / .1, 1) sum over the places k of w_k (a + A / o b . t - (1 - A) c),   w_k = v_k / sum v,   v_k = p_k max(1 - p_k |x - place_k|^2, 0)^3,   p_k = 1 / (4.5 reach_k)^2
+#   min(o / .4, 1) sum over the places k of w_k (a + A / o b . t - (1 - A) c),   w_k = v_k / sum v,   v_k = p_k max(1 - p_k |x - place_k|^2, 0)^3,   p_k = 1 / (4.5 reach_k)^2
 # (where none reaches, v_k = p_k / (1 + p_k |x - place_k|^2)^4), with (a, b, c) the five numbers of the moment, the light, the place and the colour; at a time between two moments, those evenly
 # between. o is how open it is, 1, less where something stands nearer than `near`, and A = o / (1 - .9 m (1 - o)) what one whose
 # matte color is m keeps of even light, as what stands there sends light on too. t is by which way that light comes: n, less 3/2 of the
-# mean of the ways of even light, each by what is kept off along it. No sum comes under a tenth of A times that of the a, so that its
-# colour stays the place's; and a mirror's, a + b . the way it sees, not under three tenths of it.
+# mean of the ways of even light, each by what is kept off along it. No sum comes under 0, nor over
+# A / o (a + b . n), what it gets with nothing near it; and a mirror's, a + b . the way it sees, times min(o / .4, 1) and as much of its
+# lobe as is open, not over 2 - alpha times a + b . n.
 class SentLight(object):
     __slots__ = ['_tab']
 
