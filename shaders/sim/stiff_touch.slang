@@ -132,6 +132,7 @@ static const float kGrip = .7;           // how stiffly it holds along the skin,
 static const float kPart = .1;            // metres a second at which two that were put into each other are parted
 static const float kJust = .001;          // of `soft`: so much deeper than they came is no more than rounding
 static const float kLift = 40;            // metres a second squared: what a touch may bear of itself while they part, so that what can't part stores next to nothing
+static const float kShort = 1.5e-5;      // seconds: small steps down to here where what was put into another gives way
 static const float kSettle = .01;        // seconds in which a knock, which gives back what the stuff does, becomes a lying on, which loses all it can
 
 /// What is in the spring of a touch that is so deep, in kGive.
@@ -238,13 +239,14 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     }
     // The push grows with its own size, so that a load of any weight stands; it hangs on where things are and on nothing else.
     float depth = d / r, soft = exp(min(max(depth, 0) / kGive, 20));
-    // Those that were put into each other may be hundreds at once. They begin the softer the more they are, so that no steps get shorter by
-    // them unless they are pressed on; how many is known a step later, and in their first one they do nothing.
-    const float own_a = full * ya * (1 + kGrip), own_b = full * yb * (1 + kGrip), Ta = max(a.into, own_a), Tb = max(b.into, own_b);
+    // Those that were put into each other may be hundreds at once. They push the softer the more they are, so that no steps get shorter by
+    // them unless they give way under a load, and then not beyond kShort: pieces that lie in each other at many places can't be parted by pushing harder; how many is known a step later, and in their first one they do nothing.
+    const float own_a = full * soft * ya * (1 + kGrip), own_b = full * soft * yb * (1 + kGrip), Ta = max(a.into, own_a), Tb = max(b.into, own_b);
     const float base = full * (into ? min(low / max(fa ? Ta : 0, fb ? Tb : 0), 1) : 1);
     if (into) {  // as others part they get stiffer, and what is in their spring gets no more by that
         if (depth > 0 && t.base > 0 && base > t.base) depth = depthOf(t.base / base, depth / kGive) * kGive, d = depth * r, t.over = max(deep - d, 1e-30), soft = exp(min(depth / kGive, 20));
         t.base = base;
+        if (depth > .4 && base < full && h > kShort) InterlockedMin(G.count[HARD], P.at);
     }
     const float K = base * soft, Sa = K * ya * (1 + kGrip), Sb = K * yb * (1 + kGrip);
     if ((ra || rb) && dot(v, v) > kStir * kStir) InterlockedMax(G.stirred[ra ? t.a : t.b], 1u);
@@ -265,7 +267,7 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
         t.held = knocks > 0 && !into ? 0 : 1, t.back = 2 + max(e * e, .004), t.rub = to(0);
     }
     t.held = min(t.held + h / kSettle, 1);
-    const float lies = t.held * t.held, S = max(a.S, Sa) + max(b.S, Sb), w = sqrt(S), tau = fresh ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
+    const float lies = t.held * t.held, S = max(a.S, into ? min(Ta, low) : Sa) + max(b.S, into ? min(Tb, low) : Sb), w = sqrt(S), tau = fresh ? 0 : 2 * kLoss / (w * (1 + 2 * kLoss * w * h));  // only what is lost knows of the step's length; and how much is right hangs on how stiffly all that touch push, which is known a step later
     float f = base * r * kGive * (soft - 1), loses = lies;
     if (t.back < 2 && vn < -.05) t.back += 2;  // pushed in anew
     if (t.back >= 2) {  // they turn round once it has taken their speed, which may be within the step

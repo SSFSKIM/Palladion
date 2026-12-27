@@ -170,7 +170,8 @@ at an end has a slack tie from end to end beside it, so that a heavy ball doesn'
 what had just come loose. So *every touch pushes from as deep on as it was when it began*: the way to there cost its bodies nothing, whether they came or were put there. That depth is then let be less at .1 m/s, and only while the
 touch bears next to nothing of itself (`kLift`), so what can part does so slowly and what can't, a support with a load that was put a tenth of a millimetre in, bears its load where it is.
 Those that begin deeper than their bodies came in the last small step were *put there*: as they may be hundreds at once, they begin the softer the more they are (`Motion.into`), do nothing in their first step, and get no more
-energy as others part and they get stiffer (`Touch.base`). No small step gets shorter by them until something presses on them: how stiff they get by that isn't held down, or a heavy load would sink through.
+energy as others part and they get stiffer (`Touch.base`). No small step gets shorter by them, but where one gives way under a load, and then only down to `kShort`. Without that end pieces that lie in each other at many places pushed ever harder and flew at 260 m/s;
+without the shorter steps a heavy load sank through.
 **A knock turns the spring, not the push.** As two that knock turn round, their spring keeps the share of what is in it that leaves the stuff's share of the speed (`depthOf`), and pushes from there on without a loss. When they
 turn is known by all that pushed the two in the last small step (`Motion.gain`), and in that step the push is what still takes their speed: by itself each of a box's many places thought that it had to do it alone, and the box hopped.
 Speeds live between the small steps. Where these get shorter or longer, or the scene pushes otherwise, the last step is first ended by what pushed then (`caughtUp`); without that a knock whose period was done again gave back 15 % more or less,
@@ -181,5 +182,7 @@ every cut leaves some, is taken from the solid angle of the whole skin, as a sli
 **A break holds as stiffly as it is wide**, up to the middle one's area. All as stiff alike, a sliver took what the faces beside it should have borne, and a tower at rest lost fifty of its joints as its scene began.
 **Balls that lie in one plane share how stiffly they push**, six between them, and what doesn't touch doesn't count: a standing tower of 150 pieces went from 1/96000 s to 1/12000 or 1/24000.
 Measured on an L4 beside others' work: that tower with a wrecking ball, 117 steps of 1/30 s in 13 s, .03 s a step until the hit; a vase in 70 pieces, 2 s of story in 2.6; a wall of 160 pieces that a ball goes through, 3 s in 10.
+
+**Periods get shorter with the small steps** (`kFiner`): what goes fast is looked for as far round it as it gets in a period, and a hit made lists of a million places of which some thousands touched. A step of a falling wall takes half as long since.
 
 **What comes next:** wind on loose things and `P.Push`; several cloths in a run; limits and motors of hinges.

@@ -29,6 +29,7 @@ using namespace stiff;
 constexpr double kPeriod = 1. / 600;      // seconds: how often it is asked who comes near whom
 constexpr std::uint32_t kSmall = 10;      // small steps of a period at least
 constexpr std::uint32_t kFinest = 6;      // how often they are halved at most
+constexpr std::uint32_t kFiner = 3;       // how often a period is halved at most: from the second halving of the small steps on, with them. What needs short steps is fast, and is looked for all the less far round it
 constexpr std::uint32_t kEasy = 12;       // periods that went easily, after which they are tried twice as long
 constexpr float kAllow = 1;               // the fastest swing times the small step's length, squared
 constexpr std::uint32_t kAnyPairs = 1u << 23, kAnyHits = 1u << 23;
@@ -522,9 +523,10 @@ class StiffSolver final : public StiffPartner {
         turn_ = turn0_;
         card_->load(), ready();
       };
-      for (std::uint32_t done = 0; done < f_.periods;) {
-        cut(f_.periods, kSmall << course_.level);
-        first_ = done;
+      for (std::uint32_t done = 0, all = f_.periods << kFiner; done < all;) {  // in the shortest periods there are
+        const std::uint32_t finer = std::min(course_.level - std::min(course_.level, 1u), kFiner), each = 1u << (kFiner - finer);
+        cut(f_.periods << finer, kSmall << (course_.level - finer));
+        first_ = done / each;
         const std::uint32_t from = turn_;
         if (!periods(stop)) {
           card_->finish();
@@ -533,14 +535,14 @@ class StiffSolver final : public StiffPartner {
           return false;
         }
         const Verdict v = told(false);
-        done += done_, turn_ = from ^ (done_ & 1);
+        done += done_ * each, turn_ = from ^ (done_ & 1);
         if (v.longer) {  // a list that ran over is made longer, and the step begun again
           undone(), course_ = before_;
           const Bytes state = keep();
           lengthen(), make_room(), restore(state);
           return step(given, stop);
         }
-        if (done == f_.periods) break;
+        if (done == all) break;
         if (v.finer) halved();
         card_->run(k_.back, Push{}, {groups_});
         if (holds_) card_->run(k_.hold_back, Push{}, in_rows(holds_));
