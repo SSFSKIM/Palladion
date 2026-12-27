@@ -1212,7 +1212,7 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
       // It says a way at some places only, and the body's stands at the others.
       {"        Matter m = Matter(p.x);\n        if (at.depth > 0.1) m.way = 0.01;\n        return m;", kReadsDepth | kGivesWay, {"inside.way", "inside.light"}},
       // One of two whole ones, neither of which says a way or leaves its colour unsaid.
-      {"        return at.place.z < p.x ? Matter(float3(0.8, 0.2, 0.1)) : Matter(float3(0.1, 0.3, 0.8));", 0, {"inside.rest", "inside.way", "inside.light"}},
+      {"        return at.place.z < p.x ? Matter(float3(0.8, 0.2, 0.1)) : Matter(float3(0.1, 0.3, 0.8));", kDrawsByPlace, {"inside.rest", "inside.way", "inside.light"}},
       {"        Matter m;\n        if (at.depth > p.x) m = Matter(0.5); else if (at.depth > 0.0) m = Matter(0.2, p.x);\n        return m;", kReadsDepth | kUsesBase | kGivesWay, {"inside.way", "inside.light"}},
   };
   for (const Case& c : cases) {
