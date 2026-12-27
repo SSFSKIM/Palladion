@@ -24,8 +24,10 @@ card setup`` fills it, about 48 GB); ``per_hour`` and ``unit`` are the machine's
 booked. A lane is one way of getting at the card, with one worker at most: for which ``kinds``, the command line that
 ``run`` puts before it (a queue's, or nothing), how many ``minutes`` it lasts at most, all told (a job that
 isn't done by then is stopped and fails; a mesh takes 2 to 4), and how many GB of the card it may take
-(``card_gb``, a decimal string or a whole number; all of it when unsaid). ``run``, ``minutes`` and ``card_gb`` beside the others, without ``lanes``, are one
-lane for everything. ``idle_s`` (20) is how long a worker waits for more work, ``poll_s`` (3) how often a job is asked after.
+(``card_gb``, a decimal string or a whole number; all of it when unsaid). A queue that asks for the machine's own memory
+is told 24 GB for ``image``: that is what the model holds there that takes the light out of a picture. ``run``,
+``minutes`` and ``card_gb`` beside the others, without ``lanes``, are one lane for everything. ``idle_s`` (20) is how
+long a worker waits for more work, ``poll_s`` (3) how often a job is asked after.
 
 ``remote`` may also be ``{"kind": "dir", "path": "…"}``. The environment overrides
 the file: ``PALLADION_REMOTE`` is ``file:///path``, ``s3://bucket`` (with
