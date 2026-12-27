@@ -63,6 +63,9 @@ enum MaterialReads : std::uint32_t { kReadsUv = 1, kReadsUv2 = 2, kReadsColor = 
 enum ArrivingUses : std::uint32_t { kUsesTogether = 1u << 16, kUsesOpen = 1u << 17, kUsesAround = 1u << 18, kUsesRest = 1u << 19, kUsesHighlight = 1u << 20, kUsesUnshaded = 1u << 21, kUsesShine = 1u << 22 };
 /// And there, of either kind: its code can return an opacity below 1 (Material.withOpacity).
 inline constexpr std::uint32_t kLetsThrough = 1u << 24;
+/// And there, of anything that solids wear: its code draws by where a point lies (shaderc's draws_by_place), so that a line of it may be
+/// thinner than a pixel. A view's points are asked at a second place of their pixels for that alone (render::materials::Often).
+inline constexpr std::uint32_t kDrawsByPlace = 1u << 28;
 /// And there, of a Matter: its code looks at `at.depth`, so that whoever asks works it out; and it can say a way, so that light may get
 /// into it. Without the second it is opaque everywhere, unless the body states a way.
 inline constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27;
@@ -74,8 +77,13 @@ inline constexpr const char *kSecondsField = "at.seconds", *kInsideWayField = "i
 /// A surface's own space in that of its body at rest, in metres, three rows of four: what `inside.rest` gives, by which a kernel makes
 /// `at.place` and `at.width` of a surface's own. The one place where a body's metres come in: the trial's box goes through it too. Every
 /// surface's is this until it can state one (Surface.at_rest).
-using WayToRest = std::array<double, 12>;
-inline constexpr WayToRest kAtRest{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+using RestPlace = std::array<double, 12>;
+/// Of what a surface states of it and the size that it has at the moment asked about (S::PropertyId::RestSize).
+inline RestPlace at_rest_of(RestPlace stated, double x, double y, double z) {
+  for (std::size_t c = 0; c < 4; ++c) stated[c] *= x, stated[4 + c] *= y, stated[8 + c] *= z;
+  return stated;
+}
+inline constexpr RestPlace kRestPlace{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 /// The kernel in BakedShader.codes that asks a painted surface where its light is asked (palladion.shader's ILitAtPlace); only one
 /// that says has it. cpp/shaderc's wrapper.h.
 inline constexpr const char* kPlaceKernel = "light_place.v1";

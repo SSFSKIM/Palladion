@@ -92,7 +92,7 @@ void csGather(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const uint n = group.x + 64u * group.y;
     if (n >= g.slab->runs.load()) return;
     const MaterialRun run = g.runs[n];
-    if (i >= run.count) return;
+    if (i >= writtenIn(run)) return;
     const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u] & 0x7fffffffu].code);
     const uint at = run.first + i * (materialPointWords(told & 255u) + arrivingWords(told));
     // The ask lies where the answer goes: it is kept for the second time.

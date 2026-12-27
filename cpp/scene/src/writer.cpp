@@ -267,7 +267,9 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       Shown& s = footage_.emplace_back(Shown{f.node, here ? eval::view_name(f.node, eval::FrameGrid::seconds(e_.grid.frame_start(ctx_.frame)))
                                                           : eval::footage_picture(o_.e->nodes, f.node, at), 0, {}});
       if (!is.view) continue;
-      s.frame = here ? ctx_.frame : is.view_frame(at[P::SampleTime][0], e_.grid, e_.duration);
+      const auto shot = is.view->shot() ? std::ranges::find(o_.views, f.node, &OpenedScene::View::node) : o_.views.end();
+      const EvalImpl& its = shot != o_.views.end() ? *shot->scene->impl().e : e_;  // whose frames they are
+      s.frame = here ? ctx_.frame : is.view_frame(at[P::SampleTime][0], its.grid, its.duration);
       if (std::ranges::any_of(f.users, [&](std::uint32_t n) { return sc.node(n).visible; })) describe_view(s);
     }
     footage_moved();
@@ -1176,7 +1178,7 @@ void Writer::edged(Draw2& d, const eval::EvaluatedEdge& from, const std::array<d
 /// The call of Shader node `shader`, by the values that `n`, node `p`, has of what it wears.
 std::shared_ptr<const ShaderCall> Writer::worn(const EvaluatedNode& n, const eval::NodePrep& p, std::uint32_t shader, const Stated& stated) const {
   return material_at(*o_.shaders, shader, [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
-    return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+    return n.paints->shader[p.value_at(v)][x];
   }, stated);
 }
 
@@ -1940,7 +1942,7 @@ void Writer::draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const
   // A clip gives one draw whatever it is: where nothing of it is left (no points, or none by the view), a path without
   // points, inside which nothing shows (Realizer::draws). A plain form decided per step gives it with its exact draws.
   const std::size_t drawn = out.size(), refused = unresolved_.size();
-  picture_scene_ = scene;
+  if (scene) picture_scene_ = scene;
   drawn_by(r, time, out, scene, k, frame, plain, known);
   if (prep(r.i).part != S::Part::Clip || out.size() != drawn || form_only_ || (plain && plain->per_step)) return;
   if (unresolved_.size() != refused && !r.n.geometry.path->drawable()) return;
@@ -4115,7 +4117,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     for (const auto& [place, rgb] : by.stops) stops.push_back({place, {rgb[0], rgb[1], rgb[2], 1}});
     d.color_by = ValueColor{by.value, by.low, by.high, nullptr, share, p.shape ? p.shape_value : p.kernel.value, {}};
     if (by.scale) {
-      const double low = n.paints->shader[0][0], high = n.paints->shader[0][1];
+      const double low = n.paints->shader[p.scale_value][0], high = n.paints->shader[p.scale_value][1];
       d.color_by->low = f32(low), d.color_by->high = f32(high);
       d.color_by->scale = scale_of(*by.scale, low, high, stops);
       if (const auto& none = by.scale->none(); !none)
@@ -4142,9 +4144,14 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
   }
   d.translucent = d.translucent || p.lets_through;
+  const auto given = [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+    return n.paints->shader[p.value_at(v)][x];
+  };
+  const auto& size = n[P::RestSize];
+  const auto rest = [&] { return eval::at_rest_of(p.at_rest, size[0], size[1], size[2]); };
   if (p.shader >= 0) {
     d.material.emission = {0, 0, 0};
-    d.shader = worn(n, p, std::uint32_t(p.shader), {.light = {emission[0], emission[1], emission[2]}});
+    d.shader = worn(n, p, std::uint32_t(p.shader), {.light = {emission[0], emission[1], emission[2]}, .rest = rest()});
     if (d.shader->point == S::ShaderPoint::SurfaceMaterial) d.material.metalness = 0, d.material.roughness = 1;  // the shader's to say
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
@@ -4160,9 +4167,25 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     for (const std::uint32_t c : p.cut_by) d.cut_by.push_back(std::uint32_t(std::ranges::lower_bound(o_.cutters, c) - o_.cutters.begin()));
     const std::uint32_t first = p.body_with != eval::kNone ? p.body_with : i;
     const auto joint = std::ranges::lower_bound(o_.joints, first);
+    if (Draw3::InBody lies{p.at_rest, {f32(size[0]), f32(size[1]), f32(size[2])}}; (p.body || p.body_with != eval::kNone) && lies != Draw3::InBody{}) d.in_body = lies;
     d.body = p.body, d.joint = joint != o_.joints.end() && *joint == first ? std::uint32_t(joint - o_.joints.begin()) + 1 : 0;
     const auto& rgb = n[P::CutColor];
     if (p.body && (p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0)) d.cut_color = Vec3{f32(rgb[0]), f32(rgb[1]), f32(rgb[2])};
+    if (p.body && p.inside >= 0) {
+      const auto stated = [&](std::size_t k) -> std::optional<std::array<double, 3>> {
+        if (p.inside_values[k] == eval::kNone) return std::nullopt;
+        return std::array{given(p.inside_values[k], {}, 0), given(p.inside_values[k], {}, 1), given(p.inside_values[k], {}, 2)};
+      };
+      const auto color = stated(0), light = stated(2);
+      if (color) d.cut_color = Vec3{f32((*color)[0]), f32((*color)[1]), f32((*color)[2])};
+      if (light) d.cut_light = Vec3{f32((*light)[0]), f32((*light)[1]), f32((*light)[2])};
+      if (p.matter >= 0) {
+        // A skin that glows by an image says nothing of what its body sends inside.
+        const bool pictured = std::ranges::any_of(p.maps, [](const auto& m) { return m.kind == S::SurfaceMapKind::Emission; });
+        const std::array<double, 3> skin = pictured ? std::array<double, 3>{} : std::array{emission[0], emission[1], emission[2]};
+        d.cut_shader = material_at(*o_.shaders, std::uint32_t(p.matter), given, {.light = light.value_or(skin), .rest = rest()});
+      }
+    }
   }
   d.casts_shadows = p.casts_shadows && !p.lets_through && d.domain == S::RadiometricDomain::SceneReferred;
   d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && (p.lets_through || e_.never_opaque(i));
@@ -4190,7 +4213,7 @@ std::optional<Density> Writer::density(const Scene& s0, std::uint32_t i) {
     a.boxed = p.density.boxed, a.low = p.density.low, a.high = p.density.high;
     if (!(a.amount > 0)) return std::nullopt;
     a.shader = material_at(*o_.shaders, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
-      return n.paints->shader[std::size_t(std::lower_bound(p.shader_values.begin(), p.shader_values.end(), v) - p.shader_values.begin())][x];
+      return n.paints->shader[p.value_at(v)][x];
     });
     return a;
   }
@@ -4358,17 +4381,20 @@ std::shared_ptr<const CardContent> Writer::card_content(const Scene& s0, std::ui
     for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = eval::multiply(node(s0, j).local, m);
     return m;
   };
-  auto content = std::make_shared<CardContent>();
+  std::vector<Draw2> made;
+  picture_scene_ = &s0;
+  eval::GroupRuns runs(e_, beside_in_groups(s0));
   const std::uint32_t self[1] = {root};
   paint(s0, self, [&](std::uint32_t i) {
     if (!prep(i).draws_2d() || prep(i).card != std::int32_t(root)) return;
     const eval::Mat4 frame = in_card_frame(i);
-    draws(at(s0, i), ctx_.opens, content->draws, nullptr, kCard, &frame);  // s0 may be the resident scene, or the first step's
+    const std::size_t before = made.size();
+    draws(at(s0, i), ctx_.opens, made, nullptr, kCard, &frame);  // s0 may be the resident scene, or the first step's
+    if (!e_.grouped.empty()) runs.add(e_.group_of[i], std::uint32_t(made.size() - before));
   }, [](std::uint32_t) {});
-  ctx_.counts->records_made += content->draws.size();
-  if (content->draws.empty()) return nullptr;
-  content->hash = card_content_hash(content->draws);
-  return content;
+  ctx_.counts->records_made += made.size();
+  if (made.empty()) return nullptr;
+  return make_card_content(std::move(made), e_.grouped.empty() ? std::vector<DrawGroup>{} : groups_of(runs, s0));
 }
 
 // -- the view (Realizer::view) ---------------------------------------------------------------------

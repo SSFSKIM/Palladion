@@ -1198,8 +1198,7 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
       for (const Scene3::Placed& p : d->scene3->runs)
         for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
           const Draw3& x = p.run->draws[k];
-          if (!x.shader) continue;
-          ok = ok && x.shader->finite;
+          ok = ok && (!x.shader || x.shader->finite) && (!x.cut_shader || x.cut_shader->finite);
         }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
@@ -1229,8 +1228,10 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     // A package with pictures or shaders has no snapshots: the description's oracle alone.
     const bool alone = !o.e->has_snapshots();
     ir::Diagnostics want_d;
-    const auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
-    if (!alone && (!want != !out || messages(want_d) != messages(own)))
+    auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
+    if (s.all_light && want) want = detail::with_all_light(*want);
+    // With all the light the snapshot alone may refuse a frame, for a fill that isn't asked for.
+    if (!alone && !(s.all_light && !want) && (!want != !out || messages(want_d) != messages(own)))
       defect(frame, shutter.steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));

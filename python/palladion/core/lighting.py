@@ -48,6 +48,10 @@ def _drawing_in_light(n: N.Node, embedding: int, domain: int) -> bool:
     return (domain == fb.RadiometricDomain.SceneReferred and n.KIND in _FLAT and embedding == fb.Embedding.PlanarInWorld)
 
 
+def _cloud(n: N.Node) -> bool:
+    return isinstance(n, N.Density) and n.density_kind == fb.DensityKind.Cloud
+
+
 def preorder(root: N.Node) -> list[tuple[N.Node, int]]:
     """The nodes under `root` as the wire writes them, each with its parent's place among them."""
     out, stack = [], [(root, -1)]
@@ -56,6 +60,34 @@ def preorder(root: N.Node) -> list[tuple[N.Node, int]]:
         stack.extend((c, len(out)) for c in reversed(n.children))
         out.append((n, parent))
     return out
+
+
+def rooms(order: list[tuple[N.Node, int]]) -> list[tuple[N.Node | None, list[tuple[N.Node, int]]]]:
+    """`order` by the place that each stands in: the scene itself, which is None, and then each Space, of which nothing else
+    says. With each its nodes, that of a Space's camera last."""
+    if not any(isinstance(n, N.Group) and n.space is not None for n, _ in order):
+        return [(None, order)]
+    of: list[int] = []  # by node, the place of its Space in `order`, or -1
+    out, at = {-1: (None, [])}, []
+    for i, (n, parent) in enumerate(order):
+        room = of[parent] if parent >= 0 else -1
+        if room < 0 and isinstance(n, N.Group) and n.space is not None:
+            room, out[i] = i, (n, [])
+        of.append(room)
+        nodes = out[room][1]
+        at.append(len(nodes))
+        nodes.append((n, at[parent] if parent >= 0 and of[parent] == room else -1))
+    for n, nodes in out.values():
+        if n is not None and n.space.camera is not None and not any(x is n.space.camera for x, _ in nodes):
+            nodes.append((n.space.camera, -1))
+    return list(out.values())
+
+
+def room_of(n: N.Node) -> N.Node | None:
+    """The Space that `n` stands in, or None for the scene itself."""
+    while n is not None and not (isinstance(n, N.Group) and n.space is not None):
+        n = n.parent
+    return n
 
 
 # Whether a scene that states a lamp, and nothing from all round, gets an automatic fill: with the renderers' first
@@ -70,14 +102,14 @@ DEFAULT_SKY_SHADOWS = False
 
 
 def first_lit(order: list[tuple[N.Node, int]]) -> N.Node | None:
-    """The first of `order` (each with its parent's place in it) that light falls on: a surface, or drawing on a card in
-    the world, unless it is display-referred."""
+    """The first of `order` (each with its parent's place in it) that light falls on: a surface, a cloud, or drawing on a card
+    in the world, unless it is display-referred."""
     inherited = []  # each node's embedding and domain, its own or its ancestors'
     for n, parent in order:
         above = inherited[parent] if parent >= 0 else (0, 0)
         embedding, domain = n.embedding or above[0], n.domain or above[1]
         inherited.append((embedding, domain))
-        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) else _drawing_in_light(n, embedding, domain):
+        if domain != fb.RadiometricDomain.DisplayReferred if isinstance(n, N.Surface) or _cloud(n) else _drawing_in_light(n, embedding, domain):
             return n
     return None
 
@@ -118,7 +150,7 @@ def is_a_picture(order: list[tuple[N.Node, int]], camera: N.Node | None = None, 
     film's finish of itself (`finish.OF_A_LIT_SCENE`). Drawings aren't, nor surfaces that keep their own colours, nor
     `clean_mathematics`; nor a page whose solids are seen in a view alone (`P.View`), by the scene's `camera` and its `frame`. Asked
     once, of the whole scene, before any of it is drawn."""
-    if not any(_lit_solids(order)) or clean_mathematics(order):
+    if not any(_lit_solids(order)) and not any(_lit_solids(order, clouds=True)) or clean_mathematics(order):
         return False
     return not any("seeing" in vars(n) for n, _ in order) or _in_the_frame(order, camera, frame)
 
@@ -221,12 +253,12 @@ def clean_mathematics(order: list[tuple[N.Node, int]]) -> bool:
     return all(n is floor or id(n) in far and far[id(n)][1] <= 0.25 * widest for n in meshes)
 
 
-def _lit_solids(order: list[tuple[N.Node, int]]) -> list[N.Surface | None]:
-    """Each node of `order` that is a surface on which light falls, None for any other."""
+def _lit_solids(order: list[tuple[N.Node, int]], clouds: bool = False) -> list[N.Surface | None]:
+    """Each node of `order` that is a surface on which light falls, None for any other; or of its `clouds`."""
     out, domains = [], []
     for n, parent in order:
         domains.append(n.domain or (domains[parent] if parent >= 0 else 0))
-        out.append(n if isinstance(n, N.Surface) and domains[-1] != fb.RadiometricDomain.DisplayReferred else None)
+        out.append(n if (_cloud(n) if clouds else isinstance(n, N.Surface)) and domains[-1] != fb.RadiometricDomain.DisplayReferred else None)
     return out
 
 

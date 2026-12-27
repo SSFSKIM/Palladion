@@ -143,7 +143,7 @@ void csMerge(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
     const uint n = group.x + 64u * group.y;
     if (n >= g.slab->runs) return;
     const MaterialRun run = g.runs[n];
-    if (i >= run.count) return;
+    if (i >= writtenIn(run)) return;
     const uint told = codeReads(g.tables, g.looks[g.points[run.first + 1u] & 0x7fffffffu].code), own = materialPointWords(told & 255u);
     const uint at = run.first + i * (own + arrivingWords(told));
     uint* from = g.points + at;

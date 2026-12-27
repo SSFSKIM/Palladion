@@ -146,14 +146,14 @@ def stage(r):
     v = P.ValueTracker(r.choice([0., 7., 123.]))
     value = r.choice([v.value, v.value, v.value * 2 - 30, time(), v.value + time()])
     n = P.DecimalNumber(value, num_decimal_places=r.choice([0, 1, 2]), edge_to_fix=r.choice([P.LEFT, P.RIGHT, P.ORIGIN]),
-                        value_range=(-999, 999), include_sign=r.random() < .3)
+                        value_range=(-2000, 2000), include_sign=r.random() < .3)  # all that the plays below bring it to
     beside = P.Text("mean")
     whole = r.choice([lambda: P.VGroup(beside, n).arrange(P.RIGHT), lambda: P.VGroup(n, beside).arrange(P.DOWN),
                       lambda: P.Flex(beside, n, gap=.3), lambda: P.VGroup(P.VGroup(n), beside).arrange(P.DOWN)])()
     return v, n, beside, whole
 
 
-@pytest.mark.parametrize("seed", range(24))
+@pytest.mark.parametrize("seed", [*range(24), 211])
 def test_what_is_read_after_any_plays_is_where_it_is_drawn(seed, pld_ir, tmp_path) -> None:  # noqa: F811
     r = random.Random(seed)
     v, n, beside, whole = stage(r)

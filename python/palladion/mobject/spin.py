@@ -18,7 +18,7 @@ from palladion import expr as X
 from palladion.timeline.animation import Change
 
 from .form import LEANED, STRETCHED, Form, around
-from .frame import add, affine_vector, matrix_quaternion, mul, multiplied, solid, tilted, turned  # noqa: F401
+from .frame import add, affine_vector, is_live, matrix_quaternion, mul, multiplied, solid, tilted, turned  # noqa: F401
 from .values import fold, is_expr
 
 _TOL = 1e-12
@@ -149,20 +149,27 @@ def _hand(W):
 
 
 def matrix(axis, angle) -> np.ndarray:
+    if is_live(*axis):  # found as the animation starts (`turn_to`)
+        c, s = X.cos(angle), X.sin(angle)
+        less = add(1.0, mul(-1.0, c))
+        x, y, z = axis
+        return np.array([[add(mul(mul(a, b), less), c if i == j else 0.0) for j, b in enumerate(axis)] for i, a in enumerate(axis)], dtype=object) + \
+            np.array([[0.0, mul(-1.0, mul(z, s)), mul(y, s)], [mul(z, s), 0.0, mul(-1.0, mul(x, s))], [mul(-1.0, mul(y, s)), mul(x, s), 0.0]], dtype=object)
     return np.asarray(turned([float(x) for x in axis], angle))
 
 
 def changes(node, read, axis, centre, phi, factor=None, slide=None, *, chain=None, captured=True) -> list[Change]:
     """`node`'s part of the turn by `phi(p)` about `axis` through `centre` (both of the scene), times `factor(p)`, and
     moved by `slide(p)`, a vector. `read` is `lowering.member_frame`'s: None at the scene's root."""
+    axis = [fold(x) for x in axis]
     if read is None:
-        u, c, taken = [float(x) for x in axis], list(centre), lambda v: v
+        u, c, taken = axis, list(centre), lambda v: v
     else:
         from .lowering import _solve
 
         W, frame_t = read
         hand = _hand(W)
-        u = [mul(hand, _dot(W[j], [float(x) for x in axis])) for j in range(3)]  # W is a turn times a factor, or mirrored
+        u = [mul(hand, _dot(W[j], axis)) for j in range(3)]  # W is a turn times a factor, or mirrored
         if any(is_expr(fold(x)) for x in u):
             size = X.sqrt(add(add(mul(u[0], u[0]), mul(u[1], u[1])), mul(u[2], u[2])))
             u = [mul(x, 1.0 / X.maximum(size, 1e-30)) for x in u]
@@ -192,12 +199,12 @@ def changes(node, read, axis, centre, phi, factor=None, slide=None, *, chain=Non
 
     from .lowering import _chain
 
-    level = abs(abs(float(axis[2])) - 1.0) < _TOL and not any(map(tilted, (node, *_chain(node))))
+    out_way = not is_live(*axis) and abs(abs(float(axis[2])) - 1.0) < _TOL
+    level = out_way and not any(map(tilted, (node, *_chain(node))))
     out = [Change(node, "translation", translation, chain=chain),
            Change(node, "rotation", rotation, rigid=read is not None, level=level, chain=chain)]
     if factor is not None:
         out.append(Change(node, "scale", lambda p, cur: tuple(mul(s, factor(p)) for s in cur), chain=chain))
-    out_way = abs(abs(float(axis[2])) - 1.0) < _TOL
 
     def at(p):
         a, k = phi(p), 1.0 if factor is None else factor(p)

@@ -948,7 +948,7 @@ TEST(Shaderc, AMaterialCompilesForBothTargets) {
   const wire::CompiledT& c = *r->compiled;
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 3);
-  EXPECT_EQ(c.reads, 3u);
+  EXPECT_EQ(c.reads, 3u | 1u << 28);  // and it draws by its place
   EXPECT_EQ(c.kernel, surface_kernel());
   ASSERT_EQ(c.codes.size(), 2u);
   EXPECT_GT(c.operations, 100u);
@@ -988,6 +988,24 @@ TEST(Shaderc, AMaterialIsHeldToWhatItSaysItReads) {
   EXPECT_EQ(compiled_says(material("return metalRough(0.5, 0.0, p.x);")), "look.slang:2: E is no IFrameEffect, IFrameFilter or IFramePasses, one of which an effect is\n");
 }
 
+TEST(Shaderc, WhetherAMaterialDrawsByItsPlaceIsFoundInItsCode) {
+  const auto draws = [](const std::string& text) {
+    const auto r = surface(text);
+    EXPECT_EQ(said(r->compiled->messages), "") << text;
+    return (r->compiled->reads >> 28 & 1u) != 0u;
+  };
+  // What fades by itself draws no line, however its place is moved and scaled.
+  EXPECT_FALSE(draws(material("return metalRough(at.noise(p.x), 0.0, 0.5).withNormal(at.uneven(4.0 * p.x, 0.01));")));
+  EXPECT_FALSE(draws(material("const float3 q = p.x * at.own + 3.0;\n        return metalRough(noise(7u, q, p.x * max(length(at.ownX), length(at.ownY)), 5), 0.0, 0.5);")));
+  EXPECT_FALSE(draws(material("return metalRough(at.sample(p.t, p.s).rgb, 0.0, p.x);", "float x; Tex2D t; Sampler s;", "kReadsUv")));
+  EXPECT_FALSE(draws(material("return metalRough(p.t.SampleGrad(p.s, 3.0 * at.uv, 3.0 * at.uvX, 3.0 * at.uvY).rgb, 0.0, p.x);", "float x; Tex2D t; Sampler s;", "kReadsUv")));
+  EXPECT_FALSE(draws(material("return metalRough(step(0.5, dot(at.normal, at.toEye)), 0.0, p.x);")));
+  EXPECT_TRUE(draws(material("return metalRough(frac(at.own.x) < p.x ? 1.0 : 0.0, 0.0, 0.5);")));
+  EXPECT_TRUE(draws(material("return metalRough(step(p.x, at.value), 0.0, 0.5);", "float x;", "kReadsValue")));
+  EXPECT_TRUE(draws(material("return metalRough(ringed(at.own.xy) * p.x, 0.0, 0.5);", "float x;", "0", "float ringed(float2 at) { return frac(length(at)) < 0.1 ? 1.0 : 0.0; }\n")));
+  EXPECT_TRUE(draws(material("return metalRough(p.t.SampleLevel(p.s, at.uv, 0.0).rgb, 0.0, p.x);", "float x; Tex2D t; Sampler s;", "kReadsUv")));
+}
+
 TEST(Shaderc, AMaterialIsTriedOnPointsOfASurface) {
   EXPECT_EQ(surface_says(material("return metalRough(resolved(0.1, length(at.positionX)), 0.0, p.x).emitting(abs(at.position));")), "");
   EXPECT_EQ(surface_says(material("return metalRough(at.sample(p.t, p.s).rgb, 0.0, p.x).withNormal(at.tangentNormal(at.sample(p.t, p.s).xyz * 2.0 - 1.0, 2.0));", "float x; Tex2D t; Sampler s;", "kReadsUv")), "");
@@ -1014,7 +1032,7 @@ TEST(Shaderc, APaintedSurfaceIsToldWhatArrives) {
   ASSERT_EQ(said(c.messages), "");
   EXPECT_EQ(c.point, 4);
   EXPECT_EQ(c.lamps, 1);
-  EXPECT_EQ(c.reads, kUv | kOpen | kRest | kBase);  // and what of the light it looks at, by itself, and whether at its surface's colour
+  EXPECT_EQ(c.reads, kUv | kOpen | kRest | kBase | 1u << 28);  // and what of the light it looks at, by itself, and whether at its surface's colour
   EXPECT_EQ(c.kernel, painted_kernel());
   EXPECT_EQ(c.codes.size(), 2u);
   EXPECT_EQ(surface(painted("return asLight(light.together.value);", "0"))->compiled->reads, kTogether);
@@ -1175,7 +1193,7 @@ std::string matter_says(const std::string& text, std::vector<std::uint32_t> word
   EXPECT_EQ(c->ended, wire::Ended::Well);
   return c->checked ? said(c->checked->messages) : "no answer";
 }
-constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27;
+constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
 
 TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
   struct Case {
@@ -1188,11 +1206,14 @@ TEST(ShadercMatter, WhatItLooksAtIsFoundInItsCode) {
       {"        return Matter(p.x * noise(seed, at.place, at.width));", 0, {"inside.rest", "inside.way", "inside.light"}},
       {"        return Matter(saturate(at.depth / p.x));", kReadsDepth, {"inside.way", "inside.light"}},
       {"        Matter m;\n        m.light = p.x * at.seconds;\n        return m;", kUsesBase, {"at.seconds", "inside.way"}},
-      {"        return Matter(p.x, 1.0 / max(at.place.x, 0.0));", kGivesWay, {"inside.rest", "inside.light"}},
+      {"        return Matter(p.x, 1.0 / max(at.place.x, 0.0));", kGivesWay | kDrawsByPlace, {"inside.rest", "inside.light"}},
       {"        return Matter(0.0, p.x, 0.0);", kGivesWay, {}},
-      {"        Matter m;\n        if (at.place.x > 0.0) m.color = p.x;\n        else m.light = p.x;\n        return m;", kUsesBase, {"inside.rest", "inside.way", "inside.light"}},
+      {"        Matter m;\n        if (at.place.x > 0.0) m.color = p.x;\n        else m.light = p.x;\n        return m;", kUsesBase | kDrawsByPlace, {"inside.rest", "inside.way", "inside.light"}},
       // It says a way at some places only, and the body's stands at the others.
       {"        Matter m = Matter(p.x);\n        if (at.depth > 0.1) m.way = 0.01;\n        return m;", kReadsDepth | kGivesWay, {"inside.way", "inside.light"}},
+      // One of two whole ones, neither of which says a way or leaves its colour unsaid.
+      {"        return at.place.z < p.x ? Matter(float3(0.8, 0.2, 0.1)) : Matter(float3(0.1, 0.3, 0.8));", 0, {"inside.rest", "inside.way", "inside.light"}},
+      {"        Matter m;\n        if (at.depth > p.x) m = Matter(0.5); else if (at.depth > 0.0) m = Matter(0.2, p.x);\n        return m;", kReadsDepth | kUsesBase | kGivesWay, {"inside.way", "inside.light"}},
   };
   for (const Case& c : cases) {
     const auto r = matter(made_of(c.body), true);
@@ -1386,7 +1407,7 @@ TEST(ShadercTables, WhatABodyIsMadeOfHasThemToo) {
     if (c->compiled->codes.empty()) return said(c->compiled->messages);
     std::erase_if(c->compiled->fields, [](const auto& f) { return f->name.find('.') != f->name.npos; });
     auto q = with_tables(*c->compiled, x, row);
-    q.check->box = {-1, -1, -1, 1, 1, 1};
+    q.check->scene[0]->places = {0.1f, 0.5f, 0, 0.5f, -1, 0, 0, 0, 0.6f, 0.2f, 0.9f, 0.1f};
     q.check->scene[0]->inside = {2, 0, 0, 0, 0, 0, 0};
     const auto done = client().ask(q);
     EXPECT_GE(done->checked->runs, 1u);

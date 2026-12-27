@@ -9,11 +9,12 @@
 #include <span>
 
 #include "palladion/ir/hash.h"
+#include "palladion/ir/resource_fn.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::cuts {
 
-using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+using ResourceFn = ir::ResourceFn;
 /// The points of a formula's surface at a step of its values: three numbers for each of its samples, u's one after another.
 /// None: nobody can say them.
 using PointsFn = std::function<std::vector<float>(const scene::Kernel&, std::size_t step)>;
@@ -28,7 +29,7 @@ class Faced final {
   ~Faced();
   struct Frame {
     std::shared_ptr<const scene::FrameDescription> description;
-    ResourceFn resources;  // the faces' meshes too
+    ResourceFn resources;  // the faces' meshes too, and the skins that their shaders ask (scene::Draw3::skin)
   };
   /// The frame with a run of the faces after its own, in its key views (scene::Around) too; itself where it has none.
   /// `height`: in pixels, for how fine a curved face has to be. Throws std::invalid_argument on a body that cannot be cut.

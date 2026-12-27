@@ -203,7 +203,7 @@ uint rayAt(uint2 p) { return (p.y * places().x + p.x) * g.frame->first; }
 // What a matte surface of `s`'s colour gets from all round, where `round` says what arrives.
 float3 evenAt(Round round, Scattering s) {
     const GlintLight c = *(GlintLight*)sky();
-    return c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z + filled(sky(), round, s.position, s.normal, s.diffuse);
+    return max(c.overhead.rgb * round.part.x + c.horizon.rgb * round.part.y + c.ground.rgb * round.part.z, 0.0) + filled(sky(), round, s.position, s.normal, s.diffuse);
 }
 
 // ---- who asks -----------------------------------------------------------------------------------------------------
@@ -322,6 +322,12 @@ struct Numbers {
         return float2(v >> 8) * (1.0 / 16777216.0);
     }
 };
+// Another number for each, none twice. Beside one another the numbers of a set that is taken in steps may be all but the same in one of
+// its pairs: a step times that pair's constant is then nearly whole.
+uint scattered(uint v) {
+    v = (v ^ v >> 16) * 0x7feb352du, v = (v ^ v >> 15) * 0x846ca68bu;
+    return v ^ v >> 16;
+}
 uint spreadBits(uint v) {
     v = (v | v << 4) & 0x0f0f0f0fu, v = (v | v << 2) & 0x33333333u;
     return (v | v << 1) & 0x55555555u;
@@ -526,7 +532,7 @@ float3 skyAlong(GlintLight c, float3 way) { return skyRadiance(way.z, c.overhead
 // normal, `from` what comes along a way.
 void sentOn(float3 at, float3 normal, float3 way, out float3 facing, out float3 from) {
     facing = 0.0, from = 0.0;
-    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, way, 1.0, 1.0, facing, from);
+    if (sky()->overhead.w > 0.0) sentBack(sky(), at, normal, normal, way, 0.0, 1.0, 1.0, facing, from);
 }
 
 // How much of a thing's own light a surface shows in its lobe of this width: a polished one as the camera sees it, and one as
@@ -544,7 +550,7 @@ static const uint kProbes = 4u;  // for each of a pixel's own
 uint probesOf(float width, float first) { return alone(width) ? uint(1.5 + float(kProbes - 1u) * saturate(4.0 * first)) : 1u; }
 // The `k`th of the numbers that lie evenly for one ray.
 Numbers probe(Numbers u, uint k) {
-    Numbers o = { u.i * kProbes + k, u.pair };
+    Numbers o = { scattered(u.i) * kProbes + k, u.pair };
     return o;
 }
 // lampOpen by `probes` rays.
@@ -775,6 +781,8 @@ Ray rayFor(Asking v, Mirrors m, uint2 p, uint i) {
     // On a side seen flatly a pixel reaches far, and past the edge of a thin one that place lies in what stands beside it: what is
     // met as near as that is asked for from the pixel's own place.
     if (hit.far * hit.far < dot(aside, aside)) from = v.at, hit = hitOf(from, way, moment, v.s.width);
+    // What it meets is lit by chance of its own: only a surface's further rays are an even set there, and not those of the next pixel.
+    if (i >= first) u.i = (scattered(turn) * 64u + i - first) * kTurns + g.frame->turn + g.frame->set * 0x1f35a7u;
     if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, v.s.width, share, moment, u);
     o.way = octahedral(way, 16), o.far = packHalf2(min(hit.far, 6e4), hit.through);
     o.sent = sharedExponent(sent);
@@ -1355,12 +1363,16 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             const uint draw = drawOf(SHADED, f.triangle) + 1u;
             const float3 way = 2.0 * dot(v.s.toEye, v.s.normal) * v.s.normal - v.s.toEye;
             const float near = 4.0 * float(g.frame->grid) * surfacePixel(camera(), f);
-            float3 aside[9];
-            float away[9];
-            int best = -1;
+            float3 aside[9], offs[9];
+            float away[9], share[9];
+            // How near what is mirrored stands is one and the same for all of them, their mean. By each place's own, one that met something
+            // close by would look elsewhere at once, and one that met nothing would not: the pixels between would take only the latter's.
+            float stands = 0.0, all = 0.0;
             for (int i = 0; i < 9; ++i) {
-                const int2 by = int2(i % 3, i / 3) - 1, q = mid + by;
-                away[i] = -1.0, aside[i] = 0.0;
+                const int2 q = mid + int2(i % 3, i / 3) - 1;
+                away[i] = -1.0, aside[i] = offs[i] = 0.0;
+                const float2 d = abs(middle - float2(q)), part = select(d < .5, .75 - d * d, .5 * (1.5 - d) * (1.5 - d));
+                share[i] = max(part.x * part.y, 1e-3);
                 if (g.frame->grid == 1u && i != 4 || any(q < 0) || any(q >= int2(places()))) continue;
                 const uint j = uint(q.y) * places().x + uint(q.x);
                 const Side s = g.sides[j];
@@ -1368,8 +1380,14 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 const float3 there = placeOf(c, pixelOf(q), s.depth), off = there - v.s.position, normal = fromOctahedral(s.normal, 16);
                 if (abs(dot(off, v.flat)) > near) continue;
                 const float3 eye = normalize(c.perspective != 0.0 ? c.origin - there : -c.ahead);
-                aside[i] = off * unpackHalf2(from[j].near).x + (2.0 * dot(eye, normal) * normal - eye) - way;
-                away[i] = dot(aside[i], aside[i]);
+                aside[i] = (2.0 * dot(eye, normal) * normal - eye) - way, offs[i] = off, away[i] = 0.0;
+                stands += share[i] * unpackHalf2(from[j].near).x, all += share[i];
+            }
+            stands /= max(all, 1e-6);
+            int best = -1;
+            for (int i = 0; i < 9; ++i) {
+                if (away[i] < 0.0) continue;
+                aside[i] += offs[i] * stands, away[i] = dot(aside[i], aside[i]);
                 if (best < 0 || away[i] < away[best]) best = i;
             }
             float turns = 0.0;  // of what is mirrored, from one pixel to the next: its square
@@ -1398,8 +1416,7 @@ void csSpread(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
             for (int i = 0; i < 9; ++i) {
                 if (away[i] < 0.0) continue;
                 const int2 q = mid + int2(i % 3, i / 3) - 1;
-                const float2 d = abs(middle - float2(q)), share = select(d < .5, .75 - d * d, .5 * (1.5 - d) * (1.5 - d));
-                const float w = max(share.x * share.y, 1e-3) * exp(-away[i] / within);
+                const float w = share[i] * exp(-away[i] / within);
                 const Kept its = from[uint(q.y) * places().x + uint(q.x)];
                 bright += w * brightOf(its), close += w * unpackHalf2(its.near).y, sum += w;
             }

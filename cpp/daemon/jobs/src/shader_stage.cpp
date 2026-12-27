@@ -14,7 +14,8 @@
 #include <tuple>
 
 #include "palladion/curve/shape_key.h"
-#include "palladion/eval/color_range.h"
+#include "palladion/eval/body_places.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/shaders.h"
 #include "palladion/eval/tables.h"
@@ -22,6 +23,7 @@
 #include "palladion/render/expr/emit.h"
 #include "palladion/render/expr/lowering.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/row_maps.h"
 #include "palladion/scene/shaders.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -284,7 +286,7 @@ ShaderStage::ShaderStage(ir::PackageBuild& build) {
     q->compile->space = x.space;
     q->compile->matter = x.matter;
     q->compile->rows = x.rows;
-    if (matter) q->compile->seed = scene::shader_seed(hash, x.type);
+    if (matter) q->compile->seed = scene::shader_seed(x.type);
     q->compile->frame_height = comp.frame_size() ? comp.frame_size()->y() : 8;
     q->compile->metal = true;
     std::uint32_t given = 0;
@@ -459,28 +461,10 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     if (fresh) at->second = scene::bounds(s, resource);
     return at->second;
   };
-  // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere. Of what
-  // bodies are made of the box round those whose reach is known, at rest and in metres (eval::WayToRest); `known` is false where one's is not.
-  const auto box_of = [&](std::uint32_t row, bool& known) {
+  // Of a shader that draws in space, the box round those of all things that it draws; none where one of them is everywhere.
+  const auto box_of = [&](std::uint32_t row) {
     std::vector<float> box;
-    for (std::uint32_t node = 0; node < comp.nodes()->size(); ++node) {
-      const S::Node* n = comp.nodes()->Get(node);
-      if (const S::Surface* s = n->kind_as_Surface(); s && s->shader() != 0xFFFFFFFFu && eval::baked_shader(pkg, s->shader()) == std::int64_t(row)) {
-        const auto own = eval::surface_extent(*container, *scene, node);
-        if (!own) {
-          known = false;
-          continue;
-        }
-        if (box.empty()) box = {INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
-        const eval::WayToRest rest = eval::kAtRest;
-        for (int corner = 0; corner < 8; ++corner)
-          for (int r = 0; r < 3; ++r) {
-            double at = rest[std::size_t(4 * r + 3)];
-            for (int a = 0; a < 3; ++a) at += rest[std::size_t(4 * r + a)] * (*own)[std::size_t(a + (corner >> a & 1) * 3)];
-            box[std::size_t(r)] = std::min(box[std::size_t(r)], float(at)), box[std::size_t(3 + r)] = std::max(box[std::size_t(3 + r)], float(at));
-          }
-        continue;
-      }
+    for (const S::Node* n : *comp.nodes()) {
       const S::Density* a = n->kind_as_Density();
       if (!a || a->shader() == 0xFFFFFFFFu || eval::baked_shader(pkg, a->shader()) != std::int64_t(row)) continue;
       if (!a->low()) return std::vector<float>();
@@ -489,6 +473,51 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
       for (std::size_t k = 0; k < 6; ++k) box[k] = k < 3 ? std::min(box[k], own[k]) : std::max(box[k], own[k]);
     }
     return box;
+  };
+  // Of what bodies are made of: places in some of those that a call is about, in some of the frames that make it. A question tries some
+  // forty places in all, so there are as many bodies: of each call a few, spread over its bodies and its frames together.
+  using Probe = std::tuple<std::int64_t, std::uint32_t, bool>;  // the frame, 0 for what is the same in all, the Surface, inside
+  std::map<Probe, std::vector<eval::BodyPlace>> bodies;
+  std::map<std::uint32_t, std::size_t> matters;  // the calls of a Matter's code
+  for (const scene::MetCall& c : *calls)
+    if (c.call->point == S::ShaderPoint::Matter) ++matters[c.call->shader];
+  std::vector<std::vector<Probe>> probes(calls->size());
+  std::map<std::uint32_t, bool> varies;
+  for (std::size_t c = 0, turn = 0; c < calls->size(); ++c) {
+    const scene::MetCall& met = (*calls)[c];
+    if (met.call->point != S::ShaderPoint::Matter) continue;
+    std::size_t all = 0;
+    for (const auto& f : met.from) all += f.bodies->size() * f.frames.size();
+    for (std::size_t want = std::min(std::clamp<std::size_t>(48 / matters[met.call->shader], 3, 12), all), k = 0; k < want; ++k, ++turn) {
+      const double part = double(turn) * 0.6180339887498949;
+      std::size_t at = all <= want ? k : std::min(std::size_t((part - std::floor(part)) * double(all)), all - 1);
+      auto of = met.from.begin();
+      while (at >= of->bodies->size() * of->frames.size()) at -= of->bodies->size() * of->frames.size(), ++of;
+      const auto [node, inside] = (*of->bodies)[at / of->frames.size()];
+      const auto [same, fresh] = varies.try_emplace(node);
+      if (fresh) same->second = eval::body_varies(*scene, node);
+      const Probe probe{same->second ? of->frames[at % of->frames.size()] : 0, node, inside};
+      if (std::ranges::find(probes[c], probe) == probes[c].end()) probes[c].push_back(probe), bodies.try_emplace(probe);
+    }
+  }
+  std::optional<std::pair<std::int64_t, eval::EvaluatedScene>> now;  // one at a time: a scene is large
+  for (auto& [probe, places] : bodies) {
+    const auto [frame, node, inside] = probe;
+    if (!now || now->first != frame) now.reset(), now.emplace(frame, scene->evaluate(scene->grid().frame_start(frame)));
+    places = eval::body_places(*container, *scene, now->second, node, inside, 40, varies[node] ? 1 << 14 : 1 << 20);  // a million triangles take seconds
+  }
+  now.reset();
+  const auto places_of = [&](std::size_t call) {
+    std::vector<const std::vector<eval::BodyPlace>*> of;
+    for (const Probe& p : probes[call])
+      if (const auto& places = bodies[p]; !places.empty()) of.push_back(&places);
+    std::vector<float> out;
+    for (std::size_t k = 0; !of.empty() && k < 64 / of.size() + 1; ++k)
+      for (const auto* body : of) {
+        const eval::BodyPlace& p = (*body)[k % body->size()];
+        out.insert(out.end(), {p.at[0], p.at[1], p.at[2], p.depth});
+      }
+    return out;
   };
   // The tables of a question, each once, whatever in it reads them and at however many moments. Of a longer one than kLongest
   // numbers the first rows, the last and some between.
@@ -511,7 +540,95 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     }
     return at->second;
   };
+  // What each maker of rows reads and gives where it stands in the scene, by its row in Baked.shaders: a kind of type may have several.
+  struct Stand {
+    std::vector<std::uint32_t> counts;  // ShaderCall::point_counts
+    std::unique_ptr<W::CheckStandT> is;
+  };
+  std::map<std::uint32_t, std::vector<Stand>> stands;
+  std::optional<eval::EvaluatedScene> opening;
+  const auto points_of = [&](std::uint32_t node, std::uint32_t frame) {
+    auto p = std::make_unique<W::CheckPointsT>();
+    const S::Surface& s = *comp.nodes()->Get(node)->kind_as_Surface();
+    const auto* skinned = s.source_as_SkinnedMesh();
+    const auto* sampled = s.source_as_SampledMesh();
+    const auto& mesh = *flatbuffers::GetRoot<S::ShapeMesh>(container->resource((skinned ? skinned->mesh() : sampled->mesh())->index()).data());
+    p->count = mesh.points();
+    if (skinned) {
+      // Its points at rest, by the author's numbers, with the mean of their triangles' normals.
+      const auto& skin = *flatbuffers::GetRoot<S::SkinData>(container->resource(skinned->skin()->index()).data());
+      const std::size_t n = mesh.points();
+      if (skin.rest() && skin.rest()->size() == 3 * n) {
+        const auto* own = mesh.numbers();
+        const auto number = [&](std::size_t point) { return own && own->size() == n ? std::size_t(own->Get(std::uint32_t(point))) : point; };
+        const auto at = [&](std::size_t point, std::size_t c) { return double(skin.rest()->Get(std::uint32_t(3 * point + c))); };
+        std::vector<double> normals(3 * n);
+        const auto* corners = mesh.indices();
+        for (std::uint32_t t = 0; corners && t + 2 < corners->size(); t += 3) {
+          std::array<std::size_t, 3> of;
+          for (std::uint32_t c = 0; c < 3; ++c) of[c] = mesh.vertices() && mesh.vertices()->size() ? mesh.vertices()->Get(corners->Get(t + c)) : corners->Get(t + c);
+          std::array<double, 3> a, b;
+          for (std::size_t c = 0; c < 3; ++c) a[c] = at(of[1], c) - at(of[0], c), b[c] = at(of[2], c) - at(of[0], c);
+          for (const std::size_t point : of)
+            for (std::size_t c = 0; c < 3; ++c) normals[3 * point + c] += a[(c + 1) % 3] * b[(c + 2) % 3] - a[(c + 2) % 3] * b[(c + 1) % 3];
+        }
+        p->places.resize(3 * n), p->normals.resize(3 * n);
+        for (std::size_t k = 0; k < n; ++k) {
+          const std::size_t to = number(k);
+          if (to >= n) continue;  // the frame refuses it by name
+          const double length = std::hypot(normals[3 * k], normals[3 * k + 1], normals[3 * k + 2]);
+          for (std::size_t c = 0; c < 3; ++c) p->places[3 * to + c] = float(at(k, c)), p->normals[3 * to + c] = length > 0 ? float(normals[3 * k + c] / length) : c == 2;
+        }
+      }
+    } else if (sampled->samples()) {
+      std::array<double, 6> box{INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
+      for (const S::ShapeSample* x : *sampled->samples()) {
+        if (!x->low() || !x->high()) continue;
+        const double low[] = {x->low()->x(), x->low()->y(), x->low()->z()}, high[] = {x->high()->x(), x->high()->y(), x->high()->z()};
+        for (std::size_t c = 0; c < 3; ++c) box[c] = std::min(box[c], low[c]), box[3 + c] = std::max(box[3 + c], high[c]);
+      }
+      if (std::ranges::all_of(box, [](double v) { return std::isfinite(v); })) p->box.assign(box.begin(), box.end());
+    }
+    if (!opening) opening = scene->evaluate(scene->grid().frame_start(0));
+    const eval::Mat4 none{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    try {
+      const auto map = scene::row_map(frame < comp.nodes()->size() ? opening->nodes[frame].world : none, opening->nodes[node].world);
+      p->to.assign(map.to_row.begin(), map.to_row.end());
+    } catch (const std::invalid_argument&) {  // no size at the opening: where they lie is not known, then
+      p->places.clear(), p->normals.clear(), p->box.clear();
+    }
+    return p;
+  };
+  const auto stands_of = [&](std::uint32_t row) -> const std::vector<Stand>& {
+    const auto [to, fresh] = stands.try_emplace(row);
+    if (!fresh) return to->second;
+    const S::BakedShader& b = *pkg.baked()->shaders()->Get(row);
+    for (std::uint32_t node = 0; node < comp.nodes()->size(); ++node) {
+      const S::Shader* s = comp.nodes()->Get(node)->kind_as_Shader();
+      if (!s || s->point() != S::ShaderPoint::DataRow || eval::baked_shader(pkg, node) != std::int64_t(row)) continue;
+      Stand& stand = to->second.emplace_back();
+      stand.is = std::make_unique<W::CheckStandT>();
+      if (b.fields())
+        for (const S::ShaderField* f : *b.fields())
+          if (f->type() == S::ShaderFieldType::Points)
+            for (const S::ShaderPoints* p : *s->points())
+              if (p->field()->string_view() == f->name()->string_view()) stand.is->points.push_back(points_of(p->surface(), s->frame())), stand.counts.push_back(stand.is->points.back()->count);
+      for (std::uint32_t o = 0; o < b.outputs()->size(); ++o) stand.is->bounds.push_back(std::make_unique<W::CheckBoundsT>());
+      for (const S::Node* n : *comp.nodes()) {
+        const S::Table* t = n->kind_as_Table();
+        if (!t || !t->columns()) continue;
+        for (const S::Column* c : *t->columns()) {
+          if (c->source() != S::ColumnSource::Made || c->maker() != node || c->output() >= stand.is->bounds.size() || !c->least() || !c->greatest()) continue;
+          stand.is->calls = t->rows() / b.run();
+          auto& to = *stand.is->bounds[c->output()];
+          to.least.assign(c->least()->begin(), c->least()->end()), to.greatest.assign(c->greatest()->begin(), c->greatest()->end());
+        }
+      }
+    }
+    return to->second;
+  };
   // The question of one call; what others give the same shader joins it.
+  std::size_t turns = 0;
   const auto question = [&](auto&& self, const scene::ShaderCall& c, Tables& tables) -> std::unique_ptr<W::CheckT> {
     auto q = std::make_unique<W::CheckT>();
     const Source* x = source_of(*container, c);
@@ -530,7 +647,9 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->lamps = code.lamps;
     q->examined_place = code.examined_place;
     q->frame_height = frame_height;
-    if (c.point == S::ShaderPoint::AlongRay || c.point == S::ShaderPoint::Matter) q->box = box_of(c.shader, q->extent_known);
+    q->run = code.run, q->says_there = code.says_there;
+    for (const auto& f : code.outputs) q->outputs.push_back(std::make_unique<W::FieldT>(*f));
+    if (c.point == S::ShaderPoint::AlongRay) q->box = box_of(c.shader);
     std::tie(q->width, q->height) = texel ? std::pair(c.width, c.height) : tried(code.passes.empty() ? 360 : 36);
     q->seed = c.seed;
     q->format = std::uint8_t(c.format);
@@ -566,6 +685,14 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     given.words = scene::params_words(row_of(c), c);
     if (c.point == S::ShaderPoint::Matter) given.inside = taken_out(given.words, code);
     given.reach = scene::reach_pixels(c, q->height, frame_height);
+    if (c.point == S::ShaderPoint::DataRow) {
+      // Of several that have as many points each, which one a call is of doesn't show: they take turns.
+      const auto& all = stands_of(c.shader);
+      std::vector<std::uint32_t> such;
+      for (std::uint32_t k = 0; k < all.size(); ++k)
+        if (all[k].counts == c.point_counts) such.push_back(k);
+      if (!such.empty()) given.stand = such[turns++ % such.size()];
+    }
     return q;
   };
   struct Asked {
@@ -578,9 +705,11 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     Tables tables;
   };
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, S::TexelFormat>, Question> questions;
-  for (const auto& c : *calls) {
+  for (std::size_t n = 0; n < calls->size(); ++n) {
+    const auto& c = (*calls)[n].call;
     auto& [source, whole, tables] = questions[{c->shader, c->width, c->height, c->format}];
     auto q = question(question, *c, tables);
+    if (c->point == S::ShaderPoint::Matter) q->scene[0]->places = places_of(n);
     if (!whole) {
       whole = std::make_shared<W::RequestT>();
       source = std::size_t(source_of(*container, *c) - sources_.data());
@@ -590,6 +719,9 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     }
   }
   for (auto& [_, q] : questions) q.whole->check->tables = std::move(q.tables.all);
+  for (auto& [key, q] : questions)
+    if (const auto at = stands.find(std::get<0>(key)); at != stands.end())
+      for (Stand& s : at->second) q.whole->check->stands.push_back(std::move(s.is));
   std::vector<Asked> asked;
   for (auto& [_, q] : questions) asked.push_back({q.source, std::async(std::launch::async, [r = q.whole] { return ask(*r); })});
   bool ok = true;

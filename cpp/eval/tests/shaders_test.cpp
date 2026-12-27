@@ -8,6 +8,7 @@
 
 #include "palladion/eval/shaders.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::eval::test {
 namespace {
@@ -226,6 +227,57 @@ TEST(PackageShader, WhatDrawsInSpaceIsADensitysAlone) {
     const std::string got = said(c.change);
     EXPECT_NE(got.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << got;
   }
+}
+
+/// `change` made to lines whose points a shader gives from those of a mesh and one number, and `build` to its row as compiled.
+std::string rows_say(const std::function<void(Rows&, std::uint32_t shader)>& change, const std::function<void(S::BakedShaderT&)>& build = [](S::BakedShaderT&) {}) {
+  Rows s;
+  s.camera();
+  const std::uint32_t mesh = s.mesh(0), shader = s.shader(At::DataRow, "Ink", "ink"), table = s.table(6);
+  s.shader_value(shader, "lift", {0.5});
+  auto points = std::make_unique<S::ShaderPointsT>();
+  points->field = "skin", points->surface = mesh;
+  s.shader_of(shader).points.push_back(std::move(points));
+  S::ColumnT& place = s.column(table, "place", Kind::Place, 3, S::ColumnSource::Made);
+  place.maker = shader, place.least = {0, 0, 0}, place.greatest = {1, 1, 1};
+  s.lines(table, 0);
+  change(s, shader);
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  if (!pb) return messages(d);
+  if (ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+    add_shaders(*pb, {{"Ink", {shader_field("skin", T::Points), shader_field("lift", T::Float), shader_field("eye", T::Eye)}}, {"Tint", {}}});
+    S::BakedShaderT& row = *pb->object().baked->shaders.front();
+    row.run = 3, row.outputs.push_back(std::make_unique<S::ShaderFieldT>(shader_field("place", T::Float, 3)));
+    build(row);
+    pb->finish(d);
+  }
+  return messages(d);
+}
+
+TEST(PackageShader, WhatGivesRowsReadsPointsAndTheEye) {
+  const auto nothing = [](Rows&, std::uint32_t) {};
+  const auto says = [](const std::string& said, const char* what) { EXPECT_NE(said.find(what), std::string::npos) << "wanted: " << what << "\nsaid: " << said; };
+  EXPECT_EQ(rows_say(nothing), "");
+  says(rows_say([](Rows& s, std::uint32_t k) { s.shader_of(k).points.clear(); }), "gives no mesh for \"skin\", a Points");
+  says(rows_say([](Rows& s, std::uint32_t k) { s.shader_of(k).points[0]->field = "hair"; }), "gives a mesh for \"hair\", which \"Ink\"'s Params does not have as one");
+  says(rows_say([](Rows& s, std::uint32_t k) { s.shader_of(k).points[0]->field = "lift"; }), "\"lift\"");
+  says(rows_say([](Rows& s, std::uint32_t k) { s.shader_of(k).points[0]->surface = k; }), "which is no Surface");
+  says(rows_say([](Rows& s, std::uint32_t k) { s.shader_of(k).points.push_back(std::make_unique<S::ShaderPointsT>(*s.shader_of(k).points[0])); }), "\"skin\" twice");
+  says(rows_say([](Rows& s, std::uint32_t k) { s.shader_of(k).frame = k; }), "which has none");
+  says(rows_say([](Rows& s, std::uint32_t k) { s.shader_value(k, "eye", {1}); }), "\"eye\"");
+  says(rows_say([](Rows& s, std::uint32_t k) { s.shader_texture(k, "paper", image_data(1, 1, {1, 2, 3, 255})); }), "it reads numbers, Points and the Eye so far");
+  // Any other reads no points and stands nowhere.
+  const auto tint = [](Rows& s) { return s.pkg->composition->effects.emplace_back(s.shader(At::FrameEffect, "Tint", "tint")); };
+  says(rows_say([&](Rows& s, std::uint32_t k) { s.shader_of(tint(s)).points.push_back(std::make_unique<S::ShaderPointsT>(*s.shader_of(k).points[0])); }), "gives no rows: only a DataRow does");
+  says(rows_say([&](Rows& s, std::uint32_t) { s.shader_of(tint(s)).frame = 0; }), "gives no rows: only a DataRow stands in one");
+  // And what a build says of the type.
+  says(rows_say(nothing, [](S::BakedShaderT& b) { b.outputs.clear(); }), "built without outputs");
+  says(rows_say(nothing, [](S::BakedShaderT& b) { b.run = 0; }), "a run of 0");
+  says(rows_say(nothing, [](S::BakedShaderT& b) { b.outputs[0]->type = T::Bool; }), "an output is 1 to 4 of float, int or uint");
+  says(rows_say(nothing, [](S::BakedShaderT& b) { b.outputs[0]->elements = 2; }), "an output is 1 to 4 of float, int or uint");
+  says(rows_say(nothing, [](S::BakedShaderT& b) { b.outputs.push_back(std::make_unique<S::ShaderFieldT>(*b.outputs[0])); }), "without a name of its own");
 }
 
 TEST(PackageShader, EachFieldIsGivenOnceInAsManyNumbersAsItsTypeHas) {

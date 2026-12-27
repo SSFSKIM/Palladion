@@ -30,7 +30,8 @@ def _wire(scene):
 
 
 ROOT = Path(__file__).resolve().parents[4]
-NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUPPORTED").read_text().splitlines()
+NAMES = list(dict.fromkeys(line.split()[0] for listing in ("SUPPORTED", "SUPPORTED_VULKAN")
+                           for line in (ROOT / "examples" / listing).read_text().splitlines()
                            if line.strip() and not line.startswith("#")))
 # sha256 of each scene's wire at the base f5d13d3a0, compiled from the repository's root;
 # None: compiled alone. Each digest is of the wire with schema_version's
@@ -63,7 +64,7 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # Every one but foundation_seams', circle_area's and odd_sum's was retaken when a change of shape came into the object itself
 # (docs/doperpowers/specs/2026-12-24-c3-change-of-shape.md): the wire says a change another way, and each scene draws the outlines,
 # paint and order it drew.
-# tangent_zoom's again when the camera's frame came to move evenly.
+# camera_pixels' and tangent_zoom's again when the camera's frame came to zoom by ratio (its script says the height with a tracker); nothing but the frame moved.
 DIGESTS = {
     "linux": {
         "foundation_seams": "781d623d675d1f9501cdb8e7fa5325f92fb7322da77649a20304324264df9c42",
@@ -73,7 +74,7 @@ DIGESTS = {
         # identity warps for drop and tangent. No other track changed.
         "vertex_form": "117e2b6844491eeca1f8e66b50ed0614df550a56a0b5eae67ab76794e59d3e7b",
         "circle_area": "4f3f717732933ea9db9e56059324ae9c4f1c1322c001e8729df1535e38931cb5",
-        "camera_pixels": "b9c4d52dedcf588882c407c0934d9fecca73a6bafac51c33f08c4b2feb875ce8",
+        "camera_pixels": "ae5d6007207fd8d54d709432682ec89a9b41788996225366d71e11cd37ea895f",
         # The comparison's independent wait and capture add two timing intervals;
         # all 207 default frames keep their snapshot hashes.
         "live_tangent": "0c9dfb214b85c55fb3fa4945f5680d25c3e3083d405c77e90c3348e9b07dcbe5",
@@ -84,7 +85,7 @@ DIGESTS = {
         "birthday": "bc7cddf1bb0d64eede3488da938be77ee466efe7c45908e40adea9a70fce19a9",
         "one_stroke": "d7befaab9fe2ea1c79a928b66e1a0bb6e04e2a87caac7976a5d9cb85903bf3ae",
         "orbit": "f88801c00ec5a168a342ccb365f978fc12a0f9ec4f00c56c47903a0c15fc3cf1",
-        "tangent_zoom": "0b9d3fd913cfb475e39978d565ec9e028cad5b57d12da024b87219c01cddef23",
+        "tangent_zoom": "752afae9694bc1e778b3fdcdfc5751ca81d5e7ab0b964a00063f3a4c8e2b07fa",
         "routes": "eeadd8d60bc2d8391f7e17f1898494aa4e0432816f9f511cce73fb4a98cc4cd0",
         "shear": "9027cdc7c1b062bb47ce5b170bd809e3aa880549ec44afc264d1d10ced39d0df",
         # A strip takes its width from the partition, not the sampled point.

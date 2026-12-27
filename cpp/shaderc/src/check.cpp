@@ -8,15 +8,10 @@
 #include <utility>
 
 #include "shader_run.h"
+#include "tries.h"
 
 namespace palladion::shaderc {
 namespace {
-
-std::string shown(double v) {
-  char s[32];
-  std::snprintf(s, sizeof s, "%.4g", v);
-  return s;
-}
 
 constexpr std::uint32_t kColours = 6;
 
@@ -161,36 +156,38 @@ RayAsked ray_asked(std::uint32_t k, const std::vector<float>& box) {
   o.where = "along a ray from (" + shown(from[0]) + ", " + shown(from[1]) + ", " + shown(from[2]) + ") towards (" + shown(way[0]) + ", " + shown(way[1]) + ", " + shown(way[2]) + "), between the distances " + shown(words[6]) + " and " + shown(words[7]);
   return o;
 }
-/// A place in a body that what it is made of is asked at: in the middle, near a corner, anywhere, on the skin and deep below it; for
-/// the exact line, a pixel or a wide step. `inside`: the time and what holds for the whole body, as the scene gives them.
+/// A place in a body that what it is made of is asked at: one of `places` (CheckValues), or where there are none any in cubes of
+/// several sizes; for the exact line, a pixel or a wide step. `inside`: the time and what holds for the whole body, as the scene gives them.
 struct PlaceAsked {
   std::array<std::uint32_t, kInsideWords> words{};
   std::string where;
 };
-PlaceAsked place_asked(std::uint32_t k, const std::vector<float>& box, const std::vector<float>& inside) {
+PlaceAsked place_asked(std::uint32_t k, const std::vector<float>& places, const std::vector<float>& inside) {
   Random r{hashed(k, 3, 23)};
-  static constexpr float kMiddle[] = {0.501f, 0.502f, 0.5015f};  // not 0 itself, where no pixel falls: a log's rings are normalize(at.place)'s
   static constexpr float kSizes[] = {1, 0.05f, 10, 1000}, kSteps[] = {0.002f, 0, 0.05f, 0.0001f, 0.7f};
-  std::array<float, 3> low, high;
-  low.fill(-kSizes[k % 4] / 2), high.fill(kSizes[k % 4] / 2);
-  if (box.size() == 6) std::copy_n(box.begin(), 3, low.begin()), std::copy_n(box.begin() + 3, 3, high.begin());
   PlaceAsked o;
   std::array<float, 3> at;
-  float least = INFINITY;
-  for (std::size_t a = 0; a < 3; ++a) {
-    const float wide = high[a] - low[a];
-    at[a] = low[a] + wide * (k == 0 ? kMiddle[a] : k == 1 ? 0.999f : r.unit());
-    least = std::min(least, wide);
+  float depth, size = kSizes[k % 4];
+  const std::size_t count = places.size() / 4;
+  if (count) {
+    std::array<float, 3> low, high;
+    low.fill(INFINITY), high.fill(-INFINITY);
+    for (std::size_t i = 0; i < 4 * count; ++i)
+      if (i % 4 < 3) low[i % 4] = std::min(low[i % 4], places[i]), high[i % 4] = std::max(high[i % 4], places[i]);
+    size = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
+    std::copy_n(places.begin() + std::ptrdiff_t(4 * (k % count)), 3, at.begin()), depth = places[4 * (k % count) + 3];
+  } else {
+    for (float& x : at) x = size * (r.unit() - 0.5f);
+    depth = k % 4 == 1 ? 0 : size / 2 * r.unit() * r.unit();
   }
-  const float depth = k % 4 == 1 ? 0 : least / 2 * r.unit() * r.unit(), width = least * kSteps[k % 5];
   for (std::size_t a = 0; a < 3; ++a) o.words[kInPlace + a] = bits(at[a]);
-  o.words[kInWidth] = bits(width), o.words[kInDepth] = bits(depth), o.words[kInOne] = 1;
+  o.words[kInWidth] = bits(size * kSteps[k % 5]), o.words[kInDepth] = bits(depth), o.words[kInOne] = 1;
   std::size_t from = 0;
   for (std::uint32_t c = 0; c < 3; ++c) o.words[kInColor + c] = bits(0.5f);
   for (const auto& f : kInsideFields)
     for (std::uint32_t c = 0; c < f.size; ++c, ++from)
       if (from < inside.size()) o.words[f.word + c] = bits(inside[from]);
-  o.where = "at (" + shown(at[0]) + ", " + shown(at[1]) + ", " + shown(at[2]) + ") in a body, " + shown(depth) + " below its skin, after " + shown(real(o.words[kInSeconds])) + " s";
+  o.where = "at (" + shown(at[0]) + ", " + shown(at[1]) + ", " + shown(at[2]) + ") in a body, " + shown(depth) + " below its skin, after " + shown(real(o.words[kInSeconds])) + " s" + (count ? "" : "; how far the body reaches was not known");
   return o;
 }
 
@@ -233,7 +230,7 @@ class Tried : public ShaderRun {
       std::ranges::copy(ray_asked(x, of_.box).words, front.begin());
       front[kRaySeed] = of_.seed;
     } else if (block().inside) {
-      std::ranges::copy(place_asked(x, of_.box, moment() ? moment()->inside : std::vector<float>()).words, front.begin());
+      std::ranges::copy(place_asked(x, moment() ? moment()->places : std::vector<float>(), moment() ? moment()->inside : std::vector<float>()).words, front.begin());
     } else if (block().paint) {
       std::ranges::copy(paint_place(x).words, front.begin());
       front[kPaintSeed] = of_.seed;
@@ -288,7 +285,7 @@ class Check {
       const auto& moment = *q_.scene[round % q_.scene.size()];
       shader_.give(moment);
       words = moment.words;
-      const std::string with = ranged(words, round);
+      const std::string with = ranged(q_, words, round, random_);
       for (std::uint32_t k = 0; k < 6; ++k) {
         const std::uint32_t p = round * 6 + k;
         one(words, moment.reach, places[p % places.size()], shader_.effect() ? p % 10 : 0, with);
@@ -311,7 +308,7 @@ class Check {
       const auto& moment = *q_.scene[round % q_.scene.size()];
       shader_.give(moment);
       words = moment.words;
-      const std::string with = own ? "" : ranged(words, round - moments);
+      const std::string with = own ? "" : ranged(q_, words, round - moments, random_);
       if (!counted(words, with)) continue;
       Fault why;
       const std::uint32_t colour = shader_.effect() ? kPictures[round % std::size(kPictures)] : 0;
@@ -385,32 +382,14 @@ class Check {
     return true;
   }
 
-  // Every ranged field somewhere in its range: all at the low end, all at the high, then each at either or between.
-  std::string ranged(std::vector<std::uint32_t>& words, std::uint32_t round) {
-    std::string with;
-    std::uint32_t at = 0;
-    for (const auto& f : q_.fields) {
-      if (f->type > kBool) continue;
-      const std::uint32_t n = std::uint32_t(f->size) * f->elements;
-      for (std::uint32_t k = 0; f->ranged && k < n; ++k) {
-        const std::uint32_t pick = round < 2 ? round : random_.below(4);
-        const double v = pick == 0 ? f->low : pick == 1 ? f->high : f->low + (f->high - f->low) * double(random_.unit());
-        const double whole = std::nearbyint(std::clamp(v, std::ceil(f->low), std::max(std::ceil(f->low), std::floor(f->high))));
-        words[at + k] = f->type == kFloat ? bits(float(v)) : f->type == kInt ? std::uint32_t(std::int32_t(whole)) : std::uint32_t(whole);
-        if (k < 4) with += (with.empty() ? "" : ", ") + f->name + (n > 1 ? "[" + std::to_string(k) + "]" : "") + " = " + shown(f->type == kFloat ? v : whole);
-      }
-      at += n;
-    }
-    return with;
-  }
-
   void one(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::array<std::uint32_t, 2> p, std::uint32_t colour, const std::string& with) {
     if (out_->steps > most_ || out_->messages.size() >= 8) return;
+    guessed_ = inside() && shader_.moment() && shader_.moment()->places.empty();
     const Outcome o = shader_.at(words, reach, p[0], p[1], colour);
     out_->steps += o.steps;
     ++out_->runs;
     if (shader_.absent()) return;
-    const std::string where = inside() ? place_asked(p[0], q_.box, shader_.moment()->inside).where + (q_.extent_known ? "" : "; how far the body reaches was not known") + (with.empty() ? "" : ", with " + with) : on_surface(q_.point) || space() || paint() ? (space() ? ray_asked(p[0], q_.box).where : paint() ? paint_place(p[0]).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
+    const std::string where = inside() ? place_asked(p[0], shader_.moment()->places, shader_.moment()->inside).where + (with.empty() ? "" : ", with " + with) : on_surface(q_.point) || space() || paint() ? (space() ? ray_asked(p[0], q_.box).where : paint() ? paint_place(p[0]).where : surface_point(p[0], q_.reads).where) + (with.empty() ? "" : ", with " + with) : "at " + std::string(shader_.effect() ? "pixel " : "texel ") + std::to_string(p[0]) + ", " + std::to_string(p[1]) + " of " + std::to_string(q_.width) + " x " +
                               std::to_string(q_.height) + (shader_.effect() && colour < kColours ? ", on the colour " + colour_text(p, colour) : "") + (with.empty() ? "" : ", with " + with);
     judge(o, where, shader_.effect() || paint());
   }
@@ -452,22 +431,7 @@ class Check {
           "in a frame of " + std::to_string(q_.width) + " x " + std::to_string(q_.height));
   }
 
-  void say(const Fault& f, const std::string& where, bool error = true) {
-    // The first example of each; a refusal takes the place of the advice on the same.
-    const auto same = std::find_if(out_->messages.begin(), out_->messages.end(), [&](const auto& m) {
-      return m->line == (f.at.line ? f.at.line : q_.type_line) && m->text.starts_with(f.what.substr(0, f.what.find_first_of("0123456789")));
-    });
-    if (same != out_->messages.end()) {
-      if ((*same)->error || !error) return;
-      out_->messages.erase(same);
-    }
-    auto m = std::make_unique<wire::MessageT>();
-    m->error = error;
-    m->file = f.at.line ? f.at.file : q_.type_file;
-    m->line = f.at.line ? f.at.line : q_.type_line;
-    m->text = f.what + (where.empty() ? "" : " (" + where + ")");
-    out_->messages.push_back(std::move(m));
-  }
+  void say(const Fault& f, const std::string& where, bool error = true) { tell(*out_, q_, f, where, error && !guessed_); }
 
   const wire::CheckT& q_;
   Tried shader_;
@@ -475,11 +439,13 @@ class Check {
   std::uint64_t most_ = kAllSteps;
   Random random_;
   bool place_ = false;
+  bool guessed_ = false;  // asked at a place that no body is known to have: a fault there is one that may never be met
 };
 
 }  // namespace
 
 std::unique_ptr<wire::CheckedT> check(const wire::CheckT& q) {
+  if (q.point == kDataRow) return check_rows(q);
   auto out = Check(q).run();
   if (q.examined_place.empty()) return out;
   wire::CheckT place(q);

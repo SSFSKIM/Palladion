@@ -590,3 +590,20 @@ def test_a_word_that_is_no_field_stays_the_engines_and_the_two_are_told_apart(tm
     with pytest.raises(ValueError, match="declares a field `size` too"):
         pl.ShaderTexture(file, "Look", size=(8, 8), ink=pl.RED)
     assert pl.ShaderTexture(file, "Look", size=(8, 8), ink=pl.RED, values={"size": .5}).node.size == (8, 8)
+
+
+def test_a_field_given_a_value_that_goes_on_changing_at_a_line_after_a_play_says_what_to_write():
+    s, look, v = pl.Scene(fps=10), smear(), pl.ValueTracker(.3)
+    s.camera.add_effects(look)
+    s.add(v, pl.Square())
+    s.wait(.5)
+    with pytest.raises(NotImplementedError, match=r"(?s)x\.animate\(run_time=0\)\.set\(.*ValueTracker"):
+        look.set(radius=v.value)
+        s.to_wire()
+    s, look = pl.Scene(fps=10), smear()  # and what it says is taken
+    s.camera.add_effects(look)
+    s.add(pl.Square())
+    s.wait(.5)
+    s.play(look.animate(run_time=0).set(radius=look.radius + .1))
+    s.wait(.5)
+    s.to_wire()

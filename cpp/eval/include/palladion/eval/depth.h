@@ -29,6 +29,12 @@ class BodyDepth {
   /// How often the triangles wind around a place, to within a few hundredths.
   double winding(const Point& p) const;
 
+  /// The skin's triangles in their tree, for a kernel that asks how far they are from a place it knows to lie inside
+  /// (shaders/graph/palladion/graph/skin_depth.slang): {nodes, triangles, 0, 0}, the root first and eight words each, a box's low corner and the
+  /// first of what it holds, its high corner and how many triangles, or 0 where two nodes follow one another there; and nine words
+  /// a triangle.
+  std::vector<std::uint32_t> words() const;
+
  private:
   struct Tree;
   std::unique_ptr<const Tree> tree_, skin_;

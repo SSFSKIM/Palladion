@@ -400,7 +400,7 @@ class MaterialTiles : public ::testing::Test {
     });
     ASSERT_EQ(found, draws_.size());
     regions::Producers producers = frame.producers;
-    producers.materials = std::make_shared<const materials::FrameData>(producers.view, producers.shaders, shapes);
+    producers.materials = std::make_shared<const materials::FrameData>(producers.view, producers.shaders, 0, shapes);
     frame_ = std::make_shared<const regions::FrameContext>(frame.description, frame.settings, frame.resources, std::move(producers));
   }
 
