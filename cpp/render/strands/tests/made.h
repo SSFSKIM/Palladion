@@ -122,6 +122,12 @@ struct World {
   bool timed = false;
   U tries = 0;
 
+  /// What the device counted as errors.
+  std::string said() const {
+    std::string all;
+    for (const auto& e : dev->errors(0).incidents) all += "\n  " + e.text;
+    return all;
+  }
   bool open(std::string* why) {
     dev = tk::open(tk::options(), why);
     return bool(dev);
@@ -242,9 +248,10 @@ struct World {
     for (U s = 0; s < u.graph.segments.size(); ++s) {
       const gpu::SegmentRef seg{rec, s};
       last = dev->submit({&seg, 1});
+      ASSERT_NE(last, 0u) << rec->refusal() << said();
     }
     const gpu::Completion done = dev->wait(last);
-    ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
+    ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what << said();
     dev->wait(dev->mark());
     if (timed) read_times(u, *rec);
     a.frame->release();

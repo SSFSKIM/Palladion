@@ -16,7 +16,7 @@ from .shaders import Shader, ShaderValue
 from .scales import ColorScale
 from .fields import SampledField
 from .footage import Footage
-from .tables import Copies, Lines, Table
+from .tables import Copies, Lines, Strands, Table
 from .timing import SCENE_START, Flicks, to_flicks
 
 __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
@@ -26,4 +26,4 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
            "WholePicture", "object_of", "ImagePaint", "LINEAR", "PLACING", "UNPLACED",
            "Edge", "EdgePlace", "Form", "FormPiece", "FormCaster", "FormLamp", "FormPaint", "FormLight", "RestMesh",
-           "SampledField", "Footage", "Shader", "ShaderValue", "Table", "Copies", "Lines", "Rig", "Bent", "BentSurface", "ColorScale"]
+           "SampledField", "Footage", "Shader", "ShaderValue", "Table", "Copies", "Lines", "Strands", "Rig", "Bent", "BentSurface", "ColorScale"]

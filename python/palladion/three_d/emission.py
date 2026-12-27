@@ -11,7 +11,7 @@ import math
 import numbers
 
 from palladion import expr as X
-from palladion.core import Lines, Tracker
+from palladion.core import Lines, Strands, Tracker
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import stepping
@@ -171,6 +171,11 @@ def give(node, what: str, closes=(False, False), **said) -> None:
     """Gives `node` what is `said` of `WORDS`; the rest stays as it is."""
     from .images import lay, tidy
 
+    if isinstance(node, Strands):
+        if said.get("emission") is not None or said.get("unlit"):
+            _refuse(f"{what}({next(w for w in ('emission', 'unlit') if said.get(w))}=...): strands have no light of their own, and are seen "
+                    "by the scene's", "Give the scene a lamp, or a brighter color=.")
+        return
     if isinstance(node, Lines):
         _give_a_line(node, what, **said)
         return

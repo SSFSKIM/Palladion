@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import palladion as Pl
-from palladion.core import Copies, Group, Lines, Scene, Table, Tracker
+from palladion.core import Copies, Group, Lines, Scene, Strands, Table, Tracker
 from palladion.core import nodes as N
 from palladion.core.tests.test_paints import kind_of, nodes_of
 from palladion.core.tests.test_reach import _reached, _scene
@@ -126,3 +126,19 @@ def test_they_may_be_copied(tmp_path) -> None:
     rows.constant("place", np.zeros((3, 3)), "place")
     field = Copies(rows, Lines(t, place="at"), place="place")
     assert build(scene(t, rows, field), tmp_path) == ""
+
+
+def test_strands_are_lines_with_what_strands_have(tmp_path) -> None:
+    t = points()
+    t.constant("rgb", np.ones((4, 3)), "color")
+    t.constant("out", np.ones((4, 3)), "place")
+    s = scene(t, Strands(t, strand=2, place="at"), Strands(t, strand=4, place="at", width="wide", color="rgb", ground="out", scale_tilt=.1,
+                                                         casts_shadows=False))
+    a, b = (kind_of(n, fb.Lines) for n in nodes_of(s) if n.KindType() == fb.NodeKind.Lines)
+    assert (a.Strand(), a.ScaleTilt(), a.Ground(), a.WidthIn(), a.CastsShadows()) == (2, .035, NONE, fb.LineWidth.Space, True)
+    assert (b.Strand(), b.ScaleTilt(), b.Ground(), b.Color(), b.Width(), b.CastsShadows()) == (4, .1, 6, 5, 2, False)
+    assert build(s, tmp_path) == ""
+    for strand in (0, 1, 2.0, True):
+        with pytest.raises(ValueError, match="how many rows each has"):
+            Strands(t, strand=strand, place="at")
+    assert "not a whole number of them" in build(scene(t, Strands(t, strand=3, place="at")), tmp_path)

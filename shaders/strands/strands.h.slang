@@ -2,6 +2,7 @@
 // engine.strands reads for each frame. docs/doperpowers/ledgers/2026-12-27-3d-picture-study-fine-things.md says why it is so.
 #pragma once
 #include "../light/strand.slang"
+#include "../tier1/half16.slang"
 
 // ---- volumes, as pictures ---------------------------------------------------------------------------------------------
 // The body's cells: a cube of so many along each side, the box round the strands in its middle with three empty cells at least on each
@@ -64,12 +65,12 @@ uint inBytes(float4 x) { const uint4 v = uint4(round(saturate(x) * 255.0)); retu
 float4 ofBytes(uint x) { return float4(x & 255u, x >> 8 & 255u, x >> 16 & 255u, x >> 24) * (1.0 / 255.0); }
 Answer answerOf(float3 much, float4 way, float2 own) {
     const float most = max(much.x, max(much.y, much.z)), by = 1.0 / max(most, 1e-9);
-    const Answer o = { f32tof16(most) | uint(round(255.0 * much.x * by)) << 16 | uint(round(255.0 * much.z * by)) << 24, inBytes(float4(way.xyz * 0.5 + 0.5, way.w)), inBytes(float4(own, much.y * by, 0.0)) };
+    const Answer o = { f2h(most) | uint(round(255.0 * much.x * by)) << 16 | uint(round(255.0 * much.z * by)) << 24, inBytes(float4(way.xyz * 0.5 + 0.5, way.w)), inBytes(float4(own, much.y * by, 0.0)) };
     return o;
 }
 Told toldOf(Answer x) {
     const float4 b = ofBytes(x.b), c = ofBytes(x.c);
-    const float most = f16tof32(x.a & 0xffffu);
+    const float most = h2f(x.a);
     const Told o = { most * float3(float(x.a >> 16 & 255u) / 255.0, c.z, float(x.a >> 24) / 255.0), float4(b.xyz * 2.0 - 1.0, b.w), c.xy };
     return o;
 }

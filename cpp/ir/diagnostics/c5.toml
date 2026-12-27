@@ -102,8 +102,8 @@ fix = "Give what the message asks for; and draw a film that has a glow, a haze o
 
 [LINES_INVALID]
 severity = "error"
-summary = "Lines in space were given what they cannot have: a table that is none, or of more than 2^20 rows; no place; a column that there is not, or of another kind or width than what it is for; dots that are closed; a brightness by the row on lines that are drawn and send no light; or a limit to their smear that is below 0 or no number. The message names the node and the column. Or a renderer was asked for them that draws none."
-fix = "Give a table of at most 2^20 rows with a place (3 numbers a row), and each other column in the kind and width that the message asks for; and draw a film that has lines in space with the frame loop, which is the default."
+summary = "Lines in space were given what they cannot have: a table that is none, or of more than 2^20 rows; no place; a column that there is not, or of another kind or width than what it is for; dots that are closed; a brightness by the row on lines that are drawn and send no light; or a limit to their smear that is below 0 or no number. Or strands, hair and fur, were given what they cannot have: rows that are no whole number of strands, more than 2^22 of them, or what lines alone have, such as dots or a light of their own. The message names the node and the column. Or a renderer was asked for them that draws none."
+fix = "Give a table of at most 2^20 rows, 2^22 of strands, with a place (3 numbers a row), and each other column in the kind and width that the message asks for; and draw a film that has lines in space with the frame loop, which is the default."
 
 [RIG_INVALID]
 severity = "error"

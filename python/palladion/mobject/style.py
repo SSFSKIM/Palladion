@@ -49,7 +49,7 @@ from types import MappingProxyType
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Lines
+from palladion.core import Lines, Strands
 from palladion.core.nodes import CAPS, JOINS, Cutter, CutterPlace, _Path2D
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import (BLACK, Color, LiveColor, ManimColor, _computed, _live, exact_srgb, is_color,
@@ -318,8 +318,8 @@ class StyleMixin:
         return _OF_A_TIP.get(name, name) if getattr(self.node, "ends_a_line", False) else name
 
     def _is_line(self) -> bool:
-        """Whether the node is a line in space: its paint is a stroke's, and it has no inside."""
-        return isinstance(self.node, Lines)
+        """Whether the node is a line in space: its paint is a stroke's, and it has no inside. Strands are none: a material's."""
+        return isinstance(self.node, Lines) and not isinstance(self.node, Strands)
 
     def _kept_in(self) -> dict:
         """The properties that the paint of a thing of space is kept in, by the paint's name; none of anything else."""

@@ -257,7 +257,7 @@ class Lines(Node):
       no lamp, look or haze changes it.
     - any other: light of its own, `emission`, linear and in a lit scene a luminance, so that values beyond 1 are brighter
       than white paper; none until it is stated, and it is black then. The scene's look develops it. The scene's lamps don't
-      light it yet.
+      light it yet: those light `Strands`.
 
     Solids hide either. Of both, set on the node and animated as any node's:
 
@@ -303,7 +303,8 @@ class Lines(Node):
 
     KIND = fb.NodeKind.Lines
     NAMES = ("table",)
-    COLUMNS = ("place", "line", "width", "color", "light", "shown", "start", "end", "along")
+    COLUMNS = ("place", "line", "width", "color", "light", "shown", "start", "end", "along", "ground")
+    strand, scale_tilt = 0, 0.035  # what `Strands` has
     stroke_color = Prop(P.StrokeColor, 3)
     stroke_opacity = Prop(P.StrokeOpacity, 1)
     stroke_width = Prop(P.StrokeWidth, 1)
@@ -316,7 +317,7 @@ class Lines(Node):
                  color: str | None = None, light: str | None = None, shown: str | None = None, start: str | None = None,
                  end: str | None = None, along: str | None = None, dots: bool = False, closed: bool = False,
                  width_in: str = "frame", cap: str = "round", covers: bool = True, casts_shadows: bool = False,
-                 most_smear: float = 0.0, **kw):
+                 most_smear: float = 0.0, ground: str | None = None, **kw):
         for what, stated, known in (("width_in", width_in, LINE_WIDTHS), ("cap", cap, CAPS)):
             if stated not in known:
                 raise ValueError(f"Lines({what}={stated!r}): it is one of {', '.join(map(repr, known))}")
@@ -326,9 +327,49 @@ class Lines(Node):
             raise ValueError(f"Lines(most_smear={most_smear!r}): a finite number of its own widths, 0 for no limit")
         super().__init__(*children, **kw)
         self.table = table
-        self.by = dict(zip(self.COLUMNS, (place, line, width, color, light, shown, start, end, along), strict=True))
+        self.by = dict(zip(self.COLUMNS, (place, line, width, color, light, shown, start, end, along, ground), strict=True))
         self.dots, self.closed, self.covers, self.casts_shadows = bool(dots), bool(closed), bool(covers), bool(casts_shadows)
         self.width_in, self.cap, self.most_smear = LINE_WIDTHS[width_in], CAPS[cap], float(most_smear)
+
+
+class Strands(Lines):
+    """A body of strands that the scene's light goes round and through: hair, fur, fibres (package.fbs Lines.strand). Its table holds
+    one after the other, `strand` rows each, from the root of each to its tip; they are the lines, so there is no column for
+    which row is of which.
+
+    They come in no order: the first part of them has to be an even thinning of all, for a picture draws only so many, from the
+    first on, as it can show, each wider by as much.
+
+    `base_color` (linear), times each row's `color`, `roughness` and `specular` are what a `Surface`'s are, and so is their light:
+    they have none of their own. `stroke_width` is how thick each is across, in this node's own units, times each row's `width`.
+    `opacity`, `trim_start`, `trim_end` and `motion_blur` are what a `Lines`' are.
+
+    - `scale_tilt`: by how much their glints lean from the mirrored way towards the root, in radians, as a hair's scales tilt.
+    - `ground`: a "place" column 3 wide, read at each strand's first row: the way out of what it grows from, as long as that is deep
+      there; what is solid to the light under them. Longer than a twentieth of the whole body is as good as endless. None: they
+      grow from nothing.
+    - `color`: a "color" or a "light", 3 wide.
+    - `width`, `shown`, `start`, `end`, `along`: as a `Lines`'.
+
+    The build refuses, by LINES_INVALID, a table whose rows are no whole number of strands, and more than 2 ** 22 rows, those of all
+    copies counted."""
+
+    base_color = Prop(P.BaseColor, 3)
+    roughness = Prop(P.Roughness, 1)
+    specular = Prop(P.Specular, 1)
+    shader = color_by = color_scale = None  # what a surface may have in place of its base_color
+    maps = ()
+
+    def __init__(self, table: Table, *children: Node, strand: int, place: str, width: str | None = None, color: str | None = None,
+                 ground: str | None = None, shown: str | None = None, start: str | None = None, end: str | None = None,
+                 along: str | None = None, scale_tilt: float = 0.035, casts_shadows: bool = True, most_smear: float = 0.0, **kw):
+        if isinstance(strand, bool) or not isinstance(strand, (int, np.integer)) or strand < 2:
+            raise ValueError(f"Strands(strand={strand!r}): how many rows each has from its root to its tip, a whole number from 2")
+        if isinstance(scale_tilt, Expr) or not abs(scale_tilt) < math.pi / 2:
+            raise ValueError(f"Strands(scale_tilt={scale_tilt!r}): an angle in radians, less than a quarter turn")
+        super().__init__(table, *children, place=place, width=width, color=color, shown=shown, start=start, end=end, along=along,
+                         width_in="space", casts_shadows=casts_shadows, most_smear=most_smear, ground=ground, **kw)
+        self.strand, self.scale_tilt = int(strand), float(scale_tilt)
 
 
 def of_copies(exprs, made: Mapping[int, Node]) -> tuple[Expr, ...]:
@@ -408,12 +449,13 @@ def _write_lines(emitter, n: Lines) -> tuple[int, int]:
     fb.LinesStart(b)
     fb.LinesAddTable(b, emitter.node_index[id(n.table)])
     _write_columns(b, n, (fb.LinesAddPlace, fb.LinesAddLine, fb.LinesAddWidth, fb.LinesAddColor, fb.LinesAddLight, fb.LinesAddShown,
-                          fb.LinesAddStart, fb.LinesAddEnd, fb.LinesAddAlong))
+                          fb.LinesAddStart, fb.LinesAddEnd, fb.LinesAddAlong, fb.LinesAddGround))
     # Each only where it is not what the schema says anyway: the builder stores defaults.
     for add, value, usual in ((fb.LinesAddDots, n.dots, False), (fb.LinesAddClosed, n.closed, False),
                               (fb.LinesAddWidthIn, n.width_in, fb.LineWidth.Frame), (fb.LinesAddCap, n.cap, fb.LineCap.Round),
                               (fb.LinesAddCovers, n.covers, True), (fb.LinesAddCastsShadows, n.casts_shadows, False),
-                              (fb.LinesAddMostSmear, n.most_smear, 0.0)):
+                              (fb.LinesAddMostSmear, n.most_smear, 0.0), (fb.LinesAddStrand, n.strand, 0),
+                              (fb.LinesAddScaleTilt, n.scale_tilt, 0.035)):
         if value != usual:
             add(b, value)
     return n.KIND, fb.LinesEnd(b)
