@@ -1,9 +1,12 @@
 #include "compile.h"
 
+#include <sys/resource.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <csignal>
 #include <cctype>
 #include <cmath>
@@ -53,11 +56,22 @@ std::string code_of(const std::string& s) {
 
 std::uint32_t line_at(const std::string& s, std::size_t at) { return 1 + std::uint32_t(std::count(s.begin(), s.begin() + std::ptrdiff_t(at), '\n')); }
 
+double seconds_of(clockid_t clock) {
+  timespec t{};
+  ::clock_gettime(clock, &t);
+  return double(t.tv_sec) + 1e-9 * double(t.tv_nsec);
+}
+double processor_of(int who) {
+  rusage r{};
+  ::getrusage(who, &r);
+  return double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + 1e-6 * double(r.ru_utime.tv_usec + r.ru_stime.tv_usec);
+}
+
 class Job {
  public:
   using Files = std::map<std::string, std::string, std::less<>>;
-  Job(slang::ISession& session, Files& files, const wire::CompileT& request, std::string ours = "")
-      : session_(session), files_(files), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
+  Job(slang::IGlobalSession& compiler, slang::ISession& session, Files& files, const wire::CompileT& request, std::string ours = "")
+      : compiler_(compiler), session_(session), files_(files), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
     out_->kernel = "";
     main_ = q_.files.empty() ? std::string() : q_.files[0]->path;
     const std::string code = q_.files.empty() ? std::string() : code_of(q_.files[0]->text);
@@ -67,12 +81,45 @@ class Job {
   }
 
   std::unique_ptr<wire::CompiledT> run() {
-    if (words() && types() && fields()) code();
+    const auto known = [&] {
+      const Step step(*this, "read");
+      return words() && types() && fields();
+    };
+    if (known()) code();
     if (std::any_of(out_->messages.begin(), out_->messages.end(), [](const auto& m) { return m->error; })) out_->codes.clear(), out_->examined.clear();
+    out_->processor = processor_of(RUSAGE_SELF) + processor_of(RUSAGE_CHILDREN);
     return std::move(out_);
   }
 
  private:
+  /// A stage of the answer, for as long as it lives (shaderc.fbs Stage).
+  class Step {
+   public:
+    Step(Job& job, std::string name) : job_(job), of_(std::make_unique<wire::StageT>()) {
+      of_->name = std::move(name);
+      of_->from = seconds_of(CLOCK_MONOTONIC) - job.began_;
+      double all = 0;
+      job.compiler_.getCompilerElapsedTime(&all, &optimiser_);
+    }
+    Step(const Step&) = delete;
+    ~Step() {
+      if (of_) job_.out_->stages.push_back(ended());
+    }
+    void words(std::size_t bytes) { of_->words = std::uint32_t(bytes / 4); }
+    std::unique_ptr<wire::StageT> ended() {
+      double all = 0, optimiser = 0;
+      job_.compiler_.getCompilerElapsedTime(&all, &optimiser);
+      of_->wall = seconds_of(CLOCK_MONOTONIC) - job_.began_ - of_->from;
+      of_->processor = seconds_of(CLOCK_PROCESS_CPUTIME_ID) - processor_, of_->optimiser = optimiser - optimiser_;
+      return std::move(of_);
+    }
+
+   private:
+    Job& job_;
+    std::unique_ptr<wire::StageT> of_;
+    double processor_ = seconds_of(CLOCK_PROCESS_CPUTIME_ID), optimiser_ = 0;
+  };
+
   bool say(std::string text, std::string file = {}, std::uint32_t line = 0, bool error = true) {
     auto m = std::make_unique<wire::MessageT>();
     m->error = error;
@@ -385,6 +432,7 @@ class Job {
     const std::string text = of == Of::Passes ? passes_wrapper(kernel, out_->fields, tables_) : of == Of::Asker ? kAskers[asker].wrapper(kernel, out_->fields, tables_) : point_ == kMatter ? matter_wrapper(kernel, out_->fields, tables_) : place ? place_wrapper(kernel, out_->fields, tables_, far) : wrapper(kernel, out_->fields, tables_, far);
     static constexpr const char* names[] = {"near", "far", "passes", "place", "place_far", "asker"};
     const std::string name = names[int(of)] + (of == Of::Asker ? std::to_string(asker) : "") + (in_place ? "_in_place" : "") + (marked ? "_marked" : "");
+    const Step step(*this, "link " + name);
     ComPtr<slang::IBlob> d;
     slang::IModule* m = session_.loadModuleFromSourceString((ours_ + "pld_" + name).c_str(), (ours_ + name + "/" + kWrapperFile).c_str(), text.c_str(), d.writeRef());
     take(d);
@@ -398,6 +446,7 @@ class Job {
     session_.createCompositeComponentType(parts, 2, both.writeRef(), d.writeRef());
     if (both) both->link(all.writeRef(), d.writeRef());
     if (!all) take(d);
+    called_[all.get()] = name;
     return all;
   }
 
@@ -566,8 +615,10 @@ class Job {
 
   static constexpr SlangInt kShipped = 0, kMetal = 1, kPlain = 2;  // the session's targets
   std::string emit(slang::IComponentType* program, SlangInt target) {
+    Step step(*this, called_[program] + (target == kMetal ? " metal" : target == kPlain ? " unoptimised" : " spirv"));
     ComPtr<slang::IBlob> code, d;
     program->getEntryPointCode(0, target, code.writeRef(), d.writeRef());
+    if (code && target != kMetal) step.words(code->getBufferSize());
     take(d);
     if (!code && out_->messages.empty()) say(target == kMetal ? "gives no Metal code" : "gives no SPIR-V");
     return blob_text(code);
@@ -583,7 +634,10 @@ class Job {
       child_ = ::fork();
       if (child_ == 0) {
         ::close(fd[0]);
-        const std::string text = quietly();
+        std::string text = quietly();
+        const wire::StageT& took = *job_.out_->stages.back();
+        const std::array<double, 5> numbers = {took.from, took.wall, took.processor, took.optimiser, double(took.words)};
+        text.insert(0, reinterpret_cast<const char*>(numbers.data()), sizeof numbers);
         for (std::size_t k = 0; k < text.size();) {
           const ssize_t n = ::write(fd[1], text.data() + k, text.size() - k);
           if (n <= 0) ::_exit(1);
@@ -615,7 +669,14 @@ class Job {
       ::close(from_);
       int status = 0;
       ::waitpid(child_, &status, 0);
-      if (status) text_.clear();
+      std::array<double, 5> took{};
+      if (status || text_.size() < sizeof took) text_.clear();
+      if (!text_.empty()) {
+        std::memcpy(took.data(), text_.data(), sizeof took), text_.erase(0, sizeof took);
+        auto& s = *job_.out_->stages.emplace_back(std::make_unique<wire::StageT>());
+        s.name = job_.called_[program_] + (target_ == kMetal ? " metal" : target_ == kPlain ? " unoptimised" : " spirv");
+        s.from = took[0], s.wall = took[1], s.processor = took[2], s.optimiser = took[3], s.words = std::uint32_t(took[4]);
+      }
       return !status || (WIFSIGNALED(status) && WTERMSIG(status) == SIGXCPU);
     }
 
@@ -635,6 +696,15 @@ class Job {
     bool done_ = false;
     std::string text_;
   };
+
+  std::vector<Fault> scanned(const Module& m, const Given& with) {
+    const Step step(*this, "scan");
+    return scan(m, with);
+  }
+  Work priced(const Module& plain, const Given& with) {
+    const Step step(*this, "price");
+    return work(plain, with);
+  }
 
   static std::vector<std::uint32_t> words_of(const std::string& bytes) {
     std::vector<std::uint32_t> words(bytes.size() / 4);
@@ -675,7 +745,7 @@ class Job {
     }
     if (m) {
       const Given with = given(block);
-      const std::vector<Fault> faults = scan(*m, with);
+      const std::vector<Fault> faults = scanned(*m, with);
       for (const Fault& f : faults) fault(f);
       if (faults.empty() && (block.surface || block.paint) && !reads(*m, with, block)) return;
       if (faults.empty() && later) {
@@ -685,7 +755,7 @@ class Job {
       const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
       if (loops) {
         if (block.surface && draws_by_place(*loops, with)) out_->reads |= kDrawsByPlace;
-        const Work all = work(*loops, with);
+        const Work all = priced(*loops, with);
         for (const Fault& f : all.faults) fault(f);
         for (const Fault& f : all.advice) fault(f, false);
         const std::uint64_t asked = block.space && !asked_once(*m, with, block) ? kAskedRay : 1;
@@ -754,12 +824,12 @@ class Job {
     const auto m = parse(words_of(spirv), why);
     if (!m) return fault(why);
     const Given with = given(block_of(out_->fields, false, kMatter));
-    const std::vector<Fault> faults = scan(*m, with);
+    const std::vector<Fault> faults = scanned(*m, with);
     for (const Fault& f : faults) fault(f);
     if (!faults.empty()) return;
     const auto loops = parse(words_of(plain.get()), why, true);
     if (!loops) return fault(why);
-    const Work all = work(*loops, with);
+    const Work all = priced(*loops, with);
     for (const Fault& f : all.faults) fault(f);
     for (const Fault& f : all.advice) fault(f, false);
     out_->operations = all.operations, out_->texture_reads = all.reads;
@@ -811,12 +881,12 @@ class Job {
     const auto m = parse(words_of(spirv), why);
     if (!m) return fault(why);
     const Given with = given(block_of(out_->fields, false, kMaterial));  // it is told what stands there and no light
-    const std::vector<Fault> faults = scan(*m, with);
+    const std::vector<Fault> faults = scanned(*m, with);
     for (const Fault& f : faults) fault(f);
     if (!faults.empty()) return;
     const auto loops = parse(words_of(plain.get()), why, true);
     if (!loops) return fault(why);
-    const Work all = work(*loops, with);
+    const Work all = priced(*loops, with);
     for (const Fault& f : all.faults) fault(f);
     if (!all.faults.empty() || !without(pushed_leaves_read(*m, with), "place")) return;
     // It is priced with the other: both run once at each point.
@@ -873,6 +943,7 @@ class Job {
   /// lacks the rest.
   bool reads(const Module& m, const Given& with, const Block& block) {
     if (block.paint) return reads_stroke(m, with, block);
+    const Step step(*this, "reads");
     std::vector<std::uint32_t> push(block.leaves());
     push[kPointAsks] = 1;
     const Outcome o = Runner(m, with).run(push, {0, 0, 0}, {}, 1000);
@@ -907,12 +978,12 @@ class Job {
     Fault why;
     const auto m = parse(words, why);
     if (!m) return fault(why);
-    const std::vector<Fault> faults = scan(*m, with);
+    const std::vector<Fault> faults = scanned(*m, with);
     for (const Fault& f : faults) fault(f);
     if (!faults.empty()) return;
     const auto loops = parse(plain, why, true);
     if (!loops) return fault(why);
-    const Work all = work(*loops, with);
+    const Work all = priced(*loops, with);
     for (const Fault& f : all.faults) fault(f);
     const std::string bytes = as_bytes(words);
     out_->passes.assign(bytes.begin(), bytes.end());
@@ -958,11 +1029,14 @@ class Job {
   static constexpr const char* kNoMetal = "does not compile for Metal, and does for Vulkan";
   static constexpr const char* kSlope = "takes a derivative (ddx, Sample), and neighbouring pixels are not together where it runs; what a pixel covers is passed in, for SampleGrad or resolved()";
 
+  slang::IGlobalSession& compiler_;
   slang::ISession& session_;
   Files& files_;  // what the session finds
   const wire::CompileT& q_;
   const std::string ours_;  // before the names of the modules made here, which the session keeps
   std::unique_ptr<wire::CompiledT> out_;
+  const double began_ = seconds_of(CLOCK_MONOTONIC);
+  std::map<slang::IComponentType*, std::string> called_;  // the kernels by what they are linked as
   std::string main_;
   std::uint32_t declared_ = 0;
   slang::IModule* seen_ = nullptr;
@@ -1079,7 +1153,7 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   warm.type_name = "PldWarm";
   warm.frame_height = 8;
   for (const auto& f : warm.files) files_->all[f->path] = f->text;
-  const auto done = Job(*session_, files_->all, warm, "warm/").run();
+  const auto done = Job(*global_, *session_, files_->all, warm, "warm/").run();
   if (done->codes.empty()) throw std::runtime_error("the Slang compiler does not compile: " + (done->messages.empty() ? std::string("no message") : done->messages[0]->text));
 }
 
@@ -1087,7 +1161,7 @@ Compiler::~Compiler() = default;
 
 std::unique_ptr<wire::CompiledT> Compiler::compile(const wire::CompileT& q) {
   for (const auto& f : q.files) files_->all.emplace(f->path, f->text);  // the engine's own stay
-  return Job(*session_, files_->all, q).run();
+  return Job(*global_, *session_, files_->all, q).run();
 }
 
 }  // namespace palladion::shaderc

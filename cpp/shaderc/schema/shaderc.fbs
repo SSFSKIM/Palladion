@@ -60,7 +60,12 @@ table Compiled {
   /// for any other.
   places:[Code];
   examined_place:[ubyte];
+  stages:[Stage];   // where the time went (tests/edit_times.cpp shows them)
+  processor:double; // seconds of it, those of the processes it started with them
 }
+/// One step of a compile, in seconds: when it began after the request came, how long it took, how much of that the processor, and
+/// how much of it was SPIRV-Tools'. Steps lie beside one another where each is a process of its own. `words`: of SPIR-V that came of it.
+table Stage { name:string; from:double; wall:double; processor:double; optimiser:double; words:uint; }
 
 /// What a shader is tried on.
 table CheckValues {

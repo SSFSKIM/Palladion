@@ -57,3 +57,6 @@ target_compile_definitions(pld_shaderc PRIVATE PLD_SHADERC="$<TARGET_FILE:pld-sh
 
 pld_test(pld_shaderc_test SOURCES tests/shaderc_test.cpp DEPS pld_shaderc pld_shaderc_code)
 target_compile_definitions(pld_shaderc_test PRIVATE PLD_SPIRV_VAL="${PALLADION_ENV_VULKAN_SDK}/bin/spirv-val")
+
+add_executable(edit-times EXCLUDE_FROM_ALL tests/edit_times.cpp)
+target_link_libraries(edit-times PRIVATE pld_shaderc)
