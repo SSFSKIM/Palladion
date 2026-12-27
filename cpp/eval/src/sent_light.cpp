@@ -42,9 +42,11 @@ constexpr Mat4 kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 // Codes of 255, root mean square: what more places must bring, and what may lack at a moment by the numbers of others. The rays'
 // own chance is in all that is compared, so it is squares that are taken from each other, and at points that no number was found by.
 constexpr double kHeld = .01, kSmooth = 3;  // how firmly numbers are held to those of fewer places, and to those of places near by
+constexpr float kApart = .05f;           // places less near than that, against their reaches, are no neighbours
 constexpr double kSteep = 1.2;           // how much more or less light than evenly comes from the way that has the most or the least
 constexpr float kDullest = .3f;           // the square of a roughness
 constexpr double kEnough = 2.5, kNoStep = 4;
+constexpr double kSettled = .003;        // codes of 255, root mean square over the picture, by which a turn of a fit still changes it
 constexpr float kTone = .5f;  // how far apart black and white are, for what shares a place, against the picture's width
 constexpr float kNear = .25f;
 constexpr float kFar = 4.5f;  // how many times its reach a place counts at most
@@ -1677,21 +1679,32 @@ float shown(float light);
 struct Places {
   std::vector<V3> at;
   std::vector<float> reach;  // how far each reaches
-  std::vector<float> seen;  // by two of them: how much of the way between what lies about each is free
+  struct Tie {
+    std::uint32_t a, b;
+    float near, seen;  // how near the two are, against their reaches; how much of the way between what lies about each is free
+  };
+  std::vector<Tie> ties;  // those near enough to have to do with each other
 
-  /// Finds `seen`, of the points that they were made of.
+  /// Finds `ties`, of the points that they were made of.
   void look(const Tracer& tracer, const std::vector<V3>& x, const std::vector<V3>& n, unsigned threads) {
     const std::size_t K = at.size();
+    const std::size_t step = std::max<std::size_t>(1, x.size() / std::max<std::size_t>(2048, 32 * K)), many = (x.size() + step - 1) / step;
+    std::vector<std::uint32_t> nearest(many);
+    each((many + 255) / 256, threads, [&](std::size_t part) {
+      for (std::size_t i = part * 256; i < std::min(many, (part + 1) * 256); ++i) {
+        float least = Extent::kFar;
+        for (std::uint32_t k = 0; k < K; ++k)
+          if (const V3 d = x[i * step] - at[k]; dot(d, d) < least) least = dot(d, d), nearest[i] = k;
+      }
+    });
     std::vector<std::vector<std::uint32_t>> of(K);
-    const std::size_t step = std::max<std::size_t>(1, x.size() / 2048);
-    for (std::uint32_t i = 0; i < x.size(); i += std::uint32_t(step)) {
-      std::size_t best = 0;
-      float least = Extent::kFar;
-      for (std::size_t k = 0; k < K; ++k)
-        if (const V3 d = x[i] - at[k]; dot(d, d) < least) least = dot(d, d), best = k;
-      of[best].push_back(i);
-    }
-    seen.assign(K * K, 0);
+    for (std::size_t i = 0; i < many; ++i) of[nearest[i]].push_back(std::uint32_t(i * step));
+    ties.clear();
+    for (std::uint32_t a = 0; a < K; ++a)
+      for (std::uint32_t b = 0; b < a; ++b) {
+        const V3 d = at[a] - at[b];
+        if (const float near = reach[a] * reach[b] / (dot(d, d) + 1e-12f); near > kApart && !of[a].empty() && !of[b].empty()) ties.push_back({a, b, near, 0});
+      }
     Random r(5);
     constexpr std::size_t kWays = 8;
     const auto ends = [&](std::size_t a, std::size_t b) {
@@ -1706,29 +1719,18 @@ struct Places {
       const float far = std::sqrt(dot(way.second, way.second));
       return !(far > 0) || !tracer.meet(way.first, way.second * (1 / far), far * .999f, Tracer::Of::Way, chance).any();
     };
-    std::vector<std::array<std::uint32_t, 2>> pairs;
-    for (std::uint32_t a = 0; a < K; ++a)
-      for (std::uint32_t b = 0; b < a; ++b)
-        if (!of[a].empty() && !of[b].empty()) pairs.push_back({a, b});
-    const auto tell = [&](std::size_t k, int many) { seen[pairs[k][0] * K + pairs[k][1]] = seen[pairs[k][1] * K + pairs[k][0]] = float(many) / float(kWays); };
     if (tracer.by_chance()) {  // then the rays take numbers of the same row
-      for (std::size_t k = 0; k < pairs.size(); ++k) {
-        int many = 0;
-        for (std::size_t w = 0; w < kWays; ++w) many += free(ends(pairs[k][0], pairs[k][1]), r);
-        tell(k, many);
-      }
+      for (Tie& t : ties)
+        for (std::size_t w = 0; w < kWays; ++w) t.seen += free(ends(t.a, t.b), r) ? 1.f / kWays : 0;
       return;
     }
     std::vector<std::pair<V3, V3>> ways;
-    for (const auto& [a, b] : pairs)
-      for (std::size_t w = 0; w < kWays; ++w) ways.push_back(ends(a, b));
-    each((pairs.size() + 31) / 32, threads, [&](std::size_t part) {
+    for (const Tie& t : ties)
+      for (std::size_t w = 0; w < kWays; ++w) ways.push_back(ends(t.a, t.b));
+    each((ties.size() + 31) / 32, threads, [&](std::size_t part) {
       Random none(0);
-      for (std::size_t k = part * 32; k < std::min(pairs.size(), (part + 1) * 32); ++k) {
-        int many = 0;
-        for (std::size_t w = 0; w < kWays; ++w) many += free(ways[k * kWays + w], none);
-        tell(k, many);
-      }
+      for (std::size_t k = part * 32; k < std::min(ties.size(), (part + 1) * 32); ++k)
+        for (std::size_t w = 0; w < kWays; ++w) ties[k].seen += free(ways[k * kWays + w], none) ? 1.f / kWays : 0;
     });
   }
 
@@ -1759,7 +1761,7 @@ struct Places {
   static Places among(const Seen& seen, const std::vector<float>& tones, std::size_t n, unsigned threads) {
     const std::vector<V3>& points = seen.x;
     Places out;
-    const std::size_t step = std::max<std::size_t>(1, points.size() / 4096);
+    const std::size_t step = std::max<std::size_t>(1, points.size() / std::max<std::size_t>(4096, 32 * n));
     std::vector<V3> p;
     std::vector<float> fine, tone;  // 1 / scale^2
     for (std::size_t i = 0; i < points.size(); i += step) p.push_back(points[i]), fine.push_back(1 / std::max(seen.scale[i] * seen.scale[i], 1e-12f)), tone.push_back(tones[i]);
@@ -1813,7 +1815,6 @@ struct Places {
   }
 };
 
-void back(const std::vector<double>& a, std::vector<double>& b, std::size_t n, std::size_t columns);
 /// Solves a x = b for each of the columns of b (n rows of `columns`), of a positive definite a, of which the lower half is read.
 void solve(std::vector<double>& a, std::vector<double>& b, std::size_t n, std::size_t columns) {
   for (std::size_t j = 0; j < n; ++j) {
@@ -1824,14 +1825,9 @@ void solve(std::vector<double>& a, std::vector<double>& b, std::size_t n, std::s
       for (std::size_t i = 0; i < k; ++i) sum -= row[i] * above[i];
       row[k] = k == j ? std::sqrt(std::max(sum, 1e-300)) : sum / above[k];
     }
-  }
-  back(a, b, n, columns);
-}
-void back(const std::vector<double>& a, std::vector<double>& b, std::size_t n, std::size_t columns) {  // with what solve has left in `a`
-  for (std::size_t j = 0; j < n; ++j) {
     for (std::size_t k = 0; k < j; ++k)
-      for (std::size_t c = 0; c < columns; ++c) b[j * columns + c] -= a[j * n + k] * b[k * columns + c];
-    for (std::size_t c = 0; c < columns; ++c) b[j * columns + c] /= a[j * n + j];
+      for (std::size_t c = 0; c < columns; ++c) b[j * columns + c] -= row[k] * b[k * columns + c];
+    for (std::size_t c = 0; c < columns; ++c) b[j * columns + c] /= row[j];
   }
   for (std::size_t j = n; j-- > 0;) {
     for (std::size_t k = j + 1; k < n; ++k)
@@ -1847,6 +1843,34 @@ float rises(float light) {
   return 255 / 2.2f * 1.2f * gone * std::pow(1 - gone, 1 / 2.2f - 1);
 }
 
+/// By some points, which places count there and how much: most are too far off.
+struct Reached {
+  std::size_t places = 0;
+  std::vector<std::uint32_t> from{0}, place;  // `from`, by point: where its own begin, and at the end how many there are
+  std::vector<float> weight;
+  Reached() = default;
+  Reached(const Places& all, const std::vector<V3>& x, unsigned threads) : places(all.at.size()) {
+    constexpr std::size_t kBatch = 256;
+    struct Part { std::vector<std::uint32_t> many, place; std::vector<float> weight; };
+    std::vector<Part> parts((x.size() + kBatch - 1) / kBatch);
+    each(parts.size(), threads, [&](std::size_t b) {
+      std::vector<float> w(places);
+      for (std::size_t i = b * kBatch; i < std::min(x.size(), (b + 1) * kBatch); ++i) {
+        all.weigh(x[i], w);
+        const std::size_t before = parts[b].place.size();
+        for (std::uint32_t k = 0; k < places; ++k)
+          if (w[k] != 0) parts[b].place.push_back(k), parts[b].weight.push_back(w[k]);
+        parts[b].many.push_back(std::uint32_t(parts[b].place.size() - before));
+      }
+    });
+    from.reserve(x.size() + 1);
+    for (const Part& p : parts) {
+      for (const std::uint32_t n : p.many) from.push_back(from.back() + n);
+      place.insert(place.end(), p.place.begin(), p.place.end()), weight.insert(weight.end(), p.weight.begin(), p.weight.end());
+    }
+  }
+};
+
 /// The numbers of `places` at another place: what a fit of more places is held towards.
 Numbers carried(const Places& places, const Numbers& numbers, const Places& to, std::size_t lights) {
   const std::size_t K = places.at.size();
@@ -1854,8 +1878,8 @@ Numbers carried(const Places& places, const Numbers& numbers, const Places& to, 
   std::vector<float> w(K);
   for (std::size_t j = 0; j < to.at.size(); ++j) {
     places.weigh(to.at[j], w);
-    for (std::size_t l = 0; l < lights; ++l)
-      for (std::size_t k = 0; k < K; ++k)
+    for (std::size_t k = 0; k < K; ++k)
+      for (std::size_t l = 0; l < lights && w[k] != 0; ++l)
         for (std::size_t c = 0; c < 3; ++c)
           for (std::size_t x = 0; x < kNumbers; ++x) out[l * to.at.size() + j][c][x] += w[k] * numbers[l * K + k][c][x];
   }
@@ -1864,149 +1888,230 @@ Numbers carried(const Places& places, const Numbers& numbers, const Places& to, 
 
 /// The numbers whose blend comes nearest to what seen points got, each point counting by what a difference there would show of
 /// the light of `much` that `known` says; without that all alike. Where few points tell they are held towards `known`, else towards
-/// the same few numbers for the whole scene.
+/// the same few numbers for the whole scene. No place says of any way that less than nothing comes from there: a surface that
+/// mirrors reads ways that no point faced.
 class Fit {
  public:
-  Fit(const Places& places, const Seen& seen, std::size_t lights, unsigned threads, const std::vector<V3>& much, const Numbers* known = nullptr)
-      : places_(places), K_(places.at.size()), q_(kNumbers * K_), lights_(lights), threads_(threads), towards_(known ? *known : whole(seen, K_, lights)) {
-    // The squares, a colour and a part of the points at a time: what is added up does not depend on how many threads do it. Of two
-    // parts that are neighbours one has the even points and one the odd.
-    each(3 * kParts, threads_, [&](std::size_t job) {
-      const std::size_t c = job / kParts, part = job % kParts;
-      std::vector<float>&a = squares_[job], &b = sums_[job];
-      a.assign(q_ * q_, 0), b.assign(q_ * lights_, 0);
-      std::vector<float> rest(lights_), row(q_), w(K_);
-      std::vector<std::size_t> there;  // the places that count at a point: most are too far off
-      const float eye = float(ir::kLightWeights[c]);
-      for (std::size_t i = part; i < seen.size(); i += kParts) {
-        const auto one = counts(seen.toward[i], seen.open[i], seen.matte[i][int(c)]);
-        places.weigh(seen.x[i], w);
-        there.clear();
-        for (std::size_t k = 0; k < K_; ++k) {
-          if (w[k] == 0) continue;
-          there.push_back(k);
-          float* v = &row[kNumbers * k];
-          for (std::size_t x = 0; x < kNumbers; ++x) v[x] = w[k] * one[x];
-        }
-        float is = 0;
-        for (std::size_t l = 0; l < lights_; ++l) {
-          float said = 0;
-          for (const std::size_t k : there) {
-            const auto& of = towards_[l * K_ + k][c];
-            for (std::size_t x = 0; x < kNumbers; ++x) said += row[kNumbers * k + x] * of[x];
-          }
-          rest[l] = seen.sent[i * lights_ + l][int(c)] - said;
-          is += said * much[l][int(c)];
-        }
-        if (known) {
-          const float shade = (seen.matte[i][int(c)] + seen.mirror[i][int(c)]) * seen.exposure[i], count = eye * shade * rises(shade * std::max(is, 0.f));
-          for (const std::size_t k : there)
-            for (std::size_t x = 0; x < kNumbers; ++x) row[kNumbers * k + x] *= count;
-          for (float& v : rest) v *= count;
-        }
-        for (std::size_t m = 0; m < there.size(); ++m)
-          for (std::size_t x = kNumbers * there[m]; x < kNumbers * (there[m] + 1); ++x) {
-            const float v = row[x];
-            float *at = &a[x * q_], *to = &b[x * lights_];
-            for (std::size_t j = 0; j <= m; ++j) {  // past the diagonal too, where nobody reads
-              float* here = at + kNumbers * there[j];
-              const float* of = &row[kNumbers * there[j]];
-              for (std::size_t y = 0; y < kNumbers; ++y) here[y] += v * of[y];
-            }
-            for (std::size_t l = 0; l < lights_; ++l) to[l] += v * rest[l];
-          }
-      }
+  Fit(const Places& places, const Reached& there, const Seen& seen, std::size_t lights, unsigned threads, const std::vector<V3>& much, const Numbers* known = nullptr)
+      : K_(places.at.size()), lights_(lights), groups_((lights + kAtOnce - 1) / kAtOnce), points_(seen.size()), threads_(threads), counted_(known), much_(much), towards_(known ? *known : whole(seen, K_, lights)) {
+    // By place, the points that it counts at.
+    std::vector<std::uint32_t> from(K_ + 1, 0), points(there.place.size()), at(there.place.size());
+    for (const std::uint32_t k : there.place) ++from[k + 1];
+    for (std::size_t k = 0; k < K_; ++k) from[k + 1] += from[k];
+    std::vector<std::uint32_t> next(from.begin(), from.end() - 1);
+    for (std::uint32_t i = 0; i < seen.size(); ++i)
+      for (std::uint32_t e = there.from[i]; e < there.from[i + 1]; ++e) points[next[there.place[e]]] = i, at[next[there.place[e]]++] = e;
+    // And the places that it has to do with, itself the first of them: those that count somewhere beside it, and its neighbours.
+    std::vector<std::vector<std::pair<std::uint32_t, float>>> tied(K_);
+    for (const Places::Tie& t : places.ties)
+      if (const float tie = float(kSmooth) * t.seen * std::min(t.near, 1.f) * t.near; tie > 0) tied[t.a].push_back({t.b, tie}), tied[t.b].push_back({t.a, tie});
+    std::vector<std::vector<std::uint32_t>> beside(K_);
+    each(K_, threads_, [&](std::size_t k) {
+      std::vector<char> is(K_, 0);
+      is[k] = 1, beside[k].push_back(std::uint32_t(k));
+      const auto add = [&](std::uint32_t j) { if (!is[j]) is[j] = 1, beside[k].push_back(j); };
+      for (const auto& [j, tie] : tied[k]) add(j);
+      for (std::uint32_t p = from[k]; p < from[k + 1]; ++p)
+        for (std::uint32_t e = there.from[points[p]]; e < there.from[points[p] + 1]; ++e) add(there.place[e]);
     });
+    row_.push_back(0);
+    for (std::size_t k = 0; k < K_; ++k) col_.insert(col_.end(), beside[k].begin(), beside[k].end()), row_.push_back(std::uint32_t(col_.size()));
+    tie_.assign(col_.size(), 0);
+    for (std::size_t k = 0; k < K_; ++k)
+      for (std::size_t j = 0; j < tied[k].size(); ++j) tie_[row_[k] + 1 + j] = tied[k][j].second;
+
+    // What each point says, a colour at a time: its five factors by each other, and by what of the light it got.
+    std::vector<std::array<float, 16>> square(seen.size());
+    std::vector<float> got(seen.size() * kNumbers * lights_);
+    for (Side& side : sides_)
+      for (std::size_t c = 0; c < 3; ++c) side.of[c].assign(col_.size(), {}), side.to[c].assign(K_ * kNumbers * kAtOnce * groups_, 0);
+    for (std::size_t c = 0; c < 3; ++c) {
+      // The light that is known, of all lights together.
+      std::vector<std::array<float, kNumbers>> field(K_, std::array<float, kNumbers>{});
+      for (std::size_t l = 0; l < lights_; ++l)
+        for (std::size_t k = 0; k < K_; ++k)
+          for (std::size_t x = 0; x < kNumbers; ++x) field[k][x] += much[l][int(c)] * towards_[l * K_ + k][c][x];
+      const float eye = float(ir::kLightWeights[c]);
+      each((seen.size() + 255) / 256, threads_, [&](std::size_t batch) {
+        for (std::size_t i = batch * 256; i < std::min(seen.size(), (batch + 1) * 256); ++i) {
+          const auto one = counts(seen.toward[i], seen.open[i], seen.matte[i][int(c)]);
+          float count = 1;
+          if (known) {
+            float is = 0;
+            for (std::uint32_t e = there.from[i]; e < there.from[i + 1]; ++e)
+              for (std::size_t x = 0; x < kNumbers; ++x) is += there.weight[e] * one[x] * field[there.place[e]][x];
+            const float shade = (seen.matte[i][int(c)] + seen.mirror[i][int(c)]) * seen.exposure[i];
+            count = eye * shade * rises(shade * std::max(is, 0.f)), count *= count;
+          }
+          for (std::size_t x = 0, at = 0; x < kNumbers; ++x)
+            for (std::size_t y = 0; y <= x; ++y) square[i][at++] = count * one[x] * one[y];
+          for (std::size_t x = 0; x < kNumbers; ++x)
+            for (std::size_t l = 0; l < lights_; ++l) got[(i * kNumbers + x) * lights_ + l] = count * one[x] * seen.sent[i * lights_ + l][int(c)];
+        }
+      });
+      // By place, over its points: the even ones, then the odd ones. No two places write to the same numbers, so who adds first is no matter.
+      each(K_, threads_, [&](std::size_t k) {
+        std::vector<std::uint32_t> slot(K_);
+        for (std::uint32_t s = row_[k]; s < row_[k + 1]; ++s) slot[col_[s]] = s - row_[k];
+        for (const std::size_t odd : {0, 1}) {
+          Side& side = sides_[odd];
+          Block* of = &side.of[c][row_[k]];
+          std::vector<double> to(kNumbers * lights_, 0);
+          for (std::uint32_t p = from[k]; p < from[k + 1]; ++p) {
+            const std::uint32_t i = points[p];
+            if ((i & 1) != odd) continue;
+            const float w = there.weight[at[p]];
+            const float* mine = square[i].data();
+            for (std::uint32_t e = there.from[i]; e < there.from[i + 1]; ++e) {
+              float* sum = of[slot[there.place[e]]].data();
+              const float by = w * there.weight[e];
+              for (std::size_t x = 0; x < 16; ++x) sum[x] += by * mine[x];
+            }
+            for (std::size_t x = 0; x < to.size(); ++x) to[x] += double(w * got[i * kNumbers * lights_ + x]);
+          }
+          for (std::size_t x = 0; x < kNumbers; ++x)
+            for (std::size_t l = 0; l < lights_; ++l) side.to[c][at_of(k, x, l)] = float(to[x * lights_ + l]);
+        }
+      });
+    }
   }
 
-  /// Of every point, or of the even ones.
-  Numbers numbers(bool every = true) const {
-    Numbers out = towards_;
-    each(3, threads_, [&](std::size_t c) {
-      std::vector<double> a(q_ * q_, 0), b(q_ * lights_, 0);
-      for (std::size_t part = 0; part < kParts; part += every ? 1 : 2) {
-        const std::vector<float>&from = squares_[c * kParts + part], &sums = sums_[c * kParts + part];
-        for (std::size_t x = 0; x < a.size(); ++x) a[x] += double(from[x]);
-        for (std::size_t x = 0; x < b.size(); ++x) b[x] += double(sums[x]);
-      }
-      double trace = 0;
-      for (std::size_t x = 0; x < q_; ++x) trace += a[x * q_ + x];
-      for (std::size_t x = 0; x < q_; ++x) a[x * q_ + x] += kHeld * trace / double(q_) + 1e-9;
-      if (!places_.seen.empty()) smooth(a, b, c);
-      even_out(a, b, trace / double(q_), c, out);
-    });
+  /// Of every point, or of the even ones; the turns that it took are told in `turns`.
+  Numbers numbers(bool every = true, std::uint32_t* turns = nullptr) const {
+    Numbers out(lights_ * K_);
+    std::vector<std::uint32_t> took(3 * groups_, 0);
+    each(3 * groups_, threads_, [&](std::size_t job) { took[job] = settle(job / groups_, job % groups_, every, out); });
+    if (turns) *turns = std::ranges::max(took);
     return out;
   }
 
  private:
-  static constexpr std::size_t kParts = 16;
+  static constexpr std::size_t kAtOnce = 8;  // lights that are solved for together
+  static constexpr int kTurns = 400;
+  using Block = std::array<float, 16>;  // the lower half of five by five, row by row; two places' block is the same either way round
+  struct Side {
+    std::array<std::vector<Block>, 3> of;  // by colour, then as col_
+    std::array<std::vector<float>, 3> to;  // by colour; at_of
+  };
+  std::size_t at_of(std::size_t k, std::size_t x, std::size_t l) const { return ((l / kAtOnce * K_ + k) * kNumbers + x) * kAtOnce + l % kAtOnce; }
 
-  /// Holds places that see each other to numbers that are alike, the nearer the more, each by what a difference there shows.
-  void smooth(std::vector<double>& a, std::vector<double>& b, std::size_t c) const {
-    std::vector<double> much(K_);
-    for (std::size_t k = 0; k < K_; ++k) much[k] = a[kNumbers * k * (q_ + 1)];
+  /// Place after place gets the numbers that are best beside those that the others have now, to and fro until that changes nothing.
+  std::uint32_t settle(std::size_t c, std::size_t group, bool every, Numbers& out) const {
+    using Row = std::array<float, kAtOnce>;
+    const std::size_t first = group * kAtOnce, many = std::min(lights_ - first, kAtOnce);
+    const auto &even = sides_[0].of[c], &odd = sides_[1].of[c];
+    std::vector<Block> of = even;
+    if (every)
+      for (std::size_t s = 0; s < of.size(); ++s)
+        for (std::size_t x = 0; x < 16; ++x) of[s][x] += odd[s][x];
+    static constexpr std::array<std::size_t, kNumbers> kOwn{0, 2, 5, 9, 14};
+    double trace = 0;
     for (std::size_t k = 0; k < K_; ++k)
-      for (std::size_t j = 0; j < k; ++j) {
-        const V3 d = places_.at[k] - places_.at[j];
-        const double near = double(places_.reach[k] * places_.reach[j]) / double(dot(d, d) + 1e-12f), tie = kSmooth * double(places_.seen[k * K_ + j]) * std::min(near, 1.) * near * std::sqrt(much[k] * much[j]);
-        if (!(tie > 0)) continue;
-        for (std::size_t x = 0; x < kNumbers; ++x) {
-          const std::size_t p = kNumbers * k + x, q = kNumbers * j + x;
-          a[p * q_ + p] += tie, a[q * q_ + q] += tie, a[p * q_ + q] -= tie;
-          for (std::size_t l = 0; l < lights_; ++l) {
-            const double off = tie * double(towards_[l * K_ + k][c][x] - towards_[l * K_ + j][c][x]);
-            b[p * lights_ + l] -= off, b[q * lights_ + l] += off;
+      for (const std::size_t x : kOwn) trace += double(of[row_[k]][x]);
+    const float held = float(kHeld * trace / double(kNumbers * K_) + 1e-9);
+    std::vector<float> size(K_);
+    for (std::size_t k = 0; k < K_; ++k) size[k] = std::sqrt(of[row_[k]][0] + held);
+    struct Own {
+      std::array<std::array<float, kNumbers>, kNumbers> is, undone;  // of a place by itself, and that turned round
+      float step;
+    };
+    std::vector<Own> own(K_);
+    std::vector<std::array<Row, kNumbers>> to(K_), now(K_);
+    for (std::size_t k = 0; k < K_; ++k) {
+      float ties = held;
+      for (std::uint32_t s = row_[k] + 1; s < row_[k + 1]; ++s) {
+        const float tie = tie_[s] * size[k] * size[col_[s]];
+        ties += tie;
+        for (const std::size_t x : kOwn) of[s][x] -= tie;
+      }
+      for (const std::size_t x : kOwn) of[row_[k]][x] += ties;
+      Own& o = own[k];
+      std::vector<double> a(kNumbers * kNumbers), one(kNumbers * kNumbers, 0);
+      for (std::size_t x = 0, at = 0; x < kNumbers; ++x) {
+        one[x * (kNumbers + 1)] = 1;
+        for (std::size_t y = 0; y <= x; ++y, ++at) o.is[x][y] = o.is[y][x] = of[row_[k]][at], a[x * kNumbers + y] = double(of[row_[k]][at]);
+      }
+      solve(a, one, kNumbers, kNumbers);
+      o.step = 0;
+      for (std::size_t x = 0; x < kNumbers; ++x) {
+        float row = 0;
+        for (std::size_t y = 0; y < kNumbers; ++y) o.undone[x][y] = float(one[x * kNumbers + y]), row += std::fabs(o.is[x][y]);
+        o.step = std::max(o.step, row);
+      }
+      o.step = 1 / o.step;
+      for (std::size_t x = 0; x < kNumbers; ++x)
+        for (std::size_t l = 0; l < kAtOnce; ++l) {
+          const float was = l < many ? towards_[(first + l) * K_ + k][c][x] : 0;
+          now[k][x][l] = was, to[k][x][l] = held * was + (l < many ? sides_[0].to[c][at_of(k, x, first + l)] + (every ? sides_[1].to[c][at_of(k, x, first + l)] : 0) : 0);
+        }
+    }
+    const auto turn = [&](std::size_t k) {
+      std::array<Row, kNumbers> rest = to[k], next{};
+      for (std::uint32_t s = row_[k] + 1; s < row_[k + 1]; ++s) {
+        const Block& b = of[s];
+        const auto& v = now[col_[s]];
+        for (std::size_t x = 0, at = 0; x < kNumbers; ++x)
+          for (std::size_t y = 0; y <= x; ++y, ++at) {
+            const float m = b[at];
+            for (std::size_t l = 0; l < kAtOnce; ++l) rest[x][l] -= m * v[y][l];
+            if (y != x)
+              for (std::size_t l = 0; l < kAtOnce; ++l) rest[y][l] -= m * v[x][l];
+          }
+      }
+      const Own& o = own[k];
+      for (std::size_t x = 0; x < kNumbers; ++x)
+        for (std::size_t y = 0; y < kNumbers; ++y)
+          for (std::size_t l = 0; l < kAtOnce; ++l) next[x][l] += o.undone[x][y] * rest[y][l];
+      Row changed{};
+      for (std::size_t l = 0; l < many; ++l) {
+        std::array<float, kNumbers> v, was;
+        for (std::size_t x = 0; x < kNumbers; ++x) v[x] = next[x][l], was[x] = now[k][x][l];
+        if (!may(v)) {  // then the best of those that may be
+          for (int more = 0; more < 16; ++more) {
+            std::array<float, kNumbers> on = more ? v : kept(v);
+            for (std::size_t x = 0; x < kNumbers; ++x) {
+              float slope = -rest[x][l];
+              for (std::size_t y = 0; y < kNumbers; ++y) slope += o.is[x][y] * (more ? v : kept(v))[y];
+              on[x] -= o.step * slope;
+            }
+            v = kept(on);
           }
         }
+        for (std::size_t x = 0; x < kNumbers; ++x)
+          for (std::size_t y = 0; y < kNumbers; ++y) changed[l] += (v[x] - was[x]) * o.is[x][y] * (v[y] - was[y]);
+        for (std::size_t x = 0; x < kNumbers; ++x) now[k][x][l] = v[x];
       }
+      return changed;
+    };
+    std::uint32_t turns = 0;
+    const double most = kSettled * kSettled * double(std::max<std::size_t>(points_, 1)) / (every ? 1 : 2);
+    while (turns < kTurns) {
+      std::array<double, kAtOnce> changed{};
+      for (std::size_t i = 0; i < K_; ++i) {
+        const Row by = turn(turns & 1 ? K_ - 1 - i : i);
+        for (std::size_t l = 0; l < many; ++l) changed[l] += double(by[l]);
+      }
+      ++turns;
+      double worst = 0;
+      for (std::size_t l = 0; l < many; ++l) worst = std::max(worst, changed[l] * (counted_ ? double(much_[first + l][int(c)]) * double(much_[first + l][int(c)]) : 1e6));
+      if (worst <= most) break;
+    }
+    for (std::size_t k = 0; k < K_; ++k)
+      for (std::size_t l = 0; l < many; ++l)
+        for (std::size_t x = 0; x < kNumbers; ++x) out[(first + l) * K_ + k][c][x] = now[k][x][l];
+    return turns;
   }
 
-  /// Solves a x = b for what is to be added to `out`, so that no place says of any way that less than nothing comes from there: a
-  /// surface that mirrors reads ways that no point faced. Where the least squares say so of a light, by turns they and the
-  /// nearest numbers that don't.
-  void even_out(std::vector<double>& a, const std::vector<double>& b, double scale, std::size_t c, Numbers& out) const {
-    std::vector<double> x = b, firmer = a;
-    solve(a, x, q_, lights_);
-    const Numbers& from = towards_;  // as `out` is in this colour; another thread writes the others
-    const auto held = [&](const std::array<double, kNumbers>& v) {
-      const double steep = std::sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3]);
-      if (steep <= kSteep * std::max(v[0], 0.) && v[4] >= 0 && v[4] <= kSteep * v[0]) return v;
-      const bool more = steep > kSteep * std::max(v[0], 0.);
-      const double even = more ? std::max(0., (v[0] + kSteep * steep) / (1 + kSteep * kSteep)) : v[0], share = more && steep > 0 ? kSteep * even / steep : more ? 0 : 1;
-      return std::array{even, v[1] * share, v[2] * share, v[3] * share, std::clamp(v[4], 0., kSteep * even)};
-    };
-    std::vector<std::size_t> wrong;
-    for (std::size_t l = 0; l < lights_; ++l) {
-      bool met = true;
-      for (std::size_t k = 0; k < K_; ++k) {
-        std::array<double, kNumbers> v;
-        for (std::size_t j = 0; j < kNumbers; ++j) v[j] = double(out[l * K_ + k][c][j] += float(x[(kNumbers * k + j) * lights_ + l]));
-        met = met && held(v) == v;
-      }
-      if (!met) wrong.push_back(l);
-    }
-    if (wrong.empty()) return;
-    const std::size_t W = wrong.size(), N = q_ * W;
-    const double firm = .03 * scale;
-    for (std::size_t i = 0; i < q_; ++i) firmer[i * q_ + i] += firm;
-    std::vector<double> z(N), u(N, 0), y(N);
-    for (std::size_t i = 0; i < q_; ++i)
-      for (std::size_t w = 0; w < W; ++w) z[i * W + w] = x[i * lights_ + wrong[w]];
-    for (int turn = 0; turn < 24; ++turn) {
-      for (std::size_t i = 0; i < q_; ++i)
-        for (std::size_t w = 0; w < W; ++w) y[i * W + w] = b[i * lights_ + wrong[w]] + firm * (z[i * W + w] - u[i * W + w]);
-      turn ? back(firmer, y, q_, W) : solve(firmer, y, q_, W);
-      for (std::size_t w = 0; w < W; ++w)
-        for (std::size_t k = 0; k < K_; ++k) {
-          std::array<double, kNumbers> v;
-          for (std::size_t j = 0; j < kNumbers; ++j) v[j] = double(from[wrong[w] * K_ + k][c][j]) + y[(kNumbers * k + j) * W + w] + u[(kNumbers * k + j) * W + w];
-          const std::array<double, kNumbers> to = held(v);
-          for (std::size_t j = 0; j < kNumbers; ++j) z[(kNumbers * k + j) * W + w] = to[j] - double(from[wrong[w] * K_ + k][c][j]), u[(kNumbers * k + j) * W + w] = v[j] - to[j];
-        }
-    }
-    for (std::size_t w = 0; w < W; ++w)
-      for (std::size_t k = 0; k < K_; ++k)
-        for (std::size_t j = 0; j < kNumbers; ++j) out[wrong[w] * K_ + k][c][j] = from[wrong[w] * K_ + k][c][j] + float(z[(kNumbers * k + j) * W + w]);
+  static bool may(const std::array<float, kNumbers>& v) {
+    const float most = float(kSteep) * std::max(v[0], 0.f);
+    return v[1] * v[1] + v[2] * v[2] + v[3] * v[3] <= most * most && v[4] >= 0 && v[4] <= most;
+  }
+  /// The nearest numbers by which no way sends less than nothing.
+  static std::array<float, kNumbers> kept(const std::array<float, kNumbers>& v) {
+    const float steep = std::sqrt(v[1] * v[1] + v[2] * v[2] + v[3] * v[3]), by = float(kSteep);
+    const bool more = steep > by * std::max(v[0], 0.f);
+    const float even = more ? std::max(0.f, (v[0] + by * steep) / (1 + by * by)) : v[0], share = more && steep > 0 ? by * even / steep : more ? 0 : 1;
+    return {even, v[1] * share, v[2] * share, v[3] * share, std::clamp(v[4], 0.f, by * even)};
   }
 
   static Numbers whole(const Seen& seen, std::size_t K, std::size_t lights) {
@@ -2032,39 +2137,40 @@ class Fit {
     return out;
   }
 
-  const Places& places_;
-  std::size_t K_, q_, lights_;
+  std::size_t K_, lights_, groups_, points_;
   unsigned threads_;
+  bool counted_;  // whether a point counts by codes of the picture
+  const std::vector<V3>& much_;
   Numbers towards_;
-  std::array<std::vector<float>, 3 * kParts> squares_, sums_;
+  std::vector<std::uint32_t> row_, col_;  // by place, where its own begin in col_: the places that it has to do with, itself first, then its neighbours
+  std::vector<float> tie_;                // as col_
+  std::array<Side, 2> sides_;             // of the even points, and of the odd ones
 };
 
 /// About how many codes of 255 the picture differs by at every `step`th seen point, root mean square, between what they got
-/// and what `numbers` say.
-double lacks(const Places& places, const Numbers& numbers, const Seen& seen, const std::vector<V3>& much, std::size_t first, std::size_t step, unsigned threads) {
-  const std::size_t K = places.at.size(), lights = much.size(), many = seen.size() > first ? (seen.size() - first + step - 1) / step : 0;
+/// and what `numbers` say of the places that count there.
+double lacks(const Reached& there, const Numbers& numbers, const Seen& seen, const std::vector<V3>& much, std::size_t first, std::size_t step, unsigned threads) {
+  const std::size_t K = there.places, lights = much.size(), many = seen.size() > first ? (seen.size() - first + step - 1) / step : 0;
   constexpr std::size_t kBatch = 256;
+  std::vector<std::array<std::array<float, kNumbers>, 3>> field(K);
+  for (std::size_t k = 0; k < K; ++k)
+    for (std::size_t c = 0; c < 3; ++c) {
+      field[k][c].fill(0);
+      for (std::size_t l = 0; l < lights; ++l)
+        for (std::size_t x = 0; x < kNumbers; ++x) field[k][c][x] += much[l][int(c)] * numbers[l * K + k][c][x];
+    }
   std::vector<double> squares(many);
   each((many + kBatch - 1) / kBatch, threads, [&](std::size_t batch) {
-    std::vector<float> w(K);
-    std::vector<std::size_t> there;
     for (std::size_t j = batch * kBatch; j < std::min(many, (batch + 1) * kBatch); ++j) {
       const std::size_t i = first + j * step;
-      places.weigh(seen.x[i], w);
-      there.clear();
-      for (std::size_t k = 0; k < K; ++k)
-        if (w[k] != 0) there.push_back(k);
       std::array<float, 2> light{};
       const V3 toward = seen.toward[i], n = seen.n[i];
       for (int c = 0; c < 3; ++c) {
         float is = 0;
         std::array<float, kNumbers> all{};
-        for (std::size_t l = 0; l < lights; ++l) {
-          is += seen.sent[i * lights + l][c] * much[l][c];
-          if (much[l][c] == 0) continue;
-          for (const std::size_t k : there)
-            for (std::size_t x = 0; x < kNumbers; ++x) all[x] += much[l][c] * w[k] * numbers[l * K + k][std::size_t(c)][x];
-        }
+        for (std::size_t l = 0; l < lights; ++l) is += seen.sent[i * lights + l][c] * much[l][c];
+        for (std::uint32_t e = there.from[i]; e < there.from[i + 1]; ++e)
+          for (std::size_t x = 0; x < kNumbers; ++x) all[x] += there.weight[e] * field[there.place[e]][std::size_t(c)][x];
         // As the surface reads them (shaders/view3d/lamps_of.slang sentBack): no more than with nothing near it, and no less than nothing.
         const auto one = counts(toward, seen.open[i], seen.matte[i][c]);
         const auto of = [&](V3 way) { return all[1] * way.x + all[2] * way.y + all[3] * way.z; };
@@ -2184,6 +2290,8 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     Instant in;
     Seen seen;
     Numbers numbers, half;  // of all its points; of every other one
+    Reached there;          // which places count at its points, once its numbers are its own
+    double lacks = 0;       // of the points that `half` wasn't made of
   };
   float near = 1;  // how near things darken
   const auto trace = [&](Moment& m, std::span<const Eye> eyes, std::uint32_t points) {
@@ -2339,9 +2447,10 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   for (std::uint32_t n = 1; n <= options.most_places; n *= 4) {
     Places more = Places::among(all, tones, n, threads);
     if (n > 1) more.look(Tracer(looks[0].in), all.x, all.n, threads);
+    const Reached there(more, all.x, threads);
     const Numbers held = n > 1 ? carried(places, one, more, lights) : Numbers{};
-    const Fit of(more, all, lights, threads, much, n > 1 ? &held : nullptr);
-    const double now = lacks(more, of.numbers(false), all, much, 1, 2, threads);
+    const Fit of(more, there, all, lights, threads, much, n > 1 ? &held : nullptr);
+    const double now = lacks(there, of.numbers(false), all, much, 1, 2, threads);
     times.lacked.push_back(now);
     if (n == 1 || beside(lacked, now) > kEnough) places = std::move(more), one = of.numbers(), lacked = now;
   }
@@ -2352,7 +2461,8 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
   const auto of_its_own = [&](Moment& m) {
     m.numbers = m.half = one;
     if (!m.seen.size()) return;
-    const Fit own(places, m.seen, lights, threads, much, &one);
+    m.there = Reached(places, m.seen.x, threads);
+    const Fit own(places, m.there, m.seen, lights, threads, much, &one);
     m.numbers = own.numbers(), m.half = own.numbers(false);
     // What shines by itself counts as it does at the moment: where none does now, the fit's hold on the whole film's is not to stay.
     for (std::size_t l = 0; l < lights; ++l) {
@@ -2363,6 +2473,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
       if (!any)
         for (Numbers* to : {&m.numbers, &m.half}) std::fill_n(to->begin() + std::ptrdiff_t(l * places_of), places_of, Numbers::value_type{});
     }
+    m.lacks = lacks(m.there, m.half, m.seen, much, 1, 2, threads);
   };
   const auto way = [&](const Moment& a, const Moment& b, std::int64_t frame) {
     const float share = gone(a.in.frame, b.in.frame)[std::size_t(frame - a.in.frame)];
@@ -2373,7 +2484,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
     return between;
   };
   /// How much more is missing at a moment by some numbers than by its own.
-  const auto worse = [&](const Moment& m, const Numbers& numbers) { return beside(lacks(places, numbers, m.seen, much, 1, 2, threads), lacks(places, m.half, m.seen, much, 1, 2, threads)); };
+  const auto worse = [&](const Moment& m, const Numbers& numbers) { return beside(lacks(m.there, numbers, m.seen, much, 1, 2, threads), m.lacks); };
   if (looks.size() > 1)
     for (Moment& m : looks) of_its_own(m);
   const bool same = looks.size() == 1 || std::ranges::all_of(looks, [&](const Moment& m) { return worse(m, one) <= kNoStep; });
@@ -2401,7 +2512,8 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
         ++k;
         continue;
       }
-      Moment middle{look_at(a + (b - a) / 2), {}, {}, {}};
+      Moment middle;
+      middle.in = look_at(a + (b - a) / 2);
       trace(middle, std::array{middle.in.eye}, options.moving);
       of_its_own(middle);
       if (worse(middle, way(kept[k], kept[k + 1], middle.in.frame)) > kNoStep)
@@ -2429,7 +2541,7 @@ std::optional<SentLight> bake_sent_light(const ir::Container& package, ir::Diagn
       gather.fill(m.in);
       Seen closer = look_about(m.in, m.in.eye, 1u << 20, 4096, options.check, threads);
       closer.open_by(near);
-      times.against.push_back(lacks(places, m.numbers, closer, much, 0, 1, threads));
+      times.against.push_back(lacks(Reached(places, closer.x, threads), m.numbers, closer, much, 0, 1, threads));
     }
   whole();
   return out;
