@@ -42,7 +42,7 @@ from .named_order import NamedOrder, is_flat, pairs_of, things_of
 # What stands among the scene's nodes and is no picture in their order: it lights them, looks at them, cuts them, is done
 # to the whole picture, or says a value. The engine refuses a place in the order of some of them (a finish, a shader).
 _NOT_PAINTED = frozenset({
-    NodeKind.Camera, NodeKind.Light, NodeKind.Cutter, NodeKind.FrameFinish, NodeKind.Shader, NodeKind.ShaderValue,
+    NodeKind.Camera, NodeKind.Light, NodeKind.WideLight, NodeKind.Cutter, NodeKind.FrameFinish, NodeKind.Shader, NodeKind.ShaderValue,
     NodeKind.SampledField, NodeKind.FieldSet, NodeKind.Table, NodeKind.Inside, NodeKind.ColorScale, NodeKind.Rig, NodeKind.AudioStemNode,
     NodeKind.Tracker})
 
