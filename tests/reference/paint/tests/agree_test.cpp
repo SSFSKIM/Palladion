@@ -818,6 +818,12 @@ TEST(Overlay, StripesFinerThanAPixel) {
     EXPECT_LE(off, double(image.error[4 * 30]) + 0.25);
     EXPECT_EQ(image.error[4 * 30] > 0.25F, period < 0.05);
   }
+  // A band of a fiftieth, eight periods a pixel: no few points in each would meet it.
+  Picture f = one({{{{-9, -9}, {{1, {P2{99, -9}}}, {1, {P2{99, 99}}}, {1, {P2{-9, 99}}}}, true}}});
+  Paint& p = f.draws[0].paint;
+  p.kind = Paint::Kind::Linear, p.spread = Paint::Spread::Repeat, p.to = {0.125, 0, 0};
+  for (const auto& [place, v] : {std::pair{0.0, 0.0}, {0.06, 0.0}, {0.06, 1.0}, {0.08, 1.0}, {0.08, 0.0}, {1.0, 0.0}}) p.stops.push_back({place, {v, v, v, 1}});
+  EXPECT_NEAR(Overlay(f).draw(Ground::Nothing).rgba[4 * 30], 0.02, 1e-4);
 }
 
 }  // namespace
