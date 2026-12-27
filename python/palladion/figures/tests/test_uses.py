@@ -349,6 +349,23 @@ def test_a_tool_is_drawn_back_by_itself_before_it_hits(file, pld_ir, tmp_path): 
         assert np.allclose(looks[round(1.75 * FPS)], want, atol=.06), (raised, hit, looks[round(1.75 * FPS)], want)
 
 
+def test_what_lies_on_a_table_goes_up_into_the_palm_as_it_is_lifted_and_down_again(file, pld_ir, tmp_path):  # noqa: F811
+    """A hand comes on it from above with bent fingers; it is at the places that are said all the same, by the script and in the film, and lies down flat, in an act of its own too."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    table, rod = P.Box(.9, .5, .04).move_to((-.1, -.5, .93)), P.Cylinder(radius=.011, height=.24, direction=(1, 0, 0), key="rod").move_to((-.2, -.4, .963))
+    s.add(girl, table, rod)
+    lay, up, there = (np.array(v) for v in ((-.2, -.4, .963), (-.18, -.36, 1.2), (-.14, -.42, .963)))
+    of, slid = holding.holding(rod), lambda: holding.now([of._value(1, holding.SLID, i) for i in range(3)], "how far it is up")
+    s.play(P.Act(girl, {1.0: {R: {"at": rod, "holds": rod}}, 2.0: {R: {"at": tuple(up)}}, 2.8: {R: {"at": tuple(up + (.05, 0, 0))}}}))
+    assert np.linalg.norm(slid()) > .01 and np.allclose(rod.get_center(), up + (.05, 0, 0), atol=2e-3)
+    s.play(P.Act(girl, {1.0: {R: {"at": tuple(there), "holds": None}}, 1.8: {R: {"at": "right side"}}}))
+    assert not slid().any() and np.allclose(rod.get_center(), there, atol=2e-3)
+    M = _frames(values(s, tmp_path, pld_ir), "rod")
+    p, turns = M[:, :3, 3], _turns(M)
+    assert np.allclose(p[:round(1.0 * FPS)], lay, atol=1e-6) and np.allclose(p[round(2.0 * FPS) + 1], up, atol=6e-3) and np.allclose(p[-1], there, atol=2e-3) and np.allclose(turns[-1], turns[0], atol=.02)
+    assert p[:, 2].min() > lay[2] - 2e-3 and np.linalg.norm(np.diff(p, 2, axis=0), axis=1).max() < .05  # nothing of it is sudden
+
+
 def test_any_place_on_a_round_rim_does_at_a_mouth(file):
     """She drinks from the side of a mug that is handy, whichever was named; from a box, by the edge that was; and one that has it already, by which is best as she has it."""
     for round_ in (True, False):

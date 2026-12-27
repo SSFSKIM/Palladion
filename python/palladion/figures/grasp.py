@@ -30,6 +30,9 @@ ALONG = ((.55, .8, 1.0), (.25, .5, .75, 1.0))
 PRESSED = .35
 #: How far past straight it lies back at its first joint, to be out of the way of that.
 LIES_BACK = .35
+#: From how far opened for a table fingers don't hold a thing from there on but come on it from above, and the thing goes up in the hand; how much higher that is at the most, by hands' lengths; what counts of it: that height, a fingertip that is
+#: above the table, one that is bent otherwise than usual; and how ill that may be.
+STRAIGHTENED, HIGHEST, COMES_UP, LOW, BENT_SO, ILL_SO = .35, .55, .3, .15, .3, 1.0
 #: How far closed a finger is that is a hook as a thing is hung on it; and how far to a side in the palm a thing is tried that something lies beside.
 HOOKS, ASIDE = (.3, .6), (-.5, -.25, 0.0, .25, .5)
 #: What counts: the forces that hold a thing; how well skin rubs; the hand's own turn and the bend of its wrist, by their squares; a finger or a thumb that touches nothing; and one that has to be opened for what lies beside the thing.
@@ -354,6 +357,60 @@ def cleared(task, rows, hand, angles: dict) -> tuple:
         m = np.where(clear[k, i] & (i > 0), some[j] + (some[i] - some[j]) * d[k, j] / np.maximum(d[k, j] - d[k, i], 1e-12), some[i])
         out[f], wide[f], deep = a + m[:, None] * (back - a), m, deep + np.maximum(d[k, i], 0.0)
     return out, wide, deep
+
+
+def comes_on(task, one, hand, angles: dict) -> tuple | None:
+    """How a hand comes to have a thing that lies on something, a table, and that it then holds in its palm: from above with bent fingers, their ends beside the thing, and the thing goes up into the palm
+    as it leaves that. `one`: how it has it then, its fingers at `angles`. How far down in the hand the thing is before that, in its own frame, and the joints of its fingers there;
+    None where it takes it as it holds it, with fingers that needn't be opened much for the table, or that way none get by the thing."""
+    fs = [f for f in FINGERS if f in hand.bones]
+    if task.beside is None or task.stays or len(set(fs) - {"thumb"}) < 2:
+        return None
+    _, wide, _ = cleared(task, one, hand, {f: np.asarray(a, float)[None] for f, a in angles.items()})
+    if np.mean([float(wide[f][0]) for f in fs if f != "thumb"]) < STRAIGHTENED:
+        return None
+    down, long, best = task.down @ one.L[0], _long(hand), None
+    if down[2] < .5:  # its palm looks down on it
+        return None
+    ways = {f: _arched(f, hand) for f in fs}
+    seen = {f: np.concatenate(_spots(places(hand, f, a))[f == "thumb" and hand.swings:], 1) for f, a in ways.items()}
+    for h in np.linspace(0, HIGHEST, 10):
+        row = Rows(one.at + h * long * down, one.L)
+        if h and (_deep(task.beside, row, hand.inside)[0] > .02 * long):
+            continue
+        cost, joints = COMES_UP * h, {}
+        for f, a in ways.items():
+            r, p = hand.flesh[f][1], seen[f]
+            on, off = (row.far(field, p.reshape(1, -1, 3)).reshape(p.shape[:2]) - r for field in (task.beside, task.field))
+            in_it = np.maximum(-.15 * r - np.minimum(on, off), 0.0).sum(1)
+            each = np.maximum(off[:, -3:].min(1), 0.0) / r + LOW * np.maximum(on[:, -1], 0.0) / r + 30 * in_it / r + BENT_SO * ((a - a[0]) ** 2).sum(1)
+            i = int(each.argmin())
+            cost, joints[f] = cost + min(float(each[i]), 4.0) / len(ways), a[i]
+        if best is None or cost < best[0] - 1e-9:
+            best = cost, h * long, joints
+    if best is None or best[1] < .05 * long or best[0] > ILL_SO:
+        return None
+    _, h, joints = best
+    others = [f for f in fs if f != "thumb"]
+    for f in others:  # none is far from its neighbours
+        near = [joints[g] for g in others if abs(others.index(g) - others.index(f)) == 1]
+        joints[f] = .7 * joints[f] + .3 * np.mean([shared(a, f, hand) for a in near], 0)
+    return h * down, joints
+
+
+def _arched(f: str, hand) -> np.ndarray:
+    """Ways in which a finger is bent over something, the most usual first."""
+    n, first = len(hand.bones[f]), f == "thumb" and hand.swings
+    if f == "thumb":
+        a, b = (v.ravel() for v in np.meshgrid(np.linspace(-.2, 1.0, 9), np.linspace(-.1, 1.1, 9), indexing="ij"))
+        rows = np.stack([a, *[b] * (n - 1 - first)], 1)
+        rows = np.concatenate([np.concatenate([np.full((len(rows), 1), v), rows], 1) for v in (.0, .3, .6, .9)]) if first else rows
+        usual_ = np.r_[[.6] * first, .2, [.4] * (n - 1 - first)]
+    else:
+        a, b = (v.ravel() for v in np.meshgrid(np.linspace(-.2, 1.5, 14), np.linspace(.1, 1.7, 13), indexing="ij"))
+        rows = np.stack([a, b, *[.6 * b] * (n - 2)][:n], 1)
+        usual_ = np.r_[.5, .9, [.54] * (n - 2)][:n]
+    return np.concatenate([usual_[None], rows])
 
 
 def _touches(hand, f, d):
@@ -687,7 +744,7 @@ def solved(task, hand, ways=WAYS, free: float = 0.0) -> tuple | None:
 
 def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: float, away: float, beside, free: float, reach=None, flat=(), later=None, stays: bool = False, other=None, what=None, leaves=None, tips=None) -> tuple | None:
     """How a hand has a thing by its triangles, `weight` and what lies `beside` it in the hand's own frame, about the place that is to be `at` in the hand (None: in its palm): the
-    new place, the fingers' joints and the hand's own turn. `still`: the hand is not on it, and only its fingers go there; "kept", they do and the thing stays where it is in the hand. `flat`: how much of which drawings a hand is held in that
+    new place, the fingers' joints and the hand's own turn, and how it comes on it from above first (`comes_on`). `still`: the hand is not on it, and only its fingers go there; "kept", they do and the thing stays where it is in the hand. `flat`: how much of which drawings a hand is held in that
     it only lies on; what would fall from it is held. `reach`: where its shoulder is and how long its arm. `later`: where the hand brings it, from its place. `later`, `stays`, `other`, `what`, `leaves`, `tips`: as a `Task` has them."""
     long, palm = _long(hand), hand.grip("palm", None)  # of a limb of its own too
     start = np.asarray(at, float) if at is not None else palm
@@ -709,17 +766,18 @@ def found(hand, ways, tris, at, still: bool | str, elbow, weight, down, heavy: f
                 None if later is None else later.about(middle), what, None if tips is None else tips - middle, None if leaves is None else leaves - middle, stays, None if other is None else (other[0] - middle, other[1]))
     if flat:
         if (on_it := lies(task, hand, {f: sum(v * row(d, f, hand) for d, v in flat) for f in hand.bones})) is not None:
-            return on_it - middle, {}, nothing
+            return on_it - middle, {}, nothing, None
         free = max(free, HELD_SO)
     if still:
-        return start, round_it(task, hand), nothing
+        return start, round_it(task, hand), nothing, None
     got = wrapped(task, hand) if hand.wraps else solved(task, hand, ways, free)
     if (got := got or solved(task, hand)) is None:
         return None
     turn = np.asarray(got[2], float)
     much = float(np.linalg.norm(turn))
     L = T.from_axis(turn[None] / max(much, 1e-12) if much > 1e-12 else np.array([[1.0, 0, 0]]), np.array([much]))[0]
-    return got[0] - middle @ L, got[1], tuple(turn.tolist())
+    comes = None if ways == ("pinch",) or hand.wraps else comes_on(task, Rows(np.asarray(got[0], float)[None], L[None]), hand, got[1])
+    return got[0] - middle @ L, got[1], tuple(turn.tolist()), comes
 
 
 def clear_of(task, one, hand, angles: dict) -> dict:
