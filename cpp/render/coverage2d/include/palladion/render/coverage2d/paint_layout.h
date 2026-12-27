@@ -208,6 +208,12 @@
 #define PICTURE_HALF 24
 #define PICTURE_FLAT 25
 
+// A sharp picture on a net: one place per density in increasing order, with the usual first address, FROM (to cell
+// corners, no offset), TURN and SIZE. At the first place the number of levels. Select and filter by the triangle.
+#define PICTURE_SHEET 0x1000u
+#define SHEET_LEVELS 8
+#define SHEET_RATIO 8.0f
+
 // The place of what a shader of the package makes for a draw, its first address that of the frame's pixels that it shows in, row
 // after row: premultiplied and encoded, 16 bits a channel, 65535 being one, red and green in a word, blue and alpha in the next.
 // Whole:

@@ -3694,6 +3694,8 @@ EvaluatedPaint picture_of(const SceneEvaluator::Impl& e, const NodePrep::PaintPr
     g.place[k] = a[0] * m[k] + a[2] * m[k + 1] + (k == 4 ? a[4] : 0);
     g.place[k + 1] = a[1] * m[k] + a[3] * m[k + 1] + (k == 4 ? a[5] : 0);
   }
+  // At rest the source's own axes are the net's. Its pose still matters to lights and shadows inside it.
+  if (use.rest != 0xFFFFFFFFu) g.place = a;
   if (g.place[0] * g.place[3] - g.place[1] * g.place[2] == 0) return g;
   const auto& sigma = definition.node(use.node)[S::PropertyId::BlurSigma];
   g.sigma = {sigma[0] < 0 ? 0 : sigma[0], sigma[1] < 0 ? 0 : sigma[1]};

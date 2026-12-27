@@ -1192,8 +1192,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       }
       if (shader && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which is told where a point lies in the shape and in its box; its unit is User");
-      if (soft && use->unit() != schema::PaintUnit::User)
-        refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
+      if (soft && use->unit() == schema::PaintUnit::Box)
+        refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies in no box; its unit is User or Rest");
       if (form && use->unit() == schema::PaintUnit::Box)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", whose form has a place of its own, in no box; its unit is User or Rest");
       if (form && use->unit() != schema::PaintUnit::Rest)

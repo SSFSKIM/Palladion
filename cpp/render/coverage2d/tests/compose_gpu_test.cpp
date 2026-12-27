@@ -30,6 +30,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
+#include "rest_scenes.h"
 #include "video_frames.h"
 #include "wire_file.h"
 
@@ -64,6 +65,16 @@ std::vector<Input> made() {
     b.overlay_step(std::move(draws));
     out.push_back({name, b.finish(), 1, size, std::cref(paths)});
   };
+  for (bool tinted : {false, true}) {
+    auto d = star(140, .2f, 0, 0, {1, 1, 1, 1}, 4);
+    auto content = scene::make_picture_content({star(18, .5f, 0, 0, {1, .2f, .3f, .8f}, 1), star(10, .2f, -5, 2, {0, 0, 1, 1}, 2)});
+    scene::paint_with(d, scene::make_soft_picture(content, {}, schema::Interpolation::Encoded, tinted),
+                      {1, 0, 0, 1, 0, 0}, tinted ? std::optional(scene::Vec4{.2f, .9f, .6f, 1.f}) : std::nullopt, .9f, false);
+    d.rest = testing::grid(8, 30, [](const testing::Point& p) {
+      return testing::Point{p[0] * (1.7 + .035 * p[0]) + .2 * p[1], p[1] * (.9 + .01 * p[0])};
+    });
+    one(tinted ? "sharp sheet, tinted" : "sharp sheet, coloured", {d}, {106, 76});
+  }
   std::vector<scene::Draw2> crowd;
   for (uint32_t i = 0; i < 48; ++i) {
     const float t = float(i);

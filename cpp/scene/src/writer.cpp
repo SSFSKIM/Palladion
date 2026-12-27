@@ -1225,12 +1225,16 @@ bool Writer::painted_by(Draw2& d, const eval::EvaluatedPaint& g, const Evaluated
   }
   // At rest the paint's places stand, and the net is re-based in their stead.
   const std::array<double, 2>* const posed = q0;
-  if (g.net) d.rest = at_rest(g, q0), q0 = nullptr;
+  if (g.net) {
+    if (g.kind != K::Soft) d.rest = at_rest(g, q0);
+    q0 = nullptr;
+  }
   if (g.kind == K::Soft || g.kind == K::Image) {
     Affine2d place = g.place;
     if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
     if (g.kind == K::Soft) {
       blurred(d, i, g, place, own, alpha, *picture_scene_);
+      if (g.net) d.rest = at_rest(g, posed);  // paint_with replaces the previous paint, including its net
       return true;
     }
     auto use = std::make_shared<PictureUse>();

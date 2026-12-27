@@ -25,6 +25,7 @@
 #include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/rest.h"
 #include "form.h"
+#include "sheet.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
@@ -725,7 +726,13 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const bool even = std::max(sx, sy) <= kUneven * std::min(sx, sy) && sx > 0 && sy > 0;
   // To 2^-20, so that no rounding of a map asks for a picture that nothing is seen of.
   // At rest there are no pixels of the output's own to draw it on.
-  if (net && !(sx > 0 && sy > 0)) throw std::invalid_argument("coverage2d: a picture without a blur, at rest, is not drawn yet");
+  if (net && !(sx > 0 && sy > 0)) {
+    p.gradient = uint32_t(pictures.size());
+    if (!sheet(soft, *net, *back, *box, width, height, store, resources, pictures)) return everywhere();
+    p.what |= PICTURE_SHEET | PICTURE_KEPT | (soft.alpha ? 0 : PICTURE_COLOUR) | (use.inverse ? PICTURE_INVERSE : 0);
+    for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
+    return p;
+  }
   const double share = net ? 1 : even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
   p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0);

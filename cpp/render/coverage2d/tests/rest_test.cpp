@@ -97,6 +97,30 @@ TEST(Rest, AnUnbentNetShowsWhatThePaintShowsWithoutOne) {
     }
 }
 
+TEST(Rest, ASharpDrawingOnANetKeepsItsCellsWhileTheNetMoves) {
+  auto source = bare(), carrier = bare();
+  source.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-20, -10}, {20, -10}, {20, 10}, {-20, 10}}));
+  source.color = {.8f, .4f, .1f, 1};
+  scene::paint_with(carrier, scene::make_soft_picture(scene::make_picture_content({source}), {}, schema::Interpolation::Encoded, false),
+                    {1, 0, 0, 1, 0, 0}, {}, 1, false);
+  SoftStore store;
+  const auto sample = [&](int dx, double zoom, int x) {
+    carrier.rest = grid(4, 80, [&](const Point& p) { return Point{80 + dx + zoom * p[0], 60 + p[1]}; });
+    Placed placed;
+    const Paint p = paint_draw(carrier, {1, 0, 0, 1, 0, 0}, W, H, {}, store, placed);
+    const Paints paints({}, placed.gradients, {}, nullptr, placed.pictures, placed.nets.placed, placed.forms, placed.edges);
+    return colour_at(p, paints, x, 60)[3] * 0x1p-24;
+  };
+  EXPECT_GT(sample(0, 1, 99), .95);
+  EXPECT_LT(sample(0, 1, 100), .05);
+  const auto made = store.made();
+  EXPECT_GT(made, 0u);
+  EXPECT_GT(sample(7, 1, 100), .99);
+  EXPECT_EQ(store.made(), made);
+  EXPECT_NEAR(sample(0, .9999, 99), sample(0, 1.0001, 99), .01);
+  EXPECT_NEAR(sample(0, 1.025, 100), .5, .06);
+}
+
 TEST(Rest, APlaceIsThatOfTheLastTriangleThatHoldsIt) {
   // Bent round, and over itself.
   const auto to = [](const Point& p) {

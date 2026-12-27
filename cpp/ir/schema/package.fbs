@@ -766,7 +766,8 @@ table RadialGradient {
 ///
 /// It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
 /// nearest node above both (the user itself, where it holds the source), and its own Translation, turn about z (Angle) and
-/// Scale and then PaintUse.place act after that, in the user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
+/// Scale and then PaintUse.place act after that, in the user's coordinates (User). With Rest, they take the source's own
+/// coordinates directly to the net at rest instead; its pose still acts on lighting. The Opacity and LayerOpacity of the source and of the nodes above it, up to
 /// that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
 /// blend mode above the source does not act on it.
 ///
@@ -1125,8 +1126,8 @@ enum PaintUnit : ubyte {
   Box = 1,   // (0, 0) to (1, 1) is the user's box, from its lowest x and y: the tight box of its source's points at that
              // instant, warped but not trimmed or dashed, without its stroke. For a gradient a side of
              // nothing, a level line's, is as long as the other, about the line
-  Rest = 2,  // the user's coordinates while its drawing is at rest: Path2D.rest says where each place of it is now. Not of a
-             // SoftPicture. Of a FormPaint only its strokes and its pictures of heights lie there, the pictures through
+  Rest = 2,  // the user's coordinates while its drawing is at rest: Path2D.rest says where each place of it is now.
+             // Of a FormPaint only its strokes and its pictures of heights lie there, the pictures through
              // `place`; its marks and lamps are where they are now
 }
 

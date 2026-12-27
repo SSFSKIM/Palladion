@@ -865,6 +865,7 @@ void record_soft(RecordContext& c, const std::vector<Drawing>& all) {
     if (along) p.pixels = at(0, slot(LayerPixels)), p.tiles = at(1, slot(LayerTiles)), p.mid = at(2, slot(HalfBlurred)), p.report = at(3, d.at[Report]);
     else p.mid = at(0, slot(HalfBlurred)), p.out = at(1, d.out);
     p.width = d.width, p.height = d.height, p.colour = d.soft->mean.colour;
+    if (d.soft->along.empty() && d.soft->across.empty()) p.weights[0] = 65536;  // identity for a sharp sheet
     for (const Tap& t : along ? d.soft->along : d.soft->across) p.weights[size_t(std::abs(along ? t.x : t.y))] = t.weight;
     if (along) e->dispatch(c.pipelines[SoftAlong], &p, sizeof p, (d.width + 63) / 64, d.height);
     else e->dispatch(c.pipelines[SoftAcross], &p, sizeof p, (d.width + 1) / 2, (d.height + 31) / 32);
