@@ -916,6 +916,19 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
     W, never = _shares_of(m, names), _under(names, B, legs)
     arms = _under(names, B, {card.side(card.body[b], s) for b in ("arm", "forearm", "hand") if isinstance(card.body.get(b), str) for s in ("left", "right")})
     g, (Q, T, held), gone, draft = tailored(form, P, F, uv, W, never, arms, mine, other, spaced, skirt, theirs & form.wall)
+    looks_so, took = ~gone & ~mine & ~unsure, np.zeros(len(F), bool)
+    if not skirt:  # its inner side goes too, whatever of it hangs on an arm or a back, and what is well under it: scraps between an arm and the back come through it
+        from scipy.spatial import cKDTree
+
+        on, share = Onto(Q, T, .006)(c := P[F].mean(1))
+        way, (E, _, count) = c - (share[..., None] * Q[T[on]]).sum(1), edges_of(T, len(Q))
+        off, high = np.linalg.norm(way, axis=1), (way * _facing(Q, T)[T[on, 0]]).sum(1)
+        lower = _under(names, B, {card.side(card.body[b], s) for b in ("forearm", "hand") if isinstance(card.body.get(b), str) for s in ("left", "right")})
+        rims, across = np.isin(np.arange(len(Q)), E[count == 1]), _unit(np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]]))
+        well = ((share * rims[T[on]]).sum(1) < .99) & ((-way * across).sum(1) > .3 * off) & (cKDTree(Q[rims]).query(c)[0] > .04) & ((W @ lower)[F].max(1) < .5)
+        took = ~gone & well & (off < OVER) & (high < .005)
+        gone |= (mine | unsure) & (off < OVER) & (high < .012) | took
+        gone |= _scraps(P, F, gone, np.ones(len(F)), .002)
     if theirs.any():  # at the hem what is the legs' and under no cloth is theirs, and no shred of the garment's stays with them
         c, (E, _, count) = P[F].mean(1), edges_of(T, len(Q))
         rim, on, share = np.zeros(len(Q), bool), *Onto(Q, T, .006)(P[F].mean(1))
@@ -975,30 +988,40 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
         way = P - (share[..., None] * g.points[g.faces[on]]).sum(1)
         far = (np.linalg.norm(way, axis=1) < .1) & ((way * _facing(g.points, g.faces)[g.faces[on, 0]]).sum(1) < 0)
     drawn_in = -(np.clip(high + UNDER_IT, 0, .04) * far)[:, None] * out
-    # And where the figure has none under it, what a glance under the hem would find missing: the legs' own next colours, drawn on.
+    # And where the figure has nothing under it, what a glance under the hem would find missing: what lies next to that goes on, by its colour.
     fills = None
-    if skirt and len(left):
+    if len(left):
         from scipy.spatial import cKDTree
 
-        c, lower = e.points[e.faces].mean(1), P[left][..., 2].mean(1) < form.high
-        lower &= (W @ np.isin(names, list(legs)))[left].max(1) > .5
+        c = e.points[e.faces].mean(1)
         on, share = Onto(P, left, .006)(c)
-        way = np.linalg.norm((share[..., None] * P[left[on]]).sum(1) - c, axis=1)
-        some = (c[:, 2] > form.low - .1) & (c[:, 2] < form.high) & ((w @ arms)[e.faces].max(1) < .1)
-        bare = some & (way > .015)
-        if lower.any() and bare.any():
-            some &= cKDTree(c[bare]).query(c)[0] < .05  # as far as it goes in under what is there
+        bare = np.linalg.norm((share[..., None] * P[left[on]]).sum(1) - c, axis=1) > .015
+        if skirt:
+            lower = (P[left][..., 2].mean(1) < form.high) & ((W @ np.isin(names, list(legs)))[left].max(1) > .5)
+            lower = lower & form.limbs[~gone] if (lower & form.limbs[~gone]).any() else lower
+            some = (c[:, 2] > form.low - .1) & (c[:, 2] < form.high) & ((w @ arms)[e.faces].max(1) < .1)
+            high = c[:, 2] > levels.hip - .1  # above the thighs in the garment's own, as if it had an underskirt
+            of_ = [(~high, left[lower], uv[~gone][lower]), (high, F[form.wall & gone], uv[form.wall & gone])] if lower.any() else []
+        else:
+            on, share = Onto(g.points, g.faces, .006)(c)
+            way = c - (share[..., None] * g.points[g.faces[on]]).sum(1)
+            E, _, count = edges_of(g.faces, len(g.points))
+            rim = np.isin(np.arange(len(g.points)), E[count == 1])
+            some = (np.linalg.norm(way, axis=1) < 1.5 * OVER) & ((way * _facing(g.points, g.faces)[g.faces[on, 0]]).sum(1) < 0) & ((way * N[e.faces].mean(1)).sum(1) < 0) & ((share * rim[g.faces[on]]).sum(1) < .99 + (np.linalg.norm(way, axis=1) < .5 * FREE))
+            if took.any():  # and all that has been taken for that
+                some |= cKDTree(P[F[took]].mean(1)).query(c)[0] < .025
+            of_ = [(np.ones(len(c), bool), F[looks_so], uv[looks_so])] if looks_so.any() else []
+        if of_ and (bare & some).any():
+            some &= cKDTree(c[bare & some]).query(c)[0] < .05  # as far as it goes in under what is there
             T_, corner = e.faces[some], np.zeros((int(some.sum()), 3, 2))
-            legs_ = lower & form.limbs[~gone] if (lower & form.limbs[~gone]).any() else lower
-            high = c[some][:, 2] > levels.hip - .1  # and above the thighs what has the garment's own colour, as if it had an underskirt
-            for on, its, whose in ((~high, left[legs_], uv[~gone][legs_]), (high, F[form.wall & gone], uv[form.wall & gone])):
-                if on.any():
+            for on, its, whose in of_:
+                if (on := on[some]).any():
                     by, _ = Onto(P, its, .006)(c[some][on])
                     share = nearest_on(e.points[T_[on]], *(P[its[by]][:, None, k] for k in range(3)))
                     corner[on] = (share[..., None] * whose[by][:, None]).sum(2)
             used, T_ = np.unique(T_, return_inverse=True)
             T_ = T_.reshape(-1, 3)
-            fills = hidden(f"cloth: legs under {name}", (e.points - 1.5 * UNDER_IT * N)[used], T_, w[used], corner.reshape(-1, 2))
+            fills = hidden(f"cloth: skin under {name}", (e.points - 1.5 * UNDER_IT * N)[used], T_, w[used], corner.reshape(-1, 2))
     return g, ~gone, hidden(f"cloth: {name}, as its guide", Q, T, held), [(hidden(f"cloth: under {name}", e.points, e.faces, w), None, 0), *meets], draft, drawn_in, fills
 
 
