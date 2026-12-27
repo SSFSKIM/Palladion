@@ -176,21 +176,23 @@ TEST_F(Edges, AreAsExactAsManySamples) {
   EXPECT_EQ(worse, 0u);
 }
 
-// The same of surfaces whose triangles are cut by the picture: a round one with lobes, closed the one way round, whose patches are of
-// several sizes beside one another, and small thin ones, narrower than a pixel at their rims. What is beside a triangle lies in another
-// patch every sixteen cells.
+// The same of surfaces whose triangles are cut by the picture: round ones, closed the one way round, and thin ones, narrower than a pixel.
+// What is beside a triangle lies in another patch every sixteen cells.
 TEST_F(Edges, AreAsExactWhereTrianglesAreByThePicture) {
   Things t;
   t.eye();
   const double px = 9. * 2 * std::tan(.5 * 50 * M_PI / 180) / kHeight;
   t.sheet({-12, -8, -1}, {24, 0, 0}, {0, 16, 0}, {.9, .88, .8});
   const auto n = [&](double x) { return t.b.constant(x); };
-  const auto lobed = [&](Three at, Three size, double lobes, Three color) {
+  // Its sides are straight lines and its ends out of the picture, which is so the same from few triangles as from many: u starts where the
+  // eye sees one of the two sides. They lie on borders of patches, or on lines of cells within one.
+  const auto cone = [&](Three at, double lean, double length, double from, double to, U patches, bool within, Three color) {
+    const double start = std::atan((at[1] * std::cos(lean) - at[0] * std::sin(lean)) / (9 - at[2])) + (within ? M_PI / 2 : 0);
     const auto u = t.b.param(0), v = t.b.param(1);
-    const auto r = n(1) + n(lobes) * sin(n(5) * u) * sin(n(3) * v);
+    const auto r = n((from + to) / 2) + n((to - from) / 2) * v, side = r * cos(u);
     S::ParametricSurfaceT p;
-    p.x = (n(at[0]) + n(size[0]) * r * sin(v) * cos(u)).id, p.y = (n(at[1]) + n(size[1]) * r * cos(v)).id, p.z = (n(at[2]) + n(size[2]) * r * sin(v) * sin(u)).id;
-    p.u_min = 0, p.u_max = 2 * M_PI, p.v_min = 0, p.v_max = M_PI, p.u_samples = p.v_samples = 129, p.u_patches = 2, p.v_patches = 1;
+    p.x = (n(at[0]) + n(length * std::cos(lean)) * v - n(std::sin(lean)) * side).id, p.y = (n(at[1]) + n(length * std::sin(lean)) * v + n(std::cos(lean)) * side).id, p.z = (n(at[2]) + r * sin(u)).id;
+    p.u_min = start, p.u_max = start + 2 * M_PI, p.v_min = -1, p.v_max = 1, p.u_samples = p.v_samples = 129, p.u_patches = patches, p.v_patches = 1;
     S::SurfaceT s;
     s.source.Set(std::move(p));
     s.double_sided = true;
@@ -198,9 +200,11 @@ TEST_F(Edges, AreAsExactWhereTrianglesAreByThePicture) {
     k.Set(std::move(s));
     t.base(t.add(std::move(k), 0, "Surface", S::Embedding::Inherit, t.domain), P::BaseColor, constant({color[0], color[1], color[2]}));
   };
-  lobed({-2, 0, .3}, {2.6, 2.4, 2.6}, .3, {.1, .12, .3});
-  lobed({3, 1.2, 0}, {1.9, .5, .2}, .4, {.7, .1, .2});
-  for (int k = 0; k < 4; ++k) lobed({3 + .3 * k, -1.7, .1 * k}, {(.3 + .4 * k) * px, 1.4, .3}, .2, {.1, .3 + .1 * k, .2});
+  cone({-4.4, 0, 0}, 1.3, 7, .5, 1.1, 2, false, {.1, .12, .3});
+  cone({-1.6, 0, 0}, 1.75, 7, .7, .2, 1, false, {.7, .1, .2});
+  cone({0, 2, 2}, .08, 9, .3, .5, 2, true, {.1, .4, .2});
+  cone({0, -2, 2}, -.06, 9, .45, .25, 1, true, {.5, .3, .1});
+  for (int k = 0; k < 8; ++k) cone({1.2 + .7 * k, 0, .1 * k}, 1.5 - .02 * k, 6, (.2 + .25 * k) * px, (.2 + .25 * k) * px, 1 + k % 2, k % 4 > 1, {.1, .3 + .1 * k, .2});
   t.t().root = t.frames(1);
   const auto scene = t.open();
   ASSERT_TRUE(scene);
