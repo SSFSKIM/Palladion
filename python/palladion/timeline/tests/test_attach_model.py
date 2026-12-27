@@ -88,8 +88,8 @@ class Film:
     def move(self, x) -> tuple:
         """`(what is moved, how, by what)`."""
         r, what = self.r, self.r.choice(["shift", "rotate", "scale", "stretch"])
-        if any(self.led(y, x, by_w=True) for y in self.its(x) if y in self.along):  # that would turn and go to its place both, and is
-            what = "shift"  # refused
+        if any(self.led(y, x) == "w" for y in self.its(x) if y in self.along):  # refused, as `w` alone is moved by what it is beside
+            return self.move(r.choice([y for y in "hcdk" if y in x and y in "hk"] or ["h"]))
         return x, what, {
             "shift": lambda: (round(r.uniform(-1, 1), 2), round(r.uniform(-1, 1), 2)), "rotate": lambda: (round(r.uniform(-1.5, 1.5), 2),),
             "scale": lambda: (r.choice([.7, 1.3]),), "stretch": lambda: (r.choice([.7, 1.4]), r.choice([0, 1]))}[what]()
@@ -143,14 +143,14 @@ class Film:
         a, b = (np.concatenate([changed[x](1.)[k] for x in those if x in changed]) for k in (1, 2))
         return EVEN + np.outer([0, 0, 1], ((b.min(0) + b.max(0)) - (a.min(0) + a.max(0))) / 2 * share)
 
-    def led(self, x, target, by_w=False) -> bool:
-        """Whether that moves something that `x` goes along with, and so `x`. `by_w`: only by what `w` is beside."""
-        beside = False
+    def led(self, x, target):
+        """Whether that moves something that `x` goes along with, and so `x`: "w" where that is only by what `w` is beside."""
+        beside = True
         while x in self.along or self.holds(x) or x == "w":
-            beside = beside or x == "w" and x not in self.along
+            beside = "w" if x == "w" and x not in self.along else beside
             x = self.along.get(x) or self.holds(x) or self.names["k"]
             if target.startswith("L") if x == "L" else x in self.its(target):
-                return beside or not by_w
+                return beside
         return False
 
     def moved(self, *moves, lasts, line=False) -> None:

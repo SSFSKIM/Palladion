@@ -1207,13 +1207,13 @@ class _Before:
         item = self.compiler.item_of.get(id(self.interval))
         if r.captured or item is None or not r.channel.endswith("_box") or r.drawing is not None:
             return [r]
-        return [r if n is r.node else replace(r, node=n) for n in self.compiler.lens.stands(r.node, item)]
+        return self.compiler.lens.followers.now(r, item)
 
     def _gives_way(self, r) -> bool:
         """Whether another takes the place of what the live read `r` is of, at this frame and after this instant."""
         lens = self.compiler.lens
         return not r.captured and any(self._here(iv) and self._late(iv) for iv in (
-            lens.interval(change.item) for change in lens.went.get(id(r.node), (None, ()))[1]))
+            lens.interval(change.item) for change in lens.followers.gone.get(id(r.node), ())))
 
     def _reaches(self, r, but, clear, seen) -> bool:
         if self._gives_way(r):
