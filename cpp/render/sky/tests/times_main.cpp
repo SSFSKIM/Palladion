@@ -62,7 +62,8 @@ TEST(Package, Times) {
   source::Parts parts;
   const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
-  parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
+  const bool two_views = steps > 1 && !std::getenv("EVERY_STEP");  // EVERY_STEP: the plain steps of a moving shutter instead
+  parts.lit = !std::getenv("UNLIT"), parts.two_views = two_views, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
   const bool compiled = std::ranges::any_of(brought.formulas->surfaces(), [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });  // as the daemon has it
   const char* const named = std::getenv("PLD_PRESET");
   const std::function<void(schema::PresetT&)> change = [&](schema::PresetT& preset) {
@@ -89,7 +90,7 @@ TEST(Package, Times) {
   }
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
-                               graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
+                               graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, two_views}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
   // With room to spare, as the frame loop has it: a need that grows by a little in every frame would have each drawn twice.
   struct Roomy final : CapacityTable {
