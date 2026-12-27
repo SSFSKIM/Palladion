@@ -576,7 +576,7 @@ def _hung_on(tree: Tree, trunk: list[int], tips: list[int], feet: list[list[int]
     """The same with what hangs from its trunk beside a wing (the feathers next to the body, which a rigger gives a bone by itself) on the wing's first bone."""
     P, parents, middle = tree.places, list(tree.parents), (tree.low[0] + tree.high[0]) / 2
     legs = {b for f in feet for e in f for b in tree.up(e)}
-    top = max(P[trunk[-1], 2], P[trunk[-2], 2])
+    top, hips = max(P[trunk[-1], 2], P[trunk[-2], 2]), tree.between(feet[0][0], feet[1][0], trunk[-1])
     for (_, sign), tip in zip(SIDES, tips):
         up = tree.up(tip)
         way = up[: next((k for k, b in enumerate(up) if b in trunk), 0)][::-1]  # the root may lie behind the trunk
@@ -586,8 +586,11 @@ def _hung_on(tree: Tree, trunk: list[int], tips: list[int], feet: list[list[int]
         for b, p in enumerate(tree.parents):
             if near > 0 and p in trunk and b not in trunk and b not in legs and b != way[0] and P[b, 2] < top:
                 mass = tree.weights[:, tree.below(b)].sum(1)
-                if mass.sum() > 0 and sign * (mass @ tree.points[:, 0] / mass.sum() - middle) > near:
-                    parents[b] = way[0]
+                if mass.sum() > 0:
+                    its = mass @ tree.points / mass.sum()
+                    # A tail that is swung to one side is nearer to where the legs meet than to a wing.
+                    if sign * (its[0] - middle) > near and np.linalg.norm(its - P[way[1]]) < np.linalg.norm(its - P[hips]):
+                        parents[b] = way[0]
     return Tree(parents, P, tree.weights, tree.points)
 
 

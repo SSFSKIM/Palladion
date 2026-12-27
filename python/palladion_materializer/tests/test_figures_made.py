@@ -381,7 +381,8 @@ WINGED = {"bird": ("1.8", "0.8", "0.95"), "four-legged": ("3", "1.4", "1")}
 
 
 def held_out(body, lifted=0.6, hangs=0.7):
-    """A stand-in with wings as a picture shows them: lifted, their blades hanging, and with no bone that only says how they lie."""
+    """A stand-in with wings as a picture shows them: lifted, their blades hanging, and with no bone that only says how they lie;
+    and its tail swung to its left."""
     b = standin_figures.standing(form(body, extent=list(WINGED[body]), wings=2))
     for sign, side in ((1.0, "left"), (-1.0, "right")):
         root, (a, c) = np.array(b.bones[f"{side} wing 2"][1]), (sign * -lifted, -hangs)
@@ -395,6 +396,13 @@ def held_out(body, lifted=0.6, hangs=0.7):
                     p = np.array(s.points[i])
                     s.points[i] = tuple(p + much * (root + go @ (p - root) - p))
         b.bones[f"{side} wing 2"] = b.bones.pop(f"{side} wing 1")[0], tuple(root)
+    root, tail = np.array(b.bones["tail 1"][1]), lambda n: n.startswith("tail")
+    swung = lambda p, much: tuple(p + much * (np.array([[np.cos(1.2), np.sin(1.2), 0], [-np.sin(1.2), np.cos(1.2), 0], [0, 0, 1]]) @ (p - root) - (p - root)))  # noqa: E731
+    for n in filter(tail, list(b.bones)):
+        b.bones[n] = b.bones[n][0], swung(np.array(b.bones[n][1]), 1)
+    for s in b.skins.values():
+        for i, w in enumerate(s.weights):
+            s.points[i] = swung(np.array(s.points[i]), sum(v for n, v in w.items() if tail(n)))
     return b
 
 
@@ -454,7 +462,8 @@ def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(
     assert points[wing > 0.9][:, 2].max() < at["left wing 2"][2] + 0.12 * high  # on the flank, not up behind the back
     rump = points[(wing == 0) & (points[:, 1] > at["hips"][1])]
     points, wing = posed(path, card, {"wings open": 1})
-    assert np.array_equal(rump, points[(wing == 0) & (points[:, 1] > at["hips"][1])]) and len(rump) > 20  # its tail stays where it is
+    assert np.array_equal(rump, points[(wing == 0) & (points[:, 1] > at["hips"][1])]) and len(rump) > 20
+    assert wing[points[:, 1] > np.quantile(points[:, 1], 0.99)].max() == 0  # its tail stays where it is
     assert np.ptp(points[:, 0]) > 0.8 * span and np.ptp(points[wing > 0.9][:, 2]) < 0.12 * span
     up, down = (posed(path, card, {"wings open": 1, "flaps": v})[0][wing > 0.9][:, 2] for v in (1, -1))
     assert up.max() > points[wing > 0.9][:, 2].max() + 0.1 * span and down.min() < points[wing > 0.9][:, 2].min() - 0.1 * span
