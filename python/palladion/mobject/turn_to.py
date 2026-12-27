@@ -336,6 +336,7 @@ class _Told(NamedTuple):
     lead: _Lead
     flat: bool  # whether it turns in the picture's plane
     own: list | None  # the middle, in the coordinates of the lead's node; None where the box in the scene says it as it starts
+    edge: object  # which edge of that box it is, where it is turned by quarters and so has the middle of what was made
 
 
 def _told(h, to, edge) -> _Told | None:
@@ -360,7 +361,54 @@ def _told(h, to, edge) -> _Told | None:
         lead = _lead(h, state)
     if own is not None:  # in the coordinates that the part has by now
         own = _in_part(part, [add(a, b) for a, b in zip(affine_vector(was[0], own, (0.0, 0.0, 0.0)), was[1])])
-    return _Told(h, lead, flat, own)
+    quarter = way.q is None and abs(math.remainder(way.angle, math.tau / 4)) <= _TOL
+    return _Told(h, lead, flat, own, _matrix(_whole(way)) @ np.asarray(edge, float) if edge is not None and quarter else None)
+
+
+def beside(item, core) -> None:
+    """Before `item` is played: a group's `turn_to` in it, before which something else in it moves a part of the group by itself,
+    turns about the middle that the group has by then, or is refused where the box it has then does not say that."""
+    from palladion.timeline.animation import Parallel, Sequential, held
+    from palladion.timeline.order import Order, _chain
+    from palladion.timeline.script_state import _NOOP, ScriptState, _paints_only, _touched
+
+    leaves, stack = [], [(item, None)]  # each with the group on whose clock it is, or itself
+    while stack:
+        x, on = stack.pop()
+        if not (inner := held(x)):
+            leaves.append((x, on or x))
+        on = on if on is not None or isinstance(x, (Sequential, Parallel)) or _chain(x) is not None else x
+        stack.extend((y, on) for y in inner)
+    order = None
+    for chain, on in leaves:
+        out = [*chain.__dict__.get("_turned_to", ())]
+        for k, told in enumerate(out):
+            if told.own is None or told.whole is told.lead.part:
+                continue
+            parts, before = {id(m) for m in told.whole._carriers()}, []
+            for x, begins in leaves:
+                if x is chain or parts.isdisjoint(id(m) for h in _touched(x) for m in h.get_family()):
+                    continue
+                order = order or Order(item, core)
+                if not order.no_sooner(on, begins) and not _paints_only(x) and ScriptState._decide(x, None).kind != _NOOP:
+                    before.append(x)
+            if (alone := next((x for x in before if not _moves(x, told.whole)), None)) is None:
+                continue
+            if told.edge is None or any(_moves(x, told.whole) and _turning(x) for x in before):
+                raise NotImplementedError(
+                    f"`.animate.turn_to(...)` of {told.whole!r}, a part of which {type(alone).__name__} at {alone.site[0]}:{alone.site[1]} "
+                    "moves by itself before it in the same play: where the middle of the whole is by then is not known where that is "
+                    "turned otherwise than by quarters. Play one after the other, or give `about_point=`")
+            out[k] = told._replace(own=None)
+        if any(a is not b for a, b in zip(out, chain.__dict__.get("_turned_to", ()))):
+            chain._turned_to = out
+            chain._replay_views({})
+
+
+def _turning(x) -> bool:
+    """Whether `x` may leave what it moves turned otherwise than it was."""
+    views = getattr(x, "_views", None)
+    return views is None or any(getattr(v, "_turned", False) for v in views.views.values())
 
 
 def record(view, to, about_point=None, about_edge=None) -> None:
@@ -392,7 +440,7 @@ def record(view, to, about_point=None, about_edge=None) -> None:
         raise NotImplementedError(f"`.animate` turns {h!r} before `turn_to(...)` in one chain, which says how it is turned in the "
                                   "end: leave the other turn out, or write it as an animation of its own")
     if edge is not None:
-        about_point = view.get_critical_point(edge) if told.own is None else _goes(part.node, told.own, before, views.captured)
+        about_point = view.get_critical_point(edge if told.edge is None else told.edge) if told.own is None else _goes(part.node, told.own, before, views.captured)
     if told.flat:
         off = less(to.angle, add(_angle(part, views.captured), rest.angle))
         by = add(off, mul(math.tau, X.floor(add(.5 + _HALF, mul(-1.0 / math.tau, off)))))
@@ -465,7 +513,7 @@ def _goes(node, own, before, captured) -> list:
 def check(chain, compiler) -> None:
     """Of a chain with `turn_to`, once every clip is written: whether anything turned the thing in the same play otherwise than its
     line knew."""
-    for whole, (part, _), flat, _ in chain._turned_to:
+    for whole, (part, _), flat, *_ in chain._turned_to:
         node = part.node
         others = [w for prop in ("rotation", "angle") for w in compiler.writers(node, prop) if w is not chain and not compiler.before(chain, w)]
         if apart := next((w for w in others if not _moves(w, whole)), None):

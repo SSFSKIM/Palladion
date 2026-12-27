@@ -166,6 +166,32 @@ def test_of_a_group_and_each_part_of_it_in_turn(pld_ir, tmp_path) -> None:
     np.testing.assert_allclose(seen(ev, "b", 20), whole[1].get_vertices(), atol=1e-6)
 
 
+@pytest.mark.parametrize("declared", [False, True])
+def test_a_group_turns_about_the_middle_that_it_has_as_the_turn_begins(pld_ir, tmp_path, declared) -> None:
+    s = P.Scene(fps=10)
+    g = P.VGroup(P.Square(.2, key="a").shift(P.LEFT), P.Square(.2, key="b").shift(P.RIGHT))
+    s.add(g)
+    film = P.Sequential(P.FadeIn(g[1]), g[0].animate.shift(2 * P.LEFT), g.animate.turn_to(np.pi))
+    if declared:
+        s.timeline = film
+    else:
+        s.play(film)
+        np.testing.assert_allclose((g[0].get_x(), g[1].get_x()), (1, -3), atol=1e-9)
+        s.wait(.1)
+    ev = Evaluated(pld_ir, s, tmp_path)
+    np.testing.assert_allclose([seen(ev, k, len(ev.frames) - 1).mean(axis=0)[0] for k in "ab"], (1, -3), atol=1e-6)
+
+
+def test_a_group_whose_part_moves_with_its_turn_or_after_it_turns_as_it_stood() -> None:
+    for film in (lambda a, g: (a, g), lambda a, g: (P.Sequential(g, a),)):
+        s = P.Scene(fps=10)
+        g = P.VGroup(P.Dot(P.LEFT), P.Dot(P.RIGHT)).turn_to(.3)
+        s.add(g)
+        s.play(*film(g[0].animate.shift(P.UP), g.animate.turn_to(0)))
+        np.testing.assert_allclose(g[1].get_center(), P.RIGHT, atol=1e-9)
+        s.to_wire()
+
+
 def test_a_solid_and_a_drawing_turn_in_space_and_back() -> None:
     s = P.Scene(fps=10)
     b, q = P.Box(1, 2, 3), P.Square().rotate(40 * D, axis=P.RIGHT)
@@ -319,8 +345,14 @@ def _part_beside(s):
     s.to_wire()
 
 
+def _a_part_moved_first(s):
+    g = P.VGroup(P.Dot(P.LEFT), P.Dot(P.RIGHT)).turn_to(.3)
+    s.add(g)
+    s.play(P.Sequential(g[0].animate.shift(P.LEFT), g.animate.turn_to(0)))
+
+
 @pytest.mark.parametrize("script, says", [
-    (_drawn_anew, r"another shape.*`rotate\(angle\)`"), (_filled, r"another shape.*`rotate\(angle\)`"),
+    (_a_part_moved_first, "a part of which .* moves by itself before it.*about_point="), (_drawn_anew, r"another shape.*`rotate\(angle\)`"), (_filled, r"another shape.*`rotate\(angle\)`"),
     (_mirrored, r"mirrored.*`rotate\(angle\)`"),
     (_parts_apart, r"by itself.*`rotate\(angle\)`"), (_follows, r"follows a value.*tracker\.animate"),
     (_by_a_value, r"x\.always\.turn_to\(value\)"), (_turned_before, r"leave the other turn out"),
