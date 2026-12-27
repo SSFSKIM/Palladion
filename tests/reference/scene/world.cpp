@@ -3498,6 +3498,21 @@ double Stage::lets(const Ray& seen, const Eye& eye, const Strip& strip) const {
   return open;
 }
 
+Stage::Front Stage::front(double x, double y, double aspect) const {
+  const Camera& cam = world_.camera;
+  const double across = ((2 * x - 1) * aspect / 2 - cam.shift[0]) * cam.height, up = ((1 - 2 * y) / 2 - cam.shift[1]) * cam.height;
+  Ray ray = cam.perspective ? Ray{cam.place.at, cam.place.direction({across, up, -1})} : Ray{cam.place.point({across, up, 0}), cam.place.direction({0, 0, -1})};
+  ray.from = ray.from + ray.along * cam.near;
+  thread_local std::vector<Met> met;
+  before_eye(ray, Eye{cam.place.at, cam.place.x, cam.place.y, cam.place.z}, met);
+  for (const Met& m : met) {
+    if (!m.card && m.opacity < 1) continue;
+    const Vec n = m.card ? unit(cross(world_.cards[m.of].place.x, world_.cards[m.of].place.y)) : on(world_.bodies[m.of], m.surface).g;
+    return {cam.near + m.at, dot(n, ray.along) > 0 ? -n : n};
+  }
+  return {};
+}
+
 Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, const Search& search, std::vector<Layer>* layers) const {
   const Camera& cam = world_.camera;
   const double across = ((2 * x - 1) * aspect / 2 - cam.shift[0]) * cam.height, up = ((1 - 2 * y) / 2 - cam.shift[1]) * cam.height;

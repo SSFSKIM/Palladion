@@ -73,6 +73,9 @@ const char* kUsage =
     "  --finer N             a formula surface's triangles N times closer than 0.01 pixel asks (1)\n"
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
     "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look, in its primaries\n"
+    "  --fronts              also fronts.f32: how deep the first opaque thing in each pixel's middle lies, or 0, and its normal\n"
+    "  --look-of FILE        draws no scene: what --look shows of the light in FILE, in the camera's exposure, three numbers of 32 bits a place, as\n"
+    "                        light of the screen in the file --out\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
     "  --fill-rule N         what even surfaces get of the light that is sent on, by the page for the 52nd or for the 53rd (52)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
@@ -209,7 +212,8 @@ int run(int argc, char** argv) {
   bool pq = false;
   std::int64_t frame = -1;
   std::array<int, 4> crop{};  // x, y, width, height; none without a width
-  bool unchecked = false, linear = false, exact = false, held = false;
+  std::string light;
+  bool unchecked = false, fronts = false, linear = false, exact = false, held = false;
   int steps = 0, angle = 360, instants = 64, motion = 0;
   std::string surface;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
@@ -290,6 +294,8 @@ int run(int argc, char** argv) {
     else if (a == "--grid") choices.grid = true;
     else if (a == "--finer") choices.finer = std::stoi(next());
     else if (a == "--linear") linear = true;
+    else if (a == "--fronts") fronts = true;
+    else if (a == "--look-of") light = next();
     else if (a == "--surface") {
       surface = next();
       if (surface != "matte" && surface != "mirror" && surface != "defined") throw std::invalid_argument("--surface takes defined, matte or mirror");
@@ -321,6 +327,20 @@ int run(int argc, char** argv) {
       }
     } else if (a.starts_with("--") || !file.empty()) throw std::invalid_argument("does not take " + a);
     else file = a;
+  }
+  if (!light.empty()) {
+    if (out.empty() || look.empty()) throw std::invalid_argument("--look-of takes a file of light, --look one look and --out a file");
+    std::ifstream in(light, std::ios::binary);
+    std::vector<float> v(std::filesystem::file_size(light) / sizeof(float));
+    in.read(reinterpret_cast<char*>(v.data()), std::streamsize(v.size() * sizeof(float)));
+    if (!in || v.size() % 3) throw std::invalid_argument("--look-of: " + light + " is no file of three numbers a place");
+    const scene::Look by(look, PALLADION_AGX_OCIO, choices.primaries);
+    for (std::size_t i = 0; i < v.size(); i += 3) {
+      const scene::Vec shows = by({v[i], v[i + 1], v[i + 2]});
+      for (int k = 0; k < 3; ++k) v[i + std::size_t(k)] = float(shows[k]);
+    }
+    write_raw(out, v.data(), v.size() * sizeof(float));
+    return 0;
   }
   if (!parts.empty()) {
     if (out.empty()) throw std::invalid_argument("--finish-of takes a directory, and --out another");
@@ -750,6 +770,16 @@ int run(int argc, char** argv) {
     pixels = std::size_t(crop[2]) * std::size_t(crop[3]), ask.width = crop[2], ask.height = crop[3];
   }
   if (finish) write_unfinished(out + "/unfinished", whole, *unfinished, *finish, output, looks[0].name(), choices.primaries, fixed, effects.names.size(), opens, package->container().package_hash.hex());
+  if (fronts && !all.stages.empty()) {
+    std::filesystem::create_directories(out);
+    std::vector<float> f;
+    for (int y = 0; y < ask.height; ++y)
+      for (int x = 0; x < ask.width; ++x) {
+        const scene::Stage::Front one = all.stages[0]->front((crop[0] + x + 0.5) / whole[0], (crop[1] + y + 0.5) / whole[1], double(whole[0]) / whole[1]);
+        f.insert(f.end(), {float(one.depth), float(one.normal.x), float(one.normal.y), float(one.normal.z)});
+      }
+    write_raw(out + "/fronts.f32", f.data(), f.size() * sizeof(float));
+  }
   std::size_t broken = 0;
   const std::string whole_out = out;
   for (std::size_t l = 0; l < looks.size(); ++l) {
@@ -855,6 +885,7 @@ int run(int argc, char** argv) {
     j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
     j.kv("flat", flat).kv("traced_curves", reading.traced).kv("traced_departure_pixels", reading.traced_departure);
     j.kv("overlay", flat || std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
+    if (!all.stages.empty()) j.kv("camera_exposure", all.stages[0]->world().camera.exposure());
     j.kv("cards", flat ? 0 : all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("cards_mirror", choices.cards_mirror).kv("card_chords_pixels", reading.chords);
     if (!flat && !all.stages[0]->world().air.empty()) {
       // Seen by the eye and in mirrors, there as far as `far` where a way meets nothing; nothing that lights a surface is dimmed by it.
