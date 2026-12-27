@@ -109,26 +109,29 @@ class Surface:
 @dataclass(frozen=True)
 class Under:
     """How far before the picture something is that is drawn straight above a place of the ground (`P.Ground.under`): `z`, as far as that
-    place, and `leans` nearer for each unit that it is drawn over `foot`, which is that place as drawn: 0 but for a ground seen from above."""
+    place, and `leans` nearer for each unit that it is drawn over `foot`, which is that place as drawn: 0 but for a ground seen from above.
+    `at`: what was named there, an object or a place."""
 
     ground: Ground
     foot: tuple
     z: object
     leans: float = 0.0
+    at: object = None
 
 
 @dataclass(eq=False)
 class Stand:
     """Where a drawing stands in a flat picture, written on its nodes as `stood`: on which surface, by which places or objects of the
-    drawing, none for its lowest, and where those were as that was said."""
+    drawing, none for its lowest, and where those were as that was said. `drawing`: all that was said to stand so, which has the lowest."""
 
     on: Surface
     foot: tuple = ()
     began: tuple = field(default=())
+    drawing: tuple = field(default=(), repr=False)
 
     def under(self, memo: dict) -> Stand:
         """It on a copy that `memo` made, whose own parts it names."""
-        return Stand(self.on, tuple(memo.get(id(f), f) if isinstance(f, Mobject) else f for f in self.foot), self.began)
+        return Stand(self.on, tuple(place_in_copy(f, memo) for f in self.foot), self.began, tuple(memo.get(id(m), m) for m in self.drawing))
 
 
 def place(at, live: bool = False) -> tuple:
@@ -137,6 +140,13 @@ def place(at, live: bool = False) -> tuple:
         return tuple(fold(v) for v in tuple((at.live if live else at).get_center())[:2])
     x, y = tuple(at)[:2]
     return x, y
+
+
+def place_in_copy(at, memo: dict):
+    """What was named as a place, an object or its numbers and values, on a copy that `memo` made."""
+    from palladion.mobject.copying import in_copy
+
+    return memo.get(id(at), at) if isinstance(at, Mobject) else in_copy(tuple(at), memo)
 
 
 class Ground(Surface):
@@ -246,10 +256,10 @@ class Ground(Surface):
 
     def under(self, foot) -> Under:
         """`front=` of a lamp that hangs or stands straight above a place of the ground, which is a place of the picture or an object."""
-        at, (_, up, over) = place(foot, live=True), self.space().up
+        drawn, (_, up, over) = place(foot, live=True), self.space().up
         if up < 1e-6:
             raise ValueError("a ground seen straight from above doesn't show how high a thing over it is: say how far before the picture it is, `front=3`")
-        return Under(self, at, self.drawn(*at)[2], float(over / up))
+        return Under(self, drawn, self.drawn(*drawn)[2], float(over / up), foot)
 
 
 def stand(h: Mobject, on: Surface, at=None, foot=None) -> Mobject:
@@ -269,10 +279,10 @@ def stand(h: Mobject, on: Surface, at=None, foot=None) -> Mobject:
     foot = () if foot is None else tuple(foot) if several else (foot,)
     if len(foot) > 2:
         raise ValueError("stand_on(foot=...): what touches the ground is a place or an object of the drawing, or two")
-    nodes = [m.node for m in h.get_family() if m.node is not None]
-    if not nodes:
+    drawing = tuple(m for m in h.get_family() if m.node is not None)
+    if not drawing:
         raise ValueError(f"stand_on: {h!r} holds nothing that is drawn")
-    record = Stand(on, foot, tuple(tuple(as_it_begins(v) if is_expr(v) else float(v) for v in place(f)) for f in foot))
-    for node in nodes:
-        node.__dict__["stood"] = record
+    record = Stand(on, foot, tuple(tuple(as_it_begins(v) if is_expr(v) else float(v) for v in place(f)) for f in foot), drawing)
+    for m in drawing:
+        m.node.__dict__["stood"] = record
     return h

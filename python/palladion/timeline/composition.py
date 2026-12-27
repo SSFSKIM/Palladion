@@ -65,6 +65,9 @@ def _flatten(animations) -> list:
     return out
 
 
+_KEPT = {"_native", "_clocks", "_exact_float"}  # what a group has worked out of itself
+
+
 class AnimationGroup(Animation):
     """Plays its members as one animation: member k starts at Σ run_time[j] · lag_ratio
     over the members before it, in the group's own time, which the group's rate function
@@ -114,7 +117,18 @@ class AnimationGroup(Animation):
         explicit Successions. A shared progress clip cannot recapture at a
         hand-off, release a remover there, or apply an instant before the
         other members take their start state. Never edit the authored score.
+        One for a group as it stands, for the script's walk and every compile.
         """
+        of, was, group = vars(self).get("_native", (None, {}, None))
+        said = {k: v for k, v in vars(self).items() if k not in _KEPT}
+        if of is not self or said.keys() != was.keys() or was["animations"] != self.animations or any(
+                v is not was[k] for k, v in said.items() if k != "animations"):
+            group = self._made_native()
+            said["animations"] = list(self.animations)  # one of them may be put in another's place (`played_again`)
+            self.__dict__["_native"] = self, said, None if group is self else group
+        return group or self
+
+    def _made_native(self):
         if type(self) not in (AnimationGroup, LaggedStart, LaggedStartMap) or len(self.animations) < 2:
             return self
         # Updater and Do items have no playback interval. Their placement
@@ -152,7 +166,8 @@ class AnimationGroup(Animation):
         elif self._linear() and self.length[0] == "fixed" and self.lag_ratio == 0 and any(
                 a.run_time == 0 and not isinstance(a, Succession) for a in self.animations):
             group = copy.copy(self)
-            vars(group).pop("_play_site", None)
+            for name in ("_play_site", *_KEPT):
+                vars(group).pop(name, None)
             group.animations = []
             for a in self.animations:
                 if a.run_time == 0 and not isinstance(a, Succession):
@@ -260,6 +275,64 @@ class AnimationGroup(Animation):
                 out.append((a, start, end))
         return out
 
+    def branch_frames(self, frame_flicks: int, found: list, *, frames: int | None = None) -> tuple[int, list]:
+        """What the group plays on intervals of its own, `found` (`_branches`), on the frame grid: how many frames the group's clock has, and
+        `(member, first, end)`, the frames of it at which each begins and is over. `frames`: that many, where the whole group is one interval that
+        the solve has given so many. Otherwise a `Succession` in it lasts as long as its own clock."""
+        from palladion.core import timing as T
+
+        f = frame_flicks
+        if frames is not None:
+            total = T.to_flicks(self.max_end_time)
+
+            def at(t):
+                return (2 * T.to_flicks(t) * frames + total) // (2 * total) if total else 0
+
+            spans = []
+            for a, s, e in found:
+                if isinstance(a, Succession):
+                    # An independent sequence owns its rounded duration. Only
+                    # branches reaching the enclosing end follow its pin;
+                    # rounding a longer sibling must not retime shorter ones.
+                    start = min(frames, (2 * T.to_flicks(s) + f) // (2 * f))
+                    end = frames if total and T.to_flicks(e) == total else min(frames, start + (2 * T.to_flicks(a.run_time) + f) // (2 * f))
+                    spans.append((a, start, end))
+                else:
+                    spans.append((a, at(s), at(e)))  # a clip on the shared clock
+            return frames, spans
+        M, R = Fraction(self.max_end_time), Fraction(self.run_time)
+        N = (2 * T.to_flicks(R) + f) // (2 * f)
+
+        def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
+            return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
+
+        spans = []
+        for a, s, e in found:
+            if isinstance(a, Succession):
+                offset = float(s) / float(M) * float(R) if M else 0.0
+                start = (2 * T.to_flicks(offset) + f) // (2 * f)
+                spans.append((a, start, start + a.clock(f)[0]))
+            else:
+                spans.append((a, frame_at(s), frame_at(e)))
+        return N, spans
+
+    def share_at(self, t) -> float:
+        """The share of the group's run time after which its own time first reaches `t`; the plain share where its rate gives no numbers that grow."""
+        M = float(self.max_end_time)
+        if not M:
+            return 0.0
+        share = min(max(float(t) / M, 0.0), 1.0)
+        if self._linear():
+            return share
+        try:
+            got = [float(self.rate_func(i / 256)) for i in range(257)]
+        except (TypeError, ValueError, ZeroDivisionError):
+            return share
+        if any(b < a for a, b in zip(got, got[1:])):
+            return share
+        k = next((i for i, v in enumerate(got) if v >= share - 1e-9), 256)
+        return 0.0 if not k else (k - 1 + min(max((share - got[k - 1]) / ((got[k] - got[k - 1]) or 1.0), 0.0), 1.0)) / 256
+
     def _linear(self) -> bool:
         return self.rate_func is linear
 
@@ -332,9 +405,19 @@ class AnimationGroup(Animation):
             for k, c in ws:  # what overlaps is made one with all that changes the node (`moves.py`, `takeover.py`)
                 if not c.silent and (prop in TRANSFORM or not one_frame()):  # a refusal: the whole compile's
                     self._holds(k, c)
+                alone = len(ws) == 1  # else what comes after one of them in the group goes by the group's one clip
                 out.append(replace(c, value=self._composed(k, c), finish=_finish_of(c), tween=None, destination=None,
-                                   by=c.by or (members[k],), window=self._window(k, c)))
+                                   by=c.by or (members[k],), window=self._window(k, c), goes_on=self._goes_on(k, c) if alone else None,
+                                   takes=c.takes and alone))
         return out
+
+    def _goes_on(self, k: int, c: Change):
+        """How member `k`'s change goes on after the member, in the group and after it; None where the group's rate bends its time, which has no after."""
+        starts, ends, M = self._float_timings()
+        s, long = starts[k], ends[k] - starts[k]
+        if c.goes_on is None or not self._linear() or not M or not long:
+            return None
+        return c.goes_on.on(lambda p: _from0((p * M - s) / long), (s + c.goes_on.until * long) / M)
 
     def _window(self, k: int, c: Change) -> tuple:
         """The part of the group's progress over which member `k` makes the change `c`."""
@@ -488,7 +571,15 @@ class Succession(AnimationGroup):
         is refused before anything is sampled; under a linear rate function the hand-offs
         are exact from the members' cumulative times, under another found by bisection
         over the frames (never a table of them). A member after one whose end the time
-        never reaches begins at `N` (`_unfinished`)."""
+        never reaches begins at `N` (`_unfinished`). Worked out once for a group."""
+        kept = self.__dict__.get("_clocks", {})
+        if kept.get("of") != (id(self), self.length, self.rate_func):  # a copy may have been given another run time
+            kept = self.__dict__["_clocks"] = {"of": (id(self), self.length, self.rate_func)}
+        if (frame_flicks, frames) not in kept:
+            kept[frame_flicks, frames] = self._clock(frame_flicks, frames)
+        return kept[frame_flicks, frames]
+
+    def _clock(self, frame_flicks: int, frames: int | None) -> tuple[int, list[int]]:
         from palladion.core import timing as T
 
         R = T.to_flicks(_exact(self.run_time))
@@ -541,6 +632,15 @@ class Succession(AnimationGroup):
 
         return value
 
+    def member_goes_on(self, k: int, frames, change: Change):
+        """How member k's change goes on after its frames of the group's clock, at the group's pace; None as in `_goes_on`."""
+        (b0, b1, N), (starts, ends, M) = frames, self._float_timings()
+        s, long = starts[k], ends[k] - starts[k]
+        if change.goes_on is None or not self._linear() or not N or not M or not long or b1 == b0:
+            return None
+        return change.goes_on.on(lambda p: _from0(((b0 + p * (b1 - b0)) / N * M - s) / long),
+                                 ((s + change.goes_on.until * long) / M * N - b0) / (b1 - b0))
+
 
 # Expression helpers that fold numbers: a nested group's member is asked for its value
 # at progress 0 and 1, where everything is a number.
@@ -562,6 +662,10 @@ def _clip01(v):
     if _num(v):
         return min(max(float(v), 0.0), 1.0)
     return X.minimum(X.maximum(v, 0.0), 1.0)
+
+
+def _from0(v):
+    return max(float(v), 0.0) if _num(v) else X.maximum(v, 0.0)
 
 
 def _exact(v):

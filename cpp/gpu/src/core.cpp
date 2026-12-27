@@ -1468,7 +1468,7 @@ public:
     // writes. Cleared when the component's memory is new.
     std::vector<Obligations> abandoned;
     std::vector<std::shared_ptr<StructureContents>> structures;  // per Structure component: its latest producer's
-    std::vector<uint8_t> poisoned;  // per component: its memory was filled as a producer first bound it (poison)
+    std::vector<uint8_t> poisoned;  // per component: its memory was filled as a producer first bound it (poison, fillLives)
     bool writesKnown = false;  // a producer has been recorded since the product's memory was made
     SegRef producer;           // Producing: the segment holding the product's last write
     uint64_t generation = 0;   // counts productions begun
@@ -1708,6 +1708,7 @@ struct SlotBind {
     uint64_t at = 0;  // its place in `block`, which it may share (lives.h)
     std::byte* cpu = nullptr;
     uint64_t texture = 0;  // a texture slot's object
+    bool fresh = false;    // a product's component whose memory nothing has written: this graph is its first producer
     SegRef carriedFrom;  // a carried slot: its last writer when it was bound
     std::vector<SegRef> carriedReaders;  // a carried slot this graph writes: the pending readers it waits for
     SegRef producedBy;   // a product read here: its producer when bound (empty: Complete then)
@@ -2752,6 +2753,11 @@ public:
         root->pool.retire(a.kind, a.bytes);
         poolRetired_ = true;
         reclaimCv_.notify_all();
+    }
+    // DeviceOptions::fillLives, which Vulkan alone does; and the pattern of a slot.
+    bool fillsLives() const { return opts_.fillLives && api_ == Api::Vulkan; }
+    uint32_t fillOf(const GraphLabels& labels, uint32_t s) const {
+        return opts_.fillOf ? opts_.fillOf(s < labels.slots.size() && !labels.slots[s].empty() ? labels.slots[s] : "slot " + std::to_string(s)) : *opts_.fillLives;
     }
     // DeviceOptions::poison: a slot's memory, whole words of it.
     void poisonFill(std::byte* at, uint64_t bytes) const {
@@ -4231,7 +4237,8 @@ std::array<QueueShare, 2> FrameImpl::queued() const {
     DeviceLock l(dev_->m_);
     std::array<QueueShare, 2> out;
     for (int i = 0; i < QueueChunk::kKinds; ++i)
-        if (queue_[i].chunk) out[size_t(i)] = {queue_[i].chunk->alloc.id, queue_[i].charge};
+        if (const auto& c = queue_[i].chunk)
+            out[size_t(i)] = {c->alloc.id, queue_[i].charge, c->bytes, budget_->root()->pool.queue[i].turns[c->turn].stands == c};
     return out;
 }
 
@@ -6503,14 +6510,20 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         }
         if (fill) fill(po);
         po.suspending = suspending, po.resuming = resuming;
-        if (r.dev->opts_.fillLives && !suspending && !resuming) {
-            po.pattern = *r.dev->opts_.fillLives;
+        if (r.dev->fillsLives()) {
             for (uint32_t i = 0; i < pd.useCount; ++i) {
                 const uint32_t s = g.uses[pd.firstUse + i].slot;
                 const SlotDecl& sd = g.slots[s];
-                if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Scratch || sd.kind == SlotKind::Structure || sd.carried) continue;
-                if (r.derived->slots[s].firstPass == int32_t(pass)) po.fillBefore.push_back(enc.view(i));
-                if (r.derived->slots[s].lastPass == int32_t(pass) && !sd.kept) po.fillAfter.push_back(enc.view(i));
+                const bool own = sd.own == Ownership::FrameLocal && sd.memory == Memory::Scratch && !sd.carried;
+                if (sd.kind == SlotKind::Structure || (!own && !r.slots[s].fresh)) continue;
+                if (r.dev->opts_.guard && sd.kind == SlotKind::Bytes && sd.bytes % 4) continue;  // a buffer of just its bytes, and fills go by words
+                // Nothing stands between the halves of a continued render pass: what the second alone uses is not filled.
+                const bool first = !resuming && r.derived->slots[s].firstPass == int32_t(pass);
+                const bool last = !suspending && own && r.derived->slots[s].lastPass == int32_t(pass) && !sd.kept;
+                if (!first && !last) continue;
+                const uint32_t pattern = r.dev->fillOf(r.labels, s);
+                if (first) po.fillBefore.push_back({enc.view(i), pattern});
+                if (last) po.fillAfter.push_back({enc.view(i), pattern});
             }
         }
         (void)takeRefusal();  // none left from an earlier call on this thread
@@ -6603,8 +6616,8 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
             v.att = x;
             v.depth = (u.stages & kStageDepthTarget) != 0, v.kept = u.access == Access::Read;
             if (x.resolve != kNoResolve) v.resolve = enc.view(x.resolve), v.resolves = true;
-            v.poisonClear = rec->dev->opts_.poison && u.access == Access::Write && x.discard;
-            v.poisonPattern = rec->dev->opts_.poisonPattern;
+            v.poisonClear = (rec->dev->opts_.poison || rec->dev->fillsLives()) && u.access == Access::Write && x.discard;
+            v.poisonPattern = rec->dev->fillsLives() && v.poisonClear ? rec->dev->fillOf(rec->labels, u.slot) : rec->dev->opts_.poisonPattern;
             po.attachments.push_back(v);
         }
     });
@@ -7985,19 +7998,26 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     c.total = total;
     uint64_t charge[QueueChunk::kKinds], needs = total;
     for (int i = 0; i < QueueChunk::kKinds; ++i) charge[i] = share[i] ? whole[size_t(i)] : 0, needs = satAdd(needs, charge[i]);
-    // The chunk that stands, for each share it is large enough for; any other share comes to one that nothing is charged yet.
-    // Without loans no share joins a larger one: it has a chunk of its own size, beside the one that stands (`apart`).
+    // What each share joins: the smallest chunk its asker's other frames hold that is large enough, else the one that stands if
+    // it is; any other share comes to one that nothing is charged yet. Without loans no share joins a larger one: it has a chunk
+    // of its own size, beside the one that stands (`apart`).
     std::vector<std::pair<const QueueChunk*, uint64_t>> joins;
     const QueueChunk nothing;
     bool makes = false;  // another call makes the chunk this one would need
     bool apart[QueueChunk::kKinds] = {};
+    std::shared_ptr<QueueChunk> joined[QueueChunk::kKinds];
     for (int i = 0; i < QueueChunk::kKinds; ++i) {
         if (!share[i]) continue;
-        const QueueChunk* c = root->pool.queue[i].turn().stands.get();
-        apart[i] = r.noLoan && c && c->bytes > charge[i];
-        if (c && (c->bytes < charge[i] || apart[i])) c = nullptr;
+        const auto serves = [&](const std::shared_ptr<QueueChunk>& c) { return c && (r.noLoan ? c->bytes == charge[i] : c->bytes >= charge[i]); };
+        std::shared_ptr<QueueChunk>& c = joined[i];
+        for (const auto& frame : r.beside)
+            if (const auto* f = static_cast<const FrameImpl*>(frame.get()); f && f->dev_ == this && f->budget_->root() == root)
+                if (const auto& has = f->queue_[i].chunk; serves(has) && (!c || has->bytes < c->bytes)) c = has;
+        const std::shared_ptr<QueueChunk>& stands = root->pool.queue[i].turn().stands;
+        if (!c && serves(stands)) c = stands;
+        apart[i] = !c && r.noLoan && stands && stands->bytes > charge[i];
         makes |= !c && !apart[i] && root->pool.queue[i].making;
-        joins.push_back({c ? c : &nothing, charge[i]});
+        joins.push_back({c ? c.get() : &nothing, charge[i]});
     }
     c.asks = satAdd(total, b->addedAtMost(joins));
     // A wait: the obstacle met first, its ticket built in this hold (gpu.h, "Room").
@@ -8034,7 +8054,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     auto held = [&] {
         std::string s;
         for (int i = 0; i < QueueChunk::kKinds; ++i)
-            if (const QueueChunk* c = root->pool.queue[i].turn().stands.get(); c && share[i] && c->bytes < charge[i])
+            if (const QueueChunk* c = root->pool.queue[i].turn().stands.get(); c && share[i] && !joined[i] && c->bytes < charge[i])
                 s += "; the frame's share of the queue's memory needs a " + std::string(memKindName(QueueChunk::kindOf(i))) + " chunk of " +
                      std::to_string(charge[i]) + " bytes, and " + std::to_string(c->holders.size()) + " frame(s) hold the one of " +
                      std::to_string(c->bytes) + " that stands";
@@ -8048,7 +8068,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         out.what = "another frame's admission is making the chunk of the queue's memory that this one needs";
         return wait(needplan::Obstacle::Bound, true);  // that call's end marks the root
     }
-    // Of each share: the chunk that stands where it is large enough; else one of the idle, the last that stood unless it
+    // Of each share: the chunk it joins, if there is one; else one of the idle, the last that stood unless it
     // is more than twice what is asked, or one of the share's size; else one to be made.
     struct Want {
         std::shared_ptr<QueueChunk> chunk;
@@ -8074,8 +8094,8 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
             Want& w = want[i];
             if (w.idle.alloc.id) p.idle.restore(std::exchange(w.idle, {}));
             const FramePool::OfQueue::Turn& turn = p.queue[i].turn();
-            if (turn.stands && turn.stands->bytes >= charge[i] && !apart[i]) {
-                w.chunk = turn.stands;
+            if (joined[i]) {
+                w.chunk = joined[i];
                 continue;
             }
             const MemKind kind = QueueChunk::kindOf(i);
@@ -8168,7 +8188,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
         FramePool::OfQueue& q = p.queue[i];
         f->queue_[i] = {w.chunk, share[i], charge[i]};
         b->join(*w.chunk, charge[i]);
-        if (w.chunk->stands) q.next = (q.next + 1) % queueTurns_;
+        if (joined[i] ? q.turn().stands == w.chunk : w.chunk->stands) q.next = (q.next + 1) % queueTurns_;  // not for a sibling's old one
         if (w.make) {
             c.step[4 + i] = needplan::Step::Fresh, c.parts[4 + i] = c.unmade[4 + i] = charge[i], ++c.growing;
             if (w.chunk->stands) q.making = true;
@@ -8736,8 +8756,10 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             seed.product = true;
                             // Its memory's first producer alone: what a later one binds, an earlier one's segment may
                             // have settled, and work in flight may still use.
-                            if (sd.produced && opts_.poison && sb.cpu && !std::exchange(p->poisoned[b.component], true))
-                                poisonFill(sb.cpu, pa.bytes);
+                            if (sd.produced && (opts_.poison || fillsLives())) {
+                                sb.fresh = !std::exchange(p->poisoned[b.component], true);
+                                if (sb.fresh && opts_.poison && sb.cpu) poisonFill(sb.cpu, pa.bytes);
+                            }
                             if (sd.produced) {
                                 // What an earlier, failed production wrote, and what readers read meanwhile.
                                 seed.obligations = p->writes[b.component];
