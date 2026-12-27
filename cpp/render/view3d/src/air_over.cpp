@@ -14,6 +14,7 @@
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/solids.h"
+#include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 #include "shutter_step.h"
 
