@@ -26,8 +26,8 @@ SQUARES = 512
 #: How far from one another places of two outlines may be that go together, against the drawings' size, how much a flow found from them costs to bend and to
 #: pull, the first time and the second; and by how much more is allowed where nothing goes together.
 NEARER, FARTHER = ((.35, .1, .01), (.2, .02, .003)), (1, 1.6, 2.6)
-#: How stiff the last fraction is, how often it is looked for, and how far off (in squares) a place may be that still pulls: farther ones are cut.
-EASE, OFTEN, PULLS = .02, 6, (6.0, 6.0, 3.0, 1.5)
+#: How stiff the last fraction is, and where the one becomes the other whole; how often it is looked for, and how far off (in squares) a place may be that still pulls: farther ones are cut.
+EASE, OFTEN, PULLS = (.02, .4), 6, (6.0, 6.0, 3.0, 1.5)
 #: How thick, in squares, what stands past the other's outline must be to be a part of its own. What is thinner is cut on the way.
 THICK = 2.5
 #: How much of a part, in squares, may be seen when it has gone, and how small it is made for that.
@@ -382,7 +382,7 @@ class _Laying:
         if not runs:
             return
         firsts, seconds = zip(*runs)
-        add = self.flow.settle(self.flow.go(np.concatenate(firsts), .5), EASE)
+        add = self.flow.settle(self.flow.go(np.concatenate(firsts), .5), EASE[self.whole])
         for turn in range(OFTEN + 1):
             there = list(zip(self._followed(firsts, .5, turn == OFTEN), self._followed(seconds, -.5, turn == OFTEN)))
             if turn in (0, 2, 4):
