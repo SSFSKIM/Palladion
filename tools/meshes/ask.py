@@ -98,7 +98,7 @@ class Hi3D:
 
 class Meshy:
     URL = "https://api.meshy.ai/openapi/v2/"
-    WAYS = {"mesh": "image-to-3d", "texture": "retexture", "rig": "rigging", "check": "rigging/check", "parts": "print/split", "edit": "model-edit"}
+    WAYS = {"mesh": "image-to-3d", "texture": "retexture", "rig": "rigging", "check": "rigging/check", "parts": "print/split", "walk": "animations", "edit": "model-edit"}
 
     def __init__(self):
         self.head = {"Authorization": "Bearer " + key("MESHY_API_KEY")}
@@ -111,7 +111,9 @@ class Meshy:
             body = dict(texture_model="meshy-7", enable_pbr=True, texture_resolution="4k", target_formats=["glb"], uv_mode="preserve")
             body |= {"texture_image_url": inline(pictures[0])} if len(pictures) == 1 else {"multiview_image_urls": [inline(p) for p in pictures]}
         if task:
-            body["input_task_id"] = task
+            body["rig_task_id" if what == "walk" else "input_task_id"] = task
+        if "action_ids" in more:
+            more["action_ids"] = [int(v) for v in str(more["action_ids"]).split(",")]
         if mesh:
             body["model_url"] = inline(mesh)
         body |= more
@@ -136,7 +138,7 @@ class Meshy:
 
 class Tripo:
     URL = "https://openapi.tripo3d.ai/v3/"
-    WAYS = {"mesh": "generation/image-to-model", "texture": "models/texture", "rig": "animations/rig", "check": "animations/rig-check", "parts": "mesh/segment", "complete": "mesh/complete", "views": "generation/image-to-multiview", "picture": "generation/text-to-image"}
+    WAYS = {"mesh": "generation/image-to-model", "texture": "models/texture", "rig": "animations/rig", "check": "animations/rig-check", "walk": "animations/retarget", "parts": "mesh/segment", "complete": "mesh/complete", "views": "generation/image-to-multiview", "picture": "generation/text-to-image"}
 
     def __init__(self):
         self.head = {"Authorization": "Bearer " + key("TRIPO_API_KEY")}

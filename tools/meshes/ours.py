@@ -15,8 +15,10 @@ E = os.environ.get
 D = P.DEGREES
 shot = json.loads(E("SHOT") or open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "shots.json")).read())
 shot = shot.get(E("SUBJECT", E("SCRIPT")), shot)
+if (own := E("MESH") or (E("MADE") or "").replace("made/", "st/") + ".glb") and os.path.exists(aim := own.replace(".glb", ".aim.json")):  # the same place of the thing on every mesh
+    shot["near"]["to"] = json.loads(open(aim).read())
 FOV = 20 * D
-views = [shot["near"], shot] + [shot | {"turn": 60 * k} for k in range(6)]
+views = [shot["near"], shot] + [shot | {"turn": float(t)} for t in E("TURNS", "0,60,120,180,240,300").split(",")]
 if E("ONLY"):
     views = [views[int(k)] for k in E("ONLY").split(",")]
 far = lambda v: v["wide"] / 2 / (np.tan(FOV / 2) * 16 / 9)  # noqa: E731
@@ -34,8 +36,8 @@ for where, size, colour, lux, shadows in LAMPS:
 if E("MADE"):
     from made import thing
     s = float(E("HIGH", "1"))
-    it = thing(E("MADE"), height=s, seen=16 / 9 / shot["wide"] / s, coat=E("COAT", "1") == "1", rough=float(E("ROUGH", ".62")), lamps=lamps,
-               inside=[float(v) * s for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}")))
+    it = thing(E("MADE"), height=s, seen=16 / 9 / shot["wide"] / s, coat=E("COAT", "1") == "1", deep=1.1, rough=float(E("ROUGH", ".62")), lamps=lamps,
+               inside=[float(v) for v in E("INSIDE").split(",")] if E("INSIDE") else None, shine=json.loads(E("SHINE", "{}")), metal=E("METAL"))
 elif E("SCRIPT"):
     import importlib
     it = importlib.import_module("made_" + E("SCRIPT")).thing()

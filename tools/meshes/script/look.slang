@@ -54,7 +54,7 @@ struct Copper : ISurfaceMaterial {
     struct Params { [Range(0, 3)] float room; [Color] float3 bright, brown, green; };
     static const uint reads = kReadsUv;
     static float height(float3 p, float px) {
-        return 0.00085 * cloud(p, 0.030, 2, px, 3u) + 0.00010 * cloud(p, 0.004, 3, px, 9u);
+        return 0.00050 * cloud(p, 0.026, 2, px, 3u) + 0.00006 * cloud(p, 0.004, 3, px, 9u);
     }
     static Material eval(Params p, MaterialPoint at) {
         const float px = max(length(at.ownX), length(at.ownY));
@@ -62,11 +62,11 @@ struct Copper : ISurfaceMaterial {
         const float old = smoothstep(-0.55, 0.65, 0.75 * big + 0.55 * mid + 0.25 * fine + 0.9 * at.uv.y);
         float3 c = lerp(p.bright, p.brown, 0.22 + 0.62 * old);
         c *= 1.0 + 0.16 * cloud(at.own * float3(1, 1, 0.25), 0.010, 3, px, 80u);
-        const float spots = smoothstep(0.50, 0.72, cloud(at.own, 0.012, 3, px, 100u) + 0.28 * mid - 0.02);
+        const float spots = 0.7 * smoothstep(0.55, 1.0, cloud(at.own, 0.012, 4, px, 100u) + 0.35 * mid);
         c = lerp(c, p.brown * 0.30, 0.75 * spots);
-        const float g = saturate(1.35 * at.uv.x + 0.55 * mid + 0.55 * fine - 0.42 + 0.9 * smoothstep(0.62, 0.95, big + 0.55 * mid) * step(0.02, 1.0));
-        const float green = smoothstep(0.30, 0.75, g) * 0.88;
-        c = lerp(c, p.brown * 0.45, smoothstep(0.05, 0.4, g) * 0.7);
+        const float g = saturate(1.15 * at.uv.x + 0.40 * at.uv.x * (mid + fine) - 0.10 + 0.55 * smoothstep(0.55, 1.1, big + 0.7 * mid + 0.4 * fine));
+        const float green = smoothstep(0.25, 1.0, g) * (0.72 + 0.28 * fine);
+        c = lerp(c, p.brown * 0.45, smoothstep(0.0, 0.5, g) * 0.75);
         c = lerp(c, p.green * (0.75 + 0.45 * fine + 0.25 * mid), green);
         const float metal = 1.0 - green, rough = lerp(lerp(0.27, 0.46, old) + 0.08 * fine + 0.2 * spots, 0.92, green);
         const float h = height(at.own, px) + 0.0004 * green, hx = height(at.own + at.ownX, px) + 0.0004 * green, hy = height(at.own + at.ownY, px) + 0.0004 * green;
@@ -91,8 +91,8 @@ struct Brass : ISurfaceMaterial {
         const float green = 0.8 * smoothstep(0.50, 0.95, at.uv.x + 0.42 * big + 0.35 * fine);
         c = lerp(c, p.green * (0.7 + 0.4 * fine), green);
         const float metal = 1.0 - green, rough = lerp(lerp(0.24, 0.44, old) - 0.05 * rub + 0.25 * deep, 0.9, green);
-        const float a = 0.00016;
-        const float h = a * cloud(at.own, 0.0045, 3, px, 81u), hx = a * cloud(at.own + at.ownX, 0.0045, 3, px, 81u), hy = a * cloud(at.own + at.ownY, 0.0045, 3, px, 81u);
+        const float a = 0.000045;
+        const float h = a * cloud(at.own, 0.0030, 3, px, 81u), hx = a * cloud(at.own + at.ownX, 0.0030, 3, px, 81u), hy = a * cloud(at.own + at.ownY, 0.0030, 3, px, 81u);
         const float3 n = raised(at, h, hx, hy);
         return metalRough(c, metal, rough).withNormal(n, 0.0).emitting(p.room * metal * (1.0 - 0.75 * deep) * mirrored(n, at.toEye, c, 1.0, rough)).occluded(1.0 - 0.6 * at.uv.x);
     }
@@ -120,7 +120,7 @@ struct Canvas : ISurfaceMaterial {
         const float px = max(length(at.ownX), length(at.ownY)), seen = resolved(p.weave, px * 0.8);
         const float3 o = at.own;
         const float big = cloud(o, 0.20, 5, px, 22u), mid = cloud(o, 0.05, 5, px, 42u), fine = cloud(o, 0.012, 4, px, 62u);
-        float3 c = lerp(p.cloth, p.dirt, saturate(0.24 + 0.42 * big + 0.28 * mid + 0.12 * fine + 0.75 * at.uv.y));
+        float3 c = lerp(p.cloth, p.dirt, saturate(0.28 + 0.46 * big + 0.32 * mid + 0.20 * fine + 0.85 * at.uv.y));
         c *= 1.0 + 0.10 * cloud(float3(o.x, o.y, o.z * 0.05), 0.0035, 2, px, 90u) + 0.10 * cloud(float3(o.x * 0.05, o.y * 0.05, o.z), 0.0035, 2, px, 95u);
         const float h = height(p, o, at.uv.x, seen), hx = height(p, o + at.ownX, at.uv.x, seen), hy = height(p, o + at.ownY, at.uv.x, seen);
         c *= lerp(1.0, 0.72 + 0.42 * h / 0.0003, seen);
@@ -185,10 +185,10 @@ struct Glass : ISurfaceMaterial {
     static Material eval(Params p, MaterialPoint at) {
         const float px = max(length(at.ownX), length(at.ownY));
         const float c = saturate(dot(at.normal, at.toEye)), f = 0.05 + 0.95 * pow(1.0 - c, 5.0);
-        const float dust = p.dirt * saturate(0.35 * smoothstep(0.0, 1.0, 0.5 + cloud(at.own, 0.06, 5, px, 24u)) + 0.8 * at.uv.x * at.uv.x + smoothstep(0.72, 0.85, cloud(at.own, 0.004, 2, px, 34u)));
+        const float dust = p.dirt * saturate(0.35 * smoothstep(0.0, 1.0, 0.5 + cloud(at.own, 0.06, 5, px, 24u)) + 0.8 * at.uv.x * at.uv.x + 0.5 * smoothstep(0.80, 0.95, cloud(at.own, 0.0022, 2, px, 34u)));
         const float3 sent = p.room * 1.4 * f * room(reflect(-at.toEye, at.normal), 0.05);
         const float share = saturate(p.body + f + 0.5 * dust);
-        return metalRough(lerp(float3(0.02, 0.028, 0.026), float3(0.36, 0.36, 0.33), saturate(dust * 1.6)), 0.0, 0.06 + 0.5 * dust).emitting(sent).withOpacity(share);
+        return metalRough(lerp(float3(0.02, 0.028, 0.026), float3(0.25, 0.25, 0.23), saturate(dust * 1.6)), 0.0, 0.06 + 0.5 * dust).emitting(sent).withOpacity(share);
     }
 };
 
@@ -243,7 +243,7 @@ struct Flesh : ISurfaceMaterial {
         c = lerp(c, p.cream, smoothstep(0.07, 0.24, u));
         c = lerp(c, p.inner, smoothstep(0.62, 1.0, u));
         c *= 1.0 + 0.05 * fine + 0.05 * mid;
-        const float line = exp(-pow((u - 0.60) / 0.022, 2.0));      // the harder layer in the wall
+        const float line = exp(-(u - 0.60) * (u - 0.60) / 0.000484);      // the harder layer in the wall
         c = lerp(c, p.inner * 0.86, 0.5 * line);
         c = lerp(c, p.brown, saturate(at.uv.y + 0.5 * at.uv.y * (mid + fine) + 0.7 * smoothstep(0.66, 0.8, cloud(at.own, 0.006, 2, px, 85u))) * 0.75);
         const float a = 0.0005;

@@ -3,7 +3,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 import palladion as P
-from kit import Piece, away, bar, cast, clipped, egg, join, material, noise, normals, sheet, smooth
+from kit import Piece, away, bar, cast, clipped, drawn, egg, join, material, noise, normals, sheet, smooth
 
 AXIS = .166                              # how high its middle lies
 OPEN = np.radians(47)                    # which way the wedge is cut: up from the front
@@ -232,8 +232,8 @@ def thing():
     print("triangles", sum(len(q.f) for q in (pod, open_, room, pulp, stem)))
     flesh = material("Flesh", skin="#7a2a16", rind="#d98a35", cream="#f3e6bd", inner="#ecd79a", brown="#9a6a34", through=.10, room=.6)
     low = pod.v[:, 2].min()
-    it = P.Group(pod.mesh(material=material("Pod", yellow="#e3a01c", orange="#d2701a", red="#8c2218", scab="#3a2418", room=.7)),
-                 open_.mesh(material=flesh), room.mesh(material=flesh),
-                 pulp.mesh(material=material("Pulp", white="#f6f1e4", deep="#dcc894", seed="#8a5560", through=.14, room=1.2)),
-                 stem.mesh(material=material("Bark", light="#8a6a4a", dark="#33241a")))
+    it = P.Group(drawn(pod, material("Pod", yellow="#e3a01c", orange="#d2701a", red="#8c2218", scab="#3a2418", room=.7)),
+                 drawn(open_, flesh), drawn(room, flesh),
+                 drawn(pulp, material("Pulp", white="#f6f1e4", deep="#dcc894", seed="#8a5560", through=.14, room=1.2)),
+                 drawn(stem, material("Bark", light="#8a6a4a", dark="#33241a")))
     return it.shift((0, 0, -low)).rotate(11 * P.DEGREES, axis=P.OUT, about_point=P.ORIGIN)

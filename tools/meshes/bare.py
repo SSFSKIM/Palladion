@@ -13,6 +13,7 @@ a.add_argument("file", type=Path), a.add_argument("out", type=Path), a.add_argum
 a = a.parse_args()
 g = glb.Glb(a.file)
 P, F, N, uv = g.mesh()
+N = glb.normals_of(P, F) if N is None else N
 t = np.radians(a.turn)
 R = np.array([[np.cos(t), 0, np.sin(t)], [0, 1, 0], [-np.sin(t), 0, np.cos(t)]])
 P, N, w = P @ R.T, N @ R.T, glb.Writer()

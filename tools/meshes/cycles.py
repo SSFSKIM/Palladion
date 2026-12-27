@@ -20,10 +20,12 @@ out = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 shot = json.loads(E("SHOT") or (Path(__file__).resolve().parent / "shots.json").read_text())
 shot = shot.get(E("SUBJECT", E("SCRIPT")), shot)
+if (own := E("MESH") or (E("MADE") or "").replace("made/", "st/") + ".glb") and os.path.exists(aim := own.replace(".glb", ".aim.json")):
+    shot["near"]["to"] = json.loads(open(aim).read())
 FOV = math.radians(20)
 wide, high = map(int, E("SIZE", "1600x900").split("x"))
-views = [shot["near"], shot] + [shot | {"turn": 60 * k} for k in range(6)]
-some = [int(k) for k in E("ONLY").split(",")] if E("ONLY") else range(8)
+views = [shot["near"], shot] + [shot | {"turn": float(t)} for t in E("TURNS", "0,60,120,180,240,300").split(",")]
+some = [int(k) for k in E("ONLY").split(",")] if E("ONLY") else range(len(views))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 s = bpy.context.scene
@@ -109,7 +111,7 @@ s.world.node_tree.nodes["Background"].inputs[1].default_value = float(E("FILL", 
 it = bpy.data.objects.new("it", None)
 s.collection.objects.link(it)
 if E("MADE"):
-    folder, tall = HERE / "made" / E("MADE"), float(E("HIGH", "1"))
+    folder, tall = HERE / E("MADE"), float(E("HIGH", "1"))
     d = np.load(folder / "thing.npz")
     c = np.load(folder / "coat.npz") if E("COAT", "1") == "1" and (folder / "coat.npz").exists() else None
     P, F, N = (d if c is None else c)["points"] * tall, d["faces"], (d if c is None else c)["normals"]
@@ -125,7 +127,9 @@ if E("MADE"):
     rough = float(E("ROUGH", ".62"))
     m, b, t = material("skin", Roughness=rough)
     colour = picture(t, folder / "texture.png")
-    t.links.new(colour.outputs["Color"], b.inputs["Base Color"])
+    deep = t.nodes.new("ShaderNodeGamma")
+    deep.inputs[1].default_value = 1.1
+    t.links.new(colour.outputs["Color"], deep.inputs[0]), t.links.new(deep.outputs[0], b.inputs["Base Color"])
     parts = list(json.loads((folder / "parts.json").read_text())) if (folder / "parts.json").exists() else []
     shines = {"eyes": .06, "nose": .35, "claws": .35} | json.loads(E("SHINE", "{}"))
     r = None
@@ -140,8 +144,10 @@ if E("MADE"):
                 r = mix.outputs[0]
     if r:
         t.links.new(r, b.inputs["Roughness"])
+    if E("METAL") and (k := next((k for k, w in enumerate(parts) if "metal" in w and (folder / f"part-{k}.png").exists()), None)) is not None:
+        t.links.new(picture(t, folder / f"part-{k}.png", False).outputs["Color"], b.inputs["Metallic"])
     if E("INSIDE"):
-        far = [float(v) * tall for v in E("INSIDE").split(",")]
+        far = [float(v) * .15 * tall for v in E("INSIDE").split(",")]  # ours says how far round light reaches, Cycles how deep
         b.inputs["Subsurface Weight"].default_value, b.inputs["Subsurface Scale"].default_value = 1, max(far)
         b.inputs["Subsurface Radius"].default_value = [v / max(far) for v in far]
     me.materials.append(m)
@@ -160,7 +166,7 @@ if E("MADE"):
         hc.add_curves([n] * len(pts))
         hc.points.foreach_set("position", pts.astype(np.float32).ravel())
         hc.points.foreach_set("radius", np.tile(.0005 * tall * np.maximum(1 - k ** 1.6, .06), len(pts)).astype(np.float32))
-        col = c["root"][:, None] * (1 - k)[None, :, None] + c["tip"][:, None] * k[None, :, None]
+        col = c["root"][:, None] ** 1.1 * (1 - k)[None, :, None] + c["tip"][:, None] ** 1.1 * k[None, :, None]
         hc.attributes.new("own", "FLOAT_COLOR", "POINT").data.foreach_set("color", np.concatenate([col, np.ones((*col.shape[:2], 1))], 2).astype(np.float32).ravel())
         m = bpy.data.materials.new("hair")
         m.use_nodes = True

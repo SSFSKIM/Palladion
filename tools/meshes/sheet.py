@@ -13,13 +13,16 @@ for f in map(Path, sys.argv[1:]):
         ims = [Image.fromarray(np.fromfile(r, np.uint8).reshape(n // w, w, 4)[..., :3]) for r in raw]
     else:
         ims = [Image.open(p).convert("RGB") for p in sorted(f.glob("[0-9]*.png"))]
-    ims[0].save(f / "near.jpg", quality=92), ims[1].save(f / "whole.jpg", quality=92)
+    ims[0].save(f / "near.jpg", quality=92)
+    for r in (*raw, *(f.glob("*.pldn") if raw else f.glob("[0-9]*.png"))):  # a package is 100 to 300 MB
+        r.unlink()
+    print(f, len(ims))
+    if len(ims) == 1:  # the close view alone, anew
+        continue
+    ims[1].save(f / "whole.jpg", quality=92)
     w, h = ims[0].size
     cut = [im.crop((w // 8, 0, w - w // 8, h)).resize((w // 2, round(h * 2 / 3)), Image.LANCZOS) for im in ims[2:8]]
-    page = Image.new("RGB", (3 * cut[0].width, 2 * cut[0].height))
+    page = Image.new("RGB", (min(3, len(cut)) * cut[0].width, -(-len(cut) // 3) * cut[0].height))
     for k, c in enumerate(cut):
         page.paste(c, (k % 3 * c.width, k // 3 * c.height))
     page.save(f / "round.jpg", quality=90)
-    for r in (*raw, *(f.glob("*.pldn") if raw else ())):  # a package is 100 to 300 MB
-        r.unlink()
-    print(f, len(ims))

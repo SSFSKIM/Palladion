@@ -1,0 +1,32 @@
+{
+ "rabbit": {
+  "ROUGH": ".62"
+ },
+ "bear": {
+  "ROUGH": ".62"
+ },
+ "strawberry": {
+  "ROUGH": ".26",
+  "INSIDE": ".55,.12,.08"
+ },
+ "statue": {
+  "ROUGH": ".42",
+  "INSIDE": ".2,.17,.14"
+ },
+ "crab": {
+  "ROUGH": ".3"
+ },
+ "cacao": {
+  "ROUGH": ".5",
+  "SHINE": "{\"wet\":.18}"
+ },
+ "diver": {
+  "ROUGH": ".8",
+  "SHINE": "{\"metal\":.36,\"window\":.1}",
+  "METAL": "1"
+ },
+ "astronaut": {
+  "ROUGH": ".72",
+  "SHINE": "{\"skin\":.45,\"hair\":.4}"
+ }
+}

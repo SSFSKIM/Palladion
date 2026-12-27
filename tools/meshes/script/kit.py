@@ -69,8 +69,9 @@ class Piece:
     def __add__(self, other):
         return merged([self, other])
 
-    def mesh(self, **look):
-        return P.Mesh(self.v, self.f, normals=self.n, uvs=self.uv, **look)
+
+def drawn(piece, look, **more):
+    return P.Mesh(piece.v, piece.f, normals=piece.n, uvs=piece.uv, material=look, **more)
 
 
 def merged(pieces):
