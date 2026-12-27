@@ -151,6 +151,11 @@ bool seesPast(float4 cell, float c, float2 moves, float away) {
     const float gap = c - cell.x;
     return gap > 0.5 && gap + 0.5 * length(cell.yz - moves) >= away;
 }
+// And whether it does nearly: then what lies behind is drawn here, for who reads between pixels too.
+bool wantedBy(float4 cell, float c, float2 moves, float away) {
+    const float gap = c - cell.x;
+    return gap > 0.1 && 1.4 * gap + 0.5 * length(cell.yz - moves) + 2.0 >= away;
+}
 // For the pixels of a tile that is opened, 2 x 2 together.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -162,6 +167,7 @@ void csFrom(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
     for (uint k = 0; k < 4u; ++k) { const int2 q = at + int2(k & 1u, k >> 1u); const float its = discIn(q); if (its > c) c = its, who = q; }
     const float2 moves = motionIn(who), middle = float2(at) + 1.0;
     float away = 1e6, moved = 0.0;
+    bool wanted = false;
     [loop] for (uint l = 1u; l <= 7u && away > 1e5; ++l) {
         const int2 own = at >> l, from = levelAt(l), size = levelSize(l), below = levelAt(l - 1u), parts = levelSize(l - 1u);
         for (uint n = 0; n < 9u; ++n) {
@@ -169,6 +175,7 @@ void csFrom(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
             if (any(cell < 0) || any(cell >= size)) continue;
             const float4 f = g.far.Load(from + cell);
             float d = cellAway(middle, cell, l);
+            wanted = wanted || wantedBy(f, c, moves, d);
             if (d >= away || !seesPast(f, c, moves, d)) continue;
             float nearer = 1e6;
             if (l > 1u) for (uint k = 0; k < 4u; ++k) {
@@ -186,7 +193,7 @@ void csFrom(uint3 group : SV_GroupID, uint3 in : SV_GroupThreadID) {
         const int2 q = at + int2(k & 1u, k >> 1u);
         if (any(q >= int2(g.size))) continue;
         const uint2 shown = g.shown.Load(int3(q, 0));
-        const float depth = asfloat(shown.x & ~15u);
+        const float depth = wanted || away < 1e5 ? asfloat(shown.x & ~15u) : 0.0;  // else no place of the lens sees past it here
         g.near.Store(q, uint2(depth > 0.0 ? asuint(max(depth - apart * g.deep, 1e-20)) : 0u, shown.y));
     }
 }

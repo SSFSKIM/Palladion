@@ -26,7 +26,7 @@ using namespace graph;
 using namespace shutter_step;
 using enum gpu::Access;
 
-enum Port : U { Seen, Light, Behind, BehindLight, Glass, Need, Open, Mirrored, PaneMirrored, Things };  // engine.lens.mirrors' of the view, and of the layer before it, or nothing; and the first again where it is `.things`
+enum Port : U { Seen, Light, Behind, BehindLight, Glass, Need, Open, Mirrored, PaneMirrored };  // engine.lens.mirrors' of the view, and of the layer before it, or nothing
 enum Param : U { Background, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 
@@ -49,7 +49,7 @@ inline constexpr Address kLists = 2 * kClasses /* the classes, in the place of t
 
 enum Slot : U { Values, Posed_, Chunks, Table, Near, Far, Disc, Sets, Bounds, Own, Come, First, Tiles, Queue, State,
                 Near0, Far0, None0, Near1, Far1, None1, Near2, Far2, None2, Focus, FocusMore,
-                Pane, PaneDiscs, PaneSets, PaneBounds, PaneOwn, PaneCome, PaneFirst, PaneFocus, Apart, Glow, Over, kSlots };
+                Pane, PaneDiscs, PaneSets, PaneBounds, PaneOwn, PaneCome, PaneFirst, PaneFocus, kSlots };
 struct Refs {
   Address lens = 0, posed = 0, chunks = 0, rest = 0, store = 0, own = 0, come = 0, first = 0, tiles = 0, queue = 0, state = 0, ways = 0;
   Address pane_own = 0, pane_come = 0, pane_first = 0, edges = 0, panes = 0, shines = 0, pane_shines = 0;
@@ -58,7 +58,6 @@ struct Refs {
   Address near0 = 0, far0 = 0, none0 = 0, near1 = 0, far1 = 0, none1 = 0, near2 = 0, far2 = 0, none2 = 0, focus = 0, focus_more = 0, focus_pane = 0;
   Address out_ow = 0, out_s = 0, out_edge = 0;
   Address glass = 0, glass_display = 0, glass_near = 0, whole_ow = 0, whole_s = 0, pane = 0, pane_discs = 0, pane_sets = 0, pane_bounds = 0;
-  Address mirrored = 0, place = 0, whose = 0, pane_place = 0, pane_whose = 0, apart = 0, glow = 0, over = 0;
   Address tint = 0, turn0 = 0, turn1 = 0, pane_tint = 0, pane_turn0 = 0, pane_turn1 = 0, when = 0, pane_when = 0, motion = 0;
   Address between = 0;
 };
@@ -89,8 +88,8 @@ const std::vector<Step>& order(bool panes) {
 constexpr const char* kNames[] = {"clear.state", "clear.tiles", "store", "open", "take", "take.rest", "take", "less", "less", "own", "goes", "blocks", "reach", "classes", "focus", "each", "half", "quarter", "along", "together"};
 // Of each pass, and then the places' by what they look at: in fours of Asked, each at every pixel, every second and every fourth one.
 constexpr const char* kEntries[] = {"csOpen", "csTake", "csTakeRest", "csTakePane", "csLess", "csLessPane", "csOwn", "csGoes", "csBlocks", "csReach", "csClass", "csFocus", "csAlong", "csTogether", "csTakeDrawn", "csTakeRestDrawn", "csFocusDrawn", "csAlongDrawn",
-                                    "csAsk0", "csAsk1", "csAsk2", "csAsk0Pane", "csAsk1Pane", "csAsk2Pane", "csAsk0Things", "csAsk1Things", "csAsk2Things", "csAsk0PaneThings", "csAsk1PaneThings", "csAsk2PaneThings", "csAsk0Drawn", "csAsk1Drawn", "csAsk2Drawn"};
-constexpr U kDrawnEntries = 14, kAsks = 18, kThingsAsks = 6, kDrawnAsks = 12;
+                                    "csAsk0", "csAsk1", "csAsk2", "csAsk0Pane", "csAsk1Pane", "csAsk2Pane", "csAsk0Drawn", "csAsk1Drawn", "csAsk2Drawn"};
+constexpr U kDrawnEntries = 14, kAsks = 18, kDrawnAsks = 6;
 U pipeline(Pass p, bool drawn) {
   static constexpr Pass kIn[] = {Pass::Open, Pass::Take, Pass::TakeRest, Pass::TakePane, Pass::Less, Pass::LessPane, Pass::Own, Pass::Goes, Pass::Blocks, Pass::Reach, Pass::Class, Pass::Focus, Pass::Along, Pass::Together};
   if (drawn && (p == Pass::Take || p == Pass::TakeRest || p == Pass::Focus || p == Pass::Along)) return kDrawnEntries + (p == Pass::Take ? 0 : p == Pass::TakeRest ? 1 : p == Pass::Focus ? 2 : 3);
@@ -114,10 +113,9 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
              {"own"}, {"come"}, {"first"}, {"tiles"}, {"queue"}, {"state"},
              texture("near.0"), texture("far.0"), texture("none.0"),
              texture("near.1"), texture("far.1"), texture("none.1"), texture("near.2"), texture("far.2"), texture("none.2"), texture("focus"), texture("focus.more"),
-             texture("pane"), texture("pane.discs"), texture("pane.sets", gpu::Format::RG32Uint), texture("pane.bounds"), {"pane.own"}, {"pane.come"}, {"pane.first"}, texture("pane.focus"),
-             texture("apart"), texture("glow"), texture("over")};
+             texture("pane"), texture("pane.discs"), texture("pane.sets", gpu::Format::RG32Uint), texture("pane.bounds"), {"pane.own"}, {"pane.come"}, {"pane.first"}, texture("pane.focus")};
   const bool behind = !nodes.front().inputs[Behind].empty(), panes = !nodes.front().inputs[Glass].empty();
-  const bool mirrors = !nodes.front().inputs[Mirrored].empty(), pane_mirrors = !nodes.front().inputs[PaneMirrored].empty(), things = !nodes.front().inputs[Things].empty(), pane_things = false;
+  const bool mirrors = !nodes.front().inputs[Mirrored].empty(), pane_mirrors = !nodes.front().inputs[PaneMirrored].empty();
   const auto reads = [](PassTemplate& p, std::initializer_list<SlotRef> slots, U stages = cs) { for (const SlotRef& s : slots) p.uses.push_back({s, Read, stages}); };
   const auto writes = [](PassTemplate& p, std::initializer_list<SlotRef> slots, gpu::Access as = Write) { for (const SlotRef& s : slots) p.uses.push_back({s, as, cs}); };
   for (const Step& step : order(panes)) {
@@ -142,19 +140,16 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         if (behind) reads(p, {in(Behind, SurfacesK), in(Behind, SurfacesS), in(BehindLight, Ow), in(BehindLight, S)});
         if (panes) reads(p, {in(Glass, GlassNear), in(Glass, GlassOw), in(Glass, GlassS)});
         writes(p, {own(Near), own(Far), own(Disc), own(Sets)});
-        if (things) reads(p, {in(Mirrored, MirrorsLight)}), writes(p, {own(Apart)});
         if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen), in(Mirrored, MirrorsTiles)});
         pixel = 100'000;
         break;
       case Pass::Less:
         if (step.which == 1) writes(p, {own(Near), own(Far), own(Disc), own(Sets)}, ReadWrite), writes(p, {own(Bounds)});
         else writes(p, {own(Near), own(Far), own(Disc), own(Sets), own(Bounds)}, ReadWrite);
-        if (things) writes(p, {own(Apart)}, ReadWrite);
         pixel = 100'000 >> (2 * step.which);
         break;
       case Pass::TakePane:
         reads(p, {own(Posed_), in(Glass, GlassLight), in(Glass, GlassDisplay), in(Glass, GlassNear)}), writes(p, {own(Pane), own(PaneDiscs), own(PaneSets)});
-        if (pane_things) reads(p, {in(PaneMirrored, MirrorsWhose)});
         if (pane_mirrors) reads(p, {in(PaneMirrored, MirrorsTint), in(PaneMirrored, MirrorsTurn0), in(PaneMirrored, MirrorsTurn1), in(PaneMirrored, MirrorsWhen), in(PaneMirrored, MirrorsTiles)});
         pixel = 50'000;
         break;
@@ -163,7 +158,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         pixel = 50'000 >> (2 * step.which);
         break;
       case Pass::Own: reads(p, {own(step.pane ? PaneDiscs : Disc), own(step.pane ? PaneSets : Sets), own(step.pane ? PaneBounds : Bounds)}), writes(p, {own(step.pane ? PaneOwn : Own)});
-        if (step.pane ? pane_things : things) reads(p, {in(step.pane ? PaneMirrored : Mirrored, MirrorsPlace)});
         break;
       case Pass::Goes:
         reads(p, {own(Posed_), in(Need, ViewLists), own(step.pane ? PaneDiscs : Disc), own(step.pane ? PaneSets : Sets), own(step.pane ? Pane : Near)});
@@ -188,11 +182,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
       case Pass::Quarter:
         reads(p, {own(Queue)}, indirect), reads(p, {own(Posed_), own(Tiles), own(Come), own(Own), in(Need, ViewLists)}), view();
         if (panes) reads(p, {own(PaneCome), own(PaneOwn), own(Pane), own(PaneDiscs), own(PaneSets), own(PaneBounds)});
-        if (things) reads(p, {own(Apart), in(Mirrored, MirrorsPlace), in(Mirrored, MirrorsWhose)});
         if (mirrors) reads(p, {in(Mirrored, MirrorsTint), in(Mirrored, MirrorsTurn0), in(Mirrored, MirrorsTurn1), in(Mirrored, MirrorsWhen), in(Mirrored, MirrorsTiles)});
-        if (pane_things) reads(p, {in(PaneMirrored, MirrorsPlace), in(PaneMirrored, MirrorsWhose)});
         if (pane_mirrors) reads(p, {in(PaneMirrored, MirrorsTint), in(PaneMirrored, MirrorsTurn0), in(PaneMirrored, MirrorsTurn1), in(PaneMirrored, MirrorsWhen), in(PaneMirrored, MirrorsTiles)});
-        if ((things || pane_things) && step.pass == Pass::Each) writes(p, {own(Glow), own(Over)});
         if (std::getenv("PLD_TALLY")) writes(p, {own(State)}, ReadWrite);  // trial
         if (step.pass == Pass::Each) writes(p, {own(Near0), own(Far0), own(None0)});
         else if (step.pass == Pass::Half) writes(p, {own(Near1), own(Far1), own(None1)});
@@ -203,8 +194,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
         reads(p, {own(Tiles), own(State), own(Disc), own(Near), own(Far), own(Sets), own(Come), in(Light, Ow), in(Light, S), in(Light, Edge), in(Light, Store), in(Need, ViewMotion)});
         if (panes) reads(p, {in(Glass, GlassNear), in(Glass, GlassOw), in(Glass, GlassS), own(PaneFocus), own(PaneCome)});
         for (U s = Near0; s <= FocusMore; ++s) reads(p, {own(s)});
-        if (things || pane_things) reads(p, {own(Glow), own(Over)});
-        if (things) reads(p, {own(Apart), in(Mirrored, MirrorsWhose)});
         writes(p, {SlotRef::output(graph::Port::Main, Ow), SlotRef::output(graph::Port::Main, S), SlotRef::output(graph::Port::Main, Edge)});
         pixel = 200'000;
         break;
@@ -228,7 +217,7 @@ std::string mismatch(const SizeContext& c) {
   if (n.params[View].hash != f.description->view->hash || n.params[Scene].hash != f.description->scene3->hash || n.params[Steps].u != view->view3d.steps3d)
     return "the lens does not match the prepared description";
   if (n.params[Steps].u != 3) return "the lens takes a frame that is described with the middle of its shutter";
-  if (n.inputs[Mirrored].size() > 1 || n.inputs[PaneMirrored].size() > 1 || n.inputs[Things].size() > 1) return "the lens takes what one view mirrors, and what one layer does, or nothing";
+  if (n.inputs[Mirrored].size() > 1 || n.inputs[PaneMirrored].size() > 1) return "the lens takes what one view mirrors, and what one layer does, or nothing";
   if (n.inputs[Glass].size() > 1) return "the lens takes one layer of what is transparent, or none";
   if (n.inputs[Behind].size() > 1 || n.inputs[Behind].size() != n.inputs[BehindLight].size()) return "the lens takes one layer behind the view's nearest surfaces, with its light, or none";
   if (!discs_of(camera_of(c.frame, 1), c.height)) return "the lens is closed in the middle of the shutter";
@@ -262,9 +251,6 @@ Sizes sizes(const SizeContext& c) {
     s.extents[PaneBounds] = s.extents[Bounds], s.extents[PaneFocus] = {c.width, c.height};
     s.slots[PaneOwn] = s.slots[Own], s.slots[PaneCome] = s.slots[Come], s.slots[PaneFirst] = s.slots[First];
   }
-  const bool things = !c.nodes.front()->inputs[Things].empty();
-  if (!things) s.absent.push_back(Apart); else s.extents[Apart] = s.extents[Near];
-  if (!things) s.absent.push_back(Glow), s.absent.push_back(Over); else s.extents[Glow] = s.extents[Over] = {c.width, c.height};
   s.counts.push_back({"pixels", Address(c.width) * c.height, std::nullopt});
   if (drawn(c.frame))  // lens.slang's `below`
     for (U k : {Near, Far, Near0, Far0, Near1, Far1, Near2, Far2, Focus, Pane, PaneFocus})
@@ -364,7 +350,6 @@ void upload(const CpuContext& c) {
 void record(RecordContext& c) {
   const bool panes = !c.nodes.front()->inputs[Glass].empty();
   const bool mirrors = !c.nodes.front()->inputs[Mirrored].empty(), pane_mirrors = !c.nodes.front()->inputs[PaneMirrored].empty();
-  const bool things = !c.nodes.front()->inputs[Things].empty(), pane_things = false;
   const auto [pass, which, pane] = order(panes)[c.template_index];
   if (pass == Pass::ClearState) return void(c.list.fill(c.pass, 0, kState, 0));
   if (pass == Pass::ClearQueue) return void(c.list.fill(c.pass, 0, kQueueHead, 0));
@@ -377,7 +362,7 @@ void record(RecordContext& c) {
   const auto out = [](U component) { return SlotRef::output(graph::Port::Main, component); };
   Refs r{address(own(Values)), address(own(Posed_)), address(own(Chunks)), address(in(Seen, SurfacesRest)), address(in(Light, Store)),
                address(own(Own)), address(own(Come)), address(own(First)), address(own(Tiles)), address(own(Queue)), address(own(State)), 0,
-               address(own(PaneOwn)), address(own(PaneCome)), address(own(PaneFirst)), address(in(Open, LensEdges)), (panes ? 1u | (display_glass(c.frame) ? 2u : 0u) : 0u) | (mirrors ? 4u : 0u) | (pane_mirrors ? 8u : 0u) | (things ? 16u : 0u) | (pane_things ? 32u : 0u),
+               address(own(PaneOwn)), address(own(PaneCome)), address(own(PaneFirst)), address(in(Open, LensEdges)), (panes ? 1u | (display_glass(c.frame) ? 2u : 0u) : 0u) | (mirrors ? 4u : 0u) | (pane_mirrors ? 8u : 0u),
                address(in(Mirrored, MirrorsTiles)), address(in(PaneMirrored, MirrorsTiles)),
                handle(in(Seen, SurfacesK)), handle(in(Seen, SurfacesS)), handle(in(Seen, SurfacesMore)), handle(in(Light, S)), handle(in(Light, Ow)), handle(in(Light, Edge)),
                handle(in(Behind, SurfacesK)), handle(in(Behind, SurfacesS)), handle(in(BehindLight, S)), handle(in(BehindLight, Ow)),
@@ -387,12 +372,10 @@ void record(RecordContext& c) {
                handle(out(Ow)), handle(out(S)), handle(out(Edge)),
                handle(in(Glass, GlassLight)), handle(in(Glass, GlassDisplay)), handle(in(Glass, GlassNear)), handle(in(Glass, GlassOw)), handle(in(Glass, GlassS)),
                handle(own(Pane)), handle(own(PaneDiscs)), handle(own(PaneSets)), handle(own(PaneBounds)),
-               handle(in(Mirrored, MirrorsLight)), handle(in(Mirrored, MirrorsPlace)), handle(in(Mirrored, MirrorsWhose)), handle(in(PaneMirrored, MirrorsPlace)), handle(in(PaneMirrored, MirrorsWhose)),
-               handle(own(Apart)), handle(own(Glow)), handle(own(Over)),
                handle(in(Mirrored, MirrorsTint)), handle(in(Mirrored, MirrorsTurn0)), handle(in(Mirrored, MirrorsTurn1)), handle(in(PaneMirrored, MirrorsTint)), handle(in(PaneMirrored, MirrorsTurn0)), handle(in(PaneMirrored, MirrorsTurn1)), handle(in(Mirrored, MirrorsWhen)), handle(in(PaneMirrored, MirrorsWhen)), handle(in(Need, ViewMotion)), c.device.samplerHandle({})};
   const U around = data_of(c.frame).margin;
   if (const Address lists = address(in(Need, ViewLists))) r.ways = lists + kAllThings * Address(tiles(c.width + 2 * around)) * tiles(c.height + 2 * around);
-  if (pane) r.place = r.pane_place, r.discs = r.pane_discs, r.sets = r.pane_sets, r.bounds = r.pane_bounds, r.own = r.pane_own, r.come = r.pane_come, r.first = r.pane_first;
+  if (pane) r.discs = r.pane_discs, r.sets = r.pane_sets, r.bounds = r.pane_bounds, r.own = r.pane_own, r.come = r.pane_come, r.first = r.pane_first;
   const TableRow row = c.table(*e);
   if (row.bytes.size() >= sizeof r) std::memcpy(row.bytes.data(), &r, sizeof r);
   const Push p{row.address, pass == Pass::Take || pass == Pass::TakeRest ? U(!c.nodes.front()->inputs[Behind].empty()) : which, U(pane)};
@@ -417,7 +400,7 @@ void record(RecordContext& c) {
     case Pass::Quarter:
       for (U under = 0; under < (panes ? 2 : 1); ++under) {
         const bool shown = drawn(c.frame);
-        const U kernels = shown ? kDrawnAsks : (things || pane_things ? kThingsAsks : 0) + 3 * under;
+        const U kernels = shown ? kDrawnAsks : 3 * under;
         const Push asked{row.address, under, 0};
         e->dispatchIndirect(c.pipelines[kAsks + kernels + U(pass) - U(Pass::Each)], &asked, sizeof asked, by.use(own(Queue)), 16 * (kClasses * under + 1 + U(pass) - U(Pass::Each)));
       }
@@ -466,13 +449,12 @@ void register_lens(Registry& r) {
   k.id = kLens;
   k.stage = view->stage, k.conversion = view->conversion, k.output = view->output;
   k.reuse = Reuse::Frame;
-  PortDecl seen, light, behind, behind_light, glass, need, open, mirrored, pane_mirrored, things;
+  PortDecl seen, light, behind, behind_light, glass, need, open, mirrored, pane_mirrored;
   seen.name = "seen", light.name = "light";
   behind.name = "behind", behind.list = true, behind_light.name = "behind_light", behind_light.list = true;
   glass.name = "glass", glass.list = true, need.name = "need", open.name = "open";
   mirrored.name = "mirrored", mirrored.list = true, pane_mirrored.name = "pane_mirrored", pane_mirrored.list = true;
-  things.name = "things", things.list = true;
-  k.inputs = {seen, light, behind, behind_light, glass, need, open, mirrored, pane_mirrored, things};
+  k.inputs = {seen, light, behind, behind_light, glass, need, open, mirrored, pane_mirrored};
   register_lens_open(r), register_lens_mirrors(r);
   k.params = {composite->params.at(0), view->params.at(0), view->params.at(1), view->params.at(2)};
   k.params[Steps].name = "steps";
@@ -481,7 +463,7 @@ void register_lens(Registry& r) {
   Implementation i;
   i.kind = i.id = i.group = kLens;
   i.classes = {gpu::DeviceClass::VulkanCore};
-  i.forms = {kStoredView, "", {{kSurfacesForm, kDrawnForm}, {kStoredView}, {kSurfacesForm}, {kStoredView}, {kGlassForm}, {kShutterForm}, {kLensOpenForm}, {kLensMirrorsForm, kLensMirrorsThingsForm}, {kLensMirrorsForm}, {kLensMirrorsThingsForm}}};
+  i.forms = {kStoredView, "", {{kSurfacesForm, kDrawnForm}, {kStoredView}, {kSurfacesForm}, {kStoredView}, {kGlassForm}, {kShutterForm}, {kLensOpenForm}, {kLensMirrorsForm}, {kLensMirrorsForm}}};
   auto& x = i.exec;
   const auto module = shaders::lens();
   x.modules = {module};

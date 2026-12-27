@@ -474,7 +474,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     First taken;
     Fronts taken_fronts;
     bool shaded = false;
-    // What a lens needs beside to see what the first view mirrors, and what its layer does (engine.lens.mirrors), where something in it is polished:
+    // What a lens needs beside to see how the lamps look in what the first view shows, and in its layer (engine.lens.mirrors), where something in it is polished:
     // no lobe wider than this looks as narrowly as a lens is wide.
     std::array<std::vector<std::vector<Input>>, 2> mirrors;
     const auto polished = [&](bool layer) {
@@ -558,17 +558,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       // One view of the mean over the lens and the shutter, whatever overlay lies over it when.
       std::vector<std::vector<Input>> of{{Input::of(one)}, {lights[0]}, below, {}, glass, {need}, {*opened}};
       if (behind) of[3].push_back(lights[1]);
-      std::vector<Input> apart;
       for (auto& in : mirrors) {
         of.emplace_back();
         if (in.empty()) continue;
         in.push_back({need}), in.push_back(&in == &mirrors[0] ? std::vector<Input>{lights[0]} : std::vector<Input>{});
-        const bool things = !in[4].empty();  // rays have looked for what stands about
-        const Input its = Input::of(b.add(things ? "engine.lens.mirrors.things" : "engine.lens.mirrors", {Value::of(view.hash), Value::of(s3.hash), Value::u32(first), Value::u32(steps / 2)}, std::move(in)));
-        of.back().push_back(its);
-        if (things) apart.push_back(its);
+        of.back().push_back(Input::of(b.add("engine.lens.mirrors", {Value::of(view.hash), Value::of(s3.hash), Value::u32(first), Value::u32(steps / 2)}, std::move(in))));
       }
-      of.push_back(std::move(apart));
       const NodeRef mean = b.add("engine.lens", {Value::f32s(view.background), Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)}, std::move(of));
       seen = {Input::of(mean), {}, {}, over(ov.size() / 2), {}, view_params(first), surfaces};
       comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},

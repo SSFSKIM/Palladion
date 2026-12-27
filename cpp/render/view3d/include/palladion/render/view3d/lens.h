@@ -27,19 +27,14 @@ inline constexpr char kLens[] = "engine.lens";
 /// engine.surfaces.behind.wide: from the view's surfaces and its engine.shutter.need. Its product is kOpenForm's tiles alone.
 inline constexpr char kLensOpen[] = "engine.lens.open";
 
-/// What the polished surfaces of a view mirror, apart, and where another point of the lens or another moment sees it on them
-/// (shaders/view3d/lens_mirrors.slang). Ports and parameters as engine.shutter.glass, of which it reads those of the opaque surfaces:
-/// for a transparent layer its nearest surfaces, engine.surfaces.front.wide's, stand there; and the view's engine.shutter.need last.
-/// `.things` is for a view whose surfaces mirror things (kMirrorForm), which stand somewhere: such light is looked up by its own matrix, and
-/// the first three of these are there. Of lamps and skies alone the light is told as it changes over the lens, at its surface.
-///   light  what is mirrored of the lamps and the sky, a part of the view's light; and how far it goes from its surface at most, px
-///   place  eight halves: where a point o of the lens sees it, from here, M o, by columns; and its way from here to where it is
-///          when the shutter opens, and when it closes
-///   whose  0 where nothing is apart; else its draw, one more, and 16 bits down its normal
-///   tiles  a word for each tile of 16 px: 0 where nothing in it is polished so; there the textures of the light have nothing to be read
+/// How what the polished surfaces of a view mirror of the lamps and of the sky changes over the lens and over the shutter
+/// (shaders/view3d/lens_mirrors.slang): it is told where it is seen, at its surface. Ports and parameters as engine.shutter.glass, of which it reads
+/// those of the opaque surfaces: for a transparent layer its nearest surfaces, engine.surfaces.front.wide's, stand there; and the view's
+/// engine.shutter.need last. What is seen of things in a mirror is not in it: that is as sharp as the mirror, and stays with it.
+///   tint, turn, turn 2, when  that light from the middle of the lens; how much brighter it is from each of lens_points, and when the shutter opens and closes
+///   tiles  a word for each tile of 16 px: 0 where nothing in it is polished so; there the textures have nothing to be read
 inline constexpr char kLensMirrors[] = "engine.lens.mirrors", kLensMirrorsForm[] = "lens_mirrors.v1";
-inline constexpr char kLensMirrorsThings[] = "engine.lens.mirrors.things", kLensMirrorsThingsForm[] = "lens_mirrors.things.v1";
-enum LensMirrorsComponent : std::uint32_t { MirrorsTint, MirrorsTurn0, MirrorsTurn1, MirrorsWhen, MirrorsTiles, MirrorsLight, MirrorsPlace, MirrorsWhose };
+enum LensMirrorsComponent : std::uint32_t { MirrorsTint, MirrorsTurn0, MirrorsTurn1, MirrorsWhen, MirrorsTiles };
 /// The points of the lens, right and down of a unit disc, about which the first, the second and so on of every pixel's places lie.
 std::array<std::array<float, 2>, 8> lens_points();
 

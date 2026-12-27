@@ -25,23 +25,22 @@ using enum gpu::Access;
 
 // engine.shutter.glass's ports, with the view's engine.shutter.need in the place of its light; and the view's light, or nothing for a layer.
 constexpr U kNeed = lit_step::Materials, kSeen = kNeed + 1;
-bool of_things(const auto& node) { return !node.inputs[lit_step::Mirrored].empty(); }
 enum Slot : U { Values = id_step::kSlots, Poses_, Left, kSlots };
-// Where what is mirrored of things is looked up too every pixel is asked by itself; else of 2 x 2 one, and of the others those that differ.
-enum Pass : U { Addresses, All, ClearLeft = 1, Lead, Spread, Rest };
+// Of 2 x 2 pixels one, and of the others those that differ.
+enum Pass : U { Addresses, ClearLeft, Lead, Spread, Rest };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 constexpr Address kLeftHead = 16;
 struct MirrorFrame {  // lens_mirrors.slang's
   SurfaceCamera then[2];
   float depths[3][2];
   float kr, focus, radius;
-  U things = 0, asked = 0, seen = 0;
+  U asked = 0, seen = 0, pad = 0;
   float points[8][2];
 };
 struct Push {
   Address shaded = 0, frame = 0, posed = 0, ways = 0, left = 0, tiles = 0;
   U size[2];
-  Address light = 0, place = 0, tint = 0, turn0 = 0, turn1 = 0, when = 0, whose = 0, seen = 0, things = 0;
+  Address tint = 0, turn0 = 0, turn1 = 0, when = 0, seen = 0;
 };
 static_assert(sizeof(Push) == shaders::push::lens_mirrors::g::size);
 
@@ -62,14 +61,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   lit_step::uses(mirrors, nodes.front());
   for (const SlotRef& s : {SlotRef::own(Values), SlotRef::own(Poses_), SlotRef::input(kNeed, 0, ViewLists)}) mirrors.uses.push_back({s, Read, cs});
   const auto textures = [&](PassTemplate& p, gpu::Access access) { for (U k : {MirrorsTint, MirrorsTurn0, MirrorsTurn1, MirrorsWhen}) p.uses.push_back({out(k), access, cs}); };
-  if (of_things(nodes.front())) {
-    mirrors.uses.push_back({SlotRef::input(lit_step::Mirrored, 0, MirrorNear), Read, cs});
-    textures(mirrors, Write), mirrors.uses.push_back({out(MirrorsTiles), Write, cs});
-    for (U k : {MirrorsLight, MirrorsPlace, MirrorsWhose}) mirrors.uses.push_back({out(k), Write, cs});
-    mirrors.cost = Cost{Cost::Fs::fs(8'000'000'000ull), {}, {{"pixels", Cost::Fs::fs(100'000)}}, 1};
-    f.passes = {std::move(addresses), std::move(mirrors)};
-    return f;
-  }
   PassTemplate lead = mirrors, spread = mirrors, rest = mirrors;
   lead.name = "lens.mirrors.lead", spread.name = "lens.mirrors.spread", rest.name = "lens.mirrors.rest";
   textures(lead, Write), textures(spread, ReadWrite), textures(rest, ReadWrite);
@@ -122,7 +113,7 @@ void upload(const CpuContext& c) {
   std::ranges::copy(raster_depth(middle), m.depths[0]);
   const Discs lens = *discs_of(middle, f.height);
   m.kr = float(lens.kr), m.focus = float(lens.focus), m.radius = middle.aperture / 2;
-  m.things = of_things(*c.nodes.front()), m.seen = !c.nodes.front()->inputs[kSeen].empty();
+  m.seen = !c.nodes.front()->inputs[kSeen].empty();
   const auto points = lens_points();
   for (U k = 0; k < 8; ++k) m.points[k][0] = points[k][0], m.points[k][1] = points[k][1];
   double widest = 0;  // the triangle that takes in most of the lens
@@ -138,9 +129,8 @@ void upload(const CpuContext& c) {
 }
 
 void record(RecordContext& c) {
-  const bool things = of_things(*c.nodes.front());
   if (c.template_index == Addresses) return id_step::record_addresses(c, c.pipelines[0], true);
-  if (!things && c.template_index == ClearLeft) {
+  if (c.template_index == ClearLeft) {
     c.list.fill(c.pass, 0, kLeftHead, 0);
     return;
   }
@@ -151,16 +141,10 @@ void record(RecordContext& c) {
   p.shaded = by.address(SlotRef::own(id_step::kAddresses)) + lit_step::head_words(*c.nodes.front()) * sizeof(Address);
   p.frame = by.address(SlotRef::own(Values)), p.posed = by.address(SlotRef::own(Poses_));
   p.ways = by.address(SlotRef::input(kNeed, 0, ViewLists)) + kAllThings * Address(tiles(c.width)) * tiles(c.height);
-  if (things) p.light = by.handle(out(MirrorsLight)), p.place = by.handle(out(MirrorsPlace)), p.whose = by.handle(out(MirrorsWhose)), p.things = by.handle(SlotRef::input(lit_step::Mirrored, 0, MirrorNear));
   p.tint = by.handle(out(MirrorsTint)), p.turn0 = by.handle(out(MirrorsTurn0)), p.turn1 = by.handle(out(MirrorsTurn1)), p.when = by.handle(out(MirrorsWhen));
   p.size[0] = c.width, p.size[1] = c.height, p.tiles = by.if_named(out(MirrorsTiles));
-  if (things) {
-    e->dispatch(images_step::of_frame(c, !data_of(c.frame).view->view3d.images.empty())[1], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
-    e->end();
-    return;
-  }
   const U pass = c.template_index;
-  auto* const run = images_step::of_frame(c, !data_of(c.frame).view->view3d.images.empty())[pass];
+  auto* const run = images_step::of_frame(c, !data_of(c.frame).view->view3d.images.empty())[pass - 1];  // clearing has none
   if (pass == Spread && !c.nodes.front()->inputs[kSeen].empty()) p.seen = by.handle(SlotRef::input(kSeen, 0, S));
   if (pass != Lead) p.left = by.address(SlotRef::own(Left));
   const U side = pass == Lead ? 16 : 8;
@@ -182,38 +166,29 @@ void register_lens_mirrors(Registry& r) {
   };
   const Component words{"tiles", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 4};
   std::vector<Component> parts{texture("tint", gpu::Format::RGBA16Float), texture("turn", gpu::Format::RGBA16Float), texture("turn 2", gpu::Format::RGBA16Float), texture("when", gpu::Format::RG16Float), words};
-  require(r.add_form({kLensMirrorsForm, parts, "", false}, &error));
-  parts.push_back(texture("light", gpu::Format::RGBA16Float)), parts.push_back(texture("place", gpu::Format::RGBA32Uint)), parts.push_back(texture("whose", gpu::Format::R32Uint));
-  require(r.add_form({kLensMirrorsThingsForm, std::move(parts), "", false}, &error));
-  for (const bool things : {false, true}) {
-    const std::string id = things ? kLensMirrorsThings : kLensMirrors;
-    NodeKind k = glass;
-    k.id = id;
-    k.inputs.push_back(k.inputs.at(kNeed));  // the light
-    k.inputs.at(kNeed).name = "need";
-    k.inputs.at(kSeen).list = true;  // none for what lies in the layer
-    k.output = as_port(lit_step::Seen);
-    require(r.add_kind(std::move(k), &error));
-    Implementation i;
-    i.kind = i.id = i.group = id;
-    i.classes = {gpu::DeviceClass::VulkanCore};
-    i.forms = {things ? kLensMirrorsThingsForm : kLensMirrorsForm, "", {surface_forms(), {kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
-                                     {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kShutterForm}, {kStoredView}}};
-    auto& x = i.exec;
-    const auto module = shaders::lens_mirrors();
-    x.modules = {shaders::addresses(), module};
-    x.pipelines = {id_step::addresses_pipeline(), gpu::ComputePipelineDesc{module, "csMirrors", "lens.mirrors"}, gpu::ComputePipelineDesc{module, "csLead", "lens.mirrors.lead"},
-                   gpu::ComputePipelineDesc{module, "csSpread", "lens.mirrors.spread"}, gpu::ComputePipelineDesc{module, "csRest", "lens.mirrors.rest"}};
-    const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{module, shaders::lens_mirrors_images()}};
-    images_step::with_images(x, pairs);
-    x.plan = plan, x.sizes = sizes, x.cpu = upload, x.record = record;
-    x.outputs = [things](const SizeContext& c) {
-      std::vector<Address> bytes{0, 0, 0, 0, Address(tiles(c.width)) * tiles(c.height) * 4};
-      if (things) bytes.resize(MirrorsWhose + 1, 0);
-      return std::vector<std::vector<Address>>{std::move(bytes)};
-    };
-    require(r.add_implementation(std::move(i), &error));
-    require(r.prefer(id, gpu::DeviceClass::VulkanCore, {id}, &error));
-  }
+  require(r.add_form({kLensMirrorsForm, std::move(parts), "", false}, &error));
+  NodeKind k = glass;
+  k.id = kLensMirrors;
+  k.inputs.push_back(k.inputs.at(kNeed));  // the light
+  k.inputs.at(kNeed).name = "need";
+  k.inputs.at(kSeen).list = true;  // none for what lies in the layer
+  k.output = as_port(lit_step::Seen);
+  require(r.add_kind(std::move(k), &error));
+  Implementation i;
+  i.kind = i.id = i.group = kLensMirrors;
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {kLensMirrorsForm, "", {surface_forms(), {kSurfacesForm, kDrawnForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kMirrorForm},
+                                    {kSurfacesForm}, {kLampSharesForm, kManySharesForm}, {kAroundForm, kKnottedForm}, {kShutterForm}, {kStoredView}}};
+  auto& x = i.exec;
+  const auto module = shaders::lens_mirrors();
+  x.modules = {shaders::addresses(), module};
+  x.pipelines = {id_step::addresses_pipeline(), gpu::ComputePipelineDesc{module, "csLead", "lens.mirrors.lead"},
+                 gpu::ComputePipelineDesc{module, "csSpread", "lens.mirrors.spread"}, gpu::ComputePipelineDesc{module, "csRest", "lens.mirrors.rest"}};
+  const std::array<std::shared_ptr<const gpu::ShaderModule>, 2> pairs[] = {{module, shaders::lens_mirrors_images()}};
+  images_step::with_images(x, pairs);
+  x.plan = plan, x.sizes = sizes, x.cpu = upload, x.record = record;
+  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<Address>>{{0, 0, 0, 0, Address(tiles(c.width)) * tiles(c.height) * 4}}; };
+  require(r.add_implementation(std::move(i), &error));
+  require(r.prefer(kLensMirrors, gpu::DeviceClass::VulkanCore, {kLensMirrors}, &error));
 }
 }  // namespace palladion::render::view3d
