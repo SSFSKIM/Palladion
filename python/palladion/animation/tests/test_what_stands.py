@@ -538,18 +538,139 @@ def test_random_histories_that_go_by_values(seed, tmp_path, pld_ir):
         _asked(tmp_path, pld_ir, _valued(seed), k)
 
 
-@pytest.mark.parametrize("how", ["play", "line"])
-@pytest.mark.parametrize("edit, fills, widths", [(lambda x: x.fade(.5), (.15, .3, .45), (2, 4, 6)),
-                                                 (lambda x: x.scale(2, scale_stroke=True), (.3, .6, .9), (4, 8, 12))])
-def test_a_paint_that_goes_by_the_one_before_goes_by_each_ones_own(edit, fills, widths, how, release, tmp_path, pld_ir):
-    s, a = Film(), P.Square(.8, fill_opacity=.4)
-    s.scene.add(a)
+@pytest.mark.parametrize("how", ["play", "line", "with another"])
+@pytest.mark.parametrize("edit, fills, widths, colours", [
+    (lambda x: x.fade(.5), (.15, .3, .45), (2, 4, 6), (P.WHITE,) * 3),
+    (lambda x: x.scale(2, scale_stroke=True), (.3, .6, .9), (8, 8, 8), (P.WHITE,) * 3),  # by the width of the whole, a group's
+    (lambda x: x.set_color_by_gradient(P.RED, P.WHITE, P.BLUE), (.3, .6, .9), (2, 4, 6), (P.RED, P.WHITE, P.BLUE))])
+def test_an_edit_paints_what_a_change_drew_as_the_parts_of_a_group(edit, fills, widths, colours, how, release, tmp_path, pld_ir):
+    s, a, other = Film(), P.Square(.8, fill_opacity=.4), P.Square(.8).shift(2 * P.UP)
+    s.scene.add(a, other)
     s.to(a, P.VGroup(*(P.Square(.8, fill_opacity=.3 * k, stroke_width=2 * k).shift(1.5 * k * RIGHT) for k in (1, 2, 3))))
     if how == "play":
         s.play(edit(a.animate))
-    else:
+    elif how == "line":
         edit(a)
         s.rest()
+    else:
+        s.play(P.LaggedStart(other.animate.shift(RIGHT), edit(a.animate), lag_ratio=.5))
+    s.scene.remove(other)
     s.scene.wait(.2)
     looks = _looks(_run(s.scene, tmp_path, pld_ir), s.at + 1)
     np.testing.assert_allclose([(x[3], x[8]) for x in looks], [*zip(fills, widths)], atol=2e-3)
+    np.testing.assert_allclose([x[4:7] for x in looks], [P.ManimColor(c).to_rgb() for c in colours], atol=2e-3)
+
+
+
+PAINTS = [lambda x: x.fade(.5), lambda x: x.fade_to(P.WHITE, .5), lambda x: x.scale(1.2, scale_stroke=True), lambda x: x.set_opacity(.4),
+          lambda x: x.set_fill(P.TEAL), lambda x: x.set_color_by_gradient(P.RED, P.BLUE, P.GREEN), lambda x: x.set_stroke(P.PINK, width=6),
+          lambda x: x.shift(RIGHT)]
+
+
+def _painted(seed: int):
+    """A history in which what the changes make is painted, by what it had and by new paint, after them and beside them."""
+    def make(s):
+        r = random.Random(seed)
+
+        def leaf():
+            shape, paint = r.choice([P.Square, P.Circle]), r.choice([P.RED, P.GREEN, P.BLUE, P.YELLOW])
+            x = shape(fill_color=paint, fill_opacity=r.choice([.3, .6, 1]), stroke_color=r.choice([paint, P.WHITE]), stroke_width=r.choice([2, 4, 8]))
+            return x.scale(r.uniform(.3, .6)).shift((r.uniform(-2, 2), r.uniform(-1.5, 1.5), 0))
+
+        def thing():
+            return leaf() if r.random() < .3 else P.VGroup(*(leaf() if r.random() < .7 else P.VGroup(leaf(), leaf()) for _ in range(r.randint(1, 3))))
+
+        a = thing()
+        s.scene.add(P.Layer(a) if r.random() < .2 else a)
+
+        def one():
+            return a[r.randrange(len(a))] if a.node is None and r.random() < .3 else a
+
+        for _ in range(r.randint(1, 3)):
+            x = one()
+            s.to(x, thing(), *([r.choice(PAINTS)(x.animate)] if r.random() < .3 else ()))
+            for _ in range(r.randint(0, 2)):
+                if r.random() < .5:
+                    s.play(r.choice(PAINTS)(one().animate))
+                else:
+                    r.choice(PAINTS)(one())
+                    s.rest()
+        return (a, *a) if a.node is None else (a,)
+
+    return make
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_random_histories_of_paint(seed, tmp_path, pld_ir):
+    try:
+        n = len(_painted(seed)(Film()))
+    except REFUSED:
+        pytest.skip("a line of it is refused by name")
+    for k in range(min(n, 3)):
+        _asked(tmp_path, pld_ir, _painted(seed), k)
+
+
+BESIDE = [*PAINTS, lambda x: x.stretch(1.5, 0), lambda x: x.scale(.7).fade(.3), lambda x: x.rotate(.7), lambda x: x.shift(UP).set_color_by_gradient(P.RED, P.BLUE),
+          lambda x: x.scale(1.3).stretch(.6, 1).scale(1.5, scale_stroke=True)]
+
+
+def _accompanied(seed: int):
+    """Changes of shape that something else of the same object, or of a part of it, plays beside."""
+    def make(s):
+        r = random.Random(seed)
+
+        def leaf():
+            shape, paint = r.choice([P.Square, P.Circle]), r.choice([P.RED, P.GREEN, P.BLUE, P.YELLOW])
+            x = shape(fill_color=paint, fill_opacity=r.choice([.3, .6, 1]), stroke_color=r.choice([paint, P.WHITE]),
+                      stroke_width=r.choice([2, 4, 8]), stroke_opacity=r.choice([1, .5]))
+            return x.scale(r.uniform(.3, .6)).shift((r.uniform(-2, 2), r.uniform(-1.5, 1.5), 0))
+
+        def thing():
+            return leaf() if r.random() < .3 else P.VGroup(*(leaf() if r.random() < .7 else P.VGroup(leaf(), leaf()) for _ in range(r.randint(1, 3))))
+
+        a = thing()
+        s.scene.add(P.Layer(a).set_opacity(.5) if r.random() < .2 else a)
+        for _ in range(r.randint(1, 2)):
+            b, over, lag = thing(), r.random() < .3, r.choice([0, 0, .4])
+            x = b if over else a
+            if x.node is None and r.random() < .3:
+                x = x[r.randrange(len(x))]
+            its = [(P.ReplacementTransform if over else P.Transform)(a, b, lag_ratio=lag), r.choice(BESIDE)(x.animate)]
+            s.play(*(its[::-1] if r.random() < .5 else its))
+            a = b if over else a
+            s.rest()
+        return (a, *a) if a.node is None else (a,)
+
+    return make
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_random_changes_that_something_plays_beside(seed, tmp_path, pld_ir):
+    try:
+        n = len(_accompanied(seed)(Film()))
+    except REFUSED:
+        pytest.skip("a line of it is refused by name")
+    for k in range(min(n, 3)):
+        _asked(tmp_path, pld_ir, _accompanied(seed), k)
+
+
+@pytest.mark.parametrize("over", [False, True])
+@pytest.mark.parametrize("layer", [False, True])
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_parts_that_go_one_after_the_other_go_so_while_the_whole_turns(n, layer, over, tmp_path, pld_ir):
+    """Each goes its own way in its own time, as without the turn; where all have come, the whole stands turned about its middle."""
+    def film(edit):
+        s, a, b = Film(), P.VGroup(*(sq().shift(k * RIGHT) for k in range(n))), P.VGroup(*(sq().shift((3 + k, 1, 0)) for k in range(4 - n)))
+        s.scene.add(P.Layer(a) if layer else a)
+        s.scene.play((P.ReplacementTransform if over else P.Transform)(a, b, lag_ratio=.5), *([edit(b if over else a)] if edit else []), run_time=1)
+        s.scene.wait(.2)
+        ev = _run(s.scene, tmp_path, pld_ir)
+        return [np.array([(p[:, :2].min(0) + p[:, :2].max(0)) / 2 for _, p, _ in ink(ev, f)]) for f in (1, 3, 5, 7, 11)]
+
+    as_ever = film(None)
+    for was, now in zip(as_ever, film(lambda x: x.animate.scale(1 + 1e-7)), strict=True):
+        np.testing.assert_allclose(now, was, atol=1e-4)
+    end, turned = as_ever[-1], film(lambda x: P.Rotate(x, 1.))[-1]
+    middle = (end.min(0) + end.max(0)) / 2
+    c, s = np.cos(1.), np.sin(1.)
+    np.testing.assert_allclose(turned, (end - middle) @ np.array([[c, s], [-s, c]]) + middle, atol=1e-4)

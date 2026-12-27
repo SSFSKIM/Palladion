@@ -239,18 +239,13 @@ def test_a_change_in_a_layer_with_a_time_of_its_own_leaves_it_unread() -> None:
             x.get_center()
 
 
-def test_a_paint_that_goes_by_the_one_before_leaves_it_unread_beside_a_change() -> None:
-    for edit, known in ((lambda a: a.animate.scale(2, scale_stroke=True), False), (lambda a: a.animate.fade(.5), False),
-                        (lambda a: a.animate.fade_to(P.GREEN, .5), False), (lambda a: a.animate.scale(2), True),
-                        (lambda a: a.animate.set_color(P.GREEN), True)):
+def test_a_paint_that_goes_by_the_one_before_goes_by_the_targets_beside_a_change() -> None:
+    for edit, width in ((lambda a: a.animate.scale(2, scale_stroke=True), 20), (lambda a: a.animate.fade(.5), 10), (lambda a: a.animate.fade_to(P.GREEN, .5), 10),
+                        (lambda a: a.animate.scale(2), 10), (lambda a: a.animate.set_color(P.GREEN), 10)):
         s = P.Scene(fps=10)
         s.add(a := P.Square(stroke_width=2))
         s.play(P.Transform(a, P.Circle(stroke_width=10)), edit(a))
-        if known:
-            assert a.get_stroke_width() == 10
-        else:
-            with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN"):
-                a.get_stroke_width()
+        assert a.get_stroke_width() == width
 
 
 def test_a_part_that_became_nothing_is_not_known_until_a_change_takes_it_up_again(tmp_path, pld_ir) -> None:

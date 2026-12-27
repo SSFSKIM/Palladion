@@ -526,7 +526,7 @@ def test_a_change_that_begins_in_a_pose_of_the_moment_is_refused(film, over) -> 
 
 
 @pytest.mark.parametrize("also", (lambda h: P.Rotate(h, P.PI / 2), lambda h: h.animate.scale(2)), ids=("turn", "size"))
-def test_parts_that_go_one_after_the_other_beside_a_turn_are_refused_and_one_part_is_right(film, also) -> None:
+def test_parts_that_go_one_after_the_other_come_to_where_the_line_reads_them_beside_a_turn(film, also) -> None:
     s, a = P.Scene(fps=10), sq(0., s=.5)
     s.play(P.Transform(a, sq(0., 2., s=.5), lag_ratio=.4), also(a))
     assert np.allclose(a.get_center(), [0, 2, 0])
@@ -535,6 +535,14 @@ def test_parts_that_go_one_after_the_other_beside_a_turn_are_refused_and_one_par
     assert np.allclose([x0 + x1, y0 + y1], [0, 4], atol=1e-6)
 
     s, h = P.Scene(fps=10), P.VGroup(sq(0.), sq(1.))
+    s.play(P.Transform(h, P.VGroup(sq(0., 2.), sq(1., 2.)), lag_ratio=.4), also(h))
+    assert np.allclose(h.get_center(), [.5, 2, 0])
+    ev = film(s)
+    its = np.array(boxes(ev, last(ev), h))
+    assert np.allclose([its[:, 0].min() + its[:, 2].max(), its[:, 1].min() + its[:, 3].max()], [1, 4], atol=1e-6)
+
+    s, h, v = P.Scene(fps=10), P.VGroup(sq(0.), sq(1.)), P.ValueTracker(0.)
+    h[0].always.set_x(v.value)
     s.play(P.Transform(h, P.VGroup(sq(0., 2.), sq(1., 2.)), lag_ratio=.4), also(h))
     with pytest.raises((DiagnosticError, SceneInvalid), match="Leave out lag_ratio"):
         s.to_wire()

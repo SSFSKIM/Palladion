@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import bisect
 import contextlib
-import copy
 import heapq
 import math
 import weakref
@@ -430,7 +429,7 @@ def _paints_only(item) -> bool:
         not any(v._ops or v._values for v in item._views.views.values())
 
 
-_PAINTS = frozenset({"set_color", "set_fill", "set_stroke", "set_opacity"})
+_PAINTS = frozenset({"set_color", "set_fill", "set_stroke", "set_opacity", "fade", "fade_to", "set_color_by_gradient"})
 
 
 def _only_shifts(item) -> bool:
@@ -441,9 +440,9 @@ def _only_shifts(item) -> bool:
 
 
 def _goes_along(leaf, subject) -> bool:
-    """Whether an edit does to what a change of `subject`'s shape makes of it what it would do to `subject`: it gives a paint
-    that goes by none before, shifts, or, of `subject` itself, sizes and turns about its middle. What goes to a place or about a point of the
-    scene does not: the way to the target's place is added to that."""
+    """Whether an edit does to what a change of `subject`'s shape makes of it what it would do to `subject`: it paints, shifts, or, of
+    `subject` itself, sizes and turns about its middle. What goes to a place or about a point of the scene does not: the way to the
+    target's place is added to that."""
     from palladion.animation.rotation import Rotate
     from palladion.mobject.animate import AnimationBuilder
 
@@ -457,7 +456,7 @@ def _goes_along(leaf, subject) -> bool:
     if (_paints_only(item) or _only_shifts(item)) and all(name in _PAINTS or name == "shift" for name, _, _ in item._calls):
         return True
     return item.mobject is subject and all(
-        name == "shift" or name in _PAINTS or name in ("scale", "rotate", "turn_to") and not kw.keys() & {"about_point", "about_edge", "scale_stroke"}
+        name == "shift" or name in _PAINTS or name in ("scale", "stretch", "rotate", "turn_to") and not kw.keys() & {"about_point", "about_edge"}
         for name, _, kw in item._calls)
 
 
@@ -1413,6 +1412,7 @@ class ScriptState:
                 continue
             with settling_reads():
                 leaf.item, was = _bound(leaf.item, views), leaf.item
+            vars(leaf.item)["_acts_on"] = was, [(h, views[id(h)]) for h in was.mobjects if id(h) in views]
             for h in (h for h in was.mobjects if id(h) in views):
                 real = {id(self.memo[id(x)]): x for x in reversed(self._its(h)) if _is_handle(self.memo.get(id(x)))}
                 self._drawings.update((id(x), real.get(id(x), h)) for x in reachable([views.get(id(h), h)]))
@@ -1739,8 +1739,6 @@ class ScriptState:
     def standing(self, h):
         """A copy of `h` as what has been carried out leaves it, to be measured; None where that is not known
         (what its updaters move is `moved_by`'s to say)."""
-        from palladion.mobject.membership import reachable
-
         family = self._its(h)
         if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(counted(h, family))):
             return None
@@ -2623,8 +2621,6 @@ class ScriptState:
     def _left(self, h) -> str:
         """The earlier play that left `h` (a member, or an owner above it) not known, its
         animation and line; "" where none did (an updater moves it)."""
-        from palladion.mobject.membership import reachable
-
         try:
             family = without_along(h, self._its(h))
         except ValueError:
@@ -2636,8 +2632,6 @@ class ScriptState:
 
     def _marked(self, h, *, whole, operand=False) -> bool:
         """Whole-pose readers need every field. A cut checks its own inputs."""
-        from palladion.mobject.membership import reachable
-
         try:
             family = without_along(h, self._its(h))
         except ValueError:
