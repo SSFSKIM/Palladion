@@ -142,6 +142,22 @@ Vec slanted(double degrees, double turn = 0.3) {
 }
 const Paper kGloss{{0.8, 0.5, 0.2}, 0.0, 0.45}, kMetal{{0.9, 0.6, 0.3}, 1.0, 0.4}, kMixed{{0.6, 0.6, 0.7}, 0.5, 0.7};
 
+// The page for the 53rd, one place alone, by numbers that C9 worked out by hand.
+TEST(ExactScene, WhatAnEvenSurfaceGetsOfWhatIsSentOn) {
+  Fill fill;
+  fill.rule = Fill::Rule::Of53;
+  const auto gets = [&](double slope, double open) {
+    Fill::Sent sent{};
+    for (auto& c : sent) c = {0.5, 0, 0, slope, 0.3};
+    return fill.even(&sent, open, Vec{0, 0, 0.6}, Vec{0, 0, 1}, Vec{0.6, 0.6, 0.6}).x;
+  };
+  EXPECT_NEAR(gets(0.1, 0.5), 0.48767, 1e-5);
+  EXPECT_NEAR(gets(0.1, 0.2), 0.20563, 1e-5);
+  EXPECT_EQ(gets(-0.5, 0.5), 0);
+  fill.rule = Fill::Rule::Of52;
+  EXPECT_NEAR(gets(0.1, 0.5), 0.48767, 1e-5);
+}
+
 TEST(ExactScene, TheTreeMeetsWhatEveryTriangleMeets) {
   std::mt19937_64 r(5);
   std::uniform_real_distribution<double> u(-1, 1);

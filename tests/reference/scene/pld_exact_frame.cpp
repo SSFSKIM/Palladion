@@ -74,6 +74,7 @@ const char* kUsage =
     "  --surface KIND        matte: every surface is base / pi alone; mirror: D V alone, F = 1\n"
     "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look, in its primaries\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
+    "  --fill-rule N         what even surfaces get of the light that is sent on, by the page for the 52nd or for the 53rd (52)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
@@ -303,6 +304,11 @@ int run(int argc, char** argv) {
       if (of != "page" && of != "all") throw std::invalid_argument("--light takes page or all");
       choices.all_light = of == "all";
     } else if (a == "--fill-whole") choices.fill_whole = true;
+    else if (a == "--fill-rule") {
+      const std::string of = next();
+      if (of != "52" && of != "53") throw std::invalid_argument("--fill-rule takes 52 or 53");
+      choices.fill_rule = of == "52" ? scene::Fill::Rule::Of52 : scene::Fill::Rule::Of53;
+    }
     else if (a == "--places") ask.places = scene::sample_places(std::stoi(next()));
     else if (a == "--motion") motion = std::stoi(next());
     else if (a == "--card-paths") choices.card_paths = true;
@@ -814,7 +820,7 @@ int run(int argc, char** argv) {
     if (!flat && ask.look_at == scene::LookAt::Place) j.kv("shown_before_light", "keeps its part");  // root I4 with F and V, of 2026-12-25
     j.kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
     if (choices.all_light) j.kv("stated_fills_left_out", reading.stated_fills.size()).kv("color_past_range", "matte");
-    else if (!all.stages.empty()) j.kv("fill_rule", "measured 52").kv("fill_reach", all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("sent_light_places", all.stages[0]->world().fill.places.size()).kv("color_past_range", "matte");
+    else if (!all.stages.empty()) j.kv("fill_rule", choices.fill_rule == scene::Fill::Rule::Of52 ? "measured 52" : "measured 53").kv("fill_reach", all.stages[0]->world().fill.reach).kv("fill_whole", choices.fill_whole).kv("sent_light_places", all.stages[0]->world().fill.places.size()).kv("color_past_range", "matte");
     std::set<std::uint32_t> past_range;  // the surfaces whose stated colour, or a corner's, is so at an instant; palettes are not looked into
     for (const auto& stage : all.stages)
       for (const scene::Body& b : stage->world().bodies) {
