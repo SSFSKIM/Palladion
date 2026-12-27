@@ -1566,8 +1566,13 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         apart(ow, s);
         cover += w * ow.w * lightLuminance(s);
         if (lined() && !whole) {  // when that is here
-            const float2 when = saturate((column - low + float2(-0.5, 0.5)) * over);
-            linesBehind += w * max(lightLuminance(ow.xyz) + lightLuminance(s), 0.0) * (back ? inQuarters(1.0 - when.y, 1.0 - when.x) : inQuarters(when.x, when.y));
+            float4 parts;
+            float before = integral(low - column);
+            [ForceUnroll] for (uint q = 0; q < 4u; ++q) {
+                const float then = integral(low - column + 0.25 * float(q + 1u) * (high - low));
+                parts[q] = (then - before) * over, before = then;
+            }
+            linesBehind += max(lightLuminance(ow.xyz) + lightLuminance(s), 0.0) * (back ? parts.wzyx : parts);
         }
         held += w;
         if ((k - first) % few != few - 1 && k != last) continue;

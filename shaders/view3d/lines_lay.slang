@@ -255,17 +255,22 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             if (least > r + 0.75 || far < -r - 0.75) continue;
             dm = 0.5 * (least + far), goes = far - least;
         }
-        float4 parts = quarters(flags, square_, d0, v, bend, t0, t1, w);
+        const bool shared = t0 > is.x || t1 < is.y;
+        float4 parts = quarters(flags, square_, d0, v, bend, t0, t1, w) * scale, all_ = parts;
+        if (shared) all_ = quarters(flags, square_, d0, v, bend, is.x, is.y, w) * scale;
+        if (wide > 0.0) {
+            const float2 n = normalize(opens.xy + shuts.xy);
+            parts = lerp(parts, roundEnd(n, d0, v, bend, inFirst, goesIn, t0, t1, r) * thin, wide);
+            all_ = shared ? lerp(all_, roundEnd(n, d0, v, bend, inFirst, goesIn, is.x, is.y, r) * thin, wide) : parts;
+        }
         // Its line's other pieces pass there before it and after it. Over one another they leave what the line as a whole leaves, of which this piece has its
         // share.
         float line = 0.0;  // how much its line covers there with all of them
-        if (t0 > is.x || t1 < is.y) {
-            const float4 all_ = min(quarters(flags, square_, d0, v, bend, is.x, is.y, w) * scale, 0.98), part = parts * scale;
-            if ((flags & QUICK_HIDES) != 0u) parts = select(all_ > part, (1.0 - pow(1.0 - all_, part / max(all_, 1e-6))) / scale, parts);
+        if (shared) {
+            all_ = min(all_, 0.98);
+            if ((flags & QUICK_HIDES) != 0u) parts = select(all_ > parts, 1.0 - pow(1.0 - all_, parts / max(all_, 1e-6)), parts);
             line = dot(all_, float4(0.25));
         }
-        parts *= scale;
-        if (wide > 0.0) parts = lerp(parts, roundEnd(normalize(opens.xy + shuts.xy), d0, v, bend, inFirst, goesIn, t0, t1, r) * thin, wide);
         const float c = dot(parts, float4(0.25));
         if (c <= 0.0) continue;
         // How much of the pixel it touches in the shutter, and how much longer than the mean of the places that it touches those see it that see it longest.
