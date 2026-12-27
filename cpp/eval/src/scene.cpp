@@ -554,6 +554,9 @@ bool Preparer::run() {
     e_.shines = may_shine(*comp_), e_.above_white = e_.shines || may_pass_white(*comp_), e_.grain = may_have_grain(*comp_);
   }
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
+  e_.seen_by_several = comp_->laid_for() != nullptr;
+  for (std::uint32_t i = 0; comp_->nodes() && !e_.seen_by_several && i < comp_->nodes()->size(); ++i)
+    if (const S::Footage* f = comp_->nodes()->Get(i)->kind_as_Footage()) e_.seen_by_several = f->view() && !f->view()->shot();
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
   // 2160 lines; Manim's 8-unit frame where none is set), carried into each curve's

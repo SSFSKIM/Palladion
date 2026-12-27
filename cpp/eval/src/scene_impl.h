@@ -1424,6 +1424,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> roots;
   std::vector<TrackEval> tracks;
   std::int32_t camera = -1;  // the scene's Camera node (scene_camera)
+  bool seen_by_several = false;  // a view shows it through another camera, or it is such a view's scene: all count from few places (counted_from)
   std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
   std::uint32_t background_of = kWorldFrame;  // Composition.background_of: the node whose FillColor it is, or none

@@ -52,9 +52,13 @@ inline double least_scale(const Mat4& camera) {
 /// camera goes through one cell, what stands has the same numbers in every frame, and so has what is made of them, the
 /// structure that rays go through first of all. A place is off by at most 1 / 250 of a pixel of 1080 rows there, and by less
 /// the farther it is. The camera's own place where its picture has no size.
-inline std::array<double, 3> counted_from(const Mat4& camera, double nearest) {
+///
+/// `several`: other cameras see the same things in the same frame (SceneEvaluator::Impl::seen_by_several). Then the cells are
+/// 16 times as large, so that all the cameras in a room count from one place, and one structure for rays serves them all. What
+/// stands right before the lens is off by at most 1 / 16 of a pixel, and what is ten times as far by 1 / 160.
+inline std::array<double, 3> counted_from(const Mat4& camera, double nearest, bool several = false) {
   std::array<double, 3> out{camera[12], camera[13], camera[14]};
-  const double most = 64 * nearest * least_scale(camera);
+  const double most = (several ? 1024 : 64) * nearest * least_scale(camera);
   if (!(most > 0) || !std::isfinite(most)) return out;
   int over = 0;
   std::frexp(most, &over);
