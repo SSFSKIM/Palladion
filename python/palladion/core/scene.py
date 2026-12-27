@@ -530,6 +530,11 @@ class Scene:
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "light", "film_light", "clean", "fill_light", "default_camera", "_compiling", "_saved", "_broken",
               "shutter_angle")  # what the last write found, for the run that asked for it
 
+    @property
+    def is_compiling(self) -> bool:
+        """Whether a `compiling()` block is open: its package is being written, and no line of the script runs."""
+        return self._compiling
+
     @contextlib.contextmanager
     def compiling(self, also=(), *, last: bool = False):
         """A transaction over the scene: when the block raises, the scene and every node

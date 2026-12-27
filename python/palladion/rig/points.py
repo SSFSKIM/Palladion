@@ -44,7 +44,7 @@ class Place(Mobject):
         """The figure; of a copy that the script's account of the film keeps (`copying.shadowing`), still the figure itself."""
         return self._rig()
 
-    def _stands(self) -> tuple[float, float, float]:
+    def _where_now(self) -> tuple[float, float, float]:
         """Its place in the figure's coordinates and its turn, at this line of the script."""
         rig = self.rig
         rig._settle()
@@ -52,7 +52,7 @@ class Place(Mobject):
         return tuple(now((*node.base("translation")[:2], node.base("angle")), f"where {self!r} is").tolist())
 
     def _point_groups(self, anchors: bool) -> list:
-        x, y, _ = self._stands()
+        x, y, _ = self._where_now()
         return [(np.array([[x, y, 0.0]]), NONE3)]
 
     def _has_own_points(self) -> bool:
@@ -111,7 +111,7 @@ class Joint(Place):
 
     def get_angle(self):
         """How far what hangs from it has turned from how it was drawn, counterclockwise."""
-        return self._stands()[2]
+        return self._where_now()[2]
 
     def rotate(self, angle, axis=C.OUT, about_point=None, about_edge=None, **kwargs):
         """Turns what hangs from the joint by `angle`, as a pose says it: a left arm and a right one are both raised by a positive
