@@ -8,12 +8,11 @@ and the loudness of a delivery, the captions say every spoken word once and in o
 seconds shows what the film's own pictures.png shows. DIR gets each film's report, its pictures and what its run
 printed, and films.json with the seconds; the videos stay out of it.
 
-The words after a film's name in SUPPORTED are options of its command (`--shutter-angle 180`).
-A film with `stills` there would keep the card for an hour or more as a video. All its scenes are
-built and linted with --strict, and of each scene a picture is drawn every STEP seconds, and its last one: these are
-compared, in 15 to 25 s for seven minutes. No line of speech may have been rehearsed here either. Frames, sound and
-captions are the encoder's, which the films made whole go through. What a film reads from the blob store is put in its
-place first (films/lay.py).
+The words after a film's name in SUPPORTED are options of its command (`--shutter-angle 180`). A film with `stills` there
+would keep the card for an hour or more as a video. All its scenes are built and linted with --strict, and of each scene a
+picture is drawn every STEP seconds, and its last one: these are compared. No line of speech may have been rehearsed here
+either. Frames, sound and captions are the encoder's, which the films made whole go through. What a film reads from the
+blob store is put in its place first (films/lay.py).
 
 pictures.png is the film as somebody last looked at it. When the engine changes a film's look on purpose, look at the
 two sheets (DIR has the new one), then write the new one with --keep.

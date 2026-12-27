@@ -14,9 +14,14 @@ commission (`docs/doperpowers/plans/2026-12-05-p1-c10-integration-videos.md`). `
   put there is read-only: put a new one in its place.
 - `pictures.png` is the film as somebody last looked at it, a picture each ten seconds. The job fails when the film looks
   different now. If that is wanted, look at the new sheet, then run `films/check.py --keep`.
-- `stills` after a film's name in `SUPPORTED`: as a video it would hold the card for an hour or more, so the job builds and
-  lints all its scenes and draws a picture each ten seconds of every scene, and its last, for `pictures.png`. Painted
-  pictures make that sheet 10 MB, so it is in the store like the paintings: after `--keep` add it as above.
+- The words after a film's name in `SUPPORTED` are options that its command needs. `stills` is one of the check's own: as a
+  video the film would hold the card for an hour or more, so the job builds and lints all its scenes and draws a picture
+  each ten seconds of every scene, and its last, for `pictures.png`. Painted or lit pictures make that sheet 8 to 10 MB,
+  so it is in the store like the paintings: after `--keep` add it as above.
 - A film that was changed while the engine was built for it shows that it still works, and proves nothing about new ones.
 
+Each film's finished video; with `--preset master-4k` in place of the size it is 4K, which takes the heavy ones hours:
+
     tools/env python3 films/unit_circle/film.py --encode --preset master-4k --out <dir>
+    tools/env python3 films/light_in_lumps/film.py --encode --size 1920x1080 --out <dir>
+    tools/env python3 films/disc_method/film.py --encode --size 1920x1080 --shutter-angle 180 --out <dir>

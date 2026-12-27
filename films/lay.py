@@ -3,7 +3,7 @@
     tools/env python3 films/lay.py [--drafts] [FILM ...]
 
 ci/blobs/c10.json names them: `<film>%art%girl.png` is films/<film>/art/girl.png, as a blob's name has no slash. A name
-without a % is a recording, which a film's lock finds in the store itself. The large files of the drafts are in
+without a % is speech or a clip, which a film's lock finds in the store itself. The large files of the drafts are in
 c10-drafts.json, which no job reads (--drafts). Each comes as a hard link, so it takes no room and can't be written to; a
 symbolic link would not do, since a file that lies outside its film's project is refused. A film whose files changed asks
 for this again. A file of yours, one that can be written to, stays, and is told of if it is another than the store's.
