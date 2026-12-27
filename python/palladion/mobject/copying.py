@@ -659,12 +659,21 @@ def _handles(handle) -> list:
     return out
 
 
+KEEPS_POINTS = [0]  # over 0: a copy is made of what stands at a line, for an edit there
+
+
 def _bake(orig, memo: dict, edits: list, held) -> None:
+    from .frame import Frame
     from .slots import note_shift
     from .values import point
 
     new = memo[id(orig)]
-    if new._carries():
+    if KEEPS_POINTS[0] and new.__dict__.get("_pts") is not None and new._carries() and not new._has_depth():
+        for A, b in edits:  # as a play would: what a line says of it is said over the points it has
+            Frame(new.node).edit(A, (0., 0., 0.), None)
+            Frame(new.node).edit(None, None, point(b))
+        note_shift(new)
+    elif new._carries():
         for A, b in edits:
             new._affine_own(lambda points, A=A: points @ A.T, A, np.zeros(3))
             new._shift_own(point(b))

@@ -554,6 +554,28 @@ def _paints_what_follows(chain) -> bool:
     return False
 
 
+def _turned_holders(h, state) -> list:
+    """The outermost layers that hold what draws `h`, where one stands elsewhere than in the scene's own place."""
+    import numpy as np
+
+    from .membership import owner_of, scene_affine
+    from .owner import LayoutOwner
+
+    out, family = {}, _family(h)
+    ours = {id(m) for m in family}
+    for m in family:
+        above = [m] if m.node is not None and id(owner_of(m)) not in ours else []  # else it goes with what holds it in `h`
+        while above and (o := owner_of(above[-1])) is not None:
+            above.append(o)
+        if len(above) < 2 or id(above[-1]) in out or any(isinstance(o, LayoutOwner) for o in above):
+            continue
+        A, b = scene_affine(m)
+        still = A.dtype != object and np.asarray(b).dtype != object and np.allclose(A, np.eye(3)) and np.allclose(b, 0.)
+        if not still or state is not None and any(id(o) in state.memo for o in above[1:]):  # as made, or by a play since
+            out[id(above[-1])] = above[-1]
+    return list(out.values())
+
+
 def always_item(handle, name: str, args, kwargs):
     """What `handle.always.<name>(...)` does at a line after a play."""
     from palladion.mobject.handle import Mobject
@@ -608,23 +630,48 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
                        list(zip(_family(h), now.get_family())), name)
         item._read_at_line = name
         return item
-    was, now, moved = (h.copy() if state is None else state.copy_for(h, name, placing=True) for _ in range(3))
+
+    def copies(of):
+        return [of.copy() if state is None else state.copy_for(of, name, placing=True) for _ in range(3)]
+
+    was, now, moved = copies(h)
+    holders = _turned_holders(h, state)
     # the axes on which it is not known here where it stands, and those of them on which it goes by that
     unknown, kept = tuple(state.unplaced(h)) if state is not None and h.node is not None else (), ()
     if unknown:
         moved.node.translation = tuple(v + float(i in unknown) for i, v in enumerate(was.node.base("translation")))
+    edited = [now, moved][:1 + bool(unknown)]
     families, names = [_family(h), was.get_family(), now.get_family()], _names(now)
     if len({len(f) for f in families}) > 1:  # it took a shape of other parts than its own
         raise NotImplementedError(
             f"{name}(...) gives {h!r} a value to go by from this line on, and an earlier play left it drawn as a shape "
             "of other parts: write ReplacementTransform(x, y) for that play, and give y the value")
-    for x in (now, moved)[:1 + bool(unknown)]:
+    inside, held = families, []
+    if holders:  # what it goes by is said in what holds it: of copies in copies of that, where `now` lies in the scene alone
+        from .collection import Group
+
+        aside = Group(*holders, h)  # the holders first: a member is then copied in its place there
+        framed = copies(aside)
+        for m in (h, *holders):
+            m._parents.pop(id(aside), None)
+        if unknown:
+            was, _, moved = (x._submobjects[-1] for x in framed)
+            moved.node.translation = tuple(v + float(i in unknown) for i, v in enumerate(was.node.base("translation")))
+            edited.append(moved)
+        edited.append(framed[1]._submobjects[-1])
+        inside = [families[0], *(x._submobjects[-1].get_family() for x in framed[:2])]
+        held = [zip(*(_subtree(x.node) for x in its), strict=True)
+                for its in zip(holders, *(x._submobjects[:-1] for x in framed), strict=True)]
+    for x in edited:
         if setter:
             setattr(x, name, args[0])
         else:
             getattr(x.always if always else x, name)(*args, **kwargs)
+    for a, b in zip(*families[1:], strict=True) if holders else ():
+        if a.node is not None:
+            _hold_points(a, b, h, name)
     pairs, seen = [], set()
-    for real, a, b in zip(*families, strict=True):
+    for real, a, b in zip(*inside, strict=True):
         if real.node is None:
             continue
         trees = [_subtree(x.node) for x in (real, a, b)]
@@ -635,7 +682,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
         seen.update(map(id, trees[0]))
     of = {id(b): real for real, b in zip(families[0], families[2])}
     joins = _joined(h, families, of)
-    ours = {id(n): r for _, r, *copies in pairs for n in copies}
+    ours = {id(n): r for r, *its in (*(p[1:] for p in pairs), *(p for tree in held for p in tree)) for n in its}
     if joins is not None and (bound := next((m for j in joins if id(j) not in {id(real) for real in families[0]}
                                              for m in j.get_family() if _goes_by(m.node, ours)), None)) is not None:
         raise NotImplementedError(f"{name}(...) gives {h!r} a new member that follows it, {bound!r}, after a play: do it before the "
@@ -661,7 +708,7 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
                                          for k in (vars(a).keys() | vars(b).keys()) - _IDENTITY if not k.startswith("_palladion")):
             raise _no_binding(h, name)
         its = [(owner, real, prop, other) for prop in a.stated_properties().keys() | b.stated_properties().keys()
-               if not _same(goes_by(a, prop), other := goes_by(b, prop))]
+               if not _same(was := goes_by(a, prop), other := goes_by(b, prop)) and not (prop in LINEAR and _rounded(was, other))]
         had = {prop: goes_by(a, prop) for prop in PLACING} if its and hasattr(type(a), "translation") else {}
         sets += [(*x, had) for x in its]
     if unknown:
@@ -673,6 +720,9 @@ def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
     name = f"{'always.' if always else ''}{name}"
     item = Follows(h, sets, now, list(zip(families[0], families[2])), name)
     item._unknown, item._unplaced = unknown, kept
+    if holders:
+        item._over_others = frozenset(id(real.node) for real, a, _ in zip(*inside, strict=True)
+                                      if real.node is not None and not _same_points(real, a))
     for real, a, b in zip(*families, strict=True):
         if notes := vars(b).get("_follows", ())[len(vars(a).get("_follows", ())):]:
             if real.node is None:
@@ -815,6 +865,21 @@ def _same(x, y) -> bool:
         return x.unit == y.unit and _same_place(x.place, y.place) and len(ours) == len(theirs) and not any(
             map(_differs, ours, theirs))
     return x is y or type(x) is type(y) and not isinstance(x, Expr) and bool(x == y)
+
+
+def _same_points(x, y) -> bool:
+    import numpy as np
+
+    P, Q = x.__dict__.get("_pts"), y.__dict__.get("_pts")
+    if P is None or Q is None:
+        return P is Q
+    return P is Q or P.shape == Q.shape and (all(map(_same, P.flat, Q.flat)) if object in (P.dtype, Q.dtype) else np.allclose(
+        P, Q, rtol=0., atol=1e-12))
+
+
+def _rounded(x, y) -> bool:
+    """Whether two values of numbers are apart by rounding alone: a leaning thing's turn and lean are worked out anew."""
+    return all(isinstance(v, float) for v in (*x, *y)) and all(abs(a - b) <= 1e-12 * max(1., abs(a)) for a, b in zip(x, y))
 
 
 def _same_place(x, y) -> bool:
