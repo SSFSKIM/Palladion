@@ -2470,6 +2470,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   if (all.size() > 3) k.value = all[3];
   k.u_samples = s.u_samples();
   k.v_samples = s.v_samples();
+  k.folds = fold_axes(e_.graph, outputs);
   k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
   p.geometry = {NodeGeometry::Kind::Kernel, k.hash, nullptr};
   if (!p.surface_varies) p.local_bounds = surface_bounds(*p.surface, k, 0.0);
@@ -5003,6 +5004,9 @@ EvaluatedScene SceneEvaluator::evaluate_as(std::uint32_t node, std::int64_t flic
 }
 std::int64_t SceneEvaluator::time_of(std::uint32_t node, const EvaluatedScene& scene) const {
   return impl_->domains.empty() ? scene.time : scene.domains[impl_->domain_of[node]].time;
+}
+std::span<const double> SceneEvaluator::reads_at(std::uint32_t node, const EvaluatedScene& scene) const {
+  return impl_->taken_by(node, scene).second;
 }
 void SceneEvaluator::Impl::ties_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const {
   const Activation activation{t, nullptr, state == InstantState::LeftLimit};
