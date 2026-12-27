@@ -9,9 +9,9 @@
 #include <string>
 #include <utility>
 
+#include "palladion/eval/watch.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/view_scene.h"
-#include "palladion/graph/neighbours.h"
 #include "palladion/graph/preset.h"
 #include "palladion/ir/look.h"
 #include "palladion/ir/output_transform.h"
@@ -201,6 +201,9 @@ struct Describer::Views {
 };
 
 bool reads_beside(const scene::FrameDescription& d, const Blur& blur) { return blur.beside && has_3d(d); }
+std::array<std::int64_t, graph::kRecordOffsets.size()> frames_beside(const scene::OpenedScene& scene, std::int64_t frame) {
+  return graph::frames_beside(frame, scene.duration(), eval::jumps(*scene.container().package()));
+}
 
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options), all_light_(options.all_light) {
@@ -416,22 +419,19 @@ std::vector<scene::OpenedScene::Run> PackageSource::runs_of(std::span<const std:
   return out;
 }
 
-// `runs` of [first, end), of a scene of `duration` frames, where a frame reads those beside it: equal only where those are too.
+// `runs` of [first, end) of a scene, where a frame reads those beside it. Two frames are one picture only where all that both read is of
+// their own run: of another, each brings the rays of its own place in the scene, so the same contents at the same offsets are two pictures.
 static std::vector<scene::OpenedScene::Run> runs_beside(std::span<const scene::OpenedScene::Run> runs, std::int64_t first, std::int64_t end,
-                                                        std::int64_t duration) {
+                                                        const scene::OpenedScene& scene) {
   const auto run_of = [&](std::int64_t frame) {
     return std::ranges::upper_bound(runs, frame, {}, &scene::OpenedScene::Run::first) - runs.begin();
   };
-  const auto same = [&](std::int64_t frame) {  // as the one before
-    if (run_of(frame) != run_of(frame - 1)) return false;
-    return std::ranges::all_of(graph::kRecordOffsets, [&](std::int32_t o) {
-      const auto at = [&](std::int64_t f) { return f + o >= 0 && f + o < duration ? f + o : f; };
-      return run_of(at(frame)) == run_of(at(frame - 1));
-    });
+  const auto alone = [&](std::int64_t frame) {  // reads nothing of another run
+    return std::ranges::all_of(frames_beside(scene, frame), [&](std::int64_t at) { return at == graph::kNoFrame || run_of(at) == run_of(frame); });
   };
   std::vector<scene::OpenedScene::Run> out;
   for (std::int64_t f = first; f < end; ++f)
-    if (f > first && same(f)) ++out.back().length;
+    if (f > first && run_of(f) == run_of(f - 1) && alone(f) && alone(f - 1)) ++out.back().length;
     else out.push_back({f, 1});
   return out;
 }
@@ -464,7 +464,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       const auto shutter = eval::Shutter::of(maker_.settings());
       constexpr std::int64_t kReach = std::max(-graph::kRecordOffsets.front(), graph::kRecordOffsets.back());
       const auto runs = maker_.blur().beside && first >= 0 && last <= duration
-                            ? runs_beside(workers_->scene->runs(std::max<std::int64_t>(0, first - kReach), std::min(duration, last + kReach), shutter), first, last, duration)
+                            ? runs_beside(workers_->scene->runs(std::max<std::int64_t>(0, first - kReach), std::min(duration, last + kReach), shutter), first, last, *workers_->scene)
                             : workers_->scene->runs(first, last, shutter);
       runs_.insert(runs_.end(), runs.begin(), runs.end());
     }
@@ -489,9 +489,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   const auto it = kept(frame);
   if (!it->refusal.empty() || !graph::has_record(*it->graph)) return it;
   std::vector<std::shared_ptr<const loop::Described>> frames;
-  for (const std::int32_t o : graph::kRecordOffsets) {
-    const std::int64_t at = frame + o;
-    frames.push_back(at >= 0 && at < workers_->scene->duration() ? kept(at) : nullptr);
+  for (const std::int64_t at : frames_beside(*workers_->scene, frame)) {
+    frames.push_back(at == graph::kNoFrame ? nullptr : kept(at));
     if (!frames.back() || frames.back()->refusal.empty()) continue;
     auto result = refused(it->name + " reads another: " + frames.back()->refusal);
     result->name = it->name, result->fault = frames.back()->fault;

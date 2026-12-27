@@ -116,7 +116,7 @@ PlanAhead::PlanAhead(With with)
     const auto part = std::uint32_t(parts_.size());
     // These frames, and those they may be made from.
     const auto shows = [&](std::uint32_t package, std::int64_t from, std::int64_t count) {
-      const std::int64_t reach = with_.blur.beside ? graph::kRecordOffsets.back() : 0;
+      const std::int64_t reach = with_.blur.beside ? std::max(-graph::kRecordOffsets.front(), graph::kRecordOffsets.back()) : 0;
       const std::int64_t first = std::max<std::int64_t>(0, from - reach);
       const std::int64_t end = std::min(with_.packages[package].facts.frames, from + count + reach);
       if (!stretches_.empty())
