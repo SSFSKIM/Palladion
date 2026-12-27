@@ -67,7 +67,7 @@ def _hue(color, share: float) -> np.ndarray:
 
 
 # The soft light in the room's ceiling: which way out from overhead and how far, half of its sides, how bright.
-OVERHEAD = 10, .28, (.42, .21), 2.2
+OVERHEAD = 170, .45, (.4, .2), 1.3  # over what is seen and behind it: before it, it reads as a second lamp
 
 
 def _room(d: _Drawing, lamp, background) -> None:
