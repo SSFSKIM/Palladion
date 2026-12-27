@@ -445,7 +445,8 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         return f"{joint}, a hand or a mark that is told to `reach(x.live.get_center())`"
 
     def _change(self) -> dict:
-        return {n: long for n, part in self._sets.items() if isinstance(part, Drawings) for long in part._change().values()}
+        them = {n: part._takes_to_change() for n, part in self._sets.items() if isinstance(part, Drawings)}
+        return {n: long for n, long in them.items() if long == 0 or long is not None and self._is_a_figure()}
 
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
