@@ -80,7 +80,7 @@ Each with the form that does it: light on a drawing (its form would have to chan
 
 ## Measured
 
-On palladion-eng6, a shared build machine, by the CPU path; not yet on a GPU. The drawings are the tests' own: a cloud, a ship, a ring with a star, a cat, a boy in two poses, of 1 to 10 shapes each.
+On palladion-eng6, a shared build machine, by the CPU path; not yet on a GPU. The drawings were made for the trials: a cloud, a ship, a ring with a star, a cat, a boy in two poses, of 1 to 10 shapes each.
 
 | what | how much |
 | --- | --- |
@@ -89,4 +89,4 @@ On palladion-eng6, a shared build machine, by the CPU path; not yet on a GPU. Th
 | a frame 1920 wide with the process that draws it, best of five: cloud still, a quarter, half, three quarters of the way, ship still | .20, .39, .30, .23, .13 s |
 | the same of the boy, begun and halfway | .12, .14 s |
 | bending a pair when it is first met, and again | cloud and ship 2.0 and 1.0 s; two poses of the boy 12.3 and 1.2 s |
-| a film's package with one change, compressed as it is sent | .6 to 1.0 MB; 3.7 MB with a picture of 900 pixels |
+| a film's package with one change, as `to_wire` gives it | .6 to 1.0 MB; 3.7 MB with a picture of 900 pixels |
