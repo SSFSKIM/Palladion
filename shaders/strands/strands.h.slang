@@ -77,7 +77,7 @@ Told toldOf(Answer x) {
 static const uint kCos = 33u, kTurns = 129u, kSmooth = 5u;
 static const float kSpread = 0.15;      // how much farther the turns are spread at each
 struct LookCell { float w0, w1, w2, m1, m2; };
-struct LookRow { float3 all, once, twice, thrice; float2 inside; float3 rest; };
+struct LookRow { float of[17]; };       // body.slang's Turns, one after another
 static const uint kLookCells = kSmooth * kCos * kTurns, kLookBytes = kLookCells * 20u + kCos * 68u;
 
 // So many ways evenly round a place.

@@ -132,7 +132,7 @@ enum Param : U { View, Section, Width, Height, Drawn };
 enum Slot : U { Input, Table, Work, Lists, Light, Picks, Sums, Points, Report };
 enum Pass : U { Begin, Clear, Open, Seen, Wanted, Args, First, Round, Pick, Sum, List, Place, Keep };
 enum Pipeline : U { CsOpen, CsSeen, CsWanted, CsArgs, CsFirst, CsLamp, CsSky, CsPick, CsSum, CsList, CsPoints, kPipelines };
-constexpr U kFold = 32768, kVolumesDown = 16384 / abi::kVolumeHeight;
+constexpr U kVolumesDown = 16384 / abi::kVolumeHeight;
 
 struct FirstPush {
   Address head = 0, bodies = 0, work = 0, lists = 0;

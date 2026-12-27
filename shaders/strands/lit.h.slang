@@ -19,7 +19,7 @@ struct StrandPlace {
     float3 loss;
     Strand look;
     StrandSeen seen;
-    LookRow row;
+    Turns row;
     float4 lets, cells;      // PointNear's
 };
 StrandPlace strandPlace(BodyOf c, Strand look, float3 t, float3 toEye, float3 colour, PointNear near) {

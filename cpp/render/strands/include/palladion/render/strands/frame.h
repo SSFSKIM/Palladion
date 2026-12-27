@@ -57,7 +57,7 @@ struct StrandsBody {
   float spread, pad1;
   std::uint64_t cells;
 };
-static_assert(sizeof(StrandsBody) == 480);
+static_assert(sizeof(StrandsBody) == 504);
 struct StrandsWork {
   std::uint32_t wanted, pad, groups[3], pad1;
   std::uint32_t seen[kCells / 32], beside[kCells / 32];
