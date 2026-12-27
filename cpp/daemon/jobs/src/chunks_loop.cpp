@@ -8,7 +8,6 @@
 #include <exception>
 #include <future>
 #include <mutex>
-#include <set>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -22,6 +21,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/media/sink.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/render/coverage2d/on_processor.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/pipelines_ahead.h"
 #include "palladion/render/source/film.h"
@@ -133,7 +133,7 @@ class LastScene {
     }
     if (here) try {
         auto open = opened_scene(from.file);
-        auto footage = media::openFootage(*open->container().package(), blobs_);
+        auto footage = media::openFootage(open->packages(), blobs_);
         opened.set_value(std::make_shared<source::SceneWorkers>(std::move(open), brought, scene_name(from.file.path), std::move(ahead), std::move(footage)));
       } catch (...) {
         opened.set_exception(std::current_exception());
@@ -208,6 +208,7 @@ class LoopChunks final : public ChunkPath {
     for (bool again = false;; again = true) try {
         drawn(out);
         g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
+        tell_refused(out);
         return out;
       } catch (const LoopRefusal& e) {
         ended();
@@ -217,17 +218,26 @@ class LoopChunks final : public ChunkPath {
         if (!freed) {
           LoopRefusal said(by_.in_job(e), e.package, e.of_bits);
           said.file = e.file;
+          tell_refused(said);
           throw said;
         }
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
         if (out.frames) {  // as if it made room: the next request asks for the rest
           g_.last_video = std::chrono::steady_clock::now().time_since_epoch();
+          tell_refused(out);
           return out;
         }
+        refused_->take();  // they are drawn again
       } catch (const std::runtime_error& e) {
         ended();
         by_.refuse(e);
       }
+  }
+
+  template <class To>  // ChunkCounts, LoopRefusal
+  void tell_refused(To& out) const {
+    auto [frames, draws, why] = refused_->take();
+    out.processor_frames = frames, out.processor_draws = draws, out.processor_why = std::move(why);
   }
 
   // After a draw that did not end well.
@@ -251,14 +261,16 @@ class LoopChunks final : public ChunkPath {
 #endif
   }
 #ifdef PLD_LOOP_ENCODER
-  // The one the daemon keeps. Cells pay there: their sessions, opened once, serve every video that follows.
+  // The one the daemon keeps. Cells would pay there: their sessions, opened once, serve every video that follows.
   media::LoopEncoderOptions session() const {
     constexpr std::uint32_t kEncoderDepth = 16;  // what the encoder may hold beside the job's window
     constexpr std::uint32_t kCellsRing = 32;     // the least with which every host's cells are chosen alike
     media::LoopEncoderOptions o;
     o.format = m_.format;
     o.ring = std::max(LoopRequest::widest_window() + kEncoderDepth, kCellsRing);
-    o.cells = true;  // from 1080p up; a smaller picture stays whole
+    // Off: with the decoder's filter across the cells' edges a block beside what moves drifts from its frames, and without it soft
+    // light is cut there (docs/doperpowers/plans/2026-12-25-c12-n4-cells.md, "Off since the 52nd"). On, they serve from 1080p up.
+    o.cells = false;
     o.host = g_.host;
     return o;
   }
@@ -343,7 +355,7 @@ class LoopChunks final : public ChunkPath {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.kept = g_.overlay, with.whose = by.kept, with.in_steps = std::move(in_steps);
+    with.kept = g_.overlay, with.kept.refused = refused_, with.whose = by.kept, with.in_steps = std::move(in_steps);
     return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
   // A frame's description by who has it, or null.
@@ -405,32 +417,12 @@ class LoopChunks final : public ChunkPath {
     if (by.pipelines->complete()) return nullptr;
     const std::int64_t closest = m_.format.rate.num / std::int64_t(m_.format.rate.den) / 6;
     const auto scenes = std::make_shared<LastScene>(a_.q.roots.blobs);
-    std::vector<ChunkSupply::Stretch> film_of = from.film();
-    // Neither twice in one film, nor again in the next: an edit leaves most of them as they were.
-    const std::string with = m_.stream + " " + m_.preset_key.hex() + " " + by.epoch.hex() + " " +
-                             std::to_string(int(kind)) + (by_.how.two_views ? " two" : "") + (by_.how.only_3d ? " 3d" : "");
-    const ir::Hash maker = ir::blake3({reinterpret_cast<const std::uint8_t*>(with.data()), with.size()});
-    std::set<ir::Hash> now;
-    {
-      const std::lock_guard l(g_.m);
-      std::erase_if(film_of, [&](const ChunkSupply::Stretch& s) {
-        const ir::Hash h = looked_at(s, maker, [&](std::uint32_t package) { return a_.packages[package].file.hash; });
-        return g_.looked.contains(h) || !now.insert(h).second;
-      });
-    }
-    if (film_of.empty()) return nullptr;
-    const auto all = [&g = g_, now = std::move(now)]() mutable {
-      constexpr std::size_t kMost = 100'000;
-      const std::lock_guard l(g.m);
-      if (g.looked.size() > kMost) g.looked.clear();
-      if (g.keeps) g.looked.merge(now);
-    };
-    const FilmLooks looks = film_looks(film_of, closest, [&](std::uint32_t package) { return shot_of(package, brought, scenes, {}); });
+    const FilmLooks looks = film_looks(from.film(), closest, [&](std::uint32_t package) { return shot_of(package, brought, scenes, {}); });
     const Film looked = film(by, engine, kind, nullptr);
     looked.source->append(looks.shots, looks.passages);
     const std::uint32_t positions = looked.source->positions();
     return std::make_unique<loop::PipelinesAhead>(engine, job_of(by, looked, positions, sink), positions,
-                                                  std::max(std::thread::hardware_concurrency() / 4, 1u), all);
+                                                  std::max(std::thread::hardware_concurrency() / 4, 1u));
   } catch (const std::exception& e) {  // the film is drawn without it, and says itself what is wrong with a frame
     std::fprintf(stderr, "palladiond: %s: its pipelines are made as its frames ask for them: %s\n", a_.job, e.what());
     return nullptr;
@@ -654,6 +646,9 @@ class LoopChunks final : public ChunkPath {
         std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for cells: %s\n", a_.job,
                      stats.cellsRefused.c_str());
       out.bitstream_bytes += stats.bitstreamBytes;
+      // The engine holds a position's bytes for the CPU where its sink says that it reads them, and nowhere else.
+      if (s.sink->readsBytes())
+        out.frame_bytes_read_on_cpu += std::uint64_t(s.positions) * media::frameBytes(m_.format, s.sink->bytesLayout());
     }
     if (!stopped && !left.empty())
       throw JobError("the hardware sink ended after " + std::to_string(made) + " of " + std::to_string(made + left.size()) + " chunks");
@@ -668,6 +663,8 @@ class LoopChunks final : public ChunkPath {
   LoopGpu& g_;
   const std::shared_ptr<LastScene> scenes_ = std::make_shared<LastScene>(a_.q.roots.blobs);
   ChunkMaker m_;
+  // What its frames had the processor draw, since it was last told.
+  const std::shared_ptr<render::coverage2d::ProcessorTally> refused_ = std::make_shared<render::coverage2d::ProcessorTally>();
 };
 
 }  // namespace

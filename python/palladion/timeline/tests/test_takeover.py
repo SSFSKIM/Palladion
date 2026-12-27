@@ -86,7 +86,7 @@ def _follows(acts, x):
 def _parts(acts, prop) -> list:
     """What each act does to the property, by when it starts: `(act, what, the leaving that it undoes)`."""
     parts = [(x, d[prop], None) for x in acts if prop in (d := x.does())]
-    for x in acts:
+    for x in sorted(acts, key=lambda x: (x.start, x.index)):  # (of two ways out, what the later found is what comes back)
         y = _follows(acts, x) if x.leaves else None
         if y is not None and prop in x.does() and prop not in y.does() and y.comes:
             parts.append((y, "back", x))
@@ -262,7 +262,7 @@ STEP = 12
 
 
 @pytest.mark.parametrize("spoken", [False, True], ids=["typed", "spoken"])
-@pytest.mark.parametrize("block", range(12))
+@pytest.mark.parametrize("block", [*range(12), 54])
 def test_animations_of_one_square_that_overlap_go_by_the_rule(block, spoken, pld_ir, tmp_path, says):
     for seed in range(block * STEP + spoken * 1000, block * STEP + STEP + spoken * 1000):
         rng = random.Random(seed)
@@ -421,6 +421,15 @@ def test_paint_beside_a_change_into_another_object_is_refused_by_name(needs_solv
     s.play(P.FadeTransform(a, P.Circle(), run_time=1), P.FadeOut(a, run_time=1).delay(.5))
     with pytest.raises(DiagnosticError, match="changes the opacity of Square 'a' while FadeTransform.* changes the object "
                                               "into another") as e:
+        s.to_wire()
+    assert e.value.code == "PROPERTY_CONFLICT" and ".at(first.end)" in str(e.value)
+
+
+def test_a_fade_beside_the_fade_of_a_part_that_matches_nothing_is_refused_by_name(needs_solver):
+    s, a = P.Scene(fps=FPS), _square()
+    s.add(a)
+    s.play(P.TransformMatchingShapes(a, P.Circle(), run_time=1), P.FadeOut(a, run_time=1).delay(.5))
+    with pytest.raises(DiagnosticError, match="changes the opacity of Square 'a' while TransformMatchingShapes") as e:
         s.to_wire()
     assert e.value.code == "PROPERTY_CONFLICT" and ".at(first.end)" in str(e.value)
 

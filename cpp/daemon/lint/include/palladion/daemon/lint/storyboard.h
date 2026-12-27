@@ -4,9 +4,9 @@
 // - Pictures: a row per settled frame (moments.h), or per even step of time for what moves without
 //   rest or stands too long; each is a cell of the sheets: the time since
 //   the cell before and the words spoken in it (package.fbs NarrationClip), and the texts that came
-//   on screen and went, as displayed: a live number's chosen digits, the text a finished morph has
-//   become. A text partly shown is marked `(part)`, a morph under way `(changing)`; one outside the
-//   frame, or wholly under a later opaque fill, is not on screen.
+//   on screen and went, as displayed: a live number's chosen digits, the text that something has
+//   become by a change of shape. A text partly shown is marked `(part)`, one still on its way there `(changing)`; one
+//   outside the frame, or wholly under a later opaque fill, is not on screen.
 // - Actions: a row per action of the timeline in time order: when, how long, what the script calls
 //   it, its source line, the elements it changes, the spoken word the script pinned it to, and else
 //   the action whose end or start holds its start. The sound effects are rows among them, each at the
@@ -18,11 +18,14 @@
 // Read from the package and its evaluation alone; no device.
 #pragma once
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/diagnostics.h"
 
 namespace palladion::daemon::lint {
 
@@ -34,7 +37,10 @@ struct Storyboard {
   std::string markdown;
 };
 
-/// `every`: a picture each that many seconds, the first and the last frame among them; 0: the settled ones.
-Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every = 0);
+/// `every`: a picture each that many seconds, the first and the last frame among them; 0: the settled ones. `findings`: lint's
+/// of this package, where the caller keeps them; asked for on a thread beside the pictures.
+using Findings = std::function<std::shared_ptr<const ir::Diagnostics>()>;
+Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every = 0,
+                      const Findings& findings = {});
 
 }  // namespace palladion::daemon::lint

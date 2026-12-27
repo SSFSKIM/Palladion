@@ -17,7 +17,7 @@ if(NOT _pld_regions_gen)
   message(FATAL_ERROR "the fused output kinds need shaders/regions first")
 endif()
 pld_gpu_shader_library(pld_loop_fused_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT
-  SOURCES fused_bytes.slang fused_planes.slang raster_bytes.slang raster_planes.slang
+  SOURCES fused_bytes.slang fused_squares.slang fused_planes.slang raster_bytes.slang raster_planes.slang
   INCLUDES "${CMAKE_SOURCE_DIR}/shaders/graph" "${_pld_regions_gen}")
 add_dependencies(pld_loop_fused_shaders pld_motion_shaders)
 
@@ -35,7 +35,7 @@ pld_gpu_shader_library(pld_loop_finish_shaders NAMESPACE palladion::render::loop
 
 # What bloom and halation start from in a frame with 3D, from the composite's own views (cpp/render/view3d's glow.h).
 pld_gpu_shader_library(pld_loop_light_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES finish_light.slang
-  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1")
+  INCLUDES "${CMAKE_SOURCE_DIR}/shaders/common" "${CMAKE_SOURCE_DIR}/shaders/tier1" "${CMAKE_SOURCE_DIR}/shaders/coverage2d")
 
 # A frame's light before a look and how far away it stands, for `--measure-exposure` (cpp/render/view3d's meter.h).
 pld_gpu_shader_library(pld_loop_meter_shaders NAMESPACE palladion::render::loop::shaders NO_CONTRACT SOURCES meter.slang meter_distance.slang

@@ -231,7 +231,8 @@ class Reader {
         const S::CameraStep& c = *steps->Get(k);
         const S::Mat4f* m = need(c.view_from_world(), "view.steps[" + std::to_string(k) + "].view_from_world");
         if (!m) return std::nullopt;
-        r.steps.push_back({mat(*m), c.projection(), c.vertical_fov(), c.ortho_height(), c.near(), c.far()});
+        r.steps.push_back({mat(*m), c.projection(), c.vertical_fov(), c.ortho_height(), c.near(), c.far(),
+                           c.shift() ? vec(*c.shift()) : Vec2{}, c.aperture().value_or(0), c.focus().value_or(0)});
       }
     return r;
   }
@@ -404,6 +405,8 @@ std::unique_ptr<S::GradientStopsT> gradient_stops(const StopList& list) {
   return out;
 }
 
+S::DrawGroup group_of(const DrawGroup& g) { return {g.first, g.last, g.mask_first, g.mask, g.clipped, g.isolate, g.blend, g.opacity}; }
+
 std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
   if (needs_pictures(r) || r.rest)
     throw std::invalid_argument("a snapshot holds no pictures, no fields, no forms, no edges, no grain and no paints at rest");
@@ -510,7 +513,7 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       const std::string at = "tier1.cards[" + std::to_string(k) + "]";
       auto content = in.draws2(c.draws(), at + ".draws");
       if (!content) return nullptr;
-      out.card(in.mats(c.plane()), c.domain(), std::move(*content), c.entity());
+      out.card({.plane = in.mats(c.plane()), .domain = c.domain(), .entity = c.entity()}, std::move(*content), in.groups(c.groups()));
     }
 
   {
@@ -587,6 +590,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       step->ortho_height = c.ortho_height;
       step->near = c.near;
       step->far = c.far;
+      if (c.shift != Vec2{}) step->shift = std::make_unique<S::Vec2f>(c.shift[0], c.shift[1]);
+      if (c.aperture != 0) step->aperture = c.aperture, step->focus = c.focus;
       s.view->steps.push_back(std::move(step));
     }
   }
@@ -678,19 +683,21 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       card->plane = mat4fs(c.plane);
       card->domain = c.domain;
       if (!t->lamps_of.empty()) card->lamps = t->lamps_of[t->draw_count + s.tier1->cards.size()];
-      if (c.content)
+      if (c.content) {
         for (const Draw2& r : c.content->draws) card->draws.push_back(draw2d(r));
+        for (const DrawGroup& g : c.content->groups) card->groups.push_back(group_of(g));
+      }
       s.tier1->cards.push_back(std::move(card));
     }
   }
   if (!d.world.empty()) s.world = std::make_unique<S::WorldSectionT>();
   for (const SeenLayer& l : d.world) {
+    if (l.leans) continue;  // a snapshot has its card, as it has those on planes, and says nothing of how they are laid down
     auto layer = std::make_unique<S::SeenLayerT>();
     layer->entity = l.entity;
     if (l.content) {
       for (const Draw2* r : l.content->draws) layer->draws.push_back(draw2d(*r));
-      for (const DrawGroup& g : l.content->groups)
-        layer->groups.emplace_back(g.first, g.last, g.mask_first, g.mask, g.clipped, g.isolate, g.blend, g.opacity);
+      for (const DrawGroup& g : l.content->groups) layer->groups.push_back(group_of(g));
     }
     for (const OverlayHeader& m : l.seen)
       layer->seen.emplace_back(S::Affine2d(flatbuffers::span<const double, 6>(m.transform)), m.stroke_scale);

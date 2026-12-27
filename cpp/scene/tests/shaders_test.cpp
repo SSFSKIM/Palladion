@@ -209,6 +209,52 @@ TEST(SceneShaders, AFieldIsReadAtTheFramesMomentAndNamedByItsSamples) {
   }
 }
 
+TEST(SceneShaders, AMadeFieldIsNamedByWhatItsShaderIsGivenAndByWhatItIsHeldTo) {
+  const auto film = [](double greatest) {
+    Package s;
+    s.pkg->frame_rate = std::make_unique<S::Rational>(60, 1);
+    Spans span{s, {}};
+    styled(s, s.path(0, unit_square()));
+    const auto maker = s.shader(At::DataTexel, "Waves", "waves");
+    s.shader_of(maker).width = 8, s.shader_of(maker).height = 1;
+    const auto force = s.shader_value(maker, "force", {1});
+    s.tween(force, P::ShaderElement, span(10, 10), constant({1, 0, 0, 0}), constant({3, 0, 0, 0}));
+    const auto grid = s.grid({eval::test::axis(8, 0, 0.5, S::Spread::Repeat)});
+    S::ColumnT& c = s.grid_column(grid, "height", 1);
+    c.source = S::ColumnSource::Made, c.maker = maker, c.least = {-1}, c.greatest = {greatest};
+    const auto heat = s.shader(At::FrameEffect, "Heat", "heat");
+    s.shader_grid(heat, "v", grid, 0);
+    s.pkg->composition->effects = {heat};
+    span.finish(40);
+    const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) {
+      std::map<std::string, std::vector<S::ShaderFieldT>> fields;
+      fields["Heat"] = {shader_field("v", T::Field1)};
+      fields["Waves"] = {shader_field("force", T::Float)};
+      eval::test::add_shaders(pb, fields, "module shader;", "1");
+    });
+    EXPECT_TRUE(b);
+    std::vector<std::shared_ptr<const ShaderCall>> out;
+    if (b)
+      for (const auto& f : frames(*b)) out.push_back(f->effects.at(0));
+    return out;
+  };
+  const auto at = film(1), other = film(2);
+  ASSERT_EQ(at.size(), 40u);
+  ASSERT_EQ(other.size(), 40u);
+  for (std::size_t k = 0; k < 40; ++k) {
+    const ShaderCall& c = *at[k];
+    ASSERT_EQ(c.textures.size(), kFieldTextures);
+    ASSERT_EQ(c.values.size(), field_words(1));
+    EXPECT_EQ(c.values[3], std::uint32_t(S::Spread::Repeat) << kFieldPast | kFieldCopied);
+    for (std::size_t t = 0; t < kFieldTextures; ++t) EXPECT_EQ(c.again(t), t > 0);
+    ASSERT_TRUE(c.textures[0].field);
+    EXPECT_EQ(c.textures[0].field->maker->width, 8u);
+    EXPECT_EQ(c.hash == at[k ? k - 1 : 0]->hash, k <= 10 || k > 20) << k;
+    EXPECT_NE(c.hash, other[k]->hash);
+    EXPECT_EQ(c.textures[0].maker()->hash, other[k]->textures[0].maker()->hash);
+  }
+}
+
 TEST(SceneShaders, ATextureIsTheFrameThatItsFootageStandsAt) {
   Package s(60, 1);
   Spans span{s, {}};
@@ -235,6 +281,64 @@ TEST(SceneShaders, ATextureIsTheFrameThatItsFootageStandsAt) {
     ASSERT_EQ(c.textures.size(), 1u);
     EXPECT_EQ(clip.frame_of(c.textures[0].image), 30 + f / 2) << f;
     if (f) EXPECT_EQ(c.hash == at[std::size_t(f - 1)]->effects.at(0)->hash, f % 2 == 1) << f;
+  }
+}
+
+TEST(SceneShaders, PaintAndMistFollowTheMomentOfTheHit) {
+  Package s;
+  Spans span{s, {}};
+  const E t = s.b.time() * 60.;
+  // A control that changes only inside the first exposure. First and last samples also agree in the second frame.
+  const auto drive = [&](At point) {
+    const auto shader = s.shader(point, "Blur", point == At::AlongRay ? "gas" : "stone");
+    const auto v = s.shader_value(shader, "radius", {0});
+    s.pkg->composition->nodes[v]->properties.clear();
+    const auto zero = s.b.constant(0.).id;
+    s.base(v, P::ShaderElement, expr({max(s.b.constant(0.), s.b.constant(.25) - abs(t - .5)).id, zero, zero, zero}));
+    return shader;
+  };
+  const auto stone = drive(At::SurfaceMaterial);
+  const auto surface = s.mesh(0);
+  s.pkg->composition->nodes[surface]->kind.AsSurface()->shader = stone;
+  const auto air = drive(At::AlongRay);
+  const auto gas = s.density(S::DensityKind::Shader, true);
+  auto& d = *s.pkg->composition->nodes[gas]->kind.AsDensity();
+  d.shader = air, d.detail = .25, d.low = std::make_unique<S::Vec3>(-1, -2, -3), d.high = std::make_unique<S::Vec3>(1, 2, 3);
+  s.camera();
+  span.finish(3);
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, types()); });
+  ASSERT_TRUE(made);
+  const auto at = frames(*made, 3, 8);
+  ASSERT_EQ(at.size(), 3u);
+  ASSERT_TRUE(at[0] && at[1] && at[2]);
+  EXPECT_NE(at[0]->digest, at[1]->digest);
+  EXPECT_EQ(at[1]->digest, at[2]->digest);
+  EXPECT_EQ(scene3_steps(*at[0]), 8u);
+  EXPECT_EQ(scene3_steps(*at[1]), 1u);
+  // A single view in the middle needs its own evaluation. Neither quarter sees the pulse.
+  ir::Diagnostics diagnostics;
+  const auto scene = OpenedScene::open(made->file, diagnostics);
+  ASSERT_TRUE(scene) << messages(diagnostics);
+  Worker worker(scene);
+  const auto middle = worker.describe(0, {2}, diagnostics, false, false, {}, Worker::Shade::AtMiddle);
+  const auto two = worker.describe(0, {2}, diagnostics);
+  ASSERT_TRUE(middle && two) << messages(diagnostics);
+  EXPECT_NE(middle->digest, two->digest);
+  for (auto calls : {material_calls, space_calls}) {
+    const auto centre = calls(*middle->scene3).at(0);
+    EXPECT_EQ(centre->moments(), 1u);
+    EXPECT_EQ(number(centre->values.at(0)), .25f);
+    EXPECT_EQ(number(calls(*two->scene3).at(0)->values.at(0)), 0.f);
+    const auto first = calls(*at[0]->scene3), next = calls(*at[1]->scene3);
+    ASSERT_EQ(first.size(), 1u);
+    ASSERT_EQ(next.size(), 1u);
+    EXPECT_NE(first[0]->hash, next[0]->hash);
+    ASSERT_EQ(first[0]->moments(), 8u);
+    ASSERT_EQ(next[0]->moments(), 1u);
+    for (std::size_t k = 0; k < 8; ++k) {
+      EXPECT_FLOAT_EQ(number(first[0]->values_at(k).at(0)), std::max(0.f, .25f - std::abs((float(k) + .5f) / 8 - .5f)));
+      EXPECT_EQ(number(next[0]->values_at(k).at(0)), 0.f);
+    }
   }
 }
 
@@ -347,6 +451,60 @@ TEST(SceneShaders, ASurfaceInALayerHasItsMaterialAtTheLayersTime) {
   EXPECT_NE(call(2, first)->hash, call(7, first)->hash) << "the grid's samples, before the value changes";
 }
 
+TEST(SceneShaders, ADelayedSurfaceAndItsTextureShareTheOpeningButOnlyThePaintAges) {
+  Package s(10, 1);
+  Spans span{s, {}};
+  const auto surface = s.mesh(0);
+  const auto t = s.b.time();
+  auto& nodes = s.pkg->composition->nodes;
+  nodes[surface]->own_time = std::make_unique<S::ExprRefT>();
+  nodes[surface]->own_time->outputs = {(t - .2).id};
+
+  // As on the SDK wire, the hold is grouped at the root, not under the surface whose time both shaders take.
+  const auto numbers = s.group();
+  nodes[numbers]->at_opening = true;
+  const auto opening = tracker(s, numbers);
+  const auto zero = s.b.constant(0.).id;
+  s.base(opening, P::Value, expr({t.id, zero}));
+  const auto held = read(s, opening, C::Property, 0, P::Value);
+  const auto past = s.shader(At::DataTexel, "Past", "past");
+  const auto paint = s.shader(At::SurfaceMaterial, "Paint", "paint");
+  for (const auto shader : {past, paint}) {
+    const auto clock = s.shader_value(shader, "clock", {0, 0, 0});
+    nodes[clock]->properties.clear();
+    s.base(clock, P::ShaderElement, expr({held.id, t.id, (t - held).id, zero}));
+  }
+  s.shader_texture(paint, "past", {}, past);
+  nodes[surface]->kind.AsSurface()->shader = paint;
+  s.camera();
+  span.finish(12);
+  const auto made = eval::test::build(s, [&](ir::PackageBuild& pb) {
+    const auto clock = shader_field("clock", T::Float, 3);
+    eval::test::add_shaders(pb, {{"Past", {clock}}, {"Paint", {clock, shader_field("past", T::Texture)}}});
+  });
+  ASSERT_TRUE(made);
+  const auto at = frames(*made, 11, 4);
+  ASSERT_EQ(at.size(), 11u);
+  ASSERT_TRUE(at[10] && at[10]->scene3);
+  const auto calls = material_calls(*at[10]->scene3);
+  ASSERT_EQ(calls.size(), 1u);
+  const auto& call = *calls[0];
+  ASSERT_EQ(call.moments(), 4u);
+  for (std::size_t k = 0; k < 4; ++k) {
+    const auto& v = call.values_at(k);
+    const auto age = (float(k) + .5f) / 40;
+    EXPECT_FLOAT_EQ(number(v.at(0)), .8f);
+    EXPECT_FLOAT_EQ(number(v.at(1)), .8f + age);
+    EXPECT_FLOAT_EQ(number(v.at(2)), age);
+  }
+  const auto& texture = call.textures.at(0).made;
+  ASSERT_TRUE(texture);
+  EXPECT_EQ(texture->moments(), 1u);
+  EXPECT_FLOAT_EQ(number(texture->values.at(0)), .8f);
+  EXPECT_FLOAT_EQ(number(texture->values.at(1)), .8f);
+  EXPECT_FLOAT_EQ(number(texture->values.at(2)), 0.f);
+}
+
 TEST(SceneShaders, AClipIsMetWhereALayerOfItsOwnTimeShowsIt) {
   // Ten frames of three thousand, in a layer that comes 1500 frames late, runs at a third of the pace, or goes round.
   for (const int how : {0, 1, 2}) {
@@ -374,7 +532,7 @@ TEST(SceneShaders, AClipIsMetWhereALayerOfItsOwnTimeShowsIt) {
     const auto calls = shader_calls(*scene, d);
     ASSERT_TRUE(calls) << messages(d);
     std::set<float> between;
-    for (const auto& c : *calls)
+    for (const auto& [c, _] : *calls)
       if (const float x = number(c->values.at(4)); 0.05f < x && x < 0.95f) between.insert(x);
     EXPECT_GE(between.size(), 5u) << how;
   }
@@ -415,7 +573,7 @@ TEST(SceneShaders, WhatAShaderIsGivenAsItsNumbersMoveIsAmongItsCalls) {
   const auto calls = shader_calls(*scene, d);
   ASSERT_TRUE(calls) << messages(d);
   std::vector<float> amounts, melts, radii;
-  for (const auto& c : *calls) {
+  for (const auto& [c, _] : *calls) {
     if (c->point == At::FrameFilter) radii.push_back(number(c->values.at(0)));
     if (c->point == At::FrameEffect) amounts.push_back(number(c->values.at(4))), melts.push_back(number(c->values.at(6)));
   }
@@ -435,7 +593,7 @@ TEST(SceneShaders, WhatAShaderIsGivenAsItsNumbersMoveIsAmongItsCalls) {
   for (std::int64_t k = 0; k < 3000; ++k)
     if (k == 0 || (k >= 1716 && k < 1748) || (k >= 2110 && k < 2142))
       for (const auto& c : w.describe(k, {1}, d)->effects) drawn.insert(c->hash);
-  for (const auto& c : *calls)
+  for (const auto& [c, _] : *calls)
     if (c->point != At::DataTexel) EXPECT_TRUE(drawn.contains(c->hash)) << number(c->values.back());
 }
 

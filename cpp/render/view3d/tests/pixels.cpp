@@ -1032,6 +1032,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.device = &d;
   ctx.frame = view.context();
   ctx.lifetime_fill = cycle.fill;
+  ctx.count_dispatches = !cycle.group_limit;  // fewer groups than any device allows take more dispatches than a Cost speaks of
   struct FullLists final : Chooser {
     U choose(std::string_view kind, std::string_view group, std::span<const std::string> members) override {
       if (kind != "engine.view3d") return 0;
@@ -1073,7 +1074,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   auto a = (cycle.capacity_only || cycle.compare_policy) ? testing::serial_admit(d, need) : d.admit(d.frameBudget(), need);
   ASSERT_TRUE(a.frame) << a.what;
   result = {};
-  result.initial_bytes = inst.instance->units.front().reservation.total();
+  result.initial_bytes = need.total() + need.queueScratch + need.queueTextures;
   result.before_pick = views_before_pick(*inst.instance, *plan.plan);
   result.middle = bounds;
   result.node_pool = {"engine.view3d", impl, "nodes", resolved->key};
@@ -1126,8 +1127,10 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
     const auto slot = std::ranges::find(slots, "runs", &SlotTemplate::role);
     ASSERT_NE(slot, slots.end());
     const auto runs = work.sizes.slots.at(slot - slots.begin());
-    EXPECT_EQ(runs, view.run_bytes());
-    EXPECT_LT(runs, pixels * (ink ? 64u : 32u));
+    // On Metal the sums of a pixel's other three places lie behind the runs in the same slot, from a multiple of 256 on.
+    const A own = view.run_bytes(), rest = own / (view.single_run() ? 32 : 64) * 96;
+    EXPECT_EQ(runs, d.deviceClass() == gpu::DeviceClass::AppleTile ? (own + 255) / 256 * 256 + rest : own);
+    EXPECT_LT(own, pixels * (ink ? 64u : 32u));
   }
   std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
             << " run bytes, unit reservation " << u.reservation.total() << "\n";

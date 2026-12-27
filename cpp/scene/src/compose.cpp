@@ -110,20 +110,48 @@ std::shared_ptr<const FrameDescription> laid_flat(std::shared_ptr<const FrameDes
   return out;
 }
 
+namespace {
+
+bool shaded(const Scene3::Placed& p) { return p.run->shaded; }
+
+/// Each surface that wears a shader, and each body and cut face that is made of one inside, gets its one material instead.
+void make_plain(Scene3& scene) {
+  for (Scene3::Placed& p : scene.runs)
+    if (shaded(p)) {
+      BlockArray<Draw3> plain = p.run->draws;
+      for (Draw3& draw : plain) {
+        if (!draw.shader && !draw.cut_shader) continue;
+        draw.shader = draw.cut_shader = nullptr, draw.inside_of.reset(), draw.skin = {};
+        if (!draw.copied || draw.copied->params.empty()) continue;
+        auto copied = std::make_shared<Copied>(*draw.copied);
+        copied->params.clear();
+        draw.copied = std::move(copied);
+      }
+      p.run = make_run3(std::move(plain));
+    }
+}
+
+}  // namespace
+
+std::shared_ptr<const FrameDescription> without_materials(std::shared_ptr<const FrameDescription> d) {
+  if (!d || !d->scene3 || std::ranges::none_of(d->scene3->runs, shaded)) return d;
+  auto out = std::make_shared<FrameDescription>(*d);
+  auto plain = std::make_shared<Scene3>(*d->scene3);
+  make_plain(*plain);
+  plain->hash = scene3_hash(*plain);
+  out->scene3 = std::move(plain);
+  seal(*out);
+  return out;
+}
+
 std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const FrameDescription> d) {
-  const auto shaded = [](const Scene3::Placed& p) { return p.run->shaded; };
   if (!d || (!d->around && !(d->scene3 && (lit(*d->scene3) || std::ranges::any_of(d->scene3->runs, shaded))))) return d;
   auto out = std::make_shared<FrameDescription>(*d);
   out->around = nullptr;
   auto dark = std::make_shared<Scene3>(*d->scene3);  // its draws' runs are shared
   dark->lamps.clear();
   dark->sky = {}, dark->fill = {}, dark->glow = {};
-  for (Scene3::Placed& p : dark->runs)
-    if (shaded(p)) {
-      BlockArray<Draw3> plain = p.run->draws;
-      for (Draw3& draw : plain) draw.shader = nullptr;
-      p.run = make_run3(std::move(plain));
-    }
+  make_plain(*dark);
   dark->hash = scene3_hash(*dark);
   out->scene3 = std::move(dark);
   seal(*out);

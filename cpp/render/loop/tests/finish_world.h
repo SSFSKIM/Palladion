@@ -302,7 +302,7 @@ struct FinishRun {
 
   FinishRun(gpu::Device& d, const FinishOutputs& o, bool joined = false) : dev(d), registry(finish_registry(o, joined)) {
     std::string why;
-    pipelines = graph::Pipelines::warm(*registry, dev, nullptr, &why, 4);
+    pipelines = graph::Pipelines::begin(*registry, dev, nullptr, &why, 0);
     must(bool(pipelines), why);
   }
 
@@ -343,8 +343,8 @@ struct FinishRun {
     if (shot.finished) {
       std::optional<NodeRef> source, fixed;
       if ((shot.finish.spreads() || shot.finish.veils()) && shot.records.empty())
-        source = add_finish_source(b, light, shot.finish, shot.over.empty() ? Input::absent() : Input::of(b.add("engine.overlay2d", {Value::of(kOver), Value::f32s(size)})));
-      if (!shot.fixed.empty()) fixed = b.add("engine.overlay2d", {Value::of(ir::Hash{}), Value::f32s(size)});
+        source = add_finish_source(b, light, shot.finish, shot.over.empty() ? Input::absent() : Input::of(b.add("engine.overlay2d", {Value::of(kOver), Value::f32s(size), Value::f32s(std::array<float, 2>{})})));
+      if (!shot.fixed.empty()) fixed = b.add("engine.overlay2d", {Value::of(ir::Hash{}), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
       shown = add_finish(b, light, source, fixed, shot.finish, shot.frame, shot.halves ? [](NodeRef x) { return x; } : std::function<NodeRef(NodeRef)>{});
     }
     b.picture(shown);

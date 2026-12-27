@@ -26,7 +26,8 @@
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
 // object on standard output. With PATHS in the environment the cards are drawn from their paths, and not read as pictures
 // (view3d/card_pictures.h); with TAPE the preset is `preview`, whose formulas the interpreter works out and not kernels of
-// their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA.
+// their own; with TIER0 the 2D is drawn by today's function; DUMP names a file that gets the frames' RGBA; EDGES is from how much
+// on a sharp frame's edges are cleaned (view3d's kEdgeContrasts, 0 none, as a video has them; else the engine's).
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -58,6 +59,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/hashes.h"
@@ -140,12 +142,17 @@ class Jobs {
     Made made;
     loop::EngineJob& job = made.job;
     job.registry = source::add_kernels(*base, brought.formulas);
+    if (brought.finish) job.registry = source::add_finish(*job.registry);
     if (brought.shaders) job.registry = source::add_shaders(*job.registry, brought.shaders);
     if (brought.rows) job.registry = source::add_rows(*job.registry, brought.rows);
+    job.registry = source::add_finish(*job.registry);
     const auto preset = [&](U steps) {
       return source::make_preset(std::getenv("TAPE") ? "preview" : "master-1080p", *job.registry, device_, [&](schema::PresetT& p) {
         p.settings->output_width = g.width, p.settings->output_height = g.height;
         p.settings->shutter_steps = steps, p.settings->shutter_angle = steps > 1 ? 180 : 360;
+        if (const char* edges = std::getenv("EDGES"))
+          for (auto& line : p.class_preferences)
+            if (view3d::cleans(line->node)) line->implementations = {view3d::edge_group(std::strtof(edges, nullptr))};
         if (const char* places = std::getenv("MOVING_PLACES")) p.settings->moving_places = ir::moving_places_of(places)->id;
         if (timed) source::rate::time_nodes(p);
       });
@@ -202,10 +209,10 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   for (U i = 0; i <= g.count && (i < 4 || ms(Clock::now() - begun) < 400); ++i) {
     double took = 0;
     const auto t0 = Clock::now();
-    const auto frame = maker.make("frame", [&](ir::Diagnostics& diagnostics) {
+    const auto frame = maker.make("frame", [&](ir::Diagnostics& diagnostics, std::span<const ir::Hash> drawn) {
       const auto t1 = Clock::now();
-      auto d = worker.describe(g.first + i, blur, diagnostics);
-      took = ms(Clock::now() - t1);
+      auto d = worker.describe(g.first + i, blur, diagnostics, drawn);
+      took += ms(Clock::now() - t1);
       return middle = d;
     }, resources, workers.brought);
     require(frame->refusal.empty(), frame->refusal);
@@ -455,7 +462,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     add("frames", double(n)), add("pool", double(engine.poolThreads())), add("window", double(window));
     add("frame_ms", delivered.steady()), add("first_ms", delivered.at.front()), add("whole_ms", wall / n);
     add("gpu_busy", double(times.busy()) / 1e6 / wall), add("gpu_ms", double(times.busy()) / 1e6 / n);
-    add("loop_describe_ms", double(describing) / 1e6 / n);
+    add("made_again", double(times.again())), add("loop_describe_ms", double(describing) / 1e6 / n);
     add("write_ms", double(now.writeNs - records.writeNs) / 1e6 / n), add("place_ms", double(now.placeNs - records.placeNs) / 1e6 / n);
     add("encode_ms", double(now.encodeNs - records.encodeNs) / 1e6 / n), add("units", double(now.units - records.units) / n);
     return delivered.steady();

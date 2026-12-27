@@ -657,7 +657,7 @@ Graph frame_of(const RegistrySnapshot& r, const std::vector<std::optional<std::u
   std::vector<Input> vs, os;
   for (const auto& k : overlays)
     if (k && !overlay.contains(*k))
-      overlay.emplace(*k, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(*k))), Value::f32s(size)}));
+      overlay.emplace(*k, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(*k))), Value::f32s(size), Value::f32s(std::array<float, 2>{})}));
   for (const auto& k : views)
     if (k && !view.contains(*k))
       view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}, {{}}));
@@ -703,7 +703,7 @@ std::vector<SlotRef> nothing(std::span<const NodeShape>) { return {}; }
 
 /// The whole flat frame, overlay to output, with the ports its composite needs absent.
 std::vector<ChainLink> flat_chain(std::vector<std::uint32_t> absent) {
-  return {{"engine.overlay2d", "standin.tier0", 0, 0, {0, 1}},
+  return {{"engine.overlay2d", "standin.tier0", 0, 0, {0, 1, 2, 3}},
           {"engine.composite", "standin.composite", 1, 1, std::move(absent)},
           {"engine.out.rgba8", "standin.encode", 0}};
 }
@@ -1058,9 +1058,11 @@ TEST(Fusion, AnUnmarkedModuleIsAdmittedOnlyWhereTheNamedMemberRunsTheSameCode) {
     m->msl += " ";
     return std::shared_ptr<const gpu::ShaderModule>(m);
   };
-  const auto also_runs = [](Executable& x, const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry) {
+  const auto also_runs = [](Executable& x, const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry, gpu::Constants constants) {
     x.modules.push_back(m);
-    x.pipelines.push_back(gpu::ComputePipelineDesc{m, entry, m->id + "." + entry});
+    gpu::ComputePipelineDesc p{m, entry, m->id + "." + entry};
+    p.constants = std::move(constants);
+    x.pipelines.push_back(std::move(p));
   };
   const auto raster = code("t.raster", 1);
   struct Case {
@@ -1069,12 +1071,14 @@ TEST(Fusion, AnUnmarkedModuleIsAdmittedOnlyWhereTheNamedMemberRunsTheSameCode) {
     std::shared_ptr<const gpu::ShaderModule> module;
     std::string entry;
     bool admitted;
+    gpu::Constants constants = {{"kWide", 1}};
   };
   const Case cases[] = {{"the member's module", "tint.raster", raster, "main", true},
                         {"a copy of its code under another name", "tint.raster", code("t.copy", 1), "main", true},
                         {"other code under its name", "tint.raster", code("t.raster", 2), "main", false},
                         {"other Metal code alone", "tint.raster", other_metal(), "main", false},
                         {"another entry of it", "tint.raster", raster, "second", false},
+                        {"another value of its constant", "tint.raster", raster, "main", false, {{"kWide", 0}}},
                         {"no module of the member's", "tint.raster", module("t.raster", false), "main", false},
                         {"a link that names no member", "", raster, "main", false},
                         {"a link that names another", "t.tint", raster, "main", false}};
@@ -1082,14 +1086,14 @@ TEST(Fusion, AnUnmarkedModuleIsAdmittedOnlyWhereTheNamedMemberRunsTheSameCode) {
     SCOPED_TRACE(c.what);
     World w;
     Implementation member = impl("t.tint", "tint.raster", "own", {"t.rgba16", "", {}}, generic);
-    also_runs(member.exec, raster, "main");
+    also_runs(member.exec, raster, "main", {{"kWide", 1}});
     Implementation plain = impl("t.tint", "tint.plain", "own", {"t.rgba16", "", {}}, generic, false);
     add(w.r, member);
     add(w.r, plain);  // no link stands in for it, so its own module is no matter
     std::string e;
     const std::string group = c.named == "t.tint" ? "t.tint" : "own";
     const bool ok = fused(w.r, "t.fuse.raster", {{"t.tint", group, 0, 0, {}, c.named}, {"t.offset", "t.offset", 0}}, true, &e,
-                          false, false, [&](const std::string&, Executable& x) { also_runs(x, c.module, c.entry); });
+                          false, false, [&](const std::string&, Executable& x) { also_runs(x, c.module, c.entry, c.constants); });
     EXPECT_EQ(ok, c.admitted) << e;
     if (!c.admitted) EXPECT_NE(e.find("noContract"), std::string::npos) << e;
   }
@@ -1319,8 +1323,8 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
                      "shared chain b4f12bb5d40e48c7 5312d87bf6c7aa74",
                      "three segments 68709ffa32e753d0 44fecbb00034b26e",
                      "ids chain 3efcb2e2dcb0784a be5a17a46cbd6c4f",
-                     "today 2d with ids b18ab66502a9223e 1dbf6f12ac831073",
-                     "today 3d at one step with ids 1bf1414697dd5473 2f825981cccd9510",
+                     "today 2d with ids 3edc7531b72b9af3 d4df78110947fdb2",
+                     "today 3d at one step with ids 57ccd091bb556d9b cb634a20af833308",
                  }));
   // At eight steps with no ids asked for, the plan is as before too. Every value here is main's own, printed by the
   // same graphs at main without this change (3885a2a97): the plan print's tuning line carries main's stream_steps. Re-pinned
@@ -1328,7 +1332,7 @@ TEST(IdsRead, EveryGraphWhoseKindsReadEveryElementPlansAsBefore) {
 // plan print changed, and the shape hashes of graphs holding that node with them.
   const Planned eight = plan_of(built(today_3d(*s.snapshot(), 8)), s.preset({}, 8), s.r);
   ASSERT_TRUE(eight.plan) << eight.error;
-  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "2005080a33c6a6ae");
+  EXPECT_EQ(hash_before_band_bytes(*eight.plan), "f826a7d892acf392");
 }
 
 // A slot declared lifetime-local (SlotTemplate::lifetime_local) is marked in the plan's print, so the plan's hash
@@ -1555,7 +1559,7 @@ Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of
     if (!views.contains(v))
       views.emplace(v, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(v)}, {{}}));
     if (o != kNone && !overlays.contains(o))
-      overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size)}));
+      overlays.emplace(o, b.add("engine.overlay2d", {Value::of(section("overlay " + std::to_string(o))), Value::f32s(size), Value::f32s(std::array<float, 2>{})}));
     vs.push_back(Input::of(views.at(v)));
     os.push_back(o == kNone ? Input::absent() : Input::of(overlays.at(o)));
   }
@@ -1589,7 +1593,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// (their shape hash, plan hash, and the memo key's preset part, whose test line names the output kind, moved), and
 /// the registry's content changed in both worlds (the memo key's registry part).
 /// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved. And the same when
-/// engine.overlay2d gained its list of kept layers.
+/// engine.overlay2d gained its list of kept layers, and its views.
 /// Re-pinned with engine.out.surface10: the registry's content alone.
 /// Schema 39 moved the preset part.
 /// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
@@ -1616,9 +1620,9 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `abreast_bytes` joined the tuning the same way.
   // `engine.view3d`'s stored view without its depth is another form of the registry (its part moved).
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view 0aaefb35e6a2472f key 0aaefb35f5002531a4681a60767178dd 30be879c0d88fc7f",
-                     "today 3d at eight steps f90e00e8d4f4929b key f90e00e8f5002531a4681a60767178dd 2005080a33c6a6ae",
-                     "partial repeat 83a715f1eda5192d key 83a715f1f5002531a4681a60767178dd 963440574792f343",
+                     "moving overlay, one view e48cf65a8d51ec18 key e48cf65af5002531a4681a60667cdca9 aa3acfba2bb687c7",
+                     "today 3d at eight steps 3c994142d19a6c2e key 3c994142f5002531a4681a60667cdca9 f826a7d892acf392",
+                     "partial repeat cfa4b30f4604fb78 key cfa4b30ff5002531a4681a60667cdca9 e24d5fe4518d39f8",
                      "other frames, still 373907566b37022b key 373907565368d06ea4681a60f848a93c 839c7032862f8dd7",
                  }));
 }
@@ -1939,7 +1943,7 @@ TEST(OrderKey, AShapeParameterChangesIt) {
   const auto make = [&](std::uint32_t m) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
-    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
+    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size), Value::f32s(std::array<float, 2>{})});
     const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                                {{Input::absent()}, {Input::of(ov)}});
     const NodeRef pic = b.add("t.shaped", {Value::u32(m)}, {{Input::of(comp)}});

@@ -14,8 +14,8 @@ the camera stands at rest: `to_corner`, `to_edge` and `move_to` place it on scre
   held object (each shape that takes another's: `geometry._params.classified`, `targets`), what
   held axes draw or label (`keeps_with_it`), and a line between two objects that are both held.
   A `Dot(ax.c2p(1, 2))` is made of numbers, which say nothing of the axes: it is held by itself.
-- **One side for a morph.** What a held object turns into is held too; a target shown as an
-  object of its own that is not is refused (`sides`), and so is an object of one side placed at
+- **One side for a change of shape.** What a held object turns into, or out of, is held too; one on
+  the scene that is not is refused (`sides`), and so is an object of one side placed at
   every frame by where one of the other stands: the camera moves the two apart.
 
 A value read of the picture (a counter of `dot.live.get_x()`) is the picture's, as everywhere.
@@ -26,11 +26,11 @@ from __future__ import annotations
 import functools
 import types
 
-from palladion.core import PLACING, Morph, Node, Tracker
+from palladion.core import PLACING, Node, Tracker
 
 _MARK, _WITH = "_in_frame", "_goes_with"  # `_goes_with`: what a node was made about, as `goes_with` was told
 _SPATIAL = ("world", "anchor_box", "points_box")
-_OWN = ("Morphs", "MorphPoints")  # a morph's own groups (`morph/morphing.py`): on the side of what they morph
+_OWN = ("Drawings", "Between")  # what a change of shape draws in: on the side of what it draws
 
 
 def fix(handle) -> None:
@@ -88,7 +88,7 @@ def goes_with(made, *subjects, both: bool = False) -> None:
 
 
 def _nodes(handle) -> tuple:
-    from .handle import family_nodes
+    from palladion.mobject.handle import family_nodes
 
     h = vars(handle).get("_real", handle)
     return (h.node,) if h.node is not None else tuple(family_nodes([h], "goes_with"))
@@ -96,9 +96,11 @@ def _nodes(handle) -> tuple:
 
 def _tie(made, ways: list) -> None:
     """Notes on `made` what holds it: every one of a way's subjects, each by any of its nodes."""
-    from .handle import family_nodes
+    if not ways:
+        return
+    from palladion.mobject.handle import family_nodes
 
-    for n in family_nodes([made], "goes_with") if ways else ():
+    for n in family_nodes([made], "goes_with"):
         was = n.__dict__.get(_WITH, ())
         setattr(n, _WITH, (*was, *(w for w in ways if w not in was)))
 
@@ -124,7 +126,7 @@ def keeping(fn):
 def _keeping(name: str, fn):
     @functools.wraps(fn)
     def make(self, *args, **kwargs):
-        from .handle import Mobject
+        from palladion.mobject.handle import Mobject
 
         made = fn(self, *args, **kwargs)
         if isinstance(made, Mobject) and (nodes := _nodes(self)):
@@ -152,7 +154,7 @@ def is_held(node: Node, seen: frozenset = frozenset()) -> bool:
 
 def sides(root: Node) -> list[Node]:
     """The children of the scene's `root` that are held in the frame, in order. Refuses a node
-    held inside one that is not, a morph across the camera, and a node of one side placed at
+    held inside one that is not, a change of shape across the camera, and a node of one side placed at
     every frame by where one of the other stands."""
     held: dict[int, bool | None] = {}
     trees = {id(c): _subtree(c) for c in root.children}
@@ -162,8 +164,8 @@ def sides(root: Node) -> list[Node]:
         return []
     for c in root.children:
         inner = next((n for n in trees[id(c)] if is_held(n)), None)
-        if c.type_name in _OWN or isinstance(c, Morph):
-            held[id(c)] = True if inner is not None else None  # else as what it morphs
+        if c.type_name in _OWN or _never_drawn(c):
+            held[id(c)] = True if inner is not None else None  # else as what it draws, or what draws from it
         elif isinstance(c, Tracker):
             held[id(c)] = None
         elif inner is not None and inner is not c:
@@ -182,17 +184,23 @@ def sides(root: Node) -> list[Node]:
     return out
 
 
+def _never_drawn(n: Node) -> bool:
+    """Whether `n` is there only for the build to read (a `Transform`'s target)."""
+    shows = n.base("visible")
+    return isinstance(shows, (int, float)) and shows == 0 and not n.clips("visible")
+
+
 def _morphs(trees: dict, top_of: dict, held: dict) -> None:
-    """Settles the side of each morph's own groups from what they morph (`held`, by top)."""
+    """Settles the side of what draws a change of shape from what it draws (`held`, by top)."""
     ties = []
     for tree in trees.values():
         for m in tree:
-            if isinstance(m, Morph):
-                ties += [(m, end) for end in (m.source, m.target) if id(end) in top_of]
+            for d in getattr(m, "drawings", ()):
+                ties += [(m, end.node, d) for end in (d.source, d.target) if id(end.node) in top_of]
     changed = True
     while changed:
         changed = False
-        for m, end in ties:
+        for m, end, _ in ties:
             a, b = id(top_of[id(m)]), id(top_of[id(end)])
             if held[a] is None and held[b] is not None:
                 held[a] = held[b]
@@ -200,15 +208,15 @@ def _morphs(trees: dict, top_of: dict, held: dict) -> None:
             elif held[b] is None and held[a] is not None:
                 held[b] = held[a]
                 changed = True
-    for m, end in ties:
+    for m, end, d in ties:
         a, b = held[id(top_of[id(m)])], held[id(top_of[id(end)])]
         if bool(a) != bool(b):
-            one, other = top_of[id(m.source)], top_of[id(m.target)]
+            one, other = top_of[id(m)], top_of[id(end)]
             if not held[id(one)]:
                 one, other = other, one
             raise NotImplementedError(
                 f"{_name(one)}, held in the frame (fix_in_frame), and {_name(other)}, which is not, are morphed into "
-                f"one another at {_line(m)}: the camera moves only the second. Call fix_in_frame() on "
+                f"one another at {d.site[0].rsplit('/', 1)[-1]}:{d.site[1]}: the camera moves only the second. Call fix_in_frame() on "
                 f"both, or on neither; to pass from the frame to the picture, write "
                 "`FadeOut(one), FadeIn(other)`")
 

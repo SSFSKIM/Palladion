@@ -13,23 +13,38 @@
 
 namespace palladion::reference {
 
-/// A frame without 3D. `scene` is `evaluator`'s of `package` at the instant. Refuses 3D.
+/// Refuses a finish that changes the frame whose numbers it has as `at` has them, by its words or by the bend above white alone.
+void refuse_finish(const ir::Container& package, const eval::EvaluatedScene& at);
+/// Refuses a package's own effects on the whole frame that show at `at`: none of the functions below looks at them.
+void refuse_effects(const ir::Container& package, const eval::EvaluatedScene& at);
+
+/// A frame without 3D. `scene` is `evaluator`'s of `package` at the instant. Refuses 3D. A finish isn't looked at.
 Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
                    int width, int height);
 
 /// A frame without 3D over its shutter, with the layers that stand before its camera in ways of their own.
 struct Before {
+  std::vector<Picture> fixed;                 // under a finish: of each of `flat`, what is fixed to the frame and lies over the finished picture
   bool in_world = false;
   World world;                                // its layers in the world, on its background
+  double half_tan = 0.2;                      // with those: of half the camera's angle across the picture's height, in the middle of the shutter
   std::vector<Picture> flat;                  // with those: what lies on them, one picture; else each step's, whole
 };
+/// `under_finish`: the picture is for a finish to be laid on (docs/doperpowers/specs/2026-12-26-c4-finish.md), and no sum in it is held
+/// at white; else a finish is refused.
 Before before_the_camera(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame,
-                         const eval::Shutter& shutter, int width, int height);
+                         const eval::Shutter& shutter, int width, int height, bool under_finish = false);
+/// A frame without 3D under a finish, and what lies over that: the drawings fixed to the frame, but for those painted before one that isn't.
+struct Parted {
+  Picture under, over;
+};
+Parted parted_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene, int width, int height);
 
 /// The overlay of a frame with 3D: its Screen content alone. A mode other than Normal and Plus that would meet the 3D
-/// is refused; so is Screen content in scene light. Its background is the scene's, for whoever wants it.
+/// is refused; so is Screen content in scene light. Its background is the scene's, for whoever wants it. `above_white`: under a
+/// finish (docs/doperpowers/specs/2026-12-26-c4-finish.md), where a brightness counts whole and light that is added is not held at white.
 Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                       int width, int height);
+                       int width, int height, bool above_white = false);
 
 /// An in-world card and what is drawn on it, down to the cards that lie on it (each its own). `picture` is in the
 /// card's plane: x to the right, y down, `pixels_per_unit` pixels to a unit of the card's own coordinates, and local
@@ -45,8 +60,9 @@ struct Card {
   std::array<double, 4> box{};     // x and y of the lowest corner, then of the highest, of what it can cover: picture pixels
 };
 /// Every card that shows anything, in node order. Refuses by name what the 2D part refuses on it, what doesn't lie in
-/// its plane, and a card inside a group that fades, blends, clips or masks it as one with others.
+/// its plane, and a card inside a group that fades, blends, clips or masks it as one with others. `above_white`: as above, of cards that
+/// are shown as they are; what is lit is paper, and no whiter than white.
 std::vector<Card> cards(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
-                        double pixels_per_unit);
+                        double pixels_per_unit, bool above_white = false);
 
 }  // namespace palladion::reference

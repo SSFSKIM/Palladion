@@ -119,7 +119,7 @@ struct SortCards {
   std::uint64_t shaded, bins, runs;
   std::uint32_t card, product;
   std::uint32_t x0, y0, x1, y1;
-  std::uint32_t x, y, across, pad;
+  std::uint32_t x, y, across, apart;
 };
 static_assert(sizeof(SortCards) == 64);
 inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run
@@ -142,13 +142,15 @@ struct ImageHead {
   std::uint64_t skin;            // of a mesh the address of what lies on it, which only an attempt's CPU work knows
   std::uint32_t value;           // in words from the draw's vertices: a number at each corner that the surface's colour follows; or 0
   std::uint32_t bits;            // kHead...
-  float scale, shift;            // of the number: which make its place in the colours of it
+  std::uint32_t place[2];        // of the number, as floats: times the first and the second added is its place in the colours of it. Or,
+                                 // with kHeadScale, first the first record of a scale's colours; without a `value` the stride is then the
+                                 // coordinate before the model that it takes for its number
 };
 // Whether SurfaceLines come after the images; whether its image is a sky's (scene::shows_sky); from kHeadCuts on how many cutters
-// take part of the draw away, whose shapes come after those with as many CutterPlaces; from kHeadStride on how many words the
+// take part of the draw away, whose shapes come after those with as many CutterPlaces; whether a scale gives its colour; from kHeadStride on how many words the
 // numbers are apart; and from kHeadLater on, 1 for the first kind of image after Cut, those of its images whose kind a look's flags
 // have no room for.
-inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadStride = 8, kHeadLater = 16;
+inline constexpr std::uint32_t kHeadLines = 1, kHeadSky = 2, kHeadCuts = 2, kHeadScale = 32, kHeadStride = 8, kHeadLater = 16;
 inline constexpr std::uint32_t kHeadLayers = 1u << 31;  // SurfaceLayers come after the lines
 struct SurfaceImage {
   float u[3], strength, v[3];
@@ -202,15 +204,23 @@ inline constexpr std::uint32_t kNear = 4;  // fragments.slang's
 inline constexpr std::uint32_t kPixelsSide = 8;
 // first_row: csResolve's first row, with its first group of eight columns in the high half;
 // csPixels' the same (and its end in width, columns and then rows);
-// csLimited's and csPixelsLimited's first row (and its end in width); a page's ticket capacity, of a tail or of lists.
+// a page's ticket capacity, of a tail or of lists.
 struct Resolve {
   std::uint64_t step, draws, heads, nodes, entities, report, store;
   std::uint32_t first_row, width;
+  std::uint64_t lines;  // a LinesSeen, or 0
   std::uint64_t opaque_color /* where the kernel shades: Shaded's address */, opaque_draw;
   std::uint64_t ow, s, edge, entity;
   std::uint64_t opaque_depth;  // where cards are read as pictures
 };
-static_assert(sizeof(Resolve) == 120);
+static_assert(sizeof(Resolve) == 128);
+// lines_over.slang: the picture of a view's lines, of those that are light and of those that are shown as they are.
+struct LinesSeen {
+  std::uint64_t light[2], more[2];  // handles
+  std::uint32_t pictures, pad;      // a bit for each that there is; kLinesLater: the pass that lays cards over a lit view lays them too
+};
+inline constexpr std::uint32_t kLinesLater = 4;
+static_assert(sizeof(LinesSeen) == 40);
 
 // edge_types.slang: of the passes that clean the edges of a sharp view (edge_step.h). EdgeFrame follows the step's records;
 // then an EdgeRing for each mesh and each formula's surface, and the tables of the look.

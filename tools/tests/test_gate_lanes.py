@@ -402,7 +402,7 @@ def run_shard_ctest(fake_ctest, tmp_path, env_extra):
 def test_ctest_outside_a_shard_is_plain_ctest(fake_ctest, tmp_path):
     r, calls = run_shard_ctest(fake_ctest, tmp_path, {})
     assert r.returncode == 0, r.stderr
-    assert calls == ["--preset nope -LE gpu"]
+    assert calls == ["--preset nope -LE gpu -N --show-only=json-v1", "--preset nope -LE gpu"]  # what there is, and all of it
     assert not (tmp_path / "art").exists()
 
 

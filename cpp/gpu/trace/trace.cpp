@@ -244,6 +244,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t listsAlive = 0;  // native lists made and not yet destroyed
     uint64_t madeUnderLock[16] = {};  // allocations asked for by a thread holding a lock of the layer's, by MemKind
     std::vector<TraceDevice::IndexedDraw> indexedDraws;  // every indexed draw recorded, in the order recorded
+    std::map<std::string, uint64_t> commands;            // draws and dispatches recorded, by pipeline
+    std::vector<TraceDevice::QueueHead> queueHeads;
     uint64_t freedUnderLock = 0;      // frees made by a thread holding a lock of the layer's
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
     uint64_t violations = 0;
@@ -556,31 +558,44 @@ struct TraceList final : detail::NativeList {
         pass_ = po.pass;
         for (const detail::AttachmentView& a : po.attachments) note(a.slot), note(a.resolve);
         note(po.src), note(po.dst);
+        for (const detail::Command& c : po.lowered)
+            if (c.kind == detail::Command::Barrier && c.barrier.queue)
+                b_->queueHeads.push_back({recording_, po.pass, {po.dead.begin(), po.dead.end()}});
     }
-    void dispatch(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override {
+    void dispatch(Pipeline& p, const void* push, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override {
+        given(p);
         notePush(push, pushBytes, nullptr);
     }
-    void dispatchIndirect(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& args,
+    void dispatchIndirect(Pipeline& p, const void* push, uint32_t pushBytes, const detail::SlotView& args,
                           uint64_t) override {
+        given(p);
         notePush(push, pushBytes, &args);
     }
-    void draw(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+    void draw(Pipeline& p, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+        given(p);
         notePush(push, pushBytes, nullptr);
     }
-    void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& args,
+    void drawIndirect(Pipeline& p, const void* push, uint32_t pushBytes, const detail::SlotView& args,
                       uint64_t) override {
+        given(p);
         notePush(push, pushBytes, &args);
     }
-    void tile(Pipeline&, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+    void tile(Pipeline& p, const void* push, uint32_t pushBytes, uint32_t, uint32_t) override {
+        given(p);
         notePush(push, pushBytes, nullptr);
     }
     // The index buffer is one more object the list names (the lifetime rule), and the draw is recorded as given.
-    void drawIndexed(Pipeline&, const void* push, uint32_t pushBytes, const detail::SlotView& indices, uint64_t offset,
+    void drawIndexed(Pipeline& p, const void* push, uint32_t pushBytes, const detail::SlotView& indices, uint64_t offset,
                      uint32_t count, uint32_t instances) override {
+        given(p);
         notePush(push, pushBytes, &indices);
         std::lock_guard<std::mutex> l(b_->m);
         b_->indexedDraws.push_back({recording_, pass_, indices.buffer, indices.address, indices.bytes, offset, count,
                                     instances});
+    }
+    void given(const Pipeline& p) {
+        std::lock_guard<std::mutex> l(b_->m);
+        ++b_->commands[p.label()];
     }
     void buildBottom(std::span<const detail::BottomView> builds) override {
         std::lock_guard<std::mutex> l(b_->m);
@@ -877,9 +892,18 @@ uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
     return backend_->madeUnderLock[size_t(kind)];
 }
 
+std::map<std::string, uint64_t> TraceDevice::commands() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->commands;
+}
+
 std::vector<TraceDevice::IndexedDraw> TraceDevice::indexedDraws() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->indexedDraws;
+}
+std::vector<TraceDevice::QueueHead> TraceDevice::queueHeads() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->queueHeads;
 }
 
 std::optional<ResidentUsage> TraceDevice::usageOf(const ResidentRange& range) const {

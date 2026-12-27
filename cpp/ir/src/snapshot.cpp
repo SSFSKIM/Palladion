@@ -216,7 +216,7 @@ struct Checker {
   }
 
   /// The groups of a step's draws: runs that nest, each with an effect, and no border of a mask crossed.
-  template <class Step>  // an overlay's, or a layer in the world
+  template <class Step>  // an overlay's, a card, or a layer in the world
   void groups(const At& path, const Step& s) {
     const auto* v = s.groups();
     if (!v) return;
@@ -232,7 +232,9 @@ struct Checker {
       one_of(at(".mask"), g.mask(), {S::MaskKind::None, S::MaskKind::Alpha, S::MaskKind::Luminance});
       one_of(at(".blend"), g.blend(),
              {S::BlendMode::Normal, S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop, S::BlendMode::ColorDodge,
+              S::BlendMode::ColorBurn, S::BlendMode::HardLight, S::BlendMode::Difference, S::BlendMode::Exclusion,
+              S::BlendMode::Hue, S::BlendMode::Saturation, S::BlendMode::Color, S::BlendMode::Luminosity, S::BlendMode::PlusLighter});
       std::uint8_t flags[2];  // read as they are stored: the accessor takes any byte but 0 as true
       std::memcpy(flags, reinterpret_cast<const std::uint8_t*>(&g) + 13, 2);
       if (flags[0] > 1 || flags[1] > 1) fail(at, "a bool is stored as 0 or 1");
@@ -271,7 +273,9 @@ struct Checker {
     if (d.blend())
       one_of(path(".blend"), *d.blend(),
              {S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
-              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop});
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight, S::BlendMode::Atop, S::BlendMode::ColorDodge,
+              S::BlendMode::ColorBurn, S::BlendMode::HardLight, S::BlendMode::Difference, S::BlendMode::Exclusion,
+              S::BlendMode::Hue, S::BlendMode::Saturation, S::BlendMode::Color, S::BlendMode::Luminosity, S::BlendMode::PlusLighter});
     if (d.brightness() && !(*d.brightness() >= 0 && *d.brightness() <= most && *d.brightness() != 1))
       fail(path(".brightness"), "below 0, above what its place allows, or 1, which is absent");
     if (const S::Stroke* st = d.stroke()) {
@@ -331,7 +335,7 @@ struct Checker {
     static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     return c.view_from_world() != nullptr && std::memcmp(c.view_from_world(), kIdentity, sizeof kIdentity) == 0 &&
            c.projection() == S::Projection::Perspective && zero_bits(c.vertical_fov()) &&
-           zero_bits(c.ortho_height()) && zero_bits(c.near()) && zero_bits(c.far());
+           zero_bits(c.ortho_height()) && zero_bits(c.near()) && zero_bits(c.far()) && !c.shift() && !c.aperture() && !c.focus();
   }
 
   /// `tier1_empty`: the Tier-1 section is present with no draws and no cards, so
@@ -368,6 +372,16 @@ struct Checker {
       const bool perspective = c.projection() == S::Projection::Perspective;
       if (!zero_bits(perspective ? c.ortho_height() : c.vertical_fov()))
         fail(step(perspective ? ".ortho_height" : ".vertical_fov"), "set on a camera that does not use it; it holds zero");
+      if (const S::Vec2f* shift = c.shift()) {
+        const float v[2] = {shift->x(), shift->y()};
+        finite(step(".shift"), v, 2);
+        if (v[0] == 0 && v[1] == 0) fail(step(".shift"), "no shift of the lens; it is then absent");
+      }
+      const auto above = [](flatbuffers::Optional<float> v) { return !v || (*v > 0 && std::isfinite(*v)); };
+      if (!above(c.aperture())) fail(step(".aperture"), "not finite and above 0; a camera without a lens has none");
+      if (!perspective && c.aperture()) fail(step(".aperture"), "present on an Orthographic camera, whose rays are parallel");
+      if (!above(c.focus()) || c.focus().has_value() != c.aperture().has_value())
+        fail(step(".focus"), "not finite and above 0, or present without an aperture or absent beside one");
     }
   }
 
@@ -518,6 +532,7 @@ struct Checker {
         matrices(card(".plane"), t.cards()->Get(i)->plane());
         domain(card(".domain"), t.cards()->Get(i)->domain());
         draws2d(card(".draws"), t.cards()->Get(i)->draws());
+        groups(card(".groups"), *t.cards()->Get(i));
         // A card's draw has `transform` as its map to scene units (snapshot.fbs Draw2D.scene_map).
         if (const auto* v = t.cards()->Get(i)->draws())
           for (flatbuffers::uoffset_t k = 0; k < v->size(); ++k)
@@ -610,8 +625,8 @@ struct Checker {
     if (!grain && f.time() != 0) fail(at(".time"), "stated without grain");
     if (f.overlay_above() && !f.above_white()) fail(at(".overlay_above"), "stated where the picture may not pass white");
     const S::OverlayStep* s = f.fixed();
-    if (!spreads && !(f.glare() > 0) && !(f.vignette() > 0) && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && (s || !f.above_white()))
-      fail(at, "changes nothing; the section is then absent, or only says that the picture may pass white");
+    if (!spreads && !(f.glare() > 0) && !(f.vignette() > 0) && !tints && !grain && f.contrast() == 1 && f.saturation() == 1 && f.exposure() == 1 && !s && !f.above_white())
+      fail(at, "changes nothing; the section is then absent, or only says what lies over it, or that the picture may pass white");
     if (!s) return;
     const At fixed = at(".fixed");
     if (!s->draws() || s->draws()->size() == 0) return fail(fixed(".draws"), "none; the step is then absent");

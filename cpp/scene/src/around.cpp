@@ -241,7 +241,8 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   View v;
   v.frame_size = d.view->frame_size;
   v.steps = d.view->steps;
-  for (CameraStep& c : v.steps) c.vertical_fov = float(2 * std::atan(kRim * std::tan(double(c.vertical_fov) / 2))), c.ortho_height = float(kRim * c.ortho_height);
+  for (CameraStep& c : v.steps) c.vertical_fov = float(2 * std::atan(kRim * std::tan(double(c.vertical_fov) / 2))), c.ortho_height = float(kRim * c.ortho_height),
+    c.shift = {float(c.shift[0] / kRim), float(c.shift[1] / kRim)}, c.aperture = c.focus = 0;
   b.view(std::move(v));
   b.origin(d.scene3->origin);
   b.cutters(d.scene3->cutters);
@@ -251,7 +252,7 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
     const float alpha = w.translucent ? w.material.base_color[3] : 1;  // what gets through it
     w.material = {};
     w.material.base_color[3] = alpha;
-    w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.inside_of.reset();
+    w.color_by.reset(), w.lines.reset(), w.layers.reset(), w.vertex_colors = false, w.shader = {}, w.cut_color.reset(), w.cut_shader = {}, w.cut_light.reset(), w.in_body.reset(), w.inside_of.reset(), w.skin = {};
     // Of its images those that let light through, as Varies::changes_of takes them for its shape: another colour is no other key view.
     std::erase_if(w.maps, [&](const SurfaceMap& m) { return m.kind != S::SurfaceMapKind::Cut && !(w.translucent && m.alpha && m.kind == S::SurfaceMapKind::Color); });
     if (w.copied && w.copied->looks) {

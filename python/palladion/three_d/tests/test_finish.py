@@ -12,6 +12,8 @@ import pytest
 
 import palladion as P
 from palladion.core.finish import WORDS
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.runner import early
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
@@ -102,6 +104,30 @@ def test_what_is_put_over_the_others_later_leaves_the_finish_alone(finishes):
     s.bring_to_front(y)
     s.wait(1)
     assert finishes(s, 25)[0][0]["bloom"] == pytest.approx(.28)
+
+
+def test_what_draws_nothing_has_no_place_in_the_order_of_what_comes_and_goes(tmp_path, pld_ir):  # noqa: F811
+    """Labels of the camera's that go and come back under what came on meanwhile, and lamps that go and come, in a scene
+    whose camera has a finish: the engine takes the film, and only what is drawn is given a place."""
+    s, key, late = P.Scene(fps=10), P.Lamp(direction=(-.8, .5, .3)), P.Lamp(direction=(.8, .5, .3))
+    s.camera.set(look_at=(0, 0, 0), distance=8, bloom=.6)
+    s.add(P.Sphere(radius=1), key, P.Haze(half_at=20))
+    a, b = (s.camera.label(P.Square(.3), at=(x, 0, 1.4), side=P.UP) for x in (-1, 1))
+    s.play(P.FadeIn(a, b))
+    s.play(P.FadeOut(a, b, key), s.camera.animate.set(azimuth=-1.2))
+    s.play(P.FadeIn(a, b, key, late, P.Cube().shift(P.UP)))
+    s.bring_to_back(a)
+    s.wait(.5)
+    wire, package = tmp_path / "s.wire", tmp_path / "s.pldn"
+    wire.write_bytes(s.to_wire())
+    built = subprocess.run([pld_ir, "build", str(wire), "-o", str(package)], capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+    film = fb.ScenePackage.GetRootAs(container.read(wire.read_bytes()).ir).Composition()
+    nodes = [film.Nodes(i) for i in range(film.NodesLength())]
+    ranked = {t.Node() for t in map(film.Tracks, range(film.TracksLength())) if t.Property() == fb.PropertyId.PaintRank} | {
+        i for i, n in enumerate(nodes) if fb.PropertyId.PaintRank in {n.Properties(k).Id() for k in range(n.PropertiesLength())}}
+    kinds, still = {nodes[i].KindType() for i in ranked}, {fb.NodeKind.FrameFinish, fb.NodeKind.Light, fb.NodeKind.Camera}
+    assert still <= {n.KindType() for n in nodes} and {fb.NodeKind.Path2D, fb.NodeKind.Surface} <= kinds and not kinds & still
 
 
 @pytest.mark.parametrize("moves", [False, True])
@@ -297,3 +323,23 @@ def test_the_guides_scene_runs(measured, monkeypatch, finishes):  # noqa: F811
     monkeypatch.setattr(P, "run", ran.append)
     exec(compile(text.split("```python\n")[1].split("```")[0], "guide.py", "exec"), {"__name__": "guide"})
     assert "FrameFinish" in Model(ran[0].to_wire()).types
+
+
+def test_a_finish_has_no_rank_among_things_that_leave_and_come_back():
+    s, ball = P.Scene(fps=24), P.Sphere(radius=.3)
+    s.camera.set(grain=.5)
+    s.add(ball)
+    s.play(P.Do(s.remove, ball).at(.2), P.Add(ball).at(.6), P.Wait(1))
+    s.to_wire()
+    assert "paint_rank" not in s.core.finish.stated_properties()
+
+
+def test_what_changes_nothing_is_no_finish_and_a_value_is_one() -> None:
+    from palladion.core.finish import WORDS, say
+
+    v = P.ValueTracker(0).get_value()
+    for words, none in ((dict(WORDS), True), ({}, True), (dict(exposure=0, tint_darks=(0, 0, 0)), True), (dict(tint_darks=(v, v, v)), False),
+                        (dict(exposure=v), False), (dict(tint_lights=[0, .1, 0]), False)):
+        core = P.Scene().core
+        say(core, words)
+        assert (core.finish is None) == none, words

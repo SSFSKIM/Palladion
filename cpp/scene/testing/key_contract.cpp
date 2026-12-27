@@ -120,6 +120,8 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
     c->view_from_world = std::make_unique<S::Mat4f>(translation(tx, -10));
     c->projection = S::Projection::Perspective;
     c->vertical_fov = 0.75f;
+    c->shift = std::make_unique<S::Vec2f>(0.125f, 0.25f);
+    c->aperture = 0.5f, c->focus = 4;
     c->ortho_height = 0;  // unused under Perspective
     c->near = 0.125f;
     c->far = 250.0f;
@@ -219,6 +221,7 @@ std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
   if (!usual_light) card->lamps = 2;
   card->draws.push_back(fill(65, 0.5f, false, 14));  // a card's draw carries no scene map
   card->draws.push_back(stroke(0.25f, false, 15));
+  card->groups.emplace_back(0, 2, 1, S::MaskKind::Alpha, false, true, S::BlendMode::Multiply, 0.5f);
   s.tier1->cards.push_back(std::move(card));
 
   s.overlay = std::make_unique<S::OverlaySectionT>();

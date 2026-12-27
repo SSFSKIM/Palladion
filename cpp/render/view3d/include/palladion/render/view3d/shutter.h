@@ -67,6 +67,11 @@ struct ShutterData {
   const std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];
+  /// Draws whose shader numbers differ between the views: one bit per draw for opaque and
+  /// transparent surfaces separately. Empty where that layer needs no second view for paint.
+  std::vector<std::uint32_t> paint[2];
+  /// Tiles swept by moving, changing glass in the second half. The first view can see none of it.
+  std::vector<std::uint32_t> swept;
   std::vector<std::uint32_t> changing;  // the draws whose shape changes, ascending: their motion is drawn (shape.slang)
   std::vector<DrawEnds> ends[2];        // theirs
   /// Of a frame with a step in the middle of its shutter (scene::with_middle), for one view there: `margin` is what that view
@@ -102,7 +107,8 @@ struct ShutterData {
 ///                   takes of the light behind it (`display` holds nothing where all of the layer is lit)
 ///   near            the nearest surface's depth, as draw_code.slang keeps it, and its draw's code; 0 where there is none;
 ///                   and at the edge of something solid before the layer -2 with a code
-///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows
+///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows;
+///                   bit 30: the paint may change, even where the first view lets everything through
 ///   ow to store     the pixels that have some of it, whole, as a stored view has them; nothing elsewhere
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; the two products; the two views'
@@ -112,7 +118,7 @@ struct ShutterData {
 /// shadow that stands still, the shadow's edge is drawn out by as much as the thing moves, where the steps have it sharp: at 180
 /// degrees by half of its way from one frame to the next, 16 px at 1080p for what crosses the picture in two seconds.
 inline constexpr const char *kShutterNeed = "engine.shutter.need", *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass",
-                                  *kShutterMaterialGlass = "engine.shutter.glass.materials";
+                                  *kShutterMaterialGlass = "engine.shutter.glass.materials", *kShutterLined = "engine.shutter.lookup.lined";
 inline constexpr char kGlassForm[] = "shutter_glass.v1";
 enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };
 enum ShutterViewComponent : std::uint32_t { ViewTiles, ViewNear, ViewMotion, ViewGlass, ViewLists, ViewKinds, ViewQueue };  // kShutterForm's
@@ -147,6 +153,9 @@ std::uint32_t most_margin(std::uint32_t height);
 /// The four other kinds and engine.surfaces.under.wide; after register_shutter, register_surfaces and
 /// register_lit. The same options.
 void register_shutter_lookup(graph::Registry&, const ShutterOptions& = {});
+/// engine.shutter.lookup.lined, for a frame that has lines and a glow: engine.shutter.lookup, whose product holds the lines' pictures beside its own
+/// (loop::kLinedPicture). After that and loop::register_finish; view3d::register_glow_light calls it.
+void register_shutter_lined(graph::Registry&, const ShutterOptions& = {});
 /// Either node and engine.out.surface's linear plane, of 8 or 10 bits, in one form each: the tiles that need one read at a
 /// time and have no overlay are written as an encoder's samples at once. The samples are the chain's, to a code. After the nodes, with
 /// the same options, and the output kinds; without those kinds it adds nothing.

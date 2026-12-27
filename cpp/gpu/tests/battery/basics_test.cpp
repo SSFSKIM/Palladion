@@ -4,6 +4,7 @@
 #include "battery.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -96,6 +97,35 @@ TEST(Memory, StreamScratchReadback) {
     for (uint32_t i = 0; i < kN; ++i) {
         ASSERT_EQ(r[i], (i * 7 + 1) * 3 + 11) << "word " << i;
         ASSERT_EQ(r2[i], mix(i, 0, 5, i)) << "word " << i;
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A module's constants: as the module has them, and as a pipeline fixes them, of every type.
+TEST(Pipelines, AModulesConstantsAreWhatThePipelineSays) {
+    PLD_GPU_OPEN(d, testkit::options());
+    const Constants given[] = {{}, {{"kDoubles", 1}}, {{"kAdds", 7}, {"kScales", std::bit_cast<uint32_t>(3.f)}, {"kTakes", uint32_t(-4)}}};
+    const uint32_t times[] = {1, 2, 1}, adds[] = {5 + 1 + 1, 5 + 1 + 1, 7 + 3 + 4};
+    for (int k = 0; k < 3; ++k) {
+        auto pipe = d->computePipeline({.module = shaders::basics(), .entry = "csConstants", .label = "constants", .constants = given[k]});
+        ASSERT_TRUE(pipe);
+        Builder b;
+        const uint32_t out = b.readback(kN * 4);
+        b.compute({{out, W, kStageCompute}});
+        const PassGraph g = b.build();
+        const auto got = runGraph(*d, g, [&](List& l, uint32_t p, Frame&) {
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            WritePush w;
+            w.n = kN, w.dst = e->address(0);
+            e->dispatch(pipe.get(), &w, sizeof w, kN / 64);
+            e->end();
+            return true;
+        }, {out}, {}, [](Frame&) {});
+        ASSERT_EQ(got.size(), 1u);
+        const auto r = words(got[0]);
+        ASSERT_EQ(r.size(), kN);
+        for (uint32_t i = 0; i < kN; ++i) ASSERT_EQ(r[i], times[k] * i + adds[k]) << "form " << k << ", word " << i;
     }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
@@ -370,7 +400,8 @@ TEST(Copies, TexturesClearOfABorder) {
         o.textureBorder = border;
         PLD_GPU_OPEN(d, o);
         ASSERT_EQ(d->facts().limits.textureBorder, border);
-        need[border != 0] = d->need(g).textures;
+        const Reservation r = d->need(g);
+        need[border != 0] = r.textures + r.queueTextures;
         got.push_back(runGraph(
             *d, g, [&](List& l, uint32_t p, Frame&) { return l.copy(p, 0, 0, 0); }, back, {},
             [&](Frame& f) {

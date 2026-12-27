@@ -1,0 +1,43 @@
+{
+  "approval": {"at": "2026-12-25T22:27:11Z", "blob": "sha256:9786c404ee0c54fde84a6b325d472d43f83949220df20486b5f5349af80d0435", "by": "policy:speech-auto"},
+  "blob": "sha256:9786c404ee0c54fde84a6b325d472d43f83949220df20486b5f5349af80d0435",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 753669000, "sample_rate": 24000, "samples": 25635},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-7e5d78692a4d4e3017011cc340c625ac",
+    "cost": {"amount": "6", "unit": "credits"},
+    "delivered_at": "2026-12-25T22:27:08Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:06d29384dd9ae62ee146b903ee00d1226bb044ef487e835c1b97d1ba614add6d",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "fWiTFxf0AbvswdSLL52s", "request-id": "BXuaTAAWv3TrQkn5MlMc"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {
+      "model": "eleven_multilingual_v2",
+      "provider": "elevenlabs",
+      "seed": 2,
+      "settings": {"speed": "0.9", "stability": "0.35", "style": "0.35"},
+      "text": "There you are.",
+      "voice": "EXAVITQu4vr4xnSDxMaL"
+    }
+  },
+  "request_hash": "sha256:06d29384dd9ae62ee146b903ee00d1226bb044ef487e835c1b97d1ba614add6d",
+  "size": 51314,
+  "speech": {
+    "alignment_blob": "sha256:21af9004580aee081b8049f6d5721bc819fc2d8ca51907bc034ecbe00db76308",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 5, "t0": 0, "t1": 213091200, "w": "There"},
+      {"c0": 6, "c1": 9, "t0": 245548800, "t1": 311169600, "w": "you"},
+      {"c0": 10, "c1": 14, "t0": 385257600, "t1": 606110400, "w": "are."}
+    ]
+  },
+  "tier": "final"
+}

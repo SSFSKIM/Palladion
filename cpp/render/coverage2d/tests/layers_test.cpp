@@ -59,6 +59,29 @@ Off apart(const Overlay& a, const Overlay& b) {
   return out;
 }
 
+// A gradient's tile away from its edges is nine values near its cells, however bright: at halves above .5 the overlay's own
+// steps must not make it keep every cell.
+TEST(Layers, ASmoothTileIsNineValues) {
+  for (const float bright : {.15f, .5f, .8f, .95f}) {
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-200, -200}, {200, -200}, {200, 200}, {-200, 200}}));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.opacity = 1, d.color = {0, 0, 0, 1};
+    scene::Gradient g;
+    g.stops = scene::make_stop_list({{0, {bright, .9f * bright, .7f * bright, 1}}, {1, {.8f * bright, bright, .5f * bright, 1}}}, schema::Interpolation::Encoded, false);
+    g.from = {-250, 230}, g.to = {210, -260};
+    d.paint = scene::PaintKind::Linear, d.gradient = std::make_shared<scene::Gradient>(std::move(g));
+    const auto content = scene::make_picture_content({d});
+    const auto cells = std::make_shared<LayerCells>();
+    const LayerName name{content->hash, {2, 2}, 0, 0};
+    const auto place = layer_place(*cells->box(*content, testing::scene_images), name.cells, 0, 0);
+    ASSERT_TRUE(place && place->x == 0 && place->y == 0);
+    const auto words = cells->words(name, content, testing::scene_images);
+    const LayerPlace& p = *place;
+    for (uint32_t y = 0; y + 2 < p.down; ++y)
+      for (uint32_t x = 0; x + 2 < p.across; ++x) EXPECT_EQ(words->at(y * p.across + x) & 7, uint32_t(LAYER_EIGHTH)) << x << " " << y << " at " << bright;
+  }
+}
+
 TEST(Layers, OneIsNearItsContentWhereverItLies) {
   KeptScenes make(5);
   const int W = 200, H = 140;
@@ -201,12 +224,12 @@ TEST(Layers, WhatNoLayerHoldsIsDrawnAsItIs) {
 // Laid about the runs of the other draws they show as one draw after another does, but for the rounding to halves between,
 // whether draws lie on them, add light, or multiply what is below.
 TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
-  size_t laid = 0, between = 0, about = 0;
+  size_t laid = 0, between = 0, about = 0, groups = 0;
   for (const auto& scene : KeptScenes::all()) {
     const auto cells = std::make_shared<LayerCells>();
     const auto layers = frame_layers(*scene.frame, scene.width, scene.height, testing::scene_images, cells);
     ASSERT_TRUE(layers) << scene.name;
-    if (const auto& s = layers->steps.at(0).stack) laid += s->paints.size(), about += !s->under.empty(), between += s->under.size() > 1;
+    if (const auto& s = layers->steps.at(0).stack) laid += s->paints.size(), about += !s->pieces.empty(), between += s->pieces.size() > 1, groups += s->groups;
     const Overlay a = draw(scene.frame, scene.width, scene.height, cells).overlay, b = draw(scene.frame, scene.width, scene.height, cells, false).overlay;
     // Where more than six fragments meet in a pixel some are taken together, by their colours, which differ here.
     const Off off = apart(a, b);
@@ -217,6 +240,7 @@ TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
   EXPECT_GT(laid, 60u);
   EXPECT_GT(about, 5u);
   EXPECT_GT(between, 5u);
+  EXPECT_GT(groups, 5u);
 }
 
 // A run's name is of its own draws: not of the layers about it, nor, where none of its draws is in the camera's view, of

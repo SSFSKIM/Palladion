@@ -5,13 +5,13 @@
 
 // A row, by its paint. Solid: its premultiplied colour in 2^-24, and 1 - alpha as binary32. A gradient: the form T, its
 // opacity, its list's word, and in PAINT_MORE its reach if it is linear, or the word of its place. A blurred picture or an
-// image: its tint, and its place in fours of words. A field: its opacity, its list's word, and in PAINT_MORE its first set's
+// image: its tint, and its place in fours of words; the picture that a shader of the package makes for the draw likewise. A field: its opacity, its list's word, and in PAINT_MORE its first set's
 // place in fours of words. A form: its opacity, and its record's word. What is not a word or said otherwise is binary32.
 #define PAINT_WORDS 8
 #define PAINT_KEEP 4    // solid
 #define PAINT_AT 4      // the others: the list, or a picture's place
 #define PAINT_ENTITY 5
-#define PAINT_WHAT 6  // kind | blend << 4 | spread << 8 | the bits below
+#define PAINT_WHAT 6  // kind | PAINT_BLENDS(blend) | spread << 8 | the bits below
 #define PAINT_MORE 7
 #define PAINT_SOLID 0u
 #define PAINT_LINEAR 1u
@@ -21,8 +21,14 @@
 #define PAINT_LAYER 5u  // a kept layer, whose place is layer_layout.h's
 #define PAINT_FIELD 6u
 #define PAINT_FORM 7u
+#define PAINT_SHADER 9u  // what a shader of the package gives each pixel (SHADED_*)
 #define PAINT_SOFT 8u  // one colour, but for its soft edge: a row as a solid's
-#define PAINT_BLEND(what) (((what) >> 4) & 15u)
+#define PAINT_VIEW 10u  // a view, whose place is VIEW_WORDS
+// The blend, its low four bits above the kind, the other two above all else.
+#define PAINT_BLEND(what) ((((what) >> 4) & 15u) | (((what) >> 20) & 48u))
+#define PAINT_BLENDS(mode) ((((mode) & 15u) << 4) | (((mode) & 48u) << 20))
+#define PAINT_BLEND_BITS 0x30000f0u
+#define PAINT_NOT_PLAIN 0x30000ffu  // a solid of normal blending has none of these
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
 // Its colour takes what few draws need: a gradient a pixel's mean or no colour somewhere, a blurred picture several
@@ -36,8 +42,8 @@
 // record has the word that stood there. The draw covers all that the edge reaches.
 #define PAINT_EDGE 0x400000u
 // Of those with PAINT_RARE, the ones that the kernels for images and blurred pictures don't know either: a net, a field, a
-// form, a soft edge, and a gradient with a light of its own or a grain.
-#define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u)
+// form, a soft edge, and a gradient with a light of its own or a grain. And of any draw a blend that few have (BLEND_FURTHER).
+#define PAINT_DRAWN(what) (((what) & 15u) >= PAINT_FIELD || ((what) & (PAINT_BENT | PAINT_EDGE | PAINT_PLACED)) != 0u || BLEND_FURTHER(PAINT_BLEND(what)))
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
 // A gradient whose light isn't what its colours say, or whose ways between them are broken up in grain: its place then has
 // PLACE_LIGHT and PLACE_STOPS, a linear one's too. What else can have a light has room for it in its row, where the factor
@@ -66,21 +72,43 @@
 #define BLEND_OVERLAY 6u
 #define BLEND_SOFT_LIGHT 7u
 #define BLEND_ATOP 8u
+#define BLEND_COLOR_DODGE 9u
+#define BLEND_COLOR_BURN 10u
+#define BLEND_HARD_LIGHT 11u
+#define BLEND_DIFFERENCE 12u
+#define BLEND_EXCLUSION 13u
+#define BLEND_HUE 14u  // from here to Luminosity of the three channels together
+#define BLEND_SATURATION 15u
+#define BLEND_COLOR 16u
+#define BLEND_LUMINOSITY 17u
+#define BLEND_PLUS_LIGHTER 18u
+#define BLEND_MODES 19u
+// From dodge on: the kernels that draw nearly every tile don't know them, since every pixel would pay for the code.
+#define BLEND_FURTHER(mode) (((mode) & 31u) > BLEND_ATOP)
 #define BLEND_KEEPS(mode) ((mode) == BLEND_PLUS || (mode) == BLEND_ATOP)  // the alpha below: it covers nothing
+#define BLEND_SUMS(mode) (((mode) & 31u) == BLEND_PLUS_LIGHTER)  // the two alphas added, up to one: no factor of what is below
 
 // Above white (Paints::above). The colours of such a step are held in units of 2^ABOVE_BITS times a flat one's, each up to
 // one of them as ever, and alphas are as they are in a flat one. Most of the arithmetic is the same in any unit. Not so
 // these modes, which then go by names of their own, and the luminance of a mask.
 #define ABOVE_BITS 6
 #define COMPOSE_ABOVE 0x40000000u  // of the compose kernels' `base`
-#define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT ? (mode) + 8u : (mode))
-#define BLEND_IS_ABOVE(mode) ((mode) >= 10u)
+#define BLEND_ABOVE(mode) ((mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_OVERLAY || (mode) == BLEND_SOFT_LIGHT || ((mode) > BLEND_ATOP && (mode) != BLEND_DIFFERENCE) ? (mode) + 32u : (mode))
+#define BLEND_IS_ABOVE(mode) ((mode) >= 32u)
 // Is the mean of blends the blend of the means, where one side varies? Under any other a tile's pixels are complex from one
 // edge on. Above white a screen takes each colour up to white apart from the rest.
-#define BLEND_LINEAR(mode) ((mode) == BLEND_NORMAL || (mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_ATOP || (mode) == BLEND_MULTIPLY + 8u)
+#define BLEND_LINEAR(mode) ((mode) == BLEND_NORMAL || (mode) == BLEND_SCREEN || (mode) == BLEND_MULTIPLY || (mode) == BLEND_ATOP || (mode) == BLEND_EXCLUSION || (mode) == BLEND_MULTIPLY + 32u)
 #define SPREAD_PAD 0u
 #define SPREAD_REFLECT 1u
 #define SPREAD_REPEAT 2u
+
+// A view's place, in the table: its picture is one of the node's inputs.
+#define VIEW_WORDS 12
+#define VIEW_TURN 0   // binary32: what a place in the picture, x then y, gains by a pixel along x, then along y
+#define VIEW_FROM 4   // binary32: pixel 0's
+#define VIEW_SIZE 6   // whole: the picture's width and height
+#define VIEW_INDEX 8  // whole: which of the node's
+#define VIEW_EXACT 9  // whole: 1 where a pixel is a pixel of it
 
 // A radial gradient's place, binary32. A form is a x + b y + c for pixel (x, y), at its centre; then
 //   t = T +- sqrt(U^2 +- V^2).
@@ -109,11 +137,28 @@
 #define NET_LIST 4
 #define NET_TRIANGLES 5  // a whole four of words
 #define NET_SHIFT 6      // a cell is 1 << that many pixels wide
+#define NET_FOLDED 7     // where some of its triangles have folded over, which way round these go, else 0
+#define NET_FOLDS_BACK 1u  // the determinant of their shares is below 0
+#define NET_FOLDS_ON 2u
 // A triangle, binary32: the shares l1 and l2 of its second and third corner as forms of a pixel's number, its first
 // corner's place at rest, and the way from there to the others'. A pixel's place is that, l1 and l2 of the ways on.
 #define TRIANGLE_WORDS 12
 #define NET_SLACK 0.000244140625f  // 2^-12: a share that is this far below 0 is still inside
+#define NET_BESIDE 0.75f    // so many pixels beside a triangle a border may still be of what it shows
+#define NET_ANOTHER 2.0f    // and this far from one another at rest, in pixels, are places of two limbs
 #define NET_FAR 1048576.0f         // 2^20: places at rest end here
+
+// One that has no columns is no net but a plane seen at an angle (scene::OnPlane), whose drawing's frame at rest is laid out
+// at the size that its nearest part is seen at: a pixel's place is (U, V) / Q, each a form of its number, and past that the
+// place in the draw's own net, if it has one. A pixel then covers any stretch of the paint, longer one way than the other.
+#define NET_WITHIN 3   // whole: the draw's own net, from the table's start; 0: none
+#define PLANE_Q 4      // binary32 from here on
+#define PLANE_LEAST 7  // of Q
+#define PLANE_U 8
+#define PLANE_FINE 11  // the most pixels at rest that the shorter side of a pixel spans, held to PLANE_MOST
+#define PLANE_V 12
+#define PLANE_WORDS 16
+#define PLANE_MOST 8.0f
 
 // A list: the header; 1 << PAINT_BITS cells over [0, 1], four words each: the colours at a cell's ends, between which it
 // is straight; its entries; and for each cell the last entry at or before its start. Colours are as pictures' are,
@@ -151,6 +196,12 @@
 #define PICTURE_HALF 24
 #define PICTURE_FLAT 25
 
+// The place of what a shader of the package makes for a draw, its first address that of the frame's pixels that it shows in, row
+// after row: premultiplied and encoded, 16 bits a channel, 65535 being one, red and green in a word, blue and alpha in the next.
+// Whole:
+#define SHADED_CORNER 2  // its first pixel's x | y << 16
+#define SHADED_SIZE 3    // its width | its height << 16
+
 // A field's, one for each of its sets, that follow each other, and in the first what the whole has. A cell is a word: the
 // distance in its low half, the softness in the high one. PICTURE_FROM, PICTURE_TURN and PICTURE_SIZE are as a blurred
 // picture's; lengths are the paint's own. Binary32 unless said.
@@ -172,7 +223,7 @@
 // A form's record: the header; for each square cell of pixels where its pieces begin in the list and how many they are; the
 // list, in the form's order; the pieces; and the lights. Words from the record's start; binary32 unless said. The form's
 // space is that of its marks, y up.
-#define FORM_HEADER 48
+#define FORM_HEADER 56
 #define FORM_TURN 0       // what the form's x, then y, gain by a pixel along x, then along y
 #define FORM_FROM 4       // x and y at pixel 0
 #define FORM_MELT 6
@@ -193,8 +244,21 @@
 #define FORM_COUNT 31     // of lights
 #define FORM_SHIFT 32     // a cell is 1 << that many pixels wide
 #define FORM_UNDER 33     // whole: 1 where the lights lie on a paint of its own, whose row is FORM_ROW; else on FORM_BASE
+#define FORM_CASTERS 34   // the capsules that shade it, a whole four of words
+#define FORM_CAST_LIST 35 // the list of those that LIGHT_CAST's cells name
 #define FORM_SHADE 36     // red, green and blue of what lies under all lights: that times (b + the fourth s), see LIGHT_FACTOR
 #define FORM_ROW 40       // PAINT_WORDS
+#define FORM_CAST 48      // of their shadow: 1 / its softness; what is left where the way is none, and what a unit of it takes; how high its places are lifted
+#define FORM_TORN 52      // how torn its borders are
+#define FORM_TORN_PER 53  // 1 / what a border then keeps of its width; 0: not torn
+#define FORM_WAY_WIDE 54  // FORM_WAY's, as one number: a unit of red is that many pixels of the frame that its picture lies in
+#define FORM_CAST_PIXEL 55  // how much of a shadow's edge lies in one of the output's pixels
+// Two of torn strokes in a pixel are told apart: where the middles of what is there are so far from one another (three times what
+// they scatter, squared, in pixels), a stroke's middle so many pixels away at most, so that strokes are larger than a pixel, and
+// neither takes more than so much of it.
+#define FORM_TWO_APART 6.0f
+#define FORM_TWO_FAR 6.0f
+#define FORM_TWO_MOST 0.97f
 // A piece.
 #define PIECE_WORDS 16
 #define PIECE_FROM 0      // the first mark: x, y, z, r. A picture: whole, its place in fours of words, -, the height of 0, and what 1 adds
@@ -212,8 +276,17 @@
 #define FORM_STEEP_IN 5.0625f   // its square,
 #define FORM_STEEP_OUT 6.0625f  // that and one,
 #define FORM_STEEP_AT 2.46221445f  // and that one's root
+// A capsule that shades it, in its caster's space at the scale of the form's, its heights over its flattening, so that it is round.
+#define CAST_WORDS 16
+#define CAST_TURN 0       // what x, then y, there gain by the form's x, then by its y
+#define CAST_FROM 4       // the first mark: x, y, z, r, the form's place 0 being 0 there
+#define CAST_BY 8         // the way to the second
+#define CAST_PER 12       // 1 / that way's length; 0 of a ball
+#define CAST_HIGH 13      // what z gains by a height of the form's
+#define CAST_ALPHA 14     // how much of it is there
+#define CAST_SPREAD 15    // what the width of its shadow's edge gains by a unit of the way, in FORM_CAST's softnesses
 // A light.
-#define LIGHT_WORDS 20
+#define LIGHT_WORDS 24
 #define LIGHT_LAMP 0      // x, y, z
 #define LIGHT_AT 3
 #define LIGHT_SOFTNESS 4
@@ -231,7 +304,11 @@
 #define LIGHT_FAR 1u
 #define LIGHT_ADD 2u
 #define LIGHT_ON_BASE 4u   // its colour is of the paint under it; its list gives its alpha
+#define LIGHT_SHADED 8u    // LIGHT_SHADOWED and LIGHT_CAST say how much
 #define LIGHT_FACTOR 16    // that colour: red, green and blue times (b + the fourth s), b the paint's own colour in linear light, s = min(1, 20 Y(b))^2
+#define LIGHT_SHADOWED 20  // how much of it a shadow takes
+#define LIGHT_CAST 21      // whole: where the cells begin that say, for each cell of the form's, where the capsules
+                           // that can shade it from this lamp begin in the list, and how many they are
 
 // A soft edge's record: the header; for each square cell of pixels where its pieces begin in the list, and how many they are
 // << 8 | the winding at its middle + 128; the list, in the outline's order; the pieces, two ends each in pixels, y down; and
@@ -284,7 +361,7 @@
 #define IMAGE_WRAP_U(flags) (((flags) >> 4) & 3u)  // what lies past its sides, a schema::Spread
 #define IMAGE_WRAP_V(flags) (((flags) >> 6) & 3u)
 #define IMAGE_REFLECT 1u
-#define IMAGE_BITS(flags) ((flags) >> 8)  // below a pixel of the finer copy in its coordinates, 16 to 30
+#define IMAGE_BITS(flags) (((flags) >> 8) & 63u)  // below a pixel of the finer copy in its coordinates, 16 to 30
 #define IMAGE_TURN 4       // int: what u, then v, gain by a pixel along x, then along y
 #define IMAGE_FROM 8       // int64: u and v at pixel 0's first read
 #define IMAGE_READS 15     // along the pixel's longer side, an odd number
@@ -294,3 +371,14 @@
 #define IMAGE_STEP 24      // int, along u and v: from one read to the next
 #define IMAGE_LAST 26      // f32: what the first and the last read count beside the others
 #define IMAGE_SHARP 28     // f32, with IMAGE_SQUARE: what a pixel of the finer, then of the coarser copy measures in the frame's along u, v, 1 or more
+// One on a plane (PLANE_*) has all copies from the finer on in one, as a word and a pitch for each and then their words: a
+// pixel chooses two of them itself, and how often it reads. IMAGE_FROM is then its middle's, and of the words after it only
+// IMAGE_END counts, and these.
+#define IMAGE_COPIES 25    // whole: how many
+#define IMAGE_GRAIN 26     // f32: twice what a pixel of the image measures at rest: of a grain, up to what a pixel may span
+#define IMAGE_GAIN 28      // f32: what u, then v, gain by a pixel at rest along x, then along y, in pixels of the finer copy
+#define IMAGE_LONGEST 0.0666666701f  // 1 / 15: the shorter side of a pixel counts as so much of the longer at least
+// What a picture on a plane, whose cells are a pixel at rest wide or a third of its blur, is read with at most.
+#define PICTURE_ALONG 16.0f
+#define PICTURE_ACROSS 4.0f
+#define EDGE_ALONG 8.0f    // the same of an edge

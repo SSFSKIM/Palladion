@@ -44,10 +44,12 @@ bool inverse(const Map& m, Map& out) {
 }
 
 // The lines of sight of a camera: at a distance s along the view and a place q of the picture, -1 to 1 and up, the eye at
-// eye + (s ahead + s (q.x across + q.y up)) in perspective, and eye + s ahead + q.x across + q.y up else.
+// eye + (s ahead + s (q.x across + q.y up)) in perspective, and eye + s ahead + q.x across + q.y up else. The lens shows that
+// place of the picture at q + moved.
 struct Sight {
   V3 eye, across, up, ahead;
   bool perspective;
+  double moved[2];
 };
 Sight sight(const scene::CameraStep& c, const AirPicture& p) {
   const auto& v = c.view_from_world;
@@ -58,7 +60,8 @@ Sight sight(const scene::CameraStep& c, const AirPicture& p) {
   const bool perspective = c.projection == schema::Projection::Perspective;
   const double half = perspective ? std::tan(double(c.vertical_fov) / 2) / unit : double(c.ortho_height) / 2;
   const double wide = double(p.width) / (p.height - 2 * p.margin), high = double(p.height) / (p.height - 2 * p.margin);  // over the frame's height
-  return {world.at, half * wide * world.x, half * high * world.y, -1 / unit * world.z, perspective};
+  return {world.at, half * wide * world.x, half * high * world.y, -1 / unit * world.z, perspective,
+          {2 * c.shift[0] / wide, 2 * c.shift[1] / high}};
 }
 
 template <class T>
@@ -80,10 +83,10 @@ double through_middle(const Density& d) {
   return 2 / a * std::atan(1 / a) - 2 * w * (1 + w * (2. / 3 + w * 8 / 15));
 }
 
-// The part of the picture, -1 to 1 each way, where it may show.
+// The part of the picture where it may show, by the places of Sight.
 struct Box {
   double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
-  void whole() { lo[0] = lo[1] = -1, hi[0] = hi[1] = 1; }
+  void whole() { lo[0] = lo[1] = -INFINITY, hi[0] = hi[1] = INFINITY; }
 };
 void ball_bounds(const Map& m, const Sight& e, Box& box) {
   // In the coordinates of the view: the middle, and each axis' length along the three, as |rows| of the ball's map.
@@ -139,7 +142,7 @@ std::array<V3, 8> corners_of(const Density& a) {
 }
 void bounds(const Density& a, const Map& m, const Sight& e, Box& box) {
   if (Map in; !inverse(m, in)) return;
-  if (a.one_way()) corner_bounds(corners_of(a), m, e, box);
+  if (a.one_way() || a.kind == Density::Kind::Shader) corner_bounds(corners_of(a), m, e, box);
   else ball_bounds(m, e, box);
 }
 
@@ -236,15 +239,15 @@ std::uint64_t bit_words(const scene::Scene3& s, const AirPicture& p) {
 struct Tiles {
   U x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
-Tiles tiles_of(const Box& b, const AirPicture& p) {
+Tiles tiles_of(const Box& b, const Sight& e, const AirPicture& p) {
   if (!(b.lo[0] <= b.hi[0])) return {};
   // Half a pixel more on each side, for the float arithmetic of whoever asks.
   const auto range = [](double lo, double hi, U px) {
     const double a = std::clamp((lo * .5 + .5) * px - .5, 0., double(px)), z = std::clamp((hi * .5 + .5) * px + .5, 0., double(px));
     return std::pair{U(a) / abi::kAirTile, a < z ? std::min(U(std::ceil(z)) / abi::kAirTile + 1, tiles(px)) : 0};
   };
-  const auto [x0, x1] = range(b.lo[0], b.hi[0], p.width);
-  const auto [y0, y1] = range(-b.hi[1], -b.lo[1], p.height);
+  const auto [x0, x1] = range(b.lo[0] + e.moved[0], b.hi[0] + e.moved[0], p.width);
+  const auto [y0, y1] = range(-b.hi[1] - e.moved[1], -b.lo[1] - e.moved[1], p.height);
   return x0 < x1 && y0 < y1 ? Tiles{x0, y0, x1, y1} : Tiles{};
 }
 Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture& p) {
@@ -256,7 +259,7 @@ Tiles tiles_of(const Density& a, const Map& m, const Sight& e, const AirPicture&
       const double more = kWidth / (c ? p.height : p.width);
       box.lo[c] -= more, box.hi[c] += more;
     }
-  return tiles_of(box, p);
+  return tiles_of(box, e, p);
 }
 
 // ---- One walk for several steps of the shutter ----
@@ -286,10 +289,11 @@ struct Across {
     return o;
   }
 };
+// Where the lens shows it.
 V3 seen_at(const V3& place, const Sight& e) {
   const V3 p = place - e.eye;
   const double s = dot(e.ahead, p) / dot(e.ahead, e.ahead), w = e.perspective ? s : 1;
-  return {dot(e.across, p) / dot(e.across, e.across) / w, dot(e.up, p) / dot(e.up, e.up) / w, s};
+  return {dot(e.across, p) / dot(e.across, e.across) / w + e.moved[0], dot(e.up, p) / dot(e.up, e.up) / w + e.moved[1], s};
 }
 // Places in a body that say how it goes through the picture: in the space of each of its densities. And its size, in the view's
 // world.
@@ -310,7 +314,7 @@ std::pair<std::vector<Marks>, double> marks_of(const scene::FrameDescription& d,
       const double unit = std::max({length(m.x), length(m.y), length(m.z)});
       for (int i = 0; i < 8; ++i) {
         const double s = (i & 4 ? 1000 : 4) * unit / length(e.ahead), w = e.perspective ? s : 1;
-        const V3 there = e.eye + s * e.ahead + ((i & 1 ? .9 : -.9) * w) * e.across + ((i & 2 ? .9 : -.9) * w) * e.up;
+        const V3 there = e.eye + s * e.ahead + (((i & 1 ? .9 : -.9) - e.moved[0]) * w) * e.across + (((i & 2 ? .9 : -.9) - e.moved[1]) * w) * e.up;
         k.at[std::size_t(i)] = in.turn(there) + in.at;
       }
       out.push_back(k), size = std::max(size, 4 * unit);
@@ -319,8 +323,10 @@ std::pair<std::vector<Marks>, double> marks_of(const scene::FrameDescription& d,
     V3 lo{INFINITY, INFINITY, INFINITY}, hi{-INFINITY, -INFINITY, -INFINITY};
     if (c->shader) lo = {c->low[0], c->low[1], c->low[2]}, hi = {c->high[0], c->high[1], c->high[2]};
     else
-      for (const auto& b : c->cloud->balls)
-        for (std::size_t j = 0; j < 3; ++j) lo[j] = std::min(lo[j], double(b.at[j]) - b.radius), hi[j] = std::max(hi[j], double(b.at[j]) + b.radius);
+      for (const auto& b : c->cloud->balls) {
+        const auto [wide, high] = c->cloud->reach(b);
+        for (std::size_t j = 0; j < 3; ++j) lo[j] = std::min(lo[j], b.at[j] - (j == 2 ? high : wide)), hi[j] = std::max(hi[j], b.at[j] + (j == 2 ? high : wide));
+      }
     for (std::size_t i = 0; i < 8; ++i) k.at[i] = {i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]};
     out.push_back(k), size = std::max(size, length((hi[0] - lo[0]) * m.x + (hi[1] - lo[1]) * m.y + (hi[2] - lo[2]) * m.z));
   }
@@ -376,6 +382,11 @@ double least_of(std::span<const Density* const> of) {
   return std::ranges::any_of(of, [](const Density* c) { return c->shader && !c->boxed; }) ? kEverywhere : kInside;
 }
 std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<const Density* const> of, U first, U last) {
+  // A change of coordinates can carry a walk to another view, not to another shader input.
+  for (const Density* a : of)
+    if (a->shader && a->shader->moments() > 1)
+      for (U k = first + 1; k <= last; ++k)
+        if (a->shader->values_at(k) != a->shader->values_at(first)) return {};
   // Whatever the picture's size, since the graph asks before that is known.
   const AirPicture p{U(std::lround(4096. * d.view->frame_size[0] / d.view->frame_size[1])), 4096};
   const U to = (first + last + 1) / 2;
@@ -390,7 +401,11 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
     const Sight a = sight(at_step(d.view->steps, k), p);
     if (a.perspective != b.perspective) return {};
     const Map there = relative(*marks.front().of, d.scene3->origin, k, to);
-    const Across way(a, b, there, 1);
+    const Across lines(a, b, there, 1);
+    const auto shown = [&](double x, double y, double s) {  // from where the lens of the one shows it to where that of the other does
+      const V3 q = lines.at(x - a.moved[0], y - a.moved[1], s, a.perspective);
+      return V3{q[0] + b.moved[0], q[1] + b.moved[1], q[2]};
+    };
     const double s = middle_of(marks, d, a, k);
     const V3 stands = there.turn(a.eye) + there.at, looks = there.turn(a.ahead);
     double along = 1;
@@ -399,7 +414,7 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
       const V3 one = a.perspective ? p - stands : looks, other = a.perspective ? p - b.eye : b.ahead;
       along = std::min(along, dot(one, other) / std::sqrt(dot(one, one) * dot(other, other)));
     };
-    const V3 eye{way.row[0][3], way.row[1][3], way.row[2][3]};  // where the eye of the one is for the other
+    const V3 eye{lines.row[0][3], lines.row[1][3], lines.row[2][3]};  // where the eye of the one is for the other
     const double gone = std::sqrt(eye[0] * eye[0] * dot(b.across, b.across) + eye[1] * eye[1] * dot(b.up, b.up) + eye[2] * eye[2] * dot(b.ahead, b.ahead));
     bool inside = false;
     double off = 0, moved = 0;
@@ -419,7 +434,7 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
           inside = true;
           continue;
         }
-        const V3 z = way.at(x[0], x[1], s, a.perspective);
+        const V3 z = shown(x[0], x[1], s);
         all.met(x[2], size), meets(into.turn(c) + into.at, x[2]);
         const bool beside = std::min(std::fabs(x[0]), std::fabs(y[0])) > 1.5 || std::min(std::fabs(x[1]), std::fabs(y[1])) > 1.5;
         if (!beside) off = std::max(off, apart(z, y)), moved = std::max(moved, apart(x, y)), corners.push_back({x, y});
@@ -436,12 +451,12 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
       inverse(from, in);
       for (int i = 0; i < 9 * 5; ++i) {
         const double x = .9 * (i % 3 - 1), y = .9 * (i / 3 % 3 - 1), far = all.at(i / 9 / 4.), w = a.perspective ? far : 1;
-        const V3 p = in.turn(a.eye + far * a.ahead + (x * w) * a.across + (y * w) * a.up) + in.at;
+        const V3 p = in.turn(a.eye + far * a.ahead + ((x - a.moved[0]) * w) * a.across + ((y - a.moved[1]) * w) * a.up) + in.at;
         bool has = true;
         for (std::size_t j = 0; j < 3; ++j) has = has && p[j] >= one.at[0][j] && p[j] <= one.at[7][j];
         if (!has) continue;
         const V3 at{x, y, far}, seen = seen_at(into.turn(p) + into.at, b);
-        off = std::max(off, apart(way.at(x, y, s, a.perspective), seen)), moved = std::max(moved, apart(at, seen)), corners.push_back({at, seen});
+        off = std::max(off, apart(shown(x, y, s), seen)), moved = std::max(moved, apart(at, seen)), corners.push_back({at, seen});
         meets(into.turn(p) + into.at, far);
       }
     }
@@ -455,17 +470,17 @@ std::optional<Served> served_by_one(const scene::FrameDescription& d, std::span<
         for (const Corner& c : corners)
           for (const double side : {-half, half}) {
             const double u = std::clamp(all.of(c.from[2]) + side, std::min(all.of(all.near), all.of(all.far)), std::max(all.of(all.near), all.of(all.far)));
-            off = std::max(off, apart(way.at(c.from[0], c.from[1], all.of(u), a.perspective), c.to));
+            off = std::max(off, apart(shown(c.from[0], c.from[1], all.of(u)), c.to));
           }
       }
       if (off > most) return {};
       for (const Corner& c : corners)
-        if (!inside && apart(way.at(c.from[0], c.from[1], all.at(.5 / by), a.perspective), way.at(c.from[0], c.from[1], all.at(1 - .5 / by), a.perspective)) > kHides) return {};
+        if (!inside && apart(shown(c.from[0], c.from[1], all.at(.5 / by)), shown(c.from[0], c.from[1], all.at(1 - .5 / by))) > kHides) return {};
     }
     slabs = std::max(slabs, by);
     for (const double at : by > 1 ? std::vector<double>{all.at(.5 / by), all.at(1 - .5 / by)} : std::vector<double>{s})
       for (int i = 0; i < 4; ++i) {
-        const V3 q = way.at(std::clamp(i & 1 ? box.hi[0] : box.lo[0], -1., 1.), std::clamp(i & 2 ? box.hi[1] : box.lo[1], -1., 1.), at, a.perspective);
+        const V3 q = shown(std::clamp(i & 1 ? box.hi[0] : box.lo[0], -1., 1.), std::clamp(i & 2 ? box.hi[1] : box.lo[1], -1., 1.), at);
         if (!(q[2] > 0)) return {};
         const double asks = std::max(std::fabs(q[0]), std::fabs(q[1]));
         wide = std::max(wide, inside && at < kBeside * size ? std::min(asks, kMostWide / 1.01) : asks);
@@ -486,7 +501,7 @@ Served served(const scene::FrameDescription& d, std::span<const Density* const> 
   }
   return {step};
 }
-Sight widened(Sight e, double wide) { return e.across = wide * e.across, e.up = wide * e.up, e; }
+Sight widened(Sight e, double wide) { return e.across = wide * e.across, e.up = wide * e.up, e.moved[0] /= wide, e.moved[1] /= wide, e; }
 
 // Where a body of these may show, of clouds of one kind of light or of one that a shader draws.
 BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, std::span<const Density* const> of) {
@@ -498,6 +513,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   a.step = step, a.wide = by.wide;
   a.domain = of.front()->domain, a.divide = 4;
   if (of.front()->shader) a.shader = of.front();
+  else a.shown = of.front()->shape[1], a.clouds.assign(of.begin(), of.end());
   for (const Density* c : of) a.divide = std::min(a.divide, std::clamp(U(c->shape[0]), 1u, 4u));
   a.width = (p.width + a.divide - 1) / a.divide, a.height = (p.height + a.divide - 1) / a.divide;
   a.across = (a.width + kBodySide - 1) / kBodySide, a.tiles = a.across * ((a.height + kBodySide - 1) / kBodySide);
@@ -505,13 +521,13 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   a.shows.resize(std::size_t(columns) * rows);
   double near = INFINITY, far = 0;
   bool everywhere = false;
-  const auto shows = [&](Box box) {
+  const auto shows = [&](Box box, const Sight& e) {
     if (!(box.lo[0] <= box.hi[0])) return;
     for (int k = 0; k < 2; ++k) {  // a texel's light is mixed into the pixels round it
       const double more = 3. * a.divide / (k ? p.height : p.width);
       box.lo[k] -= more, box.hi[k] += more;
     }
-    const Tiles t = tiles_of(box, p);
+    const Tiles t = tiles_of(box, e, p);
     for (U y = t.y0; y < t.y1; ++y) std::fill_n(a.shows.begin() + std::ptrdiff_t(y * columns + t.x0), t.x1 - t.x0, true);
   };
   for (const Density* one : of) {
@@ -522,20 +538,21 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
       if (Map in; !inverse(m, in)) continue;
       if (c.boxed) corner_bounds(corners_of(c), m, e, box, &near, &far);
       else box.whole(), everywhere = true, near = 1e-3, far = 1e9;  // the distances' logarithms have steps of 0.04% then
-      shows(box);
+      shows(box, e);
       continue;
     }
     for (const auto& ball : c.cloud->balls) {
-      const Map b{ball.radius * m.x, ball.radius * m.y, ball.radius * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at};
+      const auto [wide, high] = c.cloud->reach(ball);
+      const Map b{wide * m.x, wide * m.y, high * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at};
       const double s = dot(ahead, b.at - e.eye), reach = std::hypot(dot(ahead, b.x), dot(ahead, b.y), dot(ahead, b.z));
       Box box;
       ball_bounds(b, e, box);
       if (!(box.lo[0] <= box.hi[0])) continue;
       near = std::min(near, s - reach), far = std::max(far, s + reach);
-      shows(box);
+      shows(box, e);
     }
   }
-  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(everywhere ? near : std::max(near, 1e-5 * double(a.far)));
+  a.far = float(far > 0 ? far * (1 + 1e-6) : 1), a.near = float(everywhere ? near : std::max(near < INFINITY ? near : 0, 1e-5 * double(a.far)));
   // A tile of the body's covers `divide` halves of the air's.
   const U down = a.tiles / a.across;
   std::vector<bool> walked(a.tiles);
@@ -547,9 +564,10 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
         for (U i = px(x) / abi::kAirTile; i <= std::min((px(x + 1) - 1) / abi::kAirTile, columns - 1); ++i) any = any || a.shows[std::size_t(j) * columns + i];
       if (any) walked[std::size_t(y) * a.across + x] = true, a.list.push_back(y * a.across + x);
     }
+  if (a.nothing = a.list.empty(); a.nothing) a.list.push_back(0);  // a pass has to write something
   a.walked = U(a.list.size());
   const bool shared = step && served(d, of, step - 1).step == step;  // the middle of several has one of them before it
-  for (U y = 0; y < down && a.walked; ++y)
+  for (U y = 0; y < down && !a.nothing; ++y)
     for (U x = 0; x < a.across; ++x) {
       if (walked[std::size_t(y) * a.across + x]) continue;
       bool beside = shared;  // another step may ask for any of them
@@ -558,7 +576,7 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
       if (beside) a.list.push_back(y * a.across + x);
     }
   // Of one that is outside what the walk sees nothing is written: a step that has its edge within the texels round it shows none of it.
-  if (!a.walked || (step == read && by.wide == 1)) return a;
+  if (a.nothing || (step == read && by.wide == 1)) return a;
   // Where the step itself has it, and how its lines of sight lie in the walk's picture.
   const Sight own = sight(at_step(d.view->steps, read), p);
   const auto [marks, size] = marks_of(d, of, own, read);
@@ -571,13 +589,14 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
       if (Map in; !inverse(m, in)) continue;
       if (c->boxed) corner_bounds(corners_of(*c), m, own, box);
       else box.whole();
-      shows(box);
+      shows(box, own);
       continue;
     }
     for (const auto& ball : c->cloud->balls) {
+      const auto [wide, high] = c->cloud->reach(ball);
       Box one;
-      ball_bounds({ball.radius * m.x, ball.radius * m.y, ball.radius * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at}, own, one);
-      shows(one);
+      ball_bounds({wide * m.x, wide * m.y, high * m.z, m.turn({ball.at[0], ball.at[1], ball.at[2]}) + m.at}, own, one);
+      shows(one, own);
     }
   }
   const Across way(own, e, relative(*marks.front().of, d.scene3->origin, read, step), 1);
@@ -599,17 +618,25 @@ BodyArea area_of(const scene::FrameDescription& d, const AirPicture& p, U read, 
   }
   for (std::size_t j = 0; j < 3; ++j)
     for (std::size_t k = 0; k < 4; ++k) a.way[j][k] = way.row[j][k];
+  // A reader takes its own lens' shift away from the place that this gives (AirHead::first), and the walk's texels lie by the walk's.
+  for (std::size_t j = 0; j < 2; ++j) {
+    const double more = e.moved[j] - own.moved[j];
+    if (own.perspective)
+      for (std::size_t k = 0; k < 4; ++k) a.way[j][k] += more * way.row[2][k];
+    else
+      a.way[j][3] += more;
+  }
   return a;
 }
 }  // namespace
 
 AirSight air_sight(const scene::FrameDescription& d, const AirPicture& p, U step) {
   const Sight e = sight(at_step(d.view->steps, step), p);
-  return {e.eye, e.across, e.up, e.ahead, e.perspective};
+  return {e.eye, e.across, e.up, e.ahead, {e.moved[0], e.moved[1]}, e.perspective};
 }
 AirSight walk_sight(const scene::FrameDescription& d, const AirPicture& p, const BodyArea& a) {
   const Sight e = widened(sight(at_step(d.view->steps, a.step), p), a.wide);
-  return {e.eye, e.across, e.up, e.ahead, e.perspective};
+  return {e.eye, e.across, e.up, e.ahead, {e.moved[0], e.moved[1]}, e.perspective};
 }
 std::array<std::array<double, 4>, 3> air_inverse(const scene::FrameDescription& d, const Density& a, U step) {
   std::array<std::array<double, 4>, 3> out{};
@@ -619,14 +646,17 @@ std::array<std::array<double, 4>, 3> air_inverse(const scene::FrameDescription& 
 }
 
 namespace {
-/// The frame's bodies: its clouds that are light in the scene, those that are shown as they are, then each that a shader draws.
+/// The frame's bodies: its clouds that are light in the scene, those that are shown as they are, each by how much of them shows, then each that a shader draws.
 std::vector<std::vector<const Density*>> bodies_of(const scene::Scene3& s) {
   std::vector<std::vector<const Density*>> out;
   for (const auto domain : {schema::RadiometricDomain::SceneReferred, schema::RadiometricDomain::DisplayReferred}) {
-    std::vector<const Density*> all;
-    for (const Density& d : s.densities)
-      if (d.kind == Density::Kind::Cloud && d.domain == domain) all.push_back(&d);
-    if (!all.empty()) out.push_back(std::move(all));
+    const std::size_t first = out.size();  // those that show as much as another are walked with it, so that they lie in each other
+    for (const Density& d : s.densities) {
+      if (d.kind != Density::Kind::Cloud || d.domain != domain) continue;
+      const auto with = std::find_if(out.begin() + std::ptrdiff_t(first), out.end(), [&](const auto& x) { return x[0]->shape[1] == d.shape[1] && x.size() < kBodyClouds; });
+      if (with == out.end()) out.push_back({&d});
+      else with->push_back(&d);
+    }
   }
   for (const Density& d : s.densities)
     if (d.kind == Density::Kind::Shader) out.push_back({&d});
@@ -651,12 +681,12 @@ U air_look(const scene::FrameDescription& d, const schema::PresetSettingsT& s) {
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
   const auto n = d.scene3 ? layers_of(*d.scene3) : 0;
-  if (!n) return 0;
+  if (!asks_air(d)) return 0;
   return (sizeof(abi::AirHead) + n * (sizeof(abi::AirLayer) + sizeof(abi::AirRow)) + bit_words(*d.scene3, p) * sizeof(U) + 15) & ~std::uint64_t(15);
 }
 
 void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U own, U look, U table, std::span<std::byte> to) {
-  if (!d.scene3 || d.scene3->densities.empty()) return;
+  if (!asks_air(d)) return;
   const scene::Scene3& s = *d.scene3;
   if (to.size() < air_bytes(d, p)) throw std::invalid_argument("view3d: no room for the air");
   const auto order = in_order(s);
@@ -667,7 +697,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
   const auto depth = raster_depth(camera);
   const double half = std::tan(double(camera.vertical_fov) / 2);
   abi::AirHead head{n, U(bodies.size() + std::size_t(std::ranges::count_if(order, &Density::covers))), across, down,
-                    {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0},
+                    {float(2. / p.width), float(-2. / p.height)}, {float(-1 - e.moved[0]), float(1 - e.moved[1])}, {depth[0], depth[1]}, {0, 0},
                     e.perspective, own, look, table};
   if (e.perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
   std::byte* out = to.data();
@@ -735,10 +765,10 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U ow
 
 AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step, std::span<const U> among) {
   const U across = tiles(p.width), columns = (p.width + 7) / 8, rows = (p.height + 7) / 8;
-  std::vector<bool> has(std::size_t(across) * tiles(p.height));
+  std::vector<bool> has(std::size_t(across) * tiles(p.height)), walked(has.size());
   const Sight e = sight(at_step(d.view->steps, step), p);
   for (const BodyArea& a : body_areas(d, p, step))
-    for (std::size_t t = 0; t < has.size(); ++t) has[t] = has[t] || a.shows[t];
+    for (std::size_t t = 0; t < walked.size(); ++t) walked[t] = walked[t] || a.shows[t];
   for (const Density& a : d.scene3->densities) {
     if (is_walked(a)) continue;
     Map m = placed(a, d.scene3->origin, step);
@@ -747,7 +777,11 @@ AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, U step
     for (U y = t.y0; y < t.y1; ++y) std::fill_n(has.begin() + std::ptrdiff_t(y * across + t.x0), t.x1 - t.x0, true);
   }
   AirTiles out;
-  const auto put = [&](U x, U y) { (has[y / 2 * across + x / 2] ? out.some : out.none).push_back(y * columns + x); };
+  const auto put = [&](U x, U y) {
+    const std::size_t t = y / 2 * across + x / 2;
+    (walked[t] ? out.bodies : has[t] ? out.some : out.none).push_back(y * columns + x);
+  };
+  if (!d.scene3->lines.empty()) has.assign(has.size(), true);  // where they are is known on the GPU alone
   if (among.empty())
     for (U y = 0; y < rows; ++y)
       for (U x = 0; x < columns; ++x) put(x, y);

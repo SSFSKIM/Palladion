@@ -87,6 +87,13 @@ table CameraStep {
   ortho_height:float (id: 3);
   near:float (id: 4);
   far:float (id: 5);
+  /// By how much the lens moves the picture, to the right and up, in heights of the picture (package.fbs LensShift).
+  /// Absent where both are 0.
+  shift:Vec2f (id: 6);
+  /// The lens's diameter in units of the scene, over 0, of a Perspective camera; absent for none, and then `focus` is too.
+  aperture:float = null (id: 7);
+  /// How far ahead of the eye it focuses, along the axis: over 0, and no nearer than `near`.
+  focus:float = null (id: 8);
 }
 
 /// The view section. It carries the background and nothing about where the
@@ -324,6 +331,9 @@ table InWorldCard {
   domain:RadiometricDomain (id: 2);
   draws:[Draw2D] (id: 3);       // paint order; a glyph's sub-id is its position here
   lamps:ushort (id: 4);         // as Tier1Draw's
+  /// As an overlay step's. The card is a sheet of its own: what is on it blends with what is below it there, and not
+  /// with what the sheet lies before.
+  groups:[DrawGroup] (id: 5);
 }
 
 /// The Tier-1 section, always present. A frame whose section has no draws and no
@@ -397,7 +407,7 @@ table SeenLayer {
 table WorldSection { layers:[SeenLayer] (id: 0); }
 
 /// What is done to the whole picture (package.fbs FrameFinish), narrowed and held to where each number counts. Absent in a frame
-/// where it changes nothing and whose picture stays under white. A number that does nothing beside the others holds its base
+/// where it changes nothing, whose picture stays under white, and over which nothing lies. A number that does nothing beside the others holds its base
 /// value.
 table FinishSection {
   bloom:float (id: 0);                   // at most 1

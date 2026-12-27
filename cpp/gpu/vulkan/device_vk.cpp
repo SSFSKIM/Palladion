@@ -13,7 +13,8 @@
 //    memory (the frame pool, the staging pool), and only its reclaim step frees.
 //  * Textures. Optimal tiling, always in VK_IMAGE_LAYOUT_GENERAL (residue 12): an image is created in UNDEFINED and
 //    moved to GENERAL by an image barrier at the head of the first submission after its creation (its contents are dead
-//    then: rule 3), and never changes layout again. A frame's texture is placed in its texture arena
+//    then: rule 3), and never changes layout again; one in the queue's memory instead leaves UNDEFINED in every recording
+//    that uses it, in the dependency that recording begins with (recordBarrier). A frame's texture is placed in its texture arena
 //    (vkBindImageMemory at an offset; size and alignment from vkGetDeviceImageMemoryRequirements, core in 1.3 through
 //    maintenance4). A texture's handle (the DescriptorHandle<T> value) is its slot in the global table: set 0, binding
 //    0 samplers, binding 2 one VK_EXT_mutable_descriptor_type binding of {sampled image, storage image} (where Slang
@@ -38,6 +39,7 @@
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
 #include "../src/guard_layer.h"
+#include "../src/one_entry.h"
 #include "../src/pools.h"
 #include "../src/structures.h"
 #include "../src/watchdog.h"
@@ -511,7 +513,7 @@ public:
     void close() override;
     void end() override;
 
-    void barriers(std::span<const Command>);
+    void barriers(std::span<const Command>, std::span<const uint64_t> dead);
     void bind(VkPipe&, const void* push, uint32_t bytes);
     void mark(const VkPipe&);
     void markIndexed();
@@ -569,6 +571,8 @@ public:
     void recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
+    uint64_t placeInQueue(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
+    void becomesQueue(const Allocation&) override;
     Serial unplaceTexture(uint64_t) override;
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
@@ -640,11 +644,14 @@ public:
     VkImageView attachView(VkTex&, uint32_t level, uint32_t layer);
     CmdSet takeSet();
     void giveSet(CmdSet);
+    // PALLADION_GPU_FIGURES=1 (watchdog.h, figuresAsked), where the driver has VK_KHR_pipeline_executable_properties.
+    bool figuresOn = false;
+    void printFigures(VkPipeline, const ShaderModule&, size_t bytes, const std::string& what, uint64_t ns) const;
     bool marksOn = false;  // PALLADION_MARKS=1, on a device that can (init)
     // Marks the work recorded into `s` so far. Only where marksOn: a caller asks first, so that no name is made for
     // nothing.
     void mark(const CmdSet& s, std::string name);
-    void recordBarrier(VkCommandBuffer, const Barrier&);
+    void recordBarrier(VkCommandBuffer, const Barrier&, std::span<const uint64_t> dead = {});
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
     // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
     // it and goes to stderr.
@@ -716,7 +723,7 @@ public:
     // which lasts as long as that and is written nowhere.
     void countKept(const KeptPipeline& k) { cacheOffered += k.offered(), cacheHeld += k.held(), cacheRefused += k.refused(); }
     // Times the module's creation, the pipeline's and the driver's own figure for it.
-    VkShaderModule timedModule(const ShaderModule& m);
+    VkShaderModule timedModule(std::span<const uint8_t> code);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
     // Whether the pipeline cache had it, as far as the driver says.
     void countLookup(const VkPipelineCreationFeedback& fb) {
@@ -1365,6 +1372,18 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     dci.pNext = &want.f2;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR figures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    if (figuresAsked()) {
+        VkPhysicalDeviceFeatures2 ask{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &figures};
+        if (hasExt(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)) vkGetPhysicalDeviceFeatures2(phys, &ask);
+        figuresOn = figures.pipelineExecutableInfo == VK_TRUE;
+        if (figuresOn) {
+            dext.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+            figures.pNext = &want.f2;
+            dci.pNext = &figures;
+        }
+        if (!figuresOn) std::fprintf(stderr, "[gpu][vulkan] figures: PALLADION_GPU_FIGURES is ignored: the driver gives none\n");
+    }
     dci.enabledExtensionCount = uint32_t(dext.size());
     dci.ppEnabledExtensionNames = dext.data();
     if (guard && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)  // a CPU driver's fences are memory
@@ -1785,6 +1804,20 @@ Serial VkBackend::free(const Allocation& a) {
     return 0;
 }
 
+// An image from UNDEFINED to GENERAL, behind the work at `stages` and its `access`.
+static VkImageMemoryBarrier2 firstUse(VkImage image, VkImageAspectFlags aspect, VkPipelineStageFlags2 stages, VkAccessFlags2 access) {
+    VkImageMemoryBarrier2 x{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    x.srcStageMask = stages, x.srcAccessMask = access;
+    x.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    x.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    x.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    x.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    x.image = image;
+    x.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    return x;
+}
+
 // A kept image bound again: its contents are dead, so its first use in the frame starts from UNDEFINED (a transition
 // to GENERAL at the head of the next submission, as for a new image; NX4 rule 3).
 void VkBackend::reuseTexture(uint64_t id) {
@@ -2007,6 +2040,22 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
 }
 
 uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
+    const uint64_t id = placeInQueue(arena, offset, d);
+    if (id) reuseTexture(id);  // its first use starts as a kept image's does
+    return id;
+}
+
+void VkBackend::becomesQueue(const Allocation& arena) {
+    std::lock_guard<std::mutex> l(m);
+    const auto it = buffers.find(arena.id);
+    if (it == buffers.end() || !it->second.images) return;
+    // A recording that never went to the queue left its images waiting for the next head, which would now run beside
+    // the work that uses the chunk.
+    const std::vector<VkDeviceMemory>& pieces = it->second.pieces;
+    std::erase_if(pendingInit, [&](const InitEntry& e) { return std::ranges::find(pieces, e.memory) != pieces.end(); });
+}
+
+uint64_t VkBackend::placeInQueue(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
     auto t = std::make_unique<VkTex>();
     VkDeviceMemory mem = VK_NULL_HANDLE;
     if (arena.id) {
@@ -2020,7 +2069,6 @@ uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const
     if (!makeTexture(d, mem, offset, *t)) return 0;
     const uint64_t id = reinterpret_cast<uint64_t>(t.get());
     std::lock_guard<std::mutex> l(m);
-    pendingInit.push_back({t->image, aspectOf(d.format), t->bound});
     textures[id] = std::move(t);
     return id;
 }
@@ -2114,21 +2162,46 @@ uint64_t nowNs() {
                         .count());
 }
 
-VkShaderModule shaderModule(VkDevice dev, const ShaderModule& m) {
+// What a pipeline of these entries is made of.
+std::vector<uint8_t> codeOf(const ShaderModule& m, std::span<const std::string_view> entries) {
+    std::vector<uint8_t> own = withEntries(m.spirv, entries);
+    return own.empty() ? m.spirv : own;
+}
+
+VkShaderModule shaderModule(VkDevice dev, std::span<const uint8_t> code) {
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    ci.codeSize = m.spirv.size();
-    ci.pCode = reinterpret_cast<const uint32_t*>(m.spirv.data());
+    ci.codeSize = code.size();
+    ci.pCode = reinterpret_cast<const uint32_t*>(code.data());
     VkShaderModule s = VK_NULL_HANDLE;
-    if (m.spirv.empty() || vkCreateShaderModule(dev, &ci, nullptr, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (code.empty() || vkCreateShaderModule(dev, &ci, nullptr, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
     return s;
 }
 
-VkShaderModule VkBackend::timedModule(const ShaderModule& m) {
+VkShaderModule VkBackend::timedModule(std::span<const uint8_t> code) {
     const uint64_t t0 = nowNs();
-    VkShaderModule sm = shaderModule(dev, m);
+    VkShaderModule sm = shaderModule(dev, code);
     ++frontEnds, frontEndNs += nowNs() - t0;
     return sm;
 }
+
+// A pipeline's constants as the driver takes them, and what its file is called for them (KeptPipeline). Stays where it is made.
+struct Specialised {
+    std::vector<VkSpecializationMapEntry> entries;
+    std::vector<uint32_t> values;
+    VkSpecializationInfo info{};
+    std::string name;
+    Specialised(const ShaderModule& m, const Constants& of) {
+        for (const ConstantValue& c : of) {
+            const auto it = std::ranges::find(m.constants, c.name, &ShaderConstant::name);
+            if (it == m.constants.end()) continue;  // the core has refused it
+            entries.push_back({it->id, uint32_t(values.size() * sizeof(uint32_t)), sizeof(uint32_t)});
+            values.push_back(c.value), name += " " + c.name + "=" + std::to_string(c.value);
+        }
+        info = {uint32_t(entries.size()), entries.data(), values.size() * sizeof(uint32_t), values.data()};
+    }
+    Specialised(const Specialised&) = delete;
+    const VkSpecializationInfo* get() const { return entries.empty() ? nullptr : &info; }
+};
 
 void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
     const uint64_t ns = nowNs() - t0;
@@ -2138,6 +2211,39 @@ void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
     if (valid) driverNs += fb.duration;
 }
 
+void VkBackend::printFigures(VkPipeline p, const ShaderModule& m, size_t bytes, const std::string& what, uint64_t ns) const {
+    const auto parts = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR"));
+    const auto read = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR"));
+    if (!parts || !read) return;
+    const VkPipelineInfoKHR of{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR, nullptr, p};
+    uint32_t n = 0;
+    parts(dev, &of, &n, nullptr);
+    std::vector<VkPipelineExecutablePropertiesKHR> part(n, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
+    parts(dev, &of, &n, part.data());
+    for (uint32_t e = 0; e < n; ++e) {
+        const VkPipelineExecutableInfoKHR one{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR, nullptr, p, e};
+        uint32_t k = 0;
+        read(dev, &one, &k, nullptr);
+        std::vector<VkPipelineExecutableStatisticKHR> all(k, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+        read(dev, &one, &k, all.data());
+        std::ostringstream line;
+        line << "[gpu][vulkan] figures " << m.id << " " << what;
+        if (n > 1) line << " (" << part[e].name << ")";
+        line << ": made in " << (ns + 500000) / 1000000 << " ms of " << bytes << " bytes;";
+        for (const auto& x : all) {
+            line << " " << x.name << "=";
+            switch (x.format) {
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR: line << (x.value.b32 ? "yes" : "no"); break;
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR: line << x.value.i64; break;
+                case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR: line << x.value.u64; break;
+                default: line << x.value.f64; break;
+            }
+            line << ";";
+        }
+        std::fprintf(stderr, "%s\n", line.str().c_str());
+    }
+}
+
 std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
     const ShaderModule& m = *d.module;
     if (std::none_of(m.entries.begin(), m.entries.end(),
@@ -2145,7 +2251,8 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no compute entry '" + d.entry + "'";
         return nullptr;
     }
-    VkShaderModule sm = timedModule(m);
+    const std::vector<uint8_t> code = codeOf(m, std::array{std::string_view(d.entry)});
+    VkShaderModule sm = timedModule(code);
     if (!sm) {
         error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
         return nullptr;
@@ -2159,9 +2266,13 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     ci.stage.module = sm;
     ci.stage.pName = d.entry.c_str();
+    const Specialised special(m, d.constants);
+    ci.stage.pSpecializationInfo = special.get();
     ci.layout = layout;
+    if (figuresOn) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
-    const KeptPipeline kept(dev, cacheDir, m.spirv, "compute " + d.entry, cache);
+    const std::string what = "compute " + d.entry + special.name;
+    const KeptPipeline kept(dev, cacheDir, code, what, cache);
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
@@ -2171,6 +2282,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
+    if (figuresOn) printFigures(p, m, code.size(), what, nowNs() - t0);
     countLookup(fb);
     kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
@@ -2185,7 +2297,9 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': module '" + m.id + "' lacks its entry points";
         return nullptr;
     }
-    VkShaderModule sm = timedModule(m);
+    const std::array<std::string_view, 2> entries{d.vertex, d.fragment};
+    const std::vector<uint8_t> code = codeOf(m, std::span(entries).first(d.fragment.empty() ? 1 : 2));
+    VkShaderModule sm = timedModule(code);
     if (!sm) {
         error = "render pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
         return nullptr;
@@ -2198,6 +2312,8 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = sm;
     stages[1].pName = d.fragment.c_str();
+    const Specialised special(m, d.constants);
+    stages[0].pSpecializationInfo = stages[1].pSpecializationInfo = special.get();
     VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -2261,6 +2377,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     ci.pColorBlendState = &cb;
     ci.pDynamicState = &dy;
     ci.layout = layout;
+    if (figuresOn) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     VkPipeline p = VK_NULL_HANDLE;
     std::string what = "render " + d.vertex + " " + d.fragment + " " + std::to_string(uint32_t(d.depth)) + " " +
                        std::to_string(uint32_t(d.depthCompare)) + " " + std::to_string(d.depthWrite) + " " + std::to_string(d.samples) + " " +
@@ -2268,7 +2385,8 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     for (const ColorTargetDesc& c : d.colors)
         what += " " + std::to_string(uint32_t(c.format)) + (c.blend ? " blend " : " over ") + std::to_string(uint32_t(c.src)) + " " +
                 std::to_string(uint32_t(c.dst)) + " " + std::to_string(c.writeMask);
-    const KeptPipeline kept(dev, cacheDir, m.spirv, what, cache);
+    what += special.name;
+    const KeptPipeline kept(dev, cacheDir, code, what, cache);
     countKept(kept);
     const uint64_t t0 = nowNs();
     const VkResult r = vkCreateGraphicsPipelines(dev, kept.cache(), 1, &ci, nullptr, &p);
@@ -2278,6 +2396,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
+    if (figuresOn) printFigures(p, m, code.size(), what, nowNs() - t0);
     countLookup(fb);
     kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
@@ -2348,7 +2467,10 @@ void VkBackend::mark(const CmdSet& s, std::string name) {
     k.names.push_back(std::move(name));
 }
 
-void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
+// `dead` (of a barrier that begins a recording's use of the queue's memory): textures whose contents end here. Each leaves
+// UNDEFINED behind what the barrier waits for: a transition writes, and earlier work may be using the memory still, so a
+// source stage of NONE would let it run beside that work whatever barrier is recorded before it.
+void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br, std::span<const uint64_t> dead) {
     const Dep& d = br.dep;
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     if (br.full) full.fetch_add(1);  // the Oracle's, by its mark (a merged list head as wide is not one)
@@ -2360,11 +2482,16 @@ void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
         mb.srcAccessMask = accessesOf(d.srcStages, vkAccess(d.srcAccess));
         mb.dstStageMask = vkStages(d.dstStages);
         mb.dstAccessMask = accessesOf(d.dstStages, vkAccess(d.dstAccess));
-        if (!mb.srcStageMask || !mb.dstStageMask) return;  // stages Vulkan has none of (the tile stage)
+        if ((!mb.srcStageMask || !mb.dstStageMask) && dead.empty()) return;  // stages Vulkan has none of (the tile stage)
     }
+    std::vector<VkImageMemoryBarrier2> images;
+    for (uint64_t id : dead)
+        if (const VkTex* t = tex(id)) images.push_back(firstUse(t->image, aspectOf(t->desc.format), mb.srcStageMask, mb.srcAccessMask));
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    di.memoryBarrierCount = 1;
+    di.memoryBarrierCount = mb.srcStageMask && mb.dstStageMask;
     di.pMemoryBarriers = &mb;
+    di.imageMemoryBarrierCount = uint32_t(images.size());
+    di.pImageMemoryBarriers = images.data();
     vkCmdPipelineBarrier2(cb, &di);
 }
 
@@ -2384,9 +2511,9 @@ void VkList::giveBack() {
     structures.clear();
 }
 
-void VkList::barriers(std::span<const Command> cmds) {
+void VkList::barriers(std::span<const Command> cmds, std::span<const uint64_t> dead) {
     for (const Command& c : cmds)
-        if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier);
+        if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier, c.barrier.queue ? dead : std::span<const uint64_t>{});
 }
 
 void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
@@ -2415,7 +2542,7 @@ void VkList::markIndexed() {
 
 void VkList::open(const PassOpen& po) {
     pass = po.pass;
-    barriers(po.lowered);
+    barriers(po.lowered, po.dead);
     VkCommandBuffer cb = set.cb;
     switch (po.kind) {
         case PassKind::Compute:
@@ -2888,18 +3015,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         CmdSet g = takeSet();
         if (!init.empty()) {
             std::vector<VkImageMemoryBarrier2> ib;
-            for (const InitEntry& e : init) {
-                VkImageMemoryBarrier2 x{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-                x.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
-                x.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-                x.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-                x.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-                x.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-                x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                x.image = e.image;
-                x.subresourceRange = {e.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-                ib.push_back(x);
-            }
+            for (const InitEntry& e : init) ib.push_back(firstUse(e.image, e.aspect, VK_PIPELINE_STAGE_2_NONE, 0));
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.imageMemoryBarrierCount = uint32_t(ib.size());
             di.pImageMemoryBarriers = ib.data();
@@ -3201,6 +3317,7 @@ void VkBackend::watch() {
     // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
     // no lock.
     DeliveryWatch watch;
+    const auto bound = guard ? kGuardedStallBound : facts_.executor == Executor::Cpu ? kProcessorStallBound : kStallBound;
     const bool lines = deliveryLinesAsked();
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
@@ -3212,7 +3329,7 @@ void VkBackend::watch() {
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan", guard ? kGuardedStallBound : kStallBound)) {
+        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan", bound)) {
             if (marksOn) reportMarks();
             stallAbort("%s", line);
         }

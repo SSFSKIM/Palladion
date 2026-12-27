@@ -56,7 +56,9 @@ std::uint64_t threadCpuNs() { return cpuNs(CLOCK_THREAD_CPUTIME_ID); }
 // The engine's test seams: refusal evidence, ticket lifetimes and the gap after a commit check.
 struct EngineTestPeer {
   static bool reclaimFreed(const gpu::Reclaimed& r) { return Engine::reclaimFreed(r); }
-  static void slowThreads(Engine& e, std::chrono::microseconds post, std::chrono::microseconds letGo) { e.slowThreads(post, letGo); }
+  static void slowThreads(Engine& e, std::chrono::microseconds post, std::chrono::microseconds letGo, std::chrono::microseconds room = {}) {
+    e.slowThreads(post, letGo, room);
+  }
   static void handoff(Engine& e, const gpu::RoomTicket& ticket) {
     e.registerPlacement({}, ticket);
     Event a;
@@ -2090,9 +2092,13 @@ struct HostRig {
   std::atomic<bool> overflow{false};
   std::size_t together = 0;  // of the plan's products, those whose form is (graph::Form::together): the first ones
   Rig r;
-  explicit HostRig(bool publishAll = true) {
-    r.reopen([this, publishAll](EngineOptions& o) {
+  explicit HostRig(bool publishAll = true, Mutation mutation = Mutation::None,
+                   std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {},
+                   std::optional<gpu::DeviceOptions> device = {})
+      : r(0, 0, 3, 0, std::move(build), false, std::move(device)) {
+    r.reopen([this, publishAll, mutation](EngineOptions& o) {
       o.hostProducts = true;
+      o.core.mutation = mutation;
       o.publishAll = publishAll;
       o.onInstance = [this](JobId id, std::uint32_t, bool retry, const graph::Instance& i) {
         Made n{.retry = retry};
@@ -2165,6 +2171,56 @@ TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
   while (id < 100 && !h.run(id, id).back().hosted) ++id;
   EXPECT_LT(id, 100u);
   EXPECT_GT(id, 7u);
+}
+
+// A frame larger than the frame budget with units of their own for its products, though a master's gives one it has never
+// made such a unit, is made again with all of them in it before anything else is taken from it. Where it fits, they stay.
+TEST(TraceLoop, AFrameTooLargeForItsBudgetHostsItsProducts) {
+  const auto views = [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 4); };
+  const auto run = [&](std::uint64_t budget) {
+    HostRig h(true, Mutation::None, views, budgetsOf(budget, 0));
+    h.add(1, 1, Class::Master);
+    EXPECT_TRUE(h.r.engine->wait(1, 30s));
+    const Failure f = h.r.engine->failure(1);
+    EXPECT_TRUE(h.r.engine->settle(10s));
+    std::lock_guard l(h.m);
+    return std::pair{f, h.made[1].empty() ? HostRig::Made{} : h.made[1].back()};
+  };
+  const auto [wide, apart] = run(4 << 20);
+  EXPECT_EQ(wide, Failure::None);
+  EXPECT_EQ(apart.hosted, 0u);
+  EXPECT_GE(apart.producers, 4u);
+  const auto [tight, hosted] = run(1 << 20);
+  EXPECT_EQ(tight, Failure::None);
+  EXPECT_EQ(hosted.hosted, apart.producers);
+  EXPECT_EQ(hosted.producers, 0u);
+}
+
+// A refusal that would end the job is met with the least there is to ask for: the frame writes every product it may
+// itself, though a master's gives one it has never made a unit of its own, with scratch beside the frame's. There are
+// sizes of a card at which that draws the picture and nothing else would.
+TEST(TraceLoop, TheLastAskHostsItsProducts) {
+  const auto drawnSo = [](Mutation m) {
+    std::size_t drawn = 0;
+    for (std::uint64_t kb = 640; kb < 8192; kb += 128) {
+      HostRig h(true, m, [](const graph::RegistrySnapshot& reg) { return graph::test::today_3d(reg, 4); });
+      const auto held = h.r.w.td->device().allocate(h.r.w.td->device().residentBudget(), 1 << 10, "held outside the loop", {});
+      h.r.w.td->capMemory(kb << 10);
+      h.add(1, 1, Class::Master);
+      EXPECT_TRUE(h.r.engine->wait(1, 30s)) << kb;
+      const Failure f = h.r.engine->failure(1);
+      EXPECT_TRUE(h.r.engine->settle(10s));
+      std::lock_guard l(h.m);
+      const HostRig::Made last = h.made[1].empty() ? HostRig::Made{} : h.made[1].back();
+      std::printf("[trace] last ask: a card of %llu KB: %s, at last %zu products in the frame and %zu apart\n",
+                  (unsigned long long)kb, f == Failure::None ? "drawn" : name(f), last.hosted, last.producers);
+      if (f == Failure::None && last.hosted) ++drawn;
+      if (f == Failure::None && !last.hosted) break;
+    }
+    return drawn;
+  };
+  EXPECT_GT(drawnSo(Mutation::None), 0u);
+  EXPECT_EQ(drawnSo(Mutation::LastAskHostsAsSeen), 0u);
 }
 
 // Of products that a frame makes many of, a master's frame writes its own too, and the first does, whose sizes nobody
@@ -2763,7 +2819,7 @@ TEST(TraceLoop, WhatAFilmWillDrawWithLaterIsMadeBeforeItComesThere) {
   const auto set = h.begin(nullptr, [] { return false; });
   graph::GraphBuilder b(*h.r.w.snapshot());
   const std::array<float, 2> size{64, 64};
-  const graph::NodeRef over = b.add("engine.overlay2d", {graph::Value::of(ir::Hash{}), graph::Value::f32s(size)});
+  const graph::NodeRef over = b.add("engine.overlay2d", {graph::Value::of(ir::Hash{}), graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
   const graph::NodeRef flat = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                                     {{graph::Input::absent()}, {graph::Input::of(over)}});
   b.picture(flat);
@@ -2792,13 +2848,16 @@ TEST(TraceLoop, WhatAFilmWillDrawWithLaterIsMadeBeforeItComesThere) {
   all.insert(late.begin(), late.end());
   EXPECT_TRUE(h.device.await_held(0).empty()) << "to ask what a frame uses makes nothing";
   {
-    std::promise<void> seen;
-    const PipelinesAhead ahead(*h.r.engine, job, 40, 2, [&] { seen.set_value(); });  // once: a promise takes no second
-    const std::multiset<std::string> held = h.device.await_held(all.size());
-    EXPECT_EQ(std::set(held.begin(), held.end()), all);
-    EXPECT_EQ(seen.get_future().wait_for(10s), std::future_status::ready);
+    const PipelinesAhead ahead(*h.r.engine, job, 40, 2);
+    // Not all at once: a quarter of the processors makes them (Pipelines::later), two threads on a machine of ten.
+    std::set<std::string> begun;
+    while (begun != all && !HasFailure()) {
+      const std::multiset<std::string> held = h.device.await_held(1);
+      begun.insert(held.begin(), held.end());
+      EXPECT_TRUE(std::ranges::includes(all, begun)) << "one is made that no frame uses";
+      h.device.let(begun);
+    }
   }
-  h.device.let(all);
   h.r.engine->add(std::move(job));
   ASSERT_TRUE(h.r.engine->wait(1, 10s));
   EXPECT_EQ(h.r.engine->failure(1), Failure::None) << h.r.engine->failureText(1);
@@ -3085,7 +3144,7 @@ class ShotSource final : public JobSource {
       const std::uint32_t steps = stepsAt(p);
       graph::GraphBuilder b(*r.w.snapshot());
       const std::array<float, 2> size{float(r.w.width), float(r.w.height)};
-      const graph::NodeRef ov = b.add("engine.overlay2d", {hashOf(overlay(p)), graph::Value::f32s(size)});
+      const graph::NodeRef ov = b.add("engine.overlay2d", {hashOf(overlay(p)), graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
       std::vector<graph::Input> views, overlays, surfaces;
       if (surface) surfaces.push_back(graph::Input::of(b.add("check.surface", {hashOf(surface(p))})));
       for (std::uint32_t k = 0; k < steps; ++k) {
@@ -3674,7 +3733,23 @@ TEST(TraceLoop, ASurfaceUnderAViewTakenOverIsNotStored) {
 TEST(TraceLoop, AViewThatComesBackIsPublishedAtItsSecondSight) {
   constexpr std::uint32_t kSteps = 8, kWindow = 10, kApart = 11, kPositions = 3 * kApart + 1;
   static_assert((kApart - 1) * kSteps > 64);
+  // The memory is as long as two windows of what is described at the time, so no frame ends before the window ahead of it is
+  // described: on a slow host that was less, and the view was forgotten and drawn again.
+  std::mutex m;
+  std::condition_variable more;
+  std::set<std::uint32_t> described;
   ShotRig w;
+  w.onDescribe = [&](std::uint32_t p) {
+    const std::lock_guard l(m);
+    described.insert(p);
+    more.notify_all();
+  };
+  w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    const std::uint32_t pos = segs.front().pos;  // the first is described alone
+    std::unique_lock l(m);
+    more.wait_for(l, 2s, [&] { return !pos || described.size() >= std::min(pos + kWindow - 1, kPositions); });
+    return Decision{};
+  };
   const ViewOf view = [](std::uint32_t p, std::uint32_t) { return p % kApart ? "moving " + std::to_string(p) : "held"; };
   const auto sink = w.add(1, Class::Master, kSteps, kPositions, kWindow, view, kStill);
   w.delivered(1, *sink, kPositions);
@@ -3813,6 +3888,7 @@ TEST(TraceLoop, AProductTakenAndGoneBetweenTwoWalks) {
     return f();
   };
   ShotRig w(false, {}, [&](EngineOptions& o) {
+    o.hostProducts = false;  // so that what it publishes shows in its units
     o.onInstance = [&, seen = o.onInstance](JobId job, std::uint32_t pos, bool retry, const graph::Instance& x) {
       seen(job, pos, retry, x);
       if (job != 2) return;
@@ -4362,7 +4438,8 @@ std::uint64_t needWith(std::uint32_t views, std::uint64_t bytes) {
 }
 
 // An earlier job's heavy frame leaves sizes with which a light one fits at one view a pass and not at eight. It is drawn
-// at its own sizes with eight, and so are the frames after it.
+// at its own sizes with eight, and so are the frames after it. Also where the device's own thread frees the heavy frame's
+// memory and is slow to say so: the loop's reclaim then finds nothing more to free, which is no sign that nothing came back.
 TEST(TraceLoop, ASizeOfAnEarlierJobCostsNoViews) {
   constexpr std::uint64_t kBytes = 4 * kMiB;
   const auto heavy = [](FoldRig& w) {
@@ -4384,13 +4461,17 @@ TEST(TraceLoop, ASizeOfAnEarlierJobCostsNoViews) {
   const std::uint64_t most = heavy(roomy);
   ASSERT_GT(most, light + kMiB);
   ASSERT_LT(most, light + 7 * kBytes);
-  FoldRig w({{8, kBytes}}, frameBudget((light + most) / 2));
-  heavy(w);
-  EXPECT_EQ(w.run(3, 1, Class::Master, 0, {}, 2), Failure::None);
-  std::map<std::uint32_t, std::string> drawn;
-  for (const FoldRig::Made& x : w.made) drawn[x.pos] = x.member;
-  for (const auto& [pos, member] : drawn) EXPECT_EQ(member, ".views8") << "position " << pos;
-  EXPECT_EQ(drawn.size(), 3u);
+  for (const auto late : {0us, 5000us}) {
+    SCOPED_TRACE(late.count());
+    FoldRig w({{8, kBytes}}, frameBudget((light + most) / 2));
+    heavy(w);
+    EngineTestPeer::slowThreads(*w.r.engine, 0us, 0us, late);
+    EXPECT_EQ(w.run(3, 1, Class::Master, 0, {}, 2), Failure::None);
+    std::map<std::uint32_t, std::string> drawn;
+    for (const FoldRig::Made& x : w.made) drawn[x.pos] = x.member;
+    for (const auto& [pos, member] : drawn) EXPECT_EQ(member, ".views8") << "position " << pos;
+    EXPECT_EQ(drawn.size(), 3u);
+  }
 }
 
 // Two frames at once, a frame's time not known yet: each member runs with just the room for two of it, and the next one
@@ -4647,7 +4728,7 @@ class SumSource final : public JobSource {
       for (std::uint32_t k = 0; k <= p % parts; ++k)
         before = {graph::Input::of(b.add("check.sum", {hashOf("sum " + std::to_string(p / parts)), graph::Value::u32(k)}, {before}))};
       const graph::NodeRef view = b.add("engine.view3d", {hashOf("view"), hashOf("scene"), graph::Value::u32(0)}, {before});
-      const graph::NodeRef over = b.add("engine.overlay2d", {hashOf("overlay"), graph::Value::f32s(size)});
+      const graph::NodeRef over = b.add("engine.overlay2d", {hashOf("overlay"), graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
       const graph::NodeRef top = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                                        {{graph::Input::of(view)}, {graph::Input::of(over)}});
       b.picture(top);
@@ -4977,7 +5058,7 @@ TEST(TraceLoop, AFrameMadeAgainKeepsARefusal) {
     SCOPED_TRACE(tight ? "tight" : "roomy");
     gpu::DeviceOptions device;
     device.budgets.frame = limit;
-    ShotRig w(false, device, [](EngineOptions& o) { o.narrowStart = false; });
+    ShotRig w(false, device, [](EngineOptions& o) { o.narrowStart = false, o.hostProducts = false; });
     const auto until = [](const std::function<bool()>& f) {
       for (int ms = 0; ms < 5000 && !f(); ++ms) std::this_thread::sleep_for(1ms);
       EXPECT_TRUE(f());
@@ -5260,6 +5341,43 @@ TEST(TraceLoop, AStreamsFirstFrameGoesAlone) {
     EXPECT_EQ(draws, 3u);
     EXPECT_EQ(byThen, std::vector<std::uint32_t>{0});
     EXPECT_EQ(began.size(), 40u);
+  }
+}
+
+// A frame may be drawn again once for each of its stages, eight times (Config::retryLimit). One that shows another frame has
+// that one's stages too, so twice as often, and one that never fits ends by name then.
+TEST(TraceLoop, AFrameThatShowsAnotherMayRetryForTheStagesOfBoth) {
+  struct Showing : JobSource {
+    std::shared_ptr<ShotSource> of;
+    std::size_t pictures = 1;
+    std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+      auto d = std::make_shared<Described>(*of->describe(s, pos));
+      while (d->contexts.size() < pictures) d->contexts.push_back(d->contexts.front());
+      return d;
+    }
+  };
+  struct Case { std::size_t pictures; std::uint32_t short_of, draws; Failure end; };
+  for (const auto [pictures, short_of, drawn, end] : {Case{1, 11, 9, Failure::RetryLimit}, Case{2, 11, 12, Failure::None}, Case{2, UINT32_MAX, 17, Failure::RetryLimit}}) {
+    SCOPED_TRACE(testing::Message() << pictures << " frames, too small " << short_of << " times");
+    std::atomic<std::uint32_t> draws{0};
+    ShotRig w;
+    w.r.gpu->decide = [&, short_of](const std::vector<SubmittedSegment>&) {
+      Decision d;
+      const std::uint32_t n = draws++;
+      d.overflow = n < short_of;
+      d.scale = 64 * (n + 1);
+      return d;
+    };
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(w.r, 1, Class::Master, 64, 1, 1, sink);
+    auto source = std::make_shared<Showing>();
+    source->of = std::make_shared<ShotSource>(w.r, *j.preset, 4, 1, kMoving, kMoving);
+    source->pictures = pictures;
+    j.source = source;
+    w.r.engine->add(std::move(j));
+    ASSERT_TRUE(w.r.engine->wait(1, 30s));
+    EXPECT_EQ(w.r.engine->failure(1), end) << w.r.engine->failureText(1);
+    EXPECT_EQ(draws, drawn);
   }
 }
 
@@ -5926,7 +6044,7 @@ class FramesSource final : public JobSource {
     graph::GraphBuilder b(*r_.w.snapshot());
     const auto overlay = b.add("engine.overlay2d",
         {graph::Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(picture.data()), picture.size()})),
-         graph::Value::f32s(size)});
+         graph::Value::f32s(size), graph::Value::f32s(std::array<float, 2>{})});
     const auto comp = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                             {{graph::Input::absent()}, {graph::Input::of(overlay)}});
     b.picture(comp);

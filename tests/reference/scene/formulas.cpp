@@ -1,0 +1,501 @@
+#include "formulas.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <tuple>
+
+#include "palladion/eval/fields.h"
+#include "palladion/eval/time.h"
+#include "palladion/reference/picture.h"
+
+namespace palladion::reference::scene {
+namespace {
+
+using Op = schema::ExprOp;
+constexpr std::uint32_t kNone = eval::kNone;
+
+/// A field of one constant column.
+std::shared_ptr<const eval::GridField> constant(schema::SampledFieldT still, std::vector<double> numbers) {
+  struct Held {
+    flatbuffers::DetachedBuffer data, field;
+    std::optional<eval::GridField> grid;
+  };
+  schema::ColumnDataT data;
+  data.doubles = std::move(numbers);
+  auto& c = *still.columns.at(0);
+  c.source = schema::ColumnSource::Constant, c.maker = kNone, c.least.clear(), c.greatest.clear();
+  c.data = std::make_unique<schema::ResourceRef>(0);
+  flatbuffers::FlatBufferBuilder of_data, of_field;
+  of_data.Finish(schema::ColumnData::Pack(of_data, &data));
+  of_field.Finish(schema::SampledField::Pack(of_field, &still));
+  auto held = std::make_shared<Held>(Held{of_data.Release(), of_field.Release(), {}});
+  const auto bytes = [&d = held->data](std::uint32_t) { return std::span<const std::uint8_t>(d.data(), d.size()); };
+  held->grid.emplace(*flatbuffers::GetRoot<schema::SampledField>(held->field.data()), eval::PackageResources{.bytes = bytes, .count = 1});
+  return {held, &*held->grid};
+}
+
+/// Writes operations at the end of a graph, the same one once.
+struct Pen {
+  eval::Graph& graph;
+  std::map<std::tuple<Op, std::uint32_t, std::uint32_t, std::uint32_t, double, std::uint32_t, std::uint32_t, std::vector<std::uint32_t>>, std::uint32_t> known{};
+
+  std::uint32_t put(eval::ExprNode n) {
+    const auto [at, fresh] = known.try_emplace({n.op, n.a, n.b, n.c, n.value, n.index, n.resource, n.args}, std::uint32_t(graph.nodes.size()));
+    if (fresh) graph.nodes.push_back(std::move(n));
+    return at->second;
+  }
+  std::uint32_t number(double v) { return put({.op = Op::Const, .value = v + 0.0}); }
+  std::uint32_t op(Op what, std::uint32_t a, std::uint32_t b = kNone) { return put({.op = what, .a = a, .b = b}); }
+  std::uint32_t add(std::uint32_t a, std::uint32_t b) { return op(Op::Add, a, b); }
+  std::uint32_t sub(std::uint32_t a, std::uint32_t b) { return op(Op::Sub, a, b); }
+  std::uint32_t mul(std::uint32_t a, std::uint32_t b) { return op(Op::Mul, a, b); }
+};
+
+/// Along one axis: `cells` steps after which the numbers start again, or past whose ends they stay as they are there.
+struct Along {
+  std::uint32_t cells = 1;
+  bool again = true;
+  schema::Spread past = schema::Spread::Repeat;
+  std::uint32_t count = 1;
+  std::uint32_t sample(std::uint32_t i) const { return i < count ? i : past == schema::Spread::Repeat ? i - count : 2 * (count - 1) - i; }
+};
+Along along(const eval::GridField::Axis& a) {
+  if (a.count == 1) return {};  // the same everywhere
+  switch (a.past) {
+    case schema::Spread::Pad: return {a.count - 1, false, a.past, a.count};
+    case schema::Spread::Reflect: return {2 * (a.count - 1), true, a.past, a.count};
+    case schema::Spread::Repeat: return {a.count, true, a.past, a.count};
+  }
+  throw std::runtime_error("numbers on a grid that goes on in a way this renderer does not know");
+}
+
+/// The integral from sample 0 to a place is a sum of what stands at whole places, the numbers and their running sums: `share` of each.
+struct Term {
+  bool sum;          // of the running sums, else of the numbers
+  std::uint32_t at;  // which
+  std::uint32_t share;
+};
+
+/// The integral between two places as such a sum.
+std::vector<Term> between(Pen& p, const Along& axis, std::uint32_t from, std::uint32_t to) {
+  std::vector<Term> out;
+  const std::uint32_t one = p.number(1), half = p.number(.5), cells = p.number(axis.cells);
+  std::array<std::uint32_t, 2> turns{};
+  for (const bool end : {false, true}) {
+    const std::uint32_t x = end ? to : from;
+    std::uint32_t y, past = kNone;  // within the cells, and what lies beyond them, where the numbers are the end's
+    if (axis.again) turns[end] = p.op(Op::Floor, p.op(Op::Div, x, cells)), y = p.sub(x, p.mul(turns[end], cells));
+    else y = p.op(Op::Min, p.op(Op::Max, x, p.number(0)), cells), past = p.sub(x, y);
+    const std::uint32_t k = p.op(Op::Max, p.op(Op::Min, p.op(Op::Floor, y), p.number(axis.cells - 1.)), p.number(0)), f = p.sub(y, k);
+    const std::uint32_t upper = p.mul(half, p.mul(f, f));
+    std::uint32_t here = p.sub(f, upper), next = upper;
+    if (past != kNone) here = p.add(here, p.mul(past, p.sub(one, f))), next = p.add(next, p.mul(past, f));
+    const auto signed_ = [&](std::uint32_t v) { return end ? v : p.op(Op::Neg, v); };
+    out.push_back({true, k, signed_(one)}), out.push_back({false, k, signed_(here)}), out.push_back({false, p.add(k, one), signed_(next)});
+  }
+  if (axis.again) out.push_back({true, cells, p.sub(turns[1], turns[0])});
+  return out;
+}
+
+struct Tables {
+  std::shared_ptr<eval::SampledTable> table;  // four to a place, row after row, one apart: it is read at whole numbers alone
+  double middle = 0;  // taken off the numbers, so that their sums stay small
+};
+
+/// Of the numbers that `at` gives: they themselves, their running sums along x, along y, and along both, four to a place.
+Tables tables(const Along& x, const Along& y, const std::function<double(std::uint32_t, std::uint32_t)>& at) {
+  const std::size_t across = x.cells + 1, down = y.cells + 1;
+  std::vector<double> v(across * down * 4);
+  const auto n = [&](std::size_t i, std::size_t j, std::size_t which) -> double& { return v[(j * across + i) * 4 + which]; };
+  Tables out;
+  for (std::uint32_t j = 0; j < down; ++j)
+    for (std::uint32_t i = 0; i < across; ++i) out.middle += (n(i, j, 0) = at(x.sample(i), y.sample(j))) / double(across * down);
+  for (std::size_t j = 0; j < down; ++j)
+    for (std::size_t i = 0; i < across; ++i) {
+      n(i, j, 0) -= out.middle;
+      if (i) n(i, j, 1) = n(i - 1, j, 1) + (n(i - 1, j, 0) + n(i, j, 0)) / 2;
+      if (j) n(i, j, 2) = n(i, j - 1, 2) + (n(i, j - 1, 0) + n(i, j, 0)) / 2, n(i, j, 3) = n(i, j - 1, 3) + (n(i, j - 1, 1) + n(i, j, 1)) / 2;
+    }
+  out.table = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = 0, .domain_max = double(across * down - 1), .dims = 4, .values = std::move(v), .corners = true});
+  return out;
+}
+
+struct Means {
+  eval::Graph& graph;
+  std::uint32_t& next;
+  Pen pen{graph};
+  std::map<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t, bool>, std::pair<double, std::uint32_t>> entries{};  // the middle, and the table
+
+  /// Of a component, or of it times the alpha.
+  std::uint32_t mean(const eval::FieldReading& of, std::uint32_t component, bool weighed, std::span<const std::uint32_t> place, std::uint32_t width) {
+    const eval::GridField& field = *of.field;
+    const std::uint32_t axes = field.axes();
+    std::array<Along, 2> axis;
+    for (std::uint32_t a = 0; a < axes; ++a) axis[a] = along(field.axis(a));
+    const auto [entry, fresh] = entries.try_emplace({&field, of.column, component, weighed});
+    if (fresh) {
+      const auto numbers = field.rows().sample(of.column, 0);
+      const std::size_t wide = field.width(of.column), row = field.axis(0).count;
+      const Tables t = tables(axis[0], axis[1], [&](std::uint32_t i, std::uint32_t j) {
+        const std::size_t first = (j * row + i) * wide;
+        return double(numbers[first + component]) * (weighed ? double(numbers[first + 3]) : 1);
+      });
+      entry->second = {t.middle, next};
+      graph.tables[next++] = t.table;
+    }
+    std::array<std::vector<Term>, 2> along;
+    along[1] = {{false, pen.number(0), pen.number(1)}};
+    std::uint32_t size = pen.number(1);
+    for (std::uint32_t a = 0; a < axes; ++a) {
+      const auto& own = field.axis(a);
+      const std::uint32_t q = pen.op(Op::Div, pen.sub(place[a], pen.number(own.first)), pen.number(own.step));
+      const std::uint32_t w = pen.op(Op::Max, pen.op(Op::Abs, pen.op(Op::Div, width, pen.number(own.step))), pen.number(1e-3));
+      std::uint32_t from = pen.sub(q, pen.mul(w, pen.number(.5)));
+      if (axis[a].again) {  // the same place in the first turn, so that no great sums are taken from one another
+        const std::uint32_t cells = pen.number(axis[a].cells);
+        from = pen.sub(from, pen.mul(pen.op(Op::Floor, pen.op(Op::Div, from, cells)), cells));
+      }
+      along[a] = between(pen, axis[a], from, pen.add(from, w)), size = pen.mul(size, w);
+    }
+    const auto total = [&](const std::vector<Term>& terms, auto&& what) {
+      std::uint32_t sum = kNone;
+      for (const Term& t : terms) {
+        const std::uint32_t part = pen.mul(t.share, what(t));
+        sum = sum == kNone ? part : pen.add(sum, part);
+      }
+      return sum;
+    };
+    const std::uint32_t across = pen.number(axis[0].cells + 1.);
+    const std::uint32_t sum = total(along[1], [&](const Term& y) {
+      const std::uint32_t row = pen.mul(y.at, across);
+      return total(along[0], [&](const Term& x) {
+        return pen.put({.op = Op::Sampled, .a = pen.add(row, x.at), .index = (x.sum ? 1u : 0u) + (y.sum ? 2u : 0u), .resource = entry->second.second});
+      });
+    });
+    return pen.add(pen.op(Op::Div, sum, size), pen.number(entry->second.first));
+  }
+
+  std::uint32_t of(const eval::FieldReading& reading, std::span<const std::uint32_t> place, std::uint32_t width) {
+    const eval::GridField& field = *reading.field;
+    const auto kind = field.kind(reading.column);
+    if (field.axes() > 2 || place.size() != field.axes()) throw std::runtime_error("a mean over a width of numbers that are not on one or two axes");
+    if (kind == schema::ColumnKind::Whole) throw Refused("a formula that asks the mean over a width of whole numbers that a shader makes");
+    if (kind != schema::ColumnKind::Light || field.width(reading.column) != 4 || reading.component == 3) return mean(reading, reading.component, false, place, width);
+    // Of nothing at all, up to what the sums round by, it is 0.
+    const std::uint32_t alpha = mean(reading, 3, false, place, width), none = pen.op(Op::Le, alpha, pen.number(1e-9));
+    graph.nodes[none].type = schema::ExprType::Bool;
+    return pen.put({.op = Op::Select, .a = none, .b = pen.number(0), .c = pen.op(Op::Div, mean(reading, reading.component, true, place, width), pen.put({.op = Op::Select, .a = none, .b = pen.number(1), .c = alpha}))});
+  }
+};
+
+/// A field of the slopes that `field`'s samples have along each axis, in the axes' units: of its column `of.column` those of component
+/// `component`, `weighed`: times the alpha. Its column 0 is as wide as there are axes, and is mixed as the numbers are, but that no
+/// flow carries it.
+std::shared_ptr<const eval::GridField> slopes_of(const eval::GridField& field, std::uint32_t column, std::uint32_t component, bool weighed) {
+  const std::uint32_t axes = field.axes(), rate = field.rate(column);
+  const eval::RowTable& rows = field.rows();
+  // An axis that runs back at its ends is one that starts again after there and back, where on the way back the slopes are turned round.
+  std::array<std::size_t, 3> had{1, 1, 1}, count{1, 1, 1};
+  for (std::uint32_t a = 0; a < axes; ++a) {
+    const auto& own = field.axis(a);
+    had[a] = own.count, count[a] = own.past == schema::Spread::Reflect && own.count > 1 ? 2 * (own.count - 1) : own.count;
+  }
+  const std::size_t places = count[0] * count[1] * count[2], samples = rows.sampled(column) ? rows.samples() : 1;
+  if (places * samples * axes > std::size_t(1) << 27) throw Refused("a surface lit by the slopes of samples on a grid of more than 134 million numbers");
+  struct Held {
+    std::vector<flatbuffers::DetachedBuffer> data;
+    flatbuffers::DetachedBuffer field;
+    std::optional<eval::GridField> grid;
+  };
+  auto held = std::make_shared<Held>();
+  const auto keep = [&](std::vector<double> numbers) {
+    schema::ColumnDataT data;
+    data.doubles = std::move(numbers);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(schema::ColumnData::Pack(b, &data));
+    held->data.push_back(b.Release());
+    return std::uint32_t(held->data.size() - 1);
+  };
+  const auto slopes = [&](std::uint32_t of, std::uint32_t k) {
+    const auto numbers = rows.sample(of, k);
+    const std::size_t wide = field.width(of);
+    std::vector<double> out(places * axes);
+    const auto at = [&](std::array<double, 3> i) {
+      std::array<std::size_t, 3> k{};
+      for (std::uint32_t a = 0; a < axes; ++a) k[a] = field.axis(a).within(i[a]);
+      const std::size_t first = (k[0] + had[0] * (k[1] + had[1] * k[2])) * wide;
+      return double(numbers[first + component]) * (weighed ? double(numbers[first + 3]) : 1);
+    };
+    std::array<std::size_t, 3> i{};
+    for (i[2] = 0; i[2] < count[2]; ++i[2])
+      for (i[1] = 0; i[1] < count[1]; ++i[1])
+        for (i[0] = 0; i[0] < count[0]; ++i[0])
+          for (std::uint32_t a = 0; a < axes; ++a) {
+            const auto& own = field.axis(a);
+            std::array<double, 3> low{double(i[0]), double(i[1]), double(i[2])}, high = low;
+            low[a] -= 1, high[a] += 1;
+            if (own.past == schema::Spread::Pad) low[a] = std::max(low[a], 0.), high[a] = std::min(high[a], own.count - 1.);
+            const double apart = std::max(high[a] - low[a], 1.);
+            out[(i[0] + count[0] * (i[1] + count[1] * i[2])) * axes + a] = (at(high) - at(low)) / (apart * own.step);
+          }
+    return out;
+  };
+  schema::SampledFieldT f;
+  for (std::uint32_t a = 0; a < axes; ++a) {
+    auto& to = *f.axes.emplace_back(std::make_unique<schema::FieldAxisT>());
+    to.count = std::uint32_t(count[a]), to.past = field.axis(a).past == schema::Spread::Pad ? schema::Spread::Pad : schema::Spread::Repeat, to.first = field.axis(a).first, to.step = field.axis(a).step;
+  }
+  const auto add = [&](const char* name) -> schema::ColumnT& {
+    auto& c = *f.columns.emplace_back(std::make_unique<schema::ColumnT>());
+    c.name = name, c.kind = schema::ColumnKind::Number, c.width = std::uint8_t(axes);
+    return c;
+  };
+  auto& slope = add("slope");
+  if (!rows.sampled(column)) slope.source = schema::ColumnSource::Constant, slope.data = std::make_unique<schema::ResourceRef>(keep(slopes(column, 0)));
+  else {
+    slope.source = schema::ColumnSource::Sampled;
+    if (rate != kNone) slope.rate = 1, add("rate").source = schema::ColumnSource::Sampled;
+    f.sample_step = std::llround(rows.seconds() * double(eval::kFlicksPerSecond));
+    for (std::uint32_t k = 0; k < samples; ++k) {
+      auto& s = *f.samples.emplace_back(std::make_unique<schema::TableSamplesT>());
+      s.values.push_back(schema::ResourceRef(keep(slopes(column, k))));
+      if (rate != kNone) s.values.push_back(schema::ResourceRef(keep(slopes(rate, k))));
+    }
+  }
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(schema::SampledField::Pack(b, &f));
+  held->field = b.Release();
+  const auto bytes = [&d = held->data](std::uint32_t i) { return std::span<const std::uint8_t>(d[i].data(), d[i].size()); };
+  held->grid.emplace(*flatbuffers::GetRoot<schema::SampledField>(held->field.data()), eval::PackageResources{.bytes = bytes, .count = std::uint32_t(held->data.size())});
+  return {held, &*held->grid};
+}
+
+/// The slopes at a table's samples, of every component.
+std::shared_ptr<const eval::SampledTable> slopes_of(const eval::SampledTable& t) {
+  auto out = std::make_shared<eval::SampledTable>(eval::SampledTable{.domain_min = t.domain_min, .domain_max = t.domain_max, .dims = t.dims});
+  const std::size_t n = t.count();
+  const double step = (t.domain_max - t.domain_min) / double(n - 1);
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::size_t low = i ? i - 1 : 0, high = std::min(i + 1, n - 1);
+    for (std::size_t j = 0; j < t.dims; ++j) out->values.push_back((t.values[high * t.dims + j] - t.values[low * t.dims + j]) / (double(high - low) * step));
+  }
+  return out;
+}
+
+}  // namespace
+
+std::uint32_t put_mean(eval::Graph& graph, std::uint32_t& next, const eval::FieldReading& reading, std::span<const std::uint32_t> place, std::uint32_t width) {
+  return Means{graph, next}.of(reading, place, width);
+}
+
+GridsMade::GridsMade(const eval::Graph& from, std::span<const std::uint32_t> wanted, const schema::ScenePackage& package, const MadeNumbers& numbers) {
+  std::vector<char> reached(from.nodes.size());
+  for (const std::uint32_t o : wanted) reached[o] = 1;
+  for (std::size_t i = from.nodes.size(); i-- > 0;)
+    if (reached[i])
+      for (const std::uint32_t o : from.nodes[i].operands()) reached[o] = 1;
+  graph.tables = from.tables, graph.scales = from.scales, graph.contents = from.contents, graph.fields = from.fields;
+  const auto& nodes = *package.composition()->nodes();
+  const auto* reads = package.composition()->column_reads();
+  std::uint32_t next = from.tables.empty() ? 0 : from.tables.rbegin()->first + 1;
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const eval::GridField>> grids;
+  Means means{graph, next};
+  std::vector<std::uint32_t> to(from.nodes.size(), kNone);
+  for (std::uint32_t i = 0; i < from.nodes.size(); ++i) {
+    if (!reached[i]) continue;
+    eval::ExprNode n = from.nodes[i];
+    for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+      if (*o != kNone) *o = to[*o];
+    for (std::uint32_t& o : n.args) o = to[o];
+    if (n.op == Op::Field) {
+      const eval::FieldReading& reading = *from.fields.at(n.index);
+      if (reading.field->made(reading.column)) {
+        const std::uint32_t node = reads->Get(n.index)->table();
+        auto& grid = grids[{node, reading.column}];
+        if (!grid) {
+          const schema::SampledField& field = *nodes.Get(node)->kind_as_SampledField();
+          const auto made = numbers(node, reading.column);
+          read.push_back(made);
+          schema::SampledFieldT still;
+          for (const schema::FieldAxis* a : *field.axes()) still.axes.emplace_back(a->UnPack());
+          still.columns.emplace_back(field.columns()->Get(reading.column)->UnPack());
+          grid = constant(std::move(still), *made);
+        }
+        auto now = std::make_shared<const eval::FieldReading>(eval::FieldReading{grid, 0, reading.component});
+        if (n.args.size() > grid->axes() + 1) {
+          to[i] = means.of(*now, {n.args.data(), grid->axes()}, n.args.back());
+          continue;
+        }
+        graph.fields[n.index] = std::move(now);
+      }
+    }
+    to[i] = std::uint32_t(graph.nodes.size());
+    graph.nodes.push_back(std::move(n));
+  }
+  for (const std::uint32_t o : wanted) outputs.push_back(to[o]);
+  std::string error;
+  facts = eval::validate(graph, error);
+  if (!error.empty()) throw std::runtime_error(error);
+}
+
+Smoothed::Smoothed(const eval::Graph& from, std::span<const eval::NodeFacts> known, std::span<const std::uint32_t> wanted, std::uint32_t reads) {
+  std::vector<char> reached(from.nodes.size());
+  for (const std::uint32_t o : wanted) reached[o] = 1;
+  for (std::size_t i = from.nodes.size(); i-- > 0;)
+    if (reached[i])
+      for (const std::uint32_t o : from.nodes[i].operands()) reached[o] = 1;
+  // Of the operands that say where along the samples.
+  const auto depends = [&](std::uint32_t i) { return known[i].params > 0 || known[i].free; };
+  const auto smooth = [&](std::uint32_t i) {
+    const eval::ExprNode& n = from.nodes[i];
+    if (!reached[i]) return false;
+    if (n.op == Op::Sampled) return depends(n.a) && !from.tables.at(n.resource)->corners;
+    if (n.op != Op::Field) return false;
+    const eval::FieldReading& reading = *from.fields.at(n.index);
+    if (reading.field->kind(reading.column) == schema::ColumnKind::Whole || n.args.size() > reading.field->axes() + 1) return false;
+    return std::any_of(n.args.begin(), n.args.begin() + reading.field->axes(), depends);
+  };
+  bool any = false;
+  for (std::uint32_t i = 0; i < from.nodes.size(); ++i) any |= smooth(i);
+  if (!any) return;
+  graph = from;
+  std::uint32_t next = from.fields.empty() ? 0 : from.fields.rbegin()->first + 1, next_table = from.tables.empty() ? 0 : from.tables.rbegin()->first + 1;
+  Pen pen{graph};
+  std::map<std::uint32_t, std::uint32_t> known_held;
+  // The value of a node of the graph as it was, without a slope: worked out beforehand and read. Within a loop there is no beforehand: it is
+  // rounded to 2^-40, by an operation that has none.
+  const auto still = [&](std::uint32_t x, bool in_loop) {
+    if (in_loop) return pen.mul(pen.op(Op::Floor, pen.mul(x, pen.number(0x1p40))), pen.number(0x1p-40));
+    const auto [at, fresh] = known_held.try_emplace(x, std::uint32_t(held.size()));
+    if (fresh) held.push_back(x);
+    return pen.put({.op = Op::Read, .index = reads + at->second});
+  };
+  const auto within = [&](std::uint32_t q, std::uint32_t x, double low, double high) {  // else 0
+    std::uint32_t in = kNone;
+    for (const auto& [a, b] : {std::pair{pen.number(low), q}, std::pair{q, pen.number(high)}}) {
+      const std::uint32_t one = pen.op(Op::Le, a, b);
+      graph.nodes[one].type = schema::ExprType::Bool;
+      if (in != kNone) in = pen.op(Op::And, in, one), graph.nodes[in].type = schema::ExprType::Bool;
+      else in = one;
+    }
+    return pen.put({.op = Op::Select, .a = in, .b = x, .c = pen.number(0)});
+  };
+  std::map<const eval::SampledTable*, std::uint32_t> tables;
+  std::map<std::tuple<const eval::GridField*, std::uint32_t, std::uint32_t, bool>, std::uint32_t> fields;  // the first of its entries
+  std::vector<std::uint32_t> to(from.nodes.size());
+  for (std::uint32_t i = 0; i < from.nodes.size(); ++i) {
+    to[i] = i;
+    if (!reached[i]) continue;
+    const eval::ExprNode& was = from.nodes[i];
+    if (!smooth(i)) {
+      const eval::ExprNode::Operands of = was.operands();
+      if (std::all_of(of.begin(), of.end(), [&](std::uint32_t o) { return to[o] == o; })) continue;
+      eval::ExprNode n = was;
+      for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+        if (*o != kNone) *o = to[*o];
+      for (std::uint32_t& o : n.args) o = to[o];
+      to[i] = std::uint32_t(graph.nodes.size());
+      graph.nodes.push_back(std::move(n));
+      continue;
+    }
+    // The value at the places that were asked, and how far each has gone from there, which is nothing, times the slope there.
+    const auto gone = [&](std::uint32_t v, std::uint32_t slope, std::uint32_t at, std::uint32_t stood) { return pen.add(v, pen.mul(slope, pen.sub(at, stood))); };
+    if (was.op == Op::Sampled) {
+      const eval::SampledTable& t = *from.tables.at(was.resource);
+      const auto [entry, fresh] = tables.try_emplace(&t, next_table);
+      if (fresh) graph.tables[next_table++] = slopes_of(t);
+      const bool in_loop = known[was.a].free;
+      const std::uint32_t stood = still(was.a, in_loop), slope = within(was.a, pen.put({.op = Op::Sampled, .a = was.a, .index = was.index, .resource = entry->second}), t.domain_min, t.domain_max);
+      to[i] = gone(still(i, in_loop), still(slope, in_loop), to[was.a], stood);
+      continue;
+    }
+    const eval::FieldReading& reading = *from.fields.at(was.index);
+    const eval::GridField& field = *reading.field;
+    const std::uint32_t axes = field.axes(), moment = was.args[axes];
+    const std::vector<std::uint32_t> at(was.args.begin(), was.args.begin() + axes);
+    const bool in_loop = std::any_of(was.args.begin(), was.args.end(), [&](std::uint32_t o) { return known[o].free; });
+    std::vector<std::uint32_t> stood;
+    for (const std::uint32_t a : at) stood.push_back(still(a, in_loop));
+    // A column's component there, which changes with the moment alone.
+    const auto value = [&](std::uint32_t component) {
+      std::uint32_t index = was.index;
+      if (component != reading.component) {
+        const auto [entry, fresh] = fields.try_emplace({&field, reading.column, component + 4, false}, next);
+        if (fresh) graph.fields[next++] = std::make_shared<const eval::FieldReading>(eval::FieldReading{reading.field, reading.column, component});
+        index = entry->second;
+      }
+      std::vector<std::uint32_t> args = stood;
+      args.push_back(to[moment]);
+      return pen.put({.op = Op::Field, .index = index, .args = std::move(args)});
+    };
+    // The slopes of a column's component at a place and a moment, along each axis.
+    const auto slopes = [&](std::uint32_t column, std::uint32_t component, bool weighed, const std::vector<std::uint32_t>& where, std::uint32_t when) {
+      const auto [entry, fresh] = fields.try_emplace({&field, column, component, weighed}, next);
+      if (fresh) {
+        const auto made = slopes_of(field, column, component, weighed);
+        for (std::uint32_t a = 0; a < axes; ++a) graph.fields[next++] = std::make_shared<const eval::FieldReading>(eval::FieldReading{made, 0, a});
+      }
+      std::vector<std::uint32_t> args = where, out;
+      args.push_back(when);
+      for (std::uint32_t a = 0; a < axes; ++a) out.push_back(pen.put({.op = Op::Field, .index = entry->second + a, .args = args}));
+      for (std::uint32_t b = 0; b < axes; ++b)  // past an end that is held nothing changes that way
+        if (const auto& own = field.axis(b); own.past == schema::Spread::Pad) {
+          const double last = own.first + (own.count - 1.) * own.step;
+          out[b] = within(where[b], out[b], std::min(own.first, last), std::max(own.first, last));
+        }
+      return out;
+    };
+    const auto with_slopes = [&](std::uint32_t v, std::uint32_t component, bool weighed) {
+      std::vector<std::uint32_t> slope;
+      if (field.flow() == kNone || !field.rows().sampled(reading.column)) slope = slopes(reading.column, component, weighed, at, moment);
+      else {  // each of the two samples at the place that it is carried from, which moves by the flow's own slopes too
+        const double step = field.rows().seconds(), last = field.rows().samples() - 1.;
+        const std::uint32_t along = pen.op(Op::Min, pen.op(Op::Max, pen.op(Op::Div, moment, pen.number(step)), pen.number(0)), pen.number(last));
+        const std::uint32_t k = pen.op(Op::Floor, along), share = pen.sub(along, k);
+        std::array<std::vector<std::uint32_t>, 2> of;
+        for (const std::uint32_t end : {0u, 1u}) {
+          const std::uint32_t sample = pen.op(Op::Min, pen.add(k, pen.number(end)), pen.number(last)), when = pen.mul(sample, pen.number(step));
+          const std::uint32_t way = pen.mul(end ? pen.sub(pen.number(1), share) : pen.op(Op::Neg, share), pen.number(step));  // seconds from there to the sample
+          std::vector<std::uint32_t> from_here;
+          std::vector<std::vector<std::uint32_t>> flows;
+          for (std::uint32_t b = 0; b < axes; ++b) {
+            const auto [entry, fresh] = fields.try_emplace({&field, field.flow(), b + 4, false}, next);
+            if (fresh) graph.fields[next++] = std::make_shared<const eval::FieldReading>(eval::FieldReading{reading.field, field.flow(), b});
+            std::vector<std::uint32_t> args = at;
+            args.push_back(when);
+            from_here.push_back(pen.add(at[b], pen.mul(way, pen.put({.op = Op::Field, .index = entry->second, .args = args}))));
+            flows.push_back(slopes(field.flow(), b, false, at, when));
+          }
+          const auto there = slopes(reading.column, component, weighed, from_here, when);
+          for (std::uint32_t a = 0; a < axes; ++a) {
+            std::uint32_t sum = there[a];
+            for (std::uint32_t b = 0; b < axes; ++b) sum = pen.add(sum, pen.mul(there[b], pen.mul(way, flows[b][a])));
+            of[end].push_back(sum);
+          }
+        }
+        for (std::uint32_t a = 0; a < axes; ++a) slope.push_back(pen.add(of[0][a], pen.mul(share, pen.sub(of[1][a], of[0][a]))));
+      }
+      for (std::uint32_t a = 0; a < axes; ++a) v = gone(v, still(slope[a], in_loop), to[at[a]], stood[a]);
+      return v;
+    };
+    if (field.kind(reading.column) != schema::ColumnKind::Light || field.width(reading.column) != 4 || reading.component == 3) {
+      to[i] = with_slopes(value(reading.component), reading.component, false);
+      continue;
+    }
+    // A colour that counts by its alpha is the quotient of two that are mixed.
+    const std::uint32_t v = value(reading.component), alpha = value(3), none = pen.op(Op::Eq, alpha, pen.number(0));
+    graph.nodes[none].type = schema::ExprType::Bool;
+    to[i] = pen.put({.op = Op::Select, .a = none, .b = v,
+                     .c = pen.op(Op::Div, with_slopes(pen.mul(v, alpha), reading.component, true), with_slopes(alpha, 3, false))});
+  }
+  for (const std::uint32_t o : wanted) outputs.push_back(to[o]);
+  std::string error;
+  facts = eval::validate(graph, error);
+  if (!error.empty()) throw std::runtime_error(error);
+}
+
+}  // namespace palladion::reference::scene

@@ -41,6 +41,7 @@ Picture near(const Picture& f, int i, int j) {
   out.background = f.background;
   out.groups = f.groups;
   out.draws = f.draws;
+  out.tilts = f.tilts;
   for (const Region& r : f.regions) {
     double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
     const auto take = [&](P2 p) {
@@ -52,7 +53,7 @@ Picture near(const Picture& f, int i, int j) {
         for (int k = 0; k < s.degree; ++k) take(s.p[std::size_t(k)]);
     }
     const double grow = r.stroke ? r.half_width * std::max(1.5, r.miter_limit) : 0;
-    const bool reaches = x0 - grow <= i + 1 && x1 + grow >= i && y0 - grow <= j + 1 && y1 + grow >= j;
+    const bool reaches = r.tilt >= 0 || (x0 - grow <= i + 1 && x1 + grow >= i && y0 - grow <= j + 1 && y1 + grow >= j);
     out.regions.push_back(reaches ? r : Region{});
   }
   return out;
@@ -164,6 +165,7 @@ int main(int argc, char** argv) {
       return 2;
     }
     const auto scene = evaluator->evaluate(evaluator->grid().frame_start(frame));
+    refuse_effects(opened->container(), scene);
     const auto point = [](const std::string& v) {
       const std::size_t comma = v.find(',');
       return P2{std::stod(v.substr(0, comma)), std::stod(v.substr(comma + 1))};
@@ -207,13 +209,14 @@ int main(int argc, char** argv) {
                   pixels, b.world.layers.size(), t.spread, t.n, t.worst, t.failed);
       return t.failed > 0 ? 1 : 0;
     }
+    refuse_finish(opened->container(), scene);
     const Picture f = picture_of(opened->container(), *evaluator, scene, width, height);
     if (!tell.empty()) {
       const std::size_t comma = tell.find(',');
       const P2 p{std::stod(tell.substr(0, comma)) + 0.5, std::stod(tell.substr(comma + 1)) + 0.5};
       for (const Draw& d : f.draws) {
         const Region& r = f.regions[d.region];
-        if (!covers(r, p)) continue;
+        if (!covers(f, d.region, p)) continue;
         std::printf("node %u %s alpha %.4f half width %.4f join %d cap %d colour %.3f %.3f %.3f\n", d.node, r.stroke ? "stroke" : "fill",
                     d.alpha, r.half_width, int(r.join), int(r.cap), d.paint.color[0], d.paint.color[1], d.paint.color[2]);
         if (d.paint.kind == Paint::Kind::Soft) {
