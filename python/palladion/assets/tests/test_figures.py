@@ -178,14 +178,17 @@ def test_a_persons_stand_in_has_a_whole_face_and_hands(scene):  # noqa: F811
     assert F.size[1][2] == pytest.approx(1.68, abs=.01)
 
 
-def test_what_the_one_that_was_made_lacks_is_said_once_where_it_is_shown(home, scene):  # noqa: F811
+def test_what_the_one_that_was_made_lacks_is_said_where_it_is_asked_for_and_is_none_of_its_words(home, scene):  # noqa: F811
     asked(scene, "person")
     it = asked(settled(home, scene, "person"), "person")
-    with pytest.warns(UserWarning, match="its face: no expression.*it looks by its head") as told:
-        for _ in range(2):
-            P.Figure(it)
-    ours = [w for w in told if "stand-in shows" in str(w.message)]
-    assert len(ours) == 1 and ours[0].filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        nurse = P.Figure(it)  # it is there now, which is no news at each build
+        nurse.act({0: {"gaze": (.5, -2, 1.5)}, 1: {"right hand": {"at": "chin", "fist": 1}}})
+    assert not {"face", "eyes", "mouth"} & {line.partition(":")[0] for line in nurse.words().splitlines()}
+    with pytest.warns(UserWarning, match="no face that acts, and nothing shows of 'mouth'") as told:
+        nurse.act({0: {"mouth": {"smile": 1}}})
+    assert [w.filename for w in told] == [__file__]
 
 
 def test_a_creature_has_no_face_that_acts_from_its_stand_in_on(scene):  # noqa: F811
@@ -196,11 +199,14 @@ def test_a_creature_has_no_face_that_acts_from_its_stand_in_on(scene):  # noqa: 
     assert [w.filename for w in told] == [__file__]
 
 
-def test_a_creature_without_ears_says_so_and_keeps_the_words(home, scene):  # noqa: F811
+def test_a_creature_without_ears_plays_on_and_says_so_where_a_script_moves_them(home, scene):  # noqa: F811
     asked(scene, "four-legged")
     it = asked(settled(home, scene, "four-legged", lacks=("left ear", "right ear")), "four-legged")
-    with pytest.warns(UserWarning, match="its own words: ears back, ears out"):
-        P.Figure(it).plain.state({"ears back": 1})
+    fox = P.Figure(it)
+    assert "wag" in fox.words() and "ears" not in fox.words() and "ears back" in P.Figure(scene._declared[-1]).words()
+    with pytest.warns(UserWarning, match="hasn't what 'ears back' moves") as told:
+        fox.plain.state({"ears back": 1})
+    assert [w.filename for w in told] == [__file__]
 
 
 def test_what_is_told_of_ears_and_a_tail_that_it_hasnt_is_passed_over(home, scene):  # noqa: F811
@@ -223,16 +229,18 @@ def test_a_bone_that_moves_nothing_is_still_one_that_its_card_may_name(home, sce
 def test_a_hand_without_all_of_its_fingers_is_said_and_holds_on(home, scene):  # noqa: F811
     asked(scene, "person")
     it = asked(settled(home, scene, "person", lacks=("leftRing", "rightRing", "leftLittleDistal")), "person")
-    with pytest.warns(UserWarning, match="a finger alone: ring"):
-        F = P.Figure(it).plain
+    F = P.Figure(it).plain
+    assert "a finger alone: thumb, index, middle, pinky, spread" in F.words()
     assert set(F.card.fingers) == {"index", "middle", "pinky", "thumb"} and len(F.card.fingers["pinky"]) == 2
     pose = {"right hand": {"at": "chin", "with": "pinch", "fist": 1}, "left hand": {"ring": 1, "pinky": 1}}
-    assert np.isfinite(F.state(pose).matrix("rightIndexDistal")).all()
+    with pytest.warns(UserWarning, match="'left hand': 'ring'"):
+        assert np.isfinite(F.state(pose).matrix("rightIndexDistal")).all()
     (home / "ward.lock").rename(home / "first.lock")
     it = asked(settled(home, scene, "person", lacks=("leftLittle",)), "person")
-    with pytest.warns(UserWarning, match="how a hand is held: relaxed"):
-        F = P.Figure(it).plain
-    assert not F.card.fingers and np.isfinite(F.state(pose).matrix("rightHand")).all()
+    F = P.Figure(it).plain
+    assert not F.card.fingers and "a hand is held" not in F.words()
+    with pytest.warns(UserWarning, match="'right hand': 'fist'"):
+        assert np.isfinite(F.state(pose).matrix("rightHand")).all()
 
 
 @pytest.mark.parametrize("origin", ["top", "badge"])
