@@ -110,7 +110,8 @@ TEST(ShadowsGpu, WhatIsPaintedOnGlassIsInItsShadow) {
   ASSERT_NO_FATAL_FAILURE(w.open());
   // So much of the glass, and what fades that and the label: glass that nobody sees has the label's shadow too.
   for (const auto& [own, fade] : {std::pair{.4f, 1.f}, {.01f, 1.f}, {.4f, .5f}}) {
-  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, own * fade}, label{pane.at, {.2f, .15f, 1e-4f}, 1 - (1 - fade) / (1 - own * fade)};
+  // The label is on the upper of the pane's two faces alone, and a Box here stands for both.
+  const Box pane{{-.1f, .1f, .5f}, {.4f, .3f, 1e-4f}, own * fade}, label{pane.at, {.2f, .15f, 1e-4f}, 1 - std::sqrt((1 - fade) / (1 - own * fade))};
   scene::Mark m;
   m.size = {1, 1}, m.near = -3, m.far = 3, m.full = .5f, m.none = .17f;
   scene::Draw3 glass = box(pane);
