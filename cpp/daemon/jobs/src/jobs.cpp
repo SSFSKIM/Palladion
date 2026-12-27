@@ -763,7 +763,7 @@ JobReply build_job(const JobRequest& q) {
   ir::Diagnostics d;
   BuildOptions o;
   o.threads = r.threads();
-  o.blob_root = q.roots.blobs;
+  o.blob_root = q.roots.blobs, o.kept_light = &kept_sent_light();
   std::vector<std::pair<std::string, double>> stage_seconds;
   o.stage_seconds = &stage_seconds;
   const detail::HangReport hang(q.hung);

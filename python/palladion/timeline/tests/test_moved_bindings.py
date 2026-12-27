@@ -1,10 +1,12 @@
 """Transforms of a live place compose in the package, including at the cuts."""
 
+import random
+
 import numpy as np
 import pytest
 
 import palladion as P
-from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.golden import Evaluated, look
 from palladion.animation.tests.ink import corners, outlines
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.animation.tests.test_transform_typeset_build import daemon, release  # noqa: F401
@@ -622,3 +624,51 @@ def test_what_follows_an_object_that_a_play_took_off_another_goes_with_the_first
     # the shift takes `c`, half as far again as `b`, to (2.5, 3.75): the middle of the three is then (1.5, 2.125)
     for key, at in (("a", [-1, -1.625, 0]), ("b", [.5, -.625, 0]), ("c", [.25, .5625, 0])):
         assert center(ev, key, 20) == pytest.approx(at, abs=1e-6), key
+
+
+LATER = {
+    "shift": lambda b, whole, now: whole.animate(**now).shift((.5, .25, 0)),
+    "move_to": lambda b, whole, now: whole.animate(**now).move_to((-1, .5, 0)),
+    "set_x": lambda b, whole, now: whole.animate(**now).set_x(1.5),
+    "turn": lambda b, whole, now: whole.animate(**now).rotate(.5, about_point=(0, 0, 0)),
+    "scale": lambda b, whole, now: whole.animate(**now).scale(1.3),
+    "path": lambda b, whole, now: P.MoveAlongPath(b, P.Line((0, 0, 0), (2, 1, 0)), **now),
+    "Rotate": lambda b, whole, now: P.Rotate(whole, 1., about_point=(1, 1, 0), **now),
+    "Transform": lambda b, whole, now: P.Transform(b, P.Triangle().scale(.3).move_to((2, 1, 0)), **now),
+    "Indicate": lambda b, whole, now: P.Indicate(whole, **now),
+    "Wiggle": lambda b, whole, now: P.Wiggle(b, **now),
+    "SpringTo": lambda b, whole, now: P.SpringTo(P.VGroup(b), (.5, -.5, 0), stiffness=90, damping=12),
+    "Homotopy": lambda b, whole, now: P.Homotopy(lambda x, y, z, t: (x + t / 2, y, z), b, **now),
+    "ApplyWave": lambda b, whole, now: P.ApplyWave(b, **now),
+    "Swap": lambda b, whole, now: P.Swap(*whole, **now),
+    "pointwise": lambda b, whole, now: P.ApplyPointwiseFunction(lambda p: p + (.5, 0, 0), b, **now),
+    "matrix": lambda b, whole, now: P.ApplyMatrix([[1, .5], [0, 1]], b, **now),
+    "ScaleInPlace": lambda b, whole, now: P.ScaleInPlace(b, 1.5, **now),
+    "lagged": lambda b, whole, now: P.LaggedStart(b.animate.shift((.5, 0, 0)), b.animate.set_opacity(.5), lag_ratio=.5, **now),
+}
+
+
+@pytest.mark.parametrize("seed", [*range(24), 219, 330])
+def test_what_a_placement_took_off_its_value_plays_as_an_object_of_numbers(pld_ir, seed):
+    """`x.animate.move_to(point)` ends what `x` was made to follow, so no later animation, whatever it says of
+    `suspend_mobject_updating`, has a value to give the place back to."""
+    films = []
+    for live in (True, False):
+        r, t = random.Random(seed), P.ValueTracker(.25)
+        a, b = P.Rectangle(width=.6, height=.3, key="a").shift(P.LEFT), P.Rectangle(width=.4, height=.5, key="b")
+        b.move_to((t.value if live else .25, 0, 0))
+        g, s = P.VGroup(a, b), P.Scene(fps=8)
+        s.add(g, t)
+        s.play(b.animate(run_time=.5).move_to((1, 0, 0)))
+        plays = []
+        for _ in range(r.randrange(1, 4)):
+            name, whole, hold = r.choice(list(LATER)), r.choice([b, b, g]), r.choice([None, None, True, False])
+            now = {"run_time": .5} | ({} if hold is None else {"suspend_mobject_updating": hold})
+            plays.append(f"{name} of {'b' if whole is b else 'both'} {hold}")
+            s.play(LATER[name](b, whole, now), t.animate(run_time=.5).set_value(r.uniform(-1, 2)))
+        s.wait(.25)
+        (folder := pld_ir.tmp / str(live)).mkdir()
+        ev = Evaluated(pld_ir.exe, s, folder)
+        films.append([[np.asarray(x[:4], float) for x, *_ in look(ev, k)] for k in range(len(ev.frames))])
+    for k, (one, other) in enumerate(zip(*films, strict=True)):
+        np.testing.assert_allclose(one, other, atol=1e-5, err_msg=f"frame {k} of {plays}")
