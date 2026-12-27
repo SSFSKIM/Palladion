@@ -43,6 +43,7 @@ constexpr U words_each(U layers) { return (layers + 7) / 8; }
 /// lines, a market of seven for 4.3 and six wide walls through one another for 20. Where all is sharp only edges ask.
 constexpr double kRoomSoft = 6, kRoomSharp = 2;
 U room_of(const FrameWorld& w, const Options& o) {
+  if (!o.looks) return 0;
   const bool soft = w.smeared || std::ranges::any_of(w.planes.pictures, &PlanePicture::blurred);
   const double each = o.room > 0 ? o.room : soft ? kRoomSoft : kRoomSharp;
   return U(std::clamp(each * w.size[0] * w.size[1], 4096., double(1u << 30)));
@@ -248,7 +249,7 @@ NodeKind world_kind(bool planes) {
 }
 Implementation world_member(bool planes, const Options& options) {
   Implementation i;
-  i.kind = planes ? kWorld2dPlanes : kWorld2d, i.id = i.group = kGroup;
+  i.kind = planes ? kWorld2dPlanes : kWorld2d, i.id = i.group = planes && !options.looks ? kMeansGroup : kGroup;
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {regions::kWorldPicture, "", {{coverage2d::kLayerForm}, {kCopyForm}, {coverage2d::kLayersForm}}};
   if (planes) i.forms.inputs.push_back({kPlaneForm});
@@ -397,7 +398,7 @@ void register_planes2d(Registry& r, const Options& options) {
   std::string error;
   if (!r.add_kind(world_kind(true), &error) || !r.add_implementation(world_member(true, options), &error)) throw std::logic_error("world2d: " + error);
   for (const auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
-    if (!r.prefer(kWorld2dPlanes, cls, {kGroup}, &error)) throw std::logic_error("world2d: " + error);
+    if (!r.prefer(kWorld2dPlanes, cls, {options.looks ? kGroup : kMeansGroup}, &error)) throw std::logic_error("world2d: " + error);
 }
 
 }  // namespace palladion::render::world2d

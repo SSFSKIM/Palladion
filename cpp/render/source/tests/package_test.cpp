@@ -1092,6 +1092,16 @@ TEST_F(PackageTest, ALayerOnAPlaneIsDrawnByTheNodesOfTheWorld) {
       for (const auto& n : described->graph->nodes()) kinds.insert(n.kind->id);
     return {described->refusal, kinds};
   };
+  // Quick light lays them otherwise, under a group of its own, so that its frames are never the finished ones.
+  for (const auto on : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    Parts parts;
+    parts.overlay = "coverage2d";
+    const auto upright = add_world(*make_registry(on, parts)), full = add_planes(*upright), quick = add_planes(*upright, false);
+    EXPECT_NE(full->content_hash(), quick->content_hash());
+    auto device = gpu::trace::TraceDevice::running(on);
+    EXPECT_EQ(make_preset("preview", *full, *device)->group(graph::kWorld2dPlanes), "world2d");
+    EXPECT_EQ(make_preset("preview", *quick, *device)->group(graph::kWorld2dPlanes), "world2d.means");
+  }
   const auto sharp = scene(0), soft = scene(.5), glowing = scene(0, true);
   ASSERT_TRUE(sharp && soft && glowing);
   ASSERT_TRUE(sharp->shows_world(4));

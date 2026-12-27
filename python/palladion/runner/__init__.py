@@ -325,7 +325,7 @@ def _parser(strict: bool) -> _Parser:
                         "(every; the cleanest and slowest)")
     p.add_argument("--light", choices=LIGHTS, default=None,
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
-                        "light's mean at their place, for looks while working (default: full)")
+                        "light's mean at their place, and planes that cross out of focus do so less finely, for looks while working (default: full)")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true",
                    help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")

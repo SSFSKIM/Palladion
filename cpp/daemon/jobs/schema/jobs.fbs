@@ -52,7 +52,8 @@ table RenderSettings {
   // By the frame loop on Vulkan with rays; a frame that has what isn't followed yet is refused by name. No video job takes it yet.
   light_samples: uint;
   // How much of its light 3D is drawn with otherwise: "full", as when empty, or "quick": what is polished mirrors none of the
-  // things about it, and shows the sky, the lamps and the light's mean at its place. The two are pictures of their own.
+  // things about it, and shows the sky, the lamps and the light's mean at its place, and planes that cross are laid by what each
+  // covers at a pixel. The two are pictures of their own.
   light: string;
 }
 

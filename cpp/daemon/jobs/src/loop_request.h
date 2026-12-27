@@ -143,7 +143,7 @@ class LoopRequest {
   struct How { bool two_views = false, only_3d = false; } const how;
   const bool layers;  // whether its frames read kept pictures (loop_request.cpp, keeps_layers)
   const std::uint32_t samples;  // of all the light (W::RenderSettings::light_samples); 0: as it is drawn otherwise
-  const bool quick;  // quick_light: what is polished mirrors no things
+  const bool quick;  // quick_light: what is polished mirrors no things, and planes that meet are laid by their means
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;
   ir::Hash render_epoch;

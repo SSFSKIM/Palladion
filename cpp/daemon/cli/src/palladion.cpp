@@ -32,7 +32,8 @@
 // where the edges of what moves in 3D are developed place by place (preset.fbs, MovingPlaces).
 //
 // LIGHT is [--light quick|full] or [--light all [--light-samples N]]. quick leaves out what polished surfaces mirror of the
-// things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place, as on a Mac. It is for
+// things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place, as on a Mac; and it lays
+// planes that go through one another by what each covers at a pixel, so that a line where they meet out of focus is blurred. It is for
 // looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said.
 //
 // --light all draws 3D with all of its light: every way that light takes from surface to surface is
@@ -180,7 +181,7 @@ const char* kUsageText =
     "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n"
     "       [--moving-places resting|full|none] whether the pixel at a bright edge in 3D is developed place by place: only where it\n"
     "       moves by little (the default), everywhere (smoother streaks for finals, slower), or not at all\n"
-    "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
+    "LIGHT: [--light quick|full] quick: metal and gloss mirror none of the things beside them, and planes that cross out of focus do so less finely, for looks while working (default: full)\n"
     "       [--light all [--light-samples N]] 3D with every way of its light followed to its end, by N samples a pixel (1024): seconds\n"
     "       to minutes a picture, on Linux with a GPU that traces rays; not for encode, master, chunks and pick\n";
 
