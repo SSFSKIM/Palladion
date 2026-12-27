@@ -242,7 +242,7 @@ TEST(Layers, OnesAboutTheRunsOfOtherDrawsShowAsInTheirPlaces) {
   EXPECT_GT(about, 5u);
   EXPECT_GT(between, 5u);
   EXPECT_GT(groups, 5u);
-  EXPECT_EQ(shades, 14u);
+  EXPECT_EQ(shades, 13u) << "all but the one in which light is added below the last";
 }
 
 // On a colour a run that multiplies is drawn once, over white, and one that screens once, over black; what is more mixed is

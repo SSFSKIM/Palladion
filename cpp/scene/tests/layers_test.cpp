@@ -91,7 +91,7 @@ Laid laid_out(const OverlayStep& s) {
     out.groups.push_back(g);
   }
   for (const auto& [first, c, opacity, blend] : pictures) {
-    const bool whole = !c->groups.empty() && c->groups[0].first == 0 && c->groups[0].last == c->draws.size();
+    const bool whole = !c->groups.empty() && c->groups[0].first == 0 && c->groups[0].last == c->draws.size() && c->groups[0].blend == S::BlendMode::Normal;
     if ((opacity != 1 || blend != S::BlendMode::Normal) && !whole) out.groups.push_back({.first = first, .last = first + std::uint32_t(c->draws.size()), .blend = blend, .opacity = opacity});
     for (std::size_t n = 0; n < c->groups.size(); ++n) {
       DrawGroup g = c->groups[n];
