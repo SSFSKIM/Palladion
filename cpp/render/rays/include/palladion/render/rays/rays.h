@@ -192,7 +192,8 @@ struct Casters {
   /// Whether a thing can be in a ray's way at all. What takes less than kFaint of the light is in none: nobody sees that it
   /// takes any, and one such pane in a room has every ray there ask twice, by kernels that are slower for all.
   static constexpr float kFaint = 1 / 64.f;
-  static bool blocks(const scene::Draw3&, bool veils = false);  // Choice::veils
+  static bool blocks(const scene::Draw3&);
+  static bool veils(const scene::Draw3&);  // the same for light from all sides (Choice::veils)
   /// Null where there are none. `steps`: those that the frame is described at.
   static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
                                            std::uint32_t moments, const Choice&);

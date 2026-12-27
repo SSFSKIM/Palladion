@@ -78,7 +78,7 @@ TEST(Casters, AClearSolidIsInTheWayOfLightFromAllRoundByWhatItsFacesSendBack) {
   faint.material.base_color[3] = .05f, air.clear->ior = 1;
   for (const auto& [w, veil] : {std::pair{glass, true}, {faint, false}, {air, false}}) {
     EXPECT_TRUE(Casters::blocks(w));
-    EXPECT_EQ(Casters::blocks(w, true), veil);
+    EXPECT_EQ(Casters::veils(w), veil);
     EXPECT_EQ(bool(Casters::of(frame({w}), 1, kMoments, {.veils = true})), veil);
     auto kept = w;
     kept.material.base_color[3] = scene::clear_takes(w), kept.clear.reset();
