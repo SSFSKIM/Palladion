@@ -80,7 +80,7 @@
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
-frame_snapshot.cpp	ff338f630986f3705f651699e3ab9152
+frame_snapshot.cpp	b0a497d0bb875fc69d6cd2783557fc5a
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame
@@ -161,7 +161,11 @@ facts_through_reads	68c9757661347612169bef00115c0211
 # for what the forms in it cover and not for their lights, and has its own Content step for that; a caster waits for each blur of its
 # picture, for its own size, and for the marks of the sheet it stands in. All of them are waits of a Gradient or a Content step, which
 # PictureWaits carries to varies.cpp and still.cpp as it does the rest.
-read_graph	cb23e04dee0a7b30d096addf981bbab8
+# P3 (schemas 87 to 89; N1's read of it is owed): a scene with loose things has a read graph even where no node reads another, for whether
+# anything that a run reads is seen by the steps (check_bake_reads); a property may have a value of a table's named row, which changes as the
+# time goes (validate.cpp rows_that_move), and its step waits for where the table stands. A mesh of samples that a run gives is a mesh of samples.
+# A snapshot refuses copies (frame_snapshot.cpp), and no longer a scene that has rows for other things: what it writes stands.
+read_graph	69a894ab11ee958627cf641735f364cb
 point_frames	101ec5061942aee0956cf735db185722
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
@@ -195,7 +199,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # the memo's value holds as it does the tight one; which of the two is known at the opening.
 # PC read (schema 76): a mesh that a rig bends takes its numbers from the rig's row, which follows from what the rig is told alone; it goes
 # through no memo, and what a frame says of it is writer.cpp's bent_at.
-run_geometry	b977e477d1e296e8c0906e487181cf92
+run_geometry	cd41c555643749eb8e075eb5e5bb7078
 # C12-densities (schema 77): and so does a Cloud's; a Cloud draws nothing in 2D either.
 run_step's geometry case	c2904eb7028a9f95b6de50bbd0c26253
 warp	4f932bc16783ca59422dd96c69fcdee8
