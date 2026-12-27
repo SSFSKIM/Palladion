@@ -72,15 +72,18 @@ float3 mainWay(Cell c, float3 t, uint n, out float along) {
 }
 static const float3 kGuess = float3(0.40824829, 0.56, 0.7208);  // no axis of a body that somebody made
 uint3 cellOf(uint word) { return uint3(word, word >> 8, word >> 16) & 255u; }
+// How much of a cell is solid, from how it lets light through over the cell's length.
+float fullOf(float solid, uint level) { return 1.0 - exp(-solid * float(1u << level)); }
 // Where the light of a cell is asked for: its middle, or outside what is solid as far as that reaches past it. What is solid begins half a cell under its face
 // (cells.slang), and how much of a cell it fills tells how deep the cell's middle lies in it.
-float3 askedAt(BodyOf b, uint3 cell) {
-    const float3 at = float3(cell) + 0.5;
-    const float full = saturate(b.cells.Load(int3(texelOf(cell, CELLS_ALONG, 0u, true), 0)).w / kSolid);
+float3 askedAt(BodyOf b, uint3 cell, uint level = 0u) {
+    const float side = float(1u << level);
+    const float3 at = (float3(cell) + 0.5) * side;
+    const float full = fullOf(b.cells.Load(int3(texelOf(cell, CELLS_ALONG, level, true), 0)).w, level);
     if (full < 0.02) return at;
-    const float3 n = b.cells.Load(int3(texelOf(cell, CELLS_FACES, 0u, true), 0)).xyz;
-    const float under = full < 0.5 ? sqrt(2.0 * full) - 0.5 : 1.5 - sqrt(2.0 * (1.0 - full));
-    return at + n * (rsqrt(max(dot(n, n), 1e-12)) * max(under + 0.1, 0.0));
+    const float3 n = b.cells.Load(int3(texelOf(cell, CELLS_FACES, level, true), 0)).xyz;
+    const float under = 0.6 + side * (full < 0.5 ? sqrt(2.0 * full) - 1.0 : 1.0 - sqrt(2.0 * (1.0 - full)));
+    return at + n * (rsqrt(max(dot(n, n), 1e-12)) * max(under, 0.0));
 }
 
 // ---- what a strand makes of light -------------------------------------------------------------------------------------
