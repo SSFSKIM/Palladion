@@ -71,9 +71,9 @@ struct Room : eval::test::Rows {
     const auto read = [&](std::uint32_t of_, std::uint32_t part) { return b.column(reads(rows, of_, part)).id; };
     base(n, P::BaseColor, eval::test::expr({read(1, 0), read(1, 1), read(1, 2)})), base(n, P::Emission, eval::test::expr({read(2, 0), read(2, 1), read(2, 2)}));
   }
-  Room() {
+  explicit Room(double ev = 0) {
     const auto eye = camera();
-    base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({0}));
+    base(eye, P::Translation, constant({0, .4, 6})), base(eye, P::ExposureEv100, constant({ev}));
     const auto sky = light(0, S::LightKind::Sky), fill = light(0, S::LightKind::Fill);
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.4, .5, .6})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6})), base(fill, P::Illuminance, constant({.2}));
@@ -133,6 +133,44 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
   EXPECT_GT(pixels, 300u);
   EXPECT_LE(all / pixels, 1.5);
   EXPECT_LE(worst, 25) << "a ray far out on the lobe passes the thing now and then";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A lamp seen three pixels wide comes to the eye by a soft ball in the air where the finish spreads its light (scene/description.h,
+// Material::in_air): as bright as the thing itself, a box or a plate that faces the camera, and the floor mirrors that as before.
+TEST(MirrorGpu, ASmallLampIsMirroredAsItIs) {
+  PLD_MIRROR_OPEN(dev);
+  for (const double deep : {.0035, 0.}) {
+    SCOPED_TRACE(deep);
+    Picture of[2];
+    for (const bool spreads : {false, true}) {
+      Room room(4);
+      room.floor(.02), room.block({0, -.5, 0}, {.0035, .0035, deep}, {0, 0, 0}, 0, 1, {9, 6, 4});
+      room.base(room.picture_finish(), spreads ? P::Bloom : P::Contrast, constant({spreads ? .06 : 1.}));
+      const auto scene = room.open();
+      ASSERT_TRUE(scene);
+      ir::Diagnostics d;
+      scene::Worker w(scene);
+      const auto told = w.describe(0, {1}, d);
+      ASSERT_TRUE(told);
+      ASSERT_EQ(told->scene3->densities.size(), spreads ? 1u : 0u);
+      of[spreads] = picture(*dev, scene, kMany, 320, 1080);
+      ASSERT_EQ(of[spreads].size(), 320u * 1080 * 4);
+    }
+    // The lamp's own rows, and those of its image, which is as far under the floor as it is above.
+    const auto light = [&](const Picture& p, std::size_t row) {
+      double all = 0;
+      for (std::size_t y = row - 20; y < row + 20; ++y)
+        for (std::size_t x = 140; x < 180; ++x) all += std::pow(p[4 * (y * 320 + x)] / 255., 2.2) - std::pow(p[4 * (y * 320 + 100)] / 255., 2.2);
+      return all;
+    };
+    const double seen[2] = {light(of[0], 945), light(of[1], 945)}, mirrored[2] = {light(of[0], 1035), light(of[1], 1035)};
+    std::printf("[mirror] a small lamp as itself and by a ball: %.2f and %.2f pixels of white, in the mirror %.2f and %.2f\n", seen[0], seen[1], mirrored[0], mirrored[1]);
+    EXPECT_GT(seen[0], 1);
+    EXPECT_NEAR(seen[1] / seen[0], 1, .35);
+    EXPECT_GT(mirrored[0], 1);
+    EXPECT_NEAR(mirrored[1] / mirrored[0], 1, .1);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

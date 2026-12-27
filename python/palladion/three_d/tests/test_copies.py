@@ -283,9 +283,19 @@ def test_a_mesh_may_let_light_through() -> None:
     assert np.allclose(glass.node.base("opacity"), .5)
 
 
+def _stands(copies) -> list:
+    """Of each copied point of light, in the order of the rows that have one: where it stands at a time, and whether it shows."""
+    def at(copy, t: float):
+        place, scale = [value(X.lift(v), t) for v in copy.base("translation")], [value(X.lift(v), t) for v in copy.base("scale")]
+        x, y, z, w = [value(X.lift(v), t) for v in copy.base("rotation")]
+        own = np.array([float(v) for v in copy.children[0].base("translation")]) * scale
+        turned = own + 2 * np.cross((x, y, z), np.cross((x, y, z), own) + w * own)
+        return tuple(np.round(np.array(place) + turned, 6) + 0.), bool(value(X.lift(copy.base("visible")), t))
+    return [lambda t=0., c=c: at(c, t) for c in copies.node.children]
+
+
 def test_points_of_light_are_copied_each_as_one_on_a_drawing_too() -> None:
-    stars = P.Rows(place=AT, light=[1, 40, 300], tint=["#ffffff", P.RED, P.BLUE], size=[1, 2, 1], shown=[True, True, False],
-                   late=lambda r: X.time() * r.number)
+    stars = P.Rows(place=AT, light=[1, 40, 300], tint=["#ffffff", P.RED, P.BLUE], late=lambda r: X.time() * r.number)
     s = P.Scene()
     field = P.Copies(lambda r: P.PointSource((0, 0, 1), strength=r.light + r.late, color=r.tint), stars).shift((1, 0, 0))
     beside = P.Dot(field[1].get_center())
@@ -293,11 +303,37 @@ def test_points_of_light_are_copied_each_as_one_on_a_drawing_too() -> None:
     s.wait(1)
     assert tuple(beside.get_center()) == tuple(AT[1] + np.array([1, 0, 0]))
     s.to_wire()
-    points = [n for n in field.node.children]
+    points = [n.children[0] for n in field.node.children]
     assert len(points) == 3 and all(p.density_kind == fb.DensityKind.Point for p in points)
-    assert tuple(float(v) for v in points[1].base("translation")) == (-1, 0, 1) and tuple(points[1].base("scale")) == (2, 2, 2)
     assert value(X.lift(points[1].base("strength")), .5) == pytest.approx(40.5)
-    assert not points[2].base("visible")
+    assert [at() for at in _stands(field)] == [((1, 2, 4), True), ((-1, 0, 1), True), ((4, 0, 3), True)]
+
+
+def test_a_copied_point_of_light_stands_as_its_row_says() -> None:
+    # Sized, then turned, then put at its place; and a row has one only where it says so.
+    point = P.PointSource((1, 0, 0))
+    turned = P.Copies(point, P.Rows(place=AT, turn=[0, np.pi / 2, 0], size=[1, 2, 1], shown=[1, .3, 0]))
+    assert [at() for at in _stands(turned)] == [((2, 2, 3), True), ((-1, 2, 0), True)]
+    pair = [P.PointSource((1, 0, 0)), P.PointSource((0, 1, 0))]
+    either = P.Copies(pair, P.Rows(place=[(0, 0, 0)] * 4, which=[1, 0, 2, -1]))
+    assert [at() for at in _stands(either)] == [((0, 1, 0), True), ((1, 0, 0), True)]
+    by_turns = P.Copies(pair, P.Rows(place=[(0, 0, 0)], which=lambda r: X.floor(X.time())))
+    assert [[at(t)[1] for at in _stands(by_turns)] for t in (.5, 1.5, 2.5)] == [[True, False], [False, True], [False, False]]
+
+
+def test_a_copied_point_of_light_is_gone_where_its_row_is() -> None:
+    rows = P.Rows.from_samples(1, dict(place=np.zeros((3, 3, 3)) + AT), there=[[1, 1, 0], [1, 0, 0], [1, 1, 0]])
+    seen = _stands(P.Copies(P.PointSource(), rows))
+    assert [[at(t)[1] for at in seen] for t in (.5, 1.5, 2.)] == [[True, True], [True, False], [True, True]]
+
+
+def test_a_read_of_a_drawings_place_is_no_read_of_copies() -> None:
+    s = P.Scene()
+    path = P.VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])
+    beside = P.Dot(tuple(path.node.read_world(12 + k) for k in range(3)))
+    s.add(path, beside)
+    s.play(path.animate.shift((1, 0, 0)))
+    beside.get_center()
 
 
 def test_a_copy_lets_as_much_light_through_as_its_row_says() -> None:

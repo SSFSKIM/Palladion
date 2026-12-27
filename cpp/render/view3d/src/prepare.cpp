@@ -896,6 +896,7 @@ abi::Look look_of(const scene::Draw3& d) {
   l.params[0] = mat.metalness, l.params[3] = mat.specular - 1;
   l.meta[0] = flags_of(d) | (d.shader ? kWearsShader : 0u);
   l.meta[1] = d.casts_shadows ? kCasts : 0;
+  l.meta[2] = std::bit_cast<std::uint32_t>(mat.in_air);
   return l;
 }
 

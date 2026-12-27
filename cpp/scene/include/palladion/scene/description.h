@@ -508,6 +508,9 @@ struct Material {
   Vec3 emission{};
   float specular = 1;  // 0 or more; no FrameSnapshot holds another
   float throws = 1;    // so many times what is seen of its emission it lights other things (package.fbs, lights_others); nor another of this
+  /// Of a small solid that shines, the share of its emission that the eye has from a soft ball in the air before it
+  /// (Writer::small_lamps). `emission` is all of it, for whatever else meets the solid: a mirror, a ray, a renderer that draws nothing in the air.
+  float in_air = 0;
 };
 
 /// A surface's colour by the number at each of its points (snapshot.fbs ValueColor): the list's colour at the number's

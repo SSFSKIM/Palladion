@@ -1,6 +1,7 @@
 // What a frame says of the light and the mist in its air (package.fbs Density), from a package to its description: each
 // kind's amount and shape, where it stands at each step, and what is not there at all. Every mode of verify agrees on them.
 #include <cmath>
+#include <numbers>
 
 #include "corpus.h"
 #include "palladion/scene/clouds.h"
@@ -104,51 +105,91 @@ TEST(SceneDensity, ItMovesFadesAndIsNamedByItsFrame) {
   EXPECT_TRUE(described(w, 17)->scene3->densities.empty());
 }
 
-// A lamp that is seen smaller than six 1080ths of the picture's height hands its light to a soft ball as it shrinks to four, so
-// that it holds still as it moves; what comes to the eye is the same.
-TEST(SceneDensity, ASmallSolidThatShinesHandsItsLightToABall) {
-  for (const bool spreads : {true, false}) {
-  SCOPED_TRACE(spreads);
+/// A lamp from which the camera goes away, over 40 frames, and a page beside it. Its mesh is flat, and faces the camera.
+struct Lamp {
   Package s;
   Spans span{s, {}};
-  const auto eye = s.camera();
-  const double fov = 0.4;
-  s.base(eye, P::VerticalFov, constant({fov}));
-  const auto lamp = s.mesh(0);
-  s.base(lamp, P::Emission, constant({500, 400, 300}));
-  const auto page = s.mesh(0);
-  s.base(page, P::Emission, constant({.5, .5, .5}));
-  s.base(page, P::Translation, constant({5, 0, 0}));
-  s.tween(eye, P::Translation, span(0, 40), constant({0, 0, 100}), constant({0, 0, 1000}));
-  s.base(s.picture_finish(), spreads ? P::Halation : P::Contrast, constant({.15}));
-  const Air a = air(s, span, 40);
-  ASSERT_TRUE(a.scene);
-  Worker w(a.scene);
-  double before = -1;
-  int seen = 0;
-  for (std::int64_t f = 0; f < 40; ++f) {
-    const auto d = described(w, f);
-    float kept = 0;
-    for (const auto& r : d->scene3->runs)
-      for (const Draw3& x : r.run->draws) kept = std::max(kept, x.material.emission[0]);
-    double share = 0;
-    if (!d->scene3->densities.empty()) {
-      ASSERT_EQ(d->scene3->densities.size(), 1u);
+  std::uint32_t eye, lamp;
+  explicit Lamp(bool spreads = true) {
+    eye = s.camera();
+    s.base(eye, P::VerticalFov, constant({0.4}));
+    lamp = s.mesh(0);
+    s.base(lamp, P::Emission, constant({500, 400, 300}));
+    const auto page = s.mesh(0);
+    s.base(page, P::Emission, constant({.5, .5, .5}));
+    s.base(page, P::Translation, constant({5, 0, 0}));
+    s.tween(eye, P::Translation, span(0, 40), constant({0, 0, 100}), constant({0, 0, 1000}));
+    s.base(s.picture_finish(), spreads ? P::Halation : P::Contrast, constant({.15}));
+  }
+};
+const Draw3& brightest(const FrameDescription& d) {
+  const Draw3* found = nullptr;
+  for (const auto& r : d.scene3->runs)
+    for (const Draw3& x : r.run->draws)
+      if (!found || x.material.emission[0] > found->material.emission[0]) found = &x;
+  return *found;
+}
+
+// A lamp that is seen smaller than six 1080ths of the picture's height hands the eye its light by a soft ball as it shrinks to four, so
+// that it holds still as it moves. It keeps the light itself, for the mirrors that show it.
+TEST(SceneDensity, ASmallSolidThatShinesHandsItsLightToABall) {
+  for (const bool spreads : {true, false}) {
+    SCOPED_TRACE(spreads);
+    Lamp l(spreads);
+    const Air a = air(l.s, l.span, 40);
+    ASSERT_TRUE(a.scene);
+    Worker w(a.scene);
+    double before = 0;
+    int seen = 0;
+    for (std::int64_t f = 0; f < 40; ++f) {
+      const auto d = described(w, f);
+      const Draw3& lamp = brightest(*d);
+      EXPECT_EQ(lamp.material.emission, (Vec3{500, 400, 300})) << f;
+      const double share = lamp.material.in_air;
+      EXPECT_GE(share, before) << f;
+      before = share;
+      ASSERT_EQ(d->scene3->densities.size(), share > 0 ? 1u : 0u);
+      if (!(share > 0)) continue;
+      ++seen;
       const Density& ball = d->scene3->densities[0];
       EXPECT_EQ(ball.kind, Density::Kind::Ball);
-      EXPECT_EQ(ball.color[0], 500);
-      share = 1 - std::max(double(kept), .5) / 500, ++seen;
+      EXPECT_EQ(ball.color, lamp.material.emission);
+      // Its light, over what it covers, is what the lamp has over its triangle, whose area is a half. It lies a little before that.
+      const auto& t = ball.pose[0].turn;
+      const double covers = std::numbers::pi * std::hypot(t[1] * t[6] - t[2] * t[5], t[2] * t[4] - t[0] * t[6], t[0] * t[5] - t[1] * t[4]) * 2 / 7;
+      const double far = std::hypot(ball.pose[0].at[0], ball.pose[0].at[1], ball.pose[0].at[2] - (100 + 900 * f / 40.));
+      const double lamps_far = std::hypot(.5, .5, 100 + 900 * f / 40.);
+      EXPECT_NEAR(ball.amount * covers / (far * far), share * .5 / (lamps_far * lamps_far), .02 * share * .5 / (lamps_far * lamps_far)) << f;
+      EXPECT_GT(std::abs(t[8]) + std::abs(t[9]) + std::abs(t[10]), 1e-3) << "a flat one too has a ball of some depth";
     }
-    EXPECT_GE(share, before - 1e-6) << f;
-    before = share;
+    EXPECT_EQ(seen > 5 && seen < 38, spreads) << seen;
+    if (spreads) EXPECT_GT(before, .99);
   }
-  if (!spreads) {
-    EXPECT_EQ(seen, 0);
-    continue;
-  }
-  EXPECT_GT(before, .99);
-  EXPECT_GT(seen, 5);
-  EXPECT_LT(seen, 38);
+}
+
+// Every ray of a frame with all light finds the lamp itself, and that renderer has nothing in the air.
+TEST(SceneDensity, WithAllLightASmallSolidThatShinesStaysOne) {
+  Lamp l;
+  const Air a = air(l.s, l.span, 40);
+  ASSERT_TRUE(a.scene);
+  WorkerOptions all;
+  all.all_light = true;
+  Worker w(a.scene, all);
+  const auto d = described(w, 39);
+  EXPECT_TRUE(d->scene3->densities.empty());
+  EXPECT_EQ(brightest(*d).material.in_air, 0);
+}
+
+// A frame that moves keeps its blur, which knows of nothing in the air, unless there is something in it already.
+TEST(SceneDensity, ASmallSolidThatShinesChangesNoFramesBlur) {
+  for (const bool haze : {false, true}) {
+    Lamp l;
+    if (haze) l.s.base(l.s.density(Kind::Haze, true), P::Strength, constant({1e-4}));
+    const Air a = air(l.s, l.span, 40);
+    ASSERT_TRUE(a.scene);
+    Worker w(a.scene);
+    EXPECT_EQ(described(w, 38, 4)->scene3->densities.size(), haze ? 2u : 0u);
+    EXPECT_EQ(described(w, 38)->scene3->densities.size(), haze ? 2u : 1u);
   }
 }
 

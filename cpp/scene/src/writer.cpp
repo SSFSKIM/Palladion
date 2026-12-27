@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
@@ -3918,26 +3919,31 @@ bool shows_light(const Scene3& s) {
 // as much as its outline sends, right before it. The solid stays where it is, dark, and hides what it hid.
 void Writer::small_lamps() {
   constexpr double kNone = 6, kAll = 4;
+  if (ctx_.all_light) return;  // every ray finds a lamp there, however small
   // A lamp's light is only seen beside it where the finish spreads it; without one the solid is steadier, and smaller.
   const double spread = finish_ ? 20 * std::max({double(finish_->bloom), double(finish_->halation), .3 * double(finish_->glare)}) : 0;
-  if (!(spread > 0) || !shows3_ || own3_.empty() || std::ranges::none_of(own3_, [&](std::uint32_t i) { return o_.shining[i] > 0; })) return;
+  if (!(spread > 0) || !shows3_ || own3_.empty() || std::ranges::none_of(own3_, [&](std::uint32_t i) { return o_.shining[i] != nullptr; })) return;
+  const std::size_t m = scenes_.size(), n = own3_.size(), middle = m / 2;
+  // A frame that moves is looked up from two views, which know of nothing in the air (view3d/shutter.h): a lamp alone is not worth another blur.
+  if (m > 1 && scene3_->densities.empty() && lines3_.empty()) return;
   using V = std::array<double, 3>;
   const auto dot = [](const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  const auto cross = [](const V& a, const V& b) { return V{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
   const auto smooth = [](double x) { x = std::clamp(x, 0., 1.); return x * x * (3 - 2 * x); };
-  const std::size_t m = scenes_.size(), n = own3_.size(), middle = m / 2;
   std::size_t at = 0;
   for (Run& r : runs3_) {
     if (r.shared) continue;
     for (Draw3& d : r.draws) {
       const std::size_t j = at++;
       const std::uint32_t i = own3_[j];
+      const Facing* const facing = o_.shining[i].get();
       const auto& light = d.material.emission;
       const double most = std::max({light[0], light[1], light[2]});
-      if (!(o_.shining[i] > 0) || d.translucent || !d.cut_by.empty() || !(most > 1)) continue;
+      if (!facing || d.translucent || !d.cut_by.empty() || !(most > 1)) continue;
       const eval::Bounds& box = node(*scenes_[middle], i).local_bounds;
       if (box.empty()) continue;
-      // Its ellipsoid at a step: the middle, seen from the eye, and the half axes; then the ball that stands for it.
-      double across = 0;  // of 1080 parts of the frame's height, in the middle of the frame
+      // The ellipsoid in its box at each step, seen from the eye; then the ball that stands for it.
+      double across = 0, amount = 0;  // of 1080 parts of the frame's height, in the middle of the frame; and of its light
       std::vector<Pose> poses(m);
       for (std::size_t s = 0; s < m; ++s) {
         const Pose& p = poses3_[s * n + j];
@@ -3950,37 +3956,51 @@ void Writer::small_lamps() {
           const double by = .5 * (box.max[c] - box.min[c]), to = .5 * (box.max[c] + box.min[c]);
           for (std::size_t x = 0; x < 3; ++x) half[c][x] = by * along[x], place[x] += to * along[x];
         }
-        const V back{eye[8], eye[9], eye[10]};
         const bool perspective = camera.projection == S::Projection::Perspective;
-        V to = perspective ? V{place[0] - eye[12], place[1] - eye[13], place[2] - eye[14]} : V{-back[0], -back[1], -back[2]};
+        V to = perspective ? V{place[0] - eye[12], place[1] - eye[13], place[2] - eye[14]} : V{-eye[8], -eye[9], -eye[10]};
         const double far = std::sqrt(dot(to, to));
         if (!(far > 0) || !std::isfinite(far)) { poses.clear(); break; }
         for (double& x : to) x /= far;
-        const auto cross = [](const V& a, const V& b) { return V{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; };
-        const double outline = std::sqrt(std::pow(dot(to, cross(half[0], half[1])), 2) + std::pow(dot(to, cross(half[1], half[2])), 2) + std::pow(dot(to, cross(half[2], half[0])), 2));  // over pi
-        const double deep = std::sqrt(std::pow(dot(to, half[0]), 2) + std::pow(dot(to, half[1]), 2) + std::pow(dot(to, half[2]), 2));
-        if (perspective && far <= 2 * deep) { poses.clear(); break; }
-        if (s == middle) across = 1080 * std::sqrt(outline) / (perspective ? far * std::tan(.5 * double(camera.vertical_fov)) : .5 * double(camera.ortho_height));
+        // Across the line of sight, by the camera's own axes, so that the ball turns with nothing.
+        V u{eye[0], eye[1], eye[2]};
+        const double leans = dot(u, to);
+        for (std::size_t x = 0; x < 3; ++x) u[x] -= leans * to[x];
+        const double wide = std::sqrt(dot(u, u));
+        if (!(wide > 0)) { poses.clear(); break; }
+        for (double& x : u) x /= wide;
+        const V v = cross(to, u);
+        double uu = 0, uv = 0, vv = 0, deep = 0;
+        for (const V& h : half) uu += dot(h, u) * dot(h, u), uv += dot(h, u) * dot(h, v), vv += dot(h, v) * dot(h, v), deep += dot(h, to) * dot(h, to);
+        const double size = std::sqrt(uu + vv);
+        deep = std::max(std::sqrt(deep), .05 * size);  // a flat one has a ball of some depth too
+        if (!(size > 0) || (perspective && far <= 2 * deep)) { poses.clear(); break; }
+        const double first = std::max(std::sqrt(uu), .02 * size), second = std::max(std::sqrt(std::max(uu * vv - uv * uv, 0.)) / first, .02 * size);
         // As wide as it but thin, and as near as its front.
         constexpr double kWide = 1.3, kThin = .05;
-        const double nearer = 1.05 * deep, by = kWide * (perspective ? (far - nearer) / far : 1);
+        const double nearer = (1 + kThin) * deep, by = kWide * (perspective ? (far - nearer) / far : 1);
         Pose& ball = poses[s];
         ball = p;
-        for (std::size_t c = 0; c < 3; ++c) {
-          const double along = dot(half[c], to);
-          for (std::size_t x = 0; x < 3; ++x) ball.turn[4 * c + x] = f32(by * (half[c][x] - (1 - kThin) * along * to[x]));
-          ball.at[c] = place[c] - nearer * to[c];
+        for (std::size_t x = 0; x < 3; ++x) {
+          ball.turn[x] = f32(by * (first * u[x] + uv / first * v[x])), ball.turn[4 + x] = f32(by * second * v[x]), ball.turn[8 + x] = f32(kThin * deep * to[x]);
+          ball.at[x] = place[x] - nearer * to[x];
         }
+        if (s != middle) continue;
+        across = 1080 * std::sqrt(first * second) / (perspective ? far * std::tan(.5 * double(camera.vertical_fov)) : .5 * double(camera.ortho_height));
+        // What it covers there, of what the ball does, whose light over its outline is 2/7 of its middle's.
+        double covers = facing->faces.empty() ? std::numbers::pi * std::sqrt(std::max(uu * vv - uv * uv, 0.)) : 0;
+        const V w{dot(cross(column(1), column(2)), to), dot(cross(column(2), column(0)), to), dot(cross(column(0), column(1)), to)};
+        for (const auto& f : facing->faces) covers += std::abs(f[0] * w[0] + f[1] * w[1] + f[2] * w[2]);
+        amount = covers / (std::numbers::pi * first * second * kWide * kWide * (2. / 7));
       }
-      if (poses.empty() || !(across > 0)) continue;
+      if (poses.empty() || !(across > 0) || !(amount > 0)) continue;
       const double share = smooth((kNone - across) / (kNone - kAll)) * smooth((most - 1) / 2) * smooth(spread);
       if (!(share > 0)) continue;
       Density a;
       a.kind = Density::Kind::Ball, a.domain = d.domain, a.entity = d.entity;
       a.color = light;
-      a.amount = f32(share * o_.shining[i] / (1.3 * 1.3 * (2. / 7)));  // a ball's light is 2/7 of its middle's over its whole outline
+      a.amount = f32(share * amount);
       a.pose = std::move(poses);
-      for (float& v : d.material.emission) v = f32(v * (1 - share));
+      d.material.in_air = f32(share);
       scene3_->densities.push_back(std::move(a));
     }
   }
