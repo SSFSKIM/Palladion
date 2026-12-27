@@ -2109,8 +2109,9 @@ class ScriptState:
 
         def is_over(i, j, a, b) -> bool:
             """Whether `i` is over as `j` begins: by their frames where those are known, whatever would be so if nothing had to wait for its moment."""
-            if None not in (its := frames(i), others := frames(j)) and not its[0] == its[1] == others[0]:  # else a step at that very frame
+            if None not in (its := frames(i), others := frames(j)) and not its[0] == its[1] == others[0] and its != others:
                 return its[1] <= others[0]
+            # Else a step at that very frame, or two on a group's one clip, of which one may be over before the other's own time starts.
             return order.before(a, b)
 
         def frames(i) -> tuple | None:
