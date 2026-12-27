@@ -630,7 +630,7 @@ public:
     ValidationState validationState() const override { return validationRead; }
     CacheStats cacheStats() const override {
         CacheStats c;
-        c.hits = cacheHits.load(), c.misses = cacheMisses.load();
+        c.hits = cacheHits.load(), c.misses = cacheMisses.load(), c.offeredMisses = offeredMisses.load();
         c.frontEnds = frontEnds.load(), c.frontEndNs = frontEndNs.load();
         c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
         c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
@@ -712,7 +712,7 @@ public:
     ExportFacts exportFacts_;                    // whether MemKind::Surface buffers are exportable
     PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;  // set exactly when they are
     std::string cacheDir;  // where each pipeline's file is; empty: none is kept
-    std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
+    std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, offeredMisses{0}, full{0};
     // testkit::CacheStats' costs. A shader module is made for each pipeline and destroyed once it is made (it is not
     // kept), so the front end counts per pipeline here, per module on Metal. The creation feedback is read only when its
     // valid bit is set: without it a pipeline counts as a miss and adds nothing to driverNs, so a driver that reports
@@ -730,10 +730,10 @@ public:
     VkShaderModule timedModule(std::span<const uint8_t> code);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
     // Whether the pipeline cache had it, as far as the driver says.
-    void countLookup(const VkPipelineCreationFeedback& fb) {
+    void countLookup(const VkPipelineCreationFeedback& fb, const KeptPipeline& k) {
         const bool said = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
         const bool hit = said && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
-        if (said && !cacheDir.empty()) ++(hit ? cacheHits : cacheMisses);
+        if (said && !cacheDir.empty()) ++(hit ? cacheHits : cacheMisses), offeredMisses += !hit && k.offered();
     }
     RayCalls ray;
     double tsPeriod = 1.0;
@@ -1524,11 +1524,10 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
 
     // Pipelines are kept in a file each (DeviceOptions::pipelineCache, KeptPipeline), in this device and driver's folder. One
     // cache object of all of them would have to be written whole to keep one more, by one process at a time.
-    if (opt.pipelineCache.empty()) {
+    if (!opt.pipelineCache.empty()) cacheDir = keptFolder(opt.pipelineCache, props);
+    if (cacheDir.empty()) {
         const VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         vkCreatePipelineCache(dev, &pci, nullptr, &cache);
-    } else {
-        cacheDir = keptFolder(opt.pipelineCache, props);
     }
 
     completer = std::thread([this] { complete(); });
@@ -2302,7 +2301,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         return nullptr;
     }
     if (figuresOn) printFigures(p, m, code.size(), what, nowNs() - t0);
-    countLookup(fb);
+    countLookup(fb, kept);
     kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
@@ -2416,7 +2415,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         return nullptr;
     }
     if (figuresOn) printFigures(p, m, code.size(), what, nowNs() - t0);
-    countLookup(fb);
+    countLookup(fb, kept);
     kept.made();
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
 }
@@ -3369,7 +3368,7 @@ void VkBackend::watch() {
     // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
     // no lock.
     DeliveryWatch watch;
-    const auto bound = guard ? kGuardedStallBound : facts_.executor == Executor::Cpu ? kProcessorStallBound : kStallBound;
+    const auto bound = facts_.executor == Executor::Cpu ? kProcessorStallBound : guard ? kGuardedStallBound : kStallBound;
     const bool lines = deliveryLinesAsked();
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {

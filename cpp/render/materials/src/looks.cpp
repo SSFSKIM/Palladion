@@ -44,7 +44,7 @@ const S::BakedShader& row_of(const FrameData& d, U code) { return *d.shaders().p
 constexpr Bytes kDepthOperations = 20'000;  // provisional: of one that asks how deep it lies, the way through a skin's tree
 Bytes point_operations(const FrameData& d, U code) {
   const S::BakedShader& row = row_of(d, code);
-  return row.operations() + kPointOperations + (d.deep() && (row.reads() & kReadsDepth) ? kDepthOperations : 0);
+  return row.operations() + kPointOperations + (d.deep() && (row.reads() & eval::kReadsDepth) ? kDepthOperations : 0);
 }
 Bytes point_ps(const FrameData& d, U code, gpu::DeviceClass cls) {
   const S::BakedShader& row = row_of(d, code);
@@ -61,6 +61,7 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
   const auto word = [&](Bytes place, U value) { put(place, value); };
   const auto& f = d.view();
   const auto& origin = f.source->scene3->origin;
+  const auto where = at.casts ? view3d::shares_where(*f.source->scene3) : std::array<U, 2>{};
   for (U i = 0; i < d.looks().size(); ++i) {
     const auto& look = d.looks()[i];
     const auto& call = d.calls()[look.call];
@@ -74,7 +75,8 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
     if (at.lamps) word(at.lamps + i * sizeof(U), named);
     view3d::abi::ImageHead head{};
     const scene::Draw3& draw = f.source->scene3->draw(look.draw);
-    if (draw.kind == scene::Draw3::Kind::Mesh) {
+    if (at.tiles) {
+    } else if (draw.kind == scene::Draw3::Kind::Mesh) {
       const auto mesh = f.mesh(look.draw);
       head.uv[0] = mesh.skin.uv, head.uv[1] = mesh.skin.uv2, head.tangent = mesh.skin.tangent, head.color = mesh.skin.color, head.value = mesh.skin.value;
       head.skin = f.residents()->address(mesh.place);
@@ -85,6 +87,8 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
       if (const auto* posed = f.view3d.list->surface(look.draw)) head.value = posed->posed.values_at();
     } else {
       head.across = draw.kernel.u_samples, head.down = draw.kernel.v_samples;
+      const auto streams = exprnodes::layout_of(draw.kernel);
+      head.uv[0] = streams.side_corners(), head.uv[1] = streams.folds;
     }
     if (draw.inside_of) head.bits = U((at.insides + i * sizeof(Inside) - (at.heads + i * sizeof head)) / sizeof(U));  // found_point.slang's
     put(at.heads + i * sizeof head, head);
@@ -112,6 +116,19 @@ void put_looks(const FrameData& d, U k, const LooksAt& at, std::byte* to) {
     if (matter) {
       const auto part = [](float v) { return U(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535)); };
       out.lamps = part(draw.material.metalness) | part(draw.material.roughness) << 16;
+    }
+    // Shadows that the shader cannot observe cost no rays. Open, around and
+    // unshaded are independent of lamp visibility. Any aggregate over shadowed
+    // light needs all lamps; otherwise the named lamps alone are sufficient.
+    constexpr U all = eval::kUsesTogether | eval::kUsesRest | eval::kUsesHighlight | eval::kUsesShine;
+    if (at.casts && !(row_of(d, call.code).reads() & all)) {
+      out.cut |= ~0u << 8;
+      for (U n = 0; n < 4; ++n) {
+        const U lamp = named >> (8 * n) & 255;
+        if (lamp >= 8) continue;
+        const U share = (where[lamp >> 2] >> (8 * (lamp & 3))) & 255;
+        if (share) out.cut &= ~(256u << (share - 1));
+      }
     }
     put(at.looks + i * sizeof out, out);
     if (const auto& skin = d.skins()[i]) {
