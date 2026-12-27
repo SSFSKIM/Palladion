@@ -199,6 +199,31 @@ TEST(Image, APlanesHatchAveragesLightAndItsGrainAveragesNumbers) {
   EXPECT_NEAR(c[0] * 0x1p-24, .5371 * 2 / 3, .001);
 }
 
+// Seen large, what lies between an image's pixels is the same mix of their codes on a plane as flat.
+TEST(Image, BetweenItsPixelsAPlaneMixesAsFlat) {
+  Images images;
+  ImageStore store;
+  scene::PictureUse use;
+  use.image = images.add(16, 16, noise(5, true)), use.place = {1, 0, 0, 1, 0, 0};
+  scene::Draw2 d;
+  d.picture = std::make_shared<scene::PictureUse>(use), d.color = {1, 1, 1, 1}, d.opacity = 1;
+  PlacedNet plane;
+  plane.leans = true;
+  std::vector<PlacedPicture> placed;
+  paint_image(d, {9, 0, 0, 9, 0, 0}, 144, 144, images.resources(), store, placed);
+  paint_image(d, {9, 0, 0, 9, 0, 0}, 144, 144, images.resources(), store, placed, &plane);
+  ASSERT_EQ(placed.size(), 2u);
+  for (int y = 3; y < 144; y += 11)
+    for (int x = 2; x < 144; x += 7) {
+      PixelPlace p{};
+      p.at = {float(x), float(y), {1, 0, 0, 1}};
+      const auto flat = image_at(placed[0], {1, 1, 1, 1}, p);
+      p.leans = true;
+      const auto got = image_at(placed[1], {1, 1, 1, 1}, p);
+      for (std::size_t k = 0; k < 4; ++k) EXPECT_NEAR(got[k] * 0x1p-24, flat[k] * 0x1p-24, .004) << x << " " << y << " " << k;
+    }
+}
+
 TEST(Image, AStretchedPartOfABentPictureKeepsItsPixels) {
   Images images;
   ImageStore store;

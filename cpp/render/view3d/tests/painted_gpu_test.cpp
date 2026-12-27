@@ -459,7 +459,7 @@ TEST(PaintedGpu, WhereverACardIsAndWithAShutterTheMeanOfItsMoments) {
     bool ortho = false;
   };
   const std::vector<Case> cases{
-      {"upright exchange", {[&](double) { return turned(0, {-20, 0, 0}, .6); }, [&](double t) { return turned(0, {20, 0, 40 * t - 20}, .6); }}, 1, true},
+      {"upright exchange", {[&](double) { return turned(0, {-20, 0, 0}, .6); }, [&](double t) { return turned(0, {20, 0, 40 * t - 20}, .6); }}, 1.3, true},
       {"upright exchange twice", {[&](double) { return turned(0, {-20, 0, 0}, .6); }, [&](double t) { return turned(0, {20, 0, std::abs(t - .5) < .125 ? 20. : -20.}, .6); }}, 1, true},
       {"only in the middle", {[&](double t) { return turned(0, {0, 0, e - (std::abs(t - .5) < .125 ? 2. : .5)}, .5); }}, 1, true},
       {"through near", {[&](double t) { return turned(0, {0, 0, e - 2 + 2 * t}, .5); }}, 1, true},

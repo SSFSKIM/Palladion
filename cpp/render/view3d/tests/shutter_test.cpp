@@ -475,6 +475,47 @@ TEST(Shutter, ACardThatFliesByTheCameraLeavesTheOthersUpright) {
   }
 }
 
+// What has no other form than a picture and comes from far beside the frame is drawn where it is seen.
+TEST(Shutter, ACardThatComesFromAfarIsDrawnWhereItIsSeen) {
+  for (const bool passes : {false, true}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -20, 1}, schema::Projection::Orthographic, 0, 9, .1f, 100});
+    b.view(v);
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1, d.blend = schema::BlendMode::Multiply;
+    std::vector<scene::Mat4> plane;
+    for (int k = 0; k < 8; ++k) plane.push_back({1, 0, .1f, 0, 0, 1, 0, 0, -.1f, 0, 1, 0, passes ? -168.f + 56.f * float(k) : k < 4 ? -48.f : 0.f, 0, 0, 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, 1, false);
+    const auto cards = card_pictures(*b.finish(), 640, 360, {}, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true);
+    ASSERT_TRUE(cards) << passes;
+    ASSERT_EQ(cards->cards.size(), 1u) << passes;
+    EXPECT_FALSE(cards->cards[0].shown.empty()) << passes;
+  }
+}
+
+// At the step at which one stands in the camera's own plane the others keep their order.
+TEST(Shutter, ACardInTheCamerasPlaneLeavesTheOthersInOrder) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {16, 9};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Perspective, .9f, 9, .1f, 100});
+  b.view(v);
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}));
+  d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+  U entity = 0;
+  for (const float z : {2.f, 0.f, 9.f}) b.card({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, z, 1}}, schema::RadiometricDomain::DisplayReferred, {d}, entity++, true);
+  const auto cards = card_pictures(*b.finish(), 640, 360, {}, std::make_shared<coverage2d::LayerCells>());
+  ASSERT_TRUE(cards);
+  ASSERT_EQ(cards->cards.size(), 2u);
+  EXPECT_EQ(cards->cards[0].card, 0u);
+  EXPECT_EQ(cards->cards[1].card, 1u);
+  EXPECT_GT(cards->cards[0].depth, cards->cards[1].depth);
+}
+
 // With more planes than bits, two can share one only if each is asked for everywhere its card may pass.
 TEST(Shutter, SharedBitsReachPastTheTwoViews) {
   scene::DescriptionBuilder b;

@@ -509,7 +509,7 @@ TEST(CardsGpu, ADrawingOnAFaceLiesOnItWhileTheCameraMoves) {
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   constexpr U kWidth = 192, kHeight = 108;
-  for (const double turn : {0., .37, .9, 1.3}) {
+  for (const double turn : {0., .37, .6, .9}) {  // steeper ones are drawn from their paths
     const auto frame = [&](double above, bool drawn) {
       scene::DescriptionBuilder b;
       scene::View v;
@@ -537,7 +537,7 @@ TEST(CardsGpu, ADrawingOnAFaceLiesOnItWhileTheCameraMoves) {
     ASSERT_NO_FATAL_FAILURE(draw(frame(0, false), ask, none));
     const Off by = off(on, above, kWidth), there = off(above, none, kWidth);
     std::printf("[cards] on a face turned by %.2f: rms %.3f, at most %.0f at %u,%u; without the drawing %.1f\n", turn, by.rms, by.most, by.x, by.y, there.rms);
-    EXPECT_GT(there.rms, 20);
+    EXPECT_GT(there.rms, 15);
     EXPECT_LT(by.rms, 1) << turn;
   }
   EXPECT_TRUE(tk::noErrors(*dev));

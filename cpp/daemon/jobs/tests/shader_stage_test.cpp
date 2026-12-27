@@ -208,6 +208,154 @@ TEST(ShaderStage, EachUseIsTriedWithItsOwnTextures) {
   EXPECT_NE(refused(std::move(i)).find("from a division"), std::string::npos);
 }
 
+TEST(ShaderStage, WhatABodyIsMadeOfIsTriedInTheBody) {
+  // `more` is what it says beside its colour.
+  const auto carved = [](const std::string& says, const std::string& more = "") {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    const std::uint32_t ball = s.mesh(0), of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        return Matter(" + says + more + ");\n    }\n};\n");
+    s.shader_value(of, "deep", {0.1});
+    s.shader_value(of, "at.seconds", {3});  // which counts for nothing where the type doesn't look at it
+    s.pkg->composition->nodes[ball]->kind.AsSurface()->shader = of;
+    f.grade = of;
+    return f;
+  };
+  Film plain = carved("saturate(at.depth / p.deep)");
+  ir::Diagnostics d;
+  const auto built = build(plain, d);
+  ASSERT_TRUE(built) << said(d);
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << said(d);
+  const S::BakedShader& row = *c->package()->baked()->shaders()->Get(0);
+  EXPECT_EQ(row.point(), At::Matter);
+  EXPECT_EQ(row.reads(), 1u << 5);
+  std::string fields;
+  for (const auto* x : *row.fields()) fields += x->name()->str() + " ";
+  EXPECT_EQ(fields, "deep inside.way inside.light ");
+  ASSERT_EQ(row.codes()->size(), 2u);
+  EXPECT_TRUE(row.codes()->Get(0)->kernel()->str().starts_with("matter_face.v1."));
+  // The mesh lies between 0 and 1, and no place outside is asked for.
+  Film within = carved("sqrt(1.001 - abs(at.place))"), beyond = carved("sqrt(0.5 - abs(at.place))"), late = carved("sqrt(2.0 - at.seconds)");
+  ir::Diagnostics none;
+  EXPECT_TRUE(build(within, none)) << said(none);
+  EXPECT_NE(refused(std::move(beyond)).find("the square root of a negative number"), std::string::npos);
+  EXPECT_NE(refused(std::move(late)).find("after 3 s"), std::string::npos);
+  EXPECT_NE(refused(carved("at.depth", ", 0.004")).find("NOT_DRAWN_YET"), std::string::npos);
+  // A formula's body reaches as far as the formula, over the whole film: 0 to 2 by 0 to 4 by 0 to 10.
+  const auto formed = [](const std::string& says, bool nowhere = false) {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    const std::uint32_t of = s.shader(At::Matter, "Rust", "import palladion.shader;\nstruct Rust : IMatter {\n    struct Params { float deep; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        return Matter(" + says + ");\n    }\n};\n");
+    s.shader_value(of, "deep", {0.1});
+    const std::uint32_t sheet = s.surface(0, s.b.param(0) * 2.0, s.b.param(1) * 2.0, nowhere ? palladion::eval::log(s.b.param(0) * -1.0 - 1.0) : s.b.param(0) * s.b.time() * 0.0 + s.b.param(1) * 5.0, 5);
+    s.pkg->composition->nodes[sheet]->kind.AsSurface()->shader = of;
+    f.grade = of;
+    return f;
+  };
+  Film reached = formed("sqrt(1.01 - abs(at.place) / float3(2.0, 4.0, 10.0))");
+  EXPECT_TRUE(build(reached, none)) << said(none);
+  const std::string far = refused(formed("sqrt(9.0 - at.place.z)"));
+  EXPECT_NE(far.find("the square root of a negative number"), far.npos) << far;
+  EXPECT_EQ(far.find("was not known"), far.npos) << far;
+  // One that is nowhere is tried at places that are guessed, and what fails there is said and stops nothing.
+  Film nowhere = formed("sqrt(at.place)", true);
+  ir::Diagnostics guessed;
+  EXPECT_TRUE(build(nowhere, guessed)) << said(guessed);
+  EXPECT_NE(said(guessed).find("how far the body reaches was not known"), std::string::npos) << said(guessed);
+
+  // Each is tried in the body that its own numbers are for, and no further than that body goes: a ball's corners are none of it.
+  const auto kIn = [](const std::string& says) {
+    return "import palladion.shader;\nstruct In : IMatter {\n    struct Params { float reach; };\n    static Matter at(Params p, InsidePoint at, uint seed) {\n        return Matter(" + says + ");\n    }\n};\n";
+  };
+  const auto two = [&](const std::string& says, bool ball) {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    for (const double reach : {1.0, 3.0}) {
+      const std::uint32_t of = s.shader(At::Matter, "In", kIn(says));
+      s.shader_value(of, "reach", {reach});
+      const auto u = s.b.param(0) * (ball ? 6.283185307179586 : 1.0), v = s.b.param(1) * (ball ? 1.5707963267948966 : 0.5);  // 0 to 2
+      const std::uint32_t skin = ball ? s.surface(0, sin(v) * cos(u) * reach, sin(v) * sin(u) * reach, cos(v) * reach, 24) : s.surface(0, u * reach, v * reach, u * 0.0, 5);
+      s.pkg->composition->nodes[skin]->kind.AsSurface()->shader = of;
+      f.grade = of;
+    }
+    return f;
+  };
+  Film sheets = two("sqrt(1.0001 * p.reach - at.place)", false), balls = two("sqrt(1.0001 * p.reach * p.reach - dot(at.place, at.place))", true);
+  EXPECT_TRUE(build(sheets, none)) << said(none);
+  EXPECT_TRUE(build(balls, none)) << said(none);
+  // On the triangles that are drawn, however fine, and not beside them; and at every shape that the film gives it.
+  const auto sheet = [&](const std::string& says, std::uint32_t samples, bool grows) {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    s.t().root = s.frames(60);
+    const std::uint32_t of = s.shader(At::Matter, "In", kIn(says));
+    s.shader_value(of, "reach", {1});
+    const auto u = s.b.param(0) * 6.283185307179586;
+    const auto wide = grows ? 1.0 + sin(s.b.time() * 9.42477796076938) * 0.9 : s.b.param(0) * 0.0 + 1.0;
+    s.pkg->composition->nodes[s.surface(0, cos(u) * wide, sin(u) * wide, s.b.param(1), samples)]->kind.AsSurface()->shader = of;
+    f.grade = of;
+    return f;
+  };
+  Film round = sheet("sqrt(dot(at.place.xy, at.place.xy) - 0.999)", 257, false);
+  EXPECT_TRUE(build(round, none)) << said(none);
+  EXPECT_NE(refused(sheet("sqrt(1.5 - length(at.place.xy))", 33, true)).find("the square root of a negative number"), std::string::npos);
+  // What several surfaces bound together is deep, though each is flat.
+  const auto box = [&](const std::string& says) {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    const std::uint32_t of = s.shader(At::Matter, "In", kIn(says));
+    s.shader_value(of, "reach", {1});
+    S::NodeKindUnion k;
+    k.Set(S::InsideT{});
+    const std::uint32_t inside = s.add(std::move(k), 0, "Inside");
+    s.pkg->composition->nodes[inside]->kind.AsInside()->shader = of;
+    std::uint32_t first = 0;
+    for (int side = 0; side < 6; ++side) {
+      const auto across = s.b.param(0) * 1.0, down = s.b.param(1) * 0.5;
+      const auto u = side % 2 ? across : down, v = side % 2 ? down : across;  // so that it looks outwards
+      const auto flat = s.b.param(0) * 0.0 + (side % 2 ? 1.0 : -1.0);
+      const std::uint32_t face = side / 2 == 0   ? s.surface(0, flat, u * 2.0 - 1.0, v * 2.0 - 1.0, 2)
+                                 : side / 2 == 1 ? s.surface(0, v * 2.0 - 1.0, flat, u * 2.0 - 1.0, 2)
+                                                 : s.surface(0, u * 2.0 - 1.0, v * 2.0 - 1.0, flat, 2);
+      S::SurfaceT& to = *s.pkg->composition->nodes[face]->kind.AsSurface();
+      if (side) to.body_with = first;
+      else first = face, to.body = true, to.inside = inside;
+    }
+    f.grade = of;
+    return f;
+  };
+  Film deep = box("1.0 / at.depth");
+  EXPECT_TRUE(build(deep, none)) << said(none);
+  EXPECT_NE(refused(box("sqrt(0.2 - at.depth)")).find("the square root of a negative number"), std::string::npos);
+
+  // What is cut open shows its inside by the light that falls there, and a painted skin answers for all that its face shows.
+  const auto cut = [&](bool painted) {
+    Film f;
+    et::Package& s = f.s;
+    s.camera();
+    const std::uint32_t ball = s.mesh(0), of = painted ? s.shader(At::PaintedSurface, "Flat", "import palladion.shader;\nstruct Flat : IPaintedSurface {\n    struct Params { float reach; };\n    static const uint reads = 0u;\n    static const uint lamps = 0;\n    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.reach); }\n};\n")
+                                                       : s.shader(At::Matter, "In", kIn("p.reach"));
+    s.shader_value(of, "reach", {1});
+    S::NodeKindUnion k, c;
+    k.Set(S::InsideT{}), c.Set(S::CutterT{});
+    const std::uint32_t inside = s.add(std::move(k), 0, "Inside"), cutter = s.add(std::move(c), 0, "HalfSpace");
+    S::NodeT& node = *s.pkg->composition->nodes[ball];
+    node.cut_by = {cutter}, node.kind.AsSurface()->body = true, node.kind.AsSurface()->inside = inside;
+    if (painted) node.kind.AsSurface()->shader = of, s.shader_value(inside, "light", {1, 1, 1});
+    else node.domain = S::RadiometricDomain::DisplayReferred, s.pkg->composition->nodes[inside]->kind.AsInside()->shader = of;
+    f.grade = of;
+    return f;
+  };
+  const std::string flat = refused(cut(false)), painted = refused(cut(true));
+  EXPECT_NE(flat.find("drawn without light"), flat.npos) << flat;
+  EXPECT_NE(painted.find("sends light inside"), painted.npos) << painted;
+}
+
 TEST(ShaderStage, AFaultIsToldWhereItIs) {
   const auto holds = [](const std::string& s, const std::string& what) { EXPECT_NE(s.find(what), s.npos) << "wanted: " << what << "\nsaid: " << s; };
   // The five parts of the checker, each at the shader's line.

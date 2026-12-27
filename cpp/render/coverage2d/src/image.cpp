@@ -304,7 +304,7 @@ std::shared_ptr<const ImageCopy> ImageStore::copy(const ImageSides& image, uint3
     if (e->copies.empty() || (e->copies.size() == 1 && !image.light && k > 0)) own = Impl::pixels(image.image, resources);
     if (e->copies.empty() && image.light) {
       e->deep = deepened(own.data, whole[0], whole[1], true);
-      e->copies.push_back(pack(e->deep, image, whole, 0));
+      e->copies.push_back(pack(deepened(own.data, whole[0], whole[1]), image, whole, 0));  // IMAGE_CODES
       ++s.made;
     } else if (e->copies.empty()) {
       const uint8_t* p = own.data;
@@ -551,7 +551,7 @@ std::optional<PlacedPicture> place_image(const ImageSides& image, bool pixelated
     for (size_t i = 0; i < 4; ++i) w[IMAGE_GAIN + i] = real(t[i] * unit);
     w[IMAGE_COPIES] = copies - k, w[IMAGE_GRAIN] = real(2 * std::sqrt(std::fabs(to_px[0] * to_px[3] - to_px[1] * to_px[2])));
     w[IMAGE_READS] = 1;
-    if (image.light) w[IMAGE_FLAGS] |= IMAGE_LIGHT;
+    if (image.light) w[IMAGE_FLAGS] |= IMAGE_LIGHT | (k ? 0u : IMAGE_CODES);
     at.copies[0] = store.chain(image, k, resources);
     return at;
   }
@@ -589,7 +589,9 @@ int64_t wrapped(int64_t at, int64_t side, uint32_t wrap) {
 }
 
 using Seen = std::array<float, 5>;  // with Weigh::Spread the fourth is four times blue's square, and the fifth those of red and green
-Seen read(const uint32_t* copy, size_t pitch, int64_t u, int64_t v, uint32_t bits, int64_t far_u, int64_t far_v, Weigh how, float sharp_u, float sharp_v, bool light = false) {
+enum class Holds { Numbers, Light, Codes };  // with IMAGE_LIGHT, and of the copy that is in codes
+float lit(float v, float alpha) { return alpha > 0.f ? reads::light_of(std::clamp(v * reads::inverse(alpha), 0.f, 1.f)) * alpha : 0.f; }
+Seen read(const uint32_t* copy, size_t pitch, int64_t u, int64_t v, uint32_t bits, int64_t far_u, int64_t far_v, Weigh how, float sharp_u, float sharp_v, Holds holds = Holds::Numbers) {
   const int64_t half = int64_t(1) << (bits - 1);
   const int64_t x = std::clamp(u, -half, far_u + half) - half, y = std::clamp(v, -half, far_v + half) - half;
   const auto part = [&](int64_t at) { return std::bit_cast<float>(uint32_t(at) << (32 - bits) >> 9 | 0x3f800000u) - 1.f; };
@@ -600,7 +602,10 @@ Seen read(const uint32_t* copy, size_t pitch, int64_t u, int64_t v, uint32_t bit
     for (size_t k = 0; k < (how == Weigh::Spread ? 5u : 4u); ++k) {
       const auto at = [&](int n) {
         const size_t word = size_t(j + m + IMAGE_BEFORE) * pitch + size_t(i + n + IMAGE_BEFORE);
-        if (light) return float(copy[2 * word + k / 2] >> (16 * (k % 2)) & 65535u);
+        if (holds != Holds::Numbers) {
+          const auto part = [&](size_t of) { return float(copy[2 * word + of / 2] >> (16 * (of % 2)) & 65535u); };
+          return holds == Holds::Codes && how == Weigh::Square && k < 3 ? lit(part(k), part(3)) : part(k);  // its pixels' sides are the output's to mix
+        }
         const uint32_t v = copy[word];
         if (how != Weigh::Spread || k < 3) return float(v >> (8 * k) & 255u);
         const uint32_t r = v & 255u, g = v >> 8 & 255u, b = v >> 16 & 255u, apart = v >> 24;
@@ -609,6 +614,8 @@ Seen read(const uint32_t* copy, size_t pitch, int64_t u, int64_t v, uint32_t bit
       const float along = ((p[0] * at(0) + p[1] * at(1)) + p[2] * at(2)) + p[3] * at(3);
       out[k] = m ? out[k] + q[size_t(m)] * along : q[0] * along;
     }
+  if (holds == Holds::Codes && how != Weigh::Square)
+    for (size_t k = 0; k < 3; ++k) out[k] = lit(out[k], out[3]);
   return out;
 }
 
@@ -676,7 +683,7 @@ Seen lean(const PlacedPicture& p, const RestPlace& at, Weigh how) {
   for (uint32_t k = 0; k < reads; ++k, u += du, v += dv) {
     const int64_t s = wrapped(u, far_u, IMAGE_WRAP_U(flags)), t = wrapped(v, far_v, IMAGE_WRAP_V(flags));
     const auto of = [&](uint32_t n, float by) {
-      return read(all + all[2 * n], all[2 * n + 1], s, t, bits + n, far_u, far_v, how, std::max(1.f, sharp[0] * by), std::max(1.f, sharp[1] * by), flags & IMAGE_LIGHT);
+      return read(all + all[2 * n], all[2 * n + 1], s, t, bits + n, far_u, far_v, how, std::max(1.f, sharp[0] * by), std::max(1.f, sharp[1] * by), !(flags & IMAGE_LIGHT) ? Holds::Numbers : n == 0 && (flags & IMAGE_CODES) ? Holds::Codes : Holds::Light);
     };
     Seen c = of(level, 1.f);
     if (share != 0.f) {

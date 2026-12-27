@@ -631,8 +631,10 @@ def test_any_plays_of_a_group_are_the_same_in_a_layout_and_outside(seed, films) 
         try:
             any_plays(seed, s, whole[1], whole)
             found.append(films.of(s))
-        except NotImplementedError as e:  # a read of a text left turned: refused in both
-            found.append(str(e).split(":")[0].split(" at ")[0])
+        except (NotImplementedError, DiagnosticError) as e:  # a read of a text left turned: refused in both
+            found.append(str(e).split(":")[0].split(" at ")[0] if isinstance(e, NotImplementedError) else e.code)
+            assert found[-1] != "PLAY_READ_UNKNOWN" or any(why in str(e) for why in (
+                "is turned, not by a quarter turn", "holds an object an earlier play left unknown")), e
     if isinstance(found[0], str) or isinstance(found[1], str):
         assert found[0] == found[1]
     else:

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <random>
 
 namespace palladion::render::view3d::card_order {
@@ -133,6 +134,54 @@ TEST(CardOrder, CutsExchangePlacesBeforeTheFirstView) {
   }
   std::mt19937 rng(17);
   check(s, arrange(s.sweeps(), {0}, {1, 2}, W, H, 32), rng, true);
+}
+
+// Which cards show at a moment of the sweep, where all lie over one another: the first of those that are there.
+std::vector<U> shown(const std::vector<Piece>& pieces) {
+  std::vector<U> out;
+  for (std::size_t v = 1; v <= 8; ++v)
+    for (const Piece& p : pieces)
+      if (std::ranges::all_of(p.cuts, [&](const auto& c) {
+            const double t = (double(v) - .5) / 8, by = c.moments.empty() ? std::lerp(of(c.first, 320, 180), of(c.last, 320, 180), t) : of(c.moments[v - 1], 320, 180);
+            return (by >= 0) == c.nearer;
+          })) {
+        out.push_back(p.card);
+        break;
+      }
+  return out;
+}
+std::vector<Sweep> stacked(const std::vector<std::function<double(std::size_t)>>& depths) {
+  std::vector<Sweep> out;
+  for (const auto& depth : depths) {
+    auto& s = out.emplace_back();
+    s.at = turned(320, 180, 320, 180, 0);
+    for (std::size_t v = 0; v < 8; ++v) s.depth[v + 1] = {0, 0, depth(v)};
+    s.extend();
+  }
+  return out;
+}
+
+// One that comes to lie on another is before it while it does if it is the later one, and else behind it.
+TEST(CardOrder, ACardLandsOnAnother) {
+  const auto rests = [](std::size_t) { return .5; };
+  const auto lands = [](std::size_t v) { return .5 - .1 * double(4 - std::min<std::size_t>(v, 4)); };
+  const auto leaves = [](std::size_t v) { return .5 + .1 * double(v < 4 ? 0 : v - 3); };
+  using Is = std::vector<U>;
+  EXPECT_EQ(shown(arrange(stacked({rests, lands}), {}, {1, 0}, W, H, 32)), (Is{0, 0, 0, 0, 1, 1, 1, 1})) << "from behind, onto an earlier one";
+  EXPECT_EQ(shown(arrange(stacked({rests, lands}), {0}, {1}, W, H, 32)), (Is{0, 0, 0, 0, 1, 1, 1, 1})) << "one of them in the chain";
+  EXPECT_EQ(shown(arrange(stacked({lands, rests}), {}, {1, 0}, W, H, 32)), (Is{1, 1, 1, 1, 1, 1, 1, 1})) << "from behind, onto a later one";
+  EXPECT_EQ(shown(arrange(stacked({leaves, rests}), {}, {1, 0}, W, H, 32)), (Is{1, 1, 1, 1, 0, 0, 0, 0})) << "off a later one";
+  EXPECT_EQ(shown(arrange(stacked({rests, leaves}), {}, {1, 0}, W, H, 32)), (Is{1, 1, 1, 1, 1, 1, 1, 1})) << "off an earlier one";
+}
+
+// Many that turn their order round at once are cut there once each, and not again within each half.
+TEST(CardOrder, ManyChangePlacesAtOnce) {
+  std::vector<std::function<double(std::size_t)>> depths;
+  std::vector<U> all;
+  for (U c = 0; c < 10; ++c) depths.push_back([c](std::size_t v) { return .5 + .01 * (double(c) - 4.5) * (double(v) - 3.5); }), all.push_back(9 - c);
+  const auto pieces = arrange(stacked(depths), {}, all, W, H, 1024);
+  EXPECT_LE(pieces.size(), 20u);
+  EXPECT_EQ(shown(pieces), (std::vector<U>{0, 0, 0, 0, 9, 9, 9, 9}));
 }
 
 TEST(CardOrder, IsThatOfTheDepthsWhereverCardsLie) {

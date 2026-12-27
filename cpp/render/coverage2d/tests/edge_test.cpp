@@ -153,8 +153,8 @@ TEST(Edge, ALongPixelCountsTheRimOnlyWhereItMeetsIt) {
   // Inside it, as much of the rim as a pixel sees that is as wide as it is high; half inside and half outside, half of that.
   const double own = at(256, 4)[0] * 0x1p-24;
   EXPECT_LT(own, .1);
-  EXPECT_EQ(at(256)[0], at(256, 4)[0]);
-  EXPECT_EQ(at(256)[3], 1u << 24);
+  EXPECT_NEAR(at(256)[0] * 0x1p-24, own, .001);
+  EXPECT_NEAR(at(256)[3] * 0x1p-24, 1, .001);
   EXPECT_NEAR(at(512)[0] * 0x1p-24, .5 * own, .001);
   EXPECT_NEAR(at(512)[3] * 0x1p-24, .5, .002);
   // One tap on the rim, four inside, three clear.
