@@ -35,7 +35,7 @@ static_assert(sizeof(Push) == Layout::size && offsetof(Push, background) == Layo
               offsetof(Push, picture) == Layout::offset::picture && offsetof(Push, exact) == Layout::offset::exact && offsetof(Push, planes) == Layout::offset::planes &&
               sizeof(Push) == shaders::push::world2d_planes::g::size);
 
-constexpr U kFind = 0, kLay = 1, kFindPlanes = 9, kMeet = 10;  // the last two of kWorld2dPlanes alone
+constexpr U kFind = 0, kLay = 1, kFindPlanes = 9, kMeet = 10;  // the last three of kWorld2dPlanes alone
 U lay_pipeline(const FrameWorld& w) { return U(w.turned) + 2 * U(w.blurred) + 4 * U(w.smeared); }
 constexpr U words_each(U layers) { return (layers + 7) / 8; }
 /// Where `seen` keeps the tiles whose planes meet (world_lay.slang), in words; there are 4 + 2 * tiles of them.
@@ -116,7 +116,7 @@ void record(RecordContext& c, const Options& o) {
   p.exact = o.exact, p.alone = o.alone, p.planes = U(w.planes.pictures.size()), p.planes_at = w.planes_at;
   std::ranges::copy(w.background, p.background);
   if (meet) {
-    if (!o.exact) e->dispatchIndirect(c.pipelines[kMeet + lay_pipeline(w)], &p, sizeof p, 1, 4 * meets_at(w, regions::overlay_tiles(c.width, c.height)));
+    if (!o.exact) e->dispatchIndirect(c.pipelines[kMeet + U(w.smeared)], &p, sizeof p, 1, 4 * meets_at(w, regions::overlay_tiles(c.width, c.height)));
     e->end();
     return;
   }
@@ -216,11 +216,9 @@ Implementation world_member(bool planes, const Options& options) {
   i.exec.modules = {module};
   const auto entry = [&](const std::string& e) { i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, e, "world2d." + e}); };
   entry("find");
-  const auto each = [&](const std::string& what, const std::string& after) {
-    for (const char* e : {"", "Turned", "Blurred", "BlurredTurned", "Smeared", "SmearedTurned", "SmearedBlurred", "SmearedBlurredTurned"}) entry(what + e + after);
-  };
-  each("lay", planes ? "Planes" : "");
-  if (planes) entry("findPlanes"), each("meet", "Planes");
+  for (const char* e : {"lay", "layTurned", "layBlurred", "layBlurredTurned", "laySmeared", "laySmearedTurned", "laySmearedBlurred", "laySmearedBlurredTurned"})
+    entry(e + std::string(planes ? "Planes" : ""));
+  if (planes) entry("findPlanes"), entry("meetPlanes"), entry("meetSmearedPlanes");
   if (options.exact) entry("layExact");
   i.exec.plan = plan;
   i.exec.sizes = sizes;

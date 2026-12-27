@@ -407,8 +407,8 @@ struct AtLook {
         const float steep = length(grows), room = max(min(v, 1.0f - v), 1e-3f);
         const float2 n = steep > 1e-4f ? grows * (saturate(steep / room) / steep) : float2(0.0f);
         edge[i] = packHalf2(n.x, n.y);
-        sums(sumAt(slot, i, 0u), wholeOf(kPart * v)), sums(sumAt(slot, i, 1u), wholeOf(kPart * v * (1.0f - v)));
-        sums(sumAt(slot, i, 12u), wholeOf(kPart * n.x)), sums(sumAt(slot, i, 13u), wholeOf(kPart * n.y)), sums(sumAt(slot, i, 14u), wholeOf(kPart * length(n)));
+        const float says[5] = {v, v * (1.0f - v), n.x, n.y, length(n)};
+        for (uint k = 0u; k < 5u; ++k) sums(sumAt(slot, i, k), wholeOf(kPart * says[k]));
     }
     // Reads all of them, and tells what each covers here.
     [mutating] void read() {
@@ -449,8 +449,8 @@ struct AtLook {
         // and what it shares them with stay as they were read, and so closed.
         float one = 1.0f;
         for (uint i = 0u; i < many; ++i) {
-            const float2 faces = float2(int2(int(shared(sumAt(slot, i, 12u))), int(shared(sumAt(slot, i, 13u))))) / kPart;
-            const float all = float(shared(sumAt(slot, i, 14u))) / kPart;
+            const float2 faces = float2(int2(int(shared(sumAt(slot, i, 2u))), int(shared(sumAt(slot, i, 3u))))) / kPart;
+            const float all = float(shared(sumAt(slot, i, 4u))) / kPart;
             if (all > 1.0f) one = min(one, smoothstep(0.7f, 0.95f, length(faces) / all));
         }
         for (uint i = 0u; i < many; ++i) {
@@ -544,11 +544,9 @@ struct AtLook {
         for (uint i = 0u; i < many; ++i) {
             const float own = near[i];
             const float3 part = min(halves4(lit[i]).xyz * (kPartLight / max(item(i).light, 1e-9f)), kPartLight * kMostLight);
-            sums(sumAt(slot, i, 2u), wholeOf(kPart * own));
-            [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
-                sums(sumAt(slot, i, 3u + k), wholeOf(kPart * own * left[i][k]));
-                sums(sumAt(slot, i, 6u + k), wholeOf(part[k] * left[i][k])), sums(sumAt(slot, i, 9u + k), wholeOf(part[k]));
-            }
+            const float3 is = kPart * own * left[i], shone = part * left[i];
+            const float says[10] = {kPart * own, is.x, is.y, is.z, shone.x, shone.y, shone.z, part.x, part.y, part.z};
+            for (uint k = 0u; k < 10u; ++k) sums(sumAt(slot, i, 5u + k), wholeOf(says[k]));
         }
     }
 };
@@ -768,10 +766,10 @@ struct Planes {
     [mutating] void collect(uint slot, inout Laid s) {
         float3 light = float3(0.0f), shown = float3(0.0f);
         for (uint i = 0u; i < many; ++i) {
-            const float sum = float(shared(sumAt(slot, i, 2u)));
+            const float sum = float(shared(sumAt(slot, i, 5u)));
             float3 is, shone, all;
             [ForceUnroll] for (uint k = 0u; k < 3u; ++k)
-                is[k] = float(shared(sumAt(slot, i, 3u + k))), shone[k] = float(shared(sumAt(slot, i, 6u + k))), all[k] = float(shared(sumAt(slot, i, 9u + k)));
+                is[k] = float(shared(sumAt(slot, i, 6u + k))), shone[k] = float(shared(sumAt(slot, i, 9u + k))), all[k] = float(shared(sumAt(slot, i, 12u + k)));
             if (sum > 0.0f) is /= sum;
             else {  // no look has met it, so little is there: by its mean
                 is = float3(1.0f);
