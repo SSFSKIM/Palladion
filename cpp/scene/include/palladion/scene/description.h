@@ -1313,6 +1313,8 @@ std::vector<Section> sections(const FrameDescription& d);
 /// Whether the copies of a draw go about over the shutter otherwise than with the draw's own model, so that no one matrix says where its
 /// surface went; not of one that is no copy.
 bool rows_move(const Draw3& d);
+/// Whether what a draw shows may be another at another step of the shutter though nothing of it moves: its shaders' numbers change.
+bool paint_changes(const Draw3& d);
 /// Whether a surface has another shape at some step of the shutter: by its formula's leaves, by a field that a shader makes, or
 /// as a mesh whose points are given over time.
 bool shape_changes(const Draw3& d);
