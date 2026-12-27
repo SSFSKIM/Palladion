@@ -6,11 +6,13 @@ the scripts' interpreter); that page is kept with the candidate, goes into the l
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shlex
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping
@@ -67,21 +69,21 @@ def where(lock_dir: Path) -> str:
 def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: Mapping[str, str] | None = None, near: Path | None = None) -> list[Look]:
     """A page for each asset of ``rows`` (``Materializer.candidates``) that has anything to see, as files under ``out``.
     ``near``: a folder of the checkout that is worked in, whose lock an approval is for (default: here)."""
-    pictures: dict[tuple, list[L.Row]] = {}
+    rows, pictures = list(rows), {}
     made: list[L.Row] = []
     for r in rows:
         if r.kind == "image":
-            pictures.setdefault((r.project, r.scene, r.asset), []).append(r)
+            pictures.setdefault(_thing(r), []).append(r)
         elif r.kind in SOLID:
             made.append(r)
-    done = []
-    for (_, _, asset), takes in pictures.items():
-        to = _file(out, asset)
+    done, pages = [], _pages([*m.candidates(), *rows])
+    for (*_, asset), takes in pictures.items():
+        to = out / f"{pages[_thing(takes[0])]}.png"
         _side_by_side([m.store.get(r.blob) for r in takes], to)
         done.append(Look(asset, to, tuple(r.blob for r in takes), lock_dir=_lock_of(m, takes[0], near)))
-    count = {a: sum(r.asset == a for r in made) for a in {r.asset for r in made}}
+    count = Counter(map(_thing, made))
     for r in made:
-        to, why = _file(out, r.asset, r.blob[7:15] if count[r.asset] > 1 else ""), ""
+        to, why = out / (pages[_thing(r)] + (f"-{r.blob[7:15]}" if count[_thing(r)] > 1 else "") + ".png"), ""
         if (sheet := (r.extra or {}).get("sheet")) is None:
             m.say(f"{r.asset}: its page is being drawn")
             with tempfile.TemporaryDirectory(prefix="palladion-look-") as at:
@@ -106,8 +108,16 @@ def _lock_of(m: Materializer, row: L.Row, near: Path | None) -> Path:
     return here.root / known if known else Path(row.lock_dir)
 
 
-def _file(out: Path, asset: str, more: str = "") -> Path:
-    return out / (asset.replace("/", "-") + (f"-{more}" if more else "") + ".png")
+def _thing(row: L.Row) -> tuple[str, str, str]:
+    return row.project, row.scene, row.asset
+
+
+def _pages(waiting: Iterable[L.Row]) -> dict[tuple[str, str, str], str]:
+    """What the page of each thing is called: as the thing is, and where others that wait would have the same page, after its scene, too, and
+    by letters that are its own. Of all that waits, so that a page which is written later overwrites none that a choice is still made by."""
+    plain = {t: t[2].replace("/", "-") for t in map(_thing, waiting)}
+    many = Counter(plain.values())
+    return {t: name if many[name] == 1 else f"{name}-{t[1][:40]}-{hashlib.sha256('/'.join(t).encode()).hexdigest()[:8]}" for t, name in plain.items()}
 
 
 def _drawn(m: Materializer, row: L.Row, at: Path, python: str, env: Mapping[str, str] | None) -> tuple[Path | None, str]:

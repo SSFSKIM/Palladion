@@ -421,3 +421,28 @@ def test_a_fresh_clone_fetches_what_its_lock_names_and_builds_again(tmp_path):
             assert log.ok is ok and _calls(m) == []
             assert [s["step"] for s in log.steps][:3] == (["build", "restore", "build"] if ok else ["build", "stop"])
             assert ("  narr/intro: not in the store" in log.lines()) is not ok  # why it stopped, in the script's own words
+
+
+def test_the_times_of_letters_are_there_before_the_build_that_moves_lips_by_them(tmp_path):
+    """A build without them fails not at all, and lips go by the words alone: also where the sound is here and they aren't."""
+    lock, script = tmp_path / "riemann.lock", lambda bound: ([speech()], True)
+    with _materializer(tmp_path / "first") as m:
+        assert run(FakeBuilder(script, lock), m, lock).ok
+        entry = read_lock(lock).assets["narr/intro"]
+        sound = m.store.get(entry["blob"]).read_bytes()
+    seen = []
+
+    class Clone(FakeBuilder):
+        def build(self):
+            seen.append(m.store.has(entry["speech"]["alignment_blob"]))
+            return super().build()
+
+    remote = DirectoryRemote(tmp_path / "first" / "remote")
+    for here in (True, False):
+        store = BlobStore(tmp_path / f"clone-{here}" / "blobs")
+        with Materializer(home=tmp_path / f"clone-{here}" / "home", store=store, remote=remote, adapters=[MockAdapter(store, tmp_path / "mock")]) as m:
+            if here:
+                store.put_bytes(sound)
+                assert run(Clone(script, lock), m, lock).ok and seen == [True]
+            else:
+                assert m.restore(lock) == ["narr/intro"] and store.has(entry["speech"]["alignment_blob"])

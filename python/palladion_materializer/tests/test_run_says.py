@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
+import sqlite3
 import stat
 import sys
 
 import pytest
-from helpers import PROJECT, Env, image, manifest, outcomes
+from helpers import PROJECT, Env, image, manifest, outcomes, speech
 from test_assets_3d import chain, words
 
 from palladion_materializer.formats import dump_bytes, read_lock
+from palladion_materializer.formats.lockfile import named_blobs
 
 #: Stands in for the interpreter of the scripts: a build, the declarations of the assets script, a page of a solid.
 PYTHON = """#!{python}
@@ -46,7 +49,7 @@ def film(tmp_path):
     said = {"declared": {"script": words("cast.py"), "by": "cast"}}
     (d / "cast.json").write_bytes(dump_bytes(manifest(*chain(takes=2), image("lamp"), scene="cast") | said))
     (d / "scene.json").write_bytes(dump_bytes(manifest() | {"uses": ["people/nurse"]}))
-    python = tmp_path / "python3-of-scripts"
+    python = tmp_path / "python3 of scripts"
     python.write_text(PYTHON.format(python=sys.executable, here=str(d)))
     python.chmod(python.stat().st_mode | stat.S_IXUSR)
     return env, d, lambda script: env.cli("run", script, "--python", python, "--palladion", "/bin/false", cwd=d)
@@ -56,15 +59,16 @@ def test_a_run_says_what_happens_and_prints_the_whole_line_that_approves(film):
     env, d, run = film
     p = run("riemann.py")
     assert json.loads(p.stdout)["package"], p.stderr  # the report alone
+    told = f"--python {shlex.quote(str(d.parent / 'python3 of scripts'))}"  # which the next command needs as this one did
     said = p.stderr.splitlines()
-    look = "palladion-materializer candidates --project demo --look riemann.out/looks"
+    look = "palladion-materializer candidates --project demo --look riemann.out/looks " + told
     assert [line.partition(" after ")[0] for line in said[:6]] == [
         "build 1 begins", "build 1 is there", "people/nurse/picture, take 1 is asked for", "people/nurse/picture, take 1 is there",
         "people/nurse/picture, take 2 is asked for", "people/nurse/picture, take 2 is there"]
     assert said[3].endswith(f"; to choose while the rest goes on: {look}") and look not in said[5]
     one, two = (line.partition(": ")[2] for line in said if line.startswith(("  1: ", "  2: ")))
     assert one.endswith(" --scene cast.py") and "riemann.out/looks/people-nurse-picture.png" in p.stderr
-    assert said[-1] == "cast.py also declares lamp: not shown here, so not made; `palladion-materializer run cast.py` makes all"
+    assert said[-1] == "cast.py also declares lamp: not shown here, so not made; `palladion-materializer run cast.py " + told + "` makes all"
     assert outcomes(env.cli(*shlex.split(two)[1:], cwd=d))["people/nurse/picture"]["outcome"] == "locked"
     assert read_lock(d / "cast.lock").assets["people/nurse/picture"]["approval"]["by"]  # nobody was named: git's name, or the login's
 
@@ -82,6 +86,106 @@ def test_the_assets_script_has_all_of_them_made(film):
     assert log["stopped"] == "the project's assets are not done" and log["ids"] == ["people/nurse", "people/nurse/mesh"] and "build" not in p.stderr  # they wait for a choice
     assert {(r["scene"], r["asset"]) for r in env.rows()} == {("cast", "people/nurse/picture"), ("cast", "lamp")}
     assert p.stderr.count(" --scene cast.py") == 3 and "also declares" not in p.stderr
+
+
+#: Stands in for a film's script, whose scenes are the files `lesson.*.json`: one whose picture isn't in the store fails, as one that is broken.
+FILM = """#!{python}
+import json, os, sys
+from pathlib import Path
+script, out = Path(sys.argv[1]), Path(sys.argv[sys.argv.index("--out") + 1])
+def one(name, out):
+    out.mkdir(exist_ok=True)
+    asked, lock = script.with_name("lesson." + name + ".json").read_bytes(), script.with_name("lesson." + name + ".lock")
+    here = lambda hash: (Path(os.environ["PALLADION_BLOB_ROOT"]) / "sha256" / hash[7:9] / hash[7:]).exists()
+    held = {{str(p.relative_to(lock / "assets"))[:-5]: json.loads(p.read_bytes()) for p in lock.glob("assets/**/*.json")}}
+    unbound = [r["id"] for r in json.loads(asked)["requests"] if r["kind"] == "speech" and not (r["id"] in held and here(held[r["id"]]["blob"]))]
+    status, report = 4 if unbound else 0, {{"unbound": unbound, "requests": {{"lock_dir": str(lock), "complete": True}}}}
+    if script.with_name(name + ".broken").exists():
+        status, report = 1, {{"diagnostic": {{"code": "TYPESET_INVALID"}}}}
+    elif not all(here(e["blob"]) for e in held.values() if e["kind"] != "speech"):
+        status, report["diagnostic"] = 1, {{"code": "LOCK_BLOB_MISSING"}}
+    if status == 0:
+        (out / "s.pldn").write_bytes(b"")
+        report["jobs"] = [{{"job": "build", "ok": True, "package": str(out / "s.pldn")}}]
+    (out / "requests.json").write_bytes(asked)
+    (out / "report.json").write_text(json.dumps(report))
+    return status
+if "--scene" in sys.argv:
+    sys.exit(one(sys.argv[sys.argv.index("--scene") + 1], out))
+names = [p.name.split(".")[1] for p in sorted(script.parent.glob("lesson.*.json"))]
+found = [one(n, out / n) for n in names]
+(out / "report.json").write_text(json.dumps({{"shots": [{{"script": script.name, "scene": n, "report": n + "/report.json", "status": s}} for n, s in zip(names, found)]}}))
+sys.exit(1 if 1 in found else max(found))
+"""
+
+
+def _film(env, *lines):
+    """A film of two scenes, each with a picture of one name and ``lines``, and the command that runs it."""
+    d = env.checkout("film")[0].parent
+    (d / "lesson.py").write_text("")
+    for n in ("intro", "outro"):
+        (d / f"lesson.{n}.json").write_bytes(dump_bytes(manifest(*lines, image("sky", model="recoverable/image", prompt=n), scene=f"lesson.{n}")))
+    python = env.root / "python3-of-films"
+    python.write_text(FILM.format(python=sys.executable))
+    python.chmod(python.stat().st_mode | stat.S_IXUSR)
+    return d, lambda **more: env.cli("run", "lesson.py", "--python", python, "--palladion", "/bin/false", cwd=d, **more)
+
+
+def test_the_choices_of_two_scenes_are_two_though_their_pictures_are_one(tmp_path):
+    env = Env(tmp_path)
+    d, run = _film(env)
+    assert json.loads(run().stdout)["ok"]
+    with sqlite3.connect(env.home / "ledger.sqlite3") as db:  # two takes of a model may be the same to the byte
+        db.execute("UPDATE attempts SET blob = (SELECT min(blob) FROM attempts WHERE asset = 'sky') WHERE asset = 'sky'")
+    said = [line for line in run().stderr.splitlines() if " approve sky " in line]
+    assert len(said) == 2 and {line.split()[-1] for line in said} == {"lesson.intro.lock", "lesson.outro.lock"}
+    for line in said:
+        assert outcomes(env.cli(*shlex.split(line)[1:], cwd=d))["sky"]["outcome"] == "locked"
+
+
+def test_a_film_in_a_fresh_clone_fetches_what_its_scenes_lock_and_buys_nothing(tmp_path):
+    first = Env(tmp_path / "first")
+    d, run = _film(first, speech())
+    run()
+    for r in first.rows():
+        if r["asset"] == "sky":
+            assert outcomes(first.cli("approve", "--lock-dir", d / f"{r['scene']}.lock", "sky", r["blob"]))["sky"]["outcome"] == "locked"
+    assert json.loads(run().stdout)["ok"]
+
+    clone = Env(tmp_path / "clone", remote=first.remote)
+    d2, run = _film(clone, speech())
+    for lock in d.glob("*.lock"):
+        shutil.copytree(lock, d2 / lock.name)
+    new = manifest(speech(), speech("narr/new", "Not said yet."), image("sky", model="recoverable/image", prompt="intro"), scene="lesson.intro")
+    (d2 / "lesson.intro.json").write_bytes(dump_bytes(new))
+    (d2 / "outro.broken").write_text("")
+    p = run()
+    assert p.returncode == 1 and clone.calls() == [], p.stderr  # a scene that doesn't build for another reason: none is paid for
+    (d2 / "outro.broken").unlink()
+    p = run()
+    log = json.loads(p.stdout)
+    assert p.returncode == 0 and list(log["scenes"]) == ["intro", "outro"] and log["ok"], p.stdout + p.stderr
+    assert [c["kind"] for c in clone.calls()] == ["speech"]  # the new line alone
+    for lock in d2.glob("*.lock"):
+        for e in read_lock(lock).assets.values():
+            assert all((clone.home / "blobs/sha256" / b[7:9] / b[7:]).exists() for b in named_blobs(e))
+
+
+def test_what_another_project_left_open_is_told_as_its_own(tmp_path):
+    env = Env(tmp_path)
+    d, run = _film(env)
+    m, lock = env.checkout("elsewhere", manifest(image("moon", model="recoverable/image"), project="other"))
+    (m.parent / "palladion.json").write_text('{"format": "palladion.project/1", "project": "other"}')
+    env.materialize(m, lock, mock_faults="fetch_error")
+    p = run(mock_faults="fetch_error")
+    said = [line for line in p.stderr.splitlines() if "moon" in line]
+    assert len(said) > 2 and all(line.startswith("other/riemann: moon, take 1: error") for line in said)  # in the film's walk and each scene's
+    for scene in json.loads(p.stdout)["scenes"].values():
+        assert {o["of"] for o in scene["steps"][0]["outcomes"] if o["asset"] == "moon"} == {"other/riemann"}
+    p = run()
+    first, *_, takes = (line for line in p.stderr.splitlines() if "moon" in line)
+    assert takes.startswith("  palladion-materializer approve moon ") and takes.endswith("/elsewhere/riemann.lock")
+    assert first.startswith("other/riemann: moon, take 1 is there; to choose while the rest goes on: palladion-materializer candidates --project other --look ")
 
 
 def test_a_long_wait_is_told_again_and_a_line_that_moves_not_at_every_poll(tmp_path, monkeypatch):

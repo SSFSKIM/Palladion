@@ -36,6 +36,14 @@ def test_the_registry_file_and_the_package_name_the_same_codes():
         assert entry["summary"].strip() and entry["fix"].strip(), code
 
 
+def test_a_missing_blob_is_mended_by_the_configuration_that_is_read(monkeypatch, tmp_path):
+    from palladion_materializer.config import load_config
+
+    fix = _load(REGISTRY / "c6.toml")["LOCK_BLOB_MISSING"]["fix"]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert "$PALLADION_HOME/config.json" in fix and f"~/{load_config(env={}).home.relative_to(tmp_path)}/config.json" in fix
+
+
 def test_no_other_registry_file_defines_a_package_code():
     for path in sorted(REGISTRY.glob("*.toml")):
         if path.name != "c6.toml":

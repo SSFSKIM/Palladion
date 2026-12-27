@@ -23,7 +23,7 @@ The loop stops, naming the ids, when a build reports unbound a request this run'
 step found or made locked (the script reads another lock directory or blob store than the
 materializer writes), and with nothing spent on any other failing status. One of those it
 mends itself: where a blob that a lock names isn't here (a fresh clone), it fetches what the
-scene shows from the remote and builds again. After the
+scene, or each scene of a film, shows from the remote and builds again. After the
 successful build, 7 and 8: conditioning frames are rendered from its package through the
 frame-source port and image and video requests are materialized.
 """
@@ -193,7 +193,7 @@ class RunLog:
                 out.append(f"restore: {', '.join(s['ids'])}, from the store that the project shares; nothing was spent")
             elif k in ("speech", "generation", "resume"):
                 for o in s["outcomes"]:
-                    out.append(f"{k}: {o['asset']} {o['outcome']}" + (f" {o['code']}" if o.get("code") else "")
+                    out.append(f"{k}: " + (f"{o['of']} " if o.get("of") else "") + f"{o['asset']} {o['outcome']}" + (f" {o['code']}" if o.get("code") else "")
                                + (f" ({o['message']})" if o.get("message") else ""))
                 if not s["outcomes"]:
                     out.append(f"{k}: nothing to do")
@@ -234,6 +234,8 @@ def run(
     bound_here: dict[str, Outcome] = {}  # ids this run's speech steps found or made bound
     blockers: list[str] = []  # the ids the last build reported unbound, which this run then bound
     _resumed(log, materializer)
+    for d in _locks_read(lock_dir):
+        materializer.restore_letters(d)
     while True:
         lock_before = bindings(lock_dir)  # what this build's package can show
         n, began = len(log.builds) + 1, time.monotonic()
@@ -254,11 +256,14 @@ def run(
         log.step("build", n=len(log.builds) + 1, status=b.status, complete=b.complete, speech=sorted(current),
                  unbound=b.unbound, **({"output": b.output} if b.status not in (EXIT_OK, EXIT_UNBOUND) else {}))
         if b.status not in (EXIT_OK, EXIT_UNBOUND):
-            if b.code == LOCK_BLOB_MISSING:  # a fresh clone: what the locks name is in the remote, and was paid for
-                got = materializer.restore(lock_dir) + (materializer.restore(shared.lock_dir, shared.uses) if shared is not None else [])
-                if got:
-                    log.step("restore", ids=sorted(got))
-                    continue
+            try:
+                got = _restored(b, materializer, lock_dir)
+            except MaterializerError as e:
+                log.code = e.code
+                return log.stop(f"{e.code}: {e.message}", list(e.ids))
+            if got:
+                log.step("restore", ids=got)
+                continue
             return log.stop(f"build {len(log.builds)} exited with status {b.status}; nothing was spent on it")
         if b.status == EXIT_UNBOUND and b.manifest is None:
             return log.stop(f"build {len(log.builds)} reported unbound speech but wrote no requests.json")
@@ -329,6 +334,26 @@ def run(
         if waiting:
             return log.stop("generation is not done", [o.asset for o in waiting], waiting)
     return _closed(log, materializer, [lock.path, *([shared.lock_dir] if shared is not None else [])])
+
+
+def _locks_read(lock_dir: str | os.PathLike[str]) -> list[Path]:
+    """The lock directories that a scene's build reads: its own, and that of the project's assets."""
+    try:
+        own = assets_script(project_of_directory(Path(os.path.realpath(lock_dir)).parent).root)
+    except MaterializerError:  # the build says it, where it needs a project
+        own = None
+    return [Path(lock_dir), *([lock_dir_for(own)] if own is not None else [])]
+
+
+def _restored(b: Build, materializer: Materializer, lock_dir: str | os.PathLike[str]) -> list[str]:
+    """Fetches what a build failed for want of, or each scene of a film: in a fresh clone what the locks name is in the remote, and was paid
+    for. The names of what is here now and was not; none where it failed for something else."""
+    got: set[str] = set()
+    for lock, its in ((Path(lock_dir), b), *b.scenes):
+        if its.code == LOCK_BLOB_MISSING:
+            shared = _Shared.of(its, materializer, lock)
+            got.update(materializer.restore(lock), materializer.restore(shared.lock_dir, shared.uses) if shared is not None else ())
+    return sorted(got)
 
 
 def _resumed(log: RunLog, materializer: Materializer) -> None:

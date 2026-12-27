@@ -46,12 +46,12 @@ DEFAULT: Mapping[str, RecipeSpec] = MappingProxyType({
     #   layout "new"    a new layout with all pictures painted anew; "own" keeps the file's, which smears when thinned much;
     #   relief true     paints what the triangles lose into the normal map;
     #   crease "50"     degrees from which an edge is a hard one.
-    "thing": RecipeSpec(3, "solid", {"mesh": ("solid", 1, 1)}, _THING),
+    "thing": RecipeSpec(4, "solid", {"mesh": ("solid", 1, 1)}, _THING),
     # Fits a mesh on bones as ``thing`` does, and has it act: its bones named by where they are, a card with it.
     # ``body``: "person", or a creature's kind of body (``bodies.BODIES``). The rest is ``thing``'s,
     # but that ``faced`` goes by its bones, and by the mesh only where they can't say. ``wings`` 2: it has a pair that opens, which are
     # laid out and hung on five bones each (``recipes.wings``).
-    "figure": RecipeSpec(3, "solid", {"mesh": ("solid", 1, 1)}, {**_THING, "body": "string", "wings": "integer"}),
+    "figure": RecipeSpec(4, "solid", {"mesh": ("solid", 1, 1)}, {**_THING, "body": "string", "wings": "integer"}),
     # A person from the mesh of the whole figure and, for a face that holds near, that of the head with the shoulders (``near``): a face that
     # acts laid on the generated one, eyes, a mouth inside, hands, bones; the two joined at the neck, thinned and fitted. The pictures say the colours.
     #   turned "0"      degrees about up that the file stands turned.
