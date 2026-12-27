@@ -62,7 +62,7 @@ BYTES = {
     ("side", False): (83640, "ca0acbca718e39d381624f6ff0fde8d7"), ("side", True): (88120, "70ef88e35d325df10f614760e16c476b"),
     ("hair", False): (163832, "fbc335e0664d859a77c20663725f4fe1"), ("hair", True): (169592, "a1528bf5699d973c72852040f9f1edd0"),
     ("coat", False): (159160, "638a118242bda20b2b03769cbe96ade1"), ("coat", True): (163576, "5d2c190a73be2965f34b9e9a2bcbaeed"),
-    ("alight", False): (2040684, "50354825d2be8a73f9d0b61bdd585cf7"), ("alight", True): (2045484, "eb025369a4ed9335fdfe1253d20c44dd"),
+    ("alight", False): (2040812, "50354825d2be8a73f9d0b61bdd585cf7"), ("alight", True): (2045676, "eb025369a4ed9335fdfe1253d20c44dd"),
     ("behind", False): (11128, "2887a496466da2a20ce13054ac2f4865"), ("behind", True): (12536, "4473a7f1bdf867611bd3d340e11e4cab")}
 
 
