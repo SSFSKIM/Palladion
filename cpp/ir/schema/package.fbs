@@ -1796,7 +1796,7 @@ table StiffSolver {
 /// Two that hold together at some places: at one they turn against each other any way, by two they are a hinge, by several, spread over a break,
 /// they are glued. What breaks it breaks all of it, once and for all.
 table StiffJoint {
-  a:uint (id: 0);                 // StiffThing.within of one that has a row of its own
+  a:uint (id: 0);                 // StiffThing.within of one of its things; of copies `a_row` says which
   b:uint = 4294967295 (id: 1);    // another's, or a node that a BakeBody names or that holds one; 0xFFFFFFFF: the run's own space
   places:ResourceRef (id: 2);     // ColumnData, singles: six for each place, where it is in a's own space and in b's, when the run begins
   slack:double (id: 3);           // metres by which the places may part before they are held: a rope's length
@@ -1806,6 +1806,8 @@ table StiffJoint {
   way:Vec3 (id: 7);               // in a's own space, from b to a: pressed together it bears more than pulled apart; absent: no matter which way
   slows:double (id: 8);           // how much of the spin that they have against each other is lost, a second
   meets:bool (id: 9);             // whether the two touch each other all the same
+  a_row:uint = 4294967295 (id: 10);  // of copies, the row of the one that it holds; 0xFFFFFFFF where a thing has its row to itself
+  b_row:uint = 4294967295 (id: 11);
 }
 
 /// One thing, or many that look alike. It weighs `mass`, or as much as what it is made of.

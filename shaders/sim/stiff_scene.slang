@@ -60,7 +60,11 @@ float told(Shape s, float3 x, out float3 way, out bool fine) {
 float3 unit(float3 a) { const float l = dot(a, a); return l > 1e-30 ? a / sqrt(l) : float3(0, 0, 1); }
 /// How far a place is from a shape's skin, metres, below 0 inside, and which way leads away from it.
 float farFrom(Shape s, float3 x, out float3 way) {
-    if (s.kind == 0) { way = unit(x); return length(x) - s.size.x; }
+    if (s.kind == 0 || s.kind == 4) {  // a ball; a rod: one that is drawn along z
+        if (s.kind == 4) x.z -= clamp(x.z, -s.size.y, s.size.y);
+        way = dot(x, x) > 1e-30 ? unit(x) : float3(1, 0, 0);
+        return length(x) - s.size.x;
+    }
     if (s.kind != 3) {  // a can, a box
         const float across = length(x.xy);
         const float3 side = float3(x.x < 0 ? -1 : 1, x.y < 0 ? -1 : 1, x.z < 0 ? -1 : 1);

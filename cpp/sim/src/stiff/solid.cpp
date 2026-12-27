@@ -106,6 +106,22 @@ Solid can(double R, double h) {
   return s;
 }
 
+/// A ball that is drawn along z.
+Solid rod(double R, double h) {
+  Solid s;
+  s.kind = StiffShape::Kind::Rod, s.size = {float(R), float(h), 0};
+  s.soft = float(kSoft * 2 * std::max(R, .5 * (R + h)));
+  line(s.parts, {0, 0, -h}, {0, 0, h}, R, std::max(kApart * 2 * (h + R), 2 * R));
+  for (const double z : {-h, h}) s.parts.push_back(ball({0, 0, z}, R, 1));  // lying flat it stands on both ends, and a line touches at one place alone
+  share(s.parts, 0);
+  const double side = 2 * kPi * R * R * h, ends = 4 / 3. * kPi * R * R * R;
+  s.volume = side + ends;
+  const double across = side * (R * R / 4 + h * h / 3) + ends * (.4 * R * R + h * h + .75 * R * h);
+  s.inertia = {across, across, side * R * R / 2 + ends * .4 * R * R};
+  s.low = f3({-R, -R, -h - R}), s.high = f3({R, R, h + R}), s.reach = float(h + R);
+  return s;
+}
+
 // ---- A mesh ----------------------------------------------------------------------------------------------------------
 
 /// Its volume, its middle and how it resists turning, by the pyramids from 0 to each face. False: it has no inside.
@@ -494,6 +510,7 @@ Solid solid_of(const StiffShape& shape, bool turned_over, bool weight) {
   switch (shape.kind) {
     case StiffShape::Kind::Ball: s = round_ball(real(shape.size[0])); break;
     case StiffShape::Kind::Can: s = can(real(shape.size[0]), real(shape.size[1])); break;
+    case StiffShape::Kind::Rod: s = rod(real(shape.size[0]), real(shape.size[1])); break;
     case StiffShape::Kind::Box: s = box({real(shape.size[0]), real(shape.size[1]), real(shape.size[2])}); break;
     case StiffShape::Kind::Mesh: {
       if (!shape.open) return mesh(shape, shape.cells ? shape.cells : 64, weight);

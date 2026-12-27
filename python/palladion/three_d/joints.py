@@ -54,6 +54,9 @@ class Tether:
 
 
 def _joint(a: Mobject, b: Mobject | None, at: np.ndarray, to: np.ndarray, *, bears: float | None, **kw) -> bakes.Joint:
+    if hasattr(b, "_rod_at"):  # a rope: by the rod that is nearest to there
+        node, row, _ = b._rod_at(to.mean(0))
+        return bakes.Joint(a.node, node, np.hstack([_own(a.node, at), np.array([b._in_rod(row, p) for p in to])]), b_row=row, bears=0. if bears is None else max(bears * 9.81, 1e-9), **kw)
     return bakes.Joint(a.node, None if b is None else b.node, np.hstack([_own(a.node, at), _own(a.node.parent if b is None else b.node, to)]), bears=0. if bears is None else max(bears * 9.81, 1e-9), **kw)
 
 

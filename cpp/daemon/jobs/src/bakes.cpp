@@ -762,13 +762,14 @@ sim::ClothBody solid(const sim::Stiff& run, std::uint32_t body) {
     out.faces = {{0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4}, {2, 6, 7}, {2, 7, 3}, {0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}};
   } else if (s.kind != Kind::Mesh) {
     constexpr std::uint32_t kRound = 24;
-    const std::uint32_t rings = s.kind == Kind::Ball ? 11 : 2;
+    const bool round_ends = s.kind != Kind::Can;  // a ball, or a rod, whose halves lie y to both sides
+    const std::uint32_t rings = round_ends ? 12 : 2;
     for (std::uint32_t r = 0; r < rings; ++r)
       for (std::uint32_t k = 0; k < kRound; ++k) {
-        const double up = s.kind == Kind::Ball ? 3.14159265358979 * (r + 1) / (rings + 1) : 0, round = 6.28318530717959 * k / kRound, wide = s.kind == Kind::Ball ? x * std::sin(up) : x;
-        out.points.push_back({float(wide * std::cos(round)), float(wide * std::sin(round)), s.kind == Kind::Ball ? float(-x * std::cos(up)) : r ? y : -y});
+        const double up = 3.14159265358979 * (r + 1) / (rings + 1), round = 6.28318530717959 * k / kRound, wide = round_ends ? x * std::sin(up) : x, side = 2 * r < rings ? -y : y;
+        out.points.push_back({float(wide * std::cos(round)), float(wide * std::sin(round)), float(side - (round_ends ? x * std::cos(up) : 0))});
       }
-    const float end = s.kind == Kind::Ball ? x : y;
+    const float end = round_ends ? x + y : y;
     out.points.push_back({0, 0, -end}), out.points.push_back({0, 0, end});
     for (std::uint32_t k = 0; k < kRound; ++k) {
       const std::uint32_t l = (k + 1) % kRound, top = kRound * (rings - 1);
@@ -1491,6 +1492,9 @@ void told_by_numbers(sim::StiffShape& s) {
   if (s.points.size() >= 40 && std::abs(half[0] - half[2]) < .01f * size && volume > .96 * 4.18879 * std::pow(size, 3) && all([&](const auto& p) { return std::abs(std::hypot(p[0], p[1], p[2]) - size) < .002f * size; }))
     return is(Kind::Ball, {size, 0, 0});
   const float r = std::max(half[0], half[1]);
+  if (const float straight = half[2] - r; s.points.size() >= 40 && straight > .01f * size && volume > .96 * 3.14159 * r * r * (2 * straight + 4 / 3. * r) &&
+                                          all([&](const auto& p) { return std::abs(std::hypot(p[0], p[1], std::max(std::abs(p[2]) - straight, 0.f)) - r) < .002f * size; }))
+    return is(Kind::Rod, {r, straight, 0});
   if (s.points.size() >= 32 && volume > .97 * 6.28318 * r * r * half[2] && all([&](const auto& p) { return std::hypot(p[0], p[1]) < 1.002f * r && (off(p[2], half[2]) < near || std::abs(std::hypot(p[0], p[1]) - r) < .002f * r); }) &&
       outside([&](const auto& p) { return (std::abs(std::hypot(p[0], p[1]) - r) < .002f * r ? 1u : 0) | (std::abs(p[2] - half[2]) < near ? 2u : 0) | (std::abs(p[2] + half[2]) < near ? 4u : 0); }))
     return is(Kind::Can, {r, half[2], 0});
@@ -1564,6 +1568,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
     if (const S::StiffJoint& q = *solver.joints()->Get(k); q.knock() > 0) glued.insert({q.a(), q.b()});
   std::map<std::uint32_t, double> weighs;  // of a shape, how much there is of it
   std::vector<Mat4> own;                   // of each thing, what takes its own space to its body's
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<std::uint32_t, std::uint32_t>> among;  // of a thing, and of copies the row, which body it is and which thing of the solver's
   for (std::uint32_t k = 0; k < solver.things()->size(); ++k) {
     const S::StiffThing& t = *solver.things()->Get(k);
     const std::string name = called(u.comp, t.within());
@@ -1650,7 +1655,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
         l.at.at = plus(l.at.at, turned(l.at.turn, l.middle));
         one.start = stiff(l.at);
       }
-      told.body[t.to()][t.rows()->Get(j)] = body;
+      told.body[t.to()][t.rows()->Get(j)] = body, among[{t.within(), starts ? t.rows()->Get(j) : kNone}] = {body, k};
       for (const std::uint32_t look : *t.of()) out.of[look].push_back(body);
       if (!starts) out.thing[t.within()] = body;
       else out.copies.insert(t.within());
@@ -1820,7 +1825,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
     const sim::StiffShape& s = run.shapes[run.bodies[i].shape];
     std::array<double, 3> wide{2. * s.size[0], 2. * s.size[1], 2. * s.size[2]};
     if (s.kind == sim::StiffShape::Kind::Ball) wide = {wide[0], wide[0], wide[0]};
-    if (s.kind == sim::StiffShape::Kind::Can) wide = {wide[0], wide[0], wide[1]};
+    if (s.kind == sim::StiffShape::Kind::Can || s.kind == sim::StiffShape::Kind::Rod) wide = {wide[0], wide[0], wide[1]};
     if (s.kind == sim::StiffShape::Kind::Mesh)
       for (std::size_t a = 0; a < 3; ++a) {
         const auto [low, high] = std::ranges::minmax(s.points, {}, [&](const auto& p) { return p[a]; });
@@ -1957,24 +1962,22 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
   std::vector<sim::StiffGlue> glue;
   for (std::uint32_t k = 0; solver.joints() && k < solver.joints()->size(); ++k) {
     const S::StiffJoint& q = *solver.joints()->Get(k);
-    const auto lead_of = [&](std::uint32_t node) { return std::ranges::find(leads, node, &Lead::within); };
-    const auto a = lead_of(q.a());
-    if (a == leads.end()) refuse("holds " + called(u.comp, q.a()) + " to something, which is none of its things");
+    const auto a = among.find({q.a(), q.a_row()}), b_at = among.find({q.b(), q.b_row()});
+    if (a == among.end()) refuse("holds " + called(u.comp, q.a()) + " to something, which is none of its things");
     const std::uint32_t many_places = q.places() ? resource<S::ColumnData>(u.container, q.places())->singles()->size() / 6 : 0;
     const auto places = singles(u.container, q.places(), 6 * std::size_t(many_places), "where its things hold together");
     sim::StiffJoint j;
-    j.a = a->body, j.slack = float(q.slack() * told.unit), j.most = float(q.bears()), j.slows = float(q.slows()), j.meets = q.meets();
+    j.a = a->second.first, j.slack = float(q.slack() * told.unit), j.most = float(q.bears()), j.slows = float(q.slows()), j.meets = q.meets();
     const auto at = [](const Mat4& m, const V3& p) { return V3{m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]}; };
-    if (q.way()) j.way = three(less(at(own[a->thing], {q.way()->x(), q.way()->y(), q.way()->z()}), at(own[a->thing], {})), 1e-9);
-    const auto b_at = lead_of(q.b());
+    if (q.way()) j.way = three(less(at(own[a->second.second], {q.way()->x(), q.way()->y(), q.way()->z()}), at(own[a->second.second], {})), 1e-9);
     for (std::uint32_t i = 0; i < many_places; ++i) {
       const V3 pa{places[6 * i], places[6 * i + 1], places[6 * i + 2]}, pb{places[6 * i + 3], places[6 * i + 4], places[6 * i + 5]};
       sim::StiffTie t;
-      t.a = three(at(own[a->thing], pa), 1e-9);
+      t.a = three(at(own[a->second.second], pa), 1e-9);
       if (q.b() == kNone) {
         t.b = three(times(pb, told.unit), 1e-9);
-      } else if (b_at != leads.end()) {
-        j.b = b_at->body, t.b = three(at(own[b_at->thing], pb), 1e-9);
+      } else if (b_at != among.end()) {
+        j.b = b_at->second.first, t.b = three(at(own[b_at->second.second], pb), 1e-9);
       } else {  // of what it touches: the body that is nearest to there
         const V3 p = at(times(into, in_metres(begins.nodes[q.b()].world)), pb);
         const auto its_own = [&](const sim::StiffBody& o) {
@@ -1994,6 +1997,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
           double far = 1e300;
           for (const auto& v : s.points) far = std::min(far, length(less(x, {v[0], v[1], v[2]})));
           if (s.kind == sim::StiffShape::Kind::Ball) far = std::max(length(x) - s.size[0], 0.);
+          if (s.kind == sim::StiffShape::Kind::Rod) far = std::max(std::hypot(x[0], x[1], std::max(std::abs(x[2]) - s.size[1], 0.)) - s.size[0], 0.);
           if (s.kind == sim::StiffShape::Kind::Can) far = std::hypot(std::max(std::hypot(x[0], x[1]) - s.size[0], 0.), std::max(std::abs(x[2]) - s.size[1], 0.));
           if (s.kind == sim::StiffShape::Kind::Box) far = length({std::max(std::abs(x[0]) - s.size[0], 0.), std::max(std::abs(x[1]) - s.size[1], 0.), std::max(std::abs(x[2]) - s.size[2], 0.)});
           if (far < best) best = far, j.b = std::uint32_t(o);

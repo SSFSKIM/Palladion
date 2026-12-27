@@ -950,9 +950,21 @@ TEST(Loose, WhatHoldsTogetherIsPartOfTheRun) {
     change(f);
     return refused(f);
   };
-  EXPECT_NE(says(joint([](Blocks& f) { return std::array{f.floor, f.blocks[0]}; }, {0, 0, 0, 0, 0, 0})).find("none of its things that have a row of their own"), std::string::npos);
+  EXPECT_NE(says(joint([](Blocks& f) { return std::array{f.floor, f.blocks[0]}; }, {0, 0, 0, 0, 0, 0})).find("which is none of its things"), std::string::npos);
   EXPECT_NE(says(joint([](Blocks& f) { return std::array{f.blocks[0], f.pin}; }, {0, 0, 0, 0, 0, 0})).find("nothing that they touch"), std::string::npos);
   EXPECT_NE(says(joint(space, {0, 0, 0, 0, 0, 0}, -1)).find("less than nothing"), std::string::npos);
+  // Of copies one, by its row.
+  const auto copy = [&](std::uint32_t row) {
+    return [&, row](Blocks& f) {
+      const std::uint32_t copies = f.more({1, 2}, 1).first;
+      joint([&](Blocks&) { return std::array{copies, copies}; }, {0, 0, .5f, 0, 0, -.5f})(f);
+      f.run().solver.AsStiffSolver()->joints[0]->a_row = 0, f.run().solver.AsStiffSolver()->joints[0]->b_row = row;
+    };
+  };
+  EXPECT_EQ(says(copy(1)), "");
+  EXPECT_EQ(shared(stiff_names(copy(1)), stiff_names([](Blocks& f) { f.more({1, 2}, 1); })), 0u);
+  EXPECT_NE(says(copy(9)).find("copy 9"), std::string::npos);
+  EXPECT_NE(says(copy(0)).find("holds"), std::string::npos);
 }
 
 TEST(Loose, ItGoesInTheTimeOfTheLayerThatItLiesIn) {

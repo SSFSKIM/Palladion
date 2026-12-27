@@ -168,6 +168,8 @@ class Joint:
     way: tuple[float, float, float] | None = None
     slows: float = 0.
     meets: bool = False
+    a_row: int | None = None  # of copies, which
+    b_row: int | None = None
 
 
 @dataclass(eq=False)
@@ -626,6 +628,10 @@ def _joint(emitter, n: Bake, q: Joint) -> int:
         fb.StiffJointAddWay(b, fb.CreateVec3(b, *q.way))
     if q.meets:
         fb.StiffJointAddMeets(b, True)
+    if q.a_row is not None:
+        fb.StiffJointAddARow(b, q.a_row)
+    if q.b_row is not None:
+        fb.StiffJointAddBRow(b, q.b_row)
     return fb.StiffJointEnd(b)
 
 

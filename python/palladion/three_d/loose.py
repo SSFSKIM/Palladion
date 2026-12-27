@@ -21,6 +21,7 @@ from palladion.mobject.values import is_expr
 from .cloth import Cloth, _nodes
 from .copies import Copies, _One
 from .joints import Hinge, Tether
+from .rope import Rope
 from .shards import Shard, Shards
 from .solids import _refuse
 
@@ -84,6 +85,8 @@ class Loose(Group):
 
     `P.Shards` hold together until something hits them too hard, and then break: `P.Loose(P.Shards(vase, 60), touches=floor, kind="porcelain")`.
 
+    A `P.Rope` is one of the things too, and pulls what it is tied to: `P.Loose(rope, bucket, touches=beam)`.
+
     `P.Copies` are loose one by one: a heap of thousands is `P.Loose(P.Copies(P.Sphere(radius=.01), P.Rows(place=places)), touches=bowl)`. Columns of
     their rows named `velocity`, `spin` and `mass` say each one's own, `size` how large it is, and `kind={coin: "gold"}` may name what is copied.
 
@@ -92,19 +95,20 @@ class Loose(Group):
     def __init__(self, *things, touches=None, held=None, together=None, kind="wood", mass=None, bounce=None, friction=None, velocity=None, spin=None, joints=None):
         bakes.made = True
         whole = _groups(together)
+        ropes = _ropes(things)
         members = _members(things, whole)
         if not members:
             _refuse("P.Loose(things): solids, meshes and models, one, a list or a group of them")
         made = {id(g): _made_whole(g) for g in whole}
         named = {id(m): made.get(id(m), m) for m in members}  # a dict may name a thing by the group that it was
         members = [named[id(m)] for m in members]
-        super().__init__(*members)
+        super().__init__(*members, *(r.submobjects[1] for r in ropes))
         around = _nodes(touches) or []
         if not all(isinstance(t, Node) for t in around):
             _refuse(f"P.Loose(touches={touches!r}): solids and meshes of the scene, one or a list")
         for m in members:  # and one that is copied, by the group that it was
             named.update({id(c.submobjects[0]): c for c in m.submobjects if isinstance(c, _One)} if isinstance(m, Copies) else {})
-        stuffs, by_kind = {}, {}
+        stuffs, by_kind = {id(r.rods.node): r.stuff for r in ropes}, {}
         if isinstance(kind, dict):
             for thing, stuff in kind.items():
                 for t in [thing] if id(thing) in named else _members([thing], whole):
@@ -154,11 +158,23 @@ class Loose(Group):
                 m.node.loose = bakes.Thing(self._run, *other((density, grips, springs, rolls)), copied=_copied(m, other((density, grips, springs, rolls)), looks, goes, of("mass", m, _weight)))
                 continue
             m.node.loose = bakes.Thing(self._run, density, grips if said is None else said, springs if back is None else back, rolls, of("mass", m, _weight), goes, _middle(m))
+        for r in ropes:
+            r._follow()
+            self._run.joints += r._joints(lambda m: m if isinstance(m, Rope) and any(m is q for q in ropes) else self._named(m, named, made, members, around))
         self._run.joints += _glued(things, members, {id(m): HOLDS[by_kind.get(id(m), kind)] for m in members if isinstance(m, Shard)})
         for q in joints if isinstance(joints, (list, tuple)) else () if joints is None else (joints,):
             if not isinstance(q, (Hinge, Tether)):
                 _refuse(f"P.Loose(joints={q!r}): a P.Hinge or a P.Tether, or a list of these")
-            a, b = (None if m is None else named.get(id(m), made.get(id(m), m)) for m in q.things)
+            a, b = (m if m is None or isinstance(m, Rope) else named.get(id(m), made.get(id(m), m)) for m in q.things)
+            if odd := [m for m in (a, b) if isinstance(m, Rope) and not any(m is r for r in ropes)]:
+                _refuse(f"P.Loose(joints=...): {odd[0]!r} is none of its things")
+            if isinstance(a, Rope):
+                _refuse(f"P.{type(q).__name__}({a!r}, ...): name what holds on to the rope first, P.{type(q).__name__}(lantern, rope)")
+            if isinstance(b, Rope):
+                if not any(a is m for m in members):
+                    _refuse(f"P.Loose(joints=...): what holds on to {b!r} is none of its things: give the rope that thing as one of its ties")
+                self._run.joints.append(q._joint(a, b))
+                continue
             if not any(a is m for m in members):
                 if b is None or not any(b is m for m in members):
                     _refuse(f"P.Loose(joints=...): neither {a!r} nor {b!r} is one of its things")
@@ -177,6 +193,15 @@ class Loose(Group):
                 m.node.loose.pin = hold.node
         if later and (now := [m for m in members if not any(m is k for k in keep)]):
             self.release(*now)
+
+    def _named(self, m, named: dict, made: dict, members: list, around: list):
+        """What a rope is tied to."""
+        t = named.get(id(m), made.get(id(m), m))
+        if isinstance(t, Copies):
+            raise NotImplementedError(f"P.Rope(ties=...): {t!r}: of copies none is held by itself yet; make that one a thing of its own")
+        if isinstance(t, Rope) or t.node is None or not (any(t is k for k in members) or any(t.node is n or _under(t.node, n) or _under(n, t.node) for n in around)):
+            _refuse(f"P.Rope(ties=...): {t!r} is none of the things of its P.Loose and none of what they touch. Name it among the things or in touches=")
+        return t
 
     def release(self, *things) -> Loose:
         """Lets go, from this line of the story on, of these or of all that is held. What was being moved goes on as fast."""
@@ -204,12 +229,27 @@ def _groups(together) -> list:
     return groups
 
 
+def _ropes(things) -> list:
+    out, stack = [], list(things)
+    while stack:
+        t = stack.pop(0)
+        if isinstance(t, Rope):
+            out.append(t)
+        elif isinstance(t, (list, tuple)):
+            stack += t
+        elif isinstance(t, Mobject) and t.node is None:
+            stack += t.submobjects
+    return out
+
+
 def _members(things, whole: list) -> list:
-    """Each thing by itself: a group is its members, unless it holds together."""
+    """Each thing by itself: a group is its members, unless it holds together, and a rope its rods."""
     out = []
     for t in things if isinstance(things, (list, tuple)) else [things]:
-        if isinstance(t, (list, tuple)) or isinstance(t, Mobject) and t.node is None and not any(t is g for g in whole):
+        if isinstance(t, (list, tuple)) or isinstance(t, Mobject) and t.node is None and not isinstance(t, Rope) and not any(t is g for g in whole):
             out += _members(list(t) if isinstance(t, (list, tuple)) else t.submobjects, whole)
+        elif isinstance(t, Rope):
+            out.append(t.rods)
         elif isinstance(t, Mobject):
             out.append(t)
         else:

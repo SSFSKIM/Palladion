@@ -198,8 +198,14 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       for (std::uint32_t k = 0; stiff->joints() && k < stiff->joints()->size(); ++k) {
         const S::StiffJoint& q = *stiff->joints()->Get(k);
         const std::string which = "joint " + std::to_string(k) + " ";
-        if (!stiff->things() || std::ranges::none_of(*stiff->things(), [&](const S::StiffThing* t) { return t->within() == q.a() && t->lead() != kNone; })) wrong(which + "holds " + called(q.a()) + ", which is none of its things that have a row of their own");
-        if (q.b() != kNone && (q.b() >= count || q.b() == q.a())) wrong(which + "holds " + called(q.a()) + " to " + called(q.b()));
+        const auto has = [&](std::uint32_t within, std::uint32_t row) {
+          return stiff->things() && std::ranges::any_of(*stiff->things(), [&](const S::StiffThing* t) {
+                   return t->within() == within && (t->lead() != kNone ? row == kNone : row != kNone && t->rows() && std::find(t->rows()->begin(), t->rows()->end(), row) != t->rows()->end());
+                 });
+        };
+        if (!has(q.a(), q.a_row())) wrong(which + "holds " + called(q.a()) + (q.a_row() == kNone ? "" : ", copy " + std::to_string(q.a_row())) + ", which is none of its things");
+        if (q.b_row() != kNone && !has(q.b(), q.b_row())) wrong(which + "holds something to copy " + std::to_string(q.b_row()) + " of " + called(q.b()) + ", which is none of its things");
+        if (q.b() != kNone && (q.b() >= count || (q.b() == q.a() && q.b_row() == q.a_row()))) wrong(which + "holds " + called(q.a()) + " to " + called(q.b()));
         if (!q.places()) wrong(which + "holds at no place");
         if (!not_below(q.slack()) || !not_below(q.bears()) || !not_below(q.knock()) || !not_below(q.slows()) || !not_below(q.area()) || (q.knock() > 0 && !(q.area() > 0))) wrong(which + "has a slack, a strength, an area or a loss that is less than nothing");
       }

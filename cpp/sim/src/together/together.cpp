@@ -33,6 +33,20 @@ void faced(StiffShape& s, double fine) {
       const std::uint32_t l = (k + 1) % n;
       s.faces.push_back({k, l, n + l}), s.faces.push_back({k, n + l, n + k}), s.faces.push_back({2 * n, l, k}), s.faces.push_back({2 * n + 1, n + k, n + l});
     }
+  } else if (s.kind == StiffShape::Kind::Rod) {
+    const std::uint32_t n = std::clamp(std::uint32_t(std::ceil(2 * kPi * a / fine)), 12u, 48u) / 4 * 4, rings = n / 2;  // an even number of rings: the halves of both ends
+    const double lacks = 1 / std::cos(kPi / n);  // the faces' middles lie inside, so the corners go out by half of what they lack
+    for (std::uint32_t r = 0; r < rings; ++r)
+      for (std::uint32_t k = 0; k < n; ++k) {
+        const double up = kPi * (r + .5) / rings, wide = a * (1 + lacks) / 2 * std::sin(up);
+        s.points.push_back({float(wide * std::cos(2 * kPi * k / n)), float(wide * std::sin(2 * kPi * k / n)), float((2 * r < rings ? -b : b) - a * std::cos(up))});
+      }
+    s.points.push_back({0, 0, -a - b}), s.points.push_back({0, 0, a + b});
+    for (std::uint32_t k = 0; k < n; ++k) {
+      const std::uint32_t l = (k + 1) % n, top = n * (rings - 1);
+      s.faces.push_back({n * rings, l, k}), s.faces.push_back({n * rings + 1, top + k, top + l});
+      for (std::uint32_t r = 0; r + 1 < rings; ++r) s.faces.push_back({n * r + k, n * r + l, n * (r + 1) + l}), s.faces.push_back({n * r + k, n * (r + 1) + l, n * (r + 1) + k});
+    }
   } else if (s.kind == StiffShape::Kind::Ball) {
     // Twenty faces, each cut in four until they are fine enough. Their middles lie inside of the ball, so it is made larger by half of what they lack.
     const double g = (1 + std::sqrt(5.)) / 2;

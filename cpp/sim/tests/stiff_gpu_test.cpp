@@ -115,6 +115,30 @@ TEST(Stiff, ABallThatIsThrownSkiddingRollsInTheEnd) {
   EXPECT_NEAR(at.back()[1].at[2], .05, 1e-4);
 }
 
+StiffShape rod(float r, float half) {
+  StiffShape s;
+  s.kind = StiffShape::Kind::Rod, s.size = {r, half, 0};
+  return s;
+}
+TEST(Stiff, ARodRollsOnItsSideAndLiesAcrossAnother) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  const float r = .02f, half = .1f, over = .70710678f;
+  s.shapes.push_back(rod(r, half));
+  s.bodies.push_back({1, .3, .5f, 0, 0, {{0, 0, r}, {over, over, 0, 0}}, {{.5f, 0, 0}, {}}});                // along y, thrown along x
+  s.bodies.push_back({1, .3, .5f, 0, 0, {{0, 2, r}, {over, over, 0, 0}}, {}});                                // and one that lies,
+  s.bodies.push_back({1, .3, .5f, 0, 0, {{0, 2, 3 * r + .02f}, {over, 0, over, 0}}, {}});                      // on whose middle another falls across,
+  s.bodies.push_back({1, .3, .5f, 0, 0, {{0, -2, half + r + .01f}, {std::cos(.2f), std::sin(.2f), 0, 0}}, {}});  // and one that falls on its round end and then over
+  s.steps = 150;
+  const auto at = all_of(*stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; }), *d);
+  const Pose &rolls = at.back()[1], &across = at.back()[3], &fell = at.back()[4];
+  EXPECT_NEAR(rolls.at[2], r, 5e-4);
+  EXPECT_NEAR(rolls.spin[1] * r, rolls.speed[0], 2e-3) << "it rolls";
+  EXPECT_NEAR(rolls.speed[0], .5 / (1 + .49), .02);  // its own turning takes up a little less than half as much as its going
+  EXPECT_LT(across.at[2], 3 * r + 1e-3);
+  EXPECT_NEAR(fell.at[2], r, 1e-3);
+}
+
 TEST(Stiff, WhatIsLedCarriesWhatStandsOnItAndLetsItGo) {
   PLD_GPU_OPEN(d, gpu::testkit::options());
   Stiff s = floor();
@@ -522,7 +546,9 @@ TEST(Stiff, NoKernelReachesPastWhatItWasGiven) {
   o.guard = true;
   PLD_GPU_OPEN(d, o);
   EXPECT_EQ(all_of(*stiff_plan(cup(3), [](std::uint32_t) { return StiffGiven{}; }), *d).size(), 4u);
-  EXPECT_EQ(all_of(*stiff_plan(glued(12, 3), [](std::uint32_t) { return StiffGiven{}; }), *d).size(), 4u);
+  Stiff all = glued(12, 3);
+  all.shapes.push_back(rod(.02f, .1f)), all.bodies.push_back({std::uint32_t(all.shapes.size() - 1), .3, .5f, .1f, 0, {{.3f, 0, .05f}}, {}});
+  EXPECT_EQ(all_of(*stiff_plan(all, [](std::uint32_t) { return StiffGiven{}; }), *d).size(), 4u);
   EXPECT_EQ(d->errorCount(), 0u);
 }
 

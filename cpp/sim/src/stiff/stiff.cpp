@@ -866,6 +866,7 @@ class StiffPlan final : public Plan {
 /// How far a place is from a shape's skin, by its main axes: stiff_scene.slang's farFrom, as well as it is told near the skin and inside.
 double far_from(const Solid& s, const V& x) {
   if (s.kind == StiffShape::Kind::Ball) return std::hypot(x[0], x[1], x[2]) - s.size[0];
+  if (s.kind == StiffShape::Kind::Rod) return std::hypot(x[0], x[1], std::max(std::abs(x[2]) - s.size[1], 0.)) - s.size[0];
   if (s.kind != StiffShape::Kind::Mesh) {
     const bool can = s.kind == StiffShape::Kind::Can;
     const V q = can ? V{std::hypot(x[0], x[1]) - s.size[0], -1e9, std::abs(x[2]) - s.size[1]} : V{std::abs(x[0]) - s.size[0], std::abs(x[1]) - s.size[1], std::abs(x[2]) - s.size[2]};

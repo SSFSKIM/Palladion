@@ -13,8 +13,9 @@ namespace palladion::sim {
 
 /// What bodies look like, in a space of its own; many may look alike.
 struct StiffShape {
-  enum class Kind : std::uint32_t { Ball, Can, Box, Mesh } kind = Kind::Ball;
-  std::array<float, 3> size{};  // a ball's radius; a can's radius and half its height, along z; a box's half edges
+  enum class Kind : std::uint32_t { Ball, Can, Box, Mesh, Rod } kind = Kind::Ball;
+  std::array<float, 3> size{};  // a ball's radius; a can's radius and half its height, along z; a box's half edges; a rod's radius
+                                // and half the length between the middles of its round ends, along z
   // A mesh: triangles that turn their fronts outward, no place twice. It may be of several pieces, which may reach into each other
   std::vector<std::array<float, 3>> points;
   std::vector<std::array<std::uint32_t, 3>> faces;
