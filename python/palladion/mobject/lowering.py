@@ -642,6 +642,11 @@ def _chain(node) -> list:
     return out
 
 
+def hand_of(node):
+    """The group in which a hand has `node`, or what that is drawn inside, at some time of the film; or None."""
+    return next((of for n in (node, *_chain(node)) if (of := in_hand(n)) is not None), None)
+
+
 def _owner_attr() -> str:
     from .membership import _OWNER
 

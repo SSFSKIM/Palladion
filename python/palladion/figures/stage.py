@@ -848,7 +848,7 @@ class Figure(Hands, Posable, SpaceHandle):
         elif isinstance(tip.at, str):
             raise ValueError(f"what of a thing is put at a place is a point of the scene on it, or a part of it, not {tip.at!r}")
         else:
-            p = holding.moved(holding.back(holding.as_it_lay(of, tip.lay)), goal_now(tip))
+            p = holding.on_it(of, tip.lay, goal_now(tip))
         return np.asarray(p, float) - of.middle()
 
     @staticmethod
@@ -1145,6 +1145,7 @@ class Figure(Hands, Posable, SpaceHandle):
         on_ = [c[1][1] for c, v in start.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5]
         ways = tuple((hand, (w, i)) for w in ("fingers", "palm") for i in range(3))
         aimed = its is not None and use[0] > .9  # and not only carried another way round
+        since = of.middle() - self._middle  # the hand goes by where its middle was as it took it, and the script may have moved it in the hand
         for t, says in sorted(plain.items(), key=lambda e: e[0]):
             on_ = [c[1][1] for c in says if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and says[c]] or on_
             tip, way = self._tips.get((hand, t), (None, None))
@@ -1160,14 +1161,14 @@ class Figure(Hands, Posable, SpaceHandle):
             if whole or (hand, t) in self._rid:
                 by = np.array(grip[:3], float)  # its middle again
             if tip is not None:
-                by = np.array(grip[:3], float) + np.array(holding.turned(lies[3:], tuple(self._tip_of(of, tip))), float) / size
+                by = np.array(grip[:3], float) + np.array(holding.turned(lies[3:], tuple(self._tip_of(of, tip) + since)), float) / size
             turn = np.array(grip[3:9], float) if its is None or (hand, t) in self._rid else its[3:]
             if way is not None:
-                weight = np.array(holding.turned(lies[3:], tuple(self._weight_of(of))), float) / size
+                weight = np.array(holding.turned(lies[3:], tuple(self._weight_of(of) + since)), float) / size
                 turn = self._aimed(hand, shape, turn, by - grip[:3], weight, way, tip is not None)
                 if stands is not None:
                     own = np.array(holding.turned((lies[3], *(-v for v in lies[4:])), tuple(size * (by - grip[:3]))), float)
-                    turn = self._easiest(hand, shape, turn, by, stands(t), T.unit(np.array(holding.turned(lies[3:], (0.0, 0.0, 1.0)), float)[None])[0], self._ways_round(of, own, way, was is not None))
+                    turn = self._easiest(hand, shape, turn, by, stands(t), T.unit(np.array(holding.turned(lies[3:], (0.0, 0.0, 1.0)), float)[None])[0], self._ways_round(of, own - since, way, was is not None))
             turn = np.array([says.get(c, v) for c, v in zip(ways, turn)], float)
             rid = (hand, t) in self._rid
             aimed = not rid and (aimed or way is not None or tip is not None)
@@ -1546,7 +1547,7 @@ class Figure(Hands, Posable, SpaceHandle):
         at = self._itself.node
         for n, w in {(n, w[:2]): None for n, w in inputs if isinstance(w, tuple) and w[0] == "half" and at is not None}:  # a thing's size along the figure's own ways
             R = np.array([[at.read_world(4 * j + i) for i in range(3)] for j in range(3)], object)
-            told_ = [inputs[n, (*w, i)] for i in range(3)]
+            told_ = [inputs.get((n, (*w, i)), X.lift(0.0)) for i in range(3)]  # nothing is said of the depth of a flat one
             inputs |= {(n, (*w, i)): X.lift(x) for i, x in enumerate(_along(R, told_))}
         called = {c: _called(c, names) for c in inputs}
         order = sorted(inputs, key=called.get)

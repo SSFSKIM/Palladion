@@ -56,6 +56,53 @@ def test_a_pen_writes_with_its_tip_and_lies_down_as_it_lay(file, pld_ir, tmp_pat
     assert np.allclose(M[-1], M[0], atol=3e-3)
 
 
+@pytest.mark.parametrize("when", ["before it is taken", "in the hand"])
+def test_a_point_on_it_goes_along_with_what_the_script_does_to_it(when, file):
+    """It is said of the thing as that lies at the line, and the thing is moved, turned and sized before that act is played."""
+    s, girl = P.Scene(), P.Figure(file, alive=0)
+    pen = P.Group(P.Cylinder(radius=.005, height=.15, direction=(1, 0, 0)).move_to((-.2, -.4, 1.1)), P.Sphere(radius=.002).move_to((-.125, -.4, 1.1)))
+    s.add(girl, pen)
+    take = P.Act(girl, {.8: {R: {"at": pen, "holds": pen}}})
+    if when == "in the hand":
+        s.play(take)
+    use = P.Act(girl, {.8: {R: {"at": (-.15, -.4, 1.2), "with": tuple(pen[1].get_center()), "aims": "down"}}})
+    pen.shift((.03, .02, .01)).rotate(.4).scale(1.2)
+    if when != "in the hand":
+        s.play(take)
+    s.play(use)
+    assert np.allclose(pen[1].get_center(), (-.15, -.4, 1.2), atol=2e-3)
+    assert np.allclose(pen[0].get_center(), (-.15, -.4, 1.29), atol=4e-3)
+
+
+@pytest.mark.parametrize("how", ["a line", "a play"])
+@pytest.mark.parametrize("does, along", [("rotate", ((np.cos(.5), -np.sin(.5), 0), (np.sin(.5), np.cos(.5), 0), (0, 0, 1))), ("stretch", np.diag((2., 1, 1)))])
+def test_what_a_hand_has_tilted_is_turned_and_widened_along_the_scenes_axes(does, along, how, file, pld_ir, tmp_path):  # noqa: F811
+    """As it is where no hand has it, though these are no axes of its own there."""
+    s, girl, mug = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Cylinder(radius=.02, height=.1, key="mug").move_to((-.2, -.4, 1.1))
+    s.add(girl, mug)
+    s.play(P.Act(girl, {.8: {R: {"at": mug, "holds": mug}}, 1.6: {R: {"at": (-.15, -.4, 1.2), "turn": .3, "nod": .6}}}))
+    s.wait(.3)
+    middle, of = mug.get_center(), mug if how == "a line" else mug.animate(run_time=.3)
+    edit = of.rotate(.5) if does == "rotate" else of.stretch(2, 0)
+    if how == "a play":
+        s.play(edit)
+    assert np.allclose(mug.get_center(), middle, atol=1e-4)
+    s.wait(.3)
+    M = _frames(values(s, tmp_path, pld_ir), "mug")
+    was = M[round(1.8 * FPS)]
+    assert abs(was[2, 2] - 1) > .05
+    assert np.allclose(M[-1, :3, :3], np.array(along) @ was[:3, :3], atol=2e-3) and np.allclose(M[-1, :3, 3], was[:3, 3], atol=2e-3)
+
+
+def test_a_hand_takes_a_flat_picture(file):
+    """Nothing is said of its depth, which it hasn't."""
+    s, girl, card = P.Scene(fps=FPS), P.Figure(file, alive=0), P.Square(.2).move_to((-.2, -.4, 1.1))
+    s.add(girl, card)
+    s.play(P.Act(girl, {.8: {R: {"at": card, "holds": card}}, 1.6: {R: {"at": (-.15, -.4, 1.2)}}}))
+    assert np.allclose(card.get_center(), (-.15, -.4, 1.2), atol=2e-3)
+    s.to_wire()
+
+
 def test_what_a_hand_has_goes_by_its_middle_again_when_it_is_told_so(file):
     s, girl, pen = P.Scene(), P.Figure(file, alive=0), P.Cylinder(radius=.005, height=.15, direction=(1, 0, 0)).move_to((-.2, -.4, 1.1))
     s.add(girl, pen)
