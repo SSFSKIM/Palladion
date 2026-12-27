@@ -342,7 +342,7 @@ Each is lit from the side that it is seen from, its normal turned to the camera,
 
 *What isn't seen in it yet:* lines, drawings and text that stand in space, and what is itself see-through; they end at its edge, and a `thin` one shows them. A thing with holes or cuts is seen whole. Mirrors see it as opaque. Of a sky that is a picture it shows, straight on, what the view shows, and past the view's edge the sky's three colours. `--light all` refuses it.
 
-*Known faults of the engine's form* (an L4's pictures of 1280 × 720 against 1,024 ways a pixel; codes of 255; 2026-12-27): a wall seen through the water of a glass is 7.5 codes too light; a dull ball's rim, seen almost along itself, up to 18 over 8 pixels; and a white thing behind the glass's wall, where a wall's bend is steepest, has an edge that goes in steps of 2 pixels. Over a whole tumbler it is 1.7 codes too light on the mean, and by 4 × 4 pixels 8.8 off.
+*Known faults of the engine's form* (an L4's pictures of 1280 × 720 against 1,024 ways a pixel; codes of 255; 2026-12-27): a wall seen through the water of a glass is 7.5 codes too light; a dull ball's rim, seen almost along itself, up to 18 over 8 pixels; and a white line in space that passes before a glass has hard, stepped edges over about 40 pixels of it, also where the glass itself is drawn with 1,024 ways, so the cause isn't in what is seen through it. Over a whole tumbler it is 1.7 codes too light on the mean, and by 4 × 4 pixels 8.8 off.
 
 ## Light and mist in the air
 
