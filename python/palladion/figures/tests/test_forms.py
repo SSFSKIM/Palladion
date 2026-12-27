@@ -138,6 +138,19 @@ def test_trousers_whose_legs_are_one_far_down_are_no_skirt(seat):
     assert forms.skirted(levels(V, F), 1.4).low == pytest.approx(.45, abs=.01)
 
 
+def test_a_deep_fold_that_comes_and_goes_leaves_no_pockets():
+    V, G = skirt(thick=.05)
+    a = np.arctan2(V[:, 1], V[:, 0])
+    z = V[:, 2]
+    dent = (np.abs(a - np.pi / 2) < .1) & (z > .45) & (z < .85) & (np.round(z / .037).astype(int) % 2 == 0)
+    V[dent, :2] *= .72
+    V, F, _ = one(*((SKIN, b) for b in body()), (SKIRT, (V, G)))
+    form = forms.skirted(levels(V, F), 1.4)
+    column = form.filled[:, :, int(form.cells.of(np.array((0, 0, .5)))[2]):int(form.cells.of(np.array((0, 0, .8)))[2])]
+    y = np.where(column[int(form.cells.of(np.zeros(3))[0])].any(0), column.shape[1] - 1 - column[int(form.cells.of(np.zeros(3))[0])][::-1].argmax(0), 0)
+    assert np.abs(np.diff(y)).max() * forms.CELL < .025
+
+
 def test_an_open_coat_ends_beside_what_it_leaves_free():
     V, F = turned([(0, z, .2) for z in np.linspace(.02, 1.0, 50)])
     F = F[np.abs(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 2]) < 1e-9]

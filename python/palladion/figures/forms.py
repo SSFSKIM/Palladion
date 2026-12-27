@@ -24,6 +24,8 @@ _SLIT = .025
 _STRIP = .018
 #: By how much what hangs is wider at its hem than the legs that come out of it.
 _LEAP = 2.0
+#: How high a pocket in its side is that is no fold.
+_POCKET = .08
 #: A place in the middle of a garment that is not of it by its maker's names, and is no opening either, in m2.
 _HOLE = .01
 #: How often a sheet is smoothed.
@@ -333,6 +335,9 @@ def skirted(L: Levels, tall: float) -> Form | None:
     for k in range(low, len(heights)):  # a flap's edge that stands off, a button, a pocket's lid are drawn over it and are no fold of its; nor is a slit
         if filled[:, :, k].any():
             filled[:, :, k] = ndimage.binary_closing(np.pad(ndimage.binary_opening(filled[:, :, k], _disc(3)), 4), _disc(3))[4:-4, 4:-4]
+    # Nor is a pocket that is shut above and below, where a deep fold is followed at some levels and not at the next: it would gape when the cloth bends.
+    n, line = int(_POCKET / CELL), np.ones((1, 1, int(_POCKET / CELL) + 1), bool)
+    filled[:, :, low:] |= ndimage.binary_closing(np.pad(filled, ((0, 0), (0, 0), (n, n))), line)[:, :, n:-n][:, :, low:]
     if sweep:
         filled |= swept(cells, *(np.concatenate(x) for x in zip(*sweep)))
     lowest = min([low, *arcs])
