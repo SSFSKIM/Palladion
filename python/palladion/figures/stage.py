@@ -130,6 +130,17 @@ def _cut_out(file, mesh, keep):
     return _kept("cut", (file.key, mesh, hashlib.sha256(np.packbits(keep).tobytes()).hexdigest()), lambda: garments.cut_out(garments.skin_of(file, mesh), keep))
 
 
+def _drawn_in(file, name, levels, by):
+    """The bytes of a mesh's skin whose points lie elsewhere at rest."""
+    def make():
+        look = file.looks.get(file.skins.mesh(name).of, {})
+        k = record.skin(file.skins, name, levels, look.get("low", (0, 0)), look.get("tiles", (1, 1)))
+        k.rest = k.rest + by
+        return record.skin_bytes(k)
+
+    return _kept("drawn-in", (file.key, name, levels, hashlib.sha256(by.tobytes()).hexdigest()), make)
+
+
 def _bends(node, by, rest):
     """A solid's own node, so that its handle goes on being that, as a surface that a rig bends."""
     node.__class__, node.bent, node.mesh, node.uvs = rigs.BentSurface, by, rest, np.zeros(2 * len(rest[0]) // 3)
@@ -281,6 +292,9 @@ class Figure(Hands, Posable, SpaceHandle):
             skin, own, rest, slots = _skins(F.file, mesh, levels)
             if mesh in cut:
                 own = [_cut_out(F.file, mesh, cut[mesh])]
+                if by := [w.drawn_in for w in self._clothes.values() if w.mesh == mesh and w.drawn_in is not None]:
+                    most = np.argmax([np.linalg.norm(b, axis=1) for b in by], 0)
+                    skin = _drawn_in(F.file, mesh, levels, np.stack(by)[most, np.arange(len(most))])
             if mesh in worn:  # a solid of the script's, which is bent from now on
                 node.add(_bends(worn[mesh], rigs.Bent(self.rig, part, skin, own[0], 0), rest))
                 self._drawn.append(worn[mesh])

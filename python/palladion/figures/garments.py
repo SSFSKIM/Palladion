@@ -25,6 +25,8 @@ CLOSE, FREE = .008, .03
 THICK = .025
 #: How far over a garment what holds it reaches; how high over the cloth, or deep under it, what is drawn of it may stand; and how thick that is.
 ROPE, HIGH, SHEET = .18, .025, .003
+#: How much deeper than what a garment meets the figure's own skin lies under it.
+UNDER_IT = .005
 #: How far off it a thing that hangs over a garment may lie to go with it.
 OVER = .06
 #: How wide a leg is, half through, by the way from the hip (0) over the knee (1) to the ankle (2), for one who is 1.65 m tall; and the hips, across and through.
@@ -506,6 +508,7 @@ class Worn:
     meets: list[tuple[str, bytes | None, int]]
     unseen: dict  # skins that are made for it: their arrays, and what is said of them
     draft: bool = False
+    drawn_in: np.ndarray | None = None  # by how much each point of that mesh is drawn in under it
 
     def __deepcopy__(self, memo):
         return self
@@ -728,8 +731,8 @@ def dressed(plain, name: str, says: dict, spaced, meshes, beside=()) -> Worn:
     if not whole:
         if levels:
             raise NotImplementedError(f"the garment {name!r} of {plain.name!r} is a part of {mesh!r}, whose faces are divided: make it a mesh of its own")
-        g, keep, guide, meets, draft = _made_anew(plain, name, mesh, part, beside, spaced, unseen, legs, hands, meshes)
-        return Worn(name, mesh, keep, g, (guide, None, 0), meets, unseen, draft)
+        g, keep, guide, meets, draft, drawn_in = _made_anew(plain, name, mesh, part, beside, spaced, unseen, legs, hands, meshes)
+        return Worn(name, mesh, keep, g, (guide, None, 0), meets, unseen, draft, drawn_in)
     guide = _hidden(K, unseen, f"cloth: {mesh}, as its guide", _bared(file, mesh))
     P, F, uv = _as_it_stands(file, guide, levels)
     spacing, draft = spaced(_area(P, F))
@@ -801,8 +804,8 @@ def _shares_of(m, names: list) -> np.ndarray:
 
 
 def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, unseen: dict, legs, hands, meshes) -> tuple:
-    """A garment that is a part of the figure's one skin (`tailored`): it, which triangles of the skin stay, the name of what holds it, what it meets, and whether
-    it is a draft."""
+    """A garment that is a part of the figure's one skin (`tailored`): it, which triangles of the skin stay, the name of what holds it, what it meets, whether
+    it is a draft, and by how much the skin's points are drawn in under it."""
     file, card, B, K = plain.file, plain.card, plain.rig.bones, plain.file.skins
     m, s = K.meshes[mesh], skin_of(file, mesh)
     P, F, uv = s.rest, _faces(s.mesh[0]), _corner_uv(s.mesh[0])
@@ -865,7 +868,19 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
     w, M = (share[..., None] * Rw[RT[on]]).sum(1), forms.neighbours(e.faces, len(e.points))
     for _ in range(4):
         w = .5 * w + .5 * (M @ w)
-    return g, ~gone, hidden(f"cloth: {name}, as its guide", Q, T, held), [(hidden(f"cloth: under {name}", e.points, e.faces, w), None, 0), *meets], draft
+    # The figure's own skin is coarse and bends a little otherwise than what stands for it: under the cloth it lies a little deeper than that, which nobody sees.
+    N = _facing(e.points, e.faces)
+    on, share = Onto(e.points, e.faces, .006)(P)
+    out = _unit((share[..., None] * N[e.faces[on]]).sum(1))
+    high = ((P - (share[..., None] * e.points[e.faces[on]]).sum(1)) * out).sum(1)
+    if skirt:
+        far = np.clip((P[:, 2] - form.low) / .06, 0, 1) * np.clip((form.high - P[:, 2]) / .03, 0, 1) * (W @ arms < .5)
+    else:
+        on, share = Onto(g.points, g.faces, .006)(P)
+        way = P - (share[..., None] * g.points[g.faces[on]]).sum(1)
+        far = (np.linalg.norm(way, axis=1) < .1) & ((way * _facing(g.points, g.faces)[g.faces[on, 0]]).sum(1) < 0)
+    drawn_in = -(np.clip(high + UNDER_IT, 0, .04) * far)[:, None] * out
+    return g, ~gone, hidden(f"cloth: {name}, as its guide", Q, T, held), [(hidden(f"cloth: under {name}", e.points, e.faces, w), None, 0), *meets], draft, drawn_in
 
 
 def put_on(node, worn: Worn, bent, says: dict, solids=()) -> None:
