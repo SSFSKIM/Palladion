@@ -1610,7 +1610,7 @@ StiffRun stiff_run(const Setup& u, const S::StiffSolver& solver, BakeRows& told)
       for (const auto& f : skin.faces) rest.faces.push_back({from + f[0], from + f[1], from + f[2]});
       rest.fine = std::max(rest.fine, skin.fine);
     }
-    if (rims > 1) {  // sides of one thing, which are closed together
+    if (rims > 1 || (rims && glued.contains(t.within()))) {  // sides of one thing, which are closed together
       std::vector<std::uint32_t> picks;
       if (const sim::ClothBody q = body_of(name, rest, rows({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, kPlace), false, picks); !q.open || (glued.contains(t.within()) && shut(q))) add(q);
     }
