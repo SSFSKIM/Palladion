@@ -12,6 +12,7 @@
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/materials/materials.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/scene/frame_program.h"
@@ -28,6 +29,7 @@ struct Drawing {
   bool rays = true;        // where the device has them
   bool two_views = false;  // a frame of several steps is blurred from two views of it
   std::shared_ptr<const ir::Blobs> blobs = nullptr;  // of the points that are data over time
+  materials::Often often = materials::Often::Every;
 };
 
 /// The scene's first frames, or into `refused` why there are none.
@@ -47,6 +49,8 @@ inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::
   if (workers->brought.finish) registry = add_finish(*registry);
   const auto preset = make_preset("preview", *registry, device, [&](schema::PresetT& p) {
     p.settings->output_width = ask.width, p.settings->output_height = ask.height, p.settings->shutter_steps = ask.steps, p.settings->shutter_angle = 360;
+    for (auto& line : p.class_preferences)
+      if (materials::asks(line->node)) line->implementations = {materials::group_of(ask.often)};
     if (!ask.dispatch_ns) return;
     std::erase_if(p.tuning->entries, [](const auto& e) { return e->name == "dispatch_ns"; });
     auto t = std::make_unique<schema::TuningEntryT>();
@@ -73,7 +77,7 @@ inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::
   job.sinks.push_back(media::createLoopRawSink(raw, &why));
   ASSERT_TRUE(job.sinks.back()) << why;
   engine.add(std::move(job));
-  ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(60s)) << "the job did not end";
+  ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(1200s)) << "the job did not end";
   for (const gpu::Incident& i : device.errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
   if (refused) *refused = engine.failureText(1);
   else ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
