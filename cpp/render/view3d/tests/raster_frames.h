@@ -471,25 +471,25 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
-  std::shared_ptr<const CardPictures> pictures;
-  std::vector<Params> kept;
+  CardFrames pictures;
+  std::vector<Params> kept, drawn;
   if (ask.cards != Ask::Cards::Paths) {
     const auto layers = std::make_shared<coverage2d::LayerStore>();
     layers->draw_on(d.deviceClass());
-    const bool two = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}) == Views::Two;
-    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, two, &store);
-    ASSERT_TRUE(pictures);
-    for (const auto& name : pictures->layers.names) kept.push_back(coverage2d::layer_params(name));
-    producers.layers = coverage2d::LayerData::make(pictures->contents, layers);
-    producers.drawn = pictures->drawn;
+    const auto views = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
+    pictures = card_frames(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, views, &store);
+    ASSERT_TRUE(!desc->scene3 || desc->scene3->cards.empty() || !pictures.steps.empty());
+    producers.layers = coverage2d::LayerData::make(pictures.contents(), layers);
+    for (const auto& step : pictures.steps)
+      if (step && step->drawn) producers.drawn_steps.push_back(step->drawn);
   }
-  const auto drawn = producers.drawn ? producers.drawn->params() : std::vector<Params>{};
   producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view, ask.wide, bool(ask.finish));
   TodayRoots roots{{kind_of(ask.form)}, false, ask.ids, ask.two_views};
   roots.lit = ask.lit;
   roots.behind = ask.behind;
-  if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.get());
+  pictures.inputs(roots, kept, drawn);
+  if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
   roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
   if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};

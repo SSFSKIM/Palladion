@@ -307,12 +307,31 @@ void csCards(uint3 id : SV_DispatchThreadID) {
                 if (own == 0u) among = among || k >= ranks.x;
             } else among = k >= ranks.x;
             last = k;
-            // As far as it would at the fastest that it goes: it may turn back.
+            // At the fastest it goes: a turn can leave the middle still. A slide alone has the same
+            // motion at every corner. A corner that passes behind the camera needs all the moments.
+            const float2 half_ = 0.5 * (float2(hi - lo) - 1.0);
             for (uint j = 0; j + 1u < kMoments; ++j) {
                 const float4 a = card->turn[j], z = card->turn[j + 1u];
-                float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[j + 1u] - card->from[j];
-                if (card->leans != 0u) d = cardMoment(card, j + 1u).at(mid) - cardMoment(card, j).at(mid);
-                farthest = max(farthest, length(d) / length(a.xy) * float(kMoments));
+                const float2 d = (z.xy - a.xy) * mid.x + (z.zw - a.zw) * mid.y + card->from[j + 1u] - card->from[j];
+                float most = dot(d, d);
+                if (card->leans != 0u) {
+                    const MomentPlace p = cardMoment(card, j), q = cardMoment(card, j + 1u);
+                    most = 0.0;
+                    [loop] for (uint c = 0u; c < 5u; ++c) {
+                        const float2 on = c == 4u ? mid : mid + select(uint2(c, c >> 1u) & 1u == 0u, -half_, half_);
+                        if (min(dot(p.bend, float3(on, 1.0)), dot(q.bend, float3(on, 1.0))) <= 1e-4) {
+                            farthest = 1e6;
+                            break;
+                        }
+                        const float2 way = q.at(on) - p.at(on);
+                        most = max(most, dot(way, way));
+                    }
+                } else if (any(a != z)) {
+                    const float2 u = (z.xy - a.xy) * half_.x, v = (z.zw - a.zw) * half_.y;
+                    most = max(max(dot(d + u + v, d + u + v), dot(d - u - v, d - u - v)),
+                               max(dot(d + u - v, d + u - v), dot(d - u + v, d - u + v)));
+                }
+                farthest = max(farthest, sqrt(most) / max(length(a.xy), 1e-6) * float(kMoments));
             }
             if (cardHides(cards, k, lo, hi)) {
                 hides = true;
