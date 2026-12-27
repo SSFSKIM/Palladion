@@ -290,7 +290,12 @@ void csSolids(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     if (!still && !one) starts = startsOf<GENERAL>(0u, tile, xy);
 #endif
     [loop] for (uint m = 0; m < 8u; ++m) {
-        const uint v = still || one ? 0u : m / 4u, q = m >> 1u, half = m & 1u;
+#ifdef POSED
+        const uint v = 0u;
+#else
+        const uint v = still || one ? 0u : m / 4u;
+#endif
+        const uint q = m >> 1u, half = m & 1u;
         const ViewRef r = g.views[v];
         const float t = (float(m) + 0.5) / 8.0;
         const float2 offset = kPlaces[(q & 1u) == 0u ? 3u * half : 1u + half], at = float2(xy) + offset;  // two that lie across from one another
