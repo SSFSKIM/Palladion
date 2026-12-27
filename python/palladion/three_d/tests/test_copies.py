@@ -326,3 +326,20 @@ def test_a_fill_reads_the_copies_that_lie_on_a_thing() -> None:
     bare, studded = area(), area(lambda ball: P.Copies(P.Cube(.1, color=P.BLUE), P.Rows.on(ball, 1000)))
     assert studded[0] - bare[0] == pytest.approx(1000 * .06 * 2 ** (2 / 3), rel=.01)  # they grow as the thing's volume does
     assert studded[3] > 2 * bare[3]
+
+
+def test_far_copies_may_be_fewer_only_where_they_stand_close() -> None:
+    """Fur, grass and what stands shoulder to shoulder; not stars, not a few, not drawings, and not what follows a value that nobody knows."""
+    rng = np.random.default_rng(3)
+    meadow = np.c_[rng.uniform(-3, 3, (9000, 2)), np.zeros(9000)]
+    blade = lambda: P.Mesh([(-.02, 0, 0), (.02, 0, 0), (0, 0, .3)], [(0, 1, 2)])  # noqa: E731
+    ball = P.Sphere()
+    grid = P.Rows(4000, place=lambda r: ((r.number % 50) * .1, X.floor(r.number / 50) * .1, .1 * X.sin(X.time())))
+    close = [P.Copies(blade(), P.Rows(place=meadow)), P.Copies(P.Cone(.012, .24), P.Rows.on(ball, 9000)), P.Copies(P.Box(.1, .1, .1), grid)]
+    apart = [P.Copies(P.Sphere(radius=.01), P.Rows(place=20 * rng.normal(size=(5000, 3)))), P.Copies(blade(), P.Rows(place=meadow, size=.05)),
+             P.Copies(P.Box(), P.Rows(place=meadow[:100])), P.Copies(P.Dot(), P.Rows(place=meadow)), P.Copies(P.Cone(.004, .02), P.Rows.on(ball, 900))]
+    assert [c.node.thins for c in close] == [True] * 3 and [c.node.thins for c in apart] == [False] * 5
+    scene = P.Scene()
+    scene.add(ball, close[1], apart[4])
+    scene.wait()
+    assert [kind_of(n, fb.Copies).Thins() for n in nodes_of(scene) if n.KindType() == fb.NodeKind.Copies] == [True, False]
