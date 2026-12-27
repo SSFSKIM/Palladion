@@ -24,7 +24,7 @@ pld_library(pld_eval
           src/external_step.cpp
           src/trail.cpp
           src/path_place.cpp
-          src/color_range.cpp
+          src/color_range.cpp src/body_places.cpp
           src/upright.cpp
           src/lights.cpp src/sent_light.cpp src/sent_light_kept.cpp
           src/names.cpp
@@ -37,7 +37,7 @@ pld_library(pld_eval
           src/world_layers.cpp src/view_scene.cpp
           src/tables.cpp src/row_columns.cpp src/row_checks.cpp src/copies.cpp src/lines.cpp src/fields.cpp src/field_kernel.cpp src/scales.cpp
           src/time_changes.cpp
-  DEPS pld_formula pld_names
+  DEPS pld_formula pld_names pld_eval_depth
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.

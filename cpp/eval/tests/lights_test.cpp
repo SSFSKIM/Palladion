@@ -825,6 +825,7 @@ TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
     const std::string said = refusal(s);
     EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
   };
+  with("states inside_share, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::InsideShare, constant({0})); });
   with("coat is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::Coat, constant({1})); });
   with("sheen_roughness is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::SheenRoughness, constant({1})); });
   with("light_specular is a Light's", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::LightSpecular, constant({0})); });
@@ -1053,7 +1054,7 @@ TEST(Lights, EveryKindIsDrawn) {
 // What a Cutter took from a body sends no light on and is in none's way, and the face that it leaves does as any skin: an orange block that
 // is cut lights its surroundings as one that was made as large as what is left, whatever shape cuts it there.
 TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
-  const auto sent = [](std::optional<S::CutterShape> by, double until, std::array<double, 3> inside = {.9, .4, .05}) {
+  const auto sent = [](std::optional<S::CutterShape> by, double until, std::array<double, 3> inside = {.9, .4, .05}, bool of = false) {
     Package s;
     const auto eye = s.camera();
     s.base(eye, P::Translation, constant({0, 0, 9}));
@@ -1081,7 +1082,14 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
       if (*by == S::CutterShape::HalfSpace) s.base(cutter, P::Rotation, constant({.5, .5, .5, .5})), s.base(cutter, P::Translation, constant({.2, 0, 0}));  // its z along x
       else s.base(cutter, P::Scale, constant({size, size, size})), s.base(cutter, P::Translation, constant({.2 + size / 2, 0, 0}));
       s.pkg->composition->nodes[solid]->cut_by = {cutter};
-      s.base(solid, P::CutColor, constant({inside[0], inside[1], inside[2]}));
+      s.base(solid, P::CutColor, constant(of ? std::vector<double>{1, 0, 0} : std::vector<double>{inside[0], inside[1], inside[2]}));
+    }
+    if (of) {  // by an Inside, which goes before CutColor
+      S::NodeKindUnion k;
+      k.Set(S::InsideT{});
+      const auto in = s.add(std::move(k), 0, "Inside");
+      s.shader_value(in, "color", {inside[0], inside[1], inside[2]});
+      s.pkg->composition->nodes[solid]->kind.AsSurface()->inside = in;
     }
     s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
     s.t().root = s.frames(1);
@@ -1103,7 +1111,9 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   const auto made = sent(std::nullopt, .2), whole = sent(std::nullopt, 1);
   EXPECT_GT(apart(whole, made), .05);
   for (const auto by : {S::CutterShape::HalfSpace, S::CutterShape::Box, S::CutterShape::Ball, S::CutterShape::Cylinder}) EXPECT_LT(apart(sent(by, 1), made), .01) << S::EnumNameCutterShape(by);
-  EXPECT_GT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}), made), .01) << "the face is in the colour that the body has inside";
+  const auto blue = sent(S::CutterShape::HalfSpace, 1, {0, 0, 1});
+  EXPECT_GT(apart(blue, made), .01) << "the face is in the colour that the body has inside";
+  EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
 }
 
 // A body whose points are data over time sends light on, and is in its way, as the plain mesh that has the same points then; where it

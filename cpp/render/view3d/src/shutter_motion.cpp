@@ -170,7 +170,7 @@ std::string mismatch(const SizeContext& c) {
   if (!steps_fit(p[Steps].u)) return "the shutter takes two steps, four or a multiple of it";
   if (!overlays_fit(p[Overlays].u)) return "the shutter takes one overlay, or two, four or eight";
   const auto& inputs = c.nodes.front()->inputs;
-  if (inputs[Seen].size() != 1 || inputs[Layer].size() != has_layer(*f.description->scene3)) return "the shutter's motion takes one view, and its transparent layer where the frame has any";
+  if (inputs[Seen].size() != 1 || inputs[Layer].size() != has_layer(c.frame)) return "the shutter's motion takes one view, and its transparent layer where the frame has any";
   if (inputs[Formulas].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
@@ -208,7 +208,7 @@ Sizes sizes(const SizeContext& c, bool shapes) {
 std::vector<std::vector<Address>> outputs(const SizeContext& c) {
   const Address n = tile_count(c.width, c.height);
   const bool later = c.nodes.front()->inputs.size() > First;
-  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : has_layer(*regions::FrameContext::from(c.frame).description->scene3) ? regions::tile_list::bytes(1, U(n)) : 16}};
+  return {{(kOpenWords + n) * 4, 0, 0, 0, n * (2 * kLists + kOwn) * kList, n * 4, later ? tile_sort::queue_bytes(n) : has_layer(c.frame) ? regions::tile_list::bytes(1, U(n)) : 16}};
 }
 
 void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
@@ -219,7 +219,7 @@ void upload(const CpuContext& c, const ShutterOptions& with, bool shapes) {
   std::memcpy(c.stream[Chunks].data(), chunks.data(), chunks.size() * sizeof(U));
   Params p = params_of(c.frame, c.width, c.height, steps, with);
   p.far = 0;  // the nearness kept is one over the distance
-  if (has_layer(*regions::FrameContext::from(c.frame).description->scene3)) p.flags |= kLayered;
+  if (has_layer(c.frame)) p.flags |= kLayered;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
 }
 

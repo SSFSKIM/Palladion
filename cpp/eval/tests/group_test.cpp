@@ -304,8 +304,11 @@ TEST(Groups, WhatCannotBeIsRefusedByName) {
       {"a mask that blends", "GROUP_INVALID", "lies on nothing",
        [](Package& s) { node(s, part(s, square(s, s.group()), S::Part::Mask)).blend = S::BlendMode::Plus; }},
       {"a mask of no kind", "GROUP_INVALID", "mask_kind of None", [](Package& s) { node(s, s.group()).mask_kind = S::MaskKind::None; }},
-      {"a clip on a card", "GROUP_UNSUPPORTED", "in-world card",
-       [](Package& s) { part(s, square(s, s.group(0, S::Embedding::PlanarInWorld)), S::Part::Clip); }},
+      {"a clip over a card on a card", "GROUP_UNSUPPORTED", "holds 3D content",
+       [](Package& s) {
+         const auto g = s.group(0, S::Embedding::PlanarInWorld);
+         part(s, square(s, g), S::Part::Clip), square(s, s.group(g, S::Embedding::PlanarInWorld));
+       }},
       {"a fade over 3D", "GROUP_UNSUPPORTED", "holds 3D content",
        [](Package& s) { const auto g = s.group(); s.base(g, P::LayerOpacity, constant({0.5})); s.mesh(g); }},
       {"a blend over 3D", "BLEND_UNSUPPORTED", "holds 3D content",

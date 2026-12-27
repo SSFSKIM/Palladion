@@ -73,6 +73,7 @@ struct Random {
 struct Picture {
   std::uint32_t width = 1, height = 1;
   std::vector<std::array<float, 4>> texels{{1, 1, 1, 1}};
+  V3 mean{1, 1, 1};  // of its colours, by its alpha
 };
 struct Pressed {  // on a surface
   std::shared_ptr<const Picture> picture;
@@ -689,6 +690,10 @@ class Gatherer {
           out->texels[j * out->width + i] = sum;
         }
       });
+      V3 sum;
+      float all = 0;
+      for (const auto& t : out->texels) sum = sum + V3{t[0], t[1], t[2]} * t[3], all += t[3];
+      if (all > 0) out->mean = sum * (1 / all);
       held = std::move(out);
     }
     return std::make_shared<const Pressed>(Pressed{held, paint.place, paint.wrap_u, paint.wrap_v, map.uv_set});
@@ -697,7 +702,7 @@ class Gatherer {
   /// What a ColorScale's colours on a surface follow at the moment: its range, and what is there where it has none.
   static std::vector<double> scale_now(const NodePrep& p, const EvaluatedNode& n) {
     if (!p.color_by || !p.color_by->scale || !n.paints || n.paints->shader.empty()) return {};
-    const auto& range = n.paints->shader[0];
+    const auto& range = n.paints->shader[p.scale_value];
     return {range[0], range[1], n[P::BaseColor][0], n[P::BaseColor][1], n[P::BaseColor][2]};
   }
 
@@ -913,19 +918,21 @@ class Gatherer {
 
   /// The colour of a body's cut faces, and in `look` the light that they send: as render/cuts has them (Faced).
   V3 inner(const NodePrep& p, const EvaluatedNode& n, const Shape& shape, Look& look) const {
-    const auto mean = [](const std::shared_ptr<const Pressed>& p) {
-      V3 sum;
-      if (!p) return V3{1, 1, 1};
-      for (const auto& t : p->picture->texels) sum = sum + V3{t[0], t[1], t[2]};
-      return sum * (1 / float(p->picture->texels.size()));
+    const auto mean = [](const std::shared_ptr<const Pressed>& p) { return p ? p->picture->mean : V3{1, 1, 1}; };
+    const auto stated = [&](std::size_t k) -> std::optional<V3> {  // by its Inside
+      if (p.inside_values[k] == kNone) return std::nullopt;
+      return v3(n.paints->shader[p.value_at(p.inside_values[k])]);
     };
+    const auto color_in = stated(0), light_in = stated(2);
     V3 color = look.color;
     look.inner_glow = look.glow * mean(look.glows);
-    if (p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0) {
-      color = v3(n[P::CutColor]);
+    const bool said = color_in || p.base.states(std::size_t(P::CutColor)) || p.track[std::size_t(P::CutColor)] >= 0;
+    if (said) {
+      color = color_in ? *color_in : v3(n[P::CutColor]);
       look.inner_glow = color * std::max({look.inner_glow.x, look.inner_glow.y, look.inner_glow.z});
-      return color;
     }
+    if (light_in) look.inner_glow = look.shine < 0 && !look.unlit ? *light_in : V3{};
+    if (said) return color;
     if (!shape.colors.empty()) {
       V3 sum;
       for (const V3& c : shape.colors) sum = sum + c;
