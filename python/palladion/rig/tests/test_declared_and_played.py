@@ -309,6 +309,14 @@ def test_one_account_of_what_there_is_of_each(own, words, out) -> None:
     assert np.allclose([float(v) if not hasattr(v, "const") else v.const for v in composed(own, words)], out)
 
 
+def test_a_stance_is_what_was_said_when_it_was_declared() -> None:
+    says = {n: np.array(p, float) for n, p in SEATED.items()}
+    g = figure().drawn("sit", says)
+    says["head"][0] += 1
+    g.mark({"button": (0, 2.2)}, on="chest")
+    assert g._stances["sit"].rest["head"] == SEATED["head"] and g._declared["sit"].places["head"] == SEATED["head"]
+
+
 def test_a_part_lies_where_it_was_given_and_is_its_chains() -> None:
     g = figure().drawn("sit", SEATED)
     under, over = shape(COATS["stand"]), P.Drawings({n: shape(COATS[n]) for n in ("stand", "sit")})
