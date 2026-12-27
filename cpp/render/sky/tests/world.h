@@ -97,7 +97,7 @@ inline void register_reader(Registry& r) {
 /// each node's report came back with.
 inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, CapacityTable& capacities, std::vector<std::uint8_t>& out, bool& again,
                 std::vector<std::pair<std::string, A>>* times = nullptr, std::map<std::string, U>* why = nullptr,
-                std::map<std::string, std::vector<U>>* said = nullptr) {
+                std::map<std::string, std::vector<U>>* said = nullptr, A* gpu = nullptr) {
   std::string error;
   for (U n = 0; n < inst.units.size() && !again; ++n) {
     const Unit& unit = inst.units[n];
@@ -120,7 +120,14 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
         const auto bytes = raw->readback(s);
         if (unit.slots[s].role != SlotSite::Role::Product) {
           const auto* words = reinterpret_cast<const U*>(bytes.data());
-          if (!bytes.empty()) (*said)[unit.labels.slots.at(s)].assign(words, words + bytes.size() / 4);
+          const auto& work = inst.works.at(unit.slots[s].index);
+          const auto& kind = work.nodes.back()->kind->id;
+          if (gpu && kind.find("mirror") != std::string::npos && bytes.size() >= 36) {
+            // mirror.slang: additional entries, and first places that asked.
+            (*said)[kind + "#" + std::to_string(work.node) + "@" + std::to_string(work.nodes.back()->frame)] =
+                {work.width, work.height, words[4], words[8]};
+          }
+          if (!gpu && !bytes.empty()) (*said)[unit.labels.slots.at(s)].assign(words, words + bytes.size() / 4);
           continue;
         }
         const auto* at = reinterpret_cast<const std::uint8_t*>(bytes.data());
@@ -131,17 +138,25 @@ inline void run(gpu::Device& d, const Instance& inst, InstanceContext& ctx, Capa
     for (U s = 0; s < unit.graph.segments.size(); ++s) segs.push_back({rec, s});
     const auto serial = d.submit(segs);
     ASSERT_NE(serial, 0u) << rec->refusal();
-    ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
+    const auto done = d.wait(serial);
+    ASSERT_EQ(done.outcome, gpu::Outcome::Completed);
+    if (gpu && done.gpuEndNs > done.gpuStartNs) *gpu += done.gpuEndNs - done.gpuStartNs;
     std::optional<U> open;
     std::string name;
     for (U p = 0; times && p < unit.passes.size(); ++p) {
       if (unit.passes[p].kind != PassSite::Kind::Timestamp) {
-        if (open && unit.passes[p].kind == PassSite::Kind::Work) name = unit.labels.passes.at(p);
+        if (open && unit.passes[p].kind == PassSite::Kind::Work) {
+          name = unit.labels.passes.at(p);
+          const auto& work = inst.works.at(unit.passes[p].work);
+          if (gpu && !work.nodes.empty() && work.nodes.back()->frame)
+            name += "@" + std::to_string(work.nodes.back()->frame);
+        }
       } else if (!open) {
         open = p;
       } else {
         const auto from = rec->timestamp(*open), to = rec->timestamp(p);
         if (from && to && *from != gpu::kTimestampNotYet && *to != gpu::kTimestampNotYet && *from <= *to) times->emplace_back(name, *to - *from);
+        else if (gpu) FAIL() << "missing pass stamp for " << name;
         open.reset();
       }
     }
