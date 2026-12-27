@@ -479,6 +479,8 @@ std::string matter_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wi
          "    " + k.type_name + ".Params p;\n" + fill +
          "    InsidePoint at;\n    at.place = " + told(kInPlace, 3) + ";\n    at.width = " + told(kInWidth, 1) + ";\n    at.seconds = " + told(kInSeconds, 1) + ";\n    at.depth = " + told(kInDepth, 1) + ";\n"
          "    const Matter said = " + k.type_name + "::at(p, at, " + std::to_string(k.seed) + "u);\n"
+         "    if (pldPush.pldPoint[" + std::to_string(std::uint32_t(kInAsks)) + "] != 0u) {\n"
+         "        pldPush.output[t.xy] = said.told();\n        return;\n    }\n"
          "    const uint3 color = givenWords(said.color), light = givenWords(said.light);\n"  // before they are held to what they can be
          "    const Matter m = said.over(" + told(kInColor, 3) + ", " + told(kInWay, 3) + ", " + told(kInLight, 3) + ");\n"
          "    const uint3 more = givenWords(m.light) ^ givenWords(m.color);\n"

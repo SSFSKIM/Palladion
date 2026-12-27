@@ -66,12 +66,18 @@ class DeviceSink final : public loop::Sink {
 // Every submission's GPU interval, by frame, for a profile. Read as the job goes: the layer keeps the last few thousand.
 class GpuTimes {
  public:
-  explicit GpuTimes(gpu::Device& device) : device_(device) {}
+  // `lines`: finish can write a line a submission.
+  explicit GpuTimes(gpu::Device& device, bool lines = false) : device_(device), lines_(lines) {}
   // After the hook that is already there.
   void hook(loop::EngineOptions& options) {
     options.onSubmitted = [this, before = std::move(options.onSubmitted)](gpu::Serial serial, const auto& segments) {
       if (before) before(serial, segments);
       std::lock_guard l(m_);
+      if (lines_) {
+        Made& made = made_.emplace_back();
+        made.handed = std::uint64_t(std::chrono::steady_clock::now().time_since_epoch() / std::chrono::nanoseconds(1));
+        for (const auto& x : segments) made.of.push_back({x.pos, x.unit, x.round, x.producer});
+      }
       waiting_.push_back({serial, segments.empty() ? UINT32_MAX : segments.front().pos});
       // More than a window ever holds stay unread, so a submission still running is not waited for.
       if (waiting_.size() >= 1024) read(512);
@@ -79,13 +85,25 @@ class GpuTimes {
   }
   void clear() {
     std::lock_guard l(m_);
-    waiting_.clear(), spans_.clear(), frames_.clear(), again_ = 0;
+    waiting_.clear(), spans_.clear(), frames_.clear(), made_.clear(), again_ = 0;
   }
   // Once the job has settled. Time covered by any interval, and between one frame's last and the next one's first:
-  // negative where they overlap.
-  void finish() {
+  // negative where they overlap. `timeline`: a file that gets a line a submission: when it had been handed over, by the
+  // machine's clock, from when to when it ran, by the card's (0 where the card tells nothing of it), and frame:unit:round of
+  // its segments.
+  void finish(const std::string& timeline = {}) {
     std::lock_guard l(m_);
     read(0);
+    if (!timeline.empty()) {
+      std::ofstream out(timeline);
+      for (const Made& x : made_) {
+        out << x.handed << ' ' << x.start << ' ' << x.end;
+        for (const auto& of : x.of) out << ' ' << of.pos << ':' << of.unit << ':' << of.round << (of.producer ? "p" : "");
+        out << '\n';
+      }
+      out.close();
+      if (!out) throw std::runtime_error(timeline + ": not written");
+    }
     std::sort(spans_.begin(), spans_.end());
     std::uint64_t end = 0;
     for (auto [a, b] : spans_) {
@@ -128,6 +146,10 @@ class GpuTimes {
     for (; waiting_.size() > keep; waiting_.pop_front()) {
       const auto [serial, pos] = waiting_.front();
       const auto c = ended(serial);
+      if (lines_) {
+        Made& made = made_[made_.size() - waiting_.size()];
+        made.start = c.gpuStartNs, made.end = c.gpuEndNs;
+      }
       // Work that did not fit in the room it was given: the engine makes the frame again with more. The device tells no time
       // of it, so it is counted, and in none of the figures.
       if (c.outcome == gpu::Outcome::Failed && c.incidents.empty()) {
@@ -139,8 +161,8 @@ class GpuTimes {
       if (!c.gpuStartNs || c.gpuEndNs <= c.gpuStartNs) throw std::runtime_error("missing submission GPU interval");
       spans_.emplace_back(c.gpuStartNs, c.gpuEndNs);
       if (pos == UINT32_MAX) continue;  // uploads alone
-      const auto [frame, made] = frames_.try_emplace(pos, spans_.back());
-      if (!made) frame->second = {std::min(frame->second.first, c.gpuStartNs), std::max(frame->second.second, c.gpuEndNs)};
+      const auto [frame, first] = frames_.try_emplace(pos, spans_.back());
+      if (!first) frame->second = {std::min(frame->second.first, c.gpuStartNs), std::max(frame->second.second, c.gpuEndNs)};
     }
   }
   gpu::Completion ended(gpu::Serial serial) {
@@ -152,9 +174,19 @@ class GpuTimes {
       return c;
     }
   }
+  struct Made {
+    struct Segment {
+      std::uint32_t pos, unit, round;
+      bool producer;
+    };
+    std::uint64_t handed = 0, start = 0, end = 0;
+    std::vector<Segment> of;
+  };
   gpu::Device& device_;
+  const bool lines_;
   std::mutex m_;
   std::deque<std::pair<gpu::Serial, std::uint32_t>> waiting_;
+  std::vector<Made> made_;  // with lines_: every submission since the last clear; the last of them are those that wait
   std::vector<std::pair<std::uint64_t, std::uint64_t>> spans_;
   std::map<std::uint32_t, std::pair<std::uint64_t, std::uint64_t>> frames_;
   std::uint64_t busy_ = 0, frame_ = 0;  // frame_: the median from a frame's first start to its last end
