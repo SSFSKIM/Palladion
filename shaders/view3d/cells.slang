@@ -27,7 +27,7 @@ struct CellLight {
 struct Cells {
     uint* marks;      // the lighting's dispatch and its count, 8 words; by place a ticket, or 0; and the marked places
     CellLight* kept;         // or null, for one who only reads
-    CellLight* before[2];    // others of this size that were lit before, or null: what they have isn't lit again
+    CellLight* before[4];    // others of this size that were lit before, or null: what they have isn't lit again
     CellStop* stops;
     uint size;        // places, a power of 2
 };
@@ -67,7 +67,7 @@ extension Cells {
     CellStop marked(uint place) { return stops[~marks[kCellsHead + place] >> 1 & (kTickets - 1u)]; }
     bool read(CellAt c, out CellLight l) {
         l = (CellLight)0;
-        for (uint n = 0u; n < 3u; ++n) {
+        for (uint n = 0u; n < 5u; ++n) {
             CellLight* from = n == 0u ? kept : before[n - 1u];
             if (uint64_t(from) == 0u) continue;
             for (uint k = 0u; k < 2u; ++k) {
