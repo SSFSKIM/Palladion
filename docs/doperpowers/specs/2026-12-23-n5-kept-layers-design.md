@@ -332,7 +332,7 @@ Of all parts that the first frame reads, MB (`LayerCells::words` on the processo
 | `iris8`, two shots of 8 planes | 16 | 524 | 1,718 | 333 |
 | `fade12`, its first shot | 12 | 497 | 1,337 | 324 |
 | `painted` | 12 | 480 | 1,410 | 424 |
-| `pan24` | 24 | 1,611 | 3,323 | 1,403 |
+| `pan24`, of whose 24 layers one is over the limit and drawn | 23 | 1,478 | 2,905 | 1,306 |
 | `orbits`, at 1080p | 4 | 230 | 230 | 98 |
 
 A painted plane is mostly tiles of one value: three in four in the back planes, one in three in the front ones. The count is too high where an edge makes the eight tiles around it full too, and too low where a gradient bends more than a smooth tile can follow. By layer the parts hold 0.2 to 1.24 of it, and by film less than it each time. So the limit counts it. Counted by the most, two shots of 8 planes were past it while they held a third of a gigabyte: some planes were drawn, in a run of their own, for longer than reading them takes.
