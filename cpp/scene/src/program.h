@@ -234,6 +234,8 @@ class Varies {
   void layer_steps(std::vector<std::uint32_t>& out) const { steps_of(layers_, out); }
   /// Whether a step needed at `frame` can vary over `span`.
   bool any(std::int64_t frame, Span span, Scratch& scratch) const;
+  /// Those steps, ascending: whatever instants of the span a scene goes between, all that it has to run are among them.
+  void steps(std::int64_t frame, Span span, Scratch& scratch, std::vector<std::uint32_t>& out) const;
   /// Whether frames a and b need the same steps and none of them can vary over `span`.
   bool holds(std::int64_t a, std::int64_t b, Span span, Scratch& scratch) const;
   /// When something changes: from `first` until `last`.

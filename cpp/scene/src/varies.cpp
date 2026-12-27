@@ -1142,6 +1142,15 @@ bool Varies::any(std::int64_t frame, Span span, Scratch& sc) const {
   return carried_ ? any_in<true>(e, span, sc) : any_in<false>(e, span, sc);
 }
 
+void Varies::steps(std::int64_t frame, Span span, Scratch& sc, std::vector<std::uint32_t>& out) const {
+  out.clear();
+  if (every_step_) out = ever_;
+  if (every_step_ || ever_.empty()) return;
+  const std::uint32_t e = epoch(frame);
+  enter(span, false, sc);
+  carried_ ? steps_in<true>(e, e, span, sc, out) : steps_in<false>(e, e, span, sc, out);
+}
+
 bool Varies::holds(std::int64_t a, std::int64_t b, Span span, Scratch& sc) const {
   if (every_step_) return ever_.empty();
   if (ever_.empty()) return true;
