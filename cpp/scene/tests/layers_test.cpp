@@ -344,7 +344,9 @@ TEST(SceneLayers, ASoftShapeThatMovesByItselfIsOne) {
   Spans span{s, {}};
   std::vector<std::uint32_t> made;
   for (int k = 0; k < 4; ++k) {
-    made.push_back(sheet(s, 0, k == 3 ? .05 : 0, 2));
+    made.push_back(s.path(0, unit_square()));
+    styled(s, made.back(), k == 3 ? .05 : 0);
+    s.base(made.back(), P::Scale, constant({12, 12, 1}));
     s.tween(made.back(), P::Translation, span(0, 60), constant({0, 0, 0}), constant({1. + k, 1, 0}));
     s.tween(made.back(), P::Angle, span(0, 60), constant({0}), constant({.5}));
   }
