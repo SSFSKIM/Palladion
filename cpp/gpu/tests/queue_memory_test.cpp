@@ -691,6 +691,57 @@ TEST(QueueMemory, AFrameWithoutLoansIsServedBesideALargerChunkInTheRoomItAsksFor
     second.frame->release(), a->release();
 }
 
+// A picture made of two frames is charged for one chunk whatever other frames bring: another's larger chunk has taken the
+// place of the first's, or was there before it, and the second joins the first's all the same. That holds without loans
+// too, where the chunk is of the share's size; and no other frame joins it.
+TEST(QueueMemory, FramesOfOnePictureShareAChunkThatDoesNotStand) {
+    for (const bool noLoan : {false, true}) {
+        SCOPED_TRACE(noLoan);
+        Fixture f;
+        Reservation r = share(1 * MiB, 0, 1 * MiB);
+        r.noLoan = noLoan;
+        std::shared_ptr<Frame> larger;
+        if (noLoan) larger = f.admit(share(4 * MiB));
+        auto a = f.admit(r);
+        if (!noLoan) larger = f.admit(share(4 * MiB));
+        EXPECT_FALSE(a->queued()[kBytes].stands);
+        EXPECT_TRUE(larger->queued()[kBytes].stands);
+        r.beside = {nullptr, a};
+        auto b = f.admit(r);
+        EXPECT_EQ(b->queued()[kBytes].chunk, a->queued()[kBytes].chunk);
+        EXPECT_EQ(b->queued()[kBytes].size, 1 * MiB);
+        EXPECT_EQ(f.root().used(), 7 * MiB);
+        auto other = f.admit(share(1 * MiB));
+        EXPECT_EQ(other->queued()[kBytes].chunk, larger->queued()[kBytes].chunk);
+        EXPECT_EQ(other->queued()[kBytes].size, 4 * MiB);
+        larger->release(), other->release();
+        EXPECT_EQ(f.root().used(), 3 * MiB);
+        auto rec = f.record(b, blur(1 * MiB));
+        EXPECT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+        rec->drop();
+        a->release();
+        r.beside = {b, b};
+        auto c = f.admit(r);
+        EXPECT_EQ(c->queued()[kBytes].chunk, b->queued()[kBytes].chunk);
+        b->release(), c->release();
+    }
+}
+
+// With two turns: a picture's second frame that joins the first's old chunk takes no turn, so the next frame of another picture
+// finds the chunk that stands in it.
+TEST(QueueMemory, JoiningAnOldChunkTakesNoTurn) {
+    Fixture f(64 * MiB, DeviceClass::VulkanCore, [] { DeviceOptions o; o.queueChunks = 2; return o; }());
+    auto a = f.admit(share(1 * MiB)), b = f.admit(share(1 * MiB)), larger = f.admit(share(4 * MiB)), again = f.admit(share(1 * MiB));
+    ASSERT_NE(larger->queued()[kBytes].chunk, a->queued()[kBytes].chunk);
+    ASSERT_EQ(again->queued()[kBytes].chunk, b->queued()[kBytes].chunk);
+    Reservation r = share(1 * MiB);
+    r.beside = {a};
+    auto second = f.admit(r), next = f.admit(share(1 * MiB));
+    EXPECT_EQ(second->queued()[kBytes].chunk, a->queued()[kBytes].chunk);
+    EXPECT_EQ(next->queued()[kBytes].chunk, larger->queued()[kBytes].chunk);
+    for (const auto& x : {a, b, larger, again, second, next}) x->release();
+}
+
 // Admitted without loans beside the holder of a larger chunk, a frame has none of it: it is never told that its loans end,
 // which it was admitted to be spared.
 TEST(QueueMemory, AFrameWithoutLoansIsNeverToldThatItsLoansEnd) {
@@ -890,6 +941,7 @@ TEST(QueueMemory, RandomFramesAreChargedWhatTheirSharesSay) {
                 const PassGraph g = blur((1 + pick(4)) * 512 * 1024, pick(3) ? 0 : 128u << pick(3));
                 Reservation need = f.d().need(g);
                 need.stream = pick(2) ? 64 * 1024 : 0, need.noLoan = pick(4) == 0;
+                if (!live.empty() && pick(3) == 0) need.beside.push_back(live[pick(uint32_t(live.size()))].frame);
                 const int b = int(pick(2));
                 Admission a = f.ask(need, child[b]);
                 if (!a.frame) {

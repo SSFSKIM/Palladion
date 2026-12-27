@@ -307,7 +307,15 @@ struct Fill {
   std::vector<Place> places;
   /// How much of it a surface gets: by the page as it was until 27 December 2026 (`measured-1`), or as it is since (`measured-2`), by which a
   /// surface never gets more than would arrive with all of it open, and may get nothing.
-  enum class Rule : std::uint8_t { First, Second } rule = Rule::Second;
+  /// The third (`measured-3`) is the second with what a near thing gives back of the fill growing evenly to all of it, without a step at the reach.
+  enum class Rule : std::uint8_t { First, Second, Third } rule = Rule::Second;
+  /// What a thing met so far off gives back of the fill: half as much as its distance is of the reach, and past that all of it.
+  double gives(double at) const {
+    const double x = at / reach;
+    return rule == Rule::Third ? std::min(1.0, std::max(0.5 * x, 0.35 + 1.224638 * (x - 0.7))) : x < 1 ? 0.5 * x : 1;
+  }
+  /// As far as anything takes from it.
+  double ends() const { return rule == Rule::Third ? reach * (0.7 + 0.65 / 1.224638) : reach; }
   bool some() const { return largest(radiance) > 0 || !places.empty(); }
   /// The places' numbers at a point, the nearer ones' most.
   Sent sent(const Vec& at) const;
@@ -461,6 +469,10 @@ class Stage {
     double depth = 0;
     Vec normal;
   };
+  /// What the measured light is worked out from at the nearest opaque thing there, by the page's names, the sums over 4096 directions: o, t (of green
+  /// light: beside clear things each colour has its own), n,
+  /// a, b·t, b·n, c, and what an even part gets; or nothing.
+  std::optional<std::array<double, 22>> terms(double x, double y, double aspect) const;
   Front front(double x, double y, double aspect) const;
   /// Whether something that shows a colour of its own may stand before light.
   bool layered() const { return layered_; }

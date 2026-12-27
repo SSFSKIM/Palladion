@@ -80,9 +80,13 @@
 # changes; the description's oracle alone holds the writer to a surface's scale and to what is not drawn for want of a colour.
 # C5 read (schema 72): a draw that shuts a space in is double-sided while the camera is in it at a step (eval/inside.h, which
 # both ask): writer.cpp decides it once the steps are taken, for its own draws and for a run that frames share (seen_run3).
+<<<<<<< HEAD
 # C5 read (schema 84): the box that a bent closed surface shuts in is that of the step, by its bend (NodePrep::closed_in), which
 # writer.h's closed_in asks with the same time and reads; a snapshot of a bent surface is refused.
-frame_snapshot.cpp	c6d15ffd67fd976a53c2b12479013879
+frame_snapshot.cpp	1b738a3684510889ec03fd8fdcf8899c
+=======
+frame_snapshot.cpp	1b738a3684510889ec03fd8fdcf8899c
+>>>>>>> c12/clear-solids
 # C7 (schema 65, varies.cpp written with it): a Footage's SampleTime is read as the shutter opens, as a shader's values are, and
 # by what shows it alone: an ImagePaint that shows one varies with its picture, in its slot where nothing sets its time.
 # C12 (schema 68, varies.cpp written with it): a step that sees outside its domain only what goes by the film's frame

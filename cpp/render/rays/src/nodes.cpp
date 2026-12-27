@@ -66,6 +66,9 @@ gpu::StructureSizes measured(const gpu::Device* device, const gpu::StructureDesc
   return z;
 }
 
+// Every node here is one of works that go abreast (Fragment::abreast): a device builds many structures in little more than
+// the time of the longest where nothing waits between them, and one by one in the sum of all.
+
 // `f` as sizes: what it throws refuses the frame, by name.
 template <class F>
 Sizes sized(F&& f) {
@@ -142,6 +145,7 @@ Fragment plan(bool published) {
   f.slots = {scratch()};
   const auto out = SlotRef::output();
   if (!published) {
+    f.abreast = true;
     f.passes = {pass("mesh_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(out, Write)}, gpu::kPassBuildPinned)};
     return f;
   }
@@ -329,6 +333,7 @@ Fragment plan(const NodeShape& n, const PlanContext& pc, bool refitted) {
   const std::size_t steps = moment_steps(n.param("leaf_steps")->u, n.param("moments")->u).size();
   const auto in = SlotRef::input(0), out = SlotRef::output();
   Fragment f;
+  f.abreast = true;
   f.slots = {scratch()};
   const bool sheet = refitted && !n.inputs[1].empty();
   if (!refitted || (steps == 1 && !sheet)) {
@@ -449,6 +454,7 @@ gpu::StructureDesc description(const Node& n) {
 }
 Fragment plan(const PlanContext& pc) {
   Fragment f;
+  f.abreast = true;
   f.slots = {scratch(), {"corners"}};
   f.passes = {pass("sheet_rays.flat", gpu::PassKind::Compute, {use(SlotRef::own(Corners), Write, gpu::kStageCompute)}),
               pass("sheet_rays.build", kBuild, {use(SlotRef::own(Scratch), Write), use(SlotRef::own(Corners), Read), use(SlotRef::output(), Write)})};
@@ -487,7 +493,8 @@ void record(RecordContext& c) {
 // ---- Meshes whose points are data over time ---------------------------------------------------------------------------
 //
 // Their triangles name the same vertices at every moment, so a structure is built from the posed points and the mesh's
-// indices as they lie, and a refit may take it from any other moment's.
+// indices as they lie, and a refit may take it from any other moment's: a small one's at every step from the one in the
+// middle of the shutter, which is built, since a refit takes about a quarter of a build.
 
 namespace posed {
 
@@ -514,13 +521,15 @@ struct Way {
   };
   std::vector<Set> sets;
   std::vector<std::uint32_t> steps;
-  bool refits = false;
+  bool refits = false;            // from its structure at rest
+  std::optional<std::uint32_t> from;  // else, of several steps, the one that is built, and the others refitted from it
   std::uint64_t each = 0, scratch = 0;
 };
 Way way(const gpu::Device* device, const FrameData& data, const Node& n) {
   Way w;
   w.steps = moment_steps(n.params[1].u, n.params[2].u);
   w.refits = !n.inputs[1].empty();  // of one mesh
+  if (!w.refits && w.steps.size() > 1) w.from = std::uint32_t(w.steps.size() / 2);
   const bool opaque = n.params[3].u != 0;
   for (const std::vector<Posed>& all : data.posed(n.params[0].hash)) {
     Way::Set& set = w.sets.emplace_back();
@@ -529,20 +538,23 @@ Way way(const gpu::Device* device, const FrameData& data, const Node& n) {
       set.desc = at_rest(all[0].layout.vertices, all[0].corners / 3, opaque);
     } else {
       for (const Posed& p : all) set.desc.triangles.push_back(triangles_of(p, opaque));
-      set.desc.fastBuild = true;
+      set.desc.fastBuild = true, set.desc.refit = w.from.has_value();
     }
     const gpu::StructureSizes z = measured(device, set.desc);
     w.each = std::max(w.each, up(z.structure, 256));
-    w.scratch += up(w.refits ? z.refit : z.build, 256);
+    w.scratch += up(w.refits ? z.refit : w.from ? std::max(z.build, z.refit) : z.build, 256);
   }
   return w;
 }
 
 Fragment plan(const NodeShape& n) {
   Fragment f;
+  f.abreast = true;
   f.slots = {scratch()};
   f.passes = {pass("posed_rays.build", kBuild, {use(SlotRef::own(0), Write), use(SlotRef::input(0), Read), use(SlotRef::output(), Write)}, gpu::kPassBuildPinned)};
   if (!n.inputs[1].empty()) f.passes[0].name = "posed_rays.refit", f.passes[0].uses.push_back(use(SlotRef::input(1, 0), Read));
+  else if (moment_steps(n.param("steps")->u, n.param("moments")->u).size() > 1)
+    f.passes.push_back(pass("posed_rays.steps", kBuild, {use(SlotRef::own(0), Write), use(SlotRef::input(0), Read), use(SlotRef::output(), ReadWrite)}, gpu::kPassBuildPinned));
   return f;
 }
 Sizes sizes(const SizeContext& c) {
@@ -566,9 +578,11 @@ void record(RecordContext& c) {
   std::vector<std::vector<gpu::TriangleData>> triangles;
   std::vector<gpu::BottomBuild> builds;
   bool ok = true;
+  const auto here = [&](std::uint32_t k) { return !w.from || (k == *w.from) == (c.template_index == 0); };
   for (std::size_t j = 0; j < w.sets.size(); ++j)
     for (std::uint32_t k = 0; k < w.steps.size(); ++k) {
       auto& own = triangles.emplace_back();
+      if (!here(k)) continue;
       for (const Posed& p : w.sets[j].of) {
         const gpu::Pin faces = data.residents->pin(c, data.faces(p.faces));
         ok = ok && faces.ok();
@@ -579,11 +593,14 @@ void record(RecordContext& c) {
     }
   for (std::size_t j = 0; j < w.sets.size(); ++j)
     for (std::uint32_t k = 0; k < w.steps.size(); ++k) {
+      if (!here(k)) continue;
+      const auto place = [&](std::uint32_t step) { return gpu::StructurePlace{at(2), (j * w.steps.size() + step) * w.each, w.each}; };
       gpu::BottomBuild b;
       b.desc = &w.sets[j].desc;
       b.triangles = triangles[j * w.steps.size() + k];
-      b.into = {at(2), (j * w.steps.size() + k) * w.each, w.each};
+      b.into = place(k);
       if (w.refits) b.from = gpu::StructurePlace{at(3), 0, w.each};
+      else if (w.from && k != *w.from) b.from = place(*w.from);
       b.scratch = at(0), b.scratchOffset = k * w.scratch + w.sets[j].scratch;
       builds.push_back(b);
     }
@@ -595,6 +612,7 @@ namespace rest {
 gpu::StructureDesc description(const Node& n) { return at_rest(n.params[1].u, n.params[2].u, n.params[3].u != 0); }
 Fragment plan() {
   Fragment f;
+  f.abreast = true;
   f.slots = {scratch()};
   f.passes = {pass("rest_rays.build", kBuild, {use(SlotRef::own(0), Write), use(SlotRef::input(0), Read), use(SlotRef::output(), Write)}, gpu::kPassBuildPinned)};
   return f;
@@ -639,6 +657,7 @@ gpu::StructureDesc description(const Node& n) {
 Fragment plan(const NodeShape& n, const PlanContext& pc) {
   Fragment f;
   f.cpu = true;
+  f.abreast = true;
   f.slots = {{"placed", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"named", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"records"}, scratch()};
   f.slots[Named].recorded = true;  // PassEncoder::references writes it
   constexpr std::uint32_t kernel = gpu::kStageCompute;

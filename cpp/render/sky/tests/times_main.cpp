@@ -4,7 +4,8 @@
 //       FRAMES: first-last. STEPS: past 1, blurred as a film's
 //       frames are. GROUP: choose.h's. A line of JSON on standard output: of the frames in which
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's; and
-//       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; and how many of each kind of
+//       the middle of what the key views cost, where one was; the mean of all frames, and the slowest; "span", from the first
+//       pass's begin to the last one's end, less than the sum where passes run together; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind; and what
 //       asked for a frame again, with how much; and what each node of the last frame reported. UNLIT=1: without shadows, as if the device had no rays. PLD_PRESET=<name>: another than
 //       "preview"; a master evaluates formulas by kernels of their own.
@@ -54,7 +55,7 @@ TEST(Package, Times) {
   const std::size_t turns = std::getenv("PLD_LEAST") ? std::max(std::stoul(std::getenv("PLD_LEAST")), 1ul) : 1;
   constexpr std::size_t kMostWarm = 20'000;
   while ((warm > 0 && frames.size() < kMostWarm) || frames.size() < range * turns) frames.insert(frames.end(), frames.begin(), frames.begin() + std::ptrdiff_t(range));
-  const auto begun = std::chrono::steady_clock::now();
+  auto begun = std::chrono::steady_clock::now();
   std::size_t first_timed = 0;  // of the range that counts, whose first frame does not
   bool timing = warm <= 0;
   const auto number = [&](std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(args[k])) : otherwise; };
@@ -63,7 +64,7 @@ TEST(Package, Times) {
   const source::Brought brought = source::brought_by(scene);
   const U steps = number(4, 1);
   parts.mirrors = !std::getenv("QUICK");  // as --light quick
-  parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
+  parts.overlay = "coverage2d", parts.lit = !std::getenv("UNLIT"), parts.two_views = steps > 1, parts.rows = brought.rows, parts.shaders = brought.shaders, parts.formulas = brought.formulas;
   const bool compiled = std::ranges::any_of(brought.formulas->surfaces(), [](const auto& s) { return s.error.empty() && !s.tape_error.empty(); });  // as the daemon has it
   const char* const named = std::getenv("PLD_PRESET");
   if (also_registered) parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r), view3d::register_raster_outputs(r), also_registered(r); };
@@ -83,12 +84,16 @@ TEST(Package, Times) {
       else if (mirror) line->implementations = {mirror};
     }
   };
-  loop::EngineJob job = source::make_job(*dev, ir::Hash{}, named ? named : "preview", change, parts);
-  if (scene->may_finish()) {
-    job.registry = source::add_finish(*job.registry);
-    job.preset = source::make_preset("preview", *job.registry, *dev, change);
-    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, *dev, job.pipelines.get());
-  }
+  parts.rays = dev->facts().rays.enabled;
+  loop::EngineJob job;
+  job.registry = source::make_registry(dev->deviceClass(), parts);
+  if (parts.formulas) job.registry = source::add_kernels(*job.registry, parts.formulas);
+  if (scene->may_finish()) job.registry = source::add_finish(*job.registry);
+  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);
+  job.preset = source::make_preset(named ? named : "preview", *job.registry, *dev, change);
+  std::string refused;
+  job.pipelines = Pipelines::begin(*job.registry, *dev, nullptr, &refused, 0, &*job.preset);  // what these frames ask for, not the whole registry's
+  ASSERT_TRUE(job.pipelines) << refused;
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
                                graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
@@ -105,14 +110,15 @@ TEST(Package, Times) {
   std::map<ir::Hash, U> last;  // when a product was last asked for: this resolver puts nothing away by itself
   using Times = std::map<std::size_t, double>;  // by the frame's place in the range, the least where it comes more than once
   std::map<std::string, Times> nodes, passes, keys, each;
-  Times all, every;
+  Times all, every, whole;
   std::map<std::string, U> why;
   std::map<std::string, std::vector<U>> said;
   std::size_t known = 0;
   std::map<std::string, U> built;  // what is kept from frame to frame, made in all of them
   for (U k = 0; k < frames.size(); ++k) {
     if (timing && k == first_timed + range * turns) break;
-    if (!timing && k % range == 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() >= warm) timing = true, first_timed = k;
+    if (!timing && k == range) begun = std::chrono::steady_clock::now();  // its pipelines are made
+    if (!timing && k >= range && k % range == 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count() >= warm) timing = true, first_timed = k;
     const bool counts = timing && (k - first_timed) % range != 0;
     const auto put = [&](Times& to, double ms) {
       const auto [at, fresh] = to.try_emplace((k - first_timed) % range, ms);
@@ -142,11 +148,12 @@ TEST(Package, Times) {
       said.clear();
       std::vector<std::pair<std::string, A>> times;
       bool again = false;
+      A span = 0;
       for (const Unit& u : made.instance->units)
         for (const U w : u.works)
           if (const auto& of = made.instance->works[w].nodes; counts && !of.empty())
             if (const std::string& kind = of[0]->kind->id; kind == rays::kMeshRays || kind == rays::kSurfaceRays || kind == rays::kSceneRays || kind == kKeyLight) ++built[kind];
-      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, counts ? &why : nullptr, &said));
+      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, counts ? &why : nullptr, &said, &span));
       if (again) continue;
       if (!counts) break;  // the first builds what the others find
       std::map<std::string, double> of, one, own;
@@ -160,7 +167,7 @@ TEST(Package, Times) {
       const bool lit = std::ranges::any_of(times, [](const auto& t) { return t.first.starts_with(kKeyLight); });
       for (const auto& [name, ms] : of) put((lit ? keys : nodes)[name], ms);
       for (const auto& [name, ms] : own) put(each[name], ms);
-      put(every, sum);
+      put(every, sum), put(whole, double(span) / 1e6);
       if (!lit) put(all, sum);
       for (const auto& [name, ms] : one)
         if (!lit || name.starts_with(kKeyLight)) put(passes[name], ms);
@@ -177,6 +184,7 @@ TEST(Package, Times) {
   };
   std::printf("{\"frames\":%zu,\"without_a_key_view\":%zu,\"ms\":%.3f,\"mean_of_all\":%.3f", frames.size() - 1, all.size(), middle(all),
               std::accumulate(every.begin(), every.end(), 0.0, [](double sum, const auto& of) { return sum + of.second; }) / double(every.size()));
+  std::printf(",\"span\":%.3f,\"span_mean\":%.3f", middle(whole), std::accumulate(whole.begin(), whole.end(), 0.0, [](double sum, const auto& of) { return sum + of.second; }) / double(whole.size()));
   const auto slowest = std::ranges::max_element(every, {}, &Times::value_type::second);
   std::printf(",\"slowest\":[%lld,%.3f]", static_cast<long long>(frames[slowest->first]), slowest->second);
   for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double((frames.size() - 1) * turns));

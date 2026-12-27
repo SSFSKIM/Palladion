@@ -327,7 +327,7 @@ def cup(tmp_path, monkeypatch):
 def test_a_files_glass_comes_with_it(cup):
     model = cup({"transmissionFactor": 1}, {"thicknessFactor": .2, "attenuationColor": [.25, .5, 1], "attenuationDistance": 1 / 6}, {"ior": 1.77}, height=4)
     part = model["cup"]
-    assert bodies(package(model)) == [(1.77, 0, False)] and part.roughness == 0 and part.material == "glass"
+    assert bodies(package(model)) == [(1.77, 0, False)] and part.roughness == 0 and part.material_name == "glass"
     # A cube of half a metre is a third thick in the mean: twice the way that the file's colour is said for.
     np.testing.assert_allclose(part.node.base_color, (.0625, .25, 1), rtol=1e-6)
     assert cup({"transmissionFactor": 1}, {"thicknessFactor": .2})["cup"].clear == P.Clear(ior=1.5)
