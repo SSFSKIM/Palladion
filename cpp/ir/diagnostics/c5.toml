@@ -50,6 +50,11 @@ severity = "warning"
 summary = "A Mac draws something of this scene's 3D in a simpler way than a render host with an NVIDIA GPU does, or leaves it out. The message names what, and how the host has it. All else is the same picture on both."
 fix = "Nothing, for a preview. A film that is to have it is drawn on a render host; where the message names a word of the command for a Mac, that word brings it nearer."
 
+[GLOW_LIGHTS_NOTHING]
+severity = "info"
+summary = "A surface shines and lights nothing round it: what surfaces send on is measured where some light of the scene throws shadows, or where the scene states none. The message names the first one."
+fix = "Where it should light what stands around it, have a lamp or the sky throw shadows (casts_shadows=True); beside lamps alone, P.Scene(fill_light=1) does it as well. With lights_others=0 on what shines, nothing is said."
+
 [COPIES_INVALID]
 severity = "error"
 summary = "Copies of an object cannot be made as stated: the table is none, a column for the place, the turn, the size, which is shown or which child is copied is of another kind or width than that needs, there is nothing to copy, or several things and no column that says which. The message names the node and the column."

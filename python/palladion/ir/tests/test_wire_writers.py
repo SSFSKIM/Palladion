@@ -64,7 +64,8 @@ def run(script: Path, writer: str):
     shutil.rmtree(out, ignore_errors=True)
     if package:
         assert report["wire_writer"]["writer"] == report["expression_nodes"]["nodes"] == writer
-    return package, p.returncode, p.stdout, re.sub(r"palladion: .*started palladiond.*\n", "", p.stderr)
+    told = re.sub(r"palladion: .*started palladiond.*\n", "", p.stderr)
+    return package, p.returncode, p.stdout, re.sub(r"palladion: the script took .*\n(?: .*\n)*", "", told)  # said of a slow run only
 
 
 @pytest.mark.parametrize("name", [*EXAMPLES, *SCRIPTS])
