@@ -49,7 +49,7 @@ void csPoints(uint3 t : SV_DispatchThreadID) {
         *to = o;
         return;
     }
-    const float3 over = deep ? 1.0 / float3(q0.z, q1.z, q2.z) : 1.0, at = (p - c.from) / c.cell;
+    const float3 over = deep ? 1.0 / float3(q0.z, q1.z, q2.z) : 1.0, at = inCells(c, p);
     o.opens = q0.xy * over.x, o.middle = q1.xy * over.y, o.shuts = q2.xy * over.z;
     o.near = 1.0 / max(q1.z, 1e-6), o.goes = packHalf2(q1.z / q0.z - 1.0, q1.z / q2.z - 1.0);
     o.on = last ? 0u : 1u;

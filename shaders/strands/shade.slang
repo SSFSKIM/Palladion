@@ -50,7 +50,7 @@ void csShade(uint3 t : SV_DispatchThreadID) {
     const BodyOf c = bodyIn(b);
     const float2 mine = float2(t.xy) + 0.5;
     const float2 at = mine * (2.0 / float(kShadeSide)) - 1.0;
-    // The line of light that comes to this place of every slice, in cells: a point and what a step in depth adds.
+    // The line of light that comes to this place of every slice: a point and what a step in depth adds.
     const float3 ex = s.x.xyz / dot(s.x.xyz, s.x.xyz), ey = s.y.xyz / dot(s.y.xyz, s.y.xyz), none = -(ex * s.x.w + ey * s.y.w + s.z.xyz * s.z.w);
     const float3 aside = ex * at.x + ey * at.y;
     const float3 start = none + (s.deep != 0.0 ? 0.0 : aside), on = s.z.xyz + (s.deep != 0.0 ? aside : 0.0);
@@ -63,7 +63,7 @@ void csShade(uint3 t : SV_DispatchThreadID) {
         if (slice >= kShadeDeep) return;
         const float depth = shadeDepth(s, float(slice)), step = (depth - was) * stretch;
         if (slice < kShadeIn) {
-            [ForceUnroll] for (uint q = 0; q < 2u; ++q) sum += 0.5 * step * covers(cellAt(c, start + on * lerp(was, depth, 0.25 + 0.5 * float(q)), 0u), way);
+            [ForceUnroll] for (uint q = 0; q < 2u; ++q) sum += 0.5 * step * covers(cellAt(c, (start + on * lerp(was, depth, 0.25 + 0.5 * float(q))) * c.per, 0u), way);
         }
         const float apart = asideBetween(s, begun, depth) * (0.5 * float(kShadeSide)) * (s.deep != 0.0 ? 0.57735 : 0.5);  // of the mean square of a side, or of a disc
         const float2 u = s.wide[0] * apart, v = s.wide[1] * apart;

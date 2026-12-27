@@ -10,8 +10,8 @@ static const uint kShadeSide = 128u, kShadeIn = 48u, kShadeOut = 8u, kShadeDeep 
 static const uint2 kShade = uint2(kShadeSide * kShadeAcross, kShadeSide * (kShadeDeep / kShadeAcross));  // px, of a body and a lamp
 static const uint kShadesDown = 18u;  // below each other in the picture
 struct StrandShade {
-    float4 x, y, z;       // from the body's cells to a place in it: across times the depth, from -1 to 1 (`deep`), and the depth
-    float4 cells;         // and from its rows' space to its cells: the cube's corner, and cells to a unit
+    float4 x, y, z;       // from the body, by lengths of BodyHead::cell from its corner, to a place in it: across times the depth, from -1 to 1 (`deep`), and the depth
+    float4 cells;         // and from its rows' space to there: the corner, and how many such to a unit
     float2 wide[2];       // the lamp's two sides, as those are counted: to the depth 1 where `deep`
     float from, to;       // the depth of the first slice, and of the last that is in the body
     float deep;           // 1: seen from the lamp, whose light spreads; 0: its light is parallel
@@ -32,8 +32,8 @@ float shadeSlice(StrandShade s, float depth) {
 // How a body of cells is seen from a lamp.
 StrandShade shadeOf(StrandsBody* b, BodyOf c, StrandLamp l) {
     StrandShade o = {};
-    const float3 middle = 0.5 * (c.least + c.most);
-    const float r = 0.5 * length(c.most - c.least);
+    const float3 middle = 0.5 * (c.least + c.most) / c.per;
+    const float r = 0.5 * length((c.most - c.least) / c.per);
     if (!(r > 0.0)) return o;
     const float per = 1.0 / (c.cell * b->scale);  // cells to a unit of the scene
     const float3 at = mapped(b->scene, c.from + middle * c.cell);

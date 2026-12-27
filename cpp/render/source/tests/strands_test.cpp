@@ -201,6 +201,30 @@ TEST_F(StrandsOnTheGpu, WhiteOnesInAWhiteSkyAreWhite) {
   for (const D3& at : {D3{0, 0, 1.2}, D3{.6, 0, 1}, D3{-.6, .5, .9}, D3{0, -.9, .8}}) EXPECT_NEAR(about(s, got, at, 5) / plate, 1, .08) << at[0] << ' ' << at[1];
 }
 
+TEST_F(StrandsOnTheGpu, SoAreThoseOfAWideMeadow) {
+  // As wide as forty times its height: its cells are flat (BodyHead::per).
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<double> u(-1, 1);
+  Coat c;
+  c.each = 4;
+  for (U i = 0; i < 400000; ++i) {
+    const double x = 6 * u(rng), y = 6 * u(rng), tall = .2 + .1 * u(rng), a = .15 * u(rng), b = .15 * u(rng);
+    for (U k = 0; k < c.each; ++k) {
+      const double t = double(k) / (c.each - 1);
+      for (const double v : {x + a * t * t, y + b * t * t, tall * t}) c.places.push_back(float(v));
+      for (const double v : {0., 0., 1.}) c.ground.push_back(float(v));
+      c.widths.push_back(.01f);
+    }
+  }
+  Shot s;
+  s.coats = {c}, s.plates = {{{0, 0, 1.5}, .4}}, s.sky = 1;
+  std::vector<std::uint8_t> got;
+  ASSERT_NO_FATAL_FAILURE(draw(s, got));
+  const double plate = about(s, got, {0, 0, 1.5}, 6);
+  EXPECT_GT(plate, .05);
+  for (const D3& at : {D3{3, 0, .2}, D3{-3, 1, .2}, D3{0, 2.5, .2}, D3{4, -2.5, .2}}) EXPECT_NEAR(about(s, got, at, 6) / plate, 1, .1) << at[0] << ' ' << at[1];
+}
+
 TEST_F(StrandsOnTheGpu, ALampIsAsDarkBehindThemAsTheyCover) {
   // Black ones that lie flat, every way alike, in a sheet over a plate; the sun comes over the camera's shoulder at 45 degrees, so that their shade lies beside them.
   std::mt19937 rng(4);

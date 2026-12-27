@@ -68,7 +68,7 @@ void csAround(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
                 [loop] for (uint i = 0; i < h->bodies; ++i) {
                     AroundBody* b = g.bodies + i;
                     const float3 row = float3(dot(b->own[0], float4(place, 1.0)), dot(b->own[1], float4(place, 1.0)), dot(b->own[2], float4(place, 1.0)));
-                    const float4 open = opennessAt(b->open, b->head->least, b->head->most, (row - b->head->from) / b->head->cell);
+                    const float4 open = opennessAt(b->open, b->head->least, b->head->most, (row - b->head->from) / b->head->cell * b->head->per);
                     if (open.x >= 0.9999) continue;
                     float4 share;
                     [ForceUnroll] for (uint j = 0; j < 4u; ++j) {

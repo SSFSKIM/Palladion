@@ -99,18 +99,18 @@ float3 sentBack(BodyOf b, Strand look, Cell y, float3 colour, float3 tips, float
     return sends / (2.0 * kStrandPi);
 }
 struct March { float3 got; float dark; float at; };
-// A step along `d` over the cells of a level, whose light is `t`'s.
-void goOn(inout March m, BodyOf b, Strand look, float3 p, float3 d, float3 to, float3 guess, float end, uint level, DescriptorHandle<Texture2D<float4>> t, uint way) {
+// A step along `d`, among the cells `way`, over the cells of a level, whose light is `t`'s.
+void goOn(inout March m, BodyOf b, Strand look, float3 p, float3 d, Going way_, float3 to, float3 guess, float end, uint level, DescriptorHandle<Texture2D<float4>> t, uint way) {
     const float now = min(float(1u << level), end - m.at);
-    const float3 q = p + d * (m.at + 0.5 * now);
+    const float3 q = p + way_.on * (m.at + 0.5 * now);
     const Cell y = cellAt(b, q, level);
-    const float cover = covers(y, d), all = cover + y.solid;
+    const float cover = covers(y, d) / way_.many, all = cover + y.solid;
     if (all > 1e-5) {
         // The light is read where the way is stopped on the mean in this step: near its beginning where they are dense, or light would go a cell in a round where
         // it truly goes a hair's breadth.
         const float thick = all * now, lost = exp(-thick);
         const float mean = thick > 0.01 ? 1.0 / thick - lost / (1.0 - lost) : 0.5;
-        const float3 met = p + d * (m.at + mean * now);
+        const float3 met = p + way_.on * (m.at + mean * now);
         const float weight = exp(-m.dark) * (1.0 - lost) / all;
         if (cover > 1e-5) {
             const float by = 1.0 / max(y.all, 1e-9);
@@ -118,7 +118,7 @@ void goOn(inout March m, BodyOf b, Strand look, float3 p, float3 d, float3 to, f
         }
         if (y.solid > 0.01) {  // matte, by the light over its face
             const float3 f = cellsAt(b, q, CELLS_FACES, level).xyz, n = f * rsqrt(max(dot(f, f), 1e-12));
-            const Held h = heldAt(t, met + n * float(1u << level), way, level);
+            const Held h = heldAt(t, met + goingOf(b.per, n + 1e-9).on * float(1u << level), way, level);
             const float3 falls = h.light.w * max(dot(n, to), 0.0) + h.light.rgb * max(0.25 + 0.5 * dot(h.ways.xyz, n), 0.0);
             m.got += cellsAt(b, q, CELLS_SKIN, level).rgb / y.solid * falls * (weight * y.solid / kStrandPi);
         }
@@ -207,9 +207,10 @@ void csWhole(uint3 t3 : SV_DispatchThreadID) {
     Came c = (Came)0;
     [loop] for (uint k = 0; k < kAsked; ++k) {
         const Way w = askedWay(cone, ax, k);
-        const float end = leaves(a.b, a.at, w.d);
+        const Going way = goingOf(a.b.per, w.d);
+        const float end = leaves(a.b, a.at, way.on);
         March m = (March)0;
-        [loop] for (uint j = 0; j < 40u && m.at < end && m.dark < 9.0; ++j) goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, sLevel, g.held, a.way);
+        [loop] for (uint j = 0; j < 40u && m.at < end && m.dark < 9.0; ++j) goOn(m, a.b, a.look, a.at, w.d, way, a.to, a.t, end, sLevel, g.held, a.way);
         take(c, m.got, w, a.t);
     }
     hasten(a, h, c);
@@ -228,18 +229,19 @@ void csFar(uint3 t3 : SV_DispatchThreadID) {
     Came c = (Came)0;
     [loop] for (uint k = 0; k < kAsked; ++k) {
         const Way w = askedWay(cone, ax, k);
-        const float end = leaves(a.b, a.at, w.d);
+        const Going going = goingOf(a.b.per, w.d);
+        const float end = leaves(a.b, a.at, going.on);
         if (end <= from) continue;
         March m = (March)0;
         [loop] for (uint i = 0; i < kNearSteps[sLevel] && m.dark < 9.0; ++i) {
-            const Cell y = cellAt(a.b, a.at + w.d * (m.at + 0.5 * side), sLevel);
-            m.dark += (covers(y, w.d) + y.solid) * side, m.at += side;
+            const Cell y = cellAt(a.b, a.at + going.on * (m.at + 0.5 * side), sLevel);
+            m.dark += (covers(y, w.d) / going.many + y.solid) * side, m.at += side;
         }
         m.at = from;
         [loop] for (uint j = 0; j < 44u && m.at < end && m.dark < 9.0; ++j) {
             const bool next = sLevel == 0u && m.at < kReach.y;
-            if (next) goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, 1u, g.held1, way - sCoarser);
-            else goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, 2u, g.held2, way);
+            if (next) goOn(m, a.b, a.look, a.at, w.d, going, a.to, a.t, end, 1u, g.held1, way - sCoarser);
+            else goOn(m, a.b, a.look, a.at, w.d, going, a.to, a.t, end, 2u, g.held2, way);
         }
         take(c, m.got, w, a.t);
     }
@@ -259,9 +261,10 @@ void csRound(uint3 t3 : SV_DispatchThreadID) {
     Came c = { float3(unpackHalf2(aim.a), y.x), float4(y.y, z, unpackHalf2(aim.d).x) };
     [loop] for (uint k = 0; k < kAsked; ++k) {
         const Way w = askedWay(cone, ax, k);
-        const float end = leaves(a.b, a.at, w.d);
+        const Going way = goingOf(a.b.per, w.d);
+        const float end = leaves(a.b, a.at, way.on);
         March m = (March)0;
-        [loop] for (uint j = 0; j < kNearSteps[sLevel] && m.at < end && m.dark < 9.0; ++j) goOn(m, a.b, a.look, a.at, w.d, a.to, a.t, end, sLevel, g.held, a.way);
+        [loop] for (uint j = 0; j < kNearSteps[sLevel] && m.at < end && m.dark < 9.0; ++j) goOn(m, a.b, a.look, a.at, w.d, way, a.to, a.t, end, sLevel, g.held, a.way);
         take(c, m.got, w, a.t);
     }
     hasten(a, heldHere(a), c);

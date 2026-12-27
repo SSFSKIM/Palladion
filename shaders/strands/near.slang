@@ -22,14 +22,14 @@ struct Push {
 static const uint kBins = 2u * kGrid;
 uint binOf(uint3 b) { return b.x + kBins * (b.y + kBins * b.z); }
 
-// A piece's ends in bins, w its half width.
+// A piece's ends in bins, w its half width, in halves of BodyHead::cell.
 struct Piece { float4 a, b; bool there; };
 Piece pieceOf(BodyHead h, uint a) {
     Piece p;
     float3 from, to;
     p.there = placed(g.rows, a, from) && placed(g.rows, a + 1u, to);
     const float by = 2.0 / h.cell;
-    p.a = float4((from - h.from) * by, 0.5 * by * widthOf(g.rows, g.ask, a)), p.b = float4((to - h.from) * by, 0.5 * by * widthOf(g.rows, g.ask, a + 1u));
+    p.a = float4((from - h.from) * by * h.per, 0.5 * by * widthOf(g.rows, g.ask, a)), p.b = float4((to - h.from) * by * h.per, 0.5 * by * widthOf(g.rows, g.ask, a + 1u));
     return p;
 }
 // Every bin that the piece comes into: layer after layer along its longest way, in each a box about the part of it that is there.
@@ -53,10 +53,13 @@ Filed filed(Piece p, uint row) {
 }
 float3 firstEnd(Filed f) { return float3(uint3(f.a & 0x1fffffu, f.a >> 21 | (f.b & 0x3ffu) << 11, f.b >> 10 & 0x1fffffu)) * (1.0 / kPlaces); }
 float3 lastEnd(Filed f) { return float3(uint3(f.b >> 31 | (f.c & 0xfffffu) << 1, f.c >> 20 | (f.d & 0x1ffu) << 12, f.d >> 9 & 0x1fffffu)) * (1.0 / kPlaces); }
-void across<T : IBin>(Piece p, inout T to) {
+void across<T : IBin>(Piece p, float3 per, inout T to) {
     const float3 u = p.b.xyz - p.a.xyz, size = abs(u);
     const uint k = size.x >= size.y && size.x >= size.z ? 0u : size.y >= size.z ? 1u : 2u, m = (k + 1u) % 3u, n = (k + 2u) % 3u;
-    const float r = max(p.a.w, p.b.w), most = float(kBins) - 0.5;
+    const float most = float(kBins) - 0.5;
+    const float3 wide = max(p.a.w, p.b.w) * per;
+    const float r = wide[k];
+    const float2 beside = float2(wide[m], wide[n]);
     const float low = min(p.a[k], p.b[k]), high = max(p.a[k], p.b[k]), each = 1.0 / max(size[k], 1e-9);
     const uint first = uint(clamp(low - r, 0.0, most)), last = uint(clamp(high + r, 0.0, most));
     [loop] for (uint i = first; i <= last && i < kBins; ++i) {
@@ -64,7 +67,7 @@ void across<T : IBin>(Piece p, inout T to) {
         const float s = saturate((float(i) - r - low) * each), t = saturate((float(i) + 1.0 + r - low) * each);
         const float a = u[k] >= 0.0 ? s : 1.0 - t, b = u[k] >= 0.0 ? t : 1.0 - s;
         const float2 pa = float2(p.a[m], p.a[n]) + float2(u[m], u[n]) * a, pb = float2(p.a[m], p.a[n]) + float2(u[m], u[n]) * b;
-        const uint2 from = uint2(clamp(min(pa, pb) - r, 0.0, most)), end = uint2(clamp(max(pa, pb) + r, 0.0, most));
+        const uint2 from = uint2(clamp(min(pa, pb) - beside, 0.0, most)), end = uint2(clamp(max(pa, pb) + beside, 0.0, most));
         [loop] for (uint y = from.y; y <= end.y && y < kBins; ++y)
             [loop] for (uint x = from.x; x <= end.x && x < kBins; ++x) {
                 uint3 bin;
@@ -79,9 +82,10 @@ uint pieceAt(uint i) { const uint pieces = g.ask->each - 1u; return i / pieces *
 void csCount(uint3 t : SV_DispatchThreadID) {
     const uint i = t.x + g.first;
     if (i >= g.ask->strands * (g.ask->each - 1u)) return;
-    const Piece p = pieceOf(*g.head, pieceAt(i));
+    const BodyHead h = *g.head;
+    const Piece p = pieceOf(h, pieceAt(i));
     Counting to;
-    if (p.there) across(p, to);
+    if (p.there) across(p, h.per, to);
 }
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -89,12 +93,13 @@ void csFile(uint3 t : SV_DispatchThreadID) {
     const uint i = t.x + g.first;
     if (i >= g.ask->strands * (g.ask->each - 1u) || ((Counts*)g.counts)->entries > g.ask->entries) return;
     const uint row = pieceAt(i);
-    const Piece p = pieceOf(*g.head, row);
+    const BodyHead h = *g.head;
+    const Piece p = pieceOf(h, row);
     Filing to = { filed(p, row) };
-    if (p.there) across(p, to);
+    if (p.there) across(p, h.per, to);
 }
 
-// The same by the piece as the rows have it.
+// The same by the piece as the rows have it; `o` and lengths in halves of BodyHead::cell.
 bool met(BodyHead h, uint row, float3 o, float3 d, float most) {
     const float by = 2.0 / h.cell;
     const float3 a = (threeOf(g.rows.places, row) - h.from) * by - o, u = (threeOf(g.rows.places, row + 1u) - h.from) * by - o - a;
@@ -106,12 +111,15 @@ bool met(BodyHead h, uint row, float3 o, float3 d, float most) {
     const float r = 0.5 * by * lerp(widthOf(g.rows, g.ask, row), widthOf(g.rows, g.ask, row + 1u), share);
     return dot(off, off) < r * r;
 }
-// Whether a ray of `most` bins meets a piece that is none of its own strand's about it.
-bool meets(BodyHead h, uint own, float3 o, float3 d, float most) {
-    int3 bin = clamp(int3(floor(o)), 0, int(kBins) - 1);
+// Whether a ray of `bins` meets a piece that is none of its own strand's about it; `at`: the bin that it comes from.
+bool meets(BodyHead h, uint own, float3 at, float3 way, float bins) {
+    const Going going = goingOf(h.per, way);
+    const float3 d = going.on, back = 1.0 / h.per, start = at * back;
+    const float most = bins / going.many;  // in halves of a cell's length, in which pieces are met
+    int3 bin = clamp(int3(floor(at)), 0, int(kBins) - 1);
     const float3 over = 1.0 / select(abs(d) < 1e-9, 1e-9, d);
     const int3 go = int3(select(d < 0.0, -1.0, 1.0));
-    float3 next = (float3(bin) + select(d < 0.0, 0.0, 1.0) - o) * over;
+    float3 next = (float3(bin) + select(d < 0.0, 0.0, 1.0) - at) * over;
     [loop] for (uint k = 0; k < 24u; ++k) {
         const uint b = binOf(uint3(bin)), end = min(g.bins[b], g.ask->entries);
         uint i = b != 0u ? g.bins[b - 1u] : 0u;
@@ -119,17 +127,17 @@ bool meets(BodyHead h, uint own, float3 o, float3 d, float most) {
             const Filed f = g.entries[i];
             const uint row = f.e & 0x3fffffu;
             if (row + 1u >= own && row <= own + 1u) continue;
-            const float3 a = firstEnd(f) - o, u = lastEnd(f) - o - a;
-            const float uu = dot(u, u), ud = dot(u, d), au = dot(a, u), ad = dot(a, d), det = uu - ud * ud;
+            const float3 a = firstEnd(f) * back - start, u = lastEnd(f) * back - start - a;
+            const float uu = dot(u, u), ud = dot(u, way), au = dot(a, u), ad = dot(a, way), det = uu - ud * ud;
             if (det <= 1e-7 * uu) continue;
             const float share = (ud * ad - au) / det, s = share * ud + ad;
             if (share < -0.001 || share > 1.001 || s <= -0.01 || s >= most + 0.01) continue;
-            const float3 off = a + u * share - d * s;
+            const float3 off = a + u * share - way * s;
             const float r = exp2(float(f.e >> 22) * (1.0 / 64.0) - 12.0);
-            if (dot(off, off) < r * r && met(h, row, o, d, most)) return true;
+            if (dot(off, off) < r * r && met(h, row, start, way, most)) return true;
         }
         const float far = min(next.x, min(next.y, next.z));
-        if (far >= most) return false;
+        if (far >= bins) return false;
         if (next.x <= far) bin.x += go.x, next.x += abs(over.x);
         else if (next.y <= far) bin.y += go.y, next.y += abs(over.y);
         else bin.z += go.z, next.z += abs(over.z);
@@ -142,7 +150,7 @@ bool meets(BodyHead h, uint own, float3 o, float3 d, float most) {
 uint cellOfPoint(uint row) {
     float3 p;
     if (!placed(g.rows, row, p)) return 0u;
-    const uint3 c = uint3(clamp((p - g.head->from) / g.head->cell, 0.0, float(kGrid) - 0.5));
+    const uint3 c = uint3(clamp((p - g.head->from) / g.head->cell * g.head->per, 0.0, float(kGrid) - 0.5));
     return c.x + kGrid * (c.y + kGrid * c.z);
 }
 [shader("compute")]
@@ -204,15 +212,16 @@ void csNear(uint3 t : SV_DispatchThreadID) {
     PointNear o = { packNear(float4(0, 0, 0, -8)), packNear(float4(0, 0, 0, -8)), 0xffffffffu };
     if (!placed(g.rows, i, here) || !placed(g.rows, k + 1u < each ? i + 1u : i - 1u, beside)) { g.near[i] = o; return; }
     const BodyHead h = *g.head;
-    const BodyOf b = { h.from, h.cell, h.least, h.most, nullptr, nullptr, nullptr, g.cells, g.smooth };
-    const float3 at = (lerp(here, beside, 0.02) - h.from) / h.cell;
-    // What it grows from is a plane under its root, as far as a few cells about that.
+    const BodyOf b = { h.from, h.cell, h.least, h.most, h.per, nullptr, nullptr, nullptr, g.cells, g.smooth };
+    const float3 at = inCells(b, lerp(here, beside, 0.02));
+    // What it grows from is a plane under its root, as far as a few cells about that. By lengths of BodyHead::cell.
     float3 out_ = 0.0, foot = 0.0;
     float above = 1e6;
     if (g.rows.ground != nullptr) {
         out_ = threeOf(g.rows.ground, root), foot = (threeOf(g.rows.places, root) - h.from) / h.cell;
+        const float3 here_ = at / h.per;
         const float size = dot(out_, out_);
-        if (numbers(out_) && size > 0.0) out_ *= rsqrt(size), above = max(dot(at - foot, out_), 0.0);
+        if (numbers(out_) && size > 0.0) out_ *= rsqrt(size), above = max(dot(here_ - foot, out_), 0.0);
     }
     float3 ways[kRays];
     float lets[kRays], cells[kRays];
@@ -220,8 +229,8 @@ void csNear(uint3 t : SV_DispatchThreadID) {
     [loop] for (uint j = 0; j < kRays; ++j) {
         const float3 d = wayOf(j, kRays);
         const float down = -dot(d, out_), s = above / max(down, 1e-9);
-        const float3 off = at + d * s - foot;
-        const bool ground = down > 0.0 && s < kNear && dot(off, off) < 16.0;
+        const float3 off = (at / h.per + d * s - foot) * h.per;
+        const bool ground = down > 0.0 && s * goingOf(h.per, d).many < kNear && dot(off, off) < 16.0;
         ways[j] = d;
         lets[j] = ground || meets(h, own, 2.0 * at, d, 2.0 * kNear) ? 0.0 : 1.0;
         if (lets[j] != 0.0) open[j >> 5] |= 1u << (j & 31u);

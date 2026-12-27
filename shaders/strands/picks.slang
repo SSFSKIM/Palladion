@@ -45,7 +45,7 @@ uint pointsOf(StrandsBody* b, StrandsWork* w, uint strand, out float wider) {
     [loop] for (uint k = 0; k < each; ++k) {
         const float3 p = placeOfRow(b, first + k), q = mapped(b->picture[1], p);
         if (!isPlace(p)) return 0u;
-        const uint bit = bitOf(uint3(clamp((p - h.from) / h.cell, 0.0, float(kGrid) - 1.0)));
+        const uint bit = bitOf(uint3(clamp((p - h.from) / h.cell * h.per, 0.0, float(kGrid) - 1.0)));
         seen = seen || (w->seen[bit >> 5] >> (bit & 31u) & 1u) != 0u;
         const float2 on = q.xy / (deep ? max(q.z, 1e-6) : 1.0), u = on - before;
         if (k > 1u) { const float d = length(u - way); bent += d, most = max(most, d); }
@@ -104,7 +104,7 @@ void csSum(uint lane : SV_GroupIndex) {
             const BodyHead h = *b->head;
             float near = 1e30, far = -1e30;
             [loop] for (uint j = 0; j < 24u; ++j) {
-                const float z = mapped(b->picture[j >> 3], h.from + h.cell * select((uint3(j, j >> 1, j >> 2) & 1u) != 0u, h.most, h.least)).z;
+                const float z = mapped(b->picture[j >> 3], h.from + h.cell / h.per * select((uint3(j, j >> 1, j >> 2) & 1u) != 0u, h.most, h.least)).z;
                 near = min(near, z), far = max(far, z);
             }
             if (far > 0.0) least = min(least, 1.0 / far), most = max(most, 1.0 / max(near, 1e-2 * far));

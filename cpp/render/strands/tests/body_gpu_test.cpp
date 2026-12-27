@@ -77,7 +77,7 @@ TEST_F(BodyOnTheGpu, HasAsMuchAsItsStrandsAre) {
   EXPECT_EQ(b.head.each, 6u);
   EXPECT_EQ(b.head.active, b.list.size());
   EXPECT_EQ(b.head.groups[0], (b.list.size() + 63) / 64);
-  const double face = double(b.head.cell) * b.head.cell;
+  const double face = double(b.head.cell) * b.head.cell / (double(b.head.per[0]) * b.head.per[1]);  // of a cell, across z
   U deep = 0;
   for (U level = 0; level < abi::kLevels; ++level) {
     double all = 0, tips = 0;
@@ -86,7 +86,7 @@ TEST_F(BodyOnTheGpu, HasAsMuchAsItsStrandsAre) {
       tips += cell_at(b, 3, level, at, 2);
       if (level == 0) deep += cell_at(b, 0, 0, at, 3) > 3;
     });
-    const double each = std::pow(8., level) * face;
+    const double each = std::pow(8., level) * face / b.head.per[2];
     EXPECT_NEAR(all * each, area, .004 * area) << "level " << level;
     EXPECT_NEAR(tips * each, way[2], .006 * std::abs(way[2])) << "level " << level;
   }
@@ -111,7 +111,7 @@ TEST_F(BodyOnTheGpu, WhatIsNearAPointIsWhatRaysMeetThere) {
   Body b;
   ASSERT_NO_FATAL_FAILURE(world().make(s, b));
   const auto point = [&](U i) { return D3{s.places[3 * i], s.places[3 * i + 1], s.places[3 * i + 2]}; };
-  const double reach = 2. * b.head.cell;
+  const double most = 2. * b.head.cell;  // where cells are flat, less
   std::mt19937 rng(2);
   double off = 0, square = 0;
   U ways = 0, other = 0, asked = 0;
@@ -124,9 +124,11 @@ TEST_F(BodyOnTheGpu, WhatIsNearAPointIsWhatRaysMeetThere) {
       const D3 a = sub(point(p), at), u = sub(point(p + 1), point(p));
       const double t = std::clamp(-dot(a, u) / dot(u, u), 0., 1.);
       const D3 c = along(a, u, t);
-      if (dot(c, c) < (reach + .002) * (reach + .002)) about.push_back(p);
+      if (dot(c, c) < (most + .002) * (most + .002)) about.push_back(p);
     }
     const auto open = [&](const D3& d) {
+      const D3 cells{d[0] * b.head.per[0], d[1] * b.head.per[1], d[2] * b.head.per[2]};
+      const double reach = most / std::sqrt(dot(cells, cells));
       if (d[2] < 0 && at[2] - reach * -d[2] < 0) return false;  // the ground is flat
       return std::ranges::none_of(about, [&](U p) {
         const D3 a = sub(point(p), at), u = sub(point(p + 1), point(p));

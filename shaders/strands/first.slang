@@ -29,6 +29,7 @@ BodyOf bodyIn(StrandsBody* b) { return bodyOf(b->head, b->look, b->cells, g.smoo
 // Whether light comes along a way, in the scene, past all but the solid under the strands themselves.
 bool openWay(StrandsBody* b, BodyOf c, float3 from, float3 way, float far) {
     if (g.casts == 0u) return true;
+    const float half_ = 0.5 * c.cell * b->scale / goingOf(c.per, normalize(turned3(b->own, way))).many;
     float at = 0.0;
     [loop] for (uint k = 0; k < 4u; ++k) {
         RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
@@ -37,9 +38,9 @@ bool openWay(StrandsBody* b, BodyOf c, float3 from, float3 way, float far) {
         q.Proceed();
         if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return true;
         const float hit = q.CommittedRayT();
-        const float3 cell = (mapped(b->own, from + way * hit) - c.from) / c.cell;
+        const float3 cell = inCells(c, mapped(b->own, from + way * hit));
         if (any(cell < c.least - 1.0) || any(cell > c.most + 1.0) || cellsAt(c, cell, CELLS_ALONG, 0u).w < 0.02 * kSolid) return false;
-        at = hit + 0.5 * c.cell * b->scale;
+        at = hit + half_;
         if (at >= far) return true;
     }
     return true;
@@ -52,7 +53,7 @@ void csOpen(uint3 t : SV_DispatchThreadID) {
     StrandsBody* b = g.bodies + g.body;
     const BodyOf c = bodyIn(b);
     const uint3 p = uint3(t.x % kProbes, t.x / kProbes % kProbes, t.x / (kProbes * kProbes));
-    const float3 from = mapped(b->scene, c.from + lerp(c.least, c.most, (float3(p) + 0.5) / float(kProbes)) * c.cell);
+    const float3 from = mapped(b->scene, fromCells(c, lerp(c.least, c.most, (float3(p) + 0.5) / float(kProbes))));
     uint2 bits = 0u;
     [loop] for (uint k = 0; k < kStrandWays; ++k)
         if (openWay(b, c, from, normalize(turned3(b->scene, g.head->ways[k].xyz)), 1e6)) bits[k >> 5] |= 1u << (k & 31u);
@@ -66,7 +67,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
     if (t.x >= min(b->head->active, b->head->room)) return;
     const BodyOf c = bodyIn(b);
     const uint3 cell = cellOf(b->list[t.x]);
-    const float3 at = float3(cell) + 0.5, p = c.from + at * c.cell;
+    const float3 at = float3(cell) + 0.5, p = fromCells(c, at);
     if (cellAt(c, at, 0u).all <= 1e-5) return;
     // In the picture at any time while the shutter is open?
     const bool deep = g.head->perspective != 0.0;
@@ -79,7 +80,7 @@ void csSeen(uint3 t : SV_DispatchThreadID) {
         in = in || (deep && abs(q.z) < 2.0 * r) || (q.z > 0.0 && all(q.xy > -px) && all(q.xy < size * z + px));
     }
     if (!in) return;
-    if (through(c, at, deep ? normalize(b->eye - p) : b->eye, 0.9, 1e6) < 0.004) return;
+    if (through(c, at, deep ? normalize(b->eye - p) : b->eye, 1.5, 1e6) < 0.004) return;
     StrandsWork* w = g.work + g.body;
     const uint bit = bitOf(cell);
     InterlockedOr(w->seen[bit >> 5], 1u << (bit & 31u));
@@ -119,7 +120,7 @@ void csFirst(uint3 t : SV_DispatchThreadID) {
     if (t.x >= w->wanted) return;
     const BodyOf c = bodyIn(b);
     const uint3 cell = cellOf(g.lists[g.body * kListed + t.x].x);
-    const float3 at = askedAt(c, cell), from = mapped(b->scene, c.from + at * c.cell);
+    const float3 at = askedAt(c, cell), from = mapped(b->scene, fromCells(c, at));
     const StrandLamp l = g.head->lamp[g.lamp];
     const LampSeen s = lampSeen(l, from);
     const bool casts = (l.flags & STRAND_CASTS) != 0u;
@@ -128,7 +129,8 @@ void csFirst(uint3 t : SV_DispatchThreadID) {
     [loop] for (uint k = 0; k < 4u && casts; ++k) {
         float far;
         const float3 way = lampWay(l, s, places[k], far);
-        const float lets = through(c, at, normalize(turned3(b->own, way)), kNear, far / (c.cell * b->scale));
+        const float3 own = normalize(turned3(b->own, way));
+        const float lets = through(c, at, own, kNear, far / (c.cell * b->scale) * goingOf(c.per, own).many);
         if (lets > 1e-3 && openWay(b, c, from, way, far * 0.9999)) sum += 0.25 * lets;
     }
     // csLamp lays what has come round beside it.

@@ -1,13 +1,15 @@
 // How a body of strands is read (strands.h.slang has what it is): how much of it stands in light's way, and what light of any breadth becomes at a strand.
 // To include: the kernels that find a body's light once, and those that light its strands in a frame.
 //
-// Places are counted in the body's finest cells from its cube's corner, `at`, 0 to kGrid along each side; so are lengths.
+// Places are counted in the body's finest cells from their corner, `at`, 0 to kGrid along each side; so are lengths, by the cells that a way goes through
+// (Going): where cells are flat, the same way is more of them upwards than along.
 #pragma once
 #include "strands.h.slang"
 
 struct BodyOf {
-    float3 from; float cell;             // `at` = (p - from) / cell
+    float3 from; float cell;             // `at` = (p - from) / cell * per
     float3 least, most;                  // the box outside which there is nothing, in cells
+    float3 per;
     LookCell* look;
     LookRow* rows;
     LookSides* sides;
@@ -16,7 +18,17 @@ struct BodyOf {
 };
 BodyOf bodyOf(BodyHead* head, uint* look, DescriptorHandle<Texture2D<float4>> cells, DescriptorHandle<SamplerState> smooth) {
     const BodyHead h = *head;
-    const BodyOf o = { h.from, h.cell, h.least, h.most, (LookCell*)look, (LookRow*)(look + kLookCells * 5u), (LookSides*)(look + kLookCells * 5u + kCos * 17u), cells, smooth };
+    const BodyOf o = { h.from, h.cell, h.least, h.most, h.per, (LookCell*)look, (LookRow*)(look + kLookCells * 5u), (LookSides*)(look + kLookCells * 5u + kCos * 17u), cells, smooth };
+    return o;
+}
+float3 inCells(BodyOf b, float3 p) { return (p - b.from) / b.cell * b.per; }
+float3 fromCells(BodyOf b, float3 at) { return b.from + at / b.per * b.cell; }
+// A way, unit in the space of the rows, among the cells: where it goes to in one of them, and how many it goes through for a length of `cell`.
+struct Going { float3 on; float many; };
+Going goingOf(float3 per, float3 d) {
+    const float3 on = d * per;
+    const float many = length(on);
+    const Going o = { on / many, many };
     return o;
 }
 static const float2 kPerCellsTexel = 1.0 / float2(kVolume.x, kVolumeWithLevels * kCellVolumes);
@@ -38,9 +50,9 @@ Cell cellAt(BodyOf b, float3 at, uint level) {
 float form(Cell c, float3 a, float3 b) {
     return c.along.x * a.x * b.x + c.along.y * a.y * b.y + c.along.z * a.z * b.z + c.across.x * (a.x * b.y + a.y * b.x) + c.across.y * (a.x * b.z + a.z * b.x) + c.across.z * (a.y * b.z + a.z * b.y);
 }
-// What strands cover of a way's cross-section to a cell's length of it, before they hide one another; without what is solid.
+// What strands cover of a way's cross-section to a length of `cell` along it, before they hide one another; without what is solid.
 float covers(Cell c, float3 way) { return sqrt(max(c.all * (c.all - form(c, way, way)), 0.0)); }
-// How far it is from `at` along `d` till nothing more comes.
+// How far it is from `at` along Going::on till nothing more comes.
 float leaves(BodyOf b, float3 at, float3 d) {
     const float3 i = 1.0 / select(abs(d) < 1e-9, 1e-9, d), m = max((b.least - at) * i, (b.most - at) * i);
     return max(min(m.x, min(m.y, m.z)), 0.0);
@@ -48,13 +60,14 @@ float leaves(BodyOf b, float3 at, float3 d) {
 // What of light along `d` comes to `at` through the strands and what is solid, of those from `from` to `to` cells away: by steps of a cell, and farther off of
 // two and four over the coarser cells. `reach`: from where on.
 float through(BodyOf b, float3 at, float3 d, float from, float to, uint least = 0u, float2 reach = float2(10.0, 26.0)) {
-    const float end = min(to, leaves(b, at, d));
+    const Going way = goingOf(b.per, d);
+    const float end = min(to, leaves(b, at, way.on)), strands = 1.0 / way.many;
     float s = from, sum = 0.0;
     [loop] for (uint k = 0; k < 64u && s < end && sum < 12.0; ++k) {
         const uint level = max(s < reach.x ? 0u : s < reach.y ? 1u : 2u, least);
         const float now = min(float(1u << level), end - s);
-        const Cell c = cellAt(b, at + d * (s + 0.5 * now), level);
-        sum += (covers(c, d) + c.solid) * now, s += now;
+        const Cell c = cellAt(b, at + way.on * (s + 0.5 * now), level);
+        sum += (covers(c, d) * strands + c.solid) * now, s += now;
     }
     return exp(-sum);
 }
@@ -84,7 +97,7 @@ float3 askedAt(BodyOf b, uint3 cell, uint level = 0u) {
     if (full < 0.02) return at;
     const float3 n = b.cells.Load(int3(texelOf(cell, CELLS_FACES, level, true), 0)).xyz;
     const float under = 0.6 + side * (full < 0.5 ? sqrt(2.0 * full) - 1.0 : 1.0 - sqrt(2.0 * (1.0 - full)));
-    return at + n * (rsqrt(max(dot(n, n), 1e-12)) * max(under, 0.0));
+    return at + goingOf(b.per, n * rsqrt(max(dot(n, n), 1e-12)) + 1e-9).on * max(under, 0.0);
 }
 
 // ---- what a strand makes of light -------------------------------------------------------------------------------------

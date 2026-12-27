@@ -6,12 +6,13 @@ static const uint kOpens = 24u;       // places along each side
 static const float kOpenRound = 0.5;  // which reach so many of its box's sides past it
 // As `through`, of the strands alone.
 float throughStrands(BodyOf b, float3 at, float3 d) {
-    const float end = leaves(b, at, d);
+    const Going way = goingOf(b.per, d);
+    const float end = leaves(b, at, way.on);
     float s = 0.0, sum = 0.0;
     [loop] for (uint k = 0; k < 64u && s < end && sum < 12.0; ++k) {
         const uint level = s < 10.0 ? 0u : s < 26.0 ? 1u : 2u;
         const float now = min(float(1u << level), end - s);
-        sum += covers(cellAt(b, at + d * (s + 0.5 * now), level), d) * now, s += now;
+        sum += covers(cellAt(b, at + way.on * (s + 0.5 * now), level), d) / way.many * now, s += now;
     }
     return exp(-sum);
 }

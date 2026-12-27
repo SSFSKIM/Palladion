@@ -32,7 +32,7 @@ void csLamp(uint3 t3 : SV_DispatchThreadID) {
     const uint2 row = g.lists[g.body * kListed + t3.x];
     const uint3 cell = cellOf(row.x);
     const float3 at = askedAt(c, cell);
-    const LampSeen s = lampSeen(g.head->lamp[g.lamp], mapped(b->scene, c.from + at * c.cell));
+    const LampSeen s = lampSeen(g.head->lamp[g.lamp], mapped(b->scene, fromCells(c, at)));
     const float3 to = normalize(turned3(b->own, s.way));
     float along;
     const float3 t = mainWay(cellAt(c, at, 0u), kGuess, 4u, along);

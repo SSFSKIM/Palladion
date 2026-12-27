@@ -65,10 +65,12 @@ void csHead() {
     BodyHead h = (BodyHead)0;
     const float longest = max(size.x, max(size.y, size.z));
     h.cell = longest > 0.0 ? longest / float(kGrid - 6u) : 1.0;
-    h.from = 0.5 * (p.least + p.most) - 0.5 * float(kGrid) * h.cell;
+    // A side of less than half the longest has cells as much lower, so that it is half as many of them high; to an eighth.
+    h.per = clamp(0.5 * longest / max(size, 1e-6 * longest), 1.0, 8.0);
+    h.from = 0.5 * (p.least + p.most) - 0.5 * float(kGrid) * h.cell / h.per;
     // What strands have reaches a cell and a half past them, and what is solid as deep as that is counted.
     const float past = g.rows.ground != nullptr ? 5.0 : 1.5;
-    h.least = max((p.least - h.from) / h.cell - past, 0.0), h.most = min((p.most - h.from) / h.cell + past, float(kGrid));
+    h.least = max((p.least - h.from) / h.cell * h.per - past, 0.0), h.most = min((p.most - h.from) / h.cell * h.per + past, float(kGrid));
     h.room = g.ask->room, h.strands = g.ask->strands, h.each = g.ask->each, h.width = p.width / float(max(p.count, 1u));
     h.groups = uint3(0u, 1u, 1u);
     *g.head = h;
@@ -103,16 +105,18 @@ void csStrands(uint3 t : SV_DispatchThreadID) {
     float3 from, to;
     if (!placed(g.rows, a, from) || !placed(g.rows, b, to)) return;
     const BodyHead h = *g.head;
-    from = (from - h.from) / h.cell, to = (to - h.from) / h.cell;
+    const float3 whole = (to - from) / h.cell;
+    const float long_ = length(whole);
+    if (!(long_ > 0.0)) return;
+    const float3 way = whole / long_;
+    from = (from - h.from) / h.cell * h.per, to = (to - h.from) / h.cell * h.per;
     const float3 u = to - from;
-    const float size = length(u);
-    if (!(size > 0.0)) return;
-    const float3 way = u / size;
+    const float size = length(u), each = long_ * h.per.x * h.per.y * h.per.z;
     const float2 wide = float2(widthOf(g.rows, g.ask, a), widthOf(g.rows, g.ask, b)) / h.cell;
     const uint parts = clamp(uint(ceil(2.0 * size)), 1u, 4u * kGrid);
     [loop] for (uint j = 0; j < parts; ++j) {
         const float f = (float(j) + 0.5) / float(parts);
-        const float much = lerp(wide.x, wide.y, f) * size / float(parts);  // of a cell's face
+        const float much = lerp(wide.x, wide.y, f) * each / float(parts);  // to a cell's space
         const float3 colour = colourAt(a, b, f), at = from + u * f - 0.5, low = floor(at), in = at - low;
         const float v[kSolidAt] = { way.x * way.x, way.y * way.y, way.z * way.z, way.x * way.y, way.x * way.z, way.y * way.z, colour.x, colour.y, colour.z, way.x, way.y, way.z };
         [loop] for (uint c = 0; c < 8u; ++c) {
@@ -136,7 +140,8 @@ bool rootOf(uint strand, out float3 at, out float3 out_, out float deep) {
     if (!numbers(n)) return false;
     const float size = length(n);
     if (!(size > 0.0)) return false;
-    at = (p - g.head->from) / g.head->cell, out_ = n / size, deep = size / g.head->cell;
+    const Going up = goingOf(g.head->per, n / size);
+    at = (p - g.head->from) / g.head->cell * g.head->per, out_ = n / size, deep = size / g.head->cell * up.many;
     return true;
 }
 [shader("compute")]
@@ -159,13 +164,14 @@ void csGround(uint3 t : SV_DispatchThreadID) {
     // A face that leans passes through more cells for its size. What is thin still lets nothing through: it is a cell and a half thick about its middle; what isn't
     // begins half a cell under its face, so that light passes along that. A fifth more than fills it, for roots don't stand evenly.
     const float reach = min(deep, 4.0), thick = max(reach - 1.0, 1.5), from = 0.5 * (reach - thick);
-    const float share = 1.2 / (float(g.roots[indexOf(uint3(clamp(at, 0.0, float(kGrid) - 0.5)))]) * dot(abs(n), 1.0));
+    const Going up = goingOf(g.head->per, n);
+    const float share = 1.2 / (float(g.roots[indexOf(uint3(clamp(at, 0.0, float(kGrid) - 0.5)))]) * dot(abs(n) / g.head->per, 1.0) * up.many);
     const uint row = s * g.ask->each, steps = 6u;
     const float3 colour = colourAt(row, row, 0.0);
     const float much = share * thick / float(steps);
     const float v[7] = { 1.0, n.x, n.y, n.z, colour.x, colour.y, colour.z };
     [loop] for (uint k = 0; k < steps; ++k) {
-        const float3 p = at - n * (from + thick * (float(k) + 0.5) / float(steps)) - 0.5, low = floor(p), in = p - low;
+        const float3 p = at - up.on * (from + thick * (float(k) + 0.5) / float(steps)) - 0.5, low = floor(p), in = p - low;
         [loop] for (uint c = 0; c < 8u; ++c) {
             const uint3 up = uint3(c, c >> 1, c >> 2) & 1u, cell = uint3(int3(low)) + up;
             if (any(cell >= kGrid)) continue;
