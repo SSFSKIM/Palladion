@@ -668,8 +668,8 @@ Cells cells() {
     return o;
 }
 // What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long as the
-// things it meets are polished and what comes by them would be seen, no more than `stops` or `steps` of them. After the last a lobe
-// finds the sky where that is open, and of a fill what the nearness of things leaves. `width`: the lobe's that the way was taken from.
+// things it meets are polished and what comes by them would be seen, no more than `stops` or `steps` of them. The last mirrors the mean
+// of what arrives there, and the sky where that is open. `width`: the lobe's that the way was taken from.
 // What it meets is lit as the view has it, or by what is kept for the cell it lies in. `kReads`: else
 // it marks the cells alone, by tickets from `ticket` on, `stops` of them, and goes the same ways. `apart`: the least
 // that is told apart on a thing as far off as the camera is from it, in pixels.
@@ -696,7 +696,8 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         const float turns = 2.0 * h.far * width * m.bent * g.frame->bent;
         dull.width = min(sqrt(dull.width * dull.width + g.frame->dulls * width * width + turns * turns), 1.0);
         const float2 by = u.next();
-        const float shines = polished(m.s, lobe);
+        const uint most = min(g.frame->steps, stops);
+        const float shines = step < most ? polished(m.s, lobe) : 0.0;  // the last one mirrors the mean of what arrives there
         const float3 round = part * (1.0 - m.shut), mirrors = lobe.reflected * lobe.bounces;
         Surface shown;
         int2 p;
@@ -766,7 +767,7 @@ float3 sentFar<let kReads : bool>(Hit h, float3 from, float3 way, float width, f
         if (step == 1u) says.past = clear * min(next.far, 1e6);
         says.sure = says.sure && alone(m.s.width);
         const float3 left = round * share * next.before;
-        const float on = step < min(g.frame->steps, stops) && next.far < 1e6 ? saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) * (inView ? shines : 1.0) : 0.0;
+        const float on = step < most && next.far < 1e6 ? saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) * (inView ? shines : 1.0) : 0.0;
         if (kReads) {
             light += round * share * (skyAlong(seen, to, dull.width, 1.0) * next.through + seen.fill.rgb * lerp(next.fill, next.through, on));
             if (on < 1.0 && next.far < 1e6) {
