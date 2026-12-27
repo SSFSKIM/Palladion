@@ -117,11 +117,11 @@ TEST(AllLight, SaysOfEveryPartOfTheScene) {
 TEST(AllLight, SaysOfEveryPartOfAThing) {
   Draw3 none;
   auto& [kind, mesh, kernel, shape, model, material, color_by, maps, cut, shader, copied_, lines, layers, vertex_colors, translucent, domain, double_sided, casts_shadows, glass, cut_by, body, joint,
-         cut_color, exact, inside_of, fleeting, entity] = none;
+         cut_color, exact, inside_of, fleeting, clear, entity] = none;
   auto& [base_color, metalness, roughness, emission, specular, throws] = none.material;
   // The kinds, the places and the plain look: below, or as every thing has them. Of a cut thing's faces each is a thing by itself.
   (void)kind, (void)mesh, (void)kernel, (void)shape, (void)model, (void)material, (void)color_by, (void)maps, (void)cut, (void)shader, (void)copied_, (void)lines, (void)layers, (void)vertex_colors,
-      (void)translucent, (void)domain, (void)double_sided, (void)casts_shadows, (void)glass, (void)cut_by, (void)body, (void)joint, (void)cut_color, (void)exact, (void)inside_of, (void)fleeting, (void)entity;
+      (void)translucent, (void)domain, (void)double_sided, (void)casts_shadows, (void)glass, (void)cut_by, (void)body, (void)joint, (void)cut_color, (void)exact, (void)inside_of, (void)fleeting, (void)clear, (void)entity;
   (void)base_color, (void)metalness, (void)roughness, (void)emission, (void)specular, (void)throws;
 
   EXPECT_EQ(refusal(*made([](Frame& f) { f.draw.model = {at(0), at(3)}; })), "") << "one that moves";
@@ -135,6 +135,7 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
   for (int k = 0; k <= int(schema::SurfaceMapKind::Specular); ++k)
     drawn("an image", [&](Frame& f) { f.draw.maps.emplace_back().kind = schema::SurfaceMapKind(k); });
   refused("a coat, a sheen or a gloss", [](Frame& f) { f.draw.layers = std::make_shared<const scene::SurfaceLayers>(); });  // of which the later images are
+  refused("a clear solid", [](Frame& f) { f.draw.clear.emplace(); });
   refused("a surface with a shader of the package", [](Frame& f) { f.draw.shader = std::make_shared<const scene::ShaderCall>(); });
 
   const auto formula = [](Frame& f, std::vector<float> leaves) { f.draw.kind = Draw3::Kind::Kernel, f.draw.kernel = {named(9), {1, 2, 3}, 1, std::move(leaves), 5, 4, {0, 1, 0, 1}, 0, {}}; };

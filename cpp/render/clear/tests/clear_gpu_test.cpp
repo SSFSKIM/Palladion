@@ -1,6 +1,7 @@
 // What is seen in clear solids, through the frame loop: against what is known of them (docs/doperpowers/specs/2026-12-24-3d-light-definition.md,
 // "Known answers"), against many ways taken at random, and the same bytes whoever draws a frame.
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -264,6 +265,60 @@ Still table() {
   s.block({-1.6, .2, -2}, {.4, .8, .3}, {{.7, .1, .1}, 0, .8, {}, {}}), s.block({-.3, .3, -2.4}, {.5, .9, .3}, {{.1, .5, .25}, 0, .8, {}, {}}), s.block({1.3, .1, -2}, {.5, .7, .3}, {{.8, .6, .15}, 0, .8, {}, {}});
   return s;
 }
+// Glass that fades in: as much of it as its opacity says, and of its shadow and the light it throws.
+TEST(ClearGpu, WhatFadesLetsALampBy) {
+  PLD_CLEAR_OPEN(dev);
+  const auto with = [&](double opacity) {
+    Still s = table();
+    if (opacity > 0) s.base(s.ball({0, .3, .5}, {.8, .8, .8}, clear(1.5, 0, {.5, .7, .6}, .4)), P::Opacity, constant({opacity}));
+    return picture(*dev, std::move(s));
+  };
+  const Picture none = with(0);
+  // Beside the ball, where the lamp's light behind it falls on the table.
+  const auto thrown = [](U x, U y) { return y > kHigh * 2 / 3 && x > kWide * 3 / 5; };
+  const Off full = off(with(1), none, thrown), half = off(with(.5), none, thrown), hardly = off(with(.01), none);
+  say("a ball's shadow", full), say("one half there", half), say("a hundredth of a ball, in all of the picture", hardly);
+  EXPECT_GT(full.patch, 5);
+  EXPECT_GT(half.patch, .25 * full.patch), EXPECT_LT(half.patch, .8 * full.patch);
+  EXPECT_LE(std::abs(hardly.mean), .5), EXPECT_LE(hardly.fine, 1.5), EXPECT_LE(hardly.worst, 4);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The camera sees the sky's picture through what neither bends nor swallows as it is without that.
+TEST(ClearGpu, ASkysPictureIsSeenThroughClearThings) {
+  PLD_CLEAR_OPEN(dev);
+  constexpr U wide = 512, high = 256;
+  std::vector<std::uint16_t> halves;
+  for (U y = 0; y < high; ++y)
+    for (U x = 0; x < wide; ++x) {
+      const double turn = 2 * std::numbers::pi * ((x + .5) / wide - .5), up = std::numbers::pi * (.5 - (y + .5) / high);
+      for (const double along : {std::sin(turn) * std::cos(up), std::cos(turn) * std::cos(up), std::sin(up)}) halves.push_back(std::bit_cast<std::uint16_t>(_Float16(.4 + .3 * std::sin(9 * along))));
+    }
+  const auto scene = [&](U what) {
+    Still s;
+    const auto sky = s.light(0, S::LightKind::Environment);
+    s.pkg->composition->nodes[sky]->kind.AsLight()->picture = std::make_unique<S::ResourceRef>(s.ref(eval::test::half_data(wide, high, halves)));
+    s.base(sky, P::Illuminance, constant({1}));
+    if (what == 1) s.ball({0, .4, 0}, {1.2, 1.2, 1.2}, clear(1));
+    if (what == 2) s.sheet({0, .4, 0}, {2, 1.2, 1}, thin(1));
+    if (what == 3) s.ball({0, .4, 0}, {1.2, 1.2, 1.2}, clear(1.5));
+    return s;
+  };
+  const Picture bare = picture(*dev, scene(0));
+  for (const auto& [what, is] : {std::pair{1u, "a ball of air before a sky"}, {2u, "a sheet of air before a sky"}}) {
+    const Off o = off(picture(*dev, scene(what)), bare);
+    say(is, o);
+    EXPECT_LE(std::abs(o.mean), .5) << is;
+    EXPECT_LE(o.fine, 1.5) << is;
+    EXPECT_LE(o.worst, 3) << is;
+  }
+  const Off glass = off(picture(*dev, scene(3)), bare), exact = off(picture(*dev, scene(3)), picture(*dev, scene(3), "1024"));
+  say("a ball of glass before a sky", glass), say("the same beside many ways", exact);
+  EXPECT_GT(glass.patch, 5) << "it turns the picture round";
+  EXPECT_LE(std::abs(exact.mean), 1), EXPECT_LE(exact.patch, 4);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // What the form is off many ways at random by, as it was when these bars were set (320 x 180, 1,024 ways): half as much again fails.
 TEST(ClearGpu, FewRaysShowWhatManyDo) {
   PLD_CLEAR_OPEN(dev);
