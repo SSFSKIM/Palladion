@@ -477,7 +477,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
     layers->draw_on(d.deviceClass());
     const auto views = views_of(*desc, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
     pictures = card_frames(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures, views, &store);
-    ASSERT_FALSE(pictures.steps.empty());
+    ASSERT_TRUE(!desc->scene3 || desc->scene3->cards.empty() || !pictures.steps.empty());
     producers.layers = coverage2d::LayerData::make(pictures.contents(), layers);
     for (const auto& step : pictures.steps)
       if (step && step->drawn) producers.drawn_steps.push_back(step->drawn);

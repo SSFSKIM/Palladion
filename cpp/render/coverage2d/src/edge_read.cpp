@@ -107,13 +107,13 @@ C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, floa
     half = sum * inverse(all);
   }
   const bool stops = w[EDGE_FLAGS] & EDGE_STOPS;
-  float hard = EDGE_LEAST, along = 1, share = 0;
+  float hard = EDGE_LEAST, least = 1, along = 1, share = 0;  // `least`: the pixel's shorter side
   Ellipse e{};
   float reads = 1;
   if (place.leans) {
     // As soft as the pixel's shorter side, and read along the longer.
     e = ellipse_of(place.on.turn);
-    hard = EDGE_LEAST * std::clamp(e.least, 1.f, fine);
+    least = std::clamp(e.least, 1.f, fine), hard = EDGE_LEAST * least;
   }
   half = std::max(half, hard);
   const float per = inverse(half);
@@ -122,14 +122,16 @@ C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, floa
     if (!stops) reads = std::ceil(reads);
     along = e.most * inverse(reads);
   }
-  float stretch = .5f * per, offset = 0, over = 1;
-  if (place.leans) stretch = stretch * std::max(along, hard);
+  float own = .5f * per, offset = 0, over = 1;  // the depths that a pixel sees which is as wide as it is high
+  if (place.leans) own = own * least;
+  float stretch = own;
+  if (place.leans) stretch = .5f * per * std::max(along, least);
   if (w[EDGE_GRAIN]) {
     const auto [light, left] = grain_at(pictures[(w[EDGE_GRAIN] - 1) / (PICTURE_WORDS / 4)], place);
     // The more grain, the harder the edge that it moves about. An edge that is hard already has none.
     const float much = (real(EDGE_STRENGTH) * left) * (1.f - hard * per);
     over = inverse(std::max(1.f - much, stretch)), offset = much * (light - .5f);
-    stretch = stretch * over;
+    own = own * over, stretch = stretch * over;
   }
   const auto depth = [&](float part) {
     const float t = .5f * depth_of(part);
@@ -138,8 +140,8 @@ C4 edge_at(const PlacedEdge& edge, std::span<const PlacedPicture> pictures, floa
   const auto colour = [&](float t) {
     if (!(t < .5f)) return F4{};  // past the edge's end, whatever its last colour is
     const List colours{edge.list->words.data(), edge.list->entries(), w[EDGE_BITS]};
-    // A saturated depth says nothing about how far the rim lies. Never stretch it into a colour of the rim.
-    const float span = place.leans ? std::min(stretch, 1.f - std::fabs(2.f * t)) : stretch;
+    // Past the softness a depth no longer says how far the rim lies: there a long pixel sees no more of it than a flat one.
+    const float span = std::max(own, std::min(stretch, 4.f - 8.f * std::fabs(t)));
     F4 of = edge_colour(colours, {real(EDGE_PER), real(EDGE_START), real(EDGE_PLAIN)}, t, span, 0);
     of[3] = std::clamp(of[3] * kWhole, 0.f, 1.f);
     for (size_t k = 0; k < 3; ++k) of[k] = std::clamp(of[k] * kWhole, 0.f, of[3]);

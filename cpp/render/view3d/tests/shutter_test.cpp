@@ -452,6 +452,29 @@ void ask_all(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg,
       }
 }
 
+// One that flies by the camera within the shutter is drawn from its paths; those behind it keep their places in the order.
+TEST(Shutter, ACardThatFliesByTheCameraLeavesTheOthersUpright) {
+  for (const std::size_t steps : {2, 8}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {16, 9};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Perspective, .9f, 9, .1f, 100});
+    b.view(v);
+    scene::Draw2 d;
+    d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}));
+    d.transform = {1, 0, 0, 1, 0, 0}, d.color = {1, 0, 0, 1}, d.opacity = 1;
+    for (int i = 0; i < 2; ++i) b.card({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, float(i), 0, float(i), 1}}, schema::RadiometricDomain::DisplayReferred, {d}, i, true);
+    std::vector<scene::Mat4> plane;
+    for (std::size_t k = 0; k < steps; ++k) plane.push_back({.3f, 0, 0, 0, 0, .3f, 0, 0, 0, 0, 1, 0, .5f, .3f, 4 + 5.6f * (float(k) + .5f) / float(steps), 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {d}, 2, false);
+    const auto cards = card_pictures(*b.finish(), 640, 360, {}, std::make_shared<coverage2d::LayerCells>(), {}, {}, true, true);
+    ASSERT_TRUE(cards) << steps;
+    EXPECT_FALSE(cards->has(2)) << steps;
+    ASSERT_EQ(cards->cards.size(), 2u) << steps;
+    for (const auto& c : cards->cards) EXPECT_FALSE(c.leans || c.drawn) << steps << " " << c.card;
+  }
+}
+
 // With more planes than bits, two can share one only if each is asked for everywhere its card may pass.
 TEST(Shutter, SharedBitsReachPastTheTwoViews) {
   scene::DescriptionBuilder b;

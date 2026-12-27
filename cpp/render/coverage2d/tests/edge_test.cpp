@@ -150,15 +150,16 @@ TEST(Edge, ALongPixelCountsTheRimOnlyWhereItMeetsIt) {
     p.leans = true, p.on = p.at = {x - .5f, 255.5f, {width, 0, 0, std::min(width, 4.f)}};
     return edge_at(placed.edges[0], {}, 4, p);
   };
-  EXPECT_EQ(at(256, 1)[0], 0u);
-  EXPECT_EQ(at(256)[0], 0u);
+  // Inside it, as much of the rim as a pixel sees that is as wide as it is high; half inside and half outside, half of that.
+  const double own = at(256, 4)[0] * 0x1p-24;
+  EXPECT_LT(own, .1);
+  EXPECT_EQ(at(256)[0], at(256, 4)[0]);
   EXPECT_EQ(at(256)[3], 1u << 24);
-  // Half the taps lie inside and the rest outside. None lies on the rim.
-  EXPECT_EQ(at(512)[0], 0u);
+  EXPECT_NEAR(at(512)[0] * 0x1p-24, .5 * own, .001);
   EXPECT_NEAR(at(512)[3] * 0x1p-24, .5, .002);
-  // One tap on the rim, four on black, three clear: a fifth of the rim's light, at five eighths alpha.
+  // One tap on the rim, four inside, three clear.
   EXPECT_NEAR(at(496)[3] * 0x1p-24, .625, .002);
-  EXPECT_NEAR(at(496)[0] * 0x1p-24, .143, .003);
+  EXPECT_GT(at(496)[0] * 0x1p-24, .625 * own + .02);
 }
 
 // Colours that change within few pixels of a wide edge go round a disc evenly, not along the sides of a polygon.

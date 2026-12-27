@@ -588,12 +588,13 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
     return (lit || card.domain == schema::RadiometricDomain::DisplayReferred) && !card.content->draws.empty() && (barred.empty() || !barred[c]);
   };
   // The chain of ranks must hold throughout, even for a card that comes forward and goes back
-  // between the two views. One that breaks it has a plane bit and may be cut.
+  // between the two views. One that breaks it has a plane bit and may be cut. A card that flies by the camera has no
+  // picture (below) and no place in the chain, where nothing would lie behind it.
   std::vector<card_order::Sweep> lying(shutter ? n : 0);
   if (shutter) {
     std::optional<U> last;
     for (const U c : order) {
-      if (leans[c] || !takes(c) || !at[c][seen_at[0]].seen || !at[c][seen_at[1]].seen) continue;
+      if (leans[c] || !takes(c) || !moments_of(c)) continue;
       auto& sweep = lying[c];
       for (U k = 0; k < kMoments; ++k) {
         const auto m = clip_at(d, c, steps, (k + .5) / kMoments, width, height);
