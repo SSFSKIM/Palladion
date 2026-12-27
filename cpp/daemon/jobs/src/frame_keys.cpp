@@ -558,6 +558,8 @@ PackageFacts facts_of(const dl::PackageFrames& package) {
     out.wears = wears_a_shader(*shot.package());
     if (!out.wears.empty()) out.wears = "in another scene that a view shows, " + out.wears;
   });
+  const auto jumps = eval::jumps(scene);
+  out.jumps.assign(jumps.begin(), jumps.end());
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);

@@ -93,6 +93,7 @@ struct PackageFacts {
   bool draws_3d = false;
   std::string unfinished = {};            // the first simulation that isn't worked out to its end, and how far it is; "": none
   std::string draft = {};                 // the first that is a draft (Bake.draft); "": none
+  std::vector<std::int64_t> jumps = {};   // eval/watch.h
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand

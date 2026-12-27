@@ -330,6 +330,17 @@ TEST_F(Film, AFrameIsNamedByNothingAcrossAJump) {
   all_of(plan);
   EXPECT_FALSE(plan.failed(d));
   for (std::size_t i = 0; i < parts.size(); ++i) EXPECT_TRUE(std::ranges::equal(plan.keys(i), keys_of(parts[i]))) << i;
+  // What lies across it is described for nobody.
+  for (const std::int64_t first : {0, 30}) {
+    x[0] += .01;
+    std::atomic<int> described{0};
+    before_a_frame = [&] { ++described; };
+    PlanAhead half(with({shot(add(placed_3d(x)), first, first + 30)}));
+    all_of(half);
+    EXPECT_FALSE(half.failed(d));
+    EXPECT_EQ(described, 30) << first;
+    before_a_frame = {};
+  }
 }
 
 // A frame that cannot be described ends the plan there: what stands before it is still to be made, in every part.
