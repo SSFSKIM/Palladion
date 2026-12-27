@@ -569,7 +569,7 @@ A film looks its shutter up in two views. Where only shaders' numbers change (`D
 - **Two shadings of one view** and no lookup: up to those 4.2 ms, at the film's present quality.
 - **All eight shadings of one view:** 16.8 ms under the sun alone, about what two views cost, and it shows every instant, where two views miss what pulses between theirs. With light from all round it is dearer (57 against about 35 ms) until mirrors are shared where the numbers leave gloss and brightness alone.
 
-The same holds for the still tiles of a frame in which something else moves, which is the common case: of 59 films and examples (some 73,000 frames, 2026-12-27) none has a frame that is still but for its paint, and only `open_sea` moves paint at all under a still camera. So the next step is to share what is found by tile, with what incremental animation shares between steps, and not a path for still frames alone.
+The same holds for the still tiles of a frame in which something else moves, which is the common case: of 59 films and examples that were built for it (66,392 frames, 2026-12-27; 14 more did not build there) none has a frame that is still but for its paint, and only `open_sea` moves paint at all under a still camera. So the next step is to share what is found by tile, with what incremental animation shares between steps, and not a path for still frames alone.
 
 ### Candidate: describing scenes whose groups move
 
