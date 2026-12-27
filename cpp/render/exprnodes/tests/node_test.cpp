@@ -432,13 +432,13 @@ TEST(ExprNode, ItsRefusalsAreByName) {
   const auto orders = two_orders();
   World w({orders[0]});
   ASSERT_EQ(refusal(w.d, w), "");
-  // Leaves of neither one step nor the frame's shutter steps.
+  // Leaves of neither one step nor the frame's shutter steps nor a description's two or three.
   {
     SurfaceCase c = orders[0];
-    c.leaves = {0.1f, 0.2f, 0.3f};
+    c.leaves = {0.1f, 0.2f, 0.3f, 0.4f};
     World x({c});
     const std::string e = refusal(x.d, x, 2);
-    EXPECT_NE(e.find("its leaves hold 3 steps, neither 1"), std::string::npos) << e;
+    EXPECT_NE(e.find("its leaves hold 4 steps, neither 1"), std::string::npos) << e;
   }
   // A grid below 2 x 2, among surfaces that are sound.
   {

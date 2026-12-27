@@ -73,8 +73,9 @@ struct TodayRoots {
   bool lit = false;
   /// The width and height of the two views that `two_views` takes, margin and all, where they are nodes of their own
   /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
-  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself.
+  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself, but no frame that has lines.
   std::array<std::uint32_t, 2> wide{};
+  std::uint32_t margin = 0;  // how much of that lies past each side of the picture, for a frame that has lines
   /// With `wide`, of a frame that is described with the middle of its shutter: the next surface behind each pixel's nearest
   /// one is drawn and lit too, in the tiles where something may be seen past an edge (engine.surfaces.behind.wide). How much
   /// farther it lies at the least, in the raster's depth. Such a frame may hold still.
@@ -156,14 +157,18 @@ struct TodayRoots {
   /// Of its sums, the first so many: a part of the picture, which nobody is shown (cpp/render/source/sums.h). ~0: all of them.
   std::uint32_t sums = ~0u;
   std::function<NodeRef(GraphBuilder&, const std::vector<Input>& formulas)> traced{};
-  /// The pictures of the views that the overlay shows (scene::ViewUse), in the order that its paints count them: each a graph
+  /// The pictures of the views that the frame shows (scene::ViewUse), those of the overlay in the order that its paints count them: each a graph
   /// of its own frame, whose contexts follow one another from 1 on.
   struct View {
     const Graph* graph = nullptr;
     std::uint32_t contexts = 1;
     std::array<std::uint32_t, 2> extent{};  // Node::extent
+    bool on_surfaces = false;               // the overlay shows it not; such come last
   };
   std::vector<View> views{};
+  /// Adds the maps of those that surfaces show (FrameDescription::maps), given all of the views' pictures: every reader of the
+  /// frame's surfaces reads them after the surfaces that are made for the frame.
+  std::function<std::vector<NodeRef>(GraphBuilder&, std::span<const NodeRef> views)> maps{};
 };
 using GraftedView = TodayRoots::View;
 /// Whether a draw of the step is painted by a view.
@@ -200,8 +205,8 @@ struct Seen {
   Params what{};
   std::vector<Input> surfaces{};
   std::vector<Input> cards{};
-  /// The picture itself, where it holds the pictures of the frame's lines, which are in none of the views (engine.shutter.lookup.lined).
-  Input lined = Input::absent();
+  /// The pictures of the frame's lines over the whole shutter, which are in none of the views (engine.lines.drawn).
+  std::vector<Input> lined{};
 };
 /// What finishes a frame's picture (loop::add_finish over the description's): given the composite, what adds the package's
 /// effects over a picture, and what the composite saw, it returns what is shown. Of a frame without 3D only
@@ -269,6 +274,7 @@ struct WorldInputs {
   std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
   std::vector<Params> drawn_layers;
   std::vector<ShaderPaint> drawn_paints;
+  bool drawn_views = false;     // whether any of them shows a view
   struct Plane {
     Params params;  // of its engine.planes2d, and of the lens's
     bool blurred = false;

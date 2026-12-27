@@ -208,7 +208,7 @@ TEST(SharedMemory, OffEverySlotHasItsOwn) {
     a.frame->release();
     EXPECT_EQ(Fixture(true, false).d().need(g).queueScratch, 11 * MiB);
     DeviceOptions o;
-    o.poison = true;
+    o.poison = o.shareMemory = true;
     auto t = TraceDevice::create(DeviceClass::VulkanCore, o);
     EXPECT_EQ(t->device().need(g).scratch, 11 * MiB) << "under poison a slot's bytes are its own";
 }

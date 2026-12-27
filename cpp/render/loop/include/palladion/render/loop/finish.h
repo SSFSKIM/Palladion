@@ -14,7 +14,7 @@
 // The spread. A width is a Gaussian's, in the frame's height, so a small preview glows like the film. A light smaller than a
 // pixel, moved by any part of one, moves its glow with it. The light that is spread is missing where it came from, as in a
 // lens: of the picture's own light, what is above the level. Past the frame's edge there is no light, and what would have come
-// from there is taken as bright as the widest spread is near it.
+// from there is taken as bright as the widest spread is near it, as far as the narrower ones find that much there.
 //
 // The veil (`glare`) is what light many times brighter than white lays over the whole picture, in an eye and in a lens. At `a`
 // degrees from light of `E`, in multiples of white times steradians, it is 10 E / (a^2 + 0.25^2): Stiles and Holladay's rule. That
@@ -85,11 +85,6 @@ inline constexpr char kFinishSource[] = "engine.finish.source", kFinish[] = "eng
 /// The composed light and its small picture in one product, for a drawing step that writes both: RGBA16Float, then
 /// glow_source.slang's records, ceil(width / 4) a row, glow_source_bytes in all.
 inline constexpr char kFinishLight[] = "finish.light.v1";
-/// The composed light beside pictures of what lines there are in 3D, for engine.finish.source3d, which begins the lines' glow from them: a frame
-/// whose shutter is looked up in few views has its lines in none of those (view3d's lines_step.h). Of the lines that are light, their light with the
-/// cover over the whole shutter, and its shares; and the same of those that are shown as they are. The finish reads the light.
-inline constexpr char kLinedPicture[] = "picture.lines.v1";
-inline constexpr std::uint32_t kLinedPictures = 4;
 /// The small picture alone.
 inline constexpr char kGlowSource[] = "finish.glow-source.v1";
 /// With a veil, as many records for that lie after them.
@@ -167,11 +162,11 @@ struct alignas(16) FinishRow {
   float middle[2], corners[2];  // half of the picture's sides, and by what a squared way from there, px, is 1 at its edge (finish_picture.slang)
   float vignette, top;
   std::uint64_t shoulder;  // of design_shoulder
-  float shows, pads[3];
+  float shows, video_rows[10], pad;  // an output kind's fused_rows, for a kernel that composes the picture too
   float glow_read[16][4];
   float shoulder_at[2][kShoulder];
 };
-static_assert(sizeof(FinishRow) == 1056);
+static_assert(sizeof(FinishRow) == 1088);
 }  // namespace abi
 
 /// The spread of a picture of this extent.
