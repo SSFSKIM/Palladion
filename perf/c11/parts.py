@@ -129,8 +129,10 @@ def inputs():
     archive = json.loads(gzip.decompress(ARCHIVE.read_bytes()))
     shots = _recorded_panel()
     require(shots.keys() == archive.keys(), "wrong panel")
-    # The scripts that nine shots had then are gone (library/native-cuts.md). The others are still those recorded.
-    live = _shots([name for name in shots if name not in suite.NATIVE_CUTS.values()])
+    # The scripts that nine shots had then are gone (library/native-cuts.md), and camera_pixels was written anew when a
+    # zoom came to go by equal ratios (the fifty-second landing). The others are still those recorded.
+    gone = {*suite.NATIVE_CUTS.values(), "camera_pixels"}
+    live = _shots([name for name in shots if name not in gone])
     require(all(shot["edit_sha256"] == shots[name]["edit_sha256"] for name, shot in live.items()), "stale keys")
     result = {}
     for name, record in archive.items():
