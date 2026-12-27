@@ -302,7 +302,7 @@ struct FinishRun {
 
   FinishRun(gpu::Device& d, const FinishOutputs& o, bool joined = false) : dev(d), registry(finish_registry(o, joined)) {
     std::string why;
-    pipelines = graph::Pipelines::warm(*registry, dev, nullptr, &why, 4);
+    pipelines = graph::Pipelines::begin(*registry, dev, nullptr, &why, 0);
     must(bool(pipelines), why);
   }
 
