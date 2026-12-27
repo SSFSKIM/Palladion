@@ -4,7 +4,8 @@
 // look at no pixel. The second answers for the pixels of the tiles that some reader asks about, and does nothing in the others.
 //
 //   engine.solids.tiles   kSolidTilesForm. Inputs: the products of engine.shutter.need and engine.shutter.motion; and the surfaces of their two views
-//                         (surfaces.h, kSurfacesForm or kDrawnForm), which know of every sample what it sees
+//                         (surfaces.h, kSurfacesForm or kDrawnForm), which know of every sample what it sees. Of a frame drawn from one view in the
+//                         middle of its shutter that one's, and after its surfaces those behind them (engine.surfaces.behind.wide) where they are drawn
 //   engine.solids         kSolidsForm. Inputs: the same; the tiles' product; both views' engine.shutter.glass, or none; and its readers' products that
 //                         say what they ask
 //
@@ -43,7 +44,8 @@ enum SolidsComponent : std::uint32_t { SolidsAsked, SolidsSolid, SolidsVeil };
 inline constexpr std::uint32_t kSolidTile = 16;
 constexpr std::array<std::uint32_t, 2> solid_tiles(std::uint32_t width, std::uint32_t height) { return {(width + kSolidTile - 1) / kSolidTile, (height + kSolidTile - 1) / kSolidTile}; }
 
-/// The forms of whoever asks: component 0 of each is a word for each of the picture's tiles.
-void register_solids(graph::Registry&, std::vector<std::string> readers);
+/// The forms of whoever asks: component 0 of each is a word for each of the picture's tiles. `middle`: from one view in the middle of the shutter too
+/// (ShutterOptions::middle).
+void register_solids(graph::Registry&, std::vector<std::string> readers, bool middle = false);
 
 }  // namespace palladion::render::view3d

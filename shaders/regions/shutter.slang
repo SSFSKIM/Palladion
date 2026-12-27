@@ -120,9 +120,14 @@ struct LookupPush {  // cpp's solids.cpp
     float* tables;
     Params* p;
     ViewRef* views;
-    List* lists;
+    TileList* lists;
     uint* kinds;
+#ifdef POSED
+    Posed* posed;
+    uint64_t none;
+#else
     DrawMotion* draws[2];  // each view's, which say how near its things are at another moment
+#endif
     uint* chunks;          // view3d::chunk_draws' words, which say whose a triangle is
     float scale;  // of those motions
     uint flags;        // from bit 12 on for how many tiles there is room
@@ -222,7 +227,12 @@ struct CardsRef {
     };
     Behind behind[3];
 };
-CardsRef* cardsRef() { return (CardsRef*)((uint4*)((OverlayRef*)(g.views + 3) + kOverlays) + 1); }  // behind the Filter
+#ifdef POSED
+static const uint kViewRefs = 4u;  // the view's, the layer's behind it, and two for what shutter_pose.slang has of both
+#else
+static const uint kViewRefs = 3u;
+#endif
+CardsRef* cardsRef() { return (CardsRef*)((uint4*)((OverlayRef*)(g.views + kViewRefs) + kOverlays) + 1); }  // behind the Filter
 Cards* cardsOf() { return cardsRef()->cards; }
 LinedRef* linedRef() { return (LinedRef*)(cardsRef() + 1); }
 

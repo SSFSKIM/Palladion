@@ -696,7 +696,7 @@ bool allAlong(uint k, uint tile, float2 x, out Along to) {
     }
     return true;
 }
-#if !defined(NO_LIGHT) && !defined(BARE)
+#if !defined(NO_LIGHT) && !defined(BARE) && !defined(SOLIDS)
 // The places of a pixel whose things part.
 //
 // Its four places look at the same few things at 32 instants and more. Where a thing's way through the view comes by the pixel is worked out
@@ -834,6 +834,7 @@ uint finer<let kind : uint>(uint k, uint tile, Starts starts, float lasts, uint 
 // The light of a pixel of a tile whose things part, where one of them is all that it sees: true. Or where they part by much, and so it is its
 // places' (`missed`): there an instant for all of them is seldom enough. `moved`: something goes by.
 static const float kFew = 2.0;  // px
+#ifndef SOLIDS
 bool lightOfOne(uint tile, uint2 xy, inout bool moved, inout Exposure sum) {
     if ((g.kinds[tile] & kOne) != 0u || !goesByWays(0u, tile)) return false;
     const float2 at = float2(xy) + 0.5;
@@ -869,6 +870,7 @@ bool lightOfOne(uint tile, uint2 xy, inout bool moved, inout Exposure sum) {
     }
     return true;
 }
+#endif
 // Adds a pixel's light at the moment t, or that of its place `of`, as shutter.slang's lightAt. Always true. By one read there is none
 // of a pixel whose places have to look: it has missed something then.
 bool lightAt<let kind : uint, let again : bool, let places : uint>(uint k, uint tile, float2 at, float t, float lasts, float share, float2 through, inout Starts starts, inout bool moved, uint of, inout Exposure sum) {

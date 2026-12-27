@@ -728,7 +728,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
     require(r.add_implementation(std::move(i), &error));
   }
   require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {with.middle ? kOneViewGiven : kTwoViewsGiven}, &error));
-  if (r.kind(view3d::kLines)) register_lines_tiles(r);
+  if (r.kind(view3d::kLines)) register_lines_tiles(r, with.middle);
 }
 
 }  // namespace palladion::render::view3d
