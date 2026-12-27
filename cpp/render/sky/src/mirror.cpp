@@ -97,7 +97,8 @@ constexpr U kCount = 4, kRest = 5, kGiven = 6, kPieces = 19, kPiecesGiven = 20; 
 constexpr A kTilesHead = 32;                                // bytes
 // cells.slang's.
 constexpr A kCell = 16, kStop = 32, kCellsHead = 32;  // bytes
-constexpr U kFirstStops = 2, kOwnStops = 2, kTickets = 1u << 22;
+constexpr U kMostCells = 1u << 21;  // as many as one dispatch of 64 a group goes over
+constexpr U kFirstStops = 2, kOwnStops = 2, kTickets = 1u << 24;
 constexpr U kLit = 4;                                       // the word of it where Light's dispatch is, which See counts
 
 // From these widths of a lobe on a metal and what is none ask nothing (mirror.slang's).
@@ -240,7 +241,7 @@ A pieces_room(const SizeContext& c) {
   return makes_record(*c.nodes[0]) ? 0 : (std::min(4 * own, c.learned[2] ? roomier(*c.learned[2]) : own + own / 2) + 63) / 64 * 64;
 }
 // Cells, a power of two: as many as half of a record's first rays could be kept in.
-U cells_of(const MirrorQuality& q, A places) { return std::bit_ceil(U(std::clamp<A>(q.first * places / 2, 1024, kTickets / 4))); }
+U cells_of(const MirrorQuality& q, A places) { return std::bit_ceil(U(std::clamp<A>(q.first * places / 2, 1024, kMostCells))); }
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
   return std::min(3 * pixels, c.learned[1] ? roomier(*c.learned[1]) : view3d::first_rest(pixels));
@@ -303,7 +304,7 @@ Sizes sizes(const SizeContext& c, const MirrorQuality& q) {
     const A cells = cells_of(q, places_all);
     s.slots[Marks] = kCellsHead + 8 * cells, s.slots[Stops] = kStop * std::min<A>(std::max(kFirstStops * q.first * places_all, kOwnStops * q.own * own), kTickets);
   } else if (q.own != 0) {
-    const A pieces = pieces_room(c), cells = std::bit_ceil(U(std::clamp<A>(pieces, 1024, kTickets / 4)));
+    const A pieces = pieces_room(c), cells = std::bit_ceil(U(std::clamp<A>(pieces, 1024, kMostCells)));
     s.slots[Marks] = kCellsHead + 8 * cells, s.slots[Cells] = kCell * cells, s.slots[Stops] = kStop * std::min<A>(kFirstStops * pieces, kTickets);
   }
   if (c.dispatch_limit && (c.width + 7) / 8 > c.dispatch_limit) s.error = "sky mirror: more tiles in a row than one dispatch covers";

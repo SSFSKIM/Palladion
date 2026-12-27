@@ -32,7 +32,7 @@ struct Cells {
     uint size;        // places, a power of 2
     uint had;         // of each of `before`
 };
-static const uint kCellsHead = 8u, kCellsCount = 3u, kTickets = 1u << 22, kCellPlaces = 3u;
+static const uint kCellsHead = 8u, kCellsCount = 3u, kTickets = 1u << 24, kCellPlaces = 3u;
 
 uint cellMix(uint a, uint b) {
     a = (a ^ b) * 0x9e3779b1u, a ^= a >> 15, a *= 0x85ebca77u, a ^= a >> 13, a *= 0xc2b2ae3du;
@@ -62,7 +62,7 @@ extension Cells {
         if (ticket >= kTickets) return;
         CellLight had;
         if (read(c, had)) return;
-        for (uint k = 0u; k < kCellPlaces; ++k) InterlockedMax(marks[kCellsHead + cellPlace(size, c.hash, k)], ~((c.check >> 24) << 24 | ticket << 2 | k));
+        for (uint k = 0u; k < kCellPlaces; ++k) InterlockedMax(marks[kCellsHead + cellPlace(size, c.hash, k)], ~((c.check >> 26) << 26 | ticket << 2 | k));
         s.check = c.check, s.hash = c.hash, stops[ticket] = s;
     }
     // Of the `place`th that is marked: the Stop that it is lit by.
