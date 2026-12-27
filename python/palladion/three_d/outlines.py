@@ -105,7 +105,7 @@ def _needed(p: np.ndarray, corner: np.ndarray, error: float) -> np.ndarray:
     keep = corner.copy()
     keep[[0, len(p) // 3, 2 * len(p) // 3, -1]] = True  # a closed line without corners has three of them
     if (compiled := builder.compiled("outline_needed")) is not None:
-        compiled(np.ascontiguousarray(p, float), keep, error)
+        compiled(np.ascontiguousarray(p, float), keep, error, math.hypot)
         return keep
     known = np.nonzero(keep)[0]
     todo = list(zip(known[:-1], known[1:]))
@@ -114,8 +114,8 @@ def _needed(p: np.ndarray, corner: np.ndarray, error: float) -> np.ndarray:
         if b - a < 2:
             continue
         d, q = p[b] - p[a], p[a + 1:b] - p[a]
-        size = np.sqrt(d[0] * d[0] + d[1] * d[1])
-        off = np.abs(d[0] * q[:, 1] - d[1] * q[:, 0]) / size if size > 0 else np.sqrt(q[:, 0] * q[:, 0] + q[:, 1] * q[:, 1])
+        size = math.hypot(*d)
+        off = np.abs(d[0] * q[:, 1] - d[1] * q[:, 0]) / size if size > 0 else np.hypot(q[:, 0], q[:, 1])
         k = int(np.argmax(off))
         if off[k] > error:
             keep[a + 1 + k] = True

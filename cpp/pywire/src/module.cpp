@@ -12,7 +12,7 @@
 //   smooth_normals(positions, triangles, angle)
 //                          core/meshes.py's normals for a mesh to be shaded smooth (smooth.h): (positions, triangles,
 //                          normals, source) as bytearrays, or None where no triangle has an area
-//   outline_needed(points, keep, error), outline_ears(points, tol), outline_crossing(from, to, tol)
+//   outline_needed(points, keep, error, math.hypot), outline_ears(points, tol), outline_crossing(from, to, tol)
 //                          three_d/outlines.py's steps over single points (outlines.h): the first changes `keep` in place,
 //                          the second gives the triangles as a bytearray of int64
 //   body_depth(corners), depths(body, places)
@@ -656,13 +656,19 @@ PyObject* smooth_normals(PyObject*, PyObject* const* a, Py_ssize_t n) {
 }
 
 PyObject* outline_needed(PyObject*, PyObject* const* a, Py_ssize_t n) {
-  if (n != 3) return PyErr_Format(PyExc_TypeError, "outline_needed takes the points, the marks and the error");
+  if (n != 4) return PyErr_Format(PyExc_TypeError, "outline_needed takes the points, the marks, the error and math.hypot");
   return checked([&]() -> PyObject* {
     const Numbers<double> points(a[0], 'd');
     const Numbers<std::uint8_t> keep(a[1], '?', PyBUF_WRITABLE);
     const double error = PyFloat_AsDouble(a[2]);
     if (PyErr_Occurred()) return nullptr;
-    palladion::pywire::needed(points.all(), keep.all(), error);
+    palladion::pywire::needed(points.all(), keep.all(), error, [hypot = a[3]](double x, double y) {
+      PyObject* made = PyObject_CallFunction(hypot, "dd", x, y);
+      const double got = made ? PyFloat_AsDouble(made) : 0;
+      Py_XDECREF(made);
+      if (PyErr_Occurred()) throw Raised{};
+      return got;
+    });
     return none();
   });
 }

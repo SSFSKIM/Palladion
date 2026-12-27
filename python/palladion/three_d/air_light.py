@@ -110,15 +110,15 @@ class _Air:
 
 
 @cache
-def _itself() -> tuple[bytes, str]:
-    return hashlib.sha256(Path(__file__).read_bytes()).digest(), np.__version__
+def _itself() -> bytes:
+    return hashlib.sha256(Path(__file__).read_bytes()).digest()
 
 
 def _kept(what: str, said: tuple, make):
     """What `make()` gives, which follows from these numbers and this file alone: kept between the runs of a script (`palladion/results`)."""
     from palladion import results
 
-    return results.by_content("skies", hashlib.sha256(repr((_itself(), what, said)).encode()).hexdigest(), make)
+    return results.by_content("skies", hashlib.sha256(repr((_itself(), results.arithmetic(), what, said)).encode()).hexdigest(), make)
 
 
 @lru_cache(maxsize=4)

@@ -234,6 +234,13 @@ def test_the_curves_of_an_outline_cut_up_at_once_are_cut_as_one_by_one(monkeypat
         assert line.points.tobytes() == p.tobytes() and line.arrive.tobytes() == ways.tobytes()
 
 
+def test_a_point_at_the_very_bound_of_what_may_be_left_out_stays() -> None:
+    """Its distance is the bound but for the last bit, which goes by how the length of the way there is rounded."""
+    c = [[-0.004218953778376302, -0.008787413926592678], [0.0014063179261254337, 0.0014200523182610128],
+         [0.007031589630627169, 0.017663861192194215], [0.012656861335128906, 0.03994401269520693]]
+    assert len(outlines.curved(np.array([c]), True).points) == 5
+
+
 def test_the_compiled_steps_of_an_outline_are_the_sdks_own(monkeypatch) -> None:
     """What `outline_needed`, `outline_ears` and `outline_crossing` decide in the module the build made and in Python."""
     if builder.compiled("outline_ears") is None:

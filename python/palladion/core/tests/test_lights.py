@@ -650,3 +650,9 @@ def test_a_surface_is_measured_where_an_arm_that_no_point_takes_is_not_known() -
     n.components = (*n.components[:2], E.where(E.param(0) > 9, unknown, 2.0))
     points, _ = lighting._grid(n)
     assert (points[:, 2] == 2.0).all() and len(points) == 81
+
+
+def test_a_sum_that_no_point_takes_is_not_worked_out(monkeypatch) -> None:
+    n = Surface(lambda u, v: (u, v, E.where(u < 0, E.loop(3, u, lambda k, a: a * 2 + v), 2.0)))
+    monkeypatch.setattr(lighting._Start, "loop", lambda *a: pytest.fail("a loop was run"))
+    assert (lighting._grid(n)[0][:, 2] == 2.0).all()

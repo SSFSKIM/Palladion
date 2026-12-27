@@ -8,15 +8,13 @@ import hashlib
 from collections.abc import Callable
 from pathlib import Path
 
-import numpy as np
-
 from palladion import results
 
 
 @functools.cache
 def _itself() -> bytes:
-    """All that decides a result besides what it is asked of: this package's own files, and NumPy's version."""
-    said = hashlib.sha256(np.__version__.encode())
+    """This package's own files, which decide a result besides what it is asked of."""
+    said = hashlib.sha256()
     for f in sorted(Path(__file__).parent.glob("*.py")):
         said.update(f.read_bytes())
     return said.digest()
@@ -26,4 +24,4 @@ def kept(what: str, said, make: Callable):
     """What `make()` gives, which follows from `said` alone, whose `repr` tells it whole; None of `said` has it made each time."""
     if said is None:
         return make()
-    return results.by_content("seas", hashlib.sha256(repr((_itself(), what, said)).encode()).hexdigest(), make)
+    return results.by_content("seas", hashlib.sha256(repr((_itself(), results.arithmetic(), what, said)).encode()).hexdigest(), make)

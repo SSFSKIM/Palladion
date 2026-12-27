@@ -37,15 +37,16 @@ TEST(Outlines, ItEndsOnWhatHasNoEars) {
 
 TEST(Outlines, OnlyTheBendsOfALineAreKept) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto length = [](double x, double y) { return std::hypot(x, y); };
   std::vector<double> line{0, 0, 1, 0, 2, 0, 3, 2, 4, 0, 5, 0};
   std::vector<std::uint8_t> keep{1, 0, 0, 0, 0, 1};
-  needed(line, keep, 1e-3);
+  needed(line, keep, 1e-3, length);
   EXPECT_EQ(keep, (std::vector<std::uint8_t>{1, 0, 1, 1, 1, 1}));
   line[4] = nan, keep = {1, 0, 0, 0, 0, 1};
-  needed(line, keep, 1e-3);
+  needed(line, keep, 1e-3, length);
   EXPECT_EQ(keep, (std::vector<std::uint8_t>{1, 0, 0, 0, 0, 1}));
   keep.pop_back();
-  EXPECT_THROW(needed(line, keep, 1e-3), std::invalid_argument);
+  EXPECT_THROW(needed(line, keep, 1e-3, length), std::invalid_argument);
 }
 
 TEST(Outlines, SidesThatShareAnEndDoNotCross) {

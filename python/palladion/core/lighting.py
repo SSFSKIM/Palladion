@@ -508,17 +508,17 @@ class _Start(_Eval):
     def linear(self, node: N.Node) -> np.ndarray:
         """`node`'s own transform without its translation: its rotation, its angle about Z, its skew and its scale, as
         the evaluator has it (cpp/eval/src/properties.cpp, linear_part)."""
-        return _linear(*(self.component(node, prop, k) for prop, n in ((N.P.Rotation, 4), (N.P.Angle, 1), (N.P.Skew, 3), (N.P.Scale, 3)) for k in range(n)))
+        with np.errstate(all="ignore"):
+            return _linear(*(self.component(node, prop, k) for prop, n in ((N.P.Rotation, 4), (N.P.Angle, 1), (N.P.Skew, 3), (N.P.Scale, 3)) for k in range(n)))
 
 
 @functools.lru_cache(maxsize=1024)  # most of a scene's nodes are turned and scaled alike: not at all
 def _linear(x, y, z, w, a, xy, xz, yz, *scale) -> np.ndarray:
-    with np.errstate(all="ignore"):
-        c, s = np.cos(a), np.sin(a)
-        turned = _turned(np.array([x, y, z, w])) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-        if xy or xz or yz:
-            turned = turned @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]])
-        out = turned * np.array(scale)
+    c, s = np.cos(a), np.sin(a)
+    turned = _turned(np.array([x, y, z, w])) @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    if xy or xz or yz:
+        turned = turned @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]])
+    out = turned * np.array(scale)
     out.flags.writeable = False
     return out
 
@@ -924,7 +924,7 @@ _OF_ARRAYS = {Op.Add: np.add, Op.Sub: np.subtract, Op.Mul: np.multiply, Op.Div: 
               Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _least, Op.Max: _most,
               Op.Lt: lambda a, b: (a < b) * 1.0, Op.Le: lambda a, b: (a <= b) * 1.0, Op.Eq: lambda a, b: (a == b) * 1.0,
               Op.Not: lambda a: (a == 0) * 1.0, Op.And: lambda a, b: ((a != 0) & (b != 0)) * 1.0,
-              Op.Or: lambda a, b: ((a != 0) | (b != 0)) * 1.0, Op.Select: lambda c, a, b: np.where(c != 0, a, b)}
+              Op.Or: lambda a, b: ((a != 0) | (b != 0)) * 1.0}
 _ONE_BY_ONE = {Op.Pow, Op.Sin, Op.Cos, Op.Tan, Op.Asin, Op.Acos, Op.Atan, Op.Atan2, Op.Sinh, Op.Cosh, Op.Tanh, Op.Exp, Op.Log, Op.Mod}
 
 
@@ -947,30 +947,37 @@ def _at_points(roots, u: np.ndarray, v: np.ndarray) -> np.ndarray:
     does not depend on the point once."""
     start, each = _Start(), None
     got: dict[int, np.ndarray | None] = {}  # by node its values at the points; None of one that is the same at all of them
-    seen, stack = set(), [*roots]
+    stack = [*roots]
 
     def of(x: Expr):
         return start.at_start(x) if (values := got[id(x)]) is None else values
+
+    def first(x: Expr) -> tuple:
+        """What `x` is worked out from: of a choice only what some point takes."""
+        if x.op != Op.Select or x.has_loop or id(x.args[0]) not in got:
+            return x.args if x.op != Op.Select or x.has_loop else x.args[:1]
+        taken = np.asarray(of(x.args[0]) != 0)
+        return (*x.args[1:2] * bool(taken.any()), *x.args[2:] * bool(not taken.all()))
 
     while stack:
         x = stack[-1]
         if id(x) in got:
             stack.pop()
             continue
-        if id(x) not in seen:
-            seen.add(id(x))
-            stack.extend(a for a in x.args if id(a) not in got)
+        if left := [a for a in first(x) if id(a) not in got]:
+            stack.extend(left)
             continue
         stack.pop()
         if x.op == Op.Param:
             got[id(x)] = (u, v)[x.index]
-        elif all(got[id(a)] is None for a in x.args) or (x.op == Op.Field and x.owner.table.supposed(x.owner) is not None):
+        elif all(got[id(a)] is None for a in (*x.args[:1], *first(x))) or (x.op == Op.Field and x.owner.table.supposed(x.owner) is not None):
             got[id(x)] = None
         elif x.has_loop or x.op == Op.Loop:  # read by what the loop comes to
             got[id(x)] = u
-        elif x.op == Op.Select and got[id(x.args[0])] is None:
-            chosen = x.args[1 if of(x.args[0]) != 0 else 2]
-            got[id(x)] = got[id(chosen)] if got[id(chosen)] is not None else np.full(len(u), of(chosen))
+        elif x.op == Op.Select:
+            taken = np.asarray(of(x.args[0]) != 0)
+            a, b = of(x.args[1]) if taken.any() else 0.0, of(x.args[2]) if not taken.all() else 0.0
+            got[id(x)] = np.broadcast_to(np.where(taken, a, b), len(u))
         elif x.op in _OF_ARRAYS:
             got[id(x)] = _OF_ARRAYS[x.op](*map(of, x.args))
         elif x.op in _ONE_BY_ONE:

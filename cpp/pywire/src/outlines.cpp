@@ -21,7 +21,7 @@ double cross(Point o, Point a, Point b) { return (a.x - o.x) * (b.y - o.y) - (a.
 
 }  // namespace
 
-void needed(std::span<const double> points, std::span<std::uint8_t> keep, double error) {
+void needed(std::span<const double> points, std::span<std::uint8_t> keep, double error, const std::function<double(double, double)>& length) {
   if (points.size() != 2 * keep.size()) throw std::invalid_argument("needed takes a mark for each point");
   std::vector<std::pair<std::size_t, std::size_t>> todo;
   std::size_t before = keep.size();
@@ -35,12 +35,12 @@ void needed(std::span<const double> points, std::span<std::uint8_t> keep, double
     todo.pop_back();
     if (b - a < 2) continue;
     const Point p = at(points, a), q = at(points, b), d{q.x - p.x, q.y - p.y};
-    const double size = std::sqrt(d.x * d.x + d.y * d.y);
+    const double size = length(d.x, d.y);
     double most = -1;
     std::size_t far = a;
     for (std::size_t i = a + 1; i < b; ++i) {
       const Point s = at(points, i), r{s.x - p.x, s.y - p.y};
-      const double off = size > 0 ? std::abs(d.x * r.y - d.y * r.x) / size : std::sqrt(r.x * r.x + r.y * r.y);
+      const double off = size > 0 ? std::abs(d.x * r.y - d.y * r.x) / size : std::hypot(r.x, r.y);
       if (std::isnan(off)) {  // NumPy's argmax takes it, and it is above no error
         far = a;
         break;
