@@ -6,7 +6,7 @@ static const float LOOK_MOST = 2.7;
 
 // The same for one light, as tightly as a few steps can: no look shows a channel of it above this. What is over a level is mostly a
 // grey, which no look raises much; a full blue it raises the most. Of a million lights of 0.02 to 60, saturated and not, the three looks
-// come to at most .999 of this.
+// come to at most 1.002 of this, which brightOf's hundredth covers (tile_light.slang).
 float lookMost(float3 x) {
     const float m = max(x.x + 0.8 * (x.x - 0.8 * x.y - 0.2 * x.z), max(x.y + 0.4 * (x.y - 0.5 * x.x - 0.5 * x.z), x.z + 0.8 * (x.z - 0.5 * x.x - 0.5 * x.y)));
     return m * (1.0 + 0.51 / (1.0 + 2.6 * m * m));
