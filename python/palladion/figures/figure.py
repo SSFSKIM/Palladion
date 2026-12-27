@@ -137,7 +137,7 @@ class Figure:
         self.own_places = {**{n: self._place(v) for n, v in c.places.items()}, **self._sides()}
         self._controls = SolidControls(expressions=c.data.get("expressions"), shapes=c.data.get("shapes"), hands=("right", "left") if "hand" in c.body else (), feet=("right foot", "left foot") if "foot" in c.body else (),
             limbs={n: limb.ends for n, limb in c.limbs.items()}, places=self.own_places, own=self.rig.bones,
-            words=c.own, has=c.face, sees=self.sees, key_sides=tuple(c.key_sides.values()))
+            words=c.own, has=[n for n, lines in c.face.items() if lines], fingers=c.fingers, sees=self.sees, key_sides=tuple(c.key_sides.values()))
         self.chains = {n: limbs.Chain(limb, self.rig.bones) for n, limb in limbs.in_turn(c.limbs, self.rig.bones)}
         self.wants: dict = {}  # where each limb was last told to have its end, which may be further than it reaches
         self.stands = self._controls.pose(c.data.get("stands", {}))
@@ -1845,13 +1845,13 @@ class Figure:
         says["one side"] = [f"{s} {n}" for n in ("eye", "brow") for s in ("left", "right")]
         if not c.has - c.words and all(says[p] == ["rest"] for p in ("eyes", "brows", "mouth")):
             says = {}  # one without a face
-        says["its own words"] = sorted(c.words)
+        says["its own words"] = sorted(w for w in c.words if not c.lacks(w))
         says["single controls of the face"] = [n for n in (*SIDED, *WHOLE) if not c.lacks(n)]
         says["body"] = [n for n in BODY if n in self.card.body] + ["left shoulder", "right shoulder"] * ("shoulder" in self.card.body)
         says["hands and feet"] = [*c.hands, *c.feet]
         says["its own limbs"] = c.limbs[len(c.hands) + len(c.feet):]
-        says["how a hand is held"] = HANDS if c.hands else ()
-        says["a finger alone"] = CURLS if c.hands else ()
+        says["how a hand is held"] = HANDS if c.hands and c.fingers else ()
+        says["a finger alone"] = [k for k in CURLS if c.hands and c.has_finger(k)]
         says["places"] = self.own_places
         says["what hangs (`loose=`)"] = self.card.hangs
         low, high = self.size
@@ -1918,7 +1918,7 @@ class Figure:
         """A page of the face in each of the words it knows, or in those of `says`, `{"her words": pose}`; `of`, `wide` and `aside` as in `view`."""
         c = self._controls
         if says is None:
-            says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:] if not c.lacks(p, s)} | {w: {w: 1} for w in c.words}
+            says = {n: {n: 1} for n in c.whole["face"]} | {f"{p}: {s}": {p: s} for p in ("eyes", "brows", "mouth") for s in list(c.shapes[p])[1:] if not c.lacks(p, s)} | {w: {w: 1} for w in c.words if not c.lacks(w)}
         poses = {n: v if isinstance(v, Pose) else self.pose(v) for n, v in says.items()}
         looks = {n: p.get(("gaze", "at")) for n, p in poses.items()}
         poses = {n: Pose({k: v for k, v in p.items() if k[0] != "gaze"} | ({("gaze", ("eyes", g[0])): 1.0} | {("gaze", (part, g[0], share)): 1.0 for part, share in (("head", g[1]), ("body", g[3])) if share is not None} if (g := looks[n]) is not None and g[0] is not None else {}), c) for n, p in poses.items()}

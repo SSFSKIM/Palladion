@@ -62,7 +62,7 @@ def make(job: Job) -> dict:
             if has:
                 lost, how, pieces = _winged(its, pieces, body, form)
         except bones.NotFound as e:
-            raise NotMade(f"its bones can't be told apart: {e}. Another seed of the skeleton may do") from None
+            raise NotMade(f"its bones can't be told apart: {e}", unfit="mesh") from None
         by = origin
         if body in bodies.HUMAN_BODIES:  # as its stand-in does, a person stands with the hips over the ground's middle, whatever is held aside
             by = by + its.places[its.names.index("hips")] * (1, 1, 0)
@@ -318,7 +318,7 @@ def _spots(skin: Skin, body: str) -> dict[str, np.ndarray | None]:
     head = skin.at("head")
     heads = skin.of("head", *(n for n in names if n.startswith("snout")))
     if len(heads) < 4:
-        raise NotMade("no skin goes with the bone of its head: take another seed of the skeleton")
+        raise NotMade("no skin goes with the bone of its head", unfit="mesh")
     snouts = bodies.row({n: 0 for n in names}, "snout")
     way = unit((skin.at(snouts[-1]) if snouts else heads[np.argmin(heads[:, 1])]) - head)
     if way[1] > -0.2:  # what lies before a head is before it
