@@ -3477,6 +3477,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   }
   // The same of a value of a table: 1 where it names its row, 2 where it is of the row that is worked out there.
   std::vector<char> holds_column;
+  std::map<std::uint32_t, bool> by_the_scene;  // of each table that was asked for
   if (comp->column_reads() && comp->column_reads()->size()) {
     holds_column.assign(graph.nodes.size(), 0);
     for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
@@ -3505,6 +3506,23 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value, a WarpClip's map or a StepClip's step");
       }
+    // Whether a table's samples, if it has any, go by the scene's own time: its SampleTime says that and nothing else.
+    const auto goes_by_the_scene = [&](std::uint32_t table) {
+      const auto [at, fresh] = by_the_scene.try_emplace(table, false);
+      if (!fresh) return at->second;
+      const schema::Node& n = *comp->nodes()->Get(table);
+      constexpr schema::PropertyId kAlong = schema::PropertyId::SampleTime;
+      const schema::Table* t = n.kind_as_Table();
+      if (!t) return false;
+      if (t->sample_step() == 0) return at->second = true;
+      for (std::uint32_t k = 0; comp->tracks() && k < comp->tracks()->size(); ++k)
+        if (comp->tracks()->Get(k)->node() == table && comp->tracks()->Get(k)->property() == kAlong) return false;
+      for (std::uint32_t k = 0; n.properties() && k < n.properties()->size(); ++k)
+        if (const schema::Property& q = *n.properties()->Get(k); q.id() == kAlong)
+          if (const auto* e = q.value_as_ExprRef(); e && e->outputs() && e->outputs()->size() == 1)
+            return at->second = graph.nodes[e->outputs()->Get(0)].op == ExprOp::Time;
+      return false;
+    };
     // A value of what is copied may be of the copy's row, and of others beside it (check_copies).
     const bool of_a_copy = !holds_column.empty() && ctx.of_property && ctx.node >= 0 && copied[std::size_t(ctx.node)] >= 0 &&
                            std::ranges::any_of(outputs, [&](std::uint32_t o) { return holds_column[o] & 2; });
@@ -3517,7 +3535,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
         if (!none && ctx.of_property && ctx.node >= 0 && std::ranges::all_of(column_reads_of(graph, root), [&](std::uint32_t r) {
               const schema::ColumnRead& x = *comp->column_reads()->Get(r);
               const schema::Table& t = *comp->nodes()->Get(x.table())->kind_as_Table();
-              return !t.sample_time() && (x.component() == kRowItself || x.component() == kRowNumber || t.columns()->Get(x.column())->source() != schema::ColumnSource::Formula);
+              return goes_by_the_scene(x.table()) && (x.component() == kRowItself || x.component() == kRowNumber || t.columns()->Get(x.column())->source() != schema::ColumnSource::Formula);
             }))
           continue;
         ir::Diagnostic& d = diagnostics.add(none ? ir::code("TABLE_INVALID") : ir::code("NOT_DRAWN_YET"),

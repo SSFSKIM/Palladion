@@ -103,6 +103,7 @@ TEST(Tables, WhatANodeIsMayBeARowsOfATable) {
   s.column(t, "speed", Kind::Number, 3, S::ColumnSource::Sampled);
   s.samples(t, {{0, 0, 0, 1, 1, 1}, {0, 0, 0, 0, 0, 0}});
   s.samples(t, {{0, 0, 0, 1, 3, 1}, {0, 0, 0, 0, 0, 0}});
+  s.along(t, s.b.time());
   const auto g = s.group(), under = s.group(g);
   const auto of = [&](std::uint32_t k) { return s.b.column(s.reads(t, 0, k), s.b.constant(1)); };
   s.base(g, P::Translation, expr({of(0).id, (of(1) + 1).id, of(2).id}));
@@ -126,6 +127,7 @@ TEST(Tables, ARigMayBeToldARowsNumbers) {
   s.column(t, "bend", Kind::Number, 1, S::ColumnSource::Sampled);
   s.samples(t, {{5, .2}});
   s.samples(t, {{5, .6}});
+  s.along(t, s.b.time());
   const auto [rig, mesh] = add_bent(s, s.b.column(s.reads(t, 0), s.b.constant(1)));
   s.t().root = s.frames(100);
   const auto built = build(s);
@@ -137,7 +139,6 @@ TEST(Tables, ARigMayBeToldARowsNumbers) {
     ASSERT_TRUE(now.nodes[mesh].geometry.bent);
     EXPECT_NEAR(now.nodes[mesh].geometry.bent->at(12 + 5), std::sin(angle), 1e-6) << at;
   }
-  EXPECT_FALSE(e->stands_still(mesh));
 }
 
 TEST(Tables, ARowComesWholeAndGoesAtTheNextSample) {

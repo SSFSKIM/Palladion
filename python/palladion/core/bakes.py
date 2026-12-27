@@ -245,13 +245,15 @@ def _let_loose(core, run: Loose, things: list[Node]) -> Bake:
 
 
 def _place_copies(n: Copies, step: int) -> None:
+    from palladion import expr as X
+
     from .scene import SceneInvalid
 
     names = ("translation", "rotation", "angle", "scale")
     if any(n.clips(k) for k in names) or any(tuple(np.ravel(n.base(k))) != v for k, v in zip(names, ((0, 0, 0), (0, 0, 0, 1), (0,), (1, 1, 1)), strict=True)):
         raise SceneInvalid("P.Loose(copies): they are moved, turned or sized as a whole after they were made loose. Do that before", n.site)
     c = n.loose.copied
-    n.table.step = step
+    n.table.step, n.table.value = step, X.time()
     still = np.zeros((len(c.starts), 3), np.float32)
     n.table.sample(dict(zip(c.columns, (c.starts[:, :3], c.starts[:, 3:], still, still), strict=True)))
 
