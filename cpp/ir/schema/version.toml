@@ -120,4 +120,4 @@
 # 87: a surface whose points go on from where its source puts them: Surface.bend.
 # 88 (87 and 88 as numbered at the merge): triangles by the picture: ParametricSurface.u_patches, v_patches and wide_cells.
 version = 88
-fingerprint = "0"
+fingerprint = "83404b38b105337c32cae529393f144cd8d6af1ec729830d123acab111cb4683"
