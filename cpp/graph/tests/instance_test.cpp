@@ -4387,6 +4387,51 @@ TEST(Beside, SetsThatShareABaseMakeEachPipelineOnce) {
   EXPECT_EQ(warmed->created(), 0u);
 }
 
+/// A registry with a package's own on it, as each request makes it: an implementation of its own with the engine's code and with
+/// its shader's, which lie where nothing has been before.
+std::shared_ptr<const RegistrySnapshot> opened(const RegistrySnapshot& engine, std::uint8_t shader) {
+  Registry r(engine);
+  Implementation i = *r.implementation("t.tint", "t.tint");
+  i.id = i.group = "t.tint.package";
+  auto own = *std::get<gpu::ComputePipelineDesc>(i.exec.pipelines.front()).module;
+  i.exec.modules.clear(), i.exec.pipelines.clear();
+  for (const std::string label : {"package.lit", "package.veil"}) {
+    own.id = label;
+    if (label == "package.veil") own.spirv.push_back(shader);  // under the same name, as the worst case
+    i.exec.modules.push_back(std::make_shared<const gpu::ShaderModule>(own));
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{i.exec.modules.back(), own.entries.front().name, label});
+  }
+  EXPECT_TRUE(r.add_implementation(std::move(i)));
+  return r.freeze();
+}
+
+TEST(Beside, APackageThatIsOpenedAgainAsksForNoOtherPipelines) {
+  World w;
+  const auto engine = w.snapshot();
+  CountingDevice device(w.td->device());
+  std::string e;
+  const auto base = Pipelines::begin(*engine, device, nullptr, &e, 2);
+  ASSERT_TRUE(base && completes(*base)) << e;
+  const auto lists = [](const Pipelines& set) { return *set.of("t.tint", "t.tint.package"); };
+  auto first = Pipelines::begin(*opened(*engine, 1), device, base.get(), &e, 2);
+  ASSERT_TRUE(first && completes(*first)) << e;
+  EXPECT_EQ(first->created(), 2u);
+  const std::uint32_t made = device.created;
+  const auto again = Pipelines::begin(*opened(*engine, 1), device, base.get(), &e, 2);
+  ASSERT_TRUE(again && completes(*again)) << e;
+  EXPECT_EQ(again->created(), 0u);
+  EXPECT_EQ(device.created, made);
+  EXPECT_EQ(lists(*again), lists(*first));
+  EXPECT_TRUE(again->covers(*first) && first->covers(*again) && again->covers(*base));
+  EXPECT_FALSE(base->covers(*first));
+  const auto edited = Pipelines::begin(*opened(*engine, 2), device, base.get(), &e, 2);
+  ASSERT_TRUE(edited && completes(*edited)) << e;
+  EXPECT_EQ(edited->created(), 1u) << "the shader's alone";
+  EXPECT_EQ(lists(*edited)[0], lists(*first)[0]);
+  EXPECT_NE(lists(*edited)[1], lists(*first)[1]);
+  EXPECT_FALSE(edited->covers(*first));
+}
+
 TEST(Threading, MembersOfOneKernelHaveOnePipelineOfIt) {
   World w;
   Registry more(*w.snapshot());

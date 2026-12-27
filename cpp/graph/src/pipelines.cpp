@@ -17,6 +17,8 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -68,6 +70,21 @@ struct Pipelines::Slot final : gpu::Pipeline, std::enable_shared_from_this<Slot>
   }
   std::size_t code_size() const { return code() ? std::max(code()->spirv.size(), code()->msl.size()) : 0; }
   gpu::Pipeline* pipeline() const { return state.load(std::memory_order_acquire) == State::Made ? made.get() : nullptr; }
+  // By this a slot is looked up for a description, and `is` says whether it is the one: the same code, wherever it lies, and all else alike.
+  static std::string name_of(const PipelineDesc& d) {
+    return std::visit([](const auto& x) { return (x.module ? x.module->id : std::string()) + "\n" + x.label; }, d);
+  }
+  bool is(const PipelineDesc& other) const {
+    return std::visit([&]<class D>(const D& mine) {
+      const D* const its = std::get_if<D>(&other);
+      if (!its || !mine.module || !its->module) return false;
+      if (mine.module == its->module) return mine == *its;
+      if (mine.module->id != its->module->id || mine.module->spirv != its->module->spirv || mine.module->msl != its->module->msl) return false;
+      D x = *its;
+      x.module = mine.module;
+      return mine == x;
+    }, desc);
+  }
 };
 
 struct Pipelines::Maker {
@@ -94,6 +111,9 @@ struct Pipelines::Maker {
       std::vector<std::weak_ptr<Slot>> slots;
     };
     std::map<const void*, Begun> begun;
+    // The same slots by what they are made of (Slot::name_of), for as long as a set has them: a package that is opened again is registered
+    // anew, with the engine's kernels that draw beside its own, and each has its code from there.
+    std::unordered_multimap<std::string, std::weak_ptr<Slot>> alike;
     bool stop = false;
   };
   const std::shared_ptr<State> s;
@@ -209,8 +229,18 @@ struct Pipelines::Maker {
     return it == s->begun.end() || it->second.item.lock() != item ? nullptr : it->second.slots[k].lock();
   }
 
+  std::shared_ptr<Slot> alike(const PipelineDesc& desc) {
+    const std::lock_guard l(s->m);
+    const auto [from, to] = s->alike.equal_range(Slot::name_of(desc));
+    for (auto it = from; it != to; ++it)
+      if (std::shared_ptr<Slot> slot = it->second.lock(); slot && slot->state != Slot::State::Refused && slot->is(desc)) return slot;
+    return nullptr;
+  }
+
   void begin(const Body& set, const std::vector<std::shared_ptr<Slot>>& slots, std::uint32_t threads) {
     std::unique_lock l(s->m);
+    std::erase_if(s->alike, [](const auto& x) { return x.second.expired(); });
+    for (const std::shared_ptr<Slot>& slot : slots) s->alike.emplace(Slot::name_of(slot->desc), slot);
     std::erase_if(s->begun, [](const auto& x) { return x.second.item.expired(); });
     for (const auto& [_, e] : set.entries) s->begun[e.item.get()] = {e.item, {e.slots.begin(), e.slots.end()}};
     if (!threads) return;
@@ -285,10 +315,11 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
   auto out = std::make_shared<Pipelines>();
   out->device_ = &device;
   std::vector<std::shared_ptr<Slot>> all;  // each once
-  // What `base` made is shared only for the same registered item: an implementation or fused form is immutable once
+  // What `base` made is shared for the same registered item: an implementation or fused form is immutable once
   // registered and shared by pointer between every snapshot made from the builder that registered it, so the item is
   // the executable's identity (its modules, entries, render state and pipeline order included). A set holds its items,
-  // so an item's address is never another's while a set that names it lives.
+  // so an item's address is never another's while a set that names it lives. A set that is begun shares by the pipeline's own
+  // description too, code and all (Maker::alike): of an item that was registered anew.
   const auto add = [&](std::shared_ptr<const void> item, const Executable& e, std::string kind, std::string id) {
     const Entry* before = nullptr;
     if (base)
@@ -299,6 +330,7 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
     for (std::size_t k = 0; k < e.pipelines.size(); ++k) {
       std::shared_ptr<Slot> slot = begun && base && base->maker_ ? base->maker_->begun(item, k) : nullptr;
       if (!slot && before) slot = before->slots[k];
+      if (!slot && begun && base && base->maker_) slot = base->maker_->alike(e.pipelines[k]);
       const Slot::State state = slot ? slot->state.load() : Slot::State::Refused;
       if (state == Slot::State::Refused || (state != Slot::State::Made && !begun)) {
         const auto it = std::ranges::find_if(all, [&](const auto& x) { return x->desc == e.pipelines[k]; });
@@ -400,6 +432,15 @@ void Pipelines::settled(std::function<void(const std::string&)> then) const {
 bool Pipelines::refused() const {
   return maker_ && !complete() && std::ranges::any_of(body_->entries, [](const auto& x) {
     return std::ranges::any_of(x.second.slots, [](const auto& slot) { return slot->state.load() == Slot::State::Refused; });
+  });
+}
+
+bool Pipelines::covers(const Pipelines& other) const {
+  std::unordered_set<const Slot*> mine;
+  for (const auto& [_, e] : body_->entries)
+    for (const auto& slot : e.slots) mine.insert(slot.get());
+  return std::ranges::all_of(other.body_->entries, [&](const auto& x) {
+    return std::ranges::all_of(x.second.slots, [&](const auto& slot) { return mine.contains(slot.get()); });
   });
 }
 

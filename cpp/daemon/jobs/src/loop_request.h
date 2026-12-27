@@ -14,6 +14,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -107,6 +108,10 @@ struct LoopGpu {
 
   std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone
   std::map<Drawing::Name, Drawing> drawings;  // each made when first asked for
+  // The last packages' own, the latest first: with what their shaders, formulas, tables, finish and layers add. Each request
+  // registers its package's anew. So the pipelines of a still at another time, or after an edit, are those that the last one
+  // had, as far as the code is the same (graph::Pipelines::begin), and no driver is asked for them again.
+  std::deque<std::shared_ptr<const graph::Pipelines>> packages;
   std::mutex threads_use;
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h), under the one above
   std::unique_ptr<render::loop::Engine> engine;

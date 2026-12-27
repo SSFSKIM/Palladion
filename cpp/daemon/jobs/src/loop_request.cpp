@@ -266,6 +266,14 @@ std::shared_ptr<const graph::Pipelines> pipelines_for(LoopGpu& g, Drawing& by, c
   return by.pipelines[groups] = std::move(set);
 }
 
+void keep(LoopGpu& g, const std::shared_ptr<const graph::Pipelines>& of) {
+  constexpr std::size_t kPackages = 8;  // for who goes to and fro between some scenes, or between an edit and what was before
+  const std::lock_guard l(g.m);
+  std::erase_if(g.packages, [&](const auto& had) { return of->covers(*had); });
+  g.packages.push_front(of);
+  if (g.packages.size() > kPackages) g.packages.pop_back();
+}
+
 [[noreturn]] void end_daemon(const JobRequest& q, const std::string& why) {
   std::fprintf(stderr, "palladiond: %s\n", why.c_str());
   if (!q.hung) std::_Exit(EXIT_FAILURE);
@@ -559,7 +567,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
   const World world = !brought.world || blur.kept == source::Kept::None || samples ? World::None : brought.planes ? World::Planes : World::Upright;
   const bool own = world != World::None;
-  out.pipelines = pipelines(world);
+  const auto engines = out.pipelines = pipelines(world);
   lap("pipelines");
   const Drawing& by = own ? drawing_of(g, overlay_of(settings), layers, how.two_views, world, false, quick) : drawing;
   out.registry = by.plain, out.preset = own ? preset_on(*by.plain) : preset;
@@ -620,6 +628,7 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     lap("tables");
   }
   if (how.only_3d) out.flat = preset_on(*out.registry, true);
+  if (out.pipelines != engines) keep(g, out.pipelines);
   return out;
 }
 
