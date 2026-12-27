@@ -22,8 +22,9 @@ from palladion import expr as X
 
 #: How many steps a second is cut into, and how often in one each length is put right.
 RATE, OFTEN = 240, 2
-#: Cloth that is pushed together takes so much of its length before it holds against that, and how far it folds back on itself within one side, of two bones' length.
-CRUMPLES, FOLDS = .75, .8
+#: Cloth that is pushed together takes so much of its length before it holds against that, how far it folds back on itself within one side, of two bones' length,
+#: and how much of that where it lies in a heap on the ground.
+CRUMPLES, FOLDS, HEAPS = .75, .8, .3
 #: How much of a bend in the plane in which it is wide is taken out each time.
 STIFF = .8
 #: How far towards us a throw goes, and how high it goes over the straight way at the most, of the strand's length.
@@ -33,12 +34,15 @@ SLACK, LEAST = 1.03, .06
 #: In how many seconds after it has come down it goes by its springs again.
 BACK = .5
 #: How much a strand as wide as it is long is kept from swinging in its own plane (one over seconds), and how much of the depth of a floor is seen, as in a room that is drawn from the height of the eyes.
-ASKEW, FLOOR = 10.0, .3
+ASKEW, FLOOR = 10.0, .45
+#: How much the ground holds what lies on it: friction.
+GRIPS = .5
 #: What moves less than this in a step, of its length, once it lies there, stands.
 RESTS = 2e-6
 
-#: How soon a strand turns with the ridge that it is thrown at, and how soon it hangs straight again when nothing but a hand or its own joint holds it, in seconds.
-TURNS, STRAIGHT = .08, .15
+#: How soon a strand turns with the ridge that it is thrown at, how soon it hangs straight again when nothing but a hand or its own joint holds it, and how soon it
+#: lies flat on the ground, in seconds.
+TURNS, STRAIGHT, SLUMPS = .08, .15, .2
 #: How many numbers its state has for each joint, where that is and how fast it goes, and besides: its crest, the same; how much of it lies before that, and how fast that changes; where along the
 #: ridge it lies, and how fast that changes; on which ridge, counted from 1, 0 for none yet and -1 for the air; how much it goes by all this and not by its springs; how long it has been let go of; how much
 #: lay before the crest when it was thrown; and which way it is wide, as an angle.
@@ -235,6 +239,8 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
             pulled = pulled | grip
         slid = m.minimum(m.maximum(s + vs_ * h, least), m.maximum(most, 0.0))
         off = lying & ((least > most + 1e-9) | (q_ < 0) | (q_ > 1) | (False if rope.held else (slid < LEAST * whole) | (slid > (1 - LEAST) * whole)))
+        if ground is not None and not rope.held:  # one that slides down a ridge comes off it on the ground
+            off = off | lying & (steep > 0) & (top[1] < ground)
         # In the air it is where the throw has it, or falls.
         uu = was_u + (now_u - was_u) * u
         from_ = _on(vc, (*base, 0.0), 1.0) if rope.held else vc
@@ -257,6 +263,12 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
             v = v[0] * slows, (v[1] - rope.falls * h) * slows, v[2] * slows
             along = askew * ((going[0] - v[0]) * ex + (going[1] - v[1]) * ey)  # what is wide swings little to the side, in its own plane
             new.append(_on(_on(p, v, h), (ex, ey, 0.0), along * h))
+        # What a ridge has taken lower than the ground lets it be, on its side, goes no lower from there, and isn't thrown up.
+        floors = None
+        if ground is not None:
+            floors = [m.where(lying, rope.ground, m.clip(p[1], rope.ground, ground)) for p in pos]
+            # What comes down on it goes on towards us, and so lies there and doesn't stand.
+            new = [(x, y, z + m.where(p[1] > low + 1e-6, m.maximum(low - y, 0.0), 0.0)) for (x, y, z), p, low in zip(new, pos, floors)]
         front = m.where(firm, c_[2] + thick, -1e9)
         inside = [S <= s_ for S in starts]
 
@@ -286,6 +298,8 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
                 new[i], new[i + 1] = _pick(spans, a2, a1, m), _pick(spans, b2, b1, m)
             for i in range(n - 1):  # it isn't folded back on itself within one side
                 a, b, l = new[i], new[i + 2], FOLDS * (rope.long[i] + rope.long[i + 1])
+                if floors is not None:
+                    l = l * m.where((a[1] <= floors[i] + 1e-6) | (b[1] <= floors[i + 2] + 1e-6), HEAPS, 1.0)
                 one = m.eq(m.where(inside[i], 1.0, 0.0), m.where(inside[i + 2], 1.0, 0.0))
                 d = _less(b, a)
                 size = _far(d, m)
@@ -295,10 +309,9 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
                 aside = m.where(one, STIFF * ((.5 * (new[i][0] + new[i + 2][0]) - x) * ex + (.5 * (new[i][1] + new[i + 2][1]) - y) * ey), 0.0)
                 new[i + 1] = x + .5 * aside * ex, y + .5 * aside * ey, new[i + 1][2]
                 new[i], new[i + 2] = _on(new[i], (ex, ey, 0.0), -.25 * aside), _on(new[i + 2], (ex, ey, 0.0), -.25 * aside)
-            if ground is not None:  # what would go through the ground lies down on it towards us
-                for i in range(n + 1):
-                    x, y, z = new[i]
-                    new[i] = x, m.maximum(y, ground), z + m.maximum(ground - y, 0.0)
+            if floors is not None:
+                new = [(x, m.maximum(y, low), z) for (x, y, z), low in zip(new, floors)]
+                c = c[0], m.maximum(c[1], floors[0]), c[2]
             out = []
             for p, before in zip(new, inside):  # before the ridge what hangs from it, and behind it what comes up
                 z = m.where(before, p[2] if rope.held else m.minimum(p[2], m.where(firm, c[2] - thick, 1e9)), m.maximum(p[2], front))
@@ -308,20 +321,27 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
         got = m.loop(OFTEN, (*(v for p in new for v in p), *c_), once)
         new, c_ = pins([tuple(got[3 * j:3 * j + 3]) for j in range(n + 1)]), tuple(got[3 * n + 3:3 * n + 6])
         out = []
-        for p, was in zip(new, pos):
+        for i, (p, was) in enumerate(zip(new, pos)):
+            if floors is not None:  # what lies there slides no farther than friction lets it
+                d = p[0] - was[0], 0.0, p[2] - was[2]
+                size = _far(d, m)
+                slides = m.where((p[1] <= floors[i] + 1e-6) & (was[1] <= floors[i] + 1e-6), m.maximum(1 - GRIPS * rope.falls * h * h / size, 0.0), 1.0)
+                p = was[0] + slides * d[0], p[1], was[2] + slides * d[2]
             v = tuple(v / h for v in _less(p, was))
-            if ground is not None:  # and stays where it lies
-                v = tuple(m.where(p[1] <= ground + 1e-6, 0.0, k) for k in v)
+            if floors is not None:  # and stays where it lies
+                v = tuple(m.where(p[1] <= floors[i] + 1e-6, 0.0, k) for k in v)
             out += [*p, *v]
         vc_ = _pick(flies, vc, tuple(v / h for v in _less(c_, c)), m)
         on_ = m.where(off, -1.0, on)
-        return (*out, *c_, *vc_, s_, m.where(lying, (slid - s) / h, 0.0), q_, vq_, on_, m.where((on_ < 0) & _no(pulled), since + h, 0.0))
+        return (*out, *c_, *vc_, s_, m.where(lying, (slid - s) / h, 0.0), q_, vq_, on_, m.where((on_ < 0) & _no(pulled), m.minimum(since + h, 1.0), 0.0))
 
     before = (*(v for p, o in zip(pos, vel) for v in (*p, *o)), *c, *_pick(flies, f, vc, m), s, vs, q, vq, on, let_go)
     after = list(m.loop(many, before, small))
     c, vc, (s, vs, q, vq, on, since) = tuple(after[k:k + 3]), tuple(after[k + 3:k + 6]), after[k + 6:k + 12]
     on = m.where(comes, to, on)
     still = on > 0  # what stirs no more stands: a still frame is then one frame, kept
+    if ground is not None:
+        still = still | m.eq(lean, 0.0) & (sum(m.where(after[JOINT * j + 1] <= rope.ground + 1e-3 * whole, 1.0, 0.0) for j in range(n + 1)) > 1.5)
     for a, b in zip([v for j in range(n + 1) for v in after[JOINT * j:JOINT * j + 3]], [v for p in pos for v in p]):
         still = still & (abs(a - b) < RESTS * whole)
     after = [m.where(still, b, a) for a, b in zip(after, before)]
@@ -330,11 +350,16 @@ def step(state: Sequence, rope: Rope, root: tuple, loose: tuple, ridges: Sequenc
     pulled = False
     for grip in grips:
         pulled = pulled | grip
-    straight = lean * math.exp(-dt / STRAIGHT)
-    down = pulled
-    if ground is not None:  # what has come down on its side doesn't stay on that: it slumps, and lies there
-        down = m.where(pulled, 1.0, m.where(sum(m.where(after[JOINT * j + 1] <= ground + .02 * whole, 1.0, 0.0) for j in range(n + 1)) > 0, 1.0, 0.0)) > .5
-    lean = m.where(on > 0, _lean(ends[1], m), m.where(flies, lean + (_lean(ends[1], m) - lean) * (1 - math.exp(-dt / TURNS)), straight if rope.held else m.where(down, straight, lean)))
+    straight, before_ = lean * math.exp(-dt / STRAIGHT), lean
+    lean = m.where(on > 0, _lean(ends[1], m), m.where(flies, lean + (_lean(ends[1], m) - lean) * (1 - math.exp(-dt / TURNS)), straight if rope.held else m.where(pulled, straight, lean)))
+    if ground is not None and not rope.held:  # what has come down on its side doesn't stay on that: it slumps, the whole of it turning
+        down = m.where(on <= 0, 1.0, 0.0) * m.where(flies | pulled, 0.0, 1.0) * m.where(sum(m.where(after[JOINT * j + 1] <= ground + .02 * whole, 1.0, 0.0) for j in range(n + 1)) > 0, 1.0, 0.0) > 0
+        lean = m.where(down, m.where(abs(before_) < 1e-3, 0.0, before_ * math.exp(-dt / SLUMPS)), lean)
+        turn = m.where(down, lean - before_, 0.0)
+        co, si = m.cos(turn), m.sin(turn)
+        for j in range(n + 1):
+            (x, y), i = _less(after[JOINT * j:JOINT * j + 2], c), JOINT * j
+            after[i], after[i + 1] = c[0] + co * x - si * y, c[1] + si * x + co * y
     out = [*after[:k], *c, *vc, s, vs, q, vq, on, awake, since, fs, lean, 0.0]
     laid = lies(rope, root[1], loose[1], ridges, m)
     return tuple(m.where(put, a, b) for a, b in zip(laid, out))
@@ -349,10 +374,11 @@ PINCHED, DROOPS = .86, .3
 SIDES = .85
 
 
-def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: object, m=X, face: float = 1.0) -> tuple[list, list, object]:
+def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: object, m=X, face: float = 1.0, held: Sequence = ()) -> tuple[list, list, object]:
     """The two layers of a strand as they are seen, the one that comes up to its crest and the one that hangs from there, each a list of three vectors for each joint (`Ribbon`): where its
     middle is, which way it is wide, and how far its sides hang from that. `loose`, `ways`: where the joints would hang by their springs and which way it would be wide there;
-    `point`: how much the ridge is a point more than a line, 0 to 1; `face`: -1 for a figure that is mirrored, whose cloth is wide the other way round.
+    `point`: how much the ridge is a point more than a line, 0 to 1; `face`: -1 for a figure that is mirrored, whose cloth is wide the other way round; `held`: whether a hand holds
+    it, each: then it is drawn where that has it.
     And how much of the strand lies before its crest."""
     n, whole, starts = len(rope.long), sum(rope.long), _starts(rope.long)
     pos = [tuple(state[JOINT * j:JOINT * j + 3]) for j in range(n + 1)]
@@ -367,6 +393,9 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
     for j, p in enumerate(pos):
         more = high(p) > best + 1e-6 * whole
         top, best, which, much = _pick(more, p, top, m), m.where(more, high(p), best), m.where(more, float(j), which), m.where(more, starts[j], much)
+    gives = 1.0
+    for h in held:
+        gives = m.where(h, 0.0, gives)
     turned = m.clip((whole / rope.wide - 1) / (NARROW - 1), 0.0, 1.0)
     out = []
     for up in (True, False):
@@ -375,7 +404,7 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
         # Each goes one way, up or down, and what of it turns back on the way points at us.
         for j in range(1, n + 1):
             back = m.where(m.eq(which, float(j)), 0.0, m.maximum(high(at[j - 1]) - high(at[j]), 0.0) if up else m.minimum(high(at[j - 1]) - high(at[j]), 0.0))
-            at[j] = _on(at[j], (-e[1], e[0], 0.0), back)
+            at[j] = _on(at[j], (-e[1], e[0], 0.0), gives * back)
         # Which way each joint is wide, along the fold and up from it: as the strip goes on there, and all that is laid together on the fold as that.
         own_ways, half, ends = [], .5 * rope.wide, m.eq(which, 0.0) | m.eq(which, float(n))  # an end is uppermost: there is no fold
         for j in range(n + 1):
@@ -398,7 +427,7 @@ def shown(state: Sequence, rope: Rope, loose: Sequence, ways: Sequence, point: o
                 goes = m.where(mine[j] & _no(here), 1.0, 0.0)
                 aside, falls = (_less(at[j], at[j_])[i] for i in (0, 1))
                 aside, falls = aside * e[0] + falls * e[1], goes * m.maximum(aside * e[1] - falls * e[0], 0.0)
-                deeper = goes * m.maximum(-aside * last / (SIDES * flat) - falls, 0.0)
+                deeper = gives * goes * m.maximum(-aside * last / (SIDES * flat) - falls, 0.0)
                 lower, falls = lower + deeper, falls + deeper
                 room = SIDES * falls / half
                 rise = m.where(goes > 0, last + m.clip(rise - last, -room, room), m.where(ends, rise, 0.0))

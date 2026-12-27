@@ -61,7 +61,7 @@ class Over(NamedTuple):
 
 class Draped(NamedTuple):
     """A chain of a figure that hangs over things: its joints, whether the first is held by the figure, over what, friction, how fast it falls, and how high the floor is; its values: how it lies in the scene, where its springs have each
-    joint and how far that is turned, the two layers as they are drawn, and how much of it lies before its crest; from where to where each path on it goes, in its own ways of bending; and the hands
+    joint and how far that is turned, the two layers as they are drawn, how much of it lies before its crest, and where each joint was in the frame before; from where to where each path on it goes, in its own ways of bending; and the hands
     that some pose has take hold of it."""
 
     joints: tuple
@@ -76,6 +76,7 @@ class Draped(NamedTuple):
     front: tuple
     behind: tuple
     crest: ValueTracker
+    was: tuple
     before: object
     spans: dict
     hands: list
@@ -124,7 +125,7 @@ class Drapes:
             rest = Ribbon([s.rest[j] for j in names]).rest
             pairs = lambda v: tuple(self._own(Pair(*p)) for p in v)  # noqa: E731
             self._strands[name] = Draped(names, held, tuple(self._ridge(k, v, side, out, thick, at) for k, v in over.items()), float(rub), falls, ground, pairs([(0.0, 0.0)] * ((JOINT * n + REST) // 2)),
-                                         pairs([s.rest[j] for j in names]), tuple(self._own(ValueTracker(0.0)) for _ in names), pairs(rest), pairs(rest), self._own(ValueTracker(0.0)), None if before is None else before if isinstance(before, str) else Named(before), {}, [])
+                                         pairs([s.rest[j] for j in names]), tuple(self._own(ValueTracker(0.0)) for _ in names), pairs(rest), pairs(rest), self._own(ValueTracker(0.0)), pairs([s.rest[j] for j in names]), None if before is None else before if isinstance(before, str) else Named(before), {}, [])
             self._controls.strands[name] = names, tuple(over)
             self._relaid(name)
             self._backed(name, back)
@@ -305,9 +306,6 @@ class Drapes:
         for t, p in zip(d.state, zip(base[::2], base[1::2])):
             write(t.node, "value", p)
         hands = [(d.joints.index(j), self._hand_at(stage, of, hand), X.where(abs(of._itself._value((hand, "grips")).node.read("value", 0) - code) < .5, 1.0, 0.0)) for of, hand, j, code in self._gripping(name)]
-        stepped = Stepped(self._strand_steps(d, rope, loose, ridges, hands))
-        for t in d.state:
-            t.node._stepped = stepped
         # What is seen of it.
         state = [v for t in d.state for v in read(t)]
         flip = X.where(det < 0, -1.0, 1.0)
@@ -321,7 +319,7 @@ class Drapes:
         for k, (e, *_, says, _) in enumerate(ridges):
             mine = X.eq(on, k + 1.0) | ((on <= 0) & (says > 0))
             point = X.where(mine, X.clip(1.4 - X.sqrt((e[2] - e[0]) ** 2 + (e[3] - e[1]) ** 2 + 1e-18) / rope.wide, 0.0, 1.0), point)
-        layers = shown(state, rope, loose, ways, point, face=flip)
+        layers = shown(state, rope, loose, ways, point, face=flip, held=[much > .5 for *_, much in hands])
         x, y = self.node.read_world(12), self.node.read_world(13)
         inwards = lambda p, q: ((d_ * p - c_ * q) / det, (a * q - b * p) / det)  # noqa: E731
         write(d.crest.node, "value", (layers[2] / size, 0.0))
@@ -347,9 +345,16 @@ class Drapes:
             wx, wy = (X.where(before, read(d.behind[n + 1 + j])[i], read(d.front[n + 1 + j])[i]) for i in (0, 1))
             node = self._places[name_].node
             write(node, "translation", (*there, 0.0))
+            # A hand that goes to a joint which goes with that hand goes to where it was in the frame before: so what the strand's steps and the picture have of the hand is one.
+            was = d.was[j].node
+            write(was, "value", there)
+            was._stepped = Stepped(lambda _, n=was, p=there: [(n, lambda _: p)])
             rx, ry = map(float, rest[j])
             own = d.turned[j].node.read("value", 0)
             write(node, "angle", X.where(awake > 0, X.arctan2(rx * wy - ry * wx, rx * wx + ry * wy), own))
+        stepped = Stepped(self._strand_steps(d, rope, loose, ridges, hands))
+        for t in d.state:
+            t.node._stepped = stepped
 
     def _shows_strand(self, name: str, d: Draped) -> None:
         """What of the drawing lies all on the other side of the crest isn't there: a line laid together on the fold would still be a line."""
@@ -409,6 +414,27 @@ class Drapes:
     def _gripping(self, name: str) -> list[tuple]:
         """The hands that some pose has had take hold of a joint of a strand: whose, which, which joint, and the number that says so."""
         return [(of.it, hand, j, code) for of, hand, j, code in self._strands[name].hands]
+
+    def _was_at(self, name: str) -> tuple | None:
+        for d in self._strands.values():
+            if name in d.joints[d.held:]:
+                node = d.was[d.joints.index(name)].node
+                return node.read("value", 0), node.read("value", 1)
+        return None
+
+    def _gone_to(self, at) -> tuple:
+        if (p := self._was_at(at.name)) is None:
+            return super()._gone_to(at)
+        from .contact import stands
+
+        a, b, c, d, x, y = (stands(self, i) for i in (0, 1, 4, 5, 12, 13))
+        return a * p[0] + c * p[1] + x, b * p[0] + d * p[1] + y
+
+    def _placed_at(self, name: str, on, by: tuple, read) -> tuple:
+        if isinstance(on, str) and (p := self._was_at(on)) is not None:
+            c, s = self._way_of(on)
+            return p[0] + c * by[0] - s * by[1], p[1] + s * by[0] + c * by[1]
+        return super()._placed_at(name, on, by, read)
 
     def _hand_at(self, stage: Stage, of, hand: str) -> tuple:
         """Where of a hand what it holds lies, in the scene."""
