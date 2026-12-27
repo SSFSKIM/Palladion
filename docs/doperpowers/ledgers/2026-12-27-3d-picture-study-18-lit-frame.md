@@ -30,7 +30,79 @@ The mean difference with and without stamps was .04 ms but on the hub it was −
 
 **The expensive mirrors are two different cases.** In the hub / rain, the grafted record spends 2.64 / 1.47 ms on its first rays and 6.40 / .11 on its own extra rays. The second shutter view spends 2.84 / 1.28 and 7.86 / .13 respectively. The final sky mirror spends 2.16 / 9.89 on its own rays, .11 / 6.71 joining, 1.39 / 1.97 finding places, 1.80 / 2.87 filtering and 1.70 / 3.08 spreading. Rain's final pass calls for about 3.89 million list entries per frame. Dropping the first view's duplicate draw saves neither the record nor the second shutter view's rays.
 
+### Who asks for a mirror ray
+
+The [counter probe](../../../perf/tools/litframe/probe.py) instruments a private copy of the **control** before building the timer. [Run](../../../perf/tools/litframe/stats.sh) with `hub_gear:1999 after_rain:1899`. [Read](../../../perf/tools/litframe/stats.py) with `--table` and the two directories containing `ref.log`. These are **counts**, not times. The counters themselves cost work. Skip the first four frames and discard failed attempts; round the mean per frame to the nearest unit. Each column follows the **starting** surface's GGX α down the whole chain, not the roughness of the next object it meets. Today's `polished` fades out by α = .25 to .30, depending on reflectance.
+
+- **First surfaces asking** counts pixels with positive mirror weight on the first surface, summed over that frame's sky mirror views, including margins. A screen pixel can count more than once. This is not the count of places on the coarser grid.
+- **Rays started** counts valid directions sent, including list entries, across the grafted record, other shutter view and sky mirror. A retrace of the same ray from the pixel centre isn't a second direction. The grid can answer several pixels with one direction; conversely a surface can send several.
+- **Shaded** counts places actually shaded at that step. **Lamp samples** counts calls to `lampOpen` at these hits, not intersections or lamps whose shares were read from the view. **Rays onward** counts the next mirror queries, including forks and queries made only to decide how much sky is open at the last step; it excludes matte rays. A ray can miss or stop before its hit needs shading.
+
+**No ray starts at α ≥ .25 in either stretch.** A cutoff there would not save any of this work. The hub sends 95% of its initial rays from α < .1, and roughly half its shaded hits are after the first. In the rain, 88% of initial rays start at α < .1, but only .13% of shaded hits are after the first. There the first request matters far more than the allowed chain length. In particular the final sky mirror itself starts 4.20 million of the rain's 4.65 million rays per frame in this stretch. These counts are from consecutive frames, not the whole-film sample above.
+
+| hub_gear 2003–2035 | α < .1 | .1 ≤ α < .25 | .25 ≤ α < .5 | α ≥ .5 |
+|---|---:|---:|---:|---:|
+| First surfaces asking | 1,393,985 | 125,141 | 0 | 0 |
+| Rays started | 1,463,606 | 82,265 | 0 | 0 |
+| 1: shaded | 1,289,014 | 66,232 | 0 | 0 |
+| 1: lamp samples | 1,008,099 | 48,725 | 0 | 0 |
+| 1: rays onward | 881,958 | 50,989 | 0 | 0 |
+| 2: shaded | 560,768 | 27,243 | 0 | 0 |
+| 2: lamp samples | 427,312 | 20,832 | 0 | 0 |
+| 2: rays onward | 429,947 | 20,761 | 0 | 0 |
+| 3: shaded | 304,071 | 5,774 | 0 | 0 |
+| 3: lamp samples | 232,320 | 4,509 | 0 | 0 |
+| 3: rays onward | 248,509 | 5,057 | 0 | 0 |
+| 4: shaded | 178,038 | 2,263 | 0 | 0 |
+| 4: lamp samples | 136,615 | 1,767 | 0 | 0 |
+| 4: rays onward | 147,113 | 2,038 | 0 | 0 |
+| 5: shaded | 107,803 | 385 | 0 | 0 |
+| 5: lamp samples | 79,518 | 291 | 0 | 0 |
+| 5: rays onward | 91,988 | 361 | 0 | 0 |
+| 6: shaded | 66,601 | 28 | 0 | 0 |
+| 6: lamp samples | 46,620 | 21 | 0 | 0 |
+| 6: rays onward | 58,607 | 27 | 0 | 0 |
+| 7: shaded | 37,170 | 3 | 0 | 0 |
+| 7: lamp samples | 25,801 | 2 | 0 | 0 |
+| 7: rays onward | 32,919 | 3 | 0 | 0 |
+| 8: shaded | 20,608 | 1 | 0 | 0 |
+| 8: lamp samples | 14,607 | 0 | 0 | 0 |
+| 8: rays onward | 18,233 | 1 | 0 | 0 |
+
+| after_rain 1903–1935 | α < .1 | .1 ≤ α < .25 | .25 ≤ α < .5 | α ≥ .5 |
+|---|---:|---:|---:|---:|
+| First surfaces asking | 1,052,661 | 1,568,675 | 0 | 0 |
+| Rays started | 4,111,614 | 537,989 | 0 | 0 |
+| 1: shaded | 3,394,414 | 254,155 | 0 | 0 |
+| 1: lamp samples | 541,313 | 123,972 | 0 | 0 |
+| 1: rays onward | 376,489 | 29,498 | 0 | 0 |
+| 2: shaded | 4,420 | 486 | 0 | 0 |
+| 2: lamp samples | 1,519 | 177 | 0 | 0 |
+| 2: rays onward | 500 | 97 | 0 | 0 |
+| 3: shaded | 3 | 3 | 0 | 0 |
+| 3: lamp samples | 2 | 2 | 0 | 0 |
+| 3: rays onward | 1 | 1 | 0 | 0 |
+| 4: shaded | 0 | 0 | 0 | 0 |
+| 4: lamp samples | 0 | 0 | 0 | 0 |
+| 4: rays onward | 0 | 0 | 0 | 0 |
+| 5: shaded | 0 | 0 | 0 | 0 |
+| 5: lamp samples | 0 | 0 | 0 | 0 |
+| 5: rays onward | 0 | 0 | 0 | 0 |
+| 6: shaded | 0 | 0 | 0 | 0 |
+| 6: lamp samples | 0 | 0 | 0 | 0 |
+| 6: rays onward | 0 | 0 | 0 | 0 |
+| 7: shaded | 0 | 0 | 0 | 0 |
+| 7: lamp samples | 0 | 0 | 0 | 0 |
+| 7: rays onward | 0 | 0 | 0 | 0 |
+| 8: shaded | 0 | 0 | 0 | 0 |
+| 8: lamp samples | 0 | 0 | 0 | 0 |
+| 8: rays onward | 0 | 0 | 0 | 0 |
+
+### Image checks
+
 **Pictures and cold compilation.** Each of the eight trial/control comparisons covers 48 frames (99,532,800 pixels). First frames in table order: 900, 800, 1120, 1900, 1700, 2000, 1450, 2708. Five exact. Before: 4 pixels differ, worst 3 codes. Rain: 3,175, worst 101, RMS .166, worst block swing .230. Hub: 245, worst 83, RMS .014, swing .031. These aren't proof of exactness. The slowest individual pipeline creation clocked from the empty trial driver cache was 13.67 s, shutter's csOverGlass. This covers the requested kernels, not every combination in the registry or Metal.
+
+The advisor inspected all eight frames of the thumbnail reel with centre crops from the eight films. No missing tile, seam, wrong depth or jump showed. The hub's spokes look dotted at thumbnail size, a known limit of the four samples. The GIF is dithered to 256 colours, so it can't show differences of a few codes. It shows the trial without a control beside it: this checks that the picture is whole, not that the two pictures agree. The pixel comparison above is the test of the difference.
 
 ### What keeping the view bought
 

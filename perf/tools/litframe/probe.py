@@ -15,7 +15,6 @@ def edit(file, *edits):
 
 edit("cpp/render/sky/src/mirror.cpp",
      ("kOwnHead = 64;", "kOwnHead = 1024;", 1),
-     ("of(Own, Read, indirect)", "of(Own, ReadWrite, indirect)", 2),
      ("case Share: of(Tiles", "case Share: of(Own, ReadWrite), of(Tiles", 1),
      ("f.room = makes_record(n)", """if (!makes_record(n) && std::getenv("PLD_EMPTY")) f.seen = -1.0f;
   f.room = makes_record(n)""", 1))
@@ -92,3 +91,20 @@ uint kept18(Kept k) { return k.other.x ^ k.other.y ^ k.off ^ k.open ^ k.near; }
             if (v.weight <= 0.0) {""", 1),
      ("    if (index == kFirstSurface) table()->light.Store", """    mark18(119u, p, asuint(v.x)^asuint(v.y)^asuint(v.z)^asuint(v.w));
     if (index == kFirstSurface) table()->light.Store""", 1))
+
+# The dispatch argument is read-only even if the counters next to it are written.
+# Split it out before the two indirect passes, keeping both the exact launch size and
+# a declared read/write dependency on the counters.
+edit("cpp/render/sky/src/mirror.cpp",
+     ("Meshes, Tiles };", "Meshes, Tiles, Args18 };", 1),
+     ('{"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}};', '{"meshes", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"tiles"}, {"args18"}};', 1),
+     ("((A(grid.height) + 7) / 8)};", "((A(grid.height) + 7) / 8), 16};", 1),
+     ("{OwnRays, Join}", "{U(100), U(OwnRays), U(Join)}", 1),
+     ("    if (pass < First || pass == Copy) continue;", '''    if (pass == 100) {
+      f.passes.push_back({"mirror.indirect", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Own), Read, copy}, {SlotRef::own(Args18), Write, copy}}, {}, {}});
+      continue;
+    }
+    if (pass < First || pass == Copy) continue;''', 1),
+     ("case Copy: c.list.copy", "case 100: c.list.copy(c.pass, 0, 0, 16); return;\n    case Copy: c.list.copy", 1),
+     ("of(Own, Read, indirect)", "of(Own, ReadWrite), of(Args18, Read, indirect)", 2),
+     ("c.uses[find(SlotRef::own(Own))].at(0), 0);", "c.uses[find(SlotRef::own(Args18))].at(0), 0);", 1))
