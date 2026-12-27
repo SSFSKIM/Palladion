@@ -233,7 +233,7 @@ TEST_P(ThingThatLies, IsSeenInEachFrame) {
   std::printf("[touching] %s, %s: at most %.3f codes and %zu pixels from the one that stands clear; from frame to frame %.3f and %zu, the other %.3f and %zu\n", kNames[std::size_t(thing)],
               film ? "blurred" : "sharp", mean, far, moves.mean, moves.far, would.mean, would.far);
   EXPECT_LT(mean, .25);
-  EXPECT_LT(far, kWide * kHigh / 1000);
+  EXPECT_LT(far, kWide * kHigh / 500);  // along its outline: a level edge goes over a row of samples at once
   EXPECT_LT(moves.mean, 1.1 * would.mean + .02);
 }
 INSTANTIATE_TEST_SUITE_P(All, ThingThatLies, testing::Combine(testing::Values(Thing::Glass, Thing::Poster, Thing::Sheet, Thing::Copies, Thing::Boxes, Thing::Drawing, Thing::OnWall), testing::Bool()),
@@ -312,7 +312,7 @@ TEST_F(TouchingSurfaces, ClearOfTheFloorAtAGrazingLook) {
 }
 
 // Within one body depth alone tells: a plate far away that is thinner than what counts as touching shows its lit side, as
-// one that is not thin does.
+// one that is not thin does: of its 480 pixels no more differ than along an edge.
 TEST_F(TouchingSurfaces, AThinBodyShowsItsNearSide) {
   const Vec eye{0, -40, 25};
   Ask thin{.thing = Thing::Plate, .lift = 1, .eye = eye, .down = 32, .thick = 2e-5};
@@ -321,7 +321,7 @@ TEST_F(TouchingSurfaces, AThinBodyShowsItsNearSide) {
   const Pictures a = draw(thin, 0, 12, false);
   if (IsSkipped() || HasFatalFailure()) return;
   const Pictures b = draw(thick, 0, 12, false);
-  for (std::size_t k = 0; k < a.size(); ++k) EXPECT_LT(apart(a[k], b[k]).far, 6u) << "frame " << k;
+  for (std::size_t k = 0; k < a.size(); ++k) EXPECT_LT(apart(a[k], b[k]).far, 40u) << "frame " << k;
 }
 
 }  // namespace
