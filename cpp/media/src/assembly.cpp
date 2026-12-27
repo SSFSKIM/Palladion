@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <random>
 #include <span>
 #include <string_view>
@@ -219,6 +220,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     const int64_t total = sampleOf(length);
     struct Part {  // of a file, where it plays
         int64_t start = 0, from = 0, count = 0, in = 0, out = 0;
+        int64_t round = 0, over = 0;  // of a file that goes round: from the start of one to the next, and what two have in common
         double gain = 1;
         using Levels = std::vector<std::pair<int64_t, double>>;
         Levels levels, passage;
@@ -237,7 +239,15 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
         Part p{.start = sampleOf(s.start), .from = std::min(sampleOf(s.from), held), .in = sampleOf(s.fadeIn), .out = sampleOf(s.fadeOut),
                .gain = std::pow(10, s.gainDb / 20)};
         p.count = held - p.from;
-        if (s.duration > 0) p.count = std::min(p.count, sampleOf(s.duration));
+        if (s.loops && held > 0) {
+            p.over = sampleOf(s.overlap), p.round = held - p.over;
+            if (p.over > held / 2)
+                return fail(error, (s.name.empty() ? s.file : s.name) + ": its rounds overlap by more than half of its file's " +
+                                       std::to_string(double(held) / kMixRate) + " s");
+            p.from = sampleOf(s.from), p.count = sampleOf(s.duration);
+        } else if (s.duration > 0) {
+            p.count = std::min(p.count, sampleOf(s.duration));
+        }
         for (const Stem::Level& l : s.levels) p.levels.emplace_back(sampleOf(l.at), l.level);
         for (const Stem::Level& l : s.passage) p.passage.emplace_back(sampleOf(l.at), l.level);
         out->played.push_back(double(p.count) / kMixRate);
@@ -254,9 +264,25 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
                 const Pcm& from = pcm[of[i]];
                 const int64_t begin = std::max<int64_t>(0, int64_t(first) - p.start), stop = std::min(p.count, int64_t(end) - p.start);
                 const auto play = [&](int64_t a, int64_t b, const auto& gain) {
-                    for (int64_t k = std::max(a, begin); k < std::min(b, stop); ++k)
-                        for (uint32_t c = 0; c < channels; ++c)
-                            to[size_t(p.start + k) * channels + c] += from(size_t(p.from + k), from.channels == 1 ? 0 : c) * float(gain(k));
+                    a = std::max(a, begin), b = std::min(b, stop);
+                    if (!p.round) {
+                        for (int64_t k = a; k < b; ++k)
+                            for (uint32_t c = 0; c < channels; ++c)
+                                to[size_t(p.start + k) * channels + c] += from(size_t(p.from + k), from.channels == 1 ? 0 : c) * float(gain(k));
+                        return;
+                    }
+                    for (int64_t k = a; k < b; ++k) {
+                        const int64_t place = p.from + k, at = place % p.round;  // the first round comes from nothing before it
+                        const bool two = at < p.over && place >= p.round;
+                        const double turn = two ? (double(at) + 0.5) / double(p.over) * (std::numbers::pi / 2) : 0;
+                        const float g = float(gain(k)), rises = two ? float(std::sin(turn)) : 1, falls = float(std::cos(turn));
+                        for (uint32_t c = 0; c < channels; ++c) {
+                            const uint32_t of = from.channels == 1 ? 0 : c;
+                            float v = from(size_t(at), of) * rises;
+                            if (two) v += from(size_t(at + p.round), of) * falls;
+                            to[size_t(p.start + k) * channels + c] += v * g;
+                        }
+                    }
                 };
                 const int64_t faded = std::min(p.in, p.count), fading = std::max(faded, p.count - p.out);
                 const auto fade = [&](int64_t k) {

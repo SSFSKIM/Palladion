@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import numbers
 import os
+from fractions import Fraction
 from pathlib import Path
 
 from palladion.ir.diagnostics import DiagnosticError
@@ -43,14 +45,25 @@ def sound_path(file, what: str) -> str:
     return os.path.normpath(os.path.expanduser(os.fspath(file)))
 
 
+def loop_of(loop, what: str):
+    """`loop=` as the seconds that a round of a file and the next have in common; None: it doesn't go round."""
+    if isinstance(loop, bool):
+        return 0 if loop else None
+    if not isinstance(loop, (int, float, Fraction)) or not 0 <= loop < math.inf:
+        raise ValueError(f"{what}: loop is True, or how many seconds each round and the next cross for, not {loop!r}")
+    return loop
+
+
 class Sound:
     """One `Scene.add_sound`. `at` is a point of the timeline or seconds of the scene; None is the script's own point
-    before anything has played, which a scene with a declared timeline does not have."""
+    before anything has played, which a scene with a declared timeline does not have. `until` is one too, or None: with
+    the file. `loop` is `loop_of`'s, and `level` a tracker whose value is added to `gain`, or None."""
 
-    __slots__ = "path", "at", "delay", "gain", "site"
+    __slots__ = "path", "at", "delay", "gain", "site", "until", "loop", "fades", "level"
 
-    def __init__(self, path: str, at, delay, gain: float, site: tuple):
+    def __init__(self, path: str, at, delay, gain: float, site: tuple, until=None, loop=None, fades=(0, 0), level=None):
         self.path, self.at, self.delay, self.gain, self.site = path, at, delay, gain, site
+        self.until, self.loop, self.fades, self.level = until, loop, fades, level
 
     @property
     def name(self) -> str:
@@ -80,10 +93,16 @@ def write_sounds(compiler) -> None:
                 raise ValueError(f"{s.site[0]}:{s.site[1]}: {what}: a scene with a declared timeline has no current "
                                  "point: say when, `at=action.start`, `at=voice.cue(\"word\")` or seconds")
             at = 0
-        try:
-            point, offset = compiler.instant(at) if not isinstance(at, numbers.Real) else (None, T.to_flicks(at))
-        except ValueError as e:
-            raise ValueError(f"{s.site[0]}:{s.site[1]}: {what}: {e}") from None
+
+        def place(at) -> tuple:
+            try:
+                point, offset = compiler.instant(at) if not isinstance(at, numbers.Real) else (None, T.to_flicks(at))
+            except ValueError as e:
+                raise ValueError(f"{s.site[0]}:{s.site[1]}: {what}: {e}") from None
+            return (compiler.core.timeline if point is None else point.target,
+                    point is not None and point.kind == TimeAnchorKind.IntervalEnd, int(offset))
+
+        interval, at_end, offset = place(at)
         try:
             digest = files.digest(s.path)
             size = store.path("sha256:" + digest).stat().st_size
@@ -93,9 +112,11 @@ def write_sounds(compiler) -> None:
             if e.code != ASSET_NOT_IMPORTED:
                 raise
             raise DiagnosticError(e.code, f"{what}: {e}", *s.site[:2]) from None
-        compiler.core.sound(digest, compiler.core.timeline if point is None else point.target, size=size,
-                            at_end=point is not None and point.kind == TimeAnchorKind.IntervalEnd,
-                            offset_flicks=int(offset), delay_flicks=T.to_flicks(s.delay), gain_db=s.gain, name=s.name)
+        compiler.core.sound(digest, interval, size=size, at_end=at_end, offset_flicks=offset, delay_flicks=T.to_flicks(s.delay),
+                            gain_db=s.gain, name=s.name, until=None if s.until is None else place(s.until),
+                            loop_flicks=None if s.loop is None else T.to_flicks(s.loop),
+                            fade_flicks=tuple(T.to_flicks(f) for f in s.fades),
+                            gain_of=None if s.level is None else s.level.node)
 
 
-__all__ = ["Sound", "SoundFiles", "sound_path", "why", "write_sounds"]
+__all__ = ["Sound", "SoundFiles", "loop_of", "sound_path", "why", "write_sounds"]

@@ -214,6 +214,14 @@ def test_music_is_placed_in_frames_of_the_film():
     assert [(m["start"], m["end"]) for m in rows] == [(270, 300), (0, 690)] and wrong == []
 
 
+def test_music_goes_round_and_follows_its_levels():
+    a, b = P.Shot("a.py"), P.Shot("b.py")
+    film = P.Film(a, b, music=[P.Music("m.wav", loop=True), P.Music("m.wav", loop=1.5, gain_db=[(0, -18), (b.start, -18), (b.start + 1, -30.5)])])
+    rows, wrong = music_rows(film, Reel(film, [(0, 300), (0, 300)], Fraction(30)))
+    assert wrong == [] and rows[0]["loop"] == [0, 1] and "gain" not in rows[0]
+    assert (rows[1]["loop"], rows[1]["gain_db"], rows[1]["gain"]) == ([3, 2], 0., [[0, -18.], [300, -18.], [330, -30.5]])
+
+
 @pytest.mark.parametrize("music, said", [
     (lambda a, b: P.Music("m.wav", start=a.start - 5), "start=a.start - 5 is 5 s before the film starts"),
     (lambda a, b: P.Music("m.wav", end=b.end + .1), "end=b.end + 0.1 is at 20.1 s, and the film ends at 20 s"),
@@ -221,6 +229,8 @@ def test_music_is_placed_in_frames_of_the_film():
     (lambda a, b: P.Music("m.wav", start=20), "nothing of it plays, from 20 s to 20 s"),
     (lambda a, b: P.Music("m.wav", start=b.end, end=b.start), "nothing of it plays"),
     (lambda a, b: P.Music("m.wav", end=2, fade_in=1, fade_out=1.1), "its fades are longer than the 2 s it plays"),
+    (lambda a, b: P.Music("m.wav", gain_db=[(b.start, 0), (4, -6)]), "gain_db: 4 is no later than the place before it"),
+    (lambda a, b: P.Music("m.wav", gain_db=[(0, 0), (21, -6)]), "gain_db has a place that is not in the film, which is 20 s long"),
 ])
 def test_music_that_cannot_be_is_refused(music, said):
     a, b = P.Shot("a.py"), P.Shot("b.py")
@@ -237,6 +247,11 @@ def test_music_that_cannot_be_is_refused(music, said):
     (lambda a: P.Music("m.wav", start=P.Wait(1).end), TypeError, "a scene's own timeline"),
     (lambda a: P.Music("m.wav", fade_out=None), TypeError, "seconds"),
     (lambda a: P.Music("m.wav", gain_db="loud"), TypeError, "decibels"),
+    (lambda a: P.Music("m.wav", gain_db=[(0, "loud")]), TypeError, "decibels"),
+    (lambda a: P.Music("m.wav", gain_db=[]), TypeError, "pairs of a place of the film and decibels"),
+    (lambda a: P.Music("m.wav", gain_db=[-18, -6]), TypeError, "pairs of a place of the film and decibels"),
+    (lambda a: P.Music("m.wav", loop=-1), ValueError, "loop is True, or how many seconds"),
+    (lambda a: P.Film(a, music=P.Music("m.wav", gain_db=[(P.Shot("b.py").start, 0)])), ValueError, "b.start is a place of a shot this film doesn't list"),
     (lambda a: P.Film(a, music=P.Music("m.wav", start=P.Shot("b.py").start)), ValueError, "b.start is a place of a shot this film doesn't list"),
     (lambda a: P.Film(a, a, music=P.Music("m.wav", end=a.end)), ValueError, "stands more than once"),
 ])

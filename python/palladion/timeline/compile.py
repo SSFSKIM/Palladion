@@ -694,7 +694,8 @@ class Compiler(PresenceMixin):
         footage.anchor(self)
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.stands = Stands(self)  # what every change of a turn, a lean and a size leaves a node as
-        self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
+        # expressions of the clips written, for the trackers they read; and how loud a sound is
+        self.extra_exprs: list = [] if self.only is not None else [s.level.value for s in self.s._sounds if s.level is not None]
         self.stood_at: list = []  # (item, interval): from where an object stands otherwise before the camera
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()

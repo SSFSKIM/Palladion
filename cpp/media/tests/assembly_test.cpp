@@ -394,6 +394,53 @@ TEST_F(Assembly, AStemFollowsItsLevels) {
     near(0.2, 1), near(0.5, 1), near(0.75, 0.625), near(1, 0.25), near(1.25, 0.25), near(1.9, 0.25), near(2.5, 1);
 }
 
+// A file that goes round: its last sample is followed by its first, or each round crosses the one before at equal power.
+TEST_F(Assembly, AStemGoesRound) {
+    constexpr int64_t kHeld = 4800;  // a tenth of a second
+    const auto made = [&](const char* name, const std::string& form) {
+        const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                                       "aevalsrc=" + form + ":s=48000:d=0.1", "-c:a", "pcm_f32le", at(name)});
+        EXPECT_EQ(r.status, 0) << r.err;
+        return at(name);
+    };
+    Stem ramp = stem(made("ramp.wav", "n/9600"), kS);
+    ramp.loops = ramp.effect = true, ramp.duration = kS / 4, ramp.from = 7 * kS / 100;
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({ramp}, 2 * kS, {}, &m, &error)) << error;
+    EXPECT_EQ(m.played[0], 0.25);
+    for (const int64_t k : {0, 1, 1439, 1440, 6239, 6240, 11999}) EXPECT_NEAR(m.samples[size_t(48000 + k)], double((3360 + k) % kHeld) / 9600, 1e-5) << k;
+    EXPECT_EQ(m.samples[47999], 0), EXPECT_EQ(m.samples[60000], 0) << "it is over where it is said to be";
+    // Begun later in its file by a whole number of rounds it is the same: an effect whose start lies before the film.
+    Mix later;
+    ramp.from += 3 * kS / 10;
+    ASSERT_TRUE(mix({ramp}, 2 * kS, {}, &later, &error)) << error;
+    EXPECT_EQ(m.samples, later.samples);
+
+    // Crossing by a fifth: no step, and of two that have nothing in common the power stays.
+    Stem noise = stem(made("noise.wav", "0.5*(random(0)-0.5)"), 0);
+    noise.loops = noise.effect = true, noise.duration = 2 * kS, noise.overlap = kS / 50;
+    ASSERT_TRUE(mix({noise}, 2 * kS, {}, &m, &error)) << error;
+    double inside = 0, across = 0;
+    int64_t n = 0, x = 0;
+    for (int64_t k = 3840; k < 96000; ++k) {
+        const double p = double(m.samples[size_t(k)]) * m.samples[size_t(k)];
+        if (k % 3840 < 960) across += p, ++x;
+        else inside += p, ++n;
+    }
+    EXPECT_NEAR(across / double(x), inside / double(n), 0.15 * inside / double(n));
+    Stem flat = stem(made("flat.wav", "0.25"), 0);
+    flat.loops = flat.effect = true, flat.duration = kS, flat.overlap = kS / 50;
+    ASSERT_TRUE(mix({flat}, kS, {}, &m, &error)) << error;
+    EXPECT_NEAR(m.samples[100], 0.25, 1e-6) << "the first round has none before it";
+    EXPECT_NEAR(m.samples[3840 + 480], 0.25 * std::sqrt(2), 1e-3) << "alike, the two add up in the middle of a crossing";
+    for (size_t k = 1; k < 48000; ++k) ASSERT_LT(std::fabs(m.samples[k] - m.samples[k - 1]), 1e-3) << k;
+
+    flat.overlap = kS / 10;
+    EXPECT_FALSE(mix({flat}, kS, {}, &m, &error));
+    EXPECT_NE(error.find("more than half"), std::string::npos) << error;
+}
+
 TEST_F(Assembly, TheMixIsTheSumAtOneGain) {
     const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
                                                    "sine=f=440:r=48000:d=2", "-ac", "2", "-c:a", "pcm_f32le", at("t.wav")});

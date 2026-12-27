@@ -422,6 +422,14 @@ std::vector<Action> sounds(const S::ScenePackage& pkg, const eval::SceneEvaluato
     std::string name = c->name() ? c->name()->str() : "";
     if (begins >= end) name += " (begins after the last frame: not heard)";
     else if (early >= 0.05) name += " (begins " + fixed(early) + " s before)";
+    if (const S::SoundEnd* u = c->until()) {
+      const S::SolvedInterval* there = solved->Get(u->interval());
+      const std::int64_t over = grid.frame_start(u->at_end() ? there->end() : there->start()) + u->offset();
+      if (over <= begins) name += " (over before it begins: not heard)";
+      else name += (c->loops() ? " (round and round, for " : " (for up to ") + fixed(eval::FrameGrid::seconds(over - begins)) + " s)";
+    } else if (c->loops() && begins < end) {
+      name += " (round and round to the scene's end, for " + fixed(eval::FrameGrid::seconds(end - begins)) + " s)";
+    }
     const Speech::Word* w = speech.at(grid.frame_start(frame));
     out.push_back({frame, frame, std::string(kSound), "", w ? "during " + std::string(w->word) : "", "", {std::move(name)}});
   }

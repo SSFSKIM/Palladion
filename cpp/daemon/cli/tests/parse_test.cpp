@@ -166,9 +166,9 @@ std::string dissolve(int after, int frames) {
 std::string through(int after, const std::string& frames, const std::string& color = "#102030") {
   return R"({"after": )" + std::to_string(after) + R"(, "kind": "through", "color": ")" + color + R"(", "frames": )" + frames + "}";
 }
-std::string music(const std::string& end, const std::string& offset) {
+std::string music(const std::string& end, const std::string& offset, const std::string& more = "") {
   return R"({"name": "theme", "blob": ")" + kHash + R"(", "start": 5, "end": )" + end + R"(, "offset": )" + offset +
-         R"(, "gain_db": -18.5, "fade_in": 2, "fade_out": 3})";
+         R"(, "gain_db": -18.5, "fade_in": 2, "fade_out": 3)" + more + "}";
 }
 
 TEST(CliFilm, ReadsShotsWhereTheOnesBeforeEnd) {
@@ -185,6 +185,12 @@ TEST(CliFilm, ReadsShotsWhereTheOnesBeforeEnd) {
   ASSERT_EQ(f->music.size(), 1u);
   EXPECT_EQ(f->music[0].offset_num, 7);
   EXPECT_EQ(f->music[0].gain_db, -18.5);
+  EXPECT_FALSE(f->music[0].loops);
+  const auto round = parse_film(film(shot("one", 0, 40), music("40", "[0, 1]", R"(, "loop": [1, 2], "gain": [[0, -18], [30, -30.5]])")), "/films/x", e);
+  ASSERT_TRUE(round) << e;
+  EXPECT_TRUE(round->music[0].loops);
+  EXPECT_EQ(round->music[0].overlap, 352'800'000);
+  EXPECT_EQ(round->music[0].gain, (std::vector<std::pair<std::int64_t, double>>{{0, -18}, {30, -30.5}}));
   // 3.3 s as Python's Fraction(3.3) has it.
   const auto exact = parse_film(film(shot("one", 0, 40), music("40", "[3715469692580659, 1125899906842624]")), "/films/x", e);
   ASSERT_TRUE(exact) << e;
@@ -258,6 +264,10 @@ TEST(CliFilm, RefusesByName) {
       {film(one, music("20", "[0.5, 1]")), "\"offset\""},
       {film(one, music("20", "[9000000000000000000, 1]")), "past the end of any file"},
       {film(one, music("9", "[0, 1]")), "fades are longer"},
+      {film(one, music("20", "[0, 1]", R"(, "loop": [-1, 2])")), "\"loop\""},
+      {film(one, music("20", "[0, 1]", R"(, "gain": [[5, 0], [5, 1]])")), "\"gain\""},
+      {film(one, music("20", "[0, 1]", R"(, "gain": [[41, 0]])")), "\"gain\""},
+      {film(one, music("20", "[0, 1]", R"(, "pan": 1)")), "does not know: \"pan\""},
       {film(two, "", "", "3"), "passage 1: its \"kind\""},
       {film(two, "", "", R"({"after": 0, "kind": "wipe", "frames": 3})"), "passage 1: its \"kind\""},
       {film(two, "", "", R"({"after": 0, "kind": "dissolve", "frames": 3, "color": "#000000"})"), "\"color\""},

@@ -55,6 +55,9 @@ struct Film {
     std::int64_t offset_num = 0, offset_den = 1;  // seconds into the music at `start`
     double gain_db = 0;
     std::int64_t fade_in = 0, fade_out = 0;  // frames
+    bool loops = false;                      // the file goes round until `end`
+    std::int64_t overlap = 0;                // Flicks that each round has in common with the next
+    std::vector<std::pair<std::int64_t, double>> gain;  // by frame of the film, ascending: decibels on top of `gain_db`
   };
   std::uint32_t rate_num = 0, rate_den = 1;
   std::vector<Shot> shots;

@@ -15,6 +15,8 @@
 
 namespace palladion::media {
 
+inline constexpr double kSilenceDb = -100;  // of what follows levels in decibels: nothing is heard there, nor below
+
 // A piece of recorded sound: any file the pinned ffmpeg decodes (decodeSound's is read without it). Its first sample
 // plays at `start` (`from` 0), rounded to the mix's 48 kHz sample; every whole frame at 24, 25, 30, 50 and 60 fps is one
 // exactly.
@@ -33,6 +35,8 @@ struct Stem {
     };
     using Levels = std::vector<Level>;  // straight from one to the next, held before the first and after the last; none: 1
     Levels levels = {}, passage = {};   // its own, and what a film's passage leaves of its picture: both count
+    bool loops = false;               // its file goes round for `duration`, which is above 0; `from` may lie past its first round
+    int64_t overlap = 0;              // Flicks that each round and the next have in common, crossing at equal power
     bool effect = false;              // a sound effect: heard in the mix, and no part of what its gain is worked out from
 };
 

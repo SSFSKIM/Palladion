@@ -74,6 +74,38 @@ def test_a_sound_on_a_word_is_at_its_sample(scene, tmp_path) -> None:
     assert comp.Sounds(0).Delay() == T.to_flicks(-.1)
 
 
+def test_a_sound_goes_on_until_and_round(scene) -> None:
+    s = scene()
+    grow = P.Create(P.Circle())
+    s.play(grow)
+    s.add_sound("pop.wav", at=grow.start, until=grow.end - .25, loop=.5, fade_in=1, fade_out=.125)
+    s.add_sound("pop.wav", at=0, until=2, loop=True)
+    s.add_sound("pop.wav", at=0, loop=True)
+    s.wait(2)
+    comp = package(s).Composition()
+    one, two, three = map(comp.Sounds, range(3))
+    assert (one.Until().Interval(), one.Until().AtEnd(), one.Until().Offset()) == (one.Interval(), True, -T.to_flicks(.25))
+    assert (one.Loops(), one.Overlap(), one.FadeIn(), one.FadeOut()) == (True, T.to_flicks(.5), S, T.to_flicks(.125))
+    assert (two.Until().Interval(), two.Until().AtEnd(), two.Until().Offset()) == (comp.Timing().Root(), False, 2 * S)
+    assert (two.Loops(), two.Overlap()) == (True, 0) and three.Loops() and three.Until() is None
+    assert all(c.GainOf() == 0xFFFFFFFF for c in (one, two, three))
+
+
+def test_a_sound_follows_a_value(scene) -> None:
+    s = scene()
+    door = P.ValueTracker(0)
+    s.add_sound("pop.wav", at=0, gain=-40 + 40 * door.value)
+    s.add_sound("ding.wav", at=0, gain=door)
+    s.play(door.animate.set_value(1))
+    comp = package(s).Composition()
+    of = [comp.Sounds(k).GainOf() for k in range(2)]
+    assert len(set(of)) == 2 and all(comp.Nodes(n).KindType() == fb.NodeKind.Tracker for n in of)
+    assert [comp.Sounds(k).GainDb() for k in range(2)] == [0, 0]
+    # A frame of it alone has no sound, and nothing for one.
+    alone = fb.ScenePackage.GetRootAs(read(s.to_wire(at=Fraction(1, 2))).ir).Composition()
+    assert alone.SoundsLength() == 0 and alone.NodesLength() < comp.NodesLength()
+
+
 def test_a_sound_changes_nothing_else(scene) -> None:
     def wire(with_sound: bool, **how):
         s = scene()
@@ -104,6 +136,9 @@ def test_what_a_sound_cannot_be(scene, tmp_path) -> None:
     here = f"{__file__}:"
     assert "gain is a number of decibels" in said(lambda s: s.add_sound("pop.wav", gain=float("nan")))
     assert "time_offset" in said(lambda s: s.add_sound("pop.wav", "1"), TypeError)
+    assert "add_sound('pop.wav', until=)" in said(lambda s: s.add_sound("pop.wav", until=P.Wait(1)), TypeError)
+    assert "loop is True, or how many seconds" in said(lambda s: s.add_sound("pop.wav", loop=-.5))
+    assert "add_sound('pop.wav'): fade_out" in said(lambda s: s.add_sound("pop.wav", fade_out=-1))
     assert "a sound file's path" in said(lambda s: s.add_sound(3), TypeError)
     missing = said(lambda s: s.add_sound("none.wav"), FileNotFoundError)
     assert here in missing and "none.wav" in missing

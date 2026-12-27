@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <string>
@@ -63,6 +64,11 @@ TEST(SoundClip, ASoundIsInThePackageAndItsHash) {
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.duration = 1; })));
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.levels = {S::SoundLevel(0, 0.5)}; })));
   EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.with_picture = true; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.until = std::make_unique<S::SoundEnd>(1, true, 0); })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.loops = true; })));
+  EXPECT_NE(hash(scene([](S::SoundClipT& s) { s.loops = true; })), hash(scene([](S::SoundClipT& s) { s.loops = true, s.overlap = 1; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.fade_in = 1; })));
+  EXPECT_NE(is, hash(scene([](S::SoundClipT& s) { s.fade_out = 1; })));
   EXPECT_EQ(is, hash(scene([](S::SoundClipT& s) { s.name = "renamed.wav"; })));
 }
 
@@ -81,6 +87,43 @@ TEST(SoundClip, RefusalsNameTheSound) {
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.delay = std::numeric_limits<std::int64_t>::max(); }), "delay"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.gain_db = std::numeric_limits<double>::quiet_NaN(); }), "decibels"));
   EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.gain_db = 41; }), "decibels"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.until = std::make_unique<S::SoundEnd>(3, false, 0); }), "goes on until"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.fade_in = -1; }), "negative"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.overlap = 1; }), "doesn't go round"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.loops = true, s.duration = 1; }), "has a duration"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.loops = s.with_picture = true; }), "with its picture alone"));
+  EXPECT_TRUE(says(refused([](S::SoundClipT& s) { s.gain_of = 0; }), "no Tracker"));
+}
+
+// A sound as loud as a value of the scene: the build works it out for each frame while the sound can be heard, and nobody after it.
+TEST(SoundClip, ItsGainIsBaked) {
+  const auto built = [](double most, ir::Diagnostics& d) {
+    et::Package p = scene([](S::SoundClipT& s) { s.until = std::make_unique<S::SoundEnd>(1, true, -kFlicksPerSecond / 2); });
+    S::NodeKindUnion kind;
+    kind.Set(S::TrackerT{});
+    const std::uint32_t door = p.add(std::move(kind), 0, "Tracker");
+    p.pkg->composition->sounds[0]->gain_of = door;
+    p.tween(door, S::PropertyId::Value, 1, et::constant({-120, 0}), et::constant({most, 0}));
+    return ir::build_package(p.wire(), d);
+  };
+  ir::Diagnostics d;
+  const auto made = built(0, d);
+  ASSERT_TRUE(made) << et::messages(d);
+  const auto file = ir::parse_container(made->file, ir::Verify::Full, d);
+  ASSERT_TRUE(file);
+  const auto* gains = file->package()->baked()->sound_gains();
+  ASSERT_TRUE(gains && gains->size() == 1);
+  const S::SoundGain& g = *gains->Get(0);
+  EXPECT_EQ(g.sound(), 0u);
+  EXPECT_EQ(g.first(), 22);                   // it begins a quarter of a second before the second interval, at 30 a second
+  ASSERT_EQ(g.factors()->size(), 25u);        // to the frame after 45, where it is over
+  EXPECT_EQ(g.factors()->Get(0), 0);          // 120 down
+  EXPECT_EQ(g.factors()->Get(12), 0);         // 104 down
+  EXPECT_NEAR(g.factors()->Get(14), std::pow(10, -96 / 20.), 1e-11);
+  EXPECT_NEAR(g.factors()->Get(23), std::pow(10, -60 / 20.), 1e-9);
+  EXPECT_FALSE(built(300, d));
+  EXPECT_NE(et::messages(d).find("SOUND_INVALID"), std::string::npos) << et::messages(d);
+  EXPECT_NE(et::messages(d).find("pop.wav"), std::string::npos);
 }
 
 }  // namespace

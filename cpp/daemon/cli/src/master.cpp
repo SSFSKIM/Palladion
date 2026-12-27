@@ -94,6 +94,16 @@ struct Spoken {
   auto operator<=>(const Spoken&) const = default;
 };
 
+// How loud a sound is at each frame that the build baked, `begins` being where its file does, in the scene's flicks. Points on
+// a straight stretch are left out.
+media::Stem::Levels levels_of(const S::SoundGain& g, std::int64_t frame, std::int64_t begins) {
+  media::Stem::Levels out;
+  const auto& f = *g.factors();
+  for (std::uint32_t k = 0; k < f.size(); ++k)
+    if (k == 0 || k + 1 == f.size() || f[k] != f[k - 1] || f[k] != f[k + 1]) out.push_back({(g.first() + k) * frame - begins, f[k]});
+  return out;
+}
+
 constexpr std::int64_t kNoClick = media::kFlicksPerSecond / 200;  // over which a sound cut short goes
 
 // The ends of a sound that is heard with its picture, `s` being in the shot already.
@@ -192,6 +202,13 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       const auto* at = solved->Get(c.interval());
       const std::int64_t event = (c.at_end() ? at->end() : at->start()) * frame + c.offset(), start = event + c.delay();
       const std::int64_t end = frames * frame;
+      std::optional<std::int64_t> until;
+      if (const S::SoundEnd* u = c.until()) {
+        const auto* there = solved->Get(u->interval());
+        until = (u->at_end() ? there->end() : there->start()) * frame + u->offset();
+      } else if (c.loops()) {
+        until = shot.end * frame;
+      }
       media::Stem s;
       s.name = which + "sound " + (c.name() ? "\"" + c.name()->str() + "\"" : std::to_string(k));
       s.gainDb = c.gain_db();
@@ -221,15 +238,27 @@ bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Sp
       // rings. An event at the scene's end is the last picture's, for a sound that leads up to it.
       const std::int64_t of = start >= end ? start : std::min(std::max(event, start), end - 1);
       if (of < shot.first * frame || of >= shot.end * frame) continue;
+      if (until && *until <= start) {
+        std::fprintf(stderr, "palladion: warning: %s starts at %s s of its scene and goes on until %s s: it is not heard\n", s.name.c_str(),
+                     number(double(start) / media::kFlicksPerSecond).c_str(), number(double(*until) / media::kFlicksPerSecond).c_str());
+        continue;
+      }
       s.effect = true;
+      if (until) s.duration = s.duration ? std::min(s.duration, *until - start) : *until - start;
+      s.loops = c.loops(), s.overlap = c.overlap();
+      if (c.gain_of() != 0xFFFFFFFFu)
+        for (const S::SoundGain* g : *pkg.baked()->sound_gains())
+          if (g->sound() == k) s.levels = levels_of(*g, frame, start);
       s.start = std::max<std::int64_t>(0, clock + start);
       const std::int64_t before = s.start - (clock + start);
       if (s.duration && s.duration <= before) continue;
       if (s.duration) s.duration -= before;
       s.from += before;
       for (media::Stem::Level& l : s.levels) l.at -= before;
-      if (s.from) s.fadeIn = kNoClick;  // begun before the video: no click where that is cut
-      if (s.duration) s.fadeOut = kNoClick;
+      s.fadeIn = before ? 0 : c.fade_in();
+      if (s.from) s.fadeIn = std::max(s.fadeIn, kNoClick);  // begun before the video: no click where that is cut
+      if (before < c.fade_in() && before) s.passage = {{0, double(before) / double(c.fade_in())}, {c.fade_in() - before, 1}};  // what is left of its rise
+      s.fadeOut = s.duration ? std::max<std::int64_t>(c.fade_out(), kNoClick) : c.fade_out();
       if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
       p.digests.push_back(hex);
       p.stems.push_back(std::move(s));
@@ -296,6 +325,19 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
     s.start = m.start * frame, s.duration = (m.end - m.start) * frame;
     s.from = std::int64_t(std::llround(double(m.offset_num) / double(m.offset_den) * double(media::kFlicksPerSecond)));
     s.gainDb = m.gain_db, s.fadeIn = m.fade_in * frame, s.fadeOut = m.fade_out * frame;
+    if (m.loops) s.loops = true, s.overlap = m.overlap;
+    // Straight in decibels from one place to the next: close enough points of what is straight in loudness.
+    for (std::size_t k = 0; k < m.gain.size(); ++k) {
+      const auto [at, db] = m.gain[k];
+      const auto level = [](double d) { return d > media::kSilenceDb ? std::pow(10, d / 20) : 0.; };
+      if (k) {
+        const auto [was_at, was] = m.gain[k - 1];
+        const std::int64_t parts = std::min(std::int64_t(std::ceil(std::fabs(db - was))), (at - was_at) * frame / kNoClick);
+        for (std::int64_t j = 1; j < parts; ++j)
+          s.levels.push_back({(was_at - m.start) * frame + (at - was_at) * frame * j / parts, level(was + (db - was) * double(j) / double(parts))});
+      }
+      s.levels.push_back({(at - m.start) * frame, level(db)});
+    }
     if (!resolve(o.blobs, m.blob, s.name, &s.file)) return std::nullopt;
     p.digests.push_back(m.blob);
     p.stems.push_back(std::move(s));
@@ -455,7 +497,8 @@ std::string sound_key(const Plan& plan, const std::string& file, double loudness
   for (std::size_t i = 0; i < plan.stems.size(); ++i) {
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +
-         std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb) + (plan.stems[i].effect ? " effect" : "");
+         std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb) + (plan.stems[i].effect ? " effect" : "") +
+         (plan.stems[i].loops ? " round " + std::to_string(plan.stems[i].overlap) : "");
     for (const media::Stem::Levels& of : {plan.stems[i].levels, plan.stems[i].passage}) {
       if (!of.empty()) s += " levels";
       for (const media::Stem::Level& l : of) s += " " + std::to_string(l.at) + ":" + number17(l.level);
