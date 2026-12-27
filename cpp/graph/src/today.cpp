@@ -199,7 +199,7 @@ void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::o
 
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots) {
   const scene::Scene3& s3 = *d.scene3;
-  if (!roots.two_views || roots.ids || s3.bodies() || (s3.runs.empty() && s3.cards.empty() && s3.lines.empty() && !scene::lit(s3))) return false;
+  if (!roots.two_views || roots.ids || (s3.runs.empty() && s3.cards.empty() && s3.lines.empty() && !scene::lit(s3))) return false;
   const std::size_t steps = scene::scene3_steps(d);
   const std::size_t over = d.overlay.size();
   return (steps == 2 || (steps >= 4 && steps % 4 == 0)) && scene::moving_steps(d) > 1 && (over < 3 || over == 4 || over == 8);
@@ -506,24 +506,30 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     // The first view, which is drawn whole, about a quarter into the shutter.
     seen = {{}, light, layered ? glass[0] : Input::absent(), over(ov.size() / 4), need, {}, {}, cards};
     // The lines are in no view: they are laid by the picture's tiles, against what the views say stands there at each moment (view3d's lines_tiles.h, solids.h).
-    std::vector<Input> drawn;
-    if (!s3.lines.empty()) {
+    // And what the air makes of the light, which the views hold as it leaves things (view3d's air_over.h).
+    std::vector<Input> drawn, aired;
+    const bool air = !s3.densities.empty();
+    if (!s3.lines.empty() || air) {
       const Params whole{Value::of(view.hash), Value::of(s3.hash), Value::u32(steps), Value::u32(roots.margin)};
       const Input stands = Input::of(b.add("engine.solids.tiles", whole, {{need, motion}, {Input::of(one), Input::of(two)}}));
-      std::vector<Input> asked;
+      std::vector<Input> asked, walked;
       std::vector<Params> kinds;
+      for (std::uint32_t k = 0; air && k < steps; ++k)
+        for (const Input& n : bodies(k)) walked.push_back(n);
       for (const bool shown : {false, true})
         if (std::ranges::any_of(s3.lines, [&](const scene::Lines& l) { return (l.domain == schema::RadiometricDomain::DisplayReferred) == shown; })) {
           kinds.push_back({Value::of(view.hash), Value::of(s3.hash), Value::u32(shown)});
           asked.push_back(Input::of(b.add("engine.lines.tiles", kinds.back(), {{lines}, {stands}})));
         }
+      if (air) asked.push_back(Input::of(b.add("engine.air.tiles", whole, {{need, motion}, {stands}, walked})));
       const Input solids = Input::of(b.add("engine.solids", whole, {{need, motion}, {Input::of(one), Input::of(two)}, {stands}, glass, asked}));
       for (std::size_t k = 0; k < kinds.size(); ++k) drawn.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}, cards})));
+      if (air) aired.push_back(Input::of(b.add("engine.air.over", whole, {{need, motion}, {stands}, {asked.back()}, {solids}, {light}, walked})));
     }
     seen->lined = drawn;  // what glows begins from them too
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, {need, motion}, {light, later, below}, {Input::of(under)}, std::move(overlay_in), std::move(glass),
-                  cards.empty() ? std::vector<Input>{} : std::vector<Input>{Input::of(one), Input::of(two)}, cards, std::move(drawn)});
+                  cards.empty() ? std::vector<Input>{} : std::vector<Input>{Input::of(one), Input::of(two)}, cards, std::move(drawn), std::move(aired)});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

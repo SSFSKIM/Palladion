@@ -1208,6 +1208,7 @@ bool shown_as_it_is(const scene::Draw3& d) { return d.domain == schema::Radiomet
 }  // namespace
 Lights lights_of(const void* frame) {
   const auto& s = *regions::FrameContext::from(frame).description->scene3;
+  if (!s.densities.empty()) return Lights::Two;  // the air is laid over both, and a view keeps how near its things are beside its light
   const auto lit = [](const auto& c) { return c.domain == schema::RadiometricDomain::SceneReferred; };
   if (std::ranges::none_of(s.runs, [](const auto& placed) { return placed.run->lit; }) && std::ranges::none_of(s.cards, lit) && std::ranges::none_of(s.lines, lit)) return Lights::Shown;
   const bool display = std::ranges::any_of(s.runs, [](const auto& placed) { return placed.run->display || (placed.run->shaded && std::ranges::any_of(placed.run->draws, shown_as_it_is)); }) || display_cards(frame);
@@ -1366,8 +1367,6 @@ std::string shutter_refuses(const scene::FrameDescription& d, U width, U height)
   if (!d.scene3 || !d.view || !width || !height) return "it has no 3D";
   if (const std::size_t n = d.scene3->draw_count + d.scene3->cards.size(); n > kCodedDraws)
     return "it has " + std::to_string(n) + " things in 3D, and at most " + std::to_string(kCodedDraws) + " are told apart (copies of one thing count once)";
-  // What lies in the air before a thing at a moment is not asked there yet.
-  if (!d.scene3->densities.empty()) return "it has light or mist in the air, which isn't looked up in two views yet";
   const U margin = most_margin(height);
   // Every pixel may be listed then, 256 to a group of one dispatch.
   if (d.overlay.size() > 1 && Address(width) * height > Address(65535) * 256) return "the picture is too large under 2D that changes while the shutter is open";
@@ -1604,7 +1603,8 @@ std::vector<FusedForm> shutter_codes(const Registry& r, const ShutterOptions& wi
       out.push_back(codes_step::form(kShutter, "shutter.lookup", glass ? "shutter.lookup" : "shutter.lookup.opaque", bits, executable({with, glass, bits})));
     if (r.kind(kShutterLookup))
       for (const bool shapes : {false, true})
-        out.push_back(codes_step::form(kShutterLookup, "shutter.given", shapes ? "shutter.given" : "shutter.given.rigid", bits, lookup_executable(shapes, with, bits)));
+        for (const bool aired : {false, true})
+          out.push_back(codes_step::form(kShutterLookup, "shutter.given", (std::string(shapes ? "shutter.given" : "shutter.given.rigid") + (aired ? ".aired" : "")).c_str(), bits, lookup_executable(shapes, with, bits, aired)));
   }
   return out;
 }

@@ -1,8 +1,10 @@
 // The air in front of what a frame shows while its shutter is open: engine.air.tiles and engine.air.over (cpp's view3d/air_over.cpp). A part of shutter.slang (SOLIDS
 // and AIR_OVER), whose views say how near what a pixel shows is. The one place besides a sharp frame's resolve that asks airSum.
 //
-//   csAirTiles   what each tile of 16 px asks for (air_knots.slang): how often within the shutter, at how many distances, and whether its parts are told apart
-//   csAirOver    the knots of the pixels of those that have something in their air
+//   csAirTiles   what each tile of 16 px asks for (air_knots.slang): how often within the shutter, at how many distances, and whether its parts are told apart.
+//                Its word has no place yet: there it has how often, as a power of two
+//   csAirPlace   a place for the records of each that has something in its air, and the list of those
+//   csAirOver    the knots of their pixels
 #include "../view3d/air.slang"
 #include "../view3d/air_knots.slang"
 BodyAt* viewBodies() { return g.bodies; }
@@ -30,11 +32,10 @@ float airFar(AirHead* air, float near) { return near > 0.0 ? 1.0 / near : airDis
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csAirTiles(uint3 id : SV_DispatchThreadID) {
-    if (all(id.xy == 0u)) g.queue[1] = 1u, g.queue[2] = 1u, g.queue[3] = g.room;
     const uint2 across = (g.p->size - 2u * g.p->margin + kSolidTile - 1u) / kSolidTile;
     if (any(id.xy >= across)) return;
     const uint tile = id.y * across.x + id.x;
-    g.words[tile] = 0u, g.asks[tile] = 0u;
+    g.words[tile] = 0u, g.other[tile] = 0u;
     AirHead* middle = airMoment(g.air, g.air->moments / 2u);
     AirLayer* layer = (AirLayer*)(middle + 1);
     AirNeed* needs = airNeeds(g.air);
@@ -79,14 +80,25 @@ void csAirTiles(uint3 id : SV_DispatchThreadID) {
     const bool each = parts != 0u || fars != 0u || (word & kSees) != 0u;
     uint often = most <= 1.0 ? 0u : firstbithigh(uint(ceil(min(most, 4096.0))) - 1u) + 1u;  // as a power of two
     often = clamp(often, parts, firstbithigh(g.air->moments));
-    const uint takes = (1u << (parts + fars)) * (wide ? 2u : 1u);
+    g.words[tile] = AIR_THERE | (each ? AIR_EACH : 0u) | parts << AIR_PARTS_AT | fars << AIR_FARS_AT | (wide ? AIR_WIDE : 0u) | often << AIR_PLACE_AT;
+    if (fars != 0u && !still) g.other[tile] = ASKS_SOLID;
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csAirPlace(uint3 id : SV_DispatchThreadID) {
+    if (id.x == 0u) g.queue[1] = 1u, g.queue[2] = 1u, g.queue[3] = g.room;
+    const uint2 across = (g.p->size - 2u * g.p->margin + kSolidTile - 1u) / kSolidTile;
+    if (id.x >= across.x * across.y) return;
+    const uint word = g.other[id.x];
+    g.words[id.x] = 0u;
+    if (word == 0u) return;
     uint place, n;
+    const uint takes = airParts(word) * airFars(word) * airRecords(word);
     InterlockedAdd(g.queue[4], takes, place);
     if (place + takes > g.room) return;  // the frame is drawn again
     InterlockedAdd(g.queue[0], 1u, n);
-    g.queue[kAirQueue + n] = tile | often << 24u;
-    g.words[tile] = AIR_THERE | (each ? AIR_EACH : 0u) | parts << AIR_PARTS_AT | fars << AIR_FARS_AT | (wide ? AIR_WIDE : 0u) | place << AIR_PLACE_AT;
-    if (fars != 0u && !still) g.asks[tile] = ASKS_SOLID;
+    g.queue[kAirQueue + n] = id.x | word >> AIR_PLACE_AT << 24u;
+    g.words[id.x] = (word & ((1u << AIR_PLACE_AT) - 1u)) | place << AIR_PLACE_AT;
 }
 
 // How near a pixel's four samples in the first view are, the nearest first.

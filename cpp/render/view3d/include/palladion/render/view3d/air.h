@@ -39,6 +39,7 @@ struct AirRow {
 };
 static_assert(sizeof(AirHead) == 80 && sizeof(AirShutter) == 16 && sizeof(AirLayer) == 32 && sizeof(AirRow) == 64);
 inline constexpr std::uint32_t kAirTile = 16;  // px
+inline constexpr std::uint32_t kBareView = 1;   // AirHead::bare
 }  // namespace abi
 
 /// A picture that shows the frame: its size in pixels, and how many of them lie beyond the frame on each side.
@@ -124,7 +125,7 @@ class AirShutter {
   AirShutter(const scene::FrameDescription&, const AirPicture&);
   std::uint32_t moments() const { return moments_; }
   std::uint64_t bytes() const;  // a multiple of 16
-  /// As put_air. `spread`: how much wider than itself the tiles take each layer, through a lens; none: as it is.
+  /// As put_air; of the bodies' products it takes those of all steps, one step's after another's. `spread`: how much wider than itself the tiles take each layer, through a lens; none: as it is.
   void put(std::uint32_t own, std::uint32_t look, std::uint32_t bodies, std::span<std::byte> to, const AirSpread& spread = {}) const;
 
  private:

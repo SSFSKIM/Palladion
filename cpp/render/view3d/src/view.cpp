@@ -9,6 +9,7 @@
 #include <cstring>
 #include <span>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -1186,6 +1187,16 @@ Bytes edges_at(const FrameData& f, bool lit) { return ((lit ? numbered_records(f
 // the kernels that ask for it.
 AirPicture air_picture(const FrameData& f, U width, U height, bool lines = true) { return {width, height, raster_step::target_of(f, width, height).margin, lines}; }
 // One of a pair's views (shutter.h) has none of the frame's lines: they are laid over what is looked up in it (lines_tiles.h).
+// Whether a view leaves the air out and keeps how near its things are (air_over.h).
+bool keeps_near(const Node& view, const scene::FrameDescription& d) { return (view.kind->id == kWideLit || view.kind->id == kWideMaterialLit) && !d.scene3->densities.empty(); }
+// Which of a view's tiles ask the air, and which its bodies too. Where it keeps how near its things are, all of them take the kernel that asks.
+AirTiles split_of(const Node& view, const FrameData& f, const AirPicture& picture, U step, std::span<const U> tiles) {
+  if (!keeps_near(view, *f.source)) return air_tiles(*f.source, picture, step, tiles);
+  AirTiles all;
+  if (!tiles.empty()) all.some.assign(tiles.begin(), tiles.end());
+  else all.some.resize(std::size_t((picture.width + 7) / 8) * ((picture.height + 7) / 8)), std::iota(all.some.begin(), all.some.end(), 0u);
+  return all;
+}
 bool draws_lines(const Node& view) { return view.kind->id != kWideLit && view.kind->id != kWideMaterialLit; }
 Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
 Bytes tile_bytes(const void* context, U width, U height, TileResolve choice) {
@@ -1336,8 +1347,10 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   if (const Bytes air = air_of(f, c.width, c.height)) {
     const auto picture = air_picture(f, c.width, c.height, draws_lines(*c.nodes.front()));
     put_air(*f.source, picture, k, v.air_draw, v.air_look, U(table_words(f) - body_words(f)), behind.first(air));
+    const bool bare = keeps_near(*c.nodes.front(), *f.source);
+    if (bare) std::memcpy(behind.data() + offsetof(abi::AirHead, bare), &abi::kBareView, sizeof abi::kBareView);
     behind = behind.subspan(air), written += air;
-    const auto split = air_tiles(*f.source, picture, k, tiles);
+    const auto split = split_of(*c.nodes.front(), f, picture, k, tiles);
     list(split.bodies), list(split.some), list(split.none);
   } else {
     list(tiles);
@@ -1815,7 +1828,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         };
         if (air) {
           const U k = c.nodes.front()->params[2].u;
-          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height, draws_lines(*c.nodes.front())), k, tiles);
+          const auto split = split_of(*c.nodes.front(), f, air_picture(f, c.width, c.height, draws_lines(*c.nodes.front())), k, tiles);
           draw(split.bodies, 2 * part, false), draw(split.some, part, false), draw(split.none, 0, false);
         } else {
           draw(tiles, 0, true);

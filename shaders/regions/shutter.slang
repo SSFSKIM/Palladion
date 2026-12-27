@@ -124,7 +124,7 @@ struct LookupPush {  // cpp's air_over.cpp
     AirShutter* air;
     BodyAt* bodies;    // its bodies' products
     uint* words;       // air_knots.slang's
-    uint* asks;        // of engine.solids
+    uint* other;       // csAirTiles: what it asks of engine.solids; csAirPlace: the words that that left
     uint* queue;       // the tiles with something in their air
     uint4* knots;
     SolidAsked* asked;

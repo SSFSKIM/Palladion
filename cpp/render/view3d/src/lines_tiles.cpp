@@ -1,5 +1,6 @@
 // engine.lines.tiles and engine.lines.drawn (lines_tiles.h). shaders/view3d/lines_tiles.slang and lines_lay.slang have the kernels.
 #include "palladion/render/view3d/lines_tiles.h"
+#include "palladion/render/view3d/air_over.h"
 
 #include <algorithm>
 #include <cstring>
@@ -292,7 +293,8 @@ void register_lines_tiles(Registry& r) {
   const auto bytes = [](const char* name, U record, const char* defined_by = "") { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, defined_by}; };
   require(r.add_form({kLineTilesForm, {bytes("asked", 4), bytes("lists", 4), bytes("records", kQuickBytes, "lists"), bytes("sorted", 4, "lists")}, ""}, &error));
   ensure_lines_drawn_form(r);
-  register_solids(r, {kLineTilesForm});
+  ensure_air_forms(r);
+  register_solids(r, {kLineTilesForm, kAirTilesForm});
 
   NodeKind tiles = kind(kLineTiles, {port("lines", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kLinesDrawn, {port("lines", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::Records), r.kind("engine.view3d")->inputs.at(1)});
   tiles.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});

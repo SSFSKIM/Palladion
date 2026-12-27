@@ -12,6 +12,7 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/composite_step.h"
+#include "palladion/render/view3d/air_over.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lines_tiles.h"
@@ -31,7 +32,7 @@ using namespace shutter_step;
 using enum gpu::Access;
 
 static_assert(sizeof(FinishGivenPush) == shaders::push::view_motion::given::size);
-enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer, Seen, Pictures, Lines };
+enum Port : U { Formulas, Motion, Lit, Below, Overlay, Layer, Seen, Pictures, Lines, Air };
 enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
 enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 // In the member for draws that change their shape, last, what draws the motion of those in the layer under the nearest.
@@ -60,10 +61,10 @@ struct Member {
   U cards_pipelines() const { return codes_pipelines() + (bits ? codes_step::pipelines(2) : 0); }
 };
 struct Asked {
-  bool below, glass, shapes, codes, cards;
+  bool below, glass, shapes, codes, cards, air;
   U lines;  // how many pictures of lines
   template <class N>
-  Asked(const N& n, const Member& m) : below(!n.inputs[Below].empty()), glass(!n.inputs[Layer].empty()), shapes(m.shapes), codes(m.bits > 0), cards(!n.inputs[Pictures].empty()), lines(U(n.inputs[Lines].size())) {}
+  Asked(const N& n, const Member& m) : below(!n.inputs[Below].empty()), glass(!n.inputs[Layer].empty()), shapes(m.shapes), codes(m.bits > 0), cards(!n.inputs[Pictures].empty()), air(!n.inputs[Air].empty()), lines(U(n.inputs[Lines].size())) {}
 };
 std::vector<Pass> order(const Asked& a) {
   std::vector<Pass> out;
@@ -87,9 +88,10 @@ SlotRef motion(U component) { return moved(1, component); }  // engine.shutter.m
 SlotRef lit(U view, U component) { return SlotRef::input(Lit, std::int32_t(view), component); }
 SlotRef layer(U view, U component) { return SlotRef::input(Layer, std::int32_t(view), component); }
 // The tiles once more, now that the overlay is known; their kinds are the motion's.
-tile_sort::Where tiles_at(const Member& m, bool cards) {
+tile_sort::Where tiles_at(const Member& m, bool cards, bool air) {
   tile_sort::Where at = {.values = SlotRef::own(Values), .own = {}, .lists = {}, .counts = {}, .given = {}, .over = {}, .kinds = motion(ViewKinds),
-                                 .queue = SlotRef::own(Queue), .second = {}, .finished = {}, .overlays = SlotRef::own(Refs), .cards = {}, .kept = {}};
+                                 .queue = SlotRef::own(Queue), .second = {}, .finished = {}, .overlays = SlotRef::own(Refs), .cards = {}, .kept = {}, .air = {}};
+  if (air) at.air = SlotRef::input(Air, 0, AirWords);
   if (cards) at.cards = SlotRef::own(m.cards_slots() + moment_step::Tiles), at.kept = SlotRef::own(m.kinds_slot());
   return at;
 }
@@ -101,6 +103,7 @@ constexpr Address kCardsAt = (kViews + 1) * kGivenRef + kRefsEnd;
 // The lines' pictures (LinedRef), behind the cards' records in Refs.
 constexpr Address kLinedAt = kCardsAt + kCardsRef;
 static_assert(sizeof(LinedRef) % kOverlayRef == 0);
+constexpr Address kAiredAt = kLinedAt + sizeof(LinedRef);  // and the air's, a pair of addresses
 
 Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy, indirect = cs | gpu::kStageIndirect;
@@ -166,6 +169,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       if (asked.below) for (U s : {moment_step::RanksUnder, moment_step::BehindUnder}) p.uses.push_back(card(s, Read));
       p.uses.push_back({seen_of(0, DrawnDepth), Read, cs});
     }
+    if (asked.air) for (U k : {AirWords, AirKnots}) p.uses.push_back({SlotRef::input(Air, 0, k), Read, cs});
     over(p);
   };
   const auto picture = [&](U shades, gpu::Access to) {
@@ -207,7 +211,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
         return p;
       }
       case Views: {
-        auto p = compute({own(Refs, Write, cs)}, 2 * views + 1 + U(overlays.size()) + (asked.lines ? U(sizeof(LinedRef) / kOverlayRef) : 0) + (asked.cards ? 1 + 2 * views : 0), 0);
+        auto p = compute({own(Refs, Write, cs)}, 2 * views + 1 + U(overlays.size()) + (asked.lines ? U(sizeof(LinedRef) / kOverlayRef) : 0) + U(asked.air) + (asked.cards ? 1 + 2 * views : 0), 0);
         seen(p);
         if (asked.cards) p.uses.push_back(card(moment_step::Ref, Read));
         // The surfaces given as a formula are in the views already. A form has to name what it is given (graph::FusedForm).
@@ -219,7 +223,7 @@ Fragment plan(std::span<const NodeShape> nodes, const Member& member) {
       case ClearVaried: return fill(Varied);
       case ClearQueue: return fill(Queue);
       case File: {
-        auto p = tile_sort::uses(tile_sort::Pass::File, tiles_at(member, asked.cards), 1, false);
+        auto p = tile_sort::uses(tile_sort::Pass::File, tiles_at(member, asked.cards, asked.air), 1, false);
         over(p);
         return p;
       }
@@ -297,6 +301,8 @@ std::string mismatch(const SizeContext& c) {
   if (n.inputs[Layer].size() != (has_layer(c.frame) ? kViews : 0)) return "the shutter takes a transparent layer for each of its views where the frame has any";
   if ((pictures_of(c.frame) != nullptr) != !n.inputs[Pictures].empty() || n.inputs[Seen].size() != (n.inputs[Pictures].empty() ? 0 : kViews)) return "the shutter takes its views' raster where cards are read as pictures";
   if (n.inputs[Formulas].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
+  if (n.inputs[Air].size() != (f.description->scene3->densities.empty() ? 0 : 1)) return "the shutter takes what the air makes of its light where the frame has something in its air";
+  if (!n.inputs[Air].empty() && !n.inputs[Pictures].empty()) return "cards are read as pictures where nothing is in the air";
   if (n.inputs[Lines].size() != std::size_t(std::popcount(lined_of(*f.description)))) return "the shutter takes a picture of each kind of lines that the frame has";
   return "";
 }
@@ -315,7 +321,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   if (!s.error.empty()) return s;
   s.slots[Tables] = regions::composite_step::table_bytes(f);
   s.slots[Values] = sizeof(Params) + (member.bits ? codes_step::kCoding : 0);
-  s.slots[Refs] = kLinedAt + sizeof(LinedRef);
+  s.slots[Refs] = kAiredAt + kOverlayRef;
   if (asked.cards) {
     const auto& pictures = *pictures_of(c.frame);
     moment_step::sizes(pictures, {c.width, c.height, margin, width, height}, member.cards_slots(), s);
@@ -511,6 +517,10 @@ void record(RecordContext& c, const Member& member) {
         e->dispatch(c.pipelines[CsOverlays], &p, sizeof p, 1);
       }
     }
+    if (asked.air) {
+      const OverlayPush p{refs + kAiredAt, by.address(SlotRef::input(Air, 0, AirWords)), by.address(SlotRef::input(Air, 0, AirKnots))};
+      e->dispatch(c.pipelines[CsOverlays], &p, sizeof p, 1);
+    }
     for (U k = 0; k < overlays; ++k) {
       const OverlayPush p{refs + (kViews + 1) * kGivenRef + k * kOverlayRef, by.overlay(Overlay, k, regions::OverlayPixels),
                           by.overlay(Overlay, k, regions::OverlayTiles)};
@@ -521,7 +531,7 @@ void record(RecordContext& c, const Member& member) {
   }
   const Address overlay_refs = (kViews + 1) * kGivenRef;
   if (pass == File) {
-    tile_sort::record(by, c.pipelines.subspan(Tiles, tile_sort::kPipelines), tile_sort::Pass::File, tiles_at(member, asked.cards), {.tiles = tiles(width) * tiles(height), .moments = overlays, .overlays = overlay_refs});
+    tile_sort::record(by, c.pipelines.subspan(Tiles, tile_sort::kPipelines), tile_sort::Pass::File, tiles_at(member, asked.cards, asked.air), {.tiles = tiles(width) * tiles(height), .moments = overlays, .overlays = overlay_refs});
     e->end();
     return;
   }
@@ -563,24 +573,27 @@ void record(RecordContext& c, const Member& member) {
 
 }  // namespace
 
-Executable lookup_executable(bool shapes, const ShutterOptions& with, U bits) {
-  const auto moves = shaders::view_moved(), finish = shaders::view_motion(), lookup = regions::shaders::shutter_given(), lookup_one = regions::shaders::shutter_given_one();
+Executable lookup_executable(bool shapes, const ShutterOptions& options, U bits, bool aired) {
+  ShutterOptions with = options;
+  if (aired) with.cards = false;
+  const auto moves = shaders::view_moved(), finish = shaders::view_motion(), lookup = aired ? regions::shaders::shutter_aired() : regions::shaders::shutter_given(), lookup_one = aired ? lookup : regions::shaders::shutter_given_one();
+  const std::string two = aired ? "shutter.aired." : "shutter.given.", one = aired ? two : "shutter.given.one.";
   Executable x;
   const Member member{shapes, bits};
-  const auto bare = regions::shaders::shutter_given_bare(), bare_one = regions::shaders::shutter_given_one_bare();
+  const auto bare = aired ? regions::shaders::shutter_aired_bare() : regions::shaders::shutter_given_bare(), bare_one = aired ? bare : regions::shaders::shutter_given_one_bare();
   x.modules = {moves, finish, lookup, lookup_one, bare, bare_one, tile_sort::module()};
   x.pipelines = {gpu::ComputePipelineDesc{lookup, "csRefs", "shutter.given.csRefs"}, gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.given.csOverlays"},
                  gpu::ComputePipelineDesc{moves, shapes ? "csMovedUnderShapes" : "csMovedUnder", "shutter.moved.under"},
                  gpu::ComputePipelineDesc{finish, "csFinishGiven", "shutter.given.csFinish"}, gpu::ComputePipelineDesc{finish, "csFinishGivenOne", "shutter.given.csFinishOne"}};
   std::ranges::copy(tile_sort::pipelines(), std::back_inserter(x.pipelines));
-  for (const auto& [module, of] : {std::pair{lookup, "shutter.given."}, {lookup_one, "shutter.given.one."}, {bare, "shutter.given.bare."}, {bare_one, "shutter.given.one.bare."}})
+  for (const auto& [module, of] : {std::pair{lookup, two}, {lookup_one, one}, {bare, two + "bare."}, {bare_one, one + "bare."}})
     for (const char* entry : std::span(tile_sort::kPictures).first(tile_sort::kBoth)) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(of) + entry});
-  for (const auto& [module, of] : {std::pair{lookup, "shutter.given."}, {lookup_one, "shutter.given.one."}})
+  for (const auto& [module, of] : {std::pair{lookup, two}, {lookup_one, one}})
     for (const char* entry : {"csOver", "csOverGlass", "csPlaces", "csPlacesGlass"}) x.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string(of) + entry});
   if (shapes) x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies()), x.pipelines.push_back(shape_pipeline()), x.pipelines.push_back(shape_copies_pipeline());
   if (bits) {
     if (x.pipelines.size() != member.codes_pipelines()) throw std::logic_error("shutter lookup: the pipelines' numbers");
-    codes_step::add_pipelines(x, bits, true);
+    codes_step::add_pipelines(x, bits, true, aired);
     x.judge = loop::judge_row_cells;
   }
   if (with.cards) {
@@ -597,8 +610,9 @@ Executable lookup_executable(bool shapes, const ShutterOptions& with, U bits) {
   x.sizes = [member](const SizeContext& c) { return sizes(c, member); };
   x.cpu = [with, member](const CpuContext& c) { upload(c, with, member); };
   x.record = [member](RecordContext& c) { record(c, member); };
-  x.fits = [shapes, cards = with.cards](const FitContext& c) {
+  x.fits = [shapes, aired, cards = with.cards](const FitContext& c) {
     const auto& f = regions::FrameContext::from(c.frame);
+    if (aired == (!f.description->scene3 || f.description->scene3->densities.empty())) return c.within(aired ? "a frame with nothing in its air" : "light or mist in the air", 1, 0);
     if (!cards && pictures_of(c.frame)) return c.within("cards read as pictures", 1, 0);
     return c.within("a draw, a surface or an extent that the shutter's lookup does not take", shutter_draws(*f.description, c.width, c.height) ? 0 : 1, 0) &&
            (shapes || c.within("surfaces that change shape", f.producers.shutter->changing.size(), 0));
@@ -615,7 +629,7 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   if (!whole || !r.kind(kWideLit)) throw std::logic_error("register_shutter_lookup: after register_shutter and register_lit");
   NodeKind k = *whole;
   k.id = kShutterLookup;
-  PortDecl moved, light, below, glass, lines;
+  PortDecl moved, light, below, glass, lines, air;
   moved.name = "motion", moved.list = true;
   light.name = "light", light.list = true;
   below.name = "under", below.list = true;
@@ -623,25 +637,27 @@ void register_shutter_lookup(Registry& r, const ShutterOptions& with) {
   PortDecl seen;
   seen.name = "seen", seen.list = true;  // the views' own surfaces with their raster, where cards are read as pictures
   lines.name = "lines", lines.list = true;
-  k.inputs = {whole->inputs.at(0), moved, light, below, whole->inputs.at(1), glass, seen, whole->inputs.at(2), lines};
+  air.name = "air", air.list = true, air.structure = Structure::Records;
+  k.inputs = {whole->inputs.at(0), moved, light, below, whole->inputs.at(1), glass, seen, whole->inputs.at(2), lines, air};
   require(r.add_kind(std::move(k), &error));
   ensure_lines_drawn_form(r);
-  // Two members, the first for the frames without a surface that changes its shape.
-  for (const bool shapes : {false, true}) {
+  ensure_air_forms(r);
+  // Two members, the first for the frames without a surface that changes its shape; and the same two for those with something in their air.
+  for (const auto& [shapes, aired] : {std::pair{false, false}, {false, true}, {true, false}, {true, true}}) {
     Implementation i;
     i.kind = kShutterLookup;
-    i.id = shapes ? "shutter.given" : "shutter.given.rigid";
+    i.id = std::string(shapes ? "shutter.given" : "shutter.given.rigid") + (aired ? ".aired" : "");
     i.group = "shutter.given";
     i.classes = {gpu::DeviceClass::VulkanCore};
     if (shapes) i.needs = {{"4x MSAA", [](const auto& f) { return (f.sampleCounts & 4) != 0; }},
                            {"4x sampled RGBA16Float", [](const auto& f) { return (f.msaa.sampledTargetRGBA16Float & 4) != 0; }},
                            {"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }}};
-    i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}, {kDrawnForm}, {coverage2d::kLayerForm}, {kLinesDrawnForm}}};
-    i.exec = lookup_executable(shapes, with);
+    i.forms = {regions::kPackagePicture, "", {surface_forms(), {kShutterForm}, {kStoredView}, {kSurfacesForm}, {regions::kOverlay, regions::kOverlayTiled}, {kGlassForm}, {kDrawnForm}, {coverage2d::kLayerForm}, {kLinesDrawnForm}, {kAirOverForm}}};
+    i.exec = lookup_executable(shapes, with, 0, aired);
     require(r.add_implementation(std::move(i), &error));
   }
   require(r.prefer(kShutterLookup, gpu::DeviceClass::VulkanCore, {"shutter.given"}, &error));
-  if (r.kind(view3d::kLines)) register_lines_tiles(r);
+  if (r.kind(view3d::kLines)) register_lines_tiles(r), register_air_over(r);
 }
 
 }  // namespace palladion::render::view3d
