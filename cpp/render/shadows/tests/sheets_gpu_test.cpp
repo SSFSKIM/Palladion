@@ -260,10 +260,13 @@ class Sheets : public ::testing::Test {
     EXPECT_LE(sum / n, mean) << name;
     EXPECT_LE(wide, broad) << name;
   }
-  // A frame in which something moves is the mean of what is seen while it does, in light: of so many sharp ones.
+  // In a frame in which something moves the card's light is averaged before it is looked at, as the solids' is. So it shows what a mesh in its
+  // place shows (`mean`, `past`); and what so many sharp frames show in the mean, but for what the look makes of the difference: half a shadow
+  // keeps more of its colour, by up to 20 codes.
   void as_many(const Shot& s, const std::string& name, double mean, double past) {
     constexpr U kMany = 48;
     const auto got = draw(s, Room::Card, true, name + "-blurred");
+    const Apart solid = apart(got, draw(s, Room::Mesh, true, name + "-mesh"));
     std::vector<double> sum(got.size());
     for (U k = 0; k < kMany; ++k) {
       const auto one = draw(s.after((k + .5) / kMany), Room::Card, true, "one");
@@ -275,9 +278,12 @@ class Sheets : public ::testing::Test {
     if (const char* keep = std::getenv("PLD_KEEP"))
       if (std::FILE* f = std::fopen((std::string(keep) + "/" + name + "-many.rgba").c_str(), "wb")) std::fwrite(want.data(), 1, want.size(), f), std::fclose(f);
     const Apart off = apart(got, want);
-    std::printf("[sheets] %s against %u sharp frames: %d codes at most, %.3f in the mean, %.3f%% of the pixels past 12\n", name.c_str(), kMany, off.most, off.mean, 100 * off.past);
-    EXPECT_LE(off.mean, mean) << name;
-    EXPECT_LE(off.past, past) << name;
+    std::printf("[sheets] %s against a mesh: %d codes at most, %.3f in the mean, %.3f%% of the pixels past 12; against %u sharp frames: %d, %.3f, %.3f%%\n", name.c_str(), solid.most, solid.mean, 100 * solid.past,
+                kMany, off.most, off.mean, 100 * off.past);
+    EXPECT_LE(solid.mean, mean) << name;
+    EXPECT_LE(solid.past, past) << name;
+    EXPECT_LE(off.mean, .9) << name;
+    EXPECT_LE(off.past, .06) << name;
   }
   void as_exact(const Shot& s, const std::string& name, double mean, double broad) { as_exact(s, name, exact(s, kHigh / 2), mean, broad); }
   std::unique_ptr<gpu::Device> dev;
