@@ -1,8 +1,8 @@
 // The brightest light of each 8 x 8 tile of a stored view (cpp/graph's forms.h, y10.v3): a word a tile, row after row, where the
 // view's store begins, before its records. Whoever looks for what is brighter than a level reads one word there in place of 64 pixels.
 //
-// A word is a float, 0 before the view's first pixel, and never below what any pixel of its tile can show, whatever overlay weighs
-// the pixel's places. Whoever writes a pixel raises it.
+// A word is a float, 0 before the view's first pixel, and what it says (lightUnder) is never below what any pixel of its tile can show,
+// whatever overlay weighs the pixel's places. Whoever writes a pixel raises it.
 //
 // Include as "palladion/tile_light.slang". It has no push block and no module state.
 #pragma once
@@ -16,16 +16,25 @@ uint lightRecords(uint2 size) {
     return (tiles.x * tiles.y + 15u) / 16u;
 }
 
+// Up to here a word doesn't tell: one of 0 says no more. Most of most pictures is under it, and what is under it writes nothing.
+static const float LIGHT_FLOOR = 0.5;
+
 // The most that light can come to on a screen, `shown` without a look and `lit` through any; and a little, for the halves that hold it.
-float brightOf(float3 shown, float3 lit) { return 1.01 * (max(max(shown.x, shown.y), shown.z) + LOOK_MOST * max(max(lit.x, lit.y), lit.z)); }
+float brightOf(float3 shown, float3 lit) { return 1.01 * (max(max(shown.x, shown.y), shown.z) + lookMost(lit)); }
 
 // Threads that run together and are of one tile write once between them.
 void raiseLight(uint* store, uint2 p, uint width, float bright) {
-    if (!(bright > 0.0)) return;
+    if (!(bright > LIGHT_FLOOR)) return;
     const uint at = lightTile(p, width);
+#ifndef LIGHT_ALONE
     const uint2 ends = WaveActiveMax(uint2(at, ~at));
     if (ends.x == ~ends.y) {
         const float most = WaveActiveMax(bright);
         if (WaveIsFirstLane()) InterlockedMax(store[at], asuint(most));
-    } else InterlockedMax(store[at], asuint(bright));
+        return;
+    }
+#endif
+    InterlockedMax(store[at], asuint(bright));
 }
+// Of a tile's word: what no pixel of it is above.
+float lightUnder(uint word) { return max(asfloat(word), LIGHT_FLOOR); }
