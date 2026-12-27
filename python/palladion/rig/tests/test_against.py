@@ -1,0 +1,230 @@
+"""A body that rests on something with a part of it (`rig.against`)."""
+
+from __future__ import annotations
+
+import math
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.light.form import flattened
+from palladion.rig.against import Against, counted, face_of, hull, least, off_by, spread, straight
+from palladion.rig.places import through
+from palladion.rig.pose import mix
+
+from .test_figure import girl, keys, place, values, watched
+
+#: A pixel of a film 1080 high, of a scene 8 high.
+PIXEL = 8 / 1080
+
+
+def wall(x: float, width=1.0, **kw):
+    return P.Rectangle(width=width, height=12, key="wall", **kw).move_to((x + width / 2, 2, 0))
+
+
+def drawn(g, *names) -> np.ndarray:
+    """All along the outlines on some chains or joints, in the scene as they are at this line."""
+    out = []
+    for name in names:
+        for part in g[name] if name in g.skeleton.chains else [m for h in g.get_family() if getattr(getattr(h, "_joint", None), "name", None) == name for m in h.submobjects]:
+            for h in part.get_family():
+                if h.node is not None and h._has_own_points() and not h._owns_members():
+                    c = np.asarray(h.get_all_points(), float)[:, :2].reshape(-1, 4, 2)
+                    t = np.linspace(0, 1, 24)[:, None]
+                    out += [(1 - t) ** 3 * a + 3 * t * (1 - t) ** 2 * b + 3 * t * t * (1 - t) * d + t ** 3 * e for a, b, d, e in c]
+    return np.concatenate(out)
+
+
+def at_shoulder(g, side="left") -> np.ndarray:
+    p, at = drawn(g, f"{side} arm", "body"), np.array(g[f"{side} shoulder"].get_center()[:2], float)
+    return p[np.linalg.norm(p - at, axis=1) < .22]
+
+
+@pytest.mark.parametrize("x", (.45, .6, .9, 1.3))
+def test_a_shoulder_lies_on_a_wall_and_not_in_it(x) -> None:
+    g, w = girl(), wall(x)
+    P.Scene().add(w, g)
+    before = {n: np.array(g[n].get_center()[:2], float) for n in ("left foot", "right foot")}
+    g.set_pose({"left shoulder": {"against": w}, "left elbow": -.4})
+    assert abs(at_shoulder(g)[:, 0].max() - x) < PIXEL and drawn(g, "left arm", "left hand")[:, 0].max() < x + 2.5 * PIXEL
+    assert all(np.allclose(g[n].get_center()[:2], p, atol=1e-3) for n, p in before.items())  # her feet stay
+    lean = g["head"].get_center()[0]
+    assert lean < 0 if x < .5 else lean > 0 or x < .9  # to it, or out of its way
+
+
+def test_the_other_side_is_its_mirror_picture() -> None:
+    out = []
+    for side, s in (("left", 1), ("right", -1)):
+        g, w = girl(), P.Rectangle(width=1, height=12).move_to((s * 1.6, 2, 0))
+        P.Scene().add(w, g)
+        g.set_pose({f"{side} shoulder": {"against": w, "pushes": .5}})
+        out.append([(s * p[0], p[1]) for p in (g[n].get_center() for n in ("hips", "chest", "head", f"{side} shoulder"))])
+    assert np.allclose(*out, atol=PIXEL)
+
+
+def test_it_goes_with_a_wall_that_turns_and_moves(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, w, s = girl(), wall(1.0), P.Scene(fps=12)
+    s.add(w, g.shift((-.4, .1, 0)))
+    g.set_pose({"left shoulder": {"against": w}})
+    on, *feet, edge, up = watched(s, g["left shoulder"], g["left foot"], g["right foot"])
+    s.play(w.animate.shift((.35, 0, 0)).rotate(-.12), run_time=1)
+    rows = values(s, tmp_path, pld_ir)
+    assert len(rows) >= 12 and all(np.allclose(place(r, f), place(rows[0], f), atol=1e-3) for r in rows for f in feet)
+    assert place(rows[-1], on)[0] > place(rows[0], on)[0] + .2
+    assert np.abs(np.diff([place(r, on) for r in rows], axis=0)).max() < .15
+
+
+def test_the_script_reads_what_the_film_shows(pld_ir, tmp_path) -> None:  # noqa: F811
+    g, w, s = girl(), wall(.9), P.Scene(fps=20)
+    s.add(w, g)
+    names = [g[n] for n in ("hips", "head", "left shoulder", "right foot")]
+    dots = watched(s, *names)
+    s.play(P.Act(g, {.5: {"left shoulder": {"against": w}}, 1: {"left shoulder": {"against": w, "pushes": .8}}}))
+    here = [n.get_center()[:2] for n in names]
+    s.wait(.4)
+    there = values(s, tmp_path, pld_ir)
+    assert min(np.abs([place(r, d) - h for d, h in zip(dots, here)]).max() for r in there[19:21]) < 5e-3
+
+
+def test_one_frame_of_it_is_the_films(pld_ir, tmp_path) -> None:  # noqa: F811
+    def film():
+        g, w, s = girl(alive=1), wall(.9), P.Scene(fps=10)
+        s.add(w, g)
+        s.play(P.Act(g, {.5: {"left shoulder": {"against": w}}, 1: {"left shoulder": {"against": None}}}), w.animate.shift((.3, 0, 0)))
+        return s
+    whole = keys(film(), tmp_path, pld_ir)
+    for k in (3, 6, 9):
+        assert keys(film(), tmp_path, pld_ir, "--frames", f"{k}:{k + 1}", at=Fraction(k, 10)) == [whole[k]]
+
+
+def test_what_overshoots_does_not_go_through(pld_ir, tmp_path) -> None:  # noqa: F811
+    """An act goes past its poses and settles, a body breathes: the part stays on the face whatever that does."""
+    g, w, s = girl(alive=2), wall(.8), P.Scene(fps=24)
+    s.add(w, g)
+    g.set_pose({"left shoulder": {"against": w}})
+    reach, = [d for d in watched(s, g["left shoulder"])]
+    s.play(P.Act(g, {.4: {"chest": -.35}, .8: {"chest": .2, "hips": {"shift": (.3, 0)}}, 1.2: g.rest.only("body")}, push=1.5))
+    s.wait(1)
+    from palladion.rig.reads import now  # what the figure itself says of how deep it is
+    from palladion.rig.skeleton import Placed
+
+    rows = values(s, tmp_path, pld_ir)
+    assert np.ptp([place(r, reach)[0] for r in rows]) < .2 and np.abs(np.diff([place(r, reach) for r in rows], axis=0)).max() < .12
+    g._settle()
+    placed = {j: Placed(*(g._places[j].node.read("translation", i) for i in (0, 1)), g._places[j].node.read("angle")) for j in g.skeleton.rest}
+    assert abs(now([g._touch(g._contacts()[0], placed)[0]], "how deep")[0]) < PIXEL
+
+
+def test_from_what_goes_away_it_comes_to_stand_by_itself() -> None:
+    at = []
+    for x in np.linspace(.6, 4, 60):
+        g, w = girl(), wall(float(x))
+        P.Scene().add(w, g)
+        g.set_pose({"left shoulder": {"against": w}})
+        at.append(float(g["hips"].get_center()[0]))
+    assert abs(at[-1]) < 1e-3 and max(at) > .5 and np.abs(np.diff(at)).max() < .25
+
+
+def test_who_pushes_goes_down_and_sets_a_foot_back() -> None:
+    g, w = girl(), wall(.9)
+    P.Scene().add(w, g)
+    g.set_pose({"left shoulder": {"against": w}})
+    calm = {n: np.array(g[n].get_center()[:2], float) for n in ("hips", "left foot", "right foot")}
+    g.set_pose({"left shoulder": {"pushes": 1}})
+    works = {n: np.array(g[n].get_center()[:2], float) for n in calm}
+    assert works["hips"][1] < calm["hips"][1] - .15 and works["right foot"][0] < calm["right foot"][0] - .5
+    assert np.allclose(works["left foot"], calm["left foot"], atol=1e-3) and abs(works["right foot"][1] - calm["right foot"][1]) < .02
+    assert abs(at_shoulder(g)[:, 0].max() - .9) < PIXEL
+
+
+@pytest.mark.parametrize("arm", ({}, {"left arm": .9}, {"left arm": -.4, "left elbow": 2.4}))
+def test_her_head_and_her_arm_keep_off_what_she_leans_on(arm) -> None:
+    g, w = girl(), wall(1.4)
+    P.Scene().add(w, g)
+    g.set_pose({"left shoulder": {"against": w, "pushes": .6}, **arm})
+    assert drawn(g, "head")[:, 0].max() < 1.4 + 2 * PIXEL
+    assert drawn(g, "left arm", "left hand")[:, 0].max() < 1.4 + 3 * PIXEL
+
+
+def test_what_a_pose_says_of_it() -> None:
+    g, w, v = girl(), wall(1), wall(3)
+    P.Scene().add(w, v, g)
+    a = g.pose({"left shoulder": {"against": w, "press": .5, "turn": .2}})
+    assert a["left shoulder", "rests"] == 1 and a["left shoulder", ("against", Against(w))] == 1 and a["left shoulder", "press"] == .5 and a["left shoulder", "turn"] == .2
+    b = a | {"left shoulder": {"against": v}}  # what it rests on is said as a whole
+    assert ("left shoulder", ("against", Against(w))) not in b and b["left shoulder", "press"] == .3 and b["left shoulder", "turn"] == .2
+    assert (a | {"left shoulder": {"pushes": .4}})["left shoulder", ("against", Against(w))] == 1
+    assert a.mirrored()["right shoulder", ("against", Against(w))] == 1
+    half = mix(g.rest, a, .5)
+    assert half["left shoulder", "rests"] == .5 and half["left shoulder", ("against", Against(w))] == 1  # half as much there, not half of the place
+    assert g.pose({"left shoulder": {"against": None}})["left shoulder", "rests"] == 0
+    g.set_pose(a)
+    assert g.get_pose()["left shoulder", ("against", Against(w))] == 1
+    g.set_pose(b)
+    assert g.get_pose()["left shoulder", ("against", Against(w))] == 0 and g.get_pose()["left shoulder", ("against", Against(v))] == 1
+
+
+def test_an_act_leaves_a_face_and_comes_back_to_it() -> None:
+    g, w = girl(), wall(1)
+    P.Scene().add(w, g)
+    lies, off = g.pose({"left shoulder": {"against": w}}), g.pose({"left shoulder": {"against": None}})
+    keys_, start, _ = through({1: lies, 2: off, 3: g.pose({"left shoulder": {"pushes": .5}})}, g.rest)
+    face = "left shoulder", ("against", Against(w))
+    assert start[face] == 1 and [k[face] for k in keys_.values()] == [1, 1, 1] and [k["left shoulder", "rests"] for k in keys_.values()] == [1, 0, 0]
+
+
+@pytest.mark.parametrize("says, error, told", (
+    ({"against": 3}, TypeError, "an object of the scene"), ({"against": "wall"}, TypeError, "an object of the scene"), ({"press": 1.4}, ValueError, "from 0 to 1"),
+    ({"pushes": -1}, ValueError, "from 0 to 1")))
+def test_what_it_does_not_take(says, error, told) -> None:
+    with pytest.raises(error, match=told):
+        girl().pose({"left shoulder": says})
+
+
+def test_a_film_without_it_has_the_nodes_it_had() -> None:
+    g = girl(alive=1)
+    s = P.Scene()
+    s.add(g)
+    s.play(P.Act(g, {.5: {"left shoulder": .5}}))
+    assert not g._faces and s.to_wire()
+
+
+# -- skins and faces ---------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("shape", ("round", "long", "box"))
+def test_a_skin_goes_as_far_as_the_outline_every_way(shape) -> None:
+    t = np.linspace(0, 2 * math.pi, 400, endpoint=False)
+    line = {"round": np.c_[np.cos(t), np.sin(t)], "long": np.c_[2 * np.cos(t), .5 * np.sin(t)],
+            "box": np.array([(x, y) for x in np.linspace(-1, 1, 40) for y in (-.6, .6)] + [(x, y) for y in np.linspace(-.6, .6, 24) for x in (-1, 1)])}[shape]
+    h = hull(line)
+    places, sharp = spread(h)
+    assert off_by(places, counted(places, h, sharp), h, sharp) < {"round": 1e-3, "long": .008, "box": .008}[shape] * np.ptp(line, axis=0).max()
+
+
+def test_the_side_of_a_thing_that_is_towards_it() -> None:
+    w = P.Rectangle(width=1, height=6).move_to((3, 0, 0))
+    left = face_of(w, (0, 0), .5, "it")
+    assert left.a[0] == left.b[0] == -.5 or abs(left.a[0] - left.b[0]) < 1e-12
+    assert left.out[0] < left.a[0]
+    line = P.Line((1, -3, 0), (1, 3, 0))
+    assert face_of(line, (0, 0), .5, "it").out[0] < 1 < face_of(line, (2, 0), .5, "it").out[0]
+    with pytest.raises(NotImplementedError, match="no side"):
+        face_of(P.Square(.2), (0, 0), .5, "it")
+
+
+def test_the_straight_pieces_of_an_outline() -> None:
+    square = np.array([(0, 0), (.5, 0), (1, 0), (1, 1), (0, 1), (0, .5), (0, 0)], float)
+    assert straight(square) == [(0, 2), (2, 3), (3, 4), (4, 6)]
+    begun = np.roll(square[:-1], 1, 0)  # in the middle of a side
+    assert len(straight(np.r_[begun, begun[:1]])) == 4
+    round_ = flattened(*(lambda n: (n.verbs, n.points))(P.Circle(1).node))[0]
+    assert all(b - a <= 2 for a, b in straight(round_))
+
+
+def test_the_least_that_does_it() -> None:
+    rows, costs, short = [[1.0, 2.0, 0.0], [0.0, 1.0, 1.0]], [1.0, 3.0, 2.0], [.3, -.2]
+    x = np.array(least(rows, costs, short))
+    a, w = np.array(rows), np.diag(1 / np.array(costs))
+    assert np.allclose(a @ x, short, atol=1e-6) and np.allclose(x, w @ a.T @ np.linalg.solve(a @ w @ a.T, short), atol=1e-6)

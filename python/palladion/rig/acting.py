@@ -23,7 +23,7 @@ from .drawings import switched
 from .figure import Rig
 from .paces import PACES, Going, Legs, Paces, blend, over
 from .gaze import GAZE
-from .places import STEP, is_place
+from .places import STEP, is_place, is_rest
 from .reads import _script, current_value, now
 from .pose import Controls, Pose, Way, _is_number, _slopes, act
 from .posed import Posable
@@ -252,7 +252,7 @@ class Act(Animation):
         for of, said in held.items():  # what a list has said stands until the next moment, whatever that says
             if (then := min((t for t in starts.values() if t > starts[of]), default=None)) is None:
                 continue
-            p, whole = out[then], lambda c: c[0] == GAZE or is_place(c[1])  # noqa: E731  (where a hand is and what the eyes are on is said as a whole)
+            p, whole = out[then], lambda c: c[0] == GAZE or is_place(c[1]) or is_rest(c[1])  # noqa: E731  (where a hand is and what the eyes are on is said as a whole)
             named = {c[0] for c in p if whole(c)}
             stays = {c: v for c, v in said.items() if c not in p and c[0] != GAZE and not (whole(c) and c[0] in named)}
             if stays:
@@ -415,7 +415,8 @@ class Act(Animation):
 
     def _new(self, c) -> bool:
         """Whether a control is of where a hand is that was at no place as the act was made: it has nowhere to come from."""
-        return is_place(c[1]) and c[1] != "reach" and not self._start.get((c[0], "reach"), 0.0)
+        return (is_place(c[1]) and c[1] != "reach" and not self._start.get((c[0], "reach"), 0.0) or
+                is_rest(c[1]) and c[1] != "rests" and not self._start.get((c[0], "rests"), 0.0))
 
     def _at_once(self, c) -> bool:
         """Whether a control is where the act has it from its first frame, wherever something else has left it."""

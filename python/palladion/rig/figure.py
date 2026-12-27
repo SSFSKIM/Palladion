@@ -30,6 +30,7 @@ from palladion.mobject.values import fold
 from palladion.timeline.stepped import Stepped
 
 from . import holding
+from .against import Rests
 from .bend import TOLERANCE, Marks, bendables, widths_cut
 from .breath import Breathes
 from .chain import Chain
@@ -45,7 +46,7 @@ from .loose import Stage, bone
 from .paces import Legs
 from .parts import AT, Bent, Carried, Limb, all_along, bend, bent_by, dots, edge_of, half_stroke, map_of, outline_of, outlines, part_called
 from .passing import Joined, Mixture
-from .places import is_place
+from .places import is_place, is_rest
 from .points import Joint, Mark
 from .pose import Controls, Pose
 from .posed import Posed
@@ -72,7 +73,7 @@ HINGES, NEAR = ("elbow", "knee"), .3
 HANGS, PRESSED = .45, 2.5
 
 
-class Rig(DrawnHands, Breathes, Stages, Sees):
+class Rig(DrawnHands, Breathes, Stages, Sees, Rests):
     """A figure with joints. `joints`: a place for each name, in the picture. `chains`: each a name and the joints along it, every
     joint hanging from the one before: `{"arm": "chest shoulder elbow hand"}`. `sides`: the chains there are two of; the figure
     faces us, a joint typed at positive x is its left one, and the right one is its mirror picture. `profile="right"`: it is
@@ -104,6 +105,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
         self.skeleton = Skeleton(joints, chains, sides, profile=profile)
         self._begin(Controls(self.skeleton))
         self._begin_stances()
+        self._begin_rests()
         #: A tenth of a pixel of a 4K frame that the figure fills.
         self._tolerance = min(TOLERANCE, max(np.ptp(list(self.skeleton.rest.values()), axis=0).max(), 1e-3) / 21600)
         self._columns: dict = {}  # a way of bending, and the values that its parts bend by: (a chain or marks, which of them)
@@ -153,7 +155,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
 
     # -- what it is made of --------------------------------------------------------------
     _TYPE = "Rig"
-    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_aims", "_on_held", "_kept_as", "_copied_from")
+    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath", "_lands", "_aims", "_on_held", "_kept_as", "_copied_from", "_faces")
 
     def _copied(self) -> None:
         super()._copied()
@@ -450,7 +452,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
 
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
-        part = self._itself._sets.get(control[0]) if control[0] == GAZE or isinstance(control[1], tuple) and not is_place(control[1]) else None
+        part = self._itself._sets.get(control[0]) if control[0] == GAZE or isinstance(control[1], tuple) and not (is_place(control[1]) or is_rest(control[1])) else None
         return part, None if part is None else (part._calls(control[0]), control[1])
 
     def _has(self, control) -> bool:
@@ -1092,7 +1094,7 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
     def _moves(self) -> Moves:
         """All that is said of the figure: its pose, a walk's numbers on it, and what its hands and feet reach for."""
         read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
-        s, posed = self.skeleton, {c: read(v) for c, v in self._said.items() if c[0] in self.skeleton.rest}
+        s, posed = self.skeleton, {c: read(v) for c, v in self._said.items() if c[0] in self.skeleton.rest and not is_rest(c[1])}
         pose, own, row = Moves.said(posed), Moves(), None
         told = self._directed()
         if self._steps or (self.alive or told) and self._stands_alive():
@@ -1106,7 +1108,13 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
                 own = own + filled(s, full, back=limbs.back, arms=limbs.arm_chains)
         if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
             own = own + answer(self.skeleton, (pose + own).turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
-        out = pose + own
+        rested = self._rested(posed, own, row)
+        return self._all_of(posed, pose + own, own, row) if rested is posed else self._all_of(rested, Moves.said(rested) + own, own, row)
+
+    def _all_of(self, posed: Mapping, out: Moves, own: Moves, row: Mapping | None, limbs: Iterable[str] | None = None) -> Moves:
+        """What is said of its joints, `posed` by its poses and `out` with what it does by `own`, and what its hands and feet reach for. `limbs`: only those of these, to see how it would stand."""
+        read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
+        s = self.skeleton
         held, down = self._standing(posed, own, row)
         if down is not None:
             x, y = out.shift.get(s.root, (0.0, 0.0))
@@ -1122,14 +1130,16 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
             held[end] = mine if (before := held.get(end)) is None else _both(before, mine)
 
         for end in [c[0] for c in self._said if c[1] == "reach" and c[0] not in self._marks]:
-            hold(end, *self._placing(end))
+            if limbs is None or self._goes_free(end, flat, limbs):
+                hold(end, *self._placing(end))
         for end, (much, _) in self._hands.items():
-            if end in self._marks:
+            if end in self._marks or limbs is not None and not self._goes_free(end, flat, limbs):
                 continue
             to = s.rest[end]
             for there, share in self._goals(end):  # each over those before it
                 to = tuple(a + (b - a) * share for a, b in zip(to, there))
             hold(end, to, read(much))
+        self._reached_for = held
         shift = dict(out.shift)
         if self._trunk is not None:  # a knot on the belt goes with the body's near side
             for j, by in self._trunk.riding(s.shifts(out)).items():
@@ -1168,12 +1178,15 @@ class Rig(DrawnHands, Breathes, Stages, Sees):
             if self._declared:
                 alone[ankle] = alone[ankle]._replace(y=self._longer(leg, mine, alone[ankle].y))
             to = tuple(w + (1 - held) * (a - r) for w, a, r in zip(walk.to, alone[ankle][:2], s.rest[ankle]))
+            stood = to
+            if (back := self._set_back.get(ankle)) is not None:  # to push
+                to = tuple(v + (1 - held) * by for v, by in zip(to, back))
             l1, l2 = (math.hypot(*s.bone(j)) * leg_own.get((j, "stretch"), 1.0) for j in (knee, ankle))
             feet.append((leg, alone, walk, to, l1, l2))
             if moved:  # no higher than the leg reaches, slowly stopping as it comes to be straight
-                room = lambda h: to[1] + _far(l1 + l2, 0.0, less=h.x - to[0]) - h.y  # noqa: E731, B023
-                was = room(drawn[hip])
-                less, slack = room(now[hip]) - down - was, X.maximum(was, 1e-5 * (l1 + l2))
+                room = lambda h, to: to[1] + _far(l1 + l2, 0.0, less=h.x - to[0]) - h.y  # noqa: E731, B023
+                was = room(drawn[hip], stood)
+                less, slack = room(now[hip], to) - down - was, X.maximum(was, 1e-5 * (l1 + l2))
                 by = X.where(less < 0, less + slack * (1 - X.exp(X.minimum(less, 0.0) / slack)), 0.0)
                 if self._declared and (t := self._said.get((ankle, "reach"))) is not None:  # one that is put elsewhere doesn't stand here
                     by = (1.0 - t.node.read("value", 0)) * by
