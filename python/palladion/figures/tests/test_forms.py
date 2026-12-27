@@ -144,6 +144,16 @@ def test_an_open_coat_ends_beside_what_it_leaves_free():
         assert not forms.opened(f := form(), V, F, S, named).any() and f.wall[~legs].all()
 
 
+def test_an_arm_is_taken_out_of_what_a_skirt_meets():
+    arm = turned([(.3, z, .04) for z in np.linspace(.7, 1.3, 10)])
+    V, F, whose = one(*((SKIN, b) for b in body()), (SKIRT, skirt()), (SKIN, arm))
+    form = forms.skirted(levels(V, F), 1.4)
+    at = lambda *p: form.body[tuple(form.cells.of(np.array(p)))]  # noqa: E731
+    assert at(.31, 0, 1.2)
+    forms.without(form, V, np.arange(len(V)) >= len(V) - len(arm[0]))
+    assert not at(.31, 0, 1.2) and at(0, 0, 1.2) and at(.09, 0, .6)
+
+
 def wearer(*more, names=lambda w: w, without=None, **cloth):
     """A figure whose one skin is a body and what is given."""
     V, F, whose = one(*((SKIN, b) for b in body()), *more)

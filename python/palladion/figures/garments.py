@@ -29,6 +29,8 @@ ROPE, HIGH, SHEET = .18, .025, .003
 STEEP = 1.0
 #: How much deeper than what a garment meets the figure's own skin lies under it.
 UNDER_IT = .005
+#: How near a skirt a hand hangs that swings into it with every step.
+AGAINST = .06
 #: How far off it a thing that hangs over a garment may lie to go with it.
 OVER = .06
 #: How wide a leg is, half through, by the way from the hip (0) over the knee (1) to the ankle (2), for one who is 1.65 m tall; and the hips, across and through.
@@ -938,13 +940,13 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
             own.append((Q, T, _shares_of(Mesh("", *got), names)))
         return meets
 
-    # A hand that hangs against a skirt swings into it with every step, and would gather it up: the skirt hangs as if that arm were not there.
+    # A hand that hangs beside a skirt swings into it with every step, and would gather it up: the skirt hangs as if that arm were not there.
     against, state, lies = set(), plain.state(), Onto(Q, T, .006)
     for hand in sorted(hands) if skirt else ():
         near = [_led_by(K.meshes[n], B, {hand}) > .5 for n in (mesh, *meshes)]
         near = np.concatenate([record._moved(K.meshes[n].own[0] if K.meshes[n].own else None, K.points(n, state, "cage")[0])[on] for n, on in zip((mesh, *meshes), near, strict=True) if on.any()] or [P[:0]])
         on, share = lies(near)
-        if (np.linalg.norm((share[..., None] * Q[T[on]]).sum(1) - near, axis=1) < THICK).any():
+        if (np.linalg.norm((share[..., None] * Q[T[on]]).sum(1) - near, axis=1) < AGAINST).any():
             against.add(hand)
     if against:
         against |= {card.side(card.body["forearm"], side) for side in ("left", "right") if isinstance(card.body.get("forearm"), str) and card.side(card.body["hand"], side) in against}
