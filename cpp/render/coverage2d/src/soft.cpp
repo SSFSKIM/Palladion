@@ -935,9 +935,9 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const auto back = inverse(m);
   if (!back) return nothing();
   if (!std::ranges::all_of(m, [](double v) { return std::isfinite(v); })) return nothing();
-  if (!net) {  // seen from its edge: a line that covers less than a pixel shows, and whose pixels lie too far away from one another in it
+  if (!net) {  // seen from its edge: a line that covers less of a pixel than a code shows
     const Box all = ir::soft_box(*box, soft.sigma, soft.growth);
-    constexpr double kThin = 0x1p-12;
+    constexpr double kThin = 0x1p-8;
     if (widths(m[0], m[1], m[2], m[3])[1] * std::hypot(all[2] - all[0], all[3] - all[1]) < kThin) return everywhere();
   }
 
