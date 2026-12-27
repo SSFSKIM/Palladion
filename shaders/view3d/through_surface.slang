@@ -38,6 +38,7 @@ Arriving throughArriving<let Longer : bool>(int2 p, Surface s, MaterialPoint at,
     const TrianglesOf whose = {};
     if ((lit->kinds & kFrontLit << glass) != 0u && frontSurface(frontOf(lit)->surfaces[glass], lit->camera, whose, p, chunk.draw, s.samples, at.position, found))
         lit = litOfFront(lit, glass), s = found;
+    else s.lit = false;  // its index is the list's, and not a surface's of the view: nothing that is kept there is its own
     return arrivingAt<Longer>(lit, p, s, at, spot, uses, named, to, lamps, varied, fits);
 }
 #endif
