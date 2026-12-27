@@ -1,6 +1,6 @@
 # Who is in a group, and who is on the screen
 
-> **Parent:** [the SDK's core](2026-12-23-c3-core-design.md), step 6; after [the change of shape](2026-12-24-c3-change-of-shape.md). Status: built on `c3/core-members` (2026-12-26), all five steps; read independently 2026-12-24. "Before" was tried at 249dc18d9.
+> **Parent:** [the SDK's core](2026-12-23-c3-core-design.md), step 6; after [the change of shape](2026-12-24-c3-change-of-shape.md). Status: built on `c3/core-members` (2026-12-27, for the 54th landing), all five steps; read independently 2026-12-24. "Before" was tried at 249dc18d9.
 
 ## In short
 
@@ -72,7 +72,7 @@ A table in `presence.py` says when each node comes and goes, made once the timel
   - What is said of a member by itself goes to no other: after `a.always.next_to(x)`, `R(a, b)`, `b` stands where it was put.
   - *As built* (`timeline/led.py`): the new one goes along, by the nodes of `attach_to`, with a node that draws nothing and stands as the follow alone has the old one. A line reads its place until something moves what the group follows, and is refused after that.
   - *Refused by name:* the old one follows something by itself too, or the new one does in part; the group turns or is sized by a value and a play then moves it (in a layer that works); what follows something itself, brought into a layer that is moved later.
-- **`cup.attach_to(hand)`** is a relation with a beginning and an end (`detach()`, which leaves the cup as it is then). It goes along with the hand's place, turn, size, lean and depth; what is done to the cup meanwhile is done in the hand. Neither touches the order or a group. An action that reaches the hand and the cup reaches the cup only through the hand, also where the hand follows by a value something that the action moves; one that turns or sizes such a pair takes the cup two ways, and is refused; and one that puts each in a place of its own (`arrange`, `Swap`) is refused.
+- **`cup.attach_to(hand)`** is a relation with a beginning and an end (`detach()`, which leaves the cup as it is then). It goes along with the hand's place, turn, size, lean and depth; what is done to the cup meanwhile is done in the hand. Neither touches the order or a group. Whose move an action is, is known by whom it names (below).
 
 ### `attach_to`, as it is built
 
@@ -80,17 +80,21 @@ Above what draws the cup stand two nodes of the build's own for each time that i
 
 - **A group** goes by the first in it that draws, for its moves; for a change of its shape, by the whole of it.
 - **When the hand changes its shape** (`Transform`, `become`, a replacement, alone or in a group, staggered or at once), the cup goes as far as the middle of the hand goes, as fast as the hand does, and not along with a turn or a size that is only in the new outline. So a replaced hand holds the cup as the old one did, and a `Transform` and a `ReplacementTransform` of one hand look alike. *Reason:* two outlines tell no turn, and any that were guessed would be wrong for a hand that opens.
-- **One change of both** takes each to its own target, and in that play the cup does not go along; from the end of it on it does.
+- **Whose move it is, is known by who is named; nothing is compared.** The hand counts as named where it, what holds it (a group, a layer) or what that goes along with is.
+  - An action that names the hand and the cup moves the cup only by the hand, whatever its rate or amount. So in `VGroup(hand, cup).animate(lag_ratio=1)` the cup goes when the hand goes, and not after it.
+  - One that names the cup, and reaches the hand only through a value the hand follows, is refused by name, whatever it does, with the way out: "Move `dot` alone, or name `label` in the group too". *Reason:* the cup would be moved twice, and to tell from the numbers whether the two moves are one was right for some and silently wrong for others.
+  - One that puts each in a place of its own is refused: `arrange`, `Swap`, an author's own loop in which each member has its own edit.
+- **When the cup itself changes** (its shape, or a replacement) in time that it shares with a change of its hand, it goes its own way, from where its own change begins until the later of the two is over; from then on it goes along with whoever is the hand. In a staggered group too. Two changes that only touch at one frame, as in a `Succession`, share no time.
+- **What was replaced** goes along with nothing once its replacement is over. **What `layer.remove(x)` took out** goes along with the layer no more, also when it comes on again.
 - **Written before the first play** it holds from the film's start, with what a group holds then; the hand has to stand where it will by then.
 - **Lines of one frame** are in turn, and each finds what the ones before it left, also where what is followed has been replaced (`mapped._Before`). Left: three or more changes on one frame with plays of no length among them can stand wrong (the seeds are in the tech-debt list of the wave).
 - **Refused by name:** something that follows something else or that an updater places (have a layer of it go along); an item of a layout; a part of what it would go along with; two that go along with one another, at different times too; one held in the frame beside one that isn't; the camera's frame (`fix_in_frame` is that); a hand that a function bends for good, which has no place to go by; one thing in the place of the cup and of more that doesn't go along. In a scene stepped in Python, a read of what goes along.
 - **A copy** goes along with nothing. What joins an attached group at a line stays, and what leaves it goes on along.
 - **Attached to a group each of whose members is changed by an animation of its own** goes the way of the first's change. *Reason:* the group moves by its first as well.
-- **Where one edit moves both the hand and the cup**, the hand's move is left out for the cup only where the two are the same over the whole of it; where that can't be told and one depends on the other, it is refused by name.
 
 ## Where it lives
 
-`timeline/members.py` holds the one question: the members the author gave (`regroup.py` keeps them for each line) and the replacements in order. The lens, the script (`facts.py`) and Python's `g[0]` ask it. What takes a part's place in a layer is held by a seat (`seats.py`), what reads a box goes over in `followers.py`, and the table is `presence.py`'s.
+`timeline/members.py` holds the one question: the members the author gave (`regroup.py` keeps them for each line) and the replacements in order. Several names are asked for together (`Members.name`), so that what stands for two of them at once is found, and one that stands for a part of them only is refused. What a place depends on, to the end, is one walk too (`led.goes_by`). The lens, the script (`facts.py`) and Python's `g[0]` ask it. What takes a part's place in a layer is held by a seat (`seats.py`), what reads a box goes over in `followers.py`, and the table is `presence.py`'s.
 
 ## In what order it was built
 
