@@ -520,6 +520,18 @@ def test_a_tool_springs_back_from_what_it_hit_and_a_fist_stays(tool, file):
     assert .02 < rises < .10 if tool else abs(rises) < .005, high
 
 
+def test_a_hammer_that_springs_back_stays_level(file, pld_ir, tmp_path):  # noqa: F811
+    """Its head goes up from the nail a little farther than the hand with the handle, which doesn't sink."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    hammer = P.Group(P.Cylinder(radius=.008, height=.16, direction=(1, 0, 0)), P.Box(.03, .03, .06, key="hammer").shift((.08, 0, 0))).move_to((-.2, -.38, 1.1))
+    s.add(girl, hammer)
+    s.play(P.Act(girl, {.8: {R: {"at": hammer, "holds": hammer}}, 2.0: {R: {"at": (-.15, -.42, 1.2), "with": tuple(hammer[1].get_center() + (0, 0, .03)), "aims": "down", "hits": 1}}, 3.4: {"head": {"nod": .1}}}))
+    rows = values(s, tmp_path, pld_ir)
+    k, hand = round(2.0 * FPS), spots(rows, girl, R)
+    looks = _turns(_frames(rows, "hammer"))[:, :, 2]
+    assert looks[k, 2] < -.99 and (looks[k + 8:k + 30, 2] < -.95).all() and (hand[k + 6:k + 30, 2] > hand[k, 2] - .002).all(), (looks[k:k + 30, 2], hand[k:k + 30, 2] - hand[k, 2])
+
+
 def test_a_hand_that_is_told_again_to_have_hold_of_a_thing_stays_on_it(file, pld_ir, tmp_path):  # noqa: F811
     s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
     block = P.Box(.14, .14, .07).move_to((.12, -.38, 1.0))
@@ -544,3 +556,40 @@ def test_a_second_hand_that_joins_in_the_same_act_bears_the_thing_too(file, monk
     seen.clear()
     s.play(P.Act(girl, {.6: {R: {"at": (-.1, -.38, 1.0), "holds": None}, L: None}, 1.6: {L: {"at": cup, "hold": 1}}}))
     assert seen[-1][0]
+
+
+def test_a_second_hand_goes_along_to_the_mouth_with_its_arm_out_of_the_body(file, pld_ir, tmp_path):  # noqa: F811
+    """Its elbow is told anew wherever the other hand brings what both have: neither at the belly nor at the mouth nor between does the arm go through the trunk."""
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    cup = P.Cylinder(radius=.035, height=.09).move_to((-.1, -.38, 1.0))
+    s.add(girl, cup)
+    act = P.Act(girl, {.6: {R: {"at": cup, "holds": cup}}, 1.4: {L: {"at": cup, "hold": 1}}, 2.4: {R: {"at": "mouth", "with": (-.1, -.345, 1.045), "aims": {"up": 1, "back": .5}}}, 3.4: {R: {"at": (-.05, -.35, 1.0)}}})
+    said = []
+    was = stage.Figure._elbow_goes
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(stage.Figure, "_elbow_goes", lambda self, hand, shape, S, wrist, turn, t: said.append((hand, t, self._arm_there(hand, shape, S, wrist + turn @ (.65 * stage.grasp._long(shape), 0, 0)), wrist, was(self, hand, shape, S, wrist, turn, t))) or said[-1][-1])
+        s.play(act)
+    left = {t: rest for hand, t, *rest in said if hand == L}
+    assert {2.4, 3.4} <= {round(t, 3) for t in left}
+    for t, ((shoulder, out, long, balls, *_), wrist, says) in left.items():
+        way = np.array([says[f"left elbow", k] for k in "xyz"]) * (1, -1, 1)
+        d, far = (wrist - shoulder) / np.linalg.norm(wrist - shoulder), min(np.linalg.norm(wrist - shoulder), .999 * sum(long))
+        way = way if way.any() else out
+        way = way - way @ d * d
+        lean = np.arccos((long[0] ** 2 + far ** 2 - long[1] ** 2) / (2 * long[0] * far))
+        elbow = shoulder + long[0] * (d * np.cos(lean) + way / np.linalg.norm(way) * np.sin(lean))
+        assert all(np.linalg.norm(elbow - p) > .9 * r for *p, r in balls), (t, elbow)
+
+
+def test_a_thing_is_taken_for_where_it_goes_until_another_has_it(file, monkeypatch):
+    """What the giver's hand does later, at its neck, counts nothing of how it takes what it gives."""
+    seen = []
+    monkeypatch.setattr(stage, "_kept", lambda what, by, make, texts=(): make())
+    was = stage.Figure._used
+    monkeypatch.setattr(stage.Figure, "_used", lambda self, hand, thing, shape, t, until, *a, **k: seen.append((hand, t, until)) or was(self, hand, thing, shape, t, until, *a, **k))
+    s, boy, girl = P.Scene(), P.Figure(file, alive=0, key="boy").rotate(.7, axis=P.OUT).shift((-.4, 0, 0)), P.Figure(file, alive=0, key="girl").rotate(-.7, axis=P.OUT).shift((.4, 0, 0))
+    cup = P.Cylinder(radius=.035, height=.09).move_to((-.2, -.4, 1.0))
+    s.add(boy, girl, cup)
+    s.play(P.Act(girl, {2.2: {R: {"at": cup, "holds": cup}}}), P.Act(boy, {.8: {R: {"at": cup, "holds": cup}}, 1.6: {R: {"gives": girl}}, 3.2: {R: {"at": "forehead"}}}))
+    gave = [until for hand, t, until in seen if t == .8]
+    assert gave and 2.0 < min(gave) < 3.0, seen

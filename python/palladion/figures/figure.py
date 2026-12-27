@@ -110,11 +110,15 @@ STRAINS = .94, .99
 STRIKES = .30
 #: Where a hand is drawn back to before it hits, by its arm's length and from its shoulder: out to its side, to the front, and against the blow; how long before the blow it is there at most; and
 #: how far back a pose before has it for none to be put in.
-DRAWN_BACK, DRAWN_FOR, IS_BACK = (.55, .52, .46), .32, .12
+DRAWN_BACK, DRAWN_FOR, IS_BACK = (.66, .46, .46), .32, .12
+#: As it is drawn back it goes out to its side first, for a blow harder than this, if there is as much time, so much of its way up with it, and as long before it is there of all that time.
+OUT_FIRST = .6, .3, .35, .45
+#: How far behind the neck a place of the head is that a hand comes to past the shoulder, and how long before it is there; and where that is, by the arm's length from the shoulder: out, back and up.
+AT_NAPE, PAST_IT = (.02, .34), (.34, -.30, .12)
 #: How far a tool springs back from what it hit, by the arm's length, and in how many seconds.
 SPRINGS = .11, .17
 #: What the rest of the body gives to a blow, back as the hand is drawn back and on as it hits: how far the chest nods, and turns with that shoulder; how far that is raised; and how long before the blow and after it.
-THROWS, THROWN = {("chest", "nod"): (.08, -.15), ("chest", "turn"): (.15, -.10), ("shoulder", "up"): (.45, -.05)}, (.70, .24, .50)
+THROWS, THROWN = {("chest", "nod"): (.08, -.15), ("chest", "turn"): (.15, -.10), ("shoulder", "up"): (.2, -.05)}, (.70, .24, .50)
 #: How much further the small jumps of resting eyes go for each radian that half of what is looked at is wide.
 ROAMS = 50.0
 
@@ -1786,6 +1790,7 @@ class Figure:
         `laden`: whether a hand holds something at a second; then it sets out no sooner than is usual, for another may be about to take that from it.
         `gives`: the seconds from which another has what a hand had, by hand; it goes away then and not before, quickly if need be."""
         keys = self._raised_for(keys, start, place or self._place_now, there or self._to_scene, laden)
+        keys = self._past_shoulder(keys, start, place or self._place_now, there or self._to_scene)
         hits = {(c[0], t): float(v) for t, p in keys.items() for c, v in p.items() if c[1] == ("hits",)}
         if hits:
             keys = {t: Pose({c: v for c, v in p._says.items() if c[1] != ("hits",)}, p.of) for t, p in keys.items()}
@@ -1837,11 +1842,12 @@ class Figure:
                 way = numpy.array([0.0, 0.0, -1.0] if p[2] < shoulder[2] - .3 * long else [0.0, -1.0, 0.0])
             way, (aside, front, back) = way / numpy.linalg.norm(way), DRAWN_BACK
             to = shoulder + long * (numpy.array([aside * x, -front, 0.0]) - back * way)
-            to[0] += .35 * (p[0] - to[0])
+            to[0] += .25 * (p[0] - to[0])
             to = p + min(hard, 1.0) * (to - p)
             after = min((u for u in keys if u > t and any(c[0] == hand and (c[1] == ("off",) or isinstance(c[1], tuple) and c[1][0] in ("on", "holds")) for c in keys[u])), default=math.inf)
             if laden is not None and laden(hand, t) and after - t > SPRINGS[1] + .1:
                 off = Goal(tuple(float(v) for v in there(p - SPRINGS[0] * long * min(hard, 1.0) * way, t)), hand)
+                off.springs = True
                 out[t + SPRINGS[1]] = Pose({**(out[t + SPRINGS[1]]._says if t + SPRINGS[1] in out else {}), (hand, ("on", off)): 1.0}, keys[t].of)
             was = is_at(hand, before[-1] if before else None)
             gap = t - (before[-1] if before else 0.0)
@@ -1850,7 +1856,42 @@ class Figure:
             goal = Goal(tuple(float(v) for v in there(to, t)), hand)
             at = t - min(DRAWN_FOR * (.5 + .5 * min(hard, 1.0)), .42 * gap)
             out[at] = Pose({**(out[at]._says if at in out else {}), (hand, ("on", goal)): 1.0}, keys[t].of)
+            since = (before[-1] if before else 0.0) + (SPRINGS[1] if (hand, before[-1] if before else None) in hits else 0.0)
+            if hard > OUT_FIRST[0] and at - since > OUT_FIRST[1] and not any(since < u < at for u in out if any(c[0] == hand for c in out[u])):  # out to its side first, and up there: not past the face
+                over = p + OUT_FIRST[2] * (to - p)
+                over[0] = to[0]
+                on = at - OUT_FIRST[3] * (at - since)
+                out[on] = Pose({**(out[on]._says if on in out else {}), (hand, ("on", Goal(tuple(float(v) for v in there(over, t)), hand))): 1.0}, keys[t].of)
         return dict(sorted(out.items()))
+
+    def _past_shoulder(self, keys, start, place, there) -> dict:
+        """The poses with one more before each in which a hand comes to the back of the head or the neck, or goes from there: it goes past the shoulder, out to its side and in front of it, and not up behind the back."""
+        behind = {n for n, (bone, *p) in self.card.places.items() if self._turns_with_head(bone) and p[1] > AT_NAPE[0]}
+        if not behind or "arm" not in self.card.body:
+            return keys
+        out = dict(keys)
+        for hand in self._controls.hands:
+            says = lambda p: next((c[1][1] for c, v in p.items() if c[0] == hand and isinstance(c[1], tuple) and c[1][0] == "on" and v > .5), None)  # noqa: B023, E731
+            at, was, last = 0.0, (g := says(start)) is not None and g.at in behind, 0.0
+            for t in sorted(keys):
+                goal = says(keys[t])
+                off = goal is None and any(c == (hand, ("off",)) for c in keys[t])
+                if goal is None and not off:
+                    continue
+                now_ = goal is not None and isinstance(goal.at, str) and goal.at in behind
+                if now_ != was and (gap := t - last) > 2 * AT_NAPE[1]:
+                    side = hand.split(" ")[0]
+                    shoulder, wrist = (self.rig.bones[self.card.side(self.card.body[k], side)]["rest"][:3, 3] for k in ("arm", "hand"))
+                    long, x = float(numpy.linalg.norm(wrist - shoulder)), 1.0 if side == "left" else -1.0
+                    at = t - min(AT_NAPE[1], .4 * gap)
+                    over = Goal(tuple(float(v) for v in there(shoulder + long * numpy.array(PAST_IT) * (x, 1, 1), at)), hand)
+                    out[at] = Pose({**(out[at]._says if at in out else {}), (hand, ("on", over)): 1.0}, keys[t].of)
+                was, last = now_, t
+        return dict(sorted(out.items()))
+
+    def _turns_with_head(self, bone: str) -> bool:
+        """Whether a bone is one that turns with the head."""
+        return bone in {b for b, *_ in self.card.body.get("head", ())}
 
     def _has_joint(self, name: str) -> bool:
         """Whether a pose may turn a part of the body by this name."""

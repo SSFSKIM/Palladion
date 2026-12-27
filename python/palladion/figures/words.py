@@ -128,6 +128,7 @@ class Goal:
     being on wherever that goes, or what gives a point for seconds. `on`: the limb that is put there, if it isn't looked at."""
 
     passes = False  # whether a hand only comes by it, on its way round a thing
+    springs = False  # whether it is where a tool springs back to from what it hit
     lay = None  # of a place on a thing in a hand, how that lay when it was said (`rig.holding.lay`)
     wide = 0.0  # of something looked at, how far from its middle the eyes wander on it, in the scene's units
 

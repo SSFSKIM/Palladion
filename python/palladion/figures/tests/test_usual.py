@@ -162,7 +162,7 @@ def test_an_elbow_that_went_out_by_itself_comes_home_and_one_that_was_told_stays
         s, girl = P.Scene(), P.Figure(file, alive=0)
         ball = P.Sphere(radius=.03).move_to((.25, -.3, 1.25))
         s.add(girl, ball)
-        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.35, -.15, 1.35), "holds": None}}}))
+        s.play(P.Act(girl, {.8: {R: {"at": ball, "holds": ball}, **({"right elbow": "out"} if told else {})}, 1.6: {R: {"at": (.25, -.25, 1.35), "holds": None}}}))
         went = girl._starts([])
         s.play(P.Act(girl, {.8: {R: {"at": (-.2, -.4, 1.2)}}}))
         now = girl._starts([])
@@ -308,3 +308,24 @@ def test_a_hand_is_drawn_back_beside_its_shoulder_for_a_blow(file):
     assert set(F._raised_for({t: F._controls.pose(p) for t, p in own.items()}, {}, F._place_now, F._to_scene)) == set(own)
     clap = {1.0: {h: {"at": (0, -.35, 1.2), "hits": 1} for h in (R, "left hand")}}
     assert set(F._raised_for({t: F._controls.pose(p) for t, p in clap.items()}, {}, F._place_now, F._to_scene)) == set(clap)
+
+
+def test_a_hand_goes_to_the_back_of_the_neck_past_its_shoulder(file):
+    """And back from there: out to its side and before it, never up behind the back."""
+    F = P.Figure(file, alive=0).plain
+    name, chest = F.hand("right").bone, F.rig.bones[F.card.body["chest"]]["rest"][:3, 3]
+    act = F.act({1.0: {R: {"at": "nape", "with": "fingers"}}, 2.4: {R: {"at": "right side"}}}, alive=0)
+    at = act.state(np.linspace(0, 2.6, 80)).matrix(name)[:, :3, 3]
+    low = at[:, 2] < chest[2] + .05
+    assert low.any() and (~low).any() and at[low, 1].max() < .10, at[low, 1].max()
+    assert act.state(np.array([1.2])).matrix(name)[0, 2, 3] > chest[2] + .1
+    assert at[:, 0].min() < at[0, 0] - .02
+
+
+def test_a_hand_is_drawn_back_from_a_blow_out_to_its_side_first(file):
+    """So that what it has doesn't pass before the face on its way up."""
+    F = P.Figure(file, alive=0).plain
+    down = {R: {"at": (-.02, -.35, 1.0), "hits": 1}}
+    at = F.act({1.0: down, 2.2: down}, alive=0).state(np.linspace(1.2, 1.85, 40)).matrix(F.hand("right").bone)[:, :3, 3]
+    out, up = ((at[:, i] - at[0, i]) / (at[-1, i] - at[0, i]) for i in (0, 2))
+    assert out[up > .5][0] > .75, (out, up)
