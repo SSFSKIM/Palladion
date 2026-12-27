@@ -30,6 +30,7 @@ class Film:
     def __init__(self, seed: int):
         self.r, self.scene, self.made, self.at = random.Random(seed), P.Scene(fps=10), {}, {}
         self.along, self.pictures, self.frame, self.said, self.new = {}, [], 0, [], 0
+        self.out = None  # what left the layer, and is seen no more
         self.group: dict = {}  # of what goes along with a group: all that is in it
         self.by_ones = False  # whether the change at hand has an animation for each
         for x in "hkcd":
@@ -273,17 +274,36 @@ class Film:
         self.made[self.names[x]].detach()
         self.along.pop(self.names[x], None)
 
-    def joins(self, shape) -> None:
-        """One more in the layer or the group."""
+    def joins(self, shape, *moves) -> None:
+        """One more in the layer or the group, which `moves`, each in a play of its own, have moved before anything was seen of it."""
         self.new += 1
         self.shape(new := f"n{self.new}", shape)
-        self.made["L"].add(self.made[new])
         self.names["p"] = new
+        for what, args in moves:
+            _, _, to = self.map("p", what, args)
+            self.scene.play(self.edit(self.made[new].animate, what, args), run_time=.2)
+            self.frame += 2
+            self.at[new] = self.at[new] @ to(1.)
+        self.made["L"].add(self.made[new])
         self.parts.append("p")
 
     def leaves(self) -> None:
-        self.made["L"].remove(self.made[self.names.pop("p")])
+        self.out = self.names.pop("p")
+        self.made["L"].remove(self.made[self.out])
         self.parts.remove("p")
+
+    def back(self, shape) -> None:
+        """What left the layer is there again, or (`shape`) another in its place."""
+        now, self.out = self.out, None
+        if shape is not None:
+            self.new += 1
+            self.shape(new := f"n{self.new}", shape)
+            self.scene.play(P.ReplacementTransform(self.made[now], self.made[new]), run_time=.2)
+            now = new
+        else:
+            self.scene.play(P.FadeIn(self.made[now]), run_time=.2)
+        self.frame += 2
+        self.names["o"] = now
 
     def do(self, how: str, *args, **kwargs) -> None:
         self.said.append((how, args, kwargs))
@@ -291,8 +311,8 @@ class Film:
 
     def step(self, how=None) -> None:
         r = self.r
-        how = how or r.choice(["move"] * 5 + ["change"] * 3 + ["two", "attach", "attach", "attach", "detach", "wait", "part", "beside", "beside"])
-        whole = r.choice(["h", "h", "c", "c", "d", "L", "k", "hc", "Lc"])
+        how = how or r.choice(["move"] * 5 + ["change"] * 3 + ["two", "attach", "attach", "attach", "detach", "wait", "part", "part", "beside", "beside"])
+        whole = r.choice(["h", "h", "c", "c", "d", "L", "k", "hc", "Lc", *(["o", "o"] if "o" in self.names else ())])
         if how == "wait":
             self.do("wait")
         elif how == "move":
@@ -309,6 +329,7 @@ class Film:
             self.do("change", whole, how, [self.some() for _ in whole], late, lasts, *beside,
                     by_ones=len(whole) > 1 and r.random() < .4 and lasts > 0)  # (two of no length differ yet)
         elif how == "two":
+            whole = "c" if whole == "o" else whole
             other = r.choice([x for x in "hcdk" if x not in whole and not (whole[0] == "L" and x in "hk")])
             self.do("moved", self.move(whole), self.move(other), lasts=2)
         elif how == "beside":
@@ -326,8 +347,11 @@ class Film:
             if self.said[-1:] and self.said[-1][0] == "change" and self.said[-1][1][4] == 0:
                 self.do("wait")  # let go at the frame of a change of no length it stands wrong where the other moved then too
             self.do("detach", x)
+        elif self.out is not None and self.layer and r.random() < .5:
+            self.do("back", self.some() if r.random() < .3 else None)
         elif "p" not in self.names:
-            self.do("joins", self.some())
+            moves = [("shift", (round(r.uniform(-1, 1), 2), .5)), ("rotate", (round(r.uniform(-1, 1), 2),))]
+            self.do("joins", self.some(), *r.sample(moves, r.choice([0, 0, 1, 2])))
         elif (p := self.names["p"]) not in self.along.values() and all(p not in its for its in self.group.values()):
             self.do("leaves")
 

@@ -465,7 +465,7 @@ class Carriers:
 
     def _begun(self, play, late: bool, item, alone: bool = False) -> bool:
         lens = self.compiler.lens
-        if alone and play is not item and (got := self._frames(play, item)) is not None:
+        if alone and play is not item and (got := self._frames(play, item)) is not None and (late or got[0][0] != got[1][0]):
             return got[0][late] <= got[1][0]
         return play is None or (lens.over(play, item) if late else lens.begun(play, item) is not False)
 
