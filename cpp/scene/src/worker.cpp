@@ -1033,6 +1033,14 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
   return out;
 }
 
+bool Worker::shading_varies(std::int64_t frame, const eval::Shutter& shutter) {
+  const auto& o = s_->o;
+  if (o.shading_steps.empty()) return false;
+  std::vector<std::uint32_t> changed;
+  o.varies->steps(o.e->grid.frame_start(frame), eval::last_instant(*o.e, frame, shutter), s_->scratch, changed);
+  return std::ranges::any_of(o.shading_steps, [&](std::uint32_t step) { return std::ranges::binary_search(changed, step); });
+}
+
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
                                                          ir::Diagnostics& diagnostics, bool layers, bool cards, std::span<const ir::Hash> drawn, Shade shade) {
   return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn, shade);

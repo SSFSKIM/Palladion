@@ -1430,6 +1430,23 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide, bool 
   const auto still = [](const DrawMotion& m) { return std::ranges::all_of(std::as_bytes(std::span(&m, 1)), [](std::byte b) { return b == std::byte{}; }); };
   const Part parts[kViews] = {part(0, v.steps3d), part(1, v.steps3d)};
   const ViewPart own[kViews] = {{parts[0].step, parts[0].from, parts[0].to}, {parts[1].step, parts[1].from, parts[1].to}};
+  if (wide && views == 2) {
+    const auto differs = [&](const auto& call) {
+      return call && call->moments() > 1 && call->values_at(own[0].at) != call->values_at(own[1].at);
+    };
+    for (const auto& placed : f.source->scene3->runs) {
+      if (!placed.run->shaded || placed.run->steps == 1) continue;
+      U draw = placed.first;
+      for (const auto& d : placed.run->draws) {
+        if (differs(d.shader) || differs(d.cut_shader)) {
+          auto& bits = paint[d.translucent];
+          if (bits.empty()) bits.resize((f.source->scene3->draw_count + 31) / 32);
+          bits[draw / 32] |= 1u << (draw % 32);
+        }
+        ++draw;
+      }
+    }
+  }
   if (views == 1) poses = prepare_poses(*f.source, f.width, f.height);
   auto both = views == 1 ? std::vector<std::vector<DrawMotion>>{} : prepare_motions(*f.source, f.width, f.height, own);
   // Of what the camera alone moves.

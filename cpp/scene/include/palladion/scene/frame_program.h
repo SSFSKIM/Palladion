@@ -398,6 +398,10 @@ class Worker {
                                                    ir::Diagnostics& diagnostics, bool layers = false, bool cards = false,
                                                    std::span<const ir::Hash> drawn = {}, Shade shade = Shade::AtSteps);
 
+  /// Whether a surface or volume may take different shader numbers within this frame's shutter,
+  /// even if the moments already described happen to agree.
+  bool shading_varies(std::int64_t frame, const eval::Shutter& shutter);
+
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
   /// worker evaluate the scene's formulas for several of them at once. It changes no byte; a frame not
   /// named is described as ever, and one named and never asked costs its share of an evaluation at most.

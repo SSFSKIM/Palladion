@@ -1249,6 +1249,45 @@ TEST_F(PackageTest, ABrightnessInsideAPictureIsItsDraws) {
     }
 }
 
+// Neither quarter sees the pulse, but the requested shutter does. In the next frame the control really is still.
+TEST(PackageShutter, MatchingQuartersDoNotHideAPulseInPaintOrMist) {
+  using At = schema::ShaderPoint;
+  for (const At point : {At::SurfaceMaterial, At::AlongRay}) {
+    SCOPED_TRACE(int(point));
+    eval::test::Package p;
+    p.t().root = p.frames(2);
+    p.camera();
+    const auto shader = p.shader(point, "Pulse", "pulse");
+    const auto value = p.shader_value(shader, "amount", {0});
+    const auto zero = p.b.constant(0.);
+    const auto pulse = max(zero, p.b.constant(.25) - abs(p.b.time() * 60. - .5));
+    p.pkg->composition->nodes[value]->properties.clear();
+    p.base(value, schema::PropertyId::ShaderElement, eval::test::expr({pulse.id, zero.id, zero.id, zero.id}));
+    if (point == At::AlongRay) {
+      const auto gas = p.density(schema::DensityKind::Shader, true);
+      auto& d = *p.pkg->composition->nodes[gas]->kind.AsDensity();
+      d.shader = shader, d.detail = .25, d.low = std::make_unique<schema::Vec3>(-1, -2, -3), d.high = std::make_unique<schema::Vec3>(1, 2, 3);
+    } else {
+      const auto plate = p.mesh(0);
+      p.pkg->composition->nodes[plate]->kind.AsSurface()->shader = shader;
+    }
+    const auto package = eval::test::build(p, [](ir::PackageBuild& pb) {
+      eval::test::add_shaders(pb, {{"Pulse", {eval::test::shader_field("amount", schema::ShaderFieldType::Float)}}});
+    });
+    ASSERT_TRUE(package);
+    ir::Diagnostics diag;
+    const auto scene = scene::OpenedScene::open(package->file, diag);
+    ASSERT_TRUE(scene) << eval::test::messages(diag);
+    Describer by(scene);
+    const Blur blur{.shutter = {8, 360}, .size = {320, 180}, .lit = true};
+    const auto first = by.describe(0, blur, diag), next = by.describe(1, blur, diag);
+    ASSERT_TRUE(first && next) << eval::test::messages(diag);
+    EXPECT_EQ(scene::scene3_steps(*first), 8u);
+    EXPECT_EQ(scene::scene3_steps(*next), 1u);
+    EXPECT_NE(first->digest, next->digest);
+  }
+}
+
 // A lit surface that changes its shape is described at every step while it is small. A dense one is at two, and each half of the
 // shutter then shows one shape, to the views and to the rays. A lamp that flickers meanwhile gives a dense one its mean.
 TEST_F(PackageTest, ADenseLitSurfaceThatChangesIsDescribedAtTwoMoments) {
