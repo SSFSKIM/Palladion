@@ -20,7 +20,7 @@
 #include "palladion/eval/tables.h"
 #include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
-#include "palladion/scene/description.h"
+#include "palladion/scene/strands.h"
 
 namespace palladion::render::view3d {
 
@@ -104,8 +104,8 @@ struct ViewLines {
   bool light = false, shown = false;
 };
 /// Whether the frame has lines that are no strands, which are ViewLines' whole; and whether it has strands (scene::Lines::strand).
-inline bool has_lines(const scene::FrameDescription& d) { return d.scene3 && d.scene3->threads(); }
-inline bool has_strands(const scene::FrameDescription& d) { return d.scene3 && d.scene3->strands(); }
+inline bool has_lines(const scene::FrameDescription& d) { return d.scene3 && scene::has_threads(*d.scene3); }
+inline bool has_strands(const scene::FrameDescription& d) { return d.scene3 && scene::has_strands(*d.scene3); }
 
 /// The node for the views of a frame that has lines, in pictures of this size.
 graph::NodeRef add_lines(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, bool whole = false);

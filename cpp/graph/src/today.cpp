@@ -8,6 +8,7 @@
 
 #include "palladion/graph/preset.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/strands.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/shapes/groups.h"
 
@@ -223,7 +224,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   std::vector<std::optional<NodeRef>> v3(steps3);
   std::vector<Input> surfaces = formula_surfaces(b, s3);
   Input lines = Input::absent();
-  if (s3.threads()) {
+  if (scene::has_threads(s3)) {
     if (!roots.lines) throw std::invalid_argument("lines in space: who made this frame's graph draws none");
     surfaces.push_back(lines = Input::of(roots.lines(b)));
   }
@@ -235,7 +236,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
   if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
   const bool pair = has3d && !roots.traced && views_of(d, roots) == Views::Two;
-  if (s3.strands() && (!pair || !roots.wide[0] || !roots.strands)) throw std::invalid_argument("strands: they are laid where a shutter is looked up in two views, and this frame's is not");
+  if (scene::has_strands(s3) && (!pair || !roots.wide[0] || !roots.strands)) throw std::invalid_argument("strands: they are laid where a shutter is looked up in two views, and this frame's is not");
   const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
   const auto made = [&](const scene::ShaderCall& c) { return made_textures(b, c); };
   // What they paint draws of the overlay with.
@@ -520,12 +521,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
         }
       Input strands = Input::absent(), pieces = Input::absent();
       const Params frame{Value::of(view.hash), Value::of(s3.hash)};
-      if (s3.strands()) strands = Input::of(roots.strands(b)), asked.push_back(pieces = Input::of(b.add("engine.strands.tiles", frame, {{strands}, {stands}})));
+      if (scene::has_strands(s3)) strands = Input::of(roots.strands(b)), asked.push_back(pieces = Input::of(b.add("engine.strands.tiles", frame, {{strands}, {stands}})));
       Params sides = whole;
       sides.push_back(Value::u32(2 * (roots.wide[0] - 2 * roots.margin))), sides.push_back(Value::u32(roots.wide[1] - 2 * roots.margin));
       const Input solids = Input::of(b.add("engine.solids", std::move(sides), {{need, motion}, {stands}, glass, asked}));
       for (std::size_t k = 0; k < kinds.size(); ++k) drawn.push_back(Input::of(b.add("engine.lines.drawn", kinds[k], {{lines}, {asked[k]}, {solids}})));
-      if (s3.strands()) drawn.push_back(Input::of(b.add("engine.strands.drawn", frame, {{strands}, {pieces}, {solids}})));
+      if (scene::has_strands(s3)) drawn.push_back(Input::of(b.add("engine.strands.drawn", frame, {{strands}, {pieces}, {solids}})));
     }
     seen->lined = drawn;  // what glows begins from them too
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
