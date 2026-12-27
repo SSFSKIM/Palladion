@@ -1,127 +1,116 @@
 # Blur of flat drawings that change shape
 
-> C4, 2026-12-27. A proposal with a trial on the processor; no shader yet. The trial's source and all its figures: `docs/doperpowers/ledgers/2026-12-27-c4-changing-forms/`.
+> C4, 2026-12-28. A proposal with trials on the processor and one on the card; nothing of it is in the engine yet. Sources and all figures: `docs/doperpowers/ledgers/2026-12-27-c4-changing-forms/`. The first version of this page proposed points with a time each; the timing overturned that (last section).
 
-**The gap.** With the shutter open a flat drawing is drawn at 8 moments. What moves more than a pixel or two between them shows 8 outlines: a walk drawn in paths, a wing, a turning line, a morph.
+**The gap.** With the shutter open a flat drawing is drawn at 8 moments. What moves more than a pixel or two between them shows 8 outlines: a walk drawn in paths, a wing, a line that turns, a morph. On a dark ground the outlines stand out by up to 84 codes of 255. Even one slow straight edge (`shear`, 2 px a step) shows a checkerboard of 2 to 6 codes and a leading row darker by up to 30.
 
-**The proposal.** Keep the 8 steps. In a pixel whose edges move more than half a pixel within a step, give each of its 64 sample points its own time in that step as well as its own place, and test it against the edges as they stand at that time. Then mix the pixel as many times as the movement asks for (2, 4 or 8, each time of 32, 16 or 8 points), and take the mean as light. Every other pixel is drawn as today. Up to 8 mixings is the default, up to 4 the option for speed (the coordinator, 2026-12-27).
+**The proposal.** Keep the 8 steps. A tile whose edges move further than half a pixel within a step gets more moments in it: 2, 4, 8 or 16, whatever leaves no edge more than half a pixel between two of them. So a frame has 8 to 128 moments by tile; up to 64 is the option for speed. Each moment is drawn as today, with exact areas, mixed in encoded values, and the moments are averaged as light. A tile in which nothing goes further than half a pixel a step is drawn as today, to the bit.
 
-In general terms this is coverage in space and time by the points that the kernels already count. So it holds for any fill or stroke under any movement, and for whatever later becomes an edge.
+**In general terms** this is more moments where the picture needs them, for whatever has numbers at each moment: an outline, a stroke's sides, a paint's place, a colour, an opacity. It needs no new kind of coverage, so all fills, clips, groups and blend modes hold as they are.
 
-## Why not the cover averaged along the way
+## Where the added moments come from
 
-The first idea was to average each edge's signed area over its straight way through the step. The trial computes that average nearly exactly, and it still falls short for two reasons:
+**Nothing more is evaluated.** The film gives a drawing's outline at the 8 moments, as now. A moment between them is found on the card: each piece's ends go on a cubic curve through the four nearest of the 8. Straight ways aren't enough: where a joint turns 9° a step they are off by 12 codes on a light ground and 28 on a dark one.
 
-1. **A share of time is not a share of area.** Cover is mixed in encoded values, as edges are to be; instants are averaged as light. A dark limb that is on a pixel for half a step gives a cover of .5, which mixed as area is far too dark. This makes most of the error: rms 3.6 codes where 8 moments have 5.1. Mixing it as light instead mends a single form (1.0) but lets the background through where two forms touch (4.7, worse than today), since it no longer knows which was there when.
-2. **Winding must be held to 0 or 1 at each instant,** as C2 said. A form that passes over itself is off by more than 4 codes in 79 % of its pixels.
+| the figure on a dark ground, to 128 | rms / largest, codes |
+|---|---|
+| straight between the borders of the steps | .94 / 27.7 |
+| a curve through four borders (9 poses) | .77 / 6.7 |
+| **a curve through four of today's 8 moments** | **.77 / 6.7** |
+| the film asked at each of the 128 | .77 / 6.7 |
 
-A ramp widened by the movement is an approximation of the same average, so it has the same two faults.
+For this the pieces of a drawing must be the same in number and order at all 8 moments: a curve takes the largest count of chords that any of them asks for. A drawing whose verbs change within the frame (a glyph swapped, a trim that passes a corner, a dash that begins) keeps today's moment for its step, also in a tile with more.
 
-Points with times have neither. Each point has one winding at one time, and all drawings, clips and groups of the pixel are asked at the same points and times, so two forms that touch still meet.
+What turns more than about 30° a step at a large radius (over a turn in 1.5 frames) strays from the curve by more than a quarter of a pixel. How far is known: it is how far one of the 8 lies from the curve through its neighbours. Such a drawing can be asked for 16 moments; not built at first.
 
-## The trial
+## What it gives and costs
 
-True pictures: 2,048 instants with exact areas; for `rig_drawn`, C9's exact picture (the trial's own agrees with it to rms .05). Error in codes of 255 over the pixels that the drawing reaches: rms / largest. "Edges" is how many tests of an edge against a tile, "mixing" how many times a drawing is laid on a pixel, both against 8 moments, and both for the drawn tiles alone. A moving edge's test is counted as 2.2 still ones, which is an estimate. For points, a pixel that looks the same at all 64 times counts as mixed once; for the rival all pixels of a tile count, though it could leave such pixels out as well.
+1920x1080, the shutter open all the frame, on an L4. These are looks beside other work, with the clocks free: good for proportion. The run with held clocks, alone, is in line and its table will replace this one. Milliseconds are for bins, cover and mixing of these drawings; error in codes of 255 against exact pictures, over the pixels that differ from the ground: rms / largest.
 
-| | 8 moments | area along the way | more moments by tile, 1 px | points, to 4 mixings | points, to 8 |
-|---|---|---|---|---|---|
-| `rig_drawn`, frame 40, open all the frame | 2.9 / 29 | 1.6 / 12 | .36 / 8, edges ×4.4, mixing ×4.2 | **.45 / 8, ×2.3, ×1.5** | .44 / 8, ×2.3, ×1.9 |
-| a limb, to 4 px a step | 3.7 / 40 | 2.2 / 18 | .34 / 7, ×2.9, ×2.7 | .52 / 7, ×2.0, ×1.3 | the same |
-| a limb, to 30 px a step | 5.1 / 49 | 3.6 / 19 | .27 / 7, ×52, ×35 | .71 / 4, ×4.6, ×3.4 | **.36 / 4, ×4.6, ×5.7** |
-| a figure of five limbs, fast | 5.3 / 37 | 3.7 / 19 | .24 / 5, ×40, ×31 | .74 / 7, ×4.2, ×3.9 | .41 / 7, ×4.2, ×7.2 |
-| a line 2 px wide, 10 px a step | 5.3 / 11 | 1.9 / 2 | .05 / 0, ×24, ×23 | .73 / 2, ×3.3, ×2.9 | .16 / 1, ×3.3, ×4.9 |
-| a line that turns | 5.3 / 12 | 2.2 / 6 | .07 / 1, ×77, ×71 | .83 / 3, ×5.3, ×3.7 | .40 / 4, ×5.3, ×5.8 |
-| a bar 6 px wide, 20 px a step | 6.2 / 10 | 2.8 / 3 | .03 / 0, ×70, ×53 | .91 / 1, ×4.8, ×4.7 | .30 / 1, ×4.8, ×8.8 |
-| a morph, star to square | 5.8 / 44 | 3.1 / 16 | .08 / 1, ×20, ×16 | .59 / 5, ×3.5, ×2.3 | .35 / 5, ×3.5, ×3.5 |
-| a ring with a hole | 6.0 / 19 | 4.9 / 12 | .02 / 0, ×50, ×35 | .99 / 3, ×4.4, ×3.4 | .37 / 2, ×4.4, ×6.0 |
-| two forms that touch | 4.4 / 19 | 3.0 / 7 | .08 / 0, ×22, ×21 | .64 / 2, ×3.2, ×3.3 | .30 / 2, ×3.2, ×5.5 |
-| still edges under a moving line | 3.6 / 11 | 1.3 / 2 | .02 / 0, ×27, ×19 | .58 / 2, ×2.4, ×2.1 | .20 / 1, ×2.4, ×3.3 |
-
-At rest nothing changes. A limb at under a pixel a step has .47 / 7 today, which is where the slow and fast cases end up too.
-
-One case has no fair figure: a path of two limbs that cross. The trial's true picture adds the areas of two edges that lie on one another, so single pixels at the hip differ by 76 where nothing is wrong with the points. Elsewhere it behaves as the others do.
-
-**Against the plain rival, more moments in the tiles that need them.** It is as good or better in every row, needs no new arithmetic, and near ordinary speeds costs little more: 4.4 against 2.3 on `rig_drawn`. But its price grows with the speed, 20 to 77 times on fast things, and held to a fixed most it shows outlines again. The price of points hardly grows: an edge is tested once a step however fast it goes, and mixing ends at 8. My pick is points. **The rival becomes the better one** if the kernel's test of a moving edge turns out to cost four or more still ones.
-
-The default would be up to 8 mixings, with 4 as the option for speed.
-
-## Where points take over from areas
-
-By pixel and drawing, not by tile, and at **half a pixel a step**. An edge that turns, so that its speed grows from 0 to 2 px a step along it, against the truth, in the pixels of the edge (rms / largest):
-
-| px a step | area at 8 moments | points | the change at .5 |
+| | today, 8 | **to 128** | to 64 |
 |---|---|---|---|
-| under .12 | .15 / 0 | .71 / 2 | .15 / 0 |
-| .25 to .38 | .60 / 2 | .79 / 3 | .60 / 2 |
-| .38 to .50 | .87 / 2 | .94 / 4 | .87 / 2 |
-| .50 to .62 | 1.23 / 3 | .84 / 4 | .84 / 4 |
-| .88 to 1.0 | 2.05 / 7 | .78 / 5 | .78 / 5 |
-| 1.9 to 2.0 | 5.15 / 18 | .93 / 6 | .93 / 6 |
+| `rig_drawn`, frame 40 | .17 ms, 2.3 / 29 | **.58 ms, .05 / 1.4** | .44 ms, .05 / 1.4 |
+| `shear`, frame 41 | .30 ms, .83 / 30 | **.48 ms, .08 / 5.1** | the same |
+| a figure of five limbs, fast | .16 ms, 5.6 / 57 | **1.4 ms, .25 / 1.8** | .64 ms, .58 / 5.0 |
+| the same, light on dark | .16 ms, 19 / 84 | **1.4 ms, .77 / 6.7** | .64 ms, 1.8 / 15 |
+| the same, slow | .14 ms, 1.8 / 23 | **.29 ms, .07 / 2.2** | the same |
+| a bar, 60 px a step, on dark | .19 ms, 45 / 47 | **.59 ms, 2.2 / 7.3** | .38 ms, 4.8 / 14 |
 
-The two errors are equal at .5, so at the change neither side is off by more than about 1 code rms, and a pixel that goes over from one frame to the next moves by that much. Mixing the two between .4 and .8 gains nothing that can be told apart (.80 to .91), so there is no overlap to build. At 1 px, which I had first, the two differ by 2 codes rms and up to 8, which could flicker.
+- **In `shear` the checkerboard and the dark row are gone,** looked at and in figures: inside the sweep .0 to .1 codes, where today has up to 4; in the leading row 1 code, where today has 5 to 30.
+- The price is the moving tiles' alone. A tile at 16 times the moments costs about 8 times today's.
+- In the trial the processor finds each tile's count. In the engine a pass on the card does: for each piece how far it moves across itself, the largest by tile. That pass isn't timed; it is of the kind of the bins' counting.
 
-An edge that rests must stay with areas even beside a fast one: by points an edge at rest is off by 1.6 to 3.1 codes rms, and at exactly 45° by 13. So the choice can't be the tile's.
+## At the cap
 
-The figures in the table above are with a change at 1 px and by tile. By pixel at .5 more pixels count as moving and fewer in each tile; the timing will show which way that goes.
+Past 128 moments an edge goes further than half a pixel between two: over 4 px a step, which is a screen's width in 5 frames. Averaging the cover along the way left between two moments, for the tiles at the cap (rms / largest, light on dark):
 
-## Longer steps where all is fast
+| | to 128 | to 128, averaged past the cap |
+|---|---|---|
+| a bar 18 px wide, 60 px a step | 2.2 / 7.4 | 1.7 / 4.6 |
+| the same, 4 px wide | **.8 / 8.3** | 4.3 / 6.4 |
+| a spoke, to 100 px a step | 5.2 / 30 | 5.5 / 30 |
+| the figure | .59 / 14 | .63 / 14 |
+| two that touch | .49 / 2.3 | .46 / 3.4 |
 
-Edge tests and bins cost per step, mixings per step and time. The same points in fewer steps, steps × mixings (rms / largest):
+It helps one of five and spoils a thin one, for the old reason: a share of time isn't a share of area. **Left out.** The spoke is what the cap can't do: 30 codes at its tip. If a film needs that, the cap goes to 256 for such tiles; it is one number.
 
-| | 8 × 8 | 8 × 4 | 4 × 16 | 4 × 8 | 2 × 16 |
-|---|---|---|---|---|---|
-| a bar, a ring, two that touch | .30 to .37 / 2 | .64 to .99 / 3 | .41 to .50 / 2 | .68 to 1.0 / 3 | .8 to 1.1 / 4 |
-| a line that turns | .40 / 4 | .84 / 3 | .54 / 9 | .89 / 7 | 1.1 / 20 |
-| a morph | .35 / 4 | .59 / 5 | .56 / 7 | .72 / 6 | 1.0 / 13 |
-| the limb, the figure | .41 / 7 | .73 / 7 | 1.1 / 26 | 1.1 / 24 | 3.3 / 78 |
+## Tiles of different counts side by side
 
-So for what goes straight, 4 steps are worth as much as 8 at the same number of mixings, with half the edge tests; at a joint that turns fast they are wrong. Which of the two a drawing is, is known when it is evaluated: how far the border in the middle lies from the straight way between its neighbours. Where that is under a quarter of a pixel, two steps become one. This is a second gain, for after the first timing: it changes which steps a tile has, so the bins must be shaped to allow it.
+**No seam.** One long edge turned, so that it passes through tiles of 16 to 128 moments. The error differs across a border between two counts by .0 to .8 codes, as between two neighbours inside a tile (.3 to 1.5).
+
+**No flicker.** A straight edge, 5 % faster from frame to frame: just below a change of count the edge's pixels are on average .5 codes too dark at 8 moments, just above it .15; at every later change the jump is under .15 codes. So half a pixel is the right bound; at one pixel these would be about three times as large.
+
+The counts are powers of two so that a tile's moments fill its steps evenly. Their moments don't nest (they are the middles of equal parts), and nothing above asks for it.
 
 ## What a step hands on
 
-Over 3D and in a layer in the world the background is known only later, and there our films need this most. The overlay hands on one colour and alpha a step today. Tried with the background put in afterwards (rms / share of pixels off by more than 4 codes):
+Over 3D and in layers in the world the background is known only later. Today a step hands on a colour and what the drawing lets through, at the 3D's four places in a pixel. For a step of many moments one such pair is wrong on a dark ground by more than today's outlines are. Tried, with the background put in afterwards (16 moments a step; rms / largest / share of pixels off by more than 4 codes):
 
-| behind it | | one pair | two pairs and a share | three | all 8 mixings |
+| behind it | | one pair | two pairs and a share | **three sums** | all 16 |
 |---|---|---|---|---|---|
-| a limb | bright | 3.6 / 31 % | .50 / 0 | .41 / 0 | .41 / 0 |
-| | dark | 2.6 / 11 % | .44 / 0 | .35 / 0 | .35 / 0 |
-| two limbs that cross | bright | 4.6 / 46 % | .76 / 0 | .57 / 0 | .56 / 0 |
-| | dark | 14 / 72 % | 2.9 / 10 % | 2.1 / 3 % | 2.0 / 3 % |
-| the figure | bright | 3.7 / 29 % | .57 / 0 | .43 / 0 | .43 / 0 |
-| | dark | 7.9 / 49 % | 1.3 / 2 % | .76 / 1 % | .73 / 0 |
-| a thin line that turns | bright | 2.2 / 3 % | .56 / 0 | .41 / 0 | .40 / 0 |
+| a limb | bright | 3.6 / 17 / 31 % | .75 / 5.6 / 0 | **.01 / .2 / 0** | 0 |
+| two limbs that cross | bright | 4.6 / 10 / 46 % | .93 / 5.2 / 0 | **.04 / .4 / 0** | .04 / .4 / 0 |
+| | dark | 14 / 30 / 70 % | 2.5 / 13 / 11 % | **.15 / 3.2 / 0** | .15 / 3.2 / 0 |
+| | dim | 11 / 24 / 66 % | 2.3 / 13 / 9 % | **.14 / 2.9 / 0** | .14 / 2.9 / 0 |
+| the figure | dark | 7.8 / 29 / 48 % | 1.8 / 15 / 4 % | **.39 / 5.2 / 0** | .39 / 5.2 / 0 |
+| | green | 3.6 / 17 / 17 % | 1.0 / 9 / 1 % | **.25 / 2.3 / 0** | .25 / 2.3 / 0 |
+| a limb, and the 3D's own outline goes through the pixel | dark, bright | 2.7 / 12 / 16 % | .56 / 3.9 / 0 | **.33 / 15 / .2 %** | 0 |
+| two that cross, the same | dark, above white | 7.1 / 23 / 62 % | 1.2 / 8.3 / .2 % | **.58 / 23 / .3 %** | .03 |
 
-- **One pair throws most of the gain away.** On a dark ground two crossing limbs are then as wrong as with 8 moments or worse.
-- **Two pairs and a share of time do it,** also where three or four states occur: there the two nearest are put together. A third pair gains .1 to .8 rms and isn't worth half as much store again.
-- How the two are chosen: the first mixing, then the one farthest from it in colour and alpha; every other joins the nearer. Within a pair the mean is taken in encoded values, as area is.
-- **So the hand-over must hold,** for a pixel with a moving edge: two colours with alpha, each with its four 3D positions, and one share (8 levels). For all others what it holds now. A tile says which of the two it is. The flat frame needs none of it, since it knows its background and hands on the finished light as one opaque colour.
-- What reads it: the composite, for each class of steps that share an overlay, resolves both and takes their mean as light by the share. The 3D of that step is taken as one moment, so a limb in front of a fast solid has the correlation of the step and no finer one.
+**Three sums** is the better hand-over. The first version had two pairs. What the reader needs is the step's mean light as a function of the background `b`: the mean over the moments of `light(c + k b)`, where `c` is a moment's colour and `k` what it lets through. Each of these is close to `A + B b + C light(b)`, so the three numbers a channel say it for every background at once:
 
-I give this to `light-transport` before anything is fixed.
+- **They are sums of light over the moments,** so any number of moments goes in, in any order, with nothing to choose. The fold adds up the light at `b` = 0, .2 and 1 and makes A, B, C of the three at the end.
+- **They are close for any one moment:** at worst 1.9 codes over all colours, alphas and backgrounds from black to white, exact where a pixel is covered or bare. Averaged over a step the largest seen is .5. Past white the largest grows with the light: 5 codes at 1.5 (encoded), 13 at 2.
+- **The four places** of the 3D in a pixel each have their share of the drawing's effect, by how much light it takes away there. With the same background at all four the sum is exact whatever the shares are. The last two rows show the rest: a drawing's edge and a 3D outline in the same pixel, .2 % of the drawing's pixels, off by up to 23 codes there.
+- **Room:** nine numbers of 16 bits and four shares, 26 bytes: two of today's records. So `light-transport`'s layout for two pairs fits as it is: a third sentinel in the tile's record, the second 256 from a budget of its own, and no change in how classes of steps are made. The composite does one evaluation instead of two and needs `light(b)`, which it has.
+- **What it opens:** steps before the same backdrop could be added into one, so that a drawing moving before a still 3D world would have its backdrop resolved once and not 8 times. Not at first.
+
+Tiles without added moments hand on what they do today. The flat frame needs none of this: it knows its background. Kept layers in the world are left out at first (`light-transport`).
 
 ## What it means in `coverage2d`
 
-- **Evaluating:** the outlines at the 9 borders of the steps instead of at their 8 middles. Between two borders a point goes straight. Over an eighth of the shutter that costs nothing visible above: the fast limb's shin turns 9° a step.
-- **Pieces** must be the same at both borders, in number and order, as two of the 8-word records that C2 and `render-research` agreed on, not a new form; a curve gets the larger count of chords. A drawing whose verbs change within the step (a glyph swapped, a trim that passes a corner, a dash that begins) takes today's moment for that step.
-- **Borders are shared:** a border is evaluated once and used by the step on either side. The first and the last of a frame are at the film's own times, so that a frame drawn alone is the film's (C2).
-- **"Filled" means at all 64 times,** clips and masks included, so that the kernels for tiles that one paint fills need no change (C2). An entity id is taken at the step's own moment, as now.
-- **Bins** hold what an edge sweeps: 1.2 times today's on `rig_drawn`, 1.5 to 2.5 on the fast ones. The tile also needs the winding at its corner at each of the 64 times, since an edge can pass the corner itself. This is the one new piece of bookkeeping and the likeliest place for mistakes.
-- **Cover:** the kernels already test 64 points a pixel as a mask, and count windings in bits. A moving edge's test takes each point's time into the two ends.
-- **Mixing:** pixels that more than one edged drawing meets are already mixed by their masks. A moving pixel goes the same way, by groups of points, each group mixed in encoded values and the groups averaged as light.
-- **Strokes** need nothing of their own once #1104's sides are pieces: a width that changes moves the sides.
-
-No GPU time is measured. The two factors above aren't frame times: tiles without a fast edge, which are most of a frame, stay as they are.
+- **A tile's count** is found by step from the pieces of neighbouring moments, and is the largest over the frame's steps at first (as in the trial).
+- **Bins:** a tile with more moments has a list for each. A drawing goes only into the bins of the counts that its tiles have. On `rig_drawn` this makes 132,000 pieces of 8,800, in .13 ms against .03.
+- **Cover and mixing** are today's kernels with a moment's own pieces. Tiles with more moments go to a pass of their own, so that the others keep their waves and group memory.
+- **Paints:** a gradient's or picture's place, an opacity and a colour that change are found for a moment as the pieces are, so a detailed picture that moves by itself gets the same moments. (Points could not do that.) First with outlines alone.
+- **Shared numbers:** the reader of `motion.overlay.v2` and `coverage2d_record` are in `light-transport`'s and `render-research`'s hands too. Base: #1104, #1113 and #1119, whichever of them are in main when the work begins.
 
 ## What it does not cover
 
-1. **Paints go by the step's moment:** a gradient, a picture or the light on a form still stands at 8 places. A smooth paint doesn't show it; a detailed picture that moves by itself does.
-2. **Shadows, glows and soft edges** are kept pictures at 8 places. It shows where a step is longer than the blur is wide.
-3. **Movement that isn't straight within a step:** a wheel's rim at half a turn a frame.
+1. **Shadows, glows and soft edges** are kept pictures at 8 places. It shows where a step is longer than the blur is wide. Their places could follow the same curve later.
+2. **A stop or a start within a frame:** the curve rounds the corner by up to a fifth of a step's way.
+3. **The 3D of a step stays one moment,** so a limb in front of a fast solid has the correlation of the step and no finer one.
 
 ## Next
 
-1. **The oracle:** the points' times, the corner's winding, and the choice by pixel, in `cpp/render/coverage2d`'s processor form. Against C9's exact pictures: `rig_drawn`; a limb that swings; an outline that folds over itself; two limbs of one path that cross, with a true picture sampled by many points; a shape clipped by its own moving outline, and two such whose shares add to 1 (C2's, for `Transform(as_one=True)`).
-2. **The timing on an L4** of the whole, clocks held and the tile lists in it: `rig_drawn` 40 and the figure of five limbs at 1080p, for today's 8 moments, points to 4 and to 8, and more moments by tile, all in one program.
-3. Bins, cover and mixing in the kernels, on the heads of #1104, #1113 and #1119; then the hand-over, with `light-transport`.
+1. In `cpp/render/coverage2d`'s processor form: moments between the 8, the count by tile, the three sums. Checked against C9's exact pictures (`rig_drawn`, `shear` 41), an outline that folds over itself, a shape clipped by its own moving outline, and two such whose shares add to 1 (C2's, for `Transform(as_one=True)`).
+2. The kernels, then the hand-over with `light-transport`.
+3. C9 runs `rig_drawn` and `shear` 41 on the head.
 
-**What would be too dear, set before the timing:** more than 1 ms added to a frame like `rig_drawn` at 1080p, or anything measurable on a frame in which nothing moves by more than half a pixel a step. And if a moving edge's test costs four still ones or more, the rival is built instead.
+**What would be too dear:** more than 1 ms added to a frame like `rig_drawn` at 1080p (the trial: .4), or anything measurable on a frame in which nothing moves by more than half a pixel a step.
+
+## Why not something else
+
+- **Points with a time each** (64 a pixel and step, the first proposal): on the card a moving edge's tile costs as much as five still ones. `rig_drawn` .44 ms with .27 / 4.2; the figure 1.2 ms with .47 / 13; on dark 1.7 / 32. The same price for four times the error, and outlines were tested against 64 times but paints were not.
+- **The cover averaged along the way** (an area in time): a share of time isn't a share of area. A dark limb that is on a pixel for half a step gives a cover of .5, and mixed as area that is far too dark (rms 3.6 where today has 5.1). Mixed as light it lets the background through where two forms touch. And a form that passes over itself is wrong in 79 % of its pixels, since its winding must be held to 0 or 1 at each instant.
+- **A ramp widened by the movement** is an approximation of that average, with the same two faults.

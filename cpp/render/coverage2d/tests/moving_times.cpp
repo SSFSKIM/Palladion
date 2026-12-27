@@ -113,7 +113,8 @@ struct Scene {
     d.color = fixed(forms.all[f].color);
     return d;
   }
-  void add(Frame& out, const MovingDraw& d, U step, bool ways) const {
+  // `only` a level: what no tile of that many moments needs is left out.
+  void add(Frame& out, const MovingDraw& d, U step, bool ways, const std::vector<U>* levels = nullptr, U only = 0) const {
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, most = 0;
     for (const auto& p : d.pieces)
       for (size_t e = 0; e < 4; e += 2) {
@@ -125,12 +126,26 @@ struct Scene {
     const auto tile = [](float v, U n) { return U(std::clamp(int(std::floor(v / (kTile * kGrid))), 0, int(n) - 1)); };
     if (d.pieces.empty() || x1 < 0 || y1 < 0 || x0 > float(width * kGrid) || y0 > float(height * kGrid)) return;
     const U a = tile(x0, tx()), b = tile(x1, tx()), c = tile(y0, ty()), e = tile(y1, ty()), bw = b - a + 1, bh = e - c + 1;
+    std::vector<bool> row(bh, !levels);
+    if (levels) {
+      bool any = false;
+      for (U r = 0; r < bh; ++r)
+        for (U q = a; q <= b; ++q)
+          if ((*levels)[(c + r) * tx() + q] == only) row[r] = any = true;
+      if (!any) return;
+    }
     const U instance = U(out.inst.size() / 12);
     const U first = out.head[3];
     out.inst.insert(out.inst.end(), {a, c, bw, bh, first, (d.even_odd ? 1u : 0u) | (most > kStill * kGrid ? 2u : 0u), step, d.color[0], d.color[1], d.color[2], 0, 0});
     for (U r = 0; r < bh; ++r) out.rows.insert(out.rows.end(), {first + r * bw, bw});
     out.head[3] += bw * bh;
     for (const auto& p : d.pieces) {
+      if (levels) {
+        bool wanted = false;
+        const float hy = .5f * float(std::max(std::abs(p.way[1]), std::abs(p.way[3]))) + 16;
+        for (U r = tile(float(std::min(p.mid[1], p.mid[3])) - hy, ty()); r <= tile(float(std::max(p.mid[1], p.mid[3])) + hy, ty()); ++r) wanted |= r >= c && r <= e && row[r - c];
+        if (!wanted) continue;
+      }
       out.pieces.insert(out.pieces.end(), p.mid.begin(), p.mid.end());
       if (ways) out.pieces.insert(out.pieces.end(), p.way.begin(), p.way.end());
       out.of.push_back(instance);
@@ -366,8 +381,6 @@ int main(int argc, char** argv) try {
   std::vector<std::vector<MovingDraw>> steps(kSteps);
   for (int k = 0; k < kSteps; ++k) scene.step(points, 0, [&](U at) { for (size_t f = 0; f < n; ++f) steps[size_t(k)].push_back(scene.moving(f, k)), scene.add(points, steps[size_t(k)].back(), at, true); });
   scene.finish(points, 8, kRoom, true);
-  Frame four = points;
-  four.head[6] = 4;
   // More moments by tile: as many as leave no border more than so far apart, and a most.
   std::vector<float> far(scene.tx() * scene.ty());
   for (const auto& step : steps)
@@ -393,7 +406,38 @@ int main(int argc, char** argv) try {
       for (size_t i = 0; i < 4; ++i) p.mid[i] += int32_t(std::lround((t - .5) * p.way[i])), p.way[i] = 0;
     return out;
   };
-  const auto more_moments = [&](float px, U most) {
+  // Or on a curve through the four nearest of the borders, or of the moments that a drawing has today, point by point.
+  std::vector<std::vector<curve::Path>> borders(kSteps + 1);
+  for (int k = 0; k <= kSteps; ++k)
+    for (size_t f = 0; f < n; ++f) borders[size_t(k)].push_back(scene.forms.path(f, double(k) / kSteps));
+  std::vector<std::vector<curve::Path>> middles(kSteps);
+  for (int k = 0; k < kSteps; ++k)
+    for (size_t f = 0; f < n; ++f) middles[size_t(k)].push_back(scene.forms.path(f, (k + .5) / kSteps));
+  enum class From { Straight, Borders, Middles };
+  const auto curved = [&](size_t f, double at, From by) {  // `at` in steps
+    const auto& known = by == From::Middles ? middles : borders;
+    if (by == From::Middles) at -= .5;
+    const int from = std::clamp(int(std::floor(at)) - 1, 0, int(known.size()) - 4);
+    std::array<double, 4> w{1, 1, 1, 1};
+    for (int i = 0; i < 4; ++i)
+      for (int j = 0; j < 4; ++j)
+        if (i != j) w[size_t(i)] *= (at - from - j) / (i - j);
+    const Forms::Form& form = scene.forms.all[f];
+    std::vector<curve::Point> p(form.points);
+    for (size_t i = 0; i < p.size(); ++i) {
+      double x = 0, y = 0;
+      for (size_t j = 0; j < 4; ++j) {
+        const auto q = known[size_t(from) + j][f].points()[i];
+        x += w[j] * double(q.x), y += w[j] * double(q.y);
+      }
+      p[i] = {float(x), float(y)};
+    }
+    const auto path = curve::Path::from(form.verbs, p);
+    auto d = moving_draw(path, {}, path, {}, kCurveTolerance);
+    d.color = fixed(form.color);
+    return d;
+  };
+  const auto more_moments = [&](float px, U most, From by) {
     Frame more = scene.start();
     U top = 0;
     for (size_t i = 0; i < far.size(); ++i) {
@@ -403,20 +447,20 @@ int main(int argc, char** argv) try {
     }
     for (U l = 0; l <= top; ++l)
       for (int k = 0; k < kSteps << l; ++k)
-        scene.step(more, l, [&](U at) { if (std::ranges::find(more.level, l) != more.level.end()) for (size_t f = 0; f < n; ++f) scene.add(more, between(steps[size_t(k) >> l][f], ((k & ((1 << l) - 1)) + .5) / (1 << l)), at, false); });
+        scene.step(more, l, [&](U at) { if (std::ranges::find(more.level, l) != more.level.end()) for (size_t f = 0; f < n; ++f) scene.add(more, by != From::Straight ? curved(f, (k + .5) / (1 << l), by) : between(steps[size_t(k) >> l][f], ((k & ((1 << l) - 1)) + .5) / (1 << l)), at, false, &more.level, l); });
     scene.finish(more, 8, kRoom, false);
     return more;
   };
   all.push_back({"8 moments", std::move(today), false});
   all.push_back({"points, 8", std::move(points), true});
-  all.push_back({"points, 4", std::move(four), true});
-  all.push_back({"to 128", more_moments(.5f, 4), false});
-  all.push_back({"to 64", more_moments(.5f, 3), false});
-  all.push_back({"to 128, 1 px", more_moments(1, 4), false});
+  all.push_back({"to 128", more_moments(.5f, 4, From::Middles), false});
+  all.push_back({"to 64", more_moments(.5f, 3, From::Middles), false});
+  all.push_back({"to 128, of 9", more_moments(.5f, 4, From::Borders), false});
+  all.push_back({"to 128, lines", more_moments(.5f, 4, From::Straight), false});
 
   // What the scalar definition draws of the same steps.
   std::vector<std::vector<float>> scalar;
-  for (const int mixings : {8, 4}) {
+  for (const int mixings : {8}) {
     std::vector<double> sum(size_t(scene.width) * scene.height * 3);
     for (const auto& step : steps) {
       const auto got = moving_step(int(scene.width), int(scene.height), step, ground, mixings, pool);
