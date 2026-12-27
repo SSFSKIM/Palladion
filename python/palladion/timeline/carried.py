@@ -47,7 +47,8 @@ class Carried:
     """`what`, which `drawn` draws, goes along with `by`, from where `since` begins (None: the film) until `until` does (None: its
     end). `late`: from, or until, where that ends; `alone`: by its own time, and not by that of a lagged group it is a member of.
     `its`: all that draws of what it was said to go along with, of which `by` is the first. `waits`: what changes the two of them in
-    time that it shares, until the end of which each goes its own way. `node`: the Carrier that stands where `by` does, and `inner`
+    time that it shares, until the end of which each goes its own way. `back`: what then takes it from where it was as a lagged group
+    began, and until the end of that it goes back to it. `node`: the Carrier that stands where `by` does, and `inner`
     the one in it."""
 
     what: object
@@ -62,8 +63,10 @@ class Carried:
     alone: bool = False
     until_alone: bool = False
     waits: tuple = ()
+    back: object = None
     node: Node = None
     inner: Node = None
+    was: Node = None
     turned: list = field(default_factory=list)  # `(the item, `its` then, whether that puts `by` in the place of what it went along
     # with before, whether another then takes the place of `by`)` for each change of the shape of `by`
     gone: tuple = ()  # what holds how far those took its outline, in its own coordinates, where no node goes that way: x and y, and z
@@ -75,10 +78,20 @@ class Carried:
         return next((x for x in self.what.get_family() if x.node is self.drawn), self.what)
 
 
+class _Scene:
+    """The scene, with which goes along what was taken out of an object drawn as one."""
+
+    node = None
+
+
+_SCENE = _Scene()
+
+
 class Carriers:
     def __init__(self, compiler):
         self.compiler = compiler
         self.of: dict[int, list[Carried]] = {}  # id of what draws something that goes along -> its times
+        self._out: set[int] = set()  # the ids of the nodes of what was taken out of an object drawn as one
         self._aside: list[tuple] = []
         self._depth: dict[int, int] = {}
         self._lines = led.Lines()
@@ -91,7 +104,8 @@ class Carriers:
         lines = [item for item in c.items if "_attach" in vars(item) or item._reshapes is not None or isinstance(item, Follows)]
         first = [(h, got) for h in c._declaring_handles() if h in FIRST and (got := from_the_start(h)) is not None] if FIRST else []
         lens, now = c.lens, {}  # id of what draws -> the time that goes on
-        if not first and not any("_attach" in vars(item) for item in lines) and not self._leading(lines):
+        parts = {id(change.item): change for moment in lens.members.moments for change in moment.changes if change.leaves}
+        if not first and not parts and not any("_attach" in vars(item) for item in lines) and not self._leading(lines):
             return
         c._frames(need=False)  # several lines of one frame are in turn, and which those are only the frames tell
         self._following = {id(n) for item in c.items if isinstance(item, Follows) for _, n, prop, value, _ in item._sets
@@ -105,7 +119,7 @@ class Carriers:
                 lens._put(events, (item, False))
         self._changers |= {id(item): item for item in lines if item._reshapes is not None}
         self._change_of = {i: [change for change in changes if change.item is item] for i, item in self._changers.items()}
-        for item in lines:
+        for item in (*lines, *(change.item for change in parts.values())):
             lens._put(events, (item, False))
         for h, (to, its, site) in first:
             for n in _tops(h):
@@ -121,6 +135,11 @@ class Carriers:
             for change in come:
                 self._led(now, before, change, lens.late(change.item))
             for item, _ in at:
+                if (change := parts.get(id(item))) is not None:  # it is drawn in that for all the film, and goes along with it no more
+                    self._out |= {id(n) for h in change.leaves for n in _tops(h)}
+                    for h, n in ((h, n) for h in change.leaves for n in _tops(h)):
+                        if id(n) not in now:
+                            self._begin(now, n, h, _SCENE, [], item.site[:2], item, False)
                 if "_attach" in vars(item):
                     self._goes(now, *(None if x is None else lens.at(item, x).tree for x in item._attach), item, item.site[:2])
                 elif isinstance(item, Follows):
@@ -138,11 +157,11 @@ class Carriers:
             raise AttachRefused(f"{which(to)}, which {which(h)} is to go along with, draws nothing then", site)
         for n in _tops(h):
             self._ends(now, n, item, False)
-            if by is not None:
-                self._begin(now, n, h, by, _draws(to), site, item, False)
+            if by is not None or id(n) in self._out:
+                self._begin(now, n, h, by or _SCENE, [] if by is None else _draws(to), site, item, False)
 
     def _begin(self, now: dict, n: Node, h, by, its: list, site, item, late: bool, waits: tuple = ()) -> Carried:
-        if not isinstance(by, Lead):
+        if not isinstance(by, Lead) and by is not _SCENE:
             self._check(n, h, by, site)
         now[id(n)] = got = Carried(h, n, by, its, site, item, late, alone=bool(waits), waits=waits)
         self.of.setdefault(id(n), []).append(got)
@@ -157,7 +176,7 @@ class Carriers:
         """What becomes of who goes along with what where `changes`, all that takes another's place at one moment, come
         (`holding.after`) and `begins` begin, which change shapes or put one in another's place. A change of the cup in time that it
         shares with one of its hand goes its own way, from where it begins until the later of the two is over (`_window`)."""
-        lens, held = self.compiler.lens, [got for got in now.values() if not isinstance(got.by, Lead)]
+        lens, held = self.compiler.lens, [got for got in now.values() if not isinstance(got.by, Lead) and got.by is not _SCENE]
         there, goes = {id(got.drawn) for got in held}, {id(got.drawn) for got in held if any(c.instead(got.own) is not None for c in changes)}
         comes, gone, now_at = [], [], [*begins, *(c.item for c in changes)]
         for got, x in zip(held, after([(got.own, got.by, got.its) for got in held], changes), strict=True):
@@ -172,11 +191,17 @@ class Carriers:
                 if got.waits:  # each has gone its own way until now, and does so on: only who they are has changed
                     del now[id(got.drawn)]
                     self.of[id(got.drawn)].remove(got)
-                elif not self._sooner(turns[0] if turns else x.by_what, own):
+                elif not self._later(own):
                     self._ends(now, got.drawn, own, False, True)
-                else:  # until its own begins it goes along with what changes already
-                    self._goes_on(now, got, x, turns)
-                    self._ends(now, got.drawn, own, False, True)
+                else:  # until its own begins it goes along still, and that takes it from where it was as the group began
+                    if x.takes:
+                        for n, h in ((n, d) for d, _ in x.takes for n in _tops(d)):
+                            self._begin(now, n, h, got.by, got.its, got.site, own, False)
+                        gone.append((got.drawn, own))
+                    for n in {id(n): n for d, _ in x.takes for n in _tops(d)}.values() if x.takes else (got.drawn,):
+                        self._goes_on(now, now[id(n)], x, turns)
+                        now[id(n)].back = own
+                        self._ends(now, n, own, False, True)
                 if not x.ends:
                     comes += [(n, h, x, got, last, True, waits) for n, h in [
                         (n, d) for d, _ in x.takes for n in _tops(d)] or [(got.drawn, got.what)]]
@@ -248,17 +273,18 @@ class Carriers:
         return max(p, r) < min(q, s) or p == r and not (c._before(a, b) or c._before(b, a))
 
     def _ends_after(self, a, b) -> bool:
+        """Whether `a` ends after `b`, or at one frame with it and is written after it."""
+        c = self.compiler
         if (got := self._frames(a, b)) is None:
-            return self.compiler.lens._order((b, True), (a, True)) is True
-        return got[0][1] > got[1][1]
+            first = c.lens._order((b, True), (a, True))
+            return c.listed(a) > c.listed(b) if first is None else first
+        return (got[0][1], c.listed(a)) > (got[1][1], c.listed(b))
 
-    def _sooner(self, a, b) -> bool:
-        """Whether `a` begins before `b` does."""
-        if a is None:
-            return False
-        if (got := self._frames(a, b)) is None:
-            return self.compiler.lens.begun(a, b) is True
-        return got[0][0] < got[1][0]
+    def _later(self, item) -> bool:
+        """Whether `item` begins after the lagged group does that it is a member of, from which on it goes by what it found there."""
+        c = self.compiler
+        got = None if c._frames(need=False) is None else c._solved_pair(c.lens.interval(item), c._timed(item))
+        return got is not None and got[0][0] < got[1][0]
 
     # -- in a group that follows something ----------------------------------------------------------------
     def _leading(self, lines: list) -> bool:
@@ -361,7 +387,7 @@ class Carriers:
                 node.site = time.site
                 setattr(node, CARRIER, time)
                 held_with(time.drawn, node)
-                register_owner(time.by, node)
+                register_owner(time.what if time.by is _SCENE else time.by, node)
                 _instead(under, node)
                 under.parent = node
                 node.children[:] = [under]
@@ -403,9 +429,9 @@ class Carriers:
             return True
         its = self._depends([by.node], item=item)[0]
         if (both := its.keys() & moved.keys()):
-            what = which(getattr(moved[next(iter(both))], "_palladion_owner", None) or time.what)
-            raise AttachRefused(f"{_said(edit)} moves {which(time.what)}, and {which(by)}, with which it goes along, only through {what}, which "
-                                f"that follows. Move {what} alone, or name {which(by)} in the group too", edit.site)
+            what = which(next(x for h in self.compiler._declaring_handles() for x in h.get_family() if x.node is not None and id(x.node) in both))
+            raise AttachRefused(f"{_said(edit)} moves {which(time.what)}, and {which(by)}, with which it goes along, only through what that "
+                                f"follows. Move {what} alone, or name {which(by)} in the group too", edit.site)
         return False
 
     def _time(self, n: Node, item) -> Carried | None:
@@ -540,6 +566,17 @@ class Carriers:
                 self._put(time.node, self._point(time, stop, None, end), now, flat)
         if end is not None:
             self._put(time.node, end, _from(_at(p, True), _at(by, True, gone)), flat)
+        if time.back is not None:
+            time.was = Group(type_name="Was")
+            time.was.site = time.site
+            B, at = _at(by, True, gone)
+            jump = (*time.jump, 0.0) if time.since is not None and c.lens.interval(time.since) is c.lens.interval(time.back) else (0.0,) * 3
+            self._put(time.was, self._moment(time, time.back, False, False), _from(_at(p, True), (B, [x - d for x, d in zip(at, jump)])), flat)
+            for prop in PLACING:
+                n = getattr(Group, prop).components
+                time.node.progress(prop, lambda p, *cur, prop=prop, n=n: tuple(a + (time.was.read(prop, k) - a) * time.back.alpha(p)
+                                   for k, a in zip(range(n), cur, strict=True)),
+                                   during=self._beat(end.end, c._timed(time.back).end, T.Flicks(T.INT64_MAX)), site=time.site)
 
     def _refuse_flat(self, time: Carried, by: Node, p: Node | None) -> None:
         """What has no size has no place on it that another could keep."""
@@ -651,6 +688,9 @@ class Carriers:
                 x.parent = times[0].inner
             times[0].inner.children[:] = its
             outer.z_index = n.read("z_index", 0)
+            if n.clips("paint_rank") or n.base("paint_rank"):
+                outer.paint_rank = n.read("paint_rank", 0)
+        self.compiler.core.root.add(*(time.was for times in self.of.values() for time in times if time.was is not None))
         for its in self._leads.values():  # they draw nothing, and are only read
             self.compiler.core.root.add(*(got.node for got, _ in its))
 
@@ -659,7 +699,7 @@ class Carriers:
         return [e for n in self.nodes() for clip in n.clips() for e in clip.expr if is_expr(e)]
 
     def nodes(self) -> list[Node]:
-        return [n for times in self.of.values() for time in times for n in (time.node, time.inner, *time.gone)]
+        return [n for times in self.of.values() for time in times for n in (time.node, time.inner, time.was, *time.gone) if n is not None]
 
 
 def _tops(h) -> list[Node]:

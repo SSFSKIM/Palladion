@@ -1632,7 +1632,7 @@ class ScriptState:
         if "_attach" in vars(item):
             read = [h for h in item._attach[1:] if h is not None]
         if self.along.goes and not _paints_only(item):
-            writes = self.along.writes(writes)
+            writes = self.along.writes(writes, leaf)
         return _Uses(writes, {id(x) for h in touched for x in _owners_above(h)},
                      {id(x) for x in _contributors(reachable(read))} - writes,
                      not _paints_only(item) and not _only_shifts(item))

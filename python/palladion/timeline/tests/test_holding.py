@@ -56,9 +56,9 @@ def test_a_hand_and_a_cup_that_one_move_takes_one_after_the_other(film) -> None:
     s, hand, cup = P.Scene(fps=10), square("hand"), square("cup", 1)
     s.add(hand, cup)
     cup.attach_to(hand)
-    s.play(P.VGroup(hand, cup).animate(lag_ratio=1).shift(UP), run_time=.4)
-    with pytest.raises(AttachRefused, match="each by a way of its own"):
-        film(s, "cup")
+    s.play(P.VGroup(hand, cup).animate(lag_ratio=1, rate_func=P.linear).shift(UP), run_time=.4)
+    its = film(s, "hand", "cup")
+    assert np.allclose(its[1] - its[0], (1, 0, 0), atol=1e-6) and np.allclose(its[0][:, 1], [0, .5, 1, 1, 1, 1], atol=1e-6)
 
 
 def test_what_comes_into_a_group_goes_along_with_what_took_the_place_of_its_guide(film) -> None:
@@ -213,3 +213,185 @@ def test_a_chain_of_which_two_are_replaced_and_the_first_moves_at_the_frame_of_t
     s.play(*[R(cup, new), R(spoon, other)][::-1 if turned else 1], run_time=.2)
     hand.shift(P.DOWN)
     assert np.allclose([x[-1] for x in film(s, "new", "other")], [(2, 0, 0), (2, 1, 0)], atol=1e-6)
+
+
+# -- whose move it is, is known by who is named --------------------------------------------------------
+@pytest.mark.parametrize("rate, lag", [(lambda p: X.where((p - .4) * (p - .4) < .000025, 1., 0.), 1), (lambda p: X.floor(4 * p) / 4, 0)],
+                         ids=["a pulse", "in steps"])
+def test_one_move_of_both_comes_to_the_cup_by_the_hand(rate, lag, film) -> None:
+    s, hand, cup = P.Scene(fps=10), square("hand"), square("cup", 1)
+    s.add(hand, cup)
+    cup.attach_to(hand)
+    s.play(P.VGroup(hand, cup).animate(lag_ratio=lag, rate_func=rate).shift(UP), run_time=2)
+    its = film(s, "hand", "cup")
+    assert np.allclose(its[1] - its[0], (1, 0, 0), atol=1e-6) and its[0][:, 1].max() > .7
+
+
+def test_a_hand_that_goes_by_a_part_of_a_move_loses_none_of_the_cups(film) -> None:
+    s, dot, label, cup = P.Scene(fps=10), square("dot", 0, 1), square("label", 2), square("cup", 3)
+    s.add(dot, label, cup)
+    label.always.set_y(dot.live.get_y())
+    s.wait(.1)
+    cup.attach_to(label)
+    s.play(P.VGroup(dot, cup).animate.shift(RIGHT), run_time=.2)
+    with pytest.raises(AttachRefused, match="only through what that follows. Move .*'dot'.* alone, or name .*'label'.* in the group too"):
+        film(s, "cup")
+
+
+def test_a_hand_that_is_in_a_named_layer(film) -> None:
+    s, hand, third, cup = P.Scene(fps=10), square("hand"), square("third", 0, 1), square("cup", 1)
+    layer = P.Layer(hand, third)
+    s.add(layer, cup)
+    cup.attach_to(hand)
+    s.play(P.VGroup(P.VGroup(layer), cup).animate.shift(UP), run_time=.2)
+    assert np.allclose(last(cup), (1, 1, 0)) and np.allclose(film(s, "cup")[-1], (1, 1, 0), atol=1e-6)
+
+
+def fan(group):
+    for k, m in enumerate(group):
+        m.shift(k * RIGHT)
+    return group
+
+
+def test_a_loop_of_the_authors_that_moves_each_by_itself() -> None:
+    class Fan(P.VGroup):
+        def fan(self):
+            return fan(self)
+
+    s, hand, cup = P.Scene(fps=10), square("hand"), square("cup", 1)
+    s.add(hand, cup)
+    cup.attach_to(hand)
+    s.play(Fan(hand, cup).animate.fan(), run_time=.2)
+    with pytest.raises(AttachRefused, match="each by a way of its own"):
+        s.to_wire()
+
+
+# -- a change of the cup beside a change of its hand ---------------------------------------------------
+def stage(*more):
+    s = P.Scene(fps=10)
+    its = [square("hand"), square("cup", 1), square("new", 0, 2), square("form", 3)]
+    s.add(*its[:2], *(its[2:3] if "new" in more else ()))
+    its[1].attach_to(its[0])
+    return s, *its
+
+
+def test_a_hand_that_goes_to_one_in_sight_beside_a_change_of_the_cup(film) -> None:
+    s, hand, cup, new, form = stage("new")
+    s.play(P.AnimationGroup(R(hand, new), P.Transform(cup, form), lag_ratio=0), run_time=.4)
+    assert np.allclose(last(cup), (3, 0, 0))
+    assert np.allclose(film(s, "cup")[:, 1], 0, atol=1e-6)
+
+
+@pytest.mark.parametrize("hand_first", [False, True])
+def test_they_go_along_from_the_later_end(hand_first, film) -> None:
+    s, hand, cup, new, form = stage()
+    s.play(*[R(hand, new, run_time=1), P.Transform(cup, form, run_time=.4)][::1 if hand_first else -1])
+    assert np.allclose(last(cup), (3, 0, 0))
+    s.play(new.animate.shift(UP), run_time=.2)
+    its = film(s, "cup")
+    assert np.allclose(its[4:11], (3, 0, 0), atol=1e-6) and np.allclose(its[-1], (3, 1, 0), atol=1e-6)
+
+
+@pytest.mark.parametrize("kind", [P.Transform, R])
+def test_until_its_own_change_begins_it_goes_along(kind, film) -> None:
+    s, hand, cup, new, form = stage()
+    s.play(P.LaggedStart(kind(hand, new, run_time=1, rate_func=P.linear), kind(cup, form, run_time=1, rate_func=P.linear), lag_ratio=.5))
+    held, form = ("hand", "cup") if kind is P.Transform else ("new", "form"), cup if kind is P.Transform else form
+    there = last(form)
+    s.play((hand if kind is P.Transform else new).animate.shift(UP), run_time=.2)
+    now = film(s, *held)
+    assert np.allclose(there, (3, 0, 0)) and np.allclose(now[1][15], (3, 0, 0), atol=1e-6) and np.allclose(now[1][-1], (3, 1, 0), atol=1e-6)
+    assert np.allclose(now[1][:6] - now[0][:6], (1, 0, 0), atol=1e-6) and np.allclose(now[1][10], (2, .5, 0), atol=1e-6)
+
+
+def test_one_after_the_other_in_one_play_are_not_beside_each_other(film) -> None:
+    s, hand, cup, new, form = stage()
+    s.play(P.Succession(P.Transform(cup, form, run_time=.4), P.Transform(hand, new, run_time=.4)))
+    assert np.allclose(last(cup), (3, 2, 0)) and np.allclose(film(s, "cup")[-1], (3, 2, 0), atol=1e-6)
+
+
+def test_what_was_replaced_goes_along_with_nothing(film) -> None:
+    s, hand, cup, new, form = stage()
+    s.play(R(hand, new), R(cup, form), run_time=.4)
+    s.add(cup)
+    s.play(new.animate.shift(UP), run_time=.2)
+    assert np.allclose([last(cup), last(form)], [(1, 0, 0), (3, 1, 0)])
+    assert np.allclose([x[-1] for x in film(s, "cup", "form")], [(1, 0, 0), (3, 1, 0)], atol=1e-6)
+
+
+def test_so_does_a_cup_that_was_replaced_by_itself(film) -> None:
+    s, hand, cup, new, form = stage()
+    s.play(R(cup, form), run_time=.4)
+    s.play(hand.animate.shift(UP), run_time=.2)
+    s.add(cup)
+    s.play(hand.animate.shift(UP), run_time=.2)
+    assert np.allclose([last(cup), last(form)], [(1, 0, 0), (3, 2, 0)])
+    assert np.allclose([x[-1] for x in film(s, "cup", "form")], [(1, 0, 0), (3, 2, 0)], atol=1e-6)
+
+
+# -- what a place depends on, and what several names stand for ------------------------------------------
+def test_what_comes_into_a_group_goes_by_what_its_guide_follows(film) -> None:
+    s, a, z, x, v, y, b = (P.Scene(fps=10), square("a", 0), square("z", 1), square("x", 0, -2), square("v", 5, -3), square("y", 2, -2),
+                           square("b", 3, 2))
+    group = P.VGroup(a, z)
+    s.add(group, x, v)
+    group.always.next_to(x, UP)
+    y.always.next_to(v, UP)
+    s.play(R(x, y), run_time=.2)
+    s.play(R(a, b), run_time=.2)
+    s.play(v.animate.shift(UP), run_time=.2)
+    came, stays = film(s, "b", "z")
+    assert np.allclose(came[-1] - came[4], (0, 1, 0), atol=1e-6) and np.allclose(stays[-1] - stays[4], (0, 1, 0), atol=1e-6)
+
+
+def test_names_given_together_mean_what_they_became_together(film) -> None:
+    s, a, b, c, d = P.Scene(fps=10), square("a"), square("b", 1), square("c", 2), square("d", 3)
+    s.add(a, b, c)
+    s.play(R(P.VGroup(a, b), d), run_time=.2)
+    with pytest.raises(P.DiagnosticError if hasattr(P, "DiagnosticError") else Exception, match="put .*'d'.* in the place of that and of more"):
+        list(P.VGroup(a, c))
+    both = P.VGroup(a, b)
+    assert list(both) == [d]
+    s.play(both.animate.shift(UP), run_time=.2)
+    assert np.allclose(film(s, "d")[-1], (3, 1, 0), atol=1e-6)
+
+
+def test_a_layer_that_lies_deep_and_is_given_another_part() -> None:
+    s, a, b, c = P.Scene(fps=10), square("a"), square("b", 1), square("c", 2)
+    layer = P.Layer(a).shift(2 * OUT)
+    s.add(layer, c)
+    s.wait(.1)
+    c.attach_to(layer)
+    layer.add(b)
+    s.play(layer.animate.shift(OUT), run_time=.2)
+    assert np.allclose(last(c), (2, 0, 1))
+
+
+def test_a_line_finds_what_follows_a_group_that_was_replaced_twice(film) -> None:
+    s, a, b, c, e, f, d = (P.Scene(fps=10), square("a"), square("b", 1), square("c", 4), square("e", 5), square("f", 0, 1), square("d", 2, 2))
+    group = P.VGroup(a, b)
+    s.add(group, c, e)
+    e.always.next_to(group, UP)
+    s.play(R(a, f), run_time=.2)
+    s.play(R(group, d), run_time=.2)
+    s.wait(.1)
+    c.move_to(e)
+    s.wait(.1)
+    its = film(s, "c", "e")
+    assert np.allclose(its[0][-1], its[1][-1], atol=1e-6) and np.allclose(its[1][-1][0], 2, atol=1e-6)
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_what_was_taken_out_of_a_layer_goes_with_it_no_more(back, film) -> None:
+    s, a, b = P.Scene(fps=10), square("a"), square("b", 1)
+    layer = P.Layer(a, b)
+    s.add(layer)
+    s.wait(.1)
+    layer.remove(a)
+    s.play(layer.animate.shift(UP), run_time=.2)
+    if back:
+        s.add(a)
+        s.wait(.1)
+        s.play(layer.animate.shift(UP), run_time=.2)
+    assert np.allclose(last(a), (0, 0, 0))
+    assert np.allclose(film(s, "a")[-1], (0, 0, 0), atol=1e-6)

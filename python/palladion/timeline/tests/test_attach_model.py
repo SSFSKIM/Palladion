@@ -31,7 +31,7 @@ class Film:
         self.r, self.scene, self.made, self.at = random.Random(seed), P.Scene(fps=10), {}, {}
         self.along, self.pictures, self.frame, self.said, self.new = {}, [], 0, [], 0
         self.group: dict = {}  # of what goes along with a group: all that is in it
-        self.by_ones = self.shared = False  # whether the change at hand has an animation for each, and whether one had
+        self.by_ones = False  # whether the change at hand has an animation for each
         for x in "hkcd":
             self.shape(x)
         self.names = {x: x for x in "hkcd"}  # what stands for each now
@@ -183,7 +183,6 @@ class Film:
 
             to[x] = goes
         moves, self.by_ones = [(whole, "change", to), *(self.map(*m) for m in beside)], by_ones
-        self.shared |= by_ones and how == "T"
         a, b = (self.made[y[0]] if len(y) == 1 else P.VGroup(*(self.made[z] for z in y)) for y in (its, news))
         if late:
             self.scene.add(b)
@@ -296,8 +295,8 @@ def check(film, pld_ir, tmp_path, steps: int, seed: int) -> None:
                 try:
                     read = np.asarray(film.made[x].get_center(), float)[:2]
                 except DiagnosticError as e:
-                    # by an `always`, or since two changes of shape in one play had to do with the same
-                    assert "PLAY_READ_UNKNOWN" in str(e) and (film.beside or film.shared) or film.beside and "TIME_VARYING_READ" in str(e), (
+                    # by an `always`
+                    assert "PLAY_READ_UNKNOWN" in str(e) and film.beside or film.beside and "TIME_VARYING_READ" in str(e), (
                         seed, x, str(e), film.layer, film.said)
                     continue
                 assert np.abs(read - (has.min(0) + has.max(0)) / 2).max() < 1e-3, (seed, x, read, film.layer, film.said)

@@ -36,6 +36,7 @@ class Along:
         # along as, and what says where the group stands
         self._lines = led.Lines()
         self.goes: list[tuple] = []  # `(what goes along, with what)` at some time of the play at hand
+        self.alone: dict = {}  # id of a leaf of it -> the ids of what goes along with what that changes, and not in its time
         self.own: dict = {}  # id of what changes itself in the play at hand -> the leaves of that, and those that change its hand in time
         # which they share: until all of them are over it goes its own way
 
@@ -58,6 +59,14 @@ class Along:
             for target in (grows := vars(leaf.item).get("_grows") or (None, ()))[1]:
                 self._comes_in(grows[0], target, leaf.item)
         self.own.clear()
+        self.alone = {}
+        changed = [{id(x) for h in (*(s for s, _ in swaps(leaf.item)), *([] if leaf.item._reshapes is None else [leaf.item._reshapes]))
+                    for x in reachable([self.state.stands(h)])} for leaf in leaves] if self.all else ()
+        for h, x in [(h, x) for h in self.all for x in h.what] if len(leaves) > 1 and any(changed) else ():
+            its = [leaf for leaf, ids in zip(leaves, changed, strict=True) if id(x) in ids]
+            for leaf, ids in zip(leaves, changed, strict=True) if its else ():
+                if id(h.to) in ids and any(self._share(leaf, y) for y in its):
+                    self.alone.setdefault(id(leaf), set()).add(id(x))
         self.goes = [(h.what, h.to) for h in self.all] + [
             ([h], by) for leaf in leaves for h, to in [vars(leaf.item).get("_attach", (None, None))]
             if to is not None and (by := self._holder(to)) is not None]
@@ -66,10 +75,10 @@ class Along:
                 for x in what:
                     self.state.mark_unknown(x, play, f"goes along with {to!r}, which an updater moves")
 
-    def writes(self, writes: set) -> set:
-        """`writes`, the ids of what a leaf writes, with those of what goes along with it."""
-        out = self._whole(writes, [to for _, to in self.goes])
-        while more := {id(x) for what, to in self.goes if self._chain(to) & out for x in reachable(what)} - out:
+    def writes(self, writes: set, leaf=None) -> set:
+        """`writes`, the ids of what `leaf` writes, with those of what goes along with it."""
+        out, alone = self._whole(writes, [to for _, to in self.goes]), self.alone.get(id(leaf), ())
+        while more := {id(x) for what, to in self.goes if self._chain(to) & out for m in what if id(m) not in alone for x in reachable([m])} - out:
             out |= more
         return out
 
@@ -190,13 +199,12 @@ class Along:
                 by_itself = id(x) in self.own and self._by_itself(x, unit, turned)
                 if by_itself:
                     continue
-                if by_itself is None:
-                    self._lost(x, unit[0].item, f"changes {h.to!r} beside a change of what goes along with it, and which is over first is not known here")
-                    continue
                 stood = now is None and was is None and not any((chain | self._chain(x)) & ids for ids in took)
                 if stood or id(x) in driven or now is not None and self._same(now, was) and self._same(up, h.up[id(x)]):
                     continue
-                if now is None or was is None or not all(
+                if by_itself is None:
+                    self._lost(x, unit[0].item, f"changes {h.to!r} beside a change of what goes along with it, and which is over first is not known here")
+                elif now is None or was is None or not all(
                         self._carry(m, now, was, *((up, h.up[id(x)]) if m is x else (None, None)), alone=m is not x) for m in self._with(x)):
                     self._lost(x, unit[0].item, f"moves {h.to!r}, with which it goes along, to a place that is not known here")
         self.state._standing.clear()
@@ -252,12 +260,13 @@ class Along:
                 self.own.setdefault(id(x), []).append(leaf)
             if then.takes or then.ends:  # what gave its place away goes along with nothing any more
                 h.what.remove(x)
+        before = dict(self.own)
         for (h, x), then in zip(held, got, strict=True):
             comes = [(d, item) for d, item in then.takes if id(d) not in there or id(d) in goes]
             h.what += [d for d, _ in comes]
             h.up.update((id(d), self._up(d)) for d, _ in comes)
             for d, item in comes:
-                self.own[id(d)] = [*self.own.get(id(x), ()), *(y for y in self._leaves if y.item is item)]
+                self.own[id(d)] = [*before.get(id(x), ()), *(y for y in self._leaves if y.item is item)]
         for h in list(self.all):
             if not h.what:
                 self.all.remove(h)
