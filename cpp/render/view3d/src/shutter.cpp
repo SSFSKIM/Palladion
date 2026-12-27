@@ -741,7 +741,7 @@ std::string mismatch(const SizeContext& c) {
   if (!steps_fit(p[Steps].u)) return "the shutter takes two steps, four or a multiple of it";
   if (const std::size_t n = c.nodes.front()->inputs[Overlay].size(); !overlays_fit(n))
     return "the shutter takes one overlay, or two, four or eight";
-  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
+  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.products()) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
 
@@ -832,7 +832,7 @@ void upload(const CpuContext& c, const Member& member) {
   for (U v = 0; v < kViews; ++v) {
     const Part p = part(v, steps);
     const auto room = target(f.width(), f.height(), margin);
-    raster_step::upload(c.frame, p.step, room, c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)]);
+    raster_step::upload(c.frame, p.step, room, c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)], c.handles);
     // Both by one light: most tiles are the first view's alone, and beside one that takes from both they would stand out
     // where a lamp dims. It is the step's after the shutter's middle, half a step late.
     raster_step::light_at(c.frame, steps / 2, c.stream[slot(v, Uniforms)]);
@@ -1287,7 +1287,7 @@ constexpr float kSlow = 2;
 Params params_of(const void* frame, U width, U height, U steps, const ShutterOptions& with) {
   const auto& f = regions::FrameContext::from(frame);
   const float scale = float(f.height()) / 2160;  // the distances are a 4K picture's
-  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, {}};
+  Params p{width, height, tiles(width), tiles(height), 5 * scale, tolerance(f.height()), kMost, 4, kViews, with.follows ? kFollows : 0, with.fits, (width - f.width()) / 2, 2 * scale, 0, {}, {}, {}, kApartOnScreen, kSlow, std::max(1.F, float(std::min(f.width(), f.height())) / 1080), 0};
   if (f.settings.moving_places == schema::MovingPlaces::full) p.slow = std::numeric_limits<float>::max();
   if (f.settings.moving_places == schema::MovingPlaces::none) p.slow = 0;
   const auto& eye = camera_of(frame, part(0, steps).step);
