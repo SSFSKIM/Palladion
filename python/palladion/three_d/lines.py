@@ -336,8 +336,8 @@ class Lines(LineHandle):
     """Draw successive points of Rows or ShaderRows, with the stroke and light options of Curve3D.
 
     Of `P.Rows` it reads the column that `place` names, three numbers a row, and `line`, `shown` and `along` where there are such;
-    of `P.ShaderRows` the output that `place` names, `there`, and the constant `line`. Any other column or output is for other
-    readers: a line has one colour and one width, `color=` and `stroke_width=`. Rows with the same `line` that follow one another
+    of `P.ShaderRows` the output that `place` names, `there`, and the constant `line`. Give colour and width to the stroke itself,
+    `color=` and `stroke_width=`, not as shader outputs. Rows with the same `line` that follow one another
     are one line; one whose `shown` or `there` is 0 parts it. With `closed=True` only lines without a gap close.
 
     Lines of a shader that works in the space of a thing (`P.ShaderRows(..., frame=actor)`) go along with it, wherever it goes and
@@ -374,6 +374,15 @@ class Lines(LineHandle):
                 raise ValueError("Lines: 'line' is a constant whole number for each row")
             named["line"] = "line"
         if rows.table.makers():
+            for name in ("width", "stroke_width", "color", "opacity", "shown", "along"):
+                if name == place or name not in columns or columns[name].maker is None:
+                    continue
+                if name == "shown":
+                    raise ValueError("Lines: for a shader's 'shown', use 'uint there' with range (0, 1)")
+                if name == "along":
+                    raise ValueError("Lines: 'along' cannot come from a shader; give the points in stroke order")
+                option = "stroke_width" if name == "width" else name
+                raise ValueError(f"Lines: the shader makes {name!r} per point, but a stroke has one {option}: give {option}= to Lines")
             if "there" in columns:
                 named["shown"] = "there"
         else:

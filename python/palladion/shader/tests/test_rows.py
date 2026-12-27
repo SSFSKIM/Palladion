@@ -222,6 +222,18 @@ def test_a_made_place_is_not_a_host_value_a_formula_input_or_a_copy_position(fil
         P.Lines(rows)
 
 
+@pytest.mark.parametrize("name, span, option", [
+    ("width", (0, 3), "stroke_width="),
+    ("color", ((0, 0, 0), (1, 1, 1)), "color="),
+    ("opacity", (0, 1), "opacity="),
+    ("shown", (0, 1), "there"),
+])
+def test_lines_say_when_a_made_output_would_be_taken_for_a_stroke_property(file, name, span, option):
+    rows = P.ShaderRows(file, "Ink", count=2, range={"place": PLACE, name: span})
+    with pytest.raises(ValueError, match=rf"Lines.*{name}.*{option}"):
+        P.Lines(rows)
+
+
 def test_the_maker_is_not_drawable(file):
     ink = P.ShaderRows(file, "Path", count=2, **TIP, amount=1)
     with pytest.raises(TypeError, match="Lines"):
