@@ -516,6 +516,11 @@ def test_a_scene_says_how_strong_the_light_from_all_round_is():
     for kind in ("sky", "environment"):
         assert [fills(Light(kind=kind), fill_light=k) for k in (None, 0, .5)] == [[], [0], [.5]]
         assert fills(Light(kind=kind), fill_light=0, light="evening") == [0]
+    # The sky that a named light has is the scene's own and goes with it; what is only mirrored doesn't.
+    kinds = lambda **kw: {t.Kind(): constants(n).get(Light.illuminance.pid, (1.0,))[0] for t, n in written(surface(), light="evening", reflections="room", **kw)}
+    whole, half, none = (kinds(fill_light=k) for k in (None, .5, 0))
+    assert half[fb.LightKind.Sky] == .5 * whole[fb.LightKind.Sky] and half[fb.LightKind.Environment] == whole[fb.LightKind.Environment] == 1
+    assert fb.LightKind.Sky not in none and fb.LightKind.Environment in none
 
 
 def test_with_a_fill_by_default_a_scene_of_suns_and_panels_gets_one(monkeypatch):

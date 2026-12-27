@@ -155,10 +155,11 @@ class Scene:
         last, whenever the figure comes; "clean", even and nearly white, which a mathematical surface on a bare page has; "evening", "backlit" or "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
         are none but those. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
-        "soft"; not given, its film's, else "film". `fill_light` is how many times as strong
-        the light from all round is, what the scene's things throw back and the little more that a named light has: 1 is
-        what the lamps really give, more a painter's choice, 0 none; beside lamps of your own it is there where you say it, or where they are all `P.Lamp`s. Beside a
-        sky or surroundings of your own, which stay as they are, it is what things throw back of all the light, and 0 is none of that. `camera` is a `Camera` to see it by; without one it has its own.
+        "soft"; not given, its film's, else "film". `fill_light` multiplies the light
+        that things throw back at one another, after all its bounces, and the light from all round that the scene adds by itself:
+        1 is what the lamps really give, more a painter's choice, 0 none. It leaves alone the lamps, what glows, a sky or
+        surroundings of your own, and what a mirror shows, where each thing is seen as it is lit itself. Beside lamps of your own that
+        light is there where you say it, or where they are all `P.Lamp`s. `camera` is a `Camera` to see it by; without one it has its own.
         `gravity` pulls at cloth, smoke and what is loose: metres a second squared downward, or a direction with that length, `(1, 0, -9.7)`.
         `sky` is what lights the scene from all round and stands behind it: "clear" or "sunset" (`ClearSky`, whose words say
         more), a `SkyPicture`, the name of its file, or a colour, which gives light alone: `scene.sky`, there throughout and no part of `scene.mobjects`.
