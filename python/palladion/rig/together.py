@@ -6,6 +6,7 @@ stands (`leave`). How it goes along is known where the move begins, and the scri
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import NamedTuple
 
 import numpy as np
@@ -32,8 +33,9 @@ class Goes(NamedTuple):
     on: int | None
 
 
-def told(things) -> dict:
-    """By the groups of the hands, how each of some things goes, and what those go with, at this line of the script."""
+def told(things, live: bool = False) -> dict:
+    """By the groups of the hands, how each of some things goes, and what those go with, at this line of the script. `live`: the places as the film has them
+    where an animation begins."""
     out, todo = {}, [of for h in things if hasattr(h, "get_family") for m in h.get_family() if (of := holding.held(m)) is not None]
     while todo:
         of = todo.pop()
@@ -49,10 +51,12 @@ def told(things) -> dict:
             at, q = carrier._limb_now(hand) if carrier is not None else holding.pose(_limb(it, hand).tolist())
         except (ValueError, NotImplementedError):  # it goes by the time: the film alone knows where it is
             continue
+        if live:
+            at = X.replace_leaves(it._limb_at(hand, False)[0], lambda e: X.read(replace(e.owner, captured=True)) if e.op == X.Op.Read and not e.owner.captured else None)
         part = None if carrier is None else carrier.part()
         with_, node = (it, it.node) if carrier is None else (part[0], part[0].node) if part is not None else (carrier.to, carrier._one().node)
         on = holding.held(with_)
-        out[id(of.node)] = Goes(node, tuple(map(float, at)), None if carrier is not None and carrier.upright else quaternion_matrix((*q[1:], q[0])), None if on is None else id(on.node))
+        out[id(of.node)] = Goes(node, tuple(at), None if carrier is not None and carrier.upright else quaternion_matrix((*q[1:], q[0])), None if on is None else id(on.node))
         if on is not None:
             todo.append(on)
     return out
@@ -74,10 +78,14 @@ def _goes_with_body(figure, hand: str) -> bool:
         node.translation = was
 
 
-def leave(changes: list, moves: dict, goes: dict) -> None:
-    """Of the `changes` of a move, those of what goes along with something that it moves too: what they are to do besides that."""
+def leave(item, changes: list, moves: dict) -> None:
+    """Of the `changes` of `item`, those of what goes along with something that it moves too: what they are to do besides that."""
     from palladion.mobject.lowering import _chain, hand_of
 
+    if (goes := vars(item).get("_goes_with")) is None:  # no script has followed the film so far: it has what is attached from its first frame on
+        goes = told(getattr(item, "mobjects", ()), live=True) if _script() is None else {}
+    if not goes:
+        return
     for node, its in [*moves.values()]:
         hand = hand_of(node)
         if hand is None or id(hand) not in goes or any(id(n) in moves for n in _chain(node)):

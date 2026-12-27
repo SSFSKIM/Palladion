@@ -57,6 +57,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import guard_score as _guard_score
 from palladion.rate import linear, smooth
 from palladion.mobject.handle import Mobject, family_nodes, take
+from palladion.mobject.membership import HELD
 from palladion.core import PLACING, Node
 from palladion.mobject import edits
 from palladion.mobject.plain_reads import SEQ
@@ -550,10 +551,10 @@ def moved(changes, item=None) -> dict:
     for c in changes:
         if c.prop in TRANSFORM:
             out.setdefault(id(c.node), (c.node, {}))[1][c.prop] = c
-    if item is not None and (goes := vars(item).get("_goes_with")):
+    if item is not None and HELD[0]:
         from palladion.rig.together import leave
 
-        leave(changes, out, goes)
+        leave(item, changes, out)
     return out
 
 

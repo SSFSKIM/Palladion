@@ -179,6 +179,20 @@ def test_a_hat_nods_with_the_head_and_comes_off_by_a_hand(pld_ir, tmp_path) -> N
     assert np.allclose(off[-1], (-1.2, 2.6), atol=.02) and np.linalg.norm(np.diff(x, axis=0), axis=2).max() < .2
 
 
+def test_attached_to_a_hand_it_goes_with_that(pld_ir, tmp_path) -> None:  # noqa: F811
+    """Which knows nothing of it: it says `at` of the hand, not of the thing."""
+    s, g = P.Scene(fps=FPS), girl()
+    x0, y0, _ = g[R].get_center()
+    pen = P.Rectangle(width=.05, height=.3, key="pen").move_to((x0 - .1, y0, 0))
+    s.add(g, pen, P.Dot(key="hand").move_to(g[R].live.get_center()), P.Dot(key="on").move_to(pen.live.get_center()))
+    pen.attach_to(g[R])
+    s.play(P.Act(g, {.8: {R: {"at": (-1.2, 2.6)}}}))
+    s.wait(.5)
+    ends = lies(pen)[-1]
+    x = seen(s, tmp_path, pld_ir, "hand", "on")
+    assert np.allclose(np.linalg.norm(x[:, 1] - x[:, 0], axis=1), .1, atol=1e-5) and np.allclose(x[-1, 0], (-1.2, 2.6), atol=NEAR) and np.allclose(x[-1, 1], ends, atol=NEAR)
+
+
 def test_detached_it_stays_and_attached_later_it_goes_from_there(pld_ir, tmp_path) -> None:  # noqa: F811
     s, _, _, tray, cup = scene()
     was, says, at = lies(cup), [], []
