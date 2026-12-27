@@ -121,7 +121,7 @@ LampShareAt sharesOf(Lit* lit, uint place) { return shareOf(lit->shares.part[(pl
 bool castsShares(Lit* lit, uint lamp) { return (lit->kinds & kManyLit) != 0u || sharesPlace(lit, lamp) != 0u; }
 float2 knownShare(ManyKnown known, Surface at, uint lamp) { return !at.lit ? 1.0 : hasLamp(known.lamps, lamp) ? known.share(lamp) : 0.0; }
 float2 manyShareAt(Lit* lit, uint lamp, int2 p, Surface at) {
-    return knownShare(manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at)), at, lamp);
+    return knownShare(manyAt(lit->many, *lit->camera, p, at, surfacePoint(lit->camera, p, at), lampBit(lamp)), at, lamp);
 }
 float2 shareAt(Lit* lit, uint lamp, int2 p, Surface at) {
     if ((lit->kinds & kManyLit) != 0u) return manyShareAt(lit, lamp, p, at);
