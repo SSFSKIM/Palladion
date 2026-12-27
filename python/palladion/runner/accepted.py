@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import ast
 import io
+import os
 import re
 import sys
 import tokenize
@@ -96,23 +97,35 @@ def _files(diagnostics: list[dict], script: Path) -> tuple[list[Path | None], li
     from palladion.core.scene import _site_path
 
     script = script.resolve()
+    folders: dict[str, str] = {}  # each as it really is: of a thousand modules there are some dozens
+
+    def real(file: str) -> str:
+        head, tail = os.path.split(file)
+        if (at := folders.get(head)) is None:
+            at = folders[head] = os.path.realpath(head)
+        file = os.path.join(at, tail)
+        return os.path.realpath(file) if os.path.islink(file) else file
+
     modules = [getattr(m, "__file__", None) for m in list(sys.modules.values())]
-    loaded = dict.fromkeys([script, *(Path(f).resolve() for f in modules if isinstance(f, str) and f.endswith(".py"))])
+    loaded = dict.fromkeys([str(script), *(real(f) for f in modules if isinstance(f, str) and f.endswith(".py"))])
+    named: dict[str, list[str]] = {}
+    for f in loaded:
+        named.setdefault(os.path.basename(f).casefold(), []).append(f)
 
     def locate(name: str | None, builder: bool) -> Path | None:
         if not name:
             return None
         if not builder:
-            last = Path(name).name.casefold()
-            for f in loaded:
-                if f.name.casefold() == last and _site_path(str(f)) == name:
-                    return f
+            for f in named.get(Path(name).name.casefold(), ()):
+                if _site_path(f) == name:
+                    return Path(f)
         p = Path(name)
         return p.resolve() if p.suffix == ".py" and p.is_file() else None
 
     found = {key: locate(*key) for key in {(d.get("file"), d.get("source") == "builder") for d in diagnostics}}
     where = [found[d.get("file"), d.get("source") == "builder"] for d in diagnostics]
-    own = [f for f in loaded if f == script or script.parent in f.parents]
+    beside = os.path.join(script.parent, "")
+    own = [Path(f) for f in loaded if f == str(script) or f.startswith(beside)]
     return where, list(dict.fromkeys([*own, *(f for f in where if f)]))
 
 

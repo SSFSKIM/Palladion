@@ -77,7 +77,7 @@ The points' pass is 0.08 to 0.11 of it. Laying the lines' picture over the solid
 - Motion from frame to frame hasn't been measured, nor the viewers' score.
 - Nothing ran on Metal, nothing inside the engine.
 - The light of lit lines, the fade to a tube, two pictures round a pane and lens blur are designs, not measurements.
-- How far the time comes down. The same quads without any thought in them take 0.56 ms where the form takes 0.74 (1080p, palladion-l4-spot beside other work, so only the ratio counts), and 0.29 with one target in place of two. So the blending is as dear as the formula, and a smaller second target and a shorter formula have to come together.
+- How far the time comes down. The same quads without any thought in them take 0.56 ms where the form takes 0.74 (1080p, an L4 beside other work, so only the ratio counts), and 0.29 with one target in place of two. So the blending is as dear as the formula, and a smaller second target and a shorter formula have to come together.
 
 ## To repeat it
 

@@ -1,6 +1,8 @@
 """What is placed by the live box of an object follows the drawing that is seen while a Transform changes it."""
 
 import numpy as np
+from fractions import Fraction
+
 import pytest
 
 import palladion as P
@@ -95,6 +97,19 @@ def test_an_empty_branch_contributes_only_from_its_own_first_drawing(release, pl
     for f in range(21):
         expected = 6 if f < 10 else (7 + (f - 10) / 10) / 2
         assert middle(ev, f, "marker")[0] == pytest.approx(expected, abs=1e-6), f
+
+
+def test_and_a_frame_alone_before_it_comes_knows_nothing_of_it(pld_ir, tmp_path) -> None:
+    from palladion.core.tests.test_one_frame import keys
+
+    empty = P.VGroup()
+    group = P.VGroup(empty, P.Square())
+    s = P.Scene(fps=10)
+    s.add(group, P.Dot().move_to(group.live.get_center()))
+    s.wait(.3)
+    s.play(Transform(empty, P.VGroup(P.Square().shift(P.RIGHT))), run_time=.3)
+    whole = keys(s.to_wire(), tmp_path)
+    assert [f for f, want in enumerate(whole) if keys(s.to_wire(at=Fraction(f, 10)), tmp_path, "--frames", f"{f}:{f + 1}") != [want]] == []
 
 
 def test_empty_collection_cannot_silently_freeze_a_live_attachment():

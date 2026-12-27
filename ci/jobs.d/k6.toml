@@ -42,7 +42,7 @@ timeout = 120
 # K6.h's member of xbackend, its Metal half: coverage_card.py's package (text on two in-world cards
 # turning through edge-on; built in the run, never stored) rendered on the mini, every frame with entity
 # ids, for `card-xbackend`. The artifacts are the package, the frames as one compressed array file and a
-# manifest, about 3 MiB in all (card_xbackend.py fails the job over 48 MiB, under the gate's 64 MiB).
+# manifest, about 3 MiB in all (card_xbackend.py fails the job over 48 MiB, under the gate's 128 MiB).
 name = "card-coverage"
 hosts = ["mac"]
 needs = ["build"]

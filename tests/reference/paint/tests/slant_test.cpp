@@ -82,9 +82,10 @@ World random_world(std::uint64_t seed, bool moves) {
     eyes[k].look(yaw + (moves ? 0.1 * s * yaw : 0), pitch);
   }
   const double lens = r.one_in(4) ? 0 : std::exp(r.in(1, 4)), focus = std::exp(r.in(0, 2.5));
-  const bool lit = seed > 12000;
+  const bool meeting = seed > 20000 && seed < 30000;  // planes that cut one another in the frame
+  const bool lit = seed > 12000 && !meeting;
   const auto content = [&](std::uint64_t k, bool images) {
-    Picture p = testing::random_picture(seed * 37 + k, {.gradients = r.one_in(8), .groups = r.one_in(3), .images = images, .lit = lit, .edges = seed > 9000 && !lit, .based = lit, .cast = lit});
+    Picture p = testing::random_picture(seed * 37 + k, {.gradients = r.one_in(8), .groups = r.one_in(3), .images = images, .lit = lit, .edges = seed > 9000 && !lit && !meeting, .based = lit, .cast = lit});
     p.above_white = true;
     return std::make_shared<const Picture>(std::move(p));
   };
@@ -121,7 +122,7 @@ World random_world(std::uint64_t seed, bool moves) {
     finish(l);
     w.layers.push_back(std::move(l));
   }
-  const std::size_t uprights = w.layers.size(), planes = r.one_in(2) ? 1 : 2;
+  const std::size_t uprights = w.layers.size(), planes = meeting ? (r.one_in(3) ? 3 : 2) : r.one_in(2) ? 1 : 2;
   Stand before{};
   for (std::size_t n = 0; n < planes; ++n) {
     WorldLayer l;
@@ -132,7 +133,11 @@ World random_world(std::uint64_t seed, bool moves) {
     if (kind == 1) s.u = unit({r.in(-0.2, 0.2), 0, r.one_in(2) ? 1.0 : -1.0}), s.at[0] = r.in(0.5, 3) * (r.one_in(2) ? 1 : -1);  // a wall
     if (kind > 1) s.u = unit({r.in(-1, 1), r.in(-0.3, 0.3), r.in(-1, 1)}), s.v = unit(across(s.u, unit({r.in(-0.5, 0.5), r.in(-0.5, 0.5), -1})));  // any
     if (uprights > 0 && yaw == 0 && pitch == 0 && r.one_in(4)) s = {{0, 0, z[0] + eyes[1].at[2]}, {1, 0, 0}, {0, 1, 0}};  // at one distance with one of them
-    if (n > 0 && r.one_in(2)) {  // beside the first, in its plane
+    if (n > 0 && meeting) {  // through a place of the one before it that is in the frame
+      const V3 ray{r.in(-10, 10) / eye.lens, r.in(-7, 7) / eye.lens, 1}, normal = across(before.u, before.v);
+      const double far = dot(normal, before.at) / dot(normal, ray);
+      if (far > 0.5 && far < 30) s.at = far * ray;
+    } else if (n > 0 && r.one_in(2)) {  // beside the first, in its plane
       s = before;
       const double x = r.in(-1, 1), y = r.in(-1, 1), turn = r.in(-1, 1);
       s.at = s.at + x * s.u + y * s.v;
@@ -182,8 +187,14 @@ World random_world(std::uint64_t seed, bool moves) {
 
 TEST(Slant, Still) { agree(random_world, 1, 12, false, 4); }
 TEST(Slant, Moving) { agree(random_world, 5012, 5, true, 3); }
+// Of those with dense drawings one takes a quarter of an hour: these end within a minute or so.
+TEST(Slant, Meeting) { agree(random_world, 20001, 0, false, 3, false, true, {20151, 20175, 20160, 20167, 20190, 20163}); }
+TEST(Slant, MeetingInMotion) { agree(random_world, 25001, 0, true, 2, false, true, {25025}); }
 TEST(Slant, SoftEdges) { agree(random_world, 9004, 5, false, 3, true); }
 TEST(Slant, Lit) { agree(random_world, 12005, 5, false, 3, true); }
+TEST(Slant, GivenStill) { agree_on_given(random_world, 1, 0, false, 4, 1, 10, 8, false, {211, 223, 249, 245, 202, 248, 250, 20}); }
+TEST(Slant, GivenMoving) { agree_on_given(random_world, 1, 0, true, 3, 1, 14, 7, false, {5205, 5204, 5214, 5206}); }
+TEST(Slant, GivenMeeting) { agree_on_given(random_world, 20001, 0, false, 3, 1, 10, 8, true, {20123, 20122, 20112, 20105}); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 
@@ -285,6 +296,37 @@ TEST(Slant, TwoWallsThatCross) {
   near(image, 12, 5, 0.2 * decoded(0.5) + 0.8, "the line");
 }
 
+TEST(Slant, WhatEndsWhereItMeetsAnotherClosesTheCorner) {
+  // Black, before white light, each to an edge that lies on the other: nothing comes through between them, in focus or out of it.
+  const auto wall = [&](V3 u) {  // from x = 13.33 on
+    WorldLayer l = floor_with(picture({box(12, -200, 300, 200)}, 0));
+    l.plane->drawing.fill(in_plan(0.05));
+    l.plane->seen.fill(seen({{0.2, 0, 3}, unit(u), {0, 1, 0}}, Eye{}));
+    return l;
+  };
+  WorldLayer upright = still(picture({box(-200, -200, 200, 11.4)}, 0)), floor = floor_with(picture({box(-300, 8, 300, 200)}, 0));
+  upright.z.fill(3);
+  floor.plane->seen.fill(seen({{0, -3 * 3.4 / 20, 3}, {1, 0, 0}, {0, 0, -1}}, Eye{}));
+  floor.plane->drawing.fill({0.05, 0, 0, 0, 0.05, -0.4, 0, 0, 1});
+  floor.painted = 1;
+  struct Case {
+    const char* what;
+    std::vector<WorldLayer> layers;
+    std::array<int, 2> along;
+  };
+  for (Case c : {Case{"the corner of a room", {wall({-1, 0, -0.8}), wall({1, 0, -1.2})}, {0, 1}}, Case{"the corner of a house", {wall({-1, 0, 0.8}), wall({1, 0, 1.2})}, {0, 1}},
+                 Case{"one behind the other", {wall({-1, 0, -0.8}), wall({1, 0, 0.5})}, {0, 1}}, Case{"a floor before a wall", {upright, floor}, {1, 0}}})
+    for (const double lens : {0.0, 6.0, 14.0}) {  // with a larger one the floor comes too near for all of it
+      for (WorldLayer& l : c.layers)
+        if (l.plane)
+          l.plane->lens = lens, l.plane->focus = 1.5;
+        else
+          l.blur = lens * (1 / 1.5 - 1.0 / 3);
+      const WorldImage image = draw_layers(World{24, 16, {1, 1, 1}, c.layers});
+      for (int k = -5; k <= 2; ++k) near(image, c.along[0] != 0 ? 12 : 13 + k, c.along[0] != 0 ? 11 + k : 7, 0, c.what);
+    }
+}
+
 TEST(Slant, ACornerOfAPixel) {
   // A black plane comes before a white one that faces the eye, but for a corner of pixel (15, 6): x + y < 21.06.
   const double lean = 0.7, x = 3 * 5.0 / 20, y = 3 * (8 - (21.06 - 17)) / 20;
@@ -351,6 +393,34 @@ TEST(Slant, BehindWhomTheGroundStands) {
 }
 
 // All that is in one plane is one drawing before the lens and the shutter act on it.
+TEST(Slant, WhatASmallLampGivesOnAPlaneNearlyInFocus) {
+  // In the middle of a pixel, a quarter of one wide, under a disc of a tenth: each quarter of the pixel has less light than gives anything.
+  World w;
+  w.width = w.height = 9;
+  WorldLayer l = still(picture({box(4.375, 4.375, 4.625, 4.625)}, encoded(4)));
+  l.plane = Plane{};
+  for (auto& m : l.plane->seen) m = {10, 0, 0, 0, 10, 0, 0, 0, 10};
+  l.plane->lens = 2, l.plane->focus = 20, l.plane->fades = {1e-3, 1e-3};  // 2 |1/20 - 1/10| = 0.1
+  w.layers = {l};
+  Picture none;
+  none.width = none.height = 9;
+  const auto of = give_layers(w, none, {{gives, 0.3}}, 1, std::vector<double>(81, 2e-3), 2).of.front();
+  double sum = 0;
+  for (int b = 0; b < 200; ++b)
+    for (int a = 0; a < 200; ++a) {
+      double light = 0;
+      for (int k = 0; k < 400; ++k) {
+        const double r = 0.05 * std::sqrt((k + 0.5) / 400), t = 2.399963 * k, x = 4.3 + 0.4 * (a + 0.5) / 200 + r * std::cos(t), y = 4.3 + 0.4 * (b + 0.5) / 200 + r * std::sin(t);
+        light += std::fabs(x - 4.5) < 0.125 && std::fabs(y - 4.5) < 0.125 ? 4.0 / 400 : 0;
+      }
+      sum += std::max(0.0, 2 * light - 0.6) * 0.16 / 40000;
+    }
+  const std::size_t at = (4 * 9 + 4) * 4;
+  EXPECT_NEAR(of.mean[at], sum, of.off[at] + 2e-3);
+  EXPECT_GT(sum, 0.2);
+  EXPECT_LT(of.off[at], 0.02);
+}
+
 TEST(Slant, OneDrawingBeforeTheLens) {
   const auto both = [](WorldLayer ground, WorldLayer cover, Blend blend, double opacity) {
     ground.painted = 0, cover.painted = 1, cover.blend = blend, cover.opacity = opacity;

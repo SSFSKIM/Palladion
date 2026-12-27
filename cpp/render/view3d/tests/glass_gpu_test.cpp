@@ -49,7 +49,7 @@ struct Drawer {
   U attempts = 0;
   explicit Drawer(gpu::Device& device) : d(device), sheet(add_sheet(meshes)), store(device), reg(glass_registry(*registry(false), words)) {
     std::string why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
   }
   void operator()(const Shot& s, Extent& x, A dispatch_ns = 0, A nodes = 0) {

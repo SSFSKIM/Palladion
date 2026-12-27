@@ -174,7 +174,7 @@ The original question. Each ray has its own place in the pixel and its own momen
 | `flight` 18 | 1.0 / 1.3; 0.17 | 3.2 / 4.9; 0.10 | 0.9 / 1.3; 0.22 | 0.6 / 0.7 |
 | `flight` 44 | 1.1 / 2.2; 0.24 | 2.9 / 8.7; 0.11 | 0.9 / 2.2; 0.28 | 0.7 / 1.6 |
 
-Times from palladion-l4-spot at 2,040 MHz, the structure's build included. Eight rays everywhere and the rest only where these met several things brings the 32 and 64 down to 15 to 26 and 25 to 51, at the same error. **I see no use left for them.** The one case was a small mover so fast that one view fails, as in `flight` 45, about 0.3 ms for 3% of the picture at 32 rays; the light of each instant now does that (above).
+Times from an L4 at 2,040 MHz, the structure's build included. Eight rays everywhere and the rest only where these met several things brings the 32 and 64 down to 15 to 26 and 25 to 51, at the same error. **I see no use left for them.** The one case was a small mover so fast that one view fails, as in `flight` 45, about 0.3 ms for 3% of the picture at 32 rays; the light of each instant now does that (above).
 
 - **The driver's own structures that move with time** build slower (up to 7.8 ms) and trace no faster. They are out, and root `I6` stays as it is.
 - **Colour from the first view** at a hit costs more than shading there (0.100 against 0.083 ms), before the light has shadows.

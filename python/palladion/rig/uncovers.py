@@ -11,7 +11,7 @@ from typing import Callable, Mapping, NamedTuple, Sequence
 import numpy as np
 
 from .light import covered
-from .meets import Lies, Toward, _colour
+from .meets import Lies, _colour
 from .twins import CORNER, _walked, through
 
 #: How many squares a part has along its longer side as it is looked at, how much of one is covered at the least that is behind something, and at how many places of each of

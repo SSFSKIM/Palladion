@@ -59,11 +59,11 @@ bool same_pipeline(const PipelineDecl& a, const PipelineDecl& b) {
   if (a.index() != b.index()) return false;
   if (const auto* x = std::get_if<gpu::ComputePipelineDesc>(&a)) {
     const auto& y = std::get<gpu::ComputePipelineDesc>(b);
-    return x->module->id == y.module->id && x->entry == y.entry;
+    return x->module->id == y.module->id && x->entry == y.entry && x->constants == y.constants;
   }
   if (const auto* x = std::get_if<gpu::TilePipelineDesc>(&a)) {
     const auto& y = std::get<gpu::TilePipelineDesc>(b);
-    return x->module->id == y.module->id && x->entry == y.entry && x->colors == y.colors && x->samples == y.samples;
+    return x->module->id == y.module->id && x->entry == y.entry && x->colors == y.colors && x->samples == y.samples && x->constants == y.constants;
   }
   const auto& x = std::get<gpu::RenderPipelineDesc>(a);
   const auto& y = std::get<gpu::RenderPipelineDesc>(b);
@@ -71,7 +71,7 @@ bool same_pipeline(const PipelineDecl& a, const PipelineDecl& b) {
   return x.module->id == y.module->id && x.vertex == y.vertex && x.fragment == y.fragment &&
          std::equal(x.colors.begin(), x.colors.end(), y.colors.begin(), y.colors.end(),
                     [&](const auto& c, const auto& e) { return target(c) == target(e); }) &&
-         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples && x.depthBias == y.depthBias && x.depthSlope == y.depthSlope;
+         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples && x.depthBias == y.depthBias && x.depthSlope == y.depthSlope && x.constants == y.constants;
 }
 }  // namespace
 
@@ -262,6 +262,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.chooser = &chooser;
   ctx.frame = &frame_data;
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
+  ctx.placed_by_lifetime = ex.placed_by_lifetime;
   ctx.time_each_dispatch = run.time_each_dispatch;
   ctx.lifetime_fill = ex.lifetime_fill;
   ctx.time_each_pass = run.time_each_pass;

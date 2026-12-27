@@ -4,7 +4,7 @@
 name = "unit"
 hosts = ["linux"]
 needs = ["build"]
-groups = ["premerge"]
+groups = ["premerge", "precheck"]
 run = "time python3 -B -m pytest -q perf/c11"
 
 # Opt-in. Book one host and one job at a time. The same clean pin must have

@@ -59,6 +59,13 @@ def test_a_turn_said_wrongly_is_refused(wrong, says) -> None:
         P.turn(z=[(0, 0, 1), (0, 0, 0)])
 
 
+def test_a_turn_by_its_former_name_is_the_same() -> None:
+    """Films made before the fifty-second landing say `P.quaternion`."""
+    angles = np.linspace(-3, 3, 5)
+    assert np.array_equal(P.quaternion(angles, (1, 2, 3)), P.turn(angles, (1, 2, 3)))
+    assert np.array_equal(P.quaternion(.4), P.turn(.4))
+
+
 def test_rows_take_a_rotation_matrix_wherever_they_take_a_turn() -> None:
     q = P.turn(x=RNG.normal(size=(5, 3)), z=RNG.normal(size=(5, 3)))
     m = matrices(q)

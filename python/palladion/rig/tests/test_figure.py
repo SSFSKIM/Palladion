@@ -100,7 +100,8 @@ def test_no_field_of_a_figure_has_the_name_of_one_that_the_core_keeps_on_any_obj
         return [t for n in ast.walk(tree) for t in (n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else ())]
 
     def whose(node) -> bool:
-        return isinstance(node, ast.Attribute) and node.attr == "__dict__" or isinstance(node, ast.Call) and getattr(node.func, "id", "") == "vars"
+        held = node if isinstance(node, ast.Attribute) and node.attr == "__dict__" else node.args[0] if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "vars" and node.args else None
+        return held is not None and (of(held) or getattr(held, "id", "")) not in ("c", "compiler")
 
     ours, core = {}, {}
     for c in kinds.values():
@@ -108,7 +109,7 @@ def test_no_field_of_a_figure_has_the_name_of_one_that_the_core_keeps_on_any_obj
             for x in t.elts if isinstance(t, ast.Tuple) else [t]:
                 if of(x) == "self":
                     ours.setdefault(x.attr, c.__name__)
-    for f in (here / "mobject").glob("*.py"):
+    for f in (*(here / "mobject").glob("*.py"), here / "timeline" / "shapes.py"):  # and what an object becomes keeps
         if f.name == "animate.py":  # which asks what is said in a chain, and not an object
             continue
         tree = ast.parse(f.read_text())
@@ -118,9 +119,11 @@ def test_no_field_of_a_figure_has_the_name_of_one_that_the_core_keeps_on_any_obj
                 found.append(getattr(n.slice, "value", None))
             elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "pop", "setdefault") and whose(n.func.value):
                 found.append(getattr(n.args[0], "value", None))
+            elif isinstance(n, ast.Compare) and getattr(n.left, "id", "") == "name":  # what a copy asks of each of its fields
+                found += [getattr(c, "value", None) for c in n.comparators]
         core |= {n: f.name for n in found if isinstance(n, str) and n.startswith("_") and not n.startswith("__")}
-    assert {"_stands", "_distance", "_was", "_copy_of", "_restood", "_edge"} <= core.keys() and "_carried_by" in ours
-    assert not [f"{ours[n]}.{n}, as in mobject/{core[n]}" for n in sorted(core.keys() & ours.keys())]
+    assert {"_stands", "_distance", "_was", "_copy_of", "_restood", "_edge", "_goes_with", "_shows"} <= core.keys() and "_carried_by" in ours
+    assert not [f"{ours[n]}.{n}, as in {core[n]}" for n in sorted(core.keys() & ours.keys())]
 
 
 def test_the_figure_stands_as_it_was_drawn() -> None:

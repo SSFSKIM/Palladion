@@ -377,8 +377,9 @@ class Engine {
   struct Inbox;
   class LettingGo;
   void post(Event e);
-  // Testing: a thread is held up for `post` after each event it posts, and a recording's for `letGo` before it lets go.
-  void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo);
+  // Testing: a thread is held up for `post` after each event it posts, a recording's for `letGo` before it lets go, and one
+  // that gave memory back for `room` before it says so to who waits for it.
+  void slowThreads(std::chrono::microseconds post, std::chrono::microseconds letGo, std::chrono::microseconds room = {});
   std::uint64_t now() const;
   // On the scheduler thread: what gone attempts, passed generations and committed positions held goes to the pool, which
   // destroys it: that costs what the scene does, and the scheduler has every frame to serve.
@@ -391,6 +392,7 @@ class Engine {
   void readCharge(Event& e);
   void learnTiming(const Event& e);
   void learnFits(const Event& e);
+  void learnSettled(const Event& e);
   Estimates::Key estimateKey(const std::shared_ptr<const graph::Plan>& plan, const graph::Instance& inst,
                              std::uint32_t unit);
   std::uint64_t planHash(const std::shared_ptr<const graph::Plan>& plan);  // under estM_
@@ -434,8 +436,8 @@ class Engine {
   graph::Instantiated makeWithViews(const Effect& e, const graph::InstanceContext& ctx, Resolver&, const Described& desc,
                                     std::uint64_t estimate, Chosen& chosen);
   // Whether the frame budget can give one frame of the job this much, once edits are gone, and the device each of the
-  // chunks it is made of.
-  bool fitsAFrame(const graph::Instance& frame, JobId job) const;
+  // chunks it is made of; `times`: that many such frames at once.
+  bool fitsAFrame(const graph::Instance& frame, JobId job, std::uint32_t times = 1) const;
   // ... and what the system leaves the frames now (gpu::Budget::bound).
   bool fitsNow(const graph::Instance& frame, JobId job) const;
   // Whether what keeps the frame's unit from hosting is over once what it reads is trusted, and it doesn't fit as it is.
@@ -626,6 +628,14 @@ class Engine {
   };
   static constexpr std::uint32_t kFitsAfterOverflow = 16;
   std::map<std::string, Fits, std::less<>> fits_;  // under eM_
+  // By what a frame's sizes are learned by, its shot's name and the forms of its products: whether the last such frame was
+  // good as first drawn. The next then keeps nothing for a retry but its roots (graph::InstanceContext::keep_roots_only),
+  // so that the rest shares memory, where the device's slots do. A shot's first frame, and the first after one that was
+  // drawn again, keep it all, unless no second would then fit beside it.
+  using Shape = std::pair<std::string, std::set<std::string>>;
+  static Shape shapeOf(const Described& d);
+  static constexpr std::size_t kShapes = 1024;
+  std::map<Shape, bool> settled_;  // under eM_
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to

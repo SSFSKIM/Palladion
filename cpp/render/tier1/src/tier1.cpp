@@ -926,6 +926,7 @@ struct Tier1Pass::Impl {
       const std::string where = "tier1.cards[" + std::to_string(c) + "]";
       const uint32_t nd = card->draws() ? card->draws()->size() : 0;
       if (nd > 65535) refuse(unsupported, where + ": " + std::to_string(nd) + " draws, at most 65535 (a key's sub-element)");
+      if (card->groups() && card->groups()->size()) refuse(unsupported, where + ".groups[0]: a group that shows as one (a fade, a blend, a clip or a mask)");
       slots.push_back(uint32_t(p.entities.size()));
       Prepared::Card pc{ndraws + c, uint32_t(p.glyphs.size()), 0};
       for (uint32_t j = 0; j < nd; ++j) {
@@ -933,6 +934,7 @@ struct Tier1Pass::Impl {
         const std::string at = where + ".draws[" + std::to_string(j) + "]";
         p.entities.push_back(d->entity() ? d->entity() : card->entity());
         if (d->stroke()) refuse(unsupported, at + ": a stroke (a card draws fills)");
+        if (d->blend()) refuse(unsupported, at + ": it blends by " + S::EnumNameBlendMode(*d->blend()));
         if (!d->transform()) refuse(unsupported, at + ": no transform");
         const S::SolidPaint* paint = d->paint_as_SolidPaint();
         if (!paint || !paint->color()) refuse(unsupported, at + ": a paint other than a solid one");

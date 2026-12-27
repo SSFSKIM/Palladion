@@ -1,4 +1,4 @@
-"""What the engine's version of shot 4 wears: pictures and tables beside the script (~/c1/cin3d-s4-eng/s4/). Run with venv4 on palladion-eng5."""
+"""What the engine's version of shot 4 wears: pictures and tables beside the script (~/c1/cin3d-s4-eng/s4/). Run with venv4 on build-host."""
 import os, sys, numpy as np, cv2
 S = os.path.expanduser("~/cin3d/assets/s4/"); O = os.path.expanduser("~/c1/cin3d-s4-eng/s4/"); os.makedirs(O, exist_ok=True); W, H = 8192, 4096
 g = cv2.resize(cv2.imread(S + "ground.jpg"), (W, H), interpolation=cv2.INTER_AREA); land = cv2.imread(S + "land.png", 0); land = cv2.resize(land, (W, H)); c = cv2.resize(cv2.imread(S + "cloud_all.png", -1).astype(np.float32) / 65535, (W, H))
