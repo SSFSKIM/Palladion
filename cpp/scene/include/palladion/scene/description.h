@@ -880,7 +880,7 @@ struct Lines {
   std::uint32_t entity = 0;
   // Of strands (package.fbs Lines.strand), read at the frame's instant. Ground, among `looks`, is said of each at its first row.
   std::uint32_t strand = 0;     // how many rows each has, from its root to its tip; 0: they are no strands
-  Vec3 base_color{};            // linear, over Rec. 2020's primaries, as Material's is; the rows' colours multiply it
+  Vec3 base_color{};            // as Material's; the rows' colours multiply it
   float roughness = 0, specular = 0;  // as Material's
   float scale_tilt = 0;         // radians, towards the root
   bool casts_shadows = false;
@@ -992,6 +992,9 @@ struct Scene3 {
 
   /// Whether a frame with it has a 3D picture.
   bool shows() const { return !runs.empty() || !cards.empty() || !densities.empty() || !lines.empty(); }
+  /// Whether there are lines that are no strands, and whether there are strands (Lines::strand): who draws the one draws none of the other.
+  bool threads() const { return std::any_of(lines.begin(), lines.end(), [](const Lines& l) { return l.strand == 0; }); }
+  bool strands() const { return std::any_of(lines.begin(), lines.end(), [](const Lines& l) { return l.strand != 0; }); }
   bool clouds() const {
     return std::any_of(densities.begin(), densities.end(), [](const Density& a) { return a.kind == Density::Kind::Cloud; });
   }

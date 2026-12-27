@@ -1,0 +1,111 @@
+// engine.strands: the strands of a frame as they are drawn (strands.h). A Data-stage node, one for a picture of it: which cells of each body somebody sees and what
+// light arrives there; which strands are drawn, the thin ones fewer and wider the farther off they are; and of each point of them where it is at the shutter's
+// opening, middle and close, how wide it is, and what it sends to the eye.
+//
+//   Inputs: `rows`, the products of engine.rows (rows.v1) that the strands are said by, in FrameStrands::works' order; `bodies`, those of engine.strands.body, one
+//   for each scene::Lines with strands, in the scene's order; `scene`, what opaque things throw shadows (rays.scene.v1), or none.
+//   Parameters, values: the hashes of the view and of the 3D section; the picture's width and height; `drawn`, px: strands stand for others until they are so wide.
+//   Output, form strands.v1: `drawn`, a StrandsDrawn; `points`, StrandPoint (shaders/strands/frame.h.slang). A frame that needs more points than it was given is
+//   drawn again.
+//
+// Light is asked for once, in the middle of the shutter, as the surfaces beside them have it.
+//
+// Known: what is translucent throws no shadow on strands; a lamp past the eighth, by how much light it gives, does not light them; what surfaces send on is the
+// mean about the place that a body's rows are counted from.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "palladion/eval/tables.h"
+#include "palladion/render/light/lamps.h"
+#include "palladion/render/strands/strands.h"
+
+namespace palladion::render::strands {
+
+inline constexpr char kStrands[] = "engine.strands", kStrandsForm[] = "strands.v1";
+enum StrandsComponent : std::uint32_t { StrandsDrawnOf, StrandsPoints };
+/// px: as fine as a coat's own grain is told from a coarser one's; the study has the pictures.
+inline constexpr float kDrawnWidth = 0.12f;
+
+namespace abi {
+inline constexpr std::uint32_t kLamps = 8, kProbes = 8, kCells = kGrid * kGrid * kGrid;
+struct StrandsHead {
+  std::uint32_t bodies, lamps, width, height;
+  float perspective;
+  std::uint32_t pad[3];
+  light::LampRecord lamp[kLamps];
+  float ways[kWays][4];
+};
+static_assert(sizeof(StrandsHead) == 32 + 64 * kLamps + 16 * kWays);
+struct StrandsBody {
+  float picture[3][3][4];
+  float scene[3][4], own[3][4];
+  float eye[3], scale;
+  float overhead[3], roughness;
+  float horizon[3], tilt;
+  float ground[3], specular;
+  float sent[3], opacity;
+  float sent_along[3][3], pad0[3];
+  float color[3], width;
+  std::uint64_t head, list, near, answers, look, places, looks;
+  std::uint32_t place_at, width_at, color_at, encoded;
+  std::uint32_t strands, each, lamps, volumes;
+  std::uint32_t first, first_group;
+  float pixel, drawn;
+  float spread, pad1;
+  std::uint64_t cells;
+};
+static_assert(sizeof(StrandsBody) == 480);
+struct StrandsWork {
+  std::uint32_t wanted, pad, groups[3], pad1;
+  std::uint32_t seen[kCells / 32], beside[kCells / 32];
+  std::uint32_t open[kProbes * kProbes * kProbes][2];
+};
+struct StrandsDrawn {
+  std::uint32_t points, room;
+  float least, most;
+  std::uint32_t point_groups[3], pad0, piece_groups[3], pad1;
+};
+static_assert(sizeof(StrandsDrawn) == 48);
+inline constexpr std::uint32_t kPointBytes = 48, kPointOfBytes = 8;  // StrandPoint, PointOf
+}  // namespace abi
+
+/// The strands of a frame in a picture of it, from the description alone. Its records have no address yet.
+struct FrameStrands {
+  /// Null where the frame has none. Throws std::invalid_argument for strands that it cannot draw, by what is wrong with them.
+  static std::shared_ptr<const FrameStrands> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, float drawn = kDrawnWidth);
+
+  struct Body {
+    abi::StrandsBody body{};
+    std::uint32_t line = 0;               // of Scene3::lines
+    std::uint32_t places = 0, looks = 0;  // of `works`; looks: UINT32_MAX for none
+  };
+  std::vector<Body> bodies;
+  std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once
+  abi::StrandsHead head{};
+  std::uint32_t strands = 0, groups = 0, volumes = 0;       // of all bodies; groups of 64 strands
+  std::uint64_t points = 0;
+};
+
+/// The frame as one that a shutter is looked up in two views of, which strands are laid over: where nothing in it moves, with its camera at two moments.
+std::shared_ptr<const scene::FrameDescription> as_moving(std::shared_ptr<const scene::FrameDescription>);
+/// `scene`: the node of what opaque things throw shadows, where there are some.
+graph::NodeRef add_strands(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::optional<graph::NodeRef> scene);
+/// The kind, its form and what makes it, for Vulkan. After register_body.
+void register_strands(graph::Registry&);
+
+// ---- the picture ----
+/// Which pieces come into which tile of 8 px of the picture, the nearest first (shaders/strands/tiles.slang). Inputs: engine.strands and engine.solids.tiles.
+/// asked   words: what they ask of each tile of engine.solids
+/// tiles   StrandsTiles
+/// ranges  of each tile, from where to where its pairs are
+/// pairs   in order
+inline constexpr char kStrandTiles[] = "engine.strands.tiles";
+/// What they cover of each pixel in each quarter of the shutter, and send to it: view3d's lines_drawn.v1. Inputs: engine.strands, its tiles, and engine.solids.
+inline constexpr char kStrandsDrawn[] = "engine.strands.drawn";
+enum StrandTilesComponent : std::uint32_t { StrandsAsked, StrandsTilesOf, StrandsRanges, StrandsPairs };
+void register_strands_tiles(graph::Registry&);  // after register_strands and view3d's ensure_strand_tiles_form
+
+}  // namespace palladion::render::strands

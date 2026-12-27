@@ -53,8 +53,9 @@ struct StrandsWork {
     uint groups[3], pad1;              // of 64 of them
     uint seen[kGrid * kGrid * kGrid / 32u], beside[kGrid * kGrid * kGrid / 32u];  // a bit for each cell
     uint2 open[kProbes * kProbes * kProbes];    // from which of the ways the sky reaches there
-    uint2 list[kGrid * kGrid * kGrid];          // the cell as the body's list has it, and its place in that
 };
+// And beside it a list of the wanted cells, room for all of kListed: the cell as the body's list has it, and its place in that.
+static const uint kListed = kGrid * kGrid * kGrid;
 // A point that is drawn: its row, POINT_LAST where no piece goes on from it; and a half, by how much wider its strand is drawn than it is, and the body from bit 16 on.
 struct PointOf { uint row, body; };
 static const uint POINT_LAST = 1u << 31u;

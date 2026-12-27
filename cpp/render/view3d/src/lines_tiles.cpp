@@ -220,7 +220,7 @@ PortDecl port(const char* name, Structure of) {
 std::uint32_t lined_of(const scene::FrameDescription& d) {
   U out = 0;
   if (d.scene3)
-    for (const scene::Lines& l : d.scene3->lines) out |= l.domain == schema::RadiometricDomain::DisplayReferred ? 2 : 1;
+    for (const scene::Lines& l : d.scene3->lines) out |= l.strand ? 4 : l.domain == schema::RadiometricDomain::DisplayReferred ? 2 : 1;
   return out;
 }
 
@@ -232,6 +232,13 @@ void ensure_lines_drawn_form(Registry& r) {
   if (!r.add_form({kLinesDrawnForm, std::move(pictures), ""}, &error)) throw std::logic_error("lines: " + error);
 }
 
+void ensure_strand_tiles_form(Registry& r) {
+  if (r.form(kStrandTilesForm)) return;
+  const auto bytes = [](const char* name, U record) { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, ""}; };
+  std::string error;
+  if (!r.add_form({kStrandTilesForm, {bytes("asked", 4), bytes("tiles", 32), bytes("ranges", 8), bytes("pairs", 8)}, ""}, &error)) throw std::logic_error("strands: " + error);
+}
+
 void register_lines_tiles(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_lines_tiles: " + error); };
@@ -239,7 +246,8 @@ void register_lines_tiles(Registry& r) {
   const auto bytes = [](const char* name, U record, const char* defined_by = "") { return Component{name, gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, record, gpu::Memory::Scratch, defined_by}; };
   require(r.add_form({kLineTilesForm, {bytes("asked", 4), bytes("lists", 4), bytes("records", kQuickBytes, "lists"), bytes("sorted", 4, "lists")}, ""}, &error));
   ensure_lines_drawn_form(r);
-  register_solids(r, {kLineTilesForm});
+  ensure_strand_tiles_form(r);
+  register_solids(r, {kLineTilesForm, kStrandTilesForm});
 
   NodeKind tiles = kind(kLineTiles, {port("lines", Structure::Records), port("solids", Structure::Records)}), drawn = kind(kLinesDrawn, {port("lines", Structure::Records), port("tiles", Structure::Records), port("solids", Structure::PerPixel)});
   tiles.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});

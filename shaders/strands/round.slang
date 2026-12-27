@@ -9,6 +9,7 @@ struct Push {
     StrandsHead* head;
     StrandsBody* bodies;
     StrandsWork* work;
+    uint2* lists;                 // kListed for each body
     uint body, lamp;
     DescriptorHandle<SamplerState> smooth;
     DescriptorHandle<RWTexture2D<float4>> to;
@@ -28,7 +29,7 @@ void csLamp(uint3 t3 : SV_DispatchThreadID) {
     StrandsWork* w = g.work + g.body;
     if (t3.x >= w->wanted) return;
     const BodyOf c = bodyOf(b->head, b->look, b->cells, g.smooth);
-    const uint2 row = w->list[t3.x];
+    const uint2 row = g.lists[g.body * kListed + t3.x];
     const uint3 cell = cellOf(row.x);
     const float3 at = askedAt(c, cell);
     const LampSeen s = lampSeen(g.head->lamp[g.lamp], mapped(b->scene, c.from + at * c.cell));
@@ -73,7 +74,7 @@ void csSky(uint3 t3 : SV_DispatchThreadID) {
     StrandsWork* w = g.work + g.body;
     if (t3.x >= w->wanted) return;
     const BodyHead h = *b->head;
-    const uint2 row = w->list[t3.x];
+    const uint2 row = g.lists[g.body * kListed + t3.x];
     const uint3 cell = cellOf(row.x);
     const float3 in = saturate((float3(cell) + 0.5 - h.least) / max(h.most - h.least, 1.0));
     Answer* answers = b->answers + row.y * kWays;

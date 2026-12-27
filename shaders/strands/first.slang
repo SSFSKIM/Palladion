@@ -15,6 +15,7 @@ struct Push {
     StrandsHead* head;
     StrandsBody* bodies;
     StrandsWork* work;
+    uint2* lists;                 // kListed for each body
     uint body, lamp;
     uint casts, pad;              // whether anything stands in light's way
     DescriptorHandle<SamplerState> smooth;
@@ -100,7 +101,7 @@ void csWanted(uint3 t : SV_DispatchThreadID) {
     if ((w->beside[bit >> 5] >> (bit & 31u) & 1u) == 0u) return;
     uint at;
     InterlockedAdd(w->wanted, 1u, at);
-    w->list[at] = uint2(cell, t.x);
+    g.lists[g.body * kListed + at] = uint2(cell, t.x);
 }
 
 [shader("compute")]
@@ -117,7 +118,7 @@ void csFirst(uint3 t : SV_DispatchThreadID) {
     StrandsWork* w = g.work + g.body;
     if (t.x >= w->wanted) return;
     const BodyOf c = bodyIn(b);
-    const uint3 cell = cellOf(w->list[t.x].x);
+    const uint3 cell = cellOf(g.lists[g.body * kListed + t.x].x);
     const float3 at = askedAt(c, cell), from = mapped(b->scene, c.from + at * c.cell);
     const StrandLamp l = g.head->lamp[g.lamp];
     const LampSeen s = lampSeen(l, from);
