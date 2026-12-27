@@ -264,6 +264,8 @@ float polished(Scattering s, Lobe lobe) {
 struct Asking {
     float weight;     // of what the rays say; 0: it asks for nothing
     Scattering s;
+    float3 normal;    // as the record has it, by which the view is shaded; `s` has it exactly,
+    float nv;         // and what that is to the eye
     Lobe lobe;
     float3 flat;
     Round round;      // what the sky's node says there
@@ -292,6 +294,7 @@ Asking askingOf(uint2 p, Surface f) {
 #else
     if (wearsShader(d)) return o;  // what a package's shader makes of it is not known here
 #endif
+    o.normal = s.normal, o.nv = s.nv;
     if (!leans && s.width < .1) {  // the record's normal is told to a thousandth, which steps in what a polished bent thing mirrors
         const Placed place = placeOf(chunk);
         const Corners c = cornersOf(f.triangle, chunk, place);
@@ -882,10 +885,13 @@ float4 brightOf(Kept k) { return float4(fromHalves(k.other).xyz, unpackHalf2(k.o
 // surface, and not as a few ways have it, its own or those of others that lean another way: under a roof no more than a little of
 // a bright sky left over would show.
 float3 otherOf(float4 bright, float3 closed) { return bright.xyz - (1.0 - bright.w) * closed; }
+// What the view is shaded by, to the last bit: a sky's picture has another colour a hair beside, and what is told here is only how much more or less comes.
 float3 closedSky(Asking v) {
     Lobe lobe = v.lobe;
-    shapeLobe(lobe, v.s, lobes());
-    return skyMirrored(glinting(), v.s, lobe) / max(withBounces(lobe.reflected, lobe.bounces), 1e-6);
+    Scattering s = v.s;
+    s.normal = v.normal, s.nv = v.nv;
+    shapeLobe(lobe, s, lobes());
+    return skyMirrored(glinting(), s, lobe) / max(withBounces(lobe.reflected, lobe.bounces), 1e-6);
 }
 uint2 halves(float4 v) { return uint2(packHalf2(v.x, v.y), packHalf2(v.z, v.w)); }
 float4 fromHalves(uint2 v) { return float4(unpackHalf2(v.x), unpackHalf2(v.y)); }
