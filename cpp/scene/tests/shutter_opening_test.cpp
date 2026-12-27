@@ -137,8 +137,10 @@ TEST(SceneOpening, HowMuchLightGoesThroughASheetIsThatOfTheOpening) {
   Worker one(o), eight(o);
   for (std::int64_t f = 0; f < 12; ++f) {
     const auto a = described(one, f, {}), b = described(eight, f, kEight);
-    for (std::uint32_t k = 0; k < 2; ++k)
-      EXPECT_EQ(a->scene3->draw(k).material.through, b->scene3->draw(k).material.through) << f, EXPECT_EQ(a->scene3->draw(k).material.through_color, b->scene3->draw(k).material.through_color) << f;
+    for (std::uint32_t k = 0; k < 2; ++k) {
+      EXPECT_EQ(a->scene3->draw(k).material.through, b->scene3->draw(k).material.through) << f;
+      EXPECT_EQ(a->scene3->draw(k).material.through_color, b->scene3->draw(k).material.through_color) << f;
+    }
   }
 }
 

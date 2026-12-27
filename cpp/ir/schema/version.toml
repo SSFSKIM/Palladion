@@ -115,4 +115,4 @@
 # 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
 # 86: light through a thin sheet: Translucency and TranslucentColor with their images, and Surface.own_through.
 version = 86
-fingerprint = "0000000000000000000000000000000000000000000000000000000000000000"
+fingerprint = "44f5f9279fbe1de26381b300733c2ff8fdf4c0bd9c68d3190e956440396be93e"
