@@ -16,6 +16,7 @@
 //   csPlain   surfaces that no block about them speaks for: they ask for themselves, all of the tile's lamps
 //   csRest    rays to the lamps in dispute, and how wide their edges are
 //   csAlone, csOwn, csAcross, csDown   as in shared_rays.slang
+//   csShape   the filter's smear taken back by what shape a soft edge has
 //
 // Rules from the study. How sure a few rays are is measured by what the lamp could give, not by what arrives: a strong lamp
 // is hidden from a place only when many rays say so. Weak lamps count together: eight that share one shadow show. A block
@@ -1265,3 +1266,81 @@ void csAcross(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csDown(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) { gather<true>(group.x, lane.xy); }
+
+// What the filter smears of an edge, taken back. How a round lamp comes out from behind a straight edge is known: the light starts
+// steeply, as the power 1.5 of the way from where the shadow is full, and ends so. A window that reaches over the start makes light
+// of it on the dark side, up to ten codes of a picture there, and over the end shade. By how much follows from how far the window
+// spreads across the edge, beside half the edge's width, and from the light that is there, for any window alike: half its variance
+// times how the light bends. The width is what the rays measured, or as much more as the light's slope says: in the middle of a
+// thin thing's shadow, where edges cross and where something moves the light bends less, or not at all.
+static const float kBend = .228, kSlope = 1.07;
+static const float kSmeared = .5;  // of an edge's own slope what is left near its ends after the filter
+float spreadOf(float4 reach) { return dot(reach, float4(1.0, 4.0, 9.0, 16.0)) / (1.0 + dot(reach, float4(1.0))); }  // its variance, in pixels
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csShape(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    const uint where = g.work[kWorkHead + group.x];
+    const uint2 id = uint2(where & 0xffffu, where >> 16) * 8u + lane.xy;
+    if (any(id >= size())) return;
+    const int2 p = int2(id);
+    const uint2 kept = read2(g.between, p);
+    const Slots slots = slotsOf(g.tables[tileIndex(id / 8u)]);
+    const uint2 first = g.k.Load(int3(p, 0));
+    uint soft = 0u;
+    if (first.y >> 28 != 0u && kept.y < kAlone) [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+        const uint share = tenBits(kept, j);
+        if (j < slots.many && !slots.shared(j) && slots.part(j) != 2u && share != 0u && share != 1023u) soft |= 1u << j;
+    }
+    uint2 result = kept;
+    if (soft != 0u) {
+        const Widths width = widthsNear(p, slots);
+        const uint heft = heftAt(p, kFirstSurface), goes = heft >> 30;
+        const Plane m = planeOf(id, first);
+        const Around rows = aroundOf(id, slots, false), columns = aroundOf(id, slots, true);
+        float2 slope[6];
+        float apart[2] = { 0.0, 0.0 };
+        uint2 light[4];
+        uint there[4];
+        [ForceUnroll] for (uint a = 0; a < 4; ++a) {
+            const bool down = a > 1u;
+            const int2 q = p + (down ? int2(0, 1) : int2(1, 0)) * ((a & 1u) != 0u ? 3 : -3);
+            uint near;
+            float w;
+            there[a] = ~0u;
+            light[a] = kept;
+            if (any(q < 0) || any(q >= int2(size())) || !matching(m, q, near, w) || near != kFirstSurface) continue;
+            const uint is = thereAt(down ? columns : rows, uint2(q), down);
+            if (is != kSame && g.tables[tileIndex(uint2(q) / 8u)].slots.x == 0u) light[a] = 0u;
+            else light[a] = read2(g.between, q);
+            if (light[a].y >= kAlone) { light[a] = kept; continue; }
+            there[a] = is, apart[a >> 1] += 3.0;
+        }
+        [ForceUnroll] for (uint j = 0; j < kSlots; ++j) {
+            if ((soft >> j & 1u) == 0u || width.of[j] <= 0.0) continue;
+            const float share = shareIn(kept, j);
+            float side[4];
+            [ForceUnroll] for (uint a = 0; a < 4; ++a) {
+                side[a] = share;
+                if (there[a] == ~0u) continue;
+                const float2 v = told(there[a], j, 0, light[a], 0u);
+                const uint slot = there[a] >> (4u * j) & 15u;
+                if (slot < kSlots || v.y > 0.0) side[a] = v.x;
+            }
+            // Along the surface, in its own lengths.
+            const float2 rises = float2(side[1] - side[0], side[3] - side[2]) / max(float2(apart[0], apart[1]) * m.side, 1e-20);
+            const float steep = length(rises);
+            if (steep <= 0.0) continue;
+            const float2 across = rises / steep;
+            const bool own = (heft >> (5u * j) & 31u) == kAsked;
+            float2 part = 1.0;
+            const CastLamp l = castLamp(g.frame, 0u, slots.lamp(j));
+            part = float2(partOf(l, m.at3, m.across / m.side.x), partOf(l, m.at3, m.down / m.side.y));
+            float2 spread = float2(spreadOf(reachOf(width.of[j] * part.x, m.side.x)), spreadOf(reachOf(width.of[j] * part.y, m.side.y))) * m.side * m.side;
+            if (own) spread = float2(goes == 1u ? spread.x : 0.0, goes == 2u ? spread.y : 0.0);
+            const float ends = min(share, 1.0 - share), half_ = max(.5 * width.of[j] * partOf(l, m.at3, (m.across / m.side.x) * across.x + (m.down / m.side.y) * across.y), kSmeared * kSlope * pow(ends, 1.0 / 3.0) / steep);
+            const float bends = kBend * dot(spread, across * across) / (half_ * half_) * (pow(share, -1.0 / 3.0) - pow(1.0 - share, -1.0 / 3.0));
+            result = result & ~inTen(1023u, j) | packShare(share - bends, j);
+        }
+    }
+    write2(g.light, p, result);
+}
