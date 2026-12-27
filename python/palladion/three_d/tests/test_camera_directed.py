@@ -304,6 +304,8 @@ def test_a_camera_may_say_what_is_sharp_before_it_has_a_scene(tmp_path, pld_ir) 
     s.play(ball.animate(run_time=1, rate_func=P.linear).shift((0, 2, 0)))
     assert lens(s, 0, 5) == pytest.approx([.2, .2, 9.5, 10.5], abs=1e-5)
 
+    # A camera that says where it stands looks over the same drawings, which stand at a distance by a word of their own.
+    assert drawings(P.Camera(**stands, aperture=.2, focus=(0, 8, 0), key="eye"))[:3] == pytest.approx([.2] * 3, abs=1e-6)
     first = drawings(P.Camera(aperture=.2, focus=(0, 8, 0), key="eye"))
     assert first[3] > first[5] + 1
     assert first == pytest.approx(drawings(P.Camera(key="eye"), lambda camera: camera.set(aperture=.2, focus=(0, 8, 0))), abs=1e-6)
