@@ -20,7 +20,7 @@ from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.effects import restate
 from palladion.mobject.handle import settling
 from palladion.mobject.frame import Frame, add, affine_vector, inverse, linear_of, matmul3, mul
-from palladion.mobject.lowering import _chain, _not_turned, _plane_turn_only
+from palladion.mobject.lowering import _chain, _not_turned, _plane_turn_only, check_in_hand, hand_of
 from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
@@ -369,6 +369,10 @@ class Cut:
                 raise NotImplementedError(f"it turns {h!r} in the scene, inside what an earlier line stretched unevenly")
             if change.stretches and any(not _not_turned(n) for n in _chain(self.state.state(h).node)):
                 raise NotImplementedError(f"it stretches {h!r} along the scene's axes, inside what an earlier line turned")
+            if (hand := hand_of(change)) is not None:
+                with self.state.as_it_begins(self):
+                    self.item.__dict__.setdefault("_held_at", {})[id(hand)] = lies = hand._moves_with.matrix_now()
+                check_in_hand(change, lies)
             if resumes_binding(self.state.state(h).node, change.prop):
                 held = self.held.get(id(change.node), False)
                 if held or not maps(item, change.prop):

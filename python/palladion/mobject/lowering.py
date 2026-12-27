@@ -349,7 +349,7 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     stretched unevenly or turned out of the plane, a stretch under a turned one (a shear in its coordinates); an owner collapsed by its base; a
     depth off the card's plane; a turn of a node whose own `rotation` is turned (its
     `angle` is then not about the scene's OUT). The bases are read; what a clip does
-    before or beside the map is the compile's to refuse. In a bake's `call`, the card's plane
+    before or beside the map is the compile's to refuse, and what a hand that has it does (`check_in_hand`). In a bake's `call`, the card's plane
     is the frame's (the call's served transform, as `W` is), and its refusal the bake's."""
     from .membership import _is_root
 
@@ -508,6 +508,27 @@ def _plane_turn_only(n) -> bool:
         return True
     return (all(isinstance(c, float) for c in (s[0], s[1]))
             and abs(s[0] - s[1]) <= _TOL * max(abs(s[0]), abs(s[1])))
+
+
+def hand_of(change):
+    """The group in which a hand has at some time what a change that asks for the scene's axes is of, or None."""
+    if not (change.stretches or change.from_scene):
+        return None
+    return next((x for n in (change.node, *_chain(change.node)) if (x := in_hand(n)) is not None), None)
+
+
+def check_in_hand(change, lies) -> None:
+    """Refuses a change along the scene's axes of what lies in a hand, or where one put it, turned so that its node can't hold it: `lies`, sixteen numbers, is how the
+    hand has it as the change starts (`rig.holding`). A stretch of what is turned at all is a shear there, and a turn about OUT of what is turned out of the plane is
+    none of its `angle`."""
+    M = np.reshape(lies, (4, 4))[:3, :3]
+    if change.stretches and abs(M - np.diag(np.diag(M))).max() > 1e-3:  # less is no shear that shows
+        does, why = "stretches", "along the scene's axes that is a shear, which its node cannot hold. Stretch it before a hand takes it, or while it is held as it lay"
+    elif change.from_scene and abs(M[2, 2] - 1.0) > 1e-6:
+        does, why = "turns", "its `angle` turns it about its own axis, not the scene's. Turn it by the hand (`\"turn\"`, `\"nod\"`, `\"tilt\"` of its pose), or before one takes it"
+    else:
+        return
+    raise NotImplementedError(f"`.animate` {does} {change.node.type_name} {change.node.key or ''}".rstrip() + ("" if does == "turns" else " unevenly") + f", which a hand has turned by then: {why}")
 
 
 def _not_turned(n) -> bool:

@@ -10,6 +10,7 @@ import pytest
 
 import palladion as P
 from palladion.core.tests.test_order_and_skew import film, pld_ir  # noqa: F401  (fixtures)
+from palladion.ir.diagnostics import DiagnosticError
 
 from ..reads import now
 from .test_figure import girl, values
@@ -131,6 +132,25 @@ def test_the_script_moves_it_like_any_other(does, has, tilt, pld_ir, tmp_path) -
     s.add(P.Dot(key="on").move_to(cup.live.get_center()))
     s.wait(1)
     assert np.allclose(at(cup), there, atol=1e-3) and np.allclose(seen(s, tmp_path, pld_ir, "on")[-1, 0], there, atol=1e-3)
+
+
+@pytest.mark.parametrize("how", ["a line", "a play"])
+@pytest.mark.parametrize("has", [True, False], ids=["in the hand", "put down"])
+def test_a_stretch_of_what_a_hand_has_turned_is_refused_by_its_name(has, how) -> None:
+    """Along the scene's axes that is a shear, which no turn and size of the thing is; as it lay, it is stretched like any other."""
+    for tilt in (0, .5):
+        s, g, cup = P.Scene(fps=FPS), girl(), P.Square(.2, key="cup").move_to((*LIES, 0))
+        s.add(g, cup)
+        s.play(P.Act(g, {.8: {R: {"at": cup, "holds": cup}}, 1.4: {R: {"at": AT, "turn": tilt} | ({} if has else {"holds": None})}}))
+        cup.stretch(2, 0) if how == "a line" else s.play(cup.animate.stretch(2, 0))
+        if not tilt:
+            assert np.allclose(at(cup), AT, atol=1e-3) and abs(cup.width - .4) < 1e-6 and abs(cup.height - .2) < 1e-6
+            s.to_wire()
+            continue
+        with pytest.raises(DiagnosticError, match="stretches Square cup unevenly, which a hand has turned"):
+            cup.get_center()
+        with pytest.raises(NotImplementedError, match="stretches Square cup unevenly, which a hand has turned"):
+            s.to_wire()
 
 
 def test_a_copy_of_it_is_nobodys(pld_ir, tmp_path) -> None:  # noqa: F811

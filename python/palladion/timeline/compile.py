@@ -66,6 +66,7 @@ from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
 from palladion.mobject import own_time, spin
+from palladion.mobject.lowering import check_in_hand, hand_of
 from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
 
 INT64_MAX = T.INT64_MAX
@@ -1998,6 +1999,10 @@ class Compiler(PresenceMixin):
             return
         relative = mode is _Write.OFFSET
         release = mode is not _Write.PERSIST
+        if (hand := hand_of(c)) is not None:
+            for lies in (vars(w).get("_held_at", {}).get(id(hand)) for w in writers if w is not None):
+                if lies is not None:
+                    check_in_hand(c, lies)
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens, rigid=c.rigid,
                     planar=c.level or c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]),
                     by=c.by)
