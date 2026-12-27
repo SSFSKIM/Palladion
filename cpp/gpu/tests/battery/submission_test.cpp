@@ -821,9 +821,9 @@ TEST(PipelineCache, WhatProcessesKeptTheNextTakes) {
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     const int many = 5000;
-    const auto child = [&](int from, int to, int run, const std::string& other = {}) {
+    const auto child = [&](int from, int to, int run, const std::string& other = {}, const std::string& in = {}) {
         const std::string log = scratchDir() + "/pipeline-cache-many-" + std::to_string(run) + ".log";
-        std::vector<std::string> env{"PALLADION_GPU_CACHE_DIR=" + dir, "PALLADION_GPU_MANY_FROM=" + std::to_string(from),
+        std::vector<std::string> env{"PALLADION_GPU_CACHE_DIR=" + (in.empty() ? dir : in), "PALLADION_GPU_MANY_FROM=" + std::to_string(from),
                                      "PALLADION_GPU_MANY_TO=" + std::to_string(to)};
         if (!other.empty()) env.push_back("PALLADION_GPU_OTHER_DIR=" + other);
         const int status = runChild("Child.MakeManyPipelines", "many", log, std::chrono::seconds(300), env);
@@ -857,23 +857,29 @@ TEST(PipelineCache, WhatProcessesKeptTheNextTakes) {
         EXPECT_EQ(child(0, 2 * many, 5), std::pair(0, 2 * many)) << "a process with another dictionary spoilt the folder";
         std::filesystem::remove_all(other);
         // A seed that a process can't read, by a fault of its own that passes, is neither taken away nor replaced: it compiles, and the
-        // next has all again.
+        // next has all again. In a copy, since the files that it writes meanwhile need no seed.
         if (::geteuid() != 0) {  // whom no mode stops
-            const std::filesystem::perms was = std::filesystem::status(seed).permissions();
-            std::filesystem::permissions(seed, std::filesystem::perms::none);
-            const std::pair<int, int> without = child(0, 2 * many, 8);
+            const std::string copy = dir + "-copy";
+            std::filesystem::remove_all(copy);
+            std::filesystem::copy(dir, copy, std::filesystem::copy_options::recursive);
+            const std::filesystem::path its = copy / std::filesystem::relative(seed, dir);
+            const std::filesystem::perms was = std::filesystem::status(its).permissions();
+            std::filesystem::permissions(its, std::filesystem::perms::none);
+            const std::pair<int, int> without = child(0, 2 * many, 6, {}, copy);
             EXPECT_GT(without.first, 0);
             EXPECT_EQ(without.first + without.second, 2 * many);
-            ASSERT_TRUE(std::filesystem::exists(seed));
-            std::filesystem::permissions(seed, was);
-            EXPECT_EQ(child(0, 2 * many, 9), std::pair(0, 2 * many)) << "a seed that couldn't be read once was lost";
+            EXPECT_TRUE(std::filesystem::exists(its));
+            std::filesystem::permissions(its, was);
+            EXPECT_EQ(slurp(its.string()), slurp(seed.string()));
+            EXPECT_EQ(child(0, 2 * many, 7, {}, copy), std::pair(0, 2 * many)) << "what a process without the seed left isn't taken";
+            std::filesystem::remove_all(copy);
         }
         // A damaged seed is no seed: the next to draw one leaves it, and what was packed by the lost one is made and kept again.
         std::filesystem::resize_file(seed, std::filesystem::file_size(seed) / 2);
-        const std::pair<int, int> again = child(0, 2 * many, 6);
+        const std::pair<int, int> again = child(0, 2 * many, 8);
         EXPECT_GT(again.first, 0);
         EXPECT_EQ(again.first + again.second, 2 * many);
-        const std::pair<int, int> after = child(0, 2 * many, 7);
+        const std::pair<int, int> after = child(0, 2 * many, 9);
         EXPECT_EQ(after, std::pair(0, 2 * many)) << "a damaged seed was not made good";
     }
     std::printf("[gpu-battery] %s: %d pipelines kept by two processes at once: a third compiled %d, a fourth none; %llu bytes, %s\n",
