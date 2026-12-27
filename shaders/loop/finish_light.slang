@@ -161,9 +161,9 @@ float leastOf<let VEIL : bool>() { return VEIL ? min(gLight.level, 1.0) : gLight
 // Whether nothing in a cell is above that, as its tile of the view says (palladion/tile_light.slang), which is all that is read of most
 // of a frame then. `corner`: its first pixel in the frame, which the view goes beyond by a margin. Not where an overlay or a line is.
 bool darkTile(uint2 p, uint width, float least) {
-    float bright = lightUnder(((uint*)gLight.samples)[lightTile(p, width)]);
-    if ((gLight.flags & GLASS) != 0u) bright = max(bright, lightUnder(((uint*)gLight.glassSamples)[lightTile(p, width)]));
-    return bright * gLight.exposure <= least;
+    float bright = lightUnder(((uint*)gLight.samples)[lightTile(p, width)], gLight.exposure);
+    if ((gLight.flags & GLASS) != 0u) bright = max(bright, lightUnder(((uint*)gLight.glassSamples)[lightTile(p, width)], gLight.exposure));
+    return bright <= least;
 }
 bool dark(int2 corner, float least) {
     if (gLight.lines != 0u) return false;

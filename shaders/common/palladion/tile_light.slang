@@ -26,5 +26,6 @@ float brightOf(float3 shown, float3 lit) { return 1.01 * (max(max(shown.x, shown
 void raiseLight(uint* store, uint2 p, uint width, float bright) {
     if (bright > LIGHT_FLOOR) InterlockedMax(store[lightTile(p, width)], asuint(bright));
 }
-// Of a tile's word: what no pixel of it is above.
-float lightUnder(uint word) { return max(asfloat(word), LIGHT_FLOOR); }
+// Of a tile's word: what no pixel of it is above, its light times `exposure`. A look makes more of dim light than of bright, up to
+// lookMost's half, so a word that was made of the light before it was dimmed says too little by as much.
+float lightUnder(uint word, float exposure) { return max(asfloat(word), LIGHT_FLOOR) * exposure * (exposure < 1.0 ? 1.0 + LOOK_DIM : 1.0); }
