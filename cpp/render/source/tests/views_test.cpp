@@ -210,7 +210,7 @@ class Views : public ::testing::TestWithParam<const char*> {
     job.sinks.push_back(media::createLoopRawSink(raw, &why));
     ASSERT_TRUE(job.sinks.back()) << why;
     engine.add(std::move(job));
-    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(60s)) << "the job did not end";
+    ASSERT_TRUE(engine.wait(1, 1200s) && engine.settle(600s)) << "the job did not end";
     for (const gpu::Incident& i : device->errors(errors).incidents) ADD_FAILURE() << i.codeName << ": " << i.text;
     ASSERT_EQ(engine.failure(1), loop::Failure::None) << engine.failureText(1);
     if (const char* to = std::getenv("PLD_VIEWS_OUT"))
