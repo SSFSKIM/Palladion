@@ -103,7 +103,9 @@ uint2 size() { return uint2(g.frame->camera.width, g.frame->camera.height); }
 uint2 blocks() { return (size() + 3u) / 4u; }
 uint2 tilesOf() { return (size() + 7u) / 8u; }
 uint tileList(uint which) { return kTileHead + which * tilesOf().x * tilesOf().y; }
-uint nearAt(uint2 tile) { return tileList(6u) + tile.y * tilesOf().x + tile.x; }  // whether the tile is in kNear, from csEdges on
+// From csEdges on, of each tile whether it is in kNear, as the uppermost bit, and the width of each lamp's edges there, as packWidth.
+uint nearAt(uint2 tile) { return tileList(6u) + tile.y * tilesOf().x + tile.x; }
+static const uint kIsNear = 1u << 31;
 
 // Three shares in ten bits each. In the upper two, what csOwn leaves: 0 a surface that shares; else it has asked some lamps
 // for itself (`width` says which), and of those 1 shares on along its row, 2 along its column, 3 with nobody.
@@ -383,22 +385,14 @@ uint2 knotOf(uint2 tile, bool wide, uint k) {
     const uint2 last = tilesOf() - 1u, step = uint2(k & 1u, k >> 1);
     return wide ? min((tile & ~1u) + 2u * step, last & ~1u) : min(tile + step, last);
 }
-bool claims(uint2 tile, float3 widths) {
-    const int2 p = min(int2(tile * 8u + 4u), int2(size()) - 1);
-    const uint2 key = g.k.Load(int3(p, 0));
-    bool wide = false;
-    if (key.y >> 28 != 0u) {
-        float2 side;
-        float3 part[2];
-        planeOf(uint2(p), key, side, part);
-        const float3 least = widths * min(part[0] / side.x, part[1] / side.y);
-        wide = all(least >= kWideEdge || widths <= 0.0);
-    }
-    const uint lamps = (widths.x > 0.0 ? 1u : 0u) | (widths.y > 0.0 ? 2u : 0u) | (widths.z > 0.0 ? 4u : 0u);
+// `far`: of lamps whose edge lies a few tiles off, a second bit each. Returns whether the knots are every other one.
+bool claims(uint2 tile, float3 widths, bool3 far, float3 pixels) {
+    const bool wide = all(pixels >= kWideEdge || widths <= 0.0);
+    const uint3 bits = select(widths > 0.0, select(far, uint3(8u, 16u, 32u), uint3(1u, 2u, 4u)), uint3(0u));
     [ForceUnroll] for (uint k = 0; k < 4; ++k) {
         const uint2 knot = knotOf(tile, wide, k);
         uint was;
-        InterlockedOr(g.own[claimAt(knot)], lamps, was);
+        InterlockedOr(g.own[claimAt(knot)], bits.x | bits.y | bits.z, was);
         if (was == 0u) list(kKnots, knot);
     }
     return wide;
@@ -576,11 +570,50 @@ void csEdges(uint3 id : SV_DispatchThreadID) {
                 if (y >= -1 && y <= 2) here = true;
             }
         }
-    const bool wide = near && claims(id.xy, sum / max(met, 1.0));
+    // Where the last sliver of a lamp shows past what stands before it, no first ray may find it: 256 of them all agree, and the light
+    // would end in a step, at the border of the tiles. So a wide edge's outlines draw on for a part of its width past the last tile where
+    // rays differ.
+    float3 pixels = 0.0;  // how many are as wide as each lamp's edge
+    bool3 far = false;
+    {
+        const int2 p = min(int2(id.xy * 8u + 4u), int2(size()) - 1);
+        const uint2 key = g.k.Load(int3(p, 0));
+        if (key.y >> 28 != 0u) {
+            float2 side;
+            float3 part[2];
+            bool some = near;
+            float3 off = 0.0, offMet = 0.0, least = 1e9;
+            const bool3 none = met <= 0.0;
+            if (any(none))
+                for (int y = -kFarTiles; y <= kFarTiles; ++y)
+                    for (int x = -kFarTiles; x <= kFarTiles; ++x) {
+                        const int d = max(abs(x), abs(y));
+                        if (d == 0) continue;
+                        const int2 q = b + 2 * int2(x, y) + int2(x < 0 ? 1 : 0, y < 0 ? 1 : 0);
+                        if (any(q < 0) || any(q > last)) continue;
+                        const float3 v = select(none, edgeAt(q), float3(0.0));
+                        const float3 is = select(v > 0.0, float3(1.0), float3(0.0));
+                        off += v, offMet += is, least = min(least, select(v > 0.0, float3(float(d)), float3(1e9)));
+                    }
+            if (some || any(offMet > 0.0)) {
+                planeOf(uint2(p), key, side, part);
+                const float3 scale = min(part[0] / side.x, part[1] / side.y);
+                const float3 width = off / max(offMet, 1.0);
+                far = none && offMet > 0.0 && width * scale >= least * kFarWidth;
+                sum = select(far, off, sum), met = select(far, offMet, met);
+                pixels = sum / max(met, 1.0) * scale;
+                if (any(far)) near = here = true;
+            }
+        }
+    }
+    const float3 widths = sum / max(met, 1.0);
+    const bool wide = near && claims(id.xy, widths, far, pixels);
     if (here) list(kEdge, id.xy, wide ? 1u : 0u);
     if (near) list(kNear, id.xy, wide ? 1u : 0u);
-    g.tiles[nearAt(id.xy)] = near ? 1u : 0u;
+    g.tiles[nearAt(id.xy)] = (near ? kIsNear : 0u) | packWidth(widths);
 }
+static const int kFarTiles = 5;
+static const float kFarWidth = 40.0;  // pixels of an edge's width for each tile past it
 
 // The edges' width at a pixel: between the four blocks about it, of those that have an edge.
 float3 widthNear(int2 p) {

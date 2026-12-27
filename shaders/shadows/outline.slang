@@ -187,27 +187,24 @@ void csFit(uint3 group : SV_GroupID, uint at : SV_GroupIndex) {
     Plane m = {};
     if (some) m = planeOf(uint2(p), key, side, part);
     float3 widths = 0.0, met = 0.0;
-    {   // the edges' mean width about it, over the blocks that listed it
-        const int2 b = int2(knot) * 2, last = int2(blocks()) - 1;
-        for (int y = -5; y <= 4; ++y)
-            for (int x = -3; x <= 2; ++x) {
-                const float3 v = edgeAt(clamp(b + int2(x, y), 0, last));
-                widths += v, met += select(v > 0.0, float3(1.0), float3(0.0));
-            }
-        widths /= max(met, 1.0);
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) {  // the edges' mean width about it, by the tiles that meet there
+        const uint2 tile = min(knot, tilesOf() - 1u), back = uint2(k & 1u, k >> 1);
+        const float3 v = widthOf(g.tiles[nearAt(tile - min(tile, back))] & ~kIsNear);
+        widths += v, met += select(v > 0.0, float3(1.0), float3(0.0));
     }
+    widths /= max(met, 1.0);
     Spot middle = {};
     if (some) middle = spotOf(f, uint2(p), unpackSurface(key, g.s.Load(int3(p, 0)), kFirstSurface));
     for (uint j = 0; j < f->lamps; ++j) {
         const CastLamp l = castLamp(f, kMoments / 2u, j);
         Outline o = {};
-        if ((lamps >> j & 1u) == 0u || !some || !(widths[j] > 0.0) || !hasOutline(l) || !everFaces(f, j, middle)) {
+        if ((lamps >> j & 9u) == 0u || !some || !(widths[j] > 0.0) || !hasOutline(l) || !everFaces(f, j, middle)) {
             if (at == 0u) *outlineAt(knot, j) = o;
             continue;
         }
         const float2 wide = widths[j] * float2(part[0][j], part[1][j]) / side;
         const bool both = min(wide.x, wide.y) < 10.0;  // a narrow edge by both rays of the pixels near it
-        const float2 reach = both ? float2(10.0) : clamp(wide * .3, 14.0, 24.0);
+        const float2 reach = both ? float2(10.0) : clamp(wide * .3, 14.0, (lamps >> j & 1u) != 0u ? 24.0 : 72.0);
         const float2 mx = movesBy(l, middle.at, middle.across, widths[j]), my = movesBy(l, middle.at, middle.down, widths[j]);
         const float4 by = float4(mx * reach.x, my * reach.y);
         if (at == 0u) groupCount = 0u, groupLit = 0u, groupWrong = 0u, groupVeiled = 0u;
@@ -471,6 +468,10 @@ void csLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
 // A mean of the differences over half an edge's width to each side, which have no edge of their own to keep, and over so many
 // pixels at most.
 static const float kWider = .5, kFarLess = 9.0;
+float3 lessWidth(int2 p) {
+    const float3 v = widthNear(p);
+    return select(v > 0.0, v, widthOf(g.tiles[nearAt(uint2(p) / 8u)] & ~kIsNear));
+}
 float3 gatherLess<let down : bool>(int2 p, Plane m, float3 reach, bool mine, out float3 known) {
     const int2 way = down ? int2(0, 1) : int2(1, 0);
     float3 all = 0.0, sum = 0.0;
@@ -479,7 +480,7 @@ float3 gatherLess<let down : bool>(int2 p, Plane m, float3 reach, bool mine, out
     const int far = clamp(int(ceil(max(wide.x, max(wide.y, wide.z)) - .5)), 1, int(kFarLess));
     for (int t = -far; t <= far; ++t) {
         const int2 q = p + way * t;
-        if (any(q < 0) || any(q >= int2(size())) || g.tiles[nearAt(uint2(q) / 8u)] == 0u) continue;  // csLess wrote the near tiles
+        if (any(q < 0) || any(q >= int2(size())) || g.tiles[nearAt(uint2(q) / 8u)] < kIsNear) continue;  // csLess wrote the near tiles
         if (t != 0 || !mine) {
             const uint2 key = g.k.Load(int3(q, 0));
             if (!onPlane(m, q, key)) continue;
@@ -505,7 +506,7 @@ void csAcrossLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {  //
         float2 side;
         float3 along[2], known;
         const Plane m = planeOf(id, key, side, along);
-        const float3 v = gatherLess<false>(p, m, widthNear(p) * along[0] / side.x, true, known);
+        const float3 v = gatherLess<false>(p, m, lessWidth(p) * along[0] / side.x, true, known);
         result = packLess(v, known > 0.0);
     }
     write(between, p, result);
@@ -592,7 +593,7 @@ void csDownLess(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     const int2 p = int2(id);
     ShadowFrame* f = g.frame;
     const Pixel x = pixelAt(p);
-    const float3 width = widthNear(p);
+    const float3 width = lessWidth(p);
     for (uint n = 0; n < x.count; ++n) {
         const Surface s = surfaceIn(x, p, n);
         if (!s.lit) continue;
