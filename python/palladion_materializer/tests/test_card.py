@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import time
 from decimal import Decimal
@@ -13,6 +14,7 @@ from helpers import Env, manifest, outcomes
 
 from palladion_materializer.adapters.open_models import Machine
 from palladion_materializer.card import bundle
+from palladion_materializer.card.jobs import Jobs
 from palladion_materializer.card.weights import FILES, MODELS, PROGRAMS
 from palladion_materializer.codes import MaterializerError
 from palladion_materializer.config import ConfigError, load_config
@@ -150,6 +152,28 @@ def test_a_queue_that_never_starts_the_worker_is_a_failure_and_no_endless_wait(t
     m, lock = card.checkout("a", manifest(picture()))
     got = outcomes(card.materialize(m, lock))["a/picture"]
     assert got["outcome"] == "failed" and "the queue is shut" in got["message"]
+
+
+def test_who_waits_reads_what_the_queue_says(tmp_path):
+    queue = tmp_path / "queue"
+    queue.write_text('#!/bin/sh\nprintf "asking\\r\\033[1m3rd in line\\033[0m\\n"\nsleep 2\nexec "$@"\n')
+    queue.chmod(0o755)
+    card = Card(tmp_path, run=str(queue))
+    m, lock = card.checkout("a", manifest(picture(prompt="slowly")))
+    said = [line.partition(" after ")[0] for line in card.materialize(m, lock).stderr.splitlines()]
+    assert [line for line in said if line != "a/picture, take 1 waits for the card"] == [
+        "a/picture, take 1 is asked for", "a/picture, take 1 waits for the card: 3rd in line", "a/picture, take 1 is being made", "a/picture, take 1 is there"]
+
+
+def test_a_place_in_the_line_of_a_lane_that_is_at_work(tmp_path):
+    jobs = Jobs(str(tmp_path))
+    for k, name in enumerate(("one", "two", "three")):
+        (at := jobs.dir / name).mkdir()
+        (at / "at").write_text(str(k))
+        (at / "job.json").write_text(json.dumps({"lane": {"name": "all" if name != "one" else "other"}}))
+    with open(jobs.locks("all")[1], "a") as working:
+        fcntl.flock(working, fcntl.LOCK_EX)
+        assert [jobs.waits(jobs.dir / name).get("before") for name in ("two", "three")] == [0, 1]
 
 
 def test_a_job_that_waits_follows_the_configuration(tmp_path):

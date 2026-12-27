@@ -186,6 +186,18 @@ class ScriptBuilder:
         return Build(proc.returncode, manifest, report, package, _tail(proc.stderr), project, manifest_id)
 
 
+def declared_assets(script: Path, out: Path, python: str, env: Mapping[str, str] | None = None) -> dict:
+    """The manifest of the script that declares the project's assets, which has no scene and is run for what it declares alone."""
+    at = out / "requests.json"
+    at.unlink(missing_ok=True)
+    proc = subprocess.run([python, "-c", "import sys; from palladion.assets.project import project; project.write(*sys.argv[1:])", str(script), str(at)],
+                          env=None if env is None else dict(env), cwd=script.parent, capture_output=True, text=True)
+    manifest, _ = _read_manifest(at)
+    if proc.returncode or manifest is None:
+        raise EngineError(f"{script.name} failed with status {proc.returncode}; nothing was spent on it:\n{_tail(proc.stderr)}")
+    return manifest
+
+
 @dataclass(frozen=True)
 class FilmScene:
     """One scene of a film, as a run of its own takes it."""

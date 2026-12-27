@@ -7,6 +7,7 @@ the scripts' interpreter); that page is kept with the candidate, goes into the l
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -16,8 +17,10 @@ from typing import Iterable, Mapping
 
 from . import ledger as L
 from .blobstore.remote import RemoteError
+from .codes import MaterializerError
 from .core import Materializer
 from .formats import files
+from .formats.project import project_of_directory
 
 SOLID = ("mesh", "skeleton", "made")
 LONGEST_S = 900
@@ -29,6 +32,7 @@ class Look:
     page: Path | None  # none: ``why``
     blobs: tuple[str, ...]  # what lies on it, in its order: the hashes that ``approve`` takes
     why: str = ""
+    lock_dir: Path | None = None  # what an approval is written into
 
     def as_json(self) -> dict:
         return {"asset": self.asset, "page": str(self.page) if self.page else None, "blobs": list(self.blobs), **({"why": self.why} if self.why else {})}
@@ -38,9 +42,26 @@ class Look:
             return f"look: {self.asset}: no page of it ({self.why}); `candidates --export` copies it out: {self.blobs[0]}"
         return f"look: {self.asset}: {self.page}: " + ", ".join(f"{k} {b}" if len(self.blobs) > 1 else b for k, b in enumerate(self.blobs, 1))
 
+    def to_choose(self, command: str) -> list[str]:
+        """What is typed to choose it, whole, a line for each that lies on the page."""
+        script = self.lock_dir.with_suffix(".py")
+        where = f"--scene {shown(script)}" if script.is_file() else f"--lock-dir {shown(self.lock_dir)}"
+        lines = [f"{command} approve {shlex.quote(self.asset)} {b} {where}" for b in self.blobs]
+        page = f" ({shown(self.page)})" if self.page is not None else ""
+        if len(lines) == 1:
+            return [f"to take {self.asset} as it is{page}:", f"  {lines[0]}"]
+        return [f"to take one of the {len(lines)} of {self.asset}{page}:", *(f"  {k}: {line}" for k, line in enumerate(lines, 1))]
 
-def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: Mapping[str, str] | None = None) -> list[Look]:
-    """A page for each asset of ``rows`` (``Materializer.candidates``) that has anything to see, as files under ``out``."""
+
+def shown(path: Path) -> str:
+    """A path as it is typed from here."""
+    here = Path.cwd()
+    return shlex.quote(str(path.relative_to(here) if path.is_relative_to(here) else path))
+
+
+def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: Mapping[str, str] | None = None, near: Path | None = None) -> list[Look]:
+    """A page for each asset of ``rows`` (``Materializer.candidates``) that has anything to see, as files under ``out``.
+    ``near``: a folder of the checkout that is worked in, whose lock an approval is for (default: here)."""
     pictures: dict[tuple, list[L.Row]] = {}
     made: list[L.Row] = []
     for r in rows:
@@ -52,19 +73,32 @@ def looks(m: Materializer, rows: Iterable[L.Row], out: Path, python: str, env: M
     for (_, _, asset), takes in pictures.items():
         to = _file(out, asset)
         _side_by_side([m.store.get(r.blob) for r in takes], to)
-        done.append(Look(asset, to, tuple(r.blob for r in takes)))
+        done.append(Look(asset, to, tuple(r.blob for r in takes), lock_dir=_lock_of(m, takes[0], near)))
     count = {a: sum(r.asset == a for r in made) for a in {r.asset for r in made}}
     for r in made:
         to, why = _file(out, r.asset, r.blob[7:15] if count[r.asset] > 1 else ""), ""
         if (sheet := (r.extra or {}).get("sheet")) is None:
+            m.say(f"{r.asset}: its page is being drawn")
             with tempfile.TemporaryDirectory(prefix="palladion-look-") as at:
                 page, why = _drawn(m, r, Path(at), python, env)
                 sheet = None if page is None else _kept(m, r, page)
         if sheet is not None:
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(m.store.get(sheet), to)
-        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why))
+        done.append(Look(r.asset, to if sheet is not None else None, (r.blob,), why, _lock_of(m, r, near)))
     return done
+
+
+def _lock_of(m: Materializer, row: L.Row, near: Path | None) -> Path:
+    """The lock directory of this checkout that a candidate is for; one of another project's, where it was asked for."""
+    try:
+        here = project_of_directory(near or Path.cwd())
+    except MaterializerError:
+        here = None
+    if here is None or here.id != row.project:
+        return Path(row.lock_dir)
+    known = m.ledger.scene_lock(row.project, row.scene, "", record=False)
+    return here.root / known if known else Path(row.lock_dir)
 
 
 def _file(out: Path, asset: str, more: str = "") -> Path:

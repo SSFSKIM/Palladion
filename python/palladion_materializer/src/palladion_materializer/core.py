@@ -223,6 +223,15 @@ def _policy(row: L.Row) -> str | None:
     return ON_DELIVERY if (row.extra or {}).get("approve") == "on-delivery" else None
 
 
+def _called(row: L.Row) -> str:
+    return row.asset + (f", take {row.ordinal}" if row.kind == "image" or row.ordinal > 1 else "")
+
+
+def long(seconds: float) -> str:
+    s = max(1, round(seconds))
+    return f"{s} s" if s < 100 else f"{round(s / 60)} min" if s < 5970 else f"{s // 3600} h {s % 3600 // 60} min"
+
+
 def _pin(i: Input) -> dict:
     """An input as a lock entry records it."""
     out = {k: v for k, v in i.as_json().items() if k not in ("sent", "id", "whole")}
@@ -241,6 +250,7 @@ class Materializer:
     def __init__(
         self,
         *,
+        say: Callable[[str], None] = lambda line: None,
         home: str | os.PathLike[str] | None = None,
         store: BlobStore | None = None,
         remote: Any = "config",
@@ -280,6 +290,10 @@ class Materializer:
         self.wait_s = wait_s
         self.poll_interval = poll_interval
         self._not_created: dict[tuple[str, str, str, str], int] = {}
+        self.say = say  # what happens as it happens, a line each: a purchase or a queue may take an hour
+        self.where_to_look = ""  # the command that shows what waits for a choice, said when there is something
+        self._waits: dict[int, tuple[str, float, float]] = {}  # an attempt that is waited for: what was said last, when, since when
+        self._to_choose: set[tuple[str, str, str]] = set()
 
     def close(self) -> None:
         self.ledger.close()
@@ -352,14 +366,16 @@ class Materializer:
         # A provider's job still at work is waited on up to its longest processing time.
         model = self.models.get(tuple(self.ledger.get(attempt_id).data[k] for k in ("provider", "model")))
         job_deadline = max(deadline, time.monotonic() + (model.max_processing_s or 0)) if wait and model else deadline
-        note = ""
+        note, first, began = "", None, time.monotonic()
         waited = False
         while True:
             row = self.ledger.claim(attempt_id, self._journal_complete)
+            first = first or row and row.state
             if row is None:  # a live process drives it; wait on it (rule 2) or leave it
                 if not waited and wait:
                     waited = True
                     faults.point("drive:waiting")
+                    self.say(f"{_called(self.ledger.get(attempt_id))} is at work in another run, which this one waits for")
                 if time.monotonic() >= deadline:
                     return self._outcome(self.ledger.get(attempt_id), "in flight in another process")
                 time.sleep(self.poll_interval)
@@ -371,6 +387,7 @@ class Materializer:
                 o = self._outcome(self.ledger.get(attempt_id))
                 after = "nothing was sent; rerun to try again" if o.outcome == "abandoned" else f"parked at {o.outcome}; rerun to retry"
                 o.outcome, o.message = "error", f"{type(e).__name__}: {e}; {after}"
+                self._ended(attempt_id, o, began if wait else None)
                 return o
             except BaseException:
                 self.ledger.release(attempt_id)
@@ -380,7 +397,44 @@ class Materializer:
                 o = self._outcome(self.ledger.get(attempt_id), note)
                 if getattr(note, "code", None):
                     o.code = note.code
+                if wait or self.ledger.get(attempt_id).state != first:
+                    self._ended(attempt_id, o, began if wait else None)
                 return o
+
+    # --- what is said meanwhile ---------------------------------------------------
+
+    def _still(self, row: L.Row, what: str) -> None:
+        """Where a step is that is waited for: at once when it goes from the queue to work, every other minute while its place in
+        the line changes, and every five minutes that it is where it was, so that a queue isn't taken for a hang."""
+        now = time.monotonic()
+        was, at, since = self._waits.get(row.id, ("", now, now))
+        (state, place, _), (before, placed, _) = what.partition(":"), was.partition(":")
+        if state != before:
+            since = now
+        elif (known := bool(placed) or not place) and now - at < (300 if what == was else 120):
+            return
+        self._waits[row.id] = what, now, since
+        self.say(f"{_called(row)} {what}" + (f" ({long(now - since)} so far)" if state == before and known else ""))
+
+    def _ended(self, attempt_id: int, o: Outcome, began: float | None) -> None:
+        row = self.ledger.get(attempt_id)
+        if o.outcome not in ("candidate", "locked"):
+            return self.say(f"{_called(row)}: {o.outcome}" + (f", {' '.join(o.message.split())[:300]}" if o.message else ""))
+        self.say(f"{_called(row)} is there" + (f" after {long(time.monotonic() - began)}" if began is not None else "")
+                 + (self._chosen_by(row) if o.outcome == "candidate" else ""))
+
+    def _chosen_by(self, row: L.Row) -> str:
+        """How it is chosen, once for all takes of one thing: nobody need wait for the rest to be made."""
+        which = row.project, row.scene, row.asset
+        first = which not in self._to_choose
+        self._to_choose.add(which)
+        return f"; to choose while the rest goes on: {self.where_to_look}" if first and self.where_to_look else ""
+
+    def _awaits(self, row: L.Row, note: str) -> Outcome:
+        """The outcome of a candidate that was there before: nothing is made for it."""
+        if (row.project, row.scene, row.asset) not in self._to_choose:
+            self.say(f"{row.asset} waits to be chosen{self._chosen_by(row)}")
+        return self._outcome(row, note)
 
     def _park(self, attempt_id: int, why: str) -> None:
         """Release a row after a failed step. A row still ``RESERVED`` was never sent and never
@@ -423,6 +477,7 @@ class Materializer:
             if isinstance(res, Running):
                 if time.monotonic() >= (job_deadline or deadline):
                     return False, "the provider's job is still running; rerun to continue"
+                self._still(row, res.said or "is being made")
                 time.sleep(max(self.poll_interval, self.models[(row.provider, row.model)].poll_interval_s or 0))
                 return True, ""
             if isinstance(res, Ambiguous):  # a stored job no longer answers as one: leave it for recovery
@@ -466,6 +521,7 @@ class Materializer:
     def _submit(self, row: L.Row, adapter: Adapter) -> tuple[bool, str]:
         row = self.ledger.transition(row.id, L.RESERVED, L.SUBMITTING, submitted_at=L.now())
         call = Call.from_json(row.call)
+        self.say(f"{_called(row)} is {'being made here' if row.kind == made.KIND else 'asked for'}")
         try:
             reply = adapter.submit(call)
         except NotCreated as e:
@@ -1040,7 +1096,7 @@ class Materializer:
                                                   attempt=row.client_request_id, blob=row.blob))
                     continue
                 o = (self._adopt(row, lock, st.base) if row.state == L.LOCKED else
-                     self._outcome(row, "a candidate awaits approval; no call (--renew for another)"))
+                     self._awaits(row, "a candidate awaits approval; no call (--renew for another)"))
             out[rid] = o
             if (ids is None or rid in ids) and (kinds is None or made.KIND in kinds):
                 report.add(o)
@@ -1151,7 +1207,7 @@ class Materializer:
                                tier=r.tier, attempt=res.row.client_request_id, blob=res.row.blob)
             return self._adopt(res.row, lock, r.lock_base)
         if isinstance(res, L.Candidate) and _policy(res.row) is None:
-            return self._outcome(res.row, "a candidate awaits approval; no call (--regenerate for a new take)")
+            return self._awaits(res.row, "a candidate awaits approval; no call (--regenerate for a new take)")
         outcome = self._drive(res.row.id, wait=True, submit=isinstance(res, L.New))
         row = self.ledger.get(res.row.id)
         if isinstance(res, L.New) and row.submitted_at is not None and not row.not_created:

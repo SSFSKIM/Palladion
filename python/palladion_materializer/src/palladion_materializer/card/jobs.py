@@ -150,7 +150,22 @@ class Jobs:
         self.keep_going(folder)
         if (done := read(folder / "done.json")) is not None:
             return {"state": "done", **done}
-        return {"state": "running" if (folder / "taken.json").exists() else "queued"}
+        return {"state": "running"} if (folder / "taken.json").exists() else {"state": "queued", **self.waits(folder)}
+
+    def waits(self, folder: Path) -> dict:
+        """What there is to say of a job that nobody has begun: how many of its lane come before it, or, while the lane's
+        command itself waits for the card, the last line that it printed."""
+        job = read(folder / "job.json")
+        if job is None:
+            return {}
+        lane = job["lane"]["name"]
+        if held(self.locks(lane)[1]):
+            jobs = [f for f, _ in self.open(lane)]
+            return {"before": jobs.index(folder)} if folder in jobs else {}
+        log = self.root / "lanes" / f"{lane}.log"
+        said = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", log.read_text(errors="replace")[-2000:]).split("\n") if log.exists() else []
+        lines = [part for line in said for part in line.split("\r") if part.strip()]
+        return {"said": lines[-1].strip()[:160]} if lines else {}
 
     def get(self, name: str, stream) -> None:
         folder = self.folder(name)
@@ -201,20 +216,22 @@ class Jobs:
                 subprocess.Popen(["sh", "-c", "exec " + command], stdin=subprocess.DEVNULL, stdout=out, stderr=out,
                                  start_new_session=True, pass_fds=(hold.fileno(),), cwd=self.root)
 
-    def next(self, lane: str, code: str) -> tuple[Path | None, bool]:
-        """The oldest job of this lane that this code is to make, and whether other code's jobs wait."""
-        found, others = [], False
+    def open(self, lane: str) -> list[tuple[Path, dict]]:
+        """The jobs of a lane that aren't done, the oldest first, with what each was told."""
+        found = []
         for folder in self.dir.iterdir():
             if folder.name.startswith(".") or (folder / "done.json").exists() or (folder / "void").exists():
                 continue
             job = read(folder / "job.json")
-            if job is None or job["lane"]["name"] != lane:
-                continue
-            if job["code"] != code:
-                others = True
-                continue
-            found.append((float((folder / "at").read_text()), folder.name, folder))
-        return (min(found)[2] if found else None), others
+            if job is not None and job["lane"]["name"] == lane:
+                with contextlib.suppress(FileNotFoundError):  # done, fetched and cleared away this moment
+                    found.append((float((folder / "at").read_text()), folder.name, folder, job))
+        return [(folder, job) for _, _, folder, job in sorted(found, key=lambda f: f[:2])]
+
+    def next(self, lane: str, code: str) -> tuple[Path | None, bool]:
+        """The oldest job of this lane that this code is to make, and whether other code's jobs wait."""
+        jobs = self.open(lane)
+        return next((f for f, job in jobs if job["code"] == code), None), any(job["code"] != code for _, job in jobs)
 
     def work(self, lane: str, minutes: float, idle_s: float, card_gb: float) -> None:
         since, over = time.time(), time.monotonic() + minutes * 60 - LEAVES_S
