@@ -41,7 +41,9 @@ inline double nearest_height(schema::Projection projection, const EvaluatedNode&
 inline std::array<double, 3> counted_from(const Mat4& camera, double nearest) {
   std::array<double, 3> out{camera[12], camera[13], camera[14]};
   if (!(nearest > 0) || !std::isfinite(64 * nearest)) return out;
-  const double cell = std::ldexp(1.0, std::ilogb(64 * nearest));
+  int over = 0;
+  std::frexp(64 * nearest, &over);
+  const double cell = std::ldexp(1.0, over - 1);
   for (double& x : out) x = cell * std::nearbyint(x / cell);
   return out;
 }
