@@ -2213,7 +2213,7 @@ PassTemplate films(gpu::DeviceClass c, const NodeShape& view, const Own& o) {
 PassTemplate arguments(const Own& o) {
   PassTemplate p{"tail args", Compute, 0, Axis::None, {use(o(Pools), Read, kStageCompute), use(o(Indirect), Write, kStageCompute)}, {}, {}};
   p.cut = CutAxis{"pages", 1, std::nullopt};
-  p.cost = Cost{Cost::Fs::fs(1'000 * tail::rates(false).fixed), Cost::Fs::fs(pixel_fs(false)), {}};
+  p.cost = Cost{Cost::Fs::fs(1'000 * tail::rates(o.metal).fixed), Cost::Fs::fs(pixel_fs(o.metal)), {}};
   return p;
 }
 PassTemplate resolve(const Own& o) {
@@ -2221,7 +2221,7 @@ PassTemplate resolve(const Own& o) {
                  {use(o(Indirect), Read, gpu::kStageIndirect), use(o.uniforms, Read, kStageCompute), use(o.records, Read, kStageCompute),
                   use(o(Heads), ReadWrite, kStageCompute), use(o(Nodes), Read, kStageCompute), use(o(Pools), ReadWrite, kStageCompute),
                   use(o.lit == Own::kNot ? o.color : o.depth, Read, kStageCompute)}, {}, {}};
-  p.cost = Cost{Cost::Fs::fs(1'000 * tail::rates(false).fixed), {}, {{"peak page work ps", Cost::Fs::fs(1'000)}}};
+  p.cost = Cost{Cost::Fs::fs(1'000 * tail::rates(o.metal).fixed), {}, {{"peak page work ps", Cost::Fs::fs(1'000)}}};
   return p;
 }
 
@@ -2234,9 +2234,9 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   if (nodes == kUnmeetableDemand) s.error = "transparency list exceeded its walk limit";
   else if (width > 65535 || height > 65535 || pixels > UINT32_MAX / 2 || !addressable(nodes, 8)) s.error = "view exceeds guarded pool addressing";
   if (!s.error.empty()) return false;
-  const Bytes words = queues(view, false, true, s, triangles(f, f.translucent()) + copied_triangles(f, Copied::SeenThrough) + 2 * v.glyphs.size());
+  const Bytes words = queues(view, o.metal, true, s, triangles(f, f.translucent()) + copied_triangles(f, Copied::SeenThrough) + 2 * v.glyphs.size());
   if (!s.error.empty()) return false;
-  s.counts.push_back({"group limit", PoolLimits::for_view(view, false).groups(), std::nullopt});
+  s.counts.push_back({"group limit", PoolLimits::for_view(view, o.metal).groups(), std::nullopt});
   s.slots[o(Glyphs)] = v.glyphs.size() * sizeof(CardGlyph);
   s.slots[o(Curves)] = v.curves.size() * sizeof(float);
   s.slots[o(Words)] = v.words.size() * sizeof(U);
@@ -2284,15 +2284,16 @@ Judgement judge(U views, std::span<const std::byte> report, bool samples) {
 }
 
 // The arguments for tail_fours.slang's groups in the first two classes, as VulkanCore has them.
-std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit, bool materials) {
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit, bool materials, bool metal) {
   if (lit)
-    return {materials ? shaders::view_lit_materials_see() : shaders::view_lit_see(), shaders::view_lit_cards(), shaders::tail_args(), shaders::view_given_tail_32(),
+    return {metal ? shaders::view_lit_see_metal() : materials ? shaders::view_lit_materials_see() : shaders::view_lit_see(), metal ? shaders::view_lit_cards_metal() : shaders::view_lit_cards(), shaders::tail_args(), shaders::view_given_tail_32(),
             shaders::view_given_tail_128(), shaders::view_given_tail_512(), shaders::view_given_tail_4096(), shaders::view_given_lists()};
   return {shaders::view_glass_see(), shaders::view_glass_cards(), shaders::tail_args(), shaders::view_glass_tail_32(),
           shaders::view_glass_tail_128(), shaders::view_glass_tail_512(), shaders::view_glass_tail_4096(), shaders::view_glass_lists()};
 }
-std::vector<ExecPipeline> pipelines(bool lit, bool materials) {
-  const auto m = modules(lit, materials);
+std::vector<ExecPipeline> pipelines(bool lit, bool materials, bool metal) {
+  const auto m = modules(lit, materials, metal);
+  const std::string gated = metal ? "Gated" : "";
   const std::string name = lit ? materials ? "shutter.given.glass.materials" : "shutter.given.glass" : "shutter.glass";
   std::vector<ExecPipeline> out;
   for (bool card : {false, true}) {
@@ -2302,14 +2303,14 @@ std::vector<ExecPipeline> pipelines(bool lit, bool materials) {
     p.depthCompare = gpu::CompareOp::Always;
     p.depthWrite = false;
     p.vertex = card ? "vsCard" : "vsSee";
-    p.fragment = card ? "fsCardBuild" : "fsSee";
-    out.push_back(card ? p : raster_step::over_opaque(p));
+    p.fragment = (card ? "fsCardBuild" : "fsSee") + gated;
+    out.push_back(card || metal ? p : raster_step::over_opaque(p));
   }
   out.push_back(gpu::ComputePipelineDesc{m[2], "csFoursArgs", name + ".arguments"});
   for (U k = 0; k < 4; ++k) out.push_back(gpu::ComputePipelineDesc{m[3 + k], "csTail", name + ".tail" + std::to_string(k)});
   out.push_back(gpu::ComputePipelineDesc{m[7], "csLists", name + ".lists"});
   auto film = raster_step::pipeline(name + ".films");
-  film.module = m[0], film.vertex = "vsSee", film.fragment = "fsFilm", film.depth = gpu::Format::Undefined;
+  film.module = m[0], film.vertex = "vsSee", film.fragment = "fsFilm" + gated, film.depth = gpu::Format::Undefined;
   film.colors = {{gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha, 0x7}};  // the draw's code stays
   out.push_back(film);
   return out;

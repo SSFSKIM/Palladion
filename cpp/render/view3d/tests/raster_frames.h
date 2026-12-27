@@ -450,14 +450,15 @@ inline void learn_edges(const gpu::Device& d, const Ask& ask, const ResolvedPres
   }
   if (ask.wide) {
     const A pixels = A(ask.width + 256) * (ask.height + 256);
-    capacities.learn({kWideLit, "lit.surfaces.wide", "edges", preset.key}, pixels);
+    const bool metal = d.deviceClass() == gpu::DeviceClass::AppleTile;
+    capacities.learn({kWideLit, metal ? "lit.surfaces.wide.metal" : "lit.surfaces.wide", "edges", preset.key}, pixels);
     for (const char* kind : {kWideSurfaces, kWideDrawnSurfaces, kWideUnderSurfaces}) capacities.learn({kind, surfaces_implementation(d.deviceClass()), "rest", preset.key}, 3 * pixels);
-    capacities.learn({kShutterGlass, "shutter.glass", "edges", preset.key}, pixels);
+    capacities.learn({kShutterGlass, metal ? "shutter.glass.metal" : "shutter.glass", "edges", preset.key}, pixels);
   }
   for (const auto& [name, records] : ask.pools) {
     for (const std::string& member : {view, view + ".tile"}) capacities.learn({"engine.view3d", member, name, preset.key}, records);
     capacities.learn({kShutter, ask.shutter, name, preset.key}, records);
-    capacities.learn({kShutterGlass, "shutter.glass", name, preset.key}, records);
+    capacities.learn({kShutterGlass, d.deviceClass() == gpu::DeviceClass::AppleTile ? "shutter.glass.metal" : "shutter.glass", name, preset.key}, records);
     capacities.learn({kLit, lit_implementation(d.deviceClass()), name, preset.key}, records);
   }
 }

@@ -80,7 +80,7 @@ INSTANTIATE_TEST_SUITE_P(Views, ShutterGpu, ::testing::Values(Views::Own, Views:
 
 TEST_P(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer plain(*dev, meshes), tiled(*dev, meshes, {}, true);
   set(plain), set(tiled);
@@ -156,7 +156,7 @@ double allowed(const Shutter& s) { return s.shapes ? 1.7 : s.ortho ? 1.3 : 1; }
 
 TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
@@ -180,7 +180,7 @@ TEST_P(ShutterGpu, WhatMovesIsAboutAsNearALongExposureAsEightSteps) {
 // What goes far as one is read over all of its way: 66 px up, and 189 sideways.
 TEST_P(ShutterGpu, AllThatGoesFarAsOneIsReadOverItsWholeWay) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
@@ -235,7 +235,7 @@ std::array<double, 2> from_exposure(Drawer& draw, const Shutter& s) {
 // a place each 2.5 px, both show as a comb.
 TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
@@ -252,7 +252,7 @@ TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
 // stretches, the frame in which one node takes the place of them all, and, as ever, a thing that does shrink to nothing.
 TEST_P(ShutterGpu, WhatAppearsDoesNotGrowOutOfAPoint) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
@@ -271,7 +271,7 @@ TEST_P(ShutterGpu, WhatAppearsDoesNotGrowOutOfAPoint) {
 // between the views' instants, where both have it hidden. It is the ground that is seen then.
 TEST_P(ShutterGpu, WhatComesOutFromUnderAThingIsNotThatThing) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
@@ -287,7 +287,7 @@ TEST_P(ShutterGpu, WhatComesOutFromUnderAThingIsNotThatThing) {
 // faster than they do.
 TEST_P(ShutterGpu, AFenceKeepsItsBars) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
@@ -305,7 +305,7 @@ TEST_P(ShutterGpu, AFenceKeepsItsBars) {
 // plain steps, samples and all, and where something does it is about as near a long exposure under the same eight overlays, or nearer.
 TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer plain(*dev, meshes), tiled(*dev, meshes, {}, true);
   set(plain), set(tiled);
@@ -340,7 +340,7 @@ TEST_P(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
 // bright rim over a dark pane on a bright ground, no dark line in a bright pane.
 TEST_P(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
@@ -398,7 +398,7 @@ TEST_P(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
 // hidden it in the view either, nor under an overlay for each step.
 TEST_P(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
@@ -419,7 +419,7 @@ TEST_P(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
 
 TEST_P(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes), bare(*dev, meshes, {.under = false});
   set(draw);
@@ -488,7 +488,7 @@ TEST(ShutterGpuOwn, ViewsThatOtherNodesDrawGiveTheSamePicture) {
 // view: a picture that is hardly farther from the exposure, since the background is one colour wherever it is read.
 TEST_P(ShutterGpu, TheEmptyBackgroundMayGoAlongWithWhatMovesInFrontOfIt) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer apart(*dev, meshes), along(*dev, meshes, {.follows = true});
   set(apart), set(along);
@@ -567,7 +567,7 @@ TEST_P(ShutterCodesGpu, AreTheSamplesOfThePassesTheyReplace) {
 // Tiles that are given more motions than there is room for take them again: another picture, perhaps, but always the same.
 TEST_P(ShutterGpu, WhatATileKeepsDoesNotDependOnTiming) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer full(*dev, meshes, {.fits = 1});
   set(full);
@@ -664,7 +664,7 @@ Off off(const std::vector<std::uint8_t>& got, const Crossing& c, bool four, cons
 }
 TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw), draw.places = schema::MovingPlaces::full;
@@ -692,7 +692,7 @@ TEST_P(ShutterGpu, ALampThatCrossesIsTheMeanOfItsPlacesPictures) {
 // to 1 px and as `none` from 2 px on.
 TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
@@ -719,7 +719,7 @@ TEST_P(ShutterGpu, ASparkIsAsItsLongExposureHasIt) {
 // they are read by themselves, and what both views hide is drawn over the first one's samples in some of them.
 TEST_P(ShutterGpu, ALampsStreakIsTheSameWhereverTheTilesLie) {
   PLD_GPU_OPEN(dev, tk::options());
-  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore && GetParam() != Views::Given) GTEST_SKIP() << "engine.shutter is registered for VulkanCore alone";
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   set(draw);
