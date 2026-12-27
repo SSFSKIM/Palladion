@@ -820,7 +820,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   std::unique_ptr<Arrivals> arrivals;  // and all else that comes to its places
   std::optional<traced::Things> things;
   if (roots.sums && has_3d(*description)) {
-    things = traced::Things::of(description, mesh_bytes);
+    things = traced::Things::of(description, mesh_bytes, std::getenv("PLD_SKY_THROUGH") != nullptr);  // TRIAL
     if (!things->seen) things.reset();
     else roots.traced = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& formulas, const std::vector<graph::Input>& textures) {
       return traced::add_view(b, *description, *things, formulas, textures, {std::uint32_t(settings.output_width), std::uint32_t(settings.output_height)}, settings.view_transform, roots.sums);
