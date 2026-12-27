@@ -16,7 +16,7 @@ from palladion_materializer import bodies, recipes
 from palladion_materializer.formats.recipes import DEFAULT
 from palladion_materializer.recipes.glb import Glb
 from palladion_materializer.recipes.measure import measure
-from palladion_materializer.recipes.person import detect, gaze, head, marks, paint, plain, wears, within
+from palladion_materializer.recipes.person import detect, fit, gaze, head, marks, paint, plain, wears, whole, within
 from palladion_materializer.recipes.person import surface as S
 
 SKIN = np.array([198, 150, 128], "u1")
@@ -130,6 +130,60 @@ def test_the_line_between_lips_is_taken_from_the_picture():
     assert abs(out[13, 1] - y) < 2 and abs(out[14, 1] - y) < 2 and out[0, 1] == seen[0, 1]
 
 
+def test_drawn_eyes_are_as_wide_as_the_picture_has_them():
+    seen = plain.Face().marks_of() @ np.array([[4000.0, 0, 0], [0, 0, 1], [0, -4000, 0]]) + (400, 3200, 0)
+    seen = np.concatenate([seen, np.zeros((10, 3))])
+    y, x = np.mgrid[:900, :800] + .5
+    im = np.broadcast_to(SKIN, (900, 800, 3)).copy()
+    for side in plain.SIDES:
+        at = seen[[i for line in plain.LIDS[side] for i in line], :2].mean(0)
+        seen[list(plain.IRIS[side]), :2] = at + 34 * np.array([(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)])
+        far = np.hypot(x - at[0], y - at[1])
+        im[np.hypot((x - at[0]) / 80, (y - at[1]) / 62) < 1], im[far < 34], im[far < 14] = (238, 240, 244), (110, 70, 40), (10, 10, 10)
+    out = gaze.opened(im, seen)
+    for side in plain.SIDES:
+        (a, b), at = out[[plain.LIDS[side][0][0], plain.LIDS[side][0][-1]], :2], im.shape
+        assert abs(abs(a[0] - b[0]) - 160) < 8 and abs(out[plain.LIDS[side][1][4], 1] - out[plain.LIDS[side][0][4], 1] - 124) < 8
+    im[:] = SKIN
+    assert (gaze.opened(im, seen) == seen).all()
+
+
+def test_the_skin_about_a_drawn_eye_goes_with_its_lids_evenly(face):
+    room = fit.Room(face, other()[1], lambda *_: None)
+    own, x = room(face.points, face.points, face.deep), face.points.copy()
+    for e, eye in zip(face.eyes, room.eyes):
+        bell = np.sin(np.pi * np.clip(e.t, 0, 1)) ** .7
+        eye.high, eye.low = e.high + .5 * bell, e.low - .5 * bell
+        x[e.on] = e.posed(eye.high, eye.low, 1)
+    a, b = head._hung(face, room, x), room(x, face.points, face.deep)
+    i, j = (e := S.edges(face.three))[~(head._wider(face, face.lining > .05, 10) | face.inner)[e].any(1)].T
+    torn = lambda q: np.percentile(np.linalg.norm((q - own)[i] - (q - own)[j], axis=1) / np.linalg.norm(own[i] - own[j], axis=1), 99.9)  # noqa: E731
+    assert torn(a) < .7 * torn(b) and np.allclose(a[face.lining > .05], b[face.lining > .05])
+    held = np.linalg.norm(own - own[face.lining > .05][0], axis=1) < .02
+    assert np.allclose(S.filled(np.full((len(own), 1), 5.0), held, face.mean), 5, atol=1e-3)  # it goes to what is around, and not to 0
+
+
+def test_a_pigtail_that_only_the_body_has_is_drawn_flat():
+    s, its = other()
+    size, middle = its.wide, its.at[1] + (0, .7 * its.wide, -.3 * its.wide)
+    ball = lambda r, up: (lambda t, h: np.stack([r * np.cos(h) * np.cos(t), r * np.cos(h) * np.sin(t), r * np.sin(h) + up], -1).reshape(-1, 3))(*np.meshgrid(np.linspace(0, 2 * np.pi, 81)[:-1], np.linspace(-1.5, 1.5, 60)))  # noqa: E731
+    i, j = np.meshgrid(np.arange(59), np.arange(80), indexing="ij")
+    f = plain.three(np.stack([i * 80 + j, i * 80 + (j + 1) % 80, (i + 1) * 80 + (j + 1) % 80, (i + 1) * 80 + j], -1).reshape(-1, 4))
+    p = ball(.5 * size, 0)
+    tail = (p[:, 1] > .3 * size) & (np.abs(p[:, 0]) < .2 * size) & (np.abs(p[:, 2]) < .3 * size)
+    out = p + np.outer(tail * .3 * size, (0, 1, 0))
+    colours = np.where(tail[:, None], (90, 60, 40), (230, 230, 230))
+    made = lambda q, c: S.painted(S.Surface(q + middle, f, uv, {"colour": np.zeros((256, 256, 3), "u1")}), np.ones(len(f), bool), c / 255)  # noqa: E731
+    k, m = (i.ravel(), j.ravel())
+    uv = np.stack([np.stack([m, m + 1, m + 1, m], 1) / 80, np.stack([k, k, k + 1, k + 1], 1) / 59], -1)
+    uv = np.concatenate([uv[:, [0, 1, 2]], uv[:, [0, 2, 3]]])
+    cut = whole.Cut(middle, np.eye(3), np.full(whole.AROUND, -.2), np.full(whole.AROUND, .5 * size))
+    bare = whole.bared(made(out, colours), made(p, np.full((len(p), 3), 230)), its, cut, lambda c: np.ones(c.shape[:-1]))
+    assert (np.linalg.norm(bare.points - middle, axis=1) < .53 * size).all() and S.lab(bare.colours)[:, 0].min() > 75
+    hair = made(out, colours)
+    assert whole.bared(hair, made(p, np.full((len(p), 3), 230)), its, cut, lambda c: np.zeros(c.shape[:-1])) is hair  # long hair that both have
+
+
 def test_glasses_are_found_taken_off_and_drawn_anew(face):
     theirs, its = other()
     of, parts = [theirs], []
@@ -149,8 +203,8 @@ def test_glasses_are_found_taken_off_and_drawn_anew(face):
     assert wears.glasses(theirs, its, head.Skin(theirs, its).much) is None
     bare = wears.off(whole, worn.which, its)
     assert bare.points[bare.faces][..., 1].min() > theirs.points[:, 1].min() - 1e-6  # nothing stands before the nose now
-    frame = wears.before(replace(worn.frame, points=worn.frame.points + (0, .05 * its.wide, 0)), theirs, its)
-    assert frame.points[:, 1].min() < worn.frame.points[:, 1].min() + .05 * its.wide  # one that lay in the skin comes out of it
+    frame = wears.before(replace(worn.frame, points=worn.frame.points + (0, .15 * its.wide, 0)), theirs, its)
+    assert frame.points[:, 1].min() < worn.frame.points[:, 1].min() + .15 * its.wide  # one that lay in the skin comes out of it
 
 
 def test_hairs_are_combed_and_a_stuff_is_strewn_without_its_square():

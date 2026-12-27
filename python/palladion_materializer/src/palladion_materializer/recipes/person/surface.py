@@ -154,9 +154,22 @@ def filled(values: np.ndarray, unknown: np.ndarray, mean) -> np.ndarray:
 
     q, out = np.flatnonzero(unknown), values.astype(float).copy()
     if len(q):
-        g = (identity(len(out)) * 1.0001 - mean).tocsr()[q]
+        g = (identity(len(out)) * (1 + 1e-8) - mean).tocsr()[q]
         out[q] = 0
         out[q] = splu(g[:, q].tocsc()).solve(-np.asarray(g @ out))
+    return out
+
+
+def bent(values: np.ndarray, unknown: np.ndarray, mean) -> np.ndarray:
+    """Values where they are ``unknown``, going on as those around do: a skin that bends as little as it can."""
+    from scipy.sparse import identity
+    from scipy.sparse.linalg import splu
+
+    q, out = np.flatnonzero(unknown), values.astype(float).copy()
+    if len(q):
+        g = (identity(len(out)) - mean).tocsr()
+        out[q] = 0
+        out[q] -= splu((g[:, q].T @ g[:, q] + 1e-9 * identity(len(q))).tocsc()).solve(np.asarray(g[:, q].T @ (g @ out)))
     return out
 
 
@@ -312,7 +325,7 @@ def tubes(s: Surface, wide: float, may: np.ndarray, thick: float, round_: bool =
     return thin, groups(len(s.points), f[:, [0, 1]].ravel(), f[:, [1, 2]].ravel())
 
 
-def combed(s: Surface, wide: float, may: np.ndarray | None = None, thick: float = .022) -> Surface:
+def combed(s: Surface, wide: float, may: np.ndarray | None = None, thick: float = .03) -> Surface:
     """A head without its single hairs, which are tubes in a mesh and would be flakes in a thinned one. ``may``: the points that may be hair; an ear has
     ridges as thin."""
     s = without(s, *tubes(s, wide, np.ones(len(s.points), bool) if may is None else may, thick), wide)
@@ -334,6 +347,20 @@ def calmed(s: Surface, much: np.ndarray, rounds: int = 14) -> Surface:
         p = p + .55 * much * (mean @ p - p)
         p = p - .58 * much * (mean @ p - p)
     return replace(s, points=p)
+
+
+def painted(s: Surface, which: np.ndarray, colours: np.ndarray) -> Surface:
+    """Some of its triangles in the colours, 0 to 1, that its points are told."""
+    from ..bake import covered
+
+    im, on = s.pictures["colour"].copy(), np.flatnonzero(which)
+    h, w = im.shape[:2]
+    for part in covered((s.uv[on] * (w, h)).reshape(-1, 2), np.arange(3 * len(on)).reshape(-1, 3), w, h):
+        x, y, t, b, c = part()
+        ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+        share = np.stack([1 - b[ok] - c[ok], b[ok], c[ok]], 1)[..., None]
+        im[y[ok], x[ok]] = np.clip((colours[s.faces[on[t[ok]]]] * share).sum(1) * 255 + .5, 0, 255).astype(np.uint8)
+    return replace(s, pictures={**s.pictures, "colour": im})
 
 
 def without(s: Surface, gone: np.ndarray, of: np.ndarray, wide: float) -> Surface:

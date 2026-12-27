@@ -177,7 +177,10 @@ class Lids:
         a = at(closes + shut * (1 - closes))
         wider, lower = np.maximum(high - self.high, 0), low - self.low  # an eye as wide as a drawn one moves more of the skin about it, or that would fold
         most = 1.7 * np.maximum(wider, np.abs(lower))
-        up = at(wider * (1 - shut) + lower * shut) * (1 - step((self.h0 - at(self.high)) / at(np.maximum(np.maximum(self.brow - self.high, most), .1)), .0, 1.0) * (1 - self.goes))
+        above = (self.h0 - at(self.high)) / at(np.maximum(np.maximum(self.brow - self.high, most), .1))
+        goes, even = wider * (1 - shut) + lower * shut, np.exp(-.5 * ((self.t[:, None] - self.t) / .22) ** 2)
+        broad = step(above, 0, .5) * (1 - self.goes)  # further up all of a brow goes along, or it would tear over the corner of the eye
+        up = (at(goes) * (1 - broad) + at(even @ goes / even.sum(1)) * broad) * (1 - step(above) * (1 - self.goes))
         down = at(lower) * (1 - step((at(self.low) - self.h0) / at(np.maximum(.8, most))) * (1 - self.goes))  # the lower lid stays, and the upper one comes down to it
         t1, h1, rho1 = self.polar1
         t, h, rho = (p + a * (q - p) for p, q in zip((self.t0, self.h0, self.rho0), (t1, h1, rho1)))

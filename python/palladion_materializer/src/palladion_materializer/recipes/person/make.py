@@ -66,9 +66,11 @@ def make(job: Job) -> dict:
 
     h, inside, frame = faced(close, its, shown, log)
     tone, at = head.Skin(h.whole, its), dict(zip(tree.names, tree.places))
-    cut, far, far_body = whole.neck(h.whole, body, its, at.get("neck", at["head"] - (0, 0, .5 * its.wide)), at["head"], tone.of, log)
+    necks = lambda body, log: whole.neck(h.whole, body, its, at.get("neck", at["head"] - (0, 0, .5 * its.wide)), at["head"], tone.of, log)  # noqa: E731
+    bare = whole.bared(body, h.whole, its, necks(body, lambda _: None)[0], tone.of, log)
+    body, (cut, far, far_body) = bare, necks(bare, log)
     top = tree.names.index("head")
-    (skin, rest), body = whole.joined([h.face, h.rest], body, its, cut, far, far_body, top, log)
+    (skin, rest), body = whole.joined([h.face, h.rest], body, its, cut, far, far_body, top, lambda x, names: head.carried(h.room, its, x, names), log)
 
     rest = outside(rest, skin)
     ear = np.min([np.abs(rest.points - its.at[i]).max(1) for i in (234, 454)], 0) < .45 * its.wide

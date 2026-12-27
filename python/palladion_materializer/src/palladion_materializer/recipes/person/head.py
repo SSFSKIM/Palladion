@@ -18,6 +18,8 @@ from .surface import Near, Surface, filled, finer, lab, laid, looked_up, mean_of
 
 #: Of the face's width: how far within the edge of our skin the generated one ends, how far ours goes on under that, and how deep.
 EDGE, UNDER, DIP = .012, .010, .0008
+#: Of a ball: how far from its middle the skin hangs from the lids of a drawn eye.
+AROUND = 3.8
 
 
 def from_line(x: np.ndarray, line: np.ndarray) -> np.ndarray:
@@ -62,7 +64,7 @@ def headed(plain_face: plain.Face, h: Surface, marks: Marks, log=lambda *_: None
     for e, its in zip(f.eyes, room.eyes):
         rest[e.on] = e.posed(its.high, its.low)
     tone = Skin(h, marks)
-    at_rest = _onto(f, room, room(rest, f.points, f.deep), h, tone, marks, log)
+    at_rest = _onto(f, room, _hung(f, room, rest), h, tone, marks, log)
     shapes = _shapes(f, room, rest, at_rest)
     skin = Surface(at_rest, f.three, _layout(f), shapes=shapes)
     skin.pictures["colour"] = _painted(f, room, skin, h, tone, marks, shown, frame)
@@ -113,6 +115,50 @@ def _open(f: plain.Face, room: Room, x: np.ndarray) -> np.ndarray:
     return out
 
 
+def _hollow(f, e) -> np.ndarray:
+    """The hollow that an eye ends in beside the nose."""
+    t, high, rho = e.polar(f.points)
+    return (t > .9) & (t < 1.3) & (np.abs(high - np.interp(1, e.t, e.low)) < .3) & (rho < 1.25 * e.r)
+
+
+def _drawn(e, its) -> float:
+    """How surely an eye is a drawn one, from 0 to 1: it stands open twice as far as a real one does."""
+    return float(step(np.interp(.5, e.t, its.high - its.low), .9, 1.2))
+
+
+def _wider(f, which: np.ndarray, rings: int) -> np.ndarray:
+    for _ in range(rings):
+        which = f.mean @ which.astype(float) > 0
+    return which
+
+
+def _hung(f, room, x: np.ndarray, by: np.ndarray | float = 0.0) -> np.ndarray:
+    """Where places ``x`` of the plain face's skin, moved ``by`` a shape, are here. About a drawn eye the skin that a lid has to
+    spare would lie in folds: there it hangs between the edges of the lids, the brow and the cheek, each part of it going less far than the one before,
+    evenly, and before the ball."""
+    q, own, far = room(x + by, f.points, f.deep), None, np.stack([np.linalg.norm(f.points - e.c, axis=1) for e in f.eyes])
+    for i, (e, its) in enumerate(zip(f.eyes, room.eyes)):
+        k = _drawn(e, its)
+        if not k:
+            continue
+        own = room(f.points + by, f.points, f.deep) if own is None else own
+        hollow, (t, h, _) = _hollow(f, e), e.polar(f.points)
+        # Of the lids their edges alone go where they are told to.
+        moves = (far[i] < 1.1 * AROUND * e.r) & (far[i] == far.min(0)) & ~f.inner & ~_wider(f, f.lining > .05, 1) & ~hollow
+        hangs = moves & (far[i] < AROUND * e.r) & (h < np.interp(t, e.t, e.brow) - .05)
+        there = own + filled(np.where(moves[:, None], 0, q - own), hangs, f.mean)
+        soft = _wider(f, hollow, 6) & ~_wider(f, f.lining > .05, 2) & ~f.inner
+        for which, rounds in ((hangs & ~_wider(f, f.lining > .05, 5), 80), (soft, 16)):
+            for _ in range(rounds):
+                there[which] = .5 * there[which] + .5 * (f.mean @ there)[which]
+        on, c, r = hangs | soft, room.there(its.middle), room.size * its.size * e.r
+        v = there[on] - c
+        least = 1.045 * r * step(v @ (room.turn @ its.turn @ e.f) / r, -.9, -.2)
+        there[on] = c + v * np.maximum(least / np.maximum(np.linalg.norm(v, axis=1), 1e-9), 1)[:, None]
+        q = q * (1 - k) + there * k
+    return q
+
+
 def _onto(f, room, q, h, tone, marks, log) -> np.ndarray:
     """Our skin brought onto the generated one, but for the lids and what lies inside."""
     wide = marks.wide
@@ -120,10 +166,9 @@ def _onto(f, room, q, h, tone, marks, log) -> np.ndarray:
     near = Near(h.points, outer, unit(across(h.points, outer)))
     eyes, lips = _open(f, room, q), from_line(q, marks.at[LIPS_IN + LIPS_IN[:1]]) / wide
     still = (eyes < 1.12) | (f.lining > .2) | f.inner & (f.deep > 0) | (lips < .004)  # stays where the warp has it
-    for e in f.eyes:  # the hollow that an eye ends in beside the nose
-        t, high, rho = e.polar(f.points)
-        still |= (t > .9) & (t < 1.3) & (np.abs(high - np.interp(1, e.t, e.low)) < .3) & (rho < 1.25 * e.r)
-    free = (eyes < 1.5) | f.inner | f.behind  # hangs between that and what is laid on
+    hollow = np.any([_hollow(f, e) for e in f.eyes], 0)
+    still |= hollow
+    free = _wider(f, hollow, 5 if any(map(_drawn, f.eyes, room.eyes)) else 0) | (eyes < 1.5) | f.inner | f.behind  # hangs between that and what is laid on
     top = max(marks.at[list(BROWS[s][0]), 2].max() for s in SIDES) + .02 * wide
     q = _unfolded(f, room, q, still | (eyes < 2))
     first = q
@@ -227,7 +272,7 @@ def _rims(f, q) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def _shapes(f, room, rest, at_rest) -> dict[str, np.ndarray]:
     """What each shape does on this face, from where it stands at rest."""
-    deep, here, out = f.deep, room(rest, f.points, f.deep), {}
+    deep, here, out, hung = f.deep, room(rest, f.points, f.deep), {}, _hung(f, room, rest)
     names = [str(n) for n in plain.data()["shapes"]]
 
     def gone(x: np.ndarray) -> np.ndarray:
@@ -244,17 +289,24 @@ def _shapes(f, room, rest, at_rest) -> dict[str, np.ndarray]:
             x = rest.copy()
             x[e.on] = e.posed(high, low, shut)
             return x
+
+        def goes(x, by=0.0):
+            return _hung(f, room, x, by) - hung
+
         bell = np.sin(np.pi * np.clip(e.t, 0, 1)) ** .7
         tall = np.maximum(its.high - its.low, 0)
-        one, half = (_clear(f, room, e, its, at_rest, gone(lids(its.high, its.low, a))) for a in (1.0, .5))
+        shut, half = (goes(lids(its.high, its.low, a)) for a in (1.0, .5))
+        far = np.linalg.norm(shut, axis=1)
+        flat = (at_rest - hung) * (step(far / far.max(), .15, .6) * _drawn(e, its))[:, None]  # a drawn lid, let down, lies on the ball, whatever it was folded into
+        one, half = _clear(f, room, e, its, at_rest, shut - flat), _clear(f, room, e, its, at_rest, half - flat / 2)
         out["eyeBlink" + side], out[f"eyeBlink{side}.mid"] = one, half - one / 2
-        out["eyeWide" + side] = gone(lids(its.high + np.minimum(.30 * tall, .22) * bell, its.low - .05 * tall))
-        out["eyeLookUp" + side] = gone(lids(its.high + np.minimum(.22 * tall, .16) * bell, its.low + .04 * tall))
-        out["eyeLookDown" + side] = gone(lids(its.high - .42 * tall, its.low - .10 * tall * bell))
+        out["eyeWide" + side] = goes(lids(its.high + np.minimum(.30 * tall, .22) * bell, its.low - .05 * tall))
+        out["eyeLookUp" + side] = goes(lids(its.high + np.minimum(.22 * tall, .16) * bell, its.low + .04 * tall))
+        out["eyeLookDown" + side] = goes(lids(its.high - .42 * tall, its.low - .10 * tall * bell))
         squint = lids(its.high - .10 * tall, its.low + .26 * tall)
-        out["eyeSquint" + side] = gone(squint + f.shape("eyeSquint" + side) * .6)
+        out["eyeSquint" + side] = goes(squint, f.shape("eyeSquint" + side) * .6)
         for n in ("eyeLookIn", "eyeLookOut"):
-            out[n + side] = gone(rest + f.shape(n + side))
+            out[n + side] = goes(rest, f.shape(n + side))
         for n in (f"eyeSquint{side}", f"eyeLookIn{side}", f"eyeLookOut{side}", f"cheekSquint{side}", f"browDown{side}"):  # nothing goes through the ball
             out[n] = _clear(f, room, e, its, at_rest, out[n])
     return {n: d for n, d in out.items() if np.abs(d).max() > 1e-6}
@@ -325,9 +377,9 @@ def _painted(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, shown
         top = room.size * its.size * 1.03 * e.r * np.sin(np.interp((t / (room.size * its.size) - e.ends[0]) / e.ends[1], e.t, its.high))
         up = (high - top) / np.maximum(np.interp(q[:, 0], brow[o, 0], brow[o, 2]) - room.there(its.middle)[2] - top, .02 * wide)
         lid = np.where((q[:, 0] > marks.at[168, 0]) == (side == "left"), lid * (1 - step(up, .50, .75)), lid)
-    for its, name in zip(room.eyes, ("eyeBlinkLeft", "eyeBlinkRight")):  # what is drawn over a drawn eye would come down with its lid
+    for e, its, name in zip(f.eyes, room.eyes, ("eyeBlinkLeft", "eyeBlinkRight")):  # what is drawn over a drawn eye would come down with its lid
         goes = np.linalg.norm(skin.shapes[name], axis=1)
-        lid = np.maximum(lid, (its.size > 1.3) * step(goes / np.percentile(goes[goes > 0], 99), .1, .3))
+        lid = np.maximum(lid, _drawn(e, its) * step(goes / np.percentile(goes[goes > 0], 99), .1, .3))
     lining, c = step(f.lining, .05, .4), lab(own)
     about = (eyes > 1.8) & (eyes < 3.4) & (lid > .1) & (tone.of(c) > .5)
     skin_there = np.median(c[about], 0) if about.sum() > 40 else tone.tone
@@ -404,24 +456,30 @@ def _left(f, room, skin: Surface, h: Surface, tone: Skin, marks: Marks, log) -> 
     return s
 
 
-def _along(f, room, skin: Surface, left: Surface, marks: Marks) -> dict[str, np.ndarray]:
-    """What each shape does to the rest of the head: beside our skin what it does there, further off what the plain head's skin does, and nothing far from it."""
+def carried(room: Room, marks: Marks, x: np.ndarray, names) -> dict[str, np.ndarray]:
+    """What each shape does to places on and about the head and its neck, as the plain head's skin there does it, and nothing far from that."""
     d, wide = plain.data(), marks.wide
     p, faces = d["points"].astype(float), plain.three(d["faces"][d["part"] <= 1].astype(np.int64))
     faces = faces[~d["inner"][faces].any(1)]
     here = room(p)
-    some = np.flatnonzero(np.linalg.norm(left.points - marks.at[1], axis=1) < 2 * wide)
+    near = Near(here, faces)
+    b = near(x)
+    off = 1 - step(np.linalg.norm(x - near.at(here, b), axis=1) / wide, .06, .25)
+    return {n: near.at(room(p + plain.moves(n), p) - here, b) * off[:, None] for n in names if n in d["shapes"] and not n.startswith("eye")}
+
+
+def _along(f, room, skin: Surface, left: Surface, marks: Marks) -> dict[str, np.ndarray]:
+    """What each shape does to the rest of the head: beside our skin what it does there, further off what the plain head's skin does."""
+    wide, some = marks.wide, np.flatnonzero(np.linalg.norm(left.points - marks.at[1], axis=1) < 2 * marks.wide)
     x = left.points[some]
-    ours, theirs = Near(skin.points, skin.faces), Near(here, faces)
-    a, b = ours(x), theirs(x)
-    beside = 1 - step(np.linalg.norm(x - ours.at(skin.points, a), axis=1) / wide, 0, .10)
-    off = 1 - step(np.linalg.norm(x - theirs.at(here, b), axis=1) / wide, .06, .25)
+    ours = Near(skin.points, skin.faces)
+    a = ours(x)
+    beside, theirs = 1 - step(np.linalg.norm(x - ours.at(skin.points, a), axis=1) / wide, 0, .10), carried(room, marks, x, skin.shapes)
     out = {}
     for n, by in skin.shapes.items():
         one = ours.at(by, a) * beside[:, None]
-        if n in d["shapes"] and not n.startswith("eye"):
-            one = one + theirs.at(room(p + plain.moves(n), p) - here, b) * (1 - beside)[:, None]
-        one = one * off[:, None]
+        if n in theirs:
+            one = one + theirs[n] * (1 - beside)[:, None]
         if np.abs(one).max() > 2e-4 * wide:
             out[n] = np.zeros_like(left.points)
             out[n][some] = one

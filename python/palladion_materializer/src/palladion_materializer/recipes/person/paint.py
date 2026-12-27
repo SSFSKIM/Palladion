@@ -141,9 +141,14 @@ class Shown:
         # Shade that fell on the skin as the picture was taken, under a jaw, is no colour of it: where it is darker there than the mesh has it.
         i, j = a[[50, 280, 101, 330, 205, 425, 36, 266, 151, 9]].astype(int).T
         skin = on * (1 - step(np.linalg.norm((mine - np.median(mine[j, i], 0)) / (30, 14, 14), axis=2), .8, 1.4))
-        light = lambda v: gaussian_filter(v[..., 0] * skin, size / 60) / np.maximum(gaussian_filter(skin, size / 60), .05)  # noqa: E731
-        off = light(there) - light(mine)
-        self.lift = gaussian_filter(.8 * np.clip(np.median(off[skin > .5]) - off - 4, 0, 24) * skin, size / 150) if (skin > .5).sum() > 500 else off * 0
+        light = lambda v, wide: gaussian_filter(v[..., 0] * skin, wide) / np.maximum(gaussian_filter(skin, wide), .05)  # noqa: E731
+        self.lift = np.zeros((size, size))
+        if (skin > .5).sum() > 500:
+            off = light(there, size / 60) - light(mine, size / 60)
+            self.lift = gaussian_filter(.8 * np.clip(np.median(off[skin > .5]) - off - 4, 0, 24) * skin, size / 150)
+            # Nor is a lamp that was mirrored in it, broad on a brow and in each pore: the engine's lamps do that again.
+            off = light(there, size / 150) - light(mine, size / 60)
+            self.lift -= .7 * np.clip(off - np.median(off[skin > .5]) - 4, 0, 30) * skin + .6 * np.clip(there[..., 0] - light(there, size / 150) - 4, 0, 30) * skin
         self.good = alike * step(distance_transform_edt(on) / size, .003, .014) * step(behind, .003, .014)
         self.clear = self.good
         self.light = there[..., 0]

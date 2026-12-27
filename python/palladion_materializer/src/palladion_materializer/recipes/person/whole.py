@@ -6,15 +6,16 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ..clean import groups
 from ..rays import Rays, unit
 from .fit import similar
 from .marks import Marks
 from .plain import OVAL
 from .paint import led_into
-from .surface import Near, Surface, View, finer, lab, looked_up, sliced, step
+from .surface import Near, Surface, View, bent, filled, finer, lab, looked_up, mean_of, painted, sliced, step
 
 JAW = [i for i in OVAL if i not in (10, 338, 297, 332, 284, 251, 389, 356, 127, 162, 21, 54, 103, 67, 109)]
-AROUND, HIGH = 240, 150
+AROUND, FINE = 240, .56
 
 
 def laid_over(h: Surface, marks: Marks, body: Surface, its: Marks, log=lambda *_: None):
@@ -55,6 +56,14 @@ class Cut:
         round_ = lambda row: np.interp(way, np.linspace(-np.pi, np.pi, AROUND + 1), np.append(row, row[0]))  # noqa: E731
         return far, high, round_
 
+    def beside(self, x: np.ndarray, over: float) -> np.ndarray:
+        """Places on the line, seen the same way as ``x``, or by so much over it."""
+        _, _, round_ = self.of(x)
+        v = (x - self.middle) @ self.axes.T
+        far, way = round_(self.far), np.arctan2(v[:, 0], v[:, 1])
+        high = round_(self.high) + over / far
+        return self.middle + far[:, None] * np.stack([np.sin(way) * np.cos(high), np.cos(way) * np.cos(high), np.sin(high)], 1) @ self.axes
+
     def over(self, x: np.ndarray) -> np.ndarray:
         """How far over the line places are, along the skin."""
         far, high, round_ = self.of(x)
@@ -67,8 +76,10 @@ def neck(head: Surface, body: Surface, marks: Marks, at: np.ndarray, up: np.ndar
     axis = unit(up - at)
     aside = unit(np.array([1.0, 0, 0]) - axis[0] * axis)
     axes = np.stack([aside, np.cross(axis, aside), axis])
+    v = (marks.at[JAW] - at) @ axes.T
+    jaw_way, jaw = np.arctan2(v[:, 0], v[:, 1]), np.arcsin(v[:, 2] / np.linalg.norm(v, axis=1))
     way = np.linspace(-np.pi, np.pi, AROUND + 1)[:-1]
-    high = np.linspace(np.radians(-22), np.radians(62), HIGH)
+    high = np.arange(np.degrees(min(jaw.min(), 0)) - 26, 62, FINE) * np.pi / 180  # a head that hangs has its chin far down
     w, h = np.meshgrid(way, high, indexing="ij")
     d = (np.stack([np.sin(w) * np.cos(h), np.cos(w) * np.cos(h), np.sin(h)], -1).reshape(-1, 3)) @ axes
     out = []
@@ -88,17 +99,16 @@ def neck(head: Surface, body: Surface, marks: Marks, at: np.ndarray, up: np.ndar
         cost += np.minimum(np.linalg.norm(np.gradient(c, axis=1), axis=2), 20) / 30 + np.nan_to_num(np.minimum(np.abs(np.gradient(far, axis=1)) / wide * 12, 1.5), nan=1.5)
     cost += 2.2 * (1 - np.minimum(skin(ca), skin(cb)))  # a neck is alike in both, a collar never
     # Under the jaw, with some room; behind its corners as high as the ears.
-    v = (marks.at[JAW] - at) @ axes.T
-    jaw_way, jaw = np.arctan2(v[:, 0], v[:, 1]), np.arcsin(v[:, 2] / np.linalg.norm(v, axis=1))
     o = np.argsort(np.abs(np.abs(jaw_way) - np.pi))
     apart = lambda x: np.pi - np.abs(x)  # noqa: E731 - from straight ahead
     ahead, jaw = apart(jaw_way)[o], np.sort(jaw)
     top = np.interp(apart(way), ahead, jaw) - np.radians(9) + np.radians(34) * step(apart(way) - ahead.max(), 0, np.radians(45))
-    cost += 6 * step((h - top[:, None]) / np.radians(6), 0, 1) + 1.2 * step((high[0] + np.radians(12) - h) / np.radians(12), 0, 1)
+    cost += 25 * step((h - top[:, None]) / np.radians(6), 0, 1) + 1.2 * step((high[0] + np.radians(12) - h) / np.radians(12), 0, 1)
+    cost += 3 * np.maximum(np.degrees(top[:, None] - h) / 20 - .6, 0) ** 2 * step(apart(way), np.radians(130), np.radians(90))[:, None]  # shoulders and what they wear are the body's
     line = high[_round(cost)]
     for _ in range(4):
         line = .25 * np.roll(line, 1) + .5 * line + .25 * np.roll(line, -1)
-    j = np.clip(np.searchsorted(high, line), 0, HIGH - 1)
+    j = np.clip(np.searchsorted(high, line), 0, len(high) - 1)
     rows = np.arange(AROUND)
     fa, fb = (_whole(x[rows, j]) for x in (a, b))
     log(f"cut round the neck, where the two differ by {np.median(np.abs(fa - fb)) / wide * 160:.1f} mm in the middle and {np.abs(fa - fb).max() / wide * 160:.1f} at most (on a face 16 cm wide)")
@@ -143,8 +153,66 @@ def _round(cost: np.ndarray, steep: float = .35) -> np.ndarray:
     return way
 
 
-def joined(parts: list[Surface], body: Surface, marks: Marks, cut: Cut, far: np.ndarray, far_body: np.ndarray, head_bone: int, log=lambda *_: None):
-    """The parts of a head over the cut and the body under it, brought together there in form and colour, the head on the body's bones. The first part is the face."""
+def bared(body: Surface, head: Surface, marks: Marks, cut: Cut, skin, log=lambda *_: None) -> Surface:
+    """The body without what its generator made up behind its head, where no picture showed it, as a pigtail that the head hasn't: it stands off a
+    bare nape, in another colour than what is around it. What is under it is not known, so it is drawn flat. ``skin``: how much a colour is skin."""
+    from scipy.sparse import diags
+
+    p, wide, c = body.points, marks.wide, lab(body.colours)
+    about = np.flatnonzero(np.linalg.norm(p - cut.middle, axis=1) < 4 * wide)
+    about = about[(p[about] - cut.middle) @ cut.axes[1] > 0]
+    near, rays, up = Near(head.points, head.faces), Rays(head.points, head.faces), cut.over(p) / wide
+
+    def nape(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The head's own skin, seen the same way from the neck's middle: where it is, its colour, and whether there is any."""
+        way = unit(x - cut.middle)
+        hit = rays.cast(cut.middle + 3 * wide * way, -way)
+        found = np.maximum(hit.face, 0), np.stack([1 - hit.second - hit.third, hit.second, hit.third], 1)
+        return near.at(head.points, found), near.at(head.colours, found), hit.face >= 0
+
+    far = np.zeros(len(p))
+    far[about] = np.linalg.norm(near.at(head.points, near(p[about], among=6)) - p[about], axis=1) / wide
+    first = np.flatnonzero((up > .02) & (far > .10))
+    if len(first) < 40:
+        return body
+    tone, like = np.median(c[first], 0), np.zeros(len(p), bool)
+    like[about] = (np.linalg.norm((c[about] - tone) * (.5, 1, 1), axis=1) < 18) & (far[about] > .035)
+    f = body.faces[like[body.faces].all(1)]
+    of = groups(len(p), f[:, [0, 1]].ravel(), f[:, [1, 2]].ravel())
+    hangs = lambda i: set(np.flatnonzero(np.bincount(of[i], minlength=len(p)) > 20))  # noqa: E731
+    gone = like & np.isin(of, [*hangs(first[like[first]]) & hangs(like & (up < -.05))])  # from over the cut to under it
+    there = p[gone & (np.abs(up) < .12) & (far > .10)]
+    if not len(there) or gone.mean() > .2:
+        return body
+    above, below = (np.median(lab(nape(cut.beside(there, by * wide))[1]), 0) for by in (.15, -.15))
+    alike = lambda a, b: np.linalg.norm((a - b) * (.5, 1, 1)) < 14  # noqa: E731
+    if alike(below, tone) or alike(below, above) and skin(below) < .5:  # long hair, or cloth, that the head has as well
+        return body
+    mean = mean_of(body.faces, len(p))
+    for _ in range(3):
+        gone = mean @ gone.astype(float) > 0
+    piece = groups(len(p), body.faces[:, [0, 1]].ravel(), body.faces[:, [1, 2]].ravel())
+    loose = np.isin(piece, np.setdiff1d(piece[gone], piece[~gone]))
+    over, under = np.flatnonzero(gone & (up > -.02)), gone & (up <= -.02) & ~loose
+    rim = ((mean @ under.astype(float)) > 0) & ~gone & (up < 0)
+    if rim.sum() < 8 or np.median(np.linalg.norm((c[rim] - tone) * (.6, 1, 1), axis=1)) < 16:  # cloth that runs on, a hood
+        return body
+    log(f"{gone.sum()} points of the body, made up behind its head, are drawn flat")
+    # Over the cut the nape is there; from it down to the back a skin that bends little.
+    at, its, ok = nape(p[over])
+    p, colours, keep = p.copy(), body.colours, ~loose[body.faces].all(1)
+    p[over[ok]], colours[over[ok]] = at[ok], its[ok]
+    alone = mean @ diags((up <= -.02).astype(float))
+    alone = diags(1 / np.maximum(np.asarray(alone.sum(1)).ravel(), 1e-12)) @ alone
+    beside = filled(np.c_[colours, np.ones(len(p))], under, alone)
+    k = (step(-up, .02, .14) * under * (beside[:, 3] > .5))[:, None]
+    flat = np.clip(filled(colours, under, mean) * (1 - k) + beside[:, :3] * k, 0, 1)
+    return replace(painted(body, gone[body.faces].all(1), flat), points=bent(p, under, mean)).only(keep)
+
+
+def joined(parts: list[Surface], body: Surface, marks: Marks, cut: Cut, far: np.ndarray, far_body: np.ndarray, head_bone: int, carried, log=lambda *_: None):
+    """The parts of a head over the cut and the body under it, brought together there in form and colour, the head on the body's bones. The first part is
+    the face. ``carried``: what shapes do to places by the plain head's skin; at the cut both sides do that, and the body less and less below it."""
     wide = marks.wide
     band, over = .20 * wide, .02 * wide
 
@@ -158,7 +226,16 @@ def joined(parts: list[Surface], body: Surface, marks: Marks, cut: Cut, far: np.
     whole = Near(body.points, body.faces)
     face, *others = parts
     out = []
-    held = lambda s, up: {n: d * step(up / wide, 0, .13)[:, None] for n, d in s.shapes.items()}  # noqa: E731 - nothing moves where the body begins
+
+    def held(s: Surface, up: np.ndarray) -> dict[str, np.ndarray]:
+        near, k = np.flatnonzero(up < .13 * wide), step(up / wide, 0, .13)[:, None]
+        theirs, made = carried(s.points[near], list(s.shapes)), {}
+        for n, d in s.shapes.items():
+            made[n] = d * k
+            if n in theirs:
+                made[n][near] += theirs[n] * (1 - k[near])
+        return made
+
     face, up = met(face, far, 0)
     k = step(up / wide, 0, .13)[:, None]
     face = replace(face, shapes=held(face, up), bones=whole.at(body.bones, whole(face.points, among=6)) * (1 - k))
@@ -179,6 +256,12 @@ def joined(parts: list[Surface], body: Surface, marks: Marks, cut: Cut, far: np.
         out.append(s)
     b, _ = finer(body, (np.abs(cut.over(body.points)) < .06 * wide) & (np.linalg.norm(body.points - cut.middle, axis=1) < 2.4 * wide), .025 * wide)
     b, up_b = met(b, far_body, 0)
+    near = np.flatnonzero((up_b > -.6 * wide) & (up_b < .1 * wide) & (np.linalg.norm(b.points - cut.middle, axis=1) < 1.6 * wide))
+    for n, d in carried(b.points[near], list(face.shapes)).items():
+        d = d * step(up_b[near] / wide, -.6, -.02)[:, None]
+        if np.abs(d).max() > .006 * wide:
+            b.shapes[n] = np.zeros_like(b.points)
+            b.shapes[n][near] = d
     # Each into the other's colours, half of the way where they meet.
     ends = Near(b.points, b.faces[(np.abs(up_b) < 2 * band)[b.faces].any(1)])
     rest, starts = out[0], Near(out[0].points, out[0].faces)
