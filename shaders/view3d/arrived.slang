@@ -128,8 +128,8 @@ float standsFor(Arrived a, float3 apart, float3 axis, float3 other, float off) {
 // Twelve words:
 //   0  matte, and 1 gloss: nine bits a colour and five of their exponent
 //   2  close, and the lobe's sharpness: halves
-//   3  the lobe's way: ten bits an axis; then seven bits of `top`, the cells' brightest number, by halves of a stop from 2^-32 up; and
-//      five for who keeps it: which pixel of its own the place is, 1 and on, or 0: there is none
+//   3  the lobe's way: nine bits an axis; then seven bits of `top`, the cells' brightest number, by halves of a stop from 2^-32 up; and
+//      seven for who keeps it: which pixel of its own the place is, 1 and on, or 0: there is none
 //   4  the cells, two in a word: the square root over `top`'s, 5, 6 and 5 bits
 uint packRadiance(float3 c) {
     c = clamp(c, 0.0, 65408.0);
@@ -148,18 +148,18 @@ void packArrived(Arrived a, uint pixel, out uint w[kArrivedWords]) {
     const float over = exp2(32.0 - .5 * float(stop));
     w[0] = packRadiance(a.matte), w[1] = packRadiance(a.gloss);
     w[2] = f32tof16(min(a.close, 65504.0)) | f32tof16(clamp(a.lobe.w, -1.0, 65504.0)) << 16;
-    w[3] = octahedral(a.lobe.xyz, 10) | stop << 20 | pixel << 27;
+    w[3] = octahedral(a.lobe.xyz, 9) | stop << 18 | pixel << 25;
     for (uint k = 0u; k < kArrivedWays; k += 2u) {
         const uint3 p = uint3(sqrt(saturate(a.way[k] * over)) * float3(31, 63, 31) + .5), q = uint3(sqrt(saturate(a.way[k + 1u] * over)) * float3(31, 63, 31) + .5);
         w[4u + k / 2u] = p.r | p.g << 5 | p.b << 11 | q.r << 16 | q.g << 21 | q.b << 27;
     }
 }
-uint arrivedPixel(uint third) { return third >> 27; }
+uint arrivedPixel(uint fourth) { return fourth >> 25; }
 Arrived unpackArrived(uint w[kArrivedWords]) {
     Arrived o;
     o.matte = radianceOf(w[0]), o.gloss = radianceOf(w[1]);
-    o.close = f16tof32(w[2] & 65535u), o.lobe = float4(fromOctahedral(w[3], 10), f16tof32(w[2] >> 16));
-    const float top = exp2(.5 * float(w[3] >> 20 & 127u) - 32.0);
+    o.close = f16tof32(w[2] & 65535u), o.lobe = float4(fromOctahedral(w[3], 9), f16tof32(w[2] >> 16));
+    const float top = exp2(.5 * float(w[3] >> 18 & 127u) - 32.0);
     for (uint k = 0u; k < kArrivedWays; ++k) {
         const uint two = w[4u + k / 2u] >> 16u * (k & 1u);
         const float3 r = float3(two & 31u, two >> 5 & 63u, two >> 11 & 31u) / float3(31, 63, 31);
