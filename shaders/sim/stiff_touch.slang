@@ -130,7 +130,7 @@ static const float kGive = .1;           // of `soft`: the way in which the push
 static const float kTurns = 4;          // how much more one may give way by turning than as a whole before that is so
 static const float kGrip = .7;           // how stiffly it holds along the skin, of how it does across
 static const float kPart = .1;            // metres a second at which two that were put into each other are parted
-static const float kJust = .02;           // of `soft`: so deep they are when that is done, and the spring begins
+static const float kJust = .001;          // of `soft`: so deep they are when that is done, and the spring begins
 static const float kSettle = .01;        // seconds in which a knock, which gives back what the stuff does, becomes a lying on, which loses all it can
 
 [shader("compute")]
@@ -201,7 +201,7 @@ void stiffTouch(uint2 id2 : SV_DispatchThreadID) {
     // all that so many places at once would have stored. What it does is to a speed: they come no nearer, and part slowly until they only
     // just touch. It shows by how deep they are as they begin to touch: deeper than they came in a small step.
     const bool fresh = t.held < 0;
-    const bool into = deep > kJust * r && (t.over > 0 || (fresh && deep > kJust * r + 1.5 * max(-vn, 0) * h));
+    const bool into = deep > kJust * r && (t.over > 0 || (fresh && deep > kJust * r + (1.5 * max(-vn, 0) + .1 * length(v)) * h));
     t.over = into ? deep : 0;
     const float d = into ? kJust * r : deep;
     // One that would be through a wall in a step: shorter ones.

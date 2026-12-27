@@ -450,6 +450,18 @@ class StiffSolver final : public StiffPartner {
         for (std::uint32_t k = 0; k < joints_; ++k) broke += reinterpret_cast<const std::uint32_t*>(b.data())[k] != 0;
       }
       std::fprintf(stderr, "   KE %.0f J px %.0f broke %u of %u small %u\n", ke, pz, broke, joints_, periods_ * subs_);
+      if (std::getenv("PLD_SIM_HITS")) {
+        card_->read(turn_ ? o_.hits0 : o_.hits1, sizeof(Touch) * std::min<std::uint64_t>(count[kNow], 20000));
+        const Bytes b = card_->finish();
+        std::vector<Touch> t(b.size() / sizeof(Touch));
+        std::memcpy(t.data(), b.data(), t.size() * sizeof(Touch));
+        std::ranges::sort(t, [](const Touch& x, const Touch& y) { return x.was > y.was; });
+        std::uint32_t on = 0, over = 0;
+        for (const Touch& x : t) on += x.held >= 0, over += x.over > 0;
+        std::fprintf(stderr, "   HITS on %u over %u\n", on, over);
+        for (std::size_t k = 0; k < std::min<std::size_t>(12, t.size()); ++k)
+          std::fprintf(stderr, "   HIT %u in %u part %u s %.2f held %.3f back %.2f over %.5f was %.4g (soft %.4f)\n", t[k].a, t[k].b, t[k].part, t[k].s, t[k].held, t[k].back, t[k].over, t[k].was, 0.f);
+      }
       std::uint32_t quick = 0;
       for (std::uint32_t k = 0; k < n_; ++k)
         if (std::hypot(now[k].v[0], now[k].v[1], now[k].v[2]) > std::hypot(now[quick].v[0], now[quick].v[1], now[quick].v[2])) quick = k;
