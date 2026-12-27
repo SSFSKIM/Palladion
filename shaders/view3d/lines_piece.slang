@@ -111,7 +111,21 @@ struct Stand {
     bool cutB, cutC;      // it does
     bool openB, openC;    // nothing of its line joins it there, or what does goes back the way it came
     float2 goes;          // how much farther away the line is at the close than at the opening on either end's cross-section, over how far that is in the middle
+    uint there;           // LinePoint's, of both rows
+    float seen;           // the share of the shutter that its line is seen for
 };
+// From when to when it is there, one time after another, and how many those are: of more than four the last has all that is left.
+uint timesThere(LinesHead* h, Stand s, out float2 times[4]) {
+    times = { float2(0.0, 1.0), float2(0.0), float2(0.0), float2(0.0) };
+    if (s.there == LINE_ALWAYS) return 1u;
+    uint left = s.there, n = 0u;
+    [loop] while (left != 0u && n < 4u) {
+        const uint from = firstbitlow(left), to = n == 3u ? firstbithigh(left) + 1u : from + firstbitlow(~(left >> from));
+        times[n++] = seenFor(float2(from, to) / float(min(h->given, 32u)), s.seen);
+        left = to < 32u ? left & 0xFFFFFFFFu << to : 0u;
+    }
+    return n;
+}
 // The piece from the k-th point on, in the order in which they are laid. False: there is none.
 bool pieceOf(LinesHead* h, uint step, uint shown, uint k, out Piece o, out Stand s) {
     o = (Piece)0, s = (Stand)0;
@@ -138,8 +152,12 @@ bool pieceOf(LinesHead* h, uint step, uint shown, uint k, out Piece o, out Stand
     const float2 Bm = pixelOf(h, bm), Cm = pixelOf(h, cm), part = float2(off.x, 1.0 - off.y);
     const Pose opens = poseOf(h, v3(b.p0), v3(c.p0), bmid, cmid, near, Bm, Cm, bm.z + cm.z), shuts = poseOf(h, v3(b.p1), v3(c.p1), bmid, cmid, near, Bm, Cm, bm.z + cm.z);
     const float2 B0 = opens.b, C0 = opens.c, B1 = shuts.b, C1 = shuts.c;
-    const float2 isB = unpackHalf2(b.during), isC = unpackHalf2(c.during);
-    o.during = float2(max(max(isB.x, isC.x), 0.5 * opens.late), min(min(isB.y, isC.y), 1.0 - 0.5 * shuts.late));
+    s.there = b.there & c.there, s.seen = d.blur;
+    if (inext < i && (d.flags & LINE_COMES) != 0u)  // the last row is joined to the first while none of them is missing
+        [loop] for (uint r = b.first; r <= b.last && s.there != 0u; ++r) s.there &= linePoints(h)[r].there;
+    if (s.there == 0u) return false;
+    const float2 is = s.there == LINE_ALWAYS ? float2(0.0, 1.0) : seenFor(float2(firstbitlow(s.there), firstbithigh(s.there) + 1u) / float(min(h->given, 32u)), s.seen);
+    o.during = float2(max(is.x, 0.5 * opens.late), min(is.y, 1.0 - 0.5 * shuts.late));
     if (o.during.y <= o.during.x) return false;
     const bool cutB = off.x > 0.0, cutC = off.y > 0.0;
     const float2 sB0 = opens.cut.x ? B0 : v2(sb.a0), sB1 = shuts.cut.x ? B1 : v2(sb.a1), sC0 = opens.cut.y ? C0 : v2(sc.a0), sC1 = shuts.cut.y ? C1 : v2(sc.a1);
@@ -182,7 +200,7 @@ bool pieceOf(LinesHead* h, uint step, uint shown, uint k, out Piece o, out Stand
     const bool far = h->perspective == 0u;
     const float2 awayB = far ? v2(sb.near) : 1.0 / max(v2(sb.near), 1e-20), awayC = far ? v2(sc.near) : 1.0 / max(v2(sc.near), 1e-20);
     const float2 goes = float2(cutB || opens.cut.x || shuts.cut.x ? o.more.y : awayB.y - awayB.x, cutC || opens.cut.y || shuts.cut.y ? o.more.y : awayC.y - awayC.x) / o.z.xy;
-    s = { Bm, Cm, B0, C0, B1, C1, sB0, sC0, sB1, sC1, um, u0, u1, caps, cutB, cutC, openB, openC, goes };
+    s = { Bm, Cm, B0, C0, B1, C1, sB0, sC0, sB1, sC1, um, u0, u1, caps, cutB, cutC, openB, openC, goes, s.there, s.seen };
     return true;
 }
 

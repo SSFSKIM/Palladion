@@ -82,52 +82,59 @@ struct Drawn {
         p.xy *= lineCameras(head)[step].focal;
         return there;
     }
-    // Where one picture has the whole shutter and rows come and go, a row is there from one step to another: `during` says for which part of the time,
-    // and `at` where it would be before and after, straight on from where it is seen.
+    // Where one picture has the whole shutter and rows come and go, a row is there at some of its steps: `there` says at which, and `at` where it would be
+    // between and past them, straight on through the two that are next.
     bool parts() { return (d->flags & LINE_COMES) != 0u; }
-    uint2 span(uint copy, uint row) {  // LINE_NONE: never
-        uint2 is = uint2(LINE_NONE, 0u);
+    uint2 about(uint copy, uint row, float x) {  // LINE_NONE: never; of one that is there at one step both are that
+        uint2 before = uint2(LINE_NONE), after = uint2(LINE_NONE);
         float3 p;
-        for (uint k = 0; k < head->given; ++k)
-            if (stands(copy, row, k) && placed(copy, row, k, p)) is = uint2(min(is.x, k), k);
-        return is;
+        for (uint k = 0; k < head->given; ++k) {
+            if (!stands(copy, row, k) || !placed(copy, row, k, p)) continue;
+            if (float(k) <= x) before = uint2(k, before.x);
+            else if (after.x == LINE_NONE) after = uint2(k, LINE_NONE);
+            else if (after.y == LINE_NONE) after.y = k;
+        }
+        if (before.x != LINE_NONE && after.x != LINE_NONE) return uint2(before.x, after.x);
+        if (before.x != LINE_NONE) return uint2(before.y != LINE_NONE ? before.y : before.x, before.x);
+        return uint2(after.x, after.y != LINE_NONE ? after.y : after.x);
     }
     bool seen(uint copy, uint row, uint step, out float3 p) {
         const bool is = placed(copy, row, step, p);
         return is && stands(copy, row, step);
     }
-    float2 during(uint copy, uint row) {
-        if (!parts()) return float2(0.0, 1.0);
-        const uint2 steps = span(copy, row);
-        if (steps.x == LINE_NONE) return float2(1.0, 0.0);
-        const float2 is = float2(steps.x, steps.y + 1u) / float(head->given);
-        if (d->blur > 0.0) return saturate((is - 0.5) / d->blur + 0.5);  // of the time that the line is seen for
-        return is.x <= 0.5 && is.y > 0.5 ? float2(0.0, 1.0) : float2(1.0, 0.0);
+    uint there(uint copy, uint row) {  // lines.h.slang's LinePoint: of the time that the line is seen for
+        if (!parts()) return LINE_ALWAYS;
+        uint is = 0u;
+        float3 p;
+        for (uint k = 0; k < head->given; ++k) {
+            const float2 when = seenFor(float2(k, k + 1u) / float(head->given), d->blur);
+            if (when.y > when.x && stands(copy, row, k) && placed(copy, row, k, p)) is |= 1u << bitOf(head, k);
+        }
+        return is;
     }
     bool ever(uint copy, uint row, uint step) {
         float3 p;
-        if (!parts()) return seen(copy, row, step, p);
-        const float2 is = during(copy, row);
-        return is.y > is.x;
+        return parts() ? there(copy, row) != 0u : seen(copy, row, step, p);
     }
     // At a time of the shutter, 0 to 1: straight on through the two steps next to it.
     bool at(uint copy, uint row, float time, out float3 p) {
         const uint steps = head->given;
         if (steps == 1u) return seen(copy, row, 0u, p);
         const float x = time * float(steps) - 0.5;
-        uint2 all_ = uint2(0u, steps - 1u);
-        if (parts()) {
-            all_ = span(copy, row);
-            p = float3(0.0);
-            if (all_.x == LINE_NONE) return false;
-            if (all_.x == all_.y) return placed(copy, row, all_.x, p);
-        }
-        const uint k = uint(clamp(floor(x), float(all_.x), float(all_.y - 1u)));
         float3 q;
+        if (parts()) {
+            const uint2 two = about(copy, row, x);
+            p = float3(0.0);
+            if (two.x == LINE_NONE) return false;
+            placed(copy, row, two.x, p), placed(copy, row, two.y, q);
+            if (two.y != two.x) p += (q - p) * ((x - float(two.x)) / float(two.y - two.x));
+            return true;
+        }
+        const uint k = uint(clamp(floor(x), 0.0, float(steps - 2u)));
         const bool a = seen(copy, row, k, p), b = seen(copy, row, k + 1u, q);
         if (a && b) p += (q - p) * (x - float(k));
         else if (b) p = q;
-        return parts() ? a || b : x - float(k) < 0.5 ? a : b;
+        return x - float(k) < 0.5 ? a : b;
     }
     float look(uint of, uint row, float none) { return d->at[of] != LINE_NONE ? d->looks[d->at[of] + row] : none; }
     // Its width at a distance, px.
@@ -135,8 +142,8 @@ struct Drawn {
         const float w = d->width * look(LINE_WIDTH, row, 1.0);
         if ((d->flags & LINE_SPACE) == 0u) return finite(w) ? max(w, 0.0) : 0.0;
         if (parts() && d->matrices != nullptr) {  // a copy that is not there has no size
-            const uint2 is = span(copy, row);
-            step = is.x == LINE_NONE ? step : clamp(step, is.x, is.y);
+            const uint2 two = about(copy, row, float(step));
+            if (two.x != LINE_NONE) step = two.y <= step ? two.y : two.x >= step || step - two.x < two.y - step ? two.x : two.y;
         }
         const LineCamera camera = lineCameras(head)[step];
         float scale = lineSteps(head)[index * head->given + step].scale * camera.focal / (head->perspective != 0u ? max(z, camera.near) : 1.0);
@@ -188,9 +195,8 @@ void linesPoints(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             }
         }
     }
-    const float2 during = l.during(copy, row);
-    there = there && during.y > during.x;
-    o.during = packHalf2(during.x, during.y);
+    o.there = l.there(copy, row);
+    there = there && o.there != 0u;
     o.pm = {p.x, p.y, p.z};
     o.p0 = o.pm, o.p1 = o.pm;
     if (moving && blur > 0.0) {

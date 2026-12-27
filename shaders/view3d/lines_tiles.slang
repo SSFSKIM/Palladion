@@ -72,8 +72,8 @@ float3 passes(float3 j, float s, float t, float ta, float tb, out bool rises) {
 // Turned as `u` is from `from`.
 float2 turnedAs(float2 v, float2 from, float2 u) { return v * dot(from, u) + across(v) * dot(across(from), u); }
 
-// The record of the time from ta to tb, at whose ends the line stands as p and q say.
-void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, float tb, float2 bends, uint first, uint times) {
+// The record of the time from ta to tb, at whose ends the line stands as p and q say. `turns`: its joints turn with it.
+void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, float tb, float2 bends, bool turns, uint first, uint times) {
     LineQuick o = (LineQuick)0;
     LineRoom room = (LineRoom)0;
     LinesHead* h = g.head;
@@ -81,6 +81,10 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     const float focal = lineCamera(h, 0u).focal, R = max(max(i.z.z, i.z.w), 0.5), over = 1.0 / (tb - ta);
     const float2 during = float2(max(i.during.x, ta), min(i.during.y, tb));
     room.x0 = 1.0, room.x1 = -1.0, room.times = first << 3u | times;
+    if (during.y <= during.x) {
+        g.rooms[to] = room;
+        return;
+    }
     // One that turns round by way of a point goes on as it began.
     const bool flips = dot(p.n.xy, q.n.xy) < 0.0;
     if (flips) q = turned(q);
@@ -95,7 +99,7 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     uint f = perspective ? 0u : QUICK_PARALLEL;
     // Its joints' planes, which turn with it. Of one that hardly does they are the middle's, so that the two pieces of a joint have the same.
     float3 ja = i.ja.xyz, jb = i.jb.xyz;
-    if (times == 4u) ja.xy = turnedAs(ja.xy, s.um, alongOf(middleN)), jb.xy = turnedAs(jb.xy, s.um, alongOf(middleN)), ja.z += dot(ja.xy, s.Bm) - dot(i.ja.xy, s.Bm), jb.z += dot(jb.xy, s.Cm) - dot(i.jb.xy, s.Cm);
+    if (turns) ja.xy = turnedAs(ja.xy, s.um, alongOf(middleN)), jb.xy = turnedAs(jb.xy, s.um, alongOf(middleN)), ja.z += dot(ja.xy, s.Bm) - dot(i.ja.xy, s.Bm), jb.z += dot(jb.xy, s.Cm) - dot(i.jb.xy, s.Cm);
     bool untilA = true, fromB = true;
     float3 a = float3(0.0, 0.0, -2.0), b = float3(0.0, 0.0, 2.0);  // the pixel is the piece's where it lies past the first and before the second
     if (i.ja.z > -1e8) a = passes(ja, dot(ja.xy, p.b - s.Bm), dot(ja.xy, q.b - s.Bm), ta, tb, untilA);
@@ -144,10 +148,6 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
         if (point) f |= QUICK_POINT;
     }
     o.on.w = asfloat(f);
-    if (during.y <= during.x) {
-        g.rooms[to] = room;
-        return;
-    }
     // Where it is: about its ends at both ends of that time, those of its line where these are its own.
     const float hw = R + 0.75 + side;
     const float2 u = bc.x == 0.0 && bc.y == 0.0 ? alongOf(middleN) : bc / long, n = across(u);
@@ -259,26 +259,37 @@ void csSet(uint3 id : SV_DispatchThreadID) {
         const float reach = max(i.z.z, i.z.w) + 3.0 + most;
         if (min(e.arc0, e.arc1) < reach || min(e.len0 - e.arc0 - i.jb.w, e.len1 - e.arc1 - i.more.x) < reach) off = max(off, max(abs(e.arcm - 0.5 * (e.arc0 + e.arc1)), abs(e.lenm - 0.5 * (e.len0 + e.len1))));
     }
-    uint times = turns < 0.9 || off > 2.0 ? 4u : off > 0.5 ? 2u : 1u, first = 0u;
-    if (times > 1u) {
+    const bool round = turns < 0.9 || off > 2.0;
+    const uint wants = round ? 4u : off > 0.5 ? 2u : 1u;
+    float2 cuts[4];
+    uint times = timesThere(h, s, cuts), first = 0u;
+    if (max(times, wants) > 1u) {
+        // The longest in two, till there are enough.
+        [loop] for (; times < wants; ++times) {
+            uint longest = 0u;
+            [ForceUnroll] for (uint j = 1u; j < 4u; ++j) longest = j < times && cuts[j].y - cuts[j].x > cuts[longest].y - cuts[longest].x ? j : longest;
+            const float half = 0.5 * (cuts[longest].x + cuts[longest].y);
+            cuts[times] = float2(half, cuts[longest].y), cuts[longest].y = half;
+        }
         InterlockedAdd(g.lists->times, times - 1u, first);
         if (first + times - 1u > g.lists->timesRoom) times = 1u, first = 0u;  // the frame is drawn again, with room for them
         else first += h->points;
     }
     if (times == 1u) {
-        put(k, k, i, s, e, poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e), poseAt(s.sB1, s.sC1, s.u1, e.arc1, e.len1, e), 0.0, 1.0, bends, 0u, 1u);
+        put(k, k, i, s, e, poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e), poseAt(s.sB1, s.sC1, s.u1, e.arc1, e.len1, e), 0.0, 1.0, bends, false, 0u, 1u);
         return;
     }
     const float longest = max(e.len0, e.len1);
-    Pose1 last = poseAt(s.sB0, s.sC0, s.u0, e.arc0, e.len0, e);
-    for (uint j = 1u; j <= times; ++j) {
-        const float t = float(j) / float(times);
-        const float2 b = bent(s.sB0, s.Bm, s.sB1, t), c = bent(s.sC0, s.Cm, s.sC1, t);
-        // Of its line as much lies before it and after it as this piece of it is long then, against what it is half-way between.
-        const float as_ = longest >= kEndless ? 1.0 : clamp(length(c - b) / max(lerp(i.jb.w, i.more.x, t), 1e-3), 0.0, 4.0);
-        const Pose1 now = poseAt(b, c, j == times ? s.u1 : way(b, c, s.um), lerp(e.arc0, e.arc1, t) * as_, lerp(e.len0, e.len1, t) * as_, e);
-        put(j == 1u ? k : first + j - 2u, k, i, s, e, last, now, float(j - 1u) / float(times), t, times == 4u ? float2(0.0) : bends, first, times);
-        last = now;
+    for (uint j = 0u; j < times; ++j) {
+        Pose1 at[2];
+        [ForceUnroll] for (uint m = 0u; m < 2u; ++m) {
+            const float t = cuts[j][m];
+            const float2 b = bent(s.sB0, s.Bm, s.sB1, t), c = bent(s.sC0, s.Cm, s.sC1, t);
+            // Of its line as much lies before it and after it as this piece of it is long then, against what it is half-way between.
+            const float as_ = longest >= kEndless ? 1.0 : clamp(length(c - b) / max(lerp(i.jb.w, i.more.x, t), 1e-3), 0.0, 4.0);
+            at[m] = poseAt(b, c, t == 0.0 ? s.u0 : t == 1.0 ? s.u1 : way(b, c, s.um), lerp(e.arc0, e.arc1, t) * as_, lerp(e.len0, e.len1, t) * as_, e);
+        }
+        put(j == 0u ? k : first + j - 1u, k, i, s, e, at[0], at[1], cuts[j].x, cuts[j].y, round ? float2(0.0) : bends, round, first, times);
     }
 }
 [shader("compute")]

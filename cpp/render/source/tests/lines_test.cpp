@@ -79,6 +79,7 @@ struct Strand {
   bool encoded = false;          // `colours` are written as encoded ones, which mix as such
   D3 off{};                      // its rows are counted from there, where its node stands
   D2 during{0, 1};               // from when to when of the shutter its rows are there
+  std::vector<D2> away = {};     // of each row: from when to when of the shutter it is not there
 };
 /// Where a Copies puts what it copies: turned about z, as large, and there.
 struct Copy {
@@ -228,6 +229,16 @@ struct Drawing : eval::test::Rows {
     if (!l.lights.empty()) k.light = next(), constants(t, "l", Kind::Number, 1, singles(l.lights));
     if (!l.shown.empty()) k.shown = next(), constants(t, "is", Kind::Number, 1, singles(l.shown));
     if (l.during != D2{0, 1}) k.shown = next(), there_from(t, l.during);
+    if (!l.away.empty()) {
+      for (const U side : {0u, 1u}) {
+        std::vector<float> v;
+        for (const D2& a : l.away) v.push_back(float(a[side]));
+        constants(t, side ? "back" : "gone", Kind::Number, 1, v);
+      }
+      const eval::E share = shutter(), one = b.constant(1.0), none = b.constant(0.0);
+      const U gone = next() - 2;
+      k.shown = next(), formula(t, "is", {select(lt(share, b.column(reads(t, gone, 0))), one, select(lt(share, b.column(reads(t, gone + 1, 0))), none, one))}, Kind::Number);
+    }
     if (l.off != D3{}) base(line, P::Translation, constant({l.off[0], l.off[1], l.off[2]}));
     k.dots = l.dots, k.closed = l.closed, k.covers = l.covers, k.cap = l.cap, k.most_smear = l.most_smear;
     k.width_in = l.thick ? S::LineWidth::Space : S::LineWidth::Frame;
@@ -440,7 +451,10 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
           for (const U j : mine[k]) {
             const Piece& p = pieces[j];
             const Strand& l = s.strands[p.strand];
+            const auto away = [&](const D2& row) { return (k + .5) / instants > row[0] && (k + .5) / instants < row[1]; };
             if (s.steps > 1 && ((k + .5) / instants < l.during[0] || (k + .5) / instants > l.during[1])) continue;
+            const bool broken = std::ranges::any_of(l.away, away);  // then a ring is none
+            if (broken && (away(l.away[p.a]) || away(l.away[p.b]) || p.b < p.a)) continue;
             Point a = now[k].rows[p.strand][p.a], b = now[k].rows[p.strand][p.b];
             double pa = 0, pb = 1;  // the part between the two rows that lies before the camera
             if (a.at[2] < kNear) pa = (kNear - a.at[2]) / (b.at[2] - a.at[2]), a = cut(a, b);
@@ -457,7 +471,7 @@ std::vector<D3> exact(const Shot& shot, double exposure, U instants) {
             const double lo = p.a == p.b ? 0 : std::clamp((l.part[0] - p.la) / (p.lb - p.la), 0., 1.), hi = p.a == p.b ? 1 : std::clamp((upto - p.la) / (p.lb - p.la), 0., 1.);
             const double from = p.a == p.b ? 0 : drawn(lo), to = p.a == p.b ? 1 : drawn(hi);
             if (to <= from) continue;
-            const bool ring = p.round && l.part[0] <= 0 && upto >= 1;  // whole, it has no ends
+            const bool ring = p.round && !broken && l.part[0] <= 0 && upto >= 1;  // whole, it has no ends
             const double u = std::clamp(raw, from, to), w = a.w + (b.w - a.w) * u, wide = std::max(w, 1.);
             const bool begins = !ring && lo > 0 || (p.a == p.b) || (!ring && lo == 0 && l.part[0] <= p.la && (j == 0 || pieces[j - 1].line != p.line));
             const bool ends = !ring && hi < 1 || (p.a == p.b) || (!ring && (j + 1 == pieces.size() || pieces[j + 1].line != p.line));
@@ -1389,6 +1403,32 @@ TEST_F(LinesOnTheGpu, ThatComeAndGoWithinTheShutter) {
     for (U k = 0; k < 6; ++k) of.copies.push_back({{-5. + 2 * k, 1.5 - k % 2 * 3., 0}, .3 * k, 1 + .2 * k});
     EXPECT_LT(against(of, during[0] > 0 ? "copies-come" : "copies-go").mean, 6);
   }
+}
+
+/// Rows that go within the shutter and come back in it: nothing of the line is in the pictures between, though the middle is one of them. All of
+/// them, and one or some, of a line and of a ring, which is whole before that and after it.
+TEST_F(LinesOnTheGpu, ThatAreAwayInTheMiddleOfTheShutter) {
+  Shot s;
+  s.steps = 8;
+  const auto put = [&](Strand l, D3 goes, auto when) {
+    if (goes != D3{}) l.to = moved(l.from, [&](D3 p) { return p + goes; });
+    for (std::size_t r = 0; r < l.from.size(); ++r) l.away.push_back(when(r));
+    s.strands.push_back(l);
+  };
+  const D2 never{2, 2}, gone{.25, .75};
+  put(fan(s.shape, 24, 24, 18, 9, 1.5), {.9, .3, 0}, [&](std::size_t) { return gone; });
+  put(curl(s.shape, 74, 24, 18, 70, 1.2), {.5, .4, 0}, [&](std::size_t r) { return r / 14 % 2 ? gone : never; });
+  put(curl(s.shape, 128, 24, 18, 70, 2), {}, [&](std::size_t r) { return r > 30 && r < 44 ? D2{.125, .875} : never; });
+  Strand ring{.px = 2, .closed = true};
+  for (U k = 0; k < 24; ++k) ring.from.push_back(seen_at(s.shape, 30 + 14 * std::cos(2 * kPi * k / 24), 68 + 14 * std::sin(2 * kPi * k / 24), 9));
+  put(ring, {.8, .2, 0}, [&](std::size_t r) { return r == 5 ? gone : never; });
+  for (D3& p : ring.from) p = p + D3{4.2, 0, 0};
+  put(ring, {}, [&](std::size_t r) { return r == 0 ? D2{.375, .625} : never; });
+  Strand dots{.px = 3, .dots = true};
+  for (U k = 0; k < 10; ++k) dots.from.push_back(seen_at(s.shape, 104 + 5 * k, 66 + 14 * std::sin(1.7 * k), 9));
+  put(dots, {.3, .8, 0}, [&](std::size_t r) { return r % 2 ? gone : D2{.5, .625}; });
+  const Off o = against(s, "away");
+  EXPECT_LT(o.mean, 6);
 }
 
 /// The camera goes along them and past them: what lay before it as the shutter opened is behind it as it closes. And lines that turn

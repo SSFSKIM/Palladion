@@ -51,7 +51,7 @@ struct LinePoint {
     float light, blur;          // the share of the shutter that it is seen for
     uint arc[2];                // how far along its line, in 256ths of a pixel
     uint first, last;           // its line's points
-    uint during;                // two halves: from when to when of the time that p0 to p1 are of it is there
+    uint there;                 // a bit for each of the steps `given` at which it is there and seen (bitOf); LINE_ALWAYS: at all
 };
 struct LineSlid {
     float a0[2], a1[2];   // where its line stands on the point's cross-section at the opening and at the close,
@@ -72,6 +72,10 @@ LineDraw* lineDraws(LinesHead* h) { return (LineDraw*)((uint*)h + h->drawsAt); }
 LineStep* lineSteps(LinesHead* h) { return (LineStep*)((uint*)h + h->stepsAt); }
 LinePoint* linePoints(LinesHead* h) { return (LinePoint*)((uint*)h + h->pointsAt); }
 LineSlid* lineSlid(LinesHead* h) { return (LineSlid*)((uint*)h + h->slidAt); }
+static const uint LINE_ALWAYS = 0xFFFFFFFFu;
+uint bitOf(LinesHead* h, uint step) { return h->given <= 32u ? step : step * 32u / h->given; }
+// When it is, of the time that a line is seen for, from one time of the shutter to another: `blur` is that time's share of it. One that is at rest shows the middle.
+float2 seenFor(float2 time, float blur) { return blur > 0.0 ? saturate((time - 0.5) / blur + 0.5) : time.x <= 0.5 && time.y > 0.5 ? float2(0.0, 1.0) : float2(0.0); }
 // The one of `given` that a time of the shutter is in, and the camera in the middle of a picture's part.
 uint givenAt(LinesHead* h, float time) { return min(uint(max(floor(time * float(h->given)), 0.0)), h->given - 1u); }
 LineCamera lineCamera(LinesHead* h, uint step) { return lineCameras(h)[h->steps == h->given ? step : givenAt(h, (float(step) + 0.5) / float(h->steps))]; }
