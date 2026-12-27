@@ -42,6 +42,7 @@ import palladion.gpu.push;
 #define MET_ROWS table()->rows
 #include "view3d/met.slang"
 #include "view3d/along.slang"
+#include "view3d/arrived.slang"
 
 typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 
@@ -1324,20 +1325,16 @@ float3 comesAlong(Hit h, float3 at, float3 from, float3 way, float wide, float3 
     return light;
 }
 // Light by direction about a normal: four or nine numbers of the usual harmonics, or 16 ways of the half sphere (Clarberg's octahedron).
-float3 wayIn(float2 at) {
-    const float2 q = 2.0 * at - 1.0, e = float2(q.x + q.y, q.x - q.y) * .5;
-    return normalize(float3(e, 1.0 - abs(e.x) - abs(e.y)));
-}
-float2 whereIs(float3 way) {
-    const float2 e = way.xy / (abs(way.x) + abs(way.y) + abs(way.z));
-    return float2(e.x + e.y, e.x - e.y) * .5 + .5;
-}
+float3 wayIn(float2 at) { return arrivedWay(at); }
+float2 whereIs(float3 way) { return arrivedAt(way); }
 void harmonics(float3 d, out float y[9]) {
     y[0] = .282094792, y[1] = .488602512 * d.y, y[2] = .488602512 * d.z, y[3] = .488602512 * d.x;
     y[4] = 1.09254843 * d.x * d.y, y[5] = 1.09254843 * d.y * d.z, y[6] = .315391565 * (3.0 * d.z * d.z - 1.0), y[7] = 1.09254843 * d.x * d.z, y[8] = .546274215 * (d.x * d.x - d.y * d.y);
 }
 static const uint kCellsMost = 36u;
 uint cellsAcross(uint mode) { return mode == 4u ? 6u : 4u; }
+// 5, 6, 7: 16 cells, 36, nine harmonics, which turn a gloss that was found for an eye 10 degrees to the side; 8, 9, 10: 30 degrees.
+uint plainMode(uint mode) { return mode < 5u ? mode : (mode - 5u) % 3u == 0u ? 3u : (mode - 5u) % 3u == 1u ? 4u : 2u; }
 float3 keptBy(float3 kept[kCellsMost], uint mode, float3 way, float sharp) {
     float3 sum = 0.0;
     float all = 0.0;
@@ -1379,13 +1376,39 @@ float3 nearLight(uint2 p, Surface f, uint n, float reach) {
     const float3x3 axes = openFrame(s.normal);
     const uint turn = spreadBits(p.x & 255u) | spreadBits(p.y & 255u) << 1;
     const GlintLight c = *glints();
-    const uint mode = g.frame->none[0] >> 16 & 255u;
+    const uint asked = g.frame->none[0] >> 16 & 255u, mode = plainMode(asked);
     if (mode != 0u) {  // from what is kept by direction, and the sky as the view has it without rays
         float3 kept[kCellsMost];
         float hits[kCellsMost];
         const uint across = cellsAcross(mode);
         for (uint k = 0u; k < kCellsMost; ++k) kept[k] = 0.0, hits[k] = 0.0;
         float3 even = 0.0;
+        // The other eye's lobe.
+        Scattering other = s;
+        float3 foundThere = 0.0;
+        if (asked >= 5u) {
+            float sine, cosine;
+            sincos(asked < 8u ? .174532925 : .523598776, sine, cosine);
+            const float3 t = s.toEye;
+            other.toEye = float3(t.x * cosine - t.y * sine, t.x * sine + t.y * cosine, t.z);
+            if (dot(other.toEye, f.flat) < .05) other.toEye = normalize(other.toEye + f.flat * (.05 - dot(other.toEye, f.flat)));
+            other.nv = viewCosine(other.normal, other.toEye);
+            const Mirrors theirs = mirrorsOf(other, f.flat);
+            float3 all = 0.0;
+            for (uint i = 0u; i < n; ++i) {
+                Numbers u = { turn * n + i + g.frame->set * 0x1f35a7u + 0x5bd1e995u, 0u };
+                const float2 a = u.next(), place = u.next() - .5;
+                const uint moment = momentOf(u.i * 5u);
+                float3 way, share;
+                float density;
+                if (!wayOf(theirs, other, a, way, share, density)) continue;
+                const float mirrored = dot(share, float3(1.0 / 3.0));
+                const float3 from = at + across * place.x + down * place.y + lift;
+                const Hit h = hitOf(from, way, moment, s.width);
+                foundThere += comesAlong(h, at, from, way, s.width, share, reach, moment, u) * mirrored, all += mirrored;
+            }
+            foundThere /= max(all, 1e-6);
+        }
         for (uint i = 0u; i < 2u * n; ++i) {
             Numbers u = { turn * 2u * n + i + g.frame->set * 0x1f35a7u, 0u };
             const float2 a = u.next(), place = u.next() - .5;
@@ -1408,12 +1431,13 @@ float3 nearLight(uint2 p, Surface f, uint n, float reach) {
         }
         if (mode >= 3u)
             for (uint k = 0u; k < across * across; ++k) kept[k] = hits[k] > 0.0 ? kept[k] / hits[k] : even / float(2u * n);
-        const Along to = alongLobe(float3(0, 0, 1), mul(axes, s.toEye), s.width);
+        const Along to = alongLobe(float3(0, 0, 1), mul(axes, s.toEye), s.width), then = alongLobe(float3(0, 0, 1), mul(axes, other.toEye), s.width);
+        const float sharpest = mode == 4u ? 36.0 : mode == 3u ? kArrivedSharp : 1e6;
         const Round round = roundIn(around, int2(p), f, false, 0.0);
         const float3 goes = s.normal * (2.0 * dot(s.normal, s.toEye)) - s.toEye, eye = round.about * (2.0 * dot(round.about, goes)) - goes;
         const float3 opens = mirroredOpen(s.f0, s.width, mul(openFrame(round.about), eye), round.opens.a, round.opens.b, s.f90);
         const LampLight as = evenLight(s, lobe, 1.0);
-        return as.diffuse * even / float(2u * n) + as.mirrored * keptBy(kept, mode, to.way, to.sharp) + skyLight(s, lobe, c.overhead.rgb, c.horizon.rgb, c.ground.rgb).mirrored * opens;
+        return as.diffuse * even / float(2u * n) + as.mirrored * (asked < 5u ? keptBy(kept, mode, to.way, to.sharp) : arrivedTurned(foundThere, keptBy(kept, mode, then.way, min(then.sharp, sharpest)), keptBy(kept, mode, to.way, min(to.sharp, sharpest)))) + skyLight(s, lobe, c.overhead.rgb, c.horizon.rgb, c.ground.rgb).mirrored * opens;
     }
     float3 matte = 0.0, gloss = 0.0;
     for (uint i = 0u; i < 2u * n; ++i) {
