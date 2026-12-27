@@ -26,6 +26,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/counters.h"
 #include "palladion/render/shapes/shapes.h"
+#include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
@@ -107,7 +108,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   exprnodes::register_kind(r);
   exprnodes::register_tape(r);
   shapes::register_kind(r), shapes::register_shapes(r);
-  if (air) register_lines_kind(r), register_lines(r);
+  if (air) rows::register_kind(r), register_lines_kind(r), register_lines(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_bodies(r);
@@ -495,7 +496,7 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
   if (desc->scene3) roots.cards_in_views = cards_in_views(*desc->scene3, pictures.at(0));
   roots.bodies = [&](GraphBuilder& b, std::uint32_t step) { return add_bodies(b, *desc, step); };
   roots.walk_of = [&](std::uint32_t body, std::uint32_t step) { return walk_of(*desc, body, step); };
-  if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin};
+  if (ask.two_views && ask.wide && shutter_draws(*desc, ask.width, ask.height)) roots.wide = {ask.width + 2 * producers.shutter->margin, ask.height + 2 * producers.shutter->margin}, roots.margin = producers.shutter->margin;
   f.built = build_today(*desc, *reg, roots, {}, kept, drawn, {}, nullptr, ask.finish);
   ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));

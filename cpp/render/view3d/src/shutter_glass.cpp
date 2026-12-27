@@ -108,7 +108,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool airy
       case Arguments: return glass_step::arguments(kOwn);
       case Layer: {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None, {own(kLayer, Write, cs)}, {}, {}};
-        p.cost = Cost{fixed, {}, {}};
+        p.cost = Cost{fixed, {}, {}, 2};  // put_record's, of its bytes
         kept(p, Write);
         if (airy) p.uses.push_back(own(id_step::kAddresses, Read, cs));
         return p;

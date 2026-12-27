@@ -186,7 +186,9 @@ bool lamps_only(const scene::FrameDescription& d, const TodayRoots& roots) {
 Views views_of(const scene::FrameDescription& d, const TodayRoots& roots) {
   const std::size_t steps = scene::scene3_steps(d);
   if (steps == 1 || lamps_only(d, roots)) return Views::One;
-  return looked_up(d, roots) && (!roots.lit || roots.wide[0]) ? Views::Two : Views::Each;
+  // What engine.shutter draws itself has no light, no lines and nothing in its air.
+  const bool wide = roots.lit || !d.scene3->densities.empty() || !d.scene3->lines.empty();
+  return looked_up(d, roots) && (!wide || roots.wide[0]) ? Views::Two : Views::Each;
 }
 
 void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots, std::optional<NodeRef> ids) {

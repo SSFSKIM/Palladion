@@ -196,13 +196,18 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         }
         const bool ends = s >= here.until;  // where one begins or ends there is nothing of it yet, so this place is still that of those before
         if (!(now > 0.0) && !(before > 0.0)) {
-            if (ends) here = mist.within(sight, s);
-            s = min(s + max(on, stride), here.until), gap = true;
+            gap = true;
+            if (ends) here = mist.within(sight, s);  // and the same place once more: how far one may go from here on the next ones say too
+            else s = min(s + max(on, stride), here.until);
             continue;
         }
         const float ahead = now > 0.0 ? max(stride, min(on, 1.0 / (now * sight.metres))) : stride;
         if (s <= first) {  // it is there from the start: the eye is in it
             gap = false, begun = true, before = now, last = s, s = min(s + ahead, here.until);
+            continue;
+        }
+        if (!gap && s == last) {
+            before = now, s = min(s + ahead, here.until);
             continue;
         }
         // From the last place to this one it grows or falls evenly; its light is that of the middle between them.
@@ -244,8 +249,9 @@ void csWalkBodies(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         const float near = 1.0 / (1.0 + 0.5 * gone);
         grown = float4(sent + (1.0 - near) * level * thrown * round, 1.0 - exp(-gone) - near * dot(thrown, float3(0.2126, 0.7152, 0.0722)));
         walk.met(s, grown);
+        gap = false, before = now, last = s;
         if (ends) here = mist.within(sight, s);
-        gap = false, before = now, last = s, s = min(s + ahead, here.until);
+        else s = min(s + ahead, here.until);
     }
     [ForceUnroll] for (int k = 0; k < 10; ++k) walk.place[k].grown *= h->shown;
     g.whole.Store(texel, walk.end(h->range, g.places + bodyRecords(h->tiles) + (slot * (BODY_SIDE * BODY_SIDE) + tid.y * BODY_SIDE + tid.x) * BODY_RECORD));
