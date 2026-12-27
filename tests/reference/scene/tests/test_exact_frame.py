@@ -290,6 +290,46 @@ def test_a_view_with_3d(tmp_path):
         assert np.abs(got - wanted).max() < 1 / 255 and record["pixels_above_tolerance"] < 10
 
 
+def test_a_set_beside_the_scene(tmp_path):
+    """Neither has anything of the other: no sky of the one keeps an automatic fill from having its own light in the other."""
+    from palladion import Stage
+    from palladion.core.footage import Footage, View
+
+    def sky():
+        out = Light(kind="environment", key="sky", casts_shadows=True)
+        out.color, out.illuminance = (1.0, 1.0, 1.0), 3.0
+        return out
+
+    far = np.array([.70, 1.036, 1.53]) / np.pi / 8  # for each lux of the sun
+    options = ("--surface", "matte")
+    beside = Stage(Mobject(sheet("other")), Mobject(sky()), background="#204060")
+    _, picture, _ = draw(tmp_path, sheet(), sun(), Light(kind="fill", key="fill"), camera(), beside, options=options)
+    assert np.allclose(picture, encoded(.5 * 2.0 * (1 / np.pi + far)), atol=6e-3)
+    beside = Stage(Mobject(sheet("other")), Mobject(sun(1.0)), Mobject(Light(kind="fill", key="fill")), background="#204060")
+    view, shows = Footage(view=View(only=(beside.node,))), Square(side_length=1, stroke_width=0)
+    shows.set_fill("#ffffff", opacity=1).stretch_to_fit_width(128 / 9).stretch_to_fit_height(8)
+    image = ImagePaint(None, footage=view)
+    shows.node.fill_paint = PaintUse(image, None, "box")
+    run, picture, _ = draw(tmp_path, sheet(), sky(), camera(), beside, Mobject(view), Mobject(image), shows, options=options)
+    assert run.returncode == 0, run.stderr
+    assert np.allclose(picture, encoded(.5 * (1 / np.pi + far)), atol=6e-3)
+
+
+def test_footage_on_a_surface(tmp_path):
+    """A file of one colour a frame, worn by a floor that shows it as it is."""
+    from palladion import Box, VideoPaint
+
+    made = tmp_path / "home" / "two.mp4"
+    made.parent.mkdir()
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x4080c0:s=64x64:r=2:d=1", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-qp", "0",
+                    "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", made], check=True)
+    floor = Box(18, 18, .2, color=VideoPaint(str(made))).shift((0, 0, -.1))
+    run, picture, _ = draw(tmp_path, floor, sun(), camera(), options=("--surface", "matte"))
+    assert run.returncode == 0, run.stderr
+    wanted = srgb_to_linear(np.array([0x40, 0x80, 0xc0]) / 255) * 2 / np.pi
+    assert np.allclose(picture, encoded(wanted), atol=8e-3), picture[2, 4]
+
+
 def test_a_frame_without_3d(tmp_path):
     for options in ((), ("--shutter", "exact", "--instants", "2")):
         _, picture, record = draw(tmp_path, square(opacity=0.5), size=WIDE, options=options)

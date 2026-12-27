@@ -1621,8 +1621,9 @@ double Stage::near_to(const Met& m, const Ray& ray, bool eyes) const {
 
 void Stage::lay(const Ray& ray, bool eyes, std::vector<Met>& met) const {
   std::stable_sort(met.begin(), met.end(), [](const Met& a, const Met& b) { return a.at < b.at; });
-  // Of those that touch the first of a group, which isn't handed on from one to the next, the later draw is in front, and the later copy.
-  const auto above = [](const Met& a, const Met& b) { return a.order != b.order ? a.order > b.order : a.card && b.card && a.of > b.of; };
+  // Of those that touch the first of a group, which isn't handed on from one to the next, the later draw is in front, and the later copy; and
+  // cards before all solids.
+  const auto above = [](const Met& a, const Met& b) { return a.card != b.card ? a.card : a.order != b.order ? a.order > b.order : a.card && b.card && a.of > b.of; };
   for (std::size_t i = 0, last; i < met.size(); i = last) {
     last = i + 1;
     met[i].first = met[i].at;

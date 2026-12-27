@@ -700,8 +700,31 @@ void seen_within(World& world, const std::set<std::uint32_t>& around) {
   for (Body& b : world.bodies) b.double_sided = b.double_sided || around.contains(b.node);
 }
 
+/// By node, whether the picture's scene has it: not where it lies in a set beside the scene (Space), nor, in the scene of a view, where the
+/// view leaves it out, which stands in there hidden for good.
+std::vector<bool> had_by(const schema::Composition& scene) {
+  const std::vector<std::uint32_t> space = eval::spaces_of(scene);
+  std::vector<bool> out(space.size());
+  std::set<std::uint32_t> moves;
+  if (scene.laid_for() && scene.tracks())
+    for (const auto* t : *scene.tracks())
+      if (t->property() == PropertyId::Visible) moves.insert(t->node());
+  for (std::uint32_t i = 0; i < out.size(); ++i) {
+    const schema::Node& n = *scene.nodes()->Get(i);
+    out[i] = space[i] == 0xFFFFFFFFu && (n.parent() < 0 || std::uint32_t(n.parent()) >= i || out[std::size_t(n.parent())]);
+    if (!out[i] || !scene.laid_for() || !n.properties() || moves.contains(i)) continue;
+    for (const auto* p : *n.properties())
+      if (const auto* c = p->id() == PropertyId::Visible ? p->value_as_Constant() : nullptr; c && c->values() && c->values()->size() && c->values()->Get(0) == 0) out[i] = false;
+  }
+  return out;
+}
+
 bool has_solids(const ir::Container& package) {
-  for (const schema::Node* n : *package.package()->composition()->nodes()) {
+  const schema::Composition& scene = *package.package()->composition();
+  const std::vector<bool> had = had_by(scene);
+  for (std::uint32_t i = 0; i < had.size(); ++i) {
+    if (!had[i]) continue;
+    const schema::Node* n = scene.nodes()->Get(i);
     if (const schema::Light* light = n->kind_as_Light(); light && light->picture() && !light->unseen()) return true;
     if (n->kind_type() == schema::NodeKind::Surface || n->kind_type() == schema::NodeKind::Density) return true;
     if (n->embedding() == schema::Embedding::PlanarInWorld || n->embedding() == schema::Embedding::Curve3D) return true;
@@ -1824,8 +1847,9 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   // A sky or an environment that casts sends light on though no fill asks for it. And under suns with nothing else about them an
   // automatic fill has a little light of its own, from far off. What a scene has counts here whether it shows at the instant or not.
   bool skies = false, casts = false, stated = false;
-  for (const schema::Node* n : nodes)
-    if (const schema::Light* l = n->kind_as_Light()) {
+  const std::vector<bool> had = had_by(scene);
+  for (std::uint32_t i = 0; i < had.size(); ++i)
+    if (const schema::Light* l = had[i] ? nodes[i]->kind_as_Light() : nullptr) {
       const bool sky = l->kind() == schema::LightKind::Sky || l->kind() == schema::LightKind::Environment, fill = l->kind() == schema::LightKind::Fill;
       skies = skies || sky, casts = casts || (sky && l->casts_shadows()), stated = stated || (fill && !l->automatic());
       if (fill && l->automatic()) automatic = l;

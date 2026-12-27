@@ -546,6 +546,13 @@ Body pane(double z, const Vec& emission, double opacity) {
   return b;
 }
 
+/// One paint on each side of x = 0.
+struct Halves : Sheet {
+  Paint left, right;
+  Halves(Paint l, Paint r) : left(l), right(r) {}
+  Paint at(double x, double) const override { return x < 0 ? left : right; }
+};
+
 TEST(ExactScene, AStackOfGlass) {
   // Lit by nothing but themselves, given in no order: S and W by hand, tone-mapped once, over a display-referred ground.
   World w;
@@ -587,6 +594,14 @@ TEST(ExactScene, AStackOfGlass) {
     expect_code(one_code(w), part < 1 ? over : under, "at a slant, " + std::to_string(part) + " of the bound");
   }
   w.camera = looking({0, 0, 1}, 1e-6);
+  // A card lies before the solid that it touches, whichever came first; and behind it where they are further apart.
+  for (const std::uint32_t card : {0u, 2u})
+    for (const double deeper : {1.4e-7, 1.65e-7}) {
+      w.bodies = {pane(0.01, under, 1)}, w.bodies[0].node = 1;
+      w.cards = {{.name = "card", .node = card, .sheet = std::make_shared<Halves>(Paint{over * 0.5, 0.5}, Paint{over * 0.5, 0.5}), .box = {-9, -9, 9, 9}, .place = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0.01 - deeper}}, .display_referred = true}};
+      expect_code(one_code(w), deeper < 1.5e-7 ? over * 0.5 + under * 0.5 : under, "a card a hair deeper, " + std::to_string(card));
+    }
+  w.cards.clear();
   // One-sided, seen from behind: not there.
   w.bodies = {pane(0.01, a, 1)};
   w.bodies[0].double_sided = false;
@@ -595,13 +610,6 @@ TEST(ExactScene, AStackOfGlass) {
   w.bodies[0].shape = turned;
   expect_code(one_code(w), w.background, "from behind");
 }
-
-/// One paint on each side of x = 0.
-struct Halves : Sheet {
-  Paint left, right;
-  Halves(Paint l, Paint r) : left(l), right(r) {}
-  Paint at(double x, double) const override { return x < 0 ? left : right; }
-};
 
 TEST(ExactScene, TheGlowOfWhatALampStandsIn) {
   // A square that glows about a ball in it: by eye it is as bright as it is, a matte floor has nothing of it, and a surface
