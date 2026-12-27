@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from palladion.animation.attach import FIRST, from_the_start
+from palladion.animation.attach import FIRST, from_the_start, goes_by_itself
 from palladion.mobject.membership import reachable
 
 from . import led
@@ -72,9 +72,9 @@ class Along:
             ([h], by) for leaf in leaves for h, to in [vars(leaf.item).get("_attach", (None, None))]
             if to is not None and (by := self._holder(to)) is not None]
         for what, to in self.goes:
-            if self._updated(to):
+            if (how := goes_by_itself(to.node)) or self._updated(to):
                 for x in what:
-                    self.state.mark_unknown(x, play, f"goes along with {to!r}, which an updater moves")
+                    self.state.mark_unknown(x, play, f"goes along with {to!r}, which {'falls and rolls by itself' if how else 'an updater moves'}")
 
     def writes(self, writes: set, leaf=None) -> set:
         """`writes`, the ids of what `leaf` writes, with those of what goes along with it."""
@@ -395,7 +395,7 @@ class Along:
         marks = [state.unknown.get(id(x)) for x in _contributors([h])]
         if any(mark is not None and (mark.fields is None or mark.fields.keys() & TRANSFORM) for mark in marks) or self._updated(h):
             return None
-        if _placed(h) is not None:
+        if _placed(h) is not None or goes_by_itself(h.node):
             return None
         chain = [h, *_owners_above(h)]
         if any(getattr(type(x), "PLACES_ITSELF", False) or hasattr(x, "_world_now") for x in chain):
