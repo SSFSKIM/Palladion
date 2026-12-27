@@ -8,8 +8,9 @@
 //                                                      after layout, to bind re-wrapped text)
 //   solve_stage, resolve_stage                         K1
 //   layout_stage                                       here: Y6's layout at key poses
-//   bake_stage                                         K1
+//   moving_stage                                       K1
 //   the shaders (src/shader_stage.h)                   here: C12 N6's compile, beside all of the above
+//   light_stage                                        K1, which asks the shaders what things look like
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
 //   the shaders' check                                 here: each run on what the finished scene gives it

@@ -312,8 +312,10 @@ Settled 2026-12-27 for the 54th landing, on the form that `C5-cut-open` built (`
 
 - *Numbers that move* are asked anew at each of the light's own moments.
 - *A function that looks at the eye* is asked from four sides, each standing for its share of the light by the cosine.
-- *Its pictures, tables, the scene's numbers on a grid and a texture that another shader makes in one pass* are read as the card reads them, smaller copies included.
-- *What can't be asked yet* sends on as much light as its stated colour is bright, without a hue, and the build's report names the shader (`SHADER_NOT_SENT_ON`). Today: a grid that a shader makes, a texture made in several passes, copies whose rows give the shader's numbers. The list is there to be shortened.
+- *Its pictures, tables and the numbers on a grid*, the scene's own or those that another shader makes, in one pass or in several, are read as the card reads them, smaller copies included.
+- *What can't be asked yet* sends on as much light as its stated colour is bright, without a hue, and the build's report names the shader (`SHADER_NOT_SENT_ON`). Today: a texture made in passes of more than 4 million texels in all, and copies whose rows give the shader's numbers. The list is there to be shortened.
+
+- *What glows* is asked for its light as a lamp is, by how strongly its shader says it does in the mean: met by chance alone, neon tubes left blotches on a wall. A scene with no other light is measured for it too.
 
 *How good.* A marble of five octaves of noise, drawn by its shader and drawn in the colours that the build was told, one for each pixel: of 41,712 values 10 differ, by one step of 255 (`Materials.AMatterSaysToTheBuildWhatItIsDrawnAs`).
 

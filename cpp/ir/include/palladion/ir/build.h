@@ -8,7 +8,9 @@
 //   solve_stage(*build, d);                         // 4. the timing solve
 //   resolve_stage(*build, d);                       // 5. tracks on solved times
 //   //   K3/K9: lay out key poses
-//   bake_stage(*build, d, threads);                 // 7. the bakes: stateful domains and captured outlines
+//   moving_stage(*build, d, threads);               // 7. the bakes: stateful domains and captured outlines
+//   //   K9: the shaders the scene brings, compiled
+//   light_stage(*build, d, {threads});              //    the light that surfaces send on
 //   //   K9: check every named blob
 //   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
@@ -37,6 +39,7 @@ namespace palladion::eval {
 class StepCallout;  // step_bake.h: the builder the step stage calls for external StepClips
 struct ExternalOutcome;
 class KeptSentLight;  // sent_light_kept.h
+class OpensShaderSays;  // shader_says.h
 struct ReadGraph;  // reads.h
 }  // namespace palladion::eval
 
@@ -166,17 +169,28 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Then each glyph of `deferred_choices` (a constant Choice that reads a world or a box, which
 /// validation cannot evaluate) has its Choice evaluated on the package so far and refused, as
 /// validation refuses one, unless it selects an item or is -1 (explicit empty; C3 AD9).
-/// A build that sequences the stages itself gets every bake by this one call. `threads` 0 uses
-/// the hardware's concurrency; the bytes never depend on it.
+/// `threads` 0 uses the hardware's concurrency; the bytes never depend on it.
 /// External StepClips (the builder's samples, step_bake.h) are baked through `step_callout`: the
 /// session's builder, or a replay of a recorded session. Without one they are refused by name.
 /// `step_outcome`, where given, receives the step stage's outcome: a Rebuild (the builder's
 /// moves) or a refusal returns false and writes nothing.
-/// `kept_light`, where given, holds what was measured before of the light that surfaces send on (sent_light_kept.h).
-/// `blobs`: where the bytes of the package's blobs are, for what is measured of a mesh whose points are in them (sent_light.h).
+bool moving_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0, eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr);
+
+struct LightOptions {
+  unsigned threads = 0;
+  /// Where the bytes of the package's blobs are, for what is measured of a mesh whose points are in them (sent_light.h).
+  const Blobs* blobs = nullptr;
+  eval::KeptSentLight* kept = nullptr;  // what was measured before (sent_light_kept.h)
+  /// What the package's shaders say (shader_says.h). Without it a surface with one sends light back as bright as its stand-in, and grey.
+  const eval::OpensShaderSays* says = nullptr;
+};
+/// And what stands on all of that and on the package's compiled shaders, which a build that has any writes before it: the light that
+/// surfaces send on, and what the bakes are for each view that shows the scene otherwise.
+bool light_stage(PackageBuild& build, Diagnostics& diagnostics, const LightOptions& options = {});
+
+/// Both, for a build of a scene without shaders of its own.
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0,
-                eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr, const Blobs* blobs = nullptr,
-                eval::KeptSentLight* kept_light = nullptr);
+                eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr, const Blobs* blobs = nullptr);
 
 /// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
 /// then one entry per node in node order (entry i + 1 names node i, sub-element -1,

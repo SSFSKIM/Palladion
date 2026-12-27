@@ -21,6 +21,7 @@
 #include "palladion/eval/tables.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/shader_says.h"
 #include "palladion/scene/shaders.h"
 
 namespace palladion::daemon::jobs::detail {
@@ -392,6 +393,16 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
   pkg.baked->shaders = std::move(rows);
   pkg.baked->shader_build = std::move(made);
   return true;
+}
+
+std::unique_ptr<const eval::OpensShaderSays> ShaderStage::says() const {
+  if (sources_.empty()) return nullptr;
+  return scene::shader_says([this](const ir::Hash& source, std::string_view type, S::ShaderPoint point) -> std::span<const std::uint8_t> {
+    const auto x = std::ranges::find_if(sources_, [&](const Source& y) {
+      return y.hash == source && y.type == type && y.matter == (point == S::ShaderPoint::Matter) && y.material == is_material(point) && y.texel == (point == S::ShaderPoint::DataTexel);
+    });
+    return x == sources_.end() ? std::span<const std::uint8_t>() : std::span<const std::uint8_t>(x->got->compiled->examined);
+  });
 }
 
 bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const {

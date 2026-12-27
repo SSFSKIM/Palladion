@@ -15,10 +15,13 @@
 
 #include "block_build.h"
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/shader_says.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/scene/frame_program.h"
 #include "drawn_frames.h"
 #include "scene_build.h"
+#include "shader_stage.h"
 #include "table_build.h"
 
 namespace palladion::render::source::test {
@@ -459,6 +462,91 @@ TEST_F(Materials, WhatIsCarvedOutOfAMatterIsLitAsASurfaceOfItsColour) {
   ASSERT_NO_FATAL_FAILURE(draw({.moves = true, .steps = 4, .frames = 2}, own));
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Matter, .moves = true, .steps = 4, .frames = 2}, same));
   expect_alike(own, same);
+}
+
+// What the build asks a Matter on this processor (eval/shader_says.h) is what a frame draws of it there: a sheet carved out of one, and
+// the same sheet in the colours that were asked, one for each pixel.
+TEST_F(Materials, AMatterSaysToTheBuildWhatItIsDrawnAs) {
+  const std::string marble = R"(import palladion.shader;
+struct Marble : IMatter {
+    struct Params { [Color] float3 light, vein; float each; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float n = noise(seed, at.place * p.each, at.width * p.each, 5);
+        return Matter(lerp(p.light, p.vein, saturate(0.5 + 1.6 * (n - 0.5) + 0.2 * sin(3.0 * at.place.x))));
+    }
+};
+)";
+  constexpr double kHeight = 5, kSide = 2 * std::numbers::sqrt2 - 2;  // half of what a metre before the eye covers of the picture's height
+  constexpr double kPixel = 2 * kSide / 2 * (kCamera - kHeight) / kHigh;
+  U shader = 0;
+  std::vector<std::uint8_t> wire;
+  const auto place = [](U x, U y) { return std::array{float((x + .5 - kWide / 2.) * kPixel), float((kHigh / 2. - y - .5) * kPixel), 0.f}; };
+  // A corner at the middle of each pixel, over all else.
+  const auto sheet = [&](std::vector<float> colors) {
+    return [&, colors = std::move(colors)](eval::test::Package& s, U, U) {
+      schema::MeshDataT m;
+      for (U y = 0; y < kHigh; ++y)
+        for (U x = 0; x < kWide; ++x) {
+          for (const float v : place(x, y)) m.positions.push_back(v);
+          if (const U k = y * kWide + x; x + 1 < kWide && y + 1 < kHigh) m.indices.insert(m.indices.end(), {k, k + kWide, k + kWide + 1, k, k + kWide + 1, k + 1});
+        }
+      m.colors = colors;
+      const U on = s.mesh(0);
+      flatbuffers::FlatBufferBuilder b;
+      b.ForceDefaults(true);
+      s.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
+      s.base(on, P::Translation, constant({0, 0, kHeight})), s.base(on, P::BaseColor, constant({1, 1, 1})), s.base(on, P::Roughness, constant({1})), s.base(on, P::Metalness, constant({0}));
+      if (!colors.empty()) return;
+      shader = s.shader(At::Matter, "Marble", marble);
+      s.shader_value(shader, "light", {0.9, 0.85, 0.7});
+      s.shader_value(shader, "vein", {0.1, 0.25, 0.5});
+      s.shader_value(shader, "each", {2.5});
+      s.pkg->composition->nodes[on]->kind.AsSurface()->shader = shader;
+      wire = s.wire();
+    };
+  };
+  Pictures drawn, asked;
+  ASSERT_NO_FATAL_FAILURE(draw({.more = sheet({})}, drawn));
+  ir::Diagnostics d;
+  auto build = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(build && ir::validate_stage(*build, d)) << eval::test::messages(d);
+  daemon::jobs::detail::ShaderStage stage(*build);
+  ASSERT_TRUE(ir::solve_stage(*build, d) && ir::resolve_stage(*build, d) && ir::moving_stage(*build, d) && stage.write(*build, d) && ir::entity_stage(*build, d)) << eval::test::messages(d);
+  const auto closed = build->finish(d);
+  ASSERT_TRUE(closed) << eval::test::messages(d);
+  const auto package = ir::parse_container(closed->file, ir::Verify::Full, d);
+  const auto evaluator = package ? eval::SceneEvaluator::create(*package, d) : std::nullopt;
+  ASSERT_TRUE(evaluator) << eval::test::messages(d);
+  const auto now = evaluator->evaluate(0);
+  const auto opens = stage.says();
+  const auto all = opens->of(*evaluator);
+  ASSERT_TRUE(all);
+  const auto says = all->says(shader, [&](U v, U k) { return now.nodes[v][P::ShaderElement][k]; });
+  ASSERT_TRUE(says);
+  std::vector<float> colors;
+  for (U y = 0; y < kHigh; ++y)
+    for (U x = 0; x < kWide; ++x) {
+      const auto told = says->inside(place(x, y), float(kPixel), 0);
+      ASSERT_TRUE(told.color);
+      for (const auto c : ir::from_light(*told.color)) colors.push_back(float(c));
+    }
+  ASSERT_NO_FATAL_FAILURE(draw({.more = sheet(std::move(colors))}, asked));
+  std::array<std::size_t, 4> off{};  // how many parts are apart by 0, 1, 2 and more steps of 255
+  int most = 0;
+  std::array<int, 2> range{255, 0};
+  const std::size_t each = drawn.at(0).size() / (kWide * kHigh);
+  for (U y = 1; y + 1 < kHigh; ++y)  // the sheet ends in the middle of the outermost pixels
+    for (U x = 1; x + 1 < kWide; ++x)
+      for (std::size_t k = 0; k < 3; ++k) {
+        const std::size_t at = (y * kWide + x) * each + k;
+        const int a = drawn[0][at], b = asked.at(0)[at], apart = std::abs(a - b);
+        ++off[std::size_t(std::min(apart, 3))], most = std::max(most, apart), range = {std::min(range[0], a), std::max(range[1], a)};
+      }
+  const std::size_t parts = off[0] + off[1] + off[2] + off[3];
+  std::printf("a Matter drawn and asked: of %zu parts, from %d to %d, %zu alike, %zu one step of 255 apart, %zu two, %zu more; the most %d\n", parts, range[0], range[1], off[0], off[1], off[2], off[3], most);
+  EXPECT_GT(range[1] - range[0], 60);
+  EXPECT_LE(most, 2);
+  EXPECT_LT(off[2] + off[3], parts / 100);
 }
 
 TEST_F(Materials, AMatterIsToldItsPlaceItsWidthAndTheTime) {
