@@ -4,15 +4,27 @@
 
 #include <cmath>
 #include <functional>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <numbers>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "../src/frame_light.h"
 #include "palladion/eval/sent_light.h"
+#include "palladion/eval/sent_light_kept.h"
+#include "palladion/ir/blobs.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/hash.h"
 #include "palladion/ir/light.h"
+#include "palladion/ir/shape_block.h"
 #include "palladion/ir/snapshot.h"
+#include "rig_build.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -245,6 +257,48 @@ TEST(Lights, AStatedFillIsItsOwnColour) {
   EXPECT_EQ(root(bytes).tier1()->sent(), nullptr) << "nobody asked for it";
 }
 
+// What shines lights what is round it where some light of the scene throws shadows, or there is none but it. Where none throws any, it
+// is only seen, and the scene has the same light from all round with it as without: none.
+TEST(Lights, AGlowLightsOthersWhereSomeLightThrowsShadows) {
+  struct Case {
+    const char* what;
+    bool measured, said;
+    std::function<void(Package&)> lights;
+    bool throws = true;  // on others
+  };
+  const auto lamp = [](K kind, bool casts) {
+    return [=](Package& s) { light_of(s, s.light(0, kind)).casts_shadows = casts; };
+  };
+  for (const Case& c : {Case{"alone", true, false, [](Package&) {}}, Case{"a sun that casts", true, false, lamp(K::Directional, true)}, Case{"a sun that casts none", false, true, lamp(K::Directional, false)},
+                        Case{"an environment that casts none", false, true, lamp(K::Environment, false)}, Case{"a sky that casts", true, false, lamp(K::Sky, true)},
+                        Case{"an automatic fill beside a sun that casts none", true, false, [&](Package& s) { automatic(s), lamp(K::Directional, false)(s); }},
+                        Case{"a sun that casts none, and it lights nothing by its own word", false, false, lamp(K::Directional, false), false}})
+    for (const bool shines : {true, false}) {
+      Package s;
+      s.camera();
+      s.base(1, P::Translation, constant({0, 0, 5}));
+      const auto floor = s.mesh(0), lantern = s.mesh(0);
+      s.base(floor, P::Scale, constant({6, 6, 1}));
+      s.base(lantern, P::Translation, constant({0, 0, 1}));
+      s.pkg->composition->nodes[lantern]->kind.AsSurface()->lights_others = c.throws ? 1 : 0;
+      if (shines) s.base(lantern, P::Emission, constant({.01, .01, .008}));
+      s.t().root = s.frames(1);
+      c.lights(s);
+      ir::Diagnostics said;
+      const auto b = ir::build_package(s.wire(), said);
+      ASSERT_TRUE(b) << c.what << messages(said);
+      const auto package = ir::parse_container(b->file, ir::Verify::Full, said);
+      ASSERT_TRUE(package) << c.what << messages(said);
+      const auto& baked = *package->package()->baked();
+      const bool asked = c.measured && (shines || std::string_view(c.what) == "a sky that casts" || std::string_view(c.what).starts_with("an automatic"));
+      EXPECT_EQ(baked.sent_light() != nullptr, asked) << c.what << shines;
+      EXPECT_EQ(said.contains("GLOW_LIGHTS_NOTHING"), c.said && shines) << c.what << messages(said);
+      EXPECT_FALSE(said.has_errors());
+      if (asked && shines)
+        EXPECT_TRUE(std::ranges::any_of(*baked.sent_light()->lights(), [](const S::SentLightKey* k) { return k->of() == S::SentLightOf::Glow || k->of() == S::SentLightOf::Shine; })) << c.what;
+    }
+}
+
 // With suns alone an eighth of what they give comes from far off as well, in a clear sky's colour. Beside a fill that the author
 // states it does not: that is then all there is from far off.
 TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
@@ -275,6 +329,130 @@ TEST(Lights, AStatedFillStandsBesideAnAutomaticOneInThePlaceOfDaylight) {
     EXPECT_NEAR(got[0][k], kDaylight * 8 / std::numbers::pi * sky[k], 1e-3);
     EXPECT_NEAR(got[1][k], 0, 1e-6);
   }
+}
+
+// What was measured is kept by what the measuring read: the same numbers to the bit, whoever builds, for no ray; and another scene's
+// are never taken for it. `moves`: a thing goes over the floor, so the moments are chosen as it is measured.
+TEST(Lights, WhatWasMeasuredIsKeptByWhatWasRead) {
+  struct Of {
+    bool moves = false, writes = false, dims = false;
+    double red = .8, aside = 0;
+    std::function<void(Package&, std::uint32_t floor, std::uint32_t thing, std::uint32_t sun)> more = {};
+  };
+  const auto package = [](const Of& of) {
+    Package s;
+    s.camera();
+    s.base(1, P::Translation, constant({of.aside, 0, 5}));
+    const auto floor = s.mesh(0), thing = s.mesh(0);
+    s.base(floor, P::Scale, constant({6, 6, 1}));
+    s.base(thing, P::Translation, constant({0, 0, 1}));
+    s.base(thing, P::BaseColor, constant({of.red, .2, .1}));
+    if (of.moves) s.tween(thing, P::Translation, s.frames(16), constant({-1, 0, 1}), constant({3, 0, 1}));
+    s.t().root = s.frames(16);
+    const auto sun = s.light();
+    s.base(sun, P::Illuminance, constant({of.dims ? 4. : 8.}));
+    if (of.writes) s.base(s.path(0, unit_square()), P::Translation, constant({9, 9, 0}));  // flat, and no light falls on it
+    if (of.more) of.more(s, floor, thing, sun);  // without a fill the build itself measures nothing
+    auto b = build(s);
+    EXPECT_TRUE(b) << (b ? "" : refusal(s));
+    return b ? b->file : std::vector<std::uint8_t>{};
+  };
+  const auto read = [](const std::vector<std::uint8_t>& file) {
+    ir::Diagnostics d;
+    return ir::parse_container(file, ir::Verify::Full, d);
+  };
+  const auto same = [](const SentLight& a, const SentLight& b) {
+    return a.places == b.places && a.reaches == b.reaches && a.near == b.near && a.frames == b.frames && a.numbers == b.numbers && a.rests == b.rests && a.lights.size() == b.lights.size();
+  };
+  for (const bool moves : {false, true}) {
+    KeptSentLight kept;
+    const auto measure = [&](const Of& of, bool with, bool* found = nullptr) {
+      const auto file = package(of);
+      const auto p = read(file);
+      ir::Diagnostics d;
+      SentLightOptions::Times t;
+      const auto out = p ? bake_sent_light(*p, d, {.kept = with ? &kept : nullptr, .threads = 3, .most_places = 4, .still = 1024, .moving = 256, .times = &t}) : std::nullopt;
+      EXPECT_TRUE(out) << messages(d);
+      if (found) *found = t.kept;
+      return out.value_or(SentLight{});
+    };
+    const Of of{.moves = moves};
+    bool found = true;
+    const SentLight afresh = measure(of, false), first = measure(of, true, &found);
+    EXPECT_FALSE(found);
+    EXPECT_TRUE(same(afresh, first));
+    ASSERT_EQ(first.frames.size() > 1, moves);
+    EXPECT_TRUE(same(afresh, measure(of, true, &found)));
+    EXPECT_TRUE(found);
+    // Something flat beside it moves the nodes' numbers, and nothing else.
+    Of other = of;
+    other.writes = true;
+    EXPECT_TRUE(same(afresh, measure(other, true, &found)));
+    EXPECT_TRUE(found);
+    for (const Of& one : {Of{.moves = moves, .dims = true}, Of{.moves = moves, .red = .7}, Of{.moves = moves, .aside = .01}, Of{.moves = !moves}}) {
+      EXPECT_TRUE(same(measure(one, false), measure(one, true, &found)));
+      EXPECT_FALSE(found);
+    }
+    // Whatever else the rays read, each by itself.
+    const auto based = [](P id, std::vector<double> v) { return [=](Package& s, std::uint32_t, std::uint32_t thing, std::uint32_t) { s.base(thing, id, constant(v)); }; };
+    using N = std::uint32_t;
+    for (const auto& [what, more] : std::vector<std::pair<const char*, decltype(Of::more)>>{
+             {"its size", based(P::Scale, {1, 1.01, 1})},
+             {"its turn", based(P::Rotation, {0, std::sin(.01), 0, std::cos(.01)})},
+             {"its opacity", based(P::Opacity, {.99})},
+             {"its metalness", based(P::Metalness, {.1})},
+             {"its roughness", based(P::Roughness, {.4})},
+             {"its glow", based(P::Emission, {.01, .01, .01})},
+             {"how much that lights", [](Package& s, N, N thing, N) { s.base(thing, P::Emission, constant({.01, .01, .01})), s.pkg->composition->nodes[thing]->kind.AsSurface()->lights_others = .5; }},
+             {"its shadow", [](Package& s, N, N thing, N) { s.pkg->composition->nodes[thing]->kind.AsSurface()->casts_shadows = false; }},
+             {"its corners", [](Package& s, N, N thing, N) { s.pkg->composition->nodes[thing]->kind.AsSurface()->source.AsMeshResource()->data = std::make_unique<S::ResourceRef>(s.ref(mesh_data({0, 0, 0, 1, 0, 0, 0, 1, .01}, {0, 1, 2}))); }},
+             {"whom the sun lights", [](Package& s, N floor, N, N sun) {
+                auto only = std::make_unique<S::ThingsT>();
+                only->only = {floor};
+                light_of(s, sun).lights = std::move(only);
+              }},
+             {"where the sun stands", [](Package& s, N, N, N sun) { s.base(sun, P::Rotation, constant({std::sin(.2), 0, 0, std::cos(.2)})); }},
+             {"the sun's colour", [](Package& s, N, N, N sun) { s.base(sun, P::LightColor, constant({1, .9, .8})); }},
+             {"a panel besides", [](Package& s, N, N, N) { s.base(panel(s, 100), P::Translation, constant({0, 0, 3})); }}}) {
+      const Of one{.moves = moves, .more = more};
+      EXPECT_TRUE(same(measure(one, false), measure(one, true, &found))) << what;
+      EXPECT_FALSE(found) << what;
+      EXPECT_TRUE(same(measure(one, false), measure(one, true, &found))) << what;
+      EXPECT_TRUE(found) << what;
+    }
+    // Several at once: one measures, the others wait for it.
+    const std::size_t before = kept.counts().found, held = kept.counts().held;
+    const auto file = package({.moves = moves, .red = .5});
+    const auto p = read(file);
+    ASSERT_TRUE(p);
+    std::array<std::optional<SentLight>, 4> got;
+    {
+      std::vector<std::jthread> all;
+      for (auto& to : got)
+        all.emplace_back([&] {
+          ir::Diagnostics d;
+          to = bake_sent_light(*p, d, {.kept = &kept, .threads = 2, .most_places = 4, .still = 1024, .moving = 256});
+        });
+    }
+    for (const auto& g : got) EXPECT_TRUE(g && same(*got[0], *g));
+    EXPECT_EQ(kept.counts().found, before + 3);
+    EXPECT_EQ(kept.counts().held, held + 1);
+  }
+}
+
+// What there is no room for is measured again.
+TEST(Lights, WhatWasMeasuredGoesWhereThereIsNoRoom) {
+  KeptSentLight kept(1000);
+  const auto of = [](int k) { return ir::blake3(std::array{std::uint8_t(k)}); };
+  const auto result = [] {
+    SentLight of;
+    of.numbers.resize(10);
+    return std::make_shared<const SentLight>(of);
+  }();
+  for (int k = 0; k < 4; ++k) kept.keep(of(k), {-1, result});
+  EXPECT_FALSE(kept.find(of(0)));
+  EXPECT_TRUE(kept.find(of(3)));
+  EXPECT_EQ(kept.counts().held, 1u);
 }
 
 // A sky is what is stated, whatever stands beside it: what things keep off of it is told apart (scene::Around).
@@ -475,6 +653,7 @@ TEST(Lights, WhatNothingDrawsYetIsRefusedByName) {
     const std::string said = refusal(s);
     EXPECT_NE(said.find(says), std::string::npos) << says << "\n  said: " << said;
   };
+  with("states inside_share, which nothing draws yet", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::InsideShare, constant({0})); });
   with("coat is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::Coat, constant({1})); });
   with("sheen_roughness is a Surface's", [](Package& s, std::uint32_t, S::SurfaceT&) { s.base(s.light(0, K::Directional), P::SheenRoughness, constant({1})); });
   with("light_specular is a Light's", [](Package& s, std::uint32_t n, S::SurfaceT&) { s.base(n, P::LightSpecular, constant({0})); });
@@ -570,6 +749,20 @@ TEST(Lights, ASkysPictureLightsAsMuchAsItHolds) {
   near(overhead, 0), near(horizon, 0), near(ground, 1);
   std::tie(overhead, horizon, ground) = std::tuple_cat(as_sky(parts, aside));  // half of it on either side
   for (const auto& c : {overhead, horizon, ground}) EXPECT_NEAR(c[0], .5, .03);
+}
+
+// Light round the horizon alone, as the red of a low sun's sky nearly is, gives an open floor what it does and no more.
+TEST(Lights, AFloorGetsNoMoreThanASkyAtTheHorizonGives) {
+  constexpr std::uint32_t kW = 256, kH = 128, kBand = 8;
+  std::vector<std::uint16_t> v(kW * kH * 3);
+  std::fill(v.begin() + (kH / 2 - kBand) * kW * 3, v.begin() + kH / 2 * kW * 3, std::uint16_t(0x3C00));
+  const auto bytes = half_data(kW, kH, v);
+  const auto [overhead, horizon, ground] = as_sky(sky_parts(*flatbuffers::GetRoot<S::ImageData>(bytes.data()), {}), {1, 0, 0, 0, 1, 0, 0, 0, 1});
+  // The mean of the radiance times the height over the upper half: of the band, and of the line between the two colours.
+  const double top = std::sin(std::numbers::pi * kBand / kH), want = top * top / 2;
+  EXPECT_NEAR(horizon[0] / 6 + overhead[0] / 3, want, .05 * want);
+  EXPECT_NEAR((horizon[0] + overhead[0]) / 2, top, .05 * top);
+  EXPECT_NEAR(ground[0], 0, 1e-9);
 }
 
 // What it lights with is light; its colour stays as it is stated, for the picture that it is multiplied with is so too.
@@ -703,7 +896,7 @@ TEST(Lights, EveryKindIsDrawn) {
 // What a Cutter took from a body sends no light on and is in none's way, and the face that it leaves does as any skin: an orange block that
 // is cut lights its surroundings as one that was made as large as what is left, whatever shape cuts it there.
 TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
-  const auto sent = [](std::optional<S::CutterShape> by, double until, std::array<double, 3> inside = {.9, .4, .05}) {
+  const auto sent = [](std::optional<S::CutterShape> by, double until, std::array<double, 3> inside = {.9, .4, .05}, bool of = false) {
     Package s;
     const auto eye = s.camera();
     s.base(eye, P::Translation, constant({0, 0, 9}));
@@ -731,7 +924,14 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
       if (*by == S::CutterShape::HalfSpace) s.base(cutter, P::Rotation, constant({.5, .5, .5, .5})), s.base(cutter, P::Translation, constant({.2, 0, 0}));  // its z along x
       else s.base(cutter, P::Scale, constant({size, size, size})), s.base(cutter, P::Translation, constant({.2 + size / 2, 0, 0}));
       s.pkg->composition->nodes[solid]->cut_by = {cutter};
-      s.base(solid, P::CutColor, constant({inside[0], inside[1], inside[2]}));
+      s.base(solid, P::CutColor, constant(of ? std::vector<double>{1, 0, 0} : std::vector<double>{inside[0], inside[1], inside[2]}));
+    }
+    if (of) {  // by an Inside, which goes before CutColor
+      S::NodeKindUnion k;
+      k.Set(S::InsideT{});
+      const auto in = s.add(std::move(k), 0, "Inside");
+      s.shader_value(in, "color", {inside[0], inside[1], inside[2]});
+      s.pkg->composition->nodes[solid]->kind.AsSurface()->inside = in;
     }
     s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
     s.t().root = s.frames(1);
@@ -753,7 +953,124 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   const auto made = sent(std::nullopt, .2), whole = sent(std::nullopt, 1);
   EXPECT_GT(apart(whole, made), .05);
   for (const auto by : {S::CutterShape::HalfSpace, S::CutterShape::Box, S::CutterShape::Ball, S::CutterShape::Cylinder}) EXPECT_LT(apart(sent(by, 1), made), .01) << S::EnumNameCutterShape(by);
-  EXPECT_GT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}), made), .01) << "the face is in the colour that the body has inside";
+  const auto blue = sent(S::CutterShape::HalfSpace, 1, {0, 0, 1});
+  EXPECT_GT(apart(blue, made), .01) << "the face is in the colour that the body has inside";
+  EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
+}
+
+// A body whose points are data over time sends light on, and is in its way, as the plain mesh that has the same points then; where it
+// moves, more than one moment is measured. Without its blobs it is left out, and the build goes on.
+TEST(SentLight, ABodyWhosePointsAreDataSendsOnAsAPlainMesh) {
+  using Corners = std::vector<std::array<double, 3>>;
+  struct Blocks final : ir::Blobs {
+    std::map<ir::Hash, std::vector<std::uint8_t>> all;
+    Held open(const ir::Hash& id, bool) const override {
+      const auto it = all.find(id);
+      if (it == all.end()) throw std::runtime_error("no blob");
+      return {it->second, nullptr};
+    }
+  };
+  const std::vector<std::uint32_t> faces{0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5};
+  const auto corners = [](double x) {
+    Corners p;
+    for (int k = 0; k < 8; ++k) p.push_back({(k & 1 ? 1 : -1) + x, k & 2 ? 1. : -1., k & 4 ? 2. : 0.});
+    return p;
+  };
+  const auto flat = [](const Corners& p) {
+    std::vector<double> out;
+    for (const auto& c : p) out.insert(out.end(), c.begin(), c.end());
+    return out;
+  };
+  enum class As { Plain, Data, Lost };
+  KeptSentLight kept;
+  // The block stands at `along` samples from x = -4 to x = 4, or goes there within the film.
+  const auto sent = [&](As as, std::optional<double> along) {
+    Package s;
+    Blocks blobs;
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    const auto body = [&](std::vector<double> p, std::vector<double> color) {
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data(p, faces);
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant(color));
+      return n;
+    };
+    body({-6, -4, -1, 6, -4, -1, -6, 4, -1, 6, 4, -1, -6, -4, 0, 6, -4, 0, -6, 4, 0, 6, 4, 0}, {.7, .7, .7});
+    const auto block = body(flat(corners(-4 + 8 * along.value_or(0))), {.9, .4, .05});
+    if (as != As::Plain) {
+      flatbuffers::FlatBufferBuilder fbb;
+      S::SampledMeshT m;
+      m.mesh = std::make_unique<S::ResourceRef>(s.ref(finish(fbb, S::CreateShapeMeshDirect(fbb, 8, &faces))));
+      m.sample_step = kFlicksPerSecond, m.between = S::ShapeBetween::Mixed;
+      std::vector<std::pair<ir::Hash, S::ShapeSampleT>> samples;
+      for (const double x : {-4., 4.}) {
+        std::vector<float> places;
+        for (const double v : flat(corners(x))) places.push_back(float(v));
+        ir::ShapeHead h{};
+        std::memcpy(h.magic, ir::kShapeMagic, sizeof h.magic);
+        h.points = 8, h.places = ir::PlaceForm::Floats, h.places_at = sizeof h, h.bytes = sizeof h + 4 * places.size();
+        for (std::size_t a = 0; a < 3; ++a) h.low[a] = places[a], h.high[a] = places[21 + a];
+        std::vector<std::uint8_t> bytes(h.bytes);
+        std::memcpy(bytes.data(), &h, sizeof h), std::memcpy(bytes.data() + sizeof h, places.data(), 4 * places.size());
+        S::ShapeSampleT of;
+        of.low = std::make_unique<S::Vec3>(h.low[0], h.low[1], h.low[2]), of.high = std::make_unique<S::Vec3>(h.high[0], h.high[1], h.high[2]);
+        samples.emplace_back(ir::blake3(bytes), std::move(of));
+        blobs.all.emplace(samples.back().first, std::move(bytes));
+      }
+      for (const auto& [id, bytes] : blobs.all) {  // the table is in order
+        auto b = std::make_unique<S::BlobT>();
+        b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::make_span(id.bytes)), b->size = bytes.size(), b->role = "shape";
+        for (auto& k : samples)
+          if (k.first == id) k.second.points = std::uint32_t(s.pkg->blobs.size());
+        s.pkg->blobs.push_back(std::move(b));
+      }
+      for (auto& k : samples) m.samples.push_back(std::make_unique<S::ShapeSampleT>(std::move(k.second)));
+      s.pkg->composition->nodes[block]->kind.AsSurface()->source.Set(std::move(m));
+      s.base(block, P::SampleTime, along ? constant({*along}) : expr({s.b.time().id}));
+    }
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    s.t().root = s.frames(along ? 1 : 60);
+    const ir::Blobs* given = as == As::Lost ? nullptr : &blobs;
+    const auto b = build(s, {}, given);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .blobs = given, .most_places = 4}) : std::nullopt;
+    EXPECT_TRUE(out) << messages(d);
+    for (int k = 0; out && k < 2; ++k) {  // kept as well: by its points as they are now, and by no other scene's
+      SentLightOptions::Times t;
+      const auto again = bake_sent_light(*open, d, {.kept = &kept, .threads = 4, .blobs = given, .most_places = 4, .times = &t});
+      EXPECT_TRUE(again && again->places == out->places && again->frames == out->frames && again->numbers == out->numbers);
+      EXPECT_TRUE(t.kept || k == 0);
+    }
+    return out.value_or(SentLight{});
+  };
+  const auto same = [](const SentLight& a, const SentLight& b) { return a.places == b.places && a.numbers.size() == b.numbers.size() && std::memcmp(a.numbers.data(), b.numbers.data(), a.numbers.size() * sizeof a.numbers[0]) == 0; };
+  const SentLight plain = sent(As::Plain, .25);
+  EXPECT_FALSE(plain.places.empty());
+  EXPECT_TRUE(same(sent(As::Data, .25), plain));
+  EXPECT_FALSE(same(sent(As::Data, .75), plain));
+  EXPECT_FALSE(same(sent(As::Lost, .25), plain));
+  EXPECT_GT(sent(As::Data, std::nullopt).frames.size(), 1u) << "it goes from one end to the other";
+}
+
+// And one that a rig bends: a camera that sees nothing else has light to measure, and other light once it is bent.
+TEST(SentLight, ABodyThatARigBendsSendsOnToo) {
+  BentSheet s;
+  const auto& nodes = s.pkg->composition->nodes;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (nodes[i]->kind.type == S::NodeKind::Camera) s.base(i, P::Translation, constant({.5, .5, 6}));
+  s.surface().double_sided = true;
+  nodes[s.mesh]->domain = S::RadiometricDomain::SceneReferred;
+  s.base(s.mesh, P::BaseColor, constant({.9, .4, .05}));
+  s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto open = ir::parse_container(b->file, ir::Verify::Full, d);
+  ASSERT_TRUE(open) << messages(d);
+  const auto out = bake_sent_light(*open, d, {.threads = 4, .most_places = 4});
+  ASSERT_TRUE(out) << messages(d);
+  EXPECT_FALSE(out->places.empty());
 }
 
 }  // namespace

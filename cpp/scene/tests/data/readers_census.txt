@@ -41,7 +41,7 @@ cpp/eval/src/reads.cpp 10
 cpp/eval/src/resources.cpp 0
 cpp/eval/src/scene.cpp 28
 cpp/eval/src/scene_impl.h 3
-cpp/eval/src/sent_light.cpp 19
+cpp/eval/src/sent_light.cpp 20
 cpp/eval/src/shown.h 1
 cpp/eval/src/sight.cpp 22
 cpp/eval/src/sight.h 0
@@ -53,7 +53,7 @@ cpp/eval/src/timing_optimize.cpp 7
 cpp/eval/src/tracks.cpp 0
 cpp/eval/src/trail.cpp 0
 cpp/eval/src/validate.cpp 12
-cpp/eval/src/view_scene.cpp 3
+cpp/eval/src/view_scene.cpp 4
 cpp/scene/src/blake3_many.h 0
 cpp/scene/src/bridge.cpp 10
 cpp/scene/src/carry.cpp 0

@@ -927,7 +927,7 @@ class Job {
     Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
     // The wrapper's words but the seed are pixels, or passes; and two extents in one word, which are unpacked to 16 bits.
-    for (std::uint32_t k = 0; !b.surface && !b.space && !b.inside && !b.paint && k < b.wrapper_words(); ++k) {
+    for (std::uint32_t k = 0; !b.surface && !b.space && !b.paint && !b.inside && k < b.wrapper_words(); ++k) {
       if (k == 6 || (b.repeats && k >= kOwnExtent && k <= kBeforeExtent)) continue;
       const bool pass = b.repeats && k >= kPassIndex;
       g.held.push_back({k, Type::Int, pass, k == kPassCount && pass ? 1.0 : 0.0, pass ? double(kMostPasses) : Given::kMostExtent});

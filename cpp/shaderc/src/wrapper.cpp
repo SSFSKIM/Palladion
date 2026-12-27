@@ -208,10 +208,11 @@ constexpr const char* kStoresRecord =
 /// some of the pixels too, for bends.slang; and of the points that are asked again at up to 16 places, first four of each and then the others
 /// of those that need them, which all threads share (material_points.slang). In one loop, so that a kernel has that code once. A point's own
 /// answer is stored before anything else is asked, so that no thread keeps it meanwhile.
-/// `material`: of a body's face (matter_face) the expression for it, by `at`, `look` and the values.
+/// `material`: of a body's face (matter_face) the expression for it, by `at`, `look`, which look that is, `pldLook`, the light that a cut face's
+/// body is said to send inside, `pldInside`, and the values.
 std::string shipped_surface(const Kernel& k, const std::string& values, const std::string& fill, std::string material = {}) {
   const bool painted = k.point == kPainted, face = !material.empty();
-  if (!face) material = k.type_name + "::eval(p, at)";
+  if (!face) material = k.type_name + "::eval(p, at).shiningBy(pldInside)";
   const std::string reads = face ? "0u" : k.type_name + "::reads", uses = std::to_string(k.told) + "u";
   const std::string answer = painted ? "Answer" : "Material";
   const auto of = [&](const char* a, const char* b) { return std::string(painted ? a : b); };
@@ -245,7 +246,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    if (pldLeaves && i == 0u) gPldMore.store(0u), gPldLater.store(0u), gPldOff.store(0u);\n"
          "    uint pldAt = 0u, pldWord = 0u, pldOwn = 0u, pldTo = 0u, pldHas = ~0u, pldMine = 0u, pldMyTo = 0u;\n" +
          of("    uint* pldFrom = pldPush.points;\n", "") +
-         "    MaterialPoint pldHere;\n" + (face ? "    MaterialLook look;\n    PldValues* pldValues;\n" : "") +
+         "    MaterialPoint pldHere;\n" + (painted ? "" : "    float3 pldInside = 0.0;\n") + (face ? "    MaterialLook look;\n    PldValues* pldValues;\n    uint pldLook = 0u;\n" : "") +
          "    " + k.type_name + ".Params p;\n"
          "    uint4 record;\n"
          "    uint pldMore = 0u, pldRounds = pldLeaves && (pldPush.asking & kLooksTwice) != 0u ? 2u : 1u;\n"
@@ -274,7 +275,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          std::string(face ? "        " : "        const MaterialLook ") + "look = pldPush.looks[pldFound.look];\n") +
          (face ? "        " : "        PldValues* ") + "pldValues = (PldValues*)((uint*)pldPush.looks + look.values);\n" + k.asked + fill +
          (painted ? "        pldHere = readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look), pldTo = pldFrom[0];\n"
-                  : std::string("        pldHere = completed(pldFound.at, pldPush.view[0], look), pldTo = pldFound.target;\n        if (!pldAgain) pldAt = pldFound.look | kByLook;\n")) +
+                  : std::string("        pldHere = completed(pldFound.at, pldPush.view[0], look), pldTo = pldFound.target, pldInside = pldFound.light;\n        if (!pldAgain) pldAt = pldFound.look | kByLook;\n") + (face ? "        pldLook = pldFound.look;\n" : "")) +
          "    }\n"
          "    if (!pldAgain && pldRound != 0u && !isProbed(pldTo, pldPush.asking)) continue;\n"
          "    const bool pldAside = pldAgain || pldRound != 0u;\n"
@@ -709,10 +710,12 @@ std::string matter_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wi
 std::string matter_face(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {
   const auto [values, pushed, fill, told] = filling(block_of(fields, false, k.point), fields, tables, true, true);
   const auto of = [&](const char* name, const char* none) { const auto at = told.find(name); return at == told.end() ? std::string(none) : at->second; };
-  // Every face so far is a skin. Who draws one that a cut made says here how deep it lies, where `k.reads` has kReadsDepth.
-  return head(k) + "import palladion.graph.material_points;\nimport palladion.graph.found_points;\n" +
-         shipped_surface(k, values, fill, "faceOf(" + k.type_name + "::at(p, insideOf(at, " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ", 0.0), " + std::to_string(k.seed) + "u), look, " +
-                                              of("inside.way", "0.0") + ", " + of("inside.light", "0.0") + ")");
+  const bool deep = (k.reads & kReadsDepth) != 0;
+  return head(k) + "import palladion.graph.material_points;\nimport palladion.graph.found_points;\n" + (deep ? "import palladion.graph.skin_depth;\n" : "") +
+         shipped_surface(k, values, fill, "faceOf(" + k.type_name + "::at(p, insideOf(at, " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ", " +
+                                              // Copies have looks of their own past the draws', and nothing cuts them.
+                                              (deep ? "pldPush.view->deeps != 0u && pldLook < pldPush.view->copies ? ((SkinOf*)((uint*)pldPush.view + pldPush.view->deeps) + pldLook)->depth(at.own) : 0.0" : "0.0") +
+                                              "), " + std::to_string(k.seed) + "u), look, " + of("inside.way", "0.0") + ", look.lit() ? pldInside : " + of("inside.light", "0.0") + ")");
 }
 
 std::string passes_wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables) {

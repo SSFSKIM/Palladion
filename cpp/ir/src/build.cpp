@@ -5,12 +5,14 @@
 #include <functional>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <utility>
 
 #include "palladion/eval/bake.h"
 #include "palladion/eval/color_range.h"
 #include "palladion/eval/lights.h"
 #include "palladion/eval/names.h"
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/outline_capture.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/eval/reads.h"
@@ -138,7 +140,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
-                   count(baked->outlines()) || count(baked->trails()) || count(baked->color_ranges()) ||
+                   count(baked->outlines()) || count(baked->trails()) || count(baked->color_ranges()) || count(baked->given()) ||
                    count(baked->shaders()) || baked->shader_build() || baked->sent_light()))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
@@ -185,6 +187,13 @@ const schema::ScenePackage& PackageBuild::view() {
     stale_ = false;
   }
   return *schema::GetScenePackage(packed_.data());
+}
+
+PackageBuild PackageBuild::beside(std::unique_ptr<schema::ScenePackageT> package) const {
+  PackageBuild out;
+  out.package_ = std::move(package);
+  out.resources_ = resources_, out.hashes_ = hashes_, out.laid_out = laid_out;
+  return out;
 }
 
 std::uint32_t PackageBuild::add_resource(std::vector<std::uint8_t> bytes) {
@@ -413,6 +422,15 @@ schema::BakedT& baked(PackageBuild& build) {
 
 }  // namespace
 
+/// The other scenes that views show (package.fbs View.shot): packages that this engine built, each read whole once.
+static bool check_shots(PackageBuild& build, Diagnostics& diagnostics) {
+  const schema::Composition* comp = build.view().composition();
+  std::set<std::uint32_t> met;
+  for (std::uint32_t i = 0; comp && comp->nodes() && i < comp->nodes()->size(); ++i)
+    if (const schema::View* v = eval::view_of(*comp, i); v && v->shot() && !eval::shot_in(build.resource(v->shot()->index()), !met.insert(v->shot()->index()).second, *v, diagnostics)) return false;
+  return true;
+}
+
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   // The resources bind Sampled tables where validation evaluates a constant (a Glyph's Choice).
   const eval::PathPointsMemo points = redraw_points_memo(build);
@@ -429,7 +447,7 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
   const bool generated = eval::check_generated(build.view(), diagnostics);
   const bool sounds = eval::check_sounds(build.view(), diagnostics);
-  const bool footage = eval::check_footage(build.view(), diagnostics) && eval::check_views(build.view(), diagnostics);
+  const bool footage = eval::check_footage(build.view(), diagnostics) && eval::check_views(build.view(), diagnostics) && check_shots(build, diagnostics);
   // Before any bake: a spring's track that reads a stepped value (C3 AD13): springs bake before step clips.
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
   const bool names = eval::check_names(build.view(), diagnostics);
@@ -633,6 +651,160 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   return eval::check_lamps(so_far->container, diagnostics);
 }
 
+/// How light_stage measures.
+struct Measured {
+  unsigned threads = 0;
+  const eval::OpenSurfaceAnswers& answers;
+  const Blobs* blobs = nullptr;
+  eval::KeptSentLight* kept = nullptr;
+
+  bool wanted(const schema::ScenePackage& package) const { return answers ? eval::may_want_sent_light(package) : eval::wants_sent_light(package); }
+};
+
+/// What the surfaces send on of the scene's light (sent_light.h), on the package with every bake and shader: writes `baked.sent_light`.
+bool sent_light(PackageBuild& build, Diagnostics& diagnostics, const Measured& how) {
+  if (!how.wanted(build.view())) {
+    if (const auto i = eval::glow_that_lights_nothing(build.view())) {
+      const schema::Node& n = *build.view().composition()->nodes()->Get(*i);
+      Diagnostic& diag = diagnostics.add(code("GLOW_LIGHTS_NOTHING"), "node " + std::to_string(*i) + (n.key() && n.key()->size() ? " \"" + n.key()->str() + "\"" : "") +
+                                                                          " shines, and lights nothing round it, as none of the scene's lights throws shadows");
+      diag.node_id = n.id();
+      if (const auto* p = n.provenance()) {
+        if (p->file()) diag.file = p->file()->str();
+        diag.line = p->line();
+      }
+    }
+    return true;
+  }
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+  if (!package) return false;
+  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+  const auto sent = eval::bake_sent_light(*package, diagnostics, {.kept = how.kept, .threads = how.threads, .answers = how.answers, .blobs = how.blobs});
+  if (!sent) return false;
+  if (sent->places.empty()) return true;
+  auto out = std::make_unique<schema::SentLightT>();
+  for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
+  out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
+  for (const auto& r : sent->rests) out->rests.insert(out->rests.end(), r.begin(), r.end());
+  for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
+  schema::ColumnDataT numbers;
+  numbers.singles.resize(3 * eval::SentLight::kNumbers * sent->numbers.size());
+  std::memcpy(numbers.singles.data(), sent->numbers.data(), numbers.singles.size() * sizeof(float));
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(schema::ColumnData::Pack(fbb, &numbers));
+  out->numbers = std::make_unique<schema::ResourceRef>(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+  baked(build).sent_light = std::move(out);
+  return true;
+}
+
+/// The views that give a tracker another value.
+std::vector<std::uint32_t> giving_views(PackageBuild& build) {
+  std::vector<std::uint32_t> views;
+  for (std::uint32_t i = 0; i < build.object().composition->nodes.size(); ++i)
+    if (const auto* f = build.object().composition->nodes[i]->kind.AsFootage(); f && f->view && !f->view->given.empty()) views.push_back(i);
+  return views;
+}
+
+/// What surfaces send on in each Space, before each other camera that a view sees through, and with the values that a view gives: writes
+/// it to `baked.given`.
+bool given_light(PackageBuild& build, Diagnostics& diagnostics, const Measured& how) {
+  if (!how.wanted(build.view())) return true;
+  const std::vector<std::uint32_t> views = giving_views(build);
+  std::vector<std::uint32_t> lit = eval::views_lit_apart(*build.view().composition());
+  lit.insert(lit.end(), views.begin(), views.end());
+  for (const std::uint32_t i : lit) {
+    const bool gives = std::ranges::find(views, i) != views.end();  // then what it leaves out is no other's
+    const auto bytes = gives ? eval::view_scene(build.view(), i, diagnostics) : eval::whole_view_scene(build.view(), i, diagnostics);
+    if (!bytes) return false;
+    PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
+    baked(own).sent_light = nullptr;
+    if (!sent_light(own, diagnostics, how)) return false;
+    auto sent = std::move(baked(own).sent_light);
+    if (sent) {
+      const auto b = own.resource(sent->numbers->index());
+      *sent->numbers = schema::ResourceRef(build.add_resource({b.begin(), b.end()}));
+    }
+    auto& given = baked(build).given;
+    auto of = std::ranges::find_if(given, [&](const auto& g) { return g->view == i; });
+    if (of == given.end()) of = given.insert(of, std::make_unique<schema::GivenBakesT>()), (*of)->view = i;
+    (*of)->sent_light = std::move(sent);
+  }
+  return true;
+}
+
+/// What bake_stage's bakes are for each view that gives a tracker another value (view_scene.h), and that its scene can be shown: writes
+/// `baked.given`.
+bool given_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+  const std::vector<std::uint32_t> views = giving_views(build);
+  if (views.empty()) return true;
+  const auto name = [](std::uint32_t i) { return "node " + std::to_string(i) + " (Footage): "; };
+  const bool external = !eval::plan_external(build.view()).empty();
+  const bool any = build.object().baked && (!build.object().baked->tracks.empty() || !build.object().baked->outlines.empty() || !build.object().baked->trails.empty() || !build.object().baked->color_ranges.empty());
+  std::vector<std::unique_ptr<schema::GivenBakesT>> all;
+  for (const std::uint32_t i : views) {
+    if (external) {
+      diagnostics.add(code("VIEW_UNSUPPORTED"), name(i) + "its view gives a tracker another value, and an updater of this scene is run in Python, once, with the scene's own value");
+      return false;
+    }
+    if (any) {
+      // What those are for a view that gives values inside one that does would be a third set.
+      std::vector<std::uint32_t> inner = eval::views_shown(*build.view().composition(), i);
+      for (std::size_t n = 0; n < inner.size(); ++n) {
+        if (std::ranges::find(views, inner[n]) != views.end()) {
+          diagnostics.add(code("VIEW_UNSUPPORTED"), name(i) + "its view gives a tracker another value and shows " + name(inner[n]) + "which does too, in a scene with springs, changes of shape or trails, which are worked out for one of them at a time: leave that view out of this one, exclude=");
+          return false;
+        }
+        for (const std::uint32_t more : eval::views_shown(*build.view().composition(), inner[n]))
+          if (std::ranges::find(inner, more) == inner.end()) inner.push_back(more);
+      }
+      const auto bytes = eval::view_scene(build.view(), i, diagnostics);
+      if (!bytes) return false;
+      PackageBuild own = build.beside(std::unique_ptr<schema::ScenePackageT>(schema::GetScenePackage(bytes->data())->UnPack()));
+      const auto first = std::uint32_t(build.resource_count());
+      schema::BakedT& made = baked(own);
+      made.tracks.clear(), made.outlines.clear(), made.trails.clear(), made.color_ranges.clear(), made.given.clear();
+      if (!spring_bakes(own, diagnostics, threads) || !outline_bakes(own, false, diagnostics) || !step_bakes(own, diagnostics, threads, nullptr, nullptr) || !trail_bakes(own, diagnostics) ||
+          !outline_bakes(own, true, diagnostics) || !color_ranges(own, diagnostics))
+        return false;
+      auto g = std::make_unique<schema::GivenBakesT>();
+      g->view = i;
+      const auto take = [&](std::unique_ptr<schema::ResourceRef>& r) {
+        if (r && r->index() >= first) {
+          const auto b = own.resource(r->index());
+          *r = schema::ResourceRef(build.add_resource({b.begin(), b.end()}));
+        }
+      };
+      schema::BakedT& of = baked(own);
+      for (auto& t : of.tracks) take(t->data);
+      for (auto& o : of.outlines) take(o->verbs), take(o->data);
+      for (auto& t : of.trails) take(t->path);
+      g->tracks = std::move(of.tracks), g->outlines = std::move(of.outlines), g->trails = std::move(of.trails), g->color_ranges = std::move(of.color_ranges);
+      all.push_back(std::move(g));
+    }
+  }
+  baked(build).given = std::move(all);
+  const auto so_far = build.closed_so_far(diagnostics);
+  if (!so_far) return false;
+  const auto opened = eval::OpenedPackage::open(so_far->file, diagnostics, eval::OpenedPackage::Bytes::Known);
+  if (!opened) return false;
+  const std::function<bool(const std::shared_ptr<const eval::OpenedPackage>&, std::uint32_t, Diagnostics&)> works =
+      [&](const auto& package, std::uint32_t i, Diagnostics& said) {  // that view, and those that it shows
+        const auto scene = eval::OpenedPackage::view(package, i, said);
+        return scene && scene->evaluator(said) && std::ranges::all_of(scene->views(), [&](std::uint32_t v) { return works(scene, v, said); });
+      };
+  for (const std::uint32_t i : views) {
+    Diagnostics said;
+    if (works(opened, i, said)) continue;
+    std::string why;
+    for (const Diagnostic& d : said.items()) why += (why.empty() ? "" : "; ") + d.message;
+    diagnostics.add(code("VIEW_UNSUPPORTED"), name(i) + "with the values that its view gives, the scene can't be worked out: " + why);
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, eval::StepCallout* step_callout,
@@ -666,32 +838,13 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
     if (!eval::check_deferred_choices(so_far->container, build.deferred_choices, diagnostics, &unchecked)) return false;
     build.deferred_choices = std::move(unchecked);  // finish() refuses a build that leaves one unchecked
   }
-  return true;
+  return given_bakes(build, diagnostics, threads);
 }
 
-bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const eval::OpenSurfaceAnswers& answers) {
-  if (!(answers ? eval::may_want_sent_light(build.view()) : eval::wants_sent_light(build.view()))) return true;
-  const auto so_far = build.closed_so_far(diagnostics);
-  if (!so_far) return false;
-  std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
-  if (!package) return false;
-  package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  const auto sent = eval::bake_sent_light(*package, diagnostics, {.threads = threads, .answers = answers});
-  if (!sent) return false;
-  if (sent->places.empty()) return true;
-  auto out = std::make_unique<schema::SentLightT>();
-  for (const auto& p : sent->places) out->places.push_back(schema::Vec3(p[0], p[1], p[2]));
-  out->reaches = sent->reaches, out->near = sent->near, out->frames = sent->frames;
-  for (const auto& r : sent->rests) out->rests.insert(out->rests.end(), r.begin(), r.end());
-  for (const eval::SentLight::Light& l : sent->lights) out->lights.push_back(schema::SentLightKey(schema::SentLightOf(l.of), l.node));
-  schema::ColumnDataT numbers;
-  numbers.singles.resize(3 * eval::SentLight::kNumbers * sent->numbers.size());
-  std::memcpy(numbers.singles.data(), sent->numbers.data(), numbers.singles.size() * sizeof(float));
-  flatbuffers::FlatBufferBuilder fbb;
-  fbb.Finish(schema::ColumnData::Pack(fbb, &numbers));
-  out->numbers = std::make_unique<schema::ResourceRef>(build.add_resource({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
-  baked(build).sent_light = std::move(out);
-  return true;
+bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads, const eval::OpenSurfaceAnswers& answers, const Blobs* blobs,
+                 eval::KeptSentLight* kept_light) {
+  const Measured how{threads, answers, blobs, kept_light};
+  return sent_light(build, diagnostics, how) && given_light(build, diagnostics, how);
 }
 
 bool entity_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -727,9 +880,8 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   if (!validate_stage(*build, diagnostics)) return std::nullopt;
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;
-  if (!bake_stage(*build, diagnostics, options.threads, options.step_callout, options.step_outcome))
-    return std::nullopt;
-  if (!light_stage(*build, diagnostics, options.threads)) return std::nullopt;
+  if (!bake_stage(*build, diagnostics, options.threads, options.step_callout, options.step_outcome)) return std::nullopt;
+  if (!light_stage(*build, diagnostics, options.threads, {}, options.blobs)) return std::nullopt;
   if (!entity_stage(*build, diagnostics)) return std::nullopt;
   return build->finish(diagnostics);
 }

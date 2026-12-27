@@ -30,6 +30,7 @@ public struct MaterialView {
     public uint listed;   // how many words from here on each one's number of points
     public uint againListed;  // how many words from here on each one's number of points that are asked again
     public uint pairs;        // the first of the view's other records that pixels with two have, two for each entry of those lists
+    public uint deeps;        // how many words from here on a skin_depth.slang SkinOf for each draw's look; 0: no look asks how deep it lies
     // Of the points that are listed for a material, how many run `n` of them has.
     public uint packed(uint* counts, uint n) { return packed(counts, n, room); }
     public uint packed(uint* counts, uint n, uint room) { return min(max(min(counts[0], room), kRunPoints * n) - kRunPoints * n, kRunPoints); }
@@ -42,9 +43,11 @@ public struct MaterialLook {
     public uint values;    // where its values lie, in words from the first look
     public uint code;      // whose material it is, among the frame's
     public uint lamps;     // that a painted surface names: their places among the frame's, eight bits each
-    public uint cut;       // of a cut face kCut, and kInsideGiven; and of a painted surface from bit 8 on the lamps' shares it doesn't look at
+    public uint cut;       // of a cut face kCut, kInsideGiven and kInsideLit; and of a painted surface from bit 8 on the lamps' shares it doesn't look at
+    // Whether a light is stated for the body's inside, which a cut face's point brings (found_points.slang).
+    public bool lit() { return (cut & kInsideLit) != 0u; }
 };
-static const uint kCut = 1u, kInsideGiven = 2u;
+static const uint kCut = 1u, kInsideGiven = 2u, kInsideLit = 4u;
 // Points of one material, one after another. Of a painted surface's, which writeMaterialPoint has written, and of see-through
 // fragments, which writeThrough has: the first one's word in the pool, and how many, to kRunPoints. Of all others, kWholeTile: the
 // first surfaces of all of eight by eight pixels, which nobody lists, by the corner's materialPlace; or kPacked: the so many-th
@@ -330,11 +333,11 @@ public MaterialPoint readMaterialPoint(uint* from, uint reads, MaterialView* vie
 }
 
 // ---- What a body is made of at a point of its face ------------------------------------------------------------------------
-// The look's colour is the one that is stated for the whole body, and its `lamps`, which such a point has none of, the metal and the
+// The look's colour is the one that the face has where the type says none, and its `lamps`, which such a point has none of, the metal and the
 // roughness of the face, 16 bits each: they are the skin's to say.
 //
 // `at`: the surface's point there, completed; `rest`: where the surface lies in the body at rest, in metres (palladion/eval/shaders.h,
-// AtRest), which turns the point's `own` and the pixel's ways into what an author is told; `depth`: how deep it lies in the body at rest, in metres, which is 0 on its skin.
+// RestPlace), which turns the point's `own` and the pixel's ways into what an author is told; `depth`: how deep it lies in the body at rest, in metres, which is 0 on its skin.
 public InsidePoint insideOf(MaterialPoint at, float3x4 rest, float seconds, float depth) {
     InsidePoint o;
     o.place = mul(rest, float4(at.own, 1.0));

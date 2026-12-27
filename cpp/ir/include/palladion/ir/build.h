@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "palladion/eval/surface_answers.h"
+#include "palladion/ir/blobs.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
@@ -37,6 +38,7 @@
 namespace palladion::eval {
 class StepCallout;  // step_bake.h: the builder the step stage calls for external StepClips
 struct ExternalOutcome;
+class KeptSentLight;  // sent_light_kept.h
 struct ReadGraph;  // reads.h
 }  // namespace palladion::eval
 
@@ -64,6 +66,10 @@ class PackageBuild {
   /// The resources a ResourceRef names until finish(): the wire's, then added ones.
   std::size_t resource_count() const { return resources_.size(); }
   std::span<const std::uint8_t> resource(std::uint32_t i) const { return resources_[i]; }
+
+  /// A build of `package` over this one's resources, for what is worked out of a scene beside this one. What it adds has
+  /// the indices from resource_count() on. This one must outlive it.
+  PackageBuild beside(std::unique_ptr<schema::ScenePackageT> package) const;
 
   /// The package as built so far, closed: the resources nothing refers to dropped, the rest
   /// hashed, sorted by hash and equal ones merged, every reference rewritten, the IR hashed
@@ -172,9 +178,12 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads 
                 eval::StepCallout* step_callout = nullptr, eval::ExternalOutcome* step_outcome = nullptr);
 
 /// The light that the scene's surfaces send on (cpp/eval's sent_light.h), measured on the package with every other bake where a light of
-/// the scene, or what shines, asks for it; writes `baked.sent_light`. After the shaders' compile: `answers` says what the
-/// surfaces that wear one are like, and without it each is its one BaseColor. The bytes do not depend on `threads`.
-bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0, const eval::OpenSurfaceAnswers& answers = {});
+/// the scene, or what shines, asks for it; writes `baked.sent_light`, and to `baked.given` that of the views that are lit apart. After
+/// the shaders' compile: `answers` says what the surfaces that wear one are like, and without it each is its one BaseColor. `blobs`:
+/// where the bytes of the package's blobs are, for a mesh whose points are in them. `kept_light`, where given, holds what was measured
+/// before (sent_light_kept.h). The bytes depend on neither `threads` nor that.
+bool light_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0, const eval::OpenSurfaceAnswers& answers = {},
+                 const Blobs* blobs = nullptr, eval::KeptSentLight* kept_light = nullptr);
 
 /// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
 /// then one entry per node in node order (entry i + 1 names node i, sub-element -1,
@@ -186,6 +195,7 @@ struct BuildOptions {
   unsigned threads = 0;
   eval::StepCallout* step_callout = nullptr;      // bake_stage's
   eval::ExternalOutcome* step_outcome = nullptr;  // bake_stage's
+  const Blobs* blobs = nullptr;                   // light_stage's
 };
 
 /// K1's stages in order, from the wire to the package.

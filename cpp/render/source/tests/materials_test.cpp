@@ -392,6 +392,33 @@ struct MatterTold : IMatter {
         return m;
     }
 };
+// `base` where the place is one in metres of the body at rest: in its box, and on the plane that cuts it.
+struct MatterInside : IMatter {
+    struct Params { float3 base, low, high, on, out; float wide; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const bool good = all(at.place >= p.low) && all(at.place <= p.high) && abs(dot(at.place - p.on, p.out)) < 1e-3 && at.width > 0.2 * p.wide && at.width < 5.0 * p.wide;
+        return Matter(good ? p.base : float3(1.0, 0.0, 1.0));
+    }
+};
+// And where it is told how far that lies below the box's nearest side, or from the hollow in its middle.
+struct MatterDeep : IMatter {
+    struct Params { float3 base, middle, half; float hollow; };
+    static Matter at(Params p, InsidePoint at, uint seed) {
+        const float3 off = abs(at.place - p.middle), to = p.half - off;
+        float deep = min(to.x, min(to.y, to.z));
+        if (deep < 0.0) deep = length(max(-to, 0.0));  // a part of a pixel past the rim
+        if (p.hollow > 0.0) {
+            const float3 out = off - p.hollow * p.half;
+            deep = min(deep, all(out < 0.0) ? -max(out.x, max(out.y, out.z)) : length(max(out, 0.0)));
+        }
+        return Matter(abs(at.depth - deep) < 1e-3 ? p.base : float3(1.0, 0.0, 1.0));
+    }
+};
+// `rim` down to a depth of `edge`, and `base` below it, with nothing done about the step between them.
+struct MatterRim : IMatter {
+    struct Params { float3 base, rim; float edge; };
+    static Matter at(Params p, InsidePoint at, uint seed) { return Matter(at.depth < p.edge ? p.rim : p.base); }
+};
 // Its colour is the surface's own, and so is its light.
 struct MatterLeft : IMatter {
     struct Params { float none; };
@@ -600,6 +627,199 @@ TEST_F(Materials, AMovingFrameIsBlurredAsItsOwn) {
   ASSERT_NO_FATAL_FAILURE(draw({.moves = true, .steps = 4, .frames = 2}, own));
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Same, .moves = true, .steps = 4, .frames = 2}, same));
   expect_alike(own, same);
+}
+
+TEST_F(Materials, AStripePaintedFromItsMovingOriginBlursAsOneInItsOwnSpace) {
+  // The same stripe in two channels of the very same samples. With the parameter held at opening, green stays sharp
+  // eight pixels to the left of the blurred red stripe. Holding it at the middle would fix the centre but not the profile.
+  const auto scene = built({.more = [](eval::test::Package& s, U, U) {
+    const U carrier = s.group(), plate = s.mesh(carrier);
+    s.resources.back() = eval::test::mesh_data({-6, -4, 0, 6, -4, 0, 0, 8, 0}, {0, 1, 2});
+    // At five metres from the eye, 0.75 m in the first of the two frames is about 16 pixels.
+    s.tween(carrier, P::Translation, s.t().root, constant({-0.375, 0, 2}), constant({1.125, 0, 2}));
+    const U shader = s.shader(At::PaintedSurface, "Stripe", R"(import palladion.shader;
+struct Stripe : IPaintedSurface {
+    struct Params { float origin; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static float stripe(float x) { return 1.0 - smoothstep(0.06, 0.12, abs(x)); }
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        float own = stripe(at.own.x);
+        return shown(float3(own, stripe(at.position.x - p.origin), own));
+    }
+};)");
+    s.pkg->composition->nodes[plate]->kind.AsSurface()->shader = shader;
+    const U origin = s.shader_value(shader, "origin", {0});
+    auto& reads = s.pkg->composition->reads;
+    auto& x = reads.emplace_back(std::make_unique<schema::ReadT>());
+    x->node = plate, x->channel = schema::ReadChannel::World, x->component = 12;
+    const auto zero = s.b.constant(0).id;
+    s.pkg->composition->nodes[origin]->properties.clear();
+    s.base(origin, P::ShaderElement, eval::test::expr({s.b.read(U(reads.size() - 1)).id, zero, zero, zero}));
+  }});
+  for (const Ask& ask : {Ask{}, Ask{.steps = 8}, Ask{.steps = 8, .two_views = true}}) {
+    SCOPED_TRACE(::testing::Message() << ask.steps << " steps, two views: " << ask.two_views);
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, ask, out));
+    ASSERT_EQ(out.size(), 1u);
+    const auto& picture = out.front();
+    const std::size_t each = picture.size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    U width = 0;
+    int most = 0;
+    for (U x = kWide / 2 - 20; x < kWide / 2 + 20; ++x) {
+      const auto* p = picture.data() + (kHigh / 2 * kWide + x) * each;
+      width += p[0] > 50;
+      most = std::max(most, std::abs(int(p[0]) - int(p[1])));
+    }
+    EXPECT_LE(most, 3) << "red (own) and green (from the origin) must agree across the whole streak";
+    EXPECT_GE(width, ask.steps == 1 ? 2u : 11u);
+    EXPECT_LE(width, ask.steps == 1 ? 6u : 23u);
+  }
+}
+
+TEST_F(Materials, PaintAloneCanChangeBetweenTheTwoViews) {
+  // The plate is red for the first half of the exposure and green for the second. Even behind a still
+  // blue veil the changing paint counts, not just the nearest layer's motion.
+  for (const bool glass : {false, true}) {
+    SCOPED_TRACE(glass);
+    const auto scene = built({.more = [=](eval::test::Package& s, U, U) {
+      const auto plate = [&](double z, const std::string& type) {
+        const U n = s.mesh(0);
+        s.resources.back() = eval::test::mesh_data({-9, -6, z, 9, -6, z, 0, 12, z}, {0, 1, 2});
+        const U shader = s.shader(At::PaintedSurface, type, R"(import palladion.shader;
+struct Solid : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink); }
+};
+struct Glass : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) {
+        // On the left, only the green shows: there is no fragment there in the first view.
+        return shown(p.ink).withOpacity(at.own.x < -0.5 && p.ink.g == 0.0 ? 0.0 : 0.5);
+    }
+};)");
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+        return shader;
+      };
+      if (glass) {
+        s.shader_value(plate(1, "Solid"), "ink", {0, 0, 0});
+        s.shader_value(plate(3, "Glass"), "ink", {0, 0, 1});
+      }
+      const U ink = s.shader_value(plate(2, glass ? "Glass" : "Solid"), "ink", {0, 0, 0});
+      const auto zero = s.b.constant(0.), one = s.b.constant(1.);
+      const auto red = select(lt(s.b.time() * 60., s.b.constant(.5)), one, zero);
+      s.pkg->composition->nodes[ink]->properties.clear();
+      s.base(ink, P::ShaderElement, eval::test::expr({red.id, (one - red).id, zero.id, zero.id}));
+    }});
+    ASSERT_TRUE(scene);
+    ir::Diagnostics diagnostics;
+    const auto d = Describer(scene).describe(0, {.shutter = {8, 360}, .size = {kWide, kHigh}, .lit = true}, diagnostics);
+    ASSERT_TRUE(d) << eval::test::messages(diagnostics);
+    ASSERT_EQ(scene::scene3_steps(*d), 2u);
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw(scene, {.steps = 8, .two_views = true}, out));
+    ASSERT_EQ(out.size(), 1u);
+    const auto each = out[0].size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    const auto* c = out[0].data() + (kHigh / 2 * kWide + kWide / 2) * each;
+    // Linear-light red and green: 0.5 each, or 0.125 after two half-transparent layers.
+    EXPECT_NEAR(c[0], glass ? 99 : 188, 2);
+    EXPECT_NEAR(c[1], glass ? 99 : 188, 2);
+    EXPECT_NEAR(c[2], glass ? 188 : 0, 2);
+    if (glass) {
+      const auto* clear = c - 40 * each;
+      EXPECT_NEAR(clear[0], 0, 2);
+      EXPECT_NEAR(clear[1], 137, 2);
+      EXPECT_NEAR(clear[2], 0, 2);
+    }
+  }
+}
+
+TEST_F(Materials, ChangingPaintSharesItsTimeWithWhatItCoversAndWhatCoversIt) {
+  enum Case { Overlay, Enters, Between };
+  for (const Case which : {Overlay, Enters, Between}) {
+    SCOPED_TRACE(int(which));
+    const auto scene = built({.more = [=](eval::test::Package& s, U, U) {
+      const auto plate = [&](double z, double half) {
+        const U n = s.mesh(0);
+        s.resources.back() = eval::test::mesh_data({-half, -5, z, half, -5, z, half, 5, z, -half, 5, z}, {0, 1, 2, 0, 2, 3});
+        return n;
+      };
+      const auto zero = s.b.constant(0.), one = s.b.constant(1.);
+      const auto first = select(lt(s.b.time() * 60., s.b.constant(.5)), one, zero);
+      const auto drive = [&](U v, eval::E x, eval::E y) {
+        s.pkg->composition->nodes[v]->properties.clear();
+        s.base(v, P::ShaderElement, eval::test::expr({x.id, y.id, zero.id, zero.id}));
+      };
+      const U front = plate(3, which == Enters ? 1.2 : 8);
+      if (which == Overlay) {
+        // Exactly the red half is behind an opaque black overlay.
+        const U shader = s.shader(At::PaintedSurface, "Face", R"(import palladion.shader;
+struct Face : IPaintedSurface {
+    struct Params { float3 ink; };
+    static const uint reads = 0u;
+    static const uint lamps = 0u;
+    static Answer eval(Params p, MaterialPoint at, Arriving light) { return shown(p.ink); }
+};)");
+        s.pkg->composition->nodes[front]->kind.AsSurface()->shader = shader;
+        drive(s.shader_value(shader, "ink", {0, 0, 0}), first, one - first);
+        const U cover = s.path(0, eval::test::unit_square());
+        s.base(cover, P::StrokeOpacity, constant({0}));
+        s.base(cover, P::FillColor, constant({0, 0, 0}));
+        s.base(cover, P::FillOpacity, eval::test::expr({first.id}));
+        return;
+      }
+      const U back = plate(1, 8);
+      s.pkg->composition->nodes[back]->domain = schema::RadiometricDomain::DisplayReferred;
+      s.base(back, P::BaseColor, constant({0, 0, 0}));
+      const U glass = s.shader(At::PaintedSurface, "Flat", kLook);
+      s.pkg->composition->nodes[front]->kind.AsSurface()->shader = glass;
+      s.shader_value(glass, "ink", {0, double(which == Enters), 0});
+      const U share = s.shader_value(glass, "share", {0});
+      if (which == Enters) {
+        // The glass is clear and off screen in the first view, green at centre in the second.
+        drive(share, one - first, zero);
+        s.tween(front, P::Translation, s.t().root, constant({-9, 0, 0}), constant({15, 0, 0}));
+        return;
+      }
+      // A green card and blue line are behind the black glass, which lets 3/4 then 1/4 through.
+      drive(share, .75 - .5 * first, zero);
+      const U on = s.group(0, schema::Embedding::PlanarInWorld), card = s.path(on, eval::test::unit_square());
+      s.base(on, P::Translation, constant({-1.5, 0, 2}));
+      s.base(card, P::FillColor, constant({0, 1, 0}));
+      s.base(card, P::FillOpacity, constant({1}));
+      s.base(card, P::StrokeOpacity, constant({0}));
+      auto& rows = static_cast<eval::test::Rows&>(s);
+      const U t = rows.table(2);
+      rows.constants(t, "at", Kind::Place, 3, {.4f, 0, 2, 2.7f, 0, 2});
+      const U line = rows.lines(t, 0);
+      rows.of_lines(line).width_in = schema::LineWidth::Space;
+      s.base(line, P::StrokeWidth, constant({0.45}));
+      s.base(line, P::StrokeColor, constant({0, 0, 1}));
+      s.pkg->composition->nodes[line]->domain = schema::RadiometricDomain::DisplayReferred;
+    }});
+    ASSERT_TRUE(scene);
+    Pictures out;
+    ASSERT_NO_FATAL_FAILURE(draw_frames(*device, scene, {.width = kWide, .height = kHigh, .steps = 8, .overlay = "coverage2d", .two_views = true}, out));
+    ASSERT_EQ(out.size(), 1u);
+    const auto each = out[0].size() / (kWide * kHigh);
+    ASSERT_GE(each, 3u);
+    const auto* row = out[0].data() + kHigh / 2 * kWide * each;
+    if (which == Overlay) {
+      EXPECT_NEAR(row[80 * each], 0, 2);
+      EXPECT_NEAR(row[80 * each + 1], 188, 2);
+    } else if (which == Enters) {
+      EXPECT_GT(row[80 * each + 1], 70);
+    } else {
+      EXPECT_NEAR(row[48 * each + 1], 188, 3) << "card";
+      EXPECT_NEAR(row[112 * each + 2], 188, 3) << "line";
+    }
+  }
 }
 
 TEST_F(Materials, APictureIsTheSameDrawnInParts) {
@@ -847,21 +1067,31 @@ TEST_F(Materials, AnAnswerOfLightIsLight) {
 }
 
 // A block of a skin and a flesh over the hills, cut open by a plane that leans: by its own two colours, by a shader that has
-// them both, by one that gives the skin alone beside a stated inside, and by one that is told what was stated.
-enum class Has { Colours, Shader, Skin, Told };
-std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
+// them both, by one that gives the skin alone beside a stated inside, and by one that is told what was stated. And by an Inside: its
+// one colour beside a wrong CutColor, a shader's by place, and one that leaves the colour to what is stated;
+// and by one that is told how deep it lies, in the block and in a `hollow` one. Or by the one that the whole is Carved out of.
+enum class Has { Colours, Shader, Skin, Told, Inside, Matter, Left, Deep, Carved };
+struct Block {
+  bool hollow = false, glows = false;
+  bool missed = false;  // the plane passes above it
+  bool tinted = false;  // by its corners, and nothing says what colour it has inside
+  double rim = -1;  // of one that is told its depth: how deep another colour goes, with a hard edge
+};
+std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const Block& ask = {}) {
+  const auto [hollow, glows, missed, tinted, rim] = ask;
   return [=](eval::test::Package& s, U, U) {
-    constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1;
-    const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, 1.25};
+    constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1, kHollow = 0.6;
+    const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, missed ? 9 : 1.25};
     schema::MeshDataT m;
-    for (int side = 0; side < 6; ++side)
+    for (int side = 0; side < (hollow ? 12 : 6); ++side)
       for (int k = 0; k < 4; ++k) {
         double p[3];
-        const double half[3] = {1, 0.7, 0.5};
-        const int a = side / 2, b = (a + 1) % 3, c = (a + 2) % 3;
-        const double out = side % 2 ? 1 : -1;
-        p[a] = out * half[a], p[b] = (k == 1 || k == 2 ? 1 : -1) * out * half[b], p[c] = (k >= 2 ? 1 : -1) * half[c];
+        const double part = side < 6 ? 1 : kHollow, half[3] = {1 * part, 0.7 * part, 0.5 * part};
+        const int a = side / 2 % 3, b = (a + 1) % 3, c = (a + 2) % 3;
+        const double out = side % 2 ? 1 : -1;  // the hollow's look inwards
+        p[a] = out * half[a], p[b] = (k == 1 || k == 2 ? 1 : -1) * (side < 6 ? out : -out) * half[b], p[c] = (k >= 2 ? 1 : -1) * half[c];
         for (const double x : p) m.positions.push_back(float(x));
+        if (tinted) m.colors.insert(m.colors.end(), {0.2f + 0.2f * float(k), 0.5f, 0.9f});
         m.uvs.push_back(0.3f), m.uvs.push_back(0.7f), m.uvs2.push_back(0.2f), m.uvs2.push_back(0.4f);
         if (k == 3)
           for (const U i : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(U(4 * side) + i);
@@ -882,8 +1112,44 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
     s.pkg->composition->nodes[n]->cut_by = {cutter};
     Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
     of.body = true;
-    if (has != Has::Shader) s.base(n, P::CutColor, constant(flesh));
-    if (has == Has::Colours) {
+    const bool wrong = has == Has::Inside || has == Has::Matter || has == Has::Deep;
+    if (!tinted && has != Has::Shader) s.base(n, P::CutColor, constant(wrong ? std::vector<double>{0, 1, 0} : flesh));
+    if (has >= Has::Inside || glows) {
+      schema::NodeKindUnion i;
+      i.Set(schema::InsideT{});
+      const U inside = s.add(std::move(i), 0, "Inside");
+      s.pkg->composition->nodes[n]->kind.AsSurface()->inside = inside;
+      if (glows) s.shader_value(inside, "light", {30, 90, 10});
+      if (has == Has::Inside) {
+        s.shader_value(inside, "color", flesh);
+      } else if (has == Has::Carved) {
+        const U shader = s.shader(At::Matter, "MatterLeft", kLook);
+        s.shader_value(shader, "none", {0});
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+      } else if (has > Has::Inside) {
+        const U shader = s.shader(At::Matter, has == Has::Matter ? "MatterInside" : has == Has::Deep ? rim < 0 ? "MatterDeep" : "MatterRim" : "MatterLeft", kLook);
+        s.pkg->composition->nodes[inside]->kind.AsInside()->shader = shader;
+        if (has == Has::Left) {
+          s.shader_value(shader, "none", {0});
+        } else {
+          Surface& body = *s.pkg->composition->nodes[n]->kind.AsSurface();
+          body.at_rest = {2, 0, 0, 0, 3, 0, 0, 0, 0.25, 1, 0, 0};
+          s.base(n, P::RestSize, constant({1, 1, 2}));  // so that x, y, z are 2x + 1, 3y, z / 2
+          if (has == Has::Deep) {
+            s.shader_value(shader, "base", flesh);
+            if (rim >= 0) s.shader_value(shader, "rim", {root10(100), root10(900), root10(800)}), s.shader_value(shader, "edge", {rim});
+            else s.shader_value(shader, "middle", {1, 0, 0}), s.shader_value(shader, "half", {2, 2.1, .25}), s.shader_value(shader, "hollow", {hollow ? kHollow : 0});
+            s.base(n, P::BaseColor, constant(skin)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kRough}));
+            return;
+          }
+          const double across = std::sin(kLean), up = std::cos(kLean);
+          s.shader_value(shader, "base", flesh), s.shader_value(shader, "low", {-1.01, -2.11, -.251}), s.shader_value(shader, "high", {3.01, 2.11, .251});
+          s.shader_value(shader, "on", {1, 0, (on[2] - at[2]) / kSize / 2}), s.shader_value(shader, "wide", {2 * 6.5 / kHigh / kSize});
+          s.shader_value(shader, "out", moves ? std::vector<double>{0, 0, 0} : std::vector<double>{-std::sin(kAngle) * across / 2, -std::cos(kAngle) * across / 3, up * 2});
+        }
+      }
+    }
+    if (has == Has::Colours || has >= Has::Inside) {
       s.base(n, P::BaseColor, constant(skin)), s.base(n, P::Metalness, constant({0})), s.base(n, P::Roughness, constant({kRough}));
       return;
     }
@@ -904,21 +1170,63 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves) {
 TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
   for (const bool moves : {false, true}) {
     const Ask as{.steps = moves ? 4u : 1u, .frames = moves ? 2u : 1u};
-    const auto drawn = [&](Has has, Pictures& out) {
+    const auto drawn = [&](Has has, Pictures& out, const Block& how = {}) {
       Ask ask = as;
-      ask.more = block(has, moves);
+      ask.more = block(has, moves, how);
       draw(ask, out);
     };
     Pictures none, own;
     ASSERT_NO_FATAL_FAILURE(draw(as, none));
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, own));
     EXPECT_GT(apart(none.at(0), own.at(0)).second, 1000u);
-    for (const Has has : {Has::Shader, Has::Skin, Has::Told}) {
+    for (const Has has : {Has::Shader, Has::Skin, Has::Told, Has::Inside, Has::Matter, Has::Left, Has::Deep}) {
       SCOPED_TRACE(testing::Message() << int(has) << (moves ? ", moving" : ""));
       Pictures out;
       ASSERT_NO_FATAL_FAILURE(drawn(has, out));
       expect_alike(own, out);
     }
+    Pictures plain, deep;
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, plain, {.hollow = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, deep, {.hollow = true}));
+    {
+      SCOPED_TRACE("hollow");
+      expect_alike(plain, deep);
+    }
+    // An edge by the depth has no steps: a pixel on it is asked at places of its own, each as deep as it lies.
+    if (!moves) {
+      Pictures hard, rim, core;
+      ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, hard, {.rim = 0.1}));
+      ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, rim, {.rim = 100}));
+      ASSERT_NO_FATAL_FAILURE(drawn(Has::Deep, core, {.rim = 0}));
+      const std::size_t each = hard.at(0).size() / (kWide * kHigh);
+      std::size_t mixed = 0, outside = 0;
+      for (std::size_t k = 0; k < hard[0].size(); k += each) {  // by its red, which the two have far apart
+        const int is = hard[0][k], a = rim.at(0).at(k), b = core.at(0).at(k);
+        mixed += std::min(std::abs(is - a), std::abs(is - b)) > 12 && std::abs(a - b) > 40, outside += is < std::min(a, b) - 12 || is > std::max(a, b) + 12;
+      }
+      std::printf("[edges] a rim inside: %zu pixels between its two colours\n", mixed);
+      EXPECT_GT(mixed, 60u);
+      EXPECT_EQ(outside, 0u);
+    }
+    // And what glows inside does beside a skin's shader that knows nothing of it, and beside a skin of the same stuff.
+    Pictures inside, told, carved;
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Inside, inside, {.glows = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Told, told, {.glows = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Carved, carved, {.glows = true}));
+    EXPECT_GT(apart(own.at(0), inside.at(0)).second, 1000u);
+    expect_alike(inside, told);
+    expect_alike(inside, carved);
+    // A colour that nobody states is the mean of the skin's.
+    Pictures tinted, left;
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, tinted, {.tinted = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, left, {.tinted = true}));
+    EXPECT_GT(apart(own.at(0), tinted.at(0)).second, 1000u);
+    expect_alike(tinted, left);
+    // Where the Cutter takes nothing, no shader is worn, and the frame is lit as ever.
+    Pictures whole, missed;
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Colours, whole, {.missed = true}));
+    ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, missed, {.missed = true}));
+    expect_alike(whole, missed);
   }
 }
 

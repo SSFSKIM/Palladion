@@ -105,9 +105,13 @@
 #     the table stands, as a Copies' are.
 # 80: numbers on a grid that a shader makes as a frame needs them: ColumnSource.Made, Column.maker, least and
 #     greatest.
-# 81 (the number is given at the merge): what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
-#     that Params doesn't declare.
-# 82 (the number is given at the merge): a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and
-#     formula_key, BakedShader.formula_key.
-version = 82
-fingerprint = "188fd841c372565bd3eb436a53f8ef8b722bacae90a57543476ff6b4563bc62d"
+# 81: groups, blends and every paint on a card (InWorldCard.groups in the snapshot).
+# 82: what a body is made of, by a shader: ShaderPoint.Matter, and the fields of a BakedShader
+#     that Params doesn't declare. And what a body names as its inside: Inside, Surface.inside, Surface.at_rest and RestSize,
+#     and InsideShare with its image, SurfaceMapKind.Inside.
+# 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
+#     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
+# 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
+# 86: a field of a shader's Params that is a formula: ShaderFormula, Shader.formulas and formula_key, BakedShader.formula_key.
+version = 86
+fingerprint = "aacc14b3ae7b2b3d166da434799799a3efb6b9c17d45e32bcec0555ab0d60dc7"

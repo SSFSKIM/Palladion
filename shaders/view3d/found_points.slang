@@ -20,6 +20,7 @@ public struct FoundPoint {
     public MaterialPoint at;  // as readMaterialPoint has it before `completed`
     public uint target;       // materialTarget, or kOfRest and a place
     public uint look;
+    public float3 light;      // of a cut face, that its body is said to send inside: on top of a surface's own, and in place of what a Matter leaves unsaid
 };
 FoundPoint found(Shaded* v, MaterialView* view, uint* draws, Surface on, int2 p, uint target, uint reads, uint moved) {
     FoundPoint o;
@@ -31,7 +32,9 @@ FoundPoint found(Shaded* v, MaterialView* view, uint* draws, Surface on, int2 p,
     const float2 at = float2(p) + on.place;
     const float3 aside = view->across * at.x + view->down * at.y;
     const float3 position = view->origin + view->ahead * on.depth + aside * (view->perspective != 0.0 ? on.depth : 1.0);
-    o.at = heldPoint(pointOf(v, chunk, (ImageHead*)(draws + view->heads) + look, on, position, p, reads, moved), reads, view->none);
+    ImageHead* of = (ImageHead*)(draws + view->heads) + look;
+    o.light = of->bits != 0u ? words3((uint*)of + of->bits + 12) : 0.0;
+    o.at = heldPoint(pointOf(v, chunk, of, on, position, p, reads, moved), reads, view->none);
     return o;
 }
 // The point at a materialPlace. `shaded`: the frame's Shaded; `draws`: for each draw 1 + its look; `rest`, `k`, `s` and `more`: the

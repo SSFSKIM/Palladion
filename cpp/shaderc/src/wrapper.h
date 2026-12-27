@@ -35,14 +35,14 @@ enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, k
 /// samplers and the grids, the picture's handle and those of its textures. The one that is examined is asked for one ray, which
 /// it is pushed (RayWord).
 ///
-/// What a body is made of has no kernel of its own: it is a function that several of the engine's are compiled with (kAskers), whose
-/// values and handles are in memory. The one that is examined asks it at one place, which it is pushed (InsideWord).
-///
 /// A shape's paint too runs in one of two kernels. The one that is shipped writes a picture, the one that is examined paints one
 /// point, which it is pushed (PaintWord). A picture is 16 bits a number, four to a pixel, row after row in memory, and the 128
 /// bytes pushed are: a float4 of how a place goes with x and with y, one of where the place and its share of the box are at
 /// the first pixel, one of how that share goes with x and y; the picture's width, how many rows and from which, the seed;
 /// the address of the values, with the handles of the samplers and the grids; those of its textures; the picture's address.
+///
+/// What a body is made of has no kernel of its own: it is a function that several of the engine's are compiled with (kAskers), whose
+/// values and handles are in memory. The one that is examined asks it at one place, which it is pushed (InsideWord).
 ///
 /// A field that is numbers on a grid is given in words, which follow those of the numbers (scene::field_words), and four
 /// textures, whose handles stand with the samplers': the package holds them, so a frame knows them before it is recorded.
@@ -68,8 +68,6 @@ constexpr std::uint32_t kUsesFrom = 16;
 /// And past room for more of those: set where the code can give an opacity.
 constexpr std::uint32_t kStatesPlace = 1u << 23;  // where it states where its light is asked (material_points.slang)
 constexpr std::uint32_t kLetsThrough = 1u << 24;
-/// Set where the code looks at the surface's own colour (eval::kUsesBase).
-constexpr std::uint32_t kUsesBase = 1u << 25;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 /// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
 /// always 1, which only code that can give an opacity looks at.
@@ -82,15 +80,16 @@ enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords =
 /// What a Matter is told: a place, how wide what is asked for is, the time, the depth; then what holds for the whole body where the type
 /// doesn't say it, its way, its light and its colour; and one word that is always 1, which only code that can say a way looks at.
 enum InsideWord : std::uint32_t { kInPlace = 0, kInWidth = 3, kInSeconds, kInDepth, kInWay, kInLight = 9, kInColor = 12, kInOne = 15, kInsideWords };
-/// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can say a way, and it can leave its colour unsaid.
-constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
+/// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can leave its colour unsaid (and of a surface's: it looks at the
+/// surface's own), it can say a way, and it draws by where a point lies.
+constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
 /// What of it the kernels that are shipped are given with the values of Params, as fields after them, each only where the type looks at it.
 /// No field of Params has a dot. The colour comes with the look of the surface that asks.
 constexpr struct {
   const char* name;
   std::uint32_t size, word;
 } kInsideFields[] = {{"at.seconds", 1, kInSeconds}, {"inside.way", 3, kInWay}, {"inside.light", 3, kInLight}};
-/// And of one that looks at its place or its width, how the surface that asks lies in the body at rest: three rows of a matrix (eval::WayToRest).
+/// And of one that looks at its place or its width, how the surface that asks lies in the body at rest: three rows of a matrix (eval::RestPlace).
 constexpr const char* kRestField = "inside.rest";
 inline bool engines(const wire::FieldT& f) {
   bool of = f.name == kRestField;

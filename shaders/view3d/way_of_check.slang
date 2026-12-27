@@ -1,9 +1,9 @@
 // Fixture only (view3d/tests/way_of_gpu_test.cpp): shape.slang's own vertices drawn, what each fragment has of them listed, and
-// beside each fragment what way_of.slang says of its triangle and pixel.
+// beside each fragment what way_of.slang says of its triangle at the same place.
 #include "shape.slang"
 #include "way_of.slang"
 struct Fragment {
-    float4 pos, from, to;  // as shape.slang's fragments get them
+    float4 here, from, to;  // as shape.slang's fragments get them, at a place of the pixel that the triangle covers
     uint2 pixel;
     uint triangle, covered;
 };
@@ -30,7 +30,7 @@ void fsCheck(Drawn i, uint covered : SV_Coverage) {
     InterlockedAdd(*list.count, 1u, at);
     if (at >= list.room) return;
     Fragment f;
-    f.pos = i.corner.pos, f.from = i.corner.from, f.to = i.corner.to;
+    f.here = i.corner.here, f.from = i.corner.from, f.to = i.corner.to;
     f.pixel = uint2(i.corner.pos.xy), f.triangle = i.triangle, f.covered = covered;
     list.fragments[at] = f;
 }
@@ -49,5 +49,5 @@ struct WaysPush {
 void csWays(uint3 t : SV_DispatchThreadID) {
     if (t.x >= min(gWays.count[0], gWays.room)) return;
     const Fragment f = gWays.fragments[t.x];
-    gWays.ways[t.x] = wayOf(gWays.shape, f.triangle, float2(f.pixel) + 0.5, gWays.size);
+    gWays.ways[t.x] = wayOf(gWays.shape, f.triangle, f.here.xy / f.here.z, gWays.size);
 }
