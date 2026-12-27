@@ -12,7 +12,7 @@ for n in names:
     f = Path(__file__).resolve().parent / "made" / n
     if "--form" in sys.argv:
         words = json.loads((f / "words.json").read_text())
-        t, d = Thing(f.parent.parent / "glb" / f"{n}.glb", 40 if "fur" in words.get("coat", "") else 0, words.get("gloss"), words.get("kind") != "animal"), np.load(f / "thing.npz")
+        t, d = Thing(f.parent.parent / "glb" / f"{n}.glb", 40 if "fur" in words.get("coat", "") else 0, words.get("gloss"), words.get("kind") != "animal", "form" in words), np.load(f / "thing.npz")
         print(n, f"{len(d['faces'])} triangles before, {len(t.faces)} now", flush=True)
         np.savez(f / "thing.npz", points=t.points, faces=t.faces, normals=t.normals, uv=t.uv)
     bare(f, None, 2048)

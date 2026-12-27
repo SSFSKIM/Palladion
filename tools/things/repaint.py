@@ -101,14 +101,14 @@ def texture_of(g, body, what="baseColorTexture"):
 class Thing:
     """The generated mesh with its picture, in our space, its corners apart where the picture is torn. `uv` runs downwards, as glTF has it."""
 
-    def __init__(self, path, smooth=0, gloss=None, seal=False):
+    def __init__(self, path, smooth=0, gloss=None, seal=False, known=False):
         P, F, g, body = read(path)
         a = g["accessors"][g["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]]
         v = g["bufferViews"][a["bufferView"]]
         uv = np.frombuffer(body, np.float32, a["count"] * 2, v.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, 2).astype(float)
         P = np.stack([P[:, 0], -P[:, 2], P[:, 1]], 1)
         F = one_piece(P, F)
-        if seal:
+        if seal and not known:
             P, F, uv = sealed(P, F, uv)
         Q = P[np.unique(F)]
         P = (P - [(Q[:, 0].max() + Q[:, 0].min()) / 2, (Q[:, 1].max() + Q[:, 1].min()) / 2, Q[:, 2].min()]) / np.ptp(Q[:, 2])
@@ -116,7 +116,7 @@ class Thing:
         back = back.reshape(-1)
         whole = back[F]
         whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
-        one = smoothed(P[first], whole, smooth) if smooth else calmed(P[first], whole, 0 if gloss == "polished" else 2.5)
+        one = P[first] if known else smoothed(P[first], whole, smooth) if smooth else calmed(P[first], whole, 0 if gloss == "polished" else 2.5)
         self.points, self.faces, self.uv, self.normals = one[back], F, uv, normals_of(one, whole)[back]
         self.texture, self.gloss, self.relief = (texture_of(g, body, w) for w in ("baseColorTexture", "metallicRoughnessTexture", "normalTexture"))
 

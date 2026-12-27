@@ -21,3 +21,11 @@ kind = "animal"
 gloss = "satin"
 mesh = "bought/gecko.glb"
 picture = "bought/gecko.png"
+pupil = "slit"
+
+# The same words on a cube that is built: the open generator's had two opposite faces 21 degrees out of parallel.
+[pyrite-built]
+is = "a single brassy pyrite cube that lies on one flat face, its brassy yellow surface striated in fine parallel lines and catching a warm highlight along one edge"
+gloss = "polished"
+metal = true
+form = "box 1 1 1 .04"

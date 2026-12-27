@@ -8,6 +8,8 @@
     coat = "fur"                                    or "whiskered fur", "scales"; without it the skin is bare
     kind = "animal"                                 or "thing"
     gloss = "waxy"                                  or "polished", "wet", "satin"; without it dull
+    form = "box 1 1 1 .05"                          a body that everybody knows is built, not guessed: width, depth, height, how round its edges are
+    pupil = "slit"                                  a cat's, a gecko's; without it round
     metal = true                                    it shines by what it mirrors: give the scene something bright beside it
     parts = ["the red fruit", "the green leaves"]   what of it shines or lets light through in its own way, two at most
     seed = 1                                        another one of the same words
@@ -46,6 +48,9 @@ def shaped(comfy, name, words, again):
     first, glb = ROOT / f"tmp/th/{name}.png", HERE / "glb" / f"{name}.glb"
     first.parent.mkdir(parents=True, exist_ok=True), glb.parent.mkdir(exist_ok=True)
     seed = words.get("seed", 1)
+    if "form" in words and (again or not glb.exists()):
+        from glbs import exact
+        exact(glb, words["form"])
     if "mesh" in words:
         first.exists() or shutil.copy(HERE / words["picture"], first), glb.exists() or shutil.copy(HERE / words["mesh"], glb)
         return
@@ -85,7 +90,7 @@ def main():
             folder.mkdir(parents=True, exist_ok=True)
             shutil.copy(C.ROOT / f"tmp/th/{n}.png", C.ROOT / "in" / f"{n}-first.png")
             fur = "fur" in w.get("coat", "")
-            p = Painter(card, n, w["is"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0, w.get("gloss"), w["kind"] != "animal"), folder, SIZE, 1024, 4.0 if fur else 1.0, w.get("metal", False))
+            p = Painter(card, n, w["is"], Thing(HERE / "glb" / f"{n}.glb", 40 if fur else 0, w.get("gloss"), w["kind"] != "animal", "form" in w), folder, SIZE, 1024, 4.0 if fur else 1.0, w.get("metal", False))
             if own(n):
                 p.kept()
             elif painted(n):

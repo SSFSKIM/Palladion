@@ -24,6 +24,43 @@ def read(path):
     return array(p["attributes"]["POSITION"]).astype(float), array(p["indices"]).reshape(-1, 3).astype(int), g, body
 
 
+def exact(path, form, colour=(150, 125, 60), cells=120):
+    """Writes the mesh of a body that a viewer knows by heart, which no maker guesses right: `form` "box 1 1 1 .05", its width, depth and height, and how round its edges are."""
+    import io
+
+    from PIL import Image
+    kind, *size = form.split()
+    if kind != "box":
+        raise SystemExit(f"{form}: only a box so far; for any other write the .glb yourself and give it as mesh = ")
+    *half, r = (float(v) for v in size)
+    half = np.array(half)[[0, 2, 1]] / 2  # y is up in the file
+    s = np.linspace(-1, 1, cells + 1)
+    u, v = (x.ravel() for x in np.meshgrid(s, s))
+    i = (np.arange(cells)[:, None] * (cells + 1) + np.arange(cells)).ravel()
+    quad = np.concatenate([np.stack([i, i + 1, i + cells + 2], 1), np.stack([i, i + cells + 2, i + cells + 1], 1)])
+    P, F, uv = [], [], []
+    for k, (a, b, c) in enumerate(((0, 1, 2), (0, 1, 2), (1, 2, 0), (1, 2, 0), (2, 0, 1), (2, 0, 1))):  # over a and b, out along c
+        q, way = np.zeros((len(u), 3)), 1 - 2 * (k % 2)
+        q[:, a], q[:, b], q[:, c] = u * way * half[a], v * half[b], way * half[c]
+        inner = np.clip(q, r - half, half - r)
+        P.append(inner + r * (q - inner) / np.linalg.norm(q - inner, axis=1, keepdims=True))
+        F.append(quad + k * len(u)), uv.append(np.stack([(k % 3 + .03 + .94 * (u + 1) / 2) / 3, (k // 3 + .03 + .94 * (1 - v) / 2) / 2], 1))
+    P, F, uv, png = np.concatenate(P).astype("<f4"), np.concatenate(F).astype("<u4"), np.concatenate(uv).astype("<f4"), io.BytesIO()
+    Image.new("RGB", (64, 64), tuple(colour)).save(png, "PNG")
+    parts = [P.tobytes(), F.tobytes(), uv.tobytes(), png.getvalue()]
+    parts = [p + b"\0" * (-len(p) % 4) for p in parts]
+    at = np.cumsum([0] + [len(p) for p in parts])
+    g = dict(asset=dict(version="2.0"), buffers=[dict(byteLength=int(at[-1]))], bufferViews=[dict(buffer=0, byteOffset=int(o), byteLength=len(p)) for o, p in zip(at, parts)],
+             accessors=[dict(bufferView=0, componentType=5126, count=len(P), type="VEC3", min=P.min(0).tolist(), max=P.max(0).tolist()), dict(bufferView=1, componentType=5125, count=F.size, type="SCALAR"),
+                        dict(bufferView=2, componentType=5126, count=len(uv), type="VEC2")],
+             images=[dict(bufferView=3, mimeType="image/png")], textures=[dict(source=0)], materials=[dict(pbrMetallicRoughness=dict(baseColorTexture=dict(index=0)))],
+             meshes=[dict(primitives=[dict(attributes=dict(POSITION=0, TEXCOORD_0=2), indices=1, material=0)])], nodes=[dict(mesh=0)], scenes=[dict(nodes=[0])], scene=0)
+    head = json.dumps(g).encode()
+    head += b" " * (-len(head) % 4)
+    body = b"".join(parts)
+    Path(path).write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(head) + len(body)) + struct.pack("<I4s", len(head), b"JSON") + head + struct.pack("<I4s", len(body), b"BIN\0") + body)
+
+
 def normals_of(P, F):
     n = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
     n = np.stack([np.bincount(F.ravel(), np.repeat(n[:, c], 3), len(P)) for c in range(3)], 1)

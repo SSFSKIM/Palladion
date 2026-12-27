@@ -36,10 +36,31 @@ window = lamp((-1.9, -.9, 1.3), (float(E("WINDOW", "1")) * s, 1.3 * s * float(E(
 edge = lamp((1.5, 1.9, 1.0), (.5 * s, .9 * s), "#ffd9ad", float(E("EDGE", "5")))
 room = lamp((1.6, -2.4, .7), (3 * s, 2 * s), "#ffe9d2", float(E("ROOMLIGHT", ".9")), 0.0)
 LAMPS = [window, edge, room]
+# How much of the room's light each place of the ground sees past the thing: its shadows from 96 places of the sky, laid over one another.
+d_ = np.load(f"made/{N}/thing.npz")
+at_ = d_["points"][np.unique(d_["faces"])] - [0, 0, d_["points"][np.unique(d_["faces"])][:, 2].min()]
+if not json.loads(open(f"made/{N}/words.json").read()).get("kind") == "animal":
+    from glbs import rests
+    at_ = at_ @ rests(at_).T
+    at_ = at_ - [0, 0, at_[:, 2].min()]
+turn_ = float(E("TURN", "0")) * D
+at_ = at_ @ np.array([[np.cos(turn_), np.sin(turn_), 0], [-np.sin(turn_), np.cos(turn_), 0], [0, 0, 1]])
+reach, many = float(np.abs(at_[:, :2]).max()), 384
+shade = np.zeros((many, many))
+if not E("EMPTY"):
+    from scipy.ndimage import gaussian_filter, maximum_filter
+    for k in range(96):
+        up, turn = np.sqrt((k + .5) / 96), 2.399963 * k  # as much light from each: more places high up
+        q = at_[:, :2] - at_[:, 2:] * np.sqrt(1 - up * up) / up * np.array([np.cos(turn), np.sin(turn)])
+        i, j = ((q / (5 * reach) + .5) * many).astype(int).T
+        on, there = (i >= 0) & (i < many) & (j >= 0) & (j < many), np.zeros((many, many), np.float32)
+        there[many - 1 - j[on], i[on]] = 1
+        shade += gaussian_filter(maximum_filter(there, 3), .8)
+shade = np.repeat((255 * (1 - shade / 96).clip(0, 1) ** 1.3)[..., None], 3, 2).astype(np.uint8)
 # There is no lens for solids yet: the cloth goes out of focus by its own shader. The camera looks down by more than half its lens's angle, so the cloth fills the picture and no edge shows.
 back = (float(E("SIDE", "20")) + float(E("ORBIT", "14")) / 2 * bool(E("SECONDS"))) * D
 cloth = P.ShaderMaterial("made.slang", "Ground", blots="made/wood.png", colour=tuple(float(v) for v in E("CLOTH", ".30,.27,.24").split(",")), way=(np.cos(back), np.sin(back)),
-                         room=tuple(float(v) for v in E("ROOM", ".16,.17,.2").split(",")), focus=far, tall=.5 / np.tan(fov / 2), soft=float(E("SOFT", ".45")), lamps=LAMPS)
+                         room=tuple(float(v) for v in E("ROOM", ".16,.17,.2").split(",")), focus=far, tall=.5 / np.tan(fov / 2), soft=float(E("SOFT", ".5")), keeps=reach, across=5 * reach, open=P.ImagePaint(shade), grain=.0045 * wide, lamps=LAMPS)
 table = P.Box(80 * s, 80 * s, .1, material=cloth).move_to((0, 0, -.05 + lie * H)).rotate(back, axis=P.OUT, about_point=P.ORIGIN)
 # What shines shows what stands round it: a softly lit dome, brighter towards the window, of which the picture sees nothing. It throws shadows, for what throws none is not mirrored either.
 v, u = np.mgrid[0:128, 0:256] / [[[128]], [[256]]]
