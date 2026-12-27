@@ -10,6 +10,12 @@ DATA = Path(os.environ.get("FINE_DATA", Path.home() / "fine-things/data"))
 TO2020 = np.array([[.627404, .329283, .043313], [.069097, .919540, .011362], [.016391, .088013, .895595]])
 
 
+def shown(c):
+    """light over Rec. 2020's primaries as an sRGB colour, 0 to 1"""
+    c = np.clip(np.asarray(c, float) @ np.linalg.inv(TO2020).T, 0, 1)
+    return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
+
+
 def linear(c):
     c = np.asarray(c, float)
     return np.where(c <= .04045, c / 12.92, ((np.maximum(c, 0) + .055) / 1.055) ** 2.4)
@@ -45,7 +51,7 @@ def rect(at, to, size, colour, lux, casts=True):
     # `across`: x cross y shines towards +that way
     if np.dot(np.cross(x, y), to - at) < 0:
         y = -y
-    return dict(kind=2, at=at, x=x, y=y, light=c / (c @ [.2627, .6780, .0593]) * lux / e, casts=casts, size=0)
+    return dict(kind=2, at=at, x=x, y=y, light=c / (c @ [.2627, .6780, .0593]) * lux / e, casts=casts, size=0, said=(at, to, tuple(size), colour, lux))
 
 
 def sun(to, colour, lux, angle=.0093):

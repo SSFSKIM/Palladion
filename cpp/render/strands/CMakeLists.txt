@@ -1,7 +1,7 @@
 # cpp/render/strands/ — hair, fur, grass and fibres: a body of strands, its light and its picture (C12; package.fbs Lines.strand).
 pld_library(pld_strands SOURCES src/body.cpp DEPS pld_strands_shaders pld_rows PUBLIC_DEPS pld_scene pld_graph pld_gpu pld_render_context)
 # Lit, picked and laid for a frame, beside the lines of a 3D view.
-pld_library(pld_strands_frame SOURCES src/frame.cpp src/tiles.cpp PUBLIC_DEPS pld_strands pld_view3d DEPS pld_strands_shaders pld_rows pld_light pld_render_rays)
+pld_library(pld_strands_frame SOURCES src/frame.cpp src/tiles.cpp src/shade.cpp PUBLIC_DEPS pld_strands pld_view3d DEPS pld_strands_shaders pld_rows pld_light pld_render_rays)
 
 # A body's product against its strands on the processor.
 set(_made pld_strands pld_rows pld_ir_build pld_eval_testing pld_motion_composite pld_loop_residency pld_gpu_testkit)

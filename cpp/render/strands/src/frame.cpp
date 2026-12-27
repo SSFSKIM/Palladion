@@ -17,6 +17,7 @@
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/shaders/pld_strands_shaders.h"
+#include "bodies.h"
 
 namespace palladion::render::strands {
 namespace {
@@ -256,14 +257,7 @@ void record(RecordContext& c) {
   if (row.bytes.empty()) return;  // the recording is refused
   const auto address = [&](SlotRef s) { return c.names(s) ? c.address(*e, s) : 0; };
   const auto handle = [&](SlotRef s) { return c.names(s) ? c.handle(*e, s) : 0; };
-  for (U k = 0; k < bodies; ++k) {
-    abi::StrandsBody b = all.bodies[k].body;
-    const auto of = [&](U component) { return SlotRef::input(Bodies, std::int32_t(k), component); };
-    b.head = address(of(BodyHeadOf)), b.list = address(of(BodyList)), b.near = address(of(BodyNear)), b.answers = address(of(BodyAnswers)), b.look = address(of(BodyLook)), b.cells = handle(of(BodyCells));
-    b.places = address(SlotRef::input(Rows, std::int32_t(all.bodies[k].places)));
-    if (all.bodies[k].looks != UINT32_MAX) b.looks = address(SlotRef::input(Rows, std::int32_t(all.bodies[k].looks)));
-    std::memcpy(row.bytes.data() + k * sizeof b, &b, sizeof b);
-  }
+  put_bodies(c, *e, row, all, Bodies, Rows);
   const Address smooth = c.device.samplerHandle({}), head = address(SlotRef::own(Input)), work = address(SlotRef::own(Work)), lists = address(SlotRef::own(Lists)), drawn = address(out(StrandsDrawnOf));
   constexpr Address kGroupsAt = offsetof(abi::StrandsWork, groups);
   const auto each = [&](const auto& f) { for (U k = 0; k < bodies; ++k) f(k, all.bodies[k].body); };
@@ -367,7 +361,7 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
   if (lamps.size() > abi::kLamps) lamps.resize(abi::kLamps);
   std::ranges::sort(lamps, {}, &Asked::lamp);
   h.lamps = U(lamps.size());
-  for (std::size_t k = 0; k < lamps.size(); ++k) h.lamp[k] = lamps[k].record;
+  for (std::size_t k = 0; k < lamps.size(); ++k) h.lamp[k] = lamps[k].record, out->lamps.push_back(lamps[k].lamp);
   for (const Lines& l : s.lines) {
     if (!l.strand) continue;
     if (l.copied) refuse(l, "copies of strands are not drawn yet");
@@ -416,6 +410,14 @@ std::shared_ptr<const FrameStrands> FrameStrands::of(const scene::FrameDescripti
     put_sent(s, step, {in_scene[0][3], in_scene[1][3], in_scene[2][3]}, exposure, b);
     for (std::size_t k = 0; k < lamps.size(); ++k)
       if (l.lamps >> lamps[k].lamp & 1) b.lamps |= 1u << k;
+    for (U k = 0; k < steps; ++k) {
+      std::array<float, 12> of{};
+      if (const auto back = inverse(place(l, k)))
+        for (std::size_t x = 0; x < 12; ++x) of[x] = float((*back)[x / 4][x % 4]);
+      to.own.push_back(of);
+    }
+    for (U k = 0; k < lamps.size() && l.casts_shadows; ++k)
+      if (b.lamps >> k & 1 && s.lamps[lamps[k].lamp].casts_shadows) to.shade[k] = ++out->shades;
     b.volumes = out->volumes, b.first = out->strands, b.first_group = out->groups;
     out->volumes += 2 * U(std::popcount(b.lamps)) + 4, out->strands += b.strands, out->groups += over(b.strands, 64), out->points += l.rows;
     out->bodies.push_back(to);
@@ -461,6 +463,7 @@ void register_strands(Registry& r) {
     return p;
   };
   k.inputs = {port("rows"), port("bodies"), port("scene")};
+  k.inputs[Bodies].structure = Structure::PerPixel;  // for the picture among its parts
   const auto param = [](const char* name, ParamType type) {
     ParamDecl p;
     p.name = name, p.type = type;

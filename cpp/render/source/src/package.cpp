@@ -823,6 +823,29 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     roots.strands = [&](graph::GraphBuilder& b) {
       return strands::add_strands(b, *description, settings.output_width, settings.output_height, before_strands ? std::optional(rays::add_scene(b, *before_strands)) : std::nullopt);
     };
+    // And the shade that they throw, in the lamps' shares of every view. A second view looks up the first's shares as they were before that.
+    if (roots.lit && registry_->kind(strands::kStrandShares) && strands::throws_shade(*description)) {
+      struct Before {
+        std::vector<std::pair<graph::NodeRef, std::vector<graph::NodeRef>>> of;  // by the surfaces
+        std::optional<graph::NodeRef> shade;
+      };
+      roots.shares = [&, others = std::move(roots.shares), before = std::make_shared<Before>()](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
+                                                                                              const graph::TodayRoots::FirstView* first) {
+        std::vector<graph::NodeRef> shares;
+        if (others) {
+          std::optional<graph::TodayRoots::FirstView> was;
+          if (first) {
+            was = *first;
+            for (const auto& [node, plain] : before->of)
+              if (node == first->surfaces) was->shares = plain;
+          }
+          shares = others(b, surfaces, step, whole, opacity, was ? &*was : nullptr);
+        }
+        before->of.emplace_back(surfaces, shares);
+        if (!before->shade) before->shade = strands::add_shade(b, *description, settings.output_width, settings.output_height);
+        return strands::add_shares(b, *description, surfaces, shares, *before->shade, step);
+      };
+    }
   }
   const bool worn = description->scene3 && std::ranges::any_of(description->scene3->runs, [](const auto& p) { return p.run->shaded; });
   const bool painted = !scene::paint_calls(*description).empty();
@@ -842,7 +865,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       graph::TodayRoots::Placed out;
       out.how = view3d::PlacesStated;
       const auto& s = *description->scene3;
-      if (!roots.shares || !view3d::nodes_hold(s)) return out;  // no shadow, or as the pixel has it
+      if (casters.empty() || !view3d::nodes_hold(s)) return out;  // no shadow, or as the pixel has it
       const auto how = shadows::placed::how_of(*description, add_casters(b), step, whole);
       out.how |= view3d::PlacesInShadow | (how.moves ? view3d::PlacesMove : 0u) | (whole ? view3d::PlacesWhole : 0u);
       std::vector<graph::NodeRef> each;

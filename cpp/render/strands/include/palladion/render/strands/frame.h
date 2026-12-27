@@ -13,9 +13,11 @@
 // Known: what is translucent throws no shadow on strands; a lamp past the eighth, by how much light it gives, does not light them; what surfaces send on is the
 // mean about the place that a body's rows are counted from.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "palladion/eval/tables.h"
@@ -70,6 +72,13 @@ struct StrandsDrawn {
 };
 static_assert(sizeof(StrandsDrawn) == 48);
 inline constexpr std::uint32_t kPointBytes = 48, kPointOfBytes = 8;  // StrandPoint, PointOf
+inline constexpr std::uint32_t kShadeSide = 128, kShadeIn = 48, kShadeDeep = 56, kShadeRun = 8, kShadesDown = 18, kShadeBytes = 96;  // shade.h.slang's
+inline constexpr std::uint32_t kShadeWidth = kShadeSide * 8, kShadeHeight = kShadeSide * (kShadeDeep / 8);
+struct ShareBody {
+  float own[3][4];
+  std::uint32_t lamp[3], which[3], body, pad;
+};
+static_assert(sizeof(ShareBody) == 80);
 }  // namespace abi
 
 /// The strands of a frame in a picture of it, from the description alone. Its records have no address yet.
@@ -81,12 +90,16 @@ struct FrameStrands {
     abi::StrandsBody body{};
     std::uint32_t line = 0;               // of Scene3::lines
     std::uint32_t places = 0, looks = 0;  // of `works`; looks: UINT32_MAX for none
+    std::vector<std::array<float, 12>> own;  // the body's `own` at each step of the shutter
+    std::array<std::uint32_t, abi::kLamps> shade{};  // of each lamp 1 + the shade's part of its picture, or 0: it throws none of it
   };
   std::vector<Body> bodies;
   std::vector<std::shared_ptr<const eval::RowWork>> works;  // each once
   abi::StrandsHead head{};
   std::uint32_t strands = 0, groups = 0, volumes = 0;       // of all bodies; groups of 64 strands
   std::uint64_t points = 0;
+  std::vector<std::uint32_t> lamps;  // which of the frame's head.lamp are
+  std::uint32_t shades = 0;          // how many there are of all bodies and lamps
 };
 
 /// The frame as one that a shutter is looked up in two views of, which strands are laid over: where nothing in it moves, with its camera at two moments.
@@ -95,6 +108,23 @@ std::shared_ptr<const scene::FrameDescription> as_moving(std::shared_ptr<const s
 graph::NodeRef add_strands(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::optional<graph::NodeRef> scene);
 /// The kind, its form and what makes it, for Vulkan. After register_body.
 void register_strands(graph::Registry&);
+
+// ---- the shade that they throw ----
+/// What is left of each lamp's light at each depth behind each body (shaders/strands/shade.h.slang), where the lamp and the body cast shadows. Inputs: `bodies`, as
+/// engine.strands has them.
+/// picture  R16Float
+/// shades   StrandShade, of each body and each of kLamps
+inline constexpr char kStrandShade[] = "engine.strands.shade", kStrandShadeForm[] = "strands_shade.v1";
+enum StrandShadeComponent : std::uint32_t { StrandShadePicture, StrandShades };
+/// A view's engine.lamp_shares with that shade in them, in the same form. Inputs: the view's surfaces, the shares of the same lamps or none, where nothing else
+/// stands in their way, and engine.strands.shade.
+inline constexpr char kStrandShares[] = "engine.strands.shares";
+/// Whether some strands throw shade, in a frame whose lamps' shares are told by view3d::share_nodes.
+bool throws_shade(const scene::FrameDescription&);
+graph::NodeRef add_shade(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
+/// `shares`: of view3d::share_nodes, or empty; so are what this gives. `step`: the view's.
+std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces, std::span<const graph::NodeRef> shares, graph::NodeRef shade, std::uint32_t step);
+void register_strands_shade(graph::Registry&);  // after register_strands and view3d::register_lit_kind
 
 // ---- the picture ----
 /// Which pieces come into which tile of 8 px of the picture, the nearest first (shaders/strands/tiles.slang). Inputs: engine.strands and engine.solids.tiles.

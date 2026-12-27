@@ -119,7 +119,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   }
   const view3d::ShutterOptions shutter{.under = parts.under, .cards = cards};
   if (parts.two_views) register_two_views(r, shutter);
-  if (r.kind(strands::kStrands) && r.kind(view3d::kLineTiles)) strands::register_strands_tiles(r);
+  if (r.kind(strands::kStrands) && r.kind(view3d::kLineTiles)) strands::register_strands_tiles(r), strands::register_strands_shade(r);
   register_overlay(r, parts.overlay, parts.layers, cards);
   if (parts.outputs) {
     parts.outputs(r);
