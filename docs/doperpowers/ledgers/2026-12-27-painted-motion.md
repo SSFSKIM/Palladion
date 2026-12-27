@@ -64,3 +64,18 @@ To isolate the effect on the existing moving meshes, compare the same release so
 | Four moving plates with animated origins, direction, gloss and width, 960 × 540 | 7.112 | 7.088 | −0.018 | 2.387 |
 
 Three pairs for each scene were within 1.1%; the other three fluctuated on the same side across both scenes. The two scenes do not show a consistent regression. The spread rules out claiming either a speedup or equivalence. The constant-input control's 48 frames retained all their raw digests and both versions took a median 1.427 s from the warm command line on a separate, exclusive L4 run. These are not timings of the later tile changes.
+
+## 55th: share visibility across shading instants
+
+For N1 and incremental animation. At `71d101d522`, measure the case where only the paint moves: a still camera, a relief of 980,000 triangles and 60 rocks of 20,480 each, one shadowed sun and a five-octave noise material covering most of the picture. One version holds its number at opening, the other follows the shutter. GPU timestamps, exclusive NVIDIA L4, `PALLADION_GPU_SHARE_MEMORY=0`, 180°. Whole-frame medians after warmup in alternating order (five rounds of twelve frames at 1080p with sun; three rounds with additional light or at 4K). On-demand pipelines; finish registered once.
+
+| GPU ms | One | Eight plain | Film |
+|---|---:|---:|---:|
+| 1080p held | 8.88 | 9.04 | 9.01 |
+| 1080p changing | 8.91 | 48.50 | 15.01 |
+| 4K changing | 23.2 | 136.3 | 43.0 |
+| 1080p changing with light from all round | 22.6 | 96.6 | 35.3 |
+
+In the separate per-dispatch run, 1080p changing with sun, surfaces took 2.61 → 21.33 ms and shadows 1.59 → 13.45 ms from one to eight. Materials and lighting took 2.11 → 9.57. **About 30 ms of the 48.50 is repeated surface and shadow work** in this scene. This is an opportunity, not a measured saving. Share the visibility and shadow results when their inputs agree; keep all shaded instants. A number changing transparency, displaced light placement or what is reflected may invalidate more than colour. Compare pass costs and retained memory again after the change, including a still control and an actual moving occluder.
+
+Do not take the old picture as truth: at this pin eight columns that flash white one at a time showed only the first in the plain exposure, on the card and in software Vulkan. The extra surface, shadow and shading passes ran; the composite did not average them. The composite time is therefore an underestimate. The film's two views saw two flashes. Verify all eight equal contributions on the corrected plain path before using it as a control.
