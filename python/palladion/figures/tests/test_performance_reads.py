@@ -85,3 +85,95 @@ def test_copy_does_not_listen_to_the_original(pld_ir, tmp_path):  # noqa: F811
     s.play(P.Act(f, {.4: {"swing": .6}}), P.Act(other, {.4: {"swing": -.3}}))
     s.wait(.2)
     assert np.allclose(positions(values(s, tmp_path, pld_ir), "both")[-1], (.6, -.3, 0))
+
+
+@pytest.mark.parametrize("group", [P.Group, P.VGroup])
+def test_a_selection_has_no_frame_of_its_own(group):
+    with pytest.raises(TypeError, match="member|owner"):
+        P.frame_of(group())
+
+
+def test_a_plain_read_freezes_the_drive_at_this_line_not_its_start(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=20)
+    f = arm(alive=0)[0]
+    moving = marker("moving", (f.control("swing"), 0, 0))
+    s.add(f, moving)
+    s.play(P.Act(f, {.4: {"swing": .7}}))
+    here = moving.get_center()
+    s.add(marker("held", here))
+    s.play(P.Act(f, {.4: {"swing": -.2}}))
+    s.wait(.1)
+    rows = values(s, tmp_path, pld_ir)
+    assert np.allclose(here, (.7, 0, 0))
+    assert np.allclose(positions(rows, "held")[-1], here)
+    assert positions(rows, "moving")[-1, 0] == pytest.approx(-.2)
+
+
+def test_a_drive_can_be_all_that_reaches_the_scene(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=20)
+    f = arm(alive=0)[0]
+    x = f.control("swing")
+    f.set_pose({"swing": .6})
+    other = f.copy().set_pose({"swing": -.3})
+    s.add(marker("both", (x, other.control("swing"), 0)))
+    s.wait(.1)
+    rows = values(s, tmp_path, pld_ir)
+    assert np.allclose(positions(rows, "both"), (.6, -.3, 0))
+    assert "rig" not in rows[0]
+
+
+def test_a_walk_adds_to_the_authored_drive(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=40)
+    f = P.Figure.made("spring", {"foot": (0, 0, 0), "top": ("foot", (0, 0, .3))},
+                      parts={"foot": P.Box(.2, .2, .1)}, own={"folds": ["top move.z -.15"]},
+                      goes={"hops": {"each": .4, "high": .2, "with": "folds"}}, alive=0)
+    f.set_pose({"folds": .2})
+    s.add(f, marker("drive", (f.control("folds"), 0, 0)))
+    f["top"], f["foot"]  # compare the drive to the solved distance between the bones
+    s.play(P.Walk(f, to=(0, -1.2), before=0))
+    s.wait(.1)
+    rows = values(s, tmp_path, pld_ir)
+    folds = positions(rows, "drive")[:, 0]
+    height = (positions(rows, "at top") - positions(rows, "at foot"))[:, 2]
+    assert np.ptp(height) > .06
+    assert np.allclose(height, .3 - .15 * folds, atol=2e-6)
+    assert folds[-1] == pytest.approx(.2)
+
+
+def test_blink_on_a_figure_without_eyes_ignores_gaze_closure(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=40)
+    f = P.Figure.made("switch", {"button": (0, 0, 0)}, parts={"button": P.Box()},
+                      face={"eyeBlink": ["button move.x 1"]}, alive=0)
+    f.set_pose({"blink": .1})
+    s.add(f, marker("drive", (f.control("blink"), 0, 0)))
+    s.play(P.Act(f, {1.: {"blink": .1}}, blinks=(.5,)))
+    rows = values(s, tmp_path, pld_ir)
+    button = positions(rows, "at button, as built")[:, 0]
+    assert np.allclose(button, .1)
+    assert np.allclose(positions(rows, "drive")[:, 0], button)
+
+
+def test_a_solved_frame_needs_the_rig_on_the_scene():
+    s = P.Scene(fps=20)
+    f = arm(alive=0)[0]
+    boom = P.frame_of(f["boom"])
+    f.set_pose({"swing": .6})
+    s.add(marker("axis", boom.x))
+    s.wait(.1)
+    with pytest.raises(ValueError, match="add.*figure"):
+        s.to_wire()
+
+
+def test_a_copy_after_a_play_can_have_its_own_later_act(pld_ir, tmp_path):  # noqa: F811
+    s = P.Scene(fps=20)
+    f = arm(alive=0)[0]
+    x = f.control("swing")
+    s.add(f)
+    s.play(P.Act(f, {.4: {"swing": .6}}))
+    other = f.copy()
+    s.add(other, marker("both", (x, other.control("swing"), 0)))
+    s.play(P.Act(other, {.4: {"swing": -.3}}))
+    s.wait(.1)
+    both = positions(values(s, tmp_path, pld_ir), "both")
+    assert np.allclose(both[-1], (.6, -.3, 0))
+    assert np.allclose(both[8], (.6, .6, 0))

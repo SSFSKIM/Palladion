@@ -383,6 +383,8 @@ class Figure(Hands, Posable, SpaceHandle):
             # What is in its hands is one thing, and the original's.
             self._said = {c: v for c, v in self._said.items() if c[0] != "holds"}
             holding._FIGURES.add(self)
+        for drive in self._drives.values():
+            drive.node.figure = self
         for p in self._parts.values():
             p._parents[id(self)] = weakref.ref(self)
         self._unsettled = True

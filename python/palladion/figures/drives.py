@@ -6,10 +6,33 @@ reader's identity, not today's expression: the figure writes it when the act is 
 from __future__ import annotations
 
 from palladion import expr as X
+from palladion.core import Tracker
+from palladion.mobject.handle import Mobject
 from palladion.mobject.tracker import ValueTracker
 from palladion.rig.reads import write
 
 from .words import SIDED
+
+
+class _Drive(Tracker):
+    """A read can reach the drive before the scene hands the figure over, or without the figure on stage.
+    Settle before a script reads the base or a compile follows its dependencies. Keep the source alive
+    even when this expression is the only thing the script has kept of it."""
+
+    def base(self, prop):
+        self.figure._settle()
+        return super().base(prop)
+
+    def authored_exprs(self):
+        self.figure._settle()
+        return super().authored_exprs()
+
+
+class _Number(ValueTracker):
+    def __init__(self, figure):
+        Mobject.__init__(self, _Drive())
+        self.node.figure = figure
+        self.node._follows = True  # a derived value even before the first write (rig.reads.write)
 
 
 def control(figure, name: str, shape: str | None) -> X.Expr:
@@ -25,15 +48,14 @@ def control(figure, name: str, shape: str | None) -> X.Expr:
             raise KeyError(f"{name!r}, {shape!r} is not one part and a shape of {figure!r}")
         key = (name, ("drawing", shape))
     if key not in figure._drives:
-        figure._drives[key] = figure._own(ValueTracker(figure._at_rest(key)))
+        figure._drives[key] = figure._own(_Number(figure))
         figure._unsettled = True
     return figure._drives[key].node.read("value", 0)
 
 
 def give(figure, told):
-    for key, tracker in figure._drives.items():
-        v = told.get(key, figure._at_rest(key))
-        if key == ("face", ("number", "blink")) and ("gaze", "down") in told:
-            # The same union of authored, spontaneous and gaze blinks as Figure.said.
-            v = X.maximum(v, told["gaze", "down"])
-        write(tracker.node, "value", (v, 0.0))
+    if figure._drives:
+        values = dict(told)
+        figure.plain._drive_numbers(values, {k: v for (part, k), v in told.items() if part == "walk"})
+        for key, tracker in figure._drives.items():
+            write(tracker.node, "value", (values.get(key, figure._at_rest(key)), 0.0))

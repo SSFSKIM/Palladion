@@ -30,11 +30,14 @@ def frame_of(thing: Mobject) -> LiveFrame:
     """The axes and origin of a thing at every moment, as expressions for a drawing or a shader.
 
     `head = P.frame_of(actor["head"])`, `head.point((0, -.1, .02))`. This reads the solved
-    part, including motion of its parents. It doesn't follow the deformation of individual
-    vertices, and the origin is the object's local zero, not the centre of its visible shape.
+    part, including motion of its parents. Add the figure to the scene, even when hidden.
+    The axes don't follow individual vertices as they deform. The origin is the object's
+    local zero, not the centre of its visible shape.
     """
     if not isinstance(thing, Mobject):
         raise TypeError("frame_of takes an object of the scene, for example actor['head']")
+    if thing.node is None:
+        raise TypeError("a selection has no frame of its own: pass a member or its owner to frame_of")
 
     def column(j):
         return tuple(thing.node.read_world(4 * j + i) for i in range(3))
