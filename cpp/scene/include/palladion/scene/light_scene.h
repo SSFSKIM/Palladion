@@ -15,6 +15,12 @@ namespace palladion::scene {
 
 class OpenedScene;
 
+/// What of the light a key instant is asked for, by which its scene has more or less of what the frame shows.
+enum class LightOf : std::uint8_t {
+  Shares,    // how much of each lamp and of the light from all round arrives: LightScene says what is left out
+  Arriving,  // the light that comes to a place other than from its lamps, whose colour everything about it gives: nothing is, but what isn't 3D
+};
+
 struct LightScene {
   /// Of one step: the camera, a pinhole; the scene-referred surfaces, opaque in full but for what they let through, each with
   /// its entity; the lamps that throw shadows, each white and of strength 1, with its entity; and the Around, if the frame has
@@ -47,11 +53,12 @@ struct Strays {
 class LightScenes {
  public:
   /// `shutter`: the job's. A scene is of the middle of a frame's, or of its start where it is sharp.
-  LightScenes(std::shared_ptr<const OpenedScene> scene, const eval::Shutter& shutter, const LightKeyRules& rules = {});
+  LightScenes(std::shared_ptr<const OpenedScene> scene, const eval::Shutter& shutter, const LightKeyRules& rules = {}, LightOf what = LightOf::Shares);
   ~LightScenes();
   /// The scene's under that shutter, one object for all who hold it at the same time: who names a film's frames, and who draws them.
-  static std::shared_ptr<const LightScenes> of(const std::shared_ptr<const OpenedScene>& scene, const eval::Shutter& shutter);
+  static std::shared_ptr<const LightScenes> of(const std::shared_ptr<const OpenedScene>& scene, const eval::Shutter& shutter, LightOf what = LightOf::Shares);
 
+  LightOf what() const;
   const LightKeys& keys() const;
   /// By which frame the keys of one are asked for (LightKeys::of): of frames that are one picture the first in the scene, whatever a job
   /// begins with.

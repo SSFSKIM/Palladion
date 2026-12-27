@@ -1057,11 +1057,11 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
   return State::describe_in(*s_, frame, shutter, diagnostics, layers, cards, drawn, shade);
 }
 
-std::optional<LightScene> Worker::describe_light(std::int64_t frame, const eval::Shutter& shutter, const std::vector<std::uint32_t>& dark, ir::Diagnostics& diagnostics) {
+std::optional<LightScene> Worker::describe_light(std::int64_t frame, const eval::Shutter& shutter, LightOf what, const std::vector<std::uint32_t>& dark, ir::Diagnostics& diagnostics) {
   if (shutter.steps != 1) throw std::invalid_argument("a scene for its light is of one instant");
   const auto seen = State::describe_in(*s_, frame, shutter, diagnostics, false, false, {}, Shade::AtSteps, &dark);
   if (!seen) return std::nullopt;
-  return LightScene{detail::for_light(*seen), s_->origin};
+  return LightScene{what == LightOf::Arriving ? seen : detail::for_light(*seen), s_->origin};
 }
 
 std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std::int64_t frame, const eval::Shutter& shutter,

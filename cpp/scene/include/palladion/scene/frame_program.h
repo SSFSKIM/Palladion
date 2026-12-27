@@ -407,7 +407,7 @@ class Worker {
 
   /// What the light of the frame's one instant is found from (light_scene.h); none, with what describe() says, where it can't
   /// be described. `dark`: the lamps, by node, that are to be in it where they give no light then.
-  std::optional<LightScene> describe_light(std::int64_t frame, const eval::Shutter& shutter, const std::vector<std::uint32_t>& dark,
+  std::optional<LightScene> describe_light(std::int64_t frame, const eval::Shutter& shutter, LightOf what, const std::vector<std::uint32_t>& dark,
                                            ir::Diagnostics& diagnostics);
 
   /// The frames describe() will be asked next, in that order and under `shutter`: a hint, which lets the
