@@ -21,6 +21,8 @@ struct AirHead {
     uint own;               // the number that stands for the air's own shown light among the draws
     uint look;              // developed.slang's, by which scene light is developed where it meets what is shown as it is
     uint bodies;            // the word of the view's table from which on it has its bodies' products
+    float kr, focus;        // an open lens spreads a point at the distance s to a disc of kr (1 / s - focus) px; 0 of a closed one
+    float2 pad_;
 };
 struct AirLayer {
     float3 colour;  // light, but of an AIR_SHOWN one
@@ -36,6 +38,30 @@ struct AirRow {
     float3 px; float inv;  // 1 / at; 0 where the lines of sight are parallel
     float3 py; float pad0;
     float3 d; float pad1;  // of a body, BodyWay's
+};
+// A line of sight that starts in the point `lens` of an open lens, right and down, of a unit disc: at the distance s along the view
+// it passes the place `place + lens kr (1 / s - focus)` of the picture, in px. From the lens' middle, 0, it shows `place` all along.
+struct AirLine {
+    float2 place, lens;
+};
+// The same as the rows count it, q = place * scale + first. Sideways it is at s (q + e kr (1 / s - focus)), with e = lens * scale: that is
+// s `to` + `beside`, so in any layer's own space it is a straight line too. A line that is not `open` is one from the eye.
+struct AirRay<let open : bool> {
+    float2 place;   // of AirLine: which tile and which texels
+    float2 to;      // where it goes: the line of the eye with this q runs beside it
+    float2 beside;  // and how far from that it lies, as q times a distance
+    float2 way;     // sideways for one along the view
+    __init(AirHead* air, AirLine line) {
+        place = line.place, to = place * air->scale + air->first, beside = float2(0);
+        if (open) beside = line.lens * air->scale * air->kr, to -= beside * air->focus;
+        way = to * air->half_;
+    }
+    // In the space of a row: where it is at the row's own distance, and how it goes on for one along the view.
+    void at(AirRow r, out float3 p, out float3 d) {
+        const float3 side = r.px * to.x + r.py * to.y;
+        p = r.p + side, d = r.d + side * r.inv;
+        if (open) p += (r.px * beside.x + r.py * beside.y) * r.inv;
+    }
 };
 static const uint AIR_TILE = 16u, AIR_KIND = 255u, AIR_COVERS = 1u << 8, AIR_SHOWN = 1u << 9;
 // Whether the frame's air has bodies: false leaves all that reads them out of a pipeline (view.cpp, in_air).
@@ -138,34 +164,41 @@ float2 airTurn(float2 place, uint turn) {
     const float2 from = frac(52.9829189 * frac(float2(dot(at, float2(0.06711056, 0.00583715)), dot(at + 47.0, float2(0.00583715, 0.06711056)))));
     return frac(from + float(reversebits(turn - 1u) >> 8) * (1.0 / 16777216.0) * float2(1.0, 3.0));
 }
-BodySeen bodySeenFrom(AirHead* air, AirLayer l, AirRow r, float2 place, float2 q) {
+// A body was walked through from the eye, and a line of an open lens crosses many of those lines of sight. So each slab of it, or all of
+// it where there are none, is read at the place that the line passes at its middle.
+BodySeen bodySeenFrom<let open : bool>(AirHead* air, AirLayer l, AirRow r, AirRay<open> line) {
     BodySeen o;
-    o.body = airBody(l), o.place = place, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
+    o.body = airBody(l), o.place = line.place, o.add = 0.0, o.times = 1.0, o.slabs = 1u;
     o.deep = o.one = false, o.by = 0.0, o.ends = 0.0, o.per = o.rest = 0.0, o.first = o.inScale = 0.0;
     const BodyWay way = BodyWay(r);
-    if (!(way.middle > 0.0)) return o;
+    const bool own = !(way.middle > 0.0);
+    if (own && !open) return o;
     const bool deep = air->perspective != 0u;
+    if (open && own && !deep) return o;  // where the lines are parallel no lens is open
     // h = (s q, s, 1), or (q, s, 1) where the lines are parallel.
     float3 per, rest;
-    [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
-        const float side = dot(way.row[k].xy, q);
+    float middle = way.middle;
+    if (open && own) per = float3(line.to, 1.0), rest = float3(line.beside, 0.0), middle = o.body.range.at(32767u);
+    else [ForceUnroll] for (uint k = 0u; k < 3u; ++k) {
+        const float side = dot(way.row[k].xy, line.to);
         per[k] = way.row[k].z + (deep ? side : 0.0), rest[k] = way.row[k].w + (deep ? 0.0 : side);
+        if (open) rest[k] += dot(way.row[k].xy, line.beside);
     }
     o.add = rest.z, o.times = per.z;
     if (way.slabs > 1u) {
         o.slabs = way.slabs, o.deep = deep, o.ends = deep ? 1.0 / float2(way.near, way.far) : float2(way.near, way.far);
         o.per = per, o.rest = rest, o.first = air->first, o.inScale = 1.0 / air->scale;
-        if (way.turn != 0u) o.one = true, o.by = airTurn(place, way.turn);
+        if (way.turn != 0u) o.one = true, o.by = airTurn(line.place, way.turn);
         return o;
     }
-    float s = way.middle;
+    float s = middle;
     for (uint k = 0u; k < 2u; ++k) {  // where most of it is seen, once that is known
         const float3 h = rest + s * per;
         const float2 to = deep ? h.xy / max(h.z, 1e-20) : h.xy;
         o.place = (to - air->first) / air->scale;
         if (k == 0u) {
             const float2 all = o.body.around(o.place, float2(0.5 * o.body.seen(o.place)));
-            if (all.x < o.body.far) s = max(o.back(all.x), 1e-3 * way.middle);
+            if (all.x < o.body.far) s = max(o.back(all.x), 1e-3 * middle);
         }
     }
     return o;
@@ -237,14 +270,15 @@ struct AirRun {
         return mid + select(y < 0.5, 2.0 * t - 1.0, 1.0 - 2.0 * t) * h / k;
     }
 };
-// `way`: the line of sight, sideways for one along the view. False where it misses it. `end`: how far one looks.
-bool airRun(AirLayer l, AirRow r, float2 q, float far, float2 way, out AirRun o) {
-    const float3 side = r.px * q.x + r.py * q.y, p = r.p + side, d = r.d + side * r.inv;
+// False where the line misses it. `far`: how far one looks.
+bool airRun<let open : bool>(AirLayer l, AirRow r, AirRay<open> line, float far, out AirRun o) {
+    float3 p, d;
+    line.at(r, p, d);
     o.kind = l.kind & AIR_KIND, o.gain = l.gain;
     o.h2 = 0.0, o.h = 0.0, o.w = 0.0, o.p = 1.0;
     if (o.kind == AIR_HAZE) {
         // Depth is measured along the view, mist along the line.
-        const float longer = r.inv != 0.0 ? sqrt(1.0 + dot(way, way)) : 1.0;
+        const float longer = r.inv != 0.0 ? sqrt(1.0 + dot(line.way, line.way)) : 1.0;
         o.mid = p.z - r.at * d.z, o.k = d.z;
         o.p = longer;
         if (l.a <= 0.0) return true;
@@ -280,8 +314,9 @@ void airWithin(float p, float d, float lo, float hi, inout float a, inout float 
 }
 float airFade(float z, float start) { const float v = saturate(1.0 - z * z), u = saturate(z / start + 0.5); return v * v * v * (u * u * (3.0 - 2.0 * u)); }
 float airSide(float x, float soft) { return smoothstep(0.0, 1.0, saturate((1.0 - abs(x)) / soft)); }
-bool airLight(AirLayer l, AirRow r, float2 q, float s, out AirLight o) {
-    const float3 side = r.px * q.x + r.py * q.y, p = r.p + side, d = r.d + side * r.inv;
+bool airLight<let open : bool>(AirLayer l, AirRow r, AirRay<open> line, float s, out AirLight o) {
+    float3 p, d;
+    line.at(r, p, d);
     const bool cone = (l.kind & AIR_KIND) == AIR_CONE;
     float a = -r.at, b = s - r.at;  // from the eye to there, counted from the row's own distance
     o.amount = 0.0, o.at = float2(0);
@@ -431,7 +466,7 @@ uint airOthers(uint* bits, uint covering, uint v, uint k) {
 }
 // What body j hides of layer k, which is none: its part of what comes through those that begin before it; and of what is shown as it
 // is, through those of its kind.
-float2 airBehind(AirHead* air, uint* bits, uint covering, uint k, uint j, float2 place, float2 q, AirShare grows) {
+float2 airBehind<let open : bool>(AirHead* air, uint* bits, uint covering, uint k, uint j, AirRay<open> line, AirShare grows) {
     AirLayer* layer = (AirLayer*)(air + 1);
     AirRow* row = (AirRow*)(layer + air->layers);
     float2 comes = float2(0);
@@ -451,7 +486,7 @@ float2 airBehind(AirHead* air, uint* bits, uint covering, uint k, uint j, float2
         }
         const AirLayer l = layer[i];
         if ((l.kind & AIR_KIND) != AIR_BODY) break;
-        const BodySeen body = bodySeenFrom(air, l, row[i], place, q);
+        const BodySeen body = bodySeenFrom(air, l, row[i], line);
         if (body.slabs > 1u) continue;
         const AirFront front = airFront(body);
         const float there = body.back(front.reach.x);
@@ -467,13 +502,13 @@ float2 airBehind(AirHead* air, uint* bits, uint covering, uint k, uint j, float2
 // The air at a place of the picture, in px, up to the distance s along the view. Each layer there asks, at two places of
 // what is seen of it, how much of what covers lies before it; together those that cover take exactly what all of them
 // take. Nothing is kept from one to the next, so any number may lie in a tile.
-AirSum airSum(AirHead* air, float2 place, float s) {
+AirSum airSumOf<let open : bool>(AirHead* air, AirLine from, float s) {
     AirSum o;
     const uint layers = air->layers, covering = air->covering, words = airWords(air);
     AirLayer* layer = (AirLayer*)(air + 1);
     AirRow* row = (AirRow*)(layer + layers);
-    uint* bits = airBits(air) + words * airTile(air, place);
-    const float2 q = place * air->scale + air->first, way = q * air->half_;
+    uint* bits = airBits(air) + words * airTile(air, from.place);
+    const AirRay<open> line = AirRay<open>(air, from);
     const uint coverWords = (covering + 31u) / 32u;
     float all = 0.0, sum = 0.0, lit = 0.0;  // of what covers: its optical depth, and its shares, of which `lit` are scene light's
     float mistOpen = 0.0, addsOpen = 0.0;   // the luminance of scene light, each times what shown mist before it lets through
@@ -483,7 +518,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             const uint k = 32u * w + firstbitlow(left);
             const AirLayer l = layer[k];
             const bool covers = (l.kind & AIR_COVERS) != 0u, shown = (l.kind & AIR_SHOWN) != 0u;
-            const AirRow line = row[k];
+            const AirRow mine = row[k];
             bool asks = false;
             for (uint v = 0; v < coverWords; ++v) asks = asks || airOthers(bits, covering, v, k) != 0u;
             float amount = 0.0, gone = 0.0;
@@ -495,12 +530,12 @@ AirSum airSum(AirHead* air, float2 place, float s) {
             if (walked) {  // it asks itself first, below
             } else if ((l.kind & AIR_KIND) >= AIR_CONE) {
                 AirLight r;
-                if (!airLight(l, line, q, s, r)) continue;
+                if (!airLight(l, mine, line, s, r)) continue;
                 amount = r.amount, at = r.at, sent = amount * l.colour;
                 grows.middle = 0.5 * (at.x + at.y), grows.wide = max(1.7320508 * (at.y - at.x), 1e-6);
             } else {
                 AirRun r;
-                if (!airRun(l, line, q, s, way, r)) continue;
+                if (!airRun(l, mine, line, s, r)) continue;
                 const float2 ends = r.run(float2(0.0, s));
                 grows.run = r, grows.from = ends.x;
                 amount = min(ends.y - ends.x, covers ? 80.0 : 1e30), grows.all = amount;
@@ -526,12 +561,12 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                 const bool plains = (other.kind & AIR_SHOWN) != 0u;
                 float2 more;
                 if (kAirBodies && (other.kind & AIR_KIND) == AIR_BODY) {
-                    const BodySeen body = bodySeenFrom(air, other, row[j], place, q);
+                    const BodySeen body = bodySeenFrom(air, other, row[j], line);
                     if (!dimmed) dimmed = true, grows.dims = max(before.y - before.x, 0.0) * 1.7320508;
                     if (!walked && body.slabs < 2u) {
                         // Those that are walked apart lie one behind another, or nearly: each hides its part of what comes through
                         // those that begin before it.
-                        const float2 comes = airBehind(air, bits, covering, k, j, place, q, grows);
+                        const float2 comes = airBehind(air, bits, covering, k, j, line, grows);
                         hidden += comes.x, plainly += plains ? comes.y : 0.0;
                         continue;
                     }
@@ -552,7 +587,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                     }
                 } else {
                     AirRun c;
-                    if (!airRun(other, row[j], q, s, way, c)) continue;
+                    if (!airRun(other, row[j], line, s, c)) continue;
                     const float4 sum = c.run(float4(0.0, at, s));
                     more = clamp(sum.yz - sum.x, 0.0, sum.w - sum.x);
                 }
@@ -575,6 +610,9 @@ AirSum airSum(AirHead* air, float2 place, float s) {
     o.open = saturate((right * mistOpen + addsOpen) / max(lightLuminance(o.light + o.adds), 1e-20));
     return o;
 }
+// From the eye, and through an open lens: a kernel that only has the first holds nothing of the second.
+AirSum airSum(AirHead* air, float2 place, float s) { return airSumOf<false>(air, { place, float2(0) }, s); }
+AirSum airSum(AirHead* air, AirLine line, float s) { return airSumOf<true>(air, line, s); }
 // What a lit surface there is seen through.
 Air airOver(AirSum a) {
     Air o;
