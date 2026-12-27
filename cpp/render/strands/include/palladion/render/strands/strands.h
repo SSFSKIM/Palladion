@@ -44,8 +44,9 @@ inline constexpr std::uint32_t kVolumeWidth = kGrid * kSlices, kVolumeHeight = k
 }  // namespace abi
 
 /// What a body's product is found by: its rows' places and looks (scene::Lines), how many points a strand has, and its look.
-/// A node for each, whose inputs are the rows' products.
-graph::NodeRef add_body(graph::GraphBuilder&, const scene::Lines&);
+/// A node for each, whose inputs are the rows' products. `rounds`: how many times the light goes round in it, in its finest cells, the next and the coarsest,
+/// a byte each from the lowest; 0: as many as it takes (body.cpp).
+graph::NodeRef add_body(graph::GraphBuilder&, const scene::Lines&, std::uint32_t rounds = 0);
 /// The kind and what makes it, for Vulkan. After rows::register_rows.
 void register_body(graph::Registry&);
 

@@ -1,0 +1,50 @@
+// What a look makes of light at every angle about a strand and along it, over a strand's width (body.slang's lookAt and rowAt).
+import palladion.gpu.push;
+#include "make.h.slang"
+struct Push { Ask* ask; uint* look; };
+[[vk::push_constant]] ConstantBuffer<Push> g;
+LookCell* cellsOf() { return (LookCell*)g.look; }
+Strand strandAsked() { return strandOf(g.ask->roughness, g.ask->tilt, g.ask->specular); }
+
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void csLook(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= kTurns || t.y >= kCos) return;
+    const StrandCell c = strandCell(strandAsked(), max(float(t.y) / float(kCos - 1u), 1e-3), kStrandPi * float(t.x) / float(kTurns - 1u));
+    const LookCell o = { c.about.x, c.about.y, c.about.z, c.inside.x, c.inside.y };
+    cellsOf()[t.y * kTurns + t.x] = o;
+}
+// The same for light that is spread about a turn, by a normal; t.z: how wide, from 1 on.
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void csSmooth(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= kTurns || t.y >= kCos) return;
+    float sum[5] = { 0, 0, 0, 0, 0 }, all = 0.0;
+    const float s = kSpread * float(t.z + 1u) * float(kTurns - 1u) / kStrandPi;
+    const int reach = min(int(ceil(3.5 * s)), 2 * int(kTurns));
+    [loop] for (int k = -reach; k <= reach; ++k) {
+        int x = abs(int(t.x) + k) % int(2u * (kTurns - 1u));
+        if (x >= int(kTurns)) x = int(2u * (kTurns - 1u)) - x;
+        const LookCell c = cellsOf()[t.y * kTurns + uint(x)];
+        const float y = exp(-0.5 * float(k * k) / (s * s));
+        sum[0] += y * c.w0, sum[1] += y * c.w1, sum[2] += y * c.w2, sum[3] += y * c.w1 * c.m1, sum[4] += y * c.w2 * c.m2, all += y;
+    }
+    const LookCell o = { sum[0] / all, sum[1] / all, sum[2] / all, sum[3] / max(sum[1], 1e-20), sum[4] / max(sum[2], 1e-20) };
+    cellsOf()[((t.z + 1u) * kCos + t.y) * kTurns + t.x] = o;
+}
+// Over all turns.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csRows(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= kCos) return;
+    LookRow o = (LookRow)0;
+    [loop] for (uint k = 0; k < kTurns; ++k) {
+        const LookCell x = cellsOf()[t.x * kTurns + k];
+        const float3 w = float3(x.w0, x.w1, x.w2) * ((k == 0u || k + 1u == kTurns ? 1.0 : 2.0) * kStrandPi / float(kTurns - 1u));
+        const float a = kStrandPi * float(k) / float(kTurns - 1u);
+        o.all += w, o.once += w * cos(a), o.twice += w * cos(2.0 * a), o.thrice += w * cos(3.0 * a), o.inside += w.yz * float2(x.m1, x.m2);
+    }
+    o.inside /= max(o.all.yz, 1e-20), o.rest = strandCell(strandAsked(), max(float(t.x) / float(kCos - 1u), 1e-3), 0.0).rest;
+    LookRow* rows = (LookRow*)(g.look + kLookCells * 5u);
+    rows[t.x] = o;
+}
