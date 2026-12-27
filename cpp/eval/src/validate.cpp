@@ -1813,14 +1813,13 @@ bool check_clear(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     };
     if (!(c->ior() >= 1 && c->ior() <= 4)) refuse("that bends light by " + shortest(c->ior()) + "; an index is from 1, air's, to 4");
     if (!(c->depth() >= 0) || !std::isfinite(c->depth())) refuse("with a depth of " + shortest(c->depth()) + "; one is over 0, or 0 for the body's own");
-    if (c->depth() == 0 && !c->thin() && s->source_as_ParametricSurface())
-      refuse("given by a formula and without a depth: only a mesh has a mean thickness of its own");
+    if (c->depth() == 0 && !c->thin() && (s->source_as_ParametricSurface() || s->source_as_SampledMesh()))
+      refuse(std::string(s->source_as_SampledMesh() ? "whose points are given over time" : "given by a formula") + " and without a depth: only a mesh has a mean thickness of its own");
     const char* beside = s->color_by() ? "a colour by value" : s->lines() ? "lines" : s->maps() && s->maps()->size() ? "images" :
                          s->shader() != 0xFFFFFFFFu ? "a shader's material" : nullptr;
     // What follows light through a body knows where each stands and that its skin is whole.
     if (!c->thin() && (below[i] & 1)) refuse("below a Copies, and one of those can't be copied yet");
     if (!c->thin() && (below[i] & 2)) refuse("below a node that is cut, and one of those can't be cut yet");
-    if (!c->thin() && s->source_as_SampledMesh()) refuse("whose points are given over time, which it can't have yet");
     if (beside) refuse(std::string("with ") + beside + " on it: it has one colour all through, and nothing on it");
   }
   return ok;

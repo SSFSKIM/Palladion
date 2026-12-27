@@ -138,6 +138,21 @@ TEST(Shapes, WhatIsWrongIsRefusedByName) {
   }
 }
 
+TEST(Shapes, AClearOneSaysAfterWhatLengthLightHasItsColour) {
+  for (const bool own : {false, true})
+    for (const double depth : {0., .06}) {
+      Sheet s(4);
+      s.along(constant({0}));
+      if (own) s.faces_of_their_own();
+      s.surface().clear = std::make_unique<S::ClearBodyT>();
+      s.surface().clear->ior = 1.333, s.surface().clear->depth = depth;
+      ir::Diagnostics d;
+      const auto built = ir::build_package(s.wire(), d);
+      const auto open = built ? ir::parse_container(built->file, ir::Verify::Full, d) : std::nullopt;
+      EXPECT_EQ(open && SceneEvaluator::create(*open, d), depth > 0) << messages(d);
+      if (depth == 0) EXPECT_NE(messages(d).find("over time and without a depth"), std::string::npos) << messages(d);
+    }
+}
 TEST(Shapes, AMeshThatKeepsItsShapeHasNoSampleTime) {
   Package s;
   s.camera();

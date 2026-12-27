@@ -508,6 +508,9 @@ static std::shared_ptr<const Shape> shape_at(const eval::NodePrep& p, std::span<
   Shape out;
   out.mesh = p.geometry.resource, out.step = f32(double(of.step) / double(eval::kFlicksPerSecond)), out.carried = of.carried, out.uv_area = of.uv_area;
   if (p.shader >= 0) out.value = p.shape_value;
+  out.low.fill(INFINITY), out.high.fill(-INFINITY);
+  for (const double x : along)
+    for (const eval::Bounds box = of.box(x); const std::size_t a : {0, 1, 2}) out.low[a] = std::min(out.low[a], f32(box.min[a])), out.high[a] = std::max(out.high[a], f32(box.max[a]));
   if (!of.own.empty()) {  // the one nearest to the shutter's middle, at each step as far along its speeds as that is from it
     const double middle = along.size() == 2 ? (along[0] + along[1]) / 2 : along[along.size() / 2], seconds = double(of.step) / double(eval::kFlicksPerSecond);
     const std::size_t k = of.nearest(middle);

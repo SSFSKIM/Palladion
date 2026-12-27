@@ -537,6 +537,8 @@ struct Shape {
   bool skinned() const { return !bent.empty(); }
   /// Of the mesh: how many there are of each.
   std::uint32_t points = 0, vertices = 0, triangles = 0;
+  /// Of one with samples: the box round it at all steps, in its own space, which follows from the above, so no hash is over it.
+  std::array<float, 3> low{}, high{};
 };
 
 struct Material {

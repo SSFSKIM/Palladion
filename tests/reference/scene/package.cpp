@@ -784,8 +784,11 @@ struct Reader::Kept {
     std::shared_ptr<const Shape> shape;
     std::map<std::uint32_t, std::shared_ptr<const ShapeAt>> samples;  // those beside that instant
     std::vector<std::uint8_t> divided;                                // the skin whose last stage divides faces, with that worked out
+    std::vector<std::uint8_t> faces;                                  // of the one sample of a mesh that has others at each
+    std::optional<std::pair<std::int64_t, double>> middle;            // where such a one stands along its samples in the shutter's middle
   };
   std::map<std::uint32_t, Moved> moves;  // by node
+  std::shared_ptr<const Shape> own(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices, Moved& kept);
   std::shared_ptr<const Shape> moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices);
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
   Shaders::Kept shaders;
@@ -823,10 +826,59 @@ struct Reader::Kept {
   std::shared_ptr<const Laid> overlay, fixed;
 };
 
+namespace {
+/// What a blob of the package holds, from where they are kept.
+std::vector<std::uint8_t> blob_bytes(const ir::Container& package, std::uint32_t which, const Choices& choices) {
+  const schema::Blob& blob = *package.package()->blobs()->Get(which);
+  static const char* hex = "0123456789abcdef";
+  std::string name;
+  for (const std::uint8_t b : *blob.digest()->bytes()) name += hex[b >> 4], name += hex[b & 15];
+  const std::string path = choices.blobs + "/sha256/" + name.substr(0, 2) + "/" + name;
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (!file) throw std::runtime_error("the points of a mesh that changes over time are not at " + path + " (--blobs)");
+  std::vector<std::uint8_t> data(std::size_t(file.tellg()));
+  if (data.size() != blob.size()) throw std::runtime_error(path + " is not of the size that the package says");
+  file.seekg(0);
+  if (!file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()))) throw std::runtime_error("cannot read " + path);
+  return data;
+}
+}  // namespace
+
+/// Of samples with faces of their own the one nearest to the shutter's middle, its points as far along their speeds as it is from there now.
+std::shared_ptr<const Shape> Reader::Kept::own(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices, Moved& kept) {
+  const schema::Surface& surface = *package.package()->composition()->nodes()->Get(node)->kind_as_Surface();
+  const schema::SampledMesh& of = *surface.source_as_SampledMesh();
+  double middle = now.along;
+  if (choices.shutter) {
+    const auto [opens, closes] = *choices.shutter;
+    const std::int64_t at = opens + (closes - opens) / 2;
+    if (!kept.middle || kept.middle->first != at) kept.middle = {at, evaluator.evaluate(at).nodes[node].geometry.along};
+    middle = kept.middle->second;
+  }
+  const std::uint32_t k = std::uint32_t(std::ceil(middle - .5));
+  if (kept.shape && kept.along == now.along && kept.samples.contains(k)) return kept.shape;
+  const schema::ShapeSample& sample = *of.samples()->Get(k);
+  const schema::ColorBy* by = surface.color_by();
+  if (!kept.samples.contains(k)) {
+    kept.samples.clear();
+    kept.samples[k] = std::make_shared<const ShapeAt>(read_shape(blob_bytes(package, sample.points(), choices), sample.count(), of.values() ? of.values()->size() : 0,
+                                                                 by && by->value() == schema::SurfaceValue::Vertex ? by->of() : 0));
+    kept.faces = blob_bytes(package, sample.mesh(), choices);
+  }
+  Posed posed = gone_on(*kept.samples.at(k), (now.along - k) * eval::FrameGrid::seconds(of.sample_step()));
+  if (by && by->value() != schema::SurfaceValue::Vertex) {
+    posed.values.clear();
+    for (const Vec& p : posed.places) posed.values.push_back(p[int(by->value())]);
+  }
+  kept.along = now.along;
+  return kept.shape = shape_of(*flatbuffers::GetRoot<schema::ShapeMesh>(kept.faces.data()), posed);
+}
+
 std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::uint32_t node, const eval::NodeGeometry& now, const Choices& choices) {
   const schema::Surface& surface = *package.package()->composition()->nodes()->Get(node)->kind_as_Surface();
   Moved& kept = moves[node];
   const bool bends = now.bent != nullptr;
+  if (const schema::SampledMesh* of = surface.source_as_SampledMesh(); of && !of->mesh()) return own(package, evaluator, node, now, choices, kept);
   if (kept.shape && (bends ? kept.bent == *now.bent : kept.along == now.along)) return kept.shape;
   const auto bytes = evaluator.resource(now.resource);
   if (!bytes) throw std::runtime_error("a mesh whose points move, which the package does not hold");
@@ -852,17 +904,7 @@ std::shared_ptr<const Shape> Reader::Kept::moved(const ir::Container& package, c
     for (const std::uint32_t k : {first, last}) {
       if (const auto had = kept.samples.find(k); had != kept.samples.end()) beside[k] = had->second;
       if (beside[k]) continue;
-      const schema::Blob& blob = *package.package()->blobs()->Get(of.samples()->Get(k)->points());
-      static const char* hex = "0123456789abcdef";
-      std::string name;
-      for (const std::uint8_t b : *blob.digest()->bytes()) name += hex[b >> 4], name += hex[b & 15];
-      const std::string path = choices.blobs + "/sha256/" + name.substr(0, 2) + "/" + name;
-      std::ifstream file(path, std::ios::binary | std::ios::ate);
-      if (!file) throw std::runtime_error("the points of a mesh that changes over time are not at " + path + " (--blobs)");
-      std::vector<std::uint8_t> data(std::size_t(file.tellg()));
-      if (data.size() != blob.size()) throw std::runtime_error(path + " is not of the size that the package says");
-      file.seekg(0);
-      if (!file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()))) throw std::runtime_error("cannot read " + path);
+      const std::vector<std::uint8_t> data = blob_bytes(package, of.samples()->Get(k)->points(), choices);
       beside[k] = std::make_shared<const ShapeAt>(read_shape(data, mesh.points(), of.values() ? of.values()->size() : 0, by && by->value() == schema::SurfaceValue::Vertex ? by->of() : 0));
     }
     kept.samples = std::move(beside);

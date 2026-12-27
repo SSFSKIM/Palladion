@@ -28,6 +28,8 @@ ShapeAt read_shape(std::span<const std::uint8_t> block, std::uint32_t points, st
 /// Between two samples that lie `seconds` apart, `share` of the way. Carried: each point on the cubic that leaves a's place with a's
 /// speed and comes to b's with b's. Else the places are mixed evenly. The normals and values that a sample has are mixed evenly.
 Posed between(const ShapeAt& a, const ShapeAt& b, double share, double seconds, bool carried);
+/// One sample so many `seconds` from its moment, before it below 0: each point goes on at its speed.
+Posed gone_on(const ShapeAt& a, double seconds);
 
 /// The triangles over these points, a corner for each of the mesh's vertices. Where the points bring no normals, each vertex has the
 /// mean of its triangles', each by its angle there; those that ShapeMesh.shares gives one number have the mean over all of theirs. They

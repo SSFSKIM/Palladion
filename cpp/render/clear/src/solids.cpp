@@ -94,6 +94,7 @@ std::shared_ptr<const Solids> Solids::of(const std::shared_ptr<const scene::Fram
         one.depth = float(area > 0 && volume > 0 ? 4 * volume / area : 0);
       }
     }
+    if (w.kind == scene::Draw3::Kind::Shape) box = double(w.shape->high[0] - w.shape->low[0]) * (w.shape->high[1] - w.shape->low[1]) * (w.shape->high[2] - w.shape->low[2]);
     if (!(one.depth > 0)) one.depth = 1;
     size.push_back(box * det);
     out->throws = out->throws || w.casts_shadows, out->whole = out->whole && w.material.base_color[3] >= 1;
