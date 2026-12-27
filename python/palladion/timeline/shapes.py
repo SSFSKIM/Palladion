@@ -144,12 +144,16 @@ class Shape:
 
 @dataclass(eq=False)
 class _Course:
-    """What a change of shape by itself makes of a property: `value(its progress, what it finds)`. `beside`: the accents that
-    play meanwhile, which have no part in what it finds (`Shapes._stood`)."""
+    """What a change of shape by itself makes of a property: `value(its progress, what it finds)`, and `end`, the numbers it goes
+    to where they are known. `beside`: the accents that play meanwhile, which have no part in what it finds (`Shapes._stood`). Of
+    an opacity, `times(its progress)`: how much there
+    is of a part that comes or goes, None where all of it is there throughout."""
 
     shape: Shape
     value: object
-    beside: tuple
+    beside: tuple = ()
+    times: object = None
+    end: tuple | None = None
     own: tuple | None = None
     known: bool = False
 
@@ -217,7 +221,8 @@ class Shapes:
         self.round: set[int] = set()  # the intervals of those whose ends go by what they change (`_comes_round`)
         self._begins: set[int] = set()  # the instants at which a child takes the paint it begins with
         self._courses: dict[tuple, list[_Course]] = {}  # (node id, property) -> what changes of shape make of it, in time
-        self._plays: dict[int, tuple] = {}  # id of an accent's clip -> (it, the one it was, what it plays on)
+        self._plays: dict[int, tuple] = {}  # id of an accent's clip -> (it, `alone(its progress, what it plays on)`)
+        self._edits: dict[int, tuple] = {}  # the same of an animation that leaves an opacity, on a part that comes or goes
         self._kept: dict[tuple, tuple] = {}  # (id(shape), id(a read of its start)) -> (the read, what holds it)
         self._order: dict[tuple, bool] = {}
         self._aside: dict[int, bool] = {}  # id(a replacement) -> whether its target is in sight (`beside`)
@@ -469,6 +474,33 @@ class Shapes:
                 self._beside(shape, tree)
         return shape
 
+    def even(self) -> None:
+        """Once every change of shape is planned, and before an animation writes on a gradient: what draws one has as many
+        colours as its ends, of which another change may have given one more; and a leaf as many as the parts with no partner
+        that it holds, on which is written what is written on it."""
+        def colours(n, part) -> int:
+            return len(g.stops) if n is not None and isinstance(g := gradients.read(n, part), gradients.Gradient) else 0
+
+        pairs = [p for s in self.all if s.by._repaints for p in s.pairs] + [p for s in self.all if not s.by._repaints for p in s.pairs if not p.own]
+        more = [p for p in pairs if gradients.takes_gradients(p.node)]
+        for pair in more:
+            if len(pair.leaves) == 1 and not pair.own and gradients.takes_gradients(pair.leaves[0]):
+                gradients.alike(pair.node, pair.leaves[0])
+        while more:
+            grown = set()
+            for pair in more:
+                for part in gradients.PARTS:
+                    if not (have := colours(pair.node, part)):
+                        continue
+                    ends = [leaf_of(e) for e in (pair.source, pair.target)]
+                    held = pair.leaves if len(pair.leaves) == 1 and not pair.own and colours(pair.leaves[0], part) else ()
+                    most = max(have, *(colours(n, part) for n in (*ends, *held)))
+                    for n in (pair.node, *held):
+                        if colours(n, part) < most:
+                            gradients.grow(n, part, most)
+                            grown.add(id(n))
+            more = more if grown else []
+
     def _room(self, shape: Shape) -> None:
         """Lays gradients that can also be what paints the ends, before any animation writes on one."""
         who = f"{type(shape.by).__name__} at {shape.item.site[0]}:{shape.item.site[1]}"
@@ -486,10 +518,7 @@ class Shapes:
                                    "`a.set_light(None)`", shape.item.site)
             if pair.own and not shape.by._repaints:
                 continue
-            holds, n = [], pair.node
-            while n.type_name == "Unpaired" and id(n.parent) in self._parts:  # what is written on the leaf goes on this too
-                holds.append(n := n.parent)
-            for n in {id(n): n for n in (pair.node, *(pair.leaves if len(pair.leaves) == 1 else ()), *holds)}.values():
+            for n in (pair.node, *(pair.leaves if len(pair.leaves) == 1 else ())):
                 for part in gradients.PARTS if gradients.takes_gradients(n) else ():
                     gradients.room(n, part, leaves, who, shape.item._made_seq)
 
@@ -1134,33 +1163,35 @@ class Shapes:
         c.item_of[id(during)] = shape.item
         return during
 
-    def _put(self, shape: Shape, node, prop: str, value, finish=None, leaf=None, plays=False, **kw) -> None:
+    def _put(self, shape: Shape, node, prop: str, value, finish=None, leaf=None, plays=False, whole=None, times=None,
+             end=None, **kw) -> None:
         """`node.prop` by `value(the animation's own progress, the value at its start)`, as far as it is this one's.
         `plays`: an accent, which leaves the property as it found it, plays on what this makes of it, where the value it
-        has without this change is known."""
+        has without this change is known. Where only as much as `times` is there of the part, it plays on `whole`, what the
+        value is of all of it."""
         c = self.compiler
         accents = self._accents(shape, node, prop) if plays else []
         during = shape.clock.interval if prop == "translation" else self._until(
-            shape, node, prop, leaf or node, [clip for *_, clip in accents])
+            shape, node, prop, leaf or node, [clip for *_, clip, _ in accents])
         if during is None:
             if shape.drawer == "target" and self._begun_with(shape, node, prop):  # it goes on from what is seen, the source's
                 step = self._instant(shape)
                 self._begins.add(id(step))
                 c.change(Change(node, prop, lambda p, cur: value(0.0, cur)), step)
             return
-        whole = during is shape.clock.interval
+        entire = during is shape.clock.interval
         if accents:
             start, stop = c._solved_pair(during, during)[0]
             accents = [x for x in accents if x[0] < stop]  # one that comes later plays on what comes then
-        its = tuple(c.item_of[id(clip.interval)] for *_, clip in accents)
-        course = _Course(shape, lambda p, cur: self._from_start(shape, value(p, cur)), its)
+        its = tuple(self._of_clip(clip) for *_, clip, _ in accents)
+        course = _Course(shape, lambda p, cur: self._from_start(shape, value(p, cur)), its, times, end)
         if plays:
             self._courses.setdefault((id(node), prop), []).append(course)
         if not accents:
             def at(p, cur):
-                return value(shape.clock.progress(p) if whole else shape.moving, cur)
+                return value(shape.clock.progress(p) if entire else shape.moving, cur)
 
-            c.change(Change(node, prop, at, finish=finish if whole else None, **kw), during)
+            c.change(Change(node, prop, at, finish=finish if entire else None, **kw), during)
             return
         if (own := self._stood(course, node, prop)) is None:
             raise DiagnosticError(
@@ -1168,14 +1199,20 @@ class Shapes:
                 f"{_said(its[0])} plays on the {prop} of {_name(node)} while {_said(shape.item)} changes it, from what only the "
                 "build knows here: start it after the change, or give the object that paint by a number before", *its[0].site[:2])
         here, point = start, during.start
-        for a, b, clip in accents:
+        base = course.value(shape.moving, own) if times is None else self._from_start(shape, whole(shape.moving, own))
+        for a, b, clip, alone in accents:
             if here < a:
                 self._piece(shape, node, prop, course.value, own, point, clip.interval.start, (here, a))
             here, point = max(here, b), clip.interval.end
-            self._rebase(shape, node, clip, course.value(shape.moving, own),
+            self._rebase(shape, node, clip, alone, base, times and times(shape.moving),
                          course.value(self._gone_by(shape, stop), own) if b >= stop else None)
         if here < stop:
             self._piece(shape, node, prop, course.value, own, point, during.end, (here, stop))
+
+    def _of_clip(self, clip):
+        """The animation that wrote `clip`."""
+        got = self.compiler.properties.over.get(id(clip))
+        return got[1] if got is not None else self.compiler.item_of[id(clip.interval)]
 
     def _gone_by(self, shape: Shape, frame: int) -> float:
         """The progress of `shape` as `frame` begins."""
@@ -1188,7 +1225,10 @@ class Shapes:
         change makes of it by then; None where that is not known here."""
         if not course.known:
             course.known = True
-            course.own = self._held(node, prop, course.shape.item, course.beside) or self._amid(course, node, prop)
+            over = [got for got in self.compiler.properties.over.values() if got[0][1] is node and got[0][0].prop.name == prop and any(
+                got[1] is x for x in course.beside)]
+            course.own = over[-1][3] if over else self._held(
+                node, prop, course.shape.item, course.beside) or self._amid(course, node, prop)
         return course.own
 
     def _amid(self, course: _Course, node, prop: str) -> tuple | None:
@@ -1201,14 +1241,16 @@ class Shapes:
             return None
         (start, _), (at, _) = got
         for clip in node.clips(prop):
-            if id(clip) in self._plays or c.item_of.get(id(clip.interval)) is last.shape.item or clip.interval is whole:
+            if id(clip) in self._plays or id(clip) in self._edits or c.item_of.get(id(clip.interval)) is last.shape.item or clip.interval is whole:
                 continue
             span = c._interval_frames(clip.interval, c._solved)
             if span is None or start <= span[0] < at and not _comes_back(clip):
                 return None  # what came after it has the property
-        if (own := self._stood(last, node, prop)) is None:
-            return None
-        return tuple(last.value(self._gone_by(last.shape, at), own))
+        gone = self._gone_by(last.shape, at)
+        if last.end is not None and gone == 1.0:
+            return last.end
+        own = self._stood(last, node, prop)
+        return None if own is None else tuple(last.value(gone, own))
 
     def _from_start(self, shape: Shape, values) -> tuple:
         """`values` with what they read as `shape` begins held from there, for a clip that starts later or before."""
@@ -1236,16 +1278,26 @@ class Shapes:
             for clip in node.clips(prop))
 
     def _accents(self, shape: Shape, node, prop: str) -> list:
-        """`(first frame, last, clip)` of what plays on `node.prop` while `shape` runs and leaves it as it found it."""
+        """`(first frame, last, clip, alone)` of what plays on `node.prop` while `shape` runs and leaves it as it found it;
+        `alone(its progress, what it plays on)`."""
         c, whole, out = self.compiler, shape.clock.interval, []
         for clip in node.clips(prop):
             if clip.additive or clip.release or id(clip.interval) in self._begins or c._frames(need=False) is None \
                     or (got := c._solved_pair(whole, clip.interval)) is None:
                 continue
             (start, end), (a, b) = got
-            if a < end and start < b and a < b and (id(clip) in self._plays or _comes_back(clip)):
-                out.append((a, b, clip))
+            if a < end and start < b and a < b and (alone := self._alone(clip, start)) is not None:
+                out.append((a, b, clip, alone))
         return sorted(out, key=lambda x: x[0])
+
+    def _alone(self, clip, frame: int):
+        """What the accent `clip` makes of what it plays on; None where it leaves something else, or began with something that
+        does and that is not over by `frame`."""
+        if id(clip) in self._plays:
+            return self._plays[id(clip)][1]
+        if (got := self.compiler.properties.over.get(id(clip))) is not None:
+            return got[4] if got[2] <= frame else None
+        return _said_by(clip) if _comes_back(clip) else None
 
     def _piece(self, shape: Shape, node, prop: str, value, own, start, end, frames) -> None:
         """What the change makes of `node.prop` from the point `start` to `end`; `own` None: of what it finds there."""
@@ -1257,25 +1309,22 @@ class Shapes:
         c.item_of[id(during)] = shape.item
         c.change(Change(node, prop, lambda p, cur: value(shape.moving, cur if own is None else own)), during)
 
-    def _rebase(self, shape: Shape, node, clip, base: tuple, last: tuple | None) -> None:
-        """Plays the accent `clip` on `base` where it played on the value it found, from where `shape` begins, and leaves
-        `last`, where that is known."""
-        was = clip
-        if id(clip) in self._plays:  # what an earlier change of shape makes of it until this one begins
-            _, was, before = self._plays.pop(id(clip))
-            base = tuple(X.where(shape.moving > 0.0, v, x) for v, x in zip(base, before, strict=True))
-        if was.kind == "tween":
-            ends = was.end if isinstance(was.end, tuple) else (was.end,)
+    def _rebase(self, shape: Shape, node, clip, alone, base: tuple, times, last: tuple | None) -> None:
+        """Plays the accent `clip` on `base` where it played on the value it found, from where `shape` begins, by as much as
+        `times` of it, and leaves `last`, where that is known."""
+        before = _said_by(clip) if id(clip) in self._plays or id(clip) in self.compiler.properties.over else None
 
-            def fn(p, *cur):
-                r = p if was.rate is None else X.substitute((X.lift(was.rate),), {0: p})[0]
-                return tuple((1.0 - r) * b + r * x for b, x in zip(base, ends, strict=True))
-        else:
-            def fn(p, *cur):
-                return X.substitute(tuple(map(X.lift, was.expr)), {0: p, **{i + 1: b for i, b in enumerate(base)}})
+        def fn(p, *cur):
+            out = alone(p, base)
+            if times is not None:
+                out = tuple(v * times for v in out)
+            if before is not None:  # what an earlier one makes of it until this one begins
+                out = tuple(X.where(shape.moving > 0.0, v, x) for v, x in zip(out, before(p, cur), strict=True))
+            return out
 
+        self._plays.pop(id(clip), None)
         new = self._rewrite(node, clip, fn, last)
-        self._plays[id(new)] = new, was, base
+        self._plays[id(new)] = new, alone
 
     def _rewrite(self, node, clip, fn, last: tuple | None):
         """`fn` in the place of what the animation of `clip` writes, which leaves `last`, where that is known; the clip of it."""
@@ -1287,14 +1336,40 @@ class Shapes:
         rec[n] = (*rec[n][:2], None if last is None else lambda cur: last, None)
         return node.clips(name)[n]
 
-    def _goes(self, shape: Shape, pair: Pair, prop: str) -> bool:
-        """The opacity `prop` of a part with no partner, which is gone at the end, where other animations have a hand in it:
-        what they make of it, by as much as there still is of the part. False: none has, or not in a way known here."""
+    def _share(self, pair: Pair, prop: str):
+        """`times(the change's progress)`, how much there is of the part that `pair` draws by the opacity `prop`: it comes, or
+        goes, or was on its way in an earlier change. None where all of it is there throughout."""
+        shape, c, leaf = pair.shape, self.compiler, leaf_of(pair.source)
+        first, last = 0.0 if pair.source.faded else 1.0, 0.0 if pair.target.faded else 1.0
+        its = self._courses.get((id(leaf), prop), ()) if first and leaf is not None else ()
+        if its and its[-1].times is not None and (got := c._solved_pair(
+                its[-1].shape.clock.interval, shape.clock.interval)) is not None:
+            by, start, at = its[-1].shape, got[0][0], got[1][0]
+            taken = [clip for clip in leaf.clips(prop) if id(clip) not in self._plays and id(clip) not in self._edits
+                     and c.item_of.get(id(clip.interval)) is not by.item and id(clip.interval) not in self._begins
+                     and (span := c._interval_frames(clip.interval, c._solved)) is not None and start < span[0] < at]
+            if not taken and not self.over(by.item, shape.item):
+                first = float(its[-1].times(self._gone_by(by, at)))
+
+                def times(p):
+                    r = shape.at(p, pair.index)
+                    return X.maximum((1.0 - r) * first + r * last, 0.0)
+                return times
+        if first == last:
+            return None
+        return (lambda p: X.maximum(shape.at(p, pair.index), 0.0)) if last else (
+            lambda p: X.maximum(1.0 - shape.at(p, pair.index), 0.0))
+
+    def _goes(self, pair: Pair, prop: str, value, times) -> bool:
+        """The opacity `prop` of a part of which `times` is there, where animations have a hand in it that leave it another, or play
+        on what only the build knows: what they make of it, by as much as there is of the part. False: none has, or not in a
+        way known here. `value`: what the change makes of it without them."""
+        shape = pair.shape
         c, node, whole, others = self.compiler, pair.node, shape.clock.interval, []
         if c._frames(need=False) is None:
             return False
         for clip in node.clips(prop):
-            if clip.interval is whole or id(clip.interval) in self._begins:
+            if clip.interval is whole or id(clip.interval) in self._begins or c.item_of.get(id(clip.interval)) is shape.item:
                 continue
             if (got := c._solved_pair(whole, clip.interval)) is None:
                 return False
@@ -1303,43 +1378,58 @@ class Shapes:
                 if clip.kind not in ("tween", "progress") or clip.additive or clip.release:
                     return False
                 others.append((a, b, clip))
-        if not others:
+        its = self._courses.setdefault((id(node), prop), [])
+        course = _Course(shape, lambda p, cur: self._from_start(shape, value(p, cur)), tuple(self._of_clip(x) for *_, x in others), times)
+        if not others or all(self._alone(clip, start) is not None for *_, clip in others) and (
+                self._stood_with(its, course, node, prop) is not None):
             return False
+        its.append(course)
         others.sort(key=lambda x: x[0])
         (start, stop), last = c._solved_pair(whole, whole)[0], whole.end
         for other in self._of.get(id(node), ()):  # the next change of shape goes on from what it finds
             if (got := c._solved_pair(whole, other.shape.clock.interval)) is not None and start < got[1][0] < stop:
                 stop, last = got[1][0], other.shape.clock.interval.start
 
-        def left(captured: bool):
-            return X.maximum(1.0 - shape.at(shape.progress.read("value", 0, captured=captured), pair.index), 0.0)
+        def there(captured: bool):
+            out = None
+            for x in its:
+                p = x.shape.progress.read("value", 0, captured=captured)
+                now = 1.0 if x.times is None else x.times(p)
+                out = now if out is None else X.where(p > 0.0, now, out)
+            return out
 
         def as_if_whole(v):
-            return X.where(left(True) > 0.0, v / X.where(left(True) > 0.0, left(True), 1.0), 0.0)
+            return X.where(there(True) > 0.0, v / X.where(there(True) > 0.0, there(True), 1.0), 0.0)
+
+        def goes_on(p, cur):
+            return (as_if_whole(cur[0]) * there(False),)
 
         here, point = start, whole.start
         for a, b, clip in others:
             if here < a and here < stop:
-                self._piece(shape, node, prop, lambda p, cur: (as_if_whole(cur[0]) * left(False),), None, point,
+                self._piece(shape, node, prop, goes_on if here > start or pair.target.faded else value, None, point,
                             clip.interval.start, (here, min(a, stop)))
             here, point = max(here, b), clip.interval.end
-            its = clip.start, clip.end, clip.rate, clip.expr
+            alone = self._edits.pop(id(clip))[1] if id(clip) in self._edits else self._alone(clip, start) or _said_by(clip)
 
-            def fn(p, v, its=its, kind=clip.kind):
-                first, end, rate, expr = its
-                v = as_if_whole(v)
-                if kind == "tween":
-                    r = p if rate is None else X.substitute((X.lift(rate),), {0: p})[0]
-                    first, end = (x[0] if isinstance(x, tuple) else x for x in (first, end))
-                    out = (1.0 - r) * (v if isinstance(first, N.FromCurrent) else first) + r * end
-                else:
-                    (out,) = X.substitute(tuple(map(X.lift, expr)), {0: p, 1: v})
-                return out * left(False)
+            def fn(p, v, alone=alone):
+                (out,) = alone(p, (as_if_whole(v),))
+                return out * there(False)
 
-            self._rewrite(node, clip, fn, None)
+            self._plays.pop(id(clip), None)
+            new = self._rewrite(node, clip, fn, None)
+            self._edits[id(new)] = new, alone
         if here < stop:
-            self._piece(shape, node, prop, lambda p, cur: (as_if_whole(cur[0]) * left(False),), None, point, last, (here, stop))
+            self._piece(shape, node, prop, goes_on, None, point, last, (here, stop))
         return True
+
+    def _stood_with(self, its: list, course: _Course, node, prop: str) -> tuple | None:
+        """`_stood` of a `course` that is not yet one of `its`."""
+        its.append(course)
+        try:
+            return self._stood(course, node, prop)
+        finally:
+            its.remove(course)
 
     # -- the way ---------------------------------------------------------------------------------
     def _way(self, shape: Shape) -> None:
@@ -1348,7 +1438,10 @@ class Shapes:
         from palladion.mobject.lowering import _solve, member_frame
 
         item, c = shape.item, self.compiler
-        apart, stands = (None, False) if not shape.nodes or shape.staggered or self._brief(shape) else self._apart(shape)
+        there = shape.by._stays_there
+        apart, stands = (None, False) if not shape.nodes or not there and (shape.staggered or self._brief(shape)) else self._apart(shape)
+        if there:  # the outlines have the way left out, and nobody goes it
+            apart = None
         what = type(item).__name__
         # What begins at this instant reads where the object stands, and so does what follows a part of it: `b` is put in
         # the other one's place first.
@@ -1612,7 +1705,8 @@ class Shapes:
                 known.append(None if live else number)
             if not pair.own:
                 self._begin(shape, node, prop, known[0], ends[0])
-            if known[0] is not None and known[0] == known[1] or prop in _SEEN and pair.target.faded and self._goes(shape, pair, prop):
+            times = self._share(pair, prop) if prop in _SEEN and not live else None
+            if known[0] is not None and known[0] == known[1]:
                 continue
 
             def value(p, cur, ends=ends):
@@ -1620,8 +1714,16 @@ class Shapes:
                 a, b = (cur if v is None else v for v in ends)
                 return tuple((1.0 - r) * x + r * y for x, y in zip(a, b, strict=True))
 
+            def entire(p, own, ends=ends, times=times):  # what it is of all of a part that comes or goes
+                if pair.source.faded or pair.target.faded and times(0.0) == 1.0:
+                    return own if (v := ends[pair.source.faded]) is None else v
+                t = times(p)
+                return tuple(X.where(t > 0.0, v / X.where(t > 0.0, t, 1.0), 0.0) for v in value(p, own))
+
+            if times is not None and not pair.source.faded and self._goes(pair, prop, value, times):
+                continue
             self._put(shape, node, prop, value, None if shape.stays or not pair.own else lambda cur: cur,
-                      plays=not live)
+                      plays=not live, whole=entire, times=times, end=known[1] if shape.stays and shape.last(pair.index) == 1.0 else None)
         if gradients.takes_gradients(node):
             self._gradients(shape, pair, own)
 
@@ -1665,7 +1767,7 @@ class Shapes:
                     return tuple((1.0 - r) * x + r * y for x, y in zip(a, b, strict=True))
 
                 self._put(shape, n, prop, mixed, None if shape.stays or not pair.own else lambda cur: cur, leaf=pair.node,
-                          plays=not live)
+                          plays=not live, end=known[1] if shape.stays and shape.last(pair.index) == 1.0 else None)
 
     def _begin(self, shape: Shape, node, prop: str, number, value) -> None:
         """A child's paint as the change begins, before any other animation of it."""
@@ -1729,8 +1831,10 @@ class Shapes:
         always draws something. And what is placed by the box of an object (`x.always.next_to(eq)`) follows a part
         that comes or goes by as much as is seen of it, from the nearest part that stays: the box would go to where
         nothing is seen otherwise, and jump."""
+        only = self.compiler.only  # one frame: a part that comes later, or has gone, is in no box of it
         coming = {id(its[0].node): its for its in self._of.values() if any(p.passing for p in its)}
-        parts = {id(p.node): p.node for s in self.all if s.stays for p in s.pairs if not p.own}
+        parts = {id(p.node): p.node for s in self.all if s.stays for p in s.pairs if not p.own and (
+            only is None or id(p.node) in only.reached.nodes)}
         if not coming and not self._gone and not parts:
             return
         from palladion.mobject.animate import RoleBox
@@ -1889,6 +1993,21 @@ def _comes_back(clip) -> bool:
     except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):  # it reads what no number stands for
         return False
     return all(abs(a - b) < NOWHERE for a, b in zip(end, cur))
+
+
+def _said_by(clip):
+    """`(progress, what it finds) -> what the clip makes of it`."""
+    if clip.kind == "tween":
+        first, end = (v if isinstance(v, tuple) else (v,) for v in (clip.start, clip.end))
+
+        def alone(p, cur):
+            r = p if clip.rate is None else X.substitute((X.lift(clip.rate),), {0: p})[0]
+            begins = cur if isinstance(first[0], N.FromCurrent) else first
+            return tuple((1.0 - r) * b + r * x for b, x in zip(begins, end, strict=True))
+    else:
+        def alone(p, cur):
+            return X.substitute(tuple(map(X.lift, clip.expr)), {0: p, **{i + 1: b for i, b in enumerate(cur)}})
+    return alone
 
 
 def _edge(n, which: str, i: int, captured: bool, k: int | None, frame=None):

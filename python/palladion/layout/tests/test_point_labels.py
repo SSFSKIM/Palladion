@@ -11,7 +11,8 @@ import palladion as P
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.layout.fitting import AreaFitWarning
-from palladion.layout.tests.test_beside import far
+from palladion.layout.beside import CLOSER, FAR
+from palladion.layout.tests.test_beside import BUFF, far
 from palladion.layout.tests.test_curve_labels import axes, boxes, corners, points, scene_of, tag
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
@@ -215,10 +216,11 @@ def test_a_point_that_moves_away_from_its_name_is_refused():
         s.to_wire()
 
 
-@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("seed", [*range(6), 13])
 def test_points_of_random_curves(seed):
     """Crossings and heights of random curves: named clear of everything or refused."""
     rng, found = np.random.default_rng(seed), 0
+    farthest = P.Dot().width / 2 + (CLOSER[-1][0] + FAR[-1]) * BUFF + .01
     for _ in range(12):
         ax = plane()
         a, b = (np.poly1d(rng.uniform(-1, 1, 4) * (.12, .3, 1, 1.5)) for _ in range(2))
@@ -239,7 +241,7 @@ def test_points_of_random_curves(seed):
         for dot, x in dots.items():
             label = names[dot]
             at, size = np.array(label.get_center()[:2]), np.array([label.width, label.height])
-            assert far(at, size, np.array([dot.get_center()[:2]])) < .52
+            assert far(at, size, np.array([dot.get_center()[:2]])) < farthest
             assert min(far(at, size, line) for line in lines) > .03
         del curves
     assert found >= 4
