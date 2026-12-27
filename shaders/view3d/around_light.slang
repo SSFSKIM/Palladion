@@ -10,7 +10,7 @@ struct SkyPicture {
     DescriptorHandle<Texture2D<float4>> image;
     DescriptorHandle<SamplerState> sampler;
     float4 color;    // what the picture's numbers are times; w: how wide it is over kSkyWidths, or 0: there is no picture
-    float4 turn[3];  // a direction of the scene in the picture's own space, row by row
+    float4 turn[3];  // a direction of the scene in the picture's own space, row by row; w: `color` for what is matte, by red, green and blue
 };
 // How many texels round the sky a size of the picture has for what is blurred by a radian: its own blur, .6 of a texel, and the one
 // between its texels' middles.
@@ -21,6 +21,15 @@ float3 pictureAlong(SkyPicture p, Along of) {
     const float3 d = float3(dot(p.turn[0].xyz, of.way), dot(p.turn[1].xyz, of.way), dot(p.turn[2].xyz, of.way));
     const float2 at = float2(.5 + atan2(d.x, d.y) / 6.28318531, acos(clamp(d.z, -1.0, 1.0)) / 3.14159265);
     return toLight(p.image.SampleLevel(p.sampler, at, max(log2(p.color.w) - .5 * log2(of.sharp), 0.0)).rgb * p.color.rgb);
+}
+// What comes to a matte surface from the one way `way`, for a ray of its that got out: the mean over about `width` radians round it,
+// from the picture where the sky is one, else from the three colours that the scene has for it.
+[ForceInline]  // as openAround
+float3 skyBy(SkyPicture p, float3 overhead, float3 horizon, float3 ground, float3 way, float width) {
+    if (!(p.color.w > 0.0)) return max(way.z < 0.0 ? ground : lerp(horizon, overhead, way.z), 0.0);
+    const Along of = { way, 1.8 / (width * width) };  // a texel of that size is as wide
+    p.color.rgb = float3(p.turn[0].w, p.turn[1].w, p.turn[2].w);
+    return pictureAlong(p, of);
 }
 struct GlintLight { float4 overhead, horizon, ground, fill, sent, along[3]; SkyPicture picture; };
 
