@@ -144,7 +144,7 @@ struct Drawer {
   std::multiset<std::string> ran;
   explicit Drawer(gpu::Device& device) : d(device), store(device) {
     std::string why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
     for (U n = 0; n < 8; ++n)
       for (const auto& h : {c2::testing::scene_image(n), c2::testing::scene_numbers(n)})
