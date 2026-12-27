@@ -30,6 +30,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 from functools import cached_property, reduce
+from itertools import takewhile
 
 from palladion import expr as X
 from palladion.core import Group, PathSwitch, Tracker
@@ -162,7 +163,8 @@ class _Course:
 @dataclass(frozen=True, eq=False)
 class _Version:
     """What an object is made of once `shape` has begun: `points`, whether it draws an outline of its own, and
-    `members`, `(handle, whether it is there when the change is over)` each; `edits`, which replacements had changed
+    `members`, `(handle, whether it is there when the change is over)` each, None of a part of the object's own that has become
+    nothing; `nothing`, of such a part: what drew it. `edits`, which replacements had changed
     its members by then; `shows`, whose outline it draws then."""
 
     shape: Shape
@@ -170,6 +172,7 @@ class _Version:
     members: tuple
     edits: frozenset = frozenset()
     shows: object = None
+    nothing: Pair | None = None
 
 
 def settled(r):
@@ -211,7 +214,8 @@ class Shapes:
         self._carriers: dict[int, list[Shape]] = {}  # handle id -> the Transforms of it that draw it in a group of theirs
         self._parts: dict[int, list[Pair]] = {}  # leaf id -> what a Transform draws beside it
         self._written: list[tuple] = []  # (the item, a way to write it again, its node, its property)
-        self._gone: dict[int, tuple] = {}  # id of a leaf that becomes nothing -> (its choice then, the first leaf)
+        self._gone: dict[int, tuple] = {}  # id of a leaf that becomes nothing -> (its choice then, in time (the change, the leaf it stands by from there))
+        self._staying: dict[int, dict] = {}  # id(shape) -> `id of an end -> the pair that stays there` (`_gone_with`)
         self._moved: list[tuple] = []  # (the item, the node, the property) of what moves or fades something after a change
         self._reached: dict[tuple, frozenset] = {}
         self._firsts: dict[int, int | None] = {}  # item id -> the frame it begins on, once the solve is read
@@ -268,8 +272,8 @@ class Shapes:
         return next((v for v in reversed(self._versions.get(id(h), ())) if self.began(v.shape.item, item)
                      and (v.shape.stays or not self.over(v.shape.item, item))), None)
 
-    def _members(self, item, h, itself: bool = False, lazy: bool = False) -> tuple:
-        """`(what h is made of as item finds it, its members then)`; a line of the script may have changed the members
+    def _members(self, item, h, itself: bool = False, lazy: bool = False, gone: bool = False) -> tuple:
+        """`(what h is made of as item finds it, its members then)`, with those of its own that have become nothing if `gone`; a line of the script may have changed the members
         since the last change of shape, which knows a stand-in with those of its time (`timeline.regroup`). `lazy`: a text
         that has not declared its letters has none."""
         if not lazy:
@@ -284,17 +288,20 @@ class Shapes:
             return None, now
         if edits != v.edits:
             return v, now
-        return v, tuple(m for m, there in v.members if there or not self.over(v.shape.item, item))
+        return v, tuple(m for m, there in v.members if there or gone and there is None or not self.over(v.shape.item, item))
 
-    def tree(self, item, handle, what: str, site=None, lazy: bool = False):
+    def tree(self, item, handle, what: str, site=None, lazy: bool = False, gone: bool = False):
         """The family of `handle` as `item` finds it (`morph.family._Mob`): what a replacement put in its members'
-        places, what an earlier change of shape added, and without what that left as nothing."""
+        places, what an earlier change of shape added, and without what that left as nothing; or, if `gone`, with a part of
+        its own that it left so as the faded copy that it is, which `item` may take up again."""
         from palladion.morph.family import _Mob, duplicate
 
         seen, itself = {}, self.compiler.lens.itself(item, handle)
 
         def walk(h, path: str):
-            v, members = self._members(item, h, itself, lazy)
+            v, members = self._members(item, h, itself, lazy, gone)
+            if gone and v is not None and v.nothing is not None and self.over(v.shape.item, item):
+                return self._faded(item, h, v)
             points = bool(h._has_own_points()) if v is None else v.points[self.over(v.shape.item, item)]
             if points:
                 if id(h) in seen:
@@ -304,6 +311,20 @@ class Shapes:
                         shows=vars(h).get("_shows") if v is None else v.shows)
 
         return walk(self.compiler.lens.name(item, handle), "")
+
+    def _faded(self, item, h, v: _Version):
+        """`h`, which has become nothing by `v`, as `item` finds it: a faded copy of what it went the way of, or a point of that."""
+        from palladion.morph.family import _Mob
+
+        pair, of = v.nothing, h
+        point = (pair.target if pair.shape.last(pair.index) == 1.0 else pair.source).point
+        while v is not None and v.nothing is not None and self.over(v.shape.item, item):
+            if (by := self._gone_with(v.nothing)) is v.nothing:  # all of the object did
+                break
+            of = by.source.by or by.source.handle if by.own else _Drawn(by.node)
+            v = self._version(item, of)
+        shows = vars(of).get("_shows") if v is None else v.shows
+        return _Mob(h, True, shows=shows) if of is h else _Mob(h, True, faded=not point, point=point, of=of, shows=shows)
 
     def settle(self, item, handle) -> None:
         """Plans each `Transform` of what `handle` holds that began before `item`: what it makes of it is known then."""
@@ -332,8 +353,7 @@ class Shapes:
         def there(pair) -> bool:
             if not shape.stays:  # the object draws itself again
                 return pair.own
-            r = shape.last(pair.index)
-            return not (pair.source.faded and r == 0.0 or pair.target.faded and r == 1.0)
+            return not self._ends_as_nothing(pair)
 
         def shows(pair):
             end = pair.target if not shape.stays or shape.last(pair.index) >= .5 else pair.source
@@ -349,10 +369,12 @@ class Shapes:
             h = m.handle
             pair = next(pairs) if m.points else None
             nameless = h is None  # a group that the pairing made
-            copied = copied or m.faded or m.point or not nameless and id(h) in first
+            copied = copied or (m.faded or m.point) and m.of is None or not nameless and id(h) in first
             if not copied:
                 first.add(id(h))
             kids = [build(k, copied) for k in m.kids]
+            if m.of is not None and pair is None and not m.kids and not copied:
+                return h, None  # it had no part in this
             stays = pair is not None and there(pair)
             if copied or nameless:
                 if not m.kids and pair is not None:
@@ -368,8 +390,9 @@ class Shapes:
                 kids.insert(0, (drawn(pair), stays))
             self._versions.setdefault(id(h), []).append(_Version(
                 shape, (own, own and stays or pair is not None and not shape.stays), tuple(kids),
-                self.compiler.lens.changes(shape.item, h), shows(pair) if own else None))
-            return h, stays or any(s for _, s in kids) or not m.kids and pair is None
+                self.compiler.lens.changes(shape.item, h), shows(pair) if own else None,
+                pair if own and shape.stays and not stays and not m.kids else None))
+            return h, stays or any(s for _, s in kids) or not m.kids and pair is None or None
 
         build(tree, False)
 
@@ -390,18 +413,19 @@ class Shapes:
         progress.site, progress.value = item.site, (0.0, 0.0)
         shape = Shape(item, by, clock, stays, drawer, progress)
         used: dict[int, N.Node] = {}
+        after: dict[int, N.Node] = {}  # id of a node -> its child that draws the last pair so far, or holds what does
         last = None  # the leaf the copies that follow repeat, or go with
         for i, (source, target) in enumerate(ends):
             mine, other = (source, target) if drawer == "source" else (target, source)
-            leaf = None if mine.handle is None else mine.handle.node
+            leaf = None if mine.handle is None else (mine.by or mine.handle).node
             arrives = mine.faded and mine.handle is other.handle
-            first = leaf is not None and not mine.faded and id(leaf) not in used
+            first = leaf is not None and (not mine.faded or mine.by is not None) and id(leaf) not in used
             own = first and isinstance(leaf, N.DRAWS) and self.own(leaf) is not None
             if own:
                 node, leaves = leaf, ()
                 c._enroll(leaf)
             else:
-                under = leaf if leaf is not None and id(leaf) not in used and not arrives else last
+                under = leaf if leaf is not None and id(leaf) not in used and not arrives and not mine.again else last
                 leaves = tuple(used.values()) if arrives else () if under is None else (under,)
                 if arrives and handle.node is not None:
                     under = handle.node
@@ -411,8 +435,13 @@ class Shapes:
                 node.site, node._of_a_play = item.site, True
                 c._enroll(under)
                 under.add(node)
+                if under.children[-2:-1] != [was := after.get(id(under))]:  # what an earlier change drew may come after it
+                    under.children.insert(0 if was is None else under.children.index(was) + 1, under.children.pop())
                 if first and isinstance(leaf, N.DRAWS):
                     shape.hidden.append(leaf)  # its own drawing goes by a value: a child draws instead
+            n = node
+            while n.parent is not None and after.get(id(n.parent)) is not n:
+                after[id(n.parent)], n = n, n.parent
             if first:
                 last = used[id(leaf)] = leaf
             pair = Pair(source, target, node, 0, None, i, own, leaves, shape)
@@ -497,7 +526,7 @@ class Shapes:
         has one, the object has one like it, unseen but for what this change makes of it. What has no partner is drawn
         inside a leaf, and is in the picture of that."""
         at = 0 if shape.drawer == "source" else 1
-        drawn = [(p.index, (p.source.handle, p.target.handle)) for p in shape.pairs if p.own]
+        drawn = [(p.index, (p.source.by or p.source.handle, p.target.handle)) for p in shape.pairs if p.own]
         whole = shape.by.mobject, shape.by.target_mobject
         if whole[at].node is not None and all(hs[at] is not whole[at] for _, hs in drawn):
             drawn.append((0, whole))
@@ -1065,11 +1094,15 @@ class Shapes:
         """What a change of shape of a group drew beside a leaf is the group's. An animation that moves the leaf's
         object alone leaves it where it is: it goes the way back inside the leaf that holds it."""
         c, done = self.compiler, set()
+        drawn = {id(p.node) for its in self._parts.values() for p in its}
         for item, n, prop in self._moved[since:]:
             for p in (p for its in list(self._parts.values()) for p in its if any(x is n for x in _above(p.node.parent))):
                 if (id(item), id(n), id(p.node)) in done or item is p.shape.item or self.began(item, p.shape.item) or \
                         self._holds(item, p.node):
                     continue
+                within = takewhile(lambda x: x is not n, _above(p.node.parent))
+                if any(id(x) in drawn and not self._holds(item, x) for x in within):
+                    continue  # that one goes the way back, and this one with it
                 done.add((id(item), id(n), id(p.node)))
                 props = {q for i, x, q in self._moved[since:] if i is item and x is n}
                 clips = [x for x in n.clips("translation") if c.item_of.get(id(x.interval)) is item]
@@ -1751,7 +1784,7 @@ class Shapes:
             ends, known = [], []
             for role in ("source", "target"):
                 e = getattr(pair, role)
-                value, number = self._drawn(e, prop, k, item)
+                value, number = self._drawn(e if role != own or e.by is None else replace(e, handle=e.by), prop, k, item)
                 share = seen[role] if prop in _SEEN else None
                 if not isinstance(share, Expr) and share == 0.0:
                     value = number = (0.0,)
@@ -1876,11 +1909,14 @@ class Shapes:
         return out
 
     # -- the boxes that are read ----------------------------------------------------------------------
-    def copied(self, node, copy, copies: dict):
-        """`copy` stands for `node` in what an instant reads (`mapped._Before`), as `copies` say of others. The leaf that stands
-        for `node` where it has become nothing, or None."""
+    def copied(self, node, copy, copies: dict) -> None:
+        """`copy` stands for `node` in what an instant reads (`mapped._Before`), as `copies` say of others."""
         self._copies[id(copy)] = node, copies
-        return self._gone.get(id(node), (None, None))[1]
+
+    def stands_by(self, node, item):
+        """The leaf by which `node` stands where it has become nothing, as `item` finds it, or None."""
+        its = self._gone.get(id(node), (None, ()))[1]
+        return next((leaf for s, leaf in reversed(its) if item is None or self.began(s.item, item)), its[0][1] if its else None)
 
     def made(self, node):
         """`node`, or what it is a copy of."""
@@ -1903,29 +1939,65 @@ class Shapes:
 
         above, made = {id(n) for its in coming.values() for n in _above(its[0].node)}, self.made
 
+        items = {item._made_seq: item for item in self.compiler.items} if self._gone or parts else {}
         known: dict = {}
 
-        def lost(node) -> list:
-            """What draws `node`, `(it, its choice as nothing, the leaf to stand by then)`, where all of that becomes nothing: the
-            letters of an equation."""
-            if id(node) not in known:
-                its = [node] if isinstance(node, N.DRAWS) else [n for n in _subtree(node) if isinstance(n, N.DRAWS)]
-                gone = [(n, *self._gone.get(id(made(n)), (None, None))) for n in its]
-                known[id(node)] = [] if any(first is None or not n.drawings and N.own_drawing(n) == 1 for n, _, first in gone) else gone
-            return known[id(node)]  # (without drawings: a copy of what no change had drawn by then)
+        def lost(node, r) -> list:
+            """What draws `node`, `(it, its choice as nothing, in time (a change, the leaf to stand by from there))`, where all
+            of that becomes nothing: the letters of an equation. Of an edit's box, what is so as that begins."""
+            at = items.get(r.by) if isinstance(r, RoleBox) else None
+            if (got := known.get((id(node), id(at)))) is None:
+                its, got = [node] if isinstance(node, N.DRAWS) else [n for n in _subtree(node) if isinstance(n, N.DRAWS)], []
+                for n in its:
+                    nothing, by = self._gone.get(id(made(n)), (None, ()))
+                    if at is not None:
+                        by = [x for x in by if self.began(x[0].item, at)][-1:]
+                    if not by or not n.drawings and N.own_drawing(n) == 1:  # (a copy of what no change had drawn by then)
+                        got = []
+                        break
+                    got.append((n, nothing, by))
+                known[id(node), id(at)] = got
+            return got
 
         def edge(node, r, seen=(), box=None):
-            box = node.read_box(r.channel.removesuffix("_box"), r.component, captured=r.captured, frame=r.frame) if box is None else box
-            if not (its := lost(node)):
+            alone, box = box is not None, node.read_box(
+                r.channel.removesuffix("_box"), r.component, captured=r.captured, frame=r.frame) if box is None else box
+            if not (its := lost(node, r)):
                 return box
-            first = its[0][2]
-            first = self._copies.get(id(node), (None, {}))[1].get(id(first), first)
-            if id(first) in seen or r.frame is not None and all(n is not r.frame for n in _above(first)):
+            copies, seen, out = self._copies.get(id(node), (None, {}))[1], (*seen, *(id(n) for n, *_ in its)), None
+            by = {id(s): (s, leaf) for _, _, at in reversed(its) for s, leaf in at if id(leaf) not in seen}  # the first letter's, for each
+            for s, leaf in sorted(by.values(), key=lambda x: self.all.index(x[0])) if len(by) > 1 else by.values():
+                leaf = copies.get(id(leaf), leaf)
+                if id(leaf) not in seen and (r.frame is None or any(n is r.frame for n in _above(leaf))):
+                    there = unless(node, leaf, r, copies, whole(leaf, r, seen))
+                    out = there if out is None else X.where(s.progress.read("value", 0, captured=r.captured) > 0.0, there, out)
+            if out is None:
                 return box
-            out = whole(first, r, (*seen, *(id(n) for n, *_ in its)))
+            for n in () if alone else [n for n in _subtree(node) if isinstance(n, N.DRAWS) and id(n) not in seen]:
+                out = X.where(X.eq(n.read("choice", captured=r.captured), self._nothing(made(n))), out, least(r)(out, edge(n, r, seen)))
             for n, nothing, _ in its:
                 out = X.where(X.eq(n.read("choice", captured=r.captured), nothing), out, box)
             return out
+
+        def unless(node, leaf, r, copies, there):
+            """`there`, the edge of the box of `leaf`, by which `node` stands, which is not of the object whose box `r` is: that
+            has none of it while another part of its own is there."""
+            if not isinstance(r, RoleBox):
+                return there
+            carriers = [m.node for m in r.group._carriers()]
+            others = {id(made(n)) for m in carriers for n in map(parts.get, beside(m, r))}
+            its = {id(n): n for m in carriers for n in _subtree(m) if isinstance(n, N.DRAWS) and id(n) not in others}
+            if len(its) < 2 or id(made(leaf)) in its:
+                return there
+            far = _FAR if r.component < 3 else -_FAR
+            for k, n in its.items():
+                n = copies.get(k, n)
+                if n is node:
+                    continue
+                if not (gone := lost(n, r)):
+                    return X.lift(far)
+                there = X.where(X.eq(n.read("choice", captured=r.captured), gone[0][1]), there, far)
+            return there
 
         def whole(node, r, seen=()):
             """The edge of the box of `node` with what is drawn beside its leaves, but for what is not that object's whose
@@ -1933,7 +2005,13 @@ class Shapes:
             if not (others := beside(node, r)):
                 return edge(node, r, seen)
             its = [n for n in _subtree(node) if id(n) not in others and id(n) not in seen and isinstance(n, N.DRAWS)]
-            return reduce(least(r), [edge(n, r, seen, alone(n, r) if n.children else None) for n in its])
+            none = X.lift(_FAR if r.component < 3 else -_FAR)
+            return reduce(least(r), [there(n, r, edge(n, r, seen, alone(n, r) if n.children else None)) for n in its] or [none])
+
+        def there(n, r, bound):
+            """The edge `bound` of `n`, which has none where that is there for a while only."""
+            return bound if n.children or id(made(n)) not in parts else X.where(
+                X.eq(n.read("choice", captured=r.captured), 0.0), _FAR if r.component < 3 else -_FAR, bound)
 
         def leaf(e):
             r = e.owner
@@ -1942,7 +2020,7 @@ class Shapes:
             pick = least(r)
             others, more = beside(r.node, r), hangs(r)
             if not isinstance(r, RoleBox) or not r.attachment or r.captured or id(r.node) not in above:
-                out = whole(r.node, r) if others or self._gone and lost(r.node) else e
+                out = whole(r.node, r) if others or self._gone and lost(r.node, r) else e
                 for n in more:
                     out = X.where(X.eq(n.read("choice", captured=r.captured), 0.0), out, pick(out, edge(n, r)))
                 return None if out is e else out
@@ -1985,18 +2063,19 @@ class Shapes:
 
         def itself(n, r):
             """The edge of `n`'s box, without what a change of shape draws beside it, which has one of its own."""
-            return alone(n, r) if any(id(made(x)) in self._of for x in n.children) and self.own(n) is not None else edge(n, r)
+            return edge(n, r, (), alone(n, r) if any(id(made(x)) in self._of for x in n.children) and self.own(n) is not None else None)
 
         def alone(n, r):
             """The edge of the box of what `n` draws itself, whichever outline that is."""
             def of(k):
                 return n.read_box(r.channel.removesuffix("_box"), r.component, captured=r.captured, frame=r.frame, drawing=k)
 
-            out, choice = of(self.own(n)), n.read("choice", captured=r.captured)
-            its = [p for p in self._of.get(id(made(n)), ()) if p.own]
+            blank = isinstance(n, PathSwitch) and not n.alternates  # it draws nothing but what changes of shape do
+            out, choice = X.lift(_FAR if r.component < 3 else -_FAR) if blank else of(self.own(n)), n.read("choice", captured=r.captured)
+            its, at = [p for p in self._of.get(id(made(n)), ()) if p.own], items.get(r.by) if isinstance(r, RoleBox) else None
             last = max((p.choice for p in its), default=0) + len(n.drawings) - len(made(n).drawings)  # a copy: those of its instant
             for p in its:
-                if p.choice <= last:
+                if p.choice <= last and (at is None or not self.began(at, p.shape.item)):  # an edit finds none that comes later
                     out = X.where(X.eq(choice, float(p.choice)), of(p.choice), out)
             return out
 
@@ -2004,8 +2083,20 @@ class Shapes:
 
     @staticmethod
     def _ends_as_nothing(pair: Pair) -> bool:
+        """Whether nothing is seen of it once its change is over: it was a faded copy, or a point."""
         r = pair.shape.last(pair.index)
-        return pair.source.faded and r == 0.0 or pair.target.faded and r == 1.0
+        return any((e.faded or e.point) and r == at for e, at in ((pair.source, 0.0), (pair.target, 1.0)))
+
+    def _gone_with(self, pair: Pair) -> Pair:
+        """The pair that stays where `pair` became nothing: the one it went the way of, else the first."""
+        s = pair.shape
+        if (its := self._staying.get(id(s))) is None:
+            its = self._staying[id(s)] = {}
+            for p in s.pairs:
+                if not self._ends_as_nothing(p):
+                    its.setdefault(None, p)
+                    its.setdefault(id(p.target.handle), p)
+        return its.get(id(pair.target.handle), its.get(None, s.pairs[0]))
 
     # -- which drawing -------------------------------------------------------------------------------
     def _choices(self) -> None:
@@ -2027,8 +2118,7 @@ class Shapes:
                     gone = self._ends_as_nothing(pair)
                     end = nothing if gone else None
                     if gone and pair.own:
-                        stays = next((p for p in s.pairs if not self._ends_as_nothing(p)), s.pairs[0])
-                        self._gone[id(node)] = nothing, stays.node
+                        self._gone.setdefault(id(node), (nothing, []))[1].append((s, self._gone_with(pair).node))
                 else:
                     end = before
                 if s.stays:

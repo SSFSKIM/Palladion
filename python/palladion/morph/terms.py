@@ -56,6 +56,8 @@ class TransformMatchingTex(Transform):
     of text pair only between texts that share most of them. Unmatched glyphs fade in place. The target is a template, as in Transform.
     """
 
+    _takes_up = False
+
     def __new__(cls, *args, **kwargs):
         if kwargs.get("replace_mobject_with_target_in_scene"):
             raise ValueError("TransformMatchingTex keeps its source role; use ReplacementTransform to replace it")

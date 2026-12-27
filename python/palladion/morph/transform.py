@@ -113,7 +113,7 @@ class Transform(Morphing):
     `saved = frame.copy()` and `Transform(frame, saved)`.
     """
 
-    _stays = True
+    _stays = _takes_up = True
 
     def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
         if len(args) == 2 and cls is Transform and not isinstance(args[0], Mobject):
@@ -156,7 +156,7 @@ class Transform(Morphing):
         if (line := vars(self).get("_fill_line")) is not None:
             for pair in self._shape.pairs:
                 if pair.own and pair.target.handle is not None:
-                    say_fill(pair.source.handle, line, fills(pair.target.handle, line))
+                    say_fill(pair.source.by or pair.source.handle, line, fills(pair.target.handle, line))
 
     def _pair_ends(self, source, target):
         return align(source, target, type(self).__name__)

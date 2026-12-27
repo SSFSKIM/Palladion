@@ -80,6 +80,7 @@ class Morphing(ManimAnimation):
     _translation_offset = True  # its way adds to a place that follows a value
     _changes_shape = True
     _stays = False  # whether the object that changes keeps the outline (a `Transform`)
+    _takes_up = False  # whether a part that an earlier change of the object left as nothing may have a part in this one
     _moves = True  # whether its place goes the way there, as one move (`shapes.Shapes._way`)
     _repaints = True  # whether it takes the target's paint too
 
@@ -170,7 +171,7 @@ class Morphing(ManimAnimation):
         """Gives the nodes their drawings, for the timeline's `item`: this animation, or the one that holds it."""
         what = type(item).__name__
         self._aligned = None  # the family of what draws it, aligned, where what comes after finds it so
-        ends = self._families(lambda h: compiler.shapes.tree(item, h, what, item.site))
+        ends = self._families(lambda h: compiler.shapes.tree(item, h, what, item.site, gone=self._takes_up and h is self.mobject))
         self._check_ends(compiler, item, ends)
         beside = not self._stays and compiler.shapes.beside(item)
         self._shape = compiler.shapes.plan(

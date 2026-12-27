@@ -12,8 +12,7 @@ families' members with points: the i-th of one morphs into the i-th of the other
 Aligning two families makes them the same shape, level by level:
 
 - a member with points facing one without (a group) is pushed into a group of itself
-  (`push_self_into_submobjects`: a copy of its own points becomes its last member, and
-  it keeps none);
+  (`push_self_into_submobjects`: a copy of its own points becomes a member, and it keeps none);
 - the side with fewer members repeats them by `add_n_more_submobjects`'s distribution
   (V6's `_distribute`, shared): each repeat is a faded copy of the member's whole
   family (`copy().fade(1)`), so it starts or ends at opacity 0;
@@ -21,10 +20,12 @@ Aligning two families makes them the same shape, level by level:
   `VectorizedPoint` at its centre in its style (`get_point_mobject`; an empty group's
   centre is the origin), which the engine morphs as a path of one null curve.
 
-One case is not Manim's. An equation of one part holds a group that holds its glyphs, so facing a run
-of glyphs (a part of another equation, a text, a number) Manim repeats that group for every glyph of the
-run, and each glyph turns into all of them. Here the run faces the group's glyphs (`_same_depth`), one by
-one: `TransformFromCopy(line[2], MathTex("10"))` is `TransformFromCopy(line[2], MathTex("10")[0])`.
+Two cases are not Manim's. What an object draws itself lies under its members, so once it is pushed it is
+the first of them (Manim's last, where a filled box that a group turns into ends over its own label). And
+an equation of one part holds a group that holds its glyphs, so facing a run of glyphs (a part of another
+equation, a text, a number) Manim repeats that group for every glyph of the run, and each glyph turns into
+all of them. Here the run faces the group's glyphs (`_same_depth`), one by one:
+`TransformFromCopy(line[2], MathTex("10"))` is `TransformFromCopy(line[2], MathTex("10")[0])`.
 
 Nor are two programs. A class that says how two of its kind pair (`_correspond`: a `Code`, by what the lines say) is asked,
 and gives each pair its share of the play (`End.when`).
@@ -55,19 +56,24 @@ class End:
     makes); `faded`: a faded copy, at opacity 0 (Manim's repeated member); `point`:
     Manim's `get_point_mobject` of it. `when`: the share of the play its pair moves in, from
     and to, None for the whole of it. `shows`: whose outline the handle wears since a `Transform`
-    of it, None for its own."""
+    of it, None for its own. `by`: of a faded copy or a point, the part that draws it, one that had become nothing with `handle`;
+    `again`: it is one more of those, which has a drawing of its own."""
 
     handle: object
     faded: bool = False
     point: bool = False
     when: tuple[float, float] | None = None
     shows: object = None
+    by: object = None
+    again: bool = False
 
 
 @dataclass
 class _Mob:
     """A mobject of a family as `align_data` sees it: whose own points it draws, whether
-    it has any, its members, and whether it is a faded copy or a point; `when`, `shows`: as its `End` has them."""
+    it has any, its members, and whether it is a faded copy or a point; `when`, `shows`: as its `End` has them. `opens`, of a
+    text taken as one drawing: what gives its letters, which are asked for where the other side has members. `of`, of a part
+    that an earlier change left as nothing: what it is a faded copy or a point of. `again`: a copy that the alignment made."""
 
     handle: object
     points: bool
@@ -76,6 +82,9 @@ class _Mob:
     point: bool = False
     when: tuple[float, float] | None = None
     shows: object = None
+    opens: object = None
+    of: object = None
+    again: bool = False
 
 
 class DuplicateMember(DiagnosticError, ValueError):
@@ -131,13 +140,13 @@ def group(*kids: _Mob) -> _Mob:
 
 def _faded(m: _Mob) -> _Mob:
     """`m.copy().fade(1)`: the whole family at opacity 0."""
-    return replace(m, kids=[_faded(k) for k in m.kids], faded=True)
+    return replace(m, kids=[_faded(k) for k in m.kids], faded=True, again=True)
 
 
 def _push(m: _Mob) -> None:
-    """`push_self_into_submobjects`: a copy of its own points, with no members, is added
-    last; it keeps no points."""
-    m.kids.append(replace(m, kids=[]))
+    """`push_self_into_submobjects`: a copy of its own points, with no members, becomes its first
+    member; it keeps no points."""
+    m.kids.insert(0, replace(m, kids=[]))
     m.points = False
 
 
@@ -196,6 +205,9 @@ def _spoken(m: _Mob):
 
 
 def _align(m1: _Mob, m2: _Mob, what: str) -> None:
+    for a, b in ((m1, m2), (m2, m1)):
+        if a.opens is not None and b.kids:
+            a.points, a.kids, a.opens = False, a.opens(), None
     if (pairs := _spoken(m1)) is not None and _spoken(m2) is pairs and pairs(m1, m2, what):
         return
     p1, p2 = _plate(m1), _plate(m2)
@@ -222,16 +234,26 @@ def _align(m1: _Mob, m2: _Mob, what: str) -> None:
 def _with_points(m: _Mob, out: list) -> list:
     """`family_members_with_points`, in Manim's order (pre-order)."""
     if m.points:
-        out.append(End(m.handle, m.faded, m.point, m.when, m.shows))
+        out.append(End(m.handle, m.faded, m.point, m.when, m.shows) if m.of is None else End(
+            m.of, m.faded, m.point, m.when, m.shows, by=None if m.again else m.handle, again=m.again))
     for k in m.kids:
         _with_points(k, out)
     return out
+
+
+def _leave_nothing(m1: _Mob, m2: _Mob) -> None:
+    """A part that an earlier change left as nothing, and that has no partner now either, has no part in this one."""
+    if m1.of is not None and (m2.faded or m2.point):
+        m1.points = m2.points = False
+    for a, b in zip(m1.kids, m2.kids, strict=True):
+        _leave_nothing(a, b)
 
 
 def align(mobject: _Mob, target: _Mob, what: str) -> list[tuple[End, End]]:
     """`mobject.align_data(target)` (both trees are changed), then the two families'
     members with points zipped: the aligned pairs, in Manim's order."""
     _align(mobject, target, what)
+    _leave_nothing(mobject, target)
     a, b = _with_points(mobject, []), _with_points(target, [])
     if len(a) != len(b):  # each level leaves both sides with points or both without
         raise AssertionError(f"internal: {what}'s aligned families have {len(a)} and {len(b)} members with points")
