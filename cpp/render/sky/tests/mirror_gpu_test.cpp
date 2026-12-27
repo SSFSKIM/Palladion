@@ -2,7 +2,9 @@
 // that thing drawn there; with nothing in the way nothing changes; few rays come out as many do; and a frame is the same
 // bytes whoever draws it.
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <map>
 #include <numbers>
 
 #include "frames.h"
@@ -80,6 +82,12 @@ struct Room : eval::test::Rows {
     base(sky, P::LightColor, constant({.4, .6, 1})), base(sky, P::HorizonColor, constant({.4, .5, .6})), base(sky, P::GroundColor, constant({.3, .3, .3}));
     base(sky, P::Illuminance, constant({.6})), base(fill, P::Illuminance, constant({.2}));
   }
+  /// The same light from every side.
+  void grey() {
+    const auto sky = light(0, S::LightKind::Sky);
+    for (const P of : {P::LightColor, P::HorizonColor, P::GroundColor}) base(sky, of, constant({.3, .3, .3}));
+    base(sky, P::Illuminance, constant({.6}));
+  }
   /// A sky that is a picture, with the light that comes along each way.
   template <typename Of>
   void sky(Of of, std::uint32_t high = 128) {
@@ -153,6 +161,92 @@ TEST(MirrorGpu, AMirrorShowsAThingAsItStandsBehindIt) {
   EXPECT_GT(pixels, 300u);
   EXPECT_LE(all / pixels, 1.5);
   EXPECT_LE(worst, 25) << "a ray far out on the lobe passes the thing now and then";
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// How far `got` is from `want` where `want` has an edge: a pixel that differs from one of the four about it.
+struct Apart {
+  double codes = 0;
+  int worst = 0;
+  std::uint32_t pixels = 0;
+};
+Apart at_edges(const Picture& got, const Picture& want) {
+  Apart o;
+  const auto of = [](const Picture& p, std::size_t x, std::size_t y, std::size_t c) { return int(p[4 * (y * kWide + x) + c]); };
+  for (std::size_t y = 1; y + 1 < kHigh; ++y)
+    for (std::size_t x = 1; x + 1 < kWide; ++x) {
+      int step = 0, off = 0;
+      for (std::size_t c = 0; c < 3; ++c) {
+        const int w = of(want, x, y, c);
+        for (const int other : {of(want, x - 1, y, c), of(want, x + 1, y, c), of(want, x, y - 1, c), of(want, x, y + 1, c)}) step = std::max(step, std::abs(other - w));
+        off = std::max(off, std::abs(of(got, x, y, c) - w));
+      }
+      if (step < 30) continue;
+      ++o.pixels, o.codes += double(off) * off, o.worst = std::max(o.worst, off);
+    }
+  o.codes = std::sqrt(o.codes / std::max(o.pixels, 1u));
+  return o;
+}
+
+constexpr std::size_t kAbove = std::size_t(kWide) * (kHigh * 3 / 5) * 4;  // what of the picture isn't floor
+
+// Rays thrown one by one would draw it in dots.
+TEST(MirrorGpu, AnEdgeInAFlatMirrorIsAsCleanAsOneSeenStraight) {
+  PLD_MIRROR_OPEN(dev);
+  Room room(false), behind(false);
+  room.grey(), behind.grey();
+  room.floor(.02), room.block({-.8, -.1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
+  behind.block({-.8, 2 * Room::kFloor + .1, 0}, {.6, .3, .3}, {0, 0, 0}, 0, 1, kGlow);
+  const auto shown = room.open(), there = behind.open();
+  ASSERT_TRUE(shown && there);
+  Picture got = picture(*dev, shown), want = picture(*dev, there);
+  ASSERT_EQ(got.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(want.size(), got.size());
+  for (Picture* p : {&got, &want}) std::fill_n(p->begin(), kAbove, 0);
+  const Apart is = at_edges(got, want);
+  std::printf("[mirror] at the edges of a thing: %u pixels, %.2f codes apart, %d at worst\n", is.pixels, is.codes, is.worst);
+  EXPECT_GT(is.pixels, 60u);
+  EXPECT_LE(is.codes, 12.);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A mirror shows a pane, by its own light and by what is seen through it, as the pane is seen.
+TEST(MirrorGpu, AMirrorShowsAPaneAndWhatIsBehindIt) {
+  PLD_MIRROR_OPEN(dev);
+  Room room(false), behind(false);
+  room.grey(), behind.grey();
+  room.floor(.02);
+  for (const auto& [to, up] : {std::pair{&room, -.1}, std::pair{&behind, 2 * Room::kFloor + .1}}) {
+    const auto pane = to->block({-.6, up, .4}, {.5, .3, .02}, {0, 0, 0}, 0, 1, {.05, .3, .5});
+    to->base(pane, P::Opacity, constant({.5}));
+    to->block({-.3, up, -.6}, {.5, .2, .1}, {0, 0, 0}, 0, 1, kGlow);
+  }
+  const auto shown = room.open(), there = behind.open();
+  ASSERT_TRUE(shown && there);
+  Picture got = picture(*dev, shown), want = picture(*dev, there);
+  ASSERT_EQ(got.size(), std::size_t(kWide) * kHigh * 4);
+  ASSERT_EQ(want.size(), got.size());
+  // By what shows there: the pane alone, the pane before the block, the block alone.
+  struct Kind {
+    std::uint32_t pixels = 0;
+    std::array<double, 3> off{};
+  };
+  std::map<std::array<int, 3>, Kind> kinds;
+  for (std::size_t k = kAbove; k < want.size(); k += 4) {
+    const std::array<int, 3> w{want[k], want[k + 1], want[k + 2]};
+    auto& kind = kinds[w];
+    ++kind.pixels;
+    for (std::size_t c = 0; c < 3; ++c) kind.off[c] += int(got[k + c]) - w[c];
+  }
+  std::uint32_t seen = 0;
+  for (const auto& [w, kind] : kinds) {
+    if (kind.pixels < 100 || w[0] == w[2]) continue;
+    ++seen;
+    std::printf("[mirror] %3d %3d %3d on %u pixels: off by", w[0], w[1], w[2], kind.pixels);
+    for (const double off : kind.off) std::printf(" %.2f", off / kind.pixels), EXPECT_LE(std::abs(off / kind.pixels), 2.);
+    std::printf("\n");
+  }
+  EXPECT_GE(seen, 3u);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
