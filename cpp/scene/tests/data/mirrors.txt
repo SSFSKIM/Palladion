@@ -97,8 +97,8 @@ frame_snapshot.cpp	1b738a3684510889ec03fd8fdcf8899c
 # C5 (schema 82): RestSize and InsideShare are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
 # Drawing from a performance: read_at_opening still supplies Varies::one_epoch and index_presence. The user's
 # gradient takes its direct shader numbers at each step (writer.cpp shade_at); no new read channel.
-# C5 (schema 86): Translucency and TranslucentColor are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
-static_path.cpp	23b2ceb050de71c7b3d3ad6b203e2446
+# C5 (schema 86): Translucency, TranslucentColor, TranslucentStraight and TranslucentRoughness are read at the opening like the rest of a Surface's look; varies.cpp asks read_at_opening.
+static_path.cpp	7253b7a9148607c5b90b45944b887d22
 # PC read (schema 76): a read of a rig's number waits for the inputs that reach it (rig_waits), and a surface that a rig bends for all that
 # its rig is told; varies.cpp takes such a read as one that varies always.
 # C7 (schema 76): a Seen read waits for the eye that it asks of, a view's where it names one (Read.frame); what varies takes a
