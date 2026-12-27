@@ -60,7 +60,10 @@ struct Cone {
 struct PictureValue {
   std::array<float, 3> color{};
   std::array<float, 9> turn{};
+  std::array<float, 3> mirrored{}, matte{};  // `color` for what mirrors it, which gets its LightSpecular of it, and for what is matte
 };
+/// The least and the most that a window far away looks wide or high, in radians.
+inline constexpr double kLeastWindow = 1e-4, kMostWindow = 2.8;
 /// The most spots of a sky's picture that lamps stand for.
 inline constexpr std::size_t kMostSkyCaps = 8;
 

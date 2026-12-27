@@ -2795,6 +2795,18 @@ LIGHT_KINDS = {"directional": fb.LightKind.Directional, "environment": fb.LightK
 SUN_SIZE = 0.0093  # the real sun's, radians across (package.fbs Light.angular_size)
 
 
+def window_size(said, called: str) -> tuple[float, float]:
+    """How wide and how high a window far away looks, `angular_size=(wide, high)`."""
+    try:
+        wide, high = (float(v) for v in said)
+    except (TypeError, ValueError):
+        wide = high = 0.0
+    if not (1e-4 <= wide <= 2.8 and 1e-4 <= high <= 2.8):
+        raise ValueError(f"{called}(angular_size={said!r}): how wide and high a window far away looks, two numbers of radians up to 2.8, "
+                         "`(17 * P.DEGREES, 25 * P.DEGREES)`")
+    return wide, high
+
+
 def thrown(value) -> float:
     """How much of what is seen of its glow a thing throws."""
     out = float(value)
@@ -2829,7 +2841,8 @@ class Light(Node):
     numbers are linear, and may go beyond 1.
 
     - "directional": a sun, shining along its local -Z, `illuminance` in lux. `angular_size` is how wide it looks, in
-      radians, the real sun's unless stated.
+      radians, the real sun's unless stated. Two numbers, `(wide, high)`, make it a window far away, upright, whose shape is
+      seen in what is polished.
     - "rectangle": an evenly bright panel of `size=(width, height)` metres, shining along its local -Z, and along +Z too
       with `two_sided=True`; `power` in lumens, the whole panel's. `aim` turns it and finds the power.
     - "ball": a lamp at a place, a ball of `radius` metres (0, a point, unless stated) that shines every way alike; `power`
@@ -2887,7 +2900,7 @@ class Light(Node):
     ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
 
     def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
-                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows=None,
+                 angular_size: float | tuple[float, float] | None = None, horizon=None, ground=None, casts_shadows=None,
                  picture: np.ndarray | None = None, unseen: bool = False, caps=(),
                  radius=None, cone=None, softness=None, stands_in: Node | None = None, only=None, exclude=None, **kw):
         if kind not in LIGHT_KINDS:
@@ -2915,7 +2928,10 @@ class Light(Node):
         if picture is not None and (picture.dtype != np.float16 or picture.ndim != 3 or picture.shape[2] != 3 or
                                     picture.shape[1] != 2 * picture.shape[0] or not picture.size):
             raise ValueError(f"Light(picture=...): 16-bit floats of three colours, twice as wide as high, not {picture.shape} of {picture.dtype}")
-        if angular_size is not None and not 0 <= angular_size <= math.pi:
+        if angular_size is not None and np.ndim(angular_size):
+            size = window_size(angular_size, "Light")
+            angular_size = 2 * math.sqrt(size[0] * size[1] / math.pi)  # the disc as large, for what knows no other shape
+        elif angular_size is not None and not 0 <= angular_size <= math.pi:
             raise ValueError(f"Light(angular_size={angular_size!r}): how wide the sun looks, from 0 to pi radians")
         super().__init__(*children, **kw)
         self.light_kind = LIGHT_KINDS[kind]

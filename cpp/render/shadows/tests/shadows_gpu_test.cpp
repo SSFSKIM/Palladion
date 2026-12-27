@@ -77,6 +77,29 @@ TEST(ShadowsGpu, ASunsEdgeIsAsWideAsTheSunIsSeen) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A window far away hides behind a plate's edge evenly from one of its sides to the other, by its width across the edge and by
+// its height along it.
+TEST(ShadowsGpu, AWindowsEdgeIsAsWideAsTheWindowIsSeen) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const auto& [wide, high] : {std::pair{.1f, .3f}, {.3f, .1f}}) {
+    const Box plate{{-8, 0, 1}, {8, 8, 1e-4f}};
+    const double r = std::tan(wide / 2);
+    const float tall = 24 * float(r);
+    const auto d = above({box(kFloor), box(plate)}, {window({0, 0, 1}, wide, high)}, tall);
+    w.capacities = {};
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    const Off o = off(w, [&](std::array<double, 2> at) { return .5 + std::clamp(at[0] / r, -1., 1.) / 2; }, 0, tall);
+    std::printf("[shadows] a window of %.1f by %.1f: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", wide, high, o.mean, o.worst, o.pixels, o.half);
+    EXPECT_LT(o.mean, .003);
+    EXPECT_LT(o.worst, .1);
+    EXPECT_GT(o.half, 150u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Plates of a known shape, one behind another, whole and translucent, before a slanting sun and before panels.
 TEST(ShadowsGpu, BlockersOfKnownShapeTakeWhatTheyCover) {
   PLD_SHADOWS_OPEN(dev);
@@ -228,7 +251,8 @@ TEST(ShadowsGpu, WhatAnswersLightIsAskedFromTheLampsSide) {
   World w(*dev);
   w.ask->width = 640, w.ask->height = 360;
   ASSERT_NO_FATAL_FAILURE(w.open());
-  const Box sheet{{0, 0, -1e-4f}, {8, 8, 1e-4f}}, under{{.1f, .05f, -.8f}, {.3f, .2f, 1e-4f}}, over{{.1f, .05f, .8f}, {.3f, .2f, 1e-4f}};
+  // The sheet has to be thinner than how far past a surface a ray to its other side begins, a fiftieth of a pixel (startOf).
+  const Box sheet{{0, 0, -1e-5f}, {8, 8, 1e-5f}}, under{{.1f, .05f, -.8f}, {.3f, .2f, 1e-4f}}, over{{.1f, .05f, .8f}, {.3f, .2f, 1e-4f}};
   const scene::Vec3 below{.3f, -.2f, -1}, above_{.3f, -.2f, 1};
   const auto answers = std::make_shared<scene::ShaderCall>();
   answers->point = schema::ShaderPoint::PaintedSurface;
@@ -632,6 +656,39 @@ TEST(ShadowsGpu, ABareFloorIsLitAsFarAsItIsSeen) {
         EXPECT_GT(seen, w.ask->width * w.ask->height / 6);
         EXPECT_EQ(dark, 0u);
       }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A camera a hair's breadth off a table sees pixels finer than the floats that the table's corners stand by.
+TEST(ShadowsGpu, ATableDoesNotShadeItselfHoweverNearItIs) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 480, w.ask->height = 270;
+  ASSERT_NO_FATAL_FAILURE(w.open());
+  for (const float high : {1.6e-2f, 1.6e-4f, 1.6e-5f, 1.1e-5f, 4.2e-6f})
+    for (const float up : {.25f, .9f}) {
+      scene::DescriptionBuilder b;
+      scene::View v;
+      v.frame_size = {16, 9};
+      scene::CameraStep c;
+      const float s = std::sin(.6f), o = std::cos(.6f);
+      c.view_from_world = {1, 0, 0, 0, 0, s, -o, 0, 0, o, s, 0, 0, 0, 0, 1};
+      c.projection = schema::Projection::Perspective;
+      c.vertical_fov = .6f, c.near = 1e-9f, c.far = 1e3f;
+      v.steps = {c};
+      b.view(v);
+      b.lamp(sun({.6f, .3f, up}, .0093f));
+      b.draw3(box({{.0123f, -.0341f, -.02f - high}, {.8f, .45f, .02f}}));
+      const auto d = b.finish();
+      w.capacities = {};
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+      U seen = 0, dark = 0;
+      for (const Seen& at : w.seen)
+        if (at.arrives[3] > 0) ++seen, dark += at.arrives[0] < 1;
+      std::printf("[shadows] a table from %.1e m, a sun at %.2f: %u pixels see it, %u of them have less\n", double(high), double(up), seen, dark);
+      EXPECT_GT(seen, w.ask->width * w.ask->height / 2);
+      EXPECT_EQ(dark, 0u);
+    }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

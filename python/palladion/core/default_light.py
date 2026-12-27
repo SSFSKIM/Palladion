@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -28,14 +28,14 @@ from palladion.ir import schema_fb as fb
 class Far:
     """One far lamp: `round` degrees to the right of the camera's middle place (negative: to its left, 180: opposite), `up`
     degrees above the ground, or with `of_camera` above where the camera stands; the `lux` it gives what faces it; its
-    colour in linear light; how `wide` it looks, in radians; whether it casts shadows."""
+    colour in linear light; how `wide` it looks, in radians, or (wide, high) of a window; whether it casts shadows."""
 
     name: str
     round: float
     up: float
     lux: float
     color: tuple[float, float, float]
-    wide: float
+    wide: float | tuple[float, float]
     casts: bool = True
     of_camera: bool = False
 
@@ -44,27 +44,29 @@ class Far:
 class Set:
     """`least`: lux and colour of what comes from all round and only what is near darkens, so that an underside is no hole.
     `sent`: whether the scene's surfaces send on what the lamps give them. `sky`: a sky's lux, its colours overhead, at the
-    horizon and of the ground."""
+    horizon and of the ground. `room`: whether polished things mirror a room, or the open, where nothing stands (`reflections`)."""
 
     lamps: tuple[Far, ...]
     least: tuple[float, tuple[float, float, float]] | None = None
     sent: bool = True
+    room: bool = True
     sky: tuple[float, tuple, tuple, tuple] | None = None
 
 
 # The lux of "day" are such that a stated colour is drawn as stated, or a little darker, where the main lamp falls on it, in the
 # open and in a room, with what comes from all round and from other things added.
 SETS = {
-    # One strong warm lamp from the side, which shows form, and a cool edge from behind, wide, so that the second shadow that it
-    # throws towards the camera is too soft to be seen.
-    "day": Set((Far("main", -65, 30, 3.2, (1.0, .94, .86), .3), Far("edge", 120, 22, 1.2, (.55, .72, 1.0), .4)),
+    # One strong warm lamp from the side, which shows form, and a cool edge from behind, tall, so that the second shadow that it
+    # throws towards the camera is too soft to be seen. Both are windows: what is polished mirrors them, and a window 17 by 25
+    # degrees large, or a strip of 7 by 34, says how a thing is curved, where a disc says that there is a lamp.
+    "day": Set((Far("main", -65, 30, 3.2, (1.0, .94, .86), (.30, .44)), Far("edge", 120, 22, 1.2, (.55, .72, 1.0), (.12, .59))),
                least=(.2, (.80, .87, 1.0))),
     # Even and nearly white, for colours that are read: the main lamp high behind the subject, an edge from the other side and a
     # soft light beside the camera.
     "clean": Set((Far("main", -141, 57, 4.0, (1.0, .94, .86), .61),
                   Far("edge", 110, 20, 1.7, (.50, .70, 1.0), .42, casts=False),
                   Far("fill", 15, -8, 1.0, (.70, .78, 1.0), .46, casts=False, of_camera=True)),
-                 least=(.2, (.92, .95, 1.0)), sent=False),
+                 least=(.2, (.92, .95, 1.0)), sent=False, room=False),
     "evening": Set((Far("main", -50, 18, 4.5, (1.0, .62, .33), .02), Far("edge", 150, 22, .8, (.50, .60, 1.0), .4)),
                    sky=(.5, (.36, .52, .95), (.85, .62, .60), (.28, .22, .20))),
     "backlit": Set((Far("main", 160, 26, 4.5, (1.0, .84, .66), .15), Far("front", -60, 24, .9, (.82, .90, 1.0), .3, casts=False)),
@@ -72,21 +74,18 @@ SETS = {
     "night": Set((Far("main", -150, 30, 2.6, (.50, .68, 1.0), .06), Far("lamp", 70, 14, .9, (1.0, .62, .30), .2)),
                  least=(.1, (.50, .65, 1.0))),
 }
-# Where a figure acts, whose face is what one looks at: the main lamp stands before it, to one side and above, so that both eyes
-# are lit and the nose throws its shadow on the further cheek; the edge, from behind on the other side, parts hair and shoulder
-# from the ground.
-FIGURE = Set((Far("main", -46, 34, 4.6, (1.0, .93, .84), .51),
-              Far("edge", 142, 34, 3.2, (.60, .76, 1.0), .44, casts=False),
-              Far("fill", 34, -4, 1.1, (.74, .82, 1.0), .46, casts=False, of_camera=True)),
-             least=(.2, (.92, .95, 1.0)), sent=False)
+# For a scene with a figure, whose face is what one looks at: the same, with the main lamp nearer to the camera and more from all
+# round, so that both eyes are lit and the nose throws a soft shadow, and an edge that parts dark hair from a dark ground.
+SETS["portrait"] = replace(SETS["day"], lamps=(replace(SETS["day"].lamps[0], round=-50), replace(SETS["day"].lamps[1], lux=2.2)), least=(.4, (.80, .87, 1.0)))
 # What each looks like, for who asks for another.
 SAID = {"day": "one warm lamp from the side and a cool edge, which a lit scene has without a word",
+        "portrait": "the same for faces, which a scene with a figure in it has without a word",
         "clean": "even and nearly white, as a mathematical surface on a bare page has it",
         "evening": "a low sun, and a sky with a pink horizon",
         "backlit": "the main lamp behind things, for leaves, fur, glass and mist",
         "night": "blue and dim, with one warm lamp, for things that glow"}
-# The set of a scene that states no lamp; FIGURE where a figure is in it.
-DEFAULT = "day"
+# The set of a scene that states no lamp, and of one that has a figure at any time: it is one light from the first frame to the last.
+DEFAULT, WITH_A_FIGURE = "day", "portrait"
 
 STEP = math.radians(15)  # a shot whose camera moves turns the lamps by whole steps, so that a small change of a move turns none
 FIRST = .1  # how much more the first view counts than its share of the shot: it decides where the rest is as good as even
@@ -126,6 +125,18 @@ def lamps(order: list[tuple[N.Node, int]], what: Set, frames=None, around: bool 
     for lamp in out:
         lamp.site = lit.site  # a report on one names the surface it is there for
     return out
+
+
+def mirrored(order: list[tuple[N.Node, int]], what: Set, name: str | None, frames=None, background=(0.0, 0.0, 0.0)) -> list[N.Light]:
+    """What polished things mirror where nothing stands: the picture `name`, or with None the one that the scene has by itself, if any."""
+    from palladion.core import reflections
+
+    lit = first_lit(order)
+    if lit is None or not (polished := reflections.polished(order)) or name is None and (name := reflections.by_itself(_things(order), polished)) is None:
+        return []
+    out = reflections.light(reflections.drawn(name, what.lamps[0], background), _turn(_views(order, frames))[0])
+    out.site = lit.site
+    return [out]
 
 
 # -- where the camera is ------------------------------------------------------------------------------------------------

@@ -83,6 +83,25 @@ _WORDS = {
 }
 
 
+def _mirrored(said, sky):
+    """What the core's scene is given for `Scene(reflections=)`: its word, or the light of a picture that is only mirrored."""
+    if said is _BY_ITSELF or said is None:
+        return said is _BY_ITSELF or None
+    if sky is not None:
+        raise ValueError(f"Scene(reflections={said!r}): polished things mirror the scene's sky, and it has one: say one of them. "
+                         "`sky=P.SkyPicture(..., specular=0)` is not mirrored")
+    from palladion.core.lighting import KEY
+    from palladion.core.reflections import SAID, said as word
+    from palladion.three_d.sky import SkyPicture
+
+    if isinstance(said, str) and (said in SAID or "." not in said):
+        return word(said)
+    sky = said if isinstance(said, SkyPicture) else SkyPicture(said, seen=False, most_suns=0, key=KEY + "mirrored")
+    light = sky.node
+    light.unseen, light.diffuse = True, 0.0
+    return light
+
+
 def _refuse_words(given: dict) -> None:
     """Refuses the keywords a `Scene` does not take, by what says the same."""
     for name in given.keys() - idioms.GONE:
@@ -122,7 +141,7 @@ class Scene:
 
     def __init__(self, fps=60, *, theme=None, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", default_lights: bool = True,
-                 look: str | None = None, fill_light: float | None = None, camera=None, sky=None, light=_BY_ITSELF, **gone):
+                 look: str | None = None, fill_light: float | None = None, camera=None, sky=None, light=_BY_ITSELF, reflections=_BY_ITSELF, **gone):
         """`theme=` is a `P.Theme`, which is the current one from here on (`P.set_theme`).
         `background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
@@ -132,15 +151,19 @@ class Scene:
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
         Manim's fixed lines for every plane. `light` is how its 3D content is lit, by a
         name: "day", one strong warm lamp from the side and a cool edge, which a scene that adds no `Light` has without a
-        word; "clean", even and nearly white, which a mathematical surface on a bare page has; "evening", "backlit" or
-        "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
+        word; "portrait", the same for faces, which one with a solid figure has; "clean", even and nearly white, which a
+        mathematical surface on a bare page has; "evening", "backlit" or "night" (`core/default_light.py`). A name holds beside lamps of your own; with None, or `default_lights=False`, there
         are none but those. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
         "soft"; not given, its film's, else "film". `fill_light` is how many times as strong
         the light from all round is, what the scene's things throw back and the little more that a named light has: 1 is
         what the lamps really give, more a painter's choice, 0 none; beside lamps of your own it is there where you say it, or where they are all `P.Lamp`s. `camera` is a `Camera` to see it by; without one it has its own.
         `sky` is what lights the scene from all round and stands behind it: "clear" or "sunset" (`ClearSky`, whose words say
-        more), a `SkyPicture`, the name of its file, or a colour, which gives light alone: `scene.sky`, there throughout and no part of `scene.mobjects`."""
+        more), a `SkyPicture`, the name of its file, or a colour, which gives light alone: `scene.sky`, there throughout and no part of `scene.mobjects`.
+        `reflections` is what polished things mirror where
+        nothing of the scene stands, and nothing else sees: "room", a room of the light's own colours, which a scene without lamps
+        and sky has by itself unless it has walls of its own; "strips", a dark studio with long strips of light; "open", a plain sky;
+        a picture of all directions, as `SkyPicture` takes one, `reflections="street.hdr"`; or None, nothing."""
         _refuse_words(gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
@@ -178,7 +201,7 @@ class Scene:
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
                               key=key, default_lights=default_lights and light is not None, look=look, fill_light=fill_light,
-                              light=None if light is _BY_ITSELF else light)
+                              light=None if light is _BY_ITSELF else light, reflections=_mirrored(reflections, sky))
         from palladion.three_d.camera import Camera, default_pose
 
         self.core.default_camera = default_pose

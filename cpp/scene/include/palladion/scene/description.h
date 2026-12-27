@@ -950,8 +950,10 @@ using ir::Within;
 struct Lamp {
   schema::LightKind kind = schema::LightKind::Directional;
   float angular_size = float(ir::kSunAngularSize);  // a Directional's; else zero, as a field that is another kind's always is
-  float width = 0, height = 0;
+  float width = 0, height = 0;  // a Rectangle's, or how wide and high a window far away looks, in radians
   bool two_sided = false, casts_shadows = true;
+  /// A Directional lamp that is no disc.
+  bool window() const { return kind == schema::LightKind::Directional && width > 0; }
   Within<LampValue> value;
   std::vector<std::uint32_t> stands_in{};  // a Ball's: the numbers of the draws that are not in its light's way, ascending
   std::uint32_t named = 0;  // 1 + its place among the scene's lamps where a painted surface names it (ShaderCall::lamps), else 0

@@ -1068,6 +1068,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
         Lamp lamp{.name = name, .color = color, .casts_shadows = light.casts_shadows(), .diffuse = matte, .specular = glint};
         switch (light.kind()) {
           case schema::LightKind::Directional:
+            if (light.width() != 0) refuse("lamp that is a window far away");
             lamp.to = unit(place.z), lamp.lux = strength, lamp.across = light.angular_size();
             if (lamp.lux > 0) shines(lamp);
             break;

@@ -12,6 +12,7 @@ import palladion.expr as E
 from palladion.core import Camera, Group, Light, Path, Scene, Surface, Tracker
 from palladion.core.default_light import DEFAULT, SETS, _side, _views
 from palladion.core.lighting import KEY, preorder
+from palladion.core.rigs import Rig
 from palladion.core.tests.test_compiling import SQUARE
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -53,6 +54,21 @@ def test_a_surface_with_no_lamp_gets_the_default_ones_and_a_second_wire_the_same
 @pytest.mark.parametrize("lamp", [lambda: Light(key="mine"), lambda: Light(kind="environment", key="mine")])
 def test_any_lamp_stated_is_the_only_light(lamp):
     assert keys(surface(), Group(lamp())) == ["mine"]
+
+
+def test_a_figure_brings_the_usual_light_for_a_face_and_changes_nothing_when_it_comes():
+    def lux(*things):
+        return {n.Key().decode().removeprefix(KEY): held(n, fb.PropertyId.Illuminance) for n in lamps(scene_of(*things))}
+
+    def figure(shown=1.0):
+        g = Group(Rig(b"program", {}, [("hand", 3, (0,))]))
+        g.visible = shown
+        return g
+
+    usual, face = lux(surface()), lux(surface(), figure())
+    assert usual.keys() == face.keys() and usual["main"] == face["main"]
+    assert usual["edge"] < face["edge"] < face["main"] and usual["round"] < face["round"]
+    assert lux(surface(), figure(0.0)) == face
 
 
 def test_no_lamp_where_light_falls_on_nothing_or_none_is_wanted():
@@ -378,6 +394,6 @@ def test_which_lamps_cast_shadows_and_what_fills_them(each):
         t = light(n)
         kinds.append(t.Kind())
         if t.Kind() == fb.LightKind.Directional:
-            casts[n.Key().decode().removeprefix(KEY)] = t.CastsShadows(), t.AngularSize()
+            casts[n.Key().decode().removeprefix(KEY)] = t.CastsShadows(), (t.Width(), t.Height()) if t.Width() else t.AngularSize()
     assert casts == {far.name: (far.casts, pytest.approx(far.wide)) for far in each.lamps}
     assert each.lamps[0].casts and set(kinds) - {fb.LightKind.Directional} <= {fb.LightKind.Fill, fb.LightKind.Sky}

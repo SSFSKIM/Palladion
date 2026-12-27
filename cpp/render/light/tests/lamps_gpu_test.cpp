@@ -656,7 +656,7 @@ TEST_F(LampsGpu, UnitsAreTrue) {
   c.base = {float(grey), float(grey), float(grey)};
   c.roughness = 1;
   c.eye = {1, 0, 1};
-  std::vector<Case> cases(4, c);
+  std::vector<Case> cases(5, c);
   const Vec3 up{0, 0, 1}, white{1, 1, 1};
   cases[0].lamp = directional(up, white, lux, 0, e);
   cases[1].lamp = directional(up, white, lux, .0093, e);
@@ -664,6 +664,7 @@ TEST_F(LampsGpu, UnitsAreTrue) {
   const Matrix place{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1};
   cases[2].lamp = rectangle(place, .1, .05, false, white, lux * ref::pi * 25, e);
   cases[3].lamp = light::sphere({0, 0, 5}, .02, white, lux * 4 * ref::pi * 25, e);
+  cases[4].lamp = window(up, .02, .03, white, lux, e);
   ref::Surface s{{0, 0, 1}, ref::unit({1, 0, 1}), 1, .04, grey};
   const double once = ref::answer(s, {0, 0, 1}), matte = ref::matte(s) / ref::pi;
   const double more = ref::bounces(s);
@@ -672,7 +673,17 @@ TEST_F(LampsGpu, UnitsAreTrue) {
     EXPECT_NEAR(got[i].diffuse[0] / (matte * lux * e), 1, 2e-3) << i;
     // The card as a photographer's light meter has it: grey lux / pi, but for what the first bounce mirrors.
     EXPECT_NEAR(got[i].diffuse[0] / (grey * lux / ref::pi * e), .984, .002) << i;
-    EXPECT_NEAR(got[i].mirrored[0] / (once * more * lux * e), 1, i == 2 ? .15 : 2e-3) << i;
+    EXPECT_NEAR(got[i].mirrored[0] / (once * more * lux * e), 1, i == 2 || i == 4 ? .15 : 2e-3) << i;
+  }
+
+  // A large window far away gives a surface that faces it the lux that it states, and stands upright, whatever its way.
+  for (const auto& [wide, high] : {std::pair{.3, .44}, {.12, .59}, {2.8, 1.}}) {
+    const Vec3 to = single(ref::unit({.4, -.6, .5}));
+    Case f = c;
+    f.normal = to, f.eye = {to[0] * 3, to[1] * 3, to[2] * 3}, f.lamp = window(to, wide, high, white, lux, e);
+    EXPECT_NEAR(run({f})[0].diffuse[0] / (run({[&] { auto g = f; g.lamp = directional(to, white, lux, 0, e); return g; }()})[0].diffuse[0]), 1, .02) << wide;
+    EXPECT_NEAR(f.lamp.x[2], 0, 1e-3 * kFarOff) << wide;
+    EXPECT_GT(f.lamp.y[2], 0) << wide;
   }
 
   // A ball without a radius is a point: the same light, and none, not a fault, from behind, level or on the spot.
