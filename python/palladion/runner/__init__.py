@@ -266,10 +266,28 @@ LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
 MOVING_PLACES = ("resting", "full", "none")  # the same
 EDGES = ("samples", "areas", "every")  # the same
 LIGHTS = ("full", "quick")  # RenderSettings.light's
+ALL_LIGHT = 2.0  # codes of 255 that `--light all` may be off by, as `palladion --light all` has it
 OUTPUT_TRANSFORMS = ("sRGB", "Rec.709", "Display P3", "PQ")  # palladion/ir/output_transform.h's
 FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 FILM_FINISH = "PALLADION_FILM_FINISH"  # and what the film says is done to the whole picture (`core/finish.py` film_text)
 FILM_LIGHT = "PALLADION_FILM_LIGHT"  # and the light
+
+
+def _light(text: str) -> str:
+    """What `--light` takes, as it is given: a word of LIGHTS, `all`, or `all:CODES`."""
+    if text in LIGHTS or text == "all":
+        return text
+    try:
+        if text.startswith("all:") and .1 <= float(text[4:]) <= 255:
+            return text
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"takes full, quick, all, or all:CODES with .1 to 255 codes of 255, got {text!r}")
+
+
+def light_grain(light: str) -> float:
+    """The codes that a picture with all the light may be off by; 0 for one that is drawn otherwise."""
+    return 0. if light in ("", *LIGHTS) else float(light[4:] or ALL_LIGHT)
 
 
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
@@ -323,9 +341,12 @@ def _parser(strict: bool) -> _Parser:
                    help="how the edges of solids are drawn where a frame is sharp (on Linux): by four samples a pixel (samples, the "
                         "default), by how much of the pixel each surface has where the edge can be seen (areas), or so at every edge "
                         "(every; the cleanest and slowest)")
-    p.add_argument("--light", choices=LIGHTS, default=None,
+    p.add_argument("--light", type=_light, default=None, metavar="{full,quick,all,all:CODES}",
                    help="quick: metal and gloss mirror none of the things beside them and show the sky, the lamps and the "
-                        "light's mean at their place, for looks while working (default: full)")
+                        "light's mean at their place, for looks while working (default: full). all: 3D with all of its light, "
+                        "every way of it from thing to thing followed, until a picture is off by no more than CODES of 255 "
+                        "(2 where none are given); seconds to minutes for each frame, of a video too, on Linux with a GPU that "
+                        "traces rays")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true",
                    help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
@@ -626,7 +647,7 @@ class Runner:
     look: str = ""  # --look, of every picture too; the scene's own when empty
     moving_places: str = ""  # --moving-places, the preset's when empty
     edges: str = ""  # --edges, by samples when empty
-    light: str = ""  # --light, full when empty
+    light: str = ""  # --light as it is given, full when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -774,7 +795,8 @@ class Runner:
         name, overlay = b.CreateString(preset), b.CreateString(os.environ.get("PALLADION_2D", ""))
         look = b.CreateString(self.look)
         places, edges = b.CreateString(self.moving_places), b.CreateString(self.edges)
-        light = b.CreateString(self.light)
+        grain = light_grain(self.light)
+        light = b.CreateString("" if grain else self.light)
         J.RenderSettingsStart(b)
         J.RenderSettingsAddPreset(b, name)
         J.RenderSettingsAddWidth(b, size[0])
@@ -786,6 +808,7 @@ class Runner:
         J.RenderSettingsAddMovingPlaces(b, places)
         J.RenderSettingsAddEdges(b, edges)
         J.RenderSettingsAddLight(b, light)
+        J.RenderSettingsAddLightGrain(b, grain)
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
@@ -1212,7 +1235,8 @@ class Runner:
         cmd += ["--look", self.look] if self.look else []
         cmd += ["--moving-places", self.moving_places] if self.moving_places else []
         cmd += ["--edges", self.edges] if self.edges else []
-        cmd += ["--light", self.light] if self.light else []
+        grain = light_grain(self.light)
+        cmd += ["--light", "all", "--light-grain", str(grain)] if grain else ["--light", self.light] if self.light else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
         for r in (self, self.peer, _measuring):  # they ask for nothing meanwhile, and the daemon would wait a while to be sure
