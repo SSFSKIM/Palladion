@@ -1141,18 +1141,19 @@ class _Before:
 
         def leaf(e):
             if e.op == X.Op.Read and which(e.owner) and id(e.owner.node) not in ways and (
-                    self._reached(e.owner, but) or shapes is not None and shapes._gone and e.owner.channel.endswith("_box") and any(
-                        self._stands_by(n) is not None for n in _subtree(e.owner.node))):
+                    self._reached(e.owner, but) or shapes is not None and shapes._gone and e.owner.channel.endswith("_box") and e.owner.drawing is None and any(
+                        self._stands_by(n, but) is not None for n in _subtree(e.owner.node))):
                 r = e.owner
                 node = self._copy(r)
                 return X.read(replace(r, node=node, frame=r.frame and self.copies[id(r.frame)]))
 
         return X.replace_leaves(exprs, leaf)
 
-    def _stands_by(self, node):
-        """The leaf by which `node`, which has become nothing, stands then, where a step of the instant moves that; or None."""
+    def _stands_by(self, node, but=None):
+        """The leaf by which `node`, which has become nothing, stands then, where a step of the instant other than `but` moves
+        that; or None."""
         leaf = self.compiler.shapes.stands_by(node, self.compiler.item_of.get(id(self.interval)))
-        return leaf if leaf is not None and self._reached(N.ReadTarget(leaf, "anchor_box", Node.translation.pid, 0, False), None) else None
+        return leaf if leaf is not None and self._reached(N.ReadTarget(leaf, "anchor_box", Node.translation.pid, 0, False), but) else None
 
     # -- what the instant's steps reach
     def _late(self, iv) -> bool:

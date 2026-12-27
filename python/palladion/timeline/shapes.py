@@ -1916,7 +1916,7 @@ class Shapes:
     def stands_by(self, node, item):
         """The leaf by which `node` stands where it has become nothing, as `item` finds it, or None."""
         its = self._gone.get(id(node), (None, ()))[1]
-        return next((leaf for s, leaf in reversed(its) if item is None or self.began(s.item, item)), its[0][1] if its else None)
+        return next((leaf for s, leaf in reversed(its) if item is None or self.began(s.item, item)), None)
 
     def made(self, node):
         """`node`, or what it is a copy of."""
