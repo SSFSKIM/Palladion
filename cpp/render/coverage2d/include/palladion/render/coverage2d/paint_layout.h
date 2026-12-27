@@ -325,7 +325,8 @@
 #define FLAT_OVER_ALL 0x40000000u // what is higher than it is as if right under it
 #define FLAT_SHEET 0x20000000u    // a sheet: FLAT_TURN and the next word are SHEET and the number of LEVELs
 #define FLAT_SHADOW 0x10000000u   // takes one lamp, but with those that take every one
-#define FLAT_AT 0x0FFFFFFFu
+#define FLAT_LEVELS 0x08000000u   // on a plane that leans: FLAT_TURN and the next word are the place of its LEVELs, a sheet's, and their number
+#define FLAT_AT 0x07FFFFFFu
 // In place of a single flat picture: the sheet's five marks (plane, three rows, edge), then one LEVEL per
 // picture in order from sharp to soft. Each has the map to cells as FLAT_TURN, the width of the blur in
 // drawing units and the place of its first word as FLAT_PICTURE without flags.
