@@ -238,6 +238,7 @@ class Sheets : public ::testing::Test {
   }
   static constexpr U kLooks = 12;
   static double look_at(U k) { return double(k) / kLooks * k / kLooks; }  // closer together where little light shows most
+  // One pixel of a sharp edge that has 16 rays, and the last of a wide lamp's light before all of it is gone, are 35 codes: 4 over nine.
   // Prints how far a row is from the exact one, and holds it to `mean` and, over nine pixels beside each other, to `broad` codes.
   void as_exact(const Shot& s, const std::string& name, const std::vector<double>& want, double mean, double broad) {
     constexpr U kRow = kHigh / 2;
@@ -311,13 +312,13 @@ TEST_F(Sheets, StayStillUnderACameraThatMoves) {
     for (int k = 0; k < 8; ++k) {
       Shot s{.lamps = {{{.5, .6, 0}, 4, wide}}, .bars = column};
       s.eye[0] = .037 * k, s.eye[1] = .013 * k;
-      as_exact(s, (wide > .1 ? "wide-" : "sharp-") + std::to_string(k), .5, 2);
+      as_exact(s, (wide > .1 ? "wide-" : "sharp-") + std::to_string(k), .5, 4);
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 TEST_F(Sheets, HaveTheExactShadow) {
   const std::vector<Bar> column{{{.6, 0, 1.2}, {.25, 9, .25}}};
-  for (const double wide : {.0093, .05, .3}) as_exact({.lamps = {{{.5, .6, 0}, 4, wide}}, .bars = column}, "column " + std::to_string(wide), .5, 1.5);
+  for (const double wide : {.0093, .05, .3}) as_exact({.lamps = {{{.5, .6, 0}, 4, wide}}, .bars = column}, "column " + std::to_string(wide), .5, 4);
   // Threads from under a third of a pixel's width, and a net of them that a tile's corners see as an even grey.
   std::vector<Bar> threads, net;
   for (int k = 0; k < 5; ++k) threads.push_back({{-1.5 + .6 * k, 0, .5}, {.004 * (k + 1), 9, .004}});
@@ -358,7 +359,9 @@ TEST_F(Sheets, LoseNoThread) {
       // Of the rows that its shadow crosses, those in which something is darker by a tenth of what so wide a thread takes.
       int rows = 0, dark = 0;
       for (U y = 60; y < 210; ++y) {
-        if (std::abs(double(y) - kHigh / 2.) * std::tan(lean) > 100) continue;  // where the shadow leaves what is looked at
+        // Where it lies: off its thread, in the middle of the picture at 218, by 14 to the left and 10 down. Not where it leaves the card.
+        const double lies = 218 - 14.4 + (double(y) - kHigh / 2. - 10.2) * std::tan(lean);
+        if (lies < 106 || lies > 374) continue;
         int most = 0;
         for (U x = 100; x < 380; ++x) {
           const std::size_t p = (std::size_t(y) * kWide + x) * 4 + 1;

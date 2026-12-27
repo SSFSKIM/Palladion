@@ -12,6 +12,13 @@ uint sheetRank(SheetTile t, uint lane) {
     const uint below = (1u << (lane & 31u)) - 1u;
     return lane < 32u ? countbits(t.bits.x & below) : countbits(t.bits.x) + countbits(t.bits.y & below);
 }
+// The corners beyond a tile's own four, by its side (above, below, to its left, to its right) and along it. A thread's shadow that all
+// of a tile's own have missed goes on through both sides that face each other, where others have met it.
+int2 cornerBeyond(uint side, uint k) {
+    const int along = int(k) - 1, off = (side & 1u) != 0u ? 2 : -1;
+    return side < 2u ? int2(along, off) : int2(off, along);
+}
+bool goesThrough(uint sides) { return (sides & 3u) == 3u || (sides & 12u) == 12u; }
 // The table lies after the pixels' places, for which there is so much room.
 SheetTile* sheetTiles(LightPlaces* pixels, uint room) { return (SheetTile*)(placeList(pixels) + room); }
 uint sheetRoom(LightPlaces* pixels) { return pixels->pad[0]; }

@@ -5,6 +5,7 @@
 //
 // A tile's corners can't answer for it where they disagree about a lamp by a quarter, or where some of a corner's rays passed and
 // others met something whose shadow's edge there is narrow: four corners that agree on the grey of a net say nothing of its threads.
+// Nor where the corners beyond it on two sides that face each other met such an edge: a thread's shadow goes on between them.
 import palladion.gpu.push;
 #include "sheet.slang"
 #include "palladion/msaa.slang"
@@ -106,6 +107,16 @@ bool cantAnswer(Sheet s, uint2 tile) {
                 if (edge != 0u && edge <= kNarrowEdge) return true;
             }
             if (most - least >= kDisagree) return true;
+            uint sides = 0u;
+            [loop] for (uint k = 0; k < 16u; ++k) {
+                const int2 corner = int2(tile) + cornerBeyond(k >> 2, k & 3u);
+                if ((sides >> (k >> 2) & 1u) != 0u || any(corner < int2(s.from())) || any(corner > int2(s.from() + s.across()))) continue;
+                const uint beyond = s.place(uint2(corner));
+                if (placeList(g.cells)[beyond].whose == kNotAsked) continue;
+                const uint edge = edgeOfPlace(shares[2u * beyond + 1u], lamp);
+                if (edge != 0u && edge <= kNarrowEdge) sides |= 1u << (k >> 2);
+            }
+            if (goesThrough(sides)) return true;
         }
     }
     return false;

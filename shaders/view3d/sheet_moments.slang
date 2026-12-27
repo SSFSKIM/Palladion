@@ -106,7 +106,14 @@ bool cantAnswer(SweptSheet s, uint2 tile, uint moment) {
         }
         if (any(most - least >= max(kDisagree * most, g.frame->faint))) return true;
     }
-    return false;
+    uint sides = 0u;
+    [loop] for (uint k = 0; k < 16u; ++k) {
+        const int2 corner = int2(tile) + cornerBeyond(k >> 2, k & 3u);
+        if (any(corner < int2(s.from())) || any(corner > int2(s.from() + s.across()))) continue;
+        const uint said = g.light[s.place(uint2(corner), moment)].w, edge = said & kEdgeBits;
+        if ((said & kAnswered) != 0u && edge != 0u && edge <= kNarrowEdge) sides |= 1u << (k >> 2);
+    }
+    return goesThrough(sides);
 }
 groupshared uint groupShown[2];
 groupshared uint groupFirst;
