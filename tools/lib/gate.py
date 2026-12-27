@@ -6,6 +6,7 @@
                  [--lane L [--shard K/N]]
   tools/gate hold <host> [--timed] [--timeout MIN] [--landing] -- <command>
   tools/gate queue <host>
+  tools/gate mend [PATH...]
   tools/gate blobs run <manifest> '<command>' | add <manifest> <name> <file>
   tools/gate ci-workflow [--check]
   tools/gate ci-verify --host <host> <lanes dir>
@@ -53,9 +54,15 @@ goes on.
 
 `precheck` is the group of premerge's jobs that a landing's faults have most often been
 in. `run precheck --landing` runs them on a closed head, and `run premerge --post
---resume --run-dir <that run>` goes on from it at the same commit. In a landing's run a
+--resume --run-dir <that run>` goes on from it. In a landing's run a
 role that is `apart` (ci/hosts.toml) has a machine of its own and takes half of the
 suites it `shares` (take_shares).
+
+`--resume` runs what has not passed in `--run-dir`. At a commit that contains the one that run
+tested, a job's pass is taken over where the job reads nothing of what differs (ci/areas.toml
+[reads]; `stands`), and said to be: in summary.json with the commit and the run it is from,
+and in the posted status. `tools/gate mend` says what each kind of change costs such a run, in
+jobs and in the minutes that they took in the newest runs.
 
 `--post` (with `premerge`) needs a clean, pushed HEAD, syncs every machine to
 that exact commit, and sets a commit status on GitHub per host `status` context
@@ -409,6 +416,8 @@ class Node:
     cause: str = ""  # a skipped node's root cause: "fail" when any dependency failed, else "lost"
     foreign_wait_s: int | None = None  # a timed node's wait for another project's job
     of: str = ""  # the role whose entries it runs, when not its own (take_shares)
+    taken: dict | None = None  # a pass of another commit that stands here: {"commit", "run_id", "attempt"} it is from
+    earlier: dict | None = None  # its pass in the run resumed, where that hangs on whether its inputs stand: {"inputs", "taken"}
 
     @property
     def key(self) -> tuple[str, str]:
@@ -1897,10 +1906,16 @@ def exe_of(pid: int) -> str:
     return ""
 
 
+def of_build(root: Path, exe: str) -> bool:
+    """Whether the executable is of `root`'s own build, and not of a checkout inside it (.claude/worktrees)."""
+    return exe.startswith(str(root.resolve()).rstrip("/") + "/build/")
+
+
 def daemons_from(root: Path) -> dict[int, str]:
-    """This user's palladiond processes whose executable lies inside `root` (a run's checkout,
-    so its build), wherever they work and whatever their environment (a test's fixture starts
-    one under an environment of its own, out of the run's runtime directory): pid ->
+    """This user's palladiond processes whose executable is of `root`'s build (a run's checkout),
+    wherever they work and whatever their environment (a test's fixture starts one under an
+    environment of its own, out of the run's runtime directory), then the build's shader
+    compilers, one of which a daemon that was killed leaves for a while: pid ->
     `palladiond <file relative to root>`. Found by pid and confirmed by the executable's path,
     never by a name alone: another checkout's daemon is never one of them."""
     base = str(root.resolve()).rstrip("/") + "/"
@@ -1915,16 +1930,48 @@ def daemons_from(root: Path) -> dict[int, str]:
         if pid <= 1 or pid == os.getpid():
             continue
         exe = exe_of(pid)
-        if not exe.startswith(base):
+        if not of_build(root, exe):
             continue
         name = exe.rsplit("/", 1)[-1]
         if name.startswith(".nfs") and os.path.isdir("/proc/self"):  # rebuilt under NFS: its command line says
             with contextlib.suppress(OSError):
                 name = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode(errors="replace")
                 name = name.rsplit("/", 1)[-1]
-        if name == on.DAEMON:
-            found[pid] = f"{on.DAEMON} {exe[len(base):]}"
-    return found
+        if name in (on.DAEMON, on.COMPILER):
+            found[pid] = f"{name} {exe[len(base):]}"
+    return dict(sorted(found.items(), key=lambda x: x[1].startswith(on.COMPILER)))
+
+
+def parent_of(pid: int) -> int:
+    """The process that started `pid` and is still there; else 0, or the one that takes such orphans."""
+    if os.path.isdir("/proc/self"):
+        try:
+            up = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1]
+        except (OSError, IndexError):
+            return 0
+    else:
+        up = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return int(up) if up.isdigit() else 0
+
+
+def processor_time(pid: int) -> float:
+    """The seconds of processor that `pid` has used (0 when it is gone)."""
+    if os.path.isdir("/proc/self"):
+        try:
+            f = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+        except (OSError, IndexError):
+            return 0.0
+    said = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return sum(float(x) * 60 ** i for i, x in enumerate(reversed(re.findall(r"[\d.]+", said))))
+
+
+def at_work(pids: list[int], over: float = 3.0) -> list[int]:
+    """Those that use more than a twentieth of a processor for the next seconds: a daemon that nobody asks anything uses a
+    three hundredth, and one that renders several whole ones."""
+    was = {p: processor_time(p) for p in pids}
+    time.sleep(over)
+    return [p for p in pids if processor_time(p) - was[p] > over / 20]
 
 
 def started_at(pid: int) -> str:
@@ -1992,7 +2039,10 @@ def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: flo
 
     def owned() -> dict[int, str]:
         found = {}
-        for pid, label in daemons_from(root).items():
+        its = daemons_from(root)
+        for pid, label in its.items():  # the daemons first
+            if label.startswith(on.COMPILER) and (up := parent_of(pid)) in its and up not in found:
+                continue  # the daemon that keeps it isn't the run's to end, so neither is it
             if synced:
                 found[pid] = label
             elif before is None:
@@ -2001,12 +2051,11 @@ def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: flo
                 kept[pid] = f"{pid} {label} (running before the run began: not the run's)"
             else:
                 found[pid] = label
-        base = str(root.resolve()).rstrip("/") + "/"
         rows = (x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id))
         for f in rows:  # the run's own, by its environment or runtime directory
             if not (f[1].isdigit() and int(f[1]) > 1) or int(f[1]) in found or int(f[1]) in kept:
                 continue  # never a group or init; a daemon of this checkout is decided above
-            if f[2] == on.DAEMON and not (exe := exe_of(int(f[1]))).startswith(base):
+            if f[2] in (on.DAEMON, on.COMPILER) and not of_build(root, exe := exe_of(int(f[1]))):
                 if exe:  # unreadable: gone since the scan, or not to be signalled unknown
                     kept[int(f[1])] = f"{f[1]} {f[2]} (another checkout's executable)"
             else:
@@ -2281,8 +2330,12 @@ def cmd_reap(a) -> int:
     record then holds as the run's latest here: a reap asked by an attempt older than one that has
     begun here (a call of a dead driver's, arriving late) cancels and ends only its own attempts'
     nodes, never the run's processes, which are the later attempt's now. Its last line,
-    `gate-reap-done`, says the reap is complete."""
+    `gate-reap-done`, says the reap is complete. `--idle` ends nothing where a daemon of this checkout's
+    build is at work (at_work): what it draws is another's."""
     check_run_id(a.run_id)
+    if a.idle and (busy := at_work(list(daemons_from(ROOT)))):
+        print(f"gate-kept: {', '.join(map(str, busy))} at work", flush=True)
+        return 0
     nodes: list[str] = []
     ended: list[str] = []
     kept: list[str] = []
@@ -2472,6 +2525,7 @@ class Machine:
         self.reap_lock = threading.Lock()
         self.release_lock = threading.Lock()
         self.reaped = False
+        self.others_there = False  # the first contact found another run's or command's processes: nothing of this run began
         self.ended: list[str] = []  # `<pid> <name>` per process its reaping ended
         self.kept: list[str] = []  # `<pid> <name> (why)` per daemon of the checkout it left running
         self.before: dict[int, str] | None = None  # this machine's: daemons_before, as the run began
@@ -2494,8 +2548,8 @@ class Machine:
         with self.reap_lock:
             if self.ssh is None and not self.contacted and not self.reaped:
                 drop_bytecode(run_id)  # a local machine with no first contact (no floor) still had jobs
-            if self.reaped or not self.contacted:
-                return True  # done; or not contacted at all (every node resumed)
+            if self.reaped or not self.contacted or self.others_there:
+                return True  # done; or not contacted at all (every node resumed); or refused for what works there
             if self.lost:
                 return False  # never contacted again: its nodes end themselves (Watch)
             if self.ssh is not None and STOPPING.is_set() and not stopping:
@@ -2608,7 +2662,7 @@ class Machine:
             if ssh_lost(r) and (said := refusal(r.stderr)):  # retrying cannot change it
                 return "refused", f"{self.name} refused the connection: {said}"
             if r.returncode == 124:  # whatever it printed first, its report never finished
-                return "lost", f"{self.name} did not answer within {wake:g} s"
+                return "lost", f"{self.name} did not answer within {time.monotonic() - t0:.0f} s"
             if ssh_lost(r):
                 return "lost", f"{self.name} did not answer (ssh exit 255: {last_line(r.stderr, 'no reason given')})"
             if self.epoch > 1 and not {"gate-reap-done", "retire-none"} & set(lines):
@@ -2645,13 +2699,34 @@ class Machine:
         if not installed:
             return "fail", (f"{name} has no dependency install for this lock ({lock_hash[:12]}): "
                             f"run `tools/on {name} tools/bootstrap`")
-        if procs := others(lines, self.run_id):
+        procs = others(lines, self.run_id)
+        self.others_there = bool(procs)
+        only_daemons = all(x.split("\t")[2] in (on.DAEMON, on.COMPILER) for x in procs)
+        if procs and not only_daemons:
             return "fail", orphans_refusal(f"~/{on.remote_dir()} on {self.name}", procs)
         if probe and "slot-free" not in lines:
             return "busy", f"{self.name}: no slot free"
         if probe and (why := hold_busy(self.host_hold)):  # as a busy slot: a pick passes it over
             return "busy", f"{self.name}: {why}"
+        if procs and (procs := self.end_left(procs)):  # last: nothing is ended on a machine that is passed over
+            return "fail", orphans_refusal(f"~/{on.remote_dir()} on {self.name}", procs)
+        self.others_there = False
         return "", ""
+
+    def end_left(self, procs: list[str]) -> list[str]:
+        """Nothing but daemons, and compilers of daemons, works in the run's checkout there. This run holds the checkout's
+        live lock, so they serve no other run: an earlier one left them, or a hand started them in it. Those of the
+        checkout's own build are ended as at a run's end (reap_here), unless one is at work: a client in another checkout
+        may have found it in the user's runtime directory. Returns what is still there."""
+        rdir, name = on.remote_dir(), self.name
+        cmd = (f"cd ~/{shlex.quote(rdir)} && tools/env tools/gate reap --run-id {shlex.quote(self.run_id)} --epoch 0 "
+               f"--by {self.epoch} --idle; cd / && {scan_command(rdir)}")
+        r = bounded([*SSH, self.ssh, cmd], 120)
+        lines = r.stdout.splitlines()
+        if ended := [x[len("gate-reap: "):] for x in lines if x.startswith("gate-reap: ")]:
+            self.ended += ended
+            print(f"gate: {name}: ended what an earlier run or a hand left in ~/{rdir}: {', '.join(ended)}", flush=True)
+        return others(lines, self.run_id) if "scan-ok" in lines else procs
 
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
                  spec: dict, extra: dict) -> tuple[str, str]:
@@ -3146,6 +3221,12 @@ OUR_DIRS = ["c1", ".local/share/palladion-deps", ".local/share/palladion-gate", 
             ".local/share/palladion-shader-store", ".cargo", ".config/palladion"]
 
 
+def scan_command(rdir: str) -> str:
+    """The remote half's `proc` lines (on.PROCS_SH): one per process working in the run's checkout there."""
+    at = f'"$HOME"/{shlex.quote(rdir)}'
+    return "bash -c " + shlex.quote(on.PROCS_SH.rstrip() + f'; [ -d {at} ] && procs_under "$(cd {at} && pwd -P)"; true')
+
+
 def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, budget: bool = False,
                       retire: tuple[str, int] | None = None, hold: str | None = None) -> str:
     """The remote half of Machine.preflight: the home disk's `df` line, then
@@ -3179,8 +3260,7 @@ def preflight_command(lock_hash: str, rdir: str | None = None, slots: int = 0, b
                 f"elif [ -e {q} ]; then echo retire-failed; echo \"gate: ~/{rdir} has no tools/gate it can run\" >&2; "
                 "else echo retire-none; fi")
     if rdir:
-        script = on.PROCS_SH.rstrip() + f'; [ -d {shlex.quote(rdir)} ] && procs_under "$(cd {shlex.quote(rdir)} && pwd -P)"; true'
-        cmd += f"; bash -c {shlex.quote(script)}"
+        cmd += "; " + scan_command(rdir)
     if slots:
         cmd += f"; python3 -c {shlex.quote(f'exec({SLOT_PROBE!r})')} {int(slots)}"  # one line
     if hold:
@@ -3542,9 +3622,39 @@ def role_timeouts(cfg: Config, host: str) -> None:
             e.timeout = float(minutes)
 
 
+MEMORY_EVERY_S = 15
+
+
+def memory_says(proc: Path = Path("/proc")) -> str:
+    """The memory in use on this machine, and the programs that hold the most of their own (Linux)."""
+    said = {k: int(v.split()[0]) for k, _, v in (x.partition(":") for x in (proc / "meminfo").read_text().splitlines())}
+    gb = lambda kb: f"{kb / 2 ** 20:.1f}"  # noqa: E731
+    held: dict[str, int] = {}
+    for d in proc.iterdir():
+        if d.name.isdigit():
+            with contextlib.suppress(OSError, ValueError, IndexError):  # gone meanwhile
+                of = dict(x.split(":", 1) for x in (d / "status").read_text().splitlines())
+                held[of["Name"].strip()] = held.get(of["Name"].strip(), 0) + sum(
+                    int(of[k].split()[0]) for k in ("RssAnon", "RssShmem") if k in of)
+    most = ", ".join(f"{name} {gb(kb)}" for name, kb in sorted(held.items(), key=lambda x: -x[1])[:5] if kb > 2 ** 17)
+    return (f"{gb(said['MemTotal'] - said['MemAvailable'])} of {gb(said['MemTotal'])} GB in use, "
+            f"{gb(said.get('SwapTotal', 0) - said.get('SwapFree', 0))} GB swapped; {most}")
+
+
+def say_memory() -> None:
+    """On a hosted runner, until the run ends: GitHub ends a runner that is out of memory with "received a shutdown
+    signal" and nothing else, no record of the run left, so its log is all that can say what filled it."""
+    while True:
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            print(f"gate: memory: {memory_says()}", flush=True)
+        time.sleep(MEMORY_EVERY_S)
+
+
 def cmd_run(a) -> int:
     cfg = load_config(ROOT)
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    if hosted and Path("/proc/meminfo").is_file():
+        threading.Thread(target=say_memory, daemon=True).start()
     # a role that is only an advisory hosted check runs where it is named, never in an unfiltered run
     hosts = a.host.split(",") if a.host else [h for h, s in cfg.hosts.items() if not s.get("ci_advisory")]
     for h in hosts:
@@ -3613,10 +3723,11 @@ def cmd_run(a) -> int:
                 or bool(a.run_dir) != a.resume:
             raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
                             "says the whole of premerge ran at that commit, so no filter goes with it. A posted run "
-                            "that failed is finished with `--resume --run-dir <that run>`, at the same commit")
-        # Each pass resumed is of this very commit, clean, on the machine the node would run on now, with the entries
-        # it would run now (below), so the whole of premerge has still run at it. Only a run that began with --post,
-        # or a landing's precheck (which its --post run goes on from), is taken: neither was filtered.
+                            "that failed is finished with `--resume --run-dir <that run>`")
+        # Each pass resumed is of this very commit, or of one from which nothing differs here that its job reads
+        # (`stands`), clean, on the machine the node would run on now, with the entries it would run now (below), so the
+        # whole of premerge has still run on what is here. Only a run that began with --post, or a landing's precheck
+        # (which its --post run goes on from), is taken: neither was filtered.
         if a.resume and not any((Path(a.run_dir) / x).is_file() for x in ("posted", PRECHECK)):
             raise GateError(f"--post --resume: {a.run_dir} was not begun by `premerge --post` or `{PRECHECK} --landing`")
         if dirty or not (ROOT / ".git").exists():
@@ -3668,20 +3779,30 @@ def cmd_run(a) -> int:
     # .pld-sync-commit names it); a dirty worktree's files as they are when each machine syncs.
     tested = run_dir / "tested"
     was = tested.read_text().split() if a.resume and tested.is_file() else []
+    reads = areas.load(ROOT)
+    differs: dict[str, list[str] | None] = {}  # what differs here from a commit that a pass is of
     if was:
-        if head != was[0] or (was[1:] == ["clean"] and dirty):
+        clean = was[1:] == ["clean"]
+        on_from = head != was[0] and clean and not dirty and contains(head, was[0])
+        if head != was[0] and not on_from or clean and dirty:
             raise GateError(f"--resume: the run tested {was[0][:12]} with a {' '.join(was[1:2]) or 'dirty'} worktree, "
                             "and this worktree is " + (f"at {head[:12]}" if head != was[0] else "no longer clean")
-                            + "; one run's record names one commit, so start a new run (without --resume)")
-        dirty = was[1:] != ["clean"]
+                            + (f", which does not contain {was[0][:12]}" if head != was[0] and clean and not dirty else "")
+                            + "; start a new run (without --resume)")
+        dirty = not clean
+        if on_from:
+            differs[was[0]] = areas.between(ROOT, was[0], head)
+            write_whole(tested, f"{head} clean\n")  # each pass says itself which commit it is of
+            say_difference(reads, was[0], head, differs[was[0]])
+            if differs[was[0]] is not None:
+                again = runs_again(cfg, nodes, reads, differs[was[0]])
+                print(f"gate:   of what passed, {len(again)} of {len(nodes)} jobs run again: {cost_says(again, took(again))}", flush=True)
     elif a.resume and ((run_dir / "run-id").is_file() or tested.is_file()):  # none recorded, or an empty record
         raise GateError("--resume: this run directory does not record what its run tested (a gate from before "
                         "runs recorded it, or a record cut short), so its passes cannot be reused; start a new run "
                         "(without --resume)")
     else:
-        tmp = tested.with_name("tested.tmp")  # renamed into place: a crash never leaves an empty record
-        tmp.write_text(f"{head} {'dirty' if dirty else 'clean'}\n")
-        os.replace(tmp, tested)
+        write_whole(tested, f"{head} {'dirty' if dirty else 'clean'}\n")
     sync_commit = None if dirty else head
     (run_dir / "run-id").write_text(run_id + "\n")
     if a.post:
@@ -3689,7 +3810,7 @@ def cmd_run(a) -> int:
     elif (run_dir / "posted").is_file():
         (run_dir / "posted").unlink()  # reused for a run that was not: nothing here is a whole premerge's now
     if a.names == [PRECHECK] and a.landing and not dirty and not (a.host or a.as_ or a.skip_consumers or a.no_remote):
-        (run_dir / PRECHECK).write_text(head + "\n")  # `premerge --post --resume` at this commit may go on from it
+        (run_dir / PRECHECK).write_text(head + "\n")  # `premerge --post --resume` may go on from it
     elif not a.post:
         (run_dir / PRECHECK).unlink(missing_ok=True)
     # This driver's attempt at the run: 1, and one more per resume. Its machines refuse an earlier
@@ -3699,7 +3820,7 @@ def cmd_run(a) -> int:
         epoch = 2
         with contextlib.suppress(OSError, ValueError):
             epoch = int((run_dir / "attempt").read_text()) + 1
-    (run_dir / "attempt").write_text(f"{epoch}\n")
+    write_whole(run_dir / "attempt", f"{epoch}\n")  # never the same number twice: a pass is known by it (`given`)
     if not a.run_dir:
         prune_runs(RUNS_ROOT)
     prior_picks: dict[str, dict] = {}
@@ -3710,8 +3831,39 @@ def cmd_run(a) -> int:
         with contextlib.suppress(OSError, ValueError):
             prior_lost = json.loads((run_dir / "summary.json").read_text()).get("lost", {})
 
+    def stands(n: Node, rec: dict) -> dict | None:
+        """A pass of another commit, as what is taken over here, or None where the node runs again: where a path that
+        differs from that commit is read, or may be, by its job (ci/areas.toml [reads]). A pass keeps the commit it ran
+        at, however often it is taken over, so it is always that one's difference that is asked. A job in whose tree
+        others run always runs, so that the tree is this commit's; so does a timed one, whose figure is of its own
+        commit, one outside premerge, whose record may be too, and one that ran in a worktree, which may have moved."""
+        was = rec.get("commit")
+        if not was or dirty or n.machine == "local" or at_every_head(cfg, n):
+            return None
+        if was not in differs:
+            differs[was] = areas.between(ROOT, was, head)
+        if differs[was] is None or reads_one(reads, n, differs[was]):
+            return None
+        return {"commit": was, "run_id": rec.get("run_id", run_id), "attempt": rec.get("attempt")}
+
+    def given(n: Node) -> dict[str, list]:
+        """Which run of each job whose artifacts this one takes made them, by that job's record."""
+        out = {}
+        for j, h in n.inputs:
+            try:
+                rec = json.loads((node_dir(run_dir, h, j) / "status.json").read_text())
+            except (OSError, ValueError):
+                rec = {}
+            out[f"{j}@{h}"] = [rec.get("run_id"), rec.get("attempt")]
+        return out
+
+    def after_inputs(k: tuple[str, str]) -> int:
+        """How many jobs, each given the artifacts of the one before, lead to this one."""
+        return max((1 + after_inputs(d) for d in nodes[k].inputs if d in nodes), default=0)
+
     def resume(n: Node) -> None:
-        """A node that passed in the run resumed, on the machine it would run on now."""
+        """A node that passed in the run resumed, on the machine it would run on now. One that was given artifacts
+        stands with them: where a job that made them has not stood yet, that is asked at the node's turn (work)."""
         st = node_dir(run_dir, n.host, n.job) / "status.json"
         if not (a.resume and n.status == "pending" and st.is_file()):
             return
@@ -3721,13 +3873,23 @@ def cmd_run(a) -> int:
                 and not (a.all_tests and tests_left_out(run_dir, n))
                 and areas.covers(rec.get("changed"), touched)  # nor one that left out what this change may touch
                 and rec.get("machine") == n.machine  # a record that does not say where it ran is rerun
-                and rec.get("shard") == (list(n.shard) if n.shard else None)):  # nor one of another slice
+                and rec.get("shard") == (list(n.shard) if n.shard else None)  # nor one of another slice
+                and (taken := {} if rec.get("commit") == head else stands(n, rec)) is not None):
             if cut := sorted(set(presets_built([e.run for e in n.entries])) & cut_trees(n.machine)):
                 print(f"gate: {n.job}@{n.host} runs again: a node of the earlier attempt that builds into "
                       f"{', '.join(f'build/{p}' for p in cut)} did not pass on {n.machine}, and after a new boot "
                       "that tree is built from nothing", flush=True)
                 return
-            n.status, n.reason = "pass", "resumed"
+            n.earlier = {"inputs": rec.get("inputs", {}), "taken": taken or None}
+            if all(d in nodes and nodes[d].reason == "resumed" for d in n.inputs):
+                stand(n)
+
+    def stand(n: Node) -> bool:
+        """The node's earlier pass, where the artifacts it was given are the ones there now."""
+        if n.earlier is None or n.earlier["inputs"] != given(n):
+            return False
+        n.status, n.reason, n.taken = "pass", "resumed", n.earlier["taken"]
+        return True
 
     def build_again(hosts: set[str]) -> None:
         """A build's pass says what its tree held when it ended, and a run of another commit may have built
@@ -3742,7 +3904,7 @@ def cmd_run(a) -> int:
                 seen.add(d)
                 todo.append(nodes[d])
                 if nodes[d].reason == "resumed" and presets_built([e.run for e in nodes[d].entries]):
-                    nodes[d].status, nodes[d].reason = "pending", ""
+                    nodes[d].status, nodes[d].reason, nodes[d].taken, nodes[d].earlier = "pending", "", None, None
 
     cut_seen: dict[str, set[str]] = {}
 
@@ -3779,7 +3941,9 @@ def cmd_run(a) -> int:
         return machines[name]
 
     machine_of: dict[tuple[str, str], str | None] = {}
-    for k, n in nodes.items():
+    turns = sorted(nodes, key=after_inputs)  # what gives artifacts before what takes them
+    for k in turns:
+        n = nodes[k]
         if n.host in here:
             machine_of[k] = "local"
         elif a.no_remote or not cfg.hosts[n.host].get("machine"):
@@ -3902,11 +4066,16 @@ def cmd_run(a) -> int:
                             report(n)
                             cv.notify_all()
                             continue
+                        if stand(n):
+                            report(n)
+                            cv.notify_all()
+                            continue
                         n.status = "running"
                         break
                     cv.wait()
             d = node_dir(run_dir, n.host, n.job)
             d.mkdir(parents=True, exist_ok=True)
+            (d / "status.json").unlink(missing_ok=True)  # an earlier pass: its artifacts are replaced from here on
             t0, reached = min(time.time(), reached or time.time()), 0.0
             with open(d / "log.txt", "a") as f:
                 faults = Faults(n)
@@ -3936,6 +4105,7 @@ def cmd_run(a) -> int:
                     n.cause = "lost"
                 write_status(d, {"job": n.job, "host": n.host, "machine": n.machine, "status": status,
                                  "reason": reason, "seconds": n.seconds, "run_s": n.run_s, "commit": head,
+                                 "run_id": run_id, "attempt": epoch, **({"inputs": given(n)} if n.inputs else {}),
                                  "selection": selection_key(n.groups), "entries": entries_key(n.entries), "changed": touched,
                                  **({"shard": list(n.shard)} if n.shard else {}),
                                  **({"foreign_wait_s": n.foreign_wait_s} if n.foreign_wait_s is not None else {})})
@@ -3946,7 +4116,7 @@ def cmd_run(a) -> int:
         tag = {"pass": "pass", "fail": "FAIL", "skip": "skip", "unfetched": "UNFETCHED", "lost": "LOST"}[n.status]
         where = f" on {n.machine}" if n.machine and n.machine != "local" else ""
         ran = f" (run {n.run_s:.0f}s)" if n.run_s is not None else ""
-        extra = f"  {n.reason}" if n.reason else ""
+        extra = f"  taken over from {n.taken['commit'][:12]}" if n.taken else f"  {n.reason}" if n.reason else ""
         print(f"gate: [{tag}] {n.job}@{n.host}{where} {n.seconds:.0f}s{ran}{extra}", flush=True)
 
     passed_over: set[str] = set()  # machines a pick of this attempt probed and did not take
@@ -4125,7 +4295,8 @@ def cmd_run(a) -> int:
             rec = pick(key, roles)
             picks.append(rec)
             with cv:
-                for k, n in nodes.items():
+                for k in turns:
+                    n = nodes[k]
                     if n.host in roles and machine_of[k] is None and n.status == "pending":
                         machine_of[k] = n.machine = rec["machine"]
                         resume(n)
@@ -4217,7 +4388,8 @@ def cmd_run(a) -> int:
                "nodes": [{"job": n.job, "host": n.host, "machine": n.machine, "status": n.status, "reason": n.reason,
                           "seconds": round(n.seconds, 1),
                           "run_s": None if n.run_s is None else round(n.run_s, 1),
-                          "wait_s": None if n.run_s is None else round(max(0.0, n.seconds - n.run_s), 1)}
+                          "wait_s": None if n.run_s is None else round(max(0.0, n.seconds - n.run_s), 1),
+                          **({"taken_over": n.taken} if n.taken else {})}
                          for n in nodes.values()]}
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     failed = [n for n in nodes.values() if n.status == "fail"]
@@ -4229,6 +4401,8 @@ def cmd_run(a) -> int:
     print(f"gate: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped"
           f"{f', {len(unfetched)} unfetched' if unfetched else ''}"
           f"{f', {len(gone)} lost ({lost_says}; run again)' if gone else ''}; logs in {run_dir}", flush=True)
+    if says := taken_says(passed):
+        print(f"gate: {says}: nothing that they read differs here (summary.json taken_over; ci/areas.toml)", flush=True)
     for n in failed + unfetched + gone:
         print(f"gate:   {n.status.upper()} {n.job}@{n.host}: {n.reason}; "
               f"log {node_dir(run_dir, n.host, n.job) / 'log.txt'}")
@@ -4245,7 +4419,7 @@ def cmd_run(a) -> int:
     if dropped:  # the last line: what was asked for and never ran
         print(f"gate: {len(dropped)} left out by --host ({left_says})", flush=True)
     if (run_dir / PRECHECK).is_file() and not a.post and not (failed or skipped or unfetched or gone):
-        print(f"gate: the landing's gate goes on from here at this commit, and runs none of it again: tools/gate run "
+        print(f"gate: the landing's gate goes on from here, and at this commit runs none of it again: tools/gate run "
               f"premerge --post --resume --run-dir {run_dir}"
               f"{''.join(f' --machine {x}' for x in a.machine)}", flush=True)
     if a.post:
@@ -4264,6 +4438,137 @@ def cmd_run(a) -> int:
 
 
 EXIT_LOST = 75  # EX_TEMPFAIL: no job failed, a machine stopped answering; the run is run again
+
+
+def contains(head: str, commit: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], cwd=ROOT, capture_output=True).returncode == 0
+
+
+def write_whole(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")  # renamed into place: a crash never leaves an empty record
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def say_difference(reads: dict, was: str, head: str, paths: list[str] | None) -> None:
+    """What a run that goes on at another commit runs again, and for which paths."""
+    by = {p: areas.readers(reads, p) for p in paths or []}
+    print(f"gate: goes on at {head[:12]} from what passed at {was[:12]}: "
+          + (f"{len(by)} path{'s differ' if len(by) != 1 else ' differs'}" if paths is not None else "git can't say what differs, "
+             "so every job runs"), flush=True)
+    if unsaid := [p for p, r in by.items() if r is None]:
+        print(f"gate:   every job runs again for {', '.join(unsaid[:5])}{f' and {len(unsaid) - 5} more' if len(unsaid) > 5 else ''} "
+              "(ci/areas.toml [reads] doesn't say who reads them)", flush=True)
+        return
+    for jobs in sorted({tuple(sorted(r)) for r in by.values() if r}):
+        of = [p for p, r in by.items() if tuple(sorted(r)) == jobs]
+        print(f"gate:   {', '.join(jobs)} run{'s' if len(jobs) == 1 else ''} again for {', '.join(of[:5])}"
+              f"{f' and {len(of) - 5} more' if len(of) > 5 else ''}", flush=True)
+
+
+def at_every_head(cfg: Config, n: Node) -> bool:
+    """A job whose pass is of its own commit alone: one in whose tree others run, a timed one, one outside premerge."""
+    return (any(n.job in e.needs for es in cfg.jobs.values() for e in es)
+            or any(e.timed or "premerge" not in e.groups for e in n.entries))
+
+
+def reads_one(reads: dict, n: Node, paths: list[str]) -> bool:
+    """Whether the node's job reads one of the paths, or may (ci/areas.toml [reads])."""
+    mine = {n.job, f"{n.job}@{n.host}", f"{n.job}@{n.of or n.host}"}
+    return any((by := areas.readers(reads, p)) is None or by & mine for p in paths)
+
+
+def runs_again(cfg: Config, nodes: dict, reads: dict, paths: list[str]) -> list[Node]:
+    """The nodes that run at a head that differs by `paths` from the one at which all of them passed."""
+    again = {k for k, n in nodes.items() if at_every_head(cfg, n) or reads_one(reads, n, paths)}
+    while more := {k for k, n in nodes.items() if k not in again and any(d in again for d in n.inputs)}:
+        again |= more
+    return [n for k, n in nodes.items() if k in again]
+
+
+TOOK_RUNS = 3  # a job's newest passes, whose median is said
+
+
+def took(nodes: list[Node]) -> dict[tuple[str, str], tuple[float, str]]:
+    """For each node, the minutes that it ran and the machine, by its newest passes in this machine's runs."""
+    want = {n.key: [] for n in nodes}
+    for d in sorted(RUNS_ROOT.iterdir(), reverse=True) if RUNS_ROOT.is_dir() else ():  # named for their time
+        todo = [k for k, got in want.items() if len(got) < TOOK_RUNS]
+        if not todo:
+            break
+        for job, host in todo:
+            with contextlib.suppress(OSError, ValueError):
+                rec = json.loads((node_dir(d, host, job) / "status.json").read_text())
+                if rec.get("status") == "pass" and rec.get("run_s") is not None and rec.get("machine") != "local" and not rec.get("shard"):
+                    want[(job, host)].append((rec["run_s"] / 60, rec["machine"]))
+    return {k: (sorted(m for m, _ in got)[len(got) // 2], got[0][1]) for k, got in want.items() if got}
+
+
+def cost_says(again: list[Node], minutes: dict) -> str:
+    """The minutes that these nodes ran, by machine, the longest first: its roles, and what they come to."""
+    at: dict[str, tuple[set[str], list[float]]] = {}
+    for n in again:
+        if n.key in minutes:
+            roles, all_ = at.setdefault(minutes[n.key][1], (set(), []))
+            roles.add(n.host)
+            all_.append(minutes[n.key][0])
+    said = [f"{'+'.join(sorted(roles))} {sum(all_):.0f} min" for roles, all_ in sorted(at.values(), key=lambda x: -sum(x[1]))]
+    never = sorted({n.job for n in again if n.key not in minutes})
+    return ", ".join(said + ([f"and {', '.join(never[:3])}{' and others' if len(never) > 3 else ''}, which never passed in a run here"]
+                             if never else [])) or "no job"
+
+
+def cmd_mend(a) -> int:
+    """What a landing's mend costs."""
+    cfg, reads = load_config(ROOT), areas.load(ROOT)
+    nodes = plan(cfg, ["premerge"], [h for h, s in cfg.hosts.items() if not s.get("ci_advisory")])
+    always = {n.key for n in runs_again(cfg, nodes, reads, [])}
+    minutes = took(list(nodes.values()))
+
+    def say(what: str, paths: list[str]) -> None:
+        mine = [n for n in runs_again(cfg, nodes, reads, paths) if n.key not in always]
+        if len(mine) == len(nodes) - len(always):
+            print(f"{what}\n    every job: {cost_says(list(nodes.values()), minutes)}")
+            return
+        jobs: dict[str, list[str]] = {}
+        for n in mine:
+            jobs.setdefault(n.job, []).append(n.host)
+        print(f"{what}\n    {', '.join(f'{j} ({chr(44).join(on_)})' for j, on_ in jobs.items()) or 'none'}"
+              + (f": {cost_says(mine, minutes)}" if mine else ""))
+
+    print("A gate that goes on at a new head (tools/gate run premerge --post --resume --run-dir <the run>) runs again the jobs\n"
+          "that read what the mend changed (ci/areas.toml [reads]), and those that had not passed. Their minutes are the median of\n"
+          f"each job's newest {TOOK_RUNS} passes in the runs kept on this machine, by the machine they ran on. The machines work side by side,\n"
+          "so the longest one counts; waiting in its line comes on top. Every such run has the builds too: seconds, where nothing changed\n"
+          "that they read.\n")
+    if a.paths:
+        say(", ".join(a.paths), a.paths)
+        return 0
+    same: dict[tuple, list[str]] = {}
+    for pattern, by in reads.get("reads", {}).items():
+        same.setdefault(tuple(sorted(by)), []).append(pattern)
+    files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True).stdout.split("\0")
+    for patterns in same.values():  # a file of each line says what any of it costs
+        say("\n".join(patterns), [p for x in patterns if (p := next((f for f in files if areas.matches(x, f)), None))])
+    say("any other document", ["docs/other.md"])
+    say("anything else: the SDK itself, a C++ source or test, a shader, the schema, the build, tools, ci", ["other"])
+    whole = []
+    for d in sorted(RUNS_ROOT.iterdir(), reverse=True) if RUNS_ROOT.is_dir() else ():
+        with contextlib.suppress(OSError, ValueError):
+            s = json.loads((d / "summary.json").read_text())
+            if s.get("requested") == ["premerge"] and (d / "posted").is_file() and (d / "attempt").read_text().strip() == "1":
+                whole.append((d / "summary.json").stat().st_mtime - (d / "tested").stat().st_mtime)
+        if len(whole) == TOOK_RUNS:
+            break
+    if whole:
+        print(f"    the newest whole gates took {', '.join(f'{x / 60:.0f}' for x in whole)} min from start to end, their waiting with it")
+    return 0
+
+
+def taken_says(nodes: list[Node]) -> str:
+    """How many of these passes are taken over, and from which commits, or ""."""
+    of = [n.taken["commit"] for n in nodes if getattr(n, "taken", None)]
+    return f"{len(of)} taken over from {', '.join(sorted({x[:10] for x in of}))}" if of else ""
 
 
 def tests_left_out(run_dir: Path, n: Node) -> list[dict]:
@@ -4294,6 +4599,8 @@ def context_state(mine: list[Node], lost: dict[str, str], unrun: int = 0) -> tup
         state = "success"
         desc = (f"{len(mine)} job(s) passed" + (f" on {', '.join(where)}" if where else "")) if mine else \
             "no premerge jobs on this host"
+        if says := taken_says(mine):
+            desc += f", {says}"
         if unrun:
             desc += f"; {unrun} tests left out, as nothing they read changed"
     return state, (desc + (f"; artifacts of {', '.join(unfetched)} not fetched" if unfetched else ""))[:140]
@@ -4417,7 +4724,7 @@ def advisory_workflow(h: str) -> str:
 # Which runs there are (HOSTED). All of the owner's repositories share the few runners that GitHub gives the account at
 # once, and only a landing's check admits anything to main. So on a pull request the jobs run where its head is a landing's
 # branch or it carries the label HOSTED_LABEL; on any other they are skipped, which takes no runner. A push to main runs
-# them, for the caches, unless it changes documents alone (DOCUMENTS); on any branch, `gh workflow run gate --ref <branch>`.
+# them, for the caches, unless it changes documents alone (areas.DOCUMENTS); on any branch, `gh workflow run gate --ref <branch>`.
 #
 # The caches. A run on main saves them all; a run of a landing's pull request (LANDING) saves its compiler
 # stores; every other pull request restores and never saves, since what it saves serves it alone and pushes the
@@ -4508,21 +4815,12 @@ SOURCES_TIME = "2000-01-01T00:00:00Z"  # in the form GNU and BSD touch -d both r
 DEFAULT_LANES = [{"name": "all"}]
 
 
-# What no build, test or job reads: a name that ends in a slash with all under it, or a file of the root. main may move by
-# these alone while a landing is tested (tools/land), and a push of nothing else starts no hosted run.
-DOCUMENTS = ("docs/", "CLAUDE.md")
-
-
-def is_document(path: str) -> bool:
-    return any(path.startswith(x) if x.endswith("/") else path == x for x in DOCUMENTS)
-
-
 WORKFLOW_ON = [
     "on:",
     "  pull_request:",
     "  push:",
     "    branches: [main]",
-    "    paths-ignore: [" + ", ".join(f"'{x}**'" if x.endswith("/") else f"'{x}'" for x in DOCUMENTS) + "]",
+    "    paths-ignore: [" + ", ".join(f"'{x}**'" if x.endswith("/") else f"'{x}'" for x in areas.DOCUMENTS) + "]",
     "  workflow_dispatch:",
 ]
 WORKFLOW_TOP = [
@@ -5080,6 +5378,10 @@ def main(argv=None) -> int:
     p = sub.add_parser("queue", help="what runs on a host's machine, what waits, and how long each could still wait")
     p.add_argument("host")
     p.set_defaults(fn=cmd_queue)
+    p = sub.add_parser("mend", help="what a landing's mend costs: which jobs run again for a change to these paths, or for each "
+                                    "usual kind, with the minutes they took in the newest runs")
+    p.add_argument("paths", nargs="*", help="the paths that the mend changes (the default: every kind that ci/areas.toml [reads] names)")
+    p.set_defaults(fn=cmd_mend)
     p = sub.add_parser("sweep", help="list, per machine, the synced checkouts (~/c1/<name>) whose worktree is gone, "
                                      "and with --remove delete them (tools/lib/gate_sweep.py)")
     p.add_argument("targets", nargs="+", help="machines or hosts (ci/hosts.toml), or `all`; a sweep wakes them")
@@ -5090,6 +5392,7 @@ def main(argv=None) -> int:
     p.add_argument("--run-id", required=True)
     p.add_argument("--epoch", type=int)
     p.add_argument("--by", type=int)
+    p.add_argument("--idle", action="store_true")
     p.set_defaults(fn=cmd_reap)
     p = sub.add_parser("release", help=argparse.SUPPRESS)
     p.add_argument("--host", required=True)

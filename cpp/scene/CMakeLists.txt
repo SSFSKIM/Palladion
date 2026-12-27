@@ -107,6 +107,7 @@ foreach(i RANGE ${_pld_scene_sparse_last})
     ENVIRONMENT "PALLADION_SELF_CHECK=1;GTEST_TOTAL_SHARDS=${_pld_scene_sparse_shards};GTEST_SHARD_INDEX=${i}"
     COST ${_pld_scene_sparse_cost})
 endforeach()
+pld_test_memory(pld_scene_sparse_test_shard_2 7)  # its frame of 800,000 draws; the other three hold 1.6 at most
 add_test(NAME pld_scene_sparse_shards_cover
   COMMAND ${CMAKE_COMMAND} -DCTEST=${CMAKE_CTEST_COMMAND} -DBUILD=${CMAKE_BINARY_DIR}
           -DBIN=$<TARGET_FILE:pld_scene_sparse_test> -DDIR=${CMAKE_CURRENT_BINARY_DIR}
