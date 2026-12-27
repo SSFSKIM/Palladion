@@ -1370,8 +1370,8 @@ void csJoin(uint3 id : SV_DispatchThreadID) {
 }
 // A view's surfaces with rays of their own, a mirror's pixels and those for which no place stands.
 static const uint kMost = 4u;  // Pieces of one; what more it meets counts with the last
-uint piecesOf(Apart a) { return a.first >> 28; }
-uint firstOf(Apart a) { return a.first & 0xfffffffu; }
+uint piecesOf(Apart a) { return min(a.first >> 28, kMost); }
+uint firstOf(Apart a) { return min(a.first & 0xfffffffu, max(g.frame->pieces, kMost) - kMost); }
 Piece* pieces() { return (Piece*)g.more; }
 Says* says(uint pass) { return (Says*)(pieces() + g.frame->pieces) + (pass & 1u) * g.frame->pieces; }
 Apart* aparts() { return (Apart*)(says(0u) + 2u * g.frame->pieces); }
