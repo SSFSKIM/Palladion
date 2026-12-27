@@ -911,7 +911,7 @@ class Materializer:
         steps, here = {r["id"]: r for r in self.chain if r.get("for") == own and r["id"] != request["id"]}, lock.header_path.is_file()
         for i in sorted(under(request["id"], depends_on({"requests": self.chain}))) if steps and here else ():
             if i in steps and (st := self.status(steps[i], lock, hydrate_missing=False, remember=False)).status == S_STALE:
-                return f"{i} is of before a change ({st.reason}), and nothing is made of it: {self.typed(lock.path)} --renew {own} takes it again, accept keeps it"
+                return f"nothing is made of what is of before a change ({st.reason}): take it again or accept it. {i} is stale: {self.typed(lock.path)} --renew {own}"
         for i, s in steps.items() if request["kind"] != made.KIND else ():
             if s["kind"] == made.KIND and any(x["source"] in sources for x in made.sources(s)) and not (here and lock.read_asset(i)):
                 return f"{i} is made of the same input and comes first: it costs nothing, and says whether that can be used"
