@@ -598,7 +598,7 @@ void formula_code(Kernel& k, const std::vector<FormulaField>& fields, const std:
   for (std::size_t i = 0; i < formulas.size(); ++i) {
     given += formulas[i]->given;
     const auto field = std::ranges::find(fields, int(i), &FormulaField::which);
-    const bool color = field != fields.end() && field->color;
+    const bool color = field != fields.end() && field->color && k.point != kPaint;  // whose colours stay encoded
     each += "float4 pldFormula" + std::to_string(i) + "(float4 x) {\n" + formulas[i]->body + "}\n";
     cases += "        case " + std::to_string(i) + ": " + (color ? "{ const float4 v = pldFormula" + std::to_string(i) + "(x); return float4(linear(v.xyz), v.w); }\n" : "return pldFormula" + std::to_string(i) + "(x);\n");
   }
