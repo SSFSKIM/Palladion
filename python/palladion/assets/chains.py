@@ -27,10 +27,10 @@ FRAME = {
 FRAME["upright"] = FRAME["person"].replace("soles of the shoes", "soles of the feet")
 FRAME["side"] = "The whole animal is in the picture, centred, with empty space around it, stretched out straight, seen exactly from its left side."
 #: Wings are drawn open, where they can be told apart and get bones; its own words shut them.
-FRAME["wings"] = ("The whole animal is in the picture, centred, with empty space around it, standing with its legs a little apart, head level and looking ahead, mouth closed, seen from the front and a "
-                  "little from its left side, a little from above. Both wings are held half open and well away from the body, out to the left and to the right and a little raised, so that the shoulder, "
-                  "the elbow and the wrist of each wing can be read and all of its flight feathers or skin shows; both wings are alike, whole and inside the picture, and neither covers the body or the "
-                  "other wing.")
+FRAME["wings"] = ("Three-quarter view. The whole animal is in the picture, centred, with empty space around it, standing as it stands on the ground. Its body is turned forty degrees to our left, so that we "
+                  "see its chest and its left flank, every leg apart from the others and the whole length of its body behind; its head level and looking the way that its body points, mouth closed. Both "
+                  "wings are open, held out to its two sides, well away from the body and a little raised, so that the shoulder, the elbow and the wrist of each wing can be read and all of its feathers or "
+                  "skin shows; both wings are whole and inside the picture, and neither covers the body or the other wing.")
 SAME = {"person": "face, hair and build", "creature": "body, face and markings", "thing": "form and materials"}
 STYLE = {
     "person": "Realistic colour photograph with natural skin and fabric detail.",
@@ -55,7 +55,7 @@ def stands(kind: str, body: str | None, wings: int = 0) -> dict:
     if kind == "person" or body == "upright":
         return {}
     if wings:
-        return {"level": "rest", "turned": "-20", "faced": True}
+        return {"level": "rest", "turned": "-40", "faced": True}
     if body in ("fish", "snake"):
         return {"turned": "-90", "faced": True}
     return {"level": "rest", "turned": "-65" if kind == "creature" else "40", "faced": True}

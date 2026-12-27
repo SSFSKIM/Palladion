@@ -459,7 +459,5 @@ def test_wings_that_were_drawn_half_open_lie_on_the_body_and_open_to_their_span(
 
 
 def test_wings_on_a_body_that_has_none_are_refused(tmp_path):
-    with pytest.raises(recipes.NotMade, match="wings on a body"):
-        run(tmp_path, rig("fish"), "fish", parameters={"wings": 2})
-    with pytest.raises(recipes.NotMade, match="no left wing"):
-        run(tmp_path, rig("bird"), "bird", parameters={"wings": 2})
+    assert "wings on a body" in run(tmp_path, rig("fish"), "fish", parameters={"wings": 2})["reason"]
+    assert "no left wing" in run(tmp_path, rig("bird"), "bird", parameters={"wings": 2})["reason"]

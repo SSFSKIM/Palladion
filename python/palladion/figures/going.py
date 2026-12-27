@@ -586,7 +586,9 @@ class Way:
         v = _slope(self.place, self.t)
         fast, w = np.hypot(*v.T), _slope(self.turn, self.t)
         if self.goes.get("flies"):  # into the bend, and up and down with the way
-            self.rows["hips", "tilt"] = -np.arctan2(w * fast, GRAVITY) * going  # a flight's bend is so wide that it leans no further than `BANKS`, but where it has no room
+            self.rows["hips", "tilt"] = -np.arctan2(w * fast, GRAVITY) * going
+            if self.takes:  # its bend is so wide that it needn't lean further, but where it has no room
+                self.rows["hips", "tilt"] = .8 * np.tanh(self.rows["hips", "tilt"] / .8)
             climbs, slow = _slope(high, self.t), .2 * self.pace
             level = G._smooth(2 * fast / np.maximum(np.hypot(fast, climbs), slow))  # and stays level where it goes straight up
             self.rows["hips", "nod"] = np.arctan2(climbs, np.maximum(fast, slow)) * level * going * (.6 if self.takes else 1)
