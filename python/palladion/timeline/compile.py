@@ -1953,7 +1953,9 @@ class Compiler(PresenceMixin):
         node = c.node
         if _draws_nothing(node):
             return
-        self._note(node, c.prop, lambda n, prop=c.prop: self.change(self.shapes.on_another(c, n, prop), interval))
+        self._note(node, c.prop, lambda n, c=c: self.change(self.shapes.on_another(c, n, c.prop), interval))
+        if "shapes" in self.__dict__:
+            c = self.shapes.as_the_whole(c, node, c.prop)
         if c.form is not None:
             self.stands.note(self.current, c, interval)
         if c.silent:

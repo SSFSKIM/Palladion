@@ -20,6 +20,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Tracker
+from palladion.expr import reads_in
 from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.cuts import counted
@@ -312,6 +313,18 @@ class Cut:
         self.paints = []  # `(handle, change)` of any other property
         with settling(), plain_reads.Off(), plain_reads.at_cut(state, self):
             self.writes = list(self._writes())
+            if (stood := vars(leaf.item).get("_acts_on")) is not None:
+                vars(stood[0])["_paints_as"] = [(h, self._by_the_whole(its)) for h, its in stood[1]]
+
+    def _by_the_whole(self, h) -> list:
+        """For each outline of `h`, `{property: the numbers it is given}` where these go by more than its own paint (a gradient over
+        all that it is drawn as by now, a width that is the whole's): what the film gives it too (`shapes.Shapes.as_the_whole`)."""
+        ends = {}
+        for x, c in self.paints:
+            to = _components(self._end(x, c))
+            if not any(r.node is c.node for r in reads_in([v for v in to if isinstance(v, X.Expr)])):
+                ends.setdefault(id(c.node), {})[c.prop] = tuple(map(self._number, to))
+        return [ends.get(id(m.node), {}) for m in h.family_members_with_points()]
 
     def _capture(self, e):
         from palladion.paint.node import LightPart, light_with

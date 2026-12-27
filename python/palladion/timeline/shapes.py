@@ -226,6 +226,23 @@ def leaf_of(end):
     return None if h is None or not (h._has_own_points() or h.submobjects) else h.node
 
 
+def _ending(c: Change, end: tuple) -> Change:
+    """`c`, a change from the current value straight to another, with the end `end`: as far on its way at each instant."""
+    def toward(value):
+        def there(p, cur):
+            none, one = (tuple(map(X.lift, value(p, (x,) * len(end)))) for x in (0., 1.))
+            return tuple(x + (e - x) * (1. + a - b) for x, e, a, b in zip(cur, end, none, one, strict=True))
+
+        return there
+
+    if c.tween is not None:
+        start, _, rate = c.tween
+        return replace(c, value=lambda p, cur: tuple(x + (e - x) * rate(p) for x, e in zip(cur, end, strict=True)), destination=end,
+                       tween=(start, end if len(end) > 1 else end[0], rate))
+    finish = c.finish and toward(lambda p, cur: c.finish(cur))
+    return replace(c, value=toward(c.value), destination=end, finish=finish and (lambda cur: finish(1., cur)))
+
+
 class Shapes:
     def __init__(self, compiler):
         self.compiler = compiler
@@ -242,6 +259,7 @@ class Shapes:
         self._staying: dict[int, dict] = {}  # id(shape) -> `id of an end -> the pair that stays there` (`_gone_with`)
         self._moved: list[tuple] = []  # (the item, the node, the property) of what moves or fades something after a change
         self._reached: dict[tuple, frozenset] = {}
+        self._ends_of: dict[int, dict] = {}  # item id -> what it gives each outline by all of them (`as_the_whole`)
         self._firsts: dict[int, int | None] = {}  # item id -> the frame it begins on, once the solve is read
         self._sources: dict[int, list] = {}  # node id -> the replacements that take what it draws away
         self._copies: dict[int, tuple] = {}  # id(copy of a node that an instant reads) -> (the node, `id(node) -> copy` there)
@@ -933,12 +951,29 @@ class Shapes:
         def by_its_own(fn):
             return fn and (lambda *a: X.replace_leaves(tuple(map(X.lift, fn(*a))), its))
 
+        if (given := self.as_the_whole(c, node, prop)) is not c:
+            return replace(given, node=node, prop=prop)
         n = getattr(type(c.node), c.prop).components
         goes_by = c.value(X.param(0), tuple(X.param(i + 1) for i in range(n)))
         out = replace(c, node=node, prop=prop)
         if not self._has_paint or not any(r.node is c.node for r in reads_in([x for x in goes_by if isinstance(x, Expr)])):
             return out
         return replace(out, value=by_its_own(c.value), finish=by_its_own(c.finish), tween=None, destination=None)
+
+    def as_the_whole(self, c: Change, node, prop: str) -> Change:
+        """`c`, a paint of what an earlier change of shape gave other parts, with what `node` is given by all that these are, as the
+        script's lines find it (`settled.Cut._by_the_whole`): each its colour of a gradient over them, a width that is the whole's."""
+        item = self.compiler.current if len(c.by) != 1 else c.by[0]
+        if item is None or prop not in _SHARED or not (told := vars(item).get("_paints_as")):
+            return c
+        if (ends := self._ends_of.get(id(item))) is None:
+            ends = self._ends_of[id(item)] = {}
+            for h, its in told:
+                drawn = [m.handle.node for m in family.walked(self.tree(item, h, "it", lazy=True)) if m.points]
+                if len(drawn) == len(its):
+                    ends.update((id(n), paints) for n, paints in zip(drawn, its, strict=True))
+        end, to = ends.get(id(node), {}).get(prop), c.destination or ()
+        return c if end is None or None in end or not any(isinstance(v, Expr) for v in to) and end == to else _ending(c, end)
 
     def write(self) -> None:
         """What each change of shape writes, after every animation's clips."""

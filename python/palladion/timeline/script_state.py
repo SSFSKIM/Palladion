@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import bisect
 import contextlib
-import copy
 import heapq
 import weakref
 
@@ -1226,6 +1225,7 @@ class ScriptState:
                 continue
             with settling_reads():
                 leaf.item, was = _bound(leaf.item, views), leaf.item
+            vars(leaf.item)["_acts_on"] = was, [(h, views[id(h)]) for h in was.mobjects if id(h) in views]
             for h in (h for h in was.mobjects if id(h) in views):
                 real = {id(self.memo[id(x)]): x for x in reversed(self._its(h)) if _is_handle(self.memo.get(id(x)))}
                 self._drawings.update((id(x), real.get(id(x), h)) for x in reachable([views.get(id(h), h)]))
@@ -1397,8 +1397,6 @@ class ScriptState:
     def standing(self, h):
         """A copy of `h` as what has been carried out leaves it, to be measured; None where that is not known
         (what its updaters move is `moved_by`'s to say)."""
-        from palladion.mobject.membership import reachable
-
         family = self._its(h)
         if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(counted(h, family))):
             return None
@@ -2229,8 +2227,6 @@ class ScriptState:
     def _left(self, h) -> str:
         """The earlier play that left `h` (a member, or an owner above it) not known, its
         animation and line; "" where none did (an updater moves it)."""
-        from palladion.mobject.membership import reachable
-
         try:
             family = without_along(h, self._its(h))
         except ValueError:
@@ -2242,8 +2238,6 @@ class ScriptState:
 
     def _marked(self, h, *, whole, operand=False) -> bool:
         """Whole-pose readers need every field. A cut checks its own inputs."""
-        from palladion.mobject.membership import reachable
-
         try:
             family = without_along(h, self._its(h))
         except ValueError:
