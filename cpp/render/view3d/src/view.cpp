@@ -687,6 +687,12 @@ void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage, U port = k
     if (surfaces[e].first_same == e)
       pass.uses.push_back({SlotRef::input(port, std::int32_t(e)), Read, stage});
 }
+// On a depth tie flatAt follows a copied triangle's number into the last surface product.
+void use_copies(PassTemplate& pass, const NodeShape& view) {
+  const auto& surfaces = view.inputs.at(kSurfacePort);
+  if (!surfaces.empty() && surfaces.back().form == kCopiesForm)
+    pass.uses.push_back({SlotRef::input(kSurfacePort, std::int32_t(surfaces.size() - 1)), Read, gpu::kStageCompute});
+}
 // Which of a pass's uses each element of a list is, the first being use `first`.
 std::vector<U> surface_uses(const RecordContext& c, U first, U port = kSurfacePort) {
   const auto& list = c.nodes.front()->inputs.at(port);
@@ -868,6 +874,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       }
       PassTemplate sort{"sort cards", Compute, 0, Axis::None, {own(runs, ReadWrite, cs), own(Shaded, ReadWrite, cs), own(Draws, Read, cs)}, {}, {}};
       use_surfaces(sort, nodes.front(), cs, picture_port(nodes.front()));
+      sort.uses.push_back(own(Step, Read, cs));
       // Provisional: a word read a tile. How many dispatches it makes follows from the frame's cards.
       sort.cost = Cost{Cost::Fs::fs(5'000'000), {}, {{"card tiles", Cost::Fs::fs(400'000)}}, kMostSorts};
       PassTemplate join{"join cards", Compute, 0, Axis::None,
@@ -875,6 +882,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
          own(Shaded, Read, cs), own(DrawId, Read, cs), own(Depth, Read, cs), own(runs, Read, cs)}, {}, {}};
       use_surfaces(join, nodes.front(), cs, picture_port(nodes.front()));
       if (lit) lit_step::sheet_uses(join, nodes.front());
+      use_copies(join, view);
       join.cost = shades.cost;
       if (apple) join.cut = shades.cut;
       f.passes.insert(f.passes.begin() + Resolve + 1, std::move(join));
@@ -904,7 +912,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     if (airy) {
       for (PassTemplate& p : f.passes) {
         const auto has = [&](Slot s) { return std::ranges::any_of(p.uses, [&](const UseTemplate& u) { return u.slot == SlotRef::own(s); }); };
-        if (p.kind == Compute && has(Step) && has(Shaded) && !has(Indirect)) use_bodies(p, view, cs);  // no list asks: what is in it did
+        if (p.kind == Compute && has(Step) && has(Shaded) && !has(Indirect) && p.name != "sort cards") use_bodies(p, view, cs);  // no list asks: what is in it did
         if (p.kind == Render && has(Heads)) use_bodies(p, view, fr);
         if (lines && p.name == "tail") {  // but for a line among its layers
           const auto indirect = std::move(p.uses.back());
@@ -936,6 +944,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
           for (U k = 0; k < 4; ++k) over.uses.push_back(own(Slot(line_slot(false, k)), Read, cs));
           over.uses.push_back(own(Meshes, Read, cs)), over.table = Meshes;
         }
+        use_copies(over, view);
         over.cost = f.passes[resolves].cost;
         if (apple) over.cut = f.passes[resolves].cut;
         f.passes.insert(f.passes.begin() + resolves + 2, std::move(over));

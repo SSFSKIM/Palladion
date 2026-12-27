@@ -146,6 +146,7 @@ bool foldFlat(int2 p, FlatGround ground, uint at, uint samples, inout FlatFold f
         float depth[kFlatMost];
         uint which[kFlatMost];
         uint count = 0u;
+        float slope = 0.0, ninth = -1.0;
         [ForceUnroll] for (uint i = 0; i < kFlatMost; ++i) depth[i] = -1.0, which[i] = 0xFFFFFFFFu;
         FlatBits bits = FlatBits(draws, p);
         while (bits.more()) {
@@ -154,22 +155,29 @@ bool foldFlat(int2 p, FlatGround ground, uint at, uint samples, inout FlatFold f
             float z = f.depth(at);
             if ((f.samples & samples) == 0u || !(z < lastDepth || (z == lastDepth && k > last))) continue;
             ++count;
+            slope = max(slope, max(abs(f.z.y), abs(f.z.z)));
             [ForceUnroll] for (uint i = 0; i < kFlatMost; ++i)
                 if (z > depth[i] || (z == depth[i] && k < which[i])) {
                     const float d = depth[i];
                     const uint w = which[i];
                     depth[i] = z, which[i] = k, z = d, k = w;
                 }
+            ninth = max(ninth, z);
         }
         for (uint n = min(count, kFlatMost); n != 0u; --n) {
             const Flat f = flatAt(which[0], p, ground);
             if (at == 4u && !first) {
                 bool crossed = false;
-                [ForceUnroll] for (uint s = 0; s < 4; ++s) crossed = crossed || f.depth(s) > before.depth(s);
+                [ForceUnroll] for (uint s = 0; s < 4; ++s) crossed = crossed || f.depth(s) > before.depth(s) || (f.depth(s) == before.depth(s) && which[0] < last);
                 if (crossed) return false;
             }
             fold.under(f, samples);
-            if ((fold.open & samples) == 0u) return true;
+            if ((fold.open & samples) == 0u) {
+                // An opaque winner at the middle must win at the samples too. Each plane can gain or lose at most
+                // half the greatest slope there (the offsets of a sample add up to half a pixel).
+                const float next = n > 1u ? depth[1] : ninth;
+                return at != 4u || (n == 1u && count <= kFlatMost) || slope == 0.0 || depth[0] > next + slope;
+            }
             before = f, first = false, lastDepth = depth[0], last = which[0];
             [ForceUnroll] for (uint i = 1; i < kFlatMost; ++i) depth[i - 1u] = depth[i], which[i - 1u] = which[i];
         }

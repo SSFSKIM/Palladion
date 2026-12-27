@@ -429,6 +429,152 @@ TEST(CardsGpu, ACardLeavesTheWholeLightOfAPanelOnTheOtherSurfaces) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// The hub stays exactly at the middle of a tile. The spokes travel more than three pixels across it.
+TEST(CardsGpu, SpokesTurnAboutTheMiddleOfATile) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  constexpr U size = 80, many = 32;
+  std::vector<scene::Draw2> spokes;
+  for (U i = 0; i < 4; ++i) {
+    const float a = float(i) * std::numbers::pi_v<float> / 4;
+    auto spoke = shape({box(-14, -.65f, 14, .65f)}, {1, 1, 1, 1});
+    spoke.transform = {std::cos(a), std::sin(a), -std::sin(a), std::cos(a), 0, 0};
+    spokes.push_back(spoke);
+  }
+  for (float slope : {0.f, .01f}) {
+    const auto frame = [&](U steps, U first, U n) {
+      scene::DescriptionBuilder b;
+      scene::View v;
+      v.frame_size = {size, size}, v.background = {0, 0, 0};
+      v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, size, .1f, 100.f});
+      b.view(v);
+      std::vector<scene::Mat4> plane;
+      for (U i = first; i < first + n; ++i) {
+        const float a = ((float(i) + .5f) / float(steps) - .5f) * std::numbers::pi_v<float> / 6, c = std::cos(a), s = std::sin(a);
+        plane.push_back({c, s, slope, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+      }
+      b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, spokes, 0, true);
+      return b.finish();
+    };
+    std::vector<std::uint8_t> got;
+    std::vector<double> want(size * size);
+    for (U i = 0; i < many; ++i) {
+      ASSERT_NO_FATAL_FAILURE(draw(frame(many, i, 1), {.width = size, .height = size, .cards = Ask::Cards::Pictures}, got));
+      for (U j = 0; j < size * size; ++j) want[j] += linear_of(got[4 * j] / 255.) / many;
+    }
+    ASSERT_NO_FATAL_FAILURE(draw(frame(8, 0, 8), {.width = size, .height = size, .steps = 8, .two_views = true, .cards = Ask::Cards::Pictures}, got));
+    double squared = 0;
+    for (U y = 32; y < 48; ++y)
+      for (U x = 32; x < 48; ++x) {
+        const U j = y * size + x;
+        squared += std::pow(got[4 * j] - 255 * encoded_of(want[j]), 2);
+      }
+    const double rms = std::sqrt(squared / 256);
+    std::printf("[cards] spokes, slope %.2f: %.2f codes rms in the middle tile\n", slope, rms);
+    EXPECT_LT(rms, 28) << slope;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Both sheets cover every sample; they meet through the middle of a column.
+TEST(CardsGpu, OpaqueCardsExchangeDepthInsideAPixel) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {128, 72};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 72, .1f, 100.f});
+  b.view(v);
+  for (const float slope : {-.1f, .1f}) {
+    const scene::Vec4 colour = slope > 0 ? scene::Vec4{1, 0, 0, 1} : scene::Vec4{0, 0, 1, 1};
+    b.card({scene::Mat4{1, 0, slope, 0, 0, 1, 0, 0, 0, 0, 1, 0, .5f, 0, 0, 1}}, schema::RadiometricDomain::DisplayReferred, {shape({box(-50, -30, 50, 30)}, colour)}, 0, false);
+  }
+  const auto frame = b.finish();
+  for (bool lit : {false, true}) {
+    std::vector<std::uint8_t> got;
+    ASSERT_NO_FATAL_FAILURE(draw(frame, {.lit = lit, .cards = Ask::Cards::Pictures}, got));
+    for (U channel : {0u, 2u}) EXPECT_NEAR(got[4 * (36 * 128 + 64) + channel], 255 * encoded_of(.5), 1) << lit;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A drawing in the plane of a box's face, whose numbers differ from the face's in their last bits alone, lies on it at every
+// moment: as one a thousandth of the box above it does.
+TEST(CardsGpu, ADrawingOnAFaceLiesOnItWhileTheCameraMoves) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  constexpr U kWidth = 192, kHeight = 108;
+  for (const double turn : {0., .37, .9, 1.3}) {
+    const auto frame = [&](double above, bool drawn) {
+      scene::DescriptionBuilder b;
+      scene::View v;
+      v.frame_size = {8.f * float(kWidth) / float(kHeight), 8.f}, v.background = {0, 0, 0};
+      for (U k = 0; k < 8; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -.9f * (float(k) + .5f) / 8, 0, -9, 1}, schema::Projection::Perspective, .9f, 8.f, .1f, 100.f});
+      b.view(v);
+      const double c = std::cos(turn), q = std::sin(turn), g = std::cos(.6 * turn), h = std::sin(.6 * turn), half = 1.7;
+      const double x[3] = {c, 0, -q}, y[3] = {q * h, g, c * h}, z[3] = {q * g, -h, c * g};  // the box's sides
+      scene::Draw3 d;
+      d.mesh = meshes.cube;
+      d.model = {scene::Mat4{float(half * x[0]), float(half * x[1]), float(half * x[2]), 0, float(half * y[0]), float(half * y[1]), float(half * y[2]), 0,
+                             float(half * z[0]), float(half * z[1]), float(half * z[2]), 0, .3f, -.2f, .1f, 1}};
+      d.domain = schema::RadiometricDomain::DisplayReferred, d.material = {{0, 0, .4f, 1}, 0, 1, {}};
+      b.draw3(d);
+      if (drawn)
+        b.card({{float(x[0]), float(x[1]), float(x[2]), 0, float(y[0]), float(y[1]), float(y[2]), 0, float(z[0]), float(z[1]), float(z[2]), 0,
+                 float(.3 + half * (1 + above) * z[0]), float(-.2 + half * (1 + above) * z[1]), float(.1 + half * (1 + above) * z[2]), 1}},
+               schema::RadiometricDomain::DisplayReferred, {shape({box(-1.2f, -1.1f, 1.2f, 1.1f)}, {1, .8f, .1f, 1})}, 900, true);
+      return b.finish();
+    };
+    const Ask ask{.width = kWidth, .height = kHeight, .steps = 8, .two_views = true, .cards = Ask::Cards::Pictures};
+    std::vector<std::uint8_t> on, above, none;
+    ASSERT_NO_FATAL_FAILURE(draw(frame(0, true), ask, on));
+    ASSERT_NO_FATAL_FAILURE(draw(frame(.001, true), ask, above));
+    ASSERT_NO_FATAL_FAILURE(draw(frame(0, false), ask, none));
+    const Off by = off(on, above, kWidth), there = off(above, none, kWidth);
+    std::printf("[cards] on a face turned by %.2f: rms %.3f, at most %.0f at %u,%u; without the drawing %.1f\n", turn, by.rms, by.most, by.x, by.y, there.rms);
+    EXPECT_GT(there.rms, 20);
+    EXPECT_LT(by.rms, 1) << turn;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The tile at the cube's edge has light beside it but none through it, even where the drawing adds no alpha.
+TEST(CardsGpu, ACardAddsLightOnlyBesideASolid) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const float way : {.001f, 8.f}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {128, 72}, v.background = {0, 0, 0};
+    v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, 72, .1f, 100.f});
+    b.view(v);
+    scene::Draw3 d;
+    d.mesh = meshes.cube, d.model = {scene::Mat4{24, 0, 0, 0, 0, 24, 0, 0, 0, 0, .1f, 0, -16, 0, 2, 1}};
+    d.domain = schema::RadiometricDomain::DisplayReferred, d.material = {{0, 0, 0, 1}, 0, 1, {}};
+    b.draw3(d);
+    auto light = shape({box(-50, -30, 50, 30)}, {1, 0, 0, 1});
+    light.blend = schema::BlendMode::Plus;
+    std::vector<scene::Mat4> plane;
+    for (U k = 0; k < 8; ++k) plane.push_back({1, 0, .01f, 0, 0, 1, 0, 0, 0, 0, 1, 0, way * (float(k) + .5f) / 8, 0, 0, 1});
+    b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, {light}, 0, false);
+    const auto frame = b.finish();
+    for (bool lit : {false, true}) {
+      std::vector<std::uint8_t> got;
+      ASSERT_NO_FATAL_FAILURE(draw(frame, {.steps = 8, .two_views = true, .wide = lit, .lit = lit, .cards = Ask::Cards::Pictures}, got));
+      EXPECT_EQ(got[4 * (36 * 128 + 68)], 0) << way << " " << lit;
+      EXPECT_EQ(got[4 * (36 * 128 + 76)], 255) << way << " " << lit;
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A card that passes a lamp at rest hides it for a part of the shutter, and what is left of its light is still looked at as the
 // lamp's own: against the same frame of many plain steps, whose lights the composite adds up at each of a pixel's places.
 TEST(CardsGpu, ACardThatPassesALampLeavesItsLightWhite) {

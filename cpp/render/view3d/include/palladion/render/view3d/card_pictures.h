@@ -25,11 +25,12 @@ struct CardPictures {
     std::uint32_t x = 0, y = 0;             // its first tile, from the picture's first part's corner
   };
   // A line that a card with a shutter is cut along, where another's plane meets its own: by how much it is nearer than that
-  // plane at a place of the picture (x, y, 1), at the shutter's start and at its end, straight on between them. Of a piece
+  // plane at a place of the picture (x, y, 1), at the shutter's start and at its end, straight on between bends. Of a piece
   // only what is nearer is there, or only what is not.
   struct Cut {
     std::array<double, 3> first{}, last{};
     bool nearer = true;
+    std::vector<std::array<double, 3>> moments;  // where it bends, its line at each moment
   };
   struct Card {
     std::uint32_t card = 0;                 // in the scene
@@ -50,6 +51,7 @@ struct CardPictures {
     // the third number divides the others; and its depth in each view, as `plane` has it.
     std::array<std::array<double, 9>, 8> bent{};
     std::array<std::array<double, 3>, 2> depth_at{};
+    std::array<double, 4> sweep{1e9, 1e9, -1e9, -1e9};  // box of the whole shutter, before the views' lookup
     std::uint32_t behind = 0;               // and its plane's bit (Plane)
     std::vector<Cut> cuts;                  // one card may have several pieces, each with its place in the order
   };
@@ -116,6 +118,8 @@ struct CellsAt {
   float turn[4]{}, from[2]{}, bend[4]{};
 };
 CellsAt cells_at(const CardPictures::Card&, std::uint32_t moment);
+// More than 32 distinct planes: extend the boxes of any that share a bit by the reach of the views' lookups.
+void allow_lookup(CardPictures&, double pixels);
 // Whether some card of the frame is none of `pictures`, which may be null: it is drawn from its paths.
 inline bool cards_in_views(const scene::Scene3& s, const CardPictures* pictures) {
   return pictures ? std::ranges::find(pictures->pictured, false) != pictures->pictured.end() : !s.cards.empty();

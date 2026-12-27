@@ -36,7 +36,8 @@ struct MomentCard {
 // the same bit are apart: each is asked in its own box of a view's pixels.
 struct LeaningPlane { float4 depth[2]; float4 box; uint bit, pad0, pad1, pad2; };
 // By how much a card is nearer than the plane that it is cut along, times a pixel and 1, at the shutter's start and at its
-// end. The piece is where it is not below 0, or, where the fourth number is 0, where it is.
+// end. The piece is where it is not below 0, or, where first.w is 0, where it is. A cut that turns back
+// (last.w set) has its lines at all eight moments straight after these.
 struct CardCut { float4 first, last; };
 // Its place at a moment of the shutter, 0 to 1: straight on between two of the eight, and outside them.
 struct MomentPlace {
@@ -94,13 +95,17 @@ struct Cards {
 };
 static const uint kRankBits = 11u, kRankMask = (1u << kRankBits) - 1u;
 
-// How many cards lie before what is at depth `z` in a view; those in its plane do.
+// How much farther than a card a solid may lie and still touch it, by the card's slopes: tier1_depth.slang's `touching`, 1/256 of a
+// pixel across the surface or 2^-18 of the depth. What touches lies under the card, as one drawn before it does without a shutter.
+float cardTouches(float z, float2 slope) { return (abs(slope.x) + abs(slope.y)) * 0x1p-8 + abs(z) * 0x1p-18; }
+// How many cards lie before what is at depth `z` in a view; those that touch it do.
 uint cardRank(Cards* cards, uint view, float z) {
     float* at = cards->depths + view * cards->count;
+    const float from = z - cardTouches(z, 0.0);
     uint lo = 0u, hi = cards->count;
     while (lo < hi) {
         const uint mid = (lo + hi) / 2u;
-        if (at[mid] >= z) lo = mid + 1u;
+        if (at[mid] >= from) lo = mid + 1u;
         else hi = mid;
     }
     return lo;
@@ -114,7 +119,8 @@ uint cardsBehind(Cards* cards, uint view, float2 pixel, float z) {
         LeaningPlane* plane = cards->leaning + j;
         const float4 box = plane->box;
         if (any(pixel < box.xy) || any(pixel > box.zw)) continue;
-        behind |= dot(plane->depth[view].xyz, float3(pixel, 1.0)) < z ? 1u << plane->bit : 0u;
+        const float3 d = plane->depth[view].xyz;
+        behind |= dot(d, float3(pixel, 1.0)) < z - cardTouches(z, d.xy) ? 1u << plane->bit : 0u;
     }
     return behind;
 }
@@ -124,9 +130,19 @@ uint cardsBehind(Cards* cards, uint view, float2 pixel, float z) {
 bool cardThere(Cards* cards, uint cuts, float2 pixel, float t) {
     if (!kMayLean) return true;
     const float3 at = float3(pixel + frac(float2(3.0, 11.056) * t) - 0.5, 1.0);
+    CardCut* cut = cards->cuts + (cuts >> 8u);
     for (uint i = 0; i < (cuts & 0xffu); ++i) {
-        CardCut* cut = cards->cuts + (cuts >> 8u) + i;
-        if ((dot(lerp(cut->first.xyz, cut->last.xyz, t), at) >= 0.0) != (cut->first.w != 0.0)) return false;
+        const bool nearer = cut->first.w != 0.0;
+        float3 line = lerp(cut->first.xyz, cut->last.xyz, t);
+        if (cut->last.w != 0.0) {
+            const float s = t * float(kMoments) - 0.5;
+            const uint j = uint(clamp(s, 0.0, float(kMoments) - 1.5));
+            float4* lines = (float4*)(cut + 1u);
+            line = lerp(lines[j].xyz, lines[j + 1u].xyz, s - float(j));
+            cut = cut + kMoments / 2u;
+        }
+        if ((dot(line, at) >= 0.0) != nearer) return false;
+        cut = cut + 1u;
     }
     return true;
 }
@@ -135,17 +151,28 @@ uint cardWhole(Cards* cards, uint cuts, float2 lo, float2 hi) {
     uint whole = 2u;
     if (!kMayLean) return whole;
     const float2 mid = 0.5 * (lo + hi) - 0.5, half_ = 0.5 * (hi - lo) + 0.01;
+    CardCut* cut = cards->cuts + (cuts >> 8u);
     for (uint i = 0; i < (cuts & 0xffu); ++i) {
-        CardCut* cut = cards->cuts + (cuts >> 8u) + i;
         const float3 a = cut->first.xyz, b = cut->last.xyz;
         const float2 at = float2(dot(a, float3(mid, 1.0)), dot(b, float3(mid, 1.0))), reach = float2(dot(abs(a.xy), half_), dot(abs(b.xy), half_));
         float least = min(at.x - reach.x, at.y - reach.y), most = max(at.x + reach.x, at.y + reach.y);
-        if (cut->first.w == 0.0) {
+        const bool nearer = cut->first.w != 0.0;
+        if (cut->last.w != 0.0) {
+            float4* lines = (float4*)(cut + 1u);
+            for (uint j = 0u; j < kMoments; ++j) {
+                const float3 line = lines[j].xyz;
+                const float midAt = dot(line, float3(mid, 1.0)), around = dot(abs(line.xy), half_);
+                least = min(least, midAt - around), most = max(most, midAt + around);
+            }
+            cut = cut + kMoments / 2u;
+        }
+        if (!nearer) {
             const float was = least;
             least = -most, most = -was;
         }
         if (most < 0.0) return 0u;
         if (least <= 0.0) whole = 1u;
+        cut = cut + 1u;
     }
     return whole;
 }

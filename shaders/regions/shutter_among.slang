@@ -25,7 +25,7 @@ struct CardPlaces {
     }
     bool shows(uint k, float t) {
         CardReader card = CardReader(cards, k);
-        return card.there(cards, pixel, still ? 0.5 : t) && card.whole(cards, pixel, still ? 0.5 : t, still).a > 0.0;
+        return card.there(cards, pixel, still ? 0.5 : t) && any(card.whole(cards, pixel, still ? 0.5 : t, still) != 0.0);
     }
     // `behind`: of the planes of those that lean the ones behind it. The number is how many of the pixel's cards lie before
     // it, or as above.
@@ -349,7 +349,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
                     if (!card.there(cards, pixel, t)) continue;
                     if (!still || !had) paper = card.whole(cards, pixel, still ? 0.5 : t, still);
                     had = true;
-                    if (paper.a == 0.0) continue;  // nothing lies behind it here
+                    if (all(paper == 0.0)) continue;  // nothing lies behind it here
                 }
                 [loop] while (next[i] < kParts && (ends || places.under(k, parts[from[i]].place[next[i]]))) {
                     const Part part = Part(parts[from[i]].of[next[i]]);
