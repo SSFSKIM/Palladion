@@ -111,6 +111,7 @@
 #     and InsideShare with its image, SurfaceMapKind.Inside.
 # 83: what a view can show. A place beside the scene: Group.space (Space). Other values of trackers: View.given is drawn, and what
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
-# 84: how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
-version = 84
+# 85: a surface or volume shader takes its numeric parameters at each shading instant, not at the shutter's opening.
+# 86: how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
+version = 86
 fingerprint = "d9f1ea6f86288a67b466912c896f1c65f6af615286b11f06e2a3d6949a29173a"
