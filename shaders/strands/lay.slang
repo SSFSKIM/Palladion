@@ -31,6 +31,8 @@ float2 boxes(float2 way, float gone) {
     const float big = max(square.x, gone), small = min(square.x, gone);
     return max(float2(big, sqrt(square.y * square.y + small * small)), 1e-3);
 }
+// The means over a strand's width of the place there and of (3 place place - 1) / 2 of its light: points.slang's.
+float2 sidesOf(uint y) { return float2(int2(int(y << 8), int(y)) >> 24) * (1.0 / 127.0); }
 groupshared uint gsOpen;
 
 [shader("compute")]
@@ -85,7 +87,13 @@ void csLay(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint lane :
                     const float hasA = near >= solidA[k] ? openA[k] * cover : 0.0, hasB = near >= solidB[k] ? openB[k] * cover : 0.0, has = 0.5 * (hasA + hasB);
                     const bool under = near < veil[k];
                     const float3 its = lerp(float3(unpackHalf2(a.light.x), unpackHalf2(a.light.y).x), float3(unpackHalf2(b.light.x), unpackHalf2(b.light.y).x), f);
-                    light[k] += its * (has * (under ? lets[k] : 1.0));
+                    // What of its width the pixel shows, from -1 to 1: more light comes from where its lamps' glints are.
+                    float uneven = 1.0;
+                    if (wide > 0.4) {
+                        const float2 e = lerp(sidesOf(a.light.y), sidesOf(b.light.y), f), at = clamp((d + float2(-0.5, 0.5) * across.x) / (0.5 * wide), -1.0, 1.0);
+                        uneven = max(1.0 + 1.5 * e.x * (at.x + at.y) + 2.5 * e.y * (at.x * at.x + at.x * at.y + at.y * at.y - 1.0), 0.0);
+                    }
+                    light[k] += its * (has * uneven * (under ? lets[k] : 1.0));
                     openA[k] -= hasA, openB[k] -= hasB, away[k] += has / near, behind[k] += under ? has : 0.0;
                 }
             }

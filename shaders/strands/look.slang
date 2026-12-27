@@ -51,3 +51,26 @@ void csRows(uint3 t : SV_DispatchThreadID) {
     LookRow* rows = (LookRow*)(g.look + kLookCells * 5u);
     rows[t.x] = o;
 }
+// Whereabouts over its width each of parts 0 to 2 comes from: strandCell's sum, by h.
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void csSides(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= kTurns || t.y >= kCos) return;
+    const Strand s = strandAsked();
+    const float cosine = max(float(t.y) / float(kCos - 1u), 1e-3), turned = kStrandPi * float(t.x) / float(kTurns - 1u);
+    const uint n = min(uint(4.0 / s.about) + 48u, kStrandSteps);
+    float3 all = 0.0, side = 0.0, rim = 0.0;
+    [loop] for (uint k = 0; k < n; ++k) {
+        const float x = (float(k) + 0.5) / float(n), angle = 0.5 * kStrandPi * x * (1.5 - 0.5 * x * x), h = sin(angle), w = (1.0 - x * x) * cos(angle);
+        const StrandAcross a = strandAcross(s, cosine, h, cos(angle), angle);
+        const float in = a.on * a.on;
+        const float3 of = w * float3(a.back, in, in * a.back);
+        float3 here, there;
+        [ForceUnroll] for (uint p = 0; p < 3u; ++p) here[p] = strandAbout(s, turned - a.brightest[p]), there[p] = strandAbout(s, turned + a.brightest[p]);
+        all += of * (here + there), side += of * (here - there) * h, rim += of * (here + there) * (1.5 * h * h - 0.5);
+    }
+    side /= max(all, 1e-30), rim /= max(all, 1e-30);
+    LookSides* sides = (LookSides*)(g.look + kLookCells * 5u + kCos * 17u);
+    const LookSides o = { packHalf2x16(side.xy), packHalf2x16(float2(side.z, rim.x)), packHalf2x16(rim.yz) };
+    sides[t.y * kTurns + t.x] = o;
+}

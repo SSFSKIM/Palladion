@@ -38,8 +38,9 @@ StrandPlace strandPlace(BodyOf c, Strand look, float3 t, float3 toEye, float3 co
 // Strands near this one send their light from where they are and not from where the cells have them: by as much more or less of it comes from a way.
 float moreNear(StrandPlace p, float3 d) { return min((1.0 - nearLets(p.lets, d)) / max(1.0 - nearLets(p.cells, d), 0.02), 3.0); }
 
-// Of a lamp, by itself. `arrives`: what of it comes from beyond what is near.
-float3 lampLit(BodyOf c, StrandPlace p, LampSeen s, float4 own[3], bool casts, float arrives) {
+// Of a lamp, by itself. `arrives`: what of it comes from beyond what is near. `uneven` gathers, where `wide` asks for it, how the light lies over the strand's width
+// from -b to b: how much of it, that times the mean of the place there, and times the mean of (3 place place - 1) / 2.
+float3 lampLit(BodyOf c, StrandPlace p, LampSeen s, float4 own[3], bool casts, float arrives, bool wide, inout float3 uneven) {
     const float3 straight = turned3(own, s.way);
     const float one = rsqrt(max(dot(straight, straight), 1e-30));
     const float3 to = straight * one, x = turned3(own, s.x) * one, y = turned3(own, s.y) * one, round = cross(p.t, to);
@@ -47,10 +48,17 @@ float3 lampLit(BodyOf c, StrandPlace p, LampSeen s, float4 own[3], bool casts, f
     const float along2 = (dot(x, p.t) * dot(x, p.t) + dot(y, p.t) * dot(y, p.t)) * s.round, about2 = (dot(x, round) * dot(x, round) + dot(y, round) * dot(y, round)) * s.round / (c2 * c2);
     StrandSeen wider = p.seen;
     wider.along += along2;
-    const LookCell w = lookAt(c, p.seen.cosine, abs(atan2(dot(to, p.b), dot(to, p.e))), sqrt(about2));
+    const float turned = atan2(dot(to, p.b), dot(to, p.e));
+    const LookCell w = lookAt(c, p.seen.cosine, abs(turned), sqrt(about2));
     const float4 m = strandAlong(wider, up);
-    const float3 sends = w.w0 * m.x + w.w1 * m.y * exp(-p.loss * w.m1) + w.w2 * m.z * exp(-p.loss * w.m2) + restOf(p.row.rest, p.loss) * m.w / (2.0 * kStrandPi);
-    return sends * s.light * arrives * (casts ? nearLets(p.lets, to) : 1.0);
+    const float3 once = w.w1 * m.y * exp(-p.loss * w.m1), two = w.w2 * m.z * exp(-p.loss * w.m2), light = s.light * arrives * (casts ? nearLets(p.lets, to) : 1.0);
+    if (wide) {
+        float3 side, rim;
+        sidesAt(c, p.seen.cosine, abs(turned), side, rim);
+        const float3 much = float3(skyLuma(light) * w.w0 * m.x, skyLuma(light * once), skyLuma(light * two));
+        uneven += float3(0.0, turned < 0.0 ? dot(much, side) : -dot(much, side), dot(much, rim));
+    }
+    return (w.w0 * m.x + once + two + restOf(p.row.rest, p.loss) * m.w / (2.0 * kStrandPi)) * light;
 }
 // Of a lamp's light that has come round.
 float3 roundLit(StrandPlace p, float4 light, float4 way) {

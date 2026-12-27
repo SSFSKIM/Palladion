@@ -10,12 +10,13 @@ struct BodyOf {
     float3 least, most;                  // the box outside which there is nothing, in cells
     LookCell* look;
     LookRow* rows;
+    LookSides* sides;
     DescriptorHandle<Texture2D<float4>> cells;
     DescriptorHandle<SamplerState> smooth;  // linear, held at the edge
 };
 BodyOf bodyOf(BodyHead* head, uint* look, DescriptorHandle<Texture2D<float4>> cells, DescriptorHandle<SamplerState> smooth) {
     const BodyHead h = *head;
-    const BodyOf o = { h.from, h.cell, h.least, h.most, (LookCell*)look, (LookRow*)(look + kLookCells * 5u), cells, smooth };
+    const BodyOf o = { h.from, h.cell, h.least, h.most, (LookCell*)look, (LookRow*)(look + kLookCells * 5u), (LookSides*)(look + kLookCells * 5u + kCos * 17u), cells, smooth };
     return o;
 }
 static const float2 kPerCellsTexel = 1.0 / float2(kVolume.x, kVolumeWithLevels * kCellVolumes);
@@ -114,6 +115,15 @@ Turns rowAt(BodyOf b, float cosine) {
     [ForceUnroll] for (uint n = 0; n < 17u; ++n) v[n] = lerp(p.of[n], q.of[n], x - float(i));
     const Turns o = { float3(v[0], v[1], v[2]), float3(v[3], v[4], v[5]), float3(v[6], v[7], v[8]), float3(v[9], v[10], v[11]), float2(v[12], v[13]), float3(v[14], v[15], v[16]) };
     return o;
+}
+// Whereabouts over the strand's width parts 0 to 2 come from, at a turn from 0 to half of one: the means of h and of (3 h h - 1) / 2. h runs from 1 at a quarter
+// turn the other way to -1 at one this way.
+void sidesAt(BodyOf b, float cosine, float turned, out float3 side, out float3 rim) {
+    const float y = saturate(turned / kStrandPi) * float(kTurns - 1u);
+    const uint i = min(uint(saturate(cosine) * float(kCos - 1u) + 0.5), kCos - 1u), j = min(uint(y), kTurns - 2u);
+    const LookSides p = b.sides[i * kTurns + j], q = b.sides[i * kTurns + j + 1u];
+    const float2 a = lerp(unpackHalf2x16ToFloat(p.a), unpackHalf2x16ToFloat(q.a), y - float(j)), o = lerp(unpackHalf2x16ToFloat(p.b), unpackHalf2x16ToFloat(q.b), y - float(j)), c = lerp(unpackHalf2x16ToFloat(p.c), unpackHalf2x16ToFloat(q.c), y - float(j));
+    side = float3(a, o.x), rim = float3(o.y, c);
 }
 float3 restOf(float3 rest, float3 loss) {
     const float3 third = exp(-loss * rest.y / 3.0);
