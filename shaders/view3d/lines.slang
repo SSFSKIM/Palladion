@@ -62,14 +62,15 @@ struct Drawn {
     // Whether row `row` of its copy is there at a step, wherever that may be.
     bool stands(uint copy, uint row, uint step) {
         if (d->at[LINE_SHOWN] != LINE_NONE) {
-            const float s = d->places[d->at[LINE_SHOWN] + step * d->stride[LINE_SHOWN] + row];
+            float* shown = d->madeShown != 0u ? d->made : d->places;
+            const float s = shown[d->at[LINE_SHOWN] + step * d->stride[LINE_SHOWN] + row];
             if (!finite(s) || s == 0.0) return false;
         }
         return d->matrices == nullptr || d->which[step * d->whichStride + copy] == d->child;
     }
     // Where the camera sees it; false where that is nowhere.
     bool placed(uint copy, uint row, uint step, out float3 p) {
-        float* at = d->places + d->at[LINE_PLACE] + step * d->stride[LINE_PLACE] + 3u * row;
+        float* at = (d->made != nullptr ? d->made : d->places) + d->at[LINE_PLACE] + step * d->stride[LINE_PLACE] + 3u * row;
         p = float3(at[0], at[1], at[2]);
         bool there = finite(p.x) && finite(p.y) && finite(p.z);
         if (d->matrices != nullptr) {

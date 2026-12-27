@@ -115,15 +115,19 @@ Carry carry_of(const EvalImpl& e, const OpenOptions& options) {
                                                "below it");
   }
   if (c.off != OpenCounts::Carry::On) return c;
-  // The read nodes: every node under the group named by a static row of D19's table (E3: a parametric
-  // curve; W4: a clipped curve; W5: a lattice), and its ancestors below the group (closed upward, so
-  // no read node has a parent whose world is not exact).
-  for (std::uint32_t i = 0; i < count; ++i) {
-    const eval::NodePrep& p = e.nodes[i];
-    if (!c.under[i] || !(p.samples_curve() || p.clipped_curve || p.lattice)) continue;
+  // Every world read under the group needs exact values all the way up to it.
+  const auto mark = [&](std::uint32_t i) {
     for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != c.group && !c.read_node[std::size_t(m)];
          m = e.nodes[std::size_t(m)].parent)
       c.read_node[std::size_t(m)] = 1;
+  };
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const eval::NodePrep& p = e.nodes[i];
+    if (c.under[i] && (p.samples_curve() || p.clipped_curve || p.lattice)) mark(i);  // E3, W4, W5
+    if (p.space_lines && p.space_lines->maker != eval::kNone) {
+      const auto frame = e.pkg->composition()->nodes()->Get(p.space_lines->maker)->kind_as_Shader()->frame();
+      if (frame < count && c.under[frame]) mark(frame);  // W9: the maker's frame, not the line's own
+    }
   }
   return c;
 }

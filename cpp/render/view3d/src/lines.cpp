@@ -8,7 +8,7 @@
 #include <string>
 
 #include "palladion/render/regions/context.h"
-#include "palladion/render/rows/rows.h"
+#include "palladion/render/rows/drawing.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/moments.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
@@ -155,7 +155,7 @@ Sizes sizes(const SizeContext& c) {
     const ViewLines& all = lines_of(c.frame);
     if (const Bytes most = all.bytes(); c.slot_bytes_limit && most > c.slot_bytes_limit)
       s.error = "engine.lines: the lines need " + std::to_string(most) + " bytes as one buffer; the device binds at most " + std::to_string(c.slot_bytes_limit);
-    if (c.nodes.front()->inputs[0].size() != all.works.size()) s.error = "engine.lines: the frame's rows are not the node's inputs";
+    if (c.nodes.front()->inputs[0].size() != all.works.size() + all.makers) s.error = "engine.lines: the frame's rows are not the node's inputs";
     if (!s.error.empty()) return s;
     s.counts = {{"words", over(all.words(), kGroup), std::nullopt}, {"units", over(all.points(), kGroup), std::nullopt},
                 {"blocks", over(all.points(), kBlock), std::nullopt}, {"superblocks", over(all.points(), kBlock * kBlock), std::nullopt},
@@ -211,11 +211,12 @@ void record(RecordContext& c) {
   if (pass == Points || pass == Along || pass == Slide) {
     const TableRow row = c.table(*e);
     if (row.bytes.empty()) return;  // the recording is refused
-    const auto rows_at = [&](U work) { return e->address(c.uses[c.uses.size() - all.works.size() + work][0]); };
+    const auto rows_at = [&](U work) { return e->address(c.uses[c.uses.size() - all.works.size() - all.makers + work][0]); };
     for (std::size_t i = 0; i < all.draws.size(); ++i) {
       const auto& d = all.draws[i];
       abi::LineDraw to = d.draw;
-      to.places = rows_at(d.places);
+      if (d.places != UINT32_MAX) to.places = rows_at(d.places);
+      if (d.made != UINT32_MAX) to.made = rows_at(U(all.works.size()) + d.made);
       if (d.looks != UINT32_MAX) to.looks = rows_at(d.looks);
       if (d.copies != UINT32_MAX) {
         const rows::Layout l = rows::layout_of(*all.works[d.copies]);
@@ -238,10 +239,11 @@ std::uint64_t ViewLines::bytes() const {
   return (all + 3) / 4 * 16;  // the form's records
 }
 
-std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d, U width, U height, U margin, bool whole) {
+std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d, U width, U height, U margin, bool whole, const rows::Drawings* made) {
   if (!has_lines(d)) return nullptr;
   const scene::Scene3& s = *d.scene3;
   auto out = std::make_shared<ViewLines>();
+  if (made) out->makers = U(made->work.size());
   const U steps = U(scene::scene3_steps(d)), own = height - 2 * margin;  // the frame's height
   abi::LinesHead& h = out->head;
   h.steps = whole ? 1 : steps, h.given = steps, h.middle[0] = float(width) / 2, h.middle[1] = float(height) / 2, h.size[0] = float(width), h.size[1] = float(height);
@@ -272,7 +274,7 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
   }
   const double exposure = 1 / (1.2 * std::exp2(double(d.view->exposure_ev100)));  // prepare.cpp's
   const auto work = [&](const std::shared_ptr<const eval::RowWork>& w) {
-    if (!w) return UINT32_MAX;
+    if (!w || w->ask->plan.wanted.empty()) return UINT32_MAX;
     const auto it = std::ranges::find(out->works, w->hash, [](const auto& x) { return x->hash; });
     if (it == out->works.end()) out->works.push_back(w);
     return U(std::ranges::find(out->works, w->hash, [](const auto& x) { return x->hash; }) - out->works.begin());
@@ -282,12 +284,22 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
     Draw to{};
     abi::LineDraw& a = to.draw;
     to.places = work(l.places), to.looks = work(l.looks), to.copies = work(l.copied ? l.copied->places : nullptr);
-    if (to.places == UINT32_MAX) throw std::invalid_argument("lines: nothing says where the rows are (entity " + std::to_string(l.entity) + ")");
+    if (l.made && made) {
+      to.made = made->of_line.at(out->draws.size());
+      a.made_shown = l.made_shown;
+    }
+    if (l.made ? to.made == UINT32_MAX : to.places == UINT32_MAX) throw std::invalid_argument("lines: nothing says where the rows are (entity " + std::to_string(l.entity) + ")");
     const rows::Layout places = rows::layout_of(*l.places);
     const rows::Layout looks = l.looks ? rows::layout_of(*l.looks) : rows::Layout{};
     std::ranges::fill(a.at, Lines::kNone);
     for (U k = 0; k < Lines::kOf; ++k)
       if (const U v = l.values[k]; v != Lines::kNone) {
+        if (l.made && (k == Lines::Place || (k == Lines::Shown && l.made_shown))) {
+          const auto& layout = made->work.at(to.made).layout;
+          a.at[k] = U(layout.kept.at(v));
+          a.stride[k] = layout.steps > 1 ? layout.rows * l.made->columns.at(v).width : 0;
+          continue;
+        }
         const rows::Layout& in = k < Lines::Line ? places : looks;
         a.at[k] = U(in.kept.at(v));
         const eval::RowPlan& plan = (k < Lines::Line ? l.places : l.looks)->ask->plan;
@@ -367,9 +379,17 @@ std::shared_ptr<const ViewLines> ViewLines::of(const scene::FrameDescription& d,
   return out;
 }
 
-NodeRef add_lines(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin, bool whole) {
+NodeRef add_lines(GraphBuilder& b, const scene::FrameDescription& d, U width, U height, U margin, bool whole, const rows::Drawings* made) {
   std::vector<graph::Input> rows;
-  for (const auto& w : ViewLines::of(d, width, height, margin, whole)->works) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  const auto lines = ViewLines::of(d, width, height, margin, whole, made);
+  for (const auto& w : lines->works) rows.push_back(graph::Input::of(b.add(rows::kKind, {Value::of(w->hash)})));
+  if (made)
+    for (const auto& drawing : made->work) {
+      std::vector<graph::Input> poses;
+      for (const auto& hash : drawing.groups)
+        poses.push_back(graph::Input::of(b.add(shapes::kKind, {Value::of(hash)})));
+      rows.push_back(graph::Input::of(b.add(rows::kDrawing, {Value::of(drawing.hash), Value::u32(drawing.layout.steps)}, {poses})));
+    }
   return b.add(kLines, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(width), Value::u32(height), Value::u32(margin), Value::u32(whole)}, {rows});
 }
 

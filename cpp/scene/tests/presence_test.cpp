@@ -6,6 +6,7 @@
 
 #include "corpus.h"
 #include "program.h"
+#include "table_build.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -49,6 +50,51 @@ std::uint32_t square(Package& s, std::uint32_t parent, double x, double y, bool 
   if (place) s.base(n, P::Translation, constant({x, y, 0}));
   s.base(n, P::Scale, constant({0.1, 0.1, 1}));
   return n;
+}
+
+// The maker frame draws nothing. Its parent moves independently of the line, either directly or by the
+// view group's motion, which is normally carried by the overlay header alone.
+TEST(ScenePresence, ARowMakerSeesItsFrameMoveWhenNothingElseReadsIt) {
+  for (const bool in_view : {false, true}) {
+    SCOPED_TRACE(in_view);
+    eval::test::Rows s;
+    s.camera();
+    const auto moving = s.group(), frame = s.group(s.group(moving));
+    if (in_view) s.pkg->composition->view_group = moving;
+    const auto zero = s.b.constant(0).id;
+    s.base(moving, P::Translation, expr({s.b.time().id, zero, zero}));
+    s.base(frame, P::Translation, constant({1, 0, 0}));
+    const auto maker = s.shader(S::ShaderPoint::DataRow, "Ink");
+    s.shader_of(maker).frame = frame;
+    const auto table = s.table(2);
+    auto& column = s.column(table, "tip", S::ColumnKind::Place, 3, S::ColumnSource::Made);
+    column.maker = maker, column.least = {-1, -1, -1}, column.greatest = {1, 1, 1};
+    s.lines(table, 0);
+    auto b = build(s, [](ir::PackageBuild& pb) {
+      add_shaders(pb, {{"Ink", {}}});
+      auto& row = *pb.object().baked->shaders.front();
+      row.outputs.push_back(std::make_unique<S::ShaderFieldT>(shader_field("tip", S::ShaderFieldType::Float, 3)));
+    });
+    ASSERT_TRUE(b);
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const auto& impl = eval::impl_of(*e);
+    const auto carry = detail::carry_of(impl, {});
+    if (in_view) {
+      ASSERT_TRUE(carry.on()) << carry.why;
+    }
+    detail::Varies varies(impl, false, &carry);
+    auto scene = e->evaluate(0);
+    varies.index_presence(scene);
+    ASSERT_TRUE(varies.presence()) << varies.presence_off();
+    auto scratch = varies.scratch();
+    std::vector<std::uint32_t> steps;
+    const auto t = eval::kFlicksPerSecond / 4;
+    varies.steps(0, t, scratch, steps);
+    scene.time = t;
+    for (const auto step : steps) impl.run_step(scene, step, t, {});
+    EXPECT_DOUBLE_EQ(scene.nodes[frame].world[12], 1.25);
+  }
 }
 
 /// A square whose place reads the clock, on screen for frames [0, 10), then a still one: once the first is off

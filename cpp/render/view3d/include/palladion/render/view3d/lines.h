@@ -3,7 +3,7 @@
 // middle and as it closes, how far along its line each is, and where its line crosses the point's own cross-section then. A
 // Data-stage node, one for a frame's view. A cross-lane contract: its terms enter the kind's hash.
 //
-//   Input `rows`: the products of engine.rows (rows.v1), in ViewLines::works' order.
+//   Input `rows`: rows.v1, the ordinary works in ViewLines::works order followed by the distinct drawings.
 //   Parameters, values: `view`, `scene3`, their hashes; `width`, `height`, of the view, whose margin is in them, and `margin`; `whole`, 1
 //   where one picture has the whole shutter, else 0.
 //   Output, form lines.v1: shaders/view3d/lines.h.slang, from a LinesHead on.
@@ -20,6 +20,8 @@
 #include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
 #include "palladion/scene/description.h"
+
+namespace palladion::render::rows { struct Drawings; }
 
 namespace palladion::render::view3d {
 
@@ -51,7 +53,8 @@ struct LineDraw {
   std::uint32_t first, count, rows, flags;
   float color[4];
   float width, most, blur;
-  std::uint32_t shown, lies, pad[3];
+  std::uint32_t shown, lies, made_shown;
+  std::uint64_t made;
 };
 struct LineStep {
   float space[3][4], below[3][4];
@@ -84,14 +87,17 @@ struct ViewLines {
   /// Null where the frame has none. Throws std::invalid_argument for lines that it cannot draw.
   /// `whole`: one picture of them has the whole shutter, for a frame whose solid things are looked up in few views (shutter.h). Else
   /// each of its steps has its own.
-  static std::shared_ptr<const ViewLines> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, bool whole = false);
+  static std::shared_ptr<const ViewLines> of(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, bool whole = false,
+                                              const rows::Drawings* made = nullptr);
 
   abi::LinesHead head{};
   std::vector<abi::LineCamera> cameras;  // by step
   struct Draw {
     abi::LineDraw draw;  // without its addresses
+    std::uint32_t made = UINT32_MAX;     // among the work of the row shaders
     std::uint32_t places, looks, copies;  // of `works`; UINT32_MAX: none
   };
+  std::uint32_t makers = 0;
   std::vector<Draw> draws;               // in the scene's order
   std::vector<abi::LineStep> places;     // draw after draw, each at every step
   std::vector<std::uint32_t> lies;       // the points that are looked at for what they lie on, in the scene's order
@@ -106,7 +112,8 @@ struct ViewLines {
 inline bool has_lines(const scene::FrameDescription& d) { return d.scene3 && !d.scene3->lines.empty(); }
 
 /// The node for the views of a frame that has lines, in pictures of this size.
-graph::NodeRef add_lines(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, bool whole = false);
+graph::NodeRef add_lines(graph::GraphBuilder&, const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::uint32_t margin, bool whole = false,
+                                              const rows::Drawings* made = nullptr);
 /// Declares the kind and its form.
 void register_lines_kind(graph::Registry&);
 void ensure_lines_form(graph::Registry&);

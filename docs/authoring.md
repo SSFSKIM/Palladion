@@ -1122,7 +1122,7 @@ P.run(scene)
 - **`contrast`** and **`saturation`** leave the picture at 1. `contrast` turns about a middle grey, `contrast_around=.18`; on white paper write `contrast_around=.9`, so that the paper stays white and the ink deepens.
 - **`tint_darks`** and **`tint_lights`** lean the dark and the light parts towards a colour, and `tint=.3` leans them farther; white paper turns slightly cream under an orange, half as much at `tint=.08`. They change no brightness.
 - **`exposure`** is in stops: 1 is twice the light, -1 half. Animated to -12 it is a fade to black.
-- **To find the exposure of a lit scene, measure it.** `python3 scene.py --at 4 --measure-exposure=clock` prints the line to paste, `scene.camera.exposure = 2.9`, by which the script's `clock` is a middle grey at 4 s, how far from one it stands as it is, and how much of the frame is then burnt out or black. Without a name it measures what is in focus, or else the middle of the frame, and says which; a lamp or a flame in it doesn't count, unless it is the thing you name. It changes no picture. `--at` alone prints the measure too, where the frame is more than two stops from a middle grey and the script states no exposure. That is a number, not a fault: a white room and a night measure so. A script that states its exposure, `scene.camera.exposure = 0` included, isn't told. What a dark scene is about belongs one or two stops under a middle grey, a face by candlelight say: take the printed number less that.
+- **To find the exposure of a lit scene, measure it.** `python3 scene.py --at 4 --measure-exposure=clock` prints the line to paste, `scene.camera.exposure = 2.9`, by which the script's `clock` is a middle grey at 4 s, how far from one it stands as it is, and how much of the frame is then burnt out or black. Without a name it measures what is in focus, or else the middle of the frame, and says which; a lamp or a flame in it doesn't count, unless it is the thing you name. It changes no picture. `--at` alone prints the measure too, where the frame is more than two stops from a middle grey and the script states no exposure. That is a number, not a fault: a white room and a night measure so. Mist and light in the air (`P.Haze`, `P.LightCone`, `P.Halo`) aren't counted, so a scene that has them isn't told by itself, and where they lie before the thing you ask about, judge by the picture: light there makes the number too high. A script that states its exposure, `scene.camera.exposure = 0` included, isn't told. What a dark scene is about belongs one or two stops under a middle grey, a face by candlelight say: take the printed number less that.
 - **What `fix_in_frame()` holds lies over all of this**, so a caption keeps its colours, and stays when the picture fades.
 - Each is a value as any other: `scene.camera.animate.set(bloom=2)`, `scene.camera.exposure = -glow.value`. A film takes them for all its scenes, `P.Film(..., grain=1, contrast=1.1)`, and a scene's own win, word by word.
 
@@ -1652,6 +1652,48 @@ struct Strokes : ILitAtPlace {
 - **Put the place on the surface**, as `on` does for a flat face; on a ball it is `normalize(middle)`, and the normal too. A place under the surface lies in the thing's own shadow: single marks go dark in full light. So the place of what bends or breathes has to move with it, or a larger `clear` has to reach over the way it goes. **The normal is the front's**, whichever side the camera sees: the engine turns it over for the back. On a copy both are in the copied thing's own space, so a way in the scene comes in turned back and times the row's `size`, where a point is divided by it.
 - Say the same place from every pixel of a mark: a middle from a grid, a cell or a table, never one worked out from the pixel. A place of its own for each pixel is right too, and dear.
 - `light.open` and `light.around` stay the pixel's own; give the marks' borders a wobble of their own in `eval`.
+
+### Lines made from a moving surface
+
+Use this for ink redrawn from the performance: a crease that comes with the smile, a contour that goes by the view. Here each cheek gets its own stroke. Take two point numbers per cheek from the mesh's original vertex list, counting from zero, not from a list of triangles. There needn't be a joint at any of them.
+
+```python
+cheek = P.ShaderRows("ink.slang", "Cheek", count=66, frame=actor,
+                     line=[0] * 33 + [1] * 33,
+                     range={"place": ((-1, -1, 0), (1, 1, 3)), "there": (0, 1)},
+                     skin=actor.mesh("face"), a=42, b=56, c=108, d=122,  # replace with your mesh's two pairs
+                     smile=actor.control("mouth", "smile"))
+scene.add(actor, P.Lines(cheek, color="#713035", stroke_width=1.5))
+```
+
+```slang
+import palladion.shader;
+struct Cheek : IDataRow {
+    struct Params { Points skin; Eye eye; int a; int b; int c; int d; float smile; };
+    struct Row { float3 place; uint there; };
+    static const uint run = 33;
+    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
+        PosedPoint a = p.skin.at(at.run == 0 ? p.a : p.c);
+        PosedPoint b = p.skin.at(at.run == 0 ? p.b : p.d);
+        for (int i = 0; i < 33; ++i) {
+            float t = float(i) / 32.0;
+            float3 n = normalize(lerp(a.normal, b.normal, t));
+            float3 q = lerp(a.place, b.place, t);
+            float3 seen = p.eye.seen(q);
+            if (seen.z <= 0 || dot(n, -p.eye.ray(seen.xy).towards) < 0.15) continue;
+            Row r;
+            r.place = q + n * (0.001 + 0.006 * p.smile * (4*t*(1-t)));
+            r.there = 1;
+            rows.put(i, r);
+        }
+    }
+};
+```
+
+- **Space:** `frame=actor` means metres in the actor's own coordinates here. The lines go along with that frame; leave it out to work in scene space. `skin.at(i)` gives a point and unit normal in that frame; `skin.local(i)` gives them in the mesh's coordinates. Use a drawn, sampled or skinned mesh with one unambiguous point and normal per number. A texture seam can share a point; a hard edge with two different normals cannot.
+- **View:** declare `Eye` only when needed. It belongs to the view showing the drawing, not a camera you pass in. `seen` gives right and up from the picture's middle in half-heights, then depth in metres. `ray` takes the first two back to a line of sight. The same drawing can answer differently in two views.
+- **Order:** `count` is the number of rows. One call fills `run` consecutive rows, starting at `at.run * run`, so `count` must divide into whole runs. The index in `rows.put(i, r)` is **within this call**, 0 to 32 for **each** cheek. `line=` gives a fixed line number per row, independently of where the runs end. A gap breaks a stroke: declare `uint there` and give it bounds 0 and 1 when a point may be absent. Leave out its `put` or write zero for `there`. Give a different branch its own rows, not the same ones at a new place: that would be a fast move.
+- **Bounds:** give `range` in the order of the fields of `Row`, with the least and greatest of each component. Use the stroke's own coordinates. If a stroke flattens against a plane, check these bounds: the shader's answers are held within them. For a place called `tip` give `kinds={"tip": "place"}` and `P.Lines(cheek, place="tip")`. Lines read the made places and presence; colour and width here are the stroke's. Python cannot read the resulting points or lay things out by their box.
 
 ### Something in space of your own
 
