@@ -317,14 +317,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   using Opened = std::optional<std::vector<Input>>;
   const auto fronts = [&](const char* kind, NodeRef drawn, const Params& what, std::uint32_t step, bool whole, Fronts* taken = nullptr, const Opened& opened = {}) {
     std::array<std::vector<Input>, 3> out;
-    std::vector<Input> behind;  // sheets that fade have it, which are of the first class: no sheet is glass
+    std::vector<Input> behind;  // of each class that has sheets, after the rest
     for (const bool glass : {false, true}) {
       float opacity = 0;
-      bool sheets = false;
       for (const auto& placed : s3.runs)
         if (placed.run->opaque < placed.run->draws.size())
           for (const scene::Draw3& d : placed.run->draws)
-            if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f)), sheets = sheets || scene::is_sheet(d);
+            if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, std::min(d.material.base_color[3], 1.f));
       if (!(opacity > 0)) continue;
       Params of = what;
       of.push_back(Value::u32(glass));
@@ -332,7 +331,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       if (opened) of_view.push_back(*opened);
       of_view.push_back({Input::of(drawn)});
       out[0].push_back(Input::of(b.add(kind, std::move(of), std::move(of_view))));
-      const auto [shares, around] = arriving(out[0].back().node, step, whole, taken ? &(*taken)[glass] : nullptr, opacity, sheets);
+      const auto [shares, around] = arriving(out[0].back().node, step, whole, taken ? &(*taken)[glass] : nullptr, opacity, scene::sheet_in_front(s3, glass));
       out[1].insert(out[1].end(), shares.begin(), shares.end());
       if (!around.empty()) out[2].push_back(around[0]);
       behind.insert(behind.end(), around.begin() + !around.empty(), around.end());

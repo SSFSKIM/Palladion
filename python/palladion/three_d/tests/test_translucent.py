@@ -60,6 +60,8 @@ def test_what_is_wrong_is_refused_by_name():
     ball = P.Sphere(translucent=.5)
     ball.material = material
     assert ball.node.translucency == 0
+    for it in (ball, P.Sphere(material=material)):  # nor stated, or it would be a sheet with a shader, which is refused
+        assert not {fb.PropertyId.Translucency, fb.PropertyId.TranslucentColor} & it.node._props.keys()
 
 
 def test_both_are_animated_and_written():

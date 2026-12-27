@@ -1737,11 +1737,18 @@ bool check_not_drawn_yet(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     locate(d.add(ir::code("NOT_DRAWN_YET"), "node " + std::to_string(i) + what), pkg, ctx);
     ok = false;
   };
+  std::set<std::uint32_t> lets;  // surfaces that light goes through, or may come to
+  if (const auto* tracks = pkg.composition()->tracks())
+    for (const schema::Track* t : *tracks)
+      if (t->property() == P::Translucency) lets.insert(t->node());
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
     const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
     if (!s) continue;
-    const auto lets = [](P id) { return id == P::Translucency || id == P::TranslucentColor; };
-    if (s->shader() != kNone && nodes->Get(i)->properties() && std::ranges::any_of(*nodes->Get(i)->properties(), [&](const auto* p) { return lets(p->id()); }))
+    const auto none = [](const schema::Property* p) {
+      const auto* c = p->value_as_Constant();
+      return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 0;
+    };
+    if (s->shader() != kNone && (lets.contains(i) || (nodes->Get(i)->properties() && std::ranges::any_of(*nodes->Get(i)->properties(), [&](const auto* p) { return p->id() == P::Translucency && !none(p); }))))
       refuse(i, " wears a shader and is a thin sheet that light goes through (Translucency), which nothing draws yet");
     if (s->strand() || s->scale_tilt() != 0.035) refuse(i, " is a strand of hair, which nothing draws yet");
   }

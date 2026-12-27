@@ -165,7 +165,7 @@ struct FrontLit {  // Front there, by a draw's class (surfaces.h, kFrontSurfaces
   Surfaces surfaces[2];
   LampShares shares[2];
   ManyShares many[2];
-  Round around[2], behind;
+  Round around[2], behind[2];
 };
 static_assert(sizeof(FrontLit) == kFrontWords * sizeof(Bytes));
 constexpr U kCone = 1u << 7;   // of Lit::kinds: a ball is held to a cone
@@ -179,6 +179,12 @@ std::vector<U> classes(const FrameData& f) {
   std::vector<U> out;
   for (const U glass : {0u, 1u})
     if (f.front(glass != 0).count || f.front_copies(glass != 0)) out.push_back(glass);
+  return out;
+}
+// And those of them that have sheets, for each of which one more product comes after the others' light from all round.
+std::vector<U> sheet_classes(const FrameData& f) {
+  std::vector<U> out = classes(f);
+  std::erase_if(out, [&](U glass) { return !scene::sheet_in_front(*f.source->scene3, glass != 0); });
   return out;
 }
 constexpr U kSeen[] = {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}, kShare[] = {LampSharesLight, LampSharesRest}, kManyShare[] = {ManyLight, ManyRest, ManyTables},
@@ -224,7 +230,7 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
     const std::size_t front = in[Front].size(), shares = in[FrontShares].size(), around = in[FrontAround].size();
     if (front && front != classes(f).size())
       return "a lit view has " + std::to_string(front) + " products of its nearest transparent surfaces, not one for each class that it has";
-    if ((shares && shares != front * want) || (around && ((around != front && !(around == front + 1 && classes(f)[0] == 0 && has_sheet(*f.source->scene3))) || f.view3d.around.empty())))
+    if ((shares && shares != front * want) || (around && (around != front + (front ? sheet_classes(f).size() : 0) || f.view3d.around.empty())))
       return "a lit view's transparent surfaces have " + std::to_string(shares) + " products of lamps' shares and " + std::to_string(around) + " of the light from all round, which are not theirs";
   }
   if (!have || (have == want && have <= kMostNodes)) return "";
@@ -427,11 +433,12 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
       else front.shares[glass] = shares(FrontShares, k * each, each);
       if (!in.at(FrontAround).empty()) front.around[glass] = round(FrontAround, k);
     }
-    if (in[FrontAround].size() > fronts) front.behind = round(FrontAround, fronts);
+    if (const auto sheets = sheet_classes(f); !in[FrontAround].empty())
+      for (U k = 0; k < sheets.size(); ++k) front.behind[sheets[k]] = round(FrontAround, fronts + k);
     std::memcpy(words.data() + words.size() - kLitWords - kFrontWords, &front, sizeof front);
     for (U glass = 0; glass < 2 && makes_through(kind_of(*c.nodes.front())); ++glass) {
       Lit of = lit;
-      of.surfaces = front.surfaces[glass], of.shares = front.shares[glass], of.many = front.many[glass], of.around = front.around[glass], of.moved = 0;
+      of.surfaces = front.surfaces[glass], of.shares = front.shares[glass], of.many = front.many[glass], of.around = front.around[glass], of.behind = front.behind[glass], of.moved = 0;
       of.kinds = (lit.kinds & ~kMany) | (lit.kinds & kMany << 1 ? kMany : 0);
       std::memcpy(words.data() + glass * kLitWords, &of, sizeof of);
     }

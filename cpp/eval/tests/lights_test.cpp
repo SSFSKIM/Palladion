@@ -12,6 +12,7 @@
 #include "../src/frame_light.h"
 #include "palladion/eval/sent_light.h"
 #include "palladion/ir/light.h"
+#include "palladion/ir/light_colour.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
 
@@ -796,6 +797,43 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   EXPECT_GT(apart(whole, made), .05);
   for (const auto by : {S::CutterShape::HalfSpace, S::CutterShape::Box, S::CutterShape::Ball, S::CutterShape::Cylinder}) EXPECT_LT(apart(sent(by, 1), made), .01) << S::EnumNameCutterShape(by);
   EXPECT_GT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}), made), .01) << "the face is in the colour that the body has inside";
+}
+
+// A thin sheet under a sun lights what lies below it by what of its even part goes on through it, in the colour it has there.
+TEST(SentLight, ASheetSendsOnWhatFallsOnItsOtherSide) {
+  const auto sent = [](double share, bool own) {
+    Package s;
+    s.base(s.camera(), P::Translation, constant({0, 0, 1}));
+    const auto plate = [&](double z, std::vector<double> color) {
+      const auto n = s.mesh(0);
+      s.resources.back() = mesh_data({-60, -60, z, 60, -60, z, 60, 60, z, -60, 60, z}, {0, 1, 2, 0, 2, 3});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.base(n, P::BaseColor, constant(color));
+      return n;
+    };
+    plate(0, {.1, .1, .1});
+    const auto sheet = plate(2, {1, 1, .25});
+    s.base(sheet, P::Translucency, constant({share})), s.base(sheet, P::TranslucentColor, constant({1, .5, 1}));
+    s.pkg->composition->nodes[sheet]->kind.AsSurface()->own_through = own;
+    s.base(s.light(0, K::Directional), P::Illuminance, constant({1}));  // straight down
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    const auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out && !out->numbers.empty()) << messages(d);
+    std::array<double, 3> up{};  // what a surface that faces up gets, for each lux
+    if (out) for (std::size_t c = 0; c < 3; ++c) up[c] = out->numbers[0][c][0] + out->numbers[0][c][3];
+    return up;
+  };
+  const auto none = sent(0, true);
+  for (const double v : none) EXPECT_LT(v, .01);
+  for (const bool own : {true, false}) {
+    std::array<float, 3> color{1, .5f, own ? .25f : 1};
+    color = ir::to_light(color);
+    const auto got = sent(.8, own);
+    for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(got[c], .8 * .96 * color[c] / std::numbers::pi, .01) << own << c;
+  }
 }
 
 }  // namespace

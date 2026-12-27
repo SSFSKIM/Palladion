@@ -213,10 +213,21 @@ Thing thing_of(const scene::Draw3& w, const scene::Scene3& s, U draw) {
   std::array<double, 3> base = {m.base_color[0], m.base_color[1], m.base_color[2]};
   ir::turn_to_light(base);
   const auto byte = [](float v) { return U(std::clamp(v, 0.f, 1.f) * 255 + .5f); };
+  // Of a sheet, its brighter side's: a lamp counts by one of the two.
+  const float whole = told ? float(ir::light_luminance(base)) : .5f, metal = m.metalness;
+  float grey = whole;
+  if (told && scene::is_sheet(w)) {
+    std::array<double, 3> past = {m.through_color[0], m.through_color[1], m.through_color[2]};
+    for (std::size_t k = 0; m.through_own && k < 3; ++k) past[k] *= m.base_color[k];
+    ir::turn_to_light(past);
+    const float on = m.through * float(ir::light_luminance(past));
+    grey *= 1 - m.through;
+    if (on > grey) grey = on, base = past;
+  }
   const auto [least, most] = std::ranges::minmax(base);
-  const float grey = told ? float(ir::light_luminance(base)) : .5f, metal = m.metalness, tint = !told ? .7f : most > 0 ? float(1 - std::max(least, 0.) / most) : 0.f;
+  const float tint = !told ? .7f : most > 0 ? float(1 - std::max(least, 0.) / most) : 0.f;
   const float straight = std::min(.04f * m.specular, 1.f), edge = std::min(m.specular, 1.f);  // light/lamps.slang's metalRough
-  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(straight + (grey - straight) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0) | (scene::is_sheet(w) ? 512 : 0) | byte(edge + (1 - edge) * metal) << 16};
+  return {{U(lights), U(lights >> 32)}, byte(grey * (1 - metal)) | byte(straight + (whole - straight) * metal) << 8 | byte(m.roughness) << 16, byte(tint) | (scene::answers_light(w) ? 256 : 0) | (scene::is_sheet(w) ? 512 : 0) | byte(edge + (1 - edge) * metal) << 16};
 }
 
 void upload(const CpuContext& c, const Rays& rays) {

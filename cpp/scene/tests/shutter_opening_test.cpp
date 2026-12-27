@@ -120,6 +120,28 @@ TEST(SceneOpening, WhatIsInThe3DPassIsTheSameUnderAnyShutter) {
   }
 }
 
+TEST(SceneOpening, HowMuchLightGoesThroughASheetIsThatOfTheOpening) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  const auto sheet = s.mesh(0), page = s.mesh(0);
+  for (const auto n : {sheet, page}) s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred, s.base(n, P::Translucency, constant({.5}));
+  s.tween(sheet, P::Translucency, span(4, 2), constant({.2}), constant({.8}));
+  s.tween(page, P::TranslucentColor, span(8, 2), constant({1, 1, 1}), constant({0, 1, 0}));
+  span.finish(12);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto o = open(*built);
+  ASSERT_TRUE(o);
+  EXPECT_EQ(opened_apart(o, kEight), (Frames{4, 5, 8, 9}));
+  Worker one(o), eight(o);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const auto a = described(one, f, {}), b = described(eight, f, kEight);
+    for (std::uint32_t k = 0; k < 2; ++k)
+      EXPECT_EQ(a->scene3->draw(k).material.through, b->scene3->draw(k).material.through) << f, EXPECT_EQ(a->scene3->draw(k).material.through_color, b->scene3->draw(k).material.through_color) << f;
+  }
+}
+
 TEST(SceneOpening, FramesThatOpenDifferentlyAreNoRun) {
   // A card that comes up over frame 5, hidden as it opens and shown at each of its steps: frame 5 is no run with those
   // before it or after it, by either way of asking.

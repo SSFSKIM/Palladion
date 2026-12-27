@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion.core.properties import P
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import is_view
@@ -45,7 +46,9 @@ def wear_material(node, what: str, material, color=None) -> None:
     from .images import tidy
 
     node.color_by, node.color_scale, node.maps, node.cut, node.lines = None, None, (), 0.0, None
-    node.translucency, node.translucent_color, node.own_through = 0.0, (1.0, 1.0, 1.0), True
+    node.own_through = True
+    for gone in (P.Translucency, P.TranslucentColor):  # not stated, as a sheet with a shader is refused
+        node._props.pop(gone, None)
     tidy(node)
     clear(node)
     node.shader = material.node

@@ -1528,7 +1528,9 @@ struct SceneEvaluator::Impl {
   /// It has a ColorScale, whose colours on a surface none holds either; and one of which some value has no colour, so that a
   /// colour that is no number is one that nothing is painted in.
   bool scales = false, colourless = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !bends && !rows && !densities && !cutters && !scales && !planes && sky_picture < 0; }
+  /// A surface is a thin sheet that light goes through (Translucency), which none holds either.
+  bool sheets = false;
+  bool has_snapshots() const { return !pictures && !effects && !materials && !shapes && !bends && !rows && !densities && !cutters && !scales && !sheets && !planes && sky_picture < 0; }
   /// The scene's FrameFinish node, or -1; and by entity, whether that is of what it says is fixed to the frame (finish.h
   /// over_finish), empty for none.
   std::int32_t finish = -1;

@@ -118,11 +118,11 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
   Draw3 none;
   auto& [kind, mesh, kernel, shape, model, material, color_by, maps, cut, shader, copied_, lines, layers, vertex_colors, translucent, domain, double_sided, casts_shadows, glass, cut_by, body, joint,
          cut_color, exact, inside_of, fleeting, entity] = none;
-  auto& [base_color, metalness, roughness, emission, specular, throws] = none.material;
+  auto& [base_color, metalness, roughness, emission, specular, throws, through, through_color, through_own] = none.material;
   // The kinds, the places and the plain look: below, or as every thing has them. Of a cut thing's faces each is a thing by itself.
   (void)kind, (void)mesh, (void)kernel, (void)shape, (void)model, (void)material, (void)color_by, (void)maps, (void)cut, (void)shader, (void)copied_, (void)lines, (void)layers, (void)vertex_colors,
       (void)translucent, (void)domain, (void)double_sided, (void)casts_shadows, (void)glass, (void)cut_by, (void)body, (void)joint, (void)cut_color, (void)exact, (void)inside_of, (void)fleeting, (void)entity;
-  (void)base_color, (void)metalness, (void)roughness, (void)emission, (void)specular, (void)throws;
+  (void)base_color, (void)metalness, (void)roughness, (void)emission, (void)specular, (void)throws, (void)through, (void)through_color, (void)through_own;
 
   EXPECT_EQ(refusal(*made([](Frame& f) { f.draw.model = {at(0), at(3)}; })), "") << "one that moves";
   drawn("one that is shown as it is", [](Frame& f) { f.draw.domain = schema::RadiometricDomain::DisplayReferred, f.draw.casts_shadows = false; });
@@ -134,6 +134,8 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
   refused("a glow that lights other things more or less than it shines", [](Frame& f) { f.draw.material.emission = {1, 1, 1}, f.draw.material.throws = 0; });
   for (int k = 0; k <= int(schema::SurfaceMapKind::Specular); ++k)
     drawn("an image", [&](Frame& f) { f.draw.maps.emplace_back().kind = schema::SurfaceMapKind(k); });
+  for (const auto k : {schema::SurfaceMapKind::Translucency, schema::SurfaceMapKind::TranslucentColor})
+    drawn("a thin sheet that light goes through", [&](Frame& f) { f.draw.material.through = .5f, f.draw.maps.emplace_back().kind = k; });
   refused("a coat, a sheen or a gloss", [](Frame& f) { f.draw.layers = std::make_shared<const scene::SurfaceLayers>(); });  // of which the later images are
   refused("a surface with a shader of the package", [](Frame& f) { f.draw.shader = std::make_shared<const scene::ShaderCall>(); });
 

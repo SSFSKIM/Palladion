@@ -1259,6 +1259,8 @@ struct Section {
 
 /// Whether the section has light: a lamp, a sky or a fill.
 bool lit(const Scene3& s);
+/// Whether a sheet (is_sheet) is see-through, of glass or not: one that a view's nearest transparent surfaces have.
+bool sheet_in_front(const Scene3& s, bool glass);
 
 /// Every section's kind and hash: the view, the 3D scene, each card's content in card order,
 /// each layer in the world from back to front, each overlay step in step order.

@@ -99,7 +99,10 @@ struct Look {
   float throws = 1;   // of its glow, over what is seen of it
   int shine = -1;     // which Shine its glow is counted with, for each unit of it: the glow is then 1
   float strong = 0;   // about how strongly it glows in the film
-  std::shared_ptr<const Pressed> pressed, glows, metals, holes;
+  float through = 0;  // of a thin sheet (Surface.Translucency), what of its even part goes on to its other side, and
+  V3 through_color{1, 1, 1};
+  bool through_own = true;  // whether that is a part of its own colour
+  std::shared_ptr<const Pressed> pressed, glows, metals, holes, lets, tints;
   V3 inner, inner_glow;  // of its cut faces
   bool open() const { return opacity < 1 || alpha || holes; }
   /// Whether it is in no light's way: rays go on through it, and take along what it shines with.
@@ -268,7 +271,7 @@ class Gatherer {
     bodies(now, out);
     for (const Lamp& l : out.lamps) out.stamp = stir(stir(stir(stir(stir(out.stamp, l.at), l.x), l.y), l.way), std::size_t(l.lit)), out.stamp = stir(out.stamp, V3{l.radius, l.angle, l.softness});
     for (const Look& l : out.looks)
-      out.stamp = stir(stir(stir(stir(stir(stir(stir(out.stamp, l.color), l.glow), l.inner), l.inner_glow), V3{l.metal, l.opacity, l.share}), l.cut), std::size_t(l.unlit) | std::size_t(l.shades) << 1);
+      out.stamp = stir(stir(stir(stir(stir(stir(stir(stir(stir(out.stamp, l.color), l.glow), l.inner), l.inner_glow), V3{l.metal, l.opacity, l.share}), l.through), l.through_color), l.cut), std::size_t(l.unlit) | std::size_t(l.shades) << 1);
     for (const Body& b : out.bodies) {
       out.stamp = stir(stir(out.stamp, std::size_t(reinterpret_cast<std::uintptr_t>(b.shape))), b.look);
       for (const float v : b.to_world.m) out.stamp = stir(out.stamp, std::bit_cast<std::uint32_t>(v));
@@ -381,7 +384,7 @@ class Gatherer {
   std::shared_ptr<const Pressed> press(const NodePrep::MapPrep& map) {
     const PaintPrep& paint = *map.paint;
     if (!paint.image || !(std::fabs(paint.place[0] * paint.place[3] - paint.place[1] * paint.place[2]) > 0)) return nullptr;
-    const bool light = map.kind == S::SurfaceMapKind::Color || map.kind == S::SurfaceMapKind::Emission;
+    const bool light = map.kind == S::SurfaceMapKind::Color || map.kind == S::SurfaceMapKind::Emission || map.kind == S::SurfaceMapKind::TranslucentColor;
     auto& held = pictures_[{paint.data, light}];
     if (!held) {
       const auto bytes = evaluator_.resource(paint.data);
@@ -535,6 +538,7 @@ class Gatherer {
     if (out.unlit || stood_for(i)) out.glow = {};
     strong_[i] = std::max(strong_[i], luminance(to_light(out.glow)));
     if (out.shine >= 0) out.glow = {1, 1, 1};
+    if (!out.unlit && p.shader < 0) out.through = std::clamp(float(n[P::Translucency][0]), 0.f, 1.f), out.through_color = v3(n[P::TranslucentColor]), out.through_own = p.own_through;
     if (p.color_by) out.palette = true, out.share = std::clamp(float(n[P::ColorByShare][0]), 0.f, 1.f);
     if (p.shader >= 0) {  // what a shader draws isn't known here: as bright as its stand-in, and no colour
       const float grey = luminance(to_light(out.color));
@@ -550,6 +554,8 @@ class Gatherer {
         case S::SurfaceMapKind::Emission: out.glows = pressed[k]; break;
         case S::SurfaceMapKind::MetalRoughness: out.metals = pressed[k]; break;
         case S::SurfaceMapKind::Cut: out.holes = pressed[k], out.cut = p.cut; break;
+        case S::SurfaceMapKind::Translucency: out.lets = pressed[k]; break;
+        case S::SurfaceMapKind::TranslucentColor: out.tints = pressed[k]; break;
         default: break;
       }
     return out;
@@ -710,6 +716,7 @@ class Gatherer {
 struct Matter {
   V3 matte, mirror, glow;
   float rough = .5f;
+  V3 past{};  // what it scatters evenly to its other side, a thin sheet
 };
 
 class Tracer {
@@ -791,9 +798,18 @@ class Tracer {
       const auto t = texel(*l.metals, h);
       metal *= t[2], rough *= t[1];
     }
-    color = {std::clamp(color.x, 0.f, 1.f), std::clamp(color.y, 0.f, 1.f), std::clamp(color.z, 0.f, 1.f)};
+    const auto whole = [](V3 v) { return V3{std::clamp(v.x, 0.f, 1.f), std::clamp(v.y, 0.f, 1.f), std::clamp(v.z, 0.f, 1.f)}; };
+    color = whole(color);
+    V3 past{};
+    float through = h.cut ? 0 : l.through;
+    if (through > 0) {
+      if (l.lets) through *= texel(*l.lets, h)[3];
+      past = whole(l.through_color);
+      if (l.tints) past = times(l.tints, past);
+      past = to_light(l.through_own ? past * color : past) * (through * (1 - metal));
+    }
     color = to_light(color), glow = to_light(glow);
-    return {color * (1 - metal), color * metal + V3{1, 1, 1} * (.04f * (1 - metal)), glow, rough};
+    return {color * ((1 - metal) * (1 - through)), color * metal + V3{1, 1, 1} * (.04f * (1 - metal)), glow, rough, past};
   }
 
   /// Whether something is partly open, which a ray meets by chance.
@@ -1041,11 +1057,14 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
           n = tracer.normal(h, v), o = o + v * h.t, o = o + n * off(o);
           // Of what it sends on, a metal's part goes about the way that it mirrors: of a lamp's light as if it were no smoother than
           // kDullest, or few would ever meet the bright spots that a polished one throws.
-          const float matte = luminance(m.matte), mirror = luminance(m.mirror) - .04f, share = mirror > .02f ? mirror / (matte + mirror) : 0;
-          const V3 evenly = share > 0 ? m.matte * .96f : m.matte * .96f + m.mirror;
+          const float past = luminance(m.past), matte = luminance(m.matte) + past, mirror = luminance(m.mirror) - .04f, share = mirror > .02f ? mirror / (matte + mirror) : 0;
+          const V3 evenly = share > 0 ? m.matte * .96f : m.matte * .96f + m.mirror, onward = m.past * .96f;
+          const V3 beyond = o - n * (2 * off(o));  // where its rays to the other side begin
           for (std::size_t l = 0; l < L; ++l) {
             const Lamp& lamp = in.lamps[l];
             if (!lamp.lit || !tracer.lights(lamp.node, h)) continue;
+            if (past > 0)
+              if (const auto [much, to, far] = given(lamp, beyond, n * -1.f); much > 0 && !tracer.meet(beyond, to, far * .9999f, Tracer::Of::Way, r, lamp.node).any()) e[l] = e[l] + left * onward * much;
             const auto [much, to, far] = given(lamp, o, n);
             if (!(much > 0)) continue;
             V3 on = evenly;
@@ -1064,7 +1083,10 @@ Seen look_about(const Instant& in, const Eye& eye, std::uint32_t first, std::uin
             way = v - half * (2 * dot(v, half));
             if (!(dot(way, n) > 0)) break;
           } else {
-            left = left * evenly * (1 / (1 - share)), way = turned(n);
+            const float goes = past > 0 ? past / (past + luminance(evenly)) : 0;
+            if (goes > 0 && r() < goes) left = left * onward * (1 / ((1 - share) * goes)), n = n * -1.f, o = beyond;
+            else left = left * evenly * (1 / ((1 - share) * (1 - goes)));
+            way = turned(n);
           }
           if (bounce > 1) {
             const float stay = std::min(.95f, std::max({left.x, left.y, left.z}));

@@ -114,7 +114,7 @@ struct FrontLit {
     LampShares shares[2];
     ManyShares many[2];
     LitRound around[2];
-    LitRound behind;  // of the first class: no sheet is glass
+    LitRound behind[2];
 };
 static const uint kFrontLit = 1u << 8;  // of Lit::kinds: class 0's, and the next bit class 1's
 static const uint kManyLit = 1u << 12;  // of Lit::kinds: the opaque surfaces', and the next bit the FrontLit's

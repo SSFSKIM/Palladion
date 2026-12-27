@@ -172,7 +172,14 @@ float arriving(Lamp l, uint lamp, Met m, LampWay to, Path path) {
 
 float brings(Scattering s, Lobe lobe, Lamp l) {
     const LampLight one = lampLight<kLitLamps>(s, lobe, l);
-    return one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
+    float all = one.cosine > 0.0 ? max(dot(one.total(), float3(1)), 0.0) : 0.0;
+    if (any(s.through > 0.0)) all += max(dot(lampBehind<kLitLamps>(s, matteShare(s.through, lobe.reflected), l, pointOn()), float3(1)), 0.0);
+    return all;
+}
+// A surface as a way leaves it: a thin sheet from its other side, where the way goes there.
+Met leftBy(Met m, float3 way) {
+    if (dot(way, m.s.normal) < 0.0) m.from = 2.0 * m.s.position - m.from, m.flat = -m.flat;
+    return m;
 }
 
 struct Found {
@@ -249,7 +256,7 @@ Found follow(uint2 p, uint n) {
             if (any(sent != 0.0)) {
                 const float share = brought / all;
                 const float by = to.density == 0.0 ? 1.0 / share : counts(share * to.density, sends.density) / (share * to.density);
-                o.light += part * sent * (by * arriving(lamps[which], which, m, to, path));
+                o.light += part * sent * (by * arriving(lamps[which], which, leftBy(m, to.way), to, path));
             }
         }
 
@@ -258,6 +265,7 @@ Found follow(uint2 p, uint n) {
         const Sends sends = sendsAlong(ways, towards);
         if (!(sends.density > 0.0)) break;
         part /= sends.density;
+        m = leftBy(m, towards);
         for (uint k = 0u; k < f->lamps; ++k) {
             LampWay to;
             if (lamps[k].kind == kLampDirectional || (k < 64u && !hasLamp(mine, k)) || !lampAlong(lamps[k], m.from, towards, to)) continue;

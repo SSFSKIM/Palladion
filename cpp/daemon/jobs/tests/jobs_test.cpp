@@ -880,6 +880,8 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).world.push_back(std::make_unique<S::WorldLayerT>()); }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
   EXPECT_EQ(what([](et::Package& p, std::uint32_t) { p.mesh(0); }), "");
+  EXPECT_NE(what([](et::Package& p, std::uint32_t) { p.base(p.mesh(0), S::PropertyId::Translucency, et::constant({1})); }).find("a thin sheet"), std::string::npos);
+  EXPECT_NE(what([](et::Package& p, std::uint32_t) { p.tween(p.mesh(0), S::PropertyId::Translucency, p.t().root, et::constant({0}), et::constant({1})); }).find("a thin sheet"), std::string::npos);
   EXPECT_NE(what([&](et::Package& p, std::uint32_t) { node(p, p.mesh(0)).kind.AsSurface()->shader = 0; }).find("wears a shader"),
             std::string::npos);
   EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).kind.Set(S::CopiesT{}); }).find("('it') draws copies"), std::string::npos);

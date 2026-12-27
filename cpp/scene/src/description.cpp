@@ -315,6 +315,12 @@ std::optional<std::size_t> light_steps(const Scene3& s) {
   return whole ? std::optional(std::max<std::size_t>(n, 1)) : std::nullopt;
 }
 
+bool sheet_in_front(const Scene3& s, bool glass) {
+  return std::ranges::any_of(s.runs, [&](const auto& p) {
+    return p.run->images && std::ranges::any_of(p.run->draws, [&](const Draw3& d) { return is_sheet(d) && d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred; });
+  });
+}
+
 bool only_dims(const Scene3& s) {
   return std::all_of(s.lamps.begin(), s.lamps.end(), [](const Lamp& l) {
     const LampValue* first = nullptr;

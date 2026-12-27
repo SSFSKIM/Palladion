@@ -61,7 +61,7 @@ struct FrontArrives : IArriving {
         o.opens.a.x *= open;
         return o;
     }
-    Round behind(Lit* lit, float up) { if (found && side == 0u) return behindIn(front->behind, sPixel, at, leans, up); return allArrives(up); }
+    Round behind(Lit* lit, float up) { if (found) return behindIn(front->behind[side], sPixel, at, leans, up); return allArrives(up); }
     float4 mirrored(Lit* lit) { return 0.0; }
 }
 float3 litRadiance<let NL : int>(Look d, float3 world, float3 nIn, bool front) {

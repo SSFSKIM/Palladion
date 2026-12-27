@@ -385,7 +385,7 @@ std::string loop_only(const schema::ScenePackage& package) {
            ", which only the frame loop draws";
   };
   const auto finish = [](schema::PropertyId id) { return id == schema::PropertyId::LightSpecular || id == schema::PropertyId::LightDiffuse || (id >= schema::PropertyId::Specular && id <= schema::PropertyId::SheenRoughness); };
-  const std::string parts = " states its gloss by itself", shines = " has a brightness", fades = " fades what it holds as one picture";
+  const std::string parts = " states its gloss by itself", shines = " has a brightness", sheet = " is a thin sheet that light goes through", fades = " fades what it holds as one picture";
   const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
     const auto* c = p.value_as_Constant();
     return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1;
@@ -417,6 +417,7 @@ std::string loop_only(const schema::ScenePackage& package) {
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
         if (p->id() == schema::PropertyId::Brightness && !is_one(*p)) return it(i, shines);
         if (finish(p->id()) && !is_one(*p)) return it(i, parts);
+        if (p->id() == schema::PropertyId::Translucency) return it(i, sheet);
       }
     if (n.world() && n.world()->size()) return it(i, " stands before the camera in a way of its own");
   }
@@ -428,6 +429,7 @@ std::string loop_only(const schema::ScenePackage& package) {
         if (t->property() == schema::PropertyId::LayerOpacity) return it(t->node(), fades);
         if (t->property() == schema::PropertyId::Brightness) return it(t->node(), shines);
         if (finish(t->property())) return it(t->node(), parts);
+        if (t->property() == schema::PropertyId::Translucency) return it(t->node(), sheet);
       }
   return {};
 }
