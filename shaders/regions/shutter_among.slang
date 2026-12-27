@@ -70,7 +70,7 @@ struct CardPlaces {
         return min(32u * k + firstbitlow(at[1u + k]), until);
     }
 };
-#ifndef THREADS
+#ifndef SOLIDS
 // Light, with its own share of the pixel in it, and how much of what lies behind goes on.
 struct Part {
     float4 ow;
