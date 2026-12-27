@@ -308,21 +308,46 @@ void edges_of(Skin& s, std::vector<Part>& out, std::vector<double>& bends) {
         }
       }
     }
-    double whole = 0;
-    for (std::size_t i = 0; i + 1 < along.size(); ++i) whole += len(sub(s.p[along[i + 1]], s.p[along[i]]));
+    std::vector<double> passed{0};  // until each of its corners
+    for (std::size_t i = 0; i + 1 < along.size(); ++i) passed.push_back(passed.back() + len(sub(s.p[along[i + 1]], s.p[along[i]])));
+    const double whole = passed.back();
     const int pieces = std::clamp(int(std::ceil(whole / apart)), closed ? 6 : 1, 64);
-    const double all = whole;
-    std::optional<Skin::Ball> last;
-    double passed = 0;
-    std::size_t i = 0;
-    for (int k = 0; k <= pieces; ++k) {
-      const double want = all * k / pieces;
-      while (i + 2 < along.size() && passed + len(sub(s.p[along[i + 1]], s.p[along[i]])) < want - 1e-6 * all) passed += len(sub(s.p[along[i + 1]], s.p[along[i]])), ++i;
+    struct Stop {
+      double want;
+      V at;
+      std::optional<Skin::Ball> ball;
+    };
+    const auto stop = [&](double want, bool end) {
+      const std::size_t i = std::min<std::size_t>(std::size_t(std::max<std::ptrdiff_t>(std::ranges::lower_bound(passed, want - 1e-6 * whole) - passed.begin(), 1)) - 1, along.size() - 2);
       const V &a = s.p[along[i]], &b = s.p[along[i + 1]];
-      const double t = std::clamp((want - passed) / len(sub(b, a)), 0., 1.);
-      const std::optional<Skin::Ball> me = !closed && (k == 0 || k == pieces) ? at_corner(k ? along.back() : along.front()) : s.put(add(a, sub(b, a), t), crease[std::minmax(along[i], along[i + 1])]);
-      if (last && me) line(out, last->c, me->c, std::min(last->r, me->r), 1e300);
-      last = me;
+      const double t = std::clamp((want - passed[i]) / std::max(passed[i + 1] - passed[i], 1e-300), 0., 1.);
+      V n = crease[std::minmax(along[i], along[i + 1])];
+      if (t > 1 - 1e-6 && i + 2 < along.size()) n = unit(add(n, crease[std::minmax(along[i + 1], along[i + 2])]));
+      const V at = add(a, sub(b, a), t);
+      return Stop{want, at, !closed && end ? at_corner(want > 0 ? along.back() : along.front()) : s.put(at, n)};
+    };
+    // Straight from stop to stop, unless the edge goes another way than that: then by where it is furthest off, or what stands for a
+    // crooked edge would reach out of the body.
+    const std::function<void(const Stop&, const Stop&, int)> join = [&](const Stop& from, const Stop& to, int deep) {
+      const V way = sub(to.at, from.at);
+      double most = .5 * s.soft, where = 0;
+      for (std::size_t i = 0; i < along.size() && deep < 6; ++i) {
+        if (passed[i] < from.want + 1e-3 * apart || passed[i] > to.want - 1e-3 * apart) continue;
+        const V d = sub(s.p[along[i]], from.at);
+        const double off = len(add(d, way, -std::clamp(dot(d, way) / std::max(dot(way, way), 1e-300), 0., 1.)));
+        if (off > most) most = off, where = passed[i];
+      }
+      if (where > 0) {
+        const Stop mid = stop(where, false);
+        join(from, mid, deep + 1), join(mid, to, deep + 1);
+      } else if (from.ball && to.ball) {
+        line(out, from.ball->c, to.ball->c, std::min(from.ball->r, to.ball->r), 1e300);
+      }
+    };
+    Stop last = stop(0, true);
+    for (int k = 1; k <= pieces; ++k) {
+      Stop me = stop(whole * k / pieces, k == pieces);
+      join(last, me, 0), last = std::move(me);
     }
   };
   for (const auto& [v, to] : next)
@@ -331,6 +356,15 @@ void edges_of(Skin& s, std::vector<Part>& out, std::vector<double>& bends) {
   for (const auto& [v, to] : next)
     for (const std::uint32_t u : std::vector(to))
       if (!gone.contains(std::minmax(v, u))) walk(v, u);
+}
+
+/// Which of them touch what is flat together, and so share how stiffly they push: as many as lie in one plane, as edges do.
+void share_planes(std::vector<Part>& balls, const std::vector<std::pair<V, V>>& where, double off) {
+  for (std::size_t i = 0; i < balls.size(); ++i) {
+    std::size_t many = 0;
+    for (const auto& [at, n] : where) many += dot(n, where[i].second) > .999 && std::abs(dot(sub(at, where[i].first), where[i].second)) < off;
+    balls[i].much = float(.5 * std::min(1., 6. / double(many)));
+  }
 }
 
 /// Balls as large as it holds until none of its rounded skin stands out over them by more than is seen.
@@ -361,6 +395,7 @@ void rounded(const Skin& s, const std::vector<double>& bends, std::vector<Part>&
   }
   std::ranges::stable_sort(places, [](const Place& a, const Place& b) { return a.r > b.r; });
   std::vector<std::pair<V, double>> kept;
+  std::vector<std::pair<V, V>> where;
   const auto over = [](const Part& p, const V& at) {  // how far a place is outside of a part
     double best = 1e300;
     const int n = p.bend > 0 ? 16 : 1;
@@ -379,9 +414,13 @@ void rounded(const Skin& s, const std::vector<double>& bends, std::vector<Part>&
     if (q.r < .5 * s.soft) break;  // an edge is near, whose business it is
     if (std::ranges::any_of(kept, [&](const auto& b) { return len(sub(q.at, b.first)) - b.second < q.off; })) continue;
     if (std::ranges::any_of(out, [&](const Part& p) { return over(p, q.at) < q.off; })) continue;
-    kept.emplace_back(add(q.at, q.n, -q.r), q.r);
+    kept.emplace_back(add(q.at, q.n, -q.r), q.r), where.emplace_back(q.at, q.n);
   }
-  for (const auto& [c, r] : kept) out.push_back(ball(c, r, 1));
+  std::vector<Part> balls;
+  for (const auto& [c, r] : kept) balls.push_back(ball(c, r, .5));
+  if (balls.size() + out.size() == 1) balls[0].much = 1;
+  else share_planes(balls, where, .02 * s.soft);
+  out.insert(out.end(), balls.begin(), balls.end());
 }
 
 /// The pieces that hang together by no point: a chair's legs and its seat, a hollow thing's outside and its inside. What is inside of any
@@ -487,9 +526,8 @@ Solid mesh(const StiffShape& shape, double cells, bool weight = false) {
     const auto at = [&](double t) { return add(add({q.c[0], q.c[1], q.c[2]}, {q.u[0], q.u[1], q.u[2]}, q.bend > 0 ? std::cos(q.bend * t) : t), {q.v[0], q.v[1], q.v[2]}, q.bend > 0 ? std::sin(q.bend * t) : 0); };
     return far(at(0)) < -1.5 * q.r && far(at(.5)) < -1.5 * q.r && far(at(1)) < -1.5 * q.r;
   });
-  const std::size_t edges = s.parts.size();
+  share(s.parts, s.parts.size());
   rounded(skin, bends, s.parts);
-  share(s.parts, edges);
   // A wall is seen by the grid where some of its places lie inside of it: they lie closer for a thin one, and one that is thinner still
   // is felt as thick as they show, by a five hundredth of the whole at most.
   cells = std::clamp(2.5 * longest / std::max(wall, 1e-9 * longest), cells, 256.);

@@ -176,7 +176,7 @@ TEST(Bakes, WhatDoesNotActOnAClothCostsNothing) {
 
 // What it touches: a box, its corners given once for each side, or a sheet, which is open.
 template <class F>
-std::uint32_t body(F& f, bool open, bool inside_out = false, double x = 0) {
+std::uint32_t body(F& f, bool open, bool inside_out = false, double x = 0, std::uint32_t under = 0) {
   std::vector<double> at;
   std::vector<std::uint32_t> faces;
   for (int axis = 0; axis < (open ? 1 : 3); ++axis)
@@ -197,7 +197,7 @@ std::uint32_t body(F& f, bool open, bool inside_out = false, double x = 0) {
   s.source.Set(std::move(m));
   S::NodeKindUnion k;
   k.Set(std::move(s));
-  const std::uint32_t node = f.add(std::move(k), 0, "Box");
+  const std::uint32_t node = f.add(std::move(k), under, "Box");
   f.base(node, P::Translation, constant({x, 0, 0}));
   S::BakeBodyT q;
   q.node = node;
@@ -219,6 +219,29 @@ TEST(Bakes, WhatItTouchesActsOnItAsItMovesAndByItsShapeAlone) {
   EXPECT_NE(refused_with([](Flag& f) { f.set(body(f, false), P::Scale, {0, 0, 0}); }).find("has no size when it begins"), std::string::npos);
   EXPECT_NE(refused_with([](Flag& f) { body(f, false), f.run().reads[2]->what.AsBakeBody()->node = f.pole; }).find("which is no surface"), std::string::npos);
   EXPECT_NE(refused_with([](Flag& f) { body(f, false), f.run().reads[2]->what.AsBakeBody()->node = f.cloth; }).find("which goes where the run itself goes"), std::string::npos);
+}
+
+// A copy that is mirrored has its inside where the others have theirs.
+TEST(Bakes, AMirroredCopyIsNotInsideOut) {
+  const auto begins_in = [](float side) {
+    Flag f(kStart);
+    S::TableT t;
+    t.rows = 2;
+    for (const auto& [name, kind, at] : {std::tuple{"place", S::ColumnKind::Place, std::vector<float>{8, 0, 0, -.5f, 0, 2.2f}}, std::tuple{"size", S::ColumnKind::Number, std::vector<float>{1, 1, 1, side, 1, 1}}}) {
+      auto c = std::make_unique<S::ColumnT>();
+      c->name = name, c->kind = kind, c->width = 3, c->source = S::ColumnSource::Constant, c->data = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(at)));
+      t.columns.push_back(std::move(c));
+    }
+    S::NodeKindUnion k;
+    k.Set(std::move(t));
+    S::CopiesT c;
+    c.table = f.add(std::move(k), 0, "Table"), c.place = 0, c.size = 1;
+    k = {};
+    k.Set(std::move(c));
+    body(f, false, false, 0, f.add(std::move(k), 0, "Copies"));
+    return refused(f);
+  };
+  for (const float side : {1.f, -1.f}) EXPECT_NE(begins_in(side).find("% of it inside Box"), std::string::npos) << begins_in(side);
 }
 
 // Surfaces whose points move by themselves: a formula, z = x + the time where it is told to, and a mesh by its samples.
@@ -880,32 +903,41 @@ TEST(Loose, WhatTheyTouchMayBend) {
   Blocks torn;
   on([](Blocks& f, E u) { return f.b.constant(20) * u * u * f.b.time(); })(torn);
   EXPECT_NE(refused(torn).find("which is stretched or bent at"), std::string::npos) << refused(torn);
+  Blocks nothing;  // there is none of it when the run begins
+  const E t = nothing.b.time();
+  nothing.on().node = nothing.surface(0, t * nothing.b.param(0), t * nothing.b.param(1), nothing.b.constant(0));
+  nothing.base(nothing.on().node, P::Translation, constant({0, 0, 0}));
+  EXPECT_NE(refused(nothing).find("touches Surface, which has no size when it begins"), std::string::npos) << refused(nothing);
+}
+
+/// Copies of a block of .1 across that stand in the way, where a table has them: that, the Copies and the block.
+struct Pegs { std::uint32_t rows, copies, peg; };
+Pegs pegs(Blocks& f, std::vector<float> at, bool sway = false) {
+  const std::uint32_t rows = f.rows(std::uint32_t(at.size() / 3));
+  S::TableT& t = *f.pkg->composition->nodes[rows]->kind.AsTable();
+  t.samples[0]->values[0] = f.ref(palladion::eval::test::column_data(at));
+  if (sway) {
+    std::vector<float> there = at;
+    for (std::size_t k = 0; k < there.size(); k += 3) there[k] += .1f;
+    auto next = std::make_unique<S::TableSamplesT>();
+    for (std::size_t c = 0; c < 4; ++c) next->values.push_back(t.samples[0]->values[c]);
+    next->values[0] = f.ref(palladion::eval::test::column_data(there));
+    t.samples.push_back(std::move(next)), t.sample_step = 10 * f.frame;
+  }
+  S::CopiesT c;
+  c.table = rows, c.place = 0;
+  S::NodeKindUnion k;
+  k.Set(std::move(c));
+  const std::uint32_t copies = f.add(std::move(k), 0, "Copies"), peg = f.cube({0, 0, 0}, {.1, .1, .1});
+  f.pkg->composition->nodes[peg]->parent = std::int32_t(copies);
+  S::BakeBodyT q;
+  q.node = peg;
+  f.run().reads.push_back(std::make_unique<S::BakeReadT>()), f.run().reads.back()->what.Set(std::move(q));
+  return {rows, copies, peg};
 }
 
 // Copies stand in the way each by itself, where their rows say.
 TEST(Loose, WhatTheyTouchMayBeCopies) {
-  const auto pegs = [](Blocks& f, std::vector<float> at, bool sway = false) {
-    const std::uint32_t rows = f.rows(std::uint32_t(at.size() / 3));
-    S::TableT& t = *f.pkg->composition->nodes[rows]->kind.AsTable();
-    t.samples[0]->values[0] = f.ref(palladion::eval::test::column_data(at));
-    if (sway) {
-      std::vector<float> there = at;
-      for (std::size_t k = 0; k < there.size(); k += 3) there[k] += .1f;
-      auto next = std::make_unique<S::TableSamplesT>();
-      for (std::size_t c = 0; c < 4; ++c) next->values.push_back(t.samples[0]->values[c]);
-      next->values[0] = f.ref(palladion::eval::test::column_data(there));
-      t.samples.push_back(std::move(next)), t.sample_step = 10 * f.frame;
-    }
-    S::CopiesT c;
-    c.table = rows, c.place = 0;
-    S::NodeKindUnion k;
-    k.Set(std::move(c));
-    const std::uint32_t copies = f.add(std::move(k), 0, "Copies"), peg = f.cube({0, 0, 0}, {.1, .1, .1});
-    f.pkg->composition->nodes[peg]->parent = std::int32_t(copies);
-    S::BakeBodyT q;
-    q.node = peg;
-    f.run().reads.push_back(std::make_unique<S::BakeReadT>()), f.run().reads.back()->what.Set(std::move(q));
-  };
   const auto with = [&](std::vector<float> at, bool sway = false) { return stiff_names([&, at, sway](Blocks& f) { pegs(f, at, sway); }); };
   const auto plain = with({1, 0, .5, 1, 1, .5});
   EXPECT_EQ(plain, with({1, 0, .5, 1, 1, .5}));
@@ -921,6 +953,96 @@ TEST(Loose, WhatTheyTouchMayBeCopies) {
   o.blob_root = starts().at;
   EXPECT_TRUE(j::build_package(f.wire(), d, o));
   EXPECT_NE(messages(d).find("reach into each other: Box at line"), std::string::npos) << "where a copy is, a block is: " << messages(d);
+}
+
+/// How many things the scene leads, or has away, in each step of a run of stiff bodies.
+std::vector<std::uint32_t> led_in(Package& f) {
+  const Built b = packed(f);
+  ir::Diagnostics d;
+  const auto evaluator = palladion::eval::SceneEvaluator::create(*b.container, d);
+  std::vector<j::detail::BakeRun> runs;
+  if (!evaluator || !j::detail::bake_runs(*b.container->package(), *b.container, *evaluator, *j::blobs_at(starts().at), d, runs)) throw std::runtime_error(messages(d));
+  std::vector<std::uint32_t> out{0};
+  for (std::uint32_t n = runs[0].plan->settle + 1; n <= runs[0].plan->moments(); ++n) {
+    const std::vector<std::uint8_t> given = runs[0].plan->given(n);
+    std::memcpy(&out.emplace_back(), given.data() + 12, 4);  // behind the gravity
+  }
+  return out;
+}
+// One that went elsewhere, was gone, and is back where it began is told so: nobody knows it from one that never moved.
+TEST(Loose, ACopyThatComesBackIsThere) {
+  Blocks f;
+  const Pegs its = pegs(f, {1, 0, .5, 1, 1, .5});
+  S::TableT& t = *f.pkg->composition->nodes[its.rows]->kind.AsTable();
+  t.sample_step = 5 * f.frame;
+  const auto sample = [&](float x, bool gone) {
+    auto next = std::make_unique<S::TableSamplesT>();
+    const std::vector<std::uint32_t> second{1};
+    flatbuffers::FlatBufferBuilder fbb;
+    if (gone) next->rows = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::finish(fbb, S::CreateRowListDirect(fbb, &second))));
+    const std::vector<float> places = gone ? std::vector<float>{1, 1, .5} : std::vector<float>{x, 0, .5, 1, 1, .5}, zero(gone ? 3 : 6, 0.f), whole = gone ? std::vector<float>{0, 0, 0, 1} : std::vector<float>{0, 0, 0, 1, 0, 0, 0, 1};
+    for (const auto& v : {places, whole, zero, zero}) next->values.push_back(f.ref(palladion::eval::test::column_data(v)));
+    t.samples.push_back(std::move(next));
+  };
+  sample(2, false), sample(0, true), sample(1, false), sample(1, false), sample(1, false);
+  const std::vector<std::uint32_t> led = led_in(f);
+  ASSERT_EQ(led.size(), 31u);
+  EXPECT_EQ(led[3], 1u) << "it goes there";
+  EXPECT_EQ(led[12], 1u) << "it is away";
+  EXPECT_EQ(led[15], 1u) << "it is back";
+  EXPECT_EQ(led[20], 0u) << "and stands";
+}
+
+// What decides where the copies in the way are may go by no run, whichever of their columns it is; how they look may.
+TEST(Loose, WhereCopiesInTheWayAreGoesByNoRun) {
+  const auto formula = [](Blocks& f, std::uint32_t rows, std::vector<E> of, S::ColumnKind kind) {
+    auto x = std::make_unique<S::ColumnT>();
+    x->name = "worked out", x->kind = kind, x->width = std::uint8_t(of.size()), x->source = S::ColumnSource::Formula, x->formula = std::make_unique<S::ExprRefT>();
+    for (const E& e : of) x->formula->outputs.push_back(e.id);
+    f.pkg->composition->nodes[rows]->kind.AsTable()->columns.push_back(std::move(x));
+    return 4u;
+  };
+  const auto said = [](const std::function<void(Blocks&, const Pegs&)>& change) {
+    Blocks f;
+    change(f, pegs(f, {1, 0, .5, 1, 1, .5}));
+    return refused(f);
+  };
+  const auto copies = [](Blocks& f, const Pegs& p) -> S::CopiesT& { return *f.pkg->composition->nodes[p.copies]->kind.AsCopies(); };
+  EXPECT_EQ(said([](Blocks&, const Pegs&) {}), "");
+  const std::string by_box = said([&](Blocks& f, const Pegs& p) { copies(f, p).place = formula(f, p.rows, {f.b.constant(1), f.b.constant(1), f.read(f.blocks[0], S::ReadChannel::PointsBox, 2)}, S::ColumnKind::Place); });
+  EXPECT_NE(by_box.find("is worked out from where the copies of Copies"), std::string::npos) << by_box;
+  EXPECT_NE(by_box.find("goes by where Box"), std::string::npos) << by_box;
+  const std::string shown = said([&](Blocks& f, const Pegs& p) { copies(f, p).shown = formula(f, p.rows, {f.row(0, 2)}, S::ColumnKind::Number); });
+  EXPECT_NE(shown.find("goes by the rows of Loose"), std::string::npos) << shown;
+  const std::string clock = said([](Blocks& f, const Pegs& p) {
+    auto e = std::make_unique<S::ExprRefT>();
+    e->outputs = {f.row(0, 2).id};
+    f.pkg->composition->nodes[p.rows]->kind.AsTable()->sample_time = std::move(e);
+  });
+  EXPECT_NE(clock.find("goes by the rows of Loose"), std::string::npos) << clock;
+  const std::string own = said([&](Blocks& f, const Pegs& p) { copies(f, p).table = f.table; });
+  EXPECT_NE(own.find("goes by the rows of Loose"), std::string::npos) << own;
+  EXPECT_EQ(said([&](Blocks& f, const Pegs& p) {
+              S::ColumnReadT r;
+              r.table = p.rows, r.column = formula(f, p.rows, {f.row(0, 2)}, S::ColumnKind::Number);
+              f.pkg->composition->column_reads.push_back(std::make_unique<S::ColumnReadT>(r));
+              const std::uint32_t c = f.b.column(std::uint32_t(f.pkg->composition->column_reads.size() - 1)).id;
+              f.base(p.peg, P::BaseColor, expr({c, c, c}));
+            }),
+            "");
+}
+
+// A bone holds the rows that its rig is told, by however many rigs.
+TEST(Loose, WhatABoneLeadsGoesByWhatItsRigIsTold) {
+  const auto said = [](bool rows, bool twice) {
+    Blocks f;
+    std::uint32_t rig = palladion::eval::test::add_bent(f, rows ? f.row(0, 2) : f.b.constant(.2)).first;
+    if (twice) rig = palladion::eval::test::add_bent(f, palladion::eval::test::rig_number(f, rig, 1)).first;
+    f.base(f.floor, P::Angle, expr({palladion::eval::test::rig_number(f, rig, 1).id}));
+    return refused(f);
+  };
+  EXPECT_EQ(said(false, true), "");
+  for (const bool twice : {false, true}) EXPECT_NE(said(true, twice).find("goes by the rows of Loose"), std::string::npos) << said(true, twice);
 }
 
 // Who holds together is part of what a run is; and a place is one of a thing's own space, as large as it is.
@@ -953,6 +1075,13 @@ TEST(Loose, WhatHoldsTogetherIsPartOfTheRun) {
   EXPECT_NE(says(joint([](Blocks& f) { return std::array{f.floor, f.blocks[0]}; }, {0, 0, 0, 0, 0, 0})).find("which is none of its things"), std::string::npos);
   EXPECT_NE(says(joint([](Blocks& f) { return std::array{f.blocks[0], f.pin}; }, {0, 0, 0, 0, 0, 0})).find("nothing that they touch"), std::string::npos);
   EXPECT_NE(says(joint(space, {0, 0, 0, 0, 0, 0}, -1)).find("less than nothing"), std::string::npos);
+  EXPECT_NE(says(joint(two, {0, 0, .75f, 0, 0, -.75f, 1})).find("are 7 numbers"), std::string::npos);
+  EXPECT_NE(says([&](Blocks& f) {
+              joint(two, {0, 0, .75f, 0, 0, -.75f})(f);
+              flatbuffers::FlatBufferBuilder fbb;
+              const std::vector<double> at(6, 0.);
+              f.run().solver.AsStiffSolver()->joints[0]->places = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::finish(fbb, S::CreateColumnDataDirect(fbb, nullptr, &at))));
+            }).find("are 0 numbers"), std::string::npos);
   // Of copies one, by its row.
   const auto copy = [&](std::uint32_t row) {
     return [&, row](Blocks& f) {
@@ -967,6 +1096,75 @@ TEST(Loose, WhatHoldsTogetherIsPartOfTheRun) {
   EXPECT_NE(says(copy(0)).find("holds"), std::string::npos);
 }
 
+// Its slack is metres, however large the scene's units are.
+TEST(Loose, ARopeIsAsLongAsItSays) {
+  const auto in = [](double metres, float slack) {
+    return stiff_names([=](Blocks& f) {
+      f.run().metres = metres;
+      const double k = 1 / metres;
+      f.set(f.floor, P::Translation, {0, 0, -.0625 * k}), f.set(f.floor, P::Scale, {4 * k, 4 * k, .125 * k});
+      for (std::size_t i = 0; i < 2; ++i) f.set(f.leads[i], P::Translation, {0, 0, (.125 + .5 * double(i)) * k}), f.set(f.blocks[i], P::Scale, {.25 * k, .25 * k, .25 * k});
+      auto q = std::make_unique<S::StiffJointT>();
+      q->a = f.blocks[0], q->b = f.blocks[1], q->slack = slack;
+      q->places = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(std::vector<float>{0, 0, .5, 0, 0, -.5})));
+      f.run().solver.AsStiffSolver()->joints.push_back(std::move(q));
+    });
+  };
+  EXPECT_EQ(in(1, .5f), in(.5, .5f));
+  EXPECT_EQ(shared(in(1, .5f), in(1, .25f)), 0u);
+}
+
+// Which way a break looks stays square to it as its thing is stretched, and has a length of 1.
+TEST(Loose, ABreaksWayIsSquareToItOnWhatIsStretched) {
+  const auto broken = [](bool stretched, std::array<double, 3> way) {
+    return stiff_names([=](Blocks& f) {
+      const std::array<double, 3> size{.5, .25, .25};
+      std::vector<float> at{.5, 0, 0, 0, 0, -.5};
+      if (!stretched) {  // the same thing, whose mesh is as large as it is
+        std::vector<double> points;
+        for (int k = 0; k < 8; ++k)
+          for (std::size_t a = 0; a < 3; ++a) points.push_back((k >> a & 1 ? .5 : -.5) * size[a]);
+        for (std::size_t a = 0; a < 3; ++a) at[a] *= float(size[a]);
+        f.pkg->composition->nodes[f.blocks[0]]->kind.AsSurface()->source.AsMeshResource()->data =
+            std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::mesh_data(points, {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5})));
+      }
+      f.set(f.blocks[0], P::Scale, stretched ? std::vector<double>{size[0], size[1], size[2]} : std::vector<double>{1, 1, 1});
+      auto q = std::make_unique<S::StiffJointT>();
+      q->a = f.blocks[0], q->b = f.blocks[1], q->way = std::make_unique<S::Vec3>(way[0], way[1], way[2]);
+      q->places = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(at)));
+      f.run().solver.AsStiffSolver()->joints.push_back(std::move(q));
+    });
+  };
+  const auto plain = broken(true, {1, 1, 0});
+  EXPECT_EQ(plain, broken(false, {1, 2, 0}));
+  EXPECT_EQ(plain, broken(true, {3, 3, 0}));
+  EXPECT_EQ(shared(plain, broken(true, {0, 0, 0})), 0u);
+}
+
+// Of a thing in several bodies a joint holds to the one that is nearest, by its faces and not by its corners.
+TEST(Loose, AJointHoldsToWhatIsNearest) {
+  const auto held = [](bool named) {
+    return stiff_names([=](Blocks& f) {
+      const std::uint32_t both = f.group();
+      std::vector<std::uint32_t> of;
+      for (int k = 0; k < 2; ++k) {  // a large wedge with a slope through 0 0 2, and a small block a little beside that place
+        of.push_back(f.cube(k ? std::array{0., 0., 2.75} : std::array{0., 0., 0.}, k ? std::array{.5, .5, .5} : std::array{1., 1., 1.}));
+        f.pkg->composition->nodes[of.back()]->parent = std::int32_t(both);
+        S::BakeBodyT q;
+        q.node = of.back();
+        f.run().reads.push_back(std::make_unique<S::BakeReadT>()), f.run().reads.back()->what.Set(std::move(q));
+      }
+      f.pkg->composition->nodes[of[0]]->kind.AsSurface()->source.AsMeshResource()->data =
+          std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::mesh_data({-4, -4, 0, 4, -4, 0, 4, 4, 0, -4, 4, 0, -4, -4, 4, -4, 4, 4}, {0, 2, 1, 0, 3, 2, 0, 1, 4, 3, 5, 2, 1, 2, 5, 1, 5, 4, 0, 4, 5, 0, 5, 3})));
+      auto q = std::make_unique<S::StiffJointT>();
+      q->a = f.blocks[0], q->b = named ? of[0] : both;
+      q->places = std::make_unique<S::ResourceRef>(f.ref(palladion::eval::test::column_data(std::vector<float>{0, 0, .5, 0, 0, 2.125})));
+      f.run().solver.AsStiffSolver()->joints.push_back(std::move(q));
+    });
+  };
+  EXPECT_EQ(held(false), held(true));
+}
+
 TEST(Loose, ItGoesInTheTimeOfTheLayerThatItLiesIn) {
   Blocks f(2, 30);
   f.run().gives.clear(), f.run().solver.AsStiffSolver()->things.clear(), f.run().reads.pop_back();
@@ -975,6 +1173,27 @@ TEST(Loose, ItGoesInTheTimeOfTheLayerThatItLiesIn) {
   e->outputs = {(f.b.time() * f.b.constant(.5)).id};
   f.pkg->composition->nodes[copies]->own_time = std::move(e);
   EXPECT_EQ(names(packed(f)).size(), 1u + 24 + 15);
+}
+
+// And so does what bends in there: at half the pace, twice as long, all is as it is in the scene itself.
+TEST(Loose, WhatBendsInTheirLayerGoesInItsTime) {
+  const auto in = [](double pace) {
+    Blocks f(2, std::int64_t(15 / pace));
+    f.run().gives.clear(), f.run().solver.AsStiffSolver()->things.clear(), f.run().reads.pop_back();
+    const std::uint32_t layer = f.group();
+    auto e = std::make_unique<S::ExprRefT>();
+    e->outputs = {(f.b.time() * f.b.constant(pace)).id};
+    f.pkg->composition->nodes[layer]->own_time = std::move(e);
+    const std::uint32_t copies = f.more({1, 2}, 1).first;
+    f.pkg->composition->nodes[copies]->parent = std::int32_t(layer), f.run().space = layer;
+    const E u = f.b.param(0), v = f.b.param(1);
+    f.on().node = f.surface(layer, f.b.constant(4) * u - f.b.constant(2), f.b.constant(4) * v - f.b.constant(2), f.b.constant(.1) * u * f.b.time());
+    f.base(f.on().node, P::Translation, constant({0, 0, 0}));
+    return names(packed(f));
+  };
+  const auto whole = in(1);
+  EXPECT_EQ(whole.size(), 1u + 24 + 15);
+  EXPECT_EQ(in(.5), whole);
 }
 
 TEST(Loose, ARunOfItsFirstMomentAloneAndOfThingsThatAreWeighed) {

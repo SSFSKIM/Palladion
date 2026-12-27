@@ -291,7 +291,7 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
 # -- a change no chain records ------------------------------------------------------------------
 _PAINT = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"))
 # What says which node it is, and beside which: each copy's is its own.
-_IDENTITY = frozenset(("parent", "children", "key", "site", "_props", "_clips", "_goes_with"))
+_IDENTITY = frozenset(("parent", "children", "key", "site", "piece", "_props", "_clips", "_goes_with"))
 
 
 class _Unheld(Exception):

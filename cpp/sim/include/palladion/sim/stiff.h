@@ -54,13 +54,14 @@ struct StiffTie {
 struct StiffJoint {
   static constexpr std::uint32_t kNoBody = 0xFFFFFFFF;
   std::uint32_t a = 0, b = kNoBody;  // kNoBody: the run's space itself
-  std::vector<StiffTie> ties;
+  std::vector<StiffTie> ties;  // none: they only don't touch each other
   float slack = 0;             // metres by which the places may part before they are held: a rope's length
   float most = 0;              // newtons that it bears; what takes more breaks it, once and for all. 0: nothing does
   std::array<float, 3> way{};  // in a's shape's space, square to a break: pressed together it bears more than pulled apart. 0 0 0: no matter which way
   float slows = 0;             // how much of the spin that they have against each other is lost, a second
   float eases = 0;             // 0 to below 1: by how much it gives way further when a pull lasts, within hundredths of a second, so that what bounces on it comes to rest
   bool meets = false;          // whether the two touch each other all the same
+  float stiff = 1;             // above 0 to 1: how stiffly it holds, of the stiffest
 };
 
 /// Of one body in one step, where that is more than falling and being pushed.
@@ -100,7 +101,8 @@ struct StiffOverlap {
 };
 
 /// Says how much joints bear (StiffJoint::most), each by the area of its break, so that what they hold together begins to break where it hits something
-/// hard as fast as `speed`, metres a second.
+/// hard as fast as `speed`, metres a second. And how stiffly they hold, by that area too: a sliver that held as stiffly as a whole face
+/// would take what the faces beside it should bear, and break of it.
 struct StiffGlue {
   std::uint32_t joint = 0;
   double area = 0, speed = 0;
@@ -114,5 +116,7 @@ struct StiffWeight {
   std::array<double, 3> middle{};
 };
 StiffWeight stiff_weight(const StiffShape& shape);
+/// How far a place is from a shape's skin, both in its own space: below 0 inside, but of an open sheet never.
+std::function<double(const std::array<double, 3>&)> stiff_far(const StiffShape& shape);
 
 }  // namespace palladion::sim

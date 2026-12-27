@@ -211,12 +211,13 @@ class RowTable {
 };
 
 /// What decides the rows that a Copies, a Lines or a Cloud draws, beside the tables' own numbers: the expressions of every column that
-/// it needs, of what a Copies' surfaces have by the row and of its tables' times, and those tables.
+/// it needs, of what a Copies' surfaces have by the row and of its tables' times, and those tables. Not `worn`: only where a Copies'
+/// copies are, and which there are.
 struct RowSources {
   std::vector<std::uint32_t> outputs;
   std::vector<std::uint32_t> tables;
 };
-RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t user);
+RowSources row_sources(const schema::Composition& comp, const Graph& graph, std::uint32_t user, bool worn = true);
 
 /// What has to be worked out for every row, and in which order, so that some columns have values: for who works out all
 /// rows at once, on a GPU.

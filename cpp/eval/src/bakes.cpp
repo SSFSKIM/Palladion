@@ -11,6 +11,7 @@
 
 #include "own_time.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/tables.h"
 #include "step_stage_impl.h"
 
 namespace palladion::eval {
@@ -207,6 +208,7 @@ bool check_bakes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         if (q.b_row() != kNone && !has(q.b(), q.b_row())) wrong(which + "holds something to copy " + std::to_string(q.b_row()) + " of " + called(q.b()) + ", which is none of its things");
         if (q.b() != kNone && (q.b() >= count || (q.b() == q.a() && q.b_row() == q.a_row()))) wrong(which + "holds " + called(q.a()) + " to " + called(q.b()));
         if (!q.places()) wrong(which + "holds at no place");
+        if (q.way() && !number(q.way())) wrong(which + "breaks along no way there is");
         if (!not_below(q.slack()) || !not_below(q.bears()) || !not_below(q.knock()) || !not_below(q.slows()) || !not_below(q.area()) || !(q.eases() >= 0 && q.eases() < 1) || (q.knock() > 0 && !(q.area() > 0))) wrong(which + "has a slack, a strength, an area or a loss that is less than nothing");
       }
       for (std::uint32_t k = 0; k < gives; ++k)
@@ -267,12 +269,13 @@ struct RunReach::Impl {
   const ValueRoots roots;
   std::vector<char> reading;             // of each expression, whether it holds a Read
   std::vector<std::uint32_t> of_rows;    // of each expression, 1 and the run whose rows it holds, or 0; empty: none does
+  std::vector<std::uint32_t> told_rows;  // the same of each read of a rig's number, by what the rig is told; empty: none is
+  std::map<std::uint32_t, std::uint32_t> tables;  // of each table that a run gives, that run
   std::map<std::uint32_t, std::uint32_t> given;  // what is worked out, and by which run: a shape, or where a thing is
   std::set<std::uint32_t> held;          // of those things, the ones that go as their lead does while something holds them
 
   Impl(const S::Composition& c, const Graph& g, const ReadGraph& o) : comp(c), graph(g), order(o), roots(c), reading(reading_nodes(g)) {
     const auto& nodes = *comp.nodes();
-    std::map<std::uint32_t, std::uint32_t> tables;
     for (std::uint32_t i = 0; i < nodes.size(); ++i) {
       const S::Bake* b = nodes.Get(i)->kind_as_Bake();
       if (!b) continue;
@@ -287,12 +290,27 @@ struct RunReach::Impl {
       }
     }
     if (tables.empty() || !comp.column_reads() || !comp.column_reads()->size()) return;
-    of_rows.assign(graph.nodes.size(), 0);  // operands precede their users
-    for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
-      const ExprNode& n = graph.nodes[i];
-      if (n.op == ExprOp::Column && n.index < comp.column_reads()->size())
-        if (const auto t = tables.find(comp.column_reads()->Get(n.index)->table()); t != tables.end()) of_rows[i] = 1 + t->second;
-      for (const std::uint32_t o : n.operands()) of_rows[i] = std::max(of_rows[i], of_rows[o]);
+    for (bool more = true; more;) {  // a rig may be told where another's bone is
+      more = false;
+      of_rows.assign(graph.nodes.size(), 0);  // operands precede their users
+      for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+        const ExprNode& n = graph.nodes[i];
+        if (n.op == ExprOp::Column && n.index < comp.column_reads()->size())
+          if (const auto t = tables.find(comp.column_reads()->Get(n.index)->table()); t != tables.end()) of_rows[i] = 1 + t->second;
+        if (n.op == ExprOp::Read && n.index < told_rows.size()) of_rows[i] = told_rows[n.index];
+        for (const std::uint32_t o : n.operands()) of_rows[i] = std::max(of_rows[i], of_rows[o]);
+      }
+      for (std::uint32_t r = 0; comp.reads() && r < comp.reads()->size(); ++r) {
+        const S::Read& read = *comp.reads()->Get(r);
+        const S::Rig* rig = read.channel() == S::ReadChannel::RigNumber ? nodes.Get(read.node())->kind_as_Rig() : nullptr;
+        const auto inputs = rig && rig->values() && rig->values()->outputs() ? rig_inputs(*rig, read.component()) : std::nullopt;
+        for (std::size_t k = 0; inputs && k < inputs->size(); ++k)
+          if (const std::uint32_t input = (*inputs)[k]; input < rig->values()->outputs()->size())
+            if (const std::uint32_t rows = of_rows[rig->values()->outputs()->Get(input)]; told_rows.empty() ? rows > 0 : rows > told_rows[r]) {
+              told_rows.resize(comp.reads()->size());
+              told_rows[r] = rows, more = true;
+            }
+      }
     }
   }
   std::string called(std::uint32_t i) const {
@@ -332,6 +350,11 @@ struct Walk {
       for (const std::uint32_t r : reads_of(e.graph, of, e.reading))
         for (const std::uint32_t step : e.order.read_steps[r]) need(step, by);
     return rows;
+  }
+  /// Of a read that the composition declares; the run whose rows it holds itself, as above.
+  std::uint32_t read(std::uint32_t r, std::int64_t by) {
+    for (const std::uint32_t step : e.order.read_steps[r]) need(step, by);
+    return r < e.told_rows.size() ? e.told_rows[r] : 0;
   }
   /// What it comes to, and by which of what was asked for; the nodes between them, first to last.
   struct Met { std::uint32_t run, node; std::int64_t asked; bool rows; std::vector<std::uint32_t> way; };
@@ -389,6 +412,11 @@ std::optional<std::string> RunReach::from(std::span<const std::uint32_t> positio
   const auto met = walk.go();
   return met ? std::optional(goes_by(*impl_, *met)) : std::nullopt;
 }
+std::optional<std::string> RunReach::of_read(std::uint32_t read) const {
+  if (impl_->given.empty() || impl_->order.waits.empty()) return std::nullopt;
+  if (read < impl_->told_rows.size() && impl_->told_rows[read]) return goes_by(*impl_, {impl_->told_rows[read] - 1, impl_->comp.reads()->Get(read)->node(), 0, true, {}});
+  return from(impl_->order.read_steps[read]);
+}
 
 std::vector<std::vector<LedBy>> led_by_others(const SceneEvaluator& scene, std::uint32_t run) {
   const SceneEvaluator::Impl& of = impl_of(scene);
@@ -435,7 +463,7 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
   const RunReach::Impl e(comp, graph, order);
   const TimeDomains times = TimeDomains::of_composition(comp);
   bool ok = true;
-  struct Asked { std::uint32_t node; K kind; P id; bool time; };
+  struct Asked { std::uint32_t node; K kind; P id; bool time, copies = false; };
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const S::Bake* b = nodes.Get(i)->kind_as_Bake();
     if (!b) continue;
@@ -455,8 +483,17 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
       expressions(time);
     };
     const auto formula = [&](const S::Surface& s) { return s.source_as_ParametricSurface() || s.source_as_SkinnedMesh(); };  // its points go by what its formula, or its rig, reads
+    std::set<std::uint32_t> copied;  // the Copies that were asked for
     const auto surface = [&](std::uint32_t node) {
       ask(node, K::Transform);
+      for (std::int64_t a = node; a >= 0; a = nodes.Get(std::uint32_t(a))->parent()) {
+        if (!nodes.Get(std::uint32_t(a))->kind_as_Copies() || !copied.insert(std::uint32_t(a)).second) continue;
+        const RowSources from = row_sources(comp, graph, std::uint32_t(a), false);
+        asked.push_back({std::uint32_t(a), K::Geometry, {}, false, true});
+        expressions(from.outputs);
+        for (const std::uint32_t t : from.tables)
+          if (const auto of = e.tables.find(t); of != e.tables.end() && !rows) rows = {of->second, std::uint32_t(a), std::int64_t(asked.size()) - 1, true, {}};
+      }
       if (formula(*nodes.Get(node)->kind_as_Surface())) ask(node, K::Geometry);
       else ask(node, K::Property, P::SampleTime);
     };
@@ -464,6 +501,7 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
       if (!met) return false;
       const Asked& a = asked[std::size_t(met->asked)];
       const std::string what = a.time ? "the time of " + e.called(a.node)
+                               : a.copies ? "where the copies of " + e.called(a.node) + " are"
                                : a.kind == K::Property ? std::string("the ") + S::EnumNamePropertyId(a.id) + " of " + e.called(a.node)
                                : a.kind == K::Transform ? "where " + e.called(a.node) + " is"
                                : a.kind == K::Geometry  ? "the shape of " + e.called(a.node)
@@ -540,7 +578,7 @@ bool check_bake_reads(const S::ScenePackage& pkg, const Graph& graph, const Read
       if (s && s->step() && s->step()->outputs()) holds({s->step()->outputs()->data(), s->step()->outputs()->size()});
       for (std::uint32_t k = 0; s && s->reads() && k < s->reads()->size(); ++k)
         if (const std::uint32_t r = s->reads()->Get(k)->read(); r < order.read_steps.size())
-          for (const std::uint32_t step : order.read_steps[r]) walk.need(step, -1);
+          if (const std::uint32_t told = walk.read(r, -1); told && !met) met = {told - 1, track.node(), 0, true, {}};
     }
     if (!met) met = walk.go();
     if (!met) continue;

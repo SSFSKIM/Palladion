@@ -504,6 +504,50 @@ TEST(Stiff, WhatBouncesOnATieThatEasesComesToRest) {
   EXPECT_LT(rests, .1 * bounces);
 }
 
+// What is hung on a joint stands to the bit where that bears it, and else falls, though nothing breaks while it is tried what stays.
+TEST(Stiff, WhatAJointCantBearFalls) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.bodies[0].start.place[2] = -9;
+  s.shapes.push_back(ball(.05f));
+  const auto hang = [&](std::uint32_t from, float below, float bears) {
+    const float x = float(s.bodies.size());
+    s.bodies.push_back({1, 1, .5f, 0, 0, {{from ? s.bodies[from].start.place[0] : x, 0, -below}}, {}});
+    StiffJoint q;
+    q.a = std::uint32_t(s.bodies.size() - 1), q.most = bears * 9.81f;
+    if (from) q.b = from, q.ties = {{{0, 0, .1f}, {0, 0, -.1f}}};
+    else q.ties = {{{0, 0, .1f}, {x, 0, .1f - below}}};
+    s.joints.push_back(q);
+  };
+  hang(0, .1f, 1.5f), hang(0, .1f, .5f), hang(0, .1f, 1.5f), hang(3, .3f, 1.5f);
+  s.steps = 30;
+  const auto plan = stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; });
+  const auto at = all_of(*plan, *d);
+  EXPECT_EQ(at.back()[1].at, at.front()[1].at) << "it bears what hangs from it";
+  EXPECT_NEAR(at.back()[2].at[2], -.1 - .5 * 9.81 * .25, .03) << "and this one doesn't";
+  EXPECT_LT(at.back()[3].at[2], -1) << "nor one from which two hang";
+  EXPECT_NEAR(at.back()[3].at[2] - at.back()[4].at[2], .2, 2e-3) << "which stay together";
+}
+
+// Whether a joint breaks is judged by what it pulls with: one that eases is stretched as far as three times that would stretch it.
+TEST(Stiff, WhatEasesBreaksByWhatIsLeftOfItsPull) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s = floor();
+  s.bodies[0].start.place[2] = -9, s.tries = 0;
+  s.shapes.push_back(ball(.05f));
+  for (const float bears : {2.f, .9f}) {
+    const float x = float(s.bodies.size());
+    s.bodies.push_back({1, 1, .5f, 0, 0, {{x, 0, 0}}, {}});
+    StiffJoint q;
+    q.a = std::uint32_t(s.bodies.size() - 1), q.ties = {{{0, 0, 0}, {x, 0, 0}}}, q.most = bears * 9.81f, q.eases = .7f;
+    s.joints.push_back(q);
+  }
+  s.steps = 30;
+  const auto at = all_of(*stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; }), *d);
+  EXPECT_NEAR(at.back()[1].at[2], 0, 1e-3);
+  EXPECT_LT(at.back()[2].at[2], -1);
+}
+
 /// Twenty-seven blocks that are glued to one cube, which goes down with `speed` onto the floor; they bear a fall of 2 m/s.
 Stiff glued(float speed, std::uint32_t steps) {
   Stiff s = floor();
@@ -570,6 +614,48 @@ TEST(Stiff, GlueBreaksWhereItHitsTooFast) {
   EXPECT_GT(all[1], 4);
   EXPECT_LT(all[1], 40) << "some of it stays together";
   EXPECT_GT(all[2], std::max(all[1], 30));
+}
+
+TEST(Stiff, WhatBreaksGetsNoSpeedOfItsBreaking) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  // The blocks reach a hair into each other, as pieces with crooked breaks do: they meet as what held them breaks.
+  Stiff s = on_a_corner(glued(9, 20));
+  s.shapes[1] = box(.0505f, .0505f, .0505f);
+  const auto at = all_of(*stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; }), *d);
+  EXPECT_GT(broken(s, at.back()), 20);
+  for (const auto& now : at) {
+    double all = 0;
+    for (std::size_t i = 1; i < now.size(); ++i) {
+      const double v = std::hypot(now[i].speed[0], now[i].speed[1], now[i].speed[2]);
+      EXPECT_LT(v, 2 * 9 + 1) << "one that is hit goes twice as fast as what hits it at most";
+      all += v * v / 2;
+    }
+    EXPECT_LT(all, 27 * (9 * 9 / 2. + 9.81 * .3)) << "as much as they had, and fell";
+  }
+}
+
+TEST(Stiff, WhatHangsTogetherMayBeginInsideOfEachOther) {
+  PLD_GPU_OPEN(d, gpu::testkit::options());
+  Stiff s;
+  s.shapes = {ball(.1f), rod(.01f, .02f)};
+  s.bodies.push_back({0, 2, .5f, .2f, 0, {{0, 0, 0}}, {}});
+  const auto tie = [&](std::uint32_t a, std::uint32_t b, StiffTie t) {
+    StiffJoint q;
+    q.a = a, q.b = b, q.ties = {t};
+    s.joints.push_back(q);
+  };
+  for (std::uint32_t k = 1; k <= 6; ++k) {  // from the ball's middle up
+    s.bodies.push_back({1, .05, .5f, .2f, 0, {{0, 0, .04f * float(k) - .02f}}, {}});
+    tie(k, k - 1, {{0, 0, -.02f}, {0, 0, k > 1 ? .02f : 0}});
+  }
+  tie(6, StiffJoint::kNoBody, {{0, 0, .02f}, {0, 0, .24f}});
+  s.steps = 30;
+  std::vector<StiffOverlap> into;
+  const auto at = all_of(*stiff_plan(s, [](std::uint32_t) { return StiffGiven{}; }, &into), *d);
+  EXPECT_TRUE(into.empty());
+  for (const auto& now : at)
+    for (std::size_t i = 0; i < now.size(); ++i)
+      for (int k = 0; k < 3; ++k) EXPECT_NEAR(now[i].at[k], s.bodies[i].start.place[k], 2.5e-3) << i << ": a tie gives a little";
 }
 
 // Every access that a kernel makes, held to what it was given: Vulkan's validation layer, asked for by the environment, as it

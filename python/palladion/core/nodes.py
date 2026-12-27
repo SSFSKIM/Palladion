@@ -629,7 +629,7 @@ class Node:
                 naming.append(c)
             if c.READS:
                 readers.append(c)
-            simulated += [(c, name) for name in ("cloth", "smoke") if vars(c).get(name) is not None]
+            simulated += [(c, name) for name in ("cloth", "smoke", "piece") if vars(c).get(name) is not None]
             stack.extend((ch, c) for ch in reversed(n.children))
         for c in naming:
             for name in c.NAMES:

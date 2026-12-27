@@ -159,8 +159,7 @@ void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& jo
     const std::string who = "joint " + std::to_string(i);
     const bool two = q.b != StiffJoint::kNoBody;
     if (q.a >= bodies.size() || (two && q.b >= bodies.size()) || q.a == q.b) throw std::runtime_error(who + " holds a body that there is not, or one to itself");
-    if (q.ties.empty()) throw std::runtime_error(who + " holds its bodies at no place");
-    if (!(q.slack >= 0) || !(q.most >= 0) || !(q.slows >= 0) || !(q.eases >= 0 && q.eases < 1) || !std::isfinite(q.slack + q.most + q.slows)) throw std::runtime_error(who + " has a slack, a strength or a loss that is less than nothing, or eases wholly");
+    if (!(q.slack >= 0) || !(q.most >= 0) || !(q.slows >= 0) || !(q.eases >= 0 && q.eases < 1) || !std::isfinite(q.slack + q.most + q.slows) || !(q.stiff > 0 && q.stiff <= 1)) throw std::runtime_error(who + " has a slack, a strength, a stiffness or a loss that is less than nothing, or eases wholly");
     const Body &a = bodies[q.a], &b = bodies[two ? q.b : q.a];
     const double ima = a.im, imb = two ? b.im : 0;
     Joint r{};
@@ -181,7 +180,7 @@ void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& jo
         if (!(std::abs(x) <= kFarthest)) throw std::runtime_error(who + " holds its bodies at a place that is no number");
       Tie g{};
       g.a = f3(pa), g.b = f3(pb);
-      const double K = ima + imb > 0 ? kBase / (ima + imb) / double(q.ties.size()) : 0, ya = K * yields(a, pa), yb = two ? K * yields(b, pb) : 0;
+      const double K = ima + imb > 0 ? q.stiff * kBase / (ima + imb) / double(q.ties.size()) : 0, ya = K * yields(a, pa), yb = two ? K * yields(b, pb) : 0;
       g.K = float(K), g.Sa = float(ya), g.Sb = float(yb);
       swing[q.a] += ya;
       if (two) swing[q.b] += yb;
@@ -197,6 +196,31 @@ void joints_of(Fixed& f, const std::vector<Body>& bodies, std::vector<Joint>& jo
     std::uint32_t h = name_of(joints[i].low, joints[i].high) & std::uint32_t(names.size() - 1);
     while (names[h] && (joints[names[h] - 1].low != joints[i].low || joints[names[h] - 1].high != joints[i].high)) h = (h + 1) & std::uint32_t(names.size() - 1);
     joints[i].next = names[h], names[h] = i + 1;
+  }
+}
+
+std::vector<StiffOverlap> overlaps_of(const Fixed& f, const std::vector<std::uint32_t>& whole);
+/// Who hangs together, by joints that are no glue, and reaches into another of the same where they begin, touches that one never: a rope
+/// begins inside of the ball that it carries, as a thigh does in a hip. Joints with no ties say so.
+void hang_together(Fixed& f) {
+  std::vector<std::uint32_t> whole(f.stiff.bodies.size());
+  std::iota(whole.begin(), whole.end(), 0u);
+  const auto top = [&](std::uint32_t i) {
+    while (whole[i] != i) i = whole[i] = whole[whole[i]];
+    return i;
+  };
+  bool any = false;
+  for (const StiffJoint& q : f.stiff.joints)
+    if (q.a < whole.size() && q.b < whole.size() && f.stiff.bodies[q.a].mass > 0 && f.stiff.bodies[q.b].mass > 0 && q.way == V3{}) whole[top(q.a)] = top(q.b), any = true;
+  if (!any) return;
+  std::vector<std::uint32_t> many(whole.size(), 0);
+  for (std::uint32_t i = 0; i < whole.size(); ++i) ++many[whole[i] = top(i)];
+  for (std::uint32_t& i : whole)
+    if (many[i] == 1) i = ~0u;
+  for (const StiffOverlap& o : overlaps_of(f, whole)) {
+    StiffJoint q;
+    q.a = o.a, q.b = o.b;
+    f.stiff.joints.push_back(std::move(q));
   }
 }
 
@@ -284,6 +308,7 @@ Fixed fixed_of(Stiff s) {
   std::vector<Joint> joints;
   std::vector<Tie> ties;
   std::vector<std::uint32_t> names;
+  hang_together(out);
   joints_of(out, bodies, joints, ties, names);
   out.ties = std::uint32_t(ties.size()), out.names = std::uint32_t(names.size());
   out.at.body = put(out.constant, bodies), out.at.shapes = put(out.constant, shapes), out.at.parts = put(out.constant, parts), out.at.grids = put(out.constant, grids);
@@ -319,7 +344,7 @@ StiffGiven given_of(std::span<const std::uint8_t> in) {
 // ---- On the card ----------------------------------------------------------------------------------------------------
 
 struct Kernels {
-  std::shared_ptr<gpu::Pipeline> begin, widen, pairs, args, find, remember, recall, touch, move, end, back, stay, hold, hold_begin, hold_back;
+  std::shared_ptr<gpu::Pipeline> begin, widen, pairs, args, find, remember, recall, touch, move, end, back, stay, hold, hold_begin, hold_back, hold_stay;
 };
 Kernels kernels_on(gpu::Device& d) {
   const auto make = [&](std::shared_ptr<const gpu::ShaderModule> m, const char* entry) {
@@ -330,7 +355,7 @@ Kernels kernels_on(gpu::Device& d) {
   using namespace shaders;
   return {make(stiff_move(), "stiffBegin"), make(stiff_move(), "stiffWiden"), make(stiff_touch(), "stiffPairs"), make(stiff_touch(), "stiffArgs"), make(stiff_touch(), "stiffFind"), make(stiff_touch(), "stiffRemember"), make(stiff_touch(), "stiffRecall"),
           make(stiff_touch(), "stiffTouch"), make(stiff_move(), "stiffMove"), make(stiff_move(), "stiffEnd"), make(stiff_move(), "stiffBack"), make(stiff_move(), "stiffStay"),
-          make(stiff_hold(), "stiffHold"), make(stiff_hold(), "stiffHoldBegin"), make(stiff_hold(), "stiffHoldBack")};
+          make(stiff_hold(), "stiffHold"), make(stiff_hold(), "stiffHoldBegin"), make(stiff_hold(), "stiffHoldBack"), make(stiff_hold(), "stiffHoldStay")};
 }
 
 struct Course {
@@ -457,7 +482,7 @@ class StiffSolver final : public StiffPartner {
     Push p = of_period(j);
     p.at = (j - first_) * subs_ + 1, p.last = j == 0;
     push(k_.begin, p, {groups_});
-    if (holds_) push(k_.hold_begin, p, {(holds_ + 63) / 64});
+    if (holds_) push(k_.hold_begin, p, in_rows(holds_));
     p.last = 0, p.which = 1;
     push(k_.pairs, p, {n_}), push(k_.widen, p, {groups_});
     p.which = 2;
@@ -475,7 +500,7 @@ class StiffSolver final : public StiffPartner {
   }
   void touch(std::uint32_t j, std::uint32_t i) override {
     push(k_.touch, of_step(j, i), {1, 1});
-    if (joints_) push(k_.hold, of_step(j, i), {(joints_ + 63) / 64});
+    if (joints_) push(k_.hold, of_step(j, i), in_rows(joints_));
   }
   void move(std::uint32_t j, std::uint32_t i) override { push(k_.move, of_step(j, i), {groups_}); }
   void close(std::uint32_t j) override {
@@ -515,7 +540,7 @@ class StiffSolver final : public StiffPartner {
         if (done == f_.periods) break;
         if (v.finer) halved();
         card_->run(k_.back, Push{}, {groups_});
-        if (holds_) card_->run(k_.hold_back, Push{}, {(holds_ + 63) / 64});
+        if (holds_) card_->run(k_.hold_back, Push{}, in_rows(holds_));
         ready();
       }
     }
@@ -663,6 +688,8 @@ class StiffSolver final : public StiffPartner {
   }
   // Everything back to where it was put, what stayed there at rest.
   void stay() {
+    card_->fill(o_.stirred, 4ull * n_, 0);
+    if (joints_) push(k_.hold_stay, {}, in_rows(joints_));
     push(k_.stay, {}, {groups_});
     if (holds_) card_->fill(o_.holds, 4ull * holds_, 0);
     card_->fill(o_.count + 4 * kNow, 4, 0);
@@ -724,6 +751,12 @@ class StiffSolver final : public StiffPartner {
     if (!led_.empty()) std::memcpy(to.data() + sizeof s + (4ull * n_ + 15) / 16 * 16, led_.data(), led_.size() * sizeof(Led));
   }
 
+  /// The groups that go over so many, as stiff_scene.slang's inRows counts them: some cards take no more than kAcross along one axis.
+  static Card::Groups in_rows(std::uint32_t many) {
+    constexpr std::uint32_t kAcross = 65535;
+    const std::uint32_t groups = many / 64 + (many % 64 != 0);
+    return {.x = std::min(groups, kAcross), .y = groups / kAcross + (groups % kAcross != 0)};
+  }
   void push(const std::shared_ptr<gpu::Pipeline>& kernel, Push p, Card::Groups groups, bool turns = false) {
     p.turn = turn_;
     card_->run(kernel, p, groups, turns);
@@ -826,7 +859,7 @@ class StiffPlan final : public Plan {
     }
     number(double(f_.stiff.joints.size()));
     for (const StiffJoint& q : f_.stiff.joints) {
-      number(q.a), number(q.b), number(q.slack), number(q.most), number(q.slows), number(q.eases), number(q.meets), number(double(q.ties.size()));
+      number(q.a), number(q.b), number(q.slack), number(q.most), number(q.slows), number(q.eases), number(q.meets), number(q.stiff), number(double(q.ties.size()));
       add(q.way.data(), 12), add(q.ties.data(), q.ties.size() * sizeof(StiffTie));
     }
     return ir::blake3(all);
@@ -868,16 +901,17 @@ class StiffPlan final : public Plan {
 
 // ---- What reaches into what where they begin ------------------------------------------------------------------------
 
+/// Of what is told by its numbers.
+double far_from(StiffShape::Kind kind, const std::array<float, 3>& size, const V& x) {
+  if (kind == StiffShape::Kind::Ball) return std::hypot(x[0], x[1], x[2]) - size[0];
+  if (kind == StiffShape::Kind::Rod) return std::hypot(x[0], x[1], std::max(std::abs(x[2]) - size[1], 0.)) - size[0];
+  const V q = kind == StiffShape::Kind::Can ? V{std::hypot(x[0], x[1]) - size[0], -1e9, std::abs(x[2]) - size[1]} : V{std::abs(x[0]) - size[0], std::abs(x[1]) - size[1], std::abs(x[2]) - size[2]};
+  const double out = std::hypot(std::max(q[0], 0.), std::max(q[1], 0.), std::max(q[2], 0.));
+  return out > 0 ? out : std::max({q[0], q[1], q[2]});
+}
 /// How far a place is from a shape's skin, by its main axes: stiff_scene.slang's farFrom, as well as it is told near the skin and inside.
 double far_from(const Solid& s, const V& x) {
-  if (s.kind == StiffShape::Kind::Ball) return std::hypot(x[0], x[1], x[2]) - s.size[0];
-  if (s.kind == StiffShape::Kind::Rod) return std::hypot(x[0], x[1], std::max(std::abs(x[2]) - s.size[1], 0.)) - s.size[0];
-  if (s.kind != StiffShape::Kind::Mesh) {
-    const bool can = s.kind == StiffShape::Kind::Can;
-    const V q = can ? V{std::hypot(x[0], x[1]) - s.size[0], -1e9, std::abs(x[2]) - s.size[1]} : V{std::abs(x[0]) - s.size[0], std::abs(x[1]) - s.size[1], std::abs(x[2]) - s.size[2]};
-    const double out = std::hypot(std::max(q[0], 0.), std::max(q[1], 0.), std::max(q[2], 0.));
-    return out > 0 ? out : std::max({q[0], q[1], q[2]});
-  }
+  if (s.kind != StiffShape::Kind::Mesh) return far_from(s.kind, s.size, x);
   std::uint32_t piece[3], at[3], wide[3];
   double f[3];
   for (std::size_t k = 0; k < 3; ++k) {
@@ -896,7 +930,8 @@ double far_from(const Solid& s, const V& x) {
     sum += v[at[0] + (c & 1) + std::size_t(wide[0]) * (at[1] + (c >> 1 & 1) + std::size_t(wide[1]) * (at[2] + (c >> 2 & 1)))] * (c & 1 ? f[0] : 1 - f[0]) * (c & 2 ? f[1] : 1 - f[1]) * (c & 4 ? f[2] : 1 - f[2]);
   return sum;
 }
-std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
+/// `whole`: of each body, whose it is, where only those of the same are looked at, and none of ~0. Empty: all.
+std::vector<StiffOverlap> overlaps_of(const Fixed& f, const std::vector<std::uint32_t>& whole) {
   const std::size_t n = f.start.size();
   std::vector<std::uint32_t> order(n);
   std::iota(order.begin(), order.end(), 0u);
@@ -929,6 +964,7 @@ std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
     std::erase_if(open, [&](std::uint32_t j) { return f.start[j].X[0] + reach(j) < low(i); });
     for (const std::uint32_t j : open) {
       if (!(f.stiff.bodies[i].mass > 0) && !(f.stiff.bodies[j].mass > 0)) continue;
+      if (!whole.empty() && (whole[i] == ~0u || whole[i] != whole[j])) continue;
       if (joined.contains(std::minmax(i, j))) continue;
       if (std::hypot(double(f.start[i].X[1]) - f.start[j].X[1], double(f.start[i].X[2]) - f.start[j].X[2]) > reach(i) + reach(j)) continue;
       const double deep = std::max(deep_in(i, j), deep_in(j, i));
@@ -944,7 +980,7 @@ std::vector<StiffOverlap> overlaps_of(const Fixed& f) {
 
 std::unique_ptr<Plan> stiff_plan(Stiff stiff, std::function<StiffGiven(std::uint32_t)> given, std::vector<StiffOverlap>* overlaps) {
   auto plan = std::make_unique<StiffPlan>(std::move(stiff), std::move(given));
-  if (overlaps) *overlaps = overlaps_of(plan->fixed());
+  if (overlaps) *overlaps = overlaps_of(plan->fixed(), {});
   return plan;
 }
 std::unique_ptr<StiffPartner> stiff_partner(const Plan& plan, gpu::Device& d, double straight, std::function<void()> grow) { return dynamic_cast<const StiffPlan&>(plan).partner(d, straight, std::move(grow)); }
@@ -966,9 +1002,9 @@ void stiff_glue(Stiff& s, const std::vector<StiffGlue>& glue) {
     if (q.a >= of.size() || q.b >= of.size()) throw std::runtime_error("joint " + std::to_string(g.joint) + " is glue and holds no two bodies");
     of[whole(q.a)] = whole(q.b);
   }
-  std::vector<double> mass(of.size(), 0), area(of.size(), 0), many(of.size(), 0);
+  std::vector<double> mass(of.size(), 0), area(of.size(), 0), many(of.size(), 0), faces(of.size(), 0);
   for (std::uint32_t i = 0; i < of.size(); ++i) mass[whole(i)] += s.bodies[i].mass, many[whole(i)] += 1;
-  for (const StiffGlue& g : glue) area[whole(s.joints[g.joint].a)] += g.area;
+  for (const StiffGlue& g : glue) area[whole(s.joints[g.joint].a)] += g.area, faces[whole(s.joints[g.joint].a)] += 1;
   // A piece that hits something hard is stopped in the time of a touch's swing, and so the breaks round it are pulled at by the pieces beside it: as hard
   // however many there are behind those, for a knock goes on from piece to piece.
   constexpr double kHit = .8;  // by trying: twenty-seven blocks in a cube that comes down on a corner
@@ -977,12 +1013,21 @@ void stiff_glue(Stiff& s, const std::vector<StiffGlue>& glue) {
     const std::uint32_t i = whole(q.a);
     const double force = kHit * g.speed * 3000 * mass[i] / many[i], each = 2 * area[i] / many[i];
     q.most = each > 0 ? float(std::max(force * g.area / each, 1e-20)) : 0;
+    q.stiff = each > 0 ? float(std::clamp(g.area * faces[i] / area[i], 1e-3, 1.)) : 1;
   }
 }
 StiffWeight stiff_weight(const StiffShape& shape) {
   const Solid s = solid_of(shape, false, true);
   if (!(s.volume > 0)) throw std::runtime_error("it has no inside");
   return {s.volume, s.middle};
+}
+std::function<double(const std::array<double, 3>&)> stiff_far(const StiffShape& shape) {
+  if (shape.kind != StiffShape::Kind::Mesh) return [kind = shape.kind, size = shape.size](const V& x) { return far_from(kind, size, x); };
+  struct Kept {
+    StiffShape shape;
+    gas::SkinFar far{shape.points, shape.faces, shape.open};
+  };
+  return [its = std::make_shared<Kept>(shape)](const V& x) { return its->far(x); };
 }
 
 }  // namespace palladion::sim

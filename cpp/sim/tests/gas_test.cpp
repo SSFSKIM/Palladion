@@ -57,8 +57,13 @@ TEST(Gas, AMeshSaysHowFarItsSkinIs) {
   // A box of 2 x 1 x .5 with its fronts outward.
   const std::vector<std::array<float, 3>> p{{0, 0, 0}, {2, 0, 0}, {2, 1, 0}, {0, 1, 0}, {0, 0, .5f}, {2, 0, .5f}, {2, 1, .5f}, {0, 1, .5f}};
   const std::vector<std::array<std::uint32_t, 3>> f{{0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7}, {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5}, {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7}};
-  for (const bool open : {false, true}) {
-    const Distances d = distances_of(p, f, open, .05f);
+  // And one with a triangle on an edge that is as good as none, as what cuts leaves: which way it looks is a rounding.
+  auto more = p;
+  auto cut = f;
+  more.push_back({1, 1e-7f, -1e-7f}), cut[4] = {0, 1, 8}, cut.push_back({8, 1, 5}), cut.push_back({0, 8, 5});
+  for (const int kind : {0, 1, 2}) {
+    const bool open = kind == 1;
+    const Distances d = distances_of(kind == 2 ? more : p, kind == 2 ? cut : f, open, .05f);
     double off = 0;
     for (std::size_t i = 0; i < d.coarse.size(); ++i) {
       const std::size_t nx = d.across[0] + 1, ny = d.across[1] + 1;
@@ -68,7 +73,7 @@ TEST(Gas, AMeshSaysHowFarItsSkinIs) {
       if (open) is = std::abs(is);
       off = std::max(off, std::abs(is - d.coarse[i]));
     }
-    EXPECT_LT(off, 1e-5);
+    EXPECT_LT(off, 1e-5) << kind;
     EXPECT_EQ(d.fine.size() % 729, 0u);
     EXPECT_GT(d.fine.size(), 0u);
   }

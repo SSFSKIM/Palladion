@@ -39,6 +39,7 @@ class Card {
   struct Groups {
     std::uint32_t x = 1;
     std::int32_t turns = -1;  // or these arguments
+    std::uint32_t y = 1;
   };
   /// Whose dispatches come: their record lies `record` bytes on in that of the submission, and their arguments `turns` words of four on.
   struct Side {

@@ -363,7 +363,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
               as + read_name(r) + " can take the geometry of the StepTrail " + node_name(comp, *trail) +
                   ": trails are drawn from step clips' samples, baked after them, so the builder cannot read one");
       ok = false;
-    } else if (const auto run = runs.from(r < declared_reads ? std::span<const std::uint32_t>(graph.steps().read_steps[r]) : std::span<const std::uint32_t>(adhoc[r - declared_reads].positions))) {
+    } else if (const auto run = r < declared_reads ? runs.of_read(r) : runs.from(adhoc[r - declared_reads].positions)) {
       at_clip(d, ir::code("BAKE_NOT_DONE_YET"), comp, at, as + read_name(r) + " " + *run + ", which a simulation works out after the steps are taken: " + RunReach::kSay);
       ok = false;
     }

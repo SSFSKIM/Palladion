@@ -214,7 +214,7 @@ void Card::flush() {
         const std::uint64_t scene = places.record + p.at;
         std::memcpy(p.bytes.data(), &scene, sizeof scene);
         if (p.groups.turns >= 0) e->dispatchIndirect(p.kernel.get(), p.bytes.data(), std::uint32_t(p.bytes.size()), 2, 16u * std::uint32_t(p.groups.turns));
-        else e->dispatch(p.kernel.get(), p.bytes.data(), std::uint32_t(p.bytes.size()), p.groups.x);
+        else e->dispatch(p.kernel.get(), p.bytes.data(), std::uint32_t(p.bytes.size()), p.groups.x, p.groups.y);
         if (i == last_run) {
           record(e->stream(1), places);
         }

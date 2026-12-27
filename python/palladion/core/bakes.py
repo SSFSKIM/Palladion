@@ -113,9 +113,11 @@ class Vent(Tracker):
         self.form, self.size, self.unrest, self.of = self.FORMS[form], tuple(map(float, size)), float(unrest), of
 
 
-def among(said: Cloth | Smoke, made: dict) -> Cloth | Smoke:
+def among(said: Cloth | Smoke | Piece, made: dict) -> Cloth | Smoke | Piece:
     """The same of a copy: what was copied with it, `made` by the original's id, is what it touches and hangs from."""
     of = lambda things: tuple(made.get(id(q), q) for q in things)  # noqa: E731
+    if isinstance(said, Piece):
+        return replace(said, breaks=tuple(replace(q, other=made.get(id(q.other), q.other)) for q in said.breaks), beside=of(said.beside))
     if isinstance(said, Smoke):
         return replace(said, touches=of(said.touches))
     copies, pins = {id(q) for q in made.values()}, []
@@ -171,6 +173,27 @@ class Joint:
     meets: bool = False
     a_row: int | None = None  # of copies, which
     b_row: int | None = None
+
+
+@dataclass(frozen=True, eq=False)
+class Break:
+    """What a piece of a thing has in common with another: some places of it, in the space that both lie in, which way the piece lies from the other there,
+    and how large it is."""
+
+    other: Node
+    places: np.ndarray
+    way: tuple[float, float, float]
+    area: float
+
+
+@dataclass(frozen=True, eq=False)
+class Piece:
+    """What is said of a node that is one of the pieces of a thing: `Node.piece`. It has its breaks from those that come after it, and names all that it
+    lies beside, who name it: a copy of one piece alone still names the others, and none of them it."""
+
+    breaks: tuple[Break, ...]
+    beside: tuple[Node, ...]
+    holds: float | None = None  # metres a second at which it begins to break from them where it hits something hard; None: its kind says it
 
 
 @dataclass(eq=False)

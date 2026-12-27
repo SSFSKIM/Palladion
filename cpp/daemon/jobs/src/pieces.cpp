@@ -314,12 +314,16 @@ Pieces pieces_of(const std::vector<std::vector<Point>>& at, const std::vector<Fa
   const Net net(at[0].size(), faces);
   Pieces out;
   out.off = off;
+  double least = 0;  // what is asked for anew is no less, or nothing would never grow
+  for (const std::vector<Point>& all : at)
+    for (const Point& p : all)
+      for (const double x : p) least = std::max(least, 1e-9 * std::abs(x));
   std::optional<Grown> by;
   for (;;) {
     by.emplace(at, net, out.off);
     const std::ptrdiff_t many = std::ranges::count_if(by->members, [](const auto& m) { return !m.empty(); });
     if (std::size_t(many) <= most) break;
-    out.off *= std::clamp(std::sqrt(double(many) / double(most)), 1.25, 4.);
+    out.off = std::max(out.off * std::clamp(std::sqrt(double(many) / double(most)), 1.25, 4.), least);
   }
   const Grown& grown = *by;
   // Which parts are bodies, and which are sheets.

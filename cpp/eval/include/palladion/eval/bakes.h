@@ -39,6 +39,8 @@ class RunReach {
   ~RunReach();
   /// The steps at `positions` of the order, and all that they wait for: the first thing of a run among these, in words that follow a name.
   std::optional<std::string> from(std::span<const std::uint32_t> positions) const;
+  /// The same of what a read that the composition declares comes from.
+  std::optional<std::string> of_read(std::uint32_t read) const;
   struct Impl;
 
  private:

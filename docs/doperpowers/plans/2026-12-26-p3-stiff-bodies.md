@@ -151,7 +151,8 @@ crack shows before it breaks. `P.Loose` takes the breaks as glue.
 
 **Known limits.** What is see-through shows its breaks before it breaks: a thing would have to be drawn whole until then, which a run knows only once it is worked out. Glued things give back more
 of a knock than their kind says, for the glue is a spring. Five balls that touch as a cradle's do pass a knock on spread over all; a gap of half a millimetre makes it the real thing. Cutting 160 crooked
-pieces takes Python some 5 s at every build.
+pieces takes Python some 5 s, once.
+Two pieces that break apart meet each other from the next period on: until then, some thousandths of a second, they may go a little into one another.
 
 **`.hold()` after a release is put off.** Where a thing is as it is taken hold of comes out of the run, so a hand's way that begins there hangs on results before there are any, and a run's names are known before
 it. Ways relative to where it was taken could be done, and are of little use.
@@ -164,5 +165,15 @@ seconds, as what the small steps lose is lost at the rods' own swing, a hundred 
 at an end has a slack tie from end to end beside it, so that a heavy ball doesn't stretch it.
 
 **Not done of ropes:** one that tears (its skin would be drawn across the gap); one that begins loaded where it comes to rest; a rope tied to one of many copies; a cloth of the same run that meets a rope.
+
+**Breaking makes no speed** (found 2026-12-27, when a ball at 6 m/s made pieces of a tower fly at 260). A touch is a spring, so one that begins deep in the other begins loaded, and hundreds at once threw apart
+what had just come loose. A touch that begins deeper than its two came in that small step was *put there*, whatever the reason: it has no spring. It works on a speed instead: the two come no nearer, and part at
+.1 m/s until they only just touch. Each such touch does the share that its stiffness has of all that touch the two, and no small step gets shorter by it. This one rule serves pieces that part, things that an author put
+into each other, and a floor that something begins a tenth of a millimetre in.
+Three things that made pieces reach into each other where they don't are mended with it: an edge of a crooked piece is walked in chords that stay by it (they reached out of the body); the sign of a distance beside a sliver, as
+every cut leaves some, is taken from the solid angle of the whole skin, as a sliver's own normal is a rounding; what hangs together by joints that are no glue and begins inside of each other, a rope's end in the ball that it carries, never touches.
+**A break holds as stiffly as it is wide**, up to the middle one's area. All as stiff alike, a sliver took what the faces beside it should have borne, and a tower at rest lost fifty of its joints as its scene began.
+**Balls that lie in one plane share how stiffly they push**, six between them, and what doesn't touch doesn't count: a standing tower of 150 pieces went from 1/96000 s to 1/12000 or 1/24000.
+Measured on an L4 beside others' work: that tower with a wrecking ball, 117 steps of 1/30 s in 13 s, .03 s a step until the hit; a vase in 70 pieces, 2 s of story in 2.6; a wall of 160 pieces that a ball goes through, 3 s in 10.
 
 **What comes next:** wind on loose things and `P.Push`; several cloths in a run; limits and motors of hinges.

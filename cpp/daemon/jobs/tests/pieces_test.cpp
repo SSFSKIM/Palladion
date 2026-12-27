@@ -158,6 +158,15 @@ TEST(Pieces, AWaveIsPatchesOfASheet) {
   }
   EXPECT_GE(of, n.at.size()) << "none is left out";
 }
+TEST(Pieces, WhatIsAtOnePlaceAtFirstComesToAnEnd) {
+  Net n;
+  n.pipe(-1, 1, .1, 20);
+  std::vector<std::vector<Point>> at(3, n.at);
+  for (std::size_t m = 0; m < at.size(); ++m)
+    for (Point& p : at[m])
+      for (double& x : p) x = .3 + x * double(m);
+  for (const double off : {0., -1., 1e-300}) EXPECT_LE(pieces_of(at, n.faces, off, 4).all.size(), 4u) << off;
+}
 TEST(Pieces, ASleeveIsClosedAndASkirtIsNot) {
   Net sleeve, skirt;
   for (const auto& [n, wide] : {std::pair{&sleeve, .1}, {&skirt, 1.}}) {
