@@ -106,6 +106,12 @@ float4 solidAt(float4 near[2], uint4 lean[2], float4 time, float4x2 aside) {
     return to;
 }
 
+// How far away a piece is at four shares of it at four times: evenly in the picture one over that goes, of parallel lines of sight that itself.
+float4 awayAt(float first, float last, float2 goes, float4 share, float4 time, bool parallel_) {
+    const float4 a = max(1.0 + goes.x * (time - 0.5), 0.01), b = max(1.0 + goes.y * (time - 0.5), 0.01);
+    return parallel_ ? lerp(first * a, last * b, share) : 1.0 / lerp(first / a, last / b, share);
+}
+
 // A group is one of a tile's eight blocks, of whose entries each says whether it touches that.
 [shader("compute")]
 [numthreads(8, 4, 1)]
@@ -237,6 +243,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         const bool parallel_ = (flags & QUICK_PARALLEL) != 0u;
         const float z = parallel_ ? between : 1.0 / between, along = parallel_ ? share : share * b.w * z;
         const float2 nearer = parallel_ ? float2(1.0, r * its.y) : float2(1.0 - r * its.y, 0.0);
+        const float2 goesAway = unpackHalf2(asuint(its.x));
         float seen = 1.0, behind = 0.0;
 #ifdef VEILS
         if ((asked & ASKS_VEIL) != 0u || (word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u) {
@@ -250,8 +257,8 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
             const float4 ta4 = clamp(from + 0.0625, p.x, p.y), tb4 = clamp(from + 0.1875, p.x, p.y);
             const float2 seenFor = unpackHalf2(asuint(its.w));  // and how it goes along itself
             const float shareAt = dot(on.xy, x) - on.z + seenFor.y * 0.5 * (lasts.x + lasts.y);
-            const float4 na = lerp(float4(a.w), float4(b.w), saturate(shareAt - seenFor.y * ta4)), nb = lerp(float4(a.w), float4(b.w), saturate(shareAt - seenFor.y * tb4));
-            const float4 fa = ((parallel_ ? na : 1.0 / na) + its.x * (ta4 - 0.5)) * nearer.x - nearer.y, fb_ = ((parallel_ ? nb : 1.0 / nb) + its.x * (tb4 - 0.5)) * nearer.x - nearer.y;
+            const float4 fa = awayAt(a.w, b.w, goesAway, saturate(shareAt - seenFor.y * ta4), ta4, parallel_) * nearer.x - nearer.y;
+            const float4 fb_ = awayAt(a.w, b.w, goesAway, saturate(shareAt - seenFor.y * tb4), tb4, parallel_) * nearer.x - nearer.y;
             const float4 la = max(min(p.y, from + 0.125) - max(p.x, from), 1e-6), lb = max(min(p.y, from + 0.25) - max(p.x, from + 0.125), 1e-6);
             if ((word & ENTRY_HIDDEN) != 0u && (asked & ASKS_SOLID) != 0u) {
                 float4* of = (float4*)(g.solid + own_);
@@ -294,7 +301,7 @@ void csLay(uint3 gid : SV_GroupID, uint3 id : SV_DispatchThreadID) {
         area *= seen;
         if ((flags & QUICK_HIDES) != 0u) open *= 1.0 - parts * color.a, area *= color.a;
         if (g.shown != 0u) area *= thin;  // what a line is thinner than a pixel, light has less of at each place, and what is shown has fewer places
-        const float front = ((z + its.x * (0.5 * (t0 + t1) - 0.5)) * nearer.x - nearer.y) * 0.999;
+        const float front = (z * (1.0 + lerp(goesAway.x, goesAway.y, share) * (0.5 * (t0 + t1) - 0.5)) * nearer.x - nearer.y) * 0.999;
         more += float4(high, behind, clamp(front, 0.0, 65024.0), 1.0) * (area * (1.0 - more.w));
         if (all(open < 1.0 / 512.0)) break;  // nobody sees what lies behind that
     }

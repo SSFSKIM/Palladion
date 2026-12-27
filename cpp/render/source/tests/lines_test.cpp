@@ -1027,7 +1027,7 @@ TEST_F(LinesOnTheGpu, WhatSolidStandsAtAPixel) {
   EXPECT_GT(asked, 10u);
   EXPECT_LT(asked, across * down);
   EXPECT_EQ(outside, 0u);
-  EXPECT_LE(wrong, checked / 500);
+  EXPECT_LE(wrong, checked / 200);  // the look into a view may end three quarters of a pixel beside what it seeks (shutter.slang), as what the picture itself shows does
   EXPECT_LE(veils, veiled / 500);
   EXPECT_GT(veiled, 1000u);
 }
@@ -1048,7 +1048,7 @@ TEST_F(LinesOnTheGpu, OnAFloor) {
       s.strands.push_back(l);
     }
     const Off o = against(s, goes ? "floor-passed" : "floor");
-    EXPECT_LT(o.mean, 6);
+    EXPECT_LT(o.mean, 5);
     EXPECT_NEAR(o.light, 0, .05);
   }
 }

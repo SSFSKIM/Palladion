@@ -112,7 +112,7 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     o.on.z += slide * 0.5 * (during.x + during.y - ta - tb);
     const Box box = square(middleN);
     o.box = float3(box.p, box.q, box.k), o.bend = packHalf2(bends.x, bends.y);
-    o.more = float4(i.more.y, 1.0 / focal, i.z.w - i.z.z, asfloat(packHalf2(2.0 * i.more.w, slide))), o.during = during, o.first = first;
+    o.more = float4(asfloat(packHalf2(s.goes.x, s.goes.y)), 1.0 / focal, i.z.w - i.z.z, asfloat(packHalf2(2.0 * i.more.w, slide))), o.during = during, o.first = first;
     o.part = packHalf2(i.light.z, i.light.w);
     const float4 ca = colorAt(i, i.light.z), cb = colorAt(i, i.light.w);
     o.color = uint4(packHalf2(ca.x, ca.y), packHalf2(ca.z, ca.w), packHalf2(cb.x, cb.y), packHalf2(cb.z, cb.w));
@@ -172,8 +172,7 @@ void put(uint to, uint k, Piece i, Stand s, Ends e, Pose1 p, Pose1 q, float ta, 
     room.at = at + n * middle, room.u = u, room.x0 = lo.x - hw, room.x1 = hi.x + hw, room.va = 0.5 * (hi.y - lo.y) + hw;
     room.wide = R + 0.5;
     room.b = dot(u, pb - at), room.c = dot(u, pc - at), room.slides = 0.5 * (hi.x - lo.x - long);
-    const float turn = 0.5 * abs(i.more.y);
-    const float2 far = i.z.xy + turn, close = max(i.z.xy - turn, 1e-3 * i.z.xy);
+    const float2 turn = 0.5 * abs(s.goes) * i.z.xy, far = i.z.xy + turn, close = max(i.z.xy - turn, 1e-3 * i.z.xy);
     // Its front lies before its middle by half of its width.
     const float2 front = max(perspective ? close * (1.0 - min(R / focal, 0.9)) : close - R / focal, 1e-6);
     room.near = float4(1.0 / far.x, 1.0 / front.x, 1.0 / far.y, 1.0 / front.y);
