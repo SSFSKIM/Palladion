@@ -160,19 +160,6 @@ def filled(values: np.ndarray, unknown: np.ndarray, mean) -> np.ndarray:
     return out
 
 
-def bent(values: np.ndarray, unknown: np.ndarray, mean) -> np.ndarray:
-    """Values where they are ``unknown``, going on as those around do: a skin that bends as little as it can."""
-    from scipy.sparse import identity
-    from scipy.sparse.linalg import splu
-
-    q, out = np.flatnonzero(unknown), values.astype(float).copy()
-    if len(q):
-        g = (identity(len(out)) - mean).tocsr()
-        out[q] = 0
-        out[q] -= splu((g[:, q].T @ g[:, q] + 1e-9 * identity(len(q))).tocsc()).solve(np.asarray(g[:, q].T @ (g @ out)))
-    return out
-
-
 def laid(aim: np.ndarray, sure: np.ndarray, still: np.ndarray, mean, stiff: float, far: float) -> np.ndarray:
     """Values near what they aim at, as far as each is ``sure``, that bend little from one place to the next: 0 where they are ``still``. What aims
     further than ``far`` from what those around it do counts for little."""

@@ -12,7 +12,7 @@ from .fit import similar
 from .marks import Marks
 from .plain import OVAL
 from .paint import led_into
-from .surface import Near, Surface, View, bent, filled, finer, lab, looked_up, mean_of, painted, sliced, step
+from .surface import Near, Surface, View, filled, finer, lab, looked_up, mean_of, painted, sliced, step
 
 JAW = [i for i in OVAL if i not in (10, 338, 297, 332, 284, 251, 389, 356, 127, 162, 21, 54, 103, 67, 109)]
 AROUND, FINE = 240, .56
@@ -198,16 +198,16 @@ def bared(body: Surface, head: Surface, marks: Marks, cut: Cut, skin, log=lambda
     if rim.sum() < 8 or np.median(np.linalg.norm((c[rim] - tone) * (.6, 1, 1), axis=1)) < 16:  # cloth that runs on, a hood
         return body
     log(f"{gone.sum()} points of the body, made up behind its head, are drawn flat")
-    # Over the cut the nape is there; from it down to the back a skin that bends little.
+    # Over the cut the nape is there; from it down to the back a film.
     at, its, ok = nape(p[over])
     p, colours, keep = p.copy(), body.colours, ~loose[body.faces].all(1)
-    p[over[ok]], colours[over[ok]] = at[ok], its[ok]
+    p[over[ok]], colours[over[ok]], under[over[~ok]] = at[ok], its[ok], ~loose[over[~ok]]
     alone = mean @ diags((up <= -.02).astype(float))
     alone = diags(1 / np.maximum(np.asarray(alone.sum(1)).ravel(), 1e-12)) @ alone
     beside = filled(np.c_[colours, np.ones(len(p))], under, alone)
     k = (step(-up, .02, .14) * under * (beside[:, 3] > .5))[:, None]
     flat = np.clip(filled(colours, under, mean) * (1 - k) + beside[:, :3] * k, 0, 1)
-    return replace(painted(body, gone[body.faces].all(1), flat), points=bent(p, under, mean)).only(keep)
+    return replace(painted(body, gone[body.faces].all(1), flat), points=filled(p, under, mean)).only(keep)
 
 
 def joined(parts: list[Surface], body: Surface, marks: Marks, cut: Cut, far: np.ndarray, far_body: np.ndarray, head_bone: int, carried, log=lambda *_: None):
