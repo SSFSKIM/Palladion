@@ -80,7 +80,7 @@ const char* kUsage =
     "  --fill-reach METRES   how far off a thing darkens the fill (the package's, or 1.2)\n"
     "  --fill-rule N         what surfaces get of the light that is sent on, by the page as it is since 27 December 2026 (2), or before (1)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
-    "  --without LIGHTS      as if these gave no light: sent (what is measured of the light that surfaces send on), fill, sky, lamps,\n"
+    "  --without LIGHTS      as if these gave no light: sent (what is measured of the light that surfaces send on), fill, sky (an automatic fill too), lamps,\n"
     "                        lamp:NAME; what the picture then lacks is theirs\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
