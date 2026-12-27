@@ -162,7 +162,7 @@ def test_the_carrier_alone_over_a_replays_run_directories(monkeypatch, tmp_path,
     carried = (out / "xbackend" / "frames.bin").stat().st_size
     total = sum(f.stat().st_size for f in (tmp_path / "out").rglob("*") if f.is_file())
     assert f"s: carried {carried} bytes" in text
-    assert f"the node holds {total} bytes" in text and "cap of 64 MiB" in text and "FAIL" not in text
+    assert f"the node holds {total} bytes" in text and "cap of 128 MiB" in text and "FAIL" not in text
 
 
 def _sized(monkeypatch, made: dict) -> None:
@@ -285,6 +285,19 @@ def test_shadows_on_one_host_leave_out_the_3d_frames_colours_alone(monkeypatch, 
     assert {int(Path(c[2]).stem) for c in compares} == set(range(COUNT)) - set(TIER1)
     for r in results:
         assert r["pass"] and ("colours" in r) == (r["frame"] in TIER1) and not r.get("identical")
+
+
+def test_light_sampled_by_rays_is_held_to_its_noise_and_to_the_same_ids(monkeypatch, tmp_path):
+    scene = "disc_method"
+    mac = _mac(tmp_path / "mac", [scene], monkeypatch)
+    status, compares, _ = _cross(monkeypatch, tmp_path, mac, [scene])
+    assert status == 0
+    for c in compares:
+        assert c[c.index("--profile") + 1] == ("psnr-48" if int(Path(c[2]).stem) in TIER1 else "within-1")
+    report = {"size": [W, H], "max_abs_code": 40, "pixels_over": {"0": 8, "1": 2, "3": 1, "8": 1},
+              "entity": {"pixels": W * H, "differing": 1, "fraction": 0.125}, "checks": []}
+    status, _, results = _cross(monkeypatch, tmp_path, mac, [scene], report=report)
+    assert status == 1 and all("entity fraction" in r["why"] for r in results if r["frame"] in TIER1)
 
 
 def test_identical_frames_pass_without_a_comparison(monkeypatch, tmp_path):
