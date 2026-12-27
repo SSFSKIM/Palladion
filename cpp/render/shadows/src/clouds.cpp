@@ -29,7 +29,7 @@ struct Clouded {
 static_assert(sizeof(Clouded) == 112);
 struct Push {
   A frame, head, others, shares, rest;
-  U shares_room, pad;
+  U shares_room, first8;
   A first_shares, first, k, s, more, pictures, linear;
 };
 static_assert(sizeof(Push) == shaders::push::clouds::gClouds::size && sizeof(Push) <= gpu::kPushBytes);
@@ -76,6 +76,8 @@ Mine mine_of(const scene::FrameDescription& d, const view3d::CloudShades& all, U
 }
 view3d::CloudShades shades(const scene::FrameDescription& d, U step) { return view3d::cloud_shades(d, view3d::cloud_atlas(*d.scene3), step); }
 
+constexpr A kMostLooks = 8;  // of a pixel at the clouds' pictures, about
+
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
   return std::min(3 * pixels, c.learned[0].value_or(view3d::first_rest(pixels)));
@@ -102,6 +104,10 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
   f.passes = {{"shadows.clouds.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Head), Write, copy}}, {}, {}},
               {"shadows.clouds", gpu::PassKind::Compute, 0, Axis::None, std::move(uses), {}, {}},
               {"shadows.clouds.report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Head), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}}};
+  // Provisional, for a Mac: three nanoseconds a pixel, and as much again for each of the clouds' pictures that it may look at.
+  PassTemplate& shade = f.passes[1];
+  shade.cost = Cost{Cost::Fs::fs(5'000'000'000), {}, {{"looks", Cost::Fs::fs(3'000'000)}}};
+  if (!Many) shade.cut = CutAxis{"rows", 1, std::nullopt};
   if (Many && before)
     f.passes.insert(f.passes.begin() + 1, {"shadows.clouds.tables", gpu::PassKind::Copy, 0, Axis::None,
                                            {{SlotRef::input(Arrives, 0, view3d::ManyTables), Read, copy}, {SlotRef::output(Port::Main, view3d::ManyTables), Write, copy}}, {}, {}});
@@ -119,7 +125,10 @@ Sizes sizes(const SizeContext& c) {
     s.error = "clouds' shadows: the frame's lamps are not the node's";
     return s;
   }
-  s.slots = {sizeof(Clouded) + mine_of(d, shades(d, n.params[Step].u), n.params[First].u / kNodeLamps, n.params[Step].u, Many).records.size() * sizeof(view3d::CloudShadeRecord), kHeadBytes, kHeadBytes};
+  const std::size_t records = mine_of(d, shades(d, n.params[Step].u), n.params[First].u / kNodeLamps, n.params[Step].u, Many).records.size();
+  s.slots = {sizeof(Clouded) + records * sizeof(view3d::CloudShadeRecord), kHeadBytes, kHeadBytes};
+  const A row = 8 * A(c.width) * (1 + std::min<A>(records, kMostLooks)), rows = (c.height + 7) / 8;
+  s.counts = {{"rows", rows, 1}, {"looks", row * rows, row}};
   return s;
 }
 template <bool Many>
@@ -160,7 +169,8 @@ void record(RecordContext& c) {
       const auto t = view3d::ManyPlaces::of(c.width, c.height);
       p.tables = address(UTables), p.across = t.across, p.alone = U(t.alone), p.alone_room = U((bytes(UTables) - t.alone) / view3d::kManyAloneBytes);
     }
-    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
+    if constexpr (!Many) p.first8 = U(c.chunk.begin);
+    e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, Many ? (c.height + 7) / 8 : U(c.chunk.end - c.chunk.begin));
   };
   if constexpr (Many) said(ManyPush{});
   else said(Push{});

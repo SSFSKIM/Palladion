@@ -9,7 +9,7 @@ set(_pld_gpu_prefix_map "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # The backends (M2): Vulkan everywhere (KosmicKrisp on macOS), Metal 4 on macOS.
 find_package(Vulkan REQUIRED)
-set(_pld_gpu_sources src/pass_graph.cpp src/derive.cpp src/core.cpp src/export.cpp src/names.cpp src/watchdog.cpp src/packed_module.cpp src/one_entry.cpp
+set(_pld_gpu_sources src/pass_graph.cpp src/derive.cpp src/lives.cpp src/core.cpp src/export.cpp src/names.cpp src/watchdog.cpp src/packed_module.cpp src/one_entry.cpp
     vulkan/device_vk.cpp)
 if(APPLE)
   list(APPEND _pld_gpu_sources metal/device_mtl.mm)
@@ -31,7 +31,7 @@ endif()
 
 # The trace device: every state machine of pld_gpu over a backend that runs nothing. Linked by tests only (this
 # directory's and other children's); pld_gpu does not link it.
-pld_library(pld_gpu_trace SOURCES trace/trace.cpp PUBLIC_DEPS pld_gpu)
+pld_library(pld_gpu_trace SOURCES trace/trace.cpp trace/sharing.cpp PUBLIC_DEPS pld_gpu)
 target_compile_options(pld_gpu_trace PRIVATE ${_pld_gpu_prefix_map})
 
 # The battery's harness (palladion/gpu/testkit.h), linked by GPU tests only: a device of the process's executor under

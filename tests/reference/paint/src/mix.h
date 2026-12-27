@@ -30,7 +30,8 @@ class Shader {
   /// Whether it is seen that it paints nothing in the rectangle from `lo` to `hi`.
   bool nothing(P2 lo, P2 hi) const;
   /// Whether all of a frame's pixel has one colour, that at its centre, but for a soft edge, which `edged` puts to it.
-  bool by_pixel() const { return draw_->paint.kind == Paint::Kind::Image && !draw_->paint.pixelated && !draw_->paint.pointwise; }
+  bool by_pixel() const { return view() || (draw_->paint.kind == Paint::Kind::Image && !draw_->paint.pixelated && !draw_->paint.pointwise); }
+  bool view() const { return draw_->paint.kind == Paint::Kind::View; }
   bool known(P2 centre) const;  // that colour
   Rgba of_pixel(double i, double j, int level) const;
   bool has_edge() const { return edge_ != nullptr; }
@@ -48,6 +49,8 @@ class Shader {
   bool squares() const { return (image_ && draw_->paint.pixelated) || (lit_ && lit_->torn() && !lit_->net()); }  // not on a net: there they are seams
   /// Whether, where its seams come back with detail, it is of cells in each of which more is to be found by many points alone.
   bool torn() const { return lit_ && lit_->torn(); }
+  /// Whether it is code, of which nobody knows where it jumps: many points alone find that, others at each level.
+  bool code() const { return draw_->paint.kind == Paint::Kind::Code; }
   bool even_squares() const { return image_ != nullptr; }  // each has one colour, but for a soft edge
   std::array<Lines, 2> between_squares() const;
 

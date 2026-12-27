@@ -192,7 +192,7 @@ void emit(const Drawn* const shape[2], const std::array<std::vector<Part>, 2>& p
                                                                                               double(j % each + 1) / double(each)));
       }
     }
-    out.verbs.insert(out.verbs.end(), pieces, std::uint8_t(Verb::Cubic));
+    out.verbs.resize(out.verbs.size() + pieces, std::uint8_t(Verb::Cubic));  // Apple's insert of many bytes writes them before AddressSanitizer knows of the room
     if (cut) out.pieces.push_back(std::uint32_t(pieces));
   }
   if (closed) out.verbs.push_back(std::uint8_t(Verb::Close));

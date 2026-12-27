@@ -77,6 +77,7 @@ struct Bench {
   /// flight there, so no Gate is closed (it would hold the submit that closed it) and that state is read complete.
   bool submit_waits = false;
   bool reuse_scratch = true;         // InstanceContext's
+  bool placed_by_lifetime = false;   // InstanceContext's
   std::uint32_t lifetime_fill = 0;   // InstanceContext's
   ir::Hash render_epoch;
 };

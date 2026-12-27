@@ -158,6 +158,24 @@ TEST(SceneView, TwoThatWouldShowEachOtherAreLeftOutOfEachOther) {
   EXPECT_EQ(o->views()[0].scene->views()[0].scene, o->views()[1].scene);
 }
 
+// The scene's own picture holds an inset with a camera of its own, for that camera sees no flat drawing, so neither the one on which that picture is
+// shown; that the drawing's paint lies below it, as the SDK has it, is no reason to see it.
+TEST(SceneView, AnInsetThroughAnotherCameraIsInTheScenesOwnPicture) {
+  Scene2 s({}, false);
+  s.s.video_paint(s.view, s.inset);
+  const std::uint32_t eye = s.s.camera();
+  s.s.base(eye, P::Translation, constant({0, 0, 9}));
+  S::ViewT v;
+  v.camera = eye;
+  const auto on = s.s.path(s.group, unit_square());
+  styled(s.s, on);
+  s.s.paint_with(on, true, s.s.video_paint(s.s.view(std::move(v))), S::PaintUnit::Box);
+  const auto o = s.open();
+  ASSERT_TRUE(o);
+  ASSERT_EQ(o->views().size(), 2u);
+  EXPECT_EQ(o->views()[0].scene->views().size(), 1u);
+}
+
 // A square of the scene's, and beside it a Space with a square and a ball in it.
 struct Beside : Scene2 {
   std::uint32_t space = 0, there = 0, lamp = 0;
