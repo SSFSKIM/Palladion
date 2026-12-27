@@ -26,8 +26,8 @@ struct SurfaceAsked {
   std::array<float, 3> position{}, position_x{}, position_y{}, own{}, own_x{}, own_y{}, normal{0, 0, 1}, normal_x{}, normal_y{}, flat{0, 0, 1}, to_eye{0, 0, 1};
   bool front = true;
   std::array<float, 2> uv{}, uv_x{}, uv_y{}, uv2{}, uv2_x{}, uv2_y{};
-  std::array<float, 4> color{};
-  float value = 0;
+  std::array<float, 4> color{}, color_x{}, color_y{};
+  float value = 0, value_x = 0, value_y = 0;
   std::array<float, 4> tangent{};
   std::array<float, 3> base{};
   float frame = 1;

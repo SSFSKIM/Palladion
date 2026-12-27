@@ -10,7 +10,7 @@
 //
 // The view draws a quad for each point from it (shaders/view3d/lines_draw.slang), six corners each, and nothing where no piece
 // begins. In a frame of many steps each step's view has the lines smeared over its own part, so that all of them together are
-// one even smear. Where the shutter is looked up in few views no view has them, and one picture has all of it (`whole`; lines_step.h).
+// one even smear. Where the shutter is looked up in few views no view has them, and one picture has all of it (`whole`; lines_tiles.h).
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -68,7 +68,7 @@ struct LinesSort {
 };
 static_assert(sizeof(LinesSort) == 56);
 static_assert(sizeof(LinesHead) == 80 && sizeof(LineCamera) == 112 && sizeof(LineDraw) == 160 && sizeof(LineStep) == 112 && sizeof(LinesPush) == 48);
-inline constexpr std::uint32_t kLinePointWords = 19, kLineSlidWords = 10;  // LinePoint, LineSlid
+inline constexpr std::uint32_t kLinePointWords = 19, kLineSlidWords = 12;  // LinePoint, LineSlid
 inline constexpr std::uint32_t kLineDots = 1, kLineClosed = 2, kLineCovers = 4, kLineSpace = 8, kLineLit = 16, kLineEncoded = 32, kLineAlpha = 64, kLineComes = 128, kLineCapFrom = 8;
 /// lines_draw.slang's.
 struct LinesDrawn {

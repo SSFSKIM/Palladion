@@ -11,7 +11,9 @@ struct LinesSeen {      // cpp's abi.h
 static const uint kLinesLater = 4u;
 struct LineSpot {
     float3 light;  // of all that the pixel gets in this step: light, or what is shown
-    float cover;   // how much it hides of what lies behind, of the pixel and the time
+    float cover;   // how much it hides of what is seen there, of the pixel and the time
+    float takes;   // of the part of the pixel that a look develops: its whole cover, also where what is seen comes from before it
+    float sent;    // how much of that part its own light has: what the cards before it, which are shown as they are, let through
     float area;    // of the pixel, what it touches in the whole shutter
     float much;    // how much of it is in this step, of what each would have if all had the same
     float high;    // how much longer than the mean the places see it that see it longest
@@ -22,7 +24,7 @@ struct LineSpot {
 LineSpot lineSpot(float4 l, float4 m) {
     LineSpot o;
     o.z = 0.0;
-    o.light = min(l.rgb, 65504.0), o.cover = min(l.a, 1.0), o.area = min(m.a, 1.0);
+    o.light = min(l.rgb, 65504.0), o.cover = o.takes = min(l.a, 1.0), o.sent = 1.0, o.area = min(m.a, 1.0);
     o.high = clamp(m.x / m.a, 1.0, 2.0), o.much = max(m.y / m.a, 1e-3);
     o.away = max(m.z / m.a, 1e-6);
     return o;
@@ -47,7 +49,7 @@ void lineLaid(uint which, LineSpot l, float all_, LineInAir air, inout float3 O,
     const float4 before = float4(O, W);
     const float behind = lightLuminance(S), sentBehind = C > 0.0 ? C : W * behind;
     float3 shown = float3(0), light = l.light;
-    float weight = l.cover, sent = 1.0;
+    float weight = l.takes * l.sent, sent = l.sent;
     if (which == 1u) shown = air.shown, light = air.light, weight = air.weight, sent = air.sent;
     const float own = lightLuminance(light);
     // As the whole shutter has it, at the places that it touches and at the others.
@@ -64,7 +66,7 @@ void lineLaid(uint which, LineSpot l, float all_, LineInAir air, inout float3 O,
     const float sum = gives + takes;  // of its light; and the cover from which that gives the same picture
     const float whole = takes > 1e-20 ? min(gives / takes * sum, 1.0) * sum : sum;
     C = max(sentBehind + all_ * (whole - sentBehind), 0.0);
-    O = (1.0 - l.cover) * O, W = (1.0 - l.cover) * W + weight, S = (1.0 - l.cover) * S + light;
+    O = (1.0 - l.cover) * O, W = (1.0 - l.takes) * W + weight, S = (1.0 - l.cover) * S + light;
     if (which == 1u) {
         // One that hides nothing lies over the rest as `screen` does.
         const float3 left = 1.0 - saturate(shown - l.cover);
