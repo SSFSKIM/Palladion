@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -163,7 +165,7 @@ std::string overlay_of(const W::RenderSettings* s) {
 // blur.
 constexpr std::uint32_t kFilmAngle = 180;
 LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
-  if (light_samples(s)) return {};  // every sample has a moment of its own
+  if (all_light(s)) return {};  // every sample has a moment of its own
   if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps()) || what == LoopRequest::For::Openings) return {};
   if (s && s->shutter_angle()) return {.two_views = true};
   const bool film = what == LoopRequest::For::Video && finished(s);
@@ -433,9 +435,9 @@ T& timed(Laps* laps, const char* part, T& made) {
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
                          bool draws_3d)
     : q(request), job(name), g(timed(laps, "device", loop_gpu())), in(g.presence, what), settings(settings),
-      how(blur_of(*g.device, what, settings)), layers(keeps_layers(*g.device, settings)), samples(light_samples(settings)),
-      light(light_of(settings)),
-      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), layers, how.two_views, World::None, samples != 0, light))),
+      how(blur_of(*g.device, what, settings)), layers(keeps_layers(*g.device, settings)), light(all_light(settings)),
+      found_by(light_of(settings)),
+      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), layers, how.two_views, World::None, bool(light), found_by))),
       laps_(laps), what_(what), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
@@ -446,7 +448,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
   const bool worlds = preset->group("engine.overlay2d") == render::coverage2d::kGroup;
   blur = source::blur_of(*preset, *drawing.registry, how.only_3d,
                          source::keeps_layers(*preset) ? source::Kept::All : worlds ? source::Kept::Worlds : source::Kept::None, how.two_views);
-  if (samples) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
+  if (light) blur.all_light = true, blur.beside = false;  // as they are drawn, and so are their keys
   lap("preset");
 }
 
@@ -550,7 +552,7 @@ SavedShaders& saved_shaders() {
 
 LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
   Making out;
-  const World world = !brought.world || blur.kept == source::Kept::None || samples ? World::None : brought.planes ? World::Planes : World::Upright;
+  const World world = !brought.world || blur.kept == source::Kept::None || light ? World::None : brought.planes ? World::Planes : World::Upright;
   const bool own = world != World::None;
   out.pipelines = pipelines(world);
   lap("pipelines");
@@ -676,7 +678,7 @@ LoopRequest::~LoopRequest() {
 std::uint32_t LoopRequest::widest_window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
 std::uint32_t LoopRequest::window() const {
   const auto& of = *preset->table.settings;
-  if (samples) return std::max(1u, render::traced::at_once(of.output_width, of.output_height, g.device->derivedBudget().limit()));
+  if (light) return std::max(1u, render::traced::at_once(of.output_width, of.output_height, g.device->derivedBudget().limit()));
   constexpr std::uint32_t kBlurred = 4;  // of 4, 8 and 16 the best on an L4, and at a film's cuts as good
   return how.two_views && (!how.only_3d || draws_3d_) ? std::min(kBlurred, widest_window()) : widest_window();
 }
@@ -696,15 +698,49 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<loop::JobS
   return out;
 }
 
-std::shared_ptr<source::SumsSource> LoopRequest::in_parts(const Making& by, std::function<std::shared_ptr<loop::JobSource>(std::uint32_t)> of,
-                                                         std::vector<bool> has, loop::Engine& engine) const {
+std::shared_ptr<source::SumsSource> LoopRequest::by_sums(const Making& by, std::function<std::shared_ptr<loop::JobSource>(std::uint32_t)> of,
+                                                         std::vector<bool> has, loop::Engine& engine, std::function<void(std::uint32_t, std::uint32_t)> whole) const {
   const std::uint32_t width = preset->table.settings->output_width, height = preset->table.settings->output_height;
-  std::vector<std::uint32_t> ends = render::traced::parts_of(width, height, samples);
-  if (std::uint64_t(has.size()) * ends.size() > UINT32_MAX / 2) throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: " + std::to_string(has.size()) + " pictures of " + std::to_string(samples) + " samples are more work than one job counts");
   if (!render::traced::at_once(width, height, g.device->derivedBudget().limit()))
     throw LoopRefusal("ALL_LIGHT_UNSUPPORTED: this device has no room to keep the light of a picture of " + std::to_string(width) + "x" + std::to_string(height));
   const auto standing = [&engine, preset = by.preset, registry = by.registry, epoch = by.epoch](const loop::Described& d) { return engine.standing(d, *preset, *registry, epoch); };
-  return std::make_shared<source::SumsSource>(source::SumsSource::With{.of = std::move(of), .ends = std::move(ends), .has = std::move(has), .standing = standing});
+  return std::make_shared<source::SumsSource>(source::SumsSource::With{
+      .of = std::move(of), .has = std::move(has), .enough = light, .most = render::traced::most_sums(width, height, kMostLightSamples, by.registry->kind(render::traced::kLightSumMaterials) != nullptr),
+      .most_samples = float(kMostLightSamples), .standing = standing, .whole = std::move(whole)});
+}
+
+ir::Hash LoopRequest::as_good(const ir::Hash& name) const {
+  if (!light) return name;
+  const std::string text = name.hex() + " light within " + std::to_string(std::bit_cast<std::uint32_t>(light.codes)) + " or by samples " + std::to_string(light.samples);
+  return ir::blake3({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+}
+
+void LightGrain::add(const source::SumsSource& of, std::uint32_t frames) {
+  for (std::uint32_t k = 0; k < frames; ++k) {
+    const auto light = of.state(k);
+    if (!light) continue;
+    worst = std::max(worst, light->worst), samples = std::max(samples, light->samples);
+    const auto met = of.met(k);
+    if (met == source::SumsSource::Met::Yes) continue;
+    Left& l = met == source::SumsSource::Met::Ended ? ended_ : found_late_;
+    l.samples = l.frames++ ? std::min(l.samples, light->samples) : light->samples, l.worst = std::max(l.worst, light->worst);
+  }
+}
+void LightGrain::tell(ir::Diagnostics& d, const render::traced::Enough& asked, const std::string& what) const {
+  const auto tenth = [](float x) {
+    char t[32];
+    std::snprintf(t, sizeof t, "%.1f", x);
+    return std::string(t);
+  };
+  const auto left = [&](const Left& l, const std::string& why) {
+    if (!l.frames) return;
+    const std::string codes = tenth(asked.codes) + " codes", samples = std::to_string(asked.samples) + " samples a pixel";
+    d.add(ir::code("LIGHT_GRAIN_LEFT"), std::to_string(l.frames) + " " + what + (l.frames == 1 ? " was" : "s were") + " given out with places that are off by up to " + tenth(l.worst) + " codes, after " +
+                                            std::to_string(std::lround(l.samples)) + " samples a pixel" + (l.frames == 1 ? "" : " at the least") + ", where " +
+                                            (asked.codes > 0 && asked.samples ? codes + " or " + samples : asked.codes > 0 ? codes : samples) + " were asked for: " + why);
+  };
+  left(ended_, "a " + what + " of this size gets no more");
+  left(found_late_, "the last of them met light that none before had; asked for with less grain, it goes on from there");
 }
 
 void LoopRequest::refuse_on_errors() const {

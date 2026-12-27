@@ -1249,6 +1249,8 @@ TEST_F(PackageTest, ACardAmongLitSurfacesIsReadAsAPictureHoweverTheFrameIsDrawn)
   for (const Case& one : {Case{"sharp", 1, true, true, view3d::kLitClean}, {"moving", 8, true, false, "engine.shutter.lookup"},
                           {"dimming", 8, false, true, view3d::kLitClean}, {"stretched and turned", 1, false, false, view3d::kLitClean, true},
                           {"sharp on Metal", 1, true, true, view3d::kLit, false, gpu::DeviceClass::AppleTile},
+                          {"moving on Metal", 8, true, false, view3d::kLit, false, gpu::DeviceClass::AppleTile},
+                          {"moving and turned on Metal", 8, true, false, view3d::kLit, true, gpu::DeviceClass::AppleTile},
                           {"stretched and turned on Metal", 1, false, false, view3d::kLit, true, gpu::DeviceClass::AppleTile}}) {
     const auto c = one.device;
     SCOPED_TRACE(one.name);

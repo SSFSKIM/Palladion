@@ -21,29 +21,20 @@
 namespace palladion::render::traced::test {
 
 struct FramesAsk {
-  std::uint32_t width = 480, height = 270, samples = 64, steps = 1;  // samples: 0: drawn as every other frame is, without this light
+  std::uint32_t width = 480, height = 270, steps = 1;
+  Enough enough{0, 64};  // false: drawn as every other frame is, without this light
   float angle = 180;  // of the shutter, where it has steps
-  std::uint32_t part = 0;  // sums a part; 0: as many as the engine takes
-  bool in_parts = true;  // each frame's sum part by part (source/sums.h), or as one work
+  std::uint32_t at_once = 0;  // not 0: each frame's first so many sums as one work, and not one after another (source/sums.h)
   loop::Class cls = loop::Class::Master;
   std::function<void(std::uint32_t at, std::span<const std::uint8_t> rgba)> deliver;
+  std::function<void(std::uint32_t at, const State&)> heard;  // of each sum on the way
 };
 struct FramesMade {
   std::string failure;          // "" where all came out
   double seconds = 0;
   std::vector<ir::Hash> bytes;  // of each frame
+  std::vector<State> states;    // and of its sum, where it was made one after another
 };
-
-inline std::vector<std::uint32_t> ends_of(const FramesAsk& ask) {
-  if (!ask.in_parts) return {~0u};
-  std::vector<std::uint32_t> out = parts_of(ask.width, ask.height, ask.samples);
-  if (!ask.part) return out;
-  const std::uint32_t all = out.back();
-  out.clear();
-  for (std::uint32_t n = ask.part; n < all; n += ask.part) out.push_back(n);
-  out.push_back(all);
-  return out;
-}
 
 /// An engine and what its jobs share.
 class Frames {
@@ -59,7 +50,7 @@ class Frames {
         of += " [";
         for (const std::uint32_t w : u.works) {
           const std::string kind = i.works[w].nodes.empty() ? "-" : i.works[w].nodes[0]->kind->id;
-          sums += kind == kLightSum, of += (of.back() == '[' ? "" : " ") + kind.substr(kind.find('.') + 1);
+          sums += is_sum(kind), of += (of.back() == '[' ? "" : " ") + kind.substr(kind.find('.') + 1);
         }
         of += "]";
       }
@@ -97,6 +88,7 @@ class Frames {
     job.registry = source::make_registry(device_.deviceClass(), parts);
     if (workers_->brought.finish) job.registry = source::add_finish(*job.registry);
     if (parts.formulas) job.registry = source::add_kernels(*job.registry, parts.formulas);
+    if (workers_->brought.shaders) job.registry = source::add_shaders(*job.registry, workers_->brought.shaders);
     job.preset = source::make_preset("preview", *job.registry, device_, [&](schema::PresetT& preset) {
       auto& s = *preset.settings;
       s.output_width = ask.width, s.output_height = ask.height, s.shutter_steps = ask.steps;
@@ -106,30 +98,33 @@ class Frames {
     job.pipelines = pipelines_ = source::begin_pipelines(*job.registry, *job.preset, device_, pipelines_.get(), 2);
     job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device_);
     // A source of sums asks for them while the job runs.
-    const auto of = [this, frames, samples = ask.samples, registry = job.registry, preset = job.preset](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
+    const auto of = [this, frames, registry = job.registry, preset = job.preset](std::uint32_t sums) -> std::shared_ptr<loop::JobSource> {
       graph::TodayRoots roots{{graph::OutputKind::Rgba8}};
-      roots.samples = samples, roots.sums = sums;
-      return std::make_shared<source::PackageSource>(workers_, frames, registry, preset, engine_->residents(), roots, source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, kept_, samples ? nullptr : plans_);
+      roots.sums = sums;
+      return std::make_shared<source::PackageSource>(workers_, frames, registry, preset, engine_->residents(), roots, source::ViewBounds::Whole, source::Positions::Frames, std::span<const ir::Hash>{}, kept_, sums ? nullptr : plans_);
     };
-    if (ask.samples) {
+    std::shared_ptr<source::SumsSource> sums;
+    if (ask.enough && !ask.at_once) {
       const auto standing = [this, preset = job.preset, registry = job.registry, epoch = job.renderEpoch](const loop::Described& d) { return engine_->standing(d, *preset, *registry, epoch); };
-      const auto source = std::make_shared<source::SumsSource>(source::SumsSource::With{
-          .of = of, .ends = ends_of(ask), .has = std::vector<bool>(frames.size(), true), .standing = standing});
-      job.spec.streams.push_back({source->positions(), 0});
+      sums = std::make_shared<source::SumsSource>(source::SumsSource::With{
+          .of = of, .has = std::vector<bool>(frames.size(), true), .enough = ask.enough, .most = most_sums(ask.width, ask.height, 1 << 20), .standing = standing, .heard = ask.heard});
+      job.spec.streams.push_back({sums->positions(), 0});
+      job.spec.streams[0].open = true;
       job.spec.window = at_once(ask.width, ask.height, device_.derivedBudget().limit());
-      if (ask.in_parts && !job.spec.window) {
+      if (!job.spec.window) {
         made.failure = "the store of products has no room for the sums of such a picture";
         return;
       }
-      job.source = source;
+      job.source = sums;
     } else {
       job.spec.streams.push_back({std::uint32_t(frames.size()), 0});
-      job.source = of(~0u);
+      job.source = of(ask.enough ? ask.at_once : 0);
     }
     media::LoopRawSinkOptions raw;
     raw.format = {ask.width, ask.height, {60, 1}};
-    raw.deliver = [&made, deliver = ask.deliver](std::uint32_t at, std::span<const std::uint8_t> b) {
+    raw.deliver = [&made, deliver = ask.deliver, sums](std::uint32_t at, std::span<const std::uint8_t> b) {
       if (at < made.bytes.size()) made.bytes[at] = ir::blake3(b);
+      if (sums) made.states.push_back(sums->state(at).value_or(State{}));
       if (deliver) deliver(at, b);
       return true;
     };
@@ -140,6 +135,7 @@ class Frames {
     job.sinks.push_back(std::move(sink));
     begun_[id] = std::chrono::steady_clock::now();
     engine_->add(std::move(job));
+    if (sums) sums->begin([this, id](loop::StreamMore more) { engine_->extend(id, 0, std::move(more)); });
   }
   void end(loop::JobId id, FramesMade& made) {
     if (!made.failure.empty()) return;

@@ -612,14 +612,16 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
 }
 
 // A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
-std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false) {
+std::vector<std::uint8_t> lit_by_a_panel(bool in_mist = false, bool under_a_sky = false, bool moves = false, bool bright = false, int frames = 0) {
   using P = S::PropertyId;
   et::Package p;
-  p.t().root = p.frames(2);
+  p.t().root = p.frames(frames ? frames : moves ? 3 : 2);
   const auto camera = p.camera(), mesh = p.mesh(0), panel = p.light(0, S::LightKind::Rectangle);
   p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
   p.base(camera, P::Translation, et::constant({0, 0, 20}));
   p.base(mesh, P::Scale, et::constant({3, 3, 1}));
+  if (bright) p.base(mesh, P::BaseColor, et::constant({3, 1, .5}));
+  if (moves) p.tween(mesh, P::Translation, p.t().root, et::constant({0, 0, 0}), et::constant({1, 0, 0}));
   p.base(panel, P::Translation, et::constant({0, 0, 5}));
   p.base(panel, P::Power, et::constant({900}));
   auto& of = *p.pkg->composition->nodes[panel]->kind.AsLight();
@@ -687,25 +689,29 @@ std::vector<std::uint8_t> traded_squares() {
 // Frames that look the same share a key, a picture and what the loop keeps for it. Whose pixels they are is each frame's own.
 // All the light of a frame (RenderSettings.light_samples) is the loop's to draw, in pictures alone; each count of samples is a picture of
 // its own, and what isn't followed yet is named, with no other picture in its place.
+bool follows_light() {
+  if (!have_loop_device()) return false;
+  palladion::gpu::DeviceOptions o;
+  if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
+  o.rays = true;
+  const auto device = palladion::gpu::Device::create(o);
+  return device && device->facts().rays.enabled && device->deviceClass() == palladion::gpu::DeviceClass::VulkanCore;
+}
+
 TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
-  if (!have_loop_device()) GTEST_SKIP();
-  {
-    palladion::gpu::DeviceOptions o;
-    if (const char* name = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = name;
-    o.rays = true;
-    const auto device = palladion::gpu::Device::create(o);
-    if (!device || !device->facts().rays.enabled) GTEST_SKIP() << "the device traces no rays";
-  }
+  if (!follows_light()) GTEST_SKIP() << "all the light is followed on Vulkan alone, by a device that traces rays";
   Daemon daemon;
   const fs::path plain = daemon.dir / "plain.pldn", mist = daemon.dir / "mist.pldn", out = daemon.dir / "picture.png";
   const std::string plain_hash = write_package(plain, lit_by_a_panel(false, true)), mist_hash = write_package(mist, lit_by_a_panel(true));
-  const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples) {
-    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, samples);
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples, float grain = 0) {
+    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, samples, nullptr, grain);
   };
-  const auto draw = [&](const fs::path& of, const std::string& hash, std::uint32_t samples, const char* renderer = nullptr) {
+  std::pair<float, float> said;  // the grain of the last picture, and its samples
+  const auto draw = [&](const fs::path& of, const std::string& hash, std::uint32_t samples, const char* renderer = nullptr, float grain = 0) {
     flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), of.c_str(), hash.c_str(), settings(b, samples), 0, out.c_str(), false, renderer));
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), of.c_str(), hash.c_str(), settings(b, samples, grain), 0, out.c_str(), false, renderer));
     const auto* r = daemon.call<W::FrameReply>("frame", b);
+    said = {r->light_grain(), r->light_samples()};
     EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
     EXPECT_EQ(r->renderer()->str(), "loop");
     EXPECT_EQ(r->backend_errors(), 0u);
@@ -714,7 +720,17 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   };
   const auto few = draw(plain, plain_hash, 16), more = draw(plain, plain_hash, 64), again = draw(plain, plain_hash, 16), without = draw(plain, plain_hash, 0, "loop");
   EXPECT_EQ(again, few);
-  draw(plain, plain_hash, 2048);  // of many parts, more than are described at once
+  EXPECT_EQ(said, std::pair(0.f, 0.f)) << "drawn without all of its light";
+  draw(plain, plain_hash, 2048);  // of many sums
+  EXPECT_GE(said.second, 2048);
+  // Until it is good enough.
+  const auto good = draw(plain, plain_hash, 0, nullptr, 3);
+  const auto [first, took] = said;
+  EXPECT_TRUE(first > 0 && first <= 3.3f && took > 0) << first << " codes after " << took << " samples a pixel";
+  const auto better = draw(plain, plain_hash, 0, nullptr, 1);
+  EXPECT_TRUE(said.first > 0 && said.first <= 1.1f && said.second > took) << said.first << " codes after " << said.second << " samples a pixel";
+  EXPECT_NE(better, good);
+  EXPECT_EQ(draw(plain, plain_hash, 0, nullptr, 3), good) << "after a better one";
   {  // several frames are described by another worker than one: with the same light
     flatbuffers::FlatBufferBuilder b;
     const std::vector frames{W::CreateFrameDescriptor(b, 0), W::CreateFrameDescriptor(b, 1)};
@@ -729,9 +745,70 @@ TEST(JobsGpu, AllTheLightIsForPicturesAndNamesWhatItCannotFollow) {
   expect_refused([&] { draw(mist, mist_hash, 16); }, "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a frame with light or mist in the air");
   EXPECT_FALSE(fs::exists(out));
   expect_refused([&] { draw(plain, plain_hash, 16, "present"); }, "ALL_LIGHT_UNSUPPORTED");
+
+  // A colour above 1 is drawn, and who asked is told whose it is and what is held.
+  const fs::path bright = daemon.dir / "bright.pldn";
+  const std::string bright_hash = write_package(bright, lit_by_a_panel(false, false, false, true));
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), plain.c_str(), plain_hash.c_str(), settings(b, 16), "readback", "loop"));
-  expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", b); }, "ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a video, only in pictures");
+  b.Finish(W::CreateFrameRequestDirect(b, schema_id(), bright.c_str(), bright_hash.c_str(), settings(b, 16), 0, out.c_str()));
+  const auto* r = daemon.call<W::FrameReply>("frame", b);
+  EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  EXPECT_NE(diagnostics(r->outcome()).find("LIGHT_HELD"), std::string::npos) << diagnostics(r->outcome());
+}
+
+TEST(JobsGpu, AVideoWithAllTheLight) {
+  if (!follows_light()) GTEST_SKIP() << "all the light is followed on Vulkan alone, by a device that traces rays";
+  Daemon daemon;
+  const fs::path moves = daemon.dir / "moves.pldn", rests = daemon.dir / "rests.pldn";
+  const std::string moves_hash = write_package(moves, lit_by_a_panel(false, true, true)), rests_hash = write_package(rests, lit_by_a_panel(false, true));
+  const auto settings = [](flatbuffers::FlatBufferBuilder& b, std::uint32_t samples) {
+    return W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr, samples);
+  };
+  std::set<std::string> keys;
+  for (const auto& [pkg, hash, drawn] : {std::tuple{moves, moves_hash, 3u}, std::tuple{rests, rests_hash, 1u}})
+    for (const auto& [sink, bits] : std::vector<std::pair<std::string, std::uint8_t>>{{"readback", 8}, {"hardware", 8}, {"hardware", 10}}) {
+      for (const std::uint32_t samples : {16u, 1024u}) {
+        SCOPED_TRACE(pkg.filename().string() + ", " + sink + ", " + std::to_string(bits) + " bits, " + std::to_string(samples));
+        flatbuffers::FlatBufferBuilder b;
+        b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), settings(b, samples), sink.c_str(), "", false, 0, 0, bits));
+        const W::ChunkPlanReply* plan = nullptr;
+        try {
+          plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+        } catch (const std::exception& x) {
+          if (std::string(x.what()).find("no hardware sink") == std::string::npos || std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER")) throw;
+          continue;
+        }
+        ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+        ASSERT_EQ(plan->chunks()->size(), 1u);
+        const std::string epoch = plan->render_epoch()->str(), key = plan->chunks()->Get(0)->key()->str();
+        const std::int64_t frames = plan->chunks()->Get(0)->count();
+        EXPECT_TRUE(keys.insert(key).second) << "a chunk of another picture under the same name";
+        const fs::path made = daemon.dir / key;
+        fs::create_directories(made);
+        flatbuffers::FlatBufferBuilder e;
+        const std::vector specs{W::CreateChunkSpecDirect(e, 0, frames, key.c_str())};
+        e.Finish(W::CreateChunkEncodeRequestDirect(e, schema_id(), pkg.c_str(), hash.c_str(), settings(e, samples), sink.c_str(), epoch.c_str(), &specs, made.c_str(), "", true, false, "", 0, bits));
+        const auto* r = daemon.call<W::ChunkEncodeReply>("chunk_encode", e);
+        ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+        EXPECT_EQ(r->frames(), std::uint64_t(frames));
+        EXPECT_EQ(r->rendered(), drawn);
+        EXPECT_EQ(r->backend_errors(), 0u);
+        std::uintmax_t bytes = 0;
+        for (const auto& f : fs::recursive_directory_iterator(made)) bytes += f.is_regular_file() ? f.file_size() : 0;
+        EXPECT_GT(bytes, 100u);
+      }
+    }
+
+  // Cut by the second, as each frame of it is dear; the ordinary one is a single chunk.
+  const fs::path longer = daemon.dir / "longer.pldn";
+  const std::string longer_hash = write_package(longer, lit_by_a_panel(false, true, true, false, 240));
+  for (const std::uint32_t samples : {0u, 16u}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), longer.c_str(), longer_hash.c_str(), settings(b, samples), "readback"));
+    const auto* plan = daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+    ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+    EXPECT_EQ(plan->chunks()->size(), samples ? 240 * plan->rate_den() / plan->rate_num() : 1u) << plan->rate_num() << "/" << plan->rate_den();
+  }
 }
 
 // A polished block beside a red one, under a sky that what stands in its way shuts out: the metal mirrors the red.

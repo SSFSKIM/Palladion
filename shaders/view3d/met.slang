@@ -10,7 +10,8 @@
 //                beginning, the Chunk of a copied one is; and where the draws of a structure that begins with it are, the second first
 //   MET_TAKES    with GLASS: from there, view3d::Takes
 //   MET_ROWS     if at all: a uint64_t*, the addresses of products of engine.rows. Then after a copied one's Chunk comes an OwnLook, and a
-//                copy met has its own colour, metalness, roughness and glow; without it all have the draw's
+//                copy met has its own colour, metalness, roughness and glow; without it all have the draw's. What it takes of the light by an
+//                opacity of its own copyTakes says
 #pragma once
 #include "../rays/let_by.slang"
 
@@ -157,7 +158,7 @@ uint crossedOn(RaytracingAccelerationStructure scene, float reach, float3 from, 
 struct OwnLook {
     uint first, rows;   // the first instance of its copies: one for each row, and as many again for each further place in the shutter
     uint work;          // which of the products has the values; ~0: every copy has the draw's look
-    uint own[4];        // of the first row, words in it: colour, metalness, roughness, glow; ~0: it is the draw's
+    uint own[5];        // of the first row, words in it: colour, metalness, roughness, glow, opacity; ~0: it is the draw's
 };
 bool numbers(float3 v) { return all((asuint(v) & 0x7F800000u) != 0x7F800000u); }
 // As copies.slang makes a copy's look for the raster, and lookOf takes it.
@@ -177,7 +178,55 @@ void wearOwn(inout Look d, OwnLook* o, uint instance) {
     if (o->own[1] != ~0u && numbers(values[o->own[1] + row])) d.params.x = values[o->own[1] + row];
     if (o->own[2] != ~0u && numbers(values[o->own[2] + row])) d.emission.w = values[o->own[2] + row];
 }
+#ifdef GLASS
+// What a copy of a draw takes of the light where the draw takes `take`: one may have an opacity of its own, which is of the draw's.
+// `instance`, `first`: the one that was hit, and the first of the draw's copies in that structure; kInSeen: it is the one of all that is seen.
+static const uint kInSeen = ~0u;
+uint copyTakes(uint take, uint draw, uint instance, uint first) {
+    uint* things = MET_WORDS + MET_THINGS;
+    if (take == 0u || things[3u * draw] != 0u) return take;
+    OwnLook* o = (OwnLook*)(things + things[3u * draw + 1u] + 7u);
+    if (o->work == ~0u || o->own[4] == ~0u) return take;
+    const float v = ((float*)MET_ROWS[o->work])[o->own[4] + (instance - (first == kInSeen ? o->first : first)) % o->rows];
+    if (!numbers(v) || v >= 1.0) return take;
+    return uint(-log2(max(1.0 - (1.0 - lets(take)) * max(v, 0.0), 1e-6)) * float(kTakes) + .5);
+}
 #endif
+#endif
+
+// The triangle that a ray met, in the scene.
+struct MetTriangle {
+    Placed place;
+    Corners c;          // without what is of a picture
+    float3 w;           // the corners' shares of the place
+    float3 b, e, n;     // two of its sides, and across them, to its front
+    float area;         // `n`'s square
+    // How the shares change along a way in its plane.
+    float3 shares(float3 x) {
+        const float3 turned = n * place.side;
+        const float2 dx = float2(dot(cross(x, e), turned), dot(cross(b, x), turned)) / area;
+        return float3(-dx.x - dx.y, dx);
+    }
+};
+Chunk chunkOfHit(Hit h) {
+    uint* things = MET_WORDS + MET_THINGS;
+    const uint id = things[3u * h.draw];
+    return id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * h.draw + 1u]);
+}
+MetTriangle triangleOf(Hit h, Chunk chunk) {
+    MetTriangle o;
+    o.place.x = h.placed._m00_m10_m20, o.place.y = h.placed._m01_m11_m21, o.place.z = h.placed._m02_m12_m22, o.place.at = h.placed._m03_m13_m23;
+    o.place.side = dot(cross(o.place.x, o.place.y), o.place.z) < 0.0 ? -1.0 : 1.0, o.place.mirrored = false;
+    const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
+    uint* corners = mesh.indices + chunk.indices + 3u * h.triangle;
+    o.c = (Corners)0;
+    o.c.vertices = mesh.vertices, o.c.at = uint3(corners[0], corners[1], corners[2]);
+    o.c.pa = words3(o.c.vertices + 6u * o.c.at.x), o.c.pb = words3(o.c.vertices + 6u * o.c.at.y), o.c.pc = words3(o.c.vertices + 6u * o.c.at.z);
+    o.w = float3(1.0 - h.corner.x - h.corner.y, h.corner);
+    o.b = o.place.way(o.c.pb - o.c.pa), o.e = o.place.way(o.c.pc - o.c.pa), o.n = cross(o.b, o.e) * o.place.side;
+    o.area = max(dot(o.n, o.n), 1e-30);
+    return o;
+}
 
 struct Met {
     Scattering s;
@@ -187,36 +236,30 @@ struct Met {
     bool front, sided;  // whether its front is met; and whether an eye sees it from behind too
     bool shown;         // it isn't lit: it shows `colour`, display-linear
     float3 colour;      // its base colour, once all that is on it is counted in
+    float specular;     // what its look says of how much it mirrors (specularOf)
 };
 // What a ray met, as the eye would see it from where the ray began. `wide`: the ray's width there.
-Met metAt(Hit h, float3 from, float3 way, float wide) {
+// `holds`: it sends back no more than comes to it, or light that goes on and on between two would grow.
+Met metAt(Hit h, float3 from, float3 way, float wide, bool holds = false) {
     Met o;
-    uint* things = MET_WORDS + MET_THINGS;
-    const uint id = things[3u * h.draw];
-    const Chunk chunk = id != 0u ? chunkOf(SHADED, id) : *(Chunk*)(things + things[3u * h.draw + 1u]);
+    const Chunk chunk = chunkOfHit(h);
     Look d = lookOf(chunk);
 #ifdef MET_ROWS
-    if (id == 0u) wearOwn(d, (OwnLook*)(things + things[3u * h.draw + 1u] + 7u), h.instance);
+    uint* things = MET_WORDS + MET_THINGS;
+    if (things[3u * h.draw] == 0u) wearOwn(d, (OwnLook*)(things + things[3u * h.draw + 1u] + 7u), h.instance);
 #endif
-    Placed place;
-    place.x = h.placed._m00_m10_m20, place.y = h.placed._m01_m11_m21, place.z = h.placed._m02_m12_m22, place.at = h.placed._m03_m13_m23;
-    place.side = dot(cross(place.x, place.y), place.z) < 0.0 ? -1.0 : 1.0, place.mirrored = false;
-    const Mesh mesh = ((Mesh*)(SHADED + 1))[chunk.mesh];
-    uint* corners = mesh.indices + chunk.indices + 3u * h.triangle;
-    Corners c = (Corners)0;
-    c.vertices = mesh.vertices, c.at = uint3(corners[0], corners[1], corners[2]);
-    c.pa = words3(c.vertices + 6u * c.at.x), c.pb = words3(c.vertices + 6u * c.at.y), c.pc = words3(c.vertices + 6u * c.at.z);
-    const float3 w = float3(1.0 - h.corner.x - h.corner.y, h.corner);
-    const float3 b = place.way(c.pb - c.pa), e = place.way(c.pc - c.pa), n = cross(b, e) * place.side;
-    const float area = max(dot(n, n), 1e-30);
+    const MetTriangle t = triangleOf(h, chunk);
+    const Placed place = t.place;
+    const Corners c = t.c;
+    const float3 w = t.w, b = t.b, e = t.e, n = t.n;
+    const float area = t.area;
     const bool front = dot(n, way) < 0.0;
     o.flat = n * ((front ? 1.0 : -1.0) / sqrt(area));
     if (d.meta.w != 0u) d.base.rgb = surfaceColour(d, dot(d.base.rgb, c.point(w)) + d.params.y);
     float3 normal = place.normal(c.normal(w)), leant;
     if (hasImages(chunk.looks)) {
-        const float3 x = normalize(b) * wide, y = cross(o.flat, x), turned = n * place.side;
-        const float2 dx = float2(dot(cross(x, e), turned), dot(cross(b, x), turned)) / area, dy = float2(dot(cross(y, e), turned), dot(cross(b, y), turned)) / area;
-        if (wearImagesAt(d, place, SHADED->draws, c, w, float3(-dx.x - dx.y, dx), float3(-dy.x - dy.y, dy), leant)) normal = leant;
+        const float3 x = normalize(b) * wide, y = cross(o.flat, x);
+        if (wearImagesAt(d, place, SHADED->draws, c, w, t.shares(x), t.shares(y), leant)) normal = leant;
     }
     const float3 of = normalize(place.normal(c.normal(float3(1.0, 0.0, 0.0)))), beside = normalize(place.normal(c.normal(float3(0.0, 1.0, 0.0)))) - of,
                  over = normalize(place.normal(c.normal(float3(0.0, 0.0, 1.0)))) - of;
@@ -226,9 +269,11 @@ Met metAt(Hit h, float3 from, float3 way, float wide) {
     normal = normalize(normal);
     if (!front) normal = -normal;
     holdMaterial(d);
+    if (holds) d.base.rgb = min(d.base.rgb, 1.0);
     o.front = front, o.sided = (chunk.looks & kFlagDoubleSided) != 0u, o.shown = (chunk.looks & kFlagDisplay) != 0u, o.colour = d.base.rgb;
     const float3 at = from + way * h.far;
-    o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, specularOf(d));
+    o.specular = specularOf(d);
+    o.s = metalRough(d.base.rgb, d.params.x, d.emission.w, d.emission.rgb, at, normal, -way, o.specular);
     o.shut = d.params.z;
     const float3 large = abs(at);
     o.from = at + o.flat * (8.0 / 8388608.0 * max(max(large.x, large.y), max(large.z, h.far)) + 1e-5 * h.far);

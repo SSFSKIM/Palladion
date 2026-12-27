@@ -37,6 +37,12 @@ def section(text, start, end, body=""):
     return replace(text, text[a:b], body)
 
 
+def put(path: Path, text: str) -> None:
+    """Only what changed, or a build would compile every module again for a change to one."""
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
 def generate(old, out):
     out.mkdir(parents=True, exist_ok=True)
     here = Path(__file__).parent
@@ -45,7 +51,7 @@ def generate(old, out):
         return (old / f"tier1_{name}.slang").read_text()
 
     def emit(name, text):
-        (out / f"{name}.slang").write_text(text.replace("gScene.step.", "gScene.step[0]."))
+        put(out / f"{name}.slang", text.replace("gScene.step.", "gScene.step[0]."))
 
     # What a step has more here: a draw's place and its look are in the scene and not in the view (places.slang).
     def with_scene(text):
@@ -203,7 +209,7 @@ PER_PIXEL uint coverAt(uint triangle, float4 pos) {
     emit("view_ids", (here / "ids.slang").read_text())
     emit("view_ids_over", "#define VIEW_IDS\n#define VIEW_OVER\n" + (here / "ids.slang").read_text())
     emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
-    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "along", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "arrived", "gather", "traced", "traced_show", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
+    for name in ("edge_types", "edges", "edges_plane", "finished", "surfaces", "find_surfaces", "lit", "lamps_of", "around_light", "along", "arriving", "lit_through", "whole_lamps", "corners", "corner_values", "triangles", "images", "cutter", "found_point", "found_points", "find_materials", "mirror", "arrived", "gather", "traced", "traced_walk", "traced_place", "traced_arrived", "traced_sums", "traced_learn", "traced_show", "asked", "asked_groups", "painted_points", "painted_asks", "through_surface", "surface_place", "formula_table", "formula_tiles", "formula_place", "formula_hits", "formula_hits_tape", "place_check", "place_check_tape", "moved_place", "shares"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("find_painted", "#define VIEW_PAINTED\n" + (here / "find_materials.slang").read_text())
     emit("find_through", "#define VIEW_PAINTED\n#define VIEW_THROUGH\n" + (here / "find_materials.slang").read_text())
@@ -250,7 +256,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
                                    "\n" + replace(solid, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")))
     emit("view_tile_fold", (here / "tile_fold.slang").read_text())
     for name in ("tile_draw", "tile_fold"):
-        (out / f"{name}.metal").write_text((here / f"{name}.metal").read_text())
+        put(out / f"{name}.metal", (here / f"{name}.metal").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
@@ -477,13 +483,16 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
                 if images:  # and with coats
                     emit("mirror" + materials + glass + "_layers", "//! targets spirv\n#define VIEW_LAYERS\n" + first + '#include "mirror.slang"\n')
     # All the light of a view (traced.slang), the same two ways.
-    for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
+    for name, first in (("traced_images", "#define VIEW_IMAGES\n"), ("traced_glass", "#define GLASS\n"), ("traced_glass_images", "#define GLASS\n#define VIEW_IMAGES\n"),
+                        ("traced_asks", "#define GLASS\n#define ASKS\n"), ("traced_asks_images", "#define GLASS\n#define ASKS\n#define VIEW_IMAGES\n")):
         emit(name, "//! targets spirv\n" + first + '#include "traced.slang"\n')
+    for name, first in (("images", "#define VIEW_IMAGES\n"), ("glass", "#define GLASS\n"), ("glass_images", "#define GLASS\n#define VIEW_IMAGES\n")):
+        emit("traced_arrived_" + name, "//! targets spirv\n" + first + '#include "traced_arrived.slang"\n')
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
-        (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
+        put(out / f"view_{name}_images.slang", "#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())
     for name in LAYERED:
-        (out / f"view_{name}_layers.slang").write_text("//! targets spirv\n#define VIEW_LAYERS\n" + (out / f"view_{name}_images.slang").read_text())
+        put(out / f"view_{name}_layers.slang", "//! targets spirv\n#define VIEW_LAYERS\n" + (out / f"view_{name}_images.slang").read_text())
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@
 #include <span>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include "palladion/ir/resource_fn.h"
 #include "palladion/render/regions/composite.h"
@@ -47,6 +48,7 @@ struct Producers {
   std::shared_ptr<const coverage2d::LayerData> layers{};    // for engine.layer2d
   std::shared_ptr<const world2d::FrameWorld> world{};       // for engine.world2d and engine.lens2d
   std::shared_ptr<const coverage2d::DrawnCards> drawn{};    // for engine.cards2d
+  std::vector<std::shared_ptr<const coverage2d::DrawnCards>> drawn_steps{};  // where the steps have their own
   std::shared_ptr<const coverage2d::FrameParts> parts{};    // for engine.parts2d
   std::shared_ptr<const shapes::FrameData> shapes{};        // of its meshes whose points are data over time
   std::shared_ptr<const kept::FrameData> kept{};            // the instants that its light is read from (cpp/render/kept)

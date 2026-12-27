@@ -15,6 +15,8 @@
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/media/video.h"
 
+#include "args.h"
+
 namespace palladion::daemon::cli {
 
 struct PictureOptions {
@@ -33,7 +35,7 @@ struct PictureOptions {
   std::string output_transform;  // --output-transform; empty: sRGB
   std::string moving_places;  // --moving-places; empty: the preset's
   std::string edges;  // --edges; empty: by samples (jobs.fbs)
-  std::string light;  // --light: "full", as when empty, "quick" or "keys"
+  args::Light light;
   std::uint32_t bits = 0;  // of the video's samples: 8, 10 (drawn so, by the frame loop alone), or 0 for the daemon's choice
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's

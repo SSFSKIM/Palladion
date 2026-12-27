@@ -28,6 +28,7 @@ struct Drawing {
   bool rays = true;        // where the device has them
   bool two_views = false;  // a frame of several steps is blurred from two views of it
   std::shared_ptr<const ir::Blobs> blobs = nullptr;  // of the points that are data over time
+  std::uint32_t sums = 0;  // not 0: with all the light, as so many sums have it (render/traced/traced.h)
 };
 
 /// The scene's first frames, or into `refused` why there are none.
@@ -38,7 +39,7 @@ inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::
   if (ask.blobs) brought.blobs = ask.blobs;
   const auto workers = std::make_shared<SceneWorkers>(scene, brought);
   Parts parts;
-  parts.rays = ask.rays && device.facts().rays.enabled, parts.two_views = ask.two_views;
+  parts.rays = ask.rays && device.facts().rays.enabled, parts.two_views = ask.two_views, parts.traced = ask.sums != 0;
   parts.overlay = ask.overlay, parts.layers = ask.layers;
   auto registry = make_registry(device.deviceClass(), parts);
   if (workers->brought.shaders) registry = add_shaders(*registry, workers->brought.shaders);
@@ -61,7 +62,9 @@ inline void draw_frames(gpu::Device& device, const std::shared_ptr<const scene::
   job.registry = registry, job.preset = preset;
   job.pipelines = begin_pipelines(*registry, *preset, device);
   job.renderEpoch = render_epoch({}, *registry, device);
-  const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, ask.two_views});
+  graph::TodayRoots roots{{graph::OutputKind::Rgba8}, false, false, ask.two_views};
+  roots.sums = ask.sums;
+  const auto source = std::make_shared<PackageSource>(workers, frames, registry, preset, engine.residents(), roots);
   job.spec.id = 1;
   job.spec.streams.push_back({source->positions(), 0});
   job.source = source;

@@ -41,7 +41,7 @@ struct Parts {
   bool mirrors = true;
   // And those that one with TodayRoots::cards asks for (with "coverage2d").
   bool cards = true;
-  // And with rays, those that one with TodayRoots::samples asks for: all of the light, followed to its end.
+  // And with rays, those that one with TodayRoots::sums asks for: all of the light, followed to its end.
   bool traced = false;
   // And with rays, those by which a frame's light is read from key instants of its scene (render/kept, Vulkan alone): a source of
   // a registry that has them does so by itself.
@@ -100,7 +100,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistryS
 // The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
-// The registry with the nodes that a source with TodayRoots::samples asks for (Parts::traced). Of one without rays: null.
+// The registry with the nodes that a source with TodayRoots::sums asks for (Parts::traced). Of one without rays: null.
 std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot&);
 // The registry with the nodes of Parts::light_keys. Of one without rays: null.
 std::shared_ptr<const graph::RegistrySnapshot> add_light_keys(const graph::RegistrySnapshot&);

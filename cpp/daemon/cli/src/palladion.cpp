@@ -31,17 +31,19 @@
 // degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp. --moving-places says
 // where the edges of what moves in 3D are developed place by place (preset.fbs, MovingPlaces).
 //
-// LIGHT is [--light quick|full|keys] or [--light all [--light-samples N]]. quick leaves out what polished surfaces mirror of the
-// things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place, as on a Mac. It is for
-// looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said. keys finds what arrives of the
-// lamps and of the light from all round at a few instants of the scene, with many rays, and in the frames between asks again only where it
-// changed: for videos, on Linux with a GPU that traces rays (render/kept/kept.h).
+// LIGHT is [--light quick|full|keys] or [--light all [--light-grain CODES] [--light-samples N]]. quick leaves out what polished
+// surfaces mirror of the things beside them: metal and gloss then show the sky, the lamps and the light's mean at their place, as on a Mac.
+// It is for looks while working; its frames and chunks are never full's. full is what is drawn where nothing is said. keys finds what arrives
+// of the lamps and of the light from all round at a few instants of the scene, with many rays, and in the frames between asks again only
+// where it changed: for videos, on Linux with a GPU that traces rays (render/kept/kept.h).
 //
-// --light all draws 3D with all of its light: every way that light takes from surface to surface is
-// followed to its end, by N samples a pixel, 1024 where nothing is said. A picture takes seconds to minutes and has a grain that
-// goes as N grows; four times as many leave half of it. Fill lights, which stand for that light, are left out. A frame that
-// shows what isn't followed yet is refused by name (ALL_LIGHT_UNSUPPORTED). For render, frame, sheet and storyboard, by the frame loop on
-// Linux with a GPU that traces rays.
+// --light all draws 3D with all of its light: every way that light takes
+// from surface to surface is followed to its end, by samples that go where the picture still has grain, until no place of it but one in a
+// thousand is off by more than CODES of 255: 2 where nothing is said, which an eye doesn't find in a still. A picture takes seconds to
+// minutes; half the grain takes four times as long. With --light-samples it ends after N samples a pixel in the mean, however much
+// grain is left, or with both at whichever comes first. Fill lights, which stand for that light, are left out. A frame that
+// shows what isn't followed yet is refused by name (ALL_LIGHT_UNSUPPORTED). For render, frame, sheet,
+// storyboard, master and chunks, by the frame loop on Linux with a GPU that traces rays; a video takes as long as its pictures.
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
 // Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
@@ -185,8 +187,9 @@ const char* kUsageText =
     "LIGHT: [--light quick|full|keys] quick: metal and gloss mirror none of the things beside them, for looks while working (default: full)\n"
     "       keys: light and shadow are found at a few instants of the scene and between them only where they change: faster videos, on Linux with\n"
     "       a GPU that traces rays; what passes by a lamp within a few frames may leave no shadow there\n"
-    "       [--light all [--light-samples N]] 3D with every way of its light followed to its end, by N samples a pixel (1024): seconds\n"
-    "       to minutes a picture, on Linux with a GPU that traces rays; not for encode, master, chunks and pick\n";
+    "       [--light all [--light-grain CODES] [--light-samples N]] 3D with every way of its light followed to its end, until no\n"
+    "       place is off by more than CODES of 255 (2) or a pixel has N samples: seconds to minutes a picture, on Linux with a GPU that\n"
+    "       traces rays; not for encode, lint and pick\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -204,9 +207,8 @@ struct Args {
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // 0: not given
   std::string moving_places;  // empty: the preset's
   std::string edges;          // empty: by samples (jobs.fbs)
-  std::string light;  // "full", as when empty, "quick" or "keys"
+  cli::args::Light light;
   bool all_light = false;
-  std::uint32_t light_samples = 0;  // 0: not given
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
   double every = 0;  // storyboard; 0: the frames the scene settles into
@@ -307,8 +309,14 @@ Args parse(int argc, char** argv) {
     } else if (s == "--light") {
       const std::string v = value();
       if (v != "all" && v != "quick" && v != "full" && v != "keys") throw Usage("--light takes all, quick, full or keys, got " + v);
-      a.all_light = v == "all", a.light = a.all_light ? "" : v;
-    } else if (s == "--light-samples") a.light_samples = up_to(1 << 20, value(), s);
+      a.all_light = v == "all", a.light.name = a.all_light ? "" : v;
+    } else if (s == "--light-samples") a.light.samples = up_to(1 << 16, value(), s);
+    else if (s == "--light-grain") {
+      const std::string v = value();
+      char* end = nullptr;
+      a.light.grain = std::strtof(v.c_str(), &end);
+      if (*end || !(a.light.grain >= .1f && a.light.grain <= 255)) throw Usage("--light-grain takes .1 to 255 codes, got " + v);
+    }
     else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frame") {
@@ -372,9 +380,10 @@ Args parse(int argc, char** argv) {
     throw Usage("unknown command " + a.command);
   }
   if (a.every > 0 && a.command != "storyboard") throw Usage("--every is for palladion storyboard");
-  if (a.light_samples && !a.all_light) throw Usage("--light-samples is for --light all");
-  if (const std::string& c = a.command; a.all_light && c != "render" && c != "sheet" && c != "frame" && c != "keys" && c != "storyboard")
-    throw Usage("--light all is for pictures: palladion render, sheet, frame, keys and storyboard");
+  if (a.light.all() && !a.all_light) throw Usage("--light-grain and --light-samples are for --light all");
+  if (a.all_light && !a.light.all()) a.light.grain = 2;
+  if (const std::string& c = a.command; a.all_light && c != "render" && c != "sheet" && c != "frame" && c != "keys" && c != "storyboard" && c != "master" && c != "chunks")
+    throw Usage("--light all is for pictures and videos: palladion render, sheet, frame, keys, storyboard, master and chunks");
   if (a.bits && a.command != "master" && a.command != "chunks") throw Usage("--bits is for palladion master and chunks");
   if (!a.output_transform.empty() && a.command != "master" && a.command != "chunks")
     throw Usage("--output-transform is for palladion master and chunks: every other picture is sRGB");
@@ -444,8 +453,8 @@ std::string write_json(const cli::json::Value& v) {
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height, palladion::daemon::ipc::overlay_from_env().c_str(),
-                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str(),
-                                       a.all_light ? a.light_samples ? a.light_samples : 1024 : 0, a.light.c_str());
+                                       a.shutter_angle, a.shutter_steps, a.look.c_str(), nullptr, a.moving_places.c_str(), a.edges.c_str(), a.light.samples, a.light.name.c_str(),
+                                       a.light.grain);
 }
 
 fs::path project_of(const fs::path& p) {
@@ -466,6 +475,7 @@ int render(cli::Client& c, const Args& a) {
   const cli::Reply reply = c.call("render", bytes(b));
   const auto* r = reply_as<W::RenderReply>(reply);
   const bool ok = print_outcome(r->outcome());
+  if (ok && r->light_samples() > 0) std::printf("all the light: off by at most %.2f of 255 codes, with up to %.0f samples a pixel\n", r->light_grain(), r->light_samples());
   if (ok)
     std::printf("rendered %llu of %llu frames (%llu reused, %llu cached) at %ux%u on %s into %s; typeset calls %llu, "
                 "backend errors %u\n",
@@ -619,11 +629,13 @@ int frame(cli::Client& c, const Args& a) {
     const std::optional<cli::json::Value> v = cli::json::parse(a.descriptor, error);
     asked = v ? write_json(*v) : "null";
   }
+  char light[96] = "";
+  if (r->light_samples() > 0) std::snprintf(light, sizeof light, ", \"light_grain\": %.3f, \"light_samples\": %.0f", r->light_grain(), r->light_samples());
   std::printf("{\"frame\": %s, \"index\": %lld, \"png\": %s, \"frame_key\": %s, \"render_key\": %s, "
-              "\"render_epoch\": %s, \"preset_key\": %s, \"source\": %s, \"tier1\": %s, \"renderer\": %s}\n",
+              "\"render_epoch\": %s, \"preset_key\": %s, \"source\": %s, \"tier1\": %s, \"renderer\": %s%s}\n",
               asked.c_str(), (long long)r->frame(), str(r->out()).c_str(), str(r->frame_key()).c_str(),
               str(r->render_key()).c_str(), str(r->render_epoch()).c_str(), str(r->preset_key()).c_str(),
-              str(r->source()).c_str(), r->tier1() ? "true" : "false", str(r->renderer()).c_str());
+              str(r->source()).c_str(), r->tier1() ? "true" : "false", str(r->renderer()).c_str(), light);
   return r->backend_errors() == 0 ? kOk : kError;
 }
 

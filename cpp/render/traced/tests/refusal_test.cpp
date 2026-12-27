@@ -135,7 +135,13 @@ TEST(AllLight, SaysOfEveryPartOfAThing) {
   for (int k = 0; k <= int(schema::SurfaceMapKind::Specular); ++k)
     drawn("an image", [&](Frame& f) { f.draw.maps.emplace_back().kind = schema::SurfaceMapKind(k); });
   refused("a coat, a sheen or a gloss", [](Frame& f) { f.draw.layers = std::make_shared<const scene::SurfaceLayers>(); });  // of which the later images are
-  refused("a surface with a shader of the package", [](Frame& f) { f.draw.shader = std::make_shared<const scene::ShaderCall>(); });
+  const auto wears = [](Frame& f, schema::ShaderPoint point) {
+    auto call = std::make_shared<scene::ShaderCall>();
+    call->point = point, f.draw.shader = std::move(call);
+  };
+  drawn("a surface with a shader of the package", [&](Frame& f) { wears(f, schema::ShaderPoint::SurfaceMaterial); });
+  drawn("a cut face with a matter of the package", [&](Frame& f) { wears(f, schema::ShaderPoint::Matter); });
+  refused("a surface that a shader paints", [&](Frame& f) { wears(f, schema::ShaderPoint::PaintedSurface); });
 
   const auto formula = [](Frame& f, std::vector<float> leaves) { f.draw.kind = Draw3::Kind::Kernel, f.draw.kernel = {named(9), {1, 2, 3}, 1, std::move(leaves), 5, 4, {0, 1, 0, 1}, 0, {}}; };
   drawn("a formula's surface", [&](Frame& f) { formula(f, {1}); });
@@ -155,11 +161,14 @@ TEST(AllLight, SaysOfEveryPartOfACopy) {
   auto& [places, child, below, looks, own, params] = none;
   (void)places, (void)child, (void)below, (void)looks, (void)params;  // the last with a shader alone
   static_assert(std::tuple_size_v<std::remove_reference_t<decltype(own)>> == 5, "a copy has more of its own than its colour, metalness, roughness, glow and opacity: met.slang's OwnLook, or refusal()");
-  for (U k = 0; k < 4; ++k) {
-    const auto d = made([&](Frame& f) { const auto c = copied(); c->own[k] = 0, f.draw.copied = c; });
+  for (U k = 0; k < 5; ++k) {
+    const auto d = made([&](Frame& f) { const auto c = copied(); c->own[k] = 0, f.draw.copied = c, f.draw.translucent = k == 4; });
     EXPECT_EQ(refusal(*d), "") << k;
   }
-  refused("copies that have an opacity of their own", [](Frame& f) { const auto c = copied(); c->own[4] = 0, f.draw.copied = c, f.draw.translucent = true; });
+  refused("copies that give their shader numbers of their own", [](Frame& f) {
+    const auto c = copied();
+    c->own[0] = 0, f.draw.copied = c, f.draw.shader = std::make_shared<const scene::ShaderCall>();
+  });
 }
 
 }  // namespace

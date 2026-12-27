@@ -70,6 +70,7 @@ std::string at(const ChunkAsk& a, const ChunkPackage& p) {
 }
 
 void require_drawable(const ChunkAsk& a, bool by_loop) {
+  if (all_light(a.settings) && (a.mixed || a.passages)) throw JobError("ALL_LIGHT_UNSUPPORTED: all the light isn't followed yet in a film with passages between its shots");
   for (const ChunkPackage& p : a.packages) {
     try {
       detail::require_drawable(a.settings, p.facts.frame_size, by_loop, by_loop);
@@ -124,9 +125,9 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const std::string overlay = overlay_name(a.settings);
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
   // What only the loop draws goes to it whether or not a frame cache is asked for, and of a film's shots those that hold it.
-  const bool needed = by.empty() && std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
+  const bool needed = by.empty() && (all_light(a.settings) || std::ranges::any_of(a.packages, [&](const ChunkPackage& p) {
     return !the_loops_alone(p.facts, [&] { return loop_traces_rays(); }).empty();
-  });
+  }));
   const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
   const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
                       std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
@@ -137,7 +138,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   if (by_loop) {
     require_drawable(a, true);
     out.by = kLoop, out.bits = a.bits;
-    out.may_refuse = by.empty() && !loop_alone && !deep && !its_overlay;  // samples of 10 bits asked for are the loop's too
+    out.may_refuse = by.empty() && !loop_alone && !deep && !its_overlay && !all_light(a.settings);  // samples of 10 bits asked for are the loop's too
     try {
       out.path = loop_chunks(a);
       loop_makes_videos(true);
@@ -264,7 +265,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   std::vector<std::int64_t> beats = mixing ? std::vector<std::int64_t>() : facts.beats;
   for (std::int64_t& b : beats) b -= first;
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
-  for (const media::ChunkRange& c : media::chunkRanges(keys, beats, media::CutRule::at(format.rate)))
+  for (const media::ChunkRange& c : media::chunkRanges(keys, beats, media::CutRule::at(format.rate, bool(all_light(r.settings())))))
     specs.push_back(W::CreateChunkSpecDirect(
         fbb, first + c.first, c.count,
         media::chunkKey(maker.stream, maker.preset_key, keys.subspan(std::size_t(c.first), std::size_t(c.count))).hex().c_str()));
@@ -443,7 +444,7 @@ JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
   ChunkPath& path = *drawn.path;
   const ChunkMaker& maker = path.maker();
   const std::string epoch = maker.render_epoch.hex();
-  const media::CutRule rule = media::CutRule::at(maker.format.rate);
+  const media::CutRule rule = media::CutRule::at(maker.format.rate, bool(all_light(r.settings())));
   const auto name = [&](std::span<const ir::Hash> keys) { return media::chunkKey(maker.stream, maker.preset_key, keys).hex(); };
 
   const fs::path out = resolve(q, r.out(), "output directory") / epoch.substr(0, 16);

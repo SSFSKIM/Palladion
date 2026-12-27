@@ -67,11 +67,16 @@ def test_how_edges_are_drawn_is_in_the_request():
 
 
 def test_the_light_asked_for_is_in_the_request():
-    for flags, light in (([], ""), (["--light", "full"], "full"), (["--light", "quick"], "quick"), (["--light", "keys"], "keys")):
+    for flags, light, grain in (([], "", 0), (["--light", "full"], "full", 0), (["--light", "quick"], "quick", 0), (["--light", "keys"], "keys", 0), (["--light", "all"], "", 2),
+                                (["--light", "all:4"], "", 4)):
         b = flatbuffers.Builder(64)
         run = runner.Runner(Path(), "", Path(), light=runner.main_flags(flags).light or "")
         b.Finish(run._settings(b, "preview", (64, 36)))
-        assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).Light().decode() == light
+        made = runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0)
+        assert (made.Light().decode(), made.LightGrain()) == (light, grain)
+    for wrong in ("all:0", "all:x", "some"):
+        with pytest.raises((SystemExit, runner.FlagError)):
+            runner.main_flags(["--light", wrong])
 
 
 def test_the_looks_are_the_engines():

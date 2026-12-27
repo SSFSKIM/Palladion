@@ -352,12 +352,12 @@ class ClipOf {
 // A validated N1 description and its preset. Resources are read only for card paths.
 // Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,
 // or a view exceeding the shader's limits. `list`: what DrawList::of gives for the frame, by who has it.
-// `pictured`: whether a card is read as a picture (card_pictures.h); it then has no glyph, and one entity.
+// `pictured`: whether a card is read as a picture (card_pictures.h); where it is at every step it has no glyph, and one entity.
 struct CardRead {
   bool pictured = false;  // and not drawn from its paths
   double nearer = 1;      // times its depth
 };
-using Pictured = std::function<CardRead(std::uint32_t card)>;
+using Pictured = std::function<CardRead(std::uint32_t card, std::uint32_t step)>;
 // Whether a card's drawing has anything that its paths don't: a gradient, an image or another paint, a soft edge, a blend
 // mode, or a group that shows as one.
 bool only_as_picture(std::span<const scene::Draw2>, std::span<const scene::DrawGroup>);

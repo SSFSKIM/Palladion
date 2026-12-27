@@ -114,7 +114,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     view3d::register_lit_kind(r), view3d::register_lit(r, view3d::ViewStorage::Stored, view3d::TileResolve::PerFrame, cards);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
     // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
-    if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r), sky::register_gather(r);
+    if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r), sky::register_gather(r), traced::register_arrived(r);
     if (parts.rays && parts.traced) traced::register_traced(r);
     if (parts.rays && parts.light_keys && cls == gpu::DeviceClass::VulkanCore) kept::register_kept(r);
   }
@@ -156,6 +156,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   package::add_shaders(r, shaders);
   materials::add_space(r, shaders);
   materials::add_materials(r, shaders, reads_cards(base));
+  traced::add_materials(r, shaders);
   if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r), sky::add_gather_materials(r);
   return r.freeze();
 }

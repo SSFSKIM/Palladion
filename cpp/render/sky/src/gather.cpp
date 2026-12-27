@@ -29,7 +29,7 @@ using enum sends::Param;
 using enum sends::Port;
 namespace id_step = view3d::id_step;
 
-constexpr U Places = sends::kOwnPorts;  // of kArrivedSeen
+constexpr U Places = sends::kOwnPorts;  // of kArrivedSeen and kArrivedJoined
 enum Slot : U { StepRecord, Records, Addresses, Values, Table, Meshes, Found, Own, Report };
 constexpr U kBands = 4;  // gather.slang's
 constexpr A kOwnBytes = 16;
@@ -41,6 +41,7 @@ static_assert(sizeof(Push) == shaders::push::gather::g::size && sizeof(Push) <= 
 
 U cells(U pixels, U cell) { return (pixels + cell - 1) / cell; }
 bool by_pixel(const Node& n) { return n.kind->id == kArrivedSeen; }
+bool joins_others(const Node& n) { return n.kind->id == kArrivedJoined; }
 
 A rest_room(const SizeContext& c) {
   const A pixels = A(c.width) * c.height;
@@ -70,6 +71,12 @@ Fragment plan(const NodeShape& n, bool joins) {
     f.passes.push_back({"arrived.report", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Own), Read, copy}, {SlotRef::own(Report), Write, copy}}, {}, {}});
     f.judged = {{"light that arrives", {Report}}};
     f.capacities = {"rest"};
+    return f;
+  }
+  if (n.kind == kArrivedJoined) {
+    PassTemplate p = pass("arrived.join");
+    p.uses.push_back({SlotRef::input(Places), Read, cs}), p.uses.push_back({SlotRef::output(), Write, cs});
+    f.passes.push_back(std::move(p));
     return f;
   }
   constexpr const char* kNames[kBands] = {"arrived.gather", "arrived.gather2", "arrived.gather3", "arrived.gather4"};
@@ -116,7 +123,7 @@ void put(const CpuContext& c, U rays) {
 
 void record(RecordContext& c, bool joins) {
   const Node& n = *c.nodes[0];
-  const bool glass = n.params[kThrough].hash != ir::Hash{}, seen = by_pixel(n);
+  const bool glass = n.params[kThrough].hash != ir::Hash{}, seen = by_pixel(n), others = joins_others(n);
   const auto pipelines = view3d::images_step::of_frame(c, !sends::view_of(c.frame).view3d.images.empty());
   const U pass = U(c.template_index);
   if (pass == 0) return id_step::record_addresses(c, pipelines[0]);
@@ -129,8 +136,8 @@ void record(RecordContext& c, bool joins) {
   if (!e) return;
   const sends::Reads of{c, *e};
   const TableRow row = sends::put_table(of, sends::table(of));
-  const bool join = !seen && pass == 1 + kBands;
-  const A found = of.address(seen ? SlotRef::input(Places) : joins ? SlotRef::own(Found) : SlotRef::output());
+  const bool join = others || (!seen && pass == 1 + kBands);
+  const A found = of.address(seen || others ? SlotRef::input(Places) : joins ? SlotRef::own(Found) : SlotRef::output());
   const Push p{of.address(SlotRef::own(Values)), of.address(SlotRef::own(Addresses)), seen ? of.address(SlotRef::own(Own)) : 0, found, seen || join ? of.address(SlotRef::output()) : 0, row.address, 0, 0, 0, seen || join ? 0 : pass - 1};
   gpu::Pipeline* pipeline = pipelines[1 + (glass ? 3 : 0) + (seen ? 2 : join ? 1 : 0)];
   const U cell = seen ? 1 : gather_cell(c.height), across = cells(cells(c.width, cell), 8), down = cells(cells(c.height, cell), 8);
@@ -157,9 +164,9 @@ void add_members(Registry& r, bool worn) {
     i.group = group, i.id = worn ? group + ".materials" : group;
     i.classes = {gpu::DeviceClass::VulkanCore};
     i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-    const bool seen = std::string_view(kind) == kArrivedSeen;
+    const bool seen = std::string_view(kind) == kArrivedSeen, others = std::string_view(kind) == kArrivedJoined;
     i.forms = {seen ? view3d::kArrivedSeenForm : view3d::kArrivedForm, "", sends::forms()};
-    if (seen) i.forms.inputs.push_back({view3d::kArrivedForm});
+    if (seen || others) i.forms.inputs.push_back({view3d::kArrivedForm});
     auto& x = i.exec;
     x.modules = worn ? decltype(x.modules){addresses.module, shaders::gather_materials(), shaders::gather_materials_glass()} : decltype(x.modules){addresses.module, shaders::gather(), shaders::gather_glass()};
     x.fits = [worn](const FitContext& c) { return c.within(worn ? "surfaces without a package's shader" : "surfaces that wear a package's shader", c.nodes[0]->inputs[Materials].empty() == worn, 0); };
@@ -178,7 +185,7 @@ void add_members(Registry& r, bool worn) {
     require(r.add_implementation(std::move(i), &error));
   };
   for (const GatherQuality& q : kGatherQualities) add(kGather, gather_group(q), q.first, q.joins);
-  add(kArrivedSeen, "cells", 0, false);
+  add(kArrivedSeen, "cells", 0, false), add(kArrivedJoined, "cells", 0, false);
 }
 
 }  // namespace
@@ -186,12 +193,19 @@ void add_members(Registry& r, bool worn) {
 std::string gather_group(const GatherQuality& q) { return std::to_string(q.first) + (q.joins ? "" : ".alone"); }
 std::uint32_t gather_cell(std::uint32_t height) { return height > 1620 ? 8 : 4; }
 
-std::optional<NodeRef> Lit::arrived(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters) {
-  if (!all_at_ || !gathers_) return std::nullopt;
+std::optional<NodeRef> Lit::arrived(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, const std::vector<Input>& materials, U step, U light, bool whole, std::span<const std::array<std::optional<NodeRef>, 2>> casters, const std::optional<NodeRef>& found) {
+  if (!all_at_ || (!gathers_ && !found)) return std::nullopt;
   gathered_ = true;
   auto [params, inputs] = sends::made(b, *d_, formulas, surfaces, all_at_, materials, step, light, whole, casters);
   inputs[Shares] = shares, inputs[Round] = {Input::of(around)};
-  const NodeRef places = b.add(kGather, params, inputs);
+  NodeRef places;
+  if (found) {
+    auto with = inputs;
+    with.push_back({Input::of(*found)});
+    places = b.add(kArrivedJoined, params, std::move(with));
+  } else {
+    places = b.add(kGather, params, inputs);
+  }
   inputs.push_back({Input::of(places)});
   return b.add(kArrivedSeen, std::move(params), std::move(inputs));
 }
@@ -208,10 +222,12 @@ void register_gather(Registry& r) {
   places.name = "places";
   k.id = kArrivedSeen, k.inputs.push_back(places);
   require(r.add_kind(k, &error));
+  k.id = kArrivedJoined;
+  require(r.add_kind(k, &error));
   add_members(r, false);
   if (const char* of = std::getenv("PLD_ARRIVED")) require(r.prefer(kGather, gpu::DeviceClass::VulkanCore, {of}, &error));  // STUDY
   else require(r.leave_out(kGather, gpu::DeviceClass::VulkanCore, &error));
-  require(r.prefer(kArrivedSeen, gpu::DeviceClass::VulkanCore, {"cells"}, &error));
+  for (const char* kind : {kArrivedSeen, kArrivedJoined}) require(r.prefer(kind, gpu::DeviceClass::VulkanCore, {"cells"}, &error));
 }
 void add_gather_materials(Registry& r) {
   if (r.kind(kGather) && r.kind(view3d::kMaterials)) add_members(r, true);

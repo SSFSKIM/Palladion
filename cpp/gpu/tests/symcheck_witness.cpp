@@ -72,9 +72,31 @@ void queueMemory(Harness& h) {
     h.completeAll();
 }
 
+// Slots of one graph in the same bytes, one after another (gpu.h, "Slots that share memory"): the second is written at a stage
+// that waits for nothing the first was read at. A barrier stands between them, so they share.
+void sharedMemory(Harness& h) {
+    Builder b;
+    const uint32_t s = b.scratch(1024), other = b.scratch(), t = b.scratch(1024);
+    b.compute({{s, W, kStageCompute}, {other, W, kStageCompute}});
+    b.render({{s, R, kStageFragment}});
+    b.compute({{other, R, kStageCompute}});
+    b.compute({{other, RW, kStageCompute}});
+    b.fill(t);
+    b.compute({{t, R, kStageCompute}});
+    auto f = h.admit();
+    auto r = h.record(f, b.build());
+    h.submit({{r, 0}});
+    h.completeAll();
+}
+
 }  // namespace
 
 std::string run(Mutation m) {
+    if (m == Mutation::SharedMemory) {
+        Config v = kVulkan, a = kMetal;
+        v.share = a.share = true;
+        return judge(v, m, sharedMemory) + judge(a, m, sharedMemory);
+    }
     if (m == Mutation::QueueMemory) {
         Config v = kVulkan, a = kMetal;
         v.queue = a.queue = true;

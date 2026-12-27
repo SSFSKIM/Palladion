@@ -195,7 +195,7 @@ std::string surface_point(const std::string& words) {
 std::string found_point(const std::string& reads) {
   return "    const uint pldRun = g.x + 64u * g.y;\n"
          "    if (pldRun >= pldPush.slab[0].w) return;\n"
-         "    const MaterialRun run = pldPush.runs[pldRun];\n"
+         "    const MaterialRun run = runOf(pldPush.view, pldPush.runs, pldRun);\n"
          "    if (i >= pointsIn(pldPush.view, run)) return;\n"
          "    const FoundPoint pldFound = foundPoint(pldPush.shaded, pldPush.view, pldPush.points, pldPush.draws, run, i, " + reads + ", pldPush.surfaces, pldPush.k, pldPush.s, pldPush.more, pldPush.moved);\n"
          "    const MaterialLook look = pldPush.looks[pldFound.look];\n"
@@ -236,7 +236,7 @@ std::string shipped_surface(const Kernel& k, const std::string& values, const st
          "    " + k.type_name + ".Params p;\n" + fill +
          "    const float pldExposure = pldPush.view[0].exposure;\n"
          "    const MaterialPoint at = " + (painted ? "readMaterialPoint(pldFrom, " + reads + ", pldPush.view, look);\n" + painted_answers(k) :
-                                                      "completed(pldFound.at, pldPush.view[0], look);\n    const uint4 record = " + k.type_name + "::eval(p, at).shiningBy(pldFound.light).packed(pldExposure);\n") +
+                                                      "completed(pldFound.at, pldPush.view[0], look, pldFound.by);\n    const uint4 record = " + k.type_name + "::eval(p, at).shiningBy(pldFound.light).packed(pldExposure);\n") +
          kStoresRecord + "}\n";
 }
 
@@ -498,7 +498,7 @@ std::string matter_face(const Kernel& k, const std::vector<std::unique_ptr<wire:
          // Copies have looks of their own past the draws', and nothing cuts them.
          (deep ? "    MaterialView* pldView = pldPush.view;\n    const bool pldAsks = pldView->deeps != 0u && pldFound.look < pldView->copies;\n"
                  "    const float pldDepth = pldAsks ? ((SkinOf*)((uint*)pldView + pldView->deeps) + pldFound.look)->depth(pldFound.at.own) : 0.0;\n" : "") +
-         "    const InsidePoint at = insidePoint(completed(pldFound.at, pldPush.view[0], look), " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ", " + (deep ? "pldDepth" : "0.0") + ");\n"
+         "    const InsidePoint at = insidePoint(completed(pldFound.at, pldPush.view[0], look, pldFound.by), " + of(kRestField, "float3x4(0.0)") + ", " + of("at.seconds", "0.0") + ", " + (deep ? "pldDepth" : "0.0") + ");\n"
          "    const Matter said = " + k.type_name + "::at(p, at, " + std::to_string(k.seed) + "u);\n"
          "    const uint4 record = faceOf(said, look, " + of("inside.way", "0.0") + ", look.lit() ? pldFound.light : " + of("inside.light", "0.0") + ").packed(pldPush.view[0].exposure);\n" + kStoresRecord + "}\n";
 }

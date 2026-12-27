@@ -230,9 +230,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (!roots.copies) throw std::invalid_argument("copies of things in 3D: who made this frame's graph draws none");
     surfaces.push_back(Input::of(roots.copies(b)));
   }
-  std::vector<Input> cards;
-  for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
-  for (const Params& p : drawn) cards.push_back(Input::of(b.add("engine.cards2d", p)));
+  const auto read_cards = [&](std::span<const Params> kept, std::span<const Params> made) {
+    std::vector<Input> out;
+    for (const Params& p : kept) out.push_back(Input::of(b.add("engine.layer2d", p)));
+    for (const Params& p : made) out.push_back(Input::of(b.add("engine.cards2d", p)));
+    return out;
+  };
+  auto cards = read_cards(pictures, drawn);
   const bool pair = has3d && !roots.traced && views_of(d, roots) == Views::Two;
   const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
   const auto made = [&](const scene::ShaderCall& c) { return made_textures(b, c); };
@@ -247,13 +251,17 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   };
   // What the package's shaders make of the surfaces that wear one, of a view and its surfaces: for the last port of what lights it.
   const auto worn = scene::material_calls(s3);
+  const auto worn_textures = [&] {
+    std::vector<Input> out;
+    for (const auto& c : worn)
+      for (Input& i : made(*c)) out.push_back(std::move(i));
+    return out;
+  };
   // Painted surfaces are told what light arrives; a wide view then says whose step's light that is.
   const bool painted = std::ranges::any_of(worn, [](const auto& c) { return c->point == schema::ShaderPoint::PaintedSurface; });
   const auto say = [](Params& what, const TodayRoots::Placed& p) { what.push_back(Value::u32(p.how)), what.push_back(Value::u32(p.opaque)), what.push_back(Value::u32(p.sheer)); };
   const auto materials = [&](bool wide, Params what, NodeRef seen, const std::vector<Input>& shares, const std::vector<Input>& around, std::uint32_t light, bool whole) {
-    std::vector<Input> textures;
-    for (const auto& c : worn)
-      for (Input& i : made(*c)) textures.push_back(std::move(i));
+    std::vector<Input> textures = worn_textures();
     std::vector<std::vector<Input>> of{surfaces, {Input::of(seen)}};
     if (painted) {
       of.push_back(shares), of.push_back(around), of.resize(8);
@@ -355,10 +363,14 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
   };
   const Value look = look_param(view.look, has3d && d.finish ? d.finish->exposure : 1);
-  if (has3d && roots.traced) v3[0] = roots.traced(b, surfaces);
+  if (has3d && roots.traced) v3[0] = roots.traced(b, surfaces, worn_textures());
   else if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what = view_params(k);
+      if (!roots.card_steps.empty()) {
+        const auto& step = roots.card_steps.at(k);
+        cards = read_cards(step.kept, step.drawn);
+      }
       std::string kind = !roots.lit ? "engine.view3d" : worn.empty() ? "engine.lit3d" : "engine.lit3d.materials";
       const bool clean = roots.edges && !roots.ids_alone && steps3 == 1 && registry.kind(kind + ".clean");
       if (clean) kind += ".clean";

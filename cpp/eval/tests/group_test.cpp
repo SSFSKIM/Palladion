@@ -309,6 +309,26 @@ TEST(Groups, WhatCannotBeIsRefusedByName) {
          const auto g = s.group(0, S::Embedding::PlanarInWorld);
          part(s, square(s, g), S::Part::Clip), square(s, s.group(g, S::Embedding::PlanarInWorld));
        }},
+      {"a card with a mask on the screen", "GROUP_UNSUPPORTED", "is drawn on the screen and not on its card",
+       [](Package& s) {
+         const auto g = s.group(0, S::Embedding::PlanarInWorld), mask = part(s, s.group(g), S::Part::Mask);
+         square(s, g), square(s, mask), node(s, mask).embedding = S::Embedding::Screen;
+       }},
+      {"a card with a clip on the screen", "GROUP_UNSUPPORTED", "is drawn on the screen and not on its card",
+       [](Package& s) {
+         const auto g = s.group(s.group(0, S::Embedding::PlanarInWorld));
+         square(s, g), node(s, part(s, square(s, g), S::Part::Clip)).embedding = S::Embedding::Screen;
+       }},
+      {"a clip on a card over what goes to the screen", "GROUP_UNSUPPORTED", "is drawn on the screen and not on its card",
+       [](Package& s) {
+         const auto g = s.group(0, S::Embedding::PlanarInWorld);
+         part(s, square(s, g), S::Part::Clip), square(s, s.group(s.group(g), S::Embedding::Screen));
+       }},
+      {"a blend on a card over what goes to the screen", "BLEND_UNSUPPORTED", "is drawn on the screen and not on its card",
+       [](Package& s) {
+         const auto g = s.group(s.group(0, S::Embedding::PlanarInWorld));
+         node(s, g).blend = S::BlendMode::Multiply, square(s, g), square(s, s.group(g, S::Embedding::Screen));
+       }},
       {"a fade over 3D", "GROUP_UNSUPPORTED", "holds 3D content",
        [](Package& s) { const auto g = s.group(); s.base(g, P::LayerOpacity, constant({0.5})); s.mesh(g); }},
       {"a blend over 3D", "BLEND_UNSUPPORTED", "holds 3D content",
@@ -335,6 +355,17 @@ TEST(Groups, WhatCannotBeIsRefusedByName) {
   square(s, g);
   node(s, square(s, g)).blend = S::BlendMode::Multiply;
   EXPECT_EQ(groups(snapshots(s)[0]), "0-2 isolate");
+  // On a card a group that is none itself may hold what goes to the screen, and one that acts a source shown there.
+  Package t;
+  t.base(t.camera(), P::Translation, constant({0, -5, 0}));
+  const auto card = t.group(0, S::Embedding::PlanarInWorld), cut = t.group(card);
+  part(t, square(t, cut), S::Part::Clip), square(t, cut), square(t, t.group(card, S::Embedding::Screen));
+  square(t, part(t, t.group(cut, S::Embedding::Screen), S::Part::Source));
+  const auto f = snapshots(t);
+  const auto* cards = root(f[0]).tier1()->cards();
+  ASSERT_TRUE(cards && cards->size() == 1 && cards->Get(0)->groups());
+  EXPECT_EQ(cards->Get(0)->draws()->size(), 2u);
+  EXPECT_EQ(cards->Get(0)->groups()->size(), 1u);
 }
 
 }  // namespace

@@ -543,7 +543,7 @@ bool sooner_by_present([[maybe_unused]] const schema::ScenePackage& package) {
 static bool views_show_3d(const ir::Container& package) {
   const auto solid = [](const schema::ScenePackage& p) {
     return p.composition() && p.composition()->nodes() && std::ranges::any_of(*p.composition()->nodes(), [](const schema::Node* n) {
-      return n->kind_as_Surface() || n->kind_as_Density() || n->embedding() == schema::Embedding::PlanarInWorld || (n->kind_as_Light() && n->kind_as_Light()->picture());
+      return n->kind_as_Surface() || n->kind_as_Density() || n->kind_as_Lines() || n->embedding() == schema::Embedding::PlanarInWorld || (n->kind_as_Light() && n->kind_as_Light()->picture());
     });
   };
   const schema::Composition* comp = package.package()->composition();

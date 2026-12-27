@@ -64,6 +64,23 @@ struct Told : ISurfaceMaterial {
         return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(20.0);
     }
 };
+// Bright wherever something of a point is wrong that holds from wherever it is seen: with all the light it is asked about from other things too.
+struct Anywhere : ISurfaceMaterial {
+    typealias Params = Told.Params;
+    static const uint reads = kReadsUv;
+    static bool near(float3 a, float3 b, float off) { return all(abs(a - b) <= off); }
+    static Material eval(Params p, MaterialPoint at) {
+        bool good = near(at.position, Told::placed(p, at.own) + p.at, 1e-3) && at.steps == 1024.0;
+        // Written in halves of the longest: and where a plane is seen from its edge that is many metres.
+        good = good && near(at.positionX * at.steps, Told::placed(p, at.ownX) * at.steps, 2e-3 * (1.0 + at.pixel) + 1e-3 * length(at.positionX) * at.steps);
+        good = good && near(at.positionY * at.steps, Told::placed(p, at.ownY) * at.steps, 2e-3 * (1.0 + at.pixel) + 1e-3 * length(at.positionY) * at.steps);
+        good = good && dot(at.flatNormal, at.toEye) >= -1e-3 && abs(length(at.toEye) - 1.0) < 1e-3 && dot(at.normal, at.flatNormal) > 0.8;
+        good = good && abs(dot(at.positionX, at.flatNormal)) <= 1e-3 * length(at.positionX) + 1e-7 && at.pixel > 0.0 && at.frame > 0.0;
+        good = good && near(float3(at.uv * 4.0 - 2.0, 0.0), float3(at.own.xy, 0.0), 2e-3);
+        good = good && near(float3(at.uvX * 4.0, 0.0) * at.steps, float3(at.ownX.xy, 0.0) * at.steps, 4e-3 + 0.01 * length(at.ownX) * at.steps);
+        return good ? metalRough(p.base, p.metal, p.rough) : metalRough(float3(1.0, 0.0, 1.0), 0.0, 1.0).emitting(2000.0);
+    }
+};
 // The skin of a block has one colour and where it is cut open another, `flesh` or the colour that the block's inside was given,
 // wherever a point there lies as `turn`, `size` and `at` place it, on the cutter's plane.
 struct Open : ISurfaceMaterial {
@@ -257,7 +274,8 @@ struct MatterTold : IMatter {
 struct MatterInside : IMatter {
     struct Params { float3 base, low, high, on, out; float wide; };
     static Matter at(Params p, InsidePoint at, uint seed) {
-        const bool good = all(at.place >= p.low) && all(at.place <= p.high) && abs(dot(at.place - p.on, p.out)) < 1e-3 && at.width > 0.2 * p.wide && at.width < 5.0 * p.wide;
+        bool good = all(at.place >= p.low) && all(at.place <= p.high) && abs(dot(at.place - p.on, p.out)) < 1e-3;
+        good = good && (p.wide == 0.0 || (at.width > 0.2 * p.wide && at.width < 5.0 * p.wide));
         return Matter(good ? p.base : float3(1.0, 0.0, 1.0));
     }
 };
@@ -301,7 +319,7 @@ struct Look {
 };
 const Look kClay{{root10(800), root10(500), root10(300)}, 0, 153. / 255}, kBrass{{root10(900), root10(760), root10(420)}, 1, 51. / 255};
 
-enum class By { Own, Same, Told, Matter, MatterTold, MatterLeft };
+enum class By { Own, Same, Told, Anywhere, Matter, MatterTold, MatterLeft };
 struct Ask {
   By by = By::Own;
   bool moves = false;
@@ -313,6 +331,7 @@ struct Ask {
   bool two_views = false;  // a frame of several steps is blurred from two views of it
   bool rays = true;        // where the device has them
   std::shared_ptr<const shapes::testing::Blobs> blobs = nullptr;  // of the points that are data over time
+  U sums = 0;  // not 0: with all the light (Drawing)
 };
 
 /// `corners`: with a colour and a value of each of its vertices, by which an engine's own surface is coloured too.
@@ -378,7 +397,7 @@ std::shared_ptr<const scene::OpenedScene> built(const Ask& ask) {
       }
       return;
     }
-    const U shader = s.shader(At::SurfaceMaterial, ask.by == By::Same ? "Same" : "Told", kLook);
+    const U shader = s.shader(At::SurfaceMaterial, ask.by == By::Same ? "Same" : ask.by == By::Told ? "Told" : "Anywhere", kLook);
     of.shader = shader;
     s.shader_value(shader, "base", look.base);
     s.shader_value(shader, "metal", {look.metal});
@@ -429,7 +448,7 @@ class Materials : public ::testing::Test {
   static void draw(const std::shared_ptr<const scene::OpenedScene>& scene, const Ask& ask, Pictures& out, std::string* refused = nullptr) {
     ASSERT_TRUE(scene);
     draw_frames(*device, scene, {.width = kWide, .height = kHigh, .steps = ask.steps, .frames = ask.frames, .dispatch_ns = ask.dispatch_ns,
-                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs}, out, refused);
+                                 .rays = ask.rays, .two_views = ask.two_views, .blobs = ask.blobs, .sums = ask.sums}, out, refused);
   }
 
   static inline gpu::Device* device = nullptr;
@@ -449,6 +468,59 @@ TEST_F(Materials, APointHoldsWhatTheInterfaceSays) {
   ASSERT_NO_FATAL_FAILURE(draw({}, own));
   ASSERT_NO_FATAL_FAILURE(draw({.by = By::Told}, told));
   expect_alike(own, told);
+}
+
+using Values = std::vector<std::pair<std::string, std::vector<double>>>;
+// How far a picture's codes are from another's in the mean, and the root of the mean square.
+std::pair<double, double> off(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+  double sum = 0, squares = 0;
+  for (std::size_t k = 0; k < std::min(a.size(), b.size()); ++k) sum += a[k] - b[k], squares += (a[k] - b[k]) * (a[k] - b[k]);
+  return {sum / double(a.size()), std::sqrt(squares / double(a.size()))};
+}
+// With all the light a shader is asked where paths meet its surface too, and what it says there goes on as an engine's own surface does. The two pictures
+// are made of the same samples: they differ by a record's rounding, which now and then ends another path.
+TEST_F(Materials, AllTheLightAsksWhereARayLands) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
+  constexpr U kSums = 7;  // 512 samples a pixel
+  const auto plain = [](const char* type, Values values, std::function<void(eval::test::Package&, U)> own) {
+    return [=](eval::test::Package& s, U hills, U card) {
+      for (const auto& n : s.pkg->composition->nodes)
+        if (auto* light = n->kind.AsLight()) light->casts_shadows = true;
+      for (const U n : {hills, card}) {
+        if (own) own(s, n);
+        if (!type) continue;
+        const U shader = s.shader(At::SurfaceMaterial, type, kLook);
+        for (const auto& [name, value] : values) s.shader_value(shader, name, value);
+        s.pkg->composition->nodes[n]->kind.AsSurface()->shader = shader;
+      }
+    };
+  };
+  const auto set = [](eval::test::Package& s, U n, std::vector<std::pair<P, std::vector<double>>> of) {  // in place of what `built` gave them
+    auto& all = s.pkg->composition->nodes[n]->properties;
+    for (auto& [id, value] : of) std::erase_if(all, [&](const auto& p) { return p->id == id; }), s.base(n, id, constant(value));
+  };
+  const auto thin = [&](eval::test::Package& s, U n) { set(s, n, {{P::Opacity, {.5}}, {P::BaseColor, kClay.base}, {P::Metalness, {0}}, {P::Roughness, {kClay.rough}}}); };
+  const auto lamp = [&](eval::test::Package& s, U n) { set(s, n, {{P::BaseColor, {0, 0, 0}}, {P::Specular, {0}}, {P::Emission, {2, 1, .5}}}); };
+  const std::vector<std::tuple<const char*, Ask, Ask>> pairs{
+      {"constants", {.sums = kSums}, {.by = By::Same, .sums = kSums}},
+      {"the point", {.sums = kSums}, {.by = By::Anywhere, .sums = kSums}},
+      {"in motion", {.moves = true, .steps = 4, .sums = kSums}, {.by = By::Same, .moves = true, .steps = 4, .sums = kSums}},
+      {"a matter", {.sums = kSums}, {.by = By::Matter, .sums = kSums}},
+      // Of a lamp's light each takes half, one by its own opacity and the other by its shader's word.
+      {"half there", {.more = plain(nullptr, {}, thin), .sums = kSums}, {.more = plain("Veil", {{"base", kClay.base}, {"metal", {0}}, {"rough", {kClay.rough}}, {"share", {.5}}}, {}), .sums = kSums}},
+      {"light alone", {.more = plain(nullptr, {}, lamp), .sums = kSums}, {.more = plain("Shines", {{"light", {2, 1, .5}}}, {}), .sums = kSums}},
+  };
+  for (const auto& [name, own, by] : pairs) {
+    Pictures a, b;
+    ASSERT_NO_FATAL_FAILURE(draw(own, a)) << name;
+    ASSERT_NO_FATAL_FAILURE(draw(by, b)) << name;
+    ASSERT_EQ(a.size(), b.size());
+    const auto [mean, root] = off(a.at(0), b.at(0));
+    std::printf("[asked] %s: %.3f codes in the mean, %.3f rms\n", name, mean, root);
+    EXPECT_LT(std::abs(mean), .1) << name;
+    EXPECT_LT(root, 1.5) << name;
+    EXPECT_GT(*std::ranges::max_element(a.at(0)) - *std::ranges::min_element(a.at(0)), 60) << name;
+  }
 }
 
 TEST_F(Materials, WhatIsCarvedOutOfAMatterIsLitAsASurfaceOfItsColour) {
@@ -732,7 +804,6 @@ const auto kPaint = [](const std::string& type, const auto& values, std::vector<
     }
   };
 };
-using Values = std::vector<std::pair<std::string, std::vector<double>>>;
 
 TEST_F(Materials, APaintedSurfaceShowsItsColourWhateverTheExposure) {
   // A sun turned by 0.5 about x and one by 0.7 about y; both shine along their own -z.
@@ -865,9 +936,10 @@ struct Block {
   bool hollow = false, glows = false;
   bool missed = false;  // the plane passes above it
   bool tinted = false;  // by its corners, and nothing says what colour it has inside
+  bool carried = false;  // it moves, and what cuts it moves along
 };
 std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const Block& ask = {}) {
-  const auto [hollow, glows, missed, tinted] = ask;
+  const auto [hollow, glows, missed, tinted, carried] = ask;
   return [=](eval::test::Package& s, U, U) {
     constexpr double kAngle = 0.5, kSize = 0.9, kLean = 0.6, kRough = 1, kHollow = 0.6;
     const std::vector<double> skin{root10(500), root10(620), root10(400)}, flesh{root10(900), root10(420), root10(300)}, at{0.1, 0.3, 1.2}, on{0.1, 0.3, missed ? 9 : 1.25};
@@ -891,12 +963,18 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
     s.resources.back() = eval::test::finish(b, schema::MeshData::Pack(b, &m));
     s.base(n, P::Rotation, constant({0, 0, std::sin(kAngle / 2), std::cos(kAngle / 2)}));
     s.base(n, P::Scale, constant({kSize, kSize, kSize}));
-    s.base(n, P::Translation, constant(at));
+    const auto stand = [&](U node, const std::vector<double>& p, std::vector<double> by) {
+      for (std::size_t c = 0; c < 3; ++c) by[c] += p[c];
+      s.tween(node, P::Translation, s.t().root, constant(p), constant(by));
+    };
+    if (carried) stand(n, at, {0.8, 0, 0.3});
+    else s.base(n, P::Translation, constant(at));
     schema::NodeKindUnion k;
     k.Set(schema::CutterT{});
     const U cutter = s.add(std::move(k), 0, "HalfSpace");
     s.base(cutter, P::Rotation, constant({std::sin(kLean / 2), 0, 0, std::cos(kLean / 2)}));
-    if (moves) s.tween(cutter, P::Translation, s.t().root, constant(on), constant({on[0], on[1], on[2] - 0.5}));
+    if (carried) stand(cutter, on, {0.8, 0, 0.3});
+    else if (moves) stand(cutter, on, {0, 0, -0.5});
     else s.base(cutter, P::Translation, constant(on));
     s.pkg->composition->nodes[n]->cut_by = {cutter};
     Surface& of = *s.pkg->composition->nodes[n]->kind.AsSurface();
@@ -931,7 +1009,7 @@ std::function<void(eval::test::Package&, U, U)> block(Has has, bool moves, const
           }
           const double across = std::sin(kLean), up = std::cos(kLean);
           s.shader_value(shader, "base", flesh), s.shader_value(shader, "low", {-1.01, -2.11, -.251}), s.shader_value(shader, "high", {3.01, 2.11, .251});
-          s.shader_value(shader, "on", {1, 0, (on[2] - at[2]) / kSize / 2}), s.shader_value(shader, "wide", {2 * 6.5 / kHigh / kSize});
+          s.shader_value(shader, "on", {1, 0, (on[2] - at[2]) / kSize / 2}), s.shader_value(shader, "wide", {carried ? 0 : 2 * 6.5 / kHigh / kSize});  // paths ask by other widths than a view's
           s.shader_value(shader, "out", moves ? std::vector<double>{0, 0, 0} : std::vector<double>{-std::sin(kAngle) * across / 2, -std::cos(kAngle) * across / 3, up * 2});
         }
       }
@@ -999,6 +1077,20 @@ TEST_F(Materials, ACutFaceWearsItsBodysAtThePlaceInside) {
     ASSERT_NO_FATAL_FAILURE(drawn(Has::Left, missed, {.missed = true}));
     expect_alike(whole, missed);
   }
+}
+
+// With all the light each ray knows the block where its own moment has it, and a place in the cut is told as one of the body whichever that is.
+TEST_F(Materials, AllTheLightAsksInTheCutOfWhatMoves) {
+  if (!device->facts().rays.enabled) GTEST_SKIP() << "no rays";
+  Pictures still, own, told;
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Inside, false), .sums = 7}, still));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Inside, false, {.carried = true}), .sums = 7}, own));
+  ASSERT_NO_FATAL_FAILURE(draw({.steps = 4, .more = block(Has::Matter, false, {.carried = true}), .sums = 7}, told));
+  EXPECT_GT(apart(still.at(0), own.at(0)).second, 1000u);
+  const auto [mean, root] = off(own.at(0), told.at(0));
+  std::printf("[asked] the cut of what moves: %.3f codes in the mean, %.3f rms\n", mean, root);
+  EXPECT_LT(std::abs(mean), .1);
+  EXPECT_LT(root, 1.5);
 }
 
 // A wide panel in the place of the sun, and before it a card that throws a soft shadow on what lies under it.

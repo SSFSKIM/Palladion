@@ -111,7 +111,7 @@ target_include_directories(pld_daemon_session_build_test PRIVATE "${CMAKE_SOURCE
 # (jobs_gpu_test, on this host's device).
 pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp tests/plan_ahead_test.cpp
   tests/kept_pipelines_test.cpp tests/film_looks_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph
-  pld_exprnodes_layout pld_package_source)  # as frame_keys.h includes it
+  pld_exprnodes_layout pld_package_source pld_render_traced)  # as frame_keys.h includes it
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
 # How a plan keeps up with a draw, timed without one.
@@ -121,7 +121,7 @@ target_link_libraries(pld-plan-times PRIVATE pld_daemon_jobs pld_exprnodes_layou
 target_compile_options(pld-plan-times PRIVATE -Wall -Wextra)
 set_target_properties(pld-plan-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jobs_gpu_test.cpp
-  DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media pld_package_source pld_loop_outputs LABELS gpu)
+  DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media pld_package_source pld_render_traced pld_loop_outputs LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # encode_seam.h
 # The picture jobs on the frame loop's path: the tests of what a job leaves, whichever renderer drew it.
