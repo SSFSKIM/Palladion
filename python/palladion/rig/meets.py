@@ -71,6 +71,15 @@ class Lies(NamedTuple):
     def there(self, points) -> np.ndarray:
         return (points + self.way.weights(points) @ self.moved) @ self.M.T + self.t
 
+    def _comes_from(self, low: np.ndarray, high: np.ndarray, at_least: float) -> float:
+        """How far round a box the places are drawn that lie in it: as far as nothing within that is moved farther."""
+        for _ in range(8):
+            many = np.stack(np.meshgrid(*(np.linspace(a - at_least, b + at_least, 9) for a, b in zip(low, high))), -1).reshape(-1, 2)
+            if (far := float(np.linalg.norm(self.way.weights(many) @ self.moved, axis=1).max())) <= at_least:
+                break
+            at_least = 1.1 * far
+        return at_least
+
     def back(self, places: np.ndarray, often: int = 7) -> tuple[np.ndarray, np.ndarray]:
         """The places of the drawing that lie there, or as near to there as any does, and how far they are off. A form that turns away presses what is near
         its edge nearly flat, so it is begun at the nearest of many places of the drawing, and no step is taken that leads farther off."""
@@ -79,7 +88,9 @@ class Lies(NamedTuple):
         z = (places - self.t) @ np.linalg.inv(self.M).T
         low, high = z.min(0), z.max(0)
         size = float((high - low).max())
-        many = np.stack(np.meshgrid(*(np.linspace(a - .2 * size, b + .2 * size, TRIED) for a, b in zip(low, high))), -1).reshape(-1, 2)
+        round_ = self._comes_from(low, high, .2 * size)
+        size = max(size, float((high - low).max() + 2 * round_) / 1.4)  # of what little lies far from where it is drawn, by how far that is
+        many = np.stack(np.meshgrid(*(np.linspace(a - round_, b + round_, TRIED) for a, b in zip(low, high))), -1).reshape(-1, 2)
         goes = many + self.way.weights(many) @ self.moved
         far, which = cKDTree(goes).query(z)
         p = many[which]
@@ -154,10 +165,10 @@ class Toward:
         p = np.asarray(points, float).reshape(-1, 2)
         return self.at(p, self.same(p), self.rest(p))
 
-    def put(self, nth: int, points: np.ndarray, its: Lies, other: Lies, to: np.ndarray) -> None:
-        """Has the `nth` path of the drawing go into another of the other one, whose places are `to` in the head then. As it goes by how that one bends there, the two
-        are one however the head is held."""
-        self.alike[nth] = _found(its, other, to)
+    def put(self, nth: int, its: Lies, other: Lies, to: np.ndarray, same: np.ndarray) -> None:
+        """Has the `nth` path of the drawing go into another of the other one, whose places are `to` in the head then and `same` as that is drawn. As it goes by how that
+        one bends there, the two are one however the head is held."""
+        self.alike[nth] = same, (to - other.there(same)) @ np.linalg.inv(its.M).T
 
     def at(self, points: np.ndarray, same: np.ndarray, left: np.ndarray) -> np.ndarray:
         """The weights of points of which it is known which places of the other are the `same`, and what is `left` between the two (`_found`)."""
