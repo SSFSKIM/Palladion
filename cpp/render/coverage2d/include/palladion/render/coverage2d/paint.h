@@ -200,7 +200,7 @@ class NetStore {
  public:
   explicit NetStore(size_t bytes = size_t(64) << 20);
   // As place_net gives it.
-  std::optional<PlacedNet> get(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth);
+  std::optional<PlacedNet> get(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth, size_t pixels = 0);
   uint64_t made() const;
 
  private:
@@ -209,18 +209,19 @@ class NetStore {
 };
 // `px` takes the draw's geometry to pixels. Nullopt: no triangle of it has an area, and it paints nothing.
 // `smooth`: how places at rest go by a pixel changes from corner to corner (NET_SMOOTH), as a form under light needs it.
-std::optional<PlacedNet> place_net(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth);
+// `pixels`: on a plane, the picture's, by which the grid is sized and not by the frame at rest.
+std::optional<PlacedNet> place_net(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth, size_t pixels = 0);
 // A step's nets. One that several draws name in one place is there once.
 class Nets {
  public:
-  // 1 + its place in `placed`; 0: it paints nothing. `smooth`: as place_net's. `kept`: where it is looked for before it is made.
-  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth = false, NetStore* kept = nullptr);
+  // 1 + its place in `placed`; 0: it paints nothing. `smooth`, `pixels`: as place_net's. `kept`: where it is looked for before it is made.
+  uint32_t add(const scene::Rest& rest, const scene::Affine2d& px, int width, int height, bool smooth = false, NetStore* kept = nullptr, size_t pixels = 0);
   // A plane, `px` taking the picture's places to pixels; `within`: the draw's own net.
   uint32_t lean(const scene::OnPlane& plane, const scene::Affine2d& px, uint32_t within);
   std::vector<PlacedNet> placed;
 
  private:
-  std::vector<std::tuple<ir::Hash, scene::Affine2d, bool, uint32_t>> known_;
+  std::vector<std::tuple<ir::Hash, scene::Affine2d, int, int, bool, size_t, uint32_t>> known_;
 };
 
 struct Placed;

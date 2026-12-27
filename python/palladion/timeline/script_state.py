@@ -2863,7 +2863,7 @@ class ScriptState:
         stand, an edit of them is under way (a number's `set_value` reads its own style while
         its old parts give way to new ones), and `h` reads itself: an edit of a handle a play
         took is refused before it starts, so such a handle's state is its base."""
-        if not self.plays or self._scene() is None:
+        if not self.plays or self._scene() is None or hasattr(h, "_ANSWERS_ITSELF"):
             return None
         if name == "_plot_data":
             if id(h) in self.replaced:

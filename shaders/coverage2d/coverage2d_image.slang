@@ -15,13 +15,33 @@ float4 imageWeights(float t, bool square, float sharp, bool spread) {
     return float4(((-0.5f * t + 1.0f) * t - 0.5f) * t, ((1.5f * t - 2.5f) * t) * t + 1.0f,
                   ((-1.5f * t + 2.0f) * t + 0.5f) * t, ((0.5f * t - 0.5f) * t) * t);
 }
-// What a pixel sees of an image: each number up to 255. With `spread` the fourth is four times blue's square, and `more` the
+// What a pixel sees of an image: up to 65535 in light, 255 otherwise. With `spread` the fourth is four times blue's square, and `more` the
 // squares of red and green together.
 struct Seen {
     float4 c;
     float more;
 };
-Seen imagePixel(uint v, bool spread) {
+// What a copy holds: with IMAGE_LIGHT light, and the one that is in codes those.
+#define HOLDS_NUMBERS 0u
+#define HOLDS_LIGHT 1u
+#define HOLDS_CODES 2u
+#ifdef LIGHT
+float4 imageLit(float4 c) {
+    if (!(c.w > 0.0f)) return float4(float3(0.0f), c.w);
+    const float3 v = clamp(c.xyz * inverse(c.w), float3(0.0f), float3(1.0f));
+    return float4(float3(lightOf(v.x), lightOf(v.y), lightOf(v.z)) * c.w, c.w);
+}
+#endif
+Seen imagePixel(uint* copy, uint word, bool spread, bool square, uint holds) {
+#ifdef LIGHT
+    if (holds != HOLDS_NUMBERS) {
+        const uint a = copy[2u * word], b = copy[2u * word + 1u];
+        const float4 v = float4(a & 65535u, a >> 16, b & 65535u, b >> 16);
+        const Seen c = { holds == HOLDS_CODES && square ? imageLit(v) : v, 0.0f };  // its pixels' sides are the output's to mix
+        return c;
+    }
+#endif
+    const uint v = copy[word];
     const uint red = v & 255u, green = (v >> 8) & 255u, blue = (v >> 16) & 255u, apart = v >> 24;
     Seen o;
     o.c = float4(float(red), float(green), float(blue), float(spread ? 4u * (blue * blue) + apart * apart : apart));
@@ -39,7 +59,7 @@ int64_t imageWrapped(int64_t at, int64_t side, uint wrap) {
     return to > side ? again - to : to;
 }
 
-Seen imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, bool square, float2 sharp, bool spread) {
+Seen imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, bool square, float2 sharp, bool spread, uint holds) {
     const int64_t half_ = int64_t(1) << (bits - 1u);
     const int64_t x = clamp(at.x, -half_, far_.x + half_) - half_, y = clamp(at.y, -half_, far_.y + half_) - half_;
     const float4 p = imageWeights(partOf((uint(x) << (32u - bits)) >> 9), square, sharp.x, spread);
@@ -48,7 +68,8 @@ Seen imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, bo
     uint word = uint(int(y >> bits) - 1 + IMAGE_BEFORE) * pitch + uint(int(x >> bits) - 1 + IMAGE_BEFORE);
     Seen sum = { float4(0.0f), 0.0f };
     [ForceUnroll] for (uint m = 0u; m < 4u; ++m) {
-        const Seen a = imagePixel(copy[word], spread), b = imagePixel(copy[word + 1u], spread), c = imagePixel(copy[word + 2u], spread), d = imagePixel(copy[word + 3u], spread);
+        const Seen a = imagePixel(copy, word, spread, square, holds), b = imagePixel(copy, word + 1u, spread, square, holds);
+        const Seen c = imagePixel(copy, word + 2u, spread, square, holds), d = imagePixel(copy, word + 3u, spread, square, holds);
         const float4 along = ((p.x * a.c + p.y * b.c) + p.z * c.c) + p.w * d.c;
         if (m == 0u) sum.c = q.x * along;
         else sum.c = sum.c + q[m] * along;
@@ -59,6 +80,9 @@ Seen imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, bo
         }
         word += pitch;
     }
+#ifdef LIGHT
+    if (holds == HOLDS_CODES && !square) sum.c = imageLit(sum.c);
+#endif
     return sum;
 }
 
@@ -115,7 +139,9 @@ struct ImageLine {
     }
 };
 float4 imageAlong(uint* row, float4 p) {
-    return ((p.x * imagePixel(row[0], false).c + p.y * imagePixel(row[1], false).c) + p.z * imagePixel(row[2], false).c) + p.w * imagePixel(row[3], false).c;
+    const float4 a = imagePixel(row, 0u, false, false, HOLDS_NUMBERS).c, b = imagePixel(row, 1u, false, false, HOLDS_NUMBERS).c;
+    const float4 c = imagePixel(row, 2u, false, false, HOLDS_NUMBERS).c, d = imagePixel(row, 3u, false, false, HOLDS_NUMBERS).c;
+    return ((p.x * a + p.y * b) + p.z * c) + p.w * d;
 }
 
 // What the pixel sees of it. `pixel` in 256ths, as a place at rest has parts.
@@ -136,7 +162,7 @@ Seen imageMean(uint4* place, int2 pixel, bool spread) {
     [loop] for (uint k = 0u; k < reads * each; ++k) {
         const bool coarse = share != 0.0f && (k & 1u) != 0u;
         const int64_t2 inside = int64_t2(imageWrapped(at.x, far_.x, wrap.x), imageWrapped(at.y, far_.y, wrap.y));
-        const Seen c = imageRead(addressOf(coarse ? coarser.xy : finer.xy), coarse ? coarser.z : finer.z, inside, coarse ? bits + 1u : bits, far_, square, coarse ? sharp.zw : sharp.xy, spread);
+        const Seen c = imageRead(addressOf(coarse ? coarser.xy : finer.xy), coarse ? coarser.z : finer.z, inside, coarse ? bits + 1u : bits, far_, square, coarse ? sharp.zw : sharp.xy, spread, HOLDS_NUMBERS);
         if (!coarse && share != 0.0f) {
             fine = c;
             continue;
@@ -183,7 +209,7 @@ Lean leanOf(uint4* place, float4 turn, bool spread) {
     l.side = two * side;
     l.long_ = max(1.0f, e.most * inverse(l.side));
     const float2 over_ = (abs(m.xy) + abs(m.zw)) * unit;
-    l.sharp = max(float2(1.0f), float2(inverse(over_.x + asfloat(0x35800000u)), inverse(over_.y + asfloat(0x35800000u))));  // 2^-20
+    l.sharp = float2(inverse(over_.x + asfloat(0x35800000u)), inverse(over_.y + asfloat(0x35800000u)));  // 2^-20
     return l;
 }
 Seen imageLean(uint4* place, RestPlace rest, bool spread) {
@@ -207,7 +233,7 @@ Seen imageLean(uint4* place, RestPlace rest, bool spread) {
     [loop] for (uint k = 0u; k < reads * each; ++k) {
         const uint n = l.level + (l.share != 0.0f ? k & 1u : 0u);
         const int64_t2 inside = int64_t2(imageWrapped(at.x, far_.x, wrap.x), imageWrapped(at.y, far_.y, wrap.y));
-        const Seen c = imageRead(all_ + all_[2u * n], all_[2u * n + 1u], inside, bits + n, far_, square, max(float2(1.0f), l.sharp * (n == l.level ? 1.0f : 2.0f)), spread);
+        const Seen c = imageRead(all_ + all_[2u * n], all_[2u * n + 1u], inside, bits + n, far_, square, max(float2(1.0f), l.sharp * (n == l.level ? 1.0f : 2.0f)), spread, (flags & IMAGE_LIGHT) == 0u ? HOLDS_NUMBERS : n == 0u && (flags & IMAGE_CODES) != 0u ? HOLDS_CODES : HOLDS_LIGHT);
         if (n == l.level && l.share != 0.0f) {
             fine = c;
             continue;
@@ -236,7 +262,19 @@ Seen imageSeen(uint4* place, PixelPlace p, bool spread) {
 #endif
     return imageMean(place, fineOf(p.at.at), spread);
 }
-uint4 imageOn(uint4* place, float4 tint, PixelPlace p) { return imageShown(imageSeen(place, p, false).c, place[0][IMAGE_FLAGS], tint); }
+uint4 imageOn(uint4* place, float4 tint, PixelPlace p) {
+    const uint flags = place[0][IMAGE_FLAGS];
+    const float4 sum = imageSeen(place, p, false).c;
+#ifdef LIGHT
+    if (p.leans && (flags & IMAGE_LIGHT) != 0u) {
+        const float alpha = (flags & IMAGE_OPAQUE) != 0u ? 1.0f : clamp(sum.w * (1.0000009536743164f / 65535.0f), 0.0f, 1.0f);
+        if (!(alpha > 0.0f)) return uint4(0u);
+        const float3 c = clamp(sum.xyz * (inverse(alpha) * (1.0f / 65535.0f)), float3(0.0f), float3(1.0f));
+        return fixed4Of(float4(float3(codeOf(c.x), codeOf(c.y), codeOf(c.z)) * alpha, alpha) * tint);
+    }
+#endif
+    return imageShown(sum, flags, tint);
+}
 // The light of a grain's image there, and of its strength what is left where a pixel holds several of its own.
 float2 grainOn(uint4* place, PixelPlace p) {
     const uint4 c = imageOn(place, float4(1.0f), p);

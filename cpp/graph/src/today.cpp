@@ -237,9 +237,13 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     if (!roots.copies) throw std::invalid_argument("copies of things in 3D: who made this frame's graph draws none");
     surfaces.push_back(Input::of(roots.copies(b)));
   }
-  std::vector<Input> cards;
-  for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
-  for (const Params& p : drawn) cards.push_back(Input::of(b.add("engine.cards2d", p)));
+  const auto read_cards = [&](std::span<const Params> kept, std::span<const Params> made) {
+    std::vector<Input> out;
+    for (const Params& p : kept) out.push_back(Input::of(b.add("engine.layer2d", p)));
+    for (const Params& p : made) out.push_back(Input::of(b.add("engine.cards2d", p)));
+    return out;
+  };
+  auto cards = read_cards(pictures, drawn);
   const bool pair = has3d && !roots.traced && views_of(d, roots) == Views::Two;
   const auto params = [&](const scene::ShaderCall& c) { return package_params(c, passes ? passes(c) : ShaderPasses{}); };
   const auto made = [&](const scene::ShaderCall& c) { return made_textures(b, c); };
@@ -364,6 +368,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   else if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what = view_params(k);
+      if (!roots.card_steps.empty()) {
+        const auto& step = roots.card_steps.at(k);
+        cards = read_cards(step.kept, step.drawn);
+      }
       std::string kind = !roots.lit ? "engine.view3d" : worn.empty() ? "engine.lit3d" : "engine.lit3d.materials";
       const bool clean = roots.edges && !roots.ids_alone && steps3 == 1 && registry.kind(kind + ".clean");
       if (clean) kind += ".clean";

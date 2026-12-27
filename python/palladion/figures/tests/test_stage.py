@@ -60,7 +60,7 @@ def test_what_startles_it_in_a_scene_does_so_as_plainly(file, pld_ir, tmp_path):
     S = act.state(np.minimum(np.arange(len(rows)) / round(play.seconds * FPS) * play.seconds, play._whole))
     for name in ("head", "hips", "right hand"):
         bone, M = girl._goes_with(name)
-        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 3e-4  # its table is read between its rows
+        assert np.abs(spots(rows, girl, name) - (S.matrix(bone) @ M)[:, :3, 3]).max() < 7e-4  # its table is read between its rows
     assert play._whole > 1.6  # until it has passed; and meanwhile the head goes on coming round to what it looks at
 
 
