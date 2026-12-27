@@ -360,7 +360,7 @@ struct Drawer {
     for (U attempts = 1;; ++attempts) {
       ASSERT_LE(attempts, 4u);
       Frame f;
-      f.capacities = known.capacities;
+      f.capacities = known.capacities, f.demands = known.demands;
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
       std::vector<std::pair<std::string, A>> demands;
       out.clear();
@@ -369,7 +369,7 @@ struct Drawer {
         ASSERT_EQ(out.size(), std::size_t(ask.width) * ask.height * 4);
         return;
       }
-      known.capacities = f.capacities;
+      known.capacities = f.capacities, known.demands = f.demands;
     }
   }
 };
