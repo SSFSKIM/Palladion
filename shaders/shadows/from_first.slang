@@ -54,7 +54,7 @@ void csFromFirst(uint3 id : SV_DispatchThreadID, uint at : SV_GroupIndex) {
     if (at == 0u) groupRest = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u)) {
-        gFrom.own[1] = gFrom.own[2] = 1u, gFrom.turn[kTurn] = 0u, gFrom.turn[kTurn + 1u] = 0u;
+        gFrom.own[1] = gFrom.own[2] = 1u, gFrom.turn[kTurn] = gFrom.turn[kTurn + 1u] = gFrom.turn[kTurn + 2u] = gFrom.turn[kTurn + 3u] = 0u;
         gFrom.own[kOwnGiven] = f->list, gFrom.own[kOwnGiven + 1u] = f->room;
     }
     const int2 p = int2(id.xy);

@@ -1,0 +1,69 @@
+// Rays that go through surfaces whose shader says how much of them is there: a kernel can't ask that itself, so it runs twice
+// round the kernels that can (cpp/render/opacity/rounds.h). The first time it writes what each ray goes through on the
+// shaders' lists and what the rest takes of the ray to a word, to which those kernels add; the second time it reads the words
+// where it asked, and else follows its rays as any other kernel does. It writes nothing else the first time.
+//
+// A kernel with SHADED includes this, sets `sAsks` once and says before each ray which it is (asking). A ray's words are
+// found by its asker, a number below RayAsks::keys that one thread alone has, and by its own among the asker's; an asker has none
+// before one of its rays meets such a surface, and then room for all of them.
+#pragma once
+#include "ray_asks.slang"
+
+static RayAsks* sAsks;
+static uint sAsker, sRay, sRays;
+static bool sWaits;  // while it writes: a ray of the asker's has gone through such a surface, so nothing is known of it yet
+
+// `rays`: the most that the asker has, the same each time. The same names of the same ray both times.
+void asking(uint asker, uint ray, uint rays) { sAsker = asker, sRay = ray, sRays = rays; }
+bool writesAsks() { return sAsks->phase == kAsksWrite; }
+
+// Where the ray's two words are: what it loses, and how far off the last thing lies that it met, or that it wasn't asked. 0: nowhere.
+uint wordsOfRay(bool make) {
+    if (sAsker >= sAsks->keys) return 0u;
+    const uint named = kAsksHead + sAsker;
+    uint at = sAsks->words[named];
+    if (at == 0u && make) {
+        InterlockedAdd(sAsks->words[0], 2u * sRays, at);
+        at += kAsksHead + sAsks->keys;
+        if (at + 2u * sRays > sAsks->room) return 0u;  // cpp/render/opacity/rounds.h's judge sees it by the count
+        for (uint k = 0u; k < sRays; ++k) sAsks->words[at + 2u * k] = 0u, sAsks->words[at + 2u * k + 1u] = kNotAsked;
+        sAsks->words[named] = at;
+    }
+    return at == 0u || sRay >= sRays ? 0u : at + 2u * sRay;
+}
+
+// What a ray has met so far while it writes.
+struct Asking {
+    uint words;  // wordsOfRay's, once it met such a surface
+    bool some;
+};
+// Whether the draw of a hit that is offered is one that its shader speaks for; then it is written down.
+extension<let F : RAY_FLAG> RayQuery<F> {
+    [ForceInline] bool candidateAsked(inout Asking a, uint64_t base, uint word, float wide, float3 way, uint moment) {
+        const uint asked = asksOpacity(sAsks->lists, candidateDraw());
+        if (asked == 0u) return false;
+        if (isCut(base, word, CandidateObjectRayOrigin() + CandidateTriangleRayT() * CandidateObjectRayDirection())) return true;
+        if (!a.some) a.some = true, a.words = wordsOfRay(true);
+        if (a.words == 0u) return true;
+        OpacityAsk e;
+        e.word = a.words, e.triangle = CandidatePrimitiveIndex(), e.corner = CandidateTriangleBarycentrics();
+        e.instance = sAsks->instances + CandidateInstanceIndex(), e.look = 0u, e.wide = wide, e.way = way, e.moment = moment;
+        askOpacity(sAsks->lists, asked, e);
+        return true;
+    }
+}
+// The end of a ray that writes: what else takes of it.
+void askedAll(Asking a, uint took, float last) {
+    if (!a.some) return;
+    sWaits = true;
+    if (a.words == 0u) return;
+    sAsks->words[a.words] = took, sAsks->words[a.words + 1u] = asuint(last);
+}
+// While it reads: what the ray loses, and how far off that lay. False: it was not asked, so it met no such surface.
+bool wasAsked(out uint took, out float last) {
+    took = 0u, last = 0.0;
+    const uint at = wordsOfRay(false);
+    if (at == 0u || sAsks->words[at + 1u] == kNotAsked) return false;
+    took = min(sAsks->words[at], kTakesAll), last = asfloat(sAsks->words[at + 1u]);
+    return true;
+}

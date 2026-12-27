@@ -1,0 +1,14 @@
+#pragma once
+#include "../common/palladion/opacity_asks.slang"
+
+// What such a node's kernels are given in place of its own values.
+struct RayAsks {
+    uint64_t values;     // the node's own
+    OpacityAsks* lists;
+    uint* words;         // how many are handed out, and three that say nothing; a word for each asker, where its own begin or 0; and those
+    uint phase;          // 1: it writes, 2: it reads
+    uint keys, room;     // of askers; and of words, all told
+    uint instances;      // how many come before those of the scene of what is translucent, as the lists count them
+};
+static const uint kAsksWrite = 1u, kAsksRead = 2u, kNotAsked = ~0u;
+static const uint kAsksHead = 4u;

@@ -1181,6 +1181,7 @@ struct ShaderCall {
   std::vector<std::uint32_t> lamps;  // of a PaintedSurface: Lamp::named of those it names, in its order; one may give no light now
   std::uint32_t shader = 0;  // its place in Baked.shaders, for whoever draws it; in no hash
   bool uses_base = false;    // of a surface's: whether its code looks at the surface's own colour; follows from `program`. In no hash
+  bool lets_through = false; // of a surface's: whether its code can say an opacity (eval::kLetsThrough); likewise
   bool reads_depth = false;  // of a Matter: whether its code looks at how deep a place lies; likewise
   bool finite = true;        // whether the scene gave it finite numbers alone; else no frame has it. In no hash
   Hash hash;

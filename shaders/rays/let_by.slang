@@ -34,18 +34,24 @@ struct RayCuts {  // view3d/abi.h's
 // A draw's word: with the upper bit, where its images are, in sixteens of a byte from `base`; with the one below it too, its
 // cutters; else what it takes.
 bool imaged(uint word) { return (word >> 31) != 0u; }
+// Whether a cutter took the draw away at a place in the mesh.
+bool isCut(uint64_t base, uint word, float3 at) {
+    if ((word >> 30) != 3u) return false;
+    RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
+    for (uint c = 0u; c < cuts->count; ++c) {
+        const CutterPlace p = cuts->places[c];
+        if (inCutter(cuts->shape[c], p.into(at), p.least(abs(at)))) return true;
+    }
+    return false;
+}
 // `corner`: how much the triangle's second and third corner count at the place, and `at`: where that is in the mesh;
 // `placed`: from the mesh to the scene.
 // `wide`: how far the rays that share an answer are apart there. As far as it is less than a texel each asks the image
 // itself; past that, what the image says of its smaller copies, or a mesh of leaves far off would be noise.
 uint takenAt(uint64_t base, uint word, uint triangle, float2 corner, float3 at, float3x4 placed, float wide) {
     if ((word >> 30) == 3u) {
-        RayCuts* cuts = (RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu));
-        for (uint c = 0u; c < cuts->count; ++c) {
-            const CutterPlace p = cuts->places[c];
-            if (inCutter(cuts->shape[c], p.into(at), p.least(abs(at)))) return 0u;
-        }
-        word = cuts->next;
+        if (isCut(base, word, at)) return 0u;
+        word = ((RayCuts*)(base + 16u * uint64_t(word & 0x3fffffffu)))->next;
         if (!imaged(word)) return word;
     }
     float share = 1.0;

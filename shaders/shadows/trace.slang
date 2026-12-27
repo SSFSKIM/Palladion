@@ -3,6 +3,9 @@
 #include "../view3d/surfaces.slang"
 #include "../view3d/copied.slang"
 #include "../rays/let_by.slang"
+#ifdef SHADED
+#include "../rays/asks.slang"
+#endif
 #include "../rays/nearest.slang"
 
 // A lamp that casts; shadows.h's CastLamp.
@@ -31,7 +34,7 @@ static const uint kMoments = 8u;       // of the shutter: rays::kMoments
 static const uint kNodeLamps = 3u;     // the most of one node
 static const uint kPoints = 256u;
 // The heads of a node's two lists: of tiles, of which the dispatches' arguments come first and, from kTurn on, how many of
-// the surfaces that ask for themselves are taken, of either sort; and of those surfaces, for each sort at 0 and at
+// the surfaces that ask for themselves are taken, of either sort, and again while a kernel writes what rays ask (rays/asks.slang); and of those surfaces, for each sort at 0 and at
 // kOwnThrough its dispatch's arguments and their count, the most of `rest` that any pixel names, the room for surfaces and
 // for that, and what was asked, for who measures: the five lists' tiles, and the lamps that surfaces ask for themselves.
 static const uint kTileHead = 32u, kTurn = 24u, kOwnHead = 24u, kOwnThrough = 16u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u, kOwnSaid = 8u;
@@ -380,6 +383,13 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
     uint took = 0u;
     if (!nearGlass(f, from, way, far)) return 1.0;
     float last = 0.0;
+#ifdef SHADED
+    Asking asking = {};
+    if (!writesAsks() && wasAsked(took, last)) {
+        if (took != 0u) hit = max(hit, last);
+        return lets(took);
+    }
+#endif
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(glass, RAY_FLAG_NONE, mask, rayOf(from, way, far));
     while (q.Proceed())
@@ -387,6 +397,12 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
             const float t = q.CandidateTriangleRayT();
             const uint draw = q.candidateDraw();
             if (inside != 0u && standsIn(f, inside, draw)) continue;
+#ifdef SHADED
+            if (writesAsks() && q.candidateAsked(asking, uint64_t(f), ((uint*)(f + 1))[draw], wide.x + wide.y * t, way, firstbitlow(mask))) {
+                last = max(last, t);
+                continue;
+            }
+#endif
             const uint takes = q.candidateTakes(uint64_t(f), ((uint*)(f + 1))[draw], wide.x + wide.y * t);
             if (takes == 0u) continue;
             if (takes >= kTakesAll) {
@@ -397,9 +413,15 @@ float letBy(CastScene glass, ShadowFrame* f, uint inside, float3 from, float3 wa
             last = max(last, t);
         }
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+#ifdef SHADED
+        askedAll(asking, kTakesAll, q.CommittedRayT());
+#endif
         hit = max(hit, q.CommittedRayT());
         return 0.0;
     }
+#ifdef SHADED
+    askedAll(asking, took, last);
+#endif
     hit = max(hit, last);
     return lets(took);
 #else
@@ -496,6 +518,9 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #endif
     const float3 from = at + s.lift * side, dir = above(way, s.flat * side);
     float hit = 0.0, v = 1.0;
+#ifdef SHADED
+    sWaits = false;
+#endif
     if (!open) v = 0.0;
     else if (what != Asks::Glass && solid && stopped<near>(scene, f, l.inside, from, dir, far - s.off, mask, hit)) v = 0.0;
     else if (what != Asks::Opaque && sheer) {
@@ -508,6 +533,9 @@ void ask<let what : Asks = Asks::Both, let near : bool = true, let Look : bool =
 #endif
     if (o.sent == 0.0) o.first = v;
     else if (abs(v - o.first) > 1e-3) o.mixed = true;
+#ifdef SHADED
+    o.mixed = o.mixed || sWaits;  // what the others find can't settle it
+#endif
     o.arrived += weight * v;
     o.sent += weight;
 #ifdef MANY
