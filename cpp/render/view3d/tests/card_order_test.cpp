@@ -174,6 +174,14 @@ TEST(CardOrder, ACardLandsOnAnother) {
   EXPECT_EQ(shown(arrange(stacked({rests, leaves}), {}, {1, 0}, W, H, 32)), (Is{1, 1, 1, 1, 1, 1, 1, 1})) << "off an earlier one";
 }
 
+// One that goes through another so slowly that they are about one plane at the moments beside it changes places with it when it is there.
+TEST(CardOrder, OneThatGoesThroughAnotherChangesPlacesWhereItIsThere) {
+  const auto rests = [](std::size_t) { return 1.; };
+  const auto comes = [](std::size_t v) { return 1 + 5e-5 * (double(v) - 3.5); };
+  EXPECT_EQ(shown(arrange(stacked({rests, comes}), {}, {1, 0}, W, H, 32)), (std::vector<U>{0, 0, 0, 0, 1, 1, 1, 1}));
+  EXPECT_EQ(shown(arrange(stacked({comes, rests}), {}, {1, 0}, W, H, 32)), (std::vector<U>{1, 1, 1, 1, 0, 0, 0, 0}));
+}
+
 // Many that turn their order round at once are cut there once each, and not again within each half.
 TEST(CardOrder, ManyChangePlacesAtOnce) {
   std::vector<std::function<double(std::size_t)>> depths;

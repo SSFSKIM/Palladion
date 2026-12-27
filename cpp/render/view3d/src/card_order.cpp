@@ -274,12 +274,12 @@ struct Arranger {
       most = std::max({most, std::hypot(d[0], d[1]), std::fabs(of(d, {.5 * width, .5 * height})) / (4. * (width + height))});
     }
     // The closed side owns the tie. Give it to the later card, whichever plane split the other; and where one lands on the
-    // other, all that is as good as a tie.
+    // other, all that is one in a still frame: more would move the moment at which two change places.
     const bool later = p.card > plane;
     if (lands)
       for (std::size_t v = 0; v < line.size(); ++v) {
         const std::array<double, 2> middle{.5 * width, .5 * height};
-        line[v][2] += (later ? 4 : -4) * kPlane * std::max(std::fabs(of(lying[p.card].depth[v], middle)), std::fabs(of(lying[plane].depth[v], middle)));
+        line[v][2] += (later ? 1 : -1) * kPlane * std::max(std::fabs(of(lying[p.card].depth[v], middle)), std::fabs(of(lying[plane].depth[v], middle)));
       }
     for (auto& d : line)
       for (double& x : d) x /= later ? most : -most;
