@@ -31,7 +31,7 @@ from palladion.theme.default import current_theme
 
 from . import baseline
 from . import manim_math as mm
-from . import at_line, plain_reads
+from . import along, at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
 from .membership import (held, item_group, item_group_above, keeps_shape, looking, member_read, members_now, owner_of,
                          reachable, reading, scene_affine, scene_linear, steady, to_scene)
@@ -139,8 +139,14 @@ class Placement:
     def _geo_kids(self, skip: frozenset) -> tuple[list, frozenset]:
         """The geometry children a walk from here visits, less what `skip` names (the
         handles an owner the walk passed through draws through another, rigid owner),
-        and the skip set for below."""
+        and the skip set for below. Lines that go along with a thing in the same walk are left to it (`along.py`)."""
         skip = self._geo_skip(skip)
+        if along.ANY[0]:
+            family, stack = [], [self]
+            while stack:
+                family.append(h := stack.pop())
+                stack.extend(h._geometry_children())
+            skip |= along.left_out(family)
         return [c for c in self._geometry_children() if id(c) not in skip], skip
 
     def _geo_skip(self, skip: frozenset) -> frozenset:
