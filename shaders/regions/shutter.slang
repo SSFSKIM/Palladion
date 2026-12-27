@@ -1177,21 +1177,36 @@ struct CardsTo {
         uint open = near > 0.0 ? 31u : 30u;
         CardBits bits = CardBits(cards, pixel);
         while (open != 0u && word.word != 0u && bits.more()) {
+            const bool clear = sum.w > 1.0 / 1024.0;
+            if (!kMayLean && !clear) break;
             const uint k = bits.next();
             if (k >= word.until()) break;
-            CardReader card = CardReader(cards, k);
-            const float4 v = card.time(cards, pixel, 0.5, word.still());
+            uint here = 0u;
+            [ForceUnroll] for (uint j = 0; j < 5u; ++j)
+                if ((open & (1u << j)) != 0u && places.under(k, key[j])) here |= 1u << j;
+            // Only a leaning stack needs the picture to tell where to stop. Else the last stop needs no read
+            // and, once no more light gets through, the remaining stops come straight from the bin.
+            if (!clear && here == 0u) continue;
+            float4 v = float4(0);
+            if (kMayLean || here != open) {
+                CardReader card = CardReader(cards, k);
+                v = card.time(cards, pixel, 0.5, word.still());
+            }
             if (kMayLean && all(v == 0.0)) continue;
             [ForceUnroll] for (uint j = 0; j < 5u; ++j) {
-                if ((open & (1u << j)) == 0u || !places.under(k, key[j])) continue;
+                if ((here & (1u << j)) == 0u) continue;
                 stop[j] = k;
                 before[j] = sum;
-                open &= ~(1u << j);
             }
-            if (sum.w > 1.0 / 1024.0) sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
+            open &= ~here;
+            if (clear) sum = float4(sum.xyz + sum.w * v.xyz, sum.w * (1.0 - v.w));
         }
         // Keep the first four distinct ranks in sample order, glass first, not the order in which the cards were seen.
-        for (uint j = near > 0.0 ? 0u : 1u; j < 5u; ++j) keep(stop[j], stop[j] == word.until() ? sum : before[j]);
+        for (uint j = near > 0.0 ? 0u : 1u; j < 5u; ++j) {
+            const bool left = (open & (1u << j)) != 0u;
+            if (left && !kMayLean) stop[j] = places.next(key[j].x);
+            keep(stop[j], left ? sum : before[j]);
+        }
         glass = near > 0.0 ? stop[0] : kRankMask;
         solid = uint4(stop[1], stop[2], stop[3], stop[4]);
     }
