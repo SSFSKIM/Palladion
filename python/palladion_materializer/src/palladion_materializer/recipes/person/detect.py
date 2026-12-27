@@ -54,7 +54,7 @@ class _Net:
         try:
             from ai_edge_litert.interpreter import Interpreter
         except ImportError:
-            raise NotMade("a person is made with the materializer's extra `person`: uv sync --extra person (60 MB)") from None
+            raise NotMade("a person is made with Python 3.11 or later, where the package ai-edge-litert is") from None
         self.net = Interpreter(model_content=data, num_threads=4)
         self.net.allocate_tensors()
         self.into = self.net.get_input_details()[0]

@@ -1740,6 +1740,7 @@ name = "palladion-materializer"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "ai-edge-litert", marker = "python_full_version >= '3.11'" },
     { name = "boto3" },
     { name = "embreex" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -1759,9 +1760,6 @@ align = [
     { name = "torch" },
     { name = "torchaudio" },
 ]
-person = [
-    { name = "ai-edge-litert", marker = "python_full_version >= '3.11'" },
-]
 
 [package.dev-dependencies]
 dev = [
@@ -1773,7 +1771,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ai-edge-litert", marker = "python_full_version >= '3.11' and extra == 'person'", specifier = ">=2.5" },
+    { name = "ai-edge-litert", marker = "python_full_version >= '3.11'", specifier = ">=2.5" },
     { name = "boto3", specifier = ">=1.44.19" },
     { name = "embreex", specifier = ">=4.4.0" },
     { name = "numpy", specifier = ">=2.2.6" },
@@ -1784,7 +1782,7 @@ requires-dist = [
     { name = "wasmtime", specifier = ">=51.0.0" },
     { name = "xatlas", specifier = ">=0.0.11" },
 ]
-provides-extras = ["align", "person"]
+provides-extras = ["align"]
 
 [package.metadata.requires-dev]
 dev = [
