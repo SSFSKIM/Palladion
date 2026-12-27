@@ -25,7 +25,8 @@ const Picture& Overlay::picture() const { return impl_->picture; }
 
 namespace {
 // The pixels that `only` names at each level until `fine` says of a pixel and of its last change that it is: `take` is given
-// each value with its pixel and level. What `ask` puts into the work of a row holds for all of it. Tells which pixels are not sure.
+// each value with its pixel and level. What `ask` puts into the work of a row holds for all of it. Tells which pixels are
+// not sure, 1, and which were left out, 2.
 template <class Ask, class Take, class Fine>
 std::vector<std::uint8_t> by_levels(const area::Window& m, bool ground, const std::uint8_t* only, int cells, const double* loose, Ask&& ask, Take&& take, Fine&& fine) {
   const int width = m.picture.width, height = m.picture.height;
@@ -42,7 +43,7 @@ std::vector<std::uint8_t> by_levels(const area::Window& m, bool ground, const st
       area::Window::Work w(m);
       ask(w);
       std::vector<Rgba> line(static_cast<std::size_t>(width)), in(static_cast<std::size_t>(width) * parts);
-      m.row(w, k, j, ground, all ? nullptr : want, line.data(), [&](int i) { unsure[at + std::size_t(i)] = 1; }, parts > 0 ? in.data() : nullptr, loose != nullptr ? loose + at : nullptr);
+      m.row(w, k, j, ground, all ? nullptr : want, line.data(), [&](int i) { unsure[at + std::size_t(i)] = w.left_out ? 2 : 1; }, parts > 0 ? in.data() : nullptr, loose != nullptr ? loose + at : nullptr);
       for (std::size_t i = 0; i < std::size_t(width); ++i)
         if (all || want[i] != 0) take(at + i, k, line[i], in.data() + i * parts);
     });
@@ -61,7 +62,7 @@ std::vector<std::uint8_t> by_levels(const area::Window& m, bool ground, const st
   return unsure;
 }
 
-// A pixel with detail too fine for it, as the mean of 4 by 4 parts of it, and each of those that isn't fine by two levels as that of
+// A pixel with a torn light too fine for it, as the mean of 4 by 4 parts of it, and each of those that isn't fine by two levels as that of
 // 4 by 4 of its own. What is read once for the pixel is read for the whole of it. The chords are the frame's at the levels 1 to 3, the
 // last of which leave less than 0.01 codes of a pixel.
 class Parted {
@@ -177,7 +178,10 @@ OverlayImage Overlay::draw(Ground on, const std::uint8_t* only) const {
       });
   std::vector<std::size_t> hard;
   for (std::size_t p = 0; p < pixels; ++p)
-    if (unsure[p] != 0) hard.push_back(p);
+    if (unsure[p] == 2)
+      hard.push_back(p);
+    else if (unsure[p] != 0)
+      std::fill_n(&out.error[p * 4], 4, 255.0F);
   area::parallel_for(int(hard.size()), m.options.threads, [&](int n) {
     const std::size_t p = hard[std::size_t(n)];
     Parted of(m, on == Ground::Background, int(p % std::size_t(m.picture.width)), int(p / std::size_t(m.picture.width)));
