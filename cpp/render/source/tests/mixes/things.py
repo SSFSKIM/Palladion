@@ -72,9 +72,12 @@ def sky():
 
 
 def stage():
-    """A set beside the scene with a card and a cut body on it, which a view in the corner shows."""
+    """A set beside the scene, which a view in the corner shows, with one of each sort of thing that a frame prepares in a way of its own:
+    the scene may have none of them."""
     log = P.Sphere(radius=.9, color="#4b3626", inside=wood()).cut_by(P.HalfSpace(P.DOWN))
-    beside = P.Stage(log, words("set", (0, 1.2, 1.4)), camera=P.Camera(look_at=(0, 0, .3), distance=6))
+    bent = P.ParametricSurface(lambda a, b: (2*a - 1, 2*b - 2.4, .2*X.sin(5*a + T()) + 1.4), color="#aa66cc")
+    many = P.Copies(P.Sphere(radius=.12, color="#77cc88"), P.Rows(place=[(.5*x - 1, -1.6, .2) for x in range(5)]))
+    beside = P.Stage(log, cloth().move_to((1.6, 0, .9)), bent, many, words("set", (0, 1.2, 1.4)), camera=P.Camera(look_at=(0, 0, .3), distance=6))
     return P.View(beside, width=3, height=1.8).to_corner(P.UL)
 
 
