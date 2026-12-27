@@ -18,7 +18,7 @@ from collections import Counter
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Group, Path, WideGiver, WideLight, WideStopper
+from palladion.core import Equation, Group, Path, Text, WideGiver, WideLight, WideStopper
 from palladion.core.scene import SceneInvalid
 from palladion.ground import Eye, Plane, Space
 from palladion.ir import schema_fb as fb
@@ -44,6 +44,8 @@ CLOSED = .5
 #: How far before its wall what shines hangs by itself, of how wide its lines are, and at most: so a neon tube keeps its shape in a halo about as wide as it
 #: is, and a television has a rim of light round it.
 OFF, GAP = .2, .1
+#: How wide the strokes of lettering are, of its size.
+STEM = .09
 #: Into how many ways a horizon of one colour is cut.
 ROUND = 8
 
@@ -110,19 +112,26 @@ def drawn_so(picture) -> tuple | None:
     area, around, places = 0.0, 0.0, []
     for m in picture.get_family():
         node = m.node
-        if not isinstance(node, Path) or isinstance(node.points, tuple):
+        letters = isinstance(node, (Text, Equation))
+        if not letters and (not isinstance(node, Path) or isinstance(node.points, tuple)):
             continue
         try:
             m = _paint._scene_from_local(node)
         except (NotImplementedError, ValueError):  # it follows a value
             m = _paint._scene_from_local(node, placed=False)
         m = np.reshape(m, (3, 2))
+        if letters:  # whose outlines the build makes
+            em = node.style.font_size * abs(float(np.linalg.det(m[:2]))) ** .5
+            much = .1 * em * em * len(node.source)
+            area, around = area + much, around + 2 * much / (STEM * em)
+            places.append(m[2:])
+            continue
         lines = [np.vstack([p, p[:1]]) @ m[:2] + m[2] for p in F.flattened(node.verbs, node.points)]
         if not lines:
             continue
         places += lines
         filled = not _never(node, "fill_opacity")
-        if not filled and (width := node.base("stroke_width")) and not is_expr(width):  # its line alone
+        if not filled and not _never(node, "stroke_opacity") and (width := node.base("stroke_width")) and not is_expr(width):  # its line alone
             long = sum(float(np.hypot(*np.diff(p[:-1], axis=0).T).sum()) for p in lines)
             area, around = area + long * float(width), around + 2 * long
         else:

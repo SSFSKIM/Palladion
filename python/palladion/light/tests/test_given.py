@@ -11,7 +11,7 @@ from palladion import light as module
 from palladion.core import nodes as N
 from palladion.core.scene import SceneInvalid
 from palladion.expr import Expr
-from palladion.light.given import CLOSED, FACTOR, GAP, OFF, ROUND
+from palladion.light.given import CLOSED, FACTOR, GAP, OFF, ROUND, drawn_so
 from palladion.light.tests.test_ground import FLOOR, WALL, marks, pane, scene_of, value
 
 RUG = "#a03a34"
@@ -192,6 +192,9 @@ def test_what_shines_hangs_a_little_before_its_wall(given) -> None:
     assert before_the_wall(given, pane(2, 1), ground, away=at, gap=0) == pytest.approx([0])
     much = P.ValueTracker(0)
     assert before_the_wall(given, pane(2, 1), ground, away=at, gap=much.value, moving=much) == pytest.approx([0, .5])
+    off = pane(2, 1).set_opacity(0)  # a screen that comes on later is no line
+    assert before_the_wall(given, off, ground, away=at) == pytest.approx([GAP])
+    assert drawn_so(P.Text("OPEN", font_size=96))[0] == pytest.approx(2 * drawn_so(P.Text("OPEN"))[0]) and .03 < drawn_so(P.Text("OPEN"))[0] < .1
     side = ground.wall((3, -1.1), 60 * P.DEGREES)
     assert before_the_wall(given, pane(3, 2), ground, wall=side, away=side) == pytest.approx([GAP])
 
