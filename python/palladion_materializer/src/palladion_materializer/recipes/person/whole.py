@@ -160,6 +160,7 @@ def bared(body: Surface, head: Surface, marks: Marks, cut: Cut, skin, log=lambda
     """The body without what its generator made up behind its head, where no picture showed it, as a pigtail that the head hasn't: it stands off a
     bare nape, in another colour than what is around it. What is under it is not known, so it is drawn flat. ``skin``: how much a colour is skin."""
     from scipy.sparse import diags
+    from scipy.spatial import cKDTree
 
     p, wide, c = body.points, marks.wide, lab(body.colours)
     about = np.flatnonzero(np.linalg.norm(p - cut.middle, axis=1) < 4 * wide)
@@ -205,12 +206,18 @@ def bared(body: Surface, head: Surface, marks: Marks, cut: Cut, skin, log=lambda
     at, its, ok = nape(p[over])
     p, colours, keep = p.copy(), body.colours, ~loose[body.faces].all(1)
     p[over[ok]], colours[over[ok]], under[over[~ok]] = at[ok], its[ok], ~loose[over[~ok]]
+    # Its shade lies on the cloth beside it as well, and would run through the whole film.
+    of = cKDTree(p[under]).query(p, distance_upper_bound=.5 * wide)[0] / wide
+    round_it = (of > .25) & (of < .5) & (up < -.1) & (skin(c) < .5)
+    cloth = np.median(c[round_it], 0) if round_it.any() else tone
+    shaded = (of < .25) & (up <= -.02) & ~loose & ((c - cloth) @ (tone - cloth) > .12 * ((tone - cloth) ** 2).sum())
+    stained = under | shaded
     alone = mean @ diags((up <= -.02).astype(float))
     alone = diags(1 / np.maximum(np.asarray(alone.sum(1)).ravel(), 1e-12)) @ alone
-    beside = filled(np.c_[colours, np.ones(len(p))], under, alone)
-    k = (step(-up, .02, .14) * under * (beside[:, 3] > .5))[:, None]
-    flat = np.clip(filled(colours, under, mean) * (1 - k) + beside[:, :3] * k, 0, 1)
-    return replace(painted(body, gone[body.faces].all(1), flat), points=filled(p, under, mean)).only(keep)
+    beside = filled(np.c_[colours, np.ones(len(p))], stained, alone)
+    k = (step(-up, .02, .14) * stained * (beside[:, 3] > .5))[:, None]
+    flat = np.clip(filled(colours, stained, mean) * (1 - k) + beside[:, :3] * k, 0, 1)
+    return replace(painted(body, (gone | stained)[body.faces].all(1), flat), points=filled(p, under, mean)).only(keep)
 
 
 def joined(parts: list[Surface], body: Surface, marks: Marks, cut: Cut, far: np.ndarray, far_body: np.ndarray, head_bone: int, carried, log=lambda *_: None):
