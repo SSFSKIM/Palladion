@@ -293,6 +293,7 @@ class Gatherer {
       if (t.property == P::Emission && std::size_t(t.node) < tracked.size()) tracked[std::size_t(t.node)] = 1;
     for (const std::uint32_t i : surfaces_) {
       if (e_.nodes[i].shader >= 0 && !left_by(std::uint32_t(e_.nodes[i].shader)).light) continue;  // its Emission is not read
+      if (e_.rows && e_.rows->own(i, P::Emission) != kNone) continue;  // each copy's is its row's: one number for them all is none's
       const bool changes = e_.nodes[i].base[std::size_t(P::Emission)].program || tracked[i];
       if (changes && e_.nodes[i].lights_others > 0 && !stood_for(i) && e_.nodes[i].domain == S::RadiometricDomain::SceneReferred && shines_.size() < kShines) shines_.push_back(i);
     }

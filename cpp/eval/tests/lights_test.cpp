@@ -26,6 +26,7 @@
 #include "palladion/ir/snapshot.h"
 #include "rig_build.h"
 #include "scene_build.h"
+#include "table_build.h"
 
 namespace palladion::eval::test {
 namespace {
@@ -956,6 +957,57 @@ TEST(SentLight, ABodyThatIsCutSendsOnWhatIsLeftOfIt) {
   const auto blue = sent(S::CutterShape::HalfSpace, 1, {0, 0, 1});
   EXPECT_GT(apart(blue, made), .01) << "the face is in the colour that the body has inside";
   EXPECT_LT(apart(sent(S::CutterShape::HalfSpace, 1, {0, 0, 1}, true), blue), 1e-6);
+}
+
+// Copies that shine by their rows send that light on, each its own, as so many things that shine alike do.
+TEST(SentLight, EachCopyShinesOnByItsOwnRow) {
+  const auto sent = [](bool copies) {
+    Rows s;
+    s.t().root = s.frames(1);
+    s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+    s.base(s.light(0, K::Sky), P::Illuminance, constant({1}));
+    const auto sheet = [&](std::uint32_t parent, std::vector<double> p, std::vector<double> color) {
+      const auto n = s.mesh(parent);
+      s.resources.back() = mesh_data(p, {0, 1, 2, 0, 2, 3});
+      s.pkg->composition->nodes[n]->domain = S::RadiometricDomain::SceneReferred;
+      s.pkg->composition->nodes[n]->kind.AsSurface()->double_sided = true;
+      s.base(n, P::BaseColor, constant(color));
+      return n;
+    };
+    sheet(0, {-5, -4, 0, 5, -4, 0, 5, 4, 0, -5, 4, 0}, {.7, .7, .7});
+    const std::vector<double> small{-.5, -.5, 0, .5, -.5, 0, .5, .5, 0, -.5, .5, 0};
+    const std::vector<float> at{-2, 0, 1, 2, 0, 1}, glow{30, 3, 0, 0, 3, 30};
+    if (copies) {
+      const auto rows = s.table(2);
+      s.constants(rows, "at", Kind::Place, 3, at), s.constants(rows, "glow", Kind::Light, 3, glow);
+      S::CopiesT c;
+      c.table = rows, c.place = 0;
+      S::NodeKindUnion k;
+      k.Set(std::move(c));
+      const auto one = sheet(s.add(std::move(k), 0, "Copies"), small, {.2, .2, .2});
+      s.base(one, P::Emission, expr({s.b.column(s.reads(rows, 1, 0)).id, s.b.column(s.reads(rows, 1, 1)).id, s.b.column(s.reads(rows, 1, 2)).id}));
+    } else {
+      for (std::size_t k = 0; k < 2; ++k) {
+        const auto one = sheet(0, small, {.2, .2, .2});
+        s.base(one, P::Translation, constant({at[3 * k], at[3 * k + 1], at[3 * k + 2]})), s.base(one, P::Emission, constant({glow[3 * k], glow[3 * k + 1], glow[3 * k + 2]}));
+      }
+    }
+    const auto b = build(s);
+    ir::Diagnostics d;
+    const auto open = b ? ir::parse_container(b->file, ir::Verify::Full, d) : std::nullopt;
+    auto out = open ? bake_sent_light(*open, d, {.threads = 4, .most_places = 1}) : std::nullopt;
+    EXPECT_TRUE(out) << messages(d);
+    return out;
+  };
+  const auto own = sent(false), rows = sent(true);
+  ASSERT_TRUE(own && rows);
+  ASSERT_EQ(rows->lights.size(), own->lights.size());
+  ASSERT_EQ(rows->places.size(), 1u);
+  const auto glow = std::size_t(std::ranges::find(own->lights, SentLight::Of::Glow, &SentLight::Light::of) - own->lights.begin());
+  double most = 0;
+  for (const auto& c : own->numbers.at(glow)) most = std::max(most, double(c[0]));
+  ASSERT_GT(most, 0);
+  for (std::size_t c = 0; c < 3; ++c) EXPECT_NEAR(rows->numbers.at(glow)[c][0], own->numbers.at(glow)[c][0], .02 * most) << c;
 }
 
 // The light inside a body is asked for as a glow of its skin is, whatever the skin wears: where something cuts the body, or what it stands
