@@ -9,7 +9,7 @@ struct WideField {
   std::shared_ptr<const std::vector<WideRow>> room;
   std::vector<WideRow> input;
   std::array<uint32_t,8> header;
-  uint32_t sites() const { return header[4]*header[5]; }
+  uint32_t sites() const { return header[7]; }
   size_t words() const { return 8 + sites()*header[6]; }
   const uint32_t* read() const;  // on the CPU only
  private:

@@ -120,6 +120,103 @@ Shot shoot(Room& s, int width = 320, int height = 180, int frame = 0) {
 double linear(double x) { return x <= .04045 ? x/12.92 : std::pow((x+.055)/1.055,2.4); }
 double code(double x) { return x <= .0031308 ? x*12.92 : 1.055*std::pow(x,1/2.4)-.055; }
 
+namespace scan {
+using std::max;
+using std::min;
+struct float3 { float x,y,z; };
+#include "../src/wide_read.h"
+}
+
+// Read the actual 4K placement without painting eight million unrelated pixels.
+std::shared_ptr<const WideField> first_field(Room& s) {
+  s.finish_room();
+  const auto built=build(s);
+  ir::Diagnostics d;
+  const auto opened=scene::OpenedScene::open(built->file,d);
+  if (!opened) throw std::runtime_error(messages(d));
+  auto description=scene::Worker(opened).describe(0,{1},d);
+  if (!description) throw std::runtime_error(messages(d));
+  SoftStore store;
+  Placed placed;
+  for (const auto* draw:description->overlay.at(0)->draws) {
+    const auto& t=draw->transform;
+    paint_draw(*draw,{270*t[0],-270*t[1],270*t[2],-270*t[3],1920+270*t[4],1080-270*t[5]},3840,2160,
+        [&](const ir::Hash& h) {return opened->evaluator().resource(h).value();},store,placed);
+    if (!placed.forms.empty() && placed.forms.front().wide) return placed.forms.front().wide;
+  }
+  throw std::runtime_error("no receiver");
+}
+
+TEST(WideLight, CloseLightAroundAFold) {
+  // A sloping lit panel beside the receiver, with only part of its last
+  // cell lit. Slide the edge within that cell, sampling just beyond it.
+  for (double edge:{.04,.13,.21}) {
+    Room s;
+    s.lit(s.card(-8,0,8,4,{}),s.plane({0,0,1,0},false));
+    const Plane tilt{0,.8,.6,0};
+    const auto dark=s.card(-8,-3,8,0,{}), patch=s.card(-4,-3,edge,0,{});
+    const auto source=s.lit(patch,s.plane(tilt,false));
+    s.form_light(source,s.form_lamp({0,.8,.6},0,S::FormLampKind::Far),s.stop_list({{0,{.5,0,0}},{1,{.5,0,0}}}));
+    s.surface({dark,patch},{0,1},s.plane(tilt,true));
+    const auto field=first_field(s);
+    const auto* data=field->read();
+    constexpr double y=5.5/270;
+    double worst=0;
+    for(int i=0;i<96;++i) {
+      const double x=edge+i/270.;
+      // The two cosines give .64*y*u/r² at distance u along the panel.
+      // Integrate across analytically and down the panel in log distance.
+      double sum=0;
+      constexpr int N=1000;
+      const double dt=std::log1p(5/y)/N;
+      for(int j=0;j<N;++j) {
+        const double u=y*std::expm1((j+.5)*dt), a=std::hypot(u+.6*y,.8*y);
+        const auto primitive=[&](double t){return (t/(t*t+a*a)+std::atan(t/a)/a)/ (2*a*a);};
+        sum+=.64*y*u*(primitive(edge-x)-primitive(-4-x))*(u+y)*dt;
+      }
+      const double ref=4*linear(.5)*sum/std::numbers::pi;
+      const double got=scan::wideAt(data,float(1919.5+270*x),1074,{},0);
+      worst=std::max(worst,255*std::abs(code(got)-code(ref)));
+    }
+    std::printf("edge %.2f: %u probes, max %.3f codes\n",edge,field->sites(),worst);
+    EXPECT_LT(worst,1.5);
+  }
+}
+
+TEST(WideLight, TheHaloIsDimmerThanItsSource) {
+  Room s;
+  s.lit(s.card(-8,-4,8,4,{}),s.plane({0,0,1,0},false),{.42,.35,.38},{.1,.1,.1});
+  s.panel(-1.5,-.02,1.5,.02,.1,{.25,.6,1},32);
+  s.finish_room();
+  const auto c=shoot(s).at(160,90);
+  for (size_t k=0;k<3;++k) {
+    const double source=RGB{.25,.6,1}[k], lit=c[k];
+    EXPECT_LE(lit,source+.002);
+    EXPECT_GT(lit,.55*source);
+  }
+}
+
+TEST(WideLight, CloseLineOnAWall) {
+  for (double d:{.05,.1,.2}) {
+    Room s;
+    s.lit(s.card(-8,-4,8,4,{}),s.plane({0,0,1,0},false));
+    s.panel(-1.5,-.02,1.5,.02,d,{1,0,0});
+    const auto field=first_field(s);
+    const auto* data=field->read();
+    double worst=0;
+    for (int i=0;i<128;++i) {
+      const double y=(i+.5)/270.;
+      // Solid angle of a rectangle on a parallel plane, divided by pi.
+      const auto angle=[&](double v) {return std::atan2(1.5*v,d*std::sqrt(2.25+d*d+v*v));};
+      const double ref=2*(angle(y+.02)-angle(y-.02))/std::numbers::pi;
+      const double got=scan::wideAt(data,1919.5f,float(1079-i),{},0);
+      worst=std::max(worst,255*std::abs(code(got)-code(ref)));
+    }
+    std::printf("line %.2f: %u probes, max %.3f codes\n",d,field->sites(),worst);
+    EXPECT_LT(worst,1.5);
+  }
+}
+
 // A picture shines equally to every side: dA/r^2. 400 x 400 cells versus a 32 x 32 sheet.
 double rectangle(double x, double y, double z, RGB n, double left, double bottom, double right, double top) {
   double sum = 0;
@@ -559,7 +656,8 @@ TEST(WideLight, TheSameSkyOverEveryNormal) {
 
 // The window is the lamp's aperture, not an emitter pasted on the wall. The
 // room receives exactly the drawing made by the floor's direct lighting.
-void interior(Room& s, bool wide, double slide = 0, bool rug = true) {
+enum class Placement { Window, Distant, Sign };
+void interior(Room& s, bool wide, double slide = 0, bool rug = true, Placement setup=Placement::Window) {
   constexpr Plane floor{0,1,0,2.6}, wall{0,0,1,7.5};
   auto wallNode=s.card(-7.2,-1.1,7.2,4.1,{}), boards=s.card(-7.2,-4.1,7.2,-1.1,{});
   auto floorShape=s.plane(floor,false,.1,.9);
@@ -569,7 +667,7 @@ void interior(Room& s, bool wide, double slide = 0, bool rug = true) {
   s.pkg->composition->nodes[panes]->part=S::Part::Source;
   for (int i=0;i<2;++i) for(int j=0;j<3;++j)
     s.card(.15+2*i, -.87+1.64*j, 2.02+2*i, .65+1.64*j, {1,1,1},panes);
-  const auto lamp=s.form_lamp({.26+slide,.74,1},0,S::FormLampKind::Far);
+  const auto lamp=s.form_lamp({.26+slide,setup==Placement::Window ? .74 : 1.6,1},0,S::FormLampKind::Far);
   const auto window=s.plane({0,0,1,-3},true);
   const auto aperture=s.soft_picture(panes,{.06,.06},true);
   const auto direct=[&](std::uint32_t paint, RGB color) {
@@ -618,6 +716,7 @@ void interior(Room& s, bool wide, double slide = 0, bool rug = true) {
   S::WideStopperT stopper;
   stopper.nodes={body}, stopper.stands=s.plane({0,0,1,0},true,.1,.9);
   s.w.stoppers.push_back(std::make_unique<S::WideStopperT>(std::move(stopper)));
+  if (setup==Placement::Sign) s.panel(-1.5+slide,.4,1.5+slide,.44,-7.45,{1,.3,.6},16);
   s.finish_room(wide);
 }
 
@@ -635,27 +734,30 @@ TEST(WideLight, TheFloorLightsTheWallAndTheFigure) {
 
 // Single-thread placement cost, excluding scene evaluation and the full-frame raster.
 TEST(WideLight, DISABLED_HostTime) {
-  SoftStore store;
-  for (int i=0; i<5; ++i) {
-    Room s;
-    interior(s,true,i*.015);
-    const auto built = build(s);
-    ir::Diagnostics d;
-    const auto opened = scene::OpenedScene::open(built->file, d);
-    ASSERT_TRUE(opened) << messages(d);
-    const auto description=scene::Worker(opened).describe(0,{1},d);
-    ASSERT_TRUE(description) << messages(d);
-    const auto& overlay=*description->overlay.at(0);
-    const CpuResources resources=[&](const ir::Hash& h) { return opened->evaluator().resource(h).value(); };
-    for (int k=0;k<2;++k) {
-      Placed placed;
-      const auto start=std::chrono::steady_clock::now();
-      for (const auto* draw : overlay.draws) {
-        const auto& t=draw->transform;
-        paint_draw(*draw,{270*t[0],-270*t[1],270*t[2],-270*t[3],1920+270*t[4],1080-270*t[5]},3840,2160,resources,store,placed);
+  for (auto setup:{Placement::Distant,Placement::Window,Placement::Sign}) {
+    SoftStore store;
+    std::printf("placement %s\n",setup==Placement::Distant ? "distant" : setup==Placement::Sign ? "sign" : "window");
+    for (int i=0; i<9; ++i) {
+      Room s;
+      interior(s,true,i*.015,true,setup);
+      const auto built = build(s);
+      ir::Diagnostics d;
+      const auto opened = scene::OpenedScene::open(built->file, d);
+      ASSERT_TRUE(opened) << messages(d);
+      const auto description=scene::Worker(opened).describe(0,{1},d);
+      ASSERT_TRUE(description) << messages(d);
+      const auto& overlay=*description->overlay.at(0);
+      const CpuResources resources=[&](const ir::Hash& h) { return opened->evaluator().resource(h).value(); };
+      for (int k=0;k<2;++k) {
+        Placed placed;
+        const auto start=std::chrono::steady_clock::now();
+        for (const auto* draw : overlay.draws) {
+          const auto& t=draw->transform;
+          paint_draw(*draw,{270*t[0],-270*t[1],270*t[2],-270*t[3],1920+270*t[4],1080-270*t[5]},3840,2160,resources,store,placed);
+        }
+        std::printf("host placement step %d %s %.3f ms (%zu forms)\n",i,k ? "still" : "changed",
+            std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count(),placed.forms.size());
       }
-      std::printf("host placement step %d %s %.3f ms (%zu forms)\n",i,k ? "still" : "changed",
-          std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count(),placed.forms.size());
     }
   }
 }

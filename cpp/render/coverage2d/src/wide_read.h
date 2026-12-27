@@ -16,13 +16,31 @@ using uint = uint32_t;
 #else
 #define WIDE_PTR uint*
 #endif
+// The spare lane at the top left of a square names its nested grid, if any.
+struct WideSquare { uint at,row; float x,y; };
+WIDE_INLINE WideSquare wideSquare(WIDE_PTR p, float x, float y) {
+  const uint w=p[4], h=p[5], stride=p[6];
+  const float u=min(max((x-WIDE_BITS(p[0]))*WIDE_BITS(p[2]),0.f),float(w-1));
+  const float v=min(max((y-WIDE_BITS(p[1]))*WIDE_BITS(p[3]),0.f),float(h-1));
+  const uint i=min(uint(u),w-2), j=min(uint(v),h-2);
+  WideSquare q;
+  q.at=8+(j*w+i)*stride; q.row=w*stride;
+  q.x=u-float(i); q.y=v-float(j);
+  const uint tag=uint(WIDE_BITS(p[q.at+3]));
+  if (tag!=0u) {
+    const uint size=1u<<(tag&7u);
+    q.x*=float(size); q.y*=float(size);
+    const uint ix=min(uint(q.x),size-1), iy=min(uint(q.y),size-1);
+    q.row=(size+1)*stride;
+    q.at=8+((tag>>3)+ix)*stride+iy*q.row;
+    q.x-=float(ix); q.y-=float(iy);
+  }
+  return q;
+}
 WIDE_INLINE float wideAt(WIDE_PTR p, float x, float y, float3 n, uint ch) {
-  const float u = min(max((x - WIDE_BITS(p[0])) * WIDE_BITS(p[2]), 0.f), float(p[4] - 1));
-  const float v = min(max((y - WIDE_BITS(p[1])) * WIDE_BITS(p[3]), 0.f), float(p[5] - 1));
-  const uint i = min(uint(u), p[4] - 2), j = min(uint(v), p[5] - 2);
-  const uint stride = p[6], row = stride * p[4];
-  const uint at = 8 + (j*p[4] + i)*stride + ch;
-  const float tx = u-float(i), ty = v-float(j);
+  const WideSquare q=wideSquare(p,x,y);
+  const uint at=q.at+ch, stride=p[6], row=q.row;
+  const float tx=q.x, ty=q.y;
   float sum = 0.f;
   for (uint k = 0; k < stride; k += 4) {
     float a = WIDE_BITS(p[at+k]), b = WIDE_BITS(p[at+k+stride]);
@@ -50,13 +68,10 @@ WIDE_INLINE float wideAt(WIDE_PTR p, float x, float y, float3 n, uint ch) {
 // Read all three channels in a single set of aligned transactions. A plane
 // needs no angular reconstruction; keep that path free of the loop.
 float3 wideRead(uint* p, float2 pixel, float3 n) {
-    const float4 map = asfloat(((uint4*)p)[0]);
-    const uint4 dims = ((uint4*)p)[1];
-    const float2 q = clamp((pixel - map.xy) * map.zw, float2(0.f), float2(dims.xy - 1u));
-    const uint2 ij = min(uint2(q), dims.xy - 2u);
-    const float2 t = q - float2(ij);
-    const uint stride = dims.z / 4u, row = stride * dims.x;
-    float4* at = (float4*)(p + 8) + (ij.y*dims.x + ij.x)*stride;
+    const WideSquare q=wideSquare(p,pixel.x,pixel.y);
+    const uint stride=p[6]/4u, row=q.row/4u;
+    const float2 t=float2(q.x,q.y);
+    float4* at=(float4*)(p+q.at);
     const float3 a = at[0].xyz, b = at[stride].xyz, c = at[row].xyz, d = at[row+stride].xyz;
     const float3 lo = a + (b-a)*t.x, hi = c + (d-c)*t.x;
     float3 sum = lo + (hi-lo)*t.y;

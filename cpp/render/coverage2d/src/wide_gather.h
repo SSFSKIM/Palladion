@@ -142,14 +142,30 @@ float3 wgCoveredSky(WG_READ room,uint c,float3 p,float3 n,float3 v) {
   return sum*WG_INV(max(weight,1.e-8f));
 }
 
-void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
+// Leave weak light alone. Above half the remaining range use a shoulder
+// with matching value and slope that approaches the drawing from below.
+float wgShoulder(float e,float colour,float albedo,float shade,float gain) {
+  if (!(e>0.f)) return 1.f;
+  float room=max(0.f,colour*WG_INV(e)-shade);
+  float lit=(e*gain)*albedo;
+  if (lit<=.5f*room) return 1.f;
+  float t=room*WG_INV(lit);
+  return t*(1.f-.25f*t);
+}
+
+#ifdef __cplusplus
+void wgSample(WG_READ room, WG_READ field, float4* output, uint site) {
+#else
+void wgSample(WG_READ room, WG_READ field, out float4 output[10], uint site) {
+#endif
   const uint terms=uint(field[0].w);
   const float3 p=wgXYZ(field[13+site]), n=wgXYZ(field[0]);
-  float3 sums[10];
+  float3 sums[10], picture[10];
+  float3 zero=float3(0.f,0.f,0.f), energy=zero, colour=zero;
 #ifndef __cplusplus
   [ForceUnroll]
 #endif
-  for (uint k=0;k<10;++k) sums[k]=wgXYZ(field[3+k]);
+  for (uint k=0;k<10;++k) {sums[k]=wgXYZ(field[3+k]); picture[k]=zero;}
   const uint end=1u+6u*uint(room[0].x), omit=uint(field[1].w);
   for (uint s=1;s<end;s+=6) {
     const float side=wgRow(room[s],p);
@@ -182,10 +198,21 @@ void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
           float loss=wgSmooth(abs(side)*room[s+4].w)*abs(side)*WG_ROOT(max(wgDot(delta,delta),run.w));
           sky=(sky+wgXYZ(room[uint(room[0].y)]))*loss;
         }
-        value=value-sky*float3(lit.w,room[c+4].w,room[c+5].w);
+        value=value-sky*float3(lit.w,run.z==2.f ? lit.w : room[c+4].w,room[c+5].w);
       }
+      float3 direct=run.z==2.f ? wgXYZ(lit) : zero;
       for (uint o=1;o<end;o+=6) {
-        if (o!=s && field[omit+(o-1u)/6u].x==0.f) value=value*wgThrough(room,o,p,delta,wgRow(room[o],p));
+        if (o!=s && field[omit+(o-1u)/6u].x==0.f) {
+          float3 pass=wgThrough(room,o,p,delta,wgRow(room[o],p));
+          value=value*pass;
+          direct=direct*pass;
+        }
+      }
+      if (run.z==2.f) {
+        float w=terms==1 ? max(0.f,wgDot(n,v)) : wgDot(v,v)*WG_ROOT(wgDot(v,v)+1.e-25f);
+        float3 received=direct*w;
+        energy=energy+received;
+        colour=colour+received*(wgXYZ(lit)*room[c+4].w);
       }
       if (terms==1) {
         sums[0]=sums[0]+value*max(0.f,wgDot(n,v));
@@ -205,13 +232,70 @@ void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
         sums[7]=sums[7]+q*((2.f*v.x)*v.y);
         sums[8]=sums[8]+q*((2.f*v.y)*v.z);
         sums[9]=sums[9]+q*((2.f*v.x)*v.z);
+        if (run.z==2.f) {
+          direct=direct*(l2*inv);
+          picture[0]=picture[0]+direct*(3.f/32.f);
+          l=direct*.5f;
+          q=direct*(15.f/32.f);
+          picture[1]=picture[1]+l*v.x;
+          picture[2]=picture[2]+l*v.y;
+          picture[3]=picture[3]+l*v.z;
+          picture[4]=picture[4]+q*(v.x*v.x);
+          picture[5]=picture[5]+q*(v.y*v.y);
+          picture[6]=picture[6]+q*(v.z*v.z);
+          picture[7]=picture[7]+q*((2.f*v.x)*v.y);
+          picture[8]=picture[8]+q*((2.f*v.y)*v.z);
+          picture[9]=picture[9]+q*((2.f*v.x)*v.z);
+        }
       }
     }
+  }
+  if (field[9].w!=0.f) {
+    float3 change=float3(wgShoulder(energy.x,colour.x,field[3].w,field[6].w,field[2].w),
+                         wgShoulder(energy.y,colour.y,field[4].w,field[7].w,field[2].w),
+                         wgShoulder(energy.z,colour.z,field[5].w,field[8].w,field[2].w))-float3(1.f,1.f,1.f);
+    if (terms==1) picture[0]=energy;
+#ifndef __cplusplus
+    [ForceUnroll]
+#endif
+    for (uint k=0;k<10;++k) if (k<terms) sums[k]=sums[k]+change*picture[k];
   }
 #ifndef __cplusplus
   [ForceUnroll]
 #endif
   for (uint k=0;k<10;++k) if (k<terms) output[k]=float4(sums[k].x*field[2].w,sums[k].y*field[2].w,sums[k].z*field[2].w,0.f);
+}
+
+// A fine node on a coarser neighbour's edge must read the chord between
+// the two common samples. Do it once here, not once for every film sample.
+void wgProbe(WG_READ room, WG_READ field, float4* output, uint site) {
+  float tag=field[13+site].w;
+  uint link=uint(max(0.f,-tag));
+  float4 result[10];
+#ifndef __cplusplus
+  [loop]
+#endif
+  for (uint pass=0;pass<(link==0u ? 1u : 2u);++pass) {
+    uint at=link==0u ? site : uint(pass==0u ? field[link].x : field[link].y);
+    float4 side[10];
+    wgSample(room,field,side,at);
+#ifndef __cplusplus
+    [ForceUnroll]
+#endif
+    for (uint k=0;k<10;++k) if (k<uint(field[0].w)) {
+      if (pass==0u) result[k]=side[k];
+      else {
+        float3 a=wgXYZ(result[k]), b=wgXYZ(side[k]);
+        float3 c=a+(b-a)*field[link].z;
+        result[k]=float4(c.x,c.y,c.z,0.f);
+      }
+    }
+  }
+  result[0].w=max(0.f,tag);
+#ifndef __cplusplus
+  [ForceUnroll]
+#endif
+  for (uint k=0;k<10;++k) if (k<uint(field[0].w)) output[k]=result[k];
 }
 #undef WG_READ
 #undef WG_INV
