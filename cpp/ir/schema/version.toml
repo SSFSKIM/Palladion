@@ -113,4 +113,4 @@
 #     the build bakes for it is GivenBakes, Baked.given. Another scene, whose built package is a resource of this one: View.shot.
 # 84: how a 3D scene goes from frame to frame: Baked.jumps, GivenBakes.jumps; and SentLight.gone in place of `rests`.
 version = 84
-fingerprint = "2d60a8a5487477efd3141f3b9c0c006e82d4dabe0e2517da1b9e2b193da54f13"
+fingerprint = "d9f1ea6f86288a67b466912c896f1c65f6af615286b11f06e2a3d6949a29173a"

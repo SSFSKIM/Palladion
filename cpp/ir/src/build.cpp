@@ -653,7 +653,7 @@ bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
 }
 
 /// Says GLOW_LIGHTS_NOTHING of a scene where something shines and no light asks for what surfaces send on.
-void glows(const PackageBuild& build, Diagnostics& diagnostics) {
+void glows(PackageBuild& build, Diagnostics& diagnostics) {
   if (eval::wants_sent_light(build.view())) return;
   const auto i = eval::glow_that_lights_nothing(build.view());
   if (!i) return;
