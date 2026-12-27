@@ -234,7 +234,7 @@ requirements and never relaxes a plan.
   the chosen hosts is refused, naming the hosts it has. Entries asked for that run on none of
   them are named at the start, in the final line, and in `summary.json`'s `left_out`. A pass
   with entries left out did not run them.
-- A node's artifacts are capped at 64 MiB. Over the cap the node fails, naming the size, and
+- A node's artifacts are capped at 128 MiB. Over the cap the node fails, naming the size, and
   nothing is copied back. Keep raw frames and scratch output out of `$PALLADION_ARTIFACTS`.
 - A job that passed and whose artifacts could not be copied back is `unfetched`, not failed.
   The run exits non-zero, and a consumer of those artifacts on another host is skipped. The

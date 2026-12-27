@@ -70,6 +70,11 @@ def _about(angle, axis):
     return np.concatenate([np.sin(half) * a, np.cos(half[..., :1])], axis=-1).view(Turns)
 
 
+def quaternion(angle, axis=C.OUT):
+    """`turn(angle, axis)` by the name that it had until the fifty-second landing, so that the films which say it still build."""
+    return _about(angle, axis)
+
+
 # Of numbers a component is an array, of values that change an expression, and `m` the functions of either.
 def _cross(a, b) -> list:
     return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -143,4 +148,4 @@ def as_turn(v, said: str, refuse):
     return np.stack(q, -1).view(Turns)
 
 
-__all__ = ["turn"]
+__all__ = ["quaternion", "turn"]
