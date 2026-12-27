@@ -22,6 +22,8 @@ _THIN = .014
 _SLIT = .025
 #: And half as wide as a strip is that is none of it.
 _STRIP = .018
+#: By how much what hangs is wider at its hem than the legs that come out of it.
+_LEAP = 2.0
 #: A place in the middle of a garment that is not of it by its maker's names, and is no opening either, in m2.
 _HOLE = .01
 #: How often a sheet is smoothed.
@@ -235,6 +237,25 @@ class Levels:
         return out
 
 
+def _hem(L: Levels, got: dict, low: int) -> int | None:
+    """The lowest level from which something hangs about the legs. Thighs that touch, or trousers above where they part, go round both legs too, and are no wider
+    than the legs just below them: a hem is where the girth leaps."""
+    def legs(k):
+        """What there is at a level of the two legs alone."""
+        if k not in L.at:
+            return 0.0
+        at, limb = L.at[k], L.limb(k)
+        return float(at.area[limb].sum()) if limb.sum() > 1 else 0.0
+
+    back = int(.03 / CELL)
+    size = {k: a.sum() * CELL**2 for k, a in got.items() if k >= low} | {k: s for k in range(low - 3 * back, low) if (s := legs(k)) > 0}
+    for k in sorted(k for k in got if k >= low and L.heights[k] < L.hip):
+        before = [size[j] for j in range(k - 3 * back, k) if j in size]
+        if not before or size[k] > _LEAP * min(before):
+            return k
+    return None
+
+
 def skirted(L: Levels, tall: float) -> Form | None:
     """What goes round both legs at once."""
     from scipy import ndimage
@@ -265,7 +286,8 @@ def skirted(L: Levels, tall: float) -> Form | None:
         return None
     gaps = np.flatnonzero(np.diff(whole[heights[whole] < hip + CELL]) > 8)
     low = whole[gaps[-1] + 1] if len(gaps) else whole[0]
-    if hip - heights[low] < .18 * (hip - L.ankle):  # where trousers part
+    low = _hem(L, got_, low)
+    if low is None or hip - heights[low] < .18 * (hip - L.ankle):  # where trousers part
         return None
     got_ = {k: a for k, a in got_.items() if k >= low}
     _between(got_)
@@ -288,7 +310,18 @@ def skirted(L: Levels, tall: float) -> Form | None:
             a = drawn(cells, q)
             if long > .02 and abs(at.area[i]) < _THIN * long and (a & near).sum() > .3 * a.sum():
                 some |= ndimage.binary_closing(a)
-                arcs.setdefault(k, []).append(i)
+                arcs[k] = arcs.get(k, False) | (at.whose == i)
+        if (round_ := (np.abs(at.turns) > .5).any(1) & ~at.apart).any():  # a hem that is welded to a leg is one line with it: what of that is thin
+            q = at.line[on := round_[at.whose]]
+            a = _filled(cells, q, 0)
+            a &= ~ndimage.binary_opening(np.pad(a, 4), _disc(_THIN / CELL + .5))[4:-4, 4:-4]
+            name, n = ndimage.label(a, np.ones((3, 3)))
+            a &= (np.bincount(name.reshape(-1), (a & near).reshape(-1), n + 1) > .3 * np.maximum(np.bincount(name.reshape(-1), minlength=n + 1), .02 / CELL * 3))[name]
+            if a.any():
+                some |= a
+                i = cells.of(q.mean(1))
+                on[on] = ndimage.binary_dilation(a)[i[:, 0], i[:, 1]]
+                arcs[k] = arcs.get(k, False) | on
         if not some.any():
             if k < min([low, *arcs]) - 4:
                 break
@@ -324,7 +357,7 @@ def skirted(L: Levels, tall: float) -> Form | None:
         else:
             c = np.stack(L.centres(heights[k]))
             near = c[((mid[:, None] - c) ** 2).sum(2).argmin(1)]
-            out = np.isin(at.whose, arcs[k]) & (((mid - near) * way).sum(1) > 0) if k in arcs else np.zeros(len(mid), bool)
+            out = arcs[k] & (((mid - near) * way).sum(1) > 0) if k in arcs else np.zeros(len(mid), bool)
         np.add.at(wall, at.hit, np.where(out, 2, -1))
 
     # Beside it, above and below, the figure as it is; and what is under it has a little room.

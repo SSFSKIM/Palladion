@@ -121,6 +121,23 @@ def test_two_trouser_legs_are_no_skirt():
     assert forms.skirted(levels(V, F), 1.4) is None
 
 
+def flat(low, high, wide, deep, n=48):
+    """A shut skin round both legs, as wide and deep as is said."""
+    a = 2 * np.pi * np.arange(n) / n
+    x, y = np.cos(a), np.sin(a)
+    return garments._tube([np.stack([k * (np.sign(x) * (wide - deep) + deep * x), k * deep * y, np.full(n, z)], 1) for z, k in ((low, .2), (low + .005, 1), *((z, 1) for z in np.linspace(low + .02, high, 20)), (high + .005, .2))])
+
+
+@pytest.mark.parametrize("seat", (.55, .62, .7))
+def test_trousers_whose_legs_are_one_far_down_are_no_skirt(seat):
+    limb = lambda x: turned([(x, z, r) for z, r in ((.1, .02), *((z, .088) for z in np.linspace(.11, seat + .02, 20)), (seat + .03, .02))])  # noqa: E731
+    V, F, _ = one((SKIN, limb(.09)), (SKIN, limb(-.09)), (SKIN, flat(seat, .96, .178, .09)), (SKIN, body()[2]))
+    assert forms.skirted(levels(V, F), 1.4) is None
+    # And one over them is found where it ends, not where they part.
+    V, F, _ = one((SKIN, limb(.09)), (SKIN, limb(-.09)), (SKIN, flat(seat, .96, .178, .09)), (SKIN, body()[2]), (SKIRT, skirt(low=.45, wide=.3)))
+    assert forms.skirted(levels(V, F), 1.4).low == pytest.approx(.45, abs=.01)
+
+
 def test_an_open_coat_ends_beside_what_it_leaves_free():
     V, F = turned([(0, z, .2) for z in np.linspace(.02, 1.0, 50)])
     F = F[np.abs(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 2]) < 1e-9]

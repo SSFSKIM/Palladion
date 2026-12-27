@@ -270,12 +270,16 @@ def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, wei
         some = np.flatnonzero(~gone & ~form.limbs & ~other & (c[:, 2] < form.high) & (c[:, 2] > form.low) & ((weights @ arms)[F].max(1) < .5))
         if len(some):
             by, share = Onto(Q, T, .5 * spacing)(c[some])
-            some = some[np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - c[some], axis=1) < OVER]
-        if len(some):  # such things are neither large nor crumbs, nor called what it is called: that is a rest of its own outside
+            on_ = np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - c[some], axis=1) < OVER
+            beyond = ((share * np.isin(np.arange(len(Q)), rim)[T[by]]).sum(1) > .99)[on_]
+            some = some[on_]
+        if len(some):  # such things are neither large nor crumbs, nor called what it is called, nor beyond its hem: that is a rest of its own outside
             whose = pieces(S := sewn_up(P, F[some]), edges_of(S, len(P))[1], np.zeros(3 * len(some), bool))
-            size = np.bincount(whose, forms.areas(P, F[some]))[whose]
-            its = np.bincount(whose, forms.areas(P, F[some]) * mine[some])[whose] > .5 * size
-            close[some[(size > .002) & (size < .03) & (~its | mine.all())]] = True
+            each = forms.areas(P, F[some])
+            size = np.bincount(whose, each)[whose]
+            its = np.bincount(whose, each * mine[some])[whose] > .5 * size
+            rest = np.bincount(whose, each * beyond)[whose] > .5 * size
+            close[some[(size > .002) & (size < .03) & (~its | mine.all()) & ~rest]] = True
             gone[some[size < .03]] = True
     gone = gone | _scraps(P, F, gone, np.where(form.wall & (not skirt), 1, _over(form.cells, form.body)(P[F].mean(1))))
     # Nor does a shred of it that stands off an arm, or off a leg at the hem.
@@ -908,9 +912,11 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
         levels = forms.Levels(P, S, mine, unsure, stands, under, room)
         form, skirt = forms.caped(levels, mine), False
     open_, theirs = np.zeros((2, len(F)), bool)
-    if skirt and part is not None:  # what most of its legs is called
-        much = np.bincount(of[form.limbs], size[form.limbs], len(named)) / max(size[form.limbs].sum(), 1e-12)
-        theirs = np.isin(of, np.flatnonzero(much > .3)) & ~mine | _as_the_legs(file, mesh, uv, form.wall & form.gone, form.limbs, size)
+    if skirt:  # what most of its legs is called, and what looks as they do
+        theirs = coloured = _as_the_legs(file, mesh, uv, form.wall & form.gone, form.limbs, size)
+        if part is not None:
+            much = np.bincount(of[form.limbs], size[form.limbs], len(named)) / max(size[form.limbs].sum(), 1e-12)
+            theirs = theirs | np.isin(of, np.flatnonzero(much > .3)) & ~mine
         open_ = forms.opened(form, P, F, S, theirs)
     names = list(dict.fromkeys([*m.meta["groups"], *U.meta["groups"], *(g for n in meshes for g in K.meshes[n].meta["groups"]), *sorted(hands)]))
     W, never = _shares_of(m, names), _under(names, B, legs)
@@ -936,6 +942,9 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
         bare = (c[:, 2] < form.low + .1) & (c[:, 2] < (share * Q[T[on]][..., 2]).sum(1) - .001) & ((share * rim[T[on]]).sum(1) > .99)
         gone &= ~(bare & theirs & (_over(form.cells, form.body)(c) < FREE))
         gone |= _scraps(P, F, gone, np.ones(len(F)), .004, ~(bare & mine & ~theirs))
+        if coloured.any():  # nor, where the two have colours of their own, what is welded to them
+            off = np.linalg.norm((share[..., None] * Q[T[on]]).sum(1) - c, axis=1)
+            gone |= bare & mine & ~theirs & (off < THICK)
     spacing = float(np.median(np.linalg.norm(Q[T[:, 0]] - Q[T[:, 1]], axis=1)))
     volume = any(q.get("volume") for q in m.meta["stages"] if q["kind"] == "skin")
 
