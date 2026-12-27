@@ -1653,6 +1653,46 @@ struct Strokes : ILitAtPlace {
 - Say the same place from every pixel of a mark: a middle from a grid, a cell or a table, never one worked out from the pixel. A place of its own for each pixel is right too, and dear.
 - `light.open` and `light.around` stay the pixel's own; give the marks' borders a wobble of their own in `eval`.
 
+### Lines made from a moving surface
+
+A stroke can take its ends from skin as the actor moves, lift away from it as the mouth smiles and turn out of sight as the camera goes round. Give the two point numbers from your mesh, in its original order. The mesh need not have a joint at either point.
+
+```python
+cheek = P.ShaderRows("ink.slang", "Cheek", count=33, frame=actor,
+                     range={"place": ((-1, -1, 0), (1, 1, 3)), "there": (0, 1)},
+                     skin=actor.mesh("face"), a=outer, b=inner,
+                     smile=actor.control("mouth", "smile"))
+scene.add(actor, P.Lines(cheek, color="#713035", stroke_width=1.5))
+```
+
+```slang
+import palladion.shader;
+struct Cheek : IDataRow {
+    struct Params { Points skin; Eye eye; int a; int b; float smile; };
+    struct Row { float3 place; uint there; };
+    static const uint run = 33;
+    static void eval(Params p, RunPlace at, inout Rows<Row> rows, uint seed) {
+        PosedPoint a = p.skin.at(p.a), b = p.skin.at(p.b);
+        for (int i = 0; i < 33; ++i) {
+            float t = float(i) / 32.0;
+            float3 n = normalize(lerp(a.normal, b.normal, t));
+            float3 q = lerp(a.place, b.place, t);
+            float3 seen = p.eye.seen(q);
+            if (seen.z <= 0 || dot(n, -p.eye.ray(seen.xy).towards) < 0.15) continue;
+            Row r;
+            r.place = q + n * (0.001 + 0.006 * p.smile * (4*t*(1-t)));
+            r.there = 1;
+            rows.put(i, r);
+        }
+    }
+};
+```
+
+- **Space:** `frame=actor` means metres in the actor's own coordinates here. The lines go along with that frame; leave it out to work in scene space. `skin.at(i)` gives a point and unit normal in that frame; `skin.local(i)` gives them in the mesh's coordinates. Use a drawn, sampled or skinned mesh with one unambiguous point and normal per number. A texture seam can share a point; a hard edge with two different normals cannot.
+- **View:** declare `Eye` only when needed. It belongs to the view showing the drawing, not a camera you pass in. `seen` gives right and up from the picture's middle in half-heights, then depth in metres. `ray` takes the first two back to a line of sight. The same drawing can answer differently in two views.
+- **Order:** `count` is the number of rows. One call fills `run` consecutive rows, starting at `at.run * run`, so `count` must divide into whole runs. `line=` gives a fixed line number per row, independently of where the runs end. A gap breaks a stroke: declare `uint there` and give it bounds 0 and 1 when a point may be absent. Leave out its `put` or write zero for `there`. Give a different branch its own rows, not the same ones at a new place: that would be a fast move.
+- **Bounds:** give `range` in the order of the fields of `Row`, with the least and greatest of each component. Change them to fit the figure: the shader's answers are held within them. For a place called `tip` give `kinds={"tip": "place"}` and `P.Lines(cheek, place="tip")`. Lines read the made places and presence; colour and width here are the stroke's. Python cannot read the resulting points or lay things out by their box.
+
 ### Something in space of your own
 
 A nebula, a flame, northern light, the air round a planet, the cloud of an electron: what has no surface is drawn by a shader that says what a line of sight meets. Camera, solids before it, in it and behind it, glass, focus, exposure, bloom and blur are the engine's.
