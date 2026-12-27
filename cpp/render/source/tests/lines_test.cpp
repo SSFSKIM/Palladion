@@ -1147,7 +1147,11 @@ TEST_F(LinesOnTheGpu, BehindACardInTheLight) {
   Shot s = among_cards(false, 8), bare;
   s.ground = {.13, .13, .13}, s.lamp = {4, 4};
   for (Panel& p : s.panels) p.paper = true;
-  for (Strand& l : s.strands) l.colour = s.ground;
+  for (Strand& l : s.strands) {  // twice as far away, behind every card
+    l.colour = s.ground;
+    for (auto* at : {&l.from, &l.to})
+      for (D3& p : *at) p = {2 * p[0], 2 * p[1], 2 * p[2] - kEye};
+  }
   bare = s, bare.strands.clear();
   Shot empty = bare;
   empty.panels.clear();
