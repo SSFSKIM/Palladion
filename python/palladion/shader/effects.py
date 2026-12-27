@@ -660,9 +660,9 @@ def _leaves_color(texts, type_name: str) -> bool:
 
 def _followed(cls: str, lamp):
     """The node of a lamp that a material is told of: a `P.Lamp`'s own, for which its light on solids then stands (`light/lamp.py`)."""
-    from palladion.light.lamp import FAR, PANEL, Lamp, told_of
+    from palladion.light.lamp import BALL, FAR, PANEL, Lamp, told_of
 
-    these = f"of the lamps that light solids: one far away, {FAR}, a panel, {PANEL}, or a ball, `Light(kind=\"ball\")`"
+    these = f"of the lamps that light solids: one far away, {FAR}, a panel, {PANEL}, or a small ball, {BALL}"
     node = lamp.node if isinstance(lamp, Mobject) else lamp
     if isinstance(lamp, Lamp):
         if lamp._kind == "near":
