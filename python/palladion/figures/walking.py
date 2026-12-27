@@ -553,19 +553,21 @@ class Walk(Animation):
     _known = False
     _during = None, 0.0  # in which play of the script it is, and how many seconds after that begins
 
-    def __init__(self, figure, to=None, *, by: float | None = None, facing=None, through=(), before: float | None = None, mood="usual", push: float = 1.0, first: str | None = None, ground=None, flies: bool | None = None,
+    def __init__(self, figure, to=None, *, by: float | None = None, facing=None, through=(), before: float | None = None, mood="usual", push: float = 1.0, first: str | None = None, ground=None, flies: bool | None = None, lands: bool = True,
                  run_time=None, rate_func=linear, key: str | None = None, **gait):
         self._figure = f = figure._itself
         if to is not None and by is not None or to is None and by is None and facing is None:
             raise ValueError("a walk goes `to` a place or a thing, or `by` a distance, or turns on the spot to what it is `facing`: say one of them")
-        self._air = self._through_air(f, to, through, ground, flies)
+        self._air, self._lands = self._through_air(f, to, through, ground, flies), lands
+        if not lands and not self._air:
+            raise ValueError("lands: only one that walks and flies goes on in the air at the end of its way, and this walk is on the ground")
         self._own = self._air or going.of_its_own(f.plain)
         ways, kind = (going.TRAVELS, going.Travel) if self._own else (PACES, Paces) if len(_pairs(f.plain.legs)) > 1 else (G.GAITS, G.Gait)
         if isinstance(mood, (list, tuple)) and not mood:
             raise ValueError("mood: a list of ways of walking, one after the other, names one at least")
         how = [acting.Walk._manner(m, ways, kind) for m in (mood if isinstance(mood, (list, tuple)) else [mood])]
         if odd := set(gait) - {x.name for x in dataclasses.fields(kind)}:
-            raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes to, by, facing, through, before, mood, push, first, ground, flies, run_time, rate_func and {_list(x.name for x in dataclasses.fields(kind))}")
+            raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes to, by, facing, through, before, mood, push, first, ground, flies, lands, run_time, rate_func and {_list(x.name for x in dataclasses.fields(kind))}")
         self._how = [(h if push == 1 else h.pushed(push)).but(**gait) for h in how]
         self._goes = dict(to=to, by=by, facing=facing, through=tuple(through), before=before, first=first, ground=ground)
         waits = [w for w in f._walks if not w._known]
@@ -678,7 +680,7 @@ class Walk(Animation):
         elif by is not None and by > 0:
             points.append(points[0] - (0.0, float(by) / size, 0.0))
         ground = None if g["ground"] is None else lambda x, y: (float(g["ground"](*(A @ np.array([x, y, 0.0]) + b)[:2])) - b[2]) / size
-        way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, self._how, ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=self._was, air=self._air)
+        way = going.Way(F, points, float(by) / size if by is not None and by < 0 else None, self._how, ends=self._facing(g["facing"], lambda p: own(p)[:2], points[-1][:2]), ground=ground, was=self._was, air=self._air, lands=self._lands)
         self._comes(way, A, b)
 
     def _left_by(self, walk) -> dict:
@@ -823,7 +825,7 @@ class Walk(Animation):
         at = lambda p, i: X.sampled(table, self.alpha(p), i)  # noqa: E731
         out = [Change(node, "translation", lambda p, cur: tuple(cur[i] + at(p, i) for i in range(3))), Change(node, "angle", lambda p, cur: (cur[0] + at(p, 3),))]
         for i, n in enumerate(steps):
-            stays = float(steps[n][-1]) if n[0] == "bone" else 0.0  # wheels stay as they have come to stand, and what follows as it lies
+            stays = float(steps[n][-1]) if n[0] == "bone" or not self._lands else 0.0  # wheels stay as they have come to stand, and what follows as it lies; what hasn't landed stays in the air
             out.append(Change(f._step(n).node, "value", lambda p, cur, i=i: (at(p, 4 + i), 0.0), destination=(stays, 0.0)))
         return out
 

@@ -146,11 +146,11 @@ class Way:
     (`guide`) goes through, in its own space as it stands at the start, from where it is on. `how`: its ways of going, one after the other. `was`: how its wheels and chains
     are turned by then."""
 
-    def __init__(self, F, points, by: float | None, how: list, *, ends=None, ground=None, was: dict | None = None, air: bool = False):
+    def __init__(self, F, points, by: float | None, how: list, *, ends=None, ground=None, was: dict | None = None, air: bool = False, lands: bool = True):
         from .walking import NARROWS, Path, _blurred, _wrapped, driven
 
         self.F, self.goes, self.was, self.rows = F, says(F, air), was or {}, {}
-        self.takes = self.goes["flies"] if air and takes_off(F) else None
+        self.takes, self.lands = self.goes["flies"] if air and takes_off(F) else None, lands
         #: How it goes at so much of its way, from 0 to 1, and the mean of that.
         self.manner, self.how = lambda x: over(how, np.asarray(x, float)), blend([(h, 1 / len(how)) for h in how])
         self.low, self.tall, self.front = size_of(F)
@@ -192,10 +192,10 @@ class Way:
         else:
             if self.takes:
                 each = max((b["seconds"] for b in goes["beats"].values() if "seconds" in b), default=.4) / math.sqrt(self.how.pace)
-                self.on = max(READIES[0] * each, READIES[1]), max(SETTLES[0] * each, SETTLES[1]), each
+                self.on = max(READIES[0] * each, READIES[1]), max(SETTLES[0] * each, SETTLES[1]) if lands else 0.0, each
             t, s, closed = self._rolls(long, 0.0 if rolls else abs(begins), 0.0 if rolls else abs(ends - last), self.on[:2] if self.takes else None)
             up = 0 * t
-        self.there_ = float(closed)
+        self.there_ = float(closed) if not self.takes or self.lands else math.inf
         self.now, over_ground = self._at_times(t, s), s if along is None else along(s)[0]
         if hops is None:
             turn = path.turn(np.clip(over_ground, 0, None)) if len(on) > 1 else 0 * t
@@ -229,7 +229,7 @@ class Way:
             high = high + along(s)[1]
         self.t, self.s, self.turn, self.place = t, s, turn, place
         self.times, self.seconds, self.there = t, float(t[-1]), float(closed)
-        self.steps, going = 1, G._smooth(t / .4) * G._smooth((t[-1] - t) / .4)
+        self.steps, going = 1, G._smooth(t / .4) * (G._smooth((t[-1] - t) / .4) if lands else 1)
         rows = self.rows
         rows |= {("place", "x"): place[:, 0], ("place", "y"): place[:, 1], ("place", "z"): high + up, ("place", "turn"): turn}
         if self.takes:
@@ -256,6 +256,8 @@ class Way:
         slow = np.broadcast_to(1 / (self.fast * self.manner(x).pace), x.shape)
         gone = far * np.r_[0.0, np.cumsum((slow[1:] + slow[:-1]) / 2 * np.diff(x))]
         starts, stops = (EASES * float(self.manner(v).eases) for v in (0.0, 1.0))
+        if waits and not self.lands:
+            stops = 0.0
         top = min(1.0, math.sqrt(2 * gone[-1] / (starts + stops)))
         starts, stops = max(top * starts, 1e-9), max(top * stops, 1e-9)
         whole = gone[-1] / top + (starts + stops) / 2 if far else 0.0
@@ -548,8 +550,10 @@ class Way:
         """Of one that walks and flies: it crouches and lifts its wings, goes up on the first stroke with its legs drawn after it, beats as hard as it has to climb and to
         gather speed, glides where it goes down, and rears up and puts its feet down as it lands. Gives how far it is in the air at each moment."""
         F, rows, G_ = self.F, self.rows, G._smooth
-        (ready, settles, each), whole, down = self.on, t[-1], self.there_
-        up, on = G_((t - ready) / .45) * G_((down - t) / .5), G_(t / (.7 * ready)) * G_((whole - t) / (.85 * settles))
+        ready, settles, each = self.on
+        down = self.there_
+        whole = down + settles
+        up, on = G_((t - ready) / .45) * G_((down - t) / .5), G_(t / (.7 * ready)) * G_((whole - t) / max(.85 * settles, 1e-9))
         v = np.gradient(high, t) / np.maximum(np.hypot(np.gradient(s, t), .15 * self.pace), 1e-9)
         hard = np.clip(.5 + 1.2 * v + .8 * (1 - G_((t - ready) / (2.2 * each))) + .7 * (1 - G_((down - t) / (2 * each))), .1, 1.1) * self.now.much
         rate = np.broadcast_to(np.asarray(self.now.pace, float) ** .5 * (.8 + .25 * hard), t.shape)
@@ -558,7 +562,7 @@ class Way:
         opened = 0 * t
         for word, of in self.goes["beats"].items():
             turns = gone / of["seconds"] if "seconds" in of else np.abs(s) / of["metres"]
-            rows["word", word] = float(of.get("much", 1.0)) * hard * np.cos(2 * np.pi * (turns + float(of.get("after", 0.0)))) * G_((t - .25 * ready) / (.75 * ready)) * G_((down + .4 * settles - t) / (.4 * settles))
+            rows["word", word] = float(of.get("much", 1.0)) * hard * np.cos(2 * np.pi * (turns + float(of.get("after", 0.0)))) * G_((t - .25 * ready) / (.75 * ready)) * G_((down + .4 * settles - t) / max(.4 * settles, 1e-9))
         if word := self.takes.get("opens"):  # at once, and a little less on every upstroke
             first = next(iter(self.goes["beats"].values()), {})
             opened = -.12 * hard * (1 - np.cos(2 * np.pi * (gone / first.get("seconds", each) + .25))) * up
@@ -576,7 +580,7 @@ class Way:
             rows[n, "y"], rows[n, "z"], rows[n, "nod"] = at[1] * drawn, at[2] * drawn, -(1.0 if n in front else 1.9) * drawn
         size = float(np.mean([long for _, long in self.legs.values()])) if self.legs else .5 * self.tall
         crouch = G_(t / (.7 * ready)) * (1 - G_((t - .8 * ready) / (.3 * ready + .1)))
-        lands = G_((t - down + .1) / .18) * (1 - G_((t - down - .1) / (.8 * settles)))
+        lands = G_((t - down + .1) / .18) * (1 - G_((t - down - .1) / max(.8 * settles, 1e-9)))
         first = next(iter(self.goes["beats"].values()), {}).get("seconds", each)
         rows["hips", "z"] = -size * (.24 * crouch + .16 * lands) - .05 * self.tall * hard * up * np.cos(2 * np.pi * gone / first)  # each stroke lifts it
         return up

@@ -170,6 +170,10 @@ def test_one_that_walks_flies_where_its_way_goes_up(pld_ir, tmp_path):  # noqa: 
     up = P.Walk(f, to=(0, -4, 3))._way
     mid = len(up.times) // 2
     assert up.rows["hips", "nod"][mid] > .1  # as it climbs its breast goes up
+    past = P.Walk(f, to=(0, -8, 3), lands=False)._way
+    assert past.rows["word", "opens"][-1] > .7 and past.rows["word", "level"][-1] == pytest.approx(1) and np.diff(past.rows["place", "y"])[-1] * 120 < -2
+    with pytest.raises(ValueError, match="lands"):
+        P.Walk(f, to=(0, -8), lands=False)
     post = P.Box(.2, .2, 1.0).move_to((0, -3, .5))
     assert np.allclose(P.Walk(f, to=post, flies=True).after[1], (0, -3, 1.0), atol=1e-6)  # on it, not before it
     with pytest.raises(ValueError, match="nothing that it flies with"):
