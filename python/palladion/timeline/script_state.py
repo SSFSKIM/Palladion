@@ -812,7 +812,7 @@ class ScriptState:
                 v = node.__dict__.get("_at_rest") or node.base(node.property_names()[target.property])
                 v = fold(X.replace_leaves((X.lift(v[target.component] if isinstance(v, tuple) else v),), resolve)[0])
                 return None if isinstance(v, X.Expr) else X.lift(v)
-            if target.channel == "world" and isinstance(node, Copies):  # by which one of the copies is where the whole is (`field[17]`)
+            if target.channel == "world" and (isinstance(node, Copies) or getattr(self.of_node(node), "_points", False)):  # by which one of the copies is where the whole is (`field[17]`)
                 key = id(node), "world"
                 if key not in held:
                     held[key] = self._where_stands(node, writing)

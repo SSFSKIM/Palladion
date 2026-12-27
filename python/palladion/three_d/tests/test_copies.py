@@ -288,14 +288,16 @@ def test_points_of_light_are_copied_each_as_one_on_a_drawing_too() -> None:
                    late=lambda r: X.time() * r.number)
     s = P.Scene()
     field = P.Copies(lambda r: P.PointSource((0, 0, 1), strength=r.light + r.late, color=r.tint), stars).shift((1, 0, 0))
-    s.add(field, P.Copies(P.PointSource(strength=2), P.Rows(place=AT)))
+    beside = P.Dot(field[1].get_center())
+    s.add(field, P.Copies(P.PointSource(strength=2), P.Rows(place=AT)), beside)
     s.wait(1)
+    assert tuple(beside.get_center()) == tuple(AT[1] + np.array([1, 0, 0]))
     s.to_wire()
     points = [n for n in field.node.children]
     assert len(points) == 3 and all(p.density_kind == fb.DensityKind.Point for p in points)
     assert tuple(float(v) for v in points[1].base("translation")) == (-1, 0, 1) and tuple(points[1].base("scale")) == (2, 2, 2)
     assert value(X.lift(points[1].base("strength")), .5) == pytest.approx(40.5)
-    assert not points[2].base("visible") and np.allclose([float(v) for v in field[1].get_center()], (0, 0, 0))
+    assert not points[2].base("visible")
 
 
 def test_a_copy_lets_as_much_light_through_as_its_row_says() -> None:
