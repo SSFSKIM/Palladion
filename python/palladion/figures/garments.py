@@ -221,10 +221,10 @@ def let_go(g: Garment, places: np.ndarray, give: float = 1.25) -> Garment:
     return replace(g, held=held[stays], among=g.among[stays], shares=g.shares[stays], far=g.far[stays])
 
 
-def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, weights: np.ndarray, never: np.ndarray, arms: np.ndarray, other: np.ndarray, spaced, skirt: bool, fine: float = .007) -> tuple[Garment, tuple, np.ndarray, bool]:
+def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, weights: np.ndarray, never: np.ndarray, arms: np.ndarray, mine: np.ndarray, other: np.ndarray, spaced, skirt: bool, fine: float = .007) -> tuple[Garment, tuple, np.ndarray, bool]:
     """A garment made anew from its outer form (`forms.py`): the cloth is the clean sheet, and so is what is drawn, as finely as its picture and its small forms ask for, each of its
     points as high over the cloth as the maker's surface is there. `P`, `F`, `uv`: the figure's whole skin, `weights` of its points by bone, `never`: which bones hold no cloth,
-    `arms`: which are of an arm, `other`: which triangles are said to be of another garment.
+    `arms`: which are of an arm, `mine`, `other`: which triangles are said to be of it, and of another garment.
     Last what holds it, a mesh of its own that is the sheet once more: its points, triangles and weights; which of the figure's triangles go; whether it is a draft."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import dijkstra
@@ -259,7 +259,7 @@ def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, wei
         by, share = Onto(Q, T, .5 * spacing)(c)
         off = np.linalg.norm((share[..., None] * Q[T[by]]).sum(1) - c, axis=1)
         out = ((share[..., None] * N[T[by]]).sum(1) * across).sum(1) > 0
-        gone = gone & (form.wall | (near(c) > .012)) & ((off < np.where(out, .012, THICK)) | form.apart)
+        gone = gone & (form.wall | (near(c) > .012)) & ((off < np.where(out, .012, THICK)) | form.apart) | mine & out & (off < .012)
     # What hangs over it by itself, a belt's end, a tassel, goes with it: it would stand in the air, led by a leg.
     c, close = P[F].mean(1), np.zeros(len(F), bool)
     if skirt:
@@ -272,7 +272,7 @@ def tailored(form: forms.Form, P: np.ndarray, F: np.ndarray, uv: np.ndarray, wei
             size = np.bincount(whose, forms.areas(P, F[some]))[whose]
             close[some[(size > .002) & (size < .03)]] = True
             gone[some[size < .03]] = True
-    gone = gone | _scraps(P, F, gone, _over(form.cells, form.body)(P[F].mean(1)))
+    gone = gone | _scraps(P, F, gone, np.where(form.wall & (not skirt), 1, _over(form.cells, form.body)(P[F].mean(1))))
     free = np.clip(from_ / .05, 0, 1)[:, None]
     calm = B * ~never  # below there it goes with no leg
     B = (1 - free) * B + free * np.where(calm.sum(1, keepdims=True) > .05, calm / np.maximum(calm.sum(1, keepdims=True), 1e-9), 0)
@@ -352,7 +352,7 @@ def _largest(T: np.ndarray, some: np.ndarray) -> np.ndarray:
 
 
 def _scraps(P: np.ndarray, F: np.ndarray, gone: np.ndarray, off: np.ndarray, most: float = .01) -> np.ndarray:
-    """What hung together with triangles that go and with little else, less than so many m2 of it, and lies off the body, by `off`: it would go with a leg."""
+    """What hung together with triangles that go and with little else, less than so many m2 of it, and lies off the body, by `off`: it would go with a limb."""
     S = sewn_up(P, F)
     _, of, count = edges_of(S, len(P))
     taken = np.bincount(of[gone].reshape(-1), minlength=len(count)) > 0
@@ -854,7 +854,7 @@ def _made_anew(plain, name: str, mesh: str, part: str | None, beside, spaced, un
     names = list(dict.fromkeys([*m.meta["groups"], *U.meta["groups"], *(g for n in meshes for g in K.meshes[n].meta["groups"]), *sorted(hands)]))
     W, never = _shares_of(m, names), _under(names, B, legs)
     arms = _under(names, B, {card.side(card.body[b], s) for b in ("arm", "forearm", "hand") if isinstance(card.body.get(b), str) for s in ("left", "right")})
-    g, (Q, T, held), gone, draft = tailored(form, P, F, uv, W, never, arms, other, spaced, skirt)
+    g, (Q, T, held), gone, draft = tailored(form, P, F, uv, W, never, arms, mine, other, spaced, skirt)
     spacing = float(np.median(np.linalg.norm(Q[T[:, 0]] - Q[T[:, 1]], axis=1)))
     volume = any(q.get("volume") for q in m.meta["stages"] if q["kind"] == "skin")
 
