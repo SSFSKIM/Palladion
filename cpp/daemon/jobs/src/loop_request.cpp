@@ -449,9 +449,9 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
 
 namespace {
 // How a request's sharp frames have the edges of solids drawn, as a group of the kinds that clean them. Without a word of it by samples: those
-// kinds are left out, and none of their kernels made. Areas are asked for by name while the exposure's meter, the glow, and glass and cards
-// that end at such an edge still read the light of the samples or a correction made for another picture; and on an L4 at 1080p they take
-// .5 to .9 ms of a frame, where the rest takes 1.3 to 2.2, and every edge 1.1 to 1.5.
+// kinds are left out, and none of their kernels made. Areas are asked for by name, in a still too, since nobody here can tell a picture that is
+// itself the product from one that is to show what a film will. On an L4 at 1080p they take .2 to .9 ms of a frame, and what they mend is
+// a fifth of what is visibly wrong in crowded pictures and little elsewhere (docs/doperpowers/ledgers/2026-12-24-3d-picture-study-4-edges.md).
 void set_edges(schema::PresetT& p, const W::RenderSettings* s) {
   const std::string asked = s && s->edges() ? s->edges()->str() : "";
   ir::Edges edges = ir::Edges::samples;

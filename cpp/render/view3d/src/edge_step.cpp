@@ -139,9 +139,10 @@ std::vector<PassTemplate> passes(const NodeShape& view, const Own& o) {
 
 void sizes(const SizeContext& c, U first, Sizes& s) {
   const Bytes pixels = Bytes(c.width) * c.height;
-  // What was needed last and a quarter more: from frame to frame it changes a little.
+  // What was needed last and a quarter more: from frame to frame it changes a little. At most five surfaces of a pixel ask for light, since a
+  // sixth is seen by a sample.
   const auto& was = c.learned[first];
-  const Bytes some = std::clamp<Bytes>(was ? *was + *was / 4 : first_room(pixels, 12, 120), 64, pixels), all = tiles(c.width, c.height);
+  const Bytes some = std::clamp<Bytes>(was ? *was + *was / 4 : first_room(pixels, 12, 120), 64, 5 * pixels), all = tiles(c.width, c.height);
   s.slots.push_back(8 * all);
   s.slots.push_back(kList + kTile * all);
   s.slots.push_back(kList + kPixel * some);

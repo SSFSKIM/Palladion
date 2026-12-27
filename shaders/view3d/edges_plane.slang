@@ -68,7 +68,7 @@ struct Tri {
     uint id, draw;
     bool there;      // it is drawn and touches the pixel
     bool front;
-    bool leaves;     // an image cuts holes into it, or it is a card's: a pixel with it stays as it is
+    bool leaves;     // an image cuts holes into it, the plane before the eye or the last one ends it here, or it is a card's: a pixel with it stays as it is
     // The function of one of its sides, by the order in which the mesh has its neighbours.
     float3 side(uint s) { return s == 0u ? c : s == 1u ? a : b; }
 };
@@ -89,9 +89,11 @@ Tri over(uint id, TriangleRead r, int2 pixel) {
         return t;
     }
     float3 v[3], z;
+    bool beyond = false;
     [ForceUnroll] for (uint k = 0; k < 3; ++k) {
         const float4 q = clipAt(g.shaded->step, r.place.point(r.p[k]));
         v[k] = aboutPixel(q, pixel), z[k] = q.z;
+        beyond = beyond || q.z > q.w || q.z < 0.0;
     }
     const float3 a = cross(v[1], v[2]), b = cross(v[2], v[0]), c = cross(v[0], v[1]);
     const float all3 = dot(v[0], a);
@@ -109,6 +111,6 @@ Tri over(uint id, TriangleRead r, int2 pixel) {
     }
     const float3 flat = r.place.normal(cross(r.p[1] - r.p[0], r.p[2] - r.p[0]));
     t.way = flat / max(length(flat), 1e-30);
-    t.leaves = (chunk.looks >> 2u & kCutKind) != 0u;
+    t.leaves = (chunk.looks >> 2u & kCutKind) != 0u || (beyond && (mostOf(t.z) > 1.0 || leastOf(t.z) < 0.0));
     return t;
 }

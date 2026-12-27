@@ -1067,11 +1067,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
 
 constexpr U kListRole = 6;  // the short lists' place in Fragment::capacities
 
-// One edge record at most per pixel, and two more where it is drawn by area, after those of the tiles' light. The graph may ask for the
+// One edge record at most per pixel, and one as long as three more where it is drawn by area, after those of the tiles' light. The graph may ask for the
 // layout before there is any view work; no CPU preparation or resident read here.
 Bytes edge_records(const SizeContext& c, U capacity, bool lit, bool by_area = false) {
   const Bytes pixels = Bytes(c.width) * c.height, tiles = light_records(c.width, c.height);
-  return std::clamp(c.learned[capacity].value_or(tiles + (by_area ? 2 : 1) * (lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16))), tiles + 1, tiles + (by_area ? 3 : 1) * pixels);
+  return std::clamp(c.learned[capacity].value_or(tiles + (by_area ? 2 : 1) * (lit ? first_edges(pixels) : std::max<Bytes>(1, pixels / 16))), tiles + 1, tiles + (by_area ? 4 : 1) * pixels);
 }
 
 const Count& count_of(const Sizes& s, std::string_view name) { return *std::ranges::find(s.counts, name, &Count::name); }

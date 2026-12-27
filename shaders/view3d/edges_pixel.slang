@@ -382,7 +382,7 @@ void csEach(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
 #else
 // ---- One pixel to a group: its threads read as many triangles at once, and every place keeps the nearest that comes. Then each has two of the
 // places, and they put together those that show one surface.
-static const uint kMost = 512u, kTable = 1024u;  // the triangles that a pixel may have; and by a hash of their numbers
+static const uint kMost = 16u * kLanes, kTable = 1024u;  // the triangles that a pixel may have; and by a hash of their numbers
 static const uint kSteps = 64u;                  // from what the samples see to the last of them
 groupshared uint groupTable[kTable], groupFrom[kTable / 16u];  // and two bits for each: kFront, kBack
 groupshared uint groupNamed[kMost], groupCount;                // as they come
@@ -454,7 +454,11 @@ void csCrowded(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         if (many) break;
         named = now;
         GroupMemoryBarrierWithGroupSync();
-        for (uint i = from + lane; i < now; i += kLanes) {
+        // From which side each was come to, two bits, before this step's own ways add to that: at most kMost / kLanes of them to a thread.
+        uint came = 0u;
+        for (uint i = from + lane, n = 0u; i < now; i += kLanes, ++n) came |= fromOf(groupNamed[i]) << (2u * n);
+        GroupMemoryBarrierWithGroupSync();
+        for (uint i = from + lane, n = 0u; i < now; i += kLanes, ++n) {
             const uint its = groupNamed[i];
             const TriangleRead r = readOf(its);
             const Tri t = over(its, r, p);
@@ -465,7 +469,7 @@ void csCrowded(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
             }
             const uint faces = t.front ? kFront : kBack;
             bool last = false;
-            if ((fromOf(its) & faces) != 0u) [ForceUnroll] for (uint s = 0; s < 3; ++s) {
+            if ((came >> (2u * n) & faces) != 0u) [ForceUnroll] for (uint s = 0; s < 3; ++s) {
                 if (!(leastOf(t.side(s)) < 0.0)) continue;
                 if (r.beside[s] == its) last = true;
                 else name(r.beside[s], faces);
