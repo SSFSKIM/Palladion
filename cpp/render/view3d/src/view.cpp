@@ -1529,7 +1529,8 @@ void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step:
     const bool images = any([&](U draw) { return f.view3d.list->images(draw) != DrawList::Images::None; });
     push.first = (f.chunk_count() + all.head.first_chunk[U(kind)]) << push.bits;
     gpu::Pipeline* const asking = kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole;
-    if (pipelines.facing && !turned && !any([&](U draw) { return (f.view3d.list->flags[draw] & kFlagDoubleSided) != 0; })) {  // whether a copy mirrors the GPU knows: one of the two draws nothing
+    const bool split = pipelines.facing && !turned && !any([&](U draw) { return (f.view3d.list->flags[draw] & kFlagDoubleSided) != 0; });
+    if (split) {  // whether a copy mirrors the GPU knows: one of the two draws nothing
       e.cull(gpu::CullFaces::Back);
       e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.facing_images : pipelines.facing, &push, sizeof push, product, 4 * abi::kCopiesFacing + U(kind) * 16);
       e.cull(gpu::CullFaces::None);
@@ -1537,7 +1538,7 @@ void draw_copies(const RecordContext& c, gpu::PassEncoder& e, const raster_step:
     } else {
       e.drawIndirect(asking, &push, sizeof push, product, U(kind) * 16);
     }
-    if (auto* counts = regions::CounterScope::current()) ++counts->view_draws;
+    if (auto* counts = regions::CounterScope::current()) counts->view_draws += split ? 2 : 1;
   }
 }
 // The triangles of these chunks at a step, and of these copies. False as push_table says.
