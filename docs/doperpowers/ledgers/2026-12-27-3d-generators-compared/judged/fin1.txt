@@ -1,0 +1,53 @@
+000, B, 3, A's face is melted and eyeless with ragged hairline; B's reads human
+001, A, 1, Real fur beats B's crusty clay coat, despite A's lost eyes
+002, A, 3, Convincing fur, eyes and nose; B is a carved figurine
+003, A, 3, B's whiskers are thick twigs; A's nose is only slightly misshapen
+004, B, 2, Aged, chipped, stained marble looks real; A is clean plaster with specks
+005, A, 3, B is a deformed carcass with tube ear and no eyes
+006, A, 2, Real metal shine; B is chalky with torn reflections across the face
+007, B, 3, Natural face and fine whiskers; A has twig-like whisker clumps
+008, B, 1, Crisper shell and softer beans; A's bean highlights are jagged holes
+009, B, 3, Believable rabbit; A's twig whiskers ruin the face
+010, A, 2, Real fur; B's chest is a carved foam slab, though A's nose is off
+011, A, 2, Natural shell, flesh and pulp; B's beans look like plastic eggs
+012, B, 3, Lifelike shell, eyes and legs; A is a bleached, legless, leathery shape
+013, B, 2, Clean, coherent pulp and rind; A's beans have jagged highlight patches
+014, B, 3, Handsome real-looking bear; A is deformed with a tube ear
+015, A, 3, Photographic fur and whiskers; B is a painted carving with back seam
+016, B, 2, Believable human face; A's face is a waxy puppet in good helmet
+017, A, 3, Coherent bear with eyes; B is deformed and eyeless
+018, A, 2, Well-formed nose and mouth; B's nose is a twisted beak
+019, A, 1, Well-formed face with eyes; B has fur but a broken, eyeless face
+020, B, 1, Natural worn shell; A is over-smooth with blurry colour patches
+021, A, 2, Clear eyes and muzzle; B's eyes are tiny and nearly lost
+022, B, 1, Richer shell colour and clearer legs; A slightly flat and milky
+023, A, 2, Both have absurd whiskers, but A's fur is real
+024, B, 2, Very real face and fine metal; A's face is a puppet
+025, A, 2, Superb hammered copper; B is faceted with moulded moustache, tangled back
+026, A, 1, More natural skin and eyes; B looks like a game figure
+027, B, 2, Smooth plump pulp and vivid rind; A's beans are visibly faceted
+028, B, 2, Has eyes and thick coat; A's eyes are closed and broken
+029, A, 1, Real fur over B's carved wood look; A's nose is misshapen
+030, A, 2, Weathered stone and convincing chips; B is smooth plaster with specks
+031, B, 2, Real fur and natural build; A is a clay figurine
+032, A, 3, Perfect face and tail; B's nose and mouth are mangled
+033, B, 3, Living animal with eye, legs, gloss; A is pale and leathery
+034, A, 1, Clean, even shell; B has smeared colour and a muddy eye
+035, A, 1, Intact expressive face; B's furry face has no proper eyes
+036, A, 2, Finer whiskers, natural eye; B has clumped whiskers, square eye glint
+037, B, 2, Coherent face and body; A's eyes are missing or torn
+038, A, 2, Real fur; B is a carved toy with oversized eye
+039, A, 1, Cleaner nose and smoother body; B's nose is furred, legs ragged
+040, A, 3, B is grotesquely deformed; A only lacks good eyes
+041, B, 2, Real fur; A's coat is rubbery leaf-like scales
+042, A, 1, Well-formed face, though carved coat; B's nose is a beak
+043, B, 2, Clear eyes, proper nose, tidy fur; A's muzzle is muddy
+044, B, 1, Sharper shell and cleaner cavity; A has smears and black line artefact
+045, B, 3, Complete, alert face; A's eyes are missing or torn
+046, B, 3, Clean real face and metal; A's face has torn white patches
+
+Bears and rabbits: fur sculpted as clay, wood or scales, reading as figurines; the most frequent fault.
+Bears and rabbits with real fur: damaged faces, with lost or tiny eyes, beak-like noses, twig whiskers; one bear is wholly deformed.
+Diver: torn reflections on the face, puppet-like or red faces, chalky or faceted copper. Astronaut: one melted, eyeless face.
+Cacao: beans with jagged highlights, facets or a plastic look; smeared shell colour.
+Horseshoe crab: blurry colour patches, one pale and legless. Bust: too clean, plaster-like, with painted-looking specks.
