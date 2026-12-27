@@ -270,7 +270,7 @@ class SolidControls(Controls):
         face, out = {}, {}
         known = {*self.whole["face"], *self.parts["face"], "eyes", "brows", *(n for n in self.numbers["face"] if " " not in n), *self.words, "look"}
         for name, v in says.items():
-            if isinstance(v, Mapping) and any(k in v for k in ("against", "press")):  # on the face of a thing (`leaning`)
+            if isinstance(v, Mapping) and ("against" in v or "press" in v and name in self.rests and name not in known):  # on the face of a thing (`leaning`)
                 v, its = self._against(name, v, number)
                 out |= its
                 if not v:
@@ -509,7 +509,7 @@ class SolidControls(Controls):
             if isinstance(what, tuple):
                 if what[0] == "number":
                     back, what = what[1] in ("mouthTurn", "look x"), ("number", other(what[1]))
-                elif what[0] in ("on", "by", "half", "held"):
+                elif what[0] in ("on", "by", "half", "held", "against", "where", "face", "along"):
                     goal = Goal(other(what[1].at) if isinstance(what[1].at, str) else what[1].at)
                     goal.on = what[1].on and other(what[1].on)
                     what = what[0], goal, *(other(w) if isinstance(w, str) else w for w in what[2:])

@@ -50,8 +50,10 @@ def _out(n: int = 34) -> numpy.ndarray:
 
 
 def names(figure) -> tuple:
-    """What of a figure can rest on something: parts of its body, its back, and the places that its card names on a bone."""
+    """What of a figure can rest on something: parts of its body, its back, and the places that its card names on a bone; nothing of one whose card says of no part how it bends."""
     c = figure.card
+    if not any(c.shares.get(p) for p in ("hips", "chest", "neck", "head")):
+        return ()
     parts = [p for p in ("hips", "chest", "head") if p in c.body] + ["back"] * ({"hips", "chest"} <= set(c.body))
     parts += [f"{s} shoulder" for s in ("left", "right") if "arm" in c.body and "chest" in c.body]
     parts += [f"{s} elbow" for s in ("left", "right") if {"arm", "hand", "chest"} <= set(c.body) and {"forearm", "elbow"} & set(c.body)]
@@ -112,6 +114,9 @@ def _of(figure, name, side) -> tuple:
     middle = None
     if what == "elbow" and "forearm" not in c.body:  # which its rig bends by itself
         bone, middle = c.side(c.body["arm"], name.split(" ")[0]), figure.elbow_at(S, name.split(" ")[0])
+    elif what == "shoulder":
+        bone = c.side(c.body["arm"], name.split(" ")[0])
+        at = B[bone]["rest"][:3, 3]
     else:
         bone, at = figure.goes_with(name)
     if name == "chest":  # all of it, from between the shoulders
@@ -182,14 +187,16 @@ def face(tris, near, size: float, at=None) -> tuple | None:
 # -- the body for it -------------------------------------------------------------------------------
 def top_of(tris, near, size: float) -> tuple | None:
     """Where an elbow about `near` comes down on something: a little in from the edge of what of it looks up there, as `face` has it; None where nothing of it does."""
-    tris = numpy.asarray(tris, float)
-    n = numpy.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
-    n = n / numpy.maximum(numpy.linalg.norm(n, axis=1, keepdims=True), 1e-18)
-    tris = tris[numpy.abs(n[:, 2]) > .8]
+    up = []
+    for t, closed in skin._bodies(numpy.asarray(tris, float)):  # its top, and not its underside
+        n = numpy.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        n = n[:, 2] / numpy.maximum(numpy.linalg.norm(n, axis=1), 1e-18)
+        up.append(t[(n if closed else numpy.abs(n)) > .8])
+    tris = numpy.concatenate(up) if up else numpy.zeros((0, 3, 3))
     if not len(tris):
         return None
     q = skin.nearest(tris, near)
-    k = (numpy.linalg.norm((q - near) * (1, 1, .3), axis=1) - 1e-3 * q[:, 2]).argmin()  # its top, and not its underside
+    k = numpy.linalg.norm((q - near) * (1, 1, .3), axis=1).argmin()
     place, mine = q[k], numpy.abs(q[:, 2] - q[k][2]) < .05 * size
     flat = skin._cut(tris[mine & (numpy.linalg.norm(q - place, axis=1) < size)], place, size, size / 8).mean(1)
     flat = flat[numpy.linalg.norm(flat - place, axis=1) < size]
@@ -312,7 +319,8 @@ def rests(figure, out, values, n, sits, steps, late: bool) -> tuple:
     body = 1.0
     if late and len(all_) > len(goals):  # its body stays on what that rests on
         body = 1.0 - functools.reduce(np.maximum, [v for name, _, v, _ in all_ if not is_late(F, name)])
-    by_arms = any(name.endswith(" elbow") for name, *_ in goals)
+    elbows = [v for name, _, v, _ in goals if name.endswith(" elbow")]
+    by_arms = functools.reduce(np.maximum, elbows) if elbows else np.zeros(n)
     up, level = np.array([0.0, 0.0, 1.0]), np.array([1.0, 1.0, 0.0])
     ground = np.zeros((n, 3))
     if on_feet:
@@ -320,12 +328,12 @@ def rests(figure, out, values, n, sits, steps, late: bool) -> tuple:
             ground = ground + (np.asarray(x.end, float) * np.array([1.0, 1.0, 0.0]) + np.stack([steps.get((x.name, k), 0.0) + np.zeros(n) for k in ("x", "y")] + [np.zeros(n)], 1)) / len(F.legs)
     legs = [(c.side(c.body["leg"], x.name.split(" ")[0]), np.asarray(x.end, float) + np.stack([steps.get((x.name, k), 0.0) + np.zeros(n) for k in "xyz"], 1), float(numpy.linalg.norm(numpy.asarray(x.top, float) - numpy.asarray(x.end, float))))
             for x in F.legs if x.name in F._controls.feet and "leg" in c.body] if on_feet else []
-    whole, wants = 0.0, []
+    whole, yields, pulls = 0.0, [], []
     for again in range(2):  # what the rig does with its bones is not all told by where they begin
         S = F._so_far(out, n)
         at = [S.matrix(bone)[:, :3, 3] for bone, *_ in rows]
         E, touching = S, []
-        if by_arms:  # where its hands have the elbows: from there they go along with the chest
+        if elbows:  # where its hands have the elbows: from there they go along with the chest
             told = dict(out)
             F._as_turns(told)
             F._limbs(told, values, n, sits, steps)
@@ -335,10 +343,12 @@ def rests(figure, out, values, n, sits, steps, late: bool) -> tuple:
             for part, P, gives in skins_of(F, name):
                 up_to = {"hips": ("hips",), "head": ("hips", "chest", "neck", "head")}.get(part, ("hips", "chest"))
                 last = max((j for j, (b, *_) in enumerate(rows) if parts[b] in up_to), default=-1)
+                if last < 0:
+                    continue
                 touching.append((last, [F._goes(E, b, p) for b, p in P], place, planes, outs, v, -gives * press, part))
         lean, turns, moved = np.zeros((n, 3)), [np.zeros((n, 3)) for _ in rows], np.zeros((n, 3))
-        stays = OVER_HIPS * F._trunk_long * (stands if by_arms else np.zeros(n))[:, None] * up
-        rounds, axes = 2 if again else 4, np.array(TO_TABLE if by_arms else (1.0, 1.0, 1.0))
+        stays = (OVER_HIPS * F._trunk_long * stands * by_arms)[:, None] * up
+        rounds, axes = 2 if again else 4, 1.0 - by_arms[:, None] * (1.0 - np.array(TO_TABLE))
         for k in range(rounds + 1):
             G = _rolled(lean)
             p = (ground + turn(G, at[0] - ground) if on_feet else at[0]) + moved
@@ -346,7 +356,7 @@ def rests(figure, out, values, n, sits, steps, late: bool) -> tuple:
             for j in range(len(rows)):
                 if j:
                     p = p + turn(G, at[j] - at[j - 1])
-                if not j and by_arms:
+                if not j and elbows:
                     p = p + (stays - turn(_rolled(turns[0]), stays)) * level
                 ways.append(G)
                 joints.append(p)
@@ -356,27 +366,28 @@ def rests(figure, out, values, n, sits, steps, late: bool) -> tuple:
                 break
             meets = []
             for i, (last, P, place, planes, outs, v, deep, part) in enumerate(touching):
-                if last < 0:
-                    continue
                 now_ = [joints[last] + turn(after[last], q - at[last]) for q in P]
                 off = [_above(q, place, planes, outs)[0] for q in now_]
                 gap = _least(off)
                 much = [np.exp(-(d - gap) / (SOFT * F._leg)) for d in off]
                 spot = sum(m[:, None] * q for m, q in zip(much, now_)) / sum(much)[:, None]
                 n_ = _out_of(*_above(spot, place, planes, outs), planes, SOFT * F._leg)
-                if len(wants) <= i:
-                    long = F._trunk_long + stands * F._leg
-                    over = np.clip((np.maximum(gap - deep, 0.0) / long - LEAVES[0]) / LEAVES[1], 0.0, 1.0)
+                if len(yields) <= i:
+                    over = np.clip((np.maximum(gap - deep, 0.0) / (F._trunk_long + stands * F._leg) - LEAVES[0]) / LEAVES[1], 0.0, 1.0)
                     v = v * (1.0 - over * over * (3 - 2 * over))
-                    wants.append(((1.0 - v) * gap + v * deep, v))
+                    pulls.append(np.zeros(n))
                 goes = [(None, FEET * stands * body * (1.0 - n_[:, 2] * n_[:, 2]), np.cross(spot - ground, n_) * level)] if on_feet else []
                 goes += [(j, w * share * (body if parts[bone] in ("hips", "chest") else 1.0) * np.ones(n), np.cross(spot - joints[j] - (0.0 if j else stays), n_) * axes) for j, (bone, w, share) in enumerate(rows[:last + 1])]
                 if part == "head":  # what the body does for its head is little, for the neck is there
                     goes = [(j, w * (1.0 if j is not None and parts[rows[j][0]] in ("neck", "head") else .15), r) for j, w, r in goes]
-                meets.append((wants[i][0] - gap, n_, {j: (w, r) for j, w, r in goes}))
+                goes = {j: (w, r) for j, w, r in goes}
+                if len(yields) <= i:  # how much it gives way to all else: what rests by a share only goes that share of its way, and of none it is as if nothing were said
+                    yields.append((sum(w * dot(r, r) for w, r in goes.values()) + 1e-3 * F._leg ** 2) * (1.0 - v) / np.maximum(v, 1e-5))
+                meets.append((deep - gap - yields[i] * pulls[i], n_, goes))
             aside = ASIDE * F._leg ** 2 * stands * body * (1.0 if any(t[-1] != "head" for t in touching) else .15)
-            K = [[sum(a[2][j][0] * dot(a[2][j][1], b[2][j][1]) for j in a[2].keys() & b[2].keys()) + aside * dot(a[1] * level, b[1] * level) + (1e-4 * F._leg ** 2 if a is b else 0.0) for b in meets] for a in meets]
+            K = [[sum(a[2][j][0] * dot(a[2][j][1], b[2][j][1]) for j in a[2].keys() & b[2].keys()) + aside * dot(a[1] * level, b[1] * level) + (1e-4 * F._leg ** 2 + yields[i] if a is b else 0.0) for b in meets] for i, a in enumerate(meets)]
             pull = _solve(K, [m[0] for m in meets])
+            pulls = [a + b for a, b in zip(pulls, pull)]
             for (_, n_, goes), f in zip(meets, pull):
                 for j, (w, r) in goes.items():
                     by = (w * f)[:, None] * r

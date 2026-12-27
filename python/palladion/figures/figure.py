@@ -3311,7 +3311,7 @@ class Acting:
         gazes = sorted(((t, (g, head, b and not any(0 <= t - at < .8 for at, _ in self.starts), body)) for t, (g, head, b, body) in gazes), key=lambda g: g[0])
         self.gaze = Gazes(gazes if gazes and gazes[0][0] <= 0 else [(0.0, (None, 0.0, True, 0.0)), *gazes])
         #: What moves of the places that a hand goes to or a gaze, by its goal.
-        self.moving = [g for g in dict.fromkeys([*(g for _, (g, *_) in self.gaze.looks), *(w[1] for _, w in self.ways if isinstance(w, tuple) and w[0] == "on")]) if g is not None and callable(g.at)]
+        self.moving = [g for g in dict.fromkeys([*(g for _, (g, *_) in self.gaze.looks), *(w[1] for _, w in self.ways if isinstance(w, tuple) and w[0] in ("on", "against"))]) if g is not None and callable(g.at)]
         self.gaze.measured(figure, self.values(np.array([max(s, 0.0) for s, _ in self.gaze.looks])))
         turns = [L.begins for L in self.gaze.timed[1:] if L.deep > .3]
         self._told = set(blinks)

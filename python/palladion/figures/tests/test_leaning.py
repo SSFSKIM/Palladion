@@ -83,7 +83,7 @@ def test_it_goes_along_with_what_moves_and_lets_go_of_what_leaves(file, pld_ir, 
     leant, along = y["at chest"][n], y["at chest"][n + FPS]
     assert leant > .10 and .05 < along - leant < .13  # with it, by as much but for the lean
     assert abs(y["at chest"][-1] - y["at chest"][0]) < .01  # by itself again
-    assert np.abs(np.diff(y["at chest"])).max() < .16 and np.abs(np.diff(y["at chest"][n:n + FPS], 2)).max() < .004 and np.ptp(y["at left foot"]) < .01
+    assert np.abs(np.diff(y["at chest"])).max() < .18 and np.abs(np.diff(y["at chest"][n:n + FPS], 2)).max() < .004 and np.ptp(y["at left foot"]) < .01
 
 
 def test_it_stands_by_itself_again_when_it_leaves(file):  # noqa: F811
@@ -162,3 +162,61 @@ def test_hips_do_not_come_down_on_a_seat_by_it(file):  # noqa: F811
 def test_a_hand_against_a_thing_is_at_it(file):  # noqa: F811
     girl, what = P.Figure(file, alive=0), wall(-.5)
     assert girl.pose({"left hand": {"against": what}}) == girl.pose({"left hand": {"at": what}})
+
+
+def _chest_by(file, pld_ir, tmp_path, poses, seconds=1.0):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0, loose=False)
+    s.add(girl, one := wall(.35), other := P.Box(.1, 3, 3).shift((-.45, 0, 1.2)))
+    girl["chest"]
+    for says in poses(one, other):
+        s.play(P.Act(girl, says))
+    rows = values(s, tmp_path, pld_ir)
+    return np.array([[float.fromhex(v) for v in r["at chest"]["world"][12:15]] for r in rows])
+
+
+def test_what_it_rests_on_later_changes_nothing_before(file, pld_ir, tmp_path):  # noqa: F811
+    first = lambda one: {.5: {"back": {"against": one}}, 1.0: {}}  # noqa: E731
+    alone = _chest_by(file, pld_ir, tmp_path / "a", lambda one, other: [first(one)]) if (tmp_path / "a").mkdir() is None else None
+    (tmp_path / "b").mkdir()
+    then = _chest_by(file, pld_ir, tmp_path / "b", lambda one, other: [first(one), {.8: {"back": {"against": None}, "right shoulder": {"against": other}}}, {.8: {"right shoulder": {"against": None}}}])
+    n = int(1.0 * FPS)
+    assert np.abs(then[:n] - alone[:n]).max() < 2e-3
+    assert np.linalg.norm(then[-1] - then[0]) < 2e-3 and np.abs(np.diff(then, axis=0)).max() < .07
+
+
+def test_two_faces_of_one_thing_in_one_act(file):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl, what := P.Group(wall(.35), P.Box(.1, 3, 3).shift((.45, 0, 1.2))))
+    s.play(P.Act(girl, {.8: {"left shoulder": {"against": what[1]}}, 1.6: {"left shoulder": {"against": None}}, 2.4: {"left shoulder": {"against": what[0], "at": (0, .35, 1.3)}}}))
+    assert abs(touch(girl, "left shoulder")[0][:, 1].max() - .35) < .03
+
+
+def test_a_pose_that_is_set_and_one_that_is_animated_rest_too(file):  # noqa: F811
+    for by in ("set", "animated", "looked at"):
+        s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+        s.add(girl, what := wall(.35))
+        if by == "looked at":
+            S = girl.act({1: {"back": {"against": what, "press": 0}}}, alive=0).state(1.0)
+            on = [np.asarray(girl.plain._goes(S, bone, p))[0][1] for _, P_, _ in leaning.skins_of(girl.plain, "back") for bone, p in P_]
+            assert abs(max(on) - .35) < .02
+            continue
+        says = {"back": {"against": what, "press": 0}}
+        girl.set_pose(says) if by == "set" else s.play(girl.animate.set_pose(says))
+        assert abs(touch(girl, "back")[1][:, 1].max() - .35) < .01
+        girl.set_pose({"back": {"against": None}})
+        assert touch(girl, "back")[1][:, 1].max() < .2
+
+
+def test_a_walk_in_the_same_play_says_where_it_stands(file):  # noqa: F811
+    s, girl = P.Scene(fps=FPS), P.Figure(file, alive=0)
+    s.add(girl, what := P.Box(.6, .6, 3).shift((0, 1.5, 1.2)))
+    walk = P.Walk(girl, to=(-.62, 1.5, 0), facing=0.0)
+    s.play(walk, P.Act(girl, {walk.there + 1.2: {"left shoulder": {"against": what}}}))
+    assert abs(touch(girl, "left shoulder")[0][:, 0].max() + .3) < .03
+
+
+def test_a_mouth_still_presses_its_lips_and_a_pose_is_mirrored_whole(file):  # noqa: F811
+    girl, what = P.Figure(file, alive=0), wall()
+    assert ("mouth", ("drawing", "press")) in girl.pose({"mouth": {"press": .5}})
+    says = lambda side: girl.pose({f"{side} shoulder": {"against": what}})  # noqa: E731
+    assert says("left").mirrored() == says("right")

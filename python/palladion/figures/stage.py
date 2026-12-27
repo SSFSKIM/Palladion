@@ -348,6 +348,11 @@ class Figure(Hands, Posable, SpaceHandle):
         here._standing(*self._stands_at())
         here.keeps_off = self._kept_off()
         poses = {at: p if isinstance(p, Pose) else self.pose(p) for at, p in poses.items()}
+        if any(isinstance(c[1], tuple) and c[1][0] == "against" for p in poses.values() for c in p):
+            plain, start = {float(at[1] if isinstance(at, tuple) else at): dict(p) for at, p in poses.items()}, self._starts([])
+            flat = self._rests(plain, start, lambda keys: self.plain.ways(keys, start), alone=True)
+            poses = {at: Pose({c: v for c, v in plain[float(at[1] if isinstance(at, tuple) else at)].items() if c not in flat}, p.of) for at, p in poses.items()}
+            here.stands = Pose({**here.stands._says, **{c: float(w.values[0]) for c, w in flat.items()}}, here.stands.of)
         for value in ("alive", "blinking"):
             how.setdefault(value, float(now([current_value(getattr(self, value))], f"{value} of a figure")[0]))
         return here.act(poses, **how)
@@ -565,6 +570,8 @@ class Figure(Hands, Posable, SpaceHandle):
             self._clears(plain, takes, start, lambda keys: self.plain.ways(keys, start), self._late())
         self._all_used()
         self._elbows_home(plain, self._starts([]))
+        plain = {0.0: dict(plain[0.0])}
+        self._rests(plain, (start := self._starts([])), lambda keys: self.plain.ways(keys, start))
         says = plain[0.0]
         look, _ = says.pop(("gaze", "at"), None), says.pop(("gaze", "startled"), None)
         if feels.says_any(says):
@@ -688,7 +695,7 @@ class Figure(Hands, Posable, SpaceHandle):
         gives = {hand: [u + BOTH_HOLD + .08 for of, u in self._taken_from(hand, takes, late, start, when) if of is had(hand, u)] for hand in (*c.hands, *F.chains)}
         off = self._kept_off(dict.fromkeys(what.of for _, _, what in takes if what is not None))
         through = lambda keys: F.ways(keys, start, within=within, overlap=overlap, push=push, begins=begins, place=self._place_here, there=self._there_here, stops=stops, off=off, laden=laden, gives=gives)  # noqa: E731
-        faces = self._rests(plain, start, through)
+        faces = self._rests(plain, start, through, when)
         self._fits(plain, takes, start, through, late, when)
         steps = self._through_hands(plain, takes, start, through, late, when) if takes or has else {}
         self._all_used()
@@ -718,7 +725,7 @@ class Figure(Hands, Posable, SpaceHandle):
         return ways | {w: _Looking(gazes, w, blinks, 0.0 if anew else start.get(w, 0.0)) for w in (*shown, *old, _LIDS)}  # what it looked at before is over where it looks from the first moment on
 
     def _by_where(self, poses) -> bool:
-        return any(c[0] == "hips" and isinstance(c[1], tuple) and c[1][0] == "on" and v and isinstance(c[1][1].at, Follows) for p in poses.values() for c, v in p.items())
+        return any(isinstance(c[1], tuple) and (c[0] == "hips" and c[1][0] == "on" or c[1][0] == "against") and v and isinstance(c[1][1].at, Follows) for p in poses.values() for c, v in p.items())
 
     def _goes_with_seats(self, plain) -> None:
         """Who sits down on a thing is turned with it from then on."""
@@ -727,10 +734,11 @@ class Figure(Hands, Posable, SpaceHandle):
                 with self._as_at(t):  # as it stands by then
                     says |= {("hips", ("along", goal)): 1.0} | {("hips", ("was", goal, i)): float(v) for i, v in enumerate([*self._ways_now(goal, {}), *self._place_here(goal)])}
 
-    def _rests(self, plain, start, through) -> dict:
+    def _rests(self, plain, start, through, when=None, alone: bool = False) -> dict:
         """What parts of its body rest on from each pose that says so on (`leaning`): the face that each thing has there is found, and what the part was against before is left. The ways of what tells of
-        faces, which are there from the first: what goes from one to the other is how much of the part is on it."""
-        names, flat = self._controls.rests, {}
+        faces, which are there from the first: what goes from one to the other is how much of the part is on it. `when` it is worked out as it plays it says what stops short. `alone`: for a picture of the act by itself,
+        in which things have a place and no ways of their own."""
+        names, had = self._controls.rests, {}
         on = {(c[0], c[1][1]) for c, v in start.items() if isinstance(c[1], tuple) and c[1][0] == "against"}
         if not any(c[0] in names and isinstance(c[1], tuple) and c[1][0] in ("against", "leaves", "pushes") for says in plain.values() for c in says):
             return {}
@@ -780,6 +788,7 @@ class Figure(Hands, Posable, SpaceHandle):
             with self._as_at(t):
                 middle, (x, z) = self._place_here(goal, t), np.reshape(self._ways_now(goal, {}), (2, 3))
             W = _frame(x[None], z[None])[0]
+            W = np.eye(3) if alone else W
             told = [*(W.T @ (place - middle)), *(W.T @ n), *(W.T @ u), *rows]
             says = plain[t]
             if elbow:
@@ -787,10 +796,20 @@ class Figure(Hands, Posable, SpaceHandle):
                 goes = T.unit((place - half)[None])[0]
                 says |= {(name, k): float(v) for k, v in zip("xyz", goes * (1, -1, 1)) if (name, k) not in says}
             says |= {(name, ("along", goal)): 1.0} | {(name, ("face", goal, i)): float(v) for i, v in enumerate(told)}
-            if not was:
-                flat |= {(name, ("face", goal, i)): Way(np.zeros(1), np.array([float(v)]), np.zeros(1)) for i, v in enumerate(told)} | {(name, ("along", goal)): Way(np.zeros(1), np.ones(1), np.zeros(1))}
+            rows = had.setdefault((name, goal), [(0.0, [start.get((name, ("face", goal, i)), 0.0) for i in range(len(told))])] if was else [])
+            rows.append((t, told))
             says |= {(name, ("works", i)): float((hard or 0.0) * v) for i, v in enumerate(-n * (1, -1, 1))}
             seen[t, name] = goal, own(tris).reshape(-1, 3, 3), size
+        flat = {}
+        for (name, goal), rows in had.items():
+            at, faces = [0.0], [rows[0][1]]
+            for (u, last), (t, told) in zip(rows, rows[1:]):  # it comes to another place of the same thing
+                if t > at[-1]:
+                    at += [max(t - .5, (u + t) / 2, at[-1] + 1e-4)] * (last != told) + [t + 2e-4]
+                    faces += [last] * (last != told) + [told]
+            flat |= {(name, ("face", goal, i)): Way(np.array(at), np.array([float(f[i]) for f in faces]), np.zeros(len(at))) for i in range(len(rows[0][1]))} | {(name, ("along", goal)): Way(np.zeros(1), np.ones(1), np.zeros(1))}
+        if when is None:
+            return flat
         ahead = _Ahead(self, {t: {c: v for c, v in says.items() if not (isinstance(c[1], tuple) and c[1][0] == "works" and c[0] in names)} for t, says in plain.items()}, start, through)
         for (t, name), (goal, tris, size) in seen.items():
             stands = ahead.then(t)
