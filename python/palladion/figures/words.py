@@ -294,6 +294,12 @@ class SolidControls(Controls):
                 out |= feels.told(name, v, self.whole["face"], number)
             elif name in self.limbs or name == "hands":
                 for h in self.pairs.get(name, (name,)):
+                    if isinstance(v, Mapping) and "joins" in v:  # another's hand (`hand_in_hand`)
+                        from . import hand_in_hand
+
+                        rest, its = hand_in_hand.told(figure, h, v)
+                        out |= self._limb(h, rest, number) | its
+                        continue
                     out |= self._limb(h, v, number)
             elif name in BODY:
                 out |= self._joint(name, v, number)
@@ -488,7 +494,7 @@ class SolidControls(Controls):
     def pose(self, says=None, figure=None, beside=None, /, **more):
         if beside is not None:
             raise TypeError(f"a pose is said as one thing; what goes beside it is for a stance that a figure is drawn in, and {says!r} is none")
-        return Pose(self.told({**(says or {}), **more}), self, figure)
+        return Pose(self.told({**(says or {}), **more}, figure=figure), self, figure)
 
 
 def look_anew(poses: Mapping[float, dict], start: Mapping) -> None:

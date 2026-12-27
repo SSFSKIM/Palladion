@@ -3208,6 +3208,8 @@ class Acting:
         for g in self.moving:
             p = np.broadcast_to(np.asarray(g.at(t), float), (len(t), 3))
             out |= {("place", (g, i)): p[:, i] for i in range(3)}
+            if hasattr(g.at, "ways"):  # and how it is turned, where two are joined
+                out |= {("place", (g, 3 + 3 * k + i)): np.full(len(t), x) for k, way in enumerate(g.at.turned()) for i, x in enumerate(self.figure._to_own[0] @ way)}
         return out
 
     def inputs(self, t):

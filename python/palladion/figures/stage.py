@@ -38,6 +38,7 @@ from . import arms, drives, grasp, lamps, made, record, skin, usual
 from . import turns as T
 from .figure import OVERLAP, STAYS_IN, WITHIN, Gazes, _rolled, breathing, calmed, darting, darts, not_wide, shifts, speaks, spoken, startled, sways, turned, went
 from .figure import Figure as Plain
+from .hand_in_hand import Meets
 from .words import HANDS, Follows, Goal, look_anew
 
 
@@ -229,6 +230,7 @@ class Figure(Hands, Posable, SpaceHandle):
         self._speaks(F._controls)
         self._parts: dict[str, Part] = {}
         self._drives = {}
+        self._joined = {}  # what its limbs have together with another's, by the limb, that one and its limb (`hand_in_hand`)
         self._off = ()  # what its hands go round (`keep_off`)
         self._when = self._then = None  # when the act that is being worked out is played, and where the figure stands at the second that is asked for (`_as_at`)
         self._out_to = {}
@@ -339,6 +341,7 @@ class Figure(Hands, Posable, SpaceHandle):
         here = copy.copy(self.plain)
         here._standing(*self._stands_at())
         here.keeps_off = self._kept_off()
+        poses = {at: p if isinstance(p, Pose) else self.pose(p) for at, p in poses.items()}
         for value in ("alive", "blinking"):
             how.setdefault(value, float(now([current_value(getattr(self, value))], f"{value} of a figure")[0]))
         return here.act(poses, **how)
@@ -419,6 +422,7 @@ class Figure(Hands, Posable, SpaceHandle):
     def _copied(self) -> None:
         super()._copied()
         self._walks = []  # those that are made and not played are the original's
+        self._joined = {}
         self.rig._figure = weakref.ref(self)
         if not SHADOW[0]:
             self._me = _Me(self)
@@ -1438,6 +1442,8 @@ class Figure(Hands, Posable, SpaceHandle):
         of = lambda kind: {k[1][1]: v for k, v in says.items() if k[0] == hand and isinstance(k[1], tuple) and k[1][0] == kind}  # noqa: E731
         told, on = {d for d, v in of("drawing").items() if v}, next((g for g, v in of("on").items() if v), None)
         told -= {"relaxed"} if len(told) > 1 else set()  # what half a word leaves over
+        if on is not None and isinstance(on.at, Meets):
+            return on.at.joined.held(self._itself, hand) if says.get((hand, ("fitted",))) else None
         if of("curl") or says.get((hand, ("with", "wrist"))) or again and not told and not of("with"):  # it goes on having it as it did
             return None
         thing = takes.of if takes is not None else on.at.of if on is not None and isinstance(on.at, Follows) else None
@@ -1956,7 +1962,10 @@ class Figure(Hands, Posable, SpaceHandle):
     def _ways_now(self, goal: Goal, lies: dict) -> list:
         """Which way two of the own ways of what a hand has hold of go at this line of the script, in the figure's own space: six numbers."""
         it, of = self._turns_with(goal)
-        if isinstance(it, Part):
+        if isinstance(goal.at, Meets):
+            M = np.zeros((3, 3))
+            M[:, 0], M[:, 2] = goal.at.turned()
+        elif isinstance(it, Part):
             f = it.figure._itself
             M = f._stands_at()[0] @ f._bone_now(it.name, it.still)[0, :3, :3]
         else:
@@ -2017,6 +2026,8 @@ class Figure(Hands, Posable, SpaceHandle):
     def _turns_with(self, goal: Goal) -> tuple:
         """What is turned as what a hand has hold of is, and what is known of that as a thing in hands (`holding.Held`), if it is one."""
         thing = goal.at.of
+        if isinstance(goal.at, Meets):
+            return None, None
         if isinstance(thing, Part):
             still = self._looks_back(goal.at)
             return thing.figure._part(thing.name, still) if still else thing, None
@@ -2078,7 +2089,12 @@ class Figure(Hands, Posable, SpaceHandle):
         """The skin within `reach` of a part of it at this line of the script, a shoulder or a hand that somebody has hold of: triangles in the scene; None where nothing is drawn there."""
         A, b = self._stands_at()
         S, at = self._state_now(part.still != "built" and part.still), self._bone_now(part.name, part.still)[0, :3, 3]
-        F, out, reach = self.plain, [], reach / float(np.linalg.norm(A[:, 0]))
+        out = self._skin_near(S, at, reach / float(np.linalg.norm(A[:, 0])))
+        return None if out is None else out @ A.T + b
+
+    def _skin_near(self, S, at, reach: float) -> np.ndarray | None:
+        """The same in the figure's own space, of a rig that stands so."""
+        F, out = self.plain, []
         for name in F.file.skins.meshes:
             if name in F.card.hidden:
                 continue
@@ -2087,9 +2103,9 @@ class Figure(Hands, Posable, SpaceHandle):
             k = np.arange(len(corners))
             k = k[(k - first > 0) & (k - first < np.repeat(sizes, sizes) - 1)]
             tris = P[np.stack([corners[first[k]], corners[k], corners[k + 1]], 1)]
-            out.append(tris[np.linalg.norm(tris - at, axis=2).min(1) < reach])
+            out.append(skin.capped(tris[np.linalg.norm(tris - at, axis=2).min(1) < reach]))
         out = np.concatenate(out) if out else np.zeros((0, 3, 3))
-        return out @ A.T + b if len(out) else None
+        return out if len(out) else None
 
     def _feet_now(self, beside=()) -> dict:
         """How far its feet have gone round with a look at this line of the script, `{leg: (x, y, turn)}`. `beside`: acts of it that go on in the same play,
@@ -2157,7 +2173,8 @@ class Figure(Hands, Posable, SpaceHandle):
         size, out = dot(x, rows[0]), []
         if turns:
             one, held = self._turns_with(goal)
-            for k in ((0, 1, 2), (8, 9, 10)):
+            out += goal.at.ways if isinstance(goal.at, Meets) else ()
+            for k in ((0, 1, 2), (8, 9, 10)) if one is not None else ():
                 v = tuple(one.node.read_world(i) if held is None else one.node.read_world(i, frame=held.node) for i in k)
                 out.append(v if held is None else holding.turned(held.aside(self._itself, goal.on)[1], v))
         return tuple(dot(r, v) / size for v in (d, *out) for r in rows)
