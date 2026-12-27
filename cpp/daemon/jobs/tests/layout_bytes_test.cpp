@@ -96,7 +96,7 @@ std::optional<jt::Laid> build_fixed(et::Package& p, ir::Diagnostics& d, bool fix
     }
   }
   if (!palladion::daemon::jobs::glyph_stage(*b, d) || !ir::solve_stage(*b, d) || !ir::resolve_stage(*b, d) ||
-      !palladion::daemon::jobs::layout_stage(*b, d) || !ir::bake_stage(*b, d, options.threads) ||
+      !palladion::daemon::jobs::layout_stage(*b, d) || !ir::bake_stage(*b, d, options.threads) || !ir::light_stage(*b, d, options.threads) ||
       !palladion::daemon::jobs::blob_stage(*b, options.blob_root, d) || !ir::entity_stage(*b, d))
     return std::nullopt;
   auto built = b->finish(d);

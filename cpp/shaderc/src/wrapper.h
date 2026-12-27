@@ -55,7 +55,7 @@ constexpr struct {
   const char* name;
   std::uint32_t size;
 } kPointParts[] = {{"position", 3}, {"positionX", 3}, {"positionY", 3}, {"own", 3}, {"ownX", 3}, {"ownY", 3}, {"normal", 3}, {"normalX", 3}, {"normalY", 3}, {"flatNormal", 3}, {"toEye", 3},
-                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"value", 1}, {"tangent", 4}, {"base", 3}, {"frame", 1}, {"cut", 1}, {"insideGiven", 1}};
+                   {"front", 1}, {"uv", 2}, {"uvX", 2}, {"uvY", 2}, {"uv2", 2}, {"uv2X", 2}, {"uv2Y", 2}, {"color", 4}, {"colorX", 4}, {"colorY", 4}, {"value", 1}, {"valueX", 1}, {"valueY", 1}, {"tangent", 4}, {"base", 3}, {"frame", 1}, {"cut", 1}, {"insideGiven", 1}};
 /// What arrives there, after a point's words: each lamp's in turn, then the rest. An Amount is its value and its slope.
 constexpr std::uint32_t kMostLamps = 4;
 constexpr struct {
@@ -71,7 +71,7 @@ constexpr std::uint32_t kLetsThrough = 1u << 24;
 constexpr std::uint32_t kLampWords = 12, kArrivingWords = kMostLamps * kLampWords + 21;
 /// Where parts begin among a point's words; then a word with a 1 where the kernel is to store what the shader reads, and one that is
 /// always 1, which only code that can give an opacity looks at.
-enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 50, kPointTangent = 51, kPointBase = 55, kPointFrame = 58, kPointCut = 59, kPointInsideGiven = 60, kPointAsks = 61, kPointOne = 62, kPointWords = 63 };
+enum PointWord : std::uint32_t { kPointFront = 33, kPointUv = 34, kPointUv2 = 40, kPointColor = 46, kPointValue = 58, kPointTangent = 61, kPointBase = 65, kPointFrame = 68, kPointCut = 69, kPointInsideGiven = 70, kPointAsks = 71, kPointOne = 72, kPointWords = 73 };
 
 enum RayWord : std::uint32_t { kRayFrom = 0, kRayTowards = 3, kRayNear = 6, kRayFar, kRayWidth, kRaySpread, kRayOpening, kRaySharp, kRayFirst, kRaySeed, kRayAsks, kRayWords };  // kRayAsks: 1 where the kernel is to say whether it is asked once
 /// Of a shape's paint: the place, its share of the box, and what each changes by to the next pixel in x and y; then these.
@@ -80,8 +80,9 @@ enum PaintWord : std::uint32_t { kPaintSeed = 12, kPaintAsks = 13, kPaintWords =
 /// What a Matter is told: a place, how wide what is asked for is, the time, the depth; then what holds for the whole body where the type
 /// doesn't say it, its way, its light and its colour; and one word that is always 1, which only code that can say a way looks at.
 enum InsideWord : std::uint32_t { kInPlace = 0, kInWidth = 3, kInSeconds, kInDepth, kInWay, kInLight = 9, kInColor = 12, kInOne = 15, kInsideWords };
-/// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can say a way, and it can leave its colour unsaid.
-constexpr std::uint32_t kReadsDepth = 1u << 5, kGivesWay = 1u << 27, kUsesBase = 1u << 25;
+/// Of `reads` in what is baked (palladion/eval/shaders.h): it looks at the depth, it can leave its colour unsaid (and of a surface's: it looks at the
+/// surface's own), it can say a way, and it draws by where a point lies.
+constexpr std::uint32_t kReadsDepth = 1u << 5, kUsesBase = 1u << 25, kGivesWay = 1u << 27, kDrawsByPlace = 1u << 28;
 /// What of it the kernels that are shipped are given with the values of Params, as fields after them, each only where the type looks at it.
 /// No field of Params has a dot. The colour comes with the look of the surface that asks.
 constexpr struct {
@@ -90,7 +91,14 @@ constexpr struct {
 } kInsideFields[] = {{"at.seconds", 1, kInSeconds}, {"inside.way", 3, kInWay}, {"inside.light", 3, kInLight}};
 /// And of one that looks at its place or its width, how the surface that asks lies in the body at rest: three rows of a matrix (eval::RestPlace).
 constexpr const char* kRestField = "inside.rest";
-inline bool engines(const wire::FieldT& f) { return f.name.find('.') != std::string::npos; }
+inline bool engines(const wire::FieldT& f) {
+  bool of = f.name == kRestField;
+  for (const auto& k : kInsideFields) of = of || f.name == k.name;
+  return of;
+}
+/// And of a shader with formulas, before those: what each is given, by the name of its field with this after it.
+constexpr const char* kGivenField = ".given";
+inline bool given(const wire::FieldT& f) { return f.name.ends_with(kGivenField); }
 
 struct Block {
   bool repeats = false, surface = false, painted = false, paint = false, space = false, inside = false;
@@ -125,9 +133,24 @@ struct Kernel {
   std::string module_path, type_name;
   double frame_height = 0;
   bool repeats = false, sized = false;  // it is an IFramePasses or an IDataPasses; and an IPassSize
-  std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`; a Matter's `reads`
-  std::uint32_t seed = 0;               // a Matter's: its random numbers' source
+  bool placed = false;                  // an ILitAtPlace
+  std::uint32_t seed = 0, reads = 0;    // a Matter's: its random numbers' source, and kReadsDepth
+  std::uint32_t told = 0;               // of a painted surface's kernel that is shipped: material_points.slang's `told`
+  std::string formulas, asked;          // the code of its formulas, and the statements that give its Params theirs; or nothing (formula_code)
 };
+/// A field of Params that is a formula (palladion.shader's Formula1 to Formula4): which of the request's it is, or below 0 where none is given:
+/// -1 for the first of those, and so on.
+struct FormulaField {
+  std::string name, type;  // as Params declares it
+  int which = -1;
+  bool color = false;
+};
+/// Kernel's `formulas` and `asked`. The first exports what palladion.shader asks (PldFormulas): each wrapper is a module of its own and is
+/// linked with it by itself.
+/// `marked`: one that isn't given answers with a constant that no compiler knows the value of, by a number from kMissing + 1 on. Where the
+/// code still has it, something hangs on an answer that nobody gives.
+constexpr std::uint32_t kMissing = 41000;
+void formula_code(Kernel& kernel, const std::vector<FormulaField>& fields, const std::vector<std::unique_ptr<wire::FormulaT>>& formulas, bool marked = false);
 /// Of a type that states where its light is asked, the kernel that asks it (wrapper's `place`).
 constexpr const char* kPlaceKernel = "light_place.v1";
 const char* kernel_name(Point point, Format format, bool repeats);
@@ -146,12 +169,12 @@ enum MatterSaid : std::uint32_t { kSaidWay = 0, kSaidLight = 3 };  // floats: th
 /// whoever gets below a skin in a way of its own is another. `fields` are those of Params and those of kInsideFields that the type
 /// looks at.
 struct Asker {
-  const char* (*kernel)();
+  const char* (*kernel)();  // its name
   std::string (*wrapper)(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
 };
 /// A face: where a body is cut open, or a surface that was carved out of it. Lit as a surface's material, in the same layout.
 std::string matter_face(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
-constexpr Asker kAskers[] = {{matter_face_kernel, matter_face}};
+constexpr Asker kAskers[] = {{matter_kernel, matter_face}};
 enum PlaceSaid : std::uint32_t { kSaidLength, kSaidClear };  // floats: the square of its normal's length; `clear`
 /// What passes.h runs: the count of passes, the size of one, and whether the type gives sizes.
 std::string passes_wrapper(const Kernel& kernel, const std::vector<std::unique_ptr<wire::FieldT>>& fields, const std::vector<Table>& tables);
