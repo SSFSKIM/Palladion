@@ -1793,7 +1793,10 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     // sheet from the first view, or average changing card coverage independently of the paint.
     const bool timed = (g.kinds[tile] & kChanging) != 0u && (kind == AMONG_CARDS || cardsLieOver<kind>(tile));
     bool moved = kind == COVERED || timed || (kind == AMONG_CARDS && cardsMove(tile)), hidden = false;
-    if (kind == COVERED) CardsOver(out).show(sum.all);
+    if (kind == COVERED) {
+        const CardsOver cards = CardsOver(out);
+        sum.all.ow.xyz = cards.light(), cards.show(sum.all);
+    }
     else if (kind == ALONG || kind == ALONG_GLASS) {
         const float2 at = float2(xy) + 0.5, motion = oneMotion<kind == ALONG_GLASS ? 1u : 0u>(tile, at);
         moved = any(motion != 0.0);
