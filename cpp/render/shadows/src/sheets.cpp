@@ -53,8 +53,8 @@ struct Tile {
 
 const CardPictures& pictures_of(const void* frame) {
   const auto* view = regions::FrameContext::from(frame).producers.view.get();
-  if (!view || !view->pictures || view->pictures->sheets.empty()) throw std::invalid_argument("sheet_light: no card of the frame stands in light");
-  return *view->pictures;
+  if (!view || !view->sheets()) throw std::invalid_argument("sheet_light: no card of the frame stands in light");
+  return *view->sheets();
 }
 A values_bytes(const CardPictures& p) { return sizeof(LightPlacesHead) + sizeof(Values_) + p.cards.size() * (sizeof(CardPictures::Sheet) + sizeof(Card)) + p.words.size() * sizeof(U); }
 U cells_of(const CardPictures& p) { return std::max(p.sheet_places, 1u); }
@@ -232,8 +232,9 @@ bool of_pixels(const Node& n) { return n.inputs.size() > Cells; }
 
 const CardPictures& pictures_of(const void* frame) {
   const auto* view = regions::FrameContext::from(frame).producers.view.get();
-  if (!view || !view->pictures || view->pictures->swept.empty()) throw std::invalid_argument("sheet_light: no card of the moving frame stands in light");
-  return *view->pictures;
+  const CardPictures* p = view ? view->pictures.at(0) : nullptr;
+  if (!p || p->swept.empty()) throw std::invalid_argument("sheet_light: no card of the moving frame stands in light");
+  return *p;
 }
 A values_bytes(const CardPictures& p) { return sizeof(LightPlacesHead) + sizeof(Frame) + p.swept.size() * sizeof p.swept[0] + p.thens.size() * sizeof p.thens[0] + p.words.size() * sizeof(U); }
 A first_guess(const CardPictures& p) { return std::max<A>(A(p.sheet_tiles) * 4, 4096); }

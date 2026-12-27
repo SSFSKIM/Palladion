@@ -1,6 +1,7 @@
 // Every paint, blend, clip, mask and group on a card (card_pictures.h): random drawings of all of them on one that stands in
 // the picture's plane, against the same drawing flat, to the value; and on one that leans, against the light that the flat
 // drawing, of many more pixels, has at the places that each of the picture's pixels sees.
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -10,6 +11,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "raster_frames.h"
+#include "stepped_cards.h"
 
 namespace palladion::render::view3d::raster_test {
 namespace {
@@ -142,19 +144,19 @@ struct Drawer {
   std::multiset<std::string> ran;
   explicit Drawer(gpu::Device& device) : d(device), store(device) {
     std::string why;
-    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    pl = Pipelines::begin(*reg, d, nullptr, &why, 0);
     EXPECT_TRUE(pl) << why;
     for (U n = 0; n < 8; ++n)
       for (const auto& h : {c2::testing::scene_image(n), c2::testing::scene_numbers(n)})
         if (const auto b = c2::testing::scene_images(h); !b.empty()) meshes.bytes[h] = {b.begin(), b.end()};
   }
-  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, std::vector<std::uint8_t>& out, U steps = 1) {
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, std::vector<std::uint8_t>& out, U steps = 1, bool each = false, bool lit = false, U width = W, U height = H) {
     Frame known;
     for (U attempts = 1;; ++attempts) {
       ASSERT_LE(attempts, 4u) << "drawn again with what it asked for, and that was too small";
       Frame f;
       f.capacities = known.capacities;
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, {.width = W, .height = H, .steps = steps, .two_views = steps > 1, .cards = Ask::Cards::Pictures}, f));
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, {.width = width, .height = height, .steps = steps, .two_views = steps > 1 && !each, .lit = lit, .cards = Ask::Cards::Pictures}, f));
       std::vector<std::pair<std::string, A>> demands;
       out.clear();
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out, nullptr, &demands));
@@ -258,6 +260,35 @@ double flat_off(const Drawing& d, const c2::CpuResources& images, const Pose& p,
           for (U k = 0; k < 3 && counts[(y + j) * W + x + i] && one.at(i, j, 3) == 65535 && mean.at(i, j, 3) == 65535; ++k) square += std::pow((double(one.at(i, j, k)) - double(mean.at(i, j, k))) / 257, 2), ++many;
     }
   return std::sqrt(square / double(std::max<std::size_t>(many, 1)));
+}
+
+TEST(PaintedGpu, EachStepIsItsOwnSharpFrame) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Drawer draw(*dev);
+  std::vector<std::uint8_t> got;
+  for (bool lit : {false, true}) {
+    std::vector<double> want(3 * W * H);
+    for (int k = 0; k < 8; ++k) {
+      ASSERT_NO_FATAL_FAILURE(draw(stepped_card(draw.meshes, k), got, 1, true, lit));
+      for (std::size_t i = 0; i < want.size(); ++i) want[i] += light(got[i / 3 * 4 + i % 3] / 255.) / 8;
+    }
+    for (double& v : want) v = 255 * shown(v);
+    ASSERT_NO_FATAL_FAILURE(draw(stepped_card(draw.meshes), got, 8, true, lit));
+    const auto by = off(lit ? "each lit" : "each", got, want);
+    std::printf("[painted] each%s: %.3f of 255 rms, %.1f at %u,%u\n", lit ? " lit" : "", by.rms, by.most, by.x, by.y);
+    EXPECT_LE(by.most, 1.5);
+  }
+  if (std::getenv("PLD_TIME_CARDS")) {
+    for (bool painted : {false, true}) {
+      const auto frame = stepped_card(draw.meshes, -1, true, painted);
+      ASSERT_NO_FATAL_FAILURE(draw(frame, got, 8, true, false, 1920, 1080));
+      const auto start = std::chrono::steady_clock::now();
+      for (int i = 0; i < 3; ++i) ASSERT_NO_FATAL_FAILURE(draw(frame, got, 8, true, false, 1920, 1080));
+      std::printf("[painted] eight steps at 1080p, %s: %.3f ms with setup and readback\n", painted ? "gradient" : "solid",
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 3);
+    }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
 }
 
 TEST(PaintedGpu, OnACardInThePicturesPlaneAsFlat) {

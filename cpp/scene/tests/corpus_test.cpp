@@ -2256,6 +2256,39 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   expect_same("lamps", *built);
 }
 
+// The frames of `--light all` (WorkerOptions::all_light) have no fill, and are checked as such.
+TEST(SceneCorpus, AllTheLightWithoutAFillThatTheSnapshotHas) {
+  Package s;
+  Spans span{s, {}};
+  s.base(s.camera(), P::Translation, constant({0, 0, 9}));
+  s.tween(s.mesh(0), P::Translation, span(2, 6), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.base(s.light(), P::Illuminance, constant({2}));
+  s.base(s.light(0, S::LightKind::Sky), P::Illuminance, constant({1}));
+  const auto fill = s.light(0, S::LightKind::Fill);
+  s.tween(fill, P::Illuminance, span(4, 6), constant({0.3}), constant({0.6}));  // which moves alone in the last frames
+  span.finish(12);
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  for (const std::uint32_t steps : {1u, 2u, 8u}) {
+    VerifyMode m{"all-light-s" + std::to_string(steps), {steps}};
+    m.all_light = true;
+    const auto r = verify(built->file, m, 0, 14, d);
+    ASSERT_TRUE(r) << messages(d);
+    EXPECT_TRUE(clean(*r)) << (r->examples.empty() ? "" : r->examples[0]);
+    WorkerOptions all;
+    all.all_light = true;
+    const SelfCheckAs on(true);  // and as a worker checks its own frames
+    const auto lit = Worker(o, all).describe(3, {steps}, d), plain = Worker(o).describe(3, {steps}, d);
+    ASSERT_TRUE(lit && plain) << messages(d);
+    EXPECT_TRUE(lit->scene3->fill.dark());
+    EXPECT_FALSE(plain->scene3->fill.dark());
+    EXPECT_FALSE(lit->scene3->sky.dark());
+  }
+}
+
 TEST(SceneCorpus, LayoutPosesAndTravels) {
   Package s;
   const auto row = s.group();

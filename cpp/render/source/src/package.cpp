@@ -897,7 +897,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   // How far a moving frame's two views reach past it is known before they are nodes. Those of a scene with a finish are nodes
   // in all its frames: its glow reads one.
   const bool wide = two && (roots.lit || roots.wide[0] || brought.glows);
-  std::shared_ptr<const view3d::CardPictures> pictures;
+  view3d::CardFrames pictures;
   std::vector<graph::Params> card_parts;
   std::vector<graph::Params> drawn;
   try {
@@ -924,21 +924,20 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (painted) read = coverage2d::shaded_steps(*description, kept.layers.get(), kept.parts.get(), int(settings.output_width), int(settings.output_height), resources);
     else if (kept.layers) read = coverage2d::layered_steps(*kept.layers, kept.parts.get());
     const graph::Views views = wide ? graph::Views::Two : graph::views_of(*description, roots);  // its roots know that below
-    if (roots.cards && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && views != graph::Views::Each)
-      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views == graph::Views::Two, store_.get(),
+    if (roots.cards && !on_planes && layers_ && !roots.ids && !preset.group(coverage2d::kCardsKind).empty() && !roots.traced)
+      pictures = view3d::card_frames(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_, true, views, store_.get(),
                                        [&](const scene::Kernel& k, std::uint32_t step) { return brought.formulas ? exprnodes::about(*brought.formulas, k, step) : std::nullopt; },
                                        sheets && roots.lit);
-    if (pictures && !pictures->sheets.empty() && !casters.empty())
+    if (const auto* p = pictures.at(0); p && !p->sheets.empty() && !casters.empty())  // a frame drawn step by step has none
       roots.sheets = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& cards, graph::NodeRef seen, std::uint32_t step, bool whole) {
-        return shadows::add_sheet_light(b, *description, *pictures, cards, seen, add_casters(b), step, whole);
+        return shadows::add_sheet_light(b, *description, *pictures.at(0), cards, seen, add_casters(b), step, whole);
       };
-    if (pictures && !pictures->swept.empty())
+    if (const auto* p = pictures.at(0); p && !p->swept.empty())
       roots.swept = [&](graph::GraphBuilder& b, const std::vector<graph::Input>& cards, std::uint32_t light) {
-        return shadows::add_swept_light(b, *description, *pictures, cards, casters.empty() ? std::vector<shadows::CastScenes>{} : add_casters(b), 0, light);
+        return shadows::add_swept_light(b, *description, *pictures.at(0), cards, casters.empty() ? std::vector<shadows::CastScenes>{} : add_casters(b), 0, light);
       };
-    if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
-    if (pictures && pictures->drawn) drawn = pictures->drawn->params();
-    if (description->scene3) roots.cards_in_views = view3d::cards_in_views(*description->scene3, pictures.get());
+    pictures.inputs(roots, card_parts, drawn);
+    if (description->scene3) roots.cards_in_views = view3d::cards_in_views(*description->scene3, pictures.at(0));
   } catch (const std::exception& e) {
     return failed(e);
   }
@@ -1074,7 +1073,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         }
       }
       if (node.kind->id == coverage2d::kLayerKind) parts.push_back(coverage2d::layer_name(node.params));
-      if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures ? pictures->drawn : world.world->planes.cards;
+      if (node.kind->id == coverage2d::kCardsKind && !data.drawn && data.drawn_steps.empty()) {
+        if (world.world) data.drawn = world.world->planes.cards;
+        else
+          for (const auto& step : pictures.steps)
+            if (step && step->drawn) data.drawn_steps.push_back(step->drawn);
+      }
       if (node.kind->id == view3d::kLines) data.lines = view3d::ViewLines::of(*description, settings.output_width, settings.output_height, 0, whole);
       if (node.kind->id == view3d::kCopies) data.copies = view3d::Copies::of(data.view, margin);
       if (node.kind->id == graph::kWorld2d || node.kind->id == graph::kWorld2dPlanes) data.world = world.world;
@@ -1084,8 +1088,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (!parts.empty()) {
-      std::vector<std::shared_ptr<const scene::PictureContent>> all;
-      if (pictures) all = pictures->contents;
+      auto all = pictures.contents();
       if (world.world) all.insert(all.end(), world.world->contents.begin(), world.world->contents.end());
       if (kept.layers) all.insert(all.end(), kept.layers->contents.begin(), kept.layers->contents.end());
       const std::shared_ptr<const coverage2d::LayerData> laid_out[] = {world.data, kept.data};

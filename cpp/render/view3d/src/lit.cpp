@@ -306,7 +306,7 @@ Bytes plain_bytes(const FrameData& f) { return with_glints(f) + (drawn_out(*f.so
 }  // namespace
 // The records of its sheets come last.
 static Bytes sheets_at(const FrameData& f) { return plain_bytes(f) + reach_bytes(*f.source->scene3); }
-Bytes bytes(const FrameData& f) { return sheets_at(f) + (f.pictures ? f.pictures->sheets.size() * sizeof(CardPictures::Sheet) : 0); }
+Bytes bytes(const FrameData& f) { return sheets_at(f) + (f.sheets() ? f.sheets()->sheets.size() * sizeof(CardPictures::Sheet) : 0); }
 Bytes glints_at(const FrameData& f) { return f.view3d.glints.empty() ? sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) : with_lobes(f); }
 Bytes reach_at(const FrameData& f) { return reach_bytes(*f.source->scene3) ? plain_bytes(f) : 0; }
 
@@ -348,7 +348,7 @@ void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   if (!f.view3d.glints.empty()) std::memcpy(to, &f.view3d.glints.at(light), sizeof(GlintLight)), to += sizeof(GlintLight);
   if (drawn_out(*f.source->scene3)) std::memcpy(to, light::drawn_table().data(), light::drawn_table().size_bytes()), to += plain_bytes(f) - with_glints(f);
   put_reach(*f.source->scene3, to);
-  if (f.pictures && !f.pictures->sheets.empty()) std::memcpy(to + reach_bytes(*f.source->scene3), f.pictures->sheets.data(), f.pictures->sheets.size() * sizeof(CardPictures::Sheet));
+  if (const auto* p = f.sheets()) std::memcpy(to + reach_bytes(*f.source->scene3), p->sheets.data(), p->sheets.size() * sizeof(CardPictures::Sheet));
 }
 
 // All of it but what arrives and at what.
@@ -431,7 +431,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   if (const U port = through_port(kind_of(*c.nodes.front())); port && !in.at(port).empty()) {
     lit.through_heads = e.address(use(port, 0, ThroughHeads)), lit.through_entries = e.address(use(port, 0, ThroughEntries)), lit.through_looks = e.address(use(port, 0, ThroughLooks));
   }
-  if (f.pictures && !f.pictures->sheets.empty()) lit.sheets = camera + sheets_at(f);
+  if (f.sheets()) lit.sheets = camera + sheets_at(f);
   if (const U port = sheets_port(kind_of(*c.nodes.front())); port && port < in.size() && !in[port].empty()) {
     lit.sheet_pixels = e.address(use(port, 1, 0));
     const U nodes = U(in[port].size() - 2) / 2;

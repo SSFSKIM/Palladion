@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "palladion/graph/today.h"
 #include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/loop/residency.h"
@@ -125,13 +126,26 @@ inline bool cards_in_views(const scene::Scene3& s, const CardPictures* pictures)
   return pictures ? std::ranges::find(pictures->pictured, false) != pictures->pictured.end() : !s.cards.empty();
 }
 
+// A single set for a still or a two-view shutter, otherwise one per sharp step. A null step
+// leaves every card to its paths. Copies have the same numbers in every step, after the largest set.
+struct CardFrames {
+  std::vector<std::shared_ptr<const CardPictures>> steps;
+  CardFrames() = default;
+  CardFrames(std::nullptr_t) {}
+  CardFrames(std::shared_ptr<const CardPictures> one) { if (one) steps.push_back(std::move(one)); }
+  const CardPictures* at(std::uint32_t step) const { return steps.empty() ? nullptr : steps.at(steps.size() == 1 ? 0 : step).get(); }
+  std::uint32_t chunks() const;
+  std::vector<std::shared_ptr<const scene::PictureContent>> contents() const;
+  void inputs(graph::TodayRoots&, std::vector<graph::Params>& kept, std::vector<graph::Params>& drawn) const;
+};
+
 // Those of the frame's cards that are of display-referred light, parallel to the picture or at any angle to it; and `lit`, of a
 // frame with nothing in its air, those that stand in the scene's light, which are sheets then. Null: none.
 // An upright card whose content stands still for long enough (scene::Card::still) is read from kept parts, one that changes
 // is drawn for the frame, or left to its paths where the 2D function's front passes don't take it. `ordered`: false has
 // each pixel put them in order by itself, as cards at an angle to one another need, for a test.
 //
-// `shutter`: for a frame that engine.shutter makes; without it only one whose 3D is the same throughout has them. That
+// `shutter`: for a frame that engine.shutter makes; without it, the sharp picture of `step`. That
 // node lays what is drawn from paths, and transparent surfaces, as one sheet among the pictures, so a card between two of
 // those, or that goes through one, is drawn from its paths too, unless it has none (only_as_picture). `store` tells where
 // the meshes are, and `about` where a surface given as a formula lies about at a step, in its own space, its least and then
@@ -140,6 +154,11 @@ using FormulaBox = std::function<std::optional<std::array<float, 6>>(const scene
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
                                                   const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,
                                                   std::shared_ptr<coverage2d::bin::PathStore> = {}, std::shared_ptr<coverage2d::SoftStore> = {}, bool ordered = true,
-                                                  bool shutter = false, loop::ResidentStore* store = nullptr, const FormulaBox& about = {}, bool lit = false);
+                                                  bool shutter = false, loop::ResidentStore* store = nullptr, const FormulaBox& about = {}, std::uint32_t step = 0, bool lit = false);
+
+CardFrames card_frames(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
+                       const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,
+                       std::shared_ptr<coverage2d::bin::PathStore>, std::shared_ptr<coverage2d::SoftStore>, bool ordered,
+                       graph::Views, loop::ResidentStore*, const FormulaBox& about = {}, bool lit = false);
 
 }  // namespace palladion::render::view3d
