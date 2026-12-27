@@ -19,6 +19,7 @@ Three priorities are pushed together, and the ceiling of each keeps rising: **vi
 - `python/palladion/` — the authoring SDK; `python/palladion_materializer/` — the materializer (its own package and tests).
 - `tests/reference/` — the reference harness; `tests/deps/`, `tests/gpu/` — probes of the dependency install and the GPU. `examples/` — real scenes (`examples/SUPPORTED` is what the gate runs). `perf/` — workloads and the performance record.
 - `tools/` — `bootstrap`, `env`, `on`, `gate`, `land` (commands in `.doperpowers/repo-facts.md`); `cmake/`, `CMakePresets.json`, `deps.lock`, `ci/` — the build, the dependency lock, the gate's hosts and job files. Path ownership between children is in the C1 composite's `FD2`.
+- `~/.local/share/palladion-refs/` (on the MacBook, outside the repository) — other engines' source to read for studies: Unreal (shaders and runtime), Blender, Cycles, MoonRay, OpenUSD, Embree, OpenVDB, Natron and more; its `README.md` lists them with their licences. Study Unreal for technique only: copied or ported code, a translation included, stays under Epic's EULA (royalties, no mixing with GPL code), so taking any is the owner's decision.
 
 ## Traps
 
