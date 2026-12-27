@@ -74,18 +74,20 @@ TEST_F(Motion, WhatAStillSurfaceShowsMayChange) {
   hold(draws);
   EXPECT_EQ(changes(frame, preset, {}).backdrop, full);
   const Region own{{3, 1, 5, 6}};
-  EXPECT_EQ(changes(frame, preset, [&](size_t i, Region& out) {
-              EXPECT_EQ(i, 1u);
-              out = own;
-              return true;
-            }).backdrop, own);
-  // A cut that goes through it is known nowhere.
+  const auto of_it = [&](size_t i, Region& out) {
+    EXPECT_EQ(i, 1u);
+    out = own;
+    return true;
+  };
+  EXPECT_EQ(changes(frame, preset, of_it).backdrop, own);
+  // So is what a cut that goes through it leaves.
   draws[1].shader = nullptr, draws[1].cut_by = {0};
   hold(draws);
   scene3->cutters.resize(1), scene3->cutters[0].place.resize(1);
   EXPECT_TRUE(changes(frame, preset, {}).backdrop.empty());
   scene3->cutters[0].place.resize(3);
-  EXPECT_EQ(changes(frame, preset, [](size_t, Region&) { return true; }).backdrop, full);
+  EXPECT_EQ(changes(frame, preset, {}).backdrop, full);
+  EXPECT_EQ(changes(frame, preset, of_it).backdrop, own);
 }
 
 TEST_F(Motion, CameraMotionIsIndependentOfResidentDraws) {
