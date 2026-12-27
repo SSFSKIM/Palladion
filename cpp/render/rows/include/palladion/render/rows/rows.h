@@ -97,10 +97,12 @@ class Residents {
 };
 
 /// What the nodes of a frame read: the frame context's `rows` (regions/context.h).
+struct Drawings;
 struct FrameData {
   std::shared_ptr<const Package> package;
   std::vector<std::shared_ptr<const eval::RowWork>> works;
   std::shared_ptr<const Residents> residents;
+  std::shared_ptr<const Drawings> drawings;
   const eval::RowWork* find(const ir::Hash& rows) const;
 };
 

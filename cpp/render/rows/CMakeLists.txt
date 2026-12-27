@@ -2,7 +2,7 @@
 pld_library(pld_rows
   SOURCES src/rows.cpp src/node.cpp
   DEPS pld_rows_shaders
-  PUBLIC_DEPS pld_eval pld_exprnodes pld_graph pld_gpu pld_render_context pld_loop_residency)
+  PUBLIC_DEPS pld_eval pld_exprnodes pld_graph pld_gpu pld_render_context pld_loop_residency pld_render_package pld_shapes)
 
 # What the GPU works out against eval/tables.h's own values, and the node's passes on the trace device.
 add_executable(pld_rows_gpu_test tests/rows_gpu_test.cpp)
