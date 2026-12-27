@@ -154,9 +154,9 @@ std::optional<Asked::Surface> Asked::on(const SurfaceAsked& at) const {
     };
     (one(parts), ...);
   };
-  const auto& [position, position_x, position_y, own, own_x, own_y, normal, normal_x, normal_y, flat, to_eye, front, uv, uv_x, uv_y, uv2, uv2_x, uv2_y, color, value, tangent, base, frame, cut, inside_given] = at;
-  put(position, position_x, position_y, own, own_x, own_y, normal, normal_x, normal_y, flat, to_eye, front, uv, uv_x, uv_y, uv2, uv2_x, uv2_y, color, value, tangent, base, frame, cut, inside_given);
-  static_assert(kPointAsks == 61);  // so many words they are
+  const auto& [position, position_x, position_y, own, own_x, own_y, normal, normal_x, normal_y, flat, to_eye, front, uv, uv_x, uv_y, uv2, uv2_x, uv2_y, color, color_x, color_y, value, value_x, value_y, tangent, base, frame, cut, inside_given] = at;
+  put(position, position_x, position_y, own, own_x, own_y, normal, normal_x, normal_y, flat, to_eye, front, uv, uv_x, uv_y, uv2, uv2_x, uv2_y, color, color_x, color_y, value, value_x, value_y, tangent, base, frame, cut, inside_given);
+  static_assert(kPointAsks == 71);  // so many words they are
   point[kPointOne] = 1;
   const auto o = run(point);
   if (!o) return std::nullopt;

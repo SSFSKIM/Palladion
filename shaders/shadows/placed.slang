@@ -20,7 +20,7 @@ struct Push {
                     // then for each of them place * 4 + lamp
     [MayBeNull] uint* copies;  // the product of engine.copies, where copies move
     uint room;      // places
-    uint pad;
+    uint group;     // 1 + group of three lamps; zero for the independent node, which asks all
     CastScene scene, glass;
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPlaced;
@@ -38,7 +38,7 @@ Spot spotAt(ShadowFrame* f, LightPlace p) {
     o.at = p.at, o.flat = o.normal = normalOf(p.normal);
     const float3 large = max(abs(p.at), abs(f->camera.origin));
     o.off = kBits * max(large.x, max(large.y, large.z));
-    const bool wide = any(p.sides != 0u);
+    const bool wide = gPlaced.group == 0u && any(p.sides != 0u);
     o.lift = o.normal * ((wide ? 0.0 : asfloat(p.clear)) + o.off);
     o.both = true;
     if (wide) unpackSides(o.normal, p.sides, o.across, o.down);
@@ -124,8 +124,10 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
     const Spot s = spotAt(f, place);
     const uint few = fewRays();
     const float longer = sqrt(max(dot(s.across, s.across), dot(s.down, s.down)));
+    const uint skip = gPlaced.group == 0u ? 0u : place.sides.x >> (3u * (gPlaced.group - 1u));
     uint2 words = 0u;
     for (uint j = 0; j < f->lamps; ++j) {
+        if ((skip & (1u << j)) != 0u) continue;
         float2 all = 0.0;
         bool some = false, less = false;
         float narrow = 1e30;
@@ -145,7 +147,7 @@ void csPlaced(uint3 id : SV_DispatchThreadID) {
         InterlockedAdd(gPlaced.list[3], 1u, at);
         gPlaced.list[kListHead + at] = i << 2 | j;
         if (at % kAcross == 0u) InterlockedAdd(gPlaced.list[1], 1u);
-        InterlockedMax(gPlaced.list[0], kAcross), InterlockedMax(gPlaced.list[2], 1u);
+        InterlockedMax(gPlaced.list[0], min(kAcross, at + 1u)), InterlockedMax(gPlaced.list[2], 1u);
     }
     gPlaced.shares[2u * i] = words.x, gPlaced.shares[2u * i + 1u] = words.y;
 }

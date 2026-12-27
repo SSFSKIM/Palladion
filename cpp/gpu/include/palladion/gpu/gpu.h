@@ -2568,6 +2568,14 @@ public:
     // Every error counted against any submission or recording since the device opened: the number of incidents, and
     // the id of the last (Incident).
     virtual uint64_t errorCount() const = 0;
+    // Of the pipelines made since the device opened, how many were compiled and how many were taken as another device had
+    // left them (DeviceOptions::pipelineCache). From any thread; one being made is in neither yet. `missed`: of the compiled, those
+    // that the driver was given as kept and didn't find. None is the rule: a file is offered only for the pipeline it was made
+    // from and to the driver that made it, so a number here says that the store doesn't work.
+    struct PipelineCounts {
+        uint64_t compiled = 0, kept = 0, missed = 0;
+    };
+    virtual PipelineCounts pipelineCounts() const { return {}; }
     // The incidents counted after `sinceId` that the record still holds, in id order, as they are now (an incident's
     // pendingNext may have been replaced by its serial since an earlier read), with what it no longer holds in the same
     // answer (IncidentRead: firstHeld, lost). From any thread; it takes the device's lock, and runs in no callback's
