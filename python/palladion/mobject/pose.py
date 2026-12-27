@@ -511,7 +511,7 @@ def _on_what_stands(real, targets, compiler) -> tuple:
     known, leads, at, stack = {id(m): t for m, t in targets}, {}, {}, [(real, None, None)]
     while stack:
         m, lead, unit = stack.pop()
-        target = known.get(id(m if compiler is None else compiler.lens._origin(m)))
+        target = known.get(id(m if compiler is None else compiler.lens.origin(m)))
         if isinstance(target, _Unit):
             unit = target
         if unit is not None and id(m.node) in unit.drawn.own:  # (with no film yet its drawing is what the script's state moves)
@@ -540,7 +540,8 @@ def _own_now(state, m) -> Own | None:
 
     if _above(m.node) is not None:
         return None
-    x, drawn = next(((x, d) for x in above(m, state.facts.members) if (d := state.drawn.get(id(x))) is not None and id(m.node) in d.own), (m, None))
+    x, drawn = max(((x, d) for x in above(m, state.facts.members) if (d := state.drawn.get(id(x))) is not None and id(m.node) in d.own),
+                   key=lambda x: x[1].by, default=(m, None))  # by the last play that drew it, or a group it is in
     lost = state.unknown.get(id(x))
     if lost is not None and (lost.reads is None or lost.fields and lost.fields.keys() & set(PLACING)):
         return None

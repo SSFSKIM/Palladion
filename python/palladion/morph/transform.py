@@ -106,7 +106,8 @@ class Transform(Morphing):
     shape it has then.
 
     Where the target has more parts, `mobject[i]` and `len(mobject)` stay what they were: what is added belongs to the
-    part it grew out of, and moves and is coloured with it. Where it has fewer, the parts left over end as nothing.
+    whole. It moves and is coloured with `mobject`, and stays as it is where one part alone is moved, coloured, taken out
+    or replaced. Where the target has fewer, the parts left over end as nothing.
 
     `saved = m.copy()` after a play keeps `m` as that play leaves it, and `Transform(m, saved)`
     brings `m` back to it (Manim's `save_state` and `Restore`); the camera's frame too,

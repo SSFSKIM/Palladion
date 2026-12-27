@@ -287,7 +287,7 @@ class Call:
                                            "draw; the bake records the paint of an object that draws itself."))
             r._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
             r._drawn_whole.add(name)
-        elif h.node is not None and not h._owns_members():
+        elif h.node is not None and not h._owns_members() and not h._PAINTED_ELSEWHERE:
             raise NotImplementedError(f"{type(h).__name__}: a {h.node.type_name} node has no {name} the package "
                                       "draws: paint the shapes it holds instead")
         else:

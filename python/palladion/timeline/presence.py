@@ -864,7 +864,10 @@ class PresenceMixin:
             whose = getattr(item, "_takes_place_of", lambda: None)()
             brought = of(item, "introduces")
             for h in brought:
-                introduce(h, item, start_iv, "start", start_order, whose, stays=whose is not None)
+                by, under = getattr(h, "_lies_beside", (whose, False))  # what a change of shape draws more out of a leaf (`shapes._Drawings`)
+                introduce(h, item, start_iv, "start", start_order, None if under else by, stays=by is not None and not under)
+                if by is not None and by is not whose:
+                    say("order", h, ("under" if under else "over", by), _Event(0.0, start_iv, "start", item, start_order))
             brought = [] if whose is None else [*brought, *(h for h, _ in of(item, "replaces"))]
             if brought and not any(here_at(
                     top_of(n), (self.item_of[id(start_iv)], "start", start_order)) for n in self._nodes_at(item, whose)):
@@ -941,7 +944,7 @@ class PresenceMixin:
         # choice (`Shapes.plan`).
         for oid in frame_only:
             for c in nodes[oid].children:
-                if id(c) not in own and id(c) not in self.present and c.type_name != "Unpaired":
+                if id(c) not in own and id(c) not in self.present and c.type_name not in ("Unpaired", "Drawings"):
                     c.visible = 0.0
         edges = self.__dict__["_presence_edges"] = {}  # node id -> its writes of presence (a trail's start)
         for nid in own:

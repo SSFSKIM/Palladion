@@ -478,7 +478,7 @@ class TransformMatchingShapes(ManimAnimation):
 
     def introduces(self):
         on = [] if self._ready()[0] else [self.target_mobject]
-        return [*on, *self._morph._carrier(), *(h for a in self._pieces() for h in a.introduces())]
+        return [*on, *self._morph._carriers(), *(h for a in self._pieces() for h in a.introduces())]
 
     def _out_of(self, end: bool = False) -> dict:
         return self._morph._out_of(end)
@@ -487,7 +487,7 @@ class TransformMatchingShapes(ManimAnimation):
         return self.mobject
 
     def removes(self):
-        return [self.mobject, *self._morph._carrier(), *(h for a in self._pieces() for h in a._copies())]
+        return [self.mobject, *self._morph._carriers(), *(h for a in self._pieces() for h in a._copies())]
 
     def _handles(self) -> list:
         return [self.mobject, self.target_mobject]

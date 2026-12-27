@@ -209,6 +209,92 @@ def in_a_layer_that_is_moved_and_turned(s):
     return g, g[0]
 
 
+def squares(*xs):
+    return P.VGroup(*(sq().shift(x * RIGHT) for x in xs))
+
+
+@history
+def an_empty_part_that_is_filled(s):
+    u = P.VGroup()
+    s.scene.add(g := P.VGroup(u, sq().shift(2 * RIGHT)))
+    s.to(g, P.VGroup(squares(0, 1), sq().shift(2 * RIGHT)))
+    s.play(u.animate.shift(3 * UP))
+    return g, u, g[1]
+
+
+@history
+def an_empty_part_after_another_that_is_filled(s):
+    u = P.VGroup()
+    s.scene.add(g := P.VGroup(sq().shift(2 * RIGHT), u))
+    s.to(g, P.VGroup(sq().shift(2 * RIGHT), squares(0, 1)))
+    s.play(u.animate.shift(3 * UP))
+    return g, u, g[0]
+
+
+@history
+def a_member_that_joins_what_was_reshaped(s):
+    s.scene.add(g := squares(0, 1))
+    s.to(g, squares(0, 4, 1))
+    g.add(sq().shift(LEFT))
+    s.rest()
+    return g, *g
+
+
+@history
+def a_member_that_joins_and_another_change(s):
+    s.scene.add(g := squares(0, 1))
+    s.to(g, squares(0, 4, 1))
+    g.insert(1, sq().shift(LEFT))
+    s.rest()
+    s.to(g, squares(5, 6, 7, 8))
+    return g, *g
+
+
+@history
+def a_member_that_leaves_what_was_reshaped(s):
+    s.scene.add(g := squares(0, 1))
+    s.to(g, squares(0, 4, 1))
+    g.remove(g[0])
+    s.rest()
+    return g, g[0]
+
+
+@history
+def a_member_that_leaves_and_another_change(s):
+    s.scene.add(g := squares(0, 1))
+    s.to(g, squares(0, 4, 1))
+    g.remove(g[0])
+    s.rest()
+    s.to(g, squares(5, 7))
+    return g, g[0]
+
+
+@history
+def a_member_of_a_member_joins(s):
+    s.scene.add(g := P.VGroup(squares(0, 1), squares(3)))
+    s.to(g, P.VGroup(squares(0, 4, 1), squares(3, 6)))
+    g[0].add(sq().shift(LEFT))
+    s.rest()
+    return g, *g
+
+
+@history
+def a_part_that_another_takes_the_place_of(s):
+    s.scene.add(g := squares(0, 1))
+    s.to(g, squares(0, 4, 1))
+    s.play(P.ReplacementTransform(g[0], sq().shift(LEFT)))
+    return g, g[1]
+
+
+@history
+def a_part_that_another_takes_the_place_of_and_another_change(s):
+    s.scene.add(g := squares(0, 1))
+    s.to(g, squares(0, 4, 1))
+    s.play(P.ReplacementTransform(g[0], sq().shift(LEFT)))
+    s.to(g, squares(5, 6, 7))
+    return g, g[1]
+
+
 def _run(scene, tmp_path, pld_ir):
     scene.to_wire()  # what is refused by name raises here
     return run(scene, tmp_path, pld_ir)
@@ -219,9 +305,10 @@ def _box(ev, frame, x):
     return np.array([points[:, :2].min(0), points[:, :2].max(0)])
 
 
-def _looks(ev, frame, x) -> list:
-    """How each outline of `x` is painted, from the back; what a text draws of one paint, a run or its letters, once."""
-    looks = [np.round(np.array(look[:9], float), 3).tolist() for _, _, look in ink(ev, frame, x)]
+def _looks(ev, frame, *marks) -> list:
+    """How each outline is painted, from the back, but those of `marks`; what a text draws of one paint, a run or its letters, once."""
+    others = {i for m in marks for i, *_ in ink(ev, frame, m)}
+    looks = [np.round(np.array(look[:9], float), 3).tolist() for i, _, look in ink(ev, frame) if i not in others]
     return [v for k, v in enumerate(looks) if not k or v != looks[k - 1] or v[8]]
 
 
@@ -239,7 +326,7 @@ def _shown(tmp_path, pld_ir, make, k: int, edit=None):
     s.scene.add(*(marks := [P.Dot(radius=.01).move_to(x.live.get_corner(c)) for c in (P.DL, P.UR)]))
     s.scene.wait(.3)
     ev = _run(s.scene, tmp_path, pld_ir)
-    return _marked(ev, s.at + 1, marks), said, ev, s.at + 1, x
+    return _marked(ev, s.at + 1, marks), said, ev, s.at + 1, marks
 
 
 EDITS = {
@@ -253,7 +340,7 @@ def _asked(tmp_path, pld_ir, make, k: int) -> int:
     """Asks all of thing `k`, and how many of that is refused."""
     refused = 0
     try:
-        box, said, ev, frame, x = _shown(tmp_path, pld_ir, make, k)
+        box, said, ev, frame, marks = _shown(tmp_path, pld_ir, make, k)
     except REFUSED:
         return 1 + len(EDITS)
     np.testing.assert_allclose(said, box, atol=.12)  # (a circle's box goes by its points, of which the film has more)
@@ -274,7 +361,7 @@ def _asked(tmp_path, pld_ir, make, k: int) -> int:
         s.scene.wait(.2)
         there = _run(s.scene, tmp_path, pld_ir)
         np.testing.assert_allclose(_box(there, s.at + 1, copy), box, atol=.12)
-        assert sorted(_looks(there, s.at + 1, copy)) == sorted(_looks(ev, frame, x))
+        assert _looks(there, s.at + 1) == _looks(ev, frame, *marks)
     return refused
 
 
@@ -282,7 +369,8 @@ def _asked(tmp_path, pld_ir, make, k: int) -> int:
 def test_a_line_and_a_copy_and_an_edit_say_what_the_film_draws(name, release, tmp_path, pld_ir):
     for k in range(len(HISTORIES[name](Film()))):
         refused = _asked(tmp_path, pld_ir, HISTORIES[name], k)
-        assert refused == 0 or k and refused == 1, f"thing {k}"  # (sizing one part that holds more than its own is refused)
+        empty = "empty_part" in name and k == 1  # of what holds nothing in the script no box is read live
+        assert refused == 0 or empty, f"thing {k}"
 
 
 def _random(seed: int):
@@ -290,19 +378,30 @@ def _random(seed: int):
         x = r.choice([lambda: sq(r.uniform(.4, 1.2)), lambda: ci(r.uniform(.2, .6)), lambda: P.Triangle(fill_opacity=1)])()
         return x.set_color(r.choice([P.RED, P.GREEN, P.BLUE, P.YELLOW])).shift((r.uniform(-2, 2), r.uniform(-1.5, 1.5), 0))
 
-    def thing(r, depth=0):
-        return leaf(r) if depth == 2 or r.random() < .5 - .4 * (not depth) else P.VGroup(*(thing(r, depth + 1) for _ in range(r.randint(1, 3))))
+    def thing(r, depth=0, first=False):
+        return leaf(r) if depth == 2 or r.random() < .5 - .4 * (not depth) else P.VGroup(
+            *(thing(r, depth + 1) for _ in range(r.randint(not first, 3))))
 
     def make(s):
         r = random.Random(seed)
-        s.scene.add(a := thing(r))
+        s.scene.add(a := thing(r, first=True))
 
         def one():
-            return a[r.randrange(len(a))] if isinstance(a, P.VGroup) and r.random() < .4 else a
+            return a[r.randrange(len(a))] if isinstance(a, P.VGroup) and len(a) and r.random() < .4 else a
+
+        def regroup():
+            """Takes a part out, or puts one in."""
+            if len(a) and r.random() < .5:
+                a.remove(a[r.randrange(len(a))])
+            else:
+                a.insert(r.randint(0, len(a)), thing(r, 1))
+            s.rest()
 
         for _ in range(r.randint(2, 4)):
             x = one()
             s.to(x, thing(r), *([x.animate.shift(UP)] if r.random() < .2 else ()))
+            if isinstance(a, P.VGroup) and r.random() < .3:
+                regroup()
             for _ in range(r.choice([0, 1, 1, 2])):
                 edit = r.choice([lambda b: b.shift(RIGHT), lambda b: b.move_to((1, 1, 0)), lambda b: b.next_to(P.ORIGIN, UP), lambda b: b.scale(.8)])
                 if r.random() < .5:
@@ -323,3 +422,52 @@ def test_random_histories(seed, tmp_path, pld_ir):
         pytest.skip("a line of it is refused by name")
     for k in range(min(n, 3)):
         _asked(tmp_path, pld_ir, _random(seed), k)
+
+
+ALONE = {
+    "remove": lambda s, x: s.scene.remove(x),
+    "FadeOut": lambda s, x: s.play(P.FadeOut(x)),
+    "Uncreate": lambda s, x: s.play(P.Uncreate(x)),
+    "ReplacementTransform": lambda s, x: s.play(P.ReplacementTransform(x, sq().shift(5 * UP))),
+    "Indicate": lambda s, x: s.play(P.Indicate(x)),
+    "scale": lambda s, x: s.play(x.animate.scale(2)),
+    "Rotate": lambda s, x: s.play(P.Rotate(x, 1)),
+    "set_opacity": lambda s, x: s.play(x.animate.set_opacity(.3)),
+    "z_index": lambda s, x: x.set_z_index(5),
+    "a line": lambda s, x: x.shift(UP).scale(.5),
+}
+
+
+@pytest.mark.parametrize("where", ["scene", "layer", "group"])
+@pytest.mark.parametrize("act", ALONE)
+def test_what_a_change_drew_more_stays_where_one_part_alone_is_acted_on(act, where, release, tmp_path, pld_ir):
+    """The square in the middle came out of the first circle, and is the whole's."""
+    s, g = Film(), two()
+    s.scene.add(P.Layer(g) if where == "layer" else P.VGroup(sq().shift(5 * DOWN), g) if where == "group" else g)
+    s.to(g, three())
+    ALONE[act](s, g[0])
+    s.scene.wait(.3)
+    ev = _run(s.scene, tmp_path, pld_ir)
+    want = [np.round([m.get_corner(P.DL)[:2], m.get_corner(P.UR)[:2]], 2).tolist() for m in three()[1:]]
+    for frame in range(4, s.at + 2):
+        its = [(np.round([p[:, :2].min(0), p[:, :2].max(0)], 2).tolist(), look[3]) for _, p, look in ink(ev, frame)]
+        for box in want:
+            assert (box, 1) in its, (frame, its)
+
+
+@pytest.mark.parametrize("name", ["first", "in the middle", "in a layer"])
+def test_what_fills_an_empty_part_lies_where_that_does(name, release, tmp_path, pld_ir):
+    colors, one = (P.RED, P.BLUE, P.GREEN, P.WHITE), lambda c, x=0.: sq(color=c).shift(x * RIGHT)
+    pair = P.VGroup(one(P.BLUE, .2), one(P.GREEN))
+    s, first = Film(), name != "in the middle"
+    g = P.VGroup(P.VGroup(), one(P.RED)) if first else P.VGroup(one(P.RED), P.VGroup(), one(P.WHITE))
+    s.scene.add(P.Layer(P.VGroup(one(P.WHITE), g)) if name == "in a layer" else g)
+    s.to(g, P.VGroup(pair, one(P.RED)) if first else P.VGroup(one(P.RED), pair, one(P.WHITE)))
+    s.rest()
+    ev = _run(s.scene, tmp_path, pld_ir)
+    want = {"first": "BGR", "in the middle": "RBGW", "in a layer": "WBGR"}[name]
+    s = Film()
+    s.scene.add(*(one(c, k) for k, c in enumerate(colors)))
+    s.rest()
+    names = {tuple(look): n for look, n in zip(_looks(_run(s.scene, tmp_path / "alone", pld_ir), 0), "RBGW", strict=True)}
+    assert "".join(names[tuple(x)] for x in _looks(ev, 3)) == want

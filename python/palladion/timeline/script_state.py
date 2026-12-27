@@ -26,6 +26,7 @@ from palladion.mobject.cuts import counted, is_cutter, without_along
 from .along import Along
 from .facts import WHOLE, Facts, own_z
 from .lens import _bound, _operands, only_says
+from .makeup import Makeup
 from .members import WhichOne, swaps, which
 
 CODE = "PLAY_READ_UNKNOWN"
@@ -652,7 +653,7 @@ class ScriptState:
         self.worn: set[int] = set()  # ids of what a change of shape gave other parts than its own: its shadow, whole, is what it draws
         self.drawn: dict = {}  # id(handle) -> `mobject.pose.Drawn`, of what a play or a line drew as another object
         self._inside: dict[int, object] = {}  # id(a part that the script's object was made with) -> that object
-        self.made_of: dict[int, tuple] = {}  # id of one of those -> `(whether it draws an outline of its own, its members, the text that it is)` since
+        self.makeup = Makeup()  # what each of those is made of since
         self.vanished: set[int] = set()  # ids of those that have become nothing, which a later change may take up again
         self.lettered: dict[int, _Unknown] = {}  # id of a text that another drawing took the place of -> why its letters are not told
         self._drawings: dict[int, object] = {}  # while an edit acts on shadows: id of each -> the object it is of
@@ -949,6 +950,8 @@ class ScriptState:
     def regrouped(self, old: dict) -> None:
         """The author's groups have new members, and `old[id(group)]` stands for each in the plays so far."""
         for h in [h for h in self.pinned if id(h) in old]:
+            if self._made_since(h) is not None:
+                continue  # it goes on with what was drawn beside its members (`takes_members`)
             if h.node is None and (shadow := self.memo.pop(id(h), None)) is not None:
                 vars(h).update(_style=dict(shadow._style), _background=dict(shadow._background), _z_index=shadow._z_index,
                                _visible=vars(shadow).get("_visible", True))
@@ -957,6 +960,32 @@ class ScriptState:
         self.facts.members.rename(old)
         self._answers.clear()
         self._standing.clear()
+
+    def takes_members(self, h, before: list) -> None:
+        """The shadow of `h`, which held `before`, holds what stands for the members that `h` has now."""
+        if (shadow := self.memo.get(id(h))) is None:
+            return
+        if (made := self._made_since(h)) is None:
+            shadow._submobjects = [self.touch(m) for m in h._submobjects]
+            return
+        for m in before:
+            if all(m is not x for x in h._submobjects) and self._inside.get(id(m)) is h:
+                del self._inside[id(m)]
+        shadow._submobjects = self._drawn_with(h, h._submobjects, self.touch)
+        made.parts = self.makeup.regrouped(made, h._submobjects)
+        if made.parts and not shadow._submobjects:
+            self._mark(h, _Unknown(made.by, f"left nothing of what {h!r} holds now"))
+
+    def _made_since(self, h):
+        """What a change of shape made `h` of, where it draws other parts than its own since; else None."""
+        return self.makeup.last(h) if id(h) in self.worn else None
+
+    def _drawn_with(self, h, now, draws) -> list:
+        """What draws each part of `h`, which a change of shape gave others than its members, with the members `now`; `draws(m)`: a member."""
+        made, its, more = self._made_since(h), self.state(h)._submobjects, self.makeup.more
+        parts = self.makeup.parts(made)
+        own, beside = its[:len(its) - len(parts)], dict(zip(map(id, parts), its[len(its) - len(parts):]))
+        return own + [beside[id(k)] if id(k) in more else draws(k) for k in self.makeup.parts(made, now)]
 
     # -- who stands there ----------------------------------------------------------------
     def made_for(self, h):
@@ -1001,7 +1030,8 @@ class ScriptState:
             return h
         out = object.__new__(type(h))
         views[id(h)] = h, out
-        its = [self._stand_in(m, views, now) for m in members.acts(h, facts)]
+        acts = members.acts(h, facts)
+        its = [self._stand_in(m, views, now) for m in acts]
         for p, m in zip(members.places(h, facts)[0], its):
             now.update((id(x), m) for x in p.ever())
         if [id(m) for m in its] == [id(m) for m in members_now(h)]:
@@ -1010,6 +1040,9 @@ class ScriptState:
                     shape is h for _, shape, _ in self.witnesses):
                 self.witnesses.append([h, h, self._own(h)])
             return h
+        if self._made_since(h) is not None:
+            stand = {id(m): x for m, x in zip(acts, its)}
+            its = self._drawn_with(h, acts, lambda m: stand[id(m)])
         if h.node is not None and h._owns_members():  # drawn as one: what is seen of it, part by part
             out = projection(h, its)
             views[id(h)] = h, out
@@ -2447,14 +2480,14 @@ class ScriptState:
         from palladion.mobject.typeset import Typeset
 
         source, target = item.mobjects[0], item.target_mobject
-        a = self._tree(source)
+        a = self._tree(source, gone=True)
         self._played_on(item, *reachable([source, target]))
         made: dict = {}
         parts = reachable([source])[1:]
         self.vanished.discard(id(source))
         for real in parts:
             self.worn.discard(id(real))
-            self.made_of.pop(id(real), None)
+            self.makeup.of.pop(id(real), None)
             self.vanished.discard(id(real))
             self._inside[id(real)] = source
             self.unknown.pop(id(real), None)
@@ -2491,59 +2524,64 @@ class ScriptState:
         self.redrawn.update(id(x) for x in reachable([source]))
         self.pinned += [source, *made.values()]
 
-    def _tree(self, h):
-        """The family of `h` as the film finds it (`morph.family`), a text as one drawing."""
+    def _tree(self, h, gone: bool = False):
+        """The family of `h` as the film finds it (`Shapes.tree`), a text as one drawing."""
         from palladion.mobject.typeset import Typeset
         from palladion.morph.family import _Mob, tree
 
         real = self.made_for(h)
-        points, kids, text = self.made_of.get(id(real)) or (
-            True, (), h if isinstance(h, Typeset) or h.__dict__.get("_lazy") else None)
+        if (made := self.makeup.last(real)) is None:
+            text = h if isinstance(h, Typeset) or h.__dict__.get("_lazy") else None
+            points, parts = text is not None or bool(h._has_own_points()), h.submobjects if text is None else ()
+        else:
+            members, facts = self.facts.members, self.facts
+            now = members.acts(real, facts) if members.touches(real) else None
+            points, parts, text = gone and made.nothing is not None or made.itself[1], self.makeup.parts(made, now, gone=gone), made.text
         if text is not None:
             return _Mob(h, True, opens=lambda: tree(text).kids)
-        if id(real) not in self.made_of:
-            points, kids = bool(h._has_own_points()), h.submobjects
-        return _Mob(h, points, [self._tree(x) for x in kids])
+        return _Mob(h, points, [self._tree(x, gone) for x in parts])
 
     def _goes_over(self, item, a, now, made: dict) -> dict:
         """`{id: (it, what draws it now)}` of what the source holds, `a` its family, once each part has gone over to the one of
         `now`, the target as it stands, that the film pairs it with; `made`: the copies of those. Notes what each is made of."""
-        from palladion.morph.family import _align
+        from palladion.mobject import VGroup
+        from palladion.mobject.collection import projection
+        from palladion.morph.family import _align, copies, walked
 
-        b, first, its = self._tree(now), set(), {}
-        texts = {id(m) for m in _walked(a) if m.opens is not None}
+        from .makeup import Outline
+
+        b, texts = self._tree(now), {id(m) for m in walked(a) if m.opens is not None}
         _align(a, b, type(item).__name__)
-
-        def go(m, t, copied: bool, letter: bool) -> tuple:
-            """`(what stands for m from here on in what holds it, what draws that)`, each None where that is nothing."""
-            h, new = m.handle, None if t.handle is None else made.get(id(t.handle), t.handle)
-            goes, copied = t.faded or t.point, copied or h is None or m.faded or m.point or id(h) in first
-            real = None if copied else self.made_for(h)
-            if real is not None:
-                first.add(id(h))
-            below = [go(k, u, copied, letter or id(m) in texts) for k, u in zip(m.kids, t.kids, strict=True)]
-            kids, drawn = ([x for x in xs if x is not None] for xs in zip(*below, strict=True)) if below else ([], [])
-            if any(u.handle is t.handle and not (u.faded or u.point) for u in t.kids):  # its own outline is a part of it now
-                grouped[id(new)] = new = _as_group(new, drawn)
-            if real is not None and real.node is not None and t.handle is not None and id(t.handle) in made and new.node is None \
-                    and len(one := _shapes_of(new)) == 1:
-                new = grouped[id(made[id(t.handle)])] = one[0]  # an object that has no parts for the script, as it is drawn
-            if real is not None:
-                goes = goes or bool(m.kids) and not m.points and not drawn
-                if goes and m is not a and not letter:
-                    self.vanished.add(id(real))
-                elif not letter and t.handle is not None and id(t.handle) in made:
-                    its[id(real)] = real, new
-                self.made_of[id(real)] = (m.points, kids, new if t.opens is not None else None)
-                return h, None if goes else new  # one that became nothing too, which a later change takes up again
-            if goes and not kids:
-                return None if t.faded else new, None
-            return (new, new) if new is not None else (kids[0], drawn[0]) if kids else (None, None)
-
+        letters, copied, its, news = {id(k) for m in walked(a) if id(m) in texts for k in walked(m) if k is not m}, copies(a), {}, {}
         grouped: dict[int, object] = {}  # id of what draws an outline -> the group of it and what it held
-        go(a, b, False, False)
+
+        def look(m, t):
+            """What draws `m` from here on; None where nothing of it is seen."""
+            drawn = [x for x in (look(k, u) for k, u in zip(m.kids, t.kids, strict=True)) if x is not None]
+            real = None if id(m) in copied else self.made_for(m.handle)
+            if t.handle is None:  # a group that the pairing made
+                new = projection(VGroup(), drawn)
+            else:
+                new = made.get(id(t.handle), t.handle)
+                if any(u.handle is t.handle and not (u.faded or u.point) for u in t.kids):  # its own outline is a part of it now
+                    grouped[id(new)] = new = _as_group(new, drawn)
+                if real is not None and real.node is not None and id(t.handle) in made and new.node is None and len(one := _shapes_of(new)) == 1:
+                    new = grouped[id(made[id(t.handle)])] = one[0]  # an object that has no parts for the script, as it is drawn
+            news[id(m)] = t, new
+            if (t.faded or t.point) if m.points else m.kids and not drawn:
+                return None
+            if real is not None and id(m) not in letters and id(t.handle) in made:
+                its[id(real)] = real, new
+            return new
+
+        look(a, b)
+        self.makeup.give(
+            a, item, lambda m: Outline(True, not (news[id(m)][0].faded or news[id(m)][0].point)), lambda m, _: news[id(m)][1],
+            real=self.made_for, text=lambda m: news[id(m)][1] if news[id(m)][0].opens is not None else None)
+        self.vanished.update(id(x) for m in walked(a) if id(m) not in copied | letters
+                             for x, there in self.makeup.last(self.made_for(m.handle)).parts if there is None)
         if grouped:
-            for u in _walked(b):
+            for u in walked(b):
                 if (x := made.get(id(u.handle))) is not None and id(x) not in grouped and any(id(k) in grouped for k in x._submobjects):
                     x._submobjects = [grouped.get(id(k), k) for k in x._submobjects]
         return its
@@ -2962,13 +3000,6 @@ def _shapes_of(h) -> list:
     if isinstance(h, Typeset) or h.node is not None:
         return [h]
     return [x for m in h.submobjects for x in _shapes_of(m)]
-
-
-def _walked(m):
-    """`m`, a member of a family, and what it holds."""
-    yield m
-    for k in m.kids:
-        yield from _walked(k)
 
 
 def _is_handle(v) -> bool:

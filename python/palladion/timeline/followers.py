@@ -50,13 +50,14 @@ class _Box:
     node: Node
     h: object = None
     alone: bool = False
+    holds: object = None  # the group read, of which this is the first part (`RoleBox.holds`)
 
     def edge(self, r):
         from palladion.core.nodes import own_drawing
         from palladion.mobject.animate import RoleBox
 
         if self.h is not None and isinstance(r, RoleBox):
-            return X.read(replace(r, node=self.node, role=self.h, epoch=len(vars(self.h).get("_stood", ()))))
+            return X.read(replace(r, node=self.node, role=self.h, epoch=len(vars(self.h).get("_stood", ())), holds=self.holds))
         return self.node.read_box(r.channel.removesuffix("_box"), r.component, frame=r.frame,
                                   drawing=own_drawing(self.node) if self.alone else None)
 
@@ -239,8 +240,10 @@ class Followers:
                 its = {id(c.node): whole for c in m._carriers()}
                 new += () if its else whole
             out |= its
-        for i in list(out)[:1] if new else ():  # what had nothing to read a box of
-            out[i] = [*out[i], *new]
+        for i in list(out)[:1]:
+            its = [*out[i], *new]  # (what came had nothing to read a box of)
+            k = next((k for k, b in enumerate(its) if b.h is not None and not b.alone), None)
+            out[i] = [replace(b, holds=h) if j == k else b for j, b in enumerate(its)]
         return out
 
     def _both(self, p, when) -> bool:

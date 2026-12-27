@@ -415,10 +415,9 @@ def _successors(compiler) -> tuple[list, list, set]:
         if shape is None:
             continue
         stays = morph._keeps_source()  # its source, which what the copy turns into takes no place of
-        if shape.carrier is not None:  # of one that draws nothing itself
-            made = nodes(shape.carrier)
-            drawn.update(map(id, made))
-            wholes.append((made, nodes(morph.target_mobject if stays else morph.mobject)))
+        for m in shape.carriers:
+            drawn.update(map(id, made := nodes(m)))
+            wholes.append((made, nodes(morph.target_mobject if stays else m.carries if m.by is not None else morph.mobject)))
         if stays or morph._stays:
             continue  # the object that changes draws it all: the target, or the one that a Transform changes
         parts += [([p.node, *(n for n in (leaf_of(p.target),) if n is not None)], old) for p in shape.pairs

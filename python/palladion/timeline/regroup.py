@@ -90,8 +90,7 @@ class Regrouping:
     def __exit__(self, kind, *_):
         if kind is None:
             _comes_and_goes(self.state, self.group, self.before, self.shown)
-            if (shadow := self.state.memo.get(id(self.group))) is not None:
-                shadow._submobjects = [self.state.touch(m) for m in self.group._submobjects]
+            self.state.takes_members(self.group, self.before)
             _follow_anew(self.state, self.group)
         for item in self.again():
             self.state._scene()._at_line(item)
