@@ -92,6 +92,9 @@ class Glb:
     def _plain(doc: dict) -> None:
         if packed := _PACKED & set(doc.get("extensionsRequired", ())):
             raise Unread(f"is compressed ({', '.join(sorted(packed))})")
+        for t in doc.get("textures", ()):  # a service's rigger was seen to keep the numbers of the samplers and one sampler of the three
+            if "sampler" in t and t["sampler"] not in range(len(doc.get("samplers", ()))):
+                del t["sampler"]
 
     def bytes(self) -> bytes:
         self.doc["buffers"] = [{"byteLength": len(self.data)}]
