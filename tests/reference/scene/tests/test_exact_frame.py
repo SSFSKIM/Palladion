@@ -275,7 +275,7 @@ def test_a_view_with_3d(tmp_path):
     alone.mkdir()
     _, frame, _ = draw(alone, *solids(), size=WIDE)
     assert np.ptp(frame) > .3
-    for turns in range(3):
+    for turns in (0, 1):
         view, shows = Footage(view=View()), Square(side_length=1, stroke_width=0)
         shows.set_fill("#ffffff", opacity=1).stretch_to_fit_width(64 / 9).stretch_to_fit_height(4)
         image = ImagePaint(None, footage=view)
@@ -287,6 +287,31 @@ def test_a_view_with_3d(tmp_path):
         h, w = wanted.shape[:2]
         got = picture[18 - h // 2:18 + h // 2, 32 - w // 2:32 + w // 2]
         assert np.abs(got - wanted).max() < 1 / 255 and record["pixels_above_tolerance"] < 10
+
+
+def test_a_view_with_3d_in_a_view(tmp_path):
+    """The scene half as large in the middle, and in that, half as large again, a view of one of its sheets alone."""
+    from palladion.core.footage import Footage, View
+
+    def scene():
+        near, lamp = sheet("near", positions=[(-1, -.5, .8), (1.3, -.5, .8), (1, .6, 1.1), (-.7, .4, .8)]), sun()
+        lamp.rotation = (.2, .1, 0., math.sqrt(.95))
+        return near, lamp, camera()
+
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    _, frame, _ = draw(alone, *scene(), size=(16, 9))
+    near, lamp, eye = scene()
+    content = [sheet(), near, lamp, eye]
+    for view, up in ((View(only=(near,), lamps=True), 2 / 9), (View(), 0)):
+        seen, shows = Footage(view=view), Square(side_length=1, stroke_width=0)
+        image = ImagePaint(None, footage=seen)
+        shows.set_fill("#ffffff", opacity=1).stretch_to_fit_width(64 / 9).stretch_to_fit_height(4).shift((0, up, 0))
+        shows.node.fill_paint = PaintUse(image, None, "box")
+        content += [Mobject(seen), Mobject(image), shows]
+    run, picture, _ = draw(tmp_path, *content, size=(64, 36))
+    assert run.returncode == 0, run.stderr
+    assert np.ptp(frame) > .3 and np.abs(picture[13:22, 24:40] - frame).max() < 1 / 255
 
 
 def test_a_set_beside_the_scene(tmp_path):

@@ -270,6 +270,10 @@ int main(int argc, char** argv) {
     options.threads = threads;
     show_views({&f, 1}, {}, 0.1, nullptr, threads);
     const OverlayImage image = Overlay(f, options).draw(Ground::Background);
+    // One point of a blurred picture is right in the mean where what comes after mixes linearly. A sum that is held at white isn't, and more.
+    if (draws == 1 && std::any_of(f.draws.begin(), f.draws.end(), [](const Draw& d) { return d.paint.kind == Paint::Kind::Soft; }) &&
+        std::any_of(f.groups.begin(), f.groups.end(), [](const Group& g) { return g.blend != Blend::Normal; }))
+      draws = 16;
     const int side = draws > 1 ? 4 : 16;  // points across a pixel, sixteen times
     std::vector<double> rgb;
     std::vector<float> error;

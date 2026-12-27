@@ -18,6 +18,7 @@ TEST(ExactClips, NumbersAreWhatTheTagsSay) {
   EXPECT_NEAR(colours(even(8, 16, 128, 128), {})[1], 0, 1e-12);
   EXPECT_NEAR(colours(even(10, 64 + 438, 512, 512), {})[2], 0.5, 1e-12);
   EXPECT_NEAR(colours(even(8, 51, 128, 128), {.full = true})[2], 0.2, 1e-12);
+  EXPECT_THROW(colours(even(8, 235, 128, 128), {.chroma_at = 3}), Refused);
   // Y 1/2, Cb 1/8, Cr -1/16 by BT.709.
   const auto v = colours(even(10, 64 + 438, 512 + 112, 512 - 56), {.matrix = 1});
   const double r = 0.5 - 2 * 0.7874 / 16, b = 0.5 + 2 * 0.9278 / 8;

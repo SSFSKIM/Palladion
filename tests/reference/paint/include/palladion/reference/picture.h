@@ -117,6 +117,7 @@ class PaintCode {
 struct View {
   std::shared_ptr<const eval::OpenedPackage> scene;
   std::uint32_t node = 0;  // the Footage whose view it is
+  std::vector<std::uint32_t> through;  // the views, from the outermost, in whose scene it is shown; none: the package's own
   std::int64_t frame = 0;
   std::array<double, 6> laid{1, 0, 0, 1, 0, 0};
   std::array<double, 2> size{};

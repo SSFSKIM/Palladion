@@ -39,7 +39,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 34";
+constexpr const char* kRenderer = "exact-3d 36";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -104,7 +104,7 @@ const char* kUsage =
     "                        in place of its whole square: what a renderer with so many samples draws at best at edges\n"
     "  --motion N            draws nothing: how far the corners of what is in the picture move over each of N frames,\n"
     "                        in pixels, whether or not something hides them (solids alone; what else moves is named)\n"
-    "  --view NODE           the scene that this Footage's view sees, in place of the package's own, and\n"
+    "  --view NODE           the scene that this Footage's view sees, in place of the package's own (again: a view in that one's), and\n"
     "  --laid A,B,C,D,E,F    where it lies: what takes its frame's units, y up from its middle, to pixels of a picture of --size\n"
     "  --unchecked           does not draw again with twice the instants, finer formulas or more mirrored steps: step_change stays empty\n"
     "  --card-paths          each drawing of a card lit by itself, as engines did until c12/card-pictures\n"
@@ -231,7 +231,7 @@ int run(int argc, char** argv) {
   bool unchecked = false, fronts = false, terms = false, linear = false, exact = false, held = true;
   int steps = 0, angle = 360, instants = 64, motion = 0;
   std::string surface;
-  std::optional<std::uint32_t> of_view;
+  std::vector<std::uint32_t> of_view;
   scene::Ask ask{.threads = int(std::max(1u, std::thread::hardware_concurrency() / 2))};
   scene::Choices choices;
   scene::World::Thrown thrown{.many = 1u << 24};
@@ -298,7 +298,7 @@ int run(int argc, char** argv) {
     else if (a == "--unchecked") unchecked = true;
     else if (a == "--only") only = next();
     else if (a == "--blobs") choices.blobs = next();
-    else if (a == "--view") of_view = std::uint32_t(std::stoul(next()));
+    else if (a == "--view") of_view.push_back(std::uint32_t(std::stoul(next())));
     else if (a == "--laid") {
       std::array<double, 6> m{};
       if (std::sscanf(next().c_str(), "%lf,%lf,%lf,%lf,%lf,%lf", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) != 6) throw std::invalid_argument("--laid takes six numbers");
@@ -396,7 +396,7 @@ int run(int argc, char** argv) {
   };
   ir::Diagnostics said;
   std::shared_ptr<const eval::OpenedPackage> package = eval::OpenedPackage::open(reference::read_file(file), said);
-  if (package && of_view) package = eval::OpenedPackage::view(package, *of_view, said);
+  for (std::size_t k = 0; package && k < of_view.size(); ++k) package = eval::OpenedPackage::view(package, of_view[k], said);
   if (!package) refuse_with(said);
   const eval::SceneEvaluator* evaluator = package->evaluator(said);
   if (!evaluator) refuse_with(said);
@@ -419,6 +419,7 @@ int run(int argc, char** argv) {
     std::vector<std::int64_t> times{of->grid().frame_start(v.frame)};
     for (const std::int64_t t : open.since) times.push_back(times.front() + t);
     if (scene::is_flat(v.scene->container(), *of, times)) return false;
+    if (look.find(',') != std::string::npos) throw Refused("node " + std::to_string(v.node) + ": a view with 3D, seen through several looks at once");
     char name[] = "/tmp/pld-exact-view.XXXXXX";
     if (!mkdtemp(name)) throw std::runtime_error("no directory to draw a view in");
     const std::string dir = name;
@@ -435,7 +436,11 @@ int run(int argc, char** argv) {
     }
     std::vector<std::string> words = as_asked;
     for (const std::string& w : {std::string("--frame"), std::to_string(v.frame), std::string("--size"), std::to_string(width) + "x" + std::to_string(height), std::string("--out"), dir, std::string("--only"), dir + "/only",
-                                 std::string("--view"), std::to_string(v.node), std::string("--laid"), laid, std::string("--tolerance"), std::to_string(tolerance), std::string("--threads"), std::to_string(threads)}) words.push_back(w);
+                                 std::string("--laid"), laid, std::string("--tolerance"), std::to_string(tolerance), std::string("--threads"), std::to_string(threads)}) words.push_back(w);
+    std::vector<std::uint32_t> leads = of_view;
+    leads.insert(leads.end(), v.through.begin(), v.through.end()), leads.push_back(v.node);
+    for (const std::uint32_t n : leads) words.push_back("--view"), words.push_back(std::to_string(n));
+    if (!open.since.empty()) words.push_back("--instants"), words.push_back(std::to_string(open.since.size()));
     std::vector<char*> args;
     for (std::string& w : words) args.push_back(w.data());
     args.push_back(nullptr);
@@ -523,9 +528,7 @@ int run(int argc, char** argv) {
     for (int k = 0; k < many; ++k) times.push_back(opens + length * (2 * k + 1) / (2 * many));
     return times;
   };
-  if (exact)
-    for (const std::int64_t t : times_of(instants)) choices.open.since.push_back(t - opens);
-  else choices.open.shutter = {.steps = std::uint32_t(std::max(steps, 1)), .angle = std::uint32_t(angle)};
+  if (!exact) choices.open.shutter = {.steps = std::uint32_t(std::max(steps, 1)), .angle = std::uint32_t(angle)};
   choices.view_tolerance = 0.4 * ask.tolerance;
   if (steps > 1 || exact) choices.shutter = {opens, opens + (evaluator->grid().frame_start(frame + 1) - opens) * angle / 360};
   // Every instant read and made ready; what of it all is told in `told`.
@@ -535,7 +538,11 @@ int run(int argc, char** argv) {
     std::vector<std::shared_ptr<const scene::Over>> fixed;     // and of what lies over the finish
   };
   scene::Reading told;
-  const auto stages_of = [&](int many, const scene::Choices& with) {
+  const auto stages_of = [&](int many, scene::Choices with) {
+    if (exact) {  // the views that lie on it have its instants
+      with.open.since.clear();
+      for (const std::int64_t t : times_of(many)) with.open.since.push_back(t - opens);
+    }
     scene::Reader reader(package->container(), *evaluator, with);
     told = {};
     std::vector<scene::World> worlds;
