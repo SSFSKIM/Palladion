@@ -250,8 +250,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     from .animate import POINTWISE_FORMS, scales_plainly
 
     kwargs = kwargs or {}
-    if (own := getattr(handle, "_line_item", None)) is not None:
-        return own(name, args, kwargs)
+    if (own := getattr(handle, "_line_item", None)) is not None and (item := own(name, args, kwargs)) is not None:
+        return item
     if name in getattr(handle, "_LIVE_WORDS", ()):  # an object given to it is followed, as before the first play
         args, kwargs = tuple(map(_live, args)), {k: _live(v) for k, v in kwargs.items()}
     if name not in _NOT_FOLLOWED and _follow_something((*args, *kwargs.values())):
@@ -678,6 +678,13 @@ def _alike_under(X, Y, near: float):
 
 
 def _no_binding(h, name: str):
+    from palladion.shader.effects import _Shader
+
+    if isinstance(h, _Shader):
+        return NotImplementedError(
+            f"{name}(...) on a line after a play gives a field of {h!r} a number, and here it is given a value that goes on "
+            "changing. To go by so much from where it is, `x.animate(run_time=0).set(amount=x.amount + .1)`. To follow a value, "
+            "give it that where it is made, `amount=v.value` with a `v = P.ValueTracker(...)`, and here change `v`")
     return NotImplementedError(
         f"{name}(...) gives the shape of {h!r} a value to follow after a play, and only a shape made so follows one: "
         "make it so before the first play, and show it here (`x.visible = False` there, `x.visible = True` here)")
@@ -824,7 +831,8 @@ def _rotate_about_origin(h, angle, axis=None):
     return _rotate(h, angle, axis, about_point=(0., 0., 0.))
 
 
-def _become(h, mobject, match_height=False, match_width=False, match_depth=False, match_center=False, stretch=False):
+def becoming(h, mobject, match_height=False, match_width=False, match_depth=False, match_center=False, stretch=False, **timing):
+    """`h` turning into `mobject`, as large as `h` where that is to match: Manim's `become`, as a change of shape."""
     from palladion.morph.transform import Transform
 
     now = mobject.copy()
@@ -833,7 +841,11 @@ def _become(h, mobject, match_height=False, match_width=False, match_depth=False
             now.rescale_to_fit(getattr(h, name), dim, stretch=stretch)
     if match_center:
         now.move_to(h.get_center())
-    item = Transform(h, now, run_time=0)
+    return Transform(h, now, **timing), now
+
+
+def _become(h, mobject, match_height=False, match_width=False, match_depth=False, match_center=False, stretch=False):
+    item, now = becoming(h, mobject, match_height, match_width, match_depth, match_center, stretch, run_time=0)
     if h.node is not None and len(h.get_family()) == len(now.get_family()) == 1:
         item._comes_out_as = [(h, now)]
     sized = match_height or match_width or match_depth or match_center or stretch

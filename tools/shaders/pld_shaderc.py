@@ -74,6 +74,7 @@ OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CA
 OP_DECORATE = 71
 OP_TYPE_INT, OP_CONSTANT, OP_FUNCTION, OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 21, 43, 54, 67, 70
 OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST, OP_SNEGATE, OP_ISUB, OP_IMUL, OP_SDIV = 83, 114, 124, 126, 130, 132, 135
+OP_IADD, OP_SHIFT_LEFT = 128, 196
 OP_TYPE_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER, OP_MEMBER_DECORATE = 28, 30, 32, 72
 OP_FUNCTION_PARAMETER, OP_FUNCTION_END, OP_FUNCTION_CALL, OP_VARIABLE = 55, 56, 57, 59
 OP_LOAD, OP_STORE, OP_COPY_MEMORY, OP_COPY_MEMORY_SIZED, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN = 61, 62, 63, 64, 65, 66
@@ -134,9 +135,10 @@ def spirv_interface(words: list[int]) -> dict[str, dict]:
 def check_pointer_steps(module: str, words: list[int]) -> None:
     """Refuses a step back from a pointer, `p - 4` or `p - n`, which Slang writes as an access chain whose Element is a
     negative constant or a negated value: valid SPIR-V, for which NVIDIA's driver reaches other memory (kernels hung an L4
-    by each)."""
+    by each). And a step by a signed number widened to 64 bits, which is written to go either way: the sign is the run's, and an
+    L4 drew wrong pictures once it was negative."""
     names = spirv_names(words)
-    widths, negative, zeros, function = {}, {}, set(), None
+    widths, negative, zeros, either, function = {}, {}, set(), set(), None
     for _, op, ops in spirv_instructions(words):
         if op == OP_ENTRY_POINT:
             names[ops[1]] = spirv_string(ops[2:])[0]
@@ -155,6 +157,9 @@ def check_pointer_steps(module: str, words: list[int]) -> None:
               or (op in (OP_IMUL, OP_SDIV) and (ops[2] in negative or ops[3] in negative))
               or (op in (OP_COPY_OBJECT, OP_SCONVERT, OP_BITCAST) and ops[2] in negative)):
             negative[ops[1]] = None  # by a number that only the run knows
+        elif ((op == OP_SCONVERT and widths.get(ops[0]) == 64)
+              or (op in (OP_IADD, OP_IMUL, OP_SHIFT_LEFT, OP_COPY_OBJECT, OP_BITCAST) and not either.isdisjoint(ops[2:]))):
+            either.add(ops[1])
         elif op == OP_FUNCTION:
             function = names.get(ops[1], f"%{ops[1]}")
         elif op in (OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN) and ops[3] in negative:
@@ -162,6 +167,10 @@ def check_pointer_steps(module: str, words: list[int]) -> None:
             raise ShaderError(f"{module}: {function} steps a pointer {by}: NVIDIA's driver reaches other memory for a "
                               f"negative step (p - n, p[-n]); subtract within one index that is not negative, p[m - n], or "
                               f"work the address out as a number, in bytes: (T*)(uint64_t(p) - 16ull)")
+        elif op in (OP_PTR_ACCESS_CHAIN, OP_IN_BOUNDS_PTR_ACCESS_CHAIN) and ops[3] in either:
+            raise ShaderError(f"{module}: {function} steps a pointer by a signed value: NVIDIA's driver reaches other memory "
+                              f"where it is negative; work the address out as a number, in bytes: (T*)(uint64_t(p) + "
+                              f"uint64_t(by)), or step by an unsigned one")
 
 
 def instruction(op: int, operands: list[int]) -> list[int]:

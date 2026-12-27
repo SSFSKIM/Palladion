@@ -18,11 +18,14 @@
 // Read from the package and its evaluation alone; no device.
 #pragma once
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/diagnostics.h"
 
 namespace palladion::daemon::lint {
 
@@ -34,7 +37,10 @@ struct Storyboard {
   std::string markdown;
 };
 
-/// `every`: a picture each that many seconds, the first and the last frame among them; 0: the settled ones.
-Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every = 0);
+/// `every`: a picture each that many seconds, the first and the last frame among them; 0: the settled ones. `findings`: lint's
+/// of this package, where the caller keeps them; asked for on a thread beside the pictures.
+using Findings = std::function<std::shared_ptr<const ir::Diagnostics>()>;
+Storyboard storyboard(const ir::Container& package, const eval::SceneEvaluator& evaluator, double every = 0,
+                      const Findings& findings = {});
 
 }  // namespace palladion::daemon::lint

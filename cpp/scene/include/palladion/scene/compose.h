@@ -63,5 +63,9 @@ std::optional<Draw2> composed_draw(const Draw2& d, const std::optional<OverlayHe
 std::shared_ptr<const FrameDescription> laid_flat(std::shared_ptr<const FrameDescription> d);
 /// The frame with all it draws, no light on it and no surface of an author's shader. `d` itself where it has neither.
 std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const FrameDescription> d);
+/// The frame whose surfaces with an author's shader have an ordinary look instead, that of their one material (Draw3::material):
+/// for a device whose lit view runs no such shader yet. Their shape stays, by numbers that a shader made too. `d` itself where
+/// none wears one.
+std::shared_ptr<const FrameDescription> without_materials(std::shared_ptr<const FrameDescription> d);
 
 }  // namespace palladion::scene

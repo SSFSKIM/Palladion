@@ -19,6 +19,7 @@
 #include "palladion/ir/light.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/view_scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
 #include "palladion/scene/scene_cache.h"
@@ -188,9 +189,12 @@ Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d
   ir::Hash key = scene::sections_digest(d);
   // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
   if (any_of(d, [](const auto& x) { return !x.effects.empty() || (x.scene3 && std::ranges::any_of(x.scene3->runs, [](const auto& p) { return p.run->shaded; })); })) {
-    const auto* generator = scene.container().package()->baked()->shader_build()->generator()->bytes();
     std::vector<std::uint8_t> both(key.bytes.begin(), key.bytes.end());
-    both.insert(both.end(), generator->begin(), generator->end());
+    for (const schema::ScenePackage* p : scene.packages())  // the scene's, and those of others that it shows
+      if (const auto* build = p->baked() ? p->baked()->shader_build() : nullptr) {
+        const auto* generator = build->generator()->bytes();
+        if (both.size() < 64 || !std::equal(generator->begin(), generator->end(), both.end() - 32)) both.insert(both.end(), generator->begin(), generator->end());
+      }
     key = ir::blake3(both);
   }
   if (lights && render::source::reads_keys(d, blur)) {
@@ -219,7 +223,7 @@ static std::optional<std::vector<Shown>> describe_each(const std::shared_ptr<con
   std::atomic<std::size_t> next{0};
   std::atomic<bool> failed{false};
   // Of frames that need not all be under it, the shutter proves what the frame's start alone would.
-  const eval::Shutter shutter = blur.only_3d && !scene->draws_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter;
+  const eval::Shutter shutter = blur.only_3d && !scene->shows_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter;
   const auto lights = lights_of(scene, blur);
   const auto describe = [&](std::size_t t) {
     try {
@@ -470,6 +474,16 @@ std::string lamp_that_casts(const schema::ScenePackage& package) {
   return {};
 }
 
+std::string wears_a_shader(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.kind_as_Surface() && !eval::shaders_worn(*package.composition(), i).empty())
+      return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + " wears a shader";
+  }
+  return {};
+}
+
 std::string the_loops_alone(const PackageFacts& f, const std::function<bool()>& traces_rays) {
   if (!f.loop_only.empty() || f.casts.empty() || !traces_rays()) return f.loop_only;
   return f.casts + ", which only the frame loop draws";
@@ -525,11 +539,32 @@ bool sooner_by_present([[maybe_unused]] const schema::ScenePackage& package) {
 #endif
 }
 
+// Whether a view of the package may show 3D: of what stands beside its scene, which that has none of itself, or of another scene.
+static bool views_show_3d(const ir::Container& package) {
+  const auto solid = [](const schema::ScenePackage& p) {
+    return p.composition() && p.composition()->nodes() && std::ranges::any_of(*p.composition()->nodes(), [](const schema::Node* n) {
+      return n->kind_as_Surface() || n->kind_as_Density() || n->embedding() == schema::Embedding::PlanarInWorld || (n->kind_as_Light() && n->kind_as_Light()->picture());
+    });
+  };
+  const schema::Composition* comp = package.package()->composition();
+  bool any = false;
+  for (std::uint32_t i = 0; comp && comp->nodes() && i < comp->nodes()->size() && !any; ++i) any = eval::view_of(*comp, i) != nullptr;
+  if (!any) return false;
+  any = solid(*package.package());
+  eval::each_shot(package, [&](const ir::Container& shot) { any = any || solid(*shot.package()); });
+  return any;
+}
+
 PackageFacts facts_of(const dl::PackageFrames& package) {
   const schema::ScenePackage& scene = *package.container().package();
   PackageFacts out{package.frame_count(), package.frame_size(),
-                   rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), /*sooner_by_present=*/{},
-                   package.evaluator().draws_3d()};
+                   rate_of(package), beats_of(scene), loop_only(scene), lamp_that_casts(scene), wears_a_shader(scene), /*sooner_by_present=*/{},
+                   package.evaluator().draws_3d() || views_show_3d(package.container())};
+  eval::each_shot(package.container(), [&](const ir::Container& shot) {
+    if (!out.wears.empty()) return;
+    out.wears = wears_a_shader(*shot.package());
+    if (!out.wears.empty()) out.wears = "in another scene that a view shows, " + out.wears;
+  });
   if (const std::int32_t at = package.evaluator().colored_by_vertices(); out.loop_only.empty() && at >= 0)
     out.loop_only = "node " + std::to_string(at) + " has a colour at each vertex, which only the frame loop draws";
   out.sooner_by_present = out.loop_only.empty() && sooner_by_present(scene);

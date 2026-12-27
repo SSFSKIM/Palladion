@@ -86,4 +86,14 @@ TEST(OneEntry, IsNothingForWhatItCannotCut) {
     EXPECT_TRUE(withEntries({}, std::array{first}).empty());
     const std::vector<uint8_t> none(64);
     EXPECT_TRUE(withEntries(none, std::array{first}).empty());
+    // A size that a decorated constant states: no kernel reads it.
+    std::vector<uint32_t> w(m->spirv.size() / 4);
+    std::memcpy(w.data(), m->spirv.data(), m->spirv.size());
+    size_t at = 5;
+    while (at < w.size() && (w[at] & 0xffff) != 71) at += w[at] >> 16;  // OpDecorate
+    ASSERT_LT(at, w.size());
+    w.insert(w.begin() + ptrdiff_t(at), {4u << 16 | 71, w[at + 1], 11, 25});  // BuiltIn WorkgroupSize
+    std::vector<uint8_t> sized(4 * w.size());
+    std::memcpy(sized.data(), w.data(), sized.size());
+    EXPECT_TRUE(withEntries(sized, std::array{first}).empty());
 }

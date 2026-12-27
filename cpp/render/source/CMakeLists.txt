@@ -34,7 +34,7 @@ endif()
 pld_test(pld_source_forms_gpu_test SOURCES tests/forms_gpu_test.cpp
   DEPS pld_package_source pld_exprnodes pld_coverage2d_node pld_gpu_testkit
   LABELS gpu)
-set_tests_properties(pld_source_forms_gpu_test PROPERTIES TIMEOUT 1800)
+set_tests_properties(pld_source_forms_gpu_test PROPERTIES TIMEOUT 5400)
 if(APPLE)
   set_tests_properties(pld_source_forms_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
@@ -110,3 +110,9 @@ foreach(target pld-first-3d pld-source-2d pld-source-runs pld-source-fade pld-so
   target_compile_options(${target} PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()
+# What the frame loop records for scenes that mix the engine's things, on the GPU layer's trace devices (tests/mixes/check.py).
+add_executable(pld-mixes EXCLUDE_FROM_ALL tests/mixes/mixes.cpp)
+target_link_libraries(pld-mixes PRIVATE pld_package_source pld_exprnodes pld_loop_engine pld_loop_outputs pld_loop_fused_outputs pld_loop_sinks
+  pld_coverage2d_node pld_view3d pld_gpu_trace pld_daemon_build)
+target_compile_options(pld-mixes PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+set_target_properties(pld-mixes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

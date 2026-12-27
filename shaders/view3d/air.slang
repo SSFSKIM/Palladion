@@ -86,14 +86,18 @@ struct BodySeen {
         const float2 at = slabs < 2u ? place : placeOf(edge(float(k) + 0.5));
         const float to = there(k + 1u < slabs ? min(s, edge(float(k) + 1.0)) : s);
         const float2 u = at * body.scale - 0.5, f = frac(u);
+        // What stands in it is seen by a walk of its own from between two of the places that this one kept, and the next pixel's kept others:
+        // half of it is asked of the four beside it. The end, which all else sees, each has as it is.
+        const bool inner = slabs < 2u && times == 1.0 && add == 0.0 && body.scale == 1.0 && to < body.far;
         float4 now = float4(0);
         was = float4(0);
-        [loop] for (uint t = 0u; t < (one ? 1u : 4u); ++t) {
+        [loop] for (uint t = 0u; t < (one ? 1u : inner ? 5u : 4u); ++t) {
             const uint2 corner = uint2(t & 1u, t >> 1);
             const float2 of = lerp(1.0 - f, f, float2(corner));
+            const int2 beside = t == 4u ? int2(0) : (int(t & 2u) - 1) * int2(1 - int(t & 1u), int(t & 1u));
             float4 first, second;
-            body.met(clamp(one ? int2(floor(u + by)) : int2(floor(u)) + int2(corner), int2(0), body.last), from, to, first, second);
-            const float weighs = one ? 1.0 : of.x * of.y;
+            body.met(clamp(one ? int2(floor(u + by)) : inner ? int2(floor(u + 0.5)) + beside : int2(floor(u)) + int2(corner), int2(0), body.last), from, to, first, second);
+            const float weighs = one ? 1.0 : inner ? (t == 4u ? 0.5 : 0.125) : of.x * of.y;
             was += weighs * first, now += weighs * second;
         }
         share = (1.0 - grown.a) / max(1.0 - was.a, 1.0 / 32.0);  // what a walk had behind more than that it knows too roughly

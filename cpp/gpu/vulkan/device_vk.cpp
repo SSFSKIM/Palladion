@@ -646,7 +646,7 @@ public:
     void giveSet(CmdSet);
     // PALLADION_GPU_FIGURES=1 (watchdog.h, figuresAsked), where the driver has VK_KHR_pipeline_executable_properties.
     bool figuresOn = false;
-    void printFigures(VkPipeline, const ShaderModule&, size_t code, const std::string& what, uint64_t ns) const;
+    void printFigures(VkPipeline, const ShaderModule&, size_t bytes, const std::string& what, uint64_t ns) const;
     bool marksOn = false;  // PALLADION_MARKS=1, on a device that can (init)
     // Marks the work recorded into `s` so far. Only where marksOn: a caller asks first, so that no name is made for
     // nothing.
@@ -2211,7 +2211,7 @@ void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
     if (valid) driverNs += fb.duration;
 }
 
-void VkBackend::printFigures(VkPipeline p, const ShaderModule& m, size_t code, const std::string& what, uint64_t ns) const {
+void VkBackend::printFigures(VkPipeline p, const ShaderModule& m, size_t bytes, const std::string& what, uint64_t ns) const {
     const auto parts = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR"));
     const auto read = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR"));
     if (!parts || !read) return;
@@ -2229,7 +2229,7 @@ void VkBackend::printFigures(VkPipeline p, const ShaderModule& m, size_t code, c
         std::ostringstream line;
         line << "[gpu][vulkan] figures " << m.id << " " << what;
         if (n > 1) line << " (" << part[e].name << ")";
-        line << ": made in " << (ns + 500000) / 1000000 << " ms of " << code << " bytes;";
+        line << ": made in " << (ns + 500000) / 1000000 << " ms of " << bytes << " bytes;";
         for (const auto& x : all) {
             line << " " << x.name << "=";
             switch (x.format) {

@@ -1,0 +1,12 @@
+# What the engine draws, mixed: a check of what the frame loop records, on no GPU.
+
+[[job]]
+# `tools/gate run mixes`: every one, two and three of the engine's things (cpp/render/source/tests/mixes/things.py, a line each) recorded
+# on the GPU layer's trace devices, Vulkan's and Metal's, by each shutter: nothing is refused but by the words that its line has, and
+# whatever a frame shows is drawn. Two minutes on 16 processors. Run it before a GPU test of a change to the loop, a graph or a push.
+name = "mixes"
+hosts = ["linux"]
+needs = ["build"]
+run = 'cmake --build --preset release --target pld-mixes > /dev/null && python3 cpp/render/source/tests/mixes/check.py --out "$PALLADION_ARTIFACTS/mixes"'
+groups = ["premerge"]
+timeout = 45
