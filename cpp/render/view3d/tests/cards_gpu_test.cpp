@@ -429,6 +429,55 @@ TEST(CardsGpu, ACardLeavesTheWholeLightOfAPanelOnTheOtherSurfaces) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// The hub stays exactly at the middle of a tile. The spokes travel more than three pixels across it.
+TEST(CardsGpu, SpokesTurnAboutTheMiddleOfATile) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  constexpr U size = 80, many = 32;
+  std::vector<scene::Draw2> spokes;
+  for (U i = 0; i < 4; ++i) {
+    const float a = float(i) * std::numbers::pi_v<float> / 4;
+    auto spoke = shape({box(-14, -.65f, 14, .65f)}, {1, 1, 1, 1});
+    spoke.transform = {std::cos(a), std::sin(a), -std::sin(a), std::cos(a), 0, 0};
+    spokes.push_back(spoke);
+  }
+  for (float slope : {0.f, .01f}) {
+    const auto frame = [&](U steps, U first, U n) {
+      scene::DescriptionBuilder b;
+      scene::View v;
+      v.frame_size = {size, size}, v.background = {0, 0, 0};
+      v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Orthographic, 0, size, .1f, 100.f});
+      b.view(v);
+      std::vector<scene::Mat4> plane;
+      for (U i = first; i < first + n; ++i) {
+        const float a = ((float(i) + .5f) / float(steps) - .5f) * std::numbers::pi_v<float> / 6, c = std::cos(a), s = std::sin(a);
+        plane.push_back({c, s, slope, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+      }
+      b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, spokes, 0, true);
+      return b.finish();
+    };
+    std::vector<std::uint8_t> got;
+    std::vector<double> want(size * size);
+    for (U i = 0; i < many; ++i) {
+      ASSERT_NO_FATAL_FAILURE(draw(frame(many, i, 1), {.width = size, .height = size, .cards = Ask::Cards::Pictures}, got));
+      for (U j = 0; j < size * size; ++j) want[j] += linear_of(got[4 * j] / 255.) / many;
+    }
+    ASSERT_NO_FATAL_FAILURE(draw(frame(8, 0, 8), {.width = size, .height = size, .steps = 8, .two_views = true, .cards = Ask::Cards::Pictures}, got));
+    double squared = 0;
+    for (U y = 32; y < 48; ++y)
+      for (U x = 32; x < 48; ++x) {
+        const U j = y * size + x;
+        squared += std::pow(got[4 * j] - 255 * encoded_of(want[j]), 2);
+      }
+    const double rms = std::sqrt(squared / 256);
+    std::printf("[cards] spokes, slope %.2f: %.2f codes rms in the middle tile\n", slope, rms);
+    EXPECT_LT(rms, 28) << slope;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Both sheets cover every sample; they meet through the middle of a column.
 TEST(CardsGpu, OpaqueCardsExchangeDepthInsideAPixel) {
   PLD_GPU_OPEN(dev, tk::options());

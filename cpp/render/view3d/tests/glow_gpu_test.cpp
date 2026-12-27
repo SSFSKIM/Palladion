@@ -208,6 +208,34 @@ TEST(GlowGpu, CardsHideWhatGlowsInTheirTurn) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// A bright stripe travels one pixel a moment. Moving its way along by a pixel must not switch its glow off.
+TEST(GlowGpu, AThinStripeGlowsAtEveryPhase) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  Drawer draw(*dev);
+  loop::Finish bloom;
+  bloom.bloom = 1, bloom.bloom_from = .1f, bloom.exposure = 4;
+  const float px = 18 * std::tan(.45f) / kHeight;
+  for (U axis : {0u, 1u}) {
+    std::array<double, 4> sum{};
+    for (U phase = 0; phase < 4; ++phase) {
+      Box stripe{{0, 0, 0}, {}, {}, {1, 1, 1, 1}};
+      const float along = axis ? -px : px;
+      stripe.at[axis] = (float(phase) - 7.5f) * along;
+      stripe.half[axis] = .5f * px, stripe.half[1 - axis] = 80 * px;
+      stripe.way[axis] = 16 * along;
+      const auto with = draw.blurred({{}, false, {stripe}}, bloom);
+      for (U y = 0; y < kHeight; ++y)
+        for (U x = 0; x < kWidth; ++x)
+          if (std::abs(int(axis ? y : x) - int(axis ? kHeight : kWidth) / 2 - int(phase)) > 12)
+            sum[phase] += with[3 * (y * kWidth + x)];  // light outside its way
+    }
+    std::printf("[glow] stripe along %u: %.3f %.3f %.3f %.3f\n", axis, sum[0], sum[1], sum[2], sum[3]);
+    EXPECT_GT(std::ranges::min(sum), .85 * std::ranges::max(sum)) << axis;
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(GlowGpu, ALeaningCardTravelsWithTheLampItHides) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
