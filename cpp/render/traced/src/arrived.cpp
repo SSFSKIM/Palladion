@@ -94,7 +94,7 @@ void register_arrived(Registry& r) {
     kind.params.push_back(p);
   }
   PortDecl surfaces;
-  surfaces.name = "surfaces", surfaces.structure = Structure::PerPixel, surfaces.list = true;
+  surfaces.name = "pixels", surfaces.structure = Structure::PerPixel, surfaces.list = true;
   kind.inputs.push_back(std::move(surfaces));
   require(r.add_kind(std::move(kind), &error));
 

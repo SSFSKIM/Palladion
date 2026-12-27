@@ -16,6 +16,7 @@
 #include "palladion/render/regions/context.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/view3d/copies.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 
 namespace palladion::render::traced::frame {

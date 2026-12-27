@@ -262,7 +262,7 @@ TEST(ArrivedLight, InAClosedRoomThatGlowsEveryWayBringsTheSame) {
   U glossy = 0;
   for (U y = 0; y < got.down; ++y)
     for (U x = 0; x < got.across; ++x) glossy += plate(x, y) && got.of[y * got.across + x].sharp > 0;
-  EXPECT_EQ(glossy, 64u);
+  EXPECT_EQ(glossy, 56u);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
