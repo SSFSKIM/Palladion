@@ -1811,19 +1811,20 @@ double lacks(const Places& places, const Numbers& numbers, const Seen& seen, con
       for (std::size_t k = 0; k < K; ++k)
         if (w[k] != 0) there.push_back(k);
       std::array<float, 2> light{};
+      const V3 toward = seen.toward[i], n = seen.n[i];
       for (int c = 0; c < 3; ++c) {
-        float is = 0, said = 0;
-        const auto one = counts(seen.toward[i], seen.open[i], seen.matte[i][c]);
+        float is = 0;
+        std::array<float, kNumbers> all{};
         for (std::size_t l = 0; l < lights; ++l) {
           is += seen.sent[i * lights + l][c] * much[l][c];
           if (much[l][c] == 0) continue;
-          for (const std::size_t k : there) {
-            const auto& f = numbers[l * K + k][std::size_t(c)];
-            float here = 0;
-            for (std::size_t x = 0; x < kNumbers; ++x) here += f[x] * one[x];
-            said += much[l][c] * w[k] * here;
-          }
+          for (const std::size_t k : there)
+            for (std::size_t x = 0; x < kNumbers; ++x) all[x] += much[l][c] * w[k] * numbers[l * K + k][std::size_t(c)][x];
         }
+        // As the surface reads them (shaders/view3d/lamps_of.slang sentBack): no more than with nothing near it, and no less than nothing.
+        const auto one = counts(toward, seen.open[i], seen.matte[i][c]);
+        const auto of = [&](V3 way) { return all[1] * way.x + all[2] * way.y + all[3] * way.z; };
+        const float by = one[0] * lifted(seen.open[i], seen.matte[i][c]) / std::max(seen.open[i], 1e-4f), said = std::min(one[0] * all[0] + by * of(toward) + one[4] * all[4], by * std::max(all[0] + of(n), 0.f));
         const float part = float(ir::kLightWeights[std::size_t(c)]);
         const float shade = part * (seen.matte[i][c] + seen.mirror[i][c]);
         light[0] += shade * is, light[1] += shade * std::max(said, 0.f);

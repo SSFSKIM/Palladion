@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -71,17 +72,19 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
     for (auto& line : preset.class_preferences)
       if (line->node == kSkyLight) line->implementations = {ask.group};
   };
-  loop::EngineJob job = source::make_job(device, ir::blake3(std::span<const std::uint8_t>()), named ? named : "preview", change, parts);
-  if (workers->scene->may_finish()) {
-    job.registry = source::add_finish(*job.registry);
-    job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
-    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
-  }
-  if (const auto shaders = workers->brought.shaders) {
-    job.registry = source::add_shaders(*job.registry, shaders);
-    job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
-    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, device, job.pipelines.get());
-  }
+  parts.rays = device.facts().rays.enabled;
+  loop::EngineJob job;
+  job.registry = source::make_registry(device.deviceClass(), parts);
+  if (parts.formulas) job.registry = source::add_kernels(*job.registry, parts.formulas);
+  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);
+  job.renderEpoch = source::render_epoch(ir::blake3(std::span<const std::uint8_t>()), *job.registry, device);
+  if (workers->scene->may_finish()) job.registry = source::add_finish(*job.registry);
+  if (parts.shaders) job.registry = source::add_shaders(*job.registry, parts.shaders);  // over the finish too
+  job.preset = source::make_preset(named ? named : "preview", *job.registry, device, change);
+  // Only what its frames ask for: a test opens device after device, and the whole registry's take minutes on each.
+  std::string why;
+  job.pipelines = graph::Pipelines::begin(*job.registry, device, nullptr, &why, 0, &*job.preset);
+  if (!job.pipelines) throw std::runtime_error(why);
   loop::EngineOptions options;
   options.poolThreads = ask.workers;
   std::mutex m;
