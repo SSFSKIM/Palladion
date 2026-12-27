@@ -88,7 +88,7 @@ struct Things {
 /// shows it. A finish's exposure is not in it: pictures that differ in that alone share their sums. The frame must show some surface.
 graph::NodeRef add_view(graph::GraphBuilder&, const scene::FrameDescription&, const Things&, const std::vector<graph::Input>& formulas, const std::vector<graph::Input>& textures, std::array<std::uint32_t, 2> size, std::string_view view_transform, std::uint32_t sums);
 /// The light that comes to a view's places other than from their lamps, by whole paths: a product in view3d/arrived.h's form, whose light is that of
-/// this module's pictures, with grain and right in the mean. Of an instant: a frame of one step. Things met that wear a shader have their look's plain
+/// this module's pictures, with grain and right in the mean. Of an instant, one of the frame's steps. Things met that wear a shader have their look's plain
 /// colour so far, and a place its look's plain gloss.
 inline constexpr char kLightArrived[] = "engine.light_arrived";
 struct Arrived {

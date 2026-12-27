@@ -27,7 +27,7 @@ enum Pass : U { WriteAddresses, Find };
 struct Push {  // traced_arrived.slang's Finds
   Reads frame;
   A heard = 0, cells = 0, places = 0, k = 0, s = 0;
-  U cell = 0, ways = 0, first = 0, pad = 0;
+  U cell = 0, ways = 0, first = 0, moment = 0;
 };
 static_assert(sizeof(Push) == shaders::push::traced_arrived::g::size && sizeof(Push) <= gpu::kPushBytes);
 
@@ -56,6 +56,9 @@ void record(RecordContext& c) {
   p.places = address_of(c, *e, SlotRef::output());
   p.k = address_of(c, *e, SlotRef::input(Surfaces, 0, view3d::SurfacesK), true), p.s = address_of(c, *e, SlotRef::input(Surfaces, 0, view3d::SurfacesS), true);
   p.cell = n.params[kCell].u, p.ways = n.params[kWays].u;
+  // The view's surfaces are where the scene has them at its step, and so are the things that its rays meet then.
+  const std::vector<U> steps = steps_of(*view_of(c.frame).source);
+  while (p.moment + 1 < steps.size() && steps[p.moment + 1] <= n.params[kStep].u) ++p.moment;
   const U side = 8 * p.cell, wide = (c.width + side - 1) / side, high = (c.height + side - 1) / side;
   const U rows = U(std::max<A>(kPaths / (A(wide) * 64 * 2 * p.ways), 1));
   for (; p.first < high; p.first += rows) e->dispatch(pipelines[n.params[kThrough].hash != ir::Hash{} ? 2 : 1], &p, sizeof p, wide, std::min(rows, high - p.first));
@@ -65,7 +68,6 @@ void record(RecordContext& c) {
 }  // namespace
 
 NodeRef add_arrived(GraphBuilder& b, const scene::FrameDescription& d, const Things& things, const std::vector<Input>& formulas, const Input& surfaces, U step, const Arrived& how) {
-  if (scene::scene3_steps(d) != 1) throw std::invalid_argument("light that comes to places: of an instant, and not of an open shutter");
   if (!things.seen || view3d::arrived_cell(8, 8, view3d::kArrivedBytes * view3d::arrived_places(8, 8, how.cell)) != how.cell || !how.ways) throw std::invalid_argument("light that comes to places: cells of 1, 2, 4 or 8 pixels, some ways, and a frame whose 3D shows a surface");
   const auto scene = [&](const std::shared_ptr<const rays::Casters>& c) { return c ? std::vector{Input::of(rays::add_scene(b, *c))} : std::vector<Input>{}; };
   return b.add(kLightArrived, {Value::of(d.view->hash), Value::of(d.scene3->hash), Value::u32(step), Value::of(taken_by(*d.scene3).hash), Value::u32(how.cell), Value::u32(how.ways)},
