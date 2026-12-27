@@ -254,8 +254,11 @@ TEST(ArrivedLight, InAClosedRoomThatGlowsEveryWayBringsTheSame) {
   const auto plate = [&](U x, U y) { return std::abs((x + .5) * 4 - 160) < 16 && std::abs((y + .5) * 4 - 90) < 16; };  // 180 pixels are a metre
   const Told all = told(got, [&](U x, U y) { return !plate(x, y); }), metal = told(got, plate);
   const double level = kExposure * .3 / .5;
-  EXPECT_NEAR(all.matte[1], level, .01 * level), EXPECT_NEAR(metal.matte[1], level, .02 * level), EXPECT_NEAR(metal.gloss[1], level, .02 * level);
-  EXPECT_GT(all.close, .5), EXPECT_LT(all.close, 2);
+  EXPECT_NEAR(all.matte[1], level, .01 * level);
+  EXPECT_NEAR(metal.matte[1], level, .02 * level);
+  EXPECT_NEAR(metal.gloss[1], level, .02 * level);
+  EXPECT_GT(all.close, .5);
+  EXPECT_LT(all.close, 2);
   U glossy = 0;
   for (U y = 0; y < got.down; ++y)
     for (U x = 0; x < got.across; ++x) glossy += plate(x, y) && got.of[y * got.across + x].sharp > 0;

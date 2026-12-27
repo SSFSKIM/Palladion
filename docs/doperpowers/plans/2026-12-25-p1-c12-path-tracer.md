@@ -133,6 +133,14 @@ A width of .5 took away more grain (1.71 in `classroom`) and moved places by up 
 
 A frame is 2,048 sums there, so one is 4 to 7 ms, and a part of 16 is 60 to 120 ms: that is what an edit waits for. It is what the engine takes.
 
+## The light that comes to places
+
+What reaches a surface from other surfaces and from the sky changes slowly over it and slowly in time, and what reaches it from lamps doesn't. So a film can take the first from a few instants and a few places (`c12/light-keys`), and only the second for each frame's pixels. `shaders/view3d/arrived.slang` is the one form of the first (48 bytes a place), whoever finds it, and `cpp/render/view3d/arrived.h` says who may.
+
+- **`engine.light_arrived` finds it by whole paths** (`shaders/view3d/traced_arrived.slang`, `traced::add_arrived`). It has one place in each cell of 1, 2, 4 or 8 pixels on a side: the pixel nearest the cell's middle whose first surface is lit, out of `engine.surfaces` of the same instant. From it go some ways by the cosine and, where the surface has a gloss of alpha .25 and more, as many by its lobe; along each comes what `traced_walk.slang` finds, which is the file that the picture's own paths go by. So it is the picture's light, right in the mean, and other makers (`c5/near-study`, a few short rays and what is known past them) can be measured against it at any number of ways.
+- **How much it is:** at 1080p with cells of 4 pixels and 32 ways of each kind it follows 8.3 million paths, half of what one sum follows.
+- **What it leaves out:** a thing met that wears a shader has its look's plain colour, and a place its look's plain gloss. There is no guide, since a key instant's places are too few to teach one by themselves; the keys of a film could teach one another.
+
 ## Step two: the study's form on the same kernels
 
 Four mirrored rays a pixel in one sharp view, lamps in closed form, matte light kept in cells and key views, a denoiser: a third of a second a frame at 1080p on an L4 for polished metal, by the study's own kernels.
