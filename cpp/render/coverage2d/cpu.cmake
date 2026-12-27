@@ -35,10 +35,11 @@ set_target_properties(pld-n5-compose-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "
 add_executable(pld-n5-layer-make tests/layer_make.cpp)
 target_link_libraries(pld-n5-layer-make PRIVATE pld_coverage2d_node pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)
 set_target_properties(pld-n5-layer-make PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-# The layers that change, by one node (engine.layers2d), timed.
+# What a film's kept parts hold, against what the host takes them to need.
 add_executable(pld-n5-layer-holds tests/layer_holds.cpp)
 target_link_libraries(pld-n5-layer-holds PRIVATE pld_coverage2d_node pld_scene)
 set_target_properties(pld-n5-layer-holds PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# The layers that change, by one node (engine.layers2d), timed.
 add_executable(pld-n5-layers-times tests/layers_times.cpp)
 target_link_libraries(pld-n5-layers-times PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)
 set_target_properties(pld-n5-layers-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
