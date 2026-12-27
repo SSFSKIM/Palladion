@@ -240,33 +240,60 @@ std::vector<Light> blurred(std::span<const Light> had, std::uint32_t width, std:
   std::vector<Light> out(std::size_t(w) * h);
   const double sharp = 1 / (spread * spread), reach = std::min(3 * spread, std::numbers::pi);
   const auto down = [](std::uint32_t y, std::uint32_t of) { return std::numbers::pi * (y + .5) / of; };
+  // What the texels of row `j` that lie near one of row `y` weigh for that: of(how many texels aside, share). Texel x of the smaller size
+  // lies between 2x and 2x + 1 of the larger one: what those beside it weigh is the same for each.
+  const auto along = [&](std::uint32_t y, std::uint32_t j, auto&& of) {
+    const double at = down(y, h), there = down(j, height);
+    if (std::fabs(there - at) > reach) return;
+    const double zs = std::cos(at) * std::cos(there), both = std::sin(at) * std::sin(there);
+    const double most = both > 0 ? (std::cos(reach) - zs) / both : -1;
+    if (most > 1) return;
+    const double half = std::acos(std::clamp(most, -1.0, 1.0)) * width / (2 * std::numbers::pi);
+    const std::int64_t from = std::max<std::int64_t>(std::int64_t(std::ceil(.5 - half)), -std::int64_t(width / 2) + 1), to = std::min<std::int64_t>(from + width - 1, std::int64_t(std::floor(.5 + half)));
+    for (std::int64_t d = from; d <= to; ++d) of(d, std::exp(sharp * (zs + both * std::cos((double(d) - .5) * 2 * std::numbers::pi / width) - 1)));
+  };
+  // Between two rows as a whole, and by how much either's are scaled so that an even sky stays even and none of the light is lost or made:
+  // about the poles, where a texel is as wide as the blur, the plain weights do one of the two alone.
+  struct Near {
+    std::uint32_t j;
+    double all;
+  };
+  std::vector<std::vector<Near>> near(h);
+  for (std::uint32_t y = 0; y < h; ++y)
+    for (std::uint32_t j = 0; j < height; ++j) {
+      double all = 0;
+      along(y, j, [&](std::int64_t, double share) { all += share; });
+      if (all > 0) near[y].push_back({j, all});
+    }
+  std::vector<double> mine(h, 1), theirs(height);
+  for (std::uint32_t j = 0; j < height; ++j) theirs[j] = std::sin(down(j, height));
+  for (int turn = 0; turn < 24; ++turn) {
+    std::vector<double> gives(height);
+    for (std::uint32_t y = 0; y < h; ++y)
+      for (const Near& n : near[y]) gives[n.j] += mine[y] * n.all * std::sin(down(y, h));
+    for (std::uint32_t j = 0; j < height; ++j) if (gives[j] > 0) theirs[j] = std::sin(down(j, height)) / gives[j];
+    for (std::uint32_t y = 0; y < h; ++y) {
+      double all = 0;
+      for (const Near& n : near[y]) all += n.all * theirs[n.j];
+      mine[y] = all > 0 ? 1 / all : 0;
+    }
+  }
   std::vector<std::array<double, 3>> line(w);
   for (std::uint32_t y = 0; y < h; ++y) {
-    const double at = down(y, h), z = std::cos(at), flat = std::sin(at);
-    double all = 0;
     std::ranges::fill(line, std::array<double, 3>{});
-    for (std::uint32_t j = 0; j < height; ++j) {
-      const double there = down(j, height);
-      if (std::fabs(there - at) > reach) continue;
-      const double z2 = std::cos(there), flat2 = std::sin(there), both = flat * flat2;
-      const double most = both > 0 ? (std::cos(reach) - z * z2) / both : -1;
-      if (most > 1) continue;
-      const double half = std::acos(std::clamp(most, -1.0, 1.0)) * width / (2 * std::numbers::pi);
-      const Light* row = had.data() + std::size_t(j) * width;
-      // Texel x of the smaller size lies between 2x and 2x + 1 of the larger one: what those beside it weigh is the same for each.
-      const std::int64_t from = std::max<std::int64_t>(std::int64_t(std::ceil(.5 - half)), -std::int64_t(width / 2) + 1), to = std::min<std::int64_t>(from + width - 1, std::int64_t(std::floor(.5 + half)));
-      for (std::int64_t d = from; d <= to; ++d) {
-        const double turn = (double(d) - .5) * 2 * std::numbers::pi / width, share = std::exp(sharp * (z * z2 + both * std::cos(turn) - 1)) * flat2;
-        all += share;
+    for (const Near& n : near[y]) {
+      const Light* row = had.data() + std::size_t(n.j) * width;
+      along(y, n.j, [&](std::int64_t d, double share) {
+        share *= mine[y] * theirs[n.j];
         std::uint32_t k = std::uint32_t((d + std::int64_t(width)) % width);
         for (std::uint32_t x = 0; x < w; ++x, k += 2) {
           if (k >= width) k -= width;
           for (std::size_t c = 0; c < 3; ++c) line[x][c] += share * row[k][c];
         }
-      }
+      });
     }
     for (std::uint32_t x = 0; x < w; ++x)
-      for (std::size_t c = 0; c < 3; ++c) out[std::size_t(y) * w + x][c] = all > 0 ? float(line[x][c] / all) : 0;
+      for (std::size_t c = 0; c < 3; ++c) out[std::size_t(y) * w + x][c] = float(line[x][c]);
   }
   return out;
 }
