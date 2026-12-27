@@ -85,7 +85,7 @@ void upload(const CpuContext& c) {
   const U width = f.width() + 2 * data.margin, height = f.height() + 2 * data.margin;
   put_motions(data, 0, {width, height}, c.stream[Motions]);
   Params p = params_of(c.frame, width, height, 3, {});
-  if (has_layer(*f.description->scene3)) p.flags |= kLayered;
+  if (has_layer(c.frame)) p.flags |= kLayered;
   std::memcpy(c.stream[Values].data(), &p, sizeof p);
 }
 
@@ -101,7 +101,7 @@ void record(RecordContext& c) {
     GivenRef view;
     view.at = q.at, view.from = q.begin, view.until = q.end;
     view.motion = by.handle(need(ViewMotion)), view.near = by.handle(need(ViewNear));
-    if (has_layer(*f.description->scene3)) view.glass_motion = by.handle(need(ViewGlass)), view.glass_near = by.handle(SlotRef::input(Layer, 0, GlassNear));
+    if (has_layer(c.frame)) view.glass_motion = by.handle(need(ViewGlass)), view.glass_near = by.handle(SlotRef::input(Layer, 0, GlassNear));
     put_record(*e, c.pipelines[Views], refs, view);
     PosedRef p;
     p.posed = by.address(SlotRef::own(Motions)), p.shown = by.handle(need(ViewNear));

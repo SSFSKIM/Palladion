@@ -255,13 +255,14 @@ static std::uint64_t changing_points(const scene::FrameDescription& d) {
   return out;
 }
 
-// How many copies move, each its own way; and a frame has too many for one view with more than one for so many pixels.
+// How many copies move, each its own way; and a frame has too many for one view with more than one for so many pixels. Those of
+// flat pictures that were set apart are not counted: the view's look-up meets the few of them alone that are too large to be laid over it.
 constexpr std::uint32_t kCrowded = 1024;
 static std::uint64_t moving_copies(const scene::Scene3& s) {
   std::uint64_t n = 0;
   for (const auto& placed : s.runs)
     for (const scene::Draw3& d : placed.run->draws)
-      if (scene::rows_move(d)) n += view3d::DrawList::rows_of(d);
+      if (scene::rows_move(d) && !d.flat) n += view3d::DrawList::rows_of(d);
   return n;
 }
 

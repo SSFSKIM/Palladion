@@ -20,17 +20,19 @@ struct Push {
     CrowdLit* of;           // after it
 };
 [[vk::push_constant]] ConstantBuffer<Push> gPush;
-Lit* lamps() { return (Lit*)gPush.lit; }
+Lit* litBy() { return (Lit*)gPush.lit; }
 
 struct ComesToCopy : IArriving {
     uint copy;
-    float share(uint lamp) {
-        const uint place = sharesPlace(lamps(), lamp);
+    uint2 lamps() { return ~0u; }
+    float2 share(uint lamp) {  // of its middle, for what it scatters and what it mirrors
+        const uint place = sharesPlace(litBy(), lamp);
         if (place == 0u || copy >= gPush.of->room) return 1.0;
         const uint j = (place - 1u) % 3u;
         return float(gPush.of->shares[(place - 1u) / 3u][2u * copy + (j >> 1)] >> (16u * (j & 1u)) & 65535u) * (1.0 / 65535.0);
     }
     Round around(Lit* lit, float up) { return allArrives(up); }  // what stands round it is not asked of the sky
+    float4 mirrored(Lit* lit) { return 0.0; }
 }
 float largest(float3 v) { return max(max(v.x, v.y), max(v.z, 0.0)); }
 
@@ -47,8 +49,8 @@ void lightOf(Leaf l, float* look, float3 colour, uint thing, ComesToCopy comes, 
     else n = float3(0, 0, 1);
     StepUniforms* step = gPush.of->step;
     const float3 toEye = step->camPos.w > 0.5 ? normalize(step->camPos.xyz - world) : step->camBack.xyz;
-    beside = litLight(lamps(), metalRough(0.0, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes);
-    by = (litLight(lamps(), metalRough(colour, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes) - beside) / colour;
+    beside = litLight(litBy(), metalRough(0.0, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes);
+    by = (litLight(litBy(), metalRough(colour, look[7], look[11], 0.0, world, n, toEye), n, step->env.rgb, 1.0, thing, comes) - beside) / colour;
 }
 Leaf between(Leaf a, Leaf b, float f) {
     const Leaf l = { lerp(a.corner, b.corner, f), lerp(a.across, b.across, f), lerp(a.up, b.up, f) };
