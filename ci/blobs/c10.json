@@ -1010,6 +1010,11 @@
       "name": "light_in_lumps-zinc-ultra.wav",
       "blob": "sha256:4169e082125ac402217d1edf63c1eded9ce33ef6d7a3d80a37c078331f0811d0",
       "size": 439180
+    },
+    {
+      "name": "light_in_lumps%pictures.png",
+      "blob": "sha256:9d3d42e6ff2daefd1e6ee7927c3399c6de3ad006a6a237572526afa16e6d2e79",
+      "size": 9769733
     }
   ]
 }

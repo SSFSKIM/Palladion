@@ -2,7 +2,7 @@
 
 // Light that spills: what is brighter than white goes wide, as in an eye or a lens. By halves down and up again.
 struct Spill : IFramePasses, IPassSize {
-    struct Params { [Range(0.0, 4.0)] float radius; float amount; float wide; Sampler smooth; };
+    struct Params { [Range(0.0, 4.0)] float radius; float amount; Sampler smooth; };
     static int passes(Params p, int2 extent, float step) { return 2 * clamp(int(ceil(log2(max(p.radius / step, 1.0)))), 1, 9) + 1; }
     static int2 size(Params p, Pass pass, int2 extent) { return max(extent >> min(pass.index + 1, pass.count - 1 - pass.index), 1); }
     static float4 eval(Params p, FramePoint at, Pass pass, Picture before, Picture frame, uint seed) {

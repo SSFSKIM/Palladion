@@ -47,7 +47,7 @@ def new_scene():
 
 def finish(scene, *effects, spill=.5, radius=1.1, corners=.42, grain=.05, fade=1.):
     """The scene's own effects, then the glow and the last touch that all scenes have."""
-    glow = P.ShaderEffect("finish.slang", "Spill", values=dict(radius=radius, amount=spill, wide=0.))
+    glow = P.ShaderEffect("finish.slang", "Spill", values=dict(radius=radius, amount=spill))
     last = P.ShaderEffect("finish.slang", "Finish", values=dict(grain=grain, corners=corners, frame=X.floor(X.time() * 12), lift="#070612",
                                                                      fade=fade))
     scene.camera.add_effects(*effects, glow, last)

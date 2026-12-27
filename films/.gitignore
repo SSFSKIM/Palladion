@@ -4,4 +4,5 @@
 *.wav
 *.mp4
 *.ttf
-!/*/pictures.png
+# The sheet of a flat film is small.
+!/unit_circle/pictures.png

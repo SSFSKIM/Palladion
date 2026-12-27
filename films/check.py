@@ -10,7 +10,7 @@ the videos stay out of it.
 
 A film with `stills` after its name in SUPPORTED would keep the card for an hour or more as a video. All its scenes are
 built and linted with --strict, and of each scene a picture is drawn every STEP seconds, and its last one: these are
-compared. No line of speech may have been rehearsed here either. Frames, sound and captions are the encoder's, which the
+compared, which takes it 15 to 25 s. No line of speech may have been rehearsed here either. Frames, sound and captions are the encoder's, which the
 films made whole go through. What a film reads from the blob store is put in its place first (films/lay.py).
 
 pictures.png is the film as somebody last looked at it. When the engine changes a film's look on purpose, look at the
@@ -156,6 +156,8 @@ def check(name, whole, out, log, sheet):
             wrong.append(f"the film has {len(small)} pictures, and {file.name} another number: is its length another?")
         elif off := changed(small, old, at):
             wrong.append(f"these pictures are not those of {file.name} (second, pixels of {WIDE} x {HIGH}): {off}")
+    elif not whole:  # git doesn't show that it is missing
+        wrong.append("there is no pictures.png to compare with: look at the new sheet, then --keep and films/README.md")
     return wrong, row
 
 
@@ -179,6 +181,7 @@ def main():
             if (out/"report.json").exists():
                 (args.out/f"{name}.report.json").write_text((out/"report.json").read_text())
         if args.keep and (args.out/f"{name}.pictures.png").exists():
+            (HERE/name/"pictures.png").unlink(missing_ok=True)  # it may be the store's own, by a link
             (HERE/name/"pictures.png").write_bytes((args.out/f"{name}.pictures.png").read_bytes())
         rows.append(row | {"wrong": wrong})
         failed |= bool(wrong)
