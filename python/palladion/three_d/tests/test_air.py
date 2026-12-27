@@ -164,6 +164,20 @@ def test_a_cloud_is_a_kind_a_place_and_a_width():
     assert other.cloud.seed != same.cloud.seed
 
 
+def test_a_cloud_alone_is_lit_and_finished_as_a_solid_is():
+    from palladion.core.tests.test_default_lights import lamps
+
+    def of(*things) -> tuple:
+        s = P.Scene()
+        s.add(*things)
+        s.wait(.1)
+        s.to_wire()
+        return [n.Key() for n in lamps(s)], s.core.finish is not None
+
+    assert of(P.Cloud()) == of(P.Sphere()) and of(P.Cloud())[0]
+    assert of(P.Haze(half_at=9)) == of() == ([], False)
+
+
 def test_a_heap_stands_on_its_base_and_a_tower_is_as_high_as_it_says():
     for kind, (_, high, _, _) in KINDS.items():
         for seed in range(6):
@@ -301,3 +315,15 @@ def test_what_has_no_glow_yet_says_so():
         P.Curve3D([(0, 0, 0), (1, 1, 1), (2, 0, 0)]).set_glow()
     with pytest.raises(NotImplementedError, match="2D"):
         P.Sphere().set_shadow()
+
+
+def test_a_point_of_light_is_one_word_in_space_and_on_a_drawing():
+    star = P.PointSource((1, 2, 0), 40, "#cfe0ff")
+    assert star.strength == 40 and tuple(star.get_center()) == (1, 2, 0) and star.width == 0
+    (got,) = packed(star, play=[star.animate.set(strength=1e6)])
+    assert got["kind"] == fb.DensityKind.Point and got[fb.PropertyId.Strength] == [40] and got[fb.PropertyId.LightColor] == linear("#cfe0ff")
+    # What stands for it in a flat scene is no part of it that a word reaches.
+    (dot,) = star.node.children
+    assert dot.casts and star.copy().node.children[0] is not dot
+    with pytest.raises(DiagnosticError):
+        P.PointSource(strength=-1)

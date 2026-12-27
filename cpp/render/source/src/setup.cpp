@@ -6,6 +6,7 @@
 #include <thread>
 #include <utility>
 
+#include "palladion/eval/shaders.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/key.h"
@@ -25,12 +26,17 @@
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/rows/rows.h"
 #include "palladion/render/shadows/shadows.h"
+#include "palladion/render/shapes/shapes.h"
 #include "palladion/render/materials/materials.h"
 #include "palladion/render/materials/space.h"
+#include "palladion/render/sky/mirror.h"
 #include "palladion/render/sky/sky.h"
+#include "palladion/render/traced/traced.h"
 #include "palladion/render/view3d/bodies.h"
 #include "palladion/render/view3d/copies.h"
 #include "palladion/render/view3d/glow.h"
+#include "palladion/render/view3d/layers.h"
+#include "palladion/render/view3d/lines.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/meter.h"
 #include "palladion/render/view3d/raster_outputs.h"
@@ -79,7 +85,9 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   exprnodes::register_tape(r);
   package::register_kinds(r);
   rows::register_kind(r);
+  shapes::register_kind(r), shapes::register_shapes(r);
   view3d::register_copies_kind(r), view3d::register_copies(r);
+  view3d::register_lines_kind(r), view3d::register_lines(r);
   graph::register_engine_forms(r);
   graph::register_graph_tuning(r);
   view3d::register_bodies(r);
@@ -89,10 +97,14 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
                           parts.tile_layers ? view3d::Layers::TileMemory : view3d::Layers::Lists);
   if (cls == gpu::DeviceClass::VulkanCore)
     view3d::register_clean(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable : view3d::ViewStorage::Stored, parts.cards);
-  if (parts.lit && cls == gpu::DeviceClass::VulkanCore) {
+  // A Mac's device that was not opened for rays draws the lamps without their shadows, by engine.view3d.
+  if (parts.lit && (parts.rays || cls == gpu::DeviceClass::VulkanCore)) {
     view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
     view3d::register_lit_kind(r), view3d::register_lit(r);
     if (parts.rays) rays::register_rays(r), shadows::register_shadows(r), view3d::register_key_surfaces(r), sky::register_sky(r);
+    // Its kernels are not on Metal yet: there polished things mirror the sky and the lamps alone.
+    if (parts.rays && parts.mirrors && cls == gpu::DeviceClass::VulkanCore) sky::register_mirror(r);
+    if (parts.rays && parts.traced) traced::register_traced(r);
   }
   if (parts.folds) {
     parts.folds(r);
@@ -121,6 +133,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot& base,
                                                            std::shared_ptr<const exprnodes::Package> formulas) {
   graph::Registry r(base);
+  view3d::register_surfaces_kernels(r, *formulas);
   exprnodes::add_kernel_evaluator(r, std::move(formulas));
   return r.freeze();
 }
@@ -130,7 +143,8 @@ std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::Registry
   graph::Registry r(base);
   package::add_shaders(r, shaders);
   materials::add_space(r, shaders);
-  materials::add_materials(r, std::move(shaders));
+  materials::add_materials(r, shaders);
+  if (shaders && std::ranges::any_of(shaders->shaders(), [](const auto& s) { return eval::on_surface(s.point); })) sky::add_mirror_materials(r);
   return r.freeze();
 }
 
@@ -147,13 +161,19 @@ std::shared_ptr<const graph::RegistrySnapshot> add_finish(const graph::RegistryS
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  view3d::light_layers(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_meter(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   view3d::register_meter(r);
   return r.freeze();
 }
 
-std::shared_ptr<const graph::RegistrySnapshot> add_layers(const graph::RegistrySnapshot& base) {
+std::shared_ptr<const graph::RegistrySnapshot> add_kept_layers(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   std::string why;
   const auto prefer = [&](const char* kind) {
@@ -176,11 +196,29 @@ std::shared_ptr<const graph::RegistrySnapshot> add_world(const graph::RegistrySn
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_planes(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  std::string why;
+  if (!base.kind(coverage2d::kCardsKind)) {  // which draw what lies there
+    coverage2d::register_cards2d(r);
+    if (!r.prefer(coverage2d::kCardsKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  }
+  world2d::register_planes2d(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
   graph::Registry r(base);
   const auto kinds = r.implemented_kinds();
   const view3d::ShutterOptions with{.cards = std::ranges::find(kinds, coverage2d::kCardsKind) != kinds.end()};
   register_two_views(r, with), view3d::register_shutter_codes(r, with);
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_all_light(const graph::RegistrySnapshot& base) {
+  if (!base.kind(rays::kSceneRays)) return nullptr;
+  graph::Registry r(base);
+  traced::register_traced(r);
   return r.freeze();
 }
 
@@ -193,6 +231,13 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
     for (const std::string& n : graph::builtin_preset_names()) known += " " + n;
     throw std::runtime_error("no built-in preset \"" + std::string(name) + "\" (built-in:" + known + ")");
   }
+  if (name == "preview" && device.deviceClass() == gpu::DeviceClass::AppleTile)
+    for (auto& line : preset->class_preferences)
+      for (const auto& [node, group] : {std::pair<std::string_view, std::string>{sky::kKeyLight, sky::group_of(sky::kQuickKeyQuality)},
+                                        {sky::kSkyNow, sky::group_of(sky::kQuickNowQuality)},
+                                        {sky::kSkyLight, sky::group_of(sky::kQuickQuality)},
+                                        {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)}})
+        if (line->node == node) line->implementations = {group};
   if (change) change(*preset);
   loop::choose_output(*preset);
   std::string why;
@@ -238,6 +283,8 @@ loop::EngineJob make_job(gpu::Device& device, const ir::Hash& build, std::string
   Parts with = parts;
   with.rays = device.facts().rays.enabled;
   job.registry = make_registry(device.deviceClass(), with);
+  if (parts.formulas) job.registry = add_kernels(*job.registry, parts.formulas);
+  if (parts.shaders) job.registry = add_shaders(*job.registry, parts.shaders);
   job.preset = make_preset(preset, *job.registry, device, change);
   job.pipelines = warm_pipelines(*job.registry, *job.preset, device);
   job.renderEpoch = render_epoch(build, *job.registry, device);

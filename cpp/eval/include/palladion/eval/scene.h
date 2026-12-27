@@ -172,7 +172,8 @@ struct EvaluatedPath {
   };
   Loose loose;
   /// Where its curves were cut into shorter ones, how many each became (package.fbs PathVerbs.pieces); null where none
-  /// was. Only the path operations read it (path_ops.h), and what they make has none.
+  /// was. The path operations (path_ops.h) cut and warp by it, and a captured outline pairs by it (outline_capture.h).
+  /// What a dash makes has none.
   std::shared_ptr<const std::vector<std::uint32_t>> pieces = nullptr;
   /// Whether it has a line, not single points alone.
   bool joined() const {
@@ -186,8 +187,8 @@ class LooseCurves;  // loose_curves.h
 
 /// The diagnostic a frame is refused with where it reads a path that is not complete and not
 /// drawable, for `why` at `time` (Flicks): its code, and its message after "frame F, node N: "
-/// (loose_curves.h settle_incomplete). morph_bake, which refuses an endpoint of a morph, names the
-/// same two codes in words of its own (morph_bake.h).
+/// (loose_curves.h settle_incomplete). bake_outlines, which refuses an end of a captured outline,
+/// names the same two codes in words of its own (outline_capture.h).
 struct PathRefusal {
   const ir::DiagnosticCode& code;
   std::string text;
@@ -200,7 +201,7 @@ struct NodeGeometry {
     None,          // a group, container, camera or light
     PathResource,  // a PathData resource of the package: a Path2D's, a Glyph's outline, or a Text's or
                    // Equation's outlines; under a trim, where it is the whole range (path_ops.h draws_as_source)
-    Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve, an ExprPath, a morph or
+    Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve, an ExprPath, a LinearPath or
                    // a warp, or a path trimmed or dashed; a LatticeLines' constant read path (its drawn
                    // lines are the snapshot's, lattice_lines.h). A Screen curve that cannot show a fill and has
                    // no dash has its drawn points, after any trim, cut to a box about the view through its
@@ -208,6 +209,8 @@ struct NodeGeometry {
                    // the scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
+    Shape,         // a SampledMesh: `resource` is its ShapeMesh, and `along` where it stands along its samples; or a
+                   // SkinnedMesh: `resource` likewise, and `bent` what its rig makes of it
     Trail,         // a StepTrail (C3 V7, trail.h): a range of its polyline (`resource`, Baked.trails'), not
                    // its points: segments `first`..`last` (nothing when `last` is 0), then the head point's
                    // LineTo where `head` is set; drawn by its hash where whole, else materialised
@@ -222,6 +225,9 @@ struct NodeGeometry {
   bool head = false;
   std::array<double, 2> head_point{};
   Bounds window_bounds{};
+  double along = 0;  // Shape: in samples from the first; between two of them the share of the way is its fraction
+  /// Shape of a SkinnedMesh: what its skin's stages take, each joint's matrix (twelve numbers) and then the others. `along` is then 0.
+  std::shared_ptr<const std::vector<float>> bent;
 };
 
 /// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
@@ -236,6 +242,7 @@ struct EvaluatedPaint {
     Image,  // the image `image`, whose unit square `place` takes on
     Form,   // light on a form: `form`, over `color`
     Field,  // the light between the sets of `field`; `stops`, `interpolation`, `premultiplied` and `place` are its too
+    Shader,  // Shader node `source`, whose own space `place` takes on; `box` is the user's
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
@@ -285,7 +292,18 @@ struct EvaluatedPaint {
     bool on_base = false;
     std::array<double, 3> factor{1, 1, 1};
     double sheen = 0;
+    double shadowed = 0;
   };
+  /// What shades it: a form, its capsules alone, as its marks stand. `place` takes its space to that of the form it shades,
+  /// where a height is the square root of that map's area times as much and `rise` more; `alpha` is how much of it is there.
+  struct FormCaster {
+    std::shared_ptr<const std::vector<FormPiece>> pieces;
+    std::shared_ptr<const EvaluatedPath> marks;
+    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+    double rise = 0, alpha = 1;
+  };
+  /// How much of the way to a stroke's middle its light and its shadows are read at (package.fbs FormPaint).
+  static double share_of_way(double stroke_share, double torn) { return stroke_share + torn * (1 - stroke_share); }
   struct Form {
     std::shared_ptr<const std::vector<FormPiece>> pieces;
     std::shared_ptr<const EvaluatedPath> marks;
@@ -295,12 +313,14 @@ struct EvaluatedPaint {
     std::array<double, 6> strokes_place{1, 0, 0, 1, 0, 0};
     std::array<std::uint32_t, 2> strokes_size{};
     schema::Spread strokes_u = schema::Spread::Pad, strokes_v = schema::Spread::Pad;
-    double stroke_reach = 0, stroke_share = 0;
+    double stroke_reach = 0, stroke_share = 0, torn = 0;
     /// What the lights lie on, where it is no single colour that covers, with its alpha times `color`'s; null: `color`.
     std::shared_ptr<const EvaluatedPaint> base;
     bool base_at_rest = false;  // on the net that the paint has
     std::array<double, 3> shade{1, 1, 1};  // with a base: linear
     double shade_sheen = 0;
+    std::vector<FormCaster> casters;
+    double shadow_reach = 0, shadow_softness = 0, shadow_lift = 0, shadow_spread = 0;
   };
   /// An image whose light breaks up what it lies on, and how strongly, 0 to 1. `place` takes its unit square to the user's
   /// coordinates, or to its drawing at rest.
@@ -320,6 +340,7 @@ struct EvaluatedPaint {
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  std::array<double, 4> box{};                     // of a Shader: the least x and y and the greatest, a side over 0 each
   Grain grain;                                     // of a gradient
   // Of a Soft and an Image. `interpolation` is a Soft's too.
   std::uint32_t source = 0;
@@ -329,7 +350,7 @@ struct EvaluatedPaint {
   bool tinted = false, inverse = false, pixelated = false;
   ir::Hash image;
   std::uint32_t footage = 0xFFFFFFFFu;  // the Footage node whose picture at this instant `image` names (ir/footage.h); a frame shows that of its opening
-  std::array<std::uint32_t, 2> size{};  // the image's, in pixels
+  std::array<double, 2> size{};  // the image's, in pixels; of a view its frame's, in units
   Field field;
   /// Of one that lies on its user's drawing at rest: the net, in the package's resources, and x, y of each of its corners
   /// now, in the user's coordinates. `place` then goes to the drawing at rest; so do a Form's strokes and the places of its
@@ -401,12 +422,12 @@ struct EvaluatedNode {
   /// this box carried through `world` (world_bounds), and a read in a frame carries it
   /// through the frame's product.
   Bounds local_bounds;
-  /// Of a node that uses a gradient in its box (package.fbs PaintUnit::Box): that box, x and y of its lowest corner and
+  /// Of a node that uses a gradient in its box (package.fbs PaintUnit::Box), or a form that others shade: that box, x and y of its lowest corner and
   /// then of its highest; empty (lowest above highest) where it has no point. Zeros on any other node.
   std::array<double, 4> paint_box{};
   /// Of a node that uses a gradient; null on any other.
   std::shared_ptr<const NodePaints> paints;
-  /// Of a Copies or a Cloud whose rows come from samples: where each table of the package stands along its own (its SampleTime), as this node
+  /// Of a Copies, a Lines or a Cloud whose rows come from samples: where each table of the package stands along its own (its SampleTime), as this node
   /// sees it, in the order of RowTables::nodes, those that its rows aren't made from at 0; null on any other.
   std::shared_ptr<const std::vector<double>> along;
 
@@ -518,20 +539,19 @@ enum class InstantState { LeftLimit, StepsApplied };
 inline constexpr std::size_t kPlacedBytes = std::size_t(64) << 20;
 
 struct EvaluatorOptions {
-  /// For a build stage that runs before the spring, step-clip and morph bakes (the layout
+  /// For a build stage that runs before the spring and step-clip bakes (the layout
   /// stage), never for a package that is rendered. A Spring clip or a StepClip (C3 AD13)
   /// without its bake is then accepted at creation instead of refused (PACKAGE_INVALID),
-  /// and the rest of this comment says of a spring holds of a step clip; a Morph path source
-  /// without its bake is deferred as such a spring is, not drawn as the empty path it
-  /// is without the option. Each query whose result its value can reach (reads.h
+  /// and the rest of this comment says of a spring holds of a step clip. A captured outline without its bake is
+  /// made by the evaluator itself where it is drawn (outline_capture.h). Each query whose result its value can reach (reads.h
   /// NodeReach: the nodes queried, their ancestors and what their values read) refuses
   /// it as BAKE_INPUT_UNAVAILABLE, naming the chain of nodes from the query to the
-  /// spring's or morph's node: `snapshot` (its draws, camera, lights and cards),
+  /// spring's node: `snapshot` (its draws, camera, lights and cards),
   /// `bakes_available` (the nodes named, with their subtrees), `clip_memo`, and
   /// `evaluate_in` (every node, which reports each one). Nothing stands in for the
-  /// missing bake: a node that reaches such a spring or morph (its own node included)
+  /// missing bake: a node that reaches such a spring (its own node included)
   /// has every property component, its local and world transforms, its opacity and its
-  /// bounds NaN at every instant (such a morph's path a single NaN point), and so does
+  /// bounds NaN at every instant, and so does
   /// a box read of any subtree holding it, in `evaluate` (which reports nothing) and in
   /// `evaluate_in`; every other node evaluates exactly as without the option. A caller
   /// of `evaluate` asks `bakes_available` for the nodes it reads before it trusts their
@@ -542,8 +562,11 @@ struct EvaluatorOptions {
   /// writes as it goes, and its start and end are computed on first need, as a clip that
   /// reads is.
   bool step_stage = false;
+  /// For bake_outlines alone (outline_capture.h), with `defer_missing_bakes`: no node is masked, since an outline takes a
+  /// part of the scene at two instants alone. What it does take of a missing bake is NaN, and refuses it.
+  bool unmasked = false;
   /// For a build stage, whose bakes hold a curve's vertices or its box: a ParametricCurve is sampled in
-  /// chords alone (plot.h CurveForm::Lines), not in the cubics a frame draws. A morph pairs its ends'
+  /// chords alone (plot.h CurveForm::Lines), not in the cubics a frame draws. A captured outline pairs its ends'
   /// points by their number, so its picture between them, and the package's bytes, are the chords'.
   bool curves_in_lines = false;
   /// The bytes an evaluator keeps of its redraw slots' placed paths (C3's redraw floor; scene_impl.h
@@ -581,7 +604,7 @@ class SceneEvaluator {
   std::uint32_t entity(std::uint32_t node) const;
 
   /// The scene at `flicks`: S3, what a frame shows (the track-semantics paragraph above).
-  /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring or Morph
+  /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring or StepClip
   /// without its bake holds NaN throughout (EvaluatorOptions): check `bakes_available`.
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
@@ -612,10 +635,10 @@ class SceneEvaluator {
   EvaluatedScene evaluate_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
 
   /// Whether the state of each of `nodes` (in range) can be evaluated, its box over its
-  /// subtree included (a PointsBox or AnchorBox read of it): for each Spring or Morph
+  /// subtree included (a PointsBox or AnchorBox read of it): for each Spring or StepClip
   /// without a bake that one of them or a descendant reaches (only under
   /// EvaluatorOptions::defer_missing_bakes), adds BAKE_INPUT_UNAVAILABLE naming the
-  /// chain from one of those to the spring's or morph's node, and the spring or morph.
+  /// chain from one of those to that clip's node, and the clip.
   /// True when none does.
   bool bakes_available(std::span<const std::uint32_t> nodes, ir::Diagnostics& diagnostics) const;
 
@@ -632,7 +655,7 @@ class SceneEvaluator {
   /// released clip, nor of a step hidden by clips in force over it until a later one
   /// outranks it; and nothing for a track or clip out of range. Under
   /// EvaluatorOptions::defer_missing_bakes, nothing either, with BAKE_INPUT_UNAVAILABLE
-  /// naming the chain, for a memo of a node that reaches a Spring or Morph without its
+  /// naming the chain, for a memo of a node that reaches a Spring or StepClip without its
   /// bake (as bakes_available for that node).
   std::optional<ClipMemoValue> clip_memo(const Memo& memo, ir::Diagnostics& diagnostics) const;
 
@@ -663,6 +686,10 @@ class SceneEvaluator {
   /// Whether `node` is a group whose Opacity, with what reaches it from above, fades the picture of what it holds and not
   /// each draw of it (package.fbs Opacity).
   bool fades_as_one(std::uint32_t node) const;
+
+  /// Of a Copies (package.fbs), what decides at `scene`'s instant where its copies stand and what each has of its own: two
+  /// instants with one are alike in that. Zero for any other node.
+  ir::Hash copied_rows(std::uint32_t node, const EvaluatedScene& scene) const;
 
   /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
   /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes

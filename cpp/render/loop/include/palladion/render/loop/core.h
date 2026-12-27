@@ -706,7 +706,7 @@ struct Effect {
   Lane lane = Lane::Scheduler;
   JobId job = 0;
   AttemptId att = 0;
-  Req probe;  // Reclaim under Device pressure: the kept ticket to recheck before judgement
+  Req probe;  // Reclaim: the winner's kept ticket, to be checked again before a judgement (flag: under Device pressure)
   std::vector<Req> detach;  // obsolete Device product subscriptions (the marks may never move)
   Req req;
   std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
@@ -1019,6 +1019,7 @@ class Core {
     return m;
   }
   bool quiescent() const;  // every job finished or failed, nothing held
+  bool trusted(Key, std::uint64_t generation) const;  // whether that generation of a product is stored and good
   bool atRest() const;  // the same but for jobs still open: a stream of theirs has run dry
   // S4's waits, as a state property (the model judges it after every step): empty while they hold, else the clause
   // broken. (leadHolds has the first clause: only the winner waits while holding.) (ii) A parked non-winner holds only

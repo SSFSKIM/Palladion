@@ -7,6 +7,7 @@
 
 #include "around.h"
 #include "corpus.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/cutting.h"
 
@@ -80,6 +81,75 @@ TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
     ASSERT_TRUE(f) << messages(d);
     EXPECT_EQ(f->around != nullptr, filled);
   }
+}
+
+// What a light's own factors make of it: of a lamp the two stand beside its light, and its matte part is what an automatic fill
+// sends on; of a sky and a fill the matte part gets its light times the one, what is mirrored times the other, each less what
+// the room sends on of the first.
+TEST(SceneAround, ALightsPartsAreItsLightTimesEach) {
+  const auto described = [](const std::function<void(Room&)>& with) {
+    Room r;
+    with(r);
+    const auto o = r.open(2);
+    ir::Diagnostics x;
+    auto d = o ? Worker(o).describe(0, {}, x) : nullptr;
+    EXPECT_TRUE(d) << messages(x);
+    return d;
+  };
+  const auto times = [](double specular, double diffuse, bool filled) {
+    return [=](Room& r) {
+      const auto sun = r.light();
+      r.base(sun, P::Illuminance, constant({8}));
+      for (const auto n : {sun, r.sky}) r.base(n, P::LightSpecular, constant({specular})), r.base(n, P::LightDiffuse, constant({diffuse}));
+      r.base(r.sky, P::GroundColor, constant({.2, .5, .6}));
+      if (!filled) return;
+      auto& l = *r.pkg->composition->nodes[r.light(0, S::LightKind::Fill)]->kind.AsLight();
+      l.automatic = true, l.mean_color = std::make_unique<S::Vec3>(.5, .4, .3), l.area = 12, l.middle = std::make_unique<S::Vec3>(0, 0, 1), l.reach = 2;
+    };
+  };
+  for (const bool filled : {false, true}) {
+    const auto plain = described(times(1, 1, filled)), parted = described(times(.75, .5, filled)), dark = described(times(0, -1, filled));
+    ASSERT_TRUE(plain && parted && dark);
+    EXPECT_NE(plain->scene3->hash, parted->scene3->hash);
+    EXPECT_EQ(parted->scene3->lamps.at(0).value.at(0).specular, .75f);
+    EXPECT_EQ(parted->scene3->lamps.at(0).value.at(0).diffuse, .5f);
+    EXPECT_TRUE(dark->scene3->lamps.empty() && dark->scene3->sky.dark() && dark->scene3->fill.dark()) << "of which nothing glints and nothing is matte";
+    const SkyValue &all = plain->scene3->sky.at(0), &some = parted->scene3->sky.at(0);
+    const FillValue &sent = plain->scene3->fill.at(0), &less = parted->scene3->fill.at(0);
+    const std::array<Vec3, 3> whole{all.overhead, all.horizon, all.ground}, matte{some.overhead, some.horizon, some.ground};
+    EXPECT_EQ(all.apart, 1) << "told apart wherever it is stated, so that nothing jumps where it starts to move";
+    EXPECT_EQ(all.mirrored, whole);
+    EXPECT_EQ(sent.mirrored, sent.color);
+    for (std::size_t k = 0; k < 3; ++k) {
+      // Half of the matte light, so half of what things send on, of which both parts get as much.
+      EXPECT_FLOAT_EQ(less.color[k], sent.color[k] / 2);
+      EXPECT_EQ(less.mirrored[k], less.color[k]);
+      for (std::size_t side = 0; side < 3; ++side) {
+        EXPECT_FLOAT_EQ(matte[side][k], whole[side][k] / 2);
+        if (filled || whole[side][k] == 0) continue;  // else all of the fill is the sky's
+        const double open = double(whole[side][k]) + sent.color[k];
+        EXPECT_NEAR(some.mirrored[side][k], std::max(.75 * open - .5 * sent.color[k], 0.), 1e-4 * open);
+      }
+    }
+  }
+}
+
+// A surface's gloss is what no snapshot holds: under the self-check such a frame is compared with the description's oracle alone.
+TEST(SceneAround, AFrameWithAGlossOfItsOwnIsDescribedUnderTheSelfCheck) {
+  ASSERT_TRUE(ir::self_check()) << "ctest sets it";
+  for (const P id : {P::Specular, P::Coat, P::Sheen})
+    for (const bool moves : {false, true}) {
+      Room r;
+      const auto as = [&](double v) { return id == P::Sheen ? constant({v, v, v}) : constant({v}); };
+      if (moves) r.tween(r.floor, id, r.span(0, 2), as(1), as(.25));
+      else r.base(r.floor, id, as(.25));
+      const auto o = r.open(3);
+      ASSERT_TRUE(o);
+      for (std::int64_t f = 0; f < 3; ++f) {
+        ir::Diagnostics d;
+        EXPECT_TRUE(Worker(o).describe(f, {}, d)) << messages(d);
+      }
+    }
 }
 
 // Of a scene that rests, one key view, whatever else its frames show.

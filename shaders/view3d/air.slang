@@ -14,7 +14,7 @@
 struct AirHead {
     uint layers, covering;  // those that cover come first
     uint across, down;      // tiles in a row, and rows
-    float2 scale, first;    // a pixel's middle to -1..1 over the picture, y up
+    float2 scale, first;    // a pixel's middle to -1..1 over the picture, y up, as an unmoved lens would show it
     float2 depth;           // the raster's depth at a distance d along the view: x + y / d, or x + y * d
     float2 half_;           // the picture's half sides at distance 1
     uint perspective;
@@ -229,14 +229,14 @@ struct AirRun {
         return mid + (y < 0.5 ? 2.0 * t - 1.0 : 1.0 - 2.0 * t) * h / k;
     }
 };
-// False where the line of sight misses it. `end`: how far one looks.
-bool airRun(AirLayer l, AirRow r, float2 q, float far, float2 half_, out AirRun o) {
+// `way`: the line of sight, sideways for one along the view. False where it misses it. `end`: how far one looks.
+bool airRun(AirLayer l, AirRow r, float2 q, float far, float2 way, out AirRun o) {
     const float3 side = r.px * q.x + r.py * q.y, p = r.p + side, d = r.d + side * r.inv;
     o.kind = l.kind & AIR_KIND, o.gain = l.gain;
     o.h2 = 0.0, o.h = 0.0, o.w = 0.0, o.p = 1.0;
     if (o.kind == AIR_HAZE) {
         // Depth is measured along the view, mist along the line.
-        const float longer = r.inv != 0.0 ? sqrt(1.0 + dot(q * half_, q * half_)) : 1.0;
+        const float longer = r.inv != 0.0 ? sqrt(1.0 + dot(way, way)) : 1.0;
         o.mid = p.z - r.at * d.z, o.k = d.z;
         o.p = longer;
         if (l.a <= 0.0) return true;
@@ -433,7 +433,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
     AirLayer* layer = (AirLayer*)(air + 1);
     AirRow* row = (AirRow*)(layer + layers);
     uint* bits = airBits(air) + words * airTile(air, place);
-    const float2 q = place * air->scale + air->first, half_ = air->half_;
+    const float2 q = place * air->scale + air->first, way = q * air->half_;
     const uint coverWords = (covering + 31u) / 32u;
     float all = 0.0, sum = 0.0, lit = 0.0;  // of what covers: its optical depth, and its shares, of which `lit` are scene light's
     float mistOpen = 0.0, addsOpen = 0.0;   // the luminance of scene light, each times what shown mist before it lets through
@@ -465,7 +465,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                 grows.middle = 0.5 * (at.x + at.y), grows.wide = max(1.7320508 * (at.y - at.x), 1e-6);
             } else {
                 AirRun r;
-                if (!airRun(l, line, q, s, half_, r)) continue;
+                if (!airRun(l, line, q, s, way, r)) continue;
                 grows.run = r, grows.from = r.run(0.0);
                 amount = min(r.run(s) - grows.from, covers ? 80.0 : 1e30), grows.all = amount;
                 if (!(amount > 0.0)) continue;
@@ -485,7 +485,7 @@ AirSum airSum(AirHead* air, float2 place, float s) {
                         more = float2(airDepthOf(body.before(min(at.x, s)).a), airDepthOf(body.before(min(at.y, s)).a));
                     } else {
                         AirRun c;
-                        if (!airRun(layer[j], row[j], q, s, half_, c)) continue;
+                        if (!airRun(layer[j], row[j], q, s, way, c)) continue;
                         const float from = c.run(0.0);
                         more = clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
                     }

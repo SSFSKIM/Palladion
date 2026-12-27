@@ -35,7 +35,7 @@ struct Gather {
     Slab* fit;             // csFitted's
     uint* fits;            // where in `points` each of its points is
     ThroughEntry* entries; // VIEW_THROUGH
-    [MayBeNull] PlacedLight placed;  // where some of them state places: read for an ask that names one
+    [MayBeNull] PlacedLight placed;  // where some of them state places: a point that asks at one has a number of it
     [MayBeNull] uint* changes;       // ShareChanges, of a blurred frame, else 0
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;

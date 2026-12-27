@@ -234,9 +234,11 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
     if (!flat(n)) continue;
     const double fill = alpha_of(n, false), stroke = alpha_of(n, true);
     if (std::max(fill, stroke) < kReadable) continue;
-    if (e.into_text[i] && n[P::MorphProgress][0] < 1) continue;  // on its way: letters of nothing yet
-    if (e.text[i] >= 0) {
-      Text& t = texts[std::uint32_t(e.text[i])];
+    const Elements::Shape is = e.shape_of(i, s);
+    const std::int32_t text = e.text[is.node];
+    if (text >= 0 && is.changing) continue;  // on its way: letters of nothing yet
+    if (text >= 0) {
+      Text& t = texts[std::uint32_t(text)];
       const double half = half_stroke(n);
       for (Contour& c : ink.outline(s, i)) {
         t.box.add(c.box);
@@ -470,8 +472,8 @@ void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluato
 void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
   const S::Composition* c = package.package()->composition();
   if (!c || !c->nodes() || !c->nodes()->size() || !c->frame_size() || evaluator.duration() <= 0) return;
-  const Elements e(*c);
   const eval::FrameGrid& grid = evaluator.grid();
+  const Elements e(*package.package(), grid);
   const std::int64_t frames = evaluator.duration();
   Box frame;
   frame.add(-c->frame_size()->x() / 2, -c->frame_size()->y() / 2);
@@ -655,6 +657,12 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
     bool painted = false, drawn = false, reached = false, helper = false;
     std::pair<std::int64_t, std::uint32_t> cover{std::numeric_limits<std::int64_t>::max(), 0};
   };
+  // The drawing under a point of light is what stands for it in a scene without a camera, and is drawn in no other.
+  const bool deep = std::any_of(e.nodes.begin(), e.nodes.end(), [](const S::Node* n) { return n->kind_type() == S::NodeKind::Camera; });
+  auto stands_in = [&](const S::Node& n) {
+    const S::Density* of = deep && n.parent() >= 0 ? e.nodes[std::size_t(n.parent())]->kind_as_Density() : nullptr;
+    return of && of->kind() == S::DensityKind::Point;
+  };
   auto by_line = [&] {
     std::map<std::uint32_t, Line> lines;  // by the first node of each
     for (std::uint32_t i = 0; i < e.nodes.size(); ++i) {
@@ -662,7 +670,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
       const bool has_ink = n.kind_type() == S::NodeKind::Path2D || n.kind_type() == S::NodeKind::Glyph ||
                            n.kind_type() == S::NodeKind::Text || n.kind_type() == S::NodeKind::Equation ||
                            n.kind_type() == S::NodeKind::Surface;
-      if (!has_ink || seen.shown[line[i]]) continue;
+      if (!has_ink || seen.shown[line[i]] || stands_in(n)) continue;
       Line& l = lines[line[i]];
       if (!l.count) l.first = e.whole[i] >= 0 ? line[i] : i;
       l.count = e.whole[i] >= 0 ? 1 : l.count + 1;
