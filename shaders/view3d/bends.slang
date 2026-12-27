@@ -160,7 +160,7 @@ void csBends(uint3 group : SV_GroupID, uint3 t : SV_GroupThreadID, uint i : SV_G
     if (i < kAbout) gParts[i].store(0u), gLines[i].store(0u);
     if (i == 0u) gAny.store(0u);
     GroupMemoryBarrierWithGroupSync();
-    if (i < 9u && (g.unused != 0u || !even(corner, i))) gAny.or(4u);
+    if (i < 9u && !even(corner, i)) gAny.or(4u);
     GroupMemoryBarrierWithGroupSync();
     if (gAny.load() == 0u) return;
     GroupMemoryBarrierWithGroupSync();  // before what follows writes what this one read

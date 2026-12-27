@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -229,7 +228,6 @@ Bytes point_ps(const FrameData& d, U code, gpu::DeviceClass cls) {
   return Bytes(std::min<long double>(fs / 1000 + 1, 1e18L));
 }
 bool painted(const FrameData& d, U code) { return row_of(d, code).point() == S::ShaderPoint::PaintedSurface; }
-bool edge_mode(int bit) { static const int m = std::getenv("PLD_EDGES") ? std::atoi(std::getenv("PLD_EDGES")) : 0; return (m & bit) != 0; }  // TRIAL
 std::string too_dear(const FrameData& d, U code) {
   return "the shader \"" + d.shaders().package().shaders()[d.codes()[code]].name + "\" may take " + std::to_string(row_of(d, code).operations()) + " operations and " +
          std::to_string(row_of(d, code).texture_reads()) + " texel reads at one point, more than this machine's GPU is given time for; lower the limits of its loops";
@@ -473,7 +471,7 @@ constexpr Bytes asked_bytes(Bytes width, Bytes height, Bytes rest) { return (3 *
 // Points of one shader that are asked again, of any: along the edges in a material, at a guess at first. 0 where none is.
 Bytes again_points(const SizeContext& c, const FrameData& d) {
   const Node& node = *c.nodes.front();
-  if (!asks_again(node) || edge_mode(1)) return 0;
+  if (!asks_again(node)) return 0;
   bool any = false;
   for (U k = 0; k < d.codes().size(); ++k) any = any || !(row_of(d, k).reads() & kAskedOnce);
   const Bytes pixels = Bytes(c.width) * c.height;
@@ -1003,9 +1001,8 @@ struct Impl {
   gpu::DeviceClass cls;
   U asking = 0;  // Often's, as kLooksTwice and the rest say
 };
-U asking_of(const Impl& im) { static const bool trial = std::getenv("PLD_EDGES"); if (!trial) return im.asking; return (edge_mode(16) ? 0 : kLooksTwice) | (edge_mode(32) ? kLooksAll : 0) | (edge_mode(64) ? kFewPlaces : 0); }
 // Of one shader, of whose `told` that is: one look is enough for what draws no line of its own.
-U asking_of(const Impl& im, U told) { return asking_of(im) & (told & eval::kDrawsByPlace ? ~0u : ~(kLooksTwice | kLooksAll)); }
+U asking_of(const Impl& im, U told) { return im.asking & (told & eval::kDrawsByPlace ? ~0u : ~(kLooksTwice | kLooksAll)); }
 // The words of where the view's hits were moved to (moved_place.slang), or 0: what is seen through keeps its triangles' places, and
 // a view that moved none has a word alone.
 Bytes moved_of(gpu::PassEncoder& e, const RecordContext& c) {
@@ -1087,7 +1084,7 @@ void record(RecordContext& c, const Impl& im) {
   if (!e) return;
   const Bytes work = e->address(c.uses[0][0]);
   const auto reported = [&] { return e->address(c.uses.back().at(0)); };
-  if (((at == Bend || at == Repeat) && !l.again_slab_count) || (at == Repeat && edge_mode(4)) || (at == Bend && edge_mode(8))) return e->end();
+  if ((at == Bend || at == Repeat) && !l.again_slab_count) return e->end();
   const auto address_of = [&](SlotRef slot) {
     const auto at = std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot);
     if (at == c.tmpl.uses.end()) throw std::logic_error("undeclared input of the material's place table");
@@ -1243,7 +1240,7 @@ void record(RecordContext& c, const Impl& im) {
     const auto of_slot = [&](const SlotRef& slot) { return c.uses[std::size_t(std::ranges::find(c.tmpl.uses, slot, &UseTemplate::slot) - c.tmpl.uses.begin())][0]; };
     const auto seen = [&](U component) { return of_slot(SlotRef::input(Seen, 0, component)); };
     const BendPush push{e->address(of_slot(SlotRef::own(Addresses))) + (lit(node) ? lit_step::head_words(node) * sizeof(Bytes) : 0), work + l.points, reported() + l.view, work + l.looks, e->address(seen(view3d::SurfacesRest)),
-                        e->address(c.uses[2][view3d::MaterialsRest]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {c.width << 16, U(c.chunk.begin) | c.height << 16}, asking_of(im), U(edge_mode(128)),
+                        e->address(c.uses[2][view3d::MaterialsRest]), e->address(of_slot(SlotRef::own(Asked))), work + l.twice_at, e->address(c.uses[1][0]), work + l.again_runs, {c.width << 16, U(c.chunk.begin) | c.height << 16}, im.asking, 0,
                         e->handle(seen(view3d::SurfacesK)), e->handle(seen(view3d::SurfacesS)), e->handle(seen(view3d::SurfacesMore))};
     e->dispatch(c.pipelines[CsBends], &push, sizeof push, (c.width + 7) / 8, U(c.chunk.end - c.chunk.begin + 7) / 8);
   } else {
@@ -1312,7 +1309,6 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
   if (last[FurtherRoom]) judged(last[PlacesRoom] ? 5 : 4, last[FurtherNeeded] > last[FurtherRoom], last[FurtherNeeded]);
   if (last[AgainRoom]) {
     const U again = *std::max_element(lists + codes, told.end());
-    if (std::getenv("PLD_AGAIN")) std::fprintf(stderr, "[again] %u of %u\n", again, last[AgainRoom]);  // TRIAL
     judged(4 + (last[PlacesRoom] != 0) + (last[FurtherRoom] != 0), again > last[AgainRoom], again);
   }
   if (last[RestNeeded]) j.overflowed(2, last[RestNeeded]);  // what it did need where it had the room, nobody counts
