@@ -11,6 +11,7 @@ from palladion import rate as R
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.golden import Evaluated
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.plot.regions import at_script
 
 
 class Cast:
@@ -205,14 +206,13 @@ def of_values():
     yield P.Square(), P.Circle().shift((k, 0, 0))
 
 
-@pytest.mark.parametrize("case", range(4))
-def test_an_end_that_follows_a_value_leaves_the_object_unread(case) -> None:
+@pytest.mark.parametrize("case, at", enumerate((.5, 0, 0, .2)))  # the source goes on by its value, the target is taken as it begins
+def test_an_end_that_follows_a_value_is_read_as_it_is_drawn(case, at) -> None:
     a, b = [*of_values()][case]
     s = P.Scene(fps=10)
     s.add(a, b)
     s.play(P.Transform(a, b))
-    with pytest.raises(DiagnosticError, match="PLAY_READ_UNKNOWN.*follows a value"):
-        a.get_center()
+    np.testing.assert_allclose(at_script(a.get_center()), (at, 0, 0), atol=1e-9)
     s.to_wire()
 
 

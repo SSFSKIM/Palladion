@@ -237,6 +237,7 @@ class Shapes:
         self._acting: dict[int, list] = {}  # item id -> the sets of the ids of what it acts on (`_acts`)
         self._parts: dict[int, list[Pair]] = {}  # leaf id -> what a Transform draws beside it
         self._written: list[tuple] = []  # (the item, a way to write it again, its node, its property)
+        self._has_paint = True  # whether what `on_another` writes on has a paint of its own by then
         self._gone: dict[int, tuple] = {}  # id of a leaf that becomes nothing -> (its choice then, in time (the change, the leaf it stands by from there))
         self._staying: dict[int, dict] = {}  # id(shape) -> `id of an end -> the pair that stays there` (`_gone_with`)
         self._moved: list[tuple] = []  # (the item, the node, the property) of what moves or fades something after a change
@@ -920,6 +921,25 @@ class Shapes:
         elif self._parts and prop in _GOES_WITH:
             self._moved.append((self.compiler.current, node, prop))
 
+    def on_another(self, c: Change, node, prop: str) -> Change:
+        """`c` for the `prop` of `node`, drawn beside the node it was made for: where it goes by the paint of that, by its own, once
+        it has one."""
+        def its(e):
+            r = e.owner if e.op == X.Op.Read else None
+            if r is None or r.node is not c.node or r.channel != "property":
+                return None
+            return node.read(c.node.property_names()[r.property], r.component, captured=r.captured)
+
+        def by_its_own(fn):
+            return fn and (lambda *a: X.replace_leaves(tuple(map(X.lift, fn(*a))), its))
+
+        n = getattr(type(c.node), c.prop).components
+        goes_by = c.value(X.param(0), tuple(X.param(i + 1) for i in range(n)))
+        out = replace(c, node=node, prop=prop)
+        if not self._has_paint or not any(r.node is c.node for r in reads_in([x for x in goes_by if isinstance(x, Expr)])):
+            return out
+        return replace(out, value=by_its_own(c.value), finish=by_its_own(c.finish), tween=None, destination=None)
+
     def write(self) -> None:
         """What each change of shape writes, after every animation's clips."""
         c = self.compiler
@@ -1136,7 +1156,7 @@ class Shapes:
                         continue
                 elif node is not leaf:
                     on = dict(zip(map(id, gradients.nodes_of(leaf)), gradients.nodes_of(on), strict=True))[id(node)]
-                c.current = item
+                c.current, self._has_paint = item, self.began(pair.shape.item, item)
                 has = filled.get(id(pair), pair.target.handle is None or fills(pair.target.handle))
                 if view.get("_as_filled"):
                     if prop == "stroke_opacity" and has and (id(item), id(leaf)) not in fill:

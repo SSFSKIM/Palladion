@@ -536,3 +536,20 @@ def test_random_histories_that_go_by_values(seed, tmp_path, pld_ir):
         pytest.skip("a line of it is refused by name")
     for k in range(min(n, 3)):
         _asked(tmp_path, pld_ir, _valued(seed), k)
+
+
+@pytest.mark.parametrize("how", ["play", "line"])
+@pytest.mark.parametrize("edit, fills, widths", [(lambda x: x.fade(.5), (.15, .3, .45), (2, 4, 6)),
+                                                 (lambda x: x.scale(2, scale_stroke=True), (.3, .6, .9), (4, 8, 12))])
+def test_a_paint_that_goes_by_the_one_before_goes_by_each_ones_own(edit, fills, widths, how, release, tmp_path, pld_ir):
+    s, a = Film(), P.Square(.8, fill_opacity=.4)
+    s.scene.add(a)
+    s.to(a, P.VGroup(*(P.Square(.8, fill_opacity=.3 * k, stroke_width=2 * k).shift(1.5 * k * RIGHT) for k in (1, 2, 3))))
+    if how == "play":
+        s.play(edit(a.animate))
+    else:
+        edit(a)
+        s.rest()
+    s.scene.wait(.2)
+    looks = _looks(_run(s.scene, tmp_path, pld_ir), s.at + 1)
+    np.testing.assert_allclose([(x[3], x[8]) for x in looks], [*zip(fills, widths)], atol=2e-3)
