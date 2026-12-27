@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
+#include <mutex>
 
 #include "palladion/reference/overlay.h"
 #include "palladion/reference/scene_picture.h"
@@ -31,6 +33,65 @@ void bend(FlatFrame& f) {
   }
 }
 
+// Of a picture with views, how much each of the two may be off.
+constexpr double kOfViews = 0.4;
+bool has_views(const Picture& p) {
+  return std::any_of(p.draws.begin(), p.draws.end(), [](const Draw& d) { return d.paint.kind == Paint::Kind::View; });
+}
+
+// Which pixels lie wholly in a view, and for each pixel that asks the one whose colour it has: itself, or the nearest that does.
+class Inside {
+ public:
+  Inside(const View& view, int width, int height) : width_(width), height_(height), in_(std::size_t(width) * std::size_t(height)) {
+    const auto& m = view.laid;
+    const double det = m[0] * m[3] - m[1] * m[2], w = 0.5 * view.size[0] * (1 + 1e-9), h = 0.5 * view.size[1] * (1 + 1e-9);
+    const auto within = [&](double x, double y) {
+      const double dx = x - m[4], dy = y - m[5];
+      return std::fabs(m[3] * dx - m[2] * dy) <= w * std::fabs(det) && std::fabs(m[0] * dy - m[1] * dx) <= h * std::fabs(det);
+    };
+    std::vector<char> corners(std::size_t(width + 1) * 2);
+    for (int j = 0; j <= height; ++j) {
+      std::copy(corners.begin() + width + 1, corners.end(), corners.begin());
+      for (int i = 0; i <= width; ++i) corners[std::size_t(width + 1 + i)] = within(i, j);
+      for (int i = 0; j > 0 && i < width; ++i)
+        in_[at(i, j - 1)] = corners[std::size_t(i)] && corners[std::size_t(i + 1)] && corners[std::size_t(width + 1 + i)] && corners[std::size_t(width + 2 + i)];
+    }
+    for (int j = 0; j < height; ++j)
+      for (int i = 0; i < width; ++i)
+        if (in_[at(i, j)] && (i == 0 || j == 0 || i + 1 == width || j + 1 == height || !in_[at(i - 1, j)] || !in_[at(i + 1, j)] || !in_[at(i, j - 1)] || !in_[at(i, j + 1)])) rim_.push_back({i, j});
+    if (rim_.empty()) rim_.push_back({std::clamp(int(std::floor(m[4])), 0, width - 1), std::clamp(int(std::floor(m[5])), 0, height - 1)});
+  }
+  std::size_t of(int i, int j) const {
+    if (in_[at(i, j)]) return at(i, j);
+    std::size_t best = 0;
+    std::int64_t least = INT64_MAX;
+    for (const auto& [x, y] : rim_)
+      if (const std::int64_t d = std::int64_t(x - i) * (x - i) + std::int64_t(y - j) * (y - j); d < least) least = d, best = at(x, y);
+    return best;
+  }
+
+ private:
+  std::size_t at(int i, int j) const { return std::size_t(j) * std::size_t(width_) + std::size_t(i); }
+  int width_, height_;
+  std::vector<char> in_;
+  std::vector<std::pair<int, int>> rim_;
+};
+
+// The pixels that a region may reach: its box.
+void reached(const Region& r, int width, int height, std::vector<std::uint8_t>& out) {
+  double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
+  const auto take = [&](P2 p) { x0 = std::min(x0, p.x), y0 = std::min(y0, p.y), x1 = std::max(x1, p.x), y1 = std::max(y1, p.y); };
+  for (const Contour& c : r.contours) {
+    take(c.start);
+    for (const Segment& s : c.segments)
+      for (int k = 0; k < s.degree; ++k) take(s.p[std::size_t(k)]);
+  }
+  const double more = r.stroke ? r.half_width * std::max(1.5, r.join == Join::Miter ? r.miter_limit : 1) : 0;
+  const auto held = [](double v, int most) { return int(std::clamp(v, 0.0, double(most))); };
+  for (int j = held(std::floor(y0 - more), height); j < held(std::ceil(y1 + more), height); ++j)
+    for (int i = held(std::floor(x0 - more), width); i < held(std::ceil(x1 + more), width); ++i) out[std::size_t(j) * std::size_t(width) + std::size_t(i)] = 1;
+}
+
 // The pictures of a frame's instants, each that is another once, and how often it is there.
 struct Instants {
   std::vector<Picture> pictures;
@@ -53,9 +114,10 @@ struct Instants {
 };
 
 // The mean of its instants' pictures as light.
-FlatFrame mean_of(std::vector<Picture> each, int width, int height, double tolerance_codes, const std::uint8_t* only, int threads) {
+FlatFrame mean_of(std::vector<Picture> each, int width, int height, const Open& open, double tolerance_codes, const std::uint8_t* only, int threads) {
   const std::size_t all = each.size();
   auto [pictures, times, traced, farthest] = Instants(std::move(each));
+  if (std::any_of(pictures.begin(), pictures.end(), has_views)) show_views(pictures, open, kOfViews * tolerance_codes, only, threads), tolerance_codes *= 1 - kOfViews;
   const std::size_t pixels = std::size_t(width) * std::size_t(height);
   FlatFrame out;
   out.width = width;
@@ -102,10 +164,15 @@ FlatFrame mean_of(std::vector<Picture> each, int width, int height, double toler
 }
 
 // A picture for a finish, and at each instant what is fixed to the frame over it.
-BeforeFinish before_finish(std::vector<Picture> each, std::vector<Picture> over, int width, int height, const UnderFinish& finish, double tolerance_codes, const std::uint8_t* only, int threads) {
+BeforeFinish before_finish(std::vector<Picture> each, std::vector<Picture> over, int width, int height, const Open& open, const UnderFinish& finish, double tolerance_codes, const std::uint8_t* only, int threads) {
   const double e = finish.exposure;
   const std::size_t pixels = std::size_t(width) * std::size_t(height), all = each.size();
   auto [pictures, times, traced, farthest] = Instants(std::move(each));
+  if (std::any_of(pictures.begin(), pictures.end(), has_views) || std::any_of(over.begin(), over.end(), has_views)) {
+    const double most = kOfViews * tolerance_codes / std::max(1.0, std::pow(e, 1 / 2.4));
+    show_views(pictures, open, most, only, threads), show_views(over, open, kOfViews * tolerance_codes, only, threads);
+    tolerance_codes *= 1 - kOfViews;
+  }
   BeforeFinish out;
   out.width = width, out.height = height;
   out.instants = int(pictures.size());
@@ -158,17 +225,103 @@ BeforeFinish before_finish(std::vector<Picture> each, std::vector<Picture> over,
   return out;
 }
 
+Open since_opening(const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> instants) {
+  Open out;
+  const std::int64_t opens = evaluator.grid().frame_start(evaluator.grid().frame_at(instants.front()));
+  for (const std::int64_t t : instants) out.since.push_back(t - opens);
+  return out;
+}
+
 }  // namespace
+
+ViewsDrawn drawn_elsewhere;
+void views_drawn_by(ViewsDrawn draws) { drawn_elsewhere = std::move(draws); }
+
+void show_views(std::span<Picture> pictures, const Open& open, double tolerance_codes, const std::uint8_t* only, int threads) {
+  struct One {
+    std::shared_ptr<const View> view;
+    int width, height;
+    std::vector<std::uint8_t> asked;
+    std::shared_ptr<Seen> seen;
+  };
+  std::vector<One> all;  // each view once, for all that show it
+  const auto each = [&](auto&& take) {
+    for (Picture& p : pictures)
+      for (Draw& d : p.draws)
+        if (d.paint.kind == Paint::Kind::View && !d.paint.seen) {
+          auto one = std::find_if(all.begin(), all.end(), [&](const One& o) { return *o.view == *d.paint.view && o.width == p.width && o.height == p.height; });
+          if (one == all.end()) one = all.insert(all.end(), {d.paint.view, p.width, p.height, std::vector<std::uint8_t>(std::size_t(p.width) * std::size_t(p.height)), std::make_shared<Seen>()});
+          take(*one, p, d);
+        }
+  };
+  each([](One& one, const Picture& p, const Draw& d) { reached(p.regions[d.region], p.width, p.height, one.asked); });
+  // What was drawn last: a view that stands still in a frame of many instants, each asked for by itself.
+  struct Had {
+    One one;
+    Open open;
+    double tolerance;
+  };
+  static std::mutex mutex;
+  static std::deque<Had> had;
+  for (One& one : all) {
+    if (only != nullptr)
+      for (std::size_t p = 0; p < one.asked.size(); ++p) one.asked[p] = one.asked[p] != 0 && only[p] != 0;
+    {
+      std::scoped_lock lock(mutex);
+      const auto same = std::find_if(had.begin(), had.end(), [&](const Had& h) {
+        return *h.one.view == *one.view && h.one.width == one.width && h.one.height == one.height && h.open == open && h.tolerance <= tolerance_codes && h.one.asked == one.asked;
+      });
+      if (same != had.end()) {
+        one.seen = same->one.seen;
+        continue;
+      }
+    }
+    const std::size_t pixels = one.asked.size();
+    const Inside inside(*one.view, one.width, one.height);
+    std::vector<std::size_t> from(pixels);
+    std::vector<std::uint8_t> needed(pixels);
+    for (std::size_t p = 0; p < pixels; ++p)
+      if (one.asked[p] != 0) needed[from[p] = inside.of(int(p % std::size_t(one.width)), int(p / std::size_t(one.width)))] = 1;
+    ir::Diagnostics said;
+    const eval::SceneEvaluator* evaluator = one.view->scene->evaluator(said);
+    if (evaluator == nullptr) throw Refused("a view whose scene can't be evaluated");
+    const ir::Container& package = one.view->scene->container();
+    FlatFrame drawn;
+    if (drawn_elsewhere && drawn_elsewhere(*one.view, open, one.width, one.height, tolerance_codes, needed.data(), threads, drawn)) {
+    } else if (open.since.empty()) {
+      drawn = draw_flat(package, *evaluator, one.view->frame, open.shutter, one.width, one.height, tolerance_codes, needed.data(), threads, &one.view->laid);
+    } else {
+      std::vector<std::int64_t> instants;
+      for (const std::int64_t t : open.since) instants.push_back(evaluator->grid().frame_start(one.view->frame) + t);
+      drawn = draw_flat(package, *evaluator, instants, one.width, one.height, tolerance_codes, needed.data(), threads, &one.view->laid);
+    }
+    Seen& s = *one.seen;
+    s.width = one.width, s.height = one.height;
+    s.rgb.assign(pixels * 3, 0), s.error.assign(pixels, 0);
+    const std::vector<float>& shown = drawn.bent.empty() ? drawn.rgb : drawn.bent;
+    for (std::size_t p = 0; p < pixels; ++p)
+      if (one.asked[p] != 0)
+        for (std::size_t q = 0; q < 3; ++q) {
+          s.rgb[p * 3 + q] = std::clamp(double(shown[from[p] * 3 + q]), 0.0, 1.0);
+          s.error[p] = std::max(s.error[p], drawn.error[from[p] * 3 + q]);
+        }
+    std::scoped_lock lock(mutex);
+    had.push_front({one, open, tolerance_codes});
+    if (had.size() > 8) had.pop_back();
+  }
+  each([](const One& one, const Picture&, Draw& d) { d.paint.seen = one.seen; });
+}
 
 FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame,
                     const eval::Shutter& shutter, int width, int height, double tolerance_codes, const std::uint8_t* only,
-                    int threads) {
+                    int threads, const std::array<double, 6>* laid) {
   if (const std::string fault = shutter.fault(); !fault.empty()) throw Refused(fault);
-  Before b = before_the_camera(package, evaluator, frame, shutter, width, height);
-  if (!b.in_world) return mean_of(std::move(b.flat), width, height, tolerance_codes, only, threads);
+  Before b = before_the_camera(package, evaluator, frame, shutter, width, height, false, laid);
+  if (!b.in_world) return mean_of(std::move(b.flat), width, height, {.shutter = shutter, .since = {}}, tolerance_codes, only, threads);
   OverlayOptions options;
   options.tolerance_codes = tolerance_codes;
   options.threads = threads;
+  if (has_views(b.flat.front())) show_views(b.flat, {.shutter = shutter, .since = {}}, kOfViews * tolerance_codes, only, threads), options.tolerance_codes *= 1 - kOfViews;
   const std::size_t pixels = std::size_t(width) * std::size_t(height);
   FlatFrame out;
   out.width = width;
@@ -176,7 +329,7 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
   out.layers = int(b.world.layers.size());
   out.traced = int(b.flat.front().traced.size());
   out.traced_departure = b.flat.front().traced_times * height * 0x1p-16;
-  if (!b.flat.front().draws.empty()) options.tolerance_codes = 0.5 * tolerance_codes;  // two errors add up
+  if (!b.flat.front().draws.empty()) options.tolerance_codes *= 0.5;  // two errors add up
   const WorldImage behind = draw_layers(b.world, options, only);
   out.instants = behind.moments;
   // What is flat lies on their light once a pixel; a sum is held at the brighter of white and that light.
@@ -197,12 +350,12 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
 }
 
 FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> instants,
-                    int width, int height, double tolerance_codes, const std::uint8_t* only, int threads) {
+                    int width, int height, double tolerance_codes, const std::uint8_t* only, int threads, const std::array<double, 6>* laid) {
   if (instants.empty()) throw Refused("a frame of no instant");
   refuse_finish(package, evaluator.evaluate(evaluator.grid().frame_start(evaluator.grid().frame_at(instants.front()))));
   std::vector<Picture> each;
-  for (std::int64_t t : instants) each.push_back(picture_of(package, evaluator, evaluator.evaluate(t), width, height));
-  return mean_of(std::move(each), width, height, tolerance_codes, only, threads);
+  for (std::int64_t t : instants) each.push_back(picture_of(package, evaluator, evaluator.evaluate(t), width, height, laid));
+  return mean_of(std::move(each), width, height, since_opening(evaluator, instants), tolerance_codes, only, threads);
 }
 
 std::int64_t finish_time(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::int64_t frame, const eval::Shutter& shutter) {
@@ -217,8 +370,9 @@ BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneE
                                 const UnderFinish& finish, double tolerance_codes, const std::uint8_t* only, int threads) {
   if (const std::string fault = shutter.fault(); !fault.empty()) throw Refused(fault);
   Before b = before_the_camera(package, evaluator, frame, shutter, width, height, true);
-  if (!b.in_world) return before_finish(std::move(b.flat), std::move(b.fixed), width, height, finish, tolerance_codes, only, threads);
+  if (!b.in_world) return before_finish(std::move(b.flat), std::move(b.fixed), width, height, {.shutter = shutter, .since = {}}, finish, tolerance_codes, only, threads);
   // What lies on the layers by itself is a picture that nothing has to be drawn behind.
+  if (has_views(b.flat.front())) throw Refused("a view under a finish with layers in the world");
   OverlayOptions options;
   options.tolerance_codes = 0.5 * tolerance_codes / std::max(1.0, std::pow(finish.exposure, 1 / 2.4)), options.threads = threads;
   const std::size_t pixels = std::size_t(width) * std::size_t(height);
@@ -228,7 +382,7 @@ BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneE
   const Overlay flat(std::move(b.flat.front()), options);
   const OverlayImage on_it = flat.draw(Ground::Nothing, only);
   // Of nothing, for what is fixed to the frame.
-  BeforeFinish out = before_finish({}, std::move(b.fixed), width, height, {}, tolerance_codes, only, threads);
+  BeforeFinish out = before_finish({}, std::move(b.fixed), width, height, {.shutter = shutter, .since = {}}, {}, tolerance_codes, only, threads);
   out.instants = behind.moments, out.layers = int(b.world.layers.size()), out.half_tan = b.half_tan;
   out.traced = traced, out.traced_departure = farthest * height * 0x1p-16;
   for (std::size_t p = 0; p < pixels; ++p) {
@@ -266,7 +420,7 @@ BeforeFinish draw_before_finish(const ir::Container& package, const eval::SceneE
     Parted p = parted_picture(package, evaluator, evaluator.evaluate(t), width, height);
     under.push_back(std::move(p.under)), over.push_back(std::move(p.over));
   }
-  return before_finish(std::move(under), std::move(over), width, height, finish, tolerance_codes, only, threads);
+  return before_finish(std::move(under), std::move(over), width, height, since_opening(evaluator, instants), finish, tolerance_codes, only, threads);
 }
 
 }  // namespace palladion::reference
