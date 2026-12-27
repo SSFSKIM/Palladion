@@ -25,7 +25,8 @@
 //    (Piece::built); consecutive Build passes share one, and one that records nothing for the GPU takes none. Two values
 //    of an event put it in its place among the commits (Turn): the Metal 4 queue signals before it and waits after it,
 //    so nothing overlaps it and no barrier crosses it. A queued wait runs out after some seconds (src/brackets.h), so a
-//    submission with builds is not queued behind long ones (keepsBack); and since one that ran out would let work past a
+//    submission with builds is not queued behind long ones (keepsBack), and a long one of its own is committed part by
+//    part, each once what its builds follow has ended (feed); and since one that ran out would let work past a
 //    build without a word, each submission's GPU times are held to that order (brackets::Turns) and one that broke it fails.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
 //    MTL4ArgumentTable at every buffer index its entry point takes (ShaderEntry::pushMask: Slang gives an entry every
@@ -607,6 +608,7 @@ private:
         };
         std::map<Serial, Commits> pending;
         uint64_t commitsIn = 0;
+        std::atomic<uint64_t> ended{0};  // commits: how a long submission gets on (watch)
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
 
@@ -826,7 +828,7 @@ private:
         Turn turn;
     };
     struct Flight {
-        // A submission kept back (keepsBack): the completion thread commits these once all before it have ended.
+        // A submission kept back (keepsBack): the completion thread feeds these once all before it have ended.
         bool kept = false;       // under m; false again once they are committed
         std::vector<Commit> commits;
         bool lose = false;       // testing: its completion signal (armNext)
@@ -838,7 +840,8 @@ private:
         Inject inject = Inject::None;  // testing: the error its feedback is taken to carry (armNext)
         bool allocatorFirst = false;   // testing: its gives in the order before the allocator's rule (armNext)
     };
-    void commit(Serial, const std::vector<Commit>&, bool lose);
+    void commit(Serial, const std::vector<Commit>&, size_t first, size_t end, bool lose);  // of them; with the last, its signal
+    void feed(Serial, const std::vector<Commit>&, bool lose);
     bool keepsBack(const std::vector<Commit>&) const;  // under m
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
@@ -2719,7 +2722,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         }
     }
     if (!kept) {
-        commit(serial, commits, lose);
+        commit(serial, commits, 0, commits.size(), lose);
         if (throwAt == Throw::AfterCommit)
             throw std::runtime_error("the Metal submit threw after its commit (testing: ThrowSubmissionAfterCommit)");
         commits.clear();  // this submit's references to the command buffers, gone before the completion can give them back
@@ -2731,24 +2734,45 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
 
 // A queued wait runs out 4 s after it is queued on the Metal 4 queue, a command buffer of builds that waits 5 s after
 // its commit (the mini's M2 Pro, macOS 27.0), however long the work before them takes. So where a submission with
-// builds would wait near that, it is not queued behind the others: it is committed when they have ended, and so is
-// whatever comes after it meanwhile. By then the queue's idle moment is nothing beside its work.
+// builds would wait near that, behind the others or within itself (a frame of eight moments builds for each), it isn't
+// queued whole: the completion thread feeds it when those have ended, and so is whatever comes after it meanwhile. By
+// then the queue's idle moments are nothing beside its work. The times it goes by are those of the last like it, of as many
+// commits; and one of many builds, which may be the first after a film's cut to a longer shot, is fed long before it must be.
 bool MtlBackend::keepsBack(const std::vector<Commit>& commits) const {
-    if (flights.empty()) return false;
-    if (flights.back().kept) return true;
-    if (std::none_of(commits.begin(), commits.end(), [](const Commit& c) { return c.built != nil; })) return false;
-    double longest = 0;  // of the last eight submissions
+    if (!flights.empty() && flights.back().kept) return true;
+    const auto builds = std::count_if(commits.begin(), commits.end(), [](const Commit& c) { return c.built != nil; });
+    if (!builds) return false;
+    double longest = 0;  // of the last eight like it
     int seen = 0;
-    for (auto it = recentTimes.rbegin(); it != recentTimes.rend() && seen < 8; ++it, ++seen) {
+    for (auto it = recentTimes.rbegin(); it != recentTimes.rend() && seen < 8; ++it) {
+        if (it->second.size() < commits.size()) continue;
         double from = 0, to = 0;
         for (const auto& [start, end] : it->second)
             if (start > 0) from = from > 0 ? std::min(from, start) : start, to = std::max(to, end);
         longest = std::max(longest, to - from);
+        ++seen;
     }
-    return !seen || longest * double(flights.size() + 1) > 2.0;
+    return !seen || longest * double(flights.size() + 1) > (builds > 2 ? .25 : 2.0);
 }
 
-void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool lose) {
+// Up to each command buffer of builds, and then on from it once all that was committed has ended.
+void MtlBackend::feed(Serial serial, const std::vector<Commit>& commits, bool lose) {
+    size_t first = 0;
+    for (size_t i = 1; i < commits.size(); ++i) {
+        if (!commits[i].built) continue;
+        commit(serial, commits, first, i, lose);
+        first = i;
+        std::unique_lock<std::mutex> l(feedback->m);
+        // Its end without an answer is the watchdog's, as an event's is.
+        feedback->cv.wait(l, [&] {
+            const auto it = feedback->pending.find(serial);
+            return it == feedback->pending.end() || it->second.dropped || it->second.left <= commits.size() - i;
+        });
+    }
+    commit(serial, commits, first, commits.size(), lose);
+}
+
+void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, size_t first, size_t last, bool lose) {
     const bool timing = submissionTiming;
     const std::shared_ptr<Feedback> fb = feedback;
     // What a commit's end says, on Metal's thread: its error, if it has one, and its GPU start and end.
@@ -2784,10 +2808,10 @@ void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool 
             it->second.end = std::max(it->second.end, end);
         }
         if (it->second.left) --it->second.left;
-        ++fb->commitsIn;
+        ++fb->commitsIn, fb->ended.fetch_add(1, std::memory_order_relaxed);
         fb->cv.notify_all();
     };
-    for (size_t i = 0; i < commits.size(); ++i) {
+    for (size_t i = first; i < last; ++i) {
         if (id<MTLCommandBuffer> built = commits[i].built) {
             [built addCompletedHandler:^(id<MTLCommandBuffer> r) {
               @autoreleasepool {
@@ -2814,7 +2838,7 @@ void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool 
             [queue waitForEvent:tsEvent value:tsEventValue];
         }
     }
-    if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
+    if (!lose && last == commits.size()) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
 }
 
 void MtlBackend::drain(Serial serial) {
@@ -2880,7 +2904,7 @@ void MtlBackend::complete() {
                 std::lock_guard<std::mutex> l(feedback->m);
                 feedback->pending[serial].committedAt = now;
             }
-            commit(serial, f->commits, f->lose);
+            feed(serial, f->commits, f->lose);
             f->commits.clear();
             std::lock_guard<std::mutex> l(m);
             f->kept = false;  // what is submitted from here on follows it in the queue
@@ -3079,7 +3103,9 @@ void MtlBackend::watch() {
         }
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();
-        if (watch.observe(delivery, ended, now, line, sizeof line, "metal")) stallAbort("%s", line);
+        if (watch.observe(delivery, ended, now, line, sizeof line, "metal", kStallBound, processCpuNs(),
+                          feedback->ended.load(std::memory_order_relaxed)))
+            stallAbort("%s", line);
         if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) watchdogWrite(line, std::strlen(line));
     }
 }
