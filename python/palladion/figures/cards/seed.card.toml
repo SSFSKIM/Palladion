@@ -37,6 +37,7 @@ thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]
 "mouth" = ["head", 0, -0.1079, 1.339]
 "chin" = ["head", 0, -0.1059, 1.297]
 "forehead" = ["head", 0, -0.1166, 1.473]
+"nape" = ["head", 0, 0.075, 1.32]
 "left cheek" = ["head", 0.05588, -0.1059, 1.37]
 "right cheek" = ["head", -0.05588, -0.1059, 1.37]
 "chest" = ["chest", 0, -0.1059, 1.173]
@@ -45,7 +46,8 @@ thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]
 "right hip" = ["hips", -0.1591, 0.03385, 0.7956]
 "left foothold" = ["", 0.08961, 0.005362, 0.07585]
 "right foothold" = ["", -0.08961, 0.005362, 0.07585]
-"beside it" = ["chest", 0.60, 0.22, 0.66]         # where the big arm hangs
+"behind it" = ["chest", 0.25, 0.52, 0.86]         # where the big arm hangs, out of the way
+"beside it" = ["chest", 0.60, 0.22, 0.66]         # and where all of it shows
 
 [limbs]                                           # the arm on its back
 "big arm" = { bones = ["robo_shoulder.L", "robo_upper_arm.L", "robo_forearm.L", "robo_hand.L"], to = [1.4260, 0.3400, 1.4430], bends = "up", fingers = { thumb = ["robo_thumb.01.L", "robo_thumb.02.L", "robo_thumb.03.L"], index = ["robo_f_index.01.L", "robo_f_index.02.L", "robo_f_index.03.L"], middle = ["robo_f_middle.01.L", "robo_f_middle.02.L", "robo_f_middle.03.L"], ring = ["robo_f_ring.01.L", "robo_f_ring.02.L", "robo_f_ring.03.L"], pinky = ["robo_f_pinky.01.L", "robo_f_pinky.02.L", "robo_f_pinky.03.L"] } }
@@ -65,7 +67,7 @@ thumb = ["*ThumbMetacarpal", "*ThumbProximal", "*ThumbDistal"]
 "right hand" = { at = "right side", relaxed = 1.0 }
 "left foot" = { at = "left foothold" }
 "right foot" = { at = "right foothold" }
-"big arm" = { at = "beside it" }
+"big arm" = { at = "behind it", bends = { back = 1.0, up = 0.7 }, fingers = "down" }
 
 [face]
 eyeBlink = ["key:blink_* 1"]

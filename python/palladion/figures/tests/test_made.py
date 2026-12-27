@@ -49,6 +49,20 @@ def test_its_parts_go_with_its_bones_as_in_its_plain_form(pld_ir, tmp_path):  # 
     assert np.allclose(at, (.6, 1.4, 1.0), atol=1e-3)  # round the turn of the post it is on, which is a word's
 
 
+def test_what_hangs_lies_as_it_was_made_where_a_card_has_the_body_reach_too_far():
+    """A ball that it is to stay out of may be drawn around it: that keeps it from going in further, and doesn't lift it off where it is."""
+    spots = [(0, 0, 1.0), (0, .05, .8), (0, .08, .6)]
+    ways = {}
+    for r in (.01, .30):
+        f = P.Figure.made("post", {"post": (0, 0, 0), "a": ("post", spots[0]), "b": ("a", spots[1])}, parts={"post": P.Box(.05, .05, 1).shift((0, 0, .5))}, own={"nods": ["post turn.x 1"]},
+                          hangs={"tail": {"bones": ["a", "b"], "to": spots[2], "gives": [.5, .5], "falls": 0, "before": [["post", 0, 0, .7, r]]}})
+        for nods in (0.0, .5):
+            S = f.act({0: {"nods": nods}}, alive=0).state([1.0])
+            ways[r, nods] = np.stack([S.matrix(b)[0, :3, :3] for b in ("a", "b")])
+    assert np.abs(ways[.30, 0.0] - ways[.01, 0.0]).max() < .06
+    assert np.abs(ways[.01, .5] - ways[.01, 0.0]).max() > .1
+
+
 def test_a_script_says_a_lamp_as_a_modellers_file_does(tmp_path):
     spec = importlib.util.spec_from_file_location("lamp", Path(__file__).parents[4] / "tools/figures/lamp.py")
     lamp = importlib.util.module_from_spec(spec)

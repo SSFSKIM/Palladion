@@ -76,6 +76,8 @@ _PLAIN = frozenset((float, int, str, bool, type(None), Expr))  # what a copy sha
 def _unowned(node: Node) -> None:
     """A copy's owner, if any, registers itself, and no hand has it that has the original."""
     node.__dict__.pop("_palladion_owner", None)
+    if not SHADOW[0]:
+        node.__dict__.pop("_worn", None)
     if not SHADOW[0] and (of := node.__dict__.pop("_lent", None)) is not None:
         of.lets(node)
 
@@ -415,6 +417,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
         if item and isinstance(orig, Typeset):
             new_item._leave_container(orig)
         _bake(orig, memo, edits, held)
+        new_item.node.__dict__.pop("_worn", None)
         if o is not None and (is_expr(wider := line_scale(o)) or wider != 1):
             widen(new_item, wider, [L for L, _ in edits])
         if item:  # a container the copy joins places it anew

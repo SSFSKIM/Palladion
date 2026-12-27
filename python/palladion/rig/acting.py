@@ -269,7 +269,7 @@ class Act(Animation):
 
     def _by_hands(self) -> bool:
         """Whether it goes by who has what: its hands take or let go of something, or had it before."""
-        return self._rig._bare(self._poses) is not self._poses or any(c[0] == "holds" for c in self._rig._all_said())
+        return self._rig._bare(self._poses) is not self._poses or any(c[0] == "holds" for c in self._rig._all_said()) or self._rig._by_where(self._poses)
 
     def _in_play(self, play: int, later: float, about) -> None:
         """The script has come to the play in which the act is, `later` seconds after its begin at the least, before any act of it starts there. `about`: how
@@ -456,7 +456,8 @@ class Act(Animation):
                     v = v + off * (1 - u * u * (3 - 2 * u))
                 return v, 0.0
 
-            on, there = self._goes_on(at, w), (float(w(lands)) + left, 0.0)
+            on = self._goes_on(at, w)
+            there = float(w(max(lands, _rests(w)) if on is not None and on.until > 1 else lands)) + left, 0.0
             out.append(Change(rig._value(c).node, "value", lambda p, cur, at=at: at(self._second(self.alpha(p)), cur), goes_on=on, takes=not new,
                               finish=on and (lambda _, there=there: there), destination=there))
         return out
@@ -465,10 +466,11 @@ class Act(Animation):
         """A way at its own pace, through the act's end and after it until it rests."""
         if self.rate_func is not linear:
             return None
-        long, rests = self.seconds, float(w.times[-1])
+        long, rests = self.seconds, _rests(w)
         late = np.linspace(long, rests, max(math.ceil((rests - long) * RATE), 1) + 1) if rests > long + 1e-6 else ()
         until = rests / long if len(late) and np.abs(w(late) - w(rests)).max() > 1e-9 else 1.0
-        return GoesOn(lambda p, cur: at(X.minimum(p * long, self._whole) if isinstance(p, X.Expr) else min(p * long, self._whole), cur), until)
+        whole = max(self._whole, rests)
+        return GoesOn(lambda p, cur: at(X.minimum(p * long, whole) if isinstance(p, X.Expr) else min(p * long, whole), cur), until)
 
     def _stands_at_once(self) -> list:
         """The values that a pose at 0 has stand where they are thought to be already, `(node, property, value)`: said, though nothing of the act moves them."""
@@ -490,6 +492,11 @@ class Act(Animation):
             return v if rest is None else X.sampled(self._table, t, i) + v
 
         return said
+
+
+def _rests(way) -> float:
+    """The second by which a way has come to rest: its last moment, or one after that at which it does by itself, which the act isn't said to take."""
+    return float(getattr(way, "rests", way.times[-1]))
 
 
 def _figure(of):

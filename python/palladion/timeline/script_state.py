@@ -969,7 +969,9 @@ class ScriptState:
                 take([h], self._play)
             if self._marked(h, whole=True, operand=True):
                 return None
-            v = self.state(h).node.base("value")
+            # An implicit handle can be new even when a figure has already moved
+            # this tracker through its own handle. Both read the same node shadow.
+            v = self.memo.get(id(node), node).base("value")
             v = v[target.component] if isinstance(v, tuple) else v  # one number of a field's or a table's moment, or an effect's reach
             if isinstance(v, X.Expr):
                 v = fold(X.replace_leaves((v,), resolve)[0])
@@ -2861,7 +2863,7 @@ class ScriptState:
         stand, an edit of them is under way (a number's `set_value` reads its own style while
         its old parts give way to new ones), and `h` reads itself: an edit of a handle a play
         took is refused before it starts, so such a handle's state is its base."""
-        if not self.plays or self._scene() is None:
+        if not self.plays or self._scene() is None or hasattr(h, "_ANSWERS_ITSELF"):
             return None
         if name == "_plot_data":
             if id(h) in self.replaced:
