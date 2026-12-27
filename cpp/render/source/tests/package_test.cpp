@@ -1031,9 +1031,9 @@ static void only_a_worlds_own_scene_reads_kept_pictures(gpu::DeviceClass c) {
     return std::array{all->size(), of(graph::kWorld2d), of(graph::kWorld2dPlanes) + of(graph::kPlanes2d) + of(graph::kLens2dPlane)};
   };
   const auto upright = held(more), both = held(add_planes(*more));
-  EXPECT_EQ(upright[1], 9u);
+  EXPECT_EQ(upright[1], 13u);
   EXPECT_EQ(upright[2], 0u);
-  EXPECT_EQ(both[1], 9u);
+  EXPECT_EQ(both[1], 13u);
   EXPECT_EQ(both[0], upright[0] + both[2]);
 
   // Where they are not, such a frame is refused by name, and the others of its scene are drawn.
