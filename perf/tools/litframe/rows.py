@@ -18,7 +18,7 @@ def group(name):
         return LIGHT[1]
     if kind == "engine.key_light":
         return LIGHT[2]
-    if kind in ("engine.mirror_rays", "engine.sky_mirror") or p.startswith("mirror."):
+    if kind in ("engine.mirror_rays", "engine.mirror_record", "engine.sky_mirror") or p.startswith("mirror."):
         return LIGHT[3]
     if kind == "engine.scene_rays":
         return "Ray scene"
@@ -58,17 +58,52 @@ def group(name):
 
 
 def rows(path, mhz=0, detail=False):
-    data = [json.loads(line) for line in path.read_text().splitlines()]
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    data = [r for r in lines if not r.get("replay")]
+    replay = [r for r in lines if r.get("replay")]
+    if replay:
+        assert [r["f"] for r in data] == [r["f"] for r in replay], path
     assert data and len({r["f"] for r in data}) == len(data), path
     all_passes = Counter()
+    extras = Counter()
     result = Counter()
     for r in data:
         rate = r["mhz"] / mhz if mhz else 1.
         assert rate > 0, path
-        for name, us in r["p"].items():
+        # Node numbers are graph order: first visible view before second and hidden.
+        # Grafted nodes have an offset, and can come before this frame's resolve.
+        heads = {}
+        for name in r["p"]:
+            if "@" in name:
+                continue
+            kind, _, code = name.partition("#")
+            if kind.startswith(("engine.surfaces.wide", "engine.materials.wide", "engine.lit3d")):
+                number = int(code.partition(".")[0])
+                heads[kind] = min(number, heads.get(kind, number))
+        for label, us in r["p"].items():
             ms = us * rate / (1000 * len(data))
-            result[group(name)] += ms
-            all_passes[name] += ms
+            name, _, offset = label.partition("@")
+            kind, _, code = name.partition("#")
+            category = group(name)
+            result[category] += ms
+            all_passes[label] += ms
+            if offset and category not in LIGHT:
+                extras["Neighbour, not light"] += ms
+                if kind.startswith(("engine.surfaces", "engine.materials")):
+                    extras["Neighbour views"] += ms
+                    extras["Neighbour " + ("surfaces" if "surfaces" in kind else "materials")] += ms
+                    extras["Views at " + offset] += ms
+            if not offset and kind in heads and int(code.partition(".")[0]) == heads[kind]:
+                extras["First"] += ms
+                extras["First " + ("surfaces" if "surfaces" in kind else "shade" if "lit3d" in kind else "materials")] += ms
+                if category == "Raster":
+                    extras["First raster"] += ms
+        for key, (w, h, additional, asking) in r.get("mirrors", {}).items():
+            if key.startswith("engine.mirror_record#"):
+                extras["Mirror record extra"] += additional / len(data)
+                grid = max(1, min(4, (min(w, h) + 270) // 540))
+                places = ((w + grid - 1)//grid)*((h + grid - 1)//grid)
+                extras["Mirror record requests %"] += 100*asking / (len(data)*places)
     result["Total"] = sum(result.values())
     result["Light"] = sum(result[g] for g in LIGHT)
     result["Rest"] = result["Total"] - result["Light"]
@@ -78,6 +113,16 @@ def rows(path, mhz=0, detail=False):
     result["W"] = mean(r["mw"] for r in data) / 1000
     result["Retries"] = sum(r["again"] for r in data)
     result["GPU raw"] = mean(r["gpu"] for r in data) / 1000
+    result.update(extras)
+    result["Without neighbours"] = result["Rest"] - result["Neighbour, not light"]
+    if replay:
+        result["Whole raw"] = mean(r["gpu"] for r in replay) / 1000
+        result["Whole MHz"] = mean(r["mhz"] for r in replay)
+        result["Whole retries"] = sum(r["again"] for r in replay)
+        result["Whole"] = mean(r["gpu"] * (r["mhz"]/mhz if mhz else 1) for r in replay) / 1000
+        result["Stamped"] = mean(r["gpu"] * (r["mhz"]/mhz if mhz else 1) for r in data) / 1000
+        result["Stamp delta"] = result["Stamped"] - result["Whole"]
+        result["Unattributed"] = result["Stamped"] - result["Total"]
     if detail:
         result.update(all_passes)
     return result
@@ -87,7 +132,10 @@ def table(d, digits):
     print("| ms | " + " | ".join(d) + " | mean |")
     print("|---|" + "---:|"*(1+len(d)))
     keys = set().union(*d.values())
-    fixed = ["Frames", "Retries", "MHz", "W", "GPU raw", "Total", "Light", "Rest", "Chain"]
+    fixed = ["Frames", "Retries", "MHz", "W", "GPU raw", "Whole raw", "Whole retries", "Whole MHz",
+             "Stamped", "Whole", "Stamp delta", "Unattributed", "Total", "Light", "Rest", "Without neighbours",
+             "Neighbour views", "First", "Chain"]
+    fixed = [key for key in fixed if key in keys]
     for key in fixed + sorted(keys.difference(fixed), key=lambda k: -sum(r[k] for r in d.values())):
         x = [r[key] for r in d.values()]
         print("| " + key + " | " + " | ".join(f"{v:.{digits}f}" for v in x + [mean(x)]) + " |")

@@ -21,6 +21,7 @@
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "world.h"
+#include "../../source/tests/loop_rate.h"
 
 namespace palladion::render::sky::test {
 namespace {
@@ -55,7 +56,7 @@ struct Card {
 
 TEST(Package, Film) {
   gpu::DeviceOptions options = gpu::testkit::options();
-  options.rays = true, options.validation = false;
+  options.rays = true, options.validation = false, options.submissionTiming = true, options.timestampsPerList = 4096;
   PLD_GPU_OPEN(dev, options);
   ASSERT_TRUE(dev->facts().rays.enabled) << gpu::rayRefusal(dev->facts());
   ir::Diagnostics diagnostics;
@@ -67,6 +68,7 @@ TEST(Package, Film) {
   const U steps = U(std::stoul(text("PLD_STEPS", "8")));
   const std::string size = text("PLD_SIZE", "1920x1080");
   const bool whole = std::getenv("PLD_WHOLE") != nullptr;
+  const bool dual = std::getenv("PLD_DUAL") != nullptr;
   const std::string pictures = text("PLD_PICTURES", "");
 
   std::vector<std::int64_t> frames;  // then whether each counts
@@ -82,11 +84,13 @@ TEST(Package, Film) {
   else for (std::int64_t run = first; run + 12 <= last + 1; run += every) for (std::int64_t k = 0; k < 12; ++k) take(run + k, k > 3);
   const double warm = std::stod(text("PLD_WARM", "0"));
   const std::size_t range = std::min<std::size_t>(frames.size(), 400);
-  constexpr std::size_t kMostWarm = 20'000;
+  ASSERT_GT(range, 0u);
+  constexpr std::size_t kMostWarm = 1600;
   std::vector<std::int64_t> all;
   if (warm > 0) while (all.size() < kMostWarm) all.insert(all.end(), frames.begin(), frames.begin() + std::ptrdiff_t(range));
   const std::size_t warming = all.size();
   all.insert(all.end(), frames.begin(), frames.end());
+  if (dual) all.insert(all.end(), frames.begin(), frames.end());
 
   const source::Brought brought = source::brought_by(scene);
   source::Parts parts;
@@ -109,6 +113,34 @@ TEST(Package, Film) {
   job.pipelines = graph::Pipelines::begin(*registry, *dev, nullptr, &why, 4, job.preset.get(), [] { return false; });
   ASSERT_TRUE(job.pipelines) << why;
   std::fprintf(stderr, "pipelines %.1f s\n", std::chrono::duration<double>(Clock::now() - made_at).count());
+  if (std::getenv("PLD_LOOP")) {
+    // Production scheduler and resident store. As pld-frame-stages rate,
+    // hand each encoder surface straight back; no interior timestamps.
+    using namespace std::chrono_literals;
+    const U w = U(std::stoul(size)), h = U(std::stoul(size.substr(size.find('x') + 1)));
+    loop::Engine engine(*dev, {});
+    const Card meter;
+    auto workers = std::make_shared<source::SceneWorkers>(scene, brought);
+    for (U id : {1u, 2u}) {
+      auto run = job;
+      run.spec.id = id, run.spec.window = 4;
+      run.spec.streams.push_back({U(frames.size()), 0});
+      run.renderEpoch = ir::blake3(std::span(job.renderEpoch.bytes).subspan(0, id));
+      run.source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
+          graph::TodayRoots{{graph::OutputKind::Surface}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
+      source::rate::Capture capture(U(frames.size()), w, h, true, 1);
+      run.sinks.push_back(std::make_shared<source::rate::DeviceSink>(*dev, media::VideoFormat{w, h, {60, 1}}, 8, capture));
+      capture.start();
+      const auto start = Clock::now();
+      engine.add(std::move(run));
+      ASSERT_TRUE(engine.wait(id, 600s) && engine.settle(30s));
+      const double wall = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+      capture.stop();
+      ASSERT_EQ(engine.failure(id), loop::Failure::None) << engine.failureText(id);
+      out << "{\"round\":" << id << ",\"frames\":" << frames.size() << ",\"ms\":" << wall / frames.size() << ",\"mhz\":" << meter.mhz() << "}\n";
+    }
+    return;
+  }
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene, brought), all, job.registry, job.preset, store,
                                graph::TodayRoots{{pictures.empty() ? graph::OutputKind::Nv12 : graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
@@ -148,7 +180,8 @@ TEST(Package, Film) {
       const auto it = f->others.find(node);
       return it == f->others.end() ? nullptr : it->second->context();
     };
-    ctx.time_each_pass = !whole;
+    const bool replay = k >= warming + frames.size();
+    ctx.time_each_pass = !whole && !replay;
     for (; known < resolver.asked().size(); ++known) last_asked[resolver.asked()[known]] = k;
     std::erase_if(last_asked, [&](const auto& of) { return of.second + 2 < k && (resolver.forget(of.first), true); });
     for (U tries = 0;; ++tries) {
@@ -167,10 +200,11 @@ TEST(Package, Film) {
       bool again = false;
       A gpu = 0;
       const auto before = Clock::now();
-      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, nullptr, nullptr, &gpu));
+      std::map<std::string, std::vector<U>> mirrors;
+      ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times, nullptr, ctx.time_each_pass ? &mirrors : nullptr, &gpu));
       if (again) continue;
       if (warm_up && k == 0) begun = Clock::now();
-      if (warm_up || !counted[k - warming]) break;
+      if (warm_up || !counted[(k - warming) % frames.size()]) break;
       if (!pictures.empty()) {
         std::ofstream pic(pictures + "/" + std::to_string(all[k]) + ".rgba", std::ios::binary);
         ASSERT_TRUE(pic.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())));
@@ -180,6 +214,9 @@ TEST(Package, Film) {
       std::map<std::string, double> of;
       for (const auto& [name, ns] : times) of[name] += double(ns) / 1e3;
       for (bool one = true; const auto& [name, us] : of) out << (std::exchange(one, false) ? "\"" : ",\"") << name << "\":" << std::round(us * 10) / 10;
+      out << "},\"replay\":" << int(replay) << ",\"mirrors\":{";
+      for (bool one = true; const auto& [name, v] : mirrors)
+        out << (std::exchange(one, false) ? "\"" : ",\"") << name << "\":[" << v[0] << "," << v[1] << "," << v[2] << "," << v[3] << "]";
       out << "}}\n";
       ++at;
       break;
