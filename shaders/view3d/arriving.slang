@@ -146,13 +146,16 @@ bool continues(Surfaces v, SeenPlane m, int2 q, float off, out uint index) {
 
 // Rings of neighbours, the other half of each across the middle. No two are the same place of the rays' pattern, which
 // repeats every eight pixels.
-static const uint kRings = 4u;
+static const uint kRings = 4u, kWideRings = 6u;  // the second for what tiles of eight pixels say, each by itself
 // In words, x and y a byte each, since a kernel would keep a table in its slowest memory:
 //   (1, 0), (0, 1), (1, 1), (1, -1)
 //   (3, 1), (1, 3), (-1, 3), (-3, 1)
 //   (6, 3), (2, 7), (-3, 6), (-7, 2)
 //   (13, 3), (7, 11), (-3, 13), (-11, 7)
+//   (21, 5), (10, 19), (-5, 21), (-19, 10)
+//   (30, 11), (9, 31), (-11, 30), (-31, 9)
 uint2 ringOf(uint r) {
+    if (r >= kRings) return r == kRings ? uint2(0x130a0515u, 0x0aed15fbu) : uint2(0x1f090b1eu, 0x09e11ef5u);
     return r < 2u ? (r == 0u ? uint2(0x01000001u, 0xff010101u) : uint2(0x03010103u, 0x01fd03ffu)) : r == 2u ? uint2(0x07020306u, 0x02f906fdu) : uint2(0x0b07030du, 0x07f50dfdu);
 }
 int2 ringAt(uint2 ring, uint k) {
@@ -202,7 +205,7 @@ Near nearOf(Lit* lit) {
 }
 ManyAbout manyAbout(Lit* lit, int2 p, int2 last) {
     ManyAbout o = { ~0u, 0u };
-    for (uint k = 0u; k < 8u; ++k) aboutTile(o, tileAt(lit->many, clamp(p + ringAt(ringOf(1u), k), 0, last)));  // in these lie the nearer ring's, too
+    for (uint k = 0u; k < 9u; ++k) aboutTile(o, tileAt(lit->many, clamp(p + 8 * (int2(k % 3u, k / 3u) - 1), 0, last)));
     return o;
 }
 // Which of a ring's eight are on the same surface, a bit each; and which of their pixel's surfaces that is. All eight are read at
@@ -234,8 +237,9 @@ uint ringOn(Surfaces v, Near n, int2 p, uint2 ring, out uint index[8]) {
 
 uint ringOnce(Surfaces v, inout Near n, int2 p, uint r, out uint index[8]) {
     [ForceUnroll] for (uint k = 0u; k < 8u; ++k) index[k] = kFirstSurface;
-    if ((n.asked >> r & ~(n.whose >> r) & 1u) != 0u) return n.on >> (8u * r) & 255u;
+    if (r < kRings && (n.asked >> r & ~(n.whose >> r) & 1u) != 0u) return n.on >> (8u * r) & 255u;
     const uint on = ringOn(v, n, p, ringOf(r), index);
+    if (r >= kRings) return on;
     [ForceUnroll] for (uint k = 0u; k < 8u; ++k) n.whose |= index[k] != kFirstSurface ? 1u << r : 0u;
     n.asked |= 1u << r, n.on = n.on & ~(255u << (8u * r)) | on << (8u * r);
     return on;
@@ -264,10 +268,12 @@ struct Fit {
 // ring: each counts by how near it comes to the plane through those before it, so where the light goes over slowly many tell of it.
 // Where it turns from a pixel to the next it lies in no plane, which would take a fifth from the lit side of a sharp edge and draw a
 // line of another colour along it: there the pixel's own counts most, with a little of the nearest so that few rays do not fray the
-// edge, and what is on either side of it says how it changes. `grain`: how far apart two of the same light may be.
+// edge, and what is on either side of it says how it changes. `grain`: how far apart two of the same light may be (grainAt).
 //
 // `here`: what is kept for the surface itself. Without `Longer`: that alone, and whether it has to be fitted, in `fits`.
-Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near, K kept, float here, uint rings, float grain, inout bool fits) {
+// `grain` where so much arrives: a part of that, and no less than the first nor more than the second.
+float grainAt(float2 grain, float much) { return clamp(0.15 * much, grain.x, grain.y); }
+Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout Near near, K kept, float here, uint rings, float2 grain, inout bool fits) {
     if (kept.alike(p, near.last, here)) return Amount(here);  // all or nothing, as nearly everywhere, whatever surface it is
     fits = true;
     if (!Longer) return Amount(here);
@@ -281,7 +287,7 @@ Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout N
     bool even = true;  // of its own surface: beside an outline the first sixteen are of others, too
     for (uint r = 0u; r < rings; ++r) {
         const uint2 ring = ringOf(r);
-        const float held = 1.0 / (grain + 0.5 * so.change);
+        const float held = 1.0 / (grainAt(grain, so.value) + 0.5 * so.change);
         uint index[8];
         uint on = ringOnce(seen, near, p, r, index);
         float share[8];
@@ -303,7 +309,7 @@ Amount fitted<K : IKept, let Longer : bool>(Lit* lit, int2 p, Surface s, inout N
         if (r == 1u && even) return Amount(here);
         so = fit.found(0.05);
     }
-    turns /= 2.4 * grain;
+    turns /= 2.4 * grainAt(grain, close.x / close.y);
     const float plane = exp(-turns * turns);
     return Amount(lerp(0.5 * (here + close.x / close.y), so.value, plane), lerp(across / max(there, 1.0), so.slope, plane));
 }
@@ -382,7 +388,7 @@ struct KeptEven : IKept {
     EvenShares even;
     bool shines;
     float at(int2 p, Surface s) { return evenPart(even.at(p, s.index), shines); }
-    float least() { return 1e-3; }
+    float least() { return 0.0; }  // a tile's pixels often say the same, and that isn't known any better for it
     bool alike(int2 p, int2 last, float here) { return false; }
     void eight(int2 p, uint2 ring, int2 last, Surface s, inout uint on, uint index[8], out float share[8]) {
         [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {

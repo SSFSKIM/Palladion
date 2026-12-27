@@ -44,6 +44,7 @@ struct Gather {
 };
 [[vk::push_constant]] ConstantBuffer<Gather> g;
 
+static const float2 kEvenGrain = float2(0.004, 0.05);
 EvenShares evenShares(Lit* lit, uint kind) {
     const uint first = lit->camera->width * lit->camera->height;
     const EvenShares o = { g.even + kind * first, lit->camera->width, first, g.evenRoom };
@@ -143,7 +144,7 @@ void csEvened(uint3 group : SV_GroupID, uint i : SV_GroupIndex) {
         kept.shines = k != 0u;
         const float here = evenPart(own, kept.shines);
         if (here < 0.0 || (told & (k != 0u ? kUsesShine : kUsesTogether)) == 0u) continue;
-        const Amount v = fitted<KeptEven, true>(lit, ask.pixel, s, near, kept, here, kRings, 0.05, fits).held(0.0, 1.0);
+        const Amount v = fitted<KeptEven, true>(lit, ask.pixel, s, near, kept, here, kWideRings, kEvenGrain, fits).held(0.0, 1.0);
         if (k == 0u) much[0] = v;
         else much[1] = v;
     }
