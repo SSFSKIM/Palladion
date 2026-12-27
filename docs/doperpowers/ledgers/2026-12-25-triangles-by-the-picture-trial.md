@@ -273,7 +273,7 @@ At 720p the storm's stated grid is finer than so small a picture needs. At 2160p
 - *What the same error as the stated grid's costs:* at 2160p the storm's patches have three times the grid's triangles for two thirds of its error (.58 for .91). With cells of 8 pixels they have .97 and take **31.1** ms, where the grid takes 28.5; at 1080p 9.57 for 13.8, with .4 more error at 720p (2.51 for 2.11). The wind sea: 55.6 at 2160p for 50.5, and 15.2 for 20.8. The crease: 13.5 for 15.2, and 4.38 for 5.49, at the same error. So a picture of 2160 lines pays 15 to 23 ms for the last third of a rough sea's error. Masters keep 4, and offer 8 as `resolution="fast"`.
 
 - *The rays' structure decides* (figures of this point: clocks not held, both ways in one run). Built anew it took 10.9 of 19.5 ms for the storm at 1080p and 43 of 73 at 2160p. Refitted from a flat arrangement of patches along Hilbert's curve it takes 4.1 and 14.3. Rays then take 7% longer than through a built one at 1080p, at the beginning of a flight as after two seconds of it (3.17 for 2.98 ms; 3.16 for 2.95), and 6% less at 2160p: each frame's is refitted from the flat one and never from the frame before. The pictures are the same bytes both ways. The flat one is built when a frame first has more patches than the last size holds, in steps of up to a quarter. The timing program puts away what two frames didn't ask for, so it builds that one again whenever the count of patches comes back over a step (15 ms at 2160p, in the means and not in the middles). By its code the engine keeps such a product while its store has room.
-- *Beside a stated grid at rest* patches pay .1 to 1.5 ms at 1080p: they follow the camera, where the grid is evaluated and built once. That is what step 4's stretches are for.
+- *Beside a stated grid at rest* patches paid .1 to 1.5 ms at 1080p: they followed the camera, where the grid is evaluated and built once. [Step 4](#step-4-a-surface-at-rest) took that away.
 - *The table* (before the review's fixes, whose cost is within what a busy machine's figures scatter): 7.1 ms of one thread a frame for the storm at 1080p and 24 at 2160p, 8.7 and 35 for the wind sea, .3 to 5 for the others at 1080p. The bounds are .75 of the storm's and 2.6 of the wind sea's, spread over the 12 frames of their half second. An L4 describes frames on 13 threads, so no frame waits for it there but the first.
 
 **Where light doesn't come from the formula** (in previews a formula over 96 of the interpreter's instructions; in masters one over 16,384, some 190 waves) the corners' normals have to do. The storm's error is then 2.96 with cells of 4 pixels, 4.26 with 8 and 2.30 with 2, for 2.30 by the hit and 2.17 on the stated grid; the ripple's .405 for .363, a sphere's and the bodies' .002 to .02 more. So a long formula has cells of 4 pixels in previews too. In masters it keeps cells of 4: an author who wants more states a grid.
@@ -282,12 +282,74 @@ At 720p the storm's stated grid is finer than so small a picture needs. At 2160p
 
 **Same bytes:** eleven scenes with stated grids, five of them by the interpreter too and two blurred, are the bytes of the base; and frames of four scenes with patches are the same in another order and from another process.
 
-**Not known:** a film with blur of a heavy scene at 2160p (none was drawn, as images past 4 GB of one memory lose the card); the time on a Mac, and any picture there (it was run on Vulkan alone); more than a few seconds of a flight by eye, as stills and crops were looked at and not played; how a formula with a `floor` in it looks when the camera comes near (its wall is one cell wide, as on a grid).
+NOTKNOWN
 
 **Bends** (`c5/bends`, merged): a formula surface and its bends are one kernel of (u, v), so the bound and the moved hit go by the bent formula without a word more. What had to be added: a material may read the place at rest from a triangle's corners, and a bend may lay flat what is rough there; so the bound takes the larger of what an edge misses of either place. Where a bend closes a range, the two ends keep their own places at rest.
 
-**On the 53rd** (`c5/solid-figures` 222991165f, which has the 53rd's landing head 4dbc43495b, merged: this branch lands with or after it): three things there read a surface's grid, or its number, and needed a word.
+**On the landing branches** (merged with `c5/solid-figures`, whose bends it needs; schema 88): three things there read a surface's grid, or its number, and needed a word.
 
 - *Edges by the area of each surface* (stills) go from triangle to triangle across the mesh. In patches the one across a side lies in another patch every sixteen cells, coarser or finer. The frame's patches go to the card once more, sorted by Z's curve, 16 bytes each; the shader finds the patch that holds the place beyond a side by halving, and goes on through triangles that have slid together until they are a line. Where a range closes, the triangle beside the end is the one at the beginning.
 - *A colour scale* takes the number by its ratio to the ends where it is said so. Then the logarithm of the number is what is bounded. The kernel asks `x == x` before it gives a number, which the bound took for a decision and answered with the finest cells everywhere.
 - *Bodies that are cut open* and *formulas that read fields* keep their grid.
+
+## Step 4: a surface at rest
+
+2026-12-28. A formula surface that rests while the camera goes by was cut, evaluated and refitted anew in every frame. Now it is cut once for up to 24 frames, and what the card makes of it is made once in those. It was to be built if it saved over about .3 ms at 1080p on a film's surface at rest.
+
+**How.** The frames of a scene lie in blocks of 24 that begin at frame 0. Of a block the part counts over which the surface rests. The cut takes, at each place, the smallest pixel and the least distance over the cameras of every other frame of it, the last one and the one after it. It is taken if it has at most a quarter more patches (and four) than the frames have by themselves; else blocks of 12, then of 6, then each frame has its own. Everything follows from the scene and the frame's number (`OpenedScene::standpoints`, `rests`), so frames may be drawn in any order and by any process.
+
+**What it saves,** `palladion-l4`, clocks held at 1200/6251 MHz, one shutter step, `master-1080p` and `master-4k`, a camera that glides for 48 frames; milliseconds a frame:
+
+| | evaluate, place, fix-up, rays' structure: each frame its own | held, 1080p | the same at 2160p |
+|---|---:|---:|---:|
+| Ripple | 1.08 | .09 | 2.87 → .20 |
+| Crease | .50 | .04 | 1.43 → .11 |
+| Bodies that touch | 1.20 | .05 | 1.03 → .07 |
+| Torus | .31 | .02 | .25 → .02 |
+| Sphere | .20 | .01 | .26 → .02 |
+
+A camera that goes in fast has blocks of 6 or its own cut in each frame, and saves nothing. Rays and raster of the slightly finer cut cost under .1 ms more.
+
+**No pop:** at 720p no frame of six films (ripple, crease, sphere, torus over 48 frames; bodies and a flight into the storm over 144) is further from the middle of its two neighbours than the 12 frames about it by more than 5 %, and at the blocks' borders by at most 3 %.
+
+**A whole frame,** same films and machine, stated grid and `resolution="auto"`:
+
+| | 1080p: stated, auto | 2160p: stated, auto |
+|---|---:|---:|
+| Ripple | 7.65, 6.79 | 20.8, 22.0 |
+| Crease | 6.99, 6.70 | 20.1, 18.0 |
+| Sphere | 3.78, 3.19 | 9.76, 9.90 |
+| Torus | 3.19, 3.56 | 10.3, 11.1 |
+| Bodies that touch | 11.8, 12.7 | 29.5, 31.4 |
+| Storm, in motion | 18.5, 16.9 | 30.6, 52.2 |
+| Wind sea, in motion | 22.0, 25.3 | 53.7, 82.7 |
+| Sheet that rolls up | 3.87, 3.63 | 13.7, 10.6 |
+
+Whole frames scatter by some .5 ms from run to run (other passes than these surfaces'), so differences below that say nothing. The two seas and the sheet are from the build before step 4, which doesn't touch what moves.
+
+**What the picture gains.** Against a grid 4 to 8 times as dense, 1080p, 8-bit codes: rms in the pixels of outlines, then of the whole picture; stated, auto.
+
+| | outlines | whole picture |
+|---|---:|---:|
+| Sphere; going in | 5.0, 5.5 | .34, .31; .34, .27 |
+| Torus; going in | 4.0, 4.8 | .30, .35; .30, .34 |
+| Bodies that touch | 3.6, 3.7 | .70, .52 |
+| Ripple | 5.0, 4.6 | 2.16, 2.20 |
+| Crease | 4.2, 5.5 | .43, .49 |
+| Sheet | 3.5, 4.2 | .21, .27 |
+
+So at a set distance patches give nothing over the grid that somebody chose well by hand, and a grid as fine as costs the same time wins (the sphere's dense grid takes 4.7 ms where patches take 3.4). They serve the author who doesn't want to choose, and the camera that comes close: no grid stated for the far view holds there.
+
+**The default stays a stated grid.** `ParametricSurface` has 32 x 32 samples unless its author writes a number, `resolution="auto"` or `"fast"`. Built solids go by their own rule of sides. Nothing chooses patches by itself.
+
+**Dark streaks near the storm** are not the patches' fault: its stated grid has them too. Rays of sky and sun that leave a rough surface meet the same surface's flat triangles a pixel or two away. The remedy tried is a start further off the surface. Three rounds, 1280 x 720, against a dense grid: how many pixels are visibly darker than it, and for the bodies the rms, where a start too far off loses the shadow under a contact.
+
+| start, in pixels | storm, stated: darker | storm, auto: darker | bodies, stated: rms |
+|---|---:|---:|---:|
+| as it is: .1, and .7 where the hit is over 2 off its triangle | 2.14 % | 2.54 % | .72 |
+| .1, and 1 where it is over .25 off | 1.66 % | 2.49 % | .72 |
+| .1, and 2 where it is over .25 off | 1.51 % | 2.48 % | .72 |
+| the same, and also where the triangle is turned by 4 degrees from the formula or the hit was refused | 1.46 % | 2.38 % | .71 |
+| 2 everywhere | .92 % | 1.05 % | **2.60** |
+
+So the distance between formula and triangle explains a quarter of the streaks on the grid and almost none on patches, whose cells are within a quarter of a pixel nearly everywhere: there it is likely the neighbouring triangles that the ray meets, not its own (concluded from the last row, not seen one by one). No start that spares contacts is far enough. What would cure it is to ask, of a hit on the ray's own surface a few cells away, whether the formula itself is met there; the exact renderer does that. Not built. Going from the first row to the second is one line, costs nothing measured, and is left to whoever changes the rays' starts.
