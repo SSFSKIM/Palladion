@@ -1,6 +1,7 @@
 // Cards that stand in the scene's light, read as pictures (shaders/view3d/sheet.slang): under lamps whose shadows cross them they show
 // what a mesh in their place shows, and where no shadow falls what they show drawn path by path.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -475,20 +476,27 @@ TEST_F(Sheets, AreLitFromWhereTheLampIsThen) {
   EXPECT_NEAR(a / b, 1, .05);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
-// Of a card that goes by fast the trail's two ends, where it is only before the first moment's middle or after the last's, are lit as they
-// are by a lamp that casts no shadows, whose light no place is asked for.
+// Of a card that goes by fast the trail reaches as far as the card itself does, before the first moment's middle and after the last's, and
+// is lit there as it is by a lamp that casts no shadows, whose light no place is asked for.
 TEST_F(Sheets, AreLitAtTheEndsOfTheirTrail) {
   Shot s{.lamps = {{{.2, .3, 0}, 2, .0093}}, .colour = {.95, .95, .95}, .behind = {0, 0, 0}, .eye = {0, 0, 20}, .at = {-9, 0, 0}, .goes = {18, 0, 0}};
-  const auto got = draw(s, Room::Card, true, "trail");
+  // The first and the last pixel of the middle row that something is seen in.
+  const auto reach = [](const std::vector<std::uint8_t>& rgba) {
+    std::array<int, 2> at{int(kWide), -1};
+    for (int x = 0; x < int(kWide); ++x)
+      if (rgba[(kHigh / 2 * kWide + x) * 4 + 1] > 0) at = {std::min(at[0], x), x};
+    return at;
+  };
+  const auto got = draw(s, Room::Card, true, "trail"), from = draw(s.after(0), Room::Card, true, "trail-from"), to = draw(s.after(1), Room::Card, true, "trail-to");
   s.lamps[0].casts = false;
-  const auto want = draw(s, Room::Card, true, "trail-clear");
-  ASSERT_FALSE(got.empty() || want.empty());
-  int first = kWide, last = 0;
-  for (int x = 0; x < int(kWide); ++x)
-    if (want[(kHigh / 2 * kWide + x) * 4 + 1] > 2) first = std::min(first, x), last = x;
-  const Apart off = apart(got, want);
-  std::printf("[sheets] a fast card's trail from %d to %d: %d codes from one without shadows at most, %.3f in the mean\n", first, last, off.most, off.mean);
-  EXPECT_GT(last - first, 400);
+  const auto clear = draw(s, Room::Card, true, "trail-clear");
+  ASSERT_FALSE(got.empty() || from.empty() || to.empty() || clear.empty());
+  const Apart off = apart(got, clear);
+  const auto lit = reach(got);
+  std::printf("[sheets] a fast card's trail from %d to %d, the card from %d to %d: %d codes from one without shadows at most, %.3f in the mean\n", lit[0], lit[1], reach(from)[0], reach(to)[1], off.most, off.mean);
+  // It goes 293 pixels, and the first and the last of the shutter's 64 samples are 1/128 of the frame from its ends.
+  EXPECT_LE(lit[0], reach(from)[0] + 2);
+  EXPECT_GE(lit[1], reach(to)[1] - 2);
   EXPECT_LE(off.most, 2);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
