@@ -58,9 +58,13 @@ uint withCards(uint kind, uint cards) {
     if (cards == 0u) return kind;
     return kind == ALONG ? PLAIN : kind == ALONG_GLASS ? GLASS : kind;
 }
-// The same in a frame with something in its air: where what is read has to be seen through that one by one, it is read moment by moment too (AIR_EACH,
-// view3d/air_knots.slang).
-uint inAir(uint kind, bool each) { return !each ? kind : kind == ALONG ? PLAIN : kind == ALONG_GLASS ? GLASS : kind; }
+// The same word in a frame with something in its air, whether what is read has to be seen through that one by one (AIR_EACH, view3d/air_knots.slang). A read along
+// the way does so column by column. Not where something transparent moves too, whose pixels are whole: there it is read moment by moment, as close together as for
+// the places of a pixel, since a thin thing that is alone in its moment shows as often as it is read.
+uint inAir(uint word, bool each) {
+    if (!each || kindIn(word) != ALONG_GLASS) return word;
+    return (word & ~(0xfu << kKindAt | 0xffu)) | GLASS << kKindAt | min(4u * (word & 0xffu), 255u);
+}
 // Its list, and so its kernel: the kinds once more for the tiles that no overlay has anything in at any moment. A kernel that
 // merely contains the code for an overlay takes 1.4 to 1.9 times as long (L4) where there is none. A tile with cards is never
 // one of those (`word` has kOverCards then).

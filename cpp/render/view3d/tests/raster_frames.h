@@ -553,6 +553,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
     ASSERT_EQ(rec->state(), gpu::RecordingState::Recording) << rec->refusal();
     ASSERT_TRUE(record(*f.inst.instance, n, *rec, d, f.ctx, &why)) << why;
     bool again = false;
+    std::string asked;
     rec->onSegment([&, raw = rec.get()](gpu::SegmentEvent& event) {
       if (trace) return;
       for (const auto& j : unit.judged)
@@ -560,8 +561,11 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           const auto verdict = judge(*f.inst.instance, n, event.segment(), *raw);
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
-          for (const auto& [i, demand] : verdict.demands)
-            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
+          for (const auto& [i, demand] : verdict.demands) {
+            const auto& of = f.inst.instance->capacities.at(i);
+            if (verdict.retry) asked += of.kind + "'s " + of.role + " (" + of.implementation + "): " + std::to_string(demand) + "; ";
+            if (demands) demands->emplace_back(of.role, demand), f.capacities.learn(of, demand);
+          }
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)
             if (rows && w.fragment->judged[j.point].name == of.point)
@@ -579,7 +583,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
     ASSERT_NE(serial, 0u) << rec->refusal();
     if (trace) trace->completeAll();
     ASSERT_EQ(d.wait(serial).outcome, gpu::Outcome::Completed);
-    if (!demands) ASSERT_FALSE(again) << "the reference has to be whole at its first attempt";
+    if (!demands) ASSERT_FALSE(again) << "the reference has to be whole at its first attempt; it asked for " << asked;
     a.frame->release();
     d.reclaim();
     if (again) return;

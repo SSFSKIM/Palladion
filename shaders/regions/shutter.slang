@@ -1636,6 +1636,14 @@ void readAlong<let whole : bool>(ViewRef r, DescriptorHandle<SamplerState> betwe
     }
 #endif
     c = whole ? r.sharpOw.SampleLevel(between, on, 0.0) : r.ow.SampleLevel(between, on, 0.0);
+#ifdef AIRED
+    if (!whole) {
+        const float4 s = r.s.SampleLevel(between, on, 0.0);
+        d = s.xyz, gMore = 0.0;
+        if (airEach()) airOver(c, d, s.w);
+        return;
+    }
+#endif
     if (!oneLight()) d = whole ? r.sharpS.SampleLevel(between, on, 0.0).xyz : r.s.SampleLevel(between, on, 0.0).xyz;
 }
 // `whole`: the finished picture, what is transparent with it, which is stored where such a tile reads (motion.slang's csFinish, csFinishGiven).
@@ -1644,6 +1652,9 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     float2 a = at - 0.5 + r.time.x / (r.time.z - r.time.y) * motion, b = at - 0.5 - (1.0 - r.time.x) / (r.time.z - r.time.y) * motion;
     const bool steep = abs(b.y - a.y) > abs(b.x - a.x);
     if (steep) { a = a.yx; b = b.yx; }
+#ifdef AIRED
+    const bool back = a.x > b.x;
+#endif
     if (a.x > b.x) { const float2 c = a; a = b; b = c; }
     const float way = b.x - a.x, least = 1.0 / 64.0, more = max(least - way, 0.0) * 0.5, slope = way > least ? (b.y - a.y) / way : 0.0;
     const float low = a.x - more, high = b.x + more, row = way > least ? a.y : 0.5 * (a.y + b.y), over = 1.0 / (high - low);
@@ -1665,6 +1676,10 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         const float line = row + slope * (clamp(column, low, high) - low);
         float4 c;
         float3 d;
+#ifdef AIRED
+        const float gone = saturate((column - low) * over);  // each column is seen at a time of its own, through the air of that
+        airAt(uint2(at), back ? 1.0 - gone : gone);
+#endif
         readAlong<whole>(r, between, (clamp(steep ? float2(line, column) : float2(column, line), float2(0.0), edge) + 0.5) * texel, c, d);
         all.c += w * c;
         all.low = min(all.low, c);
@@ -1676,6 +1691,9 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
         float3 s = d;
         apart(ow, s);
         cover += w * ow.w * lightLuminance(s);
+#ifdef AIRED
+        cover += w * gMore;
+#endif
         held += w;
         if ((k - first) % few != few - 1 && k != last) continue;
         const float both = held;
@@ -1695,6 +1713,9 @@ void lightAlong<let whole : bool>(ViewRef r, float2 at, float2 motion, inout Exp
     sum.way = distance(a, b);
     if (!whole || !listed(r, uint2(at))) sum.bare = 1.0;
     apart(c, d);
+#ifdef AIRED
+    gMore = 0.0;
+#endif
     gather(sum.all, placeWith(c, d, max(cover, 0.0)));
 }
 

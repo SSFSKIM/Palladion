@@ -103,7 +103,8 @@ void throughAir(inout Parts p, uint2 pixel, uint word, float near, float own) {
     Parts sum = { float4(0), float4(0) };
     const uint parts = airParts(word);
     [loop] for (uint k = 0; k < parts; ++k) {
-        const AirHere air = AirHere(gLight.airKnots, word, pixel, (float(k) + 0.5) / float(parts));
+        AirHere air = AirHere(gLight.airKnots, word, pixel, (float(k) + 0.5) / float(parts));
+        air.look = 0u;  // light that glows does so behind what is shown as it is
         Parts its = p;
         airOverSum(air.at(near), air.wide, own, its.ow, its.s);
         gather(sum, its, 1.0 / float(parts));

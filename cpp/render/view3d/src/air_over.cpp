@@ -105,8 +105,11 @@ void record_views(RecordContext& c, gpu::PassEncoder& e, const Named& by, U bodi
     r.ow = by.handle(light(Ow)), r.s = by.handle(light(S)), r.edge = by.handle(light(Edge));
   }
   put_record(e, c.pipelines[CsRefs], to, r);
-  for (U k = 0; k < node.inputs[bodies].size(); ++k) {
-    const OverlayPush p{to + kGivenRef + k * kBodyAt, by.address(SlotRef::input(bodies, std::int32_t(k), BodiesPlaces)), by.handle(SlotRef::input(bodies, std::int32_t(k), BodiesWhole))};
+  const auto& all = node.inputs[bodies];
+  for (U k = 0; k < all.size(); ++k) {
+    std::int32_t same = 0;  // what stands still is walked once for both views, and named once (add_bodies)
+    while (all[same].node != all[k].node) ++same;
+    const OverlayPush p{to + kGivenRef + k * kBodyAt, by.address(SlotRef::input(bodies, same, BodiesPlaces)), by.handle(SlotRef::input(bodies, same, BodiesWhole))};
     e.dispatch(c.pipelines[CsPuts], &p, sizeof p, 1);
   }
 }

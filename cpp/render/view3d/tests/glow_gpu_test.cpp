@@ -66,6 +66,7 @@ std::shared_ptr<const scene::FrameDescription> frame(const Meshes& meshes, const
   for (const Mist& m : shot.air) {
     scene::Density d;
     d.kind = m.kind, d.covers = m.kind == scene::Density::Kind::Haze, d.domain = schema::RadiometricDomain::SceneReferred, d.color = m.colour, d.amount = m.amount;
+    if (m.kind == scene::Density::Kind::Halo) d.shape = {.1f, 0};
     for (const float t : times) {
       scene::Pose p;
       p.turn = {m.size, 0, 0, 0, 0, m.size, 0, 0, 0, 0, m.size, 0, 0, 0, 0, 1};
