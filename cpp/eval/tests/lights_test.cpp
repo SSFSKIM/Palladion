@@ -100,7 +100,7 @@ TEST(Lights, APackageThatStatesNoneOfItHoldsWhatItDid) {
   EXPECT_TRUE(t.draws()->Get(0)->casts_shadows());
 }
 
-TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
+TEST(Lights, APanelIsHeldInMetresAndLumensFromByTheCamera) {
   Package s;
   stage(s);
   s.base(1, P::Translation, constant({0, 0, 5}));  // the camera
@@ -125,11 +125,11 @@ TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
   is_light(of(*v.color()), {1, 0.5, 0.25});
   EXPECT_EQ(of(*v.direction()), (Floats{0, 0, 0}));
   const auto& m = *v.place()->m();
-  EXPECT_EQ((Floats{m.Get(12), m.Get(13), m.Get(14)}), (Floats{1, 2, 3}));
+  EXPECT_EQ((Floats{m.Get(12), m.Get(13), m.Get(14)}), (Floats{1, 2, 4}));  // from (0, 0, 4), the cell next to the camera (lens.h)
   EXPECT_EQ(m.Get(0), 3);  // its scale is of its size
 }
 
-TEST(Lights, ABallIsHeldInMetresFromTheCameraWithItsConeAndWhatItStandsIn) {
+TEST(Lights, ABallIsHeldInMetresFromByTheCameraWithItsConeAndWhatItStandsIn) {
   Package s;
   stage(s);  // node 1 the camera, 2 the floor
   s.base(1, P::Translation, constant({0, 0, 5}));
@@ -152,7 +152,7 @@ TEST(Lights, ABallIsHeldInMetresFromTheCameraWithItsConeAndWhatItStandsIn) {
   EXPECT_EQ(l.kind(), K::Ball);
   EXPECT_EQ(std::vector<std::uint32_t>(l.stands_in()->begin(), l.stands_in()->end()), (std::vector<std::uint32_t>{1}));
   const S::LampValue& v = *l.values()->Get(0);
-  EXPECT_EQ(of(*v.at()), (Floats{1, 2, 3}));
+  EXPECT_EQ(of(*v.at()), (Floats{1, 2, 4}));  // from (0, 0, 4), the cell next to the camera (lens.h)
   EXPECT_FLOAT_EQ(v.radius(), .5f);  // as its parents make a ball
   EXPECT_EQ(v.angle(), 1.5f);
   EXPECT_EQ(v.softness(), .5f);
@@ -749,6 +749,20 @@ TEST(Lights, ASkysPictureLightsAsMuchAsItHolds) {
   near(overhead, 0), near(horizon, 0), near(ground, 1);
   std::tie(overhead, horizon, ground) = std::tuple_cat(as_sky(parts, aside));  // half of it on either side
   for (const auto& c : {overhead, horizon, ground}) EXPECT_NEAR(c[0], .5, .03);
+}
+
+// Light round the horizon alone, as the red of a low sun's sky nearly is, gives an open floor what it does and no more.
+TEST(Lights, AFloorGetsNoMoreThanASkyAtTheHorizonGives) {
+  constexpr std::uint32_t kW = 256, kH = 128, kBand = 8;
+  std::vector<std::uint16_t> v(kW * kH * 3);
+  std::fill(v.begin() + (kH / 2 - kBand) * kW * 3, v.begin() + kH / 2 * kW * 3, std::uint16_t(0x3C00));
+  const auto bytes = half_data(kW, kH, v);
+  const auto [overhead, horizon, ground] = as_sky(sky_parts(*flatbuffers::GetRoot<S::ImageData>(bytes.data()), {}), {1, 0, 0, 0, 1, 0, 0, 0, 1});
+  // The mean of the radiance times the height over the upper half: of the band, and of the line between the two colours.
+  const double top = std::sin(std::numbers::pi * kBand / kH), want = top * top / 2;
+  EXPECT_NEAR(horizon[0] / 6 + overhead[0] / 3, want, .05 * want);
+  EXPECT_NEAR((horizon[0] + overhead[0]) / 2, top, .05 * top);
+  EXPECT_NEAR(ground[0], 0, 1e-9);
 }
 
 // What it lights with is light; its colour stays as it is stated, for the picture that it is multiplied with is so too.

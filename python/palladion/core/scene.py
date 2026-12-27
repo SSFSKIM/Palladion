@@ -756,6 +756,10 @@ class Scene:
         """The scene's constraints in wire order, a snapshot as `intervals` is."""
         return tuple(self._constraints)
 
+    def release(self, kept: int) -> None:
+        """Takes back the constraints that came after the first `kept`."""
+        del self._constraints[kept:]
+
     def timing_fork(self, *, omit=()) -> Scene:
         """A timing table for a trial solve. It can add intervals, constraints
         and cues without changing this scene, and omit selected constraints.
