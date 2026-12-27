@@ -562,22 +562,46 @@ TEST(DefinedBy, AWriteOrAnotherPassNamesNothing) {
 // A copy, which names two slots and no third, hands the pixels on as they are, defined or not. Who reads what it filled names
 // what says where they are defined.
 TEST(DefinedBy, ACopyNamesNothingAndWhoReadsItDoes) {
-  for (const bool named : {true, false}) {
-    Options o;
-    o.plan = [named] {
-      Fragment f;
-      f.slots = {bytes("pixels")};
-      f.passes = {pass("copy", gpu::PassKind::Copy, {use(ink_ref(0), R, gpu::kStageCopy), use(SlotRef::own(0), W, gpu::kStageCopy)}),
-                  pass("main", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
-      if (named) f.passes[1].uses.push_back(use(ink_ref(1), R, kC));
-      return f;
-    };
-    World w;
-    register_ink(w.r, o);
-    const Planned p = plan_of(sum_of(*w.snapshot(), {1}), w.preset(), w.r);
-    EXPECT_EQ(p.plan != nullptr, named) << p.error;
-    if (!named) EXPECT_NE(p.error.find("which says where it is defined"), std::string::npos) << p.error;
-  }
+  for (const std::uint32_t copies : {1u, 2u})
+    for (const bool named : {true, false}) {
+      Options o;
+      o.plan = [named, copies] {
+        Fragment f;
+        SlotRef from = ink_ref(0);
+        for (std::uint32_t k = 0; k < copies; ++k) {
+          f.slots.push_back(bytes("pixels" + std::to_string(k)));
+          f.passes.push_back(pass("copy", gpu::PassKind::Copy, {use(from, R, gpu::kStageCopy), use(SlotRef::own(k), W, gpu::kStageCopy)}));
+          from = SlotRef::own(k);
+        }
+        f.passes.push_back(pass("main", gpu::PassKind::Compute, {use(from, R, kC), use(SlotRef::output(), W, kC)}));
+        if (named) f.passes.back().uses.push_back(use(ink_ref(1), R, kC));
+        return f;
+      };
+      World w;
+      register_ink(w.r, o);
+      const Planned p = plan_of(sum_of(*w.snapshot(), {1}), w.preset(), w.r);
+      EXPECT_EQ(p.plan != nullptr, named) << copies << " copies: " << p.error;
+      if (!named) EXPECT_NE(p.error.find("which says where it is defined"), std::string::npos) << copies << " copies: " << p.error;
+    }
+}
+
+// A copy that names what the fragment does not have is refused for that, whoever reads what it fills.
+TEST(DefinedBy, ACopyFromAnInputThatIsNotThereIsRefusedForThat) {
+  Options o;
+  o.plan = [] {
+    Fragment f;
+    SlotRef none = ink_ref(0);
+    none.index = 40;
+    f.slots = {bytes("pixels")};
+    f.passes = {pass("main", gpu::PassKind::Compute, {use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)}),
+                pass("copy", gpu::PassKind::Copy, {use(none, R, gpu::kStageCopy), use(SlotRef::own(0), W, gpu::kStageCopy)})};
+    return f;
+  };
+  World w;
+  register_ink(w.r, o);
+  const Planned p = plan_of(sum_of(*w.snapshot(), {1}), w.preset(), w.r);
+  EXPECT_EQ(p.plan, nullptr);
+  EXPECT_NE(p.error.find("names input port 40"), std::string::npos) << p.error;
 }
 
 // A fused form's inputs from outside its chain are held to no list of forms, so the lowering is what keeps a form written
