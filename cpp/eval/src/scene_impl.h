@@ -850,9 +850,16 @@ struct NodePrep : SourcePrep {
   float cut = 0;
   /// The Shader node of a Surface's material (package.fbs Surface.shader), and what this one or those a path paints with are
   /// given: the ShaderValue nodes of them and of those whose textures they read, and the SampledField nodes they read, ascending.
-  /// Of a surface coloured by a scale the ColorScale alone.
+  /// And of a surface coloured by a scale the ColorScale.
   std::int32_t shader = -1;
   std::vector<std::uint32_t> shader_values;
+  std::size_t value_at(std::uint32_t node) const { return std::size_t(std::lower_bound(shader_values.begin(), shader_values.end(), node) - shader_values.begin()); }
+  std::size_t scale_value = 0;  // where among them its ColorScale is, if it has one
+  /// The Inside of its body, or -1, and that one's Shader node, or -1; what both are given is among `shader_values`. And how its own
+  /// space lies in the body at rest, before RestSize: three rows of four (package.fbs Surface.at_rest).
+  std::int32_t inside = -1, matter = -1;
+  std::array<std::uint32_t, 3> inside_values{kNone, kNone, kNone};  // the Inside's own: its color, way and light
+  std::array<double, 12> at_rest{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
   std::uint32_t shader_from = kHere;  // as PaintPrep::seen_from, of those values
   bool shader_further_in = false;
   /// The net that a RestMesh has at rest, in its package's resources; its corners now are its geometry's points.
@@ -863,7 +870,7 @@ struct NodePrep : SourcePrep {
            any_source([](const SourcePrep& s) { return s.grain_rest != 0xFFFFFFFFu; });
   }
   bool uses_paint() const {
-    return !shader_values.empty() || shader >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
+    return !shader_values.empty() || shader >= 0 || inside >= 0 || edge || any_paint([](const PaintPrep&) { return true; });
   }
   /// Each of its own paints, and each that an alternate has in place of one; of a form's light, what lies under it too.
   template <class F>

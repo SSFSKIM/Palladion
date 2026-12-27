@@ -1313,11 +1313,7 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice,
   } else {
     put(Initial, std::span(&samples, 1));
   }
-  // N2 keeps both capacities in bump headers, freeing size.z. Only
-  // the strided entry reads it; ordinary step records stay byte-identical.
   raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
-  const U limit = group_limit(c.sizes);
-  if (limit < (c.width + 7) / 8 || limit < c.height) std::memcpy(c.stream[Step].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &limit, sizeof limit);
   const U light = light_of(*c.nodes.front());
   if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
   auto behind = c.stream[Step].subspan(sizeof(StepUniforms));
@@ -1534,17 +1530,19 @@ bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
   return true;
 }
 
-enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve, CutMesh, BlendFilms,
-                    SortTiles, CardSurfaces, JoinLists, CardResolve,  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve; a lit view's the one of CardsOver
-                    OpaqueCutMesh = 4 };
+enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, ListedResolve, CutMesh, BlendFilms,
+                    SortTiles, CardSurfaces, JoinLists, CardResolve,  // the last with its other, as ResolveLists, ListedResolve; a lit view's the one of CardsOver
+                    OpaqueCutMesh = 3 };
 // How far on in a frame's pipelines (images_step::of_frame) those lie that know what the air holds: 0 where it holds nothing.
 // The lines' raster stands after both.
 constexpr U kLinePipelines = 1;
 U in_air(const FrameData& f, std::span<gpu::Pipeline* const> pipelines) { return asks_air(*f.source) ? U((pipelines.size() - kLinePipelines) / 2) : 0; }
-// engine.lit3d's resolves once more, before the last: whole, limited, by tiles, for each of LitFor's frames past the first; and then what
-// does the pixels that they leave, for a frame without light from all round and for one with it.
+// engine.lit3d's resolves once more, before the last: whole, by tiles, for each of LitFor's frames past the first; and then what
+// does the pixels that they leave, for a frame without light from all round and for one with it. With a package's materials suns
+// alone save nothing: of those frames there is one, Around.
 enum LitFor : U { Suns = 1, Around = 2, kLitFor = 4 };
-constexpr U kResolves = 3, kLitResolves = (kLitFor - 1) * kResolves + 2;
+constexpr U kResolves = 2;
+constexpr U lit_resolves(bool materials) { return (materials ? 1 : kLitFor - 1) * kResolves + 2; }
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
 // been timed. A lit view shades from triangle numbers there too, which only the other does.
@@ -1586,7 +1584,7 @@ abi::Resolve shaded_order(abi::Resolve p) {
 }
 
 // On Metal even one card can put a 5K view past the dispatch ceiling. Its two passes take whole rows,
-// firstRow to width as in csPixelsLimited, with the last group's extra threads turned away (VIEW_CARD_ROWS).
+// firstRow to width, with the last group's extra threads turned away (VIEW_CARD_ROWS).
 void card_rows(RecordContext& c, gpu::PassEncoder& e, U pipeline, abi::Resolve push) {
   push = shaded_order(push);
   U rows = c.height;
@@ -1661,7 +1659,7 @@ void cards_over(RecordContext& c, bool lines) {
   e->end();
 }
 
-void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, bool airy, TileResolve choice, Threads threads, U edges) {
+void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, bool materials, bool airy, TileResolve choice, Threads threads, U edges) {
   const bool pictures = shaded && lists && reads_pictures(*c.nodes.front()), lines = airy && lists;
   if (const U from = edges_from(lists, lit, pictures, lines); edges && c.template_index >= from) {
     if (c.template_index < from + edge_step::kPasses) {
@@ -1723,13 +1721,13 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     return;
   }
   auto* counts = regions::CounterScope::current();
-  const U lit_for = (v.around.empty() ? 0 : Around) | (lit && !has_panel(*f.source->scene3) ? Suns : 0);
-  const auto lit_pipeline = [&](U from, U which) { return c.pipelines[(air ? from + air : U(c.pipelines.size())) - 1 - kLitResolves + which]; };
-  // Which of the resolves: whole, limited, by tiles. `from`: 0, or `air`.
+  const U lit_for = (v.around.empty() ? 0 : Around) | (lit && !materials && !has_panel(*f.source->scene3) ? Suns : 0);
+  const auto lit_pipeline = [&](U from, U which) { return c.pipelines[(air ? from + air : U(c.pipelines.size())) - 1 - lit_resolves(materials) + which]; };
+  // Which of the resolves: whole, by tiles. `from`: 0, or `air`.
   const auto resolver = [&](U from, U which) {
     if (pictures && !lit) return c.pipelines[from + CardResolve + which];
-    if (lit && lit_for) return lit_pipeline(from, (lit_for - 1) * kResolves + which);
-    constexpr U with_lists[] = {ResolveLists, LimitedResolve, ListedResolve};
+    if (lit && lit_for) return lit_pipeline(from, (materials ? 0 : lit_for - 1) * kResolves + which);
+    constexpr U with_lists[] = {ResolveLists, ListedResolve};
     return c.pipelines[from + (lists ? with_lists[which] : 1 + which)];
   };
   if (pass == Resolve || pass == Tail || pass == ResolveLeft) {
@@ -1760,7 +1758,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     if (airy && lists && !(push.lines = put_lines(c, *e, pictures && !lit, pictures && lit && f.pictures))) return;
     if (shaded) push = shaded_order(push);
     if (left) {
-      auto* by = lit_pipeline(0, kLitResolves - 2 + !v.around.empty());
+      auto* by = lit_pipeline(0, lit_resolves(materials) - 2 + !v.around.empty());
       if (c.tmpl.cut) e->dispatch(by, &push, sizeof push, (c.width + 63) / 64, U(c.chunk.end - c.chunk.begin));
       else e->dispatchIndirect(by, &push, sizeof push, c.uses[left_use][0], 0);
     } else if (deep) {
@@ -1777,20 +1775,12 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       if (none) x0 = 0, x1 = 1, y0 = U(c.chunk.begin), y1 = y0 + 1;
       const U limit = group_limit(c.sizes);
       const U high = threads == Threads::Pixels ? abi::kPixelsSide : 1;  // a group's rows
-      const bool limited = (c.width + 7) / 8 > limit || (c.chunk.end - c.chunk.begin + high - 1) / high > limit;
-      if (limited) {  // whole rows; the entry reads width from the step
-        push.first_row = y0;
-        push.width = y1;
-        x0 = 0, x1 = (c.width + 7) / 8;
-      } else {
-        push.first_row = x0 << 16 | y0;
-      }
       // The grant is the composite's box: any other reader's statement would not be about its tiles.
-      const auto tiles = restricted && !none && !limited && limit >= 8 * abi::kTilesPerRow ? listed_tiles(c.frame, choice)
-                                                                                          : std::span<const U>{};
+      const auto tiles = restricted && !none && limit >= 8 * abi::kTilesPerRow ? listed_tiles(c.frame, choice)
+                                                                                : std::span<const U>{};
       const auto box = regions::FrameContext::from(c.frame).middle_bounds();
       const bool ours = !tiles.empty() && regions::Rect{need.x, need.y, need.x + need.width, need.y + need.height} == box;
-      if (ours || (air && !restricted && !limited && limit >= abi::kTilesPerRow)) {
+      if (ours || (air && !restricted && limit >= abi::kTilesPerRow)) {
         // Those of the chunk's rows; one that two chunks share is in both, and each resolves its own rows of it.
         const U across = (c.width + 7) / 8;
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
@@ -1801,7 +1791,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
           const U count = std::max(1u, U(to - from));  // with none, a tile outside the chunk's rows
           push.first_row = U(from - of.begin()) + U(place / sizeof(U));
           if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
-          e->dispatch(resolver(from_air, 2), &push, sizeof push, (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
+          e->dispatch(resolver(from_air, 1), &push, sizeof push, (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
                       (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         };
         if (air) {
@@ -1817,9 +1807,14 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         return;
       }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
-      if (threads == Threads::Pixels && !limited) push.width = std::min(8 * x1, c.width) | y1 << 16;
-      e->dispatch(resolver(air, limited), &push, sizeof push,
-                  std::min(x1 - x0, limit), std::min((y1 - y0 + high - 1) / high, limit));
+      if (threads == Threads::Pixels) push.width = std::min(8 * x1, c.width) | y1 << 16;
+      // One dispatch on every device there is. Where fewer groups are allowed, as tests have it, several: a kernel for that
+      // alone would be made for every frame, and a pipeline that the device's limits can't reach isn't made.
+      for (U y = y0; y < y1; y += high * limit)
+        for (U x = x0; x < x1; x += limit) {
+          push.first_row = x << 16 | y;
+          e->dispatch(resolver(air, 0), &push, sizeof push, std::min(x1 - x, limit), std::min((y1 - y + high - 1) / high, limit));
+        }
     }
     e->end();
     return;
@@ -2557,7 +2552,6 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   // The folds are contracted as they were; shading is not, for a form that shades by itself (raster_outputs.h).
   if (shaded) x.modules.push_back(shaders::view_shaded_lists());
   x.pipelines.push_back(gpu::ComputePipelineDesc{shaded ? x.modules.back() : x.modules[3], "csLists", "view3d.lists"});
-  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixelsLimited", "view3d.resolve.limited"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTilePixels", "view3d.resolve.tiles"});
   x.pipelines.push_back(raster_step::cut(std::get<gpu::RenderPipelineDesc>(x.pipelines[OpaqueMesh])));
   if (shaded) {
@@ -2576,24 +2570,24 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], "csJoinCards", "view3d.join_cards"});
     if (lit) x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], "csCardsOver", "view3d.cards_over"});
     else
-      for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
+      for (const char* entry : {"csPixels", "csTilePixels"})
         x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], entry, std::string("view3d.resolve.cards.") + entry});
   }
-  // kLitResolves of them, in LitFor's order.
-  const auto add_lit = [materials](graph::Executable& to, const std::array<std::shared_ptr<const gpu::ShaderModule>, kLitFor - 1>& modules, const std::string& name) {
+  // lit_resolves of them, in LitFor's order.
+  using LitModules = std::array<std::shared_ptr<const gpu::ShaderModule>, kLitFor - 1>;
+  const auto add_lit = [materials](graph::Executable& to, const LitModules& modules, const std::string& name) {
     constexpr const char* kNames[] = {".suns", ".around", ".around.suns"};
     for (std::size_t k = 0; k < modules.size(); ++k) {
+      if (!modules[k]) continue;
       to.modules.push_back(modules[k]);
-      for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"}) to.pipelines.push_back(gpu::ComputePipelineDesc{modules[k], entry, name + kNames[k]});
+      for (const char* entry : {"csPixels", "csTilePixels"}) to.pipelines.push_back(gpu::ComputePipelineDesc{modules[k], entry, name + kNames[k]});
     }
     for (const auto& module : {materials ? shaders::view_lit_left_materials() : shaders::view_lit_left(), materials ? shaders::view_lit_left_materials_around() : shaders::view_lit_left_around()})
       to.modules.push_back(module), to.pipelines.push_back(gpu::ComputePipelineDesc{module, "csLeftPixels", name + ".left"});
   };
   const U cleaning = clean ? U(x.pipelines.size()) : 0;
   if (clean) edge_step::add_pipelines(x);
-  using LitModules = std::array<std::shared_ptr<const gpu::ShaderModule>, kLitFor - 1>;
-  // With a package's materials suns alone save nothing: its own kernels are for any lamps.
-  if (lit) add_lit(x, materials ? LitModules{shaders::view_lit_materials(), shaders::view_lit_materials_around(), shaders::view_lit_materials_around()}
+  if (lit) add_lit(x, materials ? LitModules{nullptr, shaders::view_lit_materials_around(), nullptr}
                                 : LitModules{shaders::view_lit_suns(), shaders::view_lit_around(), shaders::view_lit_around_suns()}, "view3d.resolve");
   if (shaded) {
     x.modules.push_back(shaders::addresses());
@@ -2614,8 +2608,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     exec.sizes = [metal, lists, shaded, lit, tiles, airy, clean](const SizeContext& c) { return sizes(c, metal, lists, shaded, lit, tiles, airy, clean); };
     exec.cpu = [lists, lit, tiles, edges](const CpuContext& c) { prepare_step(c, lists, lit, tiles, edges); };
     const auto threads = threads_of(metal, lists, lit);
-    const U own = lists ? cleaning : clean ? 5 : 0;  // where the pipelines that clean edges begin
-    exec.record = [requested, lists, shaded, lit, airy, tiles, threads, own](RecordContext& c) { record(c, requested, lists, shaded, lit, airy, tiles, threads, own); };
+    const U own = lists ? cleaning : clean ? 4 : 0;  // where the pipelines that clean edges begin
+    exec.record = [requested, lists, shaded, lit, materials, airy, tiles, threads, own](RecordContext& c) { record(c, requested, lists, shaded, lit, materials, airy, tiles, threads, own); };
     if (lists) {
       exec.judge = [requested, metal](U, std::span<const std::span<const std::byte>> words) {
         return judge_pools(requested, metal, words);
@@ -2631,10 +2625,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       exec.modules = {x.modules[0], resolve};  // the raster too where it is not drawn, so that the pipelines keep their places
       exec.pipelines = {x.pipelines[OpaqueMesh],
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
-          gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
       if (clean) edge_step::add_pipelines(exec);
-      if (lit) add_lit(exec, materials ? LitModules{shaders::view_opaque_lit_materials(), shaders::view_opaque_lit_materials_around(), shaders::view_opaque_lit_materials_around()}
+      if (lit) add_lit(exec, materials ? LitModules{nullptr, shaders::view_opaque_lit_materials_around(), nullptr}
                                        : LitModules{shaders::view_opaque_lit_suns(), shaders::view_opaque_lit_around(), shaders::view_opaque_lit_around_suns()}, "view3d.resolve.opaque");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }

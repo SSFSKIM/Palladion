@@ -134,3 +134,11 @@ def test_frames_are_the_names_alone():
     assert frames.chosen("cats", 900) != frames.chosen("saddle", 900)
     assert frames.chosen("cats", 2) == [0, 1] and frames.chosen("cats", 1) == [0]
     assert all(0 <= f < 7 for name in "abcdefgh" for f in frames.chosen(name, 7))
+
+
+def test_the_fill_of_before_the_52nd_is_no_standard_for_an_engine_of_now(tmp_path, ramp):
+    e, a = exact(tmp_path / "e", ramp, fill_lean=0.5), png(tmp_path / "a.png", ramp)
+    with pytest.raises(SystemExit, match="before the 52nd"):
+        compare.compare(e, a)
+    assert compare.compare(e, a, old_fill=True)[0]["verdict"]
+    assert compare.compare(exact(tmp_path / "f", ramp, fill_rule="measured 52"), a)[0]["verdict"]
