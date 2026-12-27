@@ -2434,6 +2434,13 @@ table NarrationClip {
   cue_grade:bool (id: 6);
 }
 
+/// How a file's colours stand to its alpha.
+enum ClipAlpha : ubyte {
+  None = 0,
+  Straight = 1,       // as they are, whatever the alpha
+  Premultiplied = 2,  // multiplied by it as they are encoded: over black
+}
+
 /// One clip file as it is decoded (C7 D10): what the lock entry's `media` measured, so that a render
 /// node, which has the package and its blobs alone, reads its pixels rightly. The colour is H.273 code
 /// points, resolved before the package: a file without tags has what was measured in their place, so 2
@@ -2457,12 +2464,6 @@ table ClipFile {
   alpha:ClipAlpha (id: 13);   // of a file that has one, or a `matte`; None: it isn't read, and the picture is opaque
   matte:ClipFile (id: 14);    // a second file whose brightness is the alpha, from 0 at black to 1 at white: frame for frame the nearest in
                               // time after its own first, of the same size and turned as much. It has no alpha and no matte itself
-}
-/// How a file's colours stand to its alpha.
-enum ClipAlpha : ubyte {
-  None = 0,
-  Straight = 1,       // as they are, whatever the alpha
-  Premultiplied = 2,  // multiplied by it as they are encoded: over black
 }
 
 /// A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind
