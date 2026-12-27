@@ -32,7 +32,7 @@ A shadow is crisp where its caster stands and soft where it ends; a lock's shado
 2. A push, a turn and an animated growth: no pixel steps by more than it does with one width.
 3. The card's cells and frames are the processor's, bit for bit.
 4. A growth of 0 is today's blur, byte for byte, and costs what it does.
-5. The scholar with a lamp's shadow by the rig, looked at in motion; its processor time a frame within half a millisecond of the same shadow with one width.
+5. The scholar with a lamp's shadow by the rig, looked at in motion; its processor time a frame within half a millisecond of the same shadow with one width. **Missed as built** (C2-rigs, 2026-12-27, an L4 alone, whole films whose caster changes every frame, all processor threads together, against two pictures of one width): a boy who walks 4.7 -> 8.3 ms at 1080p and 4.9 -> 11.4 at 4K, with three lamps 6.8 -> 13.6 and 9.0 -> 21.6. In the code each step lays out and draws the whole content again, and the steps narrower than the card draws are the processor's. To mend: draw a content once for its steps, and draw the narrow ones on the card.
 
 ## Order
 
