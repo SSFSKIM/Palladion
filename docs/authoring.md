@@ -1525,7 +1525,9 @@ scene.play(marble.animate.set(grain=.3))
 - **An edge that you soften yourself** (under `kAskedOnce`, or of a `.withOpacity`) is a pixel wide: with `d` the distance to it in a unit of your own and `w` how much `d` changes to the next pixel (`length(float2(dot(slope, at.ownX), dot(slope, at.ownY)))` with `slope` its change in `at.own`, 1 long for a distance), write `saturate(0.5 + d / w)`; and let a line thinner than a pixel fade by `resolved`, as the marble does.
 - **Numbers of your own on a mesh:** `reads = kReadsColor` gives `at.color`, the mesh's `vertex_colors=`, and `kReadsValue` gives `at.value`, a number for each vertex from `P.Mesh(vertices, faces, values=numbers, material=...)`; both are mixed between the vertices. On a mesh whose points are given over time (`P.Mesh.from_samples`) `at.value` is the first of the numbers that each moment names, as it is at that moment. `at.valueX` and `at.valueY`, `at.colorX` and `at.colorY` are their change to the next pixel, by which a line where the value is a round number stays as wide at any distance.
 - **`at.base` is the surface's own `color=`**, so one material goes on many things, each in its colour: `P.Sphere(color=P.RED, material=clay)`, and `ball.animate.set_color(...)` moves it.
-- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. Where it does not read `at.base`, a `color=` beside it is the one colour of the light it throws on its neighbours. It cannot move the surface. It is drawn on Linux so far.
+- It is all of the surface's look, so no `color_by=`, image or `roughness=` beside it. It cannot move the surface.
+- **What it throws on its neighbours is its own**: in a scene whose light is measured (a sky with shadows, the fill that a scene with a lamp gets), the shader is asked over its surface as the package is built, so a red wall drawn by one reddens the floor beside it, a pattern does so where it is, and `.emitting(light)` lights what stands near. Only where it has no answer, as over a clip's pictures, a `color=` beside it counts, or the mean of its colours.
+- It is drawn on Linux so far.
 
 ### What a thing is made of inside
 
@@ -1786,7 +1788,7 @@ scene.play(nebula.animate(rate_func=P.linear).shift(P.RIGHT).set(drift=1), run_t
 | colour by a value | `P.interpolate_color(a, b, x.value)`, `X.where(x.value > 1, a, b)` |
 | read a list at a moving index | `X.sampled(X.SampledTable(0, len(ys) - 1, ys), i.value)`, straight between entries |
 | a motion worked out before, a value a frame | `body.rotate(X.sampled(X.SampledTable(0, T, angles), X.time()), axis=P.RIGHT, about_point=pivot)`, over the seconds 0 to `T`; `.shift` takes three such values |
-| a surface over measured data | the same table read along `u` or `v` in the surface's function; it is lit as smooth, or as folded at each entry with `SampledTable(..., corners=True)` |
+| a surface over measured data | the same table read along `u` or `v` in the surface's function; it is lit as smooth, or as folded at each entry with `SampledTable(..., corners=True)` (plates, steps, a bent strip: each side of a fold by itself). An edge of the surface's faces then lies on every entry, unless the place in the table moves, both `u` and `v` move it, or there are over twice as many entries as faces: there a fold is as wide as a face, so give more `resolution=` |
 | add up a changing speed | `gone.add_updater(lambda m, dt: m.increment_value(speed.value*dt))` on a tracker, and `scene.add(gone)`, which starts it |
 | compute something slow once | `@P.cached` above a function of numbers, a simulation or a table: later runs read its result until its code, a value it reads or its arguments change. Its arrays can't be written to, and its random numbers come from a generator it makes itself, `np.random.default_rng(7)` |
 | tell the time | `X.time()`, seconds from the scene's start; `X.maximum(X.time(since=go), 0)`, from the start of the action `go` |

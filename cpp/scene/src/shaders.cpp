@@ -612,6 +612,28 @@ std::optional<std::vector<std::shared_ptr<const ShaderCall>>> shader_calls(const
   return out;
 }
 
+struct MaterialCalls::Held {
+  const eval::SceneEvaluator::Impl& scene;
+  ShaderPlan plan;
+};
+MaterialCalls::MaterialCalls(std::unique_ptr<Held> held) : held_(std::move(held)) {}
+MaterialCalls::~MaterialCalls() = default;
+
+std::unique_ptr<MaterialCalls> MaterialCalls::of(const eval::SceneEvaluator& scene, ir::Diagnostics& diagnostics) {
+  const eval::SceneEvaluator::Impl& e = eval::impl_of(scene);
+  auto plan = detail::shader_plan(e, diagnostics);
+  if (!plan) return nullptr;
+  return std::unique_ptr<MaterialCalls>(new MaterialCalls(std::unique_ptr<Held>(new Held{e, std::move(*plan)})));
+}
+
+std::shared_ptr<const ShaderCall> MaterialCalls::at(std::uint32_t surface, std::span<const std::array<double, 4>> numbers, std::span<const Own> own) const {
+  const eval::NodePrep& p = held_->scene.nodes[surface];
+  return detail::material_at(held_->plan, std::uint32_t(p.shader), [&](std::uint32_t v, S::PropertyId, std::uint32_t x) {
+    if (const auto i = std::ranges::find(own, v, &Own::first); i != own.end()) return i->second[x];
+    return numbers[std::size_t(std::ranges::lower_bound(p.shader_values, v) - p.shader_values.begin())][x];
+  });
+}
+
 namespace {
 
 /// Each number of a field's sample to `take`, place after place and in one component after component: `count` of them from the

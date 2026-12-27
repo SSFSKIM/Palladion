@@ -374,7 +374,8 @@ TEST_F(Check, EverySurfaceIsItsFormulas) {
   const std::map<std::string, double> least = {
       {"fixture op Sampled", 0.2},  // coarse tables, whose slopes a kernel mixes: "op Sampled-fine" has the normals
       {"fixture sphere", 0.94},     // the row at pi, where the tangent along u is a rounding of 0
-      {"fixture seam sphere, u with both poles", 0.94}};
+      {"fixture seam sphere, u with both poles", 0.94},
+      {"fixture many surfaces in two nodes", 0.92}};  // folded ones among them
   for (Evaluator ev : evaluators())
     for (Entry& e : entries()) {
       const Judged d = run_entry(*dev_, e, ev, production_, "formula", nullptr);
@@ -384,7 +385,9 @@ TEST_F(Check, EverySurfaceIsItsFormulas) {
         const auto it = least.find(e.name);
         const double share = (it == least.end() ? 0.95 : it->second) * double(d.samples);
         EXPECT_GE(double(d.positions + d.welded), share) << e.name << " " << name(ev);
-        EXPECT_GE(double(d.normals), share) << e.name << " " << name(ev);
+        // On a fold the surface's own normal is undecided, and no triangle asks for it; the sides' are judged.
+        if (e.name.starts_with("fixture folds")) EXPECT_TRUE(d.sides > 0 || e.name.find("smooth") != std::string::npos || e.name.find("between the lines") != std::string::npos) << e.name;
+        else EXPECT_GE(double(d.normals), share) << e.name << " " << name(ev);
       }
       all.add(d);
     }
@@ -547,6 +550,55 @@ TEST_F(Check, TwoOrdersAndReuseAcrossFrames) {
   }
 }
 
+// What a fold is for, without a word on how it is drawn: where every entry of a surface's tables lies on a line of its grid,
+// each corner that a triangle names has the normal of the triangle's own cell. The surfaces are straight across their folds
+// from line to line, and what is round along the other way turns by less than a cell of it. The same surface drawn without
+// sides has cells that are lit by their neighbours.
+TEST_F(Check, ACellIsLitByItsOwnSideOfAFold) {
+  if (!tk::runsKernels(*dev_)) GTEST_SKIP() << "the trace device runs no kernel";
+  std::vector<SurfaceCase> cases = folded_surfaces();
+  cases.resize(kFoldedOnLines);
+  for (Evaluator ev : evaluators())
+    for (const SurfaceCase& c : cases) {
+      std::uint64_t wrong[2] = {0, 0}, corners = 0;
+      for (const bool sides : {true, false}) {
+        Entry e = fixture_entry(c.name, {c});
+        if (!sides) {
+          scene::Draw3 d = kernel_draw(c, *e.res, leaf_count_of(c));
+          d.kernel.folds = 0;
+          e.frames[0] = frame_of({d});
+        }
+        FrameSetup f(*dev_, registry_for(ev, e, {}), e.frames[0], e.package, 1, Answer::Keep, nullptr, {});
+        const Products got = run_frame(f);
+        ASSERT_TRUE(got.error.empty()) << got.error;
+        const StreamsLayout& l = f.surfaces.at(0).layout;
+        const auto words = got.of(f.surfaces[0]);
+        using V3 = std::array<double, 3>;
+        const auto at = [&](std::uint32_t corner, std::uint32_t word) {
+          const std::uint32_t* w = &words[l.draw_offset(0) / 4 + 6ull * corner + word];
+          return V3{std::bit_cast<float>(w[0]), std::bit_cast<float>(w[1]), std::bit_cast<float>(w[2])};
+        };
+        for (std::uint32_t t = 0; t < 2 * l.cells; ++t) {
+          const std::uint32_t* i = &words[l.index_offset(0) / 4 + 3ull * t];
+          for (int k = 0; k < 3; ++k) ASSERT_LT(i[k], l.reach());
+          const V3 a = at(i[0], 0), b = at(i[1], 0), d = at(i[2], 0);
+          const V3 p{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, q{d[0] - a[0], d[1] - a[1], d[2] - a[2]};
+          const V3 n{p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]};
+          const double size = std::hypot(n[0], n[1], n[2]);
+          if (size < 1e-6) continue;
+          for (int k = 0; k < 3; ++k) {
+            const V3 is = at(i[k], 3);
+            if (sides) ++corners;
+            wrong[!sides] += (is[0] * n[0] + is[1] * n[1] + is[2] * n[2]) / size < std::cos(kTau / 40);
+          }
+        }
+      }
+      EXPECT_GT(corners, 100u) << c.name;
+      EXPECT_EQ(wrong[0], 0u) << c.name << " " << name(ev) << " of " << corners;
+      EXPECT_GT(wrong[1], corners / 20) << c.name << " " << name(ev) << ", without sides";
+    }
+}
+
 // The negative controls: one bounded perturbation per region, each a fault against the formula in its own region alone, so
 // the reference sees each region and attributes a difference to the right one.
 TEST_F(Check, EachNegativeControlFailsItsOwnRegionOnly) {
@@ -694,6 +746,65 @@ TEST_F(Check, WarmCostPerStructure) {
     std::fflush(stdout);
   }
   EXPECT_GT(checked, 0u) << "no entry with a structure: the per-structure count checked nothing";
+}
+
+// What the GPU takes for a surface of 2^20 samples, by pass: with a smooth table, folded along v, and along both; at one step and
+// at four that all differ. With PLD_EXPRNODES_TIMES the number of rounds, on a GPU that nobody else uses (tools/measure).
+TEST_F(Check, WhatAFoldTakes) {
+  const char* rounds = std::getenv("PLD_EXPRNODES_TIMES");
+  if (!rounds) GTEST_SKIP() << "timed where PLD_EXPRNODES_TIMES says how often";
+  using E = pe::Builder::E;
+  std::vector<double> bumps;
+  for (int k = 0; k <= 341; ++k) bumps.push_back(.1 * std::sin(k * 1.7));
+  const auto sheet = [&](const char* name, int folded, const std::vector<float>& times) {
+    return folded_case(name, 1024, 1024, {0, 341, 0, 341}, [&](auto& b, E u, E v) {
+      const E z = b.sampled(folded_table(bumps, folded < 1), 0, v) + b.sampled(folded_table(bumps, folded < 2), 1, u);
+      return std::array{u, v, times.empty() ? z : z * pe::cos(b.time())};
+    }, times);
+  };
+  for (const auto& [at, times] : {std::pair{"1 step", std::vector<float>{}}, {"4 steps", {0.f, .1f, .2f, .3f}}})
+    for (const Evaluator ev : evaluators())
+      for (const auto& [form, folded] : {std::pair{"smooth", 0}, {"folded along v", 1}, {"folded along both", 2}}) {
+        const Entry e = fixture_entry(form, {sheet(form, folded, times)});
+        FrameSetup f(*dev_, registry_for(ev, e, {}), e.frames[0], e.package, std::max<std::uint32_t>(1, std::uint32_t(times.size())), Answer::Keep, nullptr, {});
+        ASSERT_TRUE(f.error.empty()) << f.error;
+        f.ic.time_each_pass = true;
+        std::map<std::string, std::vector<std::uint64_t>> passes;
+        for (int round = 0; round <= std::atoi(rounds); ++round) {
+          const graph::Instantiated in = graph::instantiate(f.ic);
+          ASSERT_TRUE(in.instance) << in.error;
+          std::map<std::string, std::uint64_t> took;
+          for (std::uint32_t ui = 0; ui < in.instance->units.size(); ++ui) {
+            const graph::Unit& u = in.instance->units[ui];
+            auto a = dev_->admit(dev_->frameBudget(), u.reservation);
+            ASSERT_TRUE(a.frame) << a.what;
+            std::string error;
+            ASSERT_TRUE(graph::prepare(*in.instance, ui, *a.frame, f.ic, &error)) << error;
+            auto rec = dev_->record(a.frame, u.graph, u.bindings, u.labels);
+            ASSERT_TRUE(graph::record(*in.instance, ui, *rec, *dev_, f.ic, &error)) << error;
+            std::vector<gpu::SegmentRef> segments;
+            for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) segments.push_back({rec, s});
+            ASSERT_EQ(dev_->wait(dev_->submit(segments)).outcome, gpu::Outcome::Completed);
+            std::uint64_t last = 0;
+            bool open = false;
+            std::string pass;
+            for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+              const graph::PassSite& s = u.passes[p];
+              if (s.kind == graph::PassSite::Kind::Work) pass = in.instance->works[s.work].fragment->passes.at(s.tmpl).name;
+              if (s.kind != graph::PassSite::Kind::Timestamp) continue;
+              const auto t = rec->timestamp(p);
+              ASSERT_TRUE(t && *t && *t != gpu::kTimestampNotYet);
+              if (open) took[pass] += *t - last;
+              last = *t, open = !open;
+            }
+            a.frame->release();
+          }
+          if (round) for (const auto& [pass, ns] : took) passes[pass].push_back(ns);  // the first one warms up
+        }
+        std::printf("[folds] %-8s %-6s %-18s %6.1f MB", at, name(ev), form, double(f.surfaces.at(0).layout.bytes()) * 1e-6);
+        for (auto& [pass, ns] : passes) std::ranges::sort(ns), std::printf("  %s %.3f ms", pass.c_str(), double(ns[ns.size() / 2]) * 1e-6);
+        std::printf("\n");
+      }
 }
 
 }  // namespace

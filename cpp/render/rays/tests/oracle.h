@@ -69,7 +69,7 @@ class Oracle {
           const auto& k = draw.kernel;
           const U leaf = U(k.params.size() / k.leaf_count), s = moment_step(m, leaf);
           auto [it, fresh] = surfaces_.try_emplace({i, s});
-          if (fresh) load(streams.at(i), exprnodes::streams_layout(k.u_samples, k.v_samples, leaf), s, it->second);
+          if (fresh) load(streams.at(i), exprnodes::layout_of(k), s, it->second);
           p.shape = &it->second;
         }
         moments_[m].push_back(p);
