@@ -58,27 +58,29 @@ constexpr InTile kNever = InTile(3);  // of some tiles: none of them is Nothing 
 
 double real(uint32_t w) { return double(std::bit_cast<float>(w)); }
 
-// The tiles from x0, y0 and up to x1, y1: all at once where they are one, else by quarters.
+// The tiles from x0, y0 and up to x1, y1: all at once where they are one, else by quarters, down to squares of `least` tiles a side,
+// which lie at multiples of it wherever the box begins.
 struct Teller {
   PaintTiles to;
   bool any = false;
+  int least = 1;
   void tell(const auto& of, int x0, int y0, int x1, int y1) {
     const InTile is = of(Pixels{16. * x0, 16. * y0, 16. * x1 - 1, 16. * y1 - 1});
     if (is == kNever) return;
     if (is != InTile::Some) {
       any = true;
-      for (int y = y0; y < y1; ++y)
-        for (int x = x0; x < x1; ++x) to.words[size_t(y - to.box[1]) * to.pitch() + size_t(x - to.box[0]) / 16] |= uint32_t(is) << 2 * ((x - to.box[0]) & 15);
+      for (int y = std::max(y0, to.box[1]); y < std::min(y1, to.box[3]); ++y)
+        for (int x = std::max(x0, to.box[0]); x < std::min(x1, to.box[2]); ++x) to.words[size_t(y - to.box[1]) * to.pitch() + size_t(x - to.box[0]) / 16] |= uint32_t(is) << 2 * ((x - to.box[0]) & 15);
       return;
     }
-    if (x1 - x0 <= 1 && y1 - y0 <= 1) return;
-    const int x = x1 - x0 > 1 ? (x0 + x1) / 2 : x1, y = y1 - y0 > 1 ? (y0 + y1) / 2 : y1;
+    if (x1 - x0 <= least && y1 - y0 <= least) return;
+    const int x = x1 - x0 > least ? (x0 + x1) / 2 & -least : x1, y = y1 - y0 > least ? (y0 + y1) / 2 & -least : y1;
     tell(of, x0, y0, x, y);
     if (x < x1) tell(of, x, y0, x1, y);
     if (y < y1) tell(of, x0, y, x, y1);
     if (x < x1 && y < y1) tell(of, x, y, x1, y1);
   }
-  void tell(const auto& of) { tell(of, to.box[0], to.box[1], to.box[2], to.box[3]); }
+  void tell(const auto& of) { tell(of, to.box[0] & -least, to.box[1] & -least, (to.box[2] + least - 1) & -least, (to.box[3] + least - 1) & -least); }
 };
 
 // Of an image: from the pixels of it that are read for any of those, in the image's own size.
@@ -162,9 +164,10 @@ void tell_picture(const Paint& p, const PlacedPicture& picture, Teller& to) {
   if (of.known()) to.tell(of);
 }
 
-// Of one whose blur grows: where none of the steps that are read has anything.
+// Of one whose blur grows: where none of the steps that are read has anything. By squares of tiles, each of which asks several steps.
 void tell_grown(const Paint& p, std::span<const PlacedPicture> at, Teller& to) {
   if (p.what & (PICTURE_POINTS | PICTURE_INVERSE)) return;
+  to.least = 2;
   const auto& head = at[0].place;
   const int sharp = int(head[GROWN_SHARP]), last = int(head[GROWN_COUNT]) - 1;
   const std::array<double, 3> over{real(head[GROWN_OVER]), real(head[GROWN_OVER + 1]), real(head[GROWN_OVER + 2])},
